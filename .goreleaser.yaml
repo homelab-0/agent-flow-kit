@@ -46,7 +46,7 @@ checksum:
 # workflow's GitHub OIDC token, so there is no signing key to keep.
 # Verify with:
 #   cosign verify-blob --bundle afk_<v>_checksums.txt.sigstore.json \
-#     --certificate-identity-regexp '^https://github.com/homelab-0/agent-flow-kit/' \
+#     --certificate-identity-regexp '^https://github.com/homelab-0/agent-flow-kit/\.github/workflows/release\.yml@refs/tags/' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     afk_<v>_checksums.txt
 signs:

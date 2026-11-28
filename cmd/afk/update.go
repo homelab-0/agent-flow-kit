@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/selfupdate"
 )
 
 // afkPackage is AFK's own npm package, and afkModule what go install
@@ -19,8 +24,14 @@ const (
 
 const updateHelp = `Usage: afk update [--check] [-y] [--dry-run]
 
-Updates afk itself, the way it was installed: npm, bun, pnpm or go
-install. It shows the command first and asks once; -y skips the question.
+Updates afk itself, the way it was installed: the install script, npm,
+bun, pnpm, Homebrew or go install. It shows what it will do first
+and asks once; -y skips the question.
+
+An afk from the install script is replaced by AFK itself: it downloads
+the release archive from GitHub and checks it against the release's
+SHA-256 checksums, and against the cosign signature when cosign is
+installed.
 
   --check     say whether a newer afk is out, and change nothing
   --dry-run   show the command, and run nothing
@@ -69,10 +80,34 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 		return "pnpm", func(v string) []string { return []string{"pnpm", "add", "-g", afkPackage + "@" + v} }, ""
 	case has("/node_modules/"):
 		return "npm", func(v string) []string { return []string{"npm", "install", "-g", afkPackage + "@" + v} }, ""
+	case has("/Cellar/") || has("/Caskroom/"):
+		return "Homebrew", func(string) []string { return []string{"brew", "upgrade", "afk"} }, ""
+	case has("/scoop/apps/"):
+		// Scoop won't update an app while it is running, and afk would
+		// be running it.
+		return "Scoop", nil, "this afk was installed with Scoop, which can't update an app that is running. Close afk and run: scoop update afk"
 	case home != "" && has(gobin):
 		return "go", func(v string) []string { return []string{"go", "install", afkModule + "@v" + v} }, ""
 	}
-	return "self-managed", nil, "this afk wasn't installed with npm, bun, pnpm or go install, so AFK can't replace it. Get the new one from https://github.com/homelab-0/agent-flow-kit/releases, or install it with: npm install -g " + afkPackage
+	for _, sys := range []string{"/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/lib/", "/usr/libexec/", "/nix/store/"} {
+		for _, p := range paths {
+			if strings.HasPrefix(p, sys) {
+				return "a system package", nil, "this afk is in " + strings.TrimSuffix(sys, "/") + ", which your system's package manager looks after. Update it there"
+			}
+		}
+	}
+	return "self-managed", nil, "this afk wasn't installed with the install script, npm, bun, pnpm, Homebrew or go install, so AFK can't replace it. Get the new one from " + selfupdate.Repo + "/releases, or install it with: npm install -g " + afkPackage
+}
+
+// viaNpm says whether npm is where an install method's releases come
+// from. Every other method reads the newest version from GitHub, so an
+// afk from the install script or go install needs no npm.
+func viaNpm(method string) bool {
+	switch method {
+	case "npm", "bun", "pnpm", "npx", "mise":
+		return true
+	}
+	return false
 }
 
 // selfPaths is this executable as started and with links followed.
@@ -113,27 +148,49 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		}
 	}
 	ctx := context.Background()
-	in, err := npmVersion(ctx, o, afkPackage, "latest")
-	if err != nil {
-		fmt.Fprintln(stderr, "afk update: couldn't look up the newest afk:", err)
-		return 1
+	method, command, note := selfInstall(exe, resolved, home)
+	state := config.PathsFor(home, o.env.Getenv).State
+	script := selfupdate.ByScript(state, exe, resolved)
+	switch {
+	case script:
+		method, command, note = "the install script", nil, ""
+	case method == "self-managed" && selfupdate.Replaced(state, exe, resolved):
+		note = "the install script put an afk here, and this isn't that file any more: something else was put in its place, so AFK won't replace it. To have afk update look after it again, run the install script again (see " + selfupdate.Repo + "#install)"
 	}
-	latest, okL := versionOf(plainVersion, in.Version)
+	var newest string
+	if viaNpm(method) {
+		in, err := npmVersion(ctx, o, afkPackage, "latest")
+		if err != nil {
+			fmt.Fprintln(stderr, "afk update: couldn't look up the newest afk:", err)
+			return 1
+		}
+		newest = in.Version
+	} else {
+		v, err := o.releases.Latest(ctx)
+		if err != nil {
+			fmt.Fprintln(stderr, "afk update: couldn't look up the newest afk:", err)
+			return 1
+		}
+		newest = v
+	}
+	latest, okL := versionOf(plainVersion, newest)
 	cur, okC := versionOf(anyVersion, have)
 	if okL && okC && !versionLess(cur, latest) {
 		fmt.Fprintf(stdout, "afk %s is the newest.\n", strings.TrimPrefix(have, "v"))
 		return 0
 	}
-	fmt.Fprintf(stdout, "afk %s is out; this is %s.\n", in.Version, strings.TrimPrefix(have, "v"))
+	fmt.Fprintf(stdout, "afk %s is out; this is %s.\n", newest, strings.TrimPrefix(have, "v"))
 	if check {
 		return 0
 	}
-	method, command, note := selfInstall(exe, resolved, home)
+	if script {
+		return scriptUpdate(ctx, o, newest, state, exe, resolved, yes, dry, stdout, stderr)
+	}
 	if command == nil {
 		fmt.Fprintln(stderr, "afk update: "+note)
 		return 1
 	}
-	cmd := command(in.Version)
+	cmd := command(newest)
 	fmt.Fprintf(stdout, "It was installed with %s, so afk update will run:\n  %s\n", method, strings.Join(cmd, " "))
 	if dry {
 		fmt.Fprintln(stdout, "(dry run: nothing was run)")
@@ -154,6 +211,152 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		fmt.Fprintf(stderr, "afk update: %s failed (exit %d): %s\n", strings.Join(cmd, " "), code, strings.TrimSpace(firstLines(out, 6)))
 		return 1
 	}
-	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", in.Version)
+	if !pinsVersion(method) {
+		// Homebrew installs what its own index has, which can trail the
+		// release for a while, and it says so itself (exit 0 with "already
+		// installed"), so the end of what it printed is shown: the start
+		// is its own auto-update.
+		if said := lastLines(out, 6, 1024); said != "" {
+			fmt.Fprintln(stdout, said)
+		}
+		fmt.Fprintf(stdout, "%s finished. Start afk again; afk version shows what %s installed.\n", strings.Join(cmd, " "), method)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
 	return 0
+}
+
+// lastLines is the last n lines of a command's output that have
+// something on them, one per line, and no more than max bytes of them.
+func lastLines(b []byte, n, max int) string {
+	var kept []string
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0 && len(kept) < n; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			kept = append([]string{l}, kept...)
+		}
+	}
+	s := strings.Join(kept, "\n")
+	if len(s) > max {
+		// The end is what says how it went. The cut lands on a whole
+		// character.
+		s = strings.ToValidUTF8(s[len(s)-max:], "")
+		s = "..." + s
+	}
+	return s
+}
+
+// pinsVersion says whether an install method's command names the version
+// it installs. Homebrew takes its from its own index.
+func pinsVersion(method string) bool {
+	return method != "Homebrew"
+}
+
+// scriptUpdate replaces an afk the install script put in place: it
+// downloads the release archive, checks it and renames the new binary
+// over the old one.
+func scriptUpdate(ctx context.Context, o hops, version, state, exe, resolved string, yes, dry bool, stdout, stderr io.Writer) int {
+	target := resolved
+	if target == "" {
+		target = exe
+	}
+	url, err := o.releases.ArchiveURL(version, runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk update:", err)
+		return 1
+	}
+	cosign := o.look != nil
+	if cosign {
+		_, err := o.look("cosign")
+		cosign = err == nil
+	}
+	fmt.Fprintf(stdout, "It was installed with the install script, so afk update will download\n  %s\n", url)
+	if cosign {
+		fmt.Fprintf(stdout, "check it against the release's SHA-256 checksums and their cosign signature, and replace %s.\n", target)
+	} else {
+		fmt.Fprintf(stdout, "check it against the release's SHA-256 checksums, and replace %s.\n", target)
+	}
+	if dry {
+		fmt.Fprintln(stdout, "(dry run: nothing was downloaded)")
+		return 0
+	}
+	if !yes {
+		if !o.isTTY {
+			fmt.Fprintln(stderr, "afk update: nobody to ask here; run it again with -y to go ahead")
+			return 2
+		}
+		if !o.confirm("Go ahead?") {
+			fmt.Fprintln(stdout, "Nothing was changed.")
+			return 1
+		}
+	}
+	rel, err := o.releases.Fetch(ctx, version, runtime.GOOS, runtime.GOARCH)
+	if errors.Is(err, selfupdate.ErrNotPublished) {
+		fmt.Fprintf(stderr, "afk update: afk %s was just released and its files aren't up yet. Try again in a few minutes. Nothing was changed.\n", version)
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "afk update: %v. Nothing was changed.\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Checked %s against %s (SHA-256).\n", rel.Archive, rel.ChecksumsName)
+	if cosign {
+		if err := verifyBundle(ctx, o, rel); err != nil {
+			fmt.Fprintf(stderr, "afk update: %v. Nothing was changed.\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Verified the signature on %s with cosign.\n", rel.ChecksumsName)
+	} else {
+		fmt.Fprintf(stdout, "cosign isn't installed, so the signature on %s wasn't checked.\n", rel.ChecksumsName)
+	}
+	if err := selfupdate.Replace(target, rel.Binary); err != nil {
+		fmt.Fprintf(stderr, "afk update: couldn't replace %s: %v. Nothing was changed.\n", target, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", version)
+	// The receipt names the binary it claims by its SHA-256, so it is
+	// brought up to date with the one just written.
+	if err := selfupdate.WriteReceipt(state, target, rel.Binary); err != nil {
+		fmt.Fprintf(stderr, "afk update: afk is updated, but the install script's receipt couldn't be rewritten (%v), so the next afk update won't know this afk is the script's. Run the install script again to put that right.\n", err)
+		return 3
+	}
+	return 0
+}
+
+// verifyBundle has cosign check that the release's checksums file was
+// signed by this repository's release workflow.
+func verifyBundle(ctx context.Context, o hops, rel selfupdate.Release) error {
+	if rel.BundleErr != nil {
+		return fmt.Errorf("the cosign signature for %s couldn't be downloaded, so it wasn't verified (%v)", rel.ChecksumsName, rel.BundleErr)
+	}
+	if len(rel.Bundle) == 0 {
+		return fmt.Errorf("the release has no cosign signature for %s to verify", rel.ChecksumsName)
+	}
+	dir, err := os.MkdirTemp("", "afk-update-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	sums := filepath.Join(dir, rel.ChecksumsName)
+	bundle := sums + ".sigstore.json"
+	if err := os.WriteFile(sums, rel.Checksums, 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(bundle, rel.Bundle, 0o600); err != nil {
+		return err
+	}
+	out, code, err := o.run(ctx, []string{"cosign", "verify-blob", "--bundle", bundle,
+		"--certificate-identity-regexp", selfupdate.Identity,
+		"--certificate-oidc-issuer", selfupdate.Issuer, sums})
+	if err != nil || code != 0 {
+		why := strings.TrimSpace(firstLines(out, 6))
+		if why == "" && err != nil {
+			why = err.Error()
+		}
+		if why == "" {
+			return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow (it exited %d and said nothing)", rel.ChecksumsName, code)
+		}
+		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow. It said: %s", rel.ChecksumsName, strings.TrimSuffix(why, "."))
+	}
+	return nil
 }
