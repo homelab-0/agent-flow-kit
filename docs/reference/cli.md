@@ -18,6 +18,7 @@ afk status [--tab <tab>]           the control panel on its own
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
+afk rules [add|set|remove|test]    rules routing can't break
 afk pools [--json]                 each pool's state, what's left, and its pacing
 afk pools --line | --waybar        every plan on one line, for a status bar
 afk pools check [--json]           the limit alerts that are new since the last check
@@ -28,7 +29,7 @@ afk serve start|status|stop        run it in the background, or ask about the ru
 afk --help
 ```
 
-A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `pools`, `skills`, `mcp`, `status`, `keys` or `serve` needs `--` before it.
+A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `rules`, `pools`, `skills`, `mcp`, `status`, `keys` or `serve` needs `--` before it.
 
 ## Options
 
@@ -66,6 +67,22 @@ Options that take a value also accept `--option=value`.
 ## `afk trust`
 
 `afk trust add <dir>`, `afk trust list` and `afk trust remove <dir>`, each with `--json`; `add` and `remove` take `--dry-run`. See [yolo stays deliberate](../guides/permissions.md#yolo-stays-deliberate).
+
+## `afk rules`
+
+[Route rules](../guides/routing.md#route-rules) say where work may go, and routing never breaks one.
+
+| Command | What it does |
+|---|---|
+| `afk rules [--json]` | lists your rules, then the ones the project you are in adds. `--json` prints `{"rules": [...]}`, each with `name`, `task`, `repo`, `use`, `never` and `project: true` for a project's |
+| `afk rules add <name> [--task <kinds>] [--repo <pattern>] [--use <who>] [--never <who>]` | adds a rule to config.toml. It needs `--use` or `--never`. Put the name in quotes when it has spaces |
+| `afk rules set <name> [--name <new name>] [--task ...] [--repo ...] [--use ...] [--never ...]` | changes the parts you name. An empty value (`--repo ""`) takes that part out |
+| `afk rules remove <name>` | takes a rule out of config.toml |
+| `afk rules test [--task <kind>] [--repo <dir>] [--json] <prompt>` | shows which rules apply to the task, how many routes each removes, and the route that is left. It starts nothing |
+
+`--task`, `--use` and `--never` take lists separated by commas. `<who>` is a CLI, a pool id or one of `plan`, `free`, `local`, `gateway`, `metered`. A name AFK doesn't know here is saved with a note on stderr, because it matches no route.
+
+`add`, `set` and `remove` change only config.toml, keeping its comments and order. A project's rules live in its `.afk/config.json` and are the project's to change. Exit status: 0 done, 1 the rule couldn't be saved or isn't there, 2 a usage error; `test` exits 4 when the rules leave no route, and names the rule.
 
 ## `afk pools`
 

@@ -25,6 +25,8 @@ type Repo struct {
 	PreferFree *bool
 	// Permission mode: may only be stricter than yours (reserved).
 	Mode string
+	// Rules are the project's route rules. They can only narrow routing.
+	Rules []RouteRule
 	// The old "router" block, read as before for compatibility.
 	Legacy   LegacyRepo
 	Warnings []Problem
@@ -38,7 +40,7 @@ type LegacyRepo struct {
 
 // repoAllowed are the keys a repository may set, by section.
 var repoAllowed = map[string][]string{
-	"route":       {"prefer", "prefer_free"},
+	"route":       {"prefer", "prefer_free", "rules"},
 	"permissions": {"default"},
 }
 
@@ -76,7 +78,7 @@ func LoadRepo(repo string) *Repo {
 			}
 			for _, sk := range sortedKeys(sec) {
 				if sk != "prefer_free_for_low_risk" {
-					warn("router."+sk, "a repository can't set this (only route.prefer, route.prefer_free and a stricter permissions.default); ignored")
+					warn("router."+sk, "a repository can't set this (only route.prefer, route.prefer_free, route.rules and a stricter permissions.default); ignored")
 					continue
 				}
 				var b bool
@@ -100,7 +102,7 @@ func LoadRepo(repo string) *Repo {
 				r.set(k+"."+sk, sec[sk], warn)
 			}
 		default:
-			warn(k, "a repository can set only route preferences (route.prefer, route.prefer_free) and a stricter permissions.default; ignored")
+			warn(k, "a repository can set only route preferences (route.prefer, route.prefer_free), route rules (route.rules) and a stricter permissions.default; ignored")
 		}
 	}
 	return r
@@ -108,6 +110,8 @@ func LoadRepo(repo string) *Repo {
 
 func (r *Repo) set(key string, raw json.RawMessage, warn func(key, msg string)) {
 	switch key {
+	case "route.rules":
+		r.repoRules(raw, warn)
 	case "route.prefer":
 		var s string
 		if json.Unmarshal(raw, &s) != nil || !contains(Prefers, s) {
@@ -204,6 +208,10 @@ type Settings struct {
 	// call through an AFK key may run a CLI on its own sign-in.
 	ServeListen   string
 	ServePlanRuns bool
+	// Rules are the route rules in effect: config.toml's, then the
+	// project's. Each only narrows routing; a project can add rules but
+	// never loosen yours.
+	Rules []Rule
 	// Alerts is when AFK tells you about a plan's limits ([alerts]).
 	// Only config.toml sets it, never a repository.
 	Alerts AlertSettings
@@ -398,6 +406,12 @@ func Resolve(e Env) (Settings, error) {
 	}
 	s.ServePlanRuns = c.Serve.PlanRuns != nil && *c.Serve.PlanRuns
 	s.Alerts = c.Alerts.settings()
+	for _, ru := range c.Route.Rules {
+		s.Rules = append(s.Rules, Rule{RouteRule: ru})
+	}
+	for _, ru := range repo.Rules {
+		s.Rules = append(s.Rules, Rule{RouteRule: ru, Project: true})
+	}
 	if c.Discovery.Auto != nil {
 		s.AutoDiscover = *c.Discovery.Auto
 	}

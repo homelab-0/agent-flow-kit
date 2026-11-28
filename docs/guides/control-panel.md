@@ -52,7 +52,7 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
@@ -60,10 +60,21 @@ The settings in effect and the path of `config.toml`, in groups (Routing, Alerts
 | `route.learn`, `route.pacing`, `route.prefer_free`, `route.allow_metered`, `route.allow_free_reviewers`, `bench.autosync` | switches it on or off and saves it |
 | `alerts.pace`, `alerts.desktop` | switches it on or off and saves it |
 | `alerts.at`, `alerts.unused`, `alerts.unused_within` | opens an input with the current value (`80, 95`, `25`, `6h`); `↵` saves, `esc` cancels. `off` turns the first two off. See [limit alerts](pools.md#limit-alerts) |
+| `route.rule.<name>.*`, `route rule (add)` | see [route rules](#route-rules) below |
 | `gateway.<name>.*`, `gateway (add)` | see [gateways](#gateways) below |
 | `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels |
 
 AFK writes `config.toml` itself (creating it the first time) and keeps the file's comments and order, exactly as `afk config set` does. A value the file can't take is refused and nothing is written. The row then shows the setting in effect; when an `AFK_*` variable or the project's `.afk/config.json` still decides it, the save says so.
+
+### Route rules
+
+Each of your [route rules](routing.md#route-rules) has its rows here: the rule's name with what it does, and under it **for tasks**, **in folder**, **use only** and **never use**. The `route rule (add)` row makes a new one:
+
+1. On `route rule (add)` press `↵` and type a name, for example `client code stays on paid plans`. The rule is saved and does nothing yet.
+2. On **never use** (or **use only**) press `↵` and type who, separated by commas: CLIs, pool ids, or `plan`, `free`, `local`, `gateway`, `metered`.
+3. To limit the rule, fill in **for tasks** (`security, review`) or **in folder** (`~/work/acme/**`). Saving an empty value takes that part out.
+
+`↵` on the rule's name renames it, and `x` on any of its rows removes the rule (press it twice). A rule the project adds in its `.afk/config.json` shows as one dim row: it is the project's to change.
 
 ### Gateways
 

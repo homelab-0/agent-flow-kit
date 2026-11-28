@@ -218,6 +218,52 @@ type Explain struct {
 	Mode          string              `json:"mode,omitempty"`
 	ModeSource    string              `json:"mode_source,omitempty"`
 	ModeByHarness map[string]ModeInfo `json:"mode_by_harness,omitempty"`
+	// Rules are the route rules in config and in the project, each with
+	// whether it applied to this task and what it removed.
+	Rules []RuleInfo `json:"rules,omitempty"`
+}
+
+// RuleInfo is one route rule and what it did to this routing question.
+type RuleInfo struct {
+	Name string `json:"name"`
+	// Source is "config" (your config.toml) or "project" (the project's
+	// .afk/config.json).
+	Source string   `json:"source"`
+	Task   []string `json:"task,omitempty"`
+	Repo   string   `json:"repo,omitempty"`
+	Use    []string `json:"use,omitempty"`
+	Never  []string `json:"never,omitempty"`
+	// Applies says the rule's conditions held for this task here.
+	Applies bool `json:"applies"`
+	// Removed is how many routes that were otherwise usable it took out.
+	Removed int `json:"removed"`
+}
+
+// Effect says what the rule does, in a few words: "use claude",
+// "never free, local".
+func (r RuleInfo) Effect() string {
+	var parts []string
+	if len(r.Use) > 0 {
+		parts = append(parts, "use "+strings.Join(r.Use, ", "))
+	}
+	if len(r.Never) > 0 {
+		parts = append(parts, "never "+strings.Join(r.Never, ", "))
+	}
+	if len(parts) == 0 {
+		return "does nothing yet"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Applied are the rules that applied to this routing question.
+func (e *Explain) Applied() []RuleInfo {
+	var out []RuleInfo
+	for _, r := range e.Rules {
+		if r.Applies {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ModeInfo is the permission mode a CLI runs in.

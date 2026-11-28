@@ -22,46 +22,17 @@ Small, visible pieces first. Then the working loop, because two later features w
 
 | Step | Features | State |
 |---|---|---|
-| 1 | [Route rules](#route-rules), [one set of project instructions](#one-set-of-project-instructions), [install paths](#install-paths) | in progress |
+| 1 | [One set of project instructions](#one-set-of-project-instructions), [install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | planned |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | planned |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
-Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar).
+Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), and route rules, now in [how routing works](guides/routing.md#route-rules).
 
 Also planned, from the earlier list: routing for every discovered CLI (arrives with [real sessions](#real-sessions) and [packs](#packs)), work sources (issue trackers and webhooks), OpenTelemetry traces, and `afk flow`.
 
 ---
-
-## Route rules
-
-**What you see.** Rules in your own words that the router can't break, shown by name on the route card when they apply.
-
-```toml
-[[route.rule]]
-name = "security work goes to Claude"
-task = ["security"]
-use = ["claude"]
-
-[[route.rule]]
-name = "client code stays on paid plans"
-repo = "~/work/acme/**"
-never = ["free", "local", "gateway"]
-```
-
-**How it works.** A rule has a condition and an effect.
-
-- Conditions: `task` (task kinds) and `repo` (a path pattern matched against the git root). A rule with no condition always applies.
-- Effects: `use` (only these CLIs may take it), `never` (these may not). Both take CLI names, pool ids, or the classes `free`, `local`, `gateway` and `plan`.
-- Rules narrow the candidates before scoring. They never add a route the router would not have had.
-- When rules leave nothing, AFK reports no route and names the rule. It never ignores a rule to find one.
-- A project's `.afk/config.json` may add rules, and they can only narrow further. This is how a repository says where its code may not go.
-- `--explain` and the Why panel name each rule that applied and what it removed.
-
-**Commands.** `afk rules` lists them, `afk rules add`, `afk rules remove <name>`, and `afk rules test "<prompt>"` shows what each rule does to a task. The Config tab has the same list with a form.
-
-**Done when.** Every rule shows in `--explain --json`; a project rule can't widen routing; the no-route message names the rule; rules can be added, changed and removed without leaving the TUI.
 
 ## One set of project instructions
 

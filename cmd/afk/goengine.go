@@ -31,6 +31,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk config get|set|edit|path|migrate   your settings (config.toml)
   afk trust add|list|remove [dir]    where yolo may run
   afk pools clear [pool...]          forget recorded pool failures
+  afk rules [add|set|remove|test]    rules routing can't break
   afk skills [status|sync|diff ...]  one copy of every skill, in every CLI
   afk mcp [status|sync|test ...]     one list of MCP servers, in every CLI
   afk status [--tab <tab>]           the control panel: plans, engines, runs
@@ -71,7 +72,7 @@ On the route card: ↵ launch · ↑↓/jk pick · tab effort · e edit the prom
 y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
-"skills", "mcp", "status" or "version" needs "--" before it.
+"rules", "skills", "mcp", "status" or "version" needs "--" before it.
 `
 
 // runGo is afk on the Go engine.
@@ -154,6 +155,23 @@ func explainCmd(c *core.Core, args cli.Args, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// ruleLine is one applied rule and what it did:
+// `"client code stays on paid plans" (never free, local): removed 4 routes`.
+func ruleLine(ru engine.RuleInfo) string {
+	whose := ""
+	if ru.Source == "project" {
+		whose = ", this project's"
+	}
+	did := "removed nothing"
+	switch {
+	case ru.Removed == 1:
+		did = "removed 1 route"
+	case ru.Removed > 1:
+		did = fmt.Sprintf("removed %d routes", ru.Removed)
+	}
+	return fmt.Sprintf("%q (%s%s): %s", ru.Name, ru.Effect(), whose, did)
+}
+
 // explainText is the --explain report for people, as the bash engine
 // prints it.
 func explainText(ex *engine.Explain) string {
@@ -202,6 +220,9 @@ func explainText(ex *engine.Explain) string {
 		reason = "-"
 	}
 	fmt.Fprintf(&b, "  why: %s\n", reason)
+	for _, ru := range ex.Applied() {
+		fmt.Fprintf(&b, "  rule: %s\n", ruleLine(ru))
+	}
 	if len(ex.ByHarness) > 0 {
 		b.WriteString("best per installed CLI:\n")
 		for _, a := range ex.ByHarness {

@@ -703,6 +703,38 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("route.prefer_free", yes[st.PreferFree])
 	add("route.allow_metered", yes[st.AllowMetered])
 	add("route.allow_free_reviewers", yes[st.AllowFreeReviewers])
+	// Route rules: each of yours field by field, the project's as they
+	// are (the project's file is the project's to change), and a row to
+	// add one.
+	orAny := func(list []string, none string) string {
+		if len(list) == 0 {
+			return none
+		}
+		return strings.Join(list, ", ")
+	}
+	for _, ru := range st.Rules {
+		if ru.Project {
+			add(ruleProject+ru.Name, ruleSummary(ru.RouteRule))
+			continue
+		}
+		sec := ruleKey + ru.Name
+		add(sec+".name", ruleSummary(ru.RouteRule))
+		v.Edit[sec+".name"] = tui.ConfigEdit{Value: ru.Name, Hint: "the rule's name", Remove: sec}
+		add(sec+".task", orAny(ru.Task, "every kind of task"))
+		v.Edit[sec+".task"] = tui.ConfigEdit{Value: strings.Join(ru.Task, ", "), Hint: "kinds of task, separated by commas (" + strings.Join(config.RuleTasks, ", ") + "); empty for every kind", Remove: sec}
+		repo := ru.Repo
+		if repo == "" {
+			repo = "anywhere"
+		}
+		add(sec+".repo", repo)
+		v.Edit[sec+".repo"] = tui.ConfigEdit{Value: ru.Repo, Hint: "a path pattern for the repository, such as ~/work/acme/** ; empty for anywhere", Remove: sec}
+		add(sec+".use", orAny(ru.Use, "not set"))
+		v.Edit[sec+".use"] = tui.ConfigEdit{Value: strings.Join(ru.Use, ", "), Hint: "only these may take the task: CLIs, pools, or plan, free, local, gateway, metered", Remove: sec}
+		add(sec+".never", orAny(ru.Never, "not set"))
+		v.Edit[sec+".never"] = tui.ConfigEdit{Value: strings.Join(ru.Never, ", "), Hint: "these may not take the task: CLIs, pools, or plan, free, local, gateway, metered", Remove: sec}
+	}
+	add(ruleNew, "↵ to add one")
+	v.Edit[ruleNew] = tui.ConfigEdit{Hint: "a name for the rule, for example: client code stays on paid plans"}
 	// Limit alerts: when AFK tells you about a plan's usage.
 	al := st.Alerts
 	ats := make([]string, len(al.At))
@@ -822,6 +854,26 @@ func vendorUsageWarning(l harness.VendorLookup) string {
 // gatewayNew is the Config tab's row that adds a gateway.
 const gatewayNew = "gateway (add)"
 
+// The Config tab's keys for route rules: one row per field of each of
+// your rules (route.rule.<name>.<field>), a row per project rule, and the
+// row that adds one.
+const (
+	ruleKey     = "route.rule."
+	ruleProject = "project rule."
+	ruleNew     = "route rule (add)"
+)
+
+// ruleRow splits a rule row's key into the rule's name and the field. A
+// name can hold dots; the field is what follows the last one.
+func ruleRow(key string) (name, field string, ok bool) {
+	rest, found := strings.CutPrefix(key, ruleKey)
+	i := strings.LastIndex(rest, ".")
+	if !found || i <= 0 {
+		return "", "", false
+	}
+	return rest[:i], rest[i+1:], true
+}
+
 var gatewayNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // addGateway writes a new [gateway.<name>] with its address. The key
@@ -856,6 +908,16 @@ func (s panelSource) addGateway(value string) (string, error) {
 
 // ConfigRemove takes a gateway out of config.toml.
 func (s panelSource) ConfigRemove(_ context.Context, section string) (string, error) {
+	if name, ok := strings.CutPrefix(section, ruleKey); ok {
+		removed, err := config.RemoveRule(config.PathsFor(s.c.Home, s.getenv), name)
+		if err != nil {
+			return "", err
+		}
+		if !removed {
+			return "config.toml has no rule called " + name, nil
+		}
+		return "rule \"" + name + "\" removed from config.toml", nil
+	}
 	if !strings.HasPrefix(section, "gateway.") || strings.Count(section, ".") != 1 {
 		return "", fmt.Errorf("%s can't be removed here", section)
 	}
@@ -875,6 +937,19 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 func (s panelSource) ConfigSet(_ context.Context, key, value string) (string, error) {
 	if key == gatewayNew {
 		return s.addGateway(value)
+	}
+	if key == ruleNew {
+		name := strings.TrimSpace(value)
+		if err := config.AddRule(config.PathsFor(s.c.Home, s.getenv), config.RouteRule{Name: name}); err != nil {
+			return "", err
+		}
+		return "rule \"" + name + "\" added · it does nothing until you set who it uses or never uses", nil
+	}
+	if name, field, ok := ruleRow(key); ok {
+		if err := config.SetRuleField(config.PathsFor(s.c.Home, s.getenv), name, field, value); err != nil {
+			return "", err
+		}
+		return "rule \"" + name + "\": " + field + " saved", nil
 	}
 	raw := value
 	if config.KeyType(key) == "bool" {

@@ -171,6 +171,42 @@ func (c *Core) InstalledRoutable() []string {
 type state struct {
 	r        *router.Router
 	settings Settings
+	// root is the folder route rules are matched against (the git root
+	// of where the task runs), and home the home directory for "~".
+	root, home string
+}
+
+// rulesFor are the route rules whose conditions hold for a kind of task
+// here. A rule with no effect yet is left out.
+func (st *state) rulesFor(task string) []router.Rule {
+	var out []router.Rule
+	for _, ru := range st.settings.Rules {
+		if ru.Does() && ru.Applies(task, st.root, st.home) {
+			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Use: ru.Use, Never: ru.Never})
+		}
+	}
+	return out
+}
+
+// ruleInfo lists every rule for the explain document: whether it applies
+// to this kind of task here and, from the routing that was done, how
+// many usable routes it removed.
+func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.RuleInfo {
+	var out []engine.RuleInfo
+	for _, ru := range st.settings.Rules {
+		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
+			Applies: ru.Does() && ru.Applies(task, st.root, st.home)}
+		if ru.Project {
+			info.Source = "project"
+		}
+		for _, e := range effects {
+			if info.Applies && e.Name == info.Name && e.Source == info.Source {
+				info.Removed = e.Removed
+			}
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 func (c *Core) load(ctx context.Context, repo string) (*state, error) {
@@ -191,7 +227,7 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
 	}
-	return &state{r: r, settings: s}, nil
+	return &state{r: r, settings: s, root: config.RuleRoot(repo), home: c.Home}, nil
 }
 
 // probeEnv is what the pool probe reads, for these settings.
@@ -307,6 +343,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: 1, Surfaces: []string{"code"},
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyEngineURL: lim.OnlyEngineURL,
+		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
 	})
@@ -505,6 +542,10 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 		if pool := st.r.PoolFor(pinH, pinM); f.NoPlan && (pool == "" || contains(d.exclude, pool)) {
 			return nil, &PlanRunsError{Harness: pinH}
 		}
+		// A rule holds for a route pinned by hand too.
+		if name := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); name != "" {
+			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
+		}
 		d.choice = map[string]any{
 			"harness": pinH, "model": pinM, "effort": nilIfEmpty(f.Effort), "entitlement_pool": nil,
 			"reason": "pinned by --harness and --model", "pinned": true,
@@ -519,6 +560,11 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 		return nil, &PlanRunsError{}
 	}
 	if !ok {
+		// A rule only ever removes a route that was usable without it,
+		// so when rules removed any, they are why nothing is left.
+		if why := router.RulesText(r.Rules); why != "" {
+			return nil, &NoRouteError{"no route is left for this task on " + strings.Join(d.list, ",") + ": the routes that were usable were removed by " + why + ". AFK never sets a rule aside to find a route (afk rules lists them)"}
+		}
 		return nil, &NoRouteError{"the router found no usable model for this task on " + strings.Join(d.list, ",") + signInHint(st.r.Probe, d.list) + poolHint(st.r, d.list, st.settings.GatewayURL != "")}
 	}
 	if f.Effort != "" {
@@ -578,9 +624,13 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 		}
 		sortByScore(alts)
 	}
+	var effects []router.RuleEffect
+	if r, ok := d.choice.(router.Route); ok {
+		effects = r.Rules
+	}
 	doc := map[string]any{
 		"schema": engine.SchemaExplain, "task": d.task, "task_guessed": d.guessed, "prefer": d.prefer,
-		"choice": d.choice, "by_harness": alts,
+		"choice": d.choice, "by_harness": alts, "rules": d.st.ruleInfo(d.task, effects),
 		"mode": d.mode, "mode_source": d.modeSource, "mode_by_harness": modesFor(d.installed, d.mode),
 	}
 	b, err := json.Marshal(doc)

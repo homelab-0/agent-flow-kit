@@ -30,6 +30,10 @@ type Input struct {
 	// OnlyEngineURL limits the choice to the local engine at this address.
 	OnlyEngineURL string
 
+	// Rules are the route rules that apply to this question. They narrow
+	// the choice and are never set aside.
+	Rules []Rule
+
 	GatewayURL         string
 	AllowMetered       bool
 	PreferFree         bool
@@ -151,6 +155,10 @@ type Route struct {
 	// effective score, each with what it's for, in the order applied.
 	ScoreParts     []ScorePart `json:"score_parts,omitempty"`
 	BenchmarkParts []BenchPart `json:"benchmark_parts,omitempty"`
+
+	// Rules are the route rules that applied, each with how many usable
+	// routes it removed.
+	Rules []RuleEffect `json:"rules,omitempty"`
 
 	// Set on the fallback route only.
 	NoEligibleCandidate  bool              `json:"no_eligible_candidate,omitempty"`
@@ -509,6 +517,7 @@ func (r *Router) Select(in Input) Route {
 		poolState("antigravity-pool") != "available" && poolState("xai-grok") != "available"
 
 	cands := withReported(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), probe)
+	tally := newRuleTally(in.Rules)
 	var routes []Route
 	for _, c := range cands {
 		if !probe.Harnesses[c.Harness].Installed {
@@ -614,6 +623,11 @@ func (r *Router) Select(in Input) Route {
 			if !gw.Online || !contains(gw.Models, c.Model) {
 				continue
 			}
+		}
+		// The rules come last, so what a rule is said to have removed is
+		// only ever a route that was usable without it.
+		if !tally.allows(subjectOf(c, cclass, isFree)) {
+			continue
 		}
 
 		var adj float64
@@ -742,9 +756,12 @@ func (r *Router) Select(in Input) Route {
 	}
 	sortRoutes(routes)
 	if len(routes) > 0 {
+		routes[0].Rules = tally.effects()
 		return routes[0]
 	}
-	return r.fallback(in, tc, len(cands), alerts, probe)
+	fb := r.fallback(in, tc, len(cands), alerts, probe)
+	fb.Rules = tally.effects()
+	return fb
 }
 
 func (r *Router) fallback(in Input, tc string, considered int, alerts []any, probe *Probe) Route {
