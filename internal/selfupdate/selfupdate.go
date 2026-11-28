@@ -286,6 +286,13 @@ const ReceiptName = "install"
 
 // ByScript says whether the install script put this executable where it
 // is, going by the script's receipt in AFK's state directory.
+//
+// The receipt claims the file it names and nothing else. Folders on the
+// way to it may be links (a ~/.local on another disk), and a link that
+// leads to the file counts as the file. But when the named path has
+// itself become a link to something else, say to a package manager's
+// afk, the receipt no longer claims anything: that other file was never
+// the script's to replace.
 func ByScript(stateDir string, paths ...string) bool {
 	b, err := os.ReadFile(filepath.Join(stateDir, ReceiptName))
 	if err != nil || len(b) > 8192 {
@@ -299,8 +306,13 @@ func ByScript(stateDir string, paths ...string) bool {
 	if want == "." || !filepath.IsAbs(want) {
 		return false
 	}
-	if r, err := filepath.EvalSymlinks(want); err == nil {
-		want = r
+	dir, err := filepath.EvalSymlinks(filepath.Dir(want))
+	if err != nil {
+		return false
+	}
+	want = filepath.Join(dir, filepath.Base(want))
+	if fi, err := os.Lstat(want); err != nil || !fi.Mode().IsRegular() {
+		return false
 	}
 	for _, p := range paths {
 		if p == "" {

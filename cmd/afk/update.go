@@ -204,8 +204,20 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		fmt.Fprintf(stderr, "afk update: %s failed (exit %d): %s\n", strings.Join(cmd, " "), code, strings.TrimSpace(firstLines(out, 6)))
 		return 1
 	}
+	if !pinsVersion(method) {
+		// brew and scoop install what their own index has, which can
+		// trail the release for a while.
+		fmt.Fprintf(stdout, "%s finished. Start afk again; afk version shows what %s installed.\n", strings.Join(cmd, " "), method)
+		return 0
+	}
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
 	return 0
+}
+
+// pinsVersion says whether an install method's command names the version
+// it installs. Homebrew and Scoop take theirs from their own index.
+func pinsVersion(method string) bool {
+	return method != "Homebrew" && method != "Scoop"
 }
 
 // scriptUpdate replaces an afk the install script put in place: it

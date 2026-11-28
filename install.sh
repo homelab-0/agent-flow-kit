@@ -14,6 +14,10 @@
 #   AFK_BASE_URL     a mirror of the repository's releases
 #
 # Linux and macOS, amd64 and arm64. On Windows use npm or a release zip.
+#
+# Exit status: 0 when afk is installed, 1 when nothing was installed, and
+# 3 when afk is installed but the receipt for "afk update" couldn't be
+# written.
 
 set -eu
 
@@ -132,8 +136,10 @@ main() {
 	*) state="$HOME/.local/state" ;;
 	esac
 	target=$(cd "$dir" && pwd -P)/afk
-	if mkdir -p "$state/afk" 2>/dev/null; then
-		printf 'install.sh\n%s\n' "$target" >"$state/afk/install" 2>/dev/null || true
+	receipt=yes
+	mkdir -p "$state/afk" 2>/dev/null || receipt=no
+	if [ "$receipt" = yes ]; then
+		{ printf 'install.sh\n%s\n' "$target" >"$state/afk/install"; } 2>/dev/null || receipt=no
 	fi
 
 	say "Installed afk $version to $target"
@@ -141,7 +147,12 @@ main() {
 	*":$dir:"*) ;;
 	*) say "$dir isn't on your PATH. Add it, for example with: export PATH=\"$dir:\$PATH\"" ;;
 	esac
-	say "Later, \"afk update\" moves it to the newest release."
+	if [ "$receipt" = yes ]; then
+		say "Later, \"afk update\" moves it to the newest release."
+	else
+		printf 'install.sh: afk is installed, but the receipt could not be written to %s, so "afk update" will not replace this afk. Make that folder writable and run this script again. Until then, this script is how to update it.\n' "$state/afk/install" >&2
+		exit 3
+	fi
 }
 
 # The script does nothing until the last line, so a download that was cut

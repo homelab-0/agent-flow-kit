@@ -3,6 +3,7 @@ package selfupdate_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +110,44 @@ func TestByScriptGoesByTheReceipt(t *testing.T) {
 			t.Errorf("receipt %q was taken", body)
 		}
 	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// A link to the installed file is the installed file, and so is the
+	// file reached through a linked folder.
+	write("install.sh\n" + bin + "\n")
+	alias := filepath.Join(t.TempDir(), "afk-alias")
+	if err := os.Symlink(bin, alias); err != nil {
+		t.Fatal(err)
+	}
+	if !selfupdate.ByScript(state, alias) {
+		t.Error("a link to the installed afk isn't taken as it")
+	}
+	linked := filepath.Join(t.TempDir(), "bin")
+	if err := os.Symlink(filepath.Dir(bin), linked); err != nil {
+		t.Fatal(err)
+	}
+	write("install.sh\n" + filepath.Join(linked, "afk") + "\n")
+	if !selfupdate.ByScript(state, bin) {
+		t.Error("a receipt through a linked folder doesn't name the file")
+	}
+	// The named path later became a link to someone else's afk: the
+	// receipt doesn't claim that file.
+	theirs := filepath.Join(t.TempDir(), "afk")
+	if err := os.WriteFile(theirs, []byte("a package manager's"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(theirs, bin); err != nil {
+		t.Fatal(err)
+	}
+	write("install.sh\n" + bin + "\n")
+	if selfupdate.ByScript(state, bin, theirs) {
+		t.Error("the receipt claimed a file its path only links to")
+	}
 }
 
 // install.sh against a stand-in for GitHub: it installs a release whose
@@ -128,15 +167,8 @@ func TestInstallScript(t *testing.T) {
 	}
 	run := func(base string, extra ...string) (string, string, error) {
 		home := t.TempDir()
-		// A PATH without cosign: the stand-in release isn't signed.
-		var dirs []string
-		for _, d := range filepath.SplitList(os.Getenv("PATH")) {
-			if _, err := os.Stat(filepath.Join(d, "cosign")); err != nil {
-				dirs = append(dirs, d)
-			}
-		}
 		cmd := exec.Command("sh", script)
-		cmd.Env = append([]string{"HOME=" + home, "PATH=" + strings.Join(dirs, string(os.PathListSeparator)), "AFK_BASE_URL=" + base, "TMPDIR=" + t.TempDir()}, extra...)
+		cmd.Env = append([]string{"HOME=" + home, "PATH=" + pathWithout(t, "cosign"), "AFK_BASE_URL=" + base, "TMPDIR=" + t.TempDir()}, extra...)
 		var out, errb bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &errb
 		err := cmd.Run()
@@ -174,6 +206,22 @@ func TestInstallScript(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "afk")); err != nil {
 		t.Errorf("AFK_INSTALL_DIR: %v", err)
+	}
+
+	// A state folder that can't be written: afk is installed, and the
+	// script says afk update won't know it instead of promising it will.
+	blocked := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(blocked, []byte("a file where the folder should be"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(t.TempDir(), "bin")
+	_, out, err = run(good.URL, "XDG_STATE_HOME="+blocked, "AFK_INSTALL_DIR="+dir)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 3 || !strings.Contains(out, "receipt could not be written") || strings.Contains(out, "Later,") {
+		t.Errorf("no receipt: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "afk")); err != nil {
+		t.Errorf("afk should still be installed: %v", err)
 	}
 
 	// A checksum that doesn't match installs nothing.
@@ -243,4 +291,33 @@ func TestInstallScriptVerifiesWithCosign(t *testing.T) {
 	if _, out, err := run(unsigned.URL, "exit 0"); err == nil {
 		t.Errorf("an unsigned release was installed with cosign present:\n%s", out)
 	}
+}
+
+// pathWithout is this process's PATH with one program taken out. A
+// folder that holds the program is stood in for by a folder of links to
+// everything else in it, so the tools beside it stay reachable.
+func pathWithout(t *testing.T, name string) string {
+	t.Helper()
+	var dirs []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(d, name)); err != nil {
+			dirs = append(dirs, d)
+			continue
+		}
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		stand := t.TempDir()
+		for _, e := range entries {
+			if e.Name() != name {
+				os.Symlink(filepath.Join(d, e.Name()), filepath.Join(stand, e.Name()))
+			}
+		}
+		dirs = append(dirs, stand)
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
 }

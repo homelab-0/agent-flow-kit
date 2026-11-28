@@ -115,6 +115,12 @@ func TestAfkUpdate(t *testing.T) {
 			t.Errorf("go install asked npm: %v", r)
 		}
 	}
+	// brew installs what its own index has, so afk update doesn't claim
+	// a version it didn't choose.
+	f, code, out, _ = run("0.4.0", "/opt/homebrew/Cellar/afk/0.4.0/bin/afk", true)
+	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "brew upgrade afk" || strings.Contains(out, "Updated to afk 0.5.0") || !strings.Contains(out, "brew upgrade afk finished") {
+		t.Errorf("brew: %d %q %v", code, out, got)
+	}
 	// Nobody to ask and no -y: nothing is run.
 	fk := newFake(t, nil)
 	fk.tty = false
