@@ -125,6 +125,9 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	// Enter runs the task inside AFK; ctrl+o is the route card and the
 	// CLI's own screen.
 	opt.RunHere = isCore
+	if isCore {
+		opt.Alerts = func(p *engine.Pools) []string { return tuiAlerts(context.Background(), c, p) }
+	}
 	var ran *ranHere
 	opt.Rate = func(outcome string) string {
 		if ran == nil {

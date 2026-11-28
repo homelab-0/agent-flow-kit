@@ -51,7 +51,7 @@ func cardModel(t *testing.T, f *fake, width int, motion bool) *Model {
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}})
 	m.Init()
 	m.Update(explainMsg{ex: f.ex})
-	m.Update(poolsMsg{f.pools})
+	m.Update(poolsMsg{p: f.pools})
 	return m
 }
 

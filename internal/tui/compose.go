@@ -337,6 +337,9 @@ func (m *Model) composeLines() []line {
 	}
 	hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
 	out = append(out, hint)
+	for _, a := range m.alerts {
+		out = append(out, fitLine(line{sg(t.Warn, "  ▲ "+a)}, w))
+	}
 	if m.notice != "" {
 		out = append(out, fitLine(line{sg(t.Warn, "  "+m.notice)}, w))
 	}

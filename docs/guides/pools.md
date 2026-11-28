@@ -84,6 +84,96 @@ Signals are written by one-shot runs (`afk -p`) today, under a short lock so run
 
 In the TUI, the status line under the input shows each route's logo with `NN% left` or `usage unknown`, and the Usage tab lists each plan's 5-hour and weekly figures the same way.
 
+## In your status bar
+
+`afk pools --line` prints every plan on one line, for tmux, Starship, Waybar or anything else that can run a command:
+
+```console
+$ afk pools --line
+claude 38% left ! · codex 71% left ↻4h · grok ? · agy 55% left
+```
+
+Each installed CLI with a plan of its own is listed, in the order `claude`, `codex`, `grok`, `agy`.
+
+| You see | It means |
+|---|---|
+| `38% left` | what the plan's CLI reported for its fullest window |
+| `!` | at the rate so far, the window runs out before it resets |
+| `↻4h` | the window resets in 4 hours. Shown when the reset is within `alerts.unused_within` (6 hours unless you change it) |
+| `?` | no CLI has reported a figure for this plan. AFK shows that instead of a guess |
+| `signed out` | the CLI is installed but not signed in |
+| `set aside` | a run failed on this plan and routing is leaving it alone for now, see [failure signals](#failure-signals) |
+
+`afk pools --waybar` prints the same line as the JSON a Waybar custom module reads:
+
+| Field | Value |
+|---|---|
+| `text` | the line above |
+| `tooltip` | the full `afk pools` report |
+| `class` | `critical` when a plan is spent or past your highest `alerts.at` share, `warning` when one is past a lower share or heading to run out early, `ok` otherwise, `unknown` when no plan has a figure |
+| `percentage` | the share left on the plan with the least left. Absent when no plan has a figure |
+
+Both read the figures AFK already has. Each CLI's report is reused for five minutes, so calling this every minute asks a CLI at most once in five, and with [`discovery.auto`](../reference/configuration.md#discovery) off it asks nothing at all. No prompt is sent to read usage.
+
+Waybar, in `~/.config/waybar/config.jsonc`:
+
+```jsonc
+"custom/afk": {
+  "exec": "afk pools --waybar",
+  "return-type": "json",
+  "interval": 60,
+  "on-click": "alacritty -e afk status"
+}
+```
+
+Style it by class in `style.css`, for example `#custom-afk.warning { color: #e5c07b; }` and `#custom-afk.critical { color: #e06c75; }`.
+
+tmux, in `~/.tmux.conf`:
+
+```tmux
+set -g status-interval 60
+set -g status-right "#(afk pools --line)"
+```
+
+Starship, in `~/.config/starship.toml`. A prompt is drawn often, so this is best kept for a prompt you don't mind waiting a moment for when the five minutes are up:
+
+```toml
+[custom.afk]
+command = "afk pools --line"
+when = true
+```
+
+## Limit alerts
+
+AFK tells you about a plan's limits before you run into them. There are three kinds of alert, and each is raised once per window:
+
+| Alert | Raised when | Setting |
+|---|---|---|
+| `claude: 82% of the weekly window used, resets in 2d 3h` | a window crosses a share you set | `alerts.at` (default `[80, 95]`) |
+| `claude: weekly window runs out Thu 14:00 at this rate, before it resets in 2d` | a window is heading to run out before its reset | `alerts.pace` (default on) |
+| `codex: weekly window resets in 5h with ~40% unused at this rate` | a window is about to reset with a lot left to spend | `alerts.unused` (default 25) and `alerts.unused_within` (default `6h`) |
+
+When a window is past several of your shares only the highest is raised. Both a plan's 5-hour and weekly figures are watched, whichever is the fuller.
+
+An alert is only ever raised from a figure the plan's own CLI reported. A plan showing `usage unknown` raises nothing, and the two "at this rate" alerts come from the same projection `afk pools` prints, which exists only for a measured window that is at least 10% through.
+
+Where alerts show:
+
+- **In AFK.** A line under the composer (or under the route card), marked `▲`, the first time AFK sees the alert. It stays until you send the next prompt.
+- **On your desktop**, with `alerts.desktop` on: `notify-send` on Linux, `osascript` on macOS. AFK sends them whenever it reads usage, which includes every `afk pools --line` and `--waybar` call, so a status bar is all the scheduling they need. Where neither program exists AFK says so once and keeps the other two.
+- **From `afk pools check`**, which prints the alerts that are new since its last run, one per line, and nothing when there are none. Run it from a timer and send its lines wherever you like, for example to your phone. `--json` prints `new` and `active`, see [the JSON formats](../reference/json.md#limit-alerts).
+
+Each of the three keeps its own record of what it has shown, so a status bar sending desktop notifications never uses up the line you would have seen in AFK. The record is `~/.local/state/afk/alerts.json`; deleting it makes every current alert new again.
+
+Change the settings on the Config tab (the Alerts group) or with `afk config set`:
+
+```sh
+afk config set alerts.at 70,90       # or: off
+afk config set alerts.desktop true
+```
+
+They are described in [the configuration reference](../reference/configuration.md#alerts). Only your own `config.toml` sets them; a project can't.
+
 ## Privacy
 
 Sign-in checks never open a credential file: they look only at whether login files exist, their size and when they changed. The only thing that reads a login is the vendor usage lookup, for a CLI you turned it on for. See [security and privacy](../security.md).

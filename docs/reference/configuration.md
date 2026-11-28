@@ -68,6 +68,10 @@ enabled = false            # keep this CLI out of routing
 [discovery]
 auto = true                # ask each CLI again by itself every few minutes
 
+[alerts]
+at = [80, 95]              # percent of a window used at which to alert
+desktop = true             # also send alerts as desktop notifications
+
 [bench]
 autosync = true
 
@@ -145,6 +149,18 @@ Inference engines on this machine; see [local models](../guides/local-models.md)
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `auto` | bool | `true` | AFK asks each installed CLI for its plan, models and usage, and asks again once the answer is five minutes old. `false` keeps the last answer until you run `afk harness scan` (or press refresh on the Harnesses tab), or until the CLI's binary changes |
+
+### `[alerts]`
+
+When AFK tells you about a plan's limits. See [limit alerts](../guides/pools.md#limit-alerts). Only `config.toml` can set these, never a repository.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `at` | list of whole numbers | `[80, 95]` | percent of a window used at which to alert, from 1 to 100, five at most. `[]` turns these alerts off (`afk config set alerts.at off`) |
+| `pace` | bool | `true` | alert when a window is heading to run out before it resets, at the rate so far |
+| `unused` | whole number | `25` | alert when a window resets within `unused_within` with at least this percent projected unused. `0` turns it off |
+| `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span such as `6h`, `90m` or `1d`, up to `7d`. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
+| `desktop` | bool | `false` | also send each alert as a desktop notification (`notify-send` on Linux, `osascript` on macOS) |
 
 ### `[bench]`
 
@@ -341,6 +357,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.config/afk/state/skills.json`, `~/.config/afk/state/mcp.json` | which skill copies and MCP entries AFK wrote, so it never touches yours; backups of what a sync replaced are under `state/backups/` (the last 20 of each) |
 | `~/.local/state/agent-flow-kit/gateway-claude/` | the separate Claude config for gateway routes |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
+| `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.

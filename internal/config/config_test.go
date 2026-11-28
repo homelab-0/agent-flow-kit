@@ -589,3 +589,104 @@ func TestBenchCustomValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertsSettings(t *testing.T) {
+	// Defaults.
+	f, err := Parse("config.toml", []byte("version = 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Config.Alerts.settings()
+	if !reflect.DeepEqual(s, AlertSettings{At: []int{80, 95}, Pace: true, Unused: 25, UnusedWithin: 6 * time.Hour}) {
+		t.Errorf("defaults %+v", s)
+	}
+	f, err = Parse("config.toml", []byte("version = 1\n[alerts]\nat = [95, 50, 95]\npace = false\nunused = 0\nunused_within = \"1d12h\"\ndesktop = true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = f.Config.Alerts.settings()
+	if !reflect.DeepEqual(s, AlertSettings{At: []int{50, 95}, Unused: 0, UnusedWithin: 36 * time.Hour, Desktop: true}) {
+		t.Errorf("set %+v", s)
+	}
+	// An empty list turns the thresholds off; it is not "unset".
+	f, err = Parse("config.toml", []byte("version = 1\n[alerts]\nat = []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f.Config.Alerts.settings(); len(s.At) != 0 {
+		t.Errorf("at = [] gave %v", s.At)
+	}
+	for _, bad := range []string{
+		"at = [0]", "at = [101]", "at = [10, 20, 30, 40, 50, 60]",
+		"unused = -1", "unused = 101",
+		`unused_within = "soon"`, `unused_within = "0h"`, `unused_within = "8d"`, `unused_within = "-1h"`,
+	} {
+		if _, err := Parse("config.toml", []byte("version = 1\n[alerts]\n"+bad+"\n")); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}
+
+func TestSpans(t *testing.T) {
+	for in, want := range map[string]time.Duration{
+		"6h": 6 * time.Hour, "90m": 90 * time.Minute, "1d": 24 * time.Hour, "1d12h": 36 * time.Hour, "2h30m": 150 * time.Minute, " 3h ": 3 * time.Hour,
+	} {
+		got, err := ParseSpan(in)
+		if err != nil || got != want {
+			t.Errorf("ParseSpan(%q) = %v, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "d", "xd", "-1d", "6", "soon", "1d-2h"} {
+		if d, err := ParseSpan(bad); err == nil {
+			t.Errorf("ParseSpan(%q) = %v", bad, d)
+		}
+	}
+	for d, want := range map[time.Duration]string{
+		6 * time.Hour: "6h", 90 * time.Minute: "90m", 24 * time.Hour: "1d", 36 * time.Hour: "1d12h",
+		150 * time.Minute: "2h30m", 45 * time.Minute: "45m", 7 * 24 * time.Hour: "7d",
+	} {
+		got := FormatSpan(d)
+		if got != want {
+			t.Errorf("FormatSpan(%v) = %q, want %q", d, got, want)
+		}
+		if back, err := ParseSpan(got); err != nil || back != d {
+			t.Errorf("%q reads back as %v, %v", got, back, err)
+		}
+	}
+}
+
+func TestAlertKeysAreSetLikeAnyOther(t *testing.T) {
+	if got := KeyType("alerts.at"); got != "ints" {
+		t.Errorf("alerts.at is %q", got)
+	}
+	for raw, want := range map[string]string{"80, 95": "[80, 95]", "90": "[90]", "": "[]", "off": "[]", "none": "[]"} {
+		got, err := EncodeValue("alerts.at", raw)
+		if err != nil || got != want {
+			t.Errorf("EncodeValue(alerts.at, %q) = %q, %v", raw, got, err)
+		}
+	}
+	if _, err := EncodeValue("alerts.at", "80, lots"); err == nil {
+		t.Error("a word was taken as a threshold")
+	}
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	for _, kv := range [][2]string{{"alerts.at", "70,90"}, {"alerts.desktop", "true"}, {"alerts.unused_within", "1d"}, {"alerts.unused", "40"}} {
+		if _, err := SetKey(paths, kv[0], kv[1], false); err != nil {
+			t.Fatalf("%s: %v", kv[0], err)
+		}
+	}
+	if _, err := SetKey(paths, "alerts.at", "150", false); err == nil {
+		t.Error("150% was saved")
+	}
+	s, err := Resolve(Env{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.Alerts, AlertSettings{At: []int{70, 90}, Pace: true, Unused: 40, UnusedWithin: 24 * time.Hour, Desktop: true}) {
+		t.Errorf("resolved %+v", s.Alerts)
+	}
+	f, _ := Load(paths.Config)
+	if v, set, err := f.Get("alerts.pace"); err != nil || set || v != true {
+		t.Errorf("alerts.pace default: %v %v %v", v, set, err)
+	}
+}

@@ -140,6 +140,23 @@ func EncodeValue(key, raw string) (string, error) {
 			}
 		}
 		return "[" + strings.Join(items, ", ") + "]", nil
+	case "ints":
+		// "off" and "none" are an empty list, for a prompt that can't
+		// take an empty answer.
+		var items []string
+		if t := strings.TrimSpace(raw); t != "off" && t != "none" {
+			for _, s := range strings.Split(raw, ",") {
+				if s = strings.TrimSpace(s); s == "" {
+					continue
+				}
+				n, err := strconv.Atoi(s)
+				if err != nil {
+					return "", fmt.Errorf("%s takes whole numbers separated by commas", key)
+				}
+				items = append(items, strconv.Itoa(n))
+			}
+		}
+		return "[" + strings.Join(items, ", ") + "]", nil
 	}
 	return "", fmt.Errorf("%s is not a config key (see afk config get)", key)
 }
