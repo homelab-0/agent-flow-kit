@@ -127,31 +127,106 @@ func (t *ruleTally) effects() []RuleEffect {
 	return out
 }
 
-// RuledOut names the rule that stops a CLI running a model on its own
-// sign-in ("" when none does), for a route pinned by hand: a pin doesn't
-// go through Select, and a rule holds for it all the same.
-func (r *Router) RuledOut(harness, model string, rules []Rule) string {
-	if len(rules) == 0 {
-		return ""
+// subjectFor is the candidate as the rules see it, with what the probe
+// knows about the sign-in it would run on. Select and RuledOut both ask
+// here, so a route is the same thing to a rule however it was reached.
+func (r *Router) subjectFor(c Candidate, probe *Probe) ruleSubject {
+	var pool Pool
+	if probe != nil {
+		pool = probe.Pools[c.EntitlementPool]
 	}
-	pool := r.PoolFor(harness, model)
-	cclass := ""
+	cclass := c.CostClass
+	if cclass == "" {
+		cclass = pool.CostClass
+	}
+	if cclass == "" && r.Catalog != nil {
+		cclass = r.Catalog.Pools[c.EntitlementPool].CostClass
+	}
+	s := subjectOf(c, cclass, c.IsFree != nil && *c.IsFree)
+	// A CLI signed in with an API key bills its own models per token,
+	// whatever plan the catalog files them under.
+	if s.class == RulePlan && native(c) && planHome[c.EntitlementPool] == c.Harness && onAPIKey(probe, c.Harness) {
+		s.class, s.pool = RuleMetered, "api-metered"
+	}
+	return s
+}
+
+// onAPIKey reports whether the probe found the CLI signed in with an API
+// key instead of its plan.
+func onAPIKey(probe *Probe, harness string) bool {
+	return probe != nil && contains(probe.Bindings["api-metered"], harness)
+}
+
+// pinSubject describes a route pinned by hand for the rules: the CLI
+// running the model on its own sign-in. known is false when AFK can't
+// tell which plan or price that is (a model no catalog entry and no CLI
+// list covers, on a CLI with no plan of its own).
+func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
+	var cands []Candidate
 	if r.Catalog != nil {
-		cclass = r.Catalog.Pools[pool].CostClass
+		cands = withReported(r.candidates(true), r.Probe)
 	}
-	s := ruleSubject{harness: harness, pool: pool, class: RulePlan}
-	switch cclass {
-	case "free":
-		s.class = RuleFree
-	case "api-metered":
-		s.class = RuleMetered
-	}
-	for _, ru := range rules {
-		if !ru.allows(s) {
-			return ru.Name
+	for _, c := range cands {
+		if c.Harness == harness && (c.Model == model || c.CanonicalModel == model) && native(c) {
+			return r.subjectFor(c, r.Probe), true
 		}
 	}
-	return ""
+	s = ruleSubject{harness: harness}
+	pool := planPool[harness]
+	switch {
+	case harness == "opencode":
+		// OpenCode's own free models are the only ones of its models
+		// whose price is known.
+		if !(strings.HasPrefix(model, "opencode/") && strings.HasSuffix(model, "-free")) {
+			return s, false
+		}
+		s.pool, s.class = pool, RuleFree
+	case pool == "":
+		return s, false
+	case onAPIKey(r.Probe, harness):
+		s.pool, s.class = "api-metered", RuleMetered
+	default:
+		s.pool, s.class = pool, RulePlan
+	}
+	return s, true
+}
+
+// stopsUnknown reports whether the rule stops a pinned route whose plan
+// and price AFK can't tell. Such a route is the CLI on its own sign-in,
+// so it is neither local nor behind a gateway; a rule that names the CLI
+// decides it, and a rule that names any other class or a pool might be
+// about it, which is enough to stop it.
+func (ru Rule) stopsUnknown(harness string) bool {
+	about := func(t string) bool {
+		return t != "" && t != RuleLocal && t != RuleGateway && !contains(probeHarnesses, t)
+	}
+	for _, t := range ru.Never {
+		if t == harness || about(t) {
+			return true
+		}
+	}
+	return len(ru.Use) > 0 && !contains(ru.Use, harness)
+}
+
+// RuledOut names the rule that stops a CLI running a model on its own
+// sign-in ("" when none does), for a route pinned by hand: a pin doesn't
+// go through Select, and a rule holds for it all the same. unsure says
+// the rule stopped it because AFK can't tell which plan or price the
+// route is on, not because it is known to be what the rule names.
+func (r *Router) RuledOut(harness, model string, rules []Rule) (name string, unsure bool) {
+	if len(rules) == 0 {
+		return "", false
+	}
+	s, known := r.pinSubject(harness, model)
+	for _, ru := range rules {
+		if known && !ru.allows(s) {
+			return ru.Name, false
+		}
+		if !known && ru.stopsUnknown(harness) {
+			return ru.Name, !contains(ru.Never, harness)
+		}
+	}
+	return "", false
 }
 
 // RulesText names the rules that removed routes, for the no-route

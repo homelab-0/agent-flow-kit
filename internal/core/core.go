@@ -171,9 +171,12 @@ func (c *Core) InstalledRoutable() []string {
 type state struct {
 	r        *router.Router
 	settings Settings
-	// root is the folder route rules are matched against (the git root
-	// of where the task runs), and home the home directory for "~".
-	root, home string
+	// roots are the folders route rules are matched against: the git
+	// root of where the task runs, by each path it is known by, and the
+	// project's when --repo names another. home is the home directory
+	// for "~".
+	roots []string
+	home  string
 }
 
 // rulesFor are the route rules whose conditions hold for a kind of task
@@ -181,7 +184,7 @@ type state struct {
 func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
 	for _, ru := range st.settings.Rules {
-		if ru.Does() && ru.Applies(task, st.root, st.home) {
+		if ru.Does() && ru.Applies(task, st.roots, st.home) {
 			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Use: ru.Use, Never: ru.Never})
 		}
 	}
@@ -195,7 +198,7 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 	var out []engine.RuleInfo
 	for _, ru := range st.settings.Rules {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
-			Applies: ru.Does() && ru.Applies(task, st.root, st.home)}
+			Applies: ru.Does() && ru.Applies(task, st.roots, st.home)}
 		if ru.Project {
 			info.Source = "project"
 		}
@@ -227,7 +230,17 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
 	}
-	return &state{r: r, settings: s, root: config.RuleRoot(repo), home: c.Home}, nil
+	// The CLI starts in the working directory whatever --repo says, so
+	// the rules for that folder hold as well: its path rules, and its own
+	// project's rules. --repo can add rules, never take one away.
+	roots := config.RuleRoots(repo)
+	if here := c.cwd(); config.RuleRoot(here) != config.RuleRoot(repo) {
+		roots = append(roots, config.RuleRoots(here)...)
+		for _, ru := range config.LoadRepo(here).Rules {
+			s.Rules = append(s.Rules, config.Rule{RouteRule: ru, Project: true})
+		}
+	}
+	return &state{r: r, settings: s, roots: roots, home: c.Home}, nil
 }
 
 // probeEnv is what the pool probe reads, for these settings.
@@ -543,7 +556,9 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 			return nil, &PlanRunsError{Harness: pinH}
 		}
 		// A rule holds for a route pinned by hand too.
-		if name := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); name != "" {
+		if name, unsure := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); unsure {
+			return nil, &NoRouteError{fmt.Sprintf("AFK can't tell which plan or price %s / %s runs on, so the rule %q stops it for this task here; AFK never sets a rule aside (afk rules lists them)", pinH, pinM, name)}
+		} else if name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
 		}
 		d.choice = map[string]any{

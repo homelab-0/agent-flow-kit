@@ -44,13 +44,37 @@ var repoAllowed = map[string][]string{
 	"permissions": {"default"},
 }
 
-// LoadRepo reads <repo>/.afk/config.json.
+// LoadRepo reads the project's file for a folder: <repo>/.afk/config.json,
+// or the one at the root of the git repository the folder is in when the
+// folder has none, so a project's settings hold in its subfolders too.
+// When both exist the folder's file is the project's, and the rules of
+// the one at the root still hold: a rule is never lost by going deeper.
 func LoadRepo(repo string) *Repo {
-	r := &Repo{}
 	if repo == "" {
+		return &Repo{}
+	}
+	r := loadRepoFile(repo)
+	root := GitRoot(repo)
+	if root == "" || root == realDir(repo) {
 		return r
 	}
-	r.Path = filepath.Join(repo, ".afk", "config.json")
+	top := loadRepoFile(root)
+	if !r.Exists {
+		return top
+	}
+	r.Rules = append(r.Rules, top.Rules...)
+	for _, w := range top.Warnings {
+		if strings.HasPrefix(w.Key, "route.rules") {
+			r.Warnings = append(r.Warnings, w)
+		}
+	}
+	return r
+}
+
+// loadRepoFile reads <dir>/.afk/config.json.
+func loadRepoFile(dir string) *Repo {
+	r := &Repo{}
+	r.Path = filepath.Join(dir, ".afk", "config.json")
 	b, err := os.ReadFile(r.Path)
 	if errors.Is(err, fs.ErrNotExist) || err != nil {
 		return r

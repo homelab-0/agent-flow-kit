@@ -161,3 +161,130 @@ func TestRuleNamesMatchTheRouters(t *testing.T) {
 		t.Errorf("classes: config %v, router %v", config.RuleClasses, router.RuleClasses)
 	}
 }
+
+// A pin of a free model is a free route to a rule, as it is to the router.
+func TestAPinnedFreeModelIsStoppedByNeverFree(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"client code stays on paid plans\"\nnever = [\"free\", \"local\", \"gateway\"]\n")
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test",
+		Flags: engine.RouteFlags{Harness: "opencode", Model: "opencode/big-pickle-free"}}, nil)
+	var nr *NoRouteError
+	if !errors.As(err, &nr) || !strings.Contains(nr.Msg, "client code stays on paid plans") {
+		t.Fatalf("want a no-route error that names the rule, got %v", err)
+	}
+	// A CLI on its own plan is none of that rule's business.
+	c, ran, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":false,"result":"done"}` + "\n"), nil, 0
+	})
+	cfg := config.PathsFor(c.Home, c.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n\n[[route.rule]]\nname = \"paid\"\nnever = [\"free\", \"local\", \"gateway\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Print(context.Background(), PrintRequest{Prompt: "x", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet"}}, nil); err != nil || len(*ran) != 1 {
+		t.Fatalf("claude / sonnet on its plan: err %v, ran %v", err, *ran)
+	}
+}
+
+// When AFK can't tell what a pinned route costs, the error says that, not
+// that the route is what the rule names.
+func TestAPinAFKCannotClassifySaysSo(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"nothing billed per token\"\nnever = [\"metered\"]\n")
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "x", Flags: engine.RouteFlags{Harness: "pi", Model: "some/model"}}, nil)
+	var nr *NoRouteError
+	if !errors.As(err, &nr) || !strings.Contains(nr.Msg, "can't tell") || !strings.Contains(nr.Msg, "nothing billed per token") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// --repo names the project whose settings apply; the CLI still starts in
+// the working directory, so that folder's rules hold too.
+func TestRepoFlagDoesNotMoveATaskOutOfItsFoldersRules(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"client code stays off Codex\"\nrepo = \"~/work/acme/**\"\nnever = [\"codex\"]\n")
+	acme := filepath.Join(c.Home, "work", "acme")
+	other := filepath.Join(c.Home, "elsewhere")
+	mine := filepath.Join(c.Home, "mine")
+	for _, d := range []string{filepath.Join(acme, ".git"), filepath.Join(acme, ".afk"), other, mine} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(acme, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"acme stays off Grok","never":["grok"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	c.Cwd = acme
+	for _, repo := range []string{"", other} {
+		for _, pin := range []string{"codex", "grok"} {
+			if _, err := c.Explain(ctx, engine.RouteFlags{Harness: pin, Repo: repo}, "fix"); err == nil {
+				t.Errorf("in acme with --repo %q, %s was allowed", strings.TrimPrefix(repo, c.Home), pin)
+			}
+		}
+		_, err := c.Print(ctx, PrintRequest{Prompt: "x", Flags: engine.RouteFlags{Harness: "codex", Model: "gpt-6-astra", Repo: repo}}, nil)
+		var nr *NoRouteError
+		if !errors.As(err, &nr) {
+			t.Errorf("in acme with --repo %q, pinned codex: %v", strings.TrimPrefix(repo, c.Home), err)
+		}
+	}
+	// And the project --repo names brings its rules along.
+	c.Cwd = mine
+	if _, err := c.Explain(ctx, engine.RouteFlags{Harness: "codex"}, "fix"); err != nil {
+		t.Fatalf("outside acme: %v", err)
+	}
+	for _, pin := range []string{"codex", "grok"} {
+		if _, err := c.Explain(ctx, engine.RouteFlags{Harness: pin, Repo: acme}, "fix"); err == nil {
+			t.Errorf("with --repo acme, %s was allowed", pin)
+		}
+	}
+}
+
+// A project's rules hold in the project's subfolders.
+func TestProjectRulesHoldInASubfolder(t *testing.T) {
+	c := rulesCore(t, "")
+	repo := filepath.Join(c.Home, "repos", "app")
+	sub := filepath.Join(repo, "internal", "api")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), sub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"no Codex in this repo","never":["codex"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, sub} {
+		c.Cwd = dir
+		if ex, err := c.Explain(context.Background(), engine.RouteFlags{Harness: "codex"}, "fix"); err == nil {
+			t.Errorf("in %s the project's rule is gone: route %s / %s", strings.TrimPrefix(dir, c.Home), ex.Choice.Harness, ex.Choice.Model)
+		}
+		ex, err := c.Explain(context.Background(), engine.RouteFlags{}, "fix")
+		if err != nil || len(ex.Rules) != 1 || !ex.Rules[0].Applies || ex.Rules[0].Source != "project" || ex.Choice.Harness == "codex" {
+			t.Errorf("in %s: %+v %v", strings.TrimPrefix(dir, c.Home), ex.Rules, err)
+		}
+	}
+}
+
+// A failover never leaves the routes a rule allows.
+func TestFailoverStaysInsideTheRules(t *testing.T) {
+	c, ran, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":true,"result":"429 rate limit exceeded"}`), nil, 1
+	})
+	cfg := config.PathsFor(c.Home, c.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n\n[[route.rule]]\nname = \"only claude\"\nuse = [\"claude\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(*ran) == 0 {
+		t.Fatal("nothing ran")
+	}
+	for _, a := range *ran {
+		if filepath.Base(a[0]) != "claude" {
+			t.Errorf("failover ran %s under use=[claude]", a[0])
+		}
+	}
+}

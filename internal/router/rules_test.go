@@ -119,13 +119,123 @@ func TestRuleClassesDontOverlap(t *testing.T) {
 func TestAPinIsRuledOutToo(t *testing.T) {
 	r := rulesRouter()
 	rules := []Rule{{Name: "no codex here", Never: []string{"codex"}}, {Name: "paid plans only", Use: []string{RulePlan}}}
-	if got := r.RuledOut("codex", "gpt-6-astra", rules); got != "no codex here" {
-		t.Errorf("codex pin: %q", got)
+	if got, unsure := r.RuledOut("codex", "gpt-6-astra", rules); got != "no codex here" || unsure {
+		t.Errorf("codex pin: %q unsure=%v", got, unsure)
 	}
-	if got := r.RuledOut("claude", "sonnet", rules); got != "" {
+	if got, _ := r.RuledOut("claude", "sonnet", rules); got != "" {
 		t.Errorf("claude pin ruled out by %q", got)
 	}
-	if got := r.RuledOut("claude", "sonnet", nil); got != "" {
+	if got, _ := r.RuledOut("claude", "sonnet", nil); got != "" {
 		t.Errorf("no rules: %q", got)
+	}
+}
+
+// A pin is the same route to a rule as the one Select would have offered:
+// a free model the CLI reported is free, pinned or not.
+func TestAPinnedFreeModelIsFreeToARule(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{
+		"opencode": {Installed: true, ModelsKnown: true, Models: []string{"opencode/big-pickle-free"}},
+	}, Pools: map[string]Pool{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	never := []Rule{{Name: "client code stays on paid plans", Never: []string{RuleFree}}}
+
+	base := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{"opencode"}})
+	if base.IsFallback() || base.Model != "opencode/big-pickle-free" {
+		t.Fatalf("without the rule the router picked %+v", base)
+	}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{"opencode"}, Rules: never}); !got.IsFallback() {
+		t.Fatalf("the router kept the free route: %+v", got)
+	}
+	for _, rules := range [][]Rule{
+		never,
+		{{Name: "paid only", Use: []string{RulePlan}}},
+		{{Name: "no OpenCode free tier", Never: []string{"opencode-free"}}},
+	} {
+		if name, unsure := r.RuledOut("opencode", "opencode/big-pickle-free", rules); name != rules[0].Name || unsure {
+			t.Errorf("%q let the pinned free model through (got %q, unsure=%v)", rules[0].Name, name, unsure)
+		}
+	}
+	// A free model the CLI didn't list is still known by its name.
+	r.Probe = &Probe{Harnesses: map[string]HarnessState{"opencode": {Installed: true}}, Pools: map[string]Pool{}}
+	if name, _ := r.RuledOut("opencode", "opencode/other-free", never); name == "" {
+		t.Error("an unlisted opencode free model passed never=[free]")
+	}
+	if name, _ := r.RuledOut("opencode", "opencode/other-free", []Rule{{Name: "free only", Use: []string{RuleFree}}}); name != "" {
+		t.Errorf("use=[free] stopped a free model: %q", name)
+	}
+}
+
+// A model the catalog doesn't list still runs on the CLI's own sign-in,
+// so a rule about that plan holds for it.
+func TestAPinnedModelTheCatalogDoesNotListIsOnItsCLIsPlan(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}}, Pools: map[string]Pool{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	rules := []Rule{{Name: "keep off the Max plan", Never: []string{"anthropic-max"}}}
+	for _, m := range []string{"sonnet", "haiku", "claude-opus-5-5", "opus[1m]"} {
+		if name, unsure := r.RuledOut("claude", m, rules); name == "" || unsure {
+			t.Errorf("never=[anthropic-max] let claude / %s through (unsure=%v)", m, unsure)
+		}
+		if name, _ := r.RuledOut("claude", m, []Rule{{Name: "no free", Never: []string{RuleFree, RuleLocal, RuleGateway}}}); name != "" {
+			t.Errorf("claude / %s on its plan was stopped by %q", m, name)
+		}
+		if name, _ := r.RuledOut("claude", m, []Rule{{Name: "plans", Use: []string{RulePlan}}}); name != "" {
+			t.Errorf("use=[plan] stopped claude / %s", m)
+		}
+	}
+}
+
+// When AFK can't tell what a pinned route costs, a rule about price or
+// plan stops it and says so; a rule about another CLI doesn't.
+func TestAPinAFKCannotClassifyIsStoppedByAnyRuleItMightBreak(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"pi": {Installed: true}, "opencode": {Installed: true}}, Pools: map[string]Pool{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	for _, tc := range []struct {
+		name          string
+		harness, mdl  string
+		rule          Rule
+		stops, unsure bool
+	}{
+		{"a class", "pi", "some-model", Rule{Never: []string{RuleFree}}, true, true},
+		{"metered", "opencode", "openrouter/x", Rule{Never: []string{RuleMetered}}, true, true},
+		{"a pool", "pi", "some-model", Rule{Never: []string{"anthropic-max"}}, true, true},
+		{"use of a class", "pi", "some-model", Rule{Use: []string{RulePlan}}, true, true},
+		{"the CLI itself", "pi", "some-model", Rule{Never: []string{"pi"}}, true, false},
+		{"another CLI", "pi", "some-model", Rule{Never: []string{"codex"}}, false, false},
+		{"local and gateway", "pi", "some-model", Rule{Never: []string{RuleLocal, RuleGateway}}, false, false},
+		{"use of the CLI", "pi", "some-model", Rule{Use: []string{"pi", "claude"}}, false, false},
+	} {
+		tc.rule.Name = tc.name
+		name, unsure := r.RuledOut(tc.harness, tc.mdl, []Rule{tc.rule})
+		if (name != "") != tc.stops || unsure != tc.unsure {
+			t.Errorf("%s: stopped=%v unsure=%v, want %v %v", tc.name, name != "", unsure, tc.stops, tc.unsure)
+		}
+	}
+}
+
+// Codex signed in with an API key bills per token: to a rule it is
+// metered, not a plan, routed or pinned.
+func TestACLIOnAnAPIKeyIsMeteredToARule(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"codex": {Installed: true}}, Pools: map[string]Pool{},
+		Bindings: map[string][]string{"api-metered": {"codex"}}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	if got := r.Select(Input{Stage: "build", Risk: "medium"}); got.IsFallback() || got.Harness != "codex" {
+		t.Fatalf("without a rule: %+v", got)
+	}
+	for _, rules := range [][]Rule{
+		{{Name: "nothing billed per token", Never: []string{RuleMetered}}},
+		{{Name: "paid plans only", Use: []string{RulePlan}}},
+	} {
+		if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: rules}); !got.IsFallback() {
+			t.Errorf("%q let through %s / %s", rules[0].Name, got.Harness, got.Model)
+		}
+		if name, unsure := r.RuledOut("codex", "gpt-6-astra", rules); name == "" || unsure {
+			t.Errorf("%q let the pin through (unsure=%v)", rules[0].Name, unsure)
+		}
+		if name, _ := r.RuledOut("codex", "a-model-not-in-the-catalog", rules); name == "" {
+			t.Errorf("%q let a pin of an unlisted model through", rules[0].Name)
+		}
+	}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "codex only", Use: []string{"codex"}}}}); got.IsFallback() {
+		t.Error("a rule that names the CLI no longer matches it on an API key")
 	}
 }

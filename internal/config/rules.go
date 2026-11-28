@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -49,6 +50,10 @@ var RuleClasses = []string{"free", "local", "gateway", "plan", "metered"}
 // MaxRules is how many rules config.toml (or a project) may hold.
 const MaxRules = 50
 
+// bidiControls are the characters that change the direction text is
+// shown in.
+const bidiControls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+
 var ruleTokenRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 // problem says what is wrong with a rule ("" when nothing is).
@@ -58,6 +63,10 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 		return "name", "a rule needs a name"
 	case len(r.Name) > 80 || plain(r.Name) != r.Name || strings.TrimSpace(r.Name) != r.Name:
 		return "name", "a rule's name is one short line"
+	case strings.ContainsAny(r.Name, bidiControls):
+		// A name is shown on the route card and in messages; one that
+		// reorders the text around it could read as another rule.
+		return "name", "a rule's name can't hold text-direction marks"
 	}
 	for _, t := range r.Task {
 		if !contains(RuleTasks, t) {
@@ -72,6 +81,13 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 			return "repo", "a path pattern, without control characters"
 		case r.Repo != "~" && !strings.HasPrefix(r.Repo, "~/") && !filepath.IsAbs(r.Repo):
 			return "repo", "an absolute path or one under ~, such as ~/work/acme/**"
+		}
+		// A pattern that can't be read would match nothing, and a rule
+		// that never applies looks the same as one that does.
+		for _, seg := range splitPath(r.Repo) {
+			if _, err := path.Match(seg, ""); err != nil {
+				return "repo", fmt.Sprintf("%q can't be read as a pattern: [ starts a set such as [ab], so write \\[ for a bracket in a folder's name", seg)
+			}
 		}
 	}
 	for field, list := range map[string][]string{"use": r.Use, "never": r.Never} {
@@ -89,60 +105,105 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 func (r RouteRule) Does() bool { return len(r.Use) > 0 || len(r.Never) > 0 }
 
 // Applies reports whether the rule's conditions hold for a kind of task
-// in a folder. root is the git root the task runs in, or the folder
-// itself outside a repository.
-func (r Rule) Applies(task, root, home string) bool {
+// in a folder. roots are the ways that folder is known (RuleRoots); a
+// repo pattern that matches any of them matches.
+func (r Rule) Applies(task string, roots []string, home string) bool {
 	if len(r.Task) > 0 && !contains(r.Task, task) {
 		return false
 	}
-	return r.Project || r.Repo == "" || MatchPath(r.Repo, root, home)
+	if r.Project || r.Repo == "" {
+		return true
+	}
+	for _, root := range roots {
+		if MatchPath(r.Repo, root, home) {
+			return true
+		}
+	}
+	return false
 }
+
+// foldCase says paths are compared without regard to case, as the usual
+// file systems of macOS and Windows do: there ~/Work/Acme and ~/work/acme
+// are one folder, and a rule for one must hold for the other.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// maxGlob is how many folders a pattern's wildcards are looked up in to
+// find the ones that are symlinks.
+const maxGlob = 256
 
 // MatchPath reports whether a folder matches a rule's path pattern. "~"
 // is the home directory, "*" and "?" match within one path segment, and
 // "**" matches any number of segments, none included: "~/work/acme/**"
 // matches ~/work/acme and everything under it.
 func MatchPath(pattern, dir, home string) bool {
-	if pattern == "~" {
-		pattern = home
-	} else if strings.HasPrefix(pattern, "~/") {
-		pattern = filepath.Join(home, pattern[2:])
+	if dir == "" {
+		return false
 	}
-	split := func(p string) []string {
-		var out []string
-		for _, s := range strings.Split(filepath.ToSlash(filepath.Clean(p)), "/") {
-			if s != "" {
-				out = append(out, s)
-			}
+	if pattern == "~" || strings.HasPrefix(pattern, "~/") {
+		if home == "" {
+			return false
 		}
-		return out
+		pattern = filepath.Join(home, strings.TrimPrefix(pattern[1:], "/"))
 	}
-	if matchSegs(split(pattern), split(dir)) {
+	pat, segs := splitPath(pattern), splitPath(dir)
+	if matchSegs(pat, segs) {
 		return true
 	}
 	// The folder a task runs in is known by its real path. When the
 	// pattern reaches it through a symlink (a home directory that is
-	// one, say), match the pattern's fixed start by its real path too.
-	fixed, rest := pattern, ""
-	if i := strings.IndexAny(pattern, "*?["); i >= 0 {
-		j := strings.LastIndexAny(pattern[:i], `/\`)
-		if j < 0 {
-			return false
-		}
-		fixed, rest = pattern[:j+1], pattern[j+1:]
+	// one, or a folder a wildcard matches), match the folders the
+	// pattern names by their real paths too. Only the part before the
+	// first "**" is looked up: what "**" covers is not walked.
+	n := 0
+	for n < len(pat) && pat[n] != "**" {
+		n++
 	}
-	for d := filepath.Clean(fixed); ; d = filepath.Dir(d) {
-		// The deepest part of the fixed start that exists is resolved;
-		// what follows it is kept as written.
-		if real, err := filepath.EvalSymlinks(d); err == nil {
-			tail, _ := filepath.Rel(d, filepath.Clean(fixed))
-			resolved := filepath.Join(real, tail, rest)
-			return resolved != pattern && matchSegs(split(resolved), split(dir))
-		}
-		if filepath.Dir(d) == d {
-			return false
+	if n == 0 {
+		return false
+	}
+	lead := string(filepath.Separator) + filepath.Join(pat[:n]...)
+	if vol := filepath.VolumeName(pattern); vol != "" {
+		lead = vol + string(filepath.Separator) + filepath.Join(pat[1:n]...)
+	}
+	rest := pat[n:]
+	try := func(found string) bool {
+		real, err := filepath.EvalSymlinks(found)
+		return err == nil && real != found && matchSegs(append(splitPath(real), rest...), segs)
+	}
+	if !strings.ContainsAny(lead, "*?[") {
+		// Nothing to look up: resolve the deepest part that exists and
+		// keep what follows it as written.
+		for d := lead; ; d = filepath.Dir(d) {
+			if real, err := filepath.EvalSymlinks(d); err == nil {
+				tail, _ := filepath.Rel(d, lead)
+				resolved := filepath.Join(real, tail)
+				return resolved != lead && matchSegs(append(splitPath(resolved), rest...), segs)
+			}
+			if filepath.Dir(d) == d {
+				return false
+			}
 		}
 	}
+	found, err := filepath.Glob(lead)
+	if err != nil || len(found) > maxGlob {
+		return false
+	}
+	for _, f := range found {
+		if try(f) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitPath(p string) []string {
+	var out []string
+	for _, s := range strings.Split(filepath.ToSlash(filepath.Clean(p)), "/") {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func matchSegs(pat, segs []string) bool {
@@ -158,7 +219,11 @@ func matchSegs(pat, segs []string) bool {
 		if len(segs) == 0 {
 			return false
 		}
-		if ok, err := path.Match(pat[0], segs[0]); err != nil || !ok {
+		p, s := pat[0], segs[0]
+		if foldCase {
+			p, s = strings.ToLower(p), strings.ToLower(s)
+		}
+		if ok, err := path.Match(p, s); err != nil || !ok {
 			return false
 		}
 		pat, segs = pat[1:], segs[1:]
@@ -176,6 +241,36 @@ func RuleRoot(dir string) string {
 		return root
 	}
 	return realDir(dir)
+}
+
+// RuleRoots are the ways the folder a task runs in is known to a rule's
+// repo pattern: RuleRoot (its real path) and, when dir was reached
+// through a symlink, the same folder by the path that was used. A rule
+// for ~/clients/* holds in ~/clients/acme whether acme is a folder or a
+// link to one.
+func RuleRoots(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	out := []string{RuleRoot(dir)}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return out
+	}
+	as := abs
+	for d := abs; ; d = filepath.Dir(d) {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			as = d
+			break
+		}
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	if as != out[0] {
+		out = append(out, as)
+	}
+	return out
 }
 
 // repoRules reads route.rules from a project's file. A rule that is not
@@ -359,8 +454,27 @@ func errNoRule(name string) error {
 	return fmt.Errorf("config.toml has no [[route.rule]] called %q (afk rules lists them)", name)
 }
 
+// missingRule is the error for a rule AFK was asked to change and found
+// no [[route.rule]] block for: nil when config.toml has no such rule at
+// all, and an error that says how to change it when the rule is there in
+// another form (route.rule = [{...}]), which AFK reads and can't edit in
+// place.
+func missingRule(path string, doc []byte, name string) error {
+	f, err := Parse(path, doc)
+	if err != nil {
+		return nil
+	}
+	for _, ru := range f.Config.Route.Rules {
+		if ru.Name == name {
+			return fmt.Errorf("the rule %q is in config.toml as an inline list (route.rule = [...]), which AFK can't change in place; edit it with afk config edit, or rewrite it as a [[route.rule]] block", name)
+		}
+	}
+	return nil
+}
+
 // RemoveRule takes a rule out of config.toml, with the comment lines
-// right above it. It reports whether the rule was there.
+// right above it. What follows the rule's last key stays, comments
+// included. It reports whether the rule was there.
 func RemoveRule(paths Paths, name string) (bool, error) {
 	removed := false
 	err := editRules(paths, func(doc []byte) ([]byte, error) {
@@ -373,22 +487,29 @@ func RemoveRule(paths Paths, name string) (bool, error) {
 				continue
 			}
 			removed = true
-			out := splice(doc, b.from, b.to, "")
-			for bytes.Contains(out, []byte("\n\n\n")) {
-				out = bytes.ReplaceAll(out, []byte("\n\n\n"), []byte("\n\n"))
+			before, after := doc[:b.from], doc[b.lastEnd:]
+			// One blank line is enough where the rule was; the blank
+			// lines anywhere else in the file are not AFK's to change.
+			for len(after) > 0 && after[0] == '\n' && (len(before) == 0 || bytes.HasSuffix(before, []byte("\n\n"))) {
+				after = after[1:]
 			}
-			return out, nil
+			if len(after) == 0 {
+				for bytes.HasSuffix(before, []byte("\n\n")) {
+					before = before[:len(before)-1]
+				}
+			}
+			return append(append([]byte(nil), before...), after...), nil
 		}
-		return doc, nil
+		return doc, missingRule(paths.Config, doc, name)
 	})
 	return removed && err == nil, err
 }
 
-// SetRuleField changes one field of a rule in config.toml: name, task,
-// repo, use or never. An empty value takes the field out (a name can't be
-// empty). Lists are separated by commas.
-func SetRuleField(paths Paths, name, field, value string) error {
-	var lit string
+// RuleField is one field of a rule and the value to give it.
+type RuleField struct{ Field, Value string }
+
+// ruleLiteral is a field's value as TOML ("" takes the field out).
+func ruleLiteral(field, value string) (string, error) {
 	switch field {
 	case "task", "use", "never":
 		var items []string
@@ -398,41 +519,81 @@ func SetRuleField(paths Paths, name, field, value string) error {
 			}
 		}
 		if len(items) > 0 {
-			lit = quoteList(items)
+			return quoteList(items), nil
 		}
+		return "", nil
 	case "repo":
 		if v := strings.TrimSpace(value); v != "" {
-			lit = quote(v)
+			return quote(v), nil
 		}
+		return "", nil
 	case "name":
 		v := strings.TrimSpace(value)
 		if v == "" {
-			return fmt.Errorf("a rule needs a name")
+			return "", fmt.Errorf("a rule needs a name")
 		}
-		lit = quote(v)
-	default:
-		return fmt.Errorf("a rule has name, task, repo, use and never; not %s", field)
+		return quote(v), nil
+	}
+	return "", fmt.Errorf("a rule has name, task, repo, use and never; not %s", field)
+}
+
+// SetRuleField changes one field of a rule in config.toml: name, task,
+// repo, use or never. An empty value takes the field out (a name can't be
+// empty). Lists are separated by commas.
+func SetRuleField(paths Paths, name, field, value string) error {
+	return SetRuleFields(paths, name, []RuleField{{field, value}})
+}
+
+// SetRuleFields changes several fields of one rule in a single write:
+// either every change is made or, when any of them is refused, none is.
+// A new name is given last, whatever order the fields come in.
+func SetRuleFields(paths Paths, name string, fields []RuleField) error {
+	type change struct{ field, lit string }
+	var changes []change
+	var rename *change
+	for _, f := range fields {
+		lit, err := ruleLiteral(f.Field, f.Value)
+		if err != nil {
+			return err
+		}
+		if f.Field == "name" {
+			rename = &change{f.Field, lit}
+			continue
+		}
+		changes = append(changes, change{f.Field, lit})
+	}
+	if rename != nil {
+		changes = append(changes, *rename)
 	}
 	return editRules(paths, func(doc []byte) ([]byte, error) {
-		blocks, err := ruleBlocks(doc)
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range blocks {
-			if b.name != name {
-				continue
+		for _, ch := range changes {
+			blocks, err := ruleBlocks(doc)
+			if err != nil {
+				return nil, err
 			}
-			k, has := b.keys[field]
+			var b *ruleBlock
+			for i := range blocks {
+				if blocks[i].name == name {
+					b = &blocks[i]
+					break
+				}
+			}
+			if b == nil {
+				if err := missingRule(paths.Config, doc, name); err != nil {
+					return nil, err
+				}
+				return nil, errNoRule(name)
+			}
+			k, has := b.keys[ch.field]
 			switch {
-			case has && lit == "":
-				return splice(doc, lineStart(doc, k.valStart), k.lineEnd, ""), nil
+			case has && ch.lit == "":
+				doc = splice(doc, lineStart(doc, k.valStart), k.lineEnd, "")
 			case has:
-				return splice(doc, k.valStart, k.valEnd, lit), nil
-			case lit == "":
-				return doc, nil
+				doc = splice(doc, k.valStart, k.valEnd, ch.lit)
+			case ch.lit != "":
+				doc = insertLine(doc, b.lastEnd, ch.field+" = "+ch.lit)
 			}
-			return insertLine(doc, b.lastEnd, field+" = "+lit), nil
 		}
-		return nil, errNoRule(name)
+		return doc, nil
 	})
 }

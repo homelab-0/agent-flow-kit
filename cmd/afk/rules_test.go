@@ -240,3 +240,58 @@ func TestExplainTextNamesTheRulesThatApplied(t *testing.T) {
 		t.Errorf("a rule that didn't apply is in the explain text:\n%s", got)
 	}
 }
+
+// afk rules set with several flags writes them all or none.
+func TestRulesSetIsOneChange(t *testing.T) {
+	c := panelCore(t)
+	if rc, _, errOut := runRules(t, c, "add", "paid", "--never", "free"); rc != 0 {
+		t.Fatal(errOut)
+	}
+	cfg := config.PathsFor(c.Home, c.Getenv).Config
+	before, _ := os.ReadFile(cfg)
+	for _, bad := range [][]string{
+		{"set", "paid", "--task", "security", "--never", "Free Tier"},
+		{"set", "paid", "--use", "claude", "--repo", "~/work/["},
+		{"set", "paid", "--never", "free,local", "--name", " "},
+	} {
+		if rc, _, errOut := runRules(t, c, bad...); rc == 0 || errOut == "" {
+			t.Errorf("afk rules %v: rc %d, stderr %q", bad, rc, errOut)
+		}
+		if b, _ := os.ReadFile(cfg); string(b) != string(before) {
+			t.Fatalf("afk rules %v was refused and still changed config.toml:\n%s", bad, b)
+		}
+	}
+}
+
+func TestRulesInAProjectSubfolderAndInlineRules(t *testing.T) {
+	c := panelCore(t)
+	repo := filepath.Join(c.Home, "repos", "app")
+	sub := filepath.Join(repo, "cmd", "tool")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), sub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"no free tiers here","never":["free"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.Cwd = sub
+	if rc, out, _ := runRules(t, c); rc != 0 || !strings.Contains(out, "From this project (.afk/config.json):\nno free tiers here\n") {
+		t.Errorf("list in a subfolder: rc %d\n%s", rc, out)
+	}
+	// A rule written as an inline list is listed, and remove says why it
+	// can't take it out.
+	cfg := config.PathsFor(c.Home, c.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n\n[route]\nrule = [{ name = \"inline\", never = [\"local\"] }]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, _ := runRules(t, c); rc != 0 || !strings.HasPrefix(out, "inline\n    never local\n") {
+		t.Fatalf("list: rc %d\n%s", rc, out)
+	}
+	if rc, _, errOut := runRules(t, c, "remove", "inline"); rc != 1 || !strings.Contains(errOut, "afk config edit") || strings.Contains(errOut, "no rule called") {
+		t.Errorf("remove of an inline rule: rc %d %q", rc, errOut)
+	}
+}

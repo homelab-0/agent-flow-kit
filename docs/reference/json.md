@@ -35,7 +35,7 @@ Fields AFK can't know are `null`, never zero.
 
 `instructions` says whether the project's [instructions](../guides/instructions.md) reach each installed CLI: `source` (`AGENTS.md` when the project has one), `warn` (the `instructions.warn` setting) and `harnesses`, each with `harness`, `state`, `reads`, `note`, and for a CLI that would start without them a `fix` (`sync`, `link` or `adopt`), the `file` it is about and the `warning` AFK shows.
 
-`rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. It is empty when there are none.
+`rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. The key is absent when there are no rules.
 
 Version 2 drops the routes' `role` and `memory_mode` fields that version 1 had. Version 1 is no longer read or written.
 

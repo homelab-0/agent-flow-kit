@@ -125,7 +125,9 @@ afk rules remove "security work goes to Claude"
 A rule has two conditions, both optional. A rule with neither always applies.
 
 - `task`: the kinds of task it is for (`coding`, `quick`, `complex`, `review`, `architecture`, `webdev`, `research`, `security`).
-- `repo`: a path pattern for the git repository the task runs in (the folder itself outside a repository). `~` is your home directory, `*` matches within one folder name, and `**` matches any depth, so `~/work/acme/**` covers `~/work/acme` and everything under it.
+- `repo`: a path pattern for the git repository the task runs in (the folder itself outside a repository). `~` is your home directory, `*` and `?` match within one folder name, `[ab]` matches one of the letters in the brackets, and `**` matches any depth, so `~/work/acme/**` covers `~/work/acme` and everything under it. Write `\[` for a bracket that is part of a folder's name (`\\[` when you type it into config.toml yourself, inside double quotes). A pattern AFK can't read is refused when you save it.
+
+A `repo` pattern matches the repository by its real path and by the path you reached it through, so a rule for `~/clients/*` holds in `~/clients/acme` whether `acme` is a folder or a symlink to one, and whichever of the two paths you `cd` into. AFK looks up the folders a `*` or `?` covers to find the ones that are symlinks; it doesn't walk what `**` covers, so put the `**` after the folder that is a link. On macOS and Windows, where `~/Work/Acme` and `~/work/acme` are the same folder, the pattern matches without regard to case. On Linux it doesn't.
 
 And two effects:
 
@@ -150,8 +152,10 @@ What a rule can and can't do:
 
 - **Rules only narrow.** They are applied after everything in [who may take the work](#3-who-may-take-the-work), so a rule never brings back a route that was set aside, and `use = ["metered"]` doesn't switch on metered models.
 - **AFK never sets a rule aside.** When the rules leave no route, AFK says which rule did it and starts nothing (exit code 4). Failover after a failed run obeys the rules too.
-- **A pin obeys them.** `--harness` with `--model` skips the scoring, not your rules.
-- **A project can add its own**, in its `.afk/config.json`, and those can only narrow too. This is how a repository says where its code may not go. See [what a project can set](../reference/configuration.md#what-a-project-can-set).
+- **A pin obeys them.** `--harness` with `--model` skips the scoring, not your rules. A pinned route is checked as the same thing the router would have offered: a free model is `free`, a model the catalog doesn't list is still on its CLI's own plan, and a CLI signed in with an API key is `metered`. When AFK can't tell what a pinned route would cost (a model no list covers on a CLI with no plan of its own, such as Pi), a rule that names a plan, `plan`, `free` or `metered` stops it, and the message says AFK couldn't tell. A rule that names the CLI itself still decides it.
+- **A CLI signed in with an API key is `metered`**, not `plan`: `never = ["metered"]` keeps Codex out while it bills an API key, and `use = ["plan"]` does too.
+- **`--repo` adds rules, it never removes one.** The CLI starts in the folder you are in, so that folder's rules hold (its `repo` rules and its own project's) along with those of the project `--repo` names.
+- **A project can add its own**, in its `.afk/config.json`, and those can only narrow too. This is how a repository says where its code may not go. They hold in every folder of the repository, not only at its root. See [what a project can set](../reference/configuration.md#what-a-project-can-set).
 
 `--explain` and the Why panel (`?` on the route card) list each rule that applied and how many usable routes it removed. `afk rules test` shows the same for any prompt, along with the rules that didn't apply and why:
 
