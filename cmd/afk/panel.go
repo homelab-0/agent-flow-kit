@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,6 +42,47 @@ type panelSource struct {
 	// repo is the project routing uses (--repo); "" is the current
 	// directory.
 	repo string
+	// shown is what each instructions row said it would do when the Config
+	// tab last drew it. A yes is a yes to that, and to nothing else.
+	shown *shownPlans
+}
+
+// shownPlans keeps the fingerprint of the plan behind each row.
+type shownPlans struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+func (p *shownPlans) set(key string, plan []instructions.Action) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.m == nil {
+		p.m = map[string]string{}
+	}
+	p.m[key] = instructions.Fingerprint(plan)
+}
+
+func (p *shownPlans) clear() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.m = nil
+}
+
+// same reports whether plan is the one the row showed.
+func (p *shownPlans) same(key string, plan []instructions.Action) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fp, ok := p.m[key]
+	return ok && fp == instructions.Fingerprint(plan)
 }
 
 func (s panelSource) getenv(k string) string {
@@ -51,7 +93,7 @@ func (s panelSource) getenv(k string) string {
 }
 
 func newPanelSource(c *core.Core, repo string) panelSource {
-	return panelSource{c: c, repo: repo, discover: func(ctx context.Context) harness.Report {
+	return panelSource{c: c, repo: repo, shown: &shownPlans{}, discover: func(ctx context.Context) harness.Report {
 		return harness.Discover(ctx, c.Harness, harness.Options{})
 	}}
 }
@@ -887,6 +929,7 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 	root := s.instructionsRoot()
 	readers := s.c.InstructionReaders(ctx)
 	st := instructions.Scan(root, readers)
+	s.shown.clear()
 	switch {
 	case st.Source != "":
 		add(instrProject, st.Source+" in "+root)
@@ -909,6 +952,7 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 		}
 		add(instrSync, "↵ writes "+plan[0].Path)
 		edit[instrSync] = tui.ConfigEdit{Action: "write", Confirm: "AFK writes " + strings.Join(what, "; ") + ". No file you wrote is changed."}
+		s.shown.set(instrSync, plan)
 	}
 	seen := map[string]bool{}
 	for _, r := range st.Rows {
@@ -921,9 +965,12 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 				k := instrLink + r.File + ")"
 				add(k, "↵ adds a line that includes "+instructions.Source)
 				edit[k] = tui.ConfigEdit{Action: "add the line", Confirm: "You wrote " + r.File + ", so AFK asks first. " + r.File + " " + plan[0].Note + "; the rest of it stays as it is."}
+				s.shown.set(k, plan)
 			}
 		}
-		if plan, err := instructions.PlanAdopt(root, r.File, readers, true); err == nil && len(plan) > 0 {
+		// The Config tab never replaces a source that says something else:
+		// that takes afk instructions adopt <file> --replace, typed out.
+		if plan, err := instructions.PlanAdopt(root, r.File, readers, false); err == nil && len(plan) > 0 {
 			var what []string
 			for _, a := range plan {
 				if a.Kind == "source" {
@@ -935,28 +982,40 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 			k := instrAdopt + r.File + ")"
 			add(k, "↵ makes it the source")
 			edit[k] = tui.ConfigEdit{Action: "make it the source", Confirm: "You wrote " + r.File + ", so AFK asks first. " + strings.Join(what, ", and ") + "."}
+			s.shown.set(k, plan)
 		}
 	}
 }
 
-// instructionDo runs one of the instruction rows' actions.
+// instructionDo runs one of the instruction rows' actions: the plan the
+// row showed, and nothing else. When the project's files changed since
+// the row was drawn the plan is another one, and nothing is written.
 func (s panelSource) instructionDo(ctx context.Context, key string) (string, bool, error) {
 	root := s.instructionsRoot()
-	readers := s.c.InstructionReaders(ctx)
 	var plan []instructions.Action
 	var err error
+	var readers []instructions.Reader
 	switch {
 	case key == instrSync:
+		readers = s.c.InstructionReaders(ctx)
 		plan, err = instructions.Plan(root, readers)
 	case strings.HasPrefix(key, instrLink):
+		readers = s.c.InstructionReaders(ctx)
 		plan, err = instructions.PlanLink(root, strings.TrimSuffix(strings.TrimPrefix(key, instrLink), ")"), readers)
 	case strings.HasPrefix(key, instrAdopt):
-		plan, err = instructions.PlanAdopt(root, strings.TrimSuffix(strings.TrimPrefix(key, instrAdopt), ")"), readers, true)
+		readers = s.c.InstructionReaders(ctx)
+		plan, err = instructions.PlanAdopt(root, strings.TrimSuffix(strings.TrimPrefix(key, instrAdopt), ")"), readers, false)
 	default:
 		return "", false, nil
 	}
+	if errors.Is(err, instructions.ErrDiffers) {
+		return "", true, fmt.Errorf("this project now has an %s that says something else; nothing was changed. Open the Config tab again to see what can be done", instructions.Source)
+	}
 	if err != nil {
 		return "", true, err
+	}
+	if !s.shown.same(key, plan) {
+		return "", true, errors.New("this project's instruction files changed since this row was shown; nothing was changed. Open the Config tab again to see what it would do now")
 	}
 	done, err := instructions.Apply(root, plan)
 	if err != nil {

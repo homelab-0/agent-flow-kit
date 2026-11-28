@@ -94,7 +94,7 @@ When nothing qualifies there is no route document: afk exits with code 4 and say
 | `cwd` | where to start it |
 | `mode`, `mode_note` | the permission mode the CLI runs in, and why when it is stricter than the one asked for |
 | `config_note` | for a one-shot run (or one without a terminal) outside a trusted repository: what happens to the settings that directory carries |
-| `instructions_note` | set when the CLI would start without the [project's instructions](../guides/instructions.md), with what fixes it; absent otherwise and when `instructions.warn` is off |
+| `instructions_note` | set when the CLI would start without the [project's instructions](../guides/instructions.md), with what fixes it; absent otherwise and when `instructions.warn` is off. `afk -p` prints it on stderr before the CLI starts |
 | `answer` | print mode only: `{"format":"json","file":null}` (the answer is on stdout) or, for Codex, `{"format":"text-file","file":"<path>"}` |
 
 A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`. See [scripting](../guides/scripting.md#applying-a-plan) for how to apply one.
@@ -128,7 +128,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 }
 ```
 
-`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against.
+`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`, `stale` when it is AFK's copy of an older `AGENTS.md`, and `personal` for a personal or override file (`CLAUDE.local.md`, `AGENTS.override.md`), which is never the `file` of a fix. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against.
 
 `afk instructions sync --json` prints `afk-instructions-sync/1`: `root`, `dry_run`, `done` (each file written, with `kind`, `path`, `for` and `note`) and the `harnesses` rows afterwards.
 

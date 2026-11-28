@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -138,5 +139,113 @@ func TestTheRoutableCLIsSayWhatTheyRead(t *testing.T) {
 		if !ok || !m.Instructions.Known() || m.Instructions.Checked == "" {
 			t.Errorf("%s: its manifest has no instructions table (or no checked note)", h)
 		}
+	}
+}
+
+// Asking a CLI for its version takes a moment, so the answer is kept: for
+// a day, because a version manager's shim stays the same file while the
+// CLI behind it changes, and for ten minutes when the CLI wouldn't say.
+func TestTheVersionIsAskedOnceADay(t *testing.T) {
+	c, _ := instrCore(t, "2.1.200", map[string]string{"AGENTS.md": "# Rules\n"})
+	now := time.Unix(1764158400, 0)
+	c.Now = func() time.Time { return now }
+	asked, answer := 0, "2.1.200"
+	old := askVersion
+	askVersion = func(context.Context, string) string { asked++; return answer }
+	t.Cleanup(func() { askVersion = old })
+	ctx := context.Background()
+	version := func() string {
+		t.Helper()
+		for _, r := range c.InstructionReaders(ctx) {
+			if r.Harness == "claude" {
+				return r.Version
+			}
+		}
+		t.Fatal("no claude")
+		return ""
+	}
+	for i := 0; i < 3; i++ {
+		if v := version(); v != "2.1.200" {
+			t.Fatalf("version %q", v)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("asked %d times in one day", asked)
+	}
+	// The next day it is asked again: the same file may be another CLI.
+	now = now.Add(25 * time.Hour)
+	answer = "2.1.332"
+	if v := version(); v != "2.1.332" || asked != 2 {
+		t.Fatalf("a day later: %q, asked %d times", v, asked)
+	}
+	// A clock that went back doesn't make an answer last for ever.
+	now = now.Add(-48 * time.Hour)
+	if version(); asked != 3 {
+		t.Fatalf("with the clock set back: asked %d times", asked)
+	}
+	// A CLI that won't say is asked again after ten minutes, not on every
+	// run, and is taken not to read AGENTS.md meanwhile.
+	bin := filepath.Join(c.Harness.BinDir, "claude")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 1 # another build\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	answer, asked = "", 0
+	for i := 0; i < 3; i++ {
+		if v := version(); v != "" {
+			t.Fatalf("version %q", v)
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("a CLI that won't say was asked %d times", asked)
+	}
+	if r, _ := c.Instructions(ctx, "").Row("claude"); r.State != instructions.Missing || r.Fix != instructions.FixSync || !strings.Contains(r.Note, "AFK couldn't tell which version this is") {
+		t.Errorf("row %+v", r)
+	}
+	now = now.Add(11 * time.Minute)
+	answer = "2.1.332"
+	if v := version(); v != "2.1.332" || asked != 2 {
+		t.Fatalf("eleven minutes later: %q, asked %d times", v, asked)
+	}
+	// A kept file that holds nothing usable is started again.
+	for _, text := range []string{"null", "[]", "{not json", ""} {
+		if err := os.WriteFile(c.cliVersionsPath(), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v := version(); v != "2.1.332" {
+			t.Errorf("after %q in the file: %q", text, v)
+		}
+		if b, _ := os.ReadFile(c.cliVersionsPath()); !strings.Contains(string(b), `"version":"2.1.332"`) {
+			t.Errorf("after %q in the file it holds %s", text, b)
+		}
+	}
+}
+
+// afk -p says a CLI starts without the project's instructions before it
+// starts, not after it has done the work.
+func TestPrintWarnsBeforeTheCLIStarts(t *testing.T) {
+	c, _ := instrCore(t, "2.1.332", map[string]string{"CLAUDE.md": "# Rules\n"})
+	var events []string
+	c.Installed = func(string) bool { return true }
+	c.Headless = func(_ context.Context, argv, _ []string, _ string) ([]byte, []byte, int) {
+		events = append(events, "run "+filepath.Base(argv[0]))
+		return []byte("done\n"), nil, 0
+	}
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Harness: "codex"}}, func(s string) { events = append(events, s) })
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	const want = "afk: note: codex would start without this project's instructions"
+	said, at, ran := 0, -1, -1
+	for i, e := range events {
+		if strings.HasPrefix(e, want) {
+			said++
+			at = i
+		}
+		if e == "run codex" {
+			ran = i
+		}
+	}
+	if said != 1 || ran < 0 || at > ran {
+		t.Errorf("events: %q", events)
 	}
 }

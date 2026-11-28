@@ -81,8 +81,14 @@ func TestAProjectWithOnlyAgentsMD(t *testing.T) {
 	if row, _ := old.Row("claude"); !strings.Contains(row.Note, "before version 2.1.277 (this is 2.1.200)") {
 		t.Errorf("note %q", row.Note)
 	}
-	// A version AFK couldn't read is not held against it.
-	wantStates(t, Scan(root, readers("")), map[string]string{"claude": OK})
+	// One AFK couldn't ask is taken not to read it: an install before
+	// 2.1.277 would start with nothing, and the pointer costs a newer one
+	// nothing.
+	unknown := Scan(root, readers(""))
+	wantStates(t, unknown, map[string]string{"claude": Missing + " sync CLAUDE.md"})
+	if row, _ := unknown.Row("claude"); !strings.Contains(row.Note, "AFK couldn't tell which version this is") {
+		t.Errorf("note %q", row.Note)
+	}
 }
 
 func TestAHandWrittenClaudeMDShadowsTheSource(t *testing.T) {
@@ -185,7 +191,7 @@ func TestSyncWritesOnlyWhatIsMissingAndNeverOverwrites(t *testing.T) {
 		t.Errorf("a hand-written file changed: %q", b)
 	}
 	gem, _ := os.ReadFile(filepath.Join(root, "GEMINI.md"))
-	if !strings.HasPrefix(string(gem), "<!-- afk:instructions pointer to AGENTS.md. AFK wrote this file") || !strings.HasSuffix(string(gem), "-->\n@AGENTS.md\n") {
+	if !strings.HasPrefix(string(gem), "<!-- afk:instructions pointer to AGENTS.md sha256:") || !strings.Contains(string(gem), ". AFK wrote this file") || !strings.HasSuffix(string(gem), "-->\n@AGENTS.md\n") {
 		t.Errorf("pointer:\n%s", gem)
 	}
 	cp, _ := os.ReadFile(filepath.Join(root, "COPYCAT.md"))
@@ -197,7 +203,7 @@ func TestSyncWritesOnlyWhatIsMissingAndNeverOverwrites(t *testing.T) {
 	if row, _ := st.Row("copycat"); row.Via != "COPYCAT.md" || !strings.Contains(row.Note, "AFK's copy") {
 		t.Errorf("row %+v", row)
 	}
-	if !WrittenByAFK(root, "GEMINI.md", rs) || WrittenByAFK(root, "CLAUDE.md", rs) {
+	if !WrittenByAFK(root, "GEMINI.md") || WrittenByAFK(root, "CLAUDE.md") {
 		t.Error("who wrote which file is wrong")
 	}
 	// Nothing more to do.
@@ -282,7 +288,7 @@ func TestAdopt(t *testing.T) {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	// What can't be adopted.
-	root = project(t, map[string]string{"AGENTS.md": "# Rules\n", "README.md": "hi\n", "GEMINI.md": pointer("@{path}")})
+	root = project(t, map[string]string{"AGENTS.md": "# Rules\n", "README.md": "hi\n", "GEMINI.md": pointer("GEMINI.md", "@{path}")})
 	for _, f := range []string{"AGENTS.md", "README.md", "../outside.md", "NOPE.md", "GEMINI.md"} {
 		if plan, err := PlanAdopt(root, f, rs, true); err == nil {
 			t.Errorf("adopt %s planned %+v", f, plan)
@@ -308,9 +314,10 @@ func TestLink(t *testing.T) {
 	if plan, err := PlanLink(root, "CLAUDE.md", rs); err != nil || len(plan) != 0 {
 		t.Errorf("%+v %v", plan, err)
 	}
-	// GEMINI.md is read by two CLIs with two include forms: both lines.
+	// GEMINI.md is read by two CLIs. Antigravity reads AGENTS.md itself,
+	// so only Gemini CLI needs the line, in its own form.
 	plan, err = PlanLink(root, "GEMINI.md", rs)
-	if err != nil || len(plan) != 1 || !strings.HasPrefix(plan[0].content, "@[AGENTS.md](AGENTS.md)\n@AGENTS.md\n\n# Gemini\n") {
+	if err != nil || len(plan) != 1 || plan[0].content != "@AGENTS.md\n\n# Gemini\n" || strings.Join(plan[0].For, ",") != "gemini" {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	// What can't be linked.
@@ -328,7 +335,11 @@ func TestVersionLess(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
 		want bool
-	}{{"2.1.200", "2.1.277", true}, {"2.1.277", "2.1.277", false}, {"2.2", "2.1.277", false}, {"2.1", "2.1.1", true}, {"v1.9.0", "1.10.0", true}} {
+	}{{"2.1.200", "2.1.277", true}, {"2.1.277", "2.1.277", false}, {"2.2", "2.1.277", false}, {"2.1", "2.1.1", true}, {"v1.9.0", "1.10.0", true},
+		// A suffix doesn't make a version older than a lower number, and
+		// a pre-release comes before its release.
+		{"2.1.300-beta.1", "2.1.277", false}, {"2.1.300-nightly", "2.1.277", false}, {"2.2.0-beta.1", "2.1.277", false},
+		{"2.1.277-rc.1", "2.1.277", true}, {"2.1.277", "2.1.277-rc.1", false}, {"2.1.277+build5", "2.1.277", false}} {
 		if got := versionLess(c.a, c.b); got != c.want {
 			t.Errorf("versionLess(%s, %s) = %v", c.a, c.b, got)
 		}

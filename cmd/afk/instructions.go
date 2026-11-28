@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,15 +35,20 @@ const instructionsUsage = `afk instructions — one set of project instructions 
 
   afk instructions adopt <file> [--replace] [-y] [--dry-run]
       make a file you wrote the source: its text becomes AGENTS.md and
-      the file becomes a pointer to it. --replace is needed when the
-      project already has an AGENTS.md that says something else.
+      the file becomes a pointer to it (a copy where a CLI that needs it
+      can't include a file, a one-line note where no CLI needs it).
+      --replace is needed when the project already has an AGENTS.md that
+      says something else.
 
 AGENTS.md at the root of the repository is the source. What each CLI
 reads comes from its own documentation, kept in its manifest; where the
 manifest doesn't say, AFK shows "unknown" and warns about nothing.
 
 link and adopt change a file you wrote, so they show what they will do
-and ask first (-y answers yes). Files AFK writes say so on their first
+and ask first (-y answers yes). Nothing is written when a file changed
+while AFK was asking. Personal files (CLAUDE.local.md,
+AGENTS.override.md) and links to other files are left as they are, and
+AFK writes only inside the project. Files AFK writes say so on their first
 line and are listed in .git/info/exclude, unless instructions.commit is
 on. --repo <dir> picks another project.
 `
@@ -249,33 +255,37 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
-// instrExclude keeps .git/info/exclude in step with the files sync just
-// wrote for a CLI: each new one is listed there, unless git already
-// tracks it. With instructions.commit on nothing is listed, and AFK's
-// files that were are taken out. A file you wrote, or one that took the
-// place of yours (adopt), is never listed.
+// instrExclude keeps .git/info/exclude in step with the files AFK wrote
+// for a CLI: each new one is listed there, unless git already tracks it.
+// A file that is no longer AFK's (someone edited it, or put their own in
+// its place) is taken off the list, and with instructions.commit on so is
+// every one of them. A file you wrote, or one that took the place of
+// yours (adopt), is never listed.
 func instrExclude(c *core.Core, root string, readers []instructions.Reader, wrote []instructions.Action) error {
 	commit := false
 	if s, err := c.LoadSettings(root); err == nil {
 		commit = s.InstructionsCommit
 	}
 	var add, drop []string
-	if commit {
-		seen := map[string]bool{}
-		for _, r := range readers {
-			if w := r.Writes; w != "" && !seen[w] && instructions.WrittenByAFK(root, w, readers) {
-				seen[w] = true
-				drop = append(drop, "/"+w)
+	for _, n := range instructions.Names(readers) {
+		if n == instructions.Source {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(n))); err != nil {
+			continue
+		}
+		if commit || !instructions.WrittenByAFK(root, n) {
+			drop = append(drop, "/"+n)
+		}
+	}
+	if !commit {
+		for _, a := range wrote {
+			if a.Kind == "write" && !gitTracked(root, a.Path) {
+				add = append(add, "/"+a.Path)
 			}
 		}
-		return gitExclude(root, nil, drop)
 	}
-	for _, a := range wrote {
-		if a.Kind == "write" && !gitTracked(root, a.Path) {
-			add = append(add, "/"+a.Path)
-		}
-	}
-	return gitExclude(root, add, nil)
+	return gitExclude(root, add, drop)
 }
 
 // gitTracked reports whether git already tracks a file (false outside a
@@ -313,8 +323,13 @@ func instructionsText(st instructions.Status) string {
 		var fs []string
 		for _, f := range st.Files {
 			who := map[string]string{"you": "yours", "afk": "AFK's", "afk, edited": "AFK's, edited since"}[f.By]
-			if f.Path == st.Source {
+			switch {
+			case f.Path == st.Source:
 				who = "the source"
+			case f.Personal:
+				who += ", personal"
+			case f.Stale:
+				who += ", out of date"
 			}
 			fs = append(fs, f.Path+" ("+who+")")
 		}

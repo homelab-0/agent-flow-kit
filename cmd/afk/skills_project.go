@@ -177,8 +177,10 @@ func (p *projectSkills) exclude(done []skills.Action) error {
 }
 
 // gitExclude adds patterns to the repository's .git/info/exclude, under
-// AFK's mark, and takes others out. Nothing happens outside a git
-// repository.
+// AFK's mark, and takes others out. Only AFK's own lines are ever taken
+// out: the ones under its mark, up to the next blank line or comment. A
+// line with the same text that someone put elsewhere in the file is
+// theirs. Nothing happens outside a git repository.
 func gitExclude(root string, add, drop []string) error {
 	if len(add) == 0 && len(drop) == 0 {
 		return nil
@@ -195,43 +197,69 @@ func gitExclude(root string, add, drop []string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	if len(b) == 0 {
-		lines = nil
+	text, changed := excludeEdit(string(b), add, drop)
+	if !changed {
+		return nil
 	}
-	has := map[string]bool{}
-	for _, l := range lines {
-		has[l] = true
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return statefile.WriteFile(file, []byte(text))
+}
+
+// excludeEdit is gitExclude's change to the file's text.
+func excludeEdit(text string, add, drop []string) (string, bool) {
+	var lines []string
+	if strings.TrimRight(text, "\n") != "" {
+		lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+	}
+	// AFK's lines: from its mark to the next blank line or comment.
+	from, to := -1, -1
+	for i, l := range lines {
+		if t := strings.TrimRight(l, "\r"); t == excludeMark || t == oldExcludeMark {
+			from, to = i+1, i+1
+			for to < len(lines) && strings.TrimSpace(lines[to]) != "" && !strings.HasPrefix(strings.TrimSpace(lines[to]), "#") {
+				to++
+			}
+			break
+		}
 	}
 	gone := map[string]bool{}
 	for _, d := range drop {
 		gone[d] = true
 	}
-	var keep, fresh []string
-	for _, l := range lines {
-		if !gone[l] {
-			keep = append(keep, l)
+	has := map[string]bool{}
+	var own []string
+	changed := false
+	if from >= 0 {
+		for _, l := range lines[from:to] {
+			if gone[strings.TrimRight(l, "\r")] {
+				changed = true
+				continue
+			}
+			own = append(own, l)
+			has[strings.TrimRight(l, "\r")] = true
 		}
 	}
 	for _, a := range add {
 		if !has[a] {
-			fresh = append(fresh, a)
+			own = append(own, a)
 			has[a] = true
+			changed = true
 		}
 	}
-	if len(fresh) == 0 && len(keep) == len(lines) {
-		return nil
+	if !changed {
+		return text, false
 	}
-	if len(fresh) > 0 {
-		if !has[excludeMark] && !has[oldExcludeMark] {
-			keep = append(keep, excludeMark)
-		}
-		keep = append(keep, fresh...)
+	var out []string
+	if from >= 0 {
+		out = append(out, lines[:from]...)
+		out = append(out, own...)
+		out = append(out, lines[to:]...)
+	} else {
+		out = append(append(append(out, lines...), excludeMark), own...)
 	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	return statefile.WriteFile(file, []byte(strings.Join(keep, "\n")+"\n"))
+	return strings.Join(out, "\n") + "\n", true
 }
 
 // noteUndecided says which project skills still wait for a scope.
