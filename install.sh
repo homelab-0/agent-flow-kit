@@ -44,16 +44,24 @@ fetch() {
 	esac
 }
 
+# sha256_of FILE prints the file's SHA-256, and fails when no tool gives
+# one. The file goes in on stdin: given a name with a backslash in it,
+# sha256sum and shasum print the hash with a backslash in front.
 sha256_of() {
 	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$1" | awk '{print $1}'
+		hash=$(sha256sum <"$1" | awk '{print $1}')
 	elif command -v shasum >/dev/null 2>&1; then
-		shasum -a 256 "$1" | awk '{print $1}'
+		hash=$(shasum -a 256 <"$1" | awk '{print $1}')
 	elif command -v openssl >/dev/null 2>&1; then
-		openssl dgst -sha256 "$1" | awk '{print $NF}'
+		hash=$(openssl dgst -sha256 <"$1" | awk '{print $NF}')
 	else
 		return 1
 	fi
+	case "$hash" in
+	*[!0-9a-f]* | "") return 1 ;;
+	esac
+	[ "${#hash}" -eq 64 ] || return 1
+	printf '%s\n' "$hash"
 }
 
 # updates_itself VERSION says whether that release's "afk update" knows
@@ -110,8 +118,11 @@ main() {
 	from="$base/releases/download/v$version"
 
 	tmp=$(mktemp -d "${TMPDIR:-/tmp}/afk-install.XXXXXX") || fail "couldn't make a temporary folder"
-	trap 'rm -rf "$tmp"' EXIT
-	trap 'rm -rf "$tmp"; exit 130' INT TERM
+	# new is the copy being written beside the target ("" when there is
+	# none): whatever stops the script, it is not left behind.
+	new=""
+	trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"' EXIT
+	trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"; exit 130' INT TERM HUP PIPE
 
 	say "Downloading afk $version for $os/$arch"
 	fetch "$from/$sums" "$tmp/$sums" || {
@@ -120,11 +131,15 @@ main() {
 		[ "$newest" = no ] || fail "couldn't download $sums from $from. If afk $version was released in the last few minutes its files may not be up yet: try again shortly, or set AFK_VERSION to the release before it"
 		fail "couldn't download $sums from $from"
 	}
-	fetch "$from/$archive" "$tmp/$archive" || fail "couldn't download $archive from $from"
+	fetch "$from/$archive" "$tmp/$archive" || {
+		# The release's files go up one at a time.
+		[ "$newest" = no ] || fail "couldn't download $archive from $from. If afk $version was released in the last few minutes its files may not all be up yet: try again shortly, or set AFK_VERSION to the release before it"
+		fail "couldn't download $archive from $from"
+	}
 
 	want=$(awk -v name="$archive" '$2 == name || $2 == "*" name {print $1; exit}' "$tmp/$sums")
 	[ -n "$want" ] || fail "$sums doesn't list $archive"
-	got=$(sha256_of "$tmp/$archive") || fail "no sha256sum, shasum or openssl to check the download with, so nothing was installed"
+	got=$(sha256_of "$tmp/$archive") || fail "no sha256sum, shasum or openssl that gives a SHA-256 to check the download with, so nothing was installed"
 	[ "$got" = "$want" ] || fail "$archive doesn't match its SHA-256 in $sums, so nothing was installed"
 	say "Checked $archive against $sums (SHA-256)"
 
@@ -153,20 +168,30 @@ main() {
 	fi
 	chmod 755 "$tmp/out/afk"
 
-	mkdir -p "$dir" || fail "couldn't create $dir"
+	# The folder as it was asked for, to look for on PATH.
+	asked="${dir%/}"
+	[ -n "$asked" ] || asked=/
+	# A relative folder starts with ./ so that no name (-, say) is taken
+	# for an option or for the folder cd was in before.
+	case "$dir" in
+	/*) ;;
+	*) dir="./$dir" ;;
+	esac
+	mkdir -p "$dir" || fail "couldn't create $asked"
 	# The folder by its full path, so a relative AFK_INSTALL_DIR (and a
 	# CDPATH that would send cd somewhere else) can't put one path in the
 	# receipt and the binary in another.
-	asked="$dir"
 	dir=$(CDPATH='' cd -- "$dir" && pwd -P) || fail "couldn't open $asked"
 	[ ! -d "$dir/afk" ] || fail "$dir/afk is a folder, so afk can't be installed as $dir/afk. Set AFK_INSTALL_DIR to another folder"
 	# Copy beside the target, then rename: an afk that is running keeps
 	# working, and there is never half a file.
-	cp "$tmp/out/afk" "$dir/.afk-new.$$" || fail "couldn't write to $dir"
-	mv -f "$dir/.afk-new.$$" "$dir/afk" || {
-		rm -f "$dir/.afk-new.$$"
-		fail "couldn't write $dir/afk"
-	}
+	new="$dir/.afk-new.$$"
+	cp "$tmp/out/afk" "$new" || fail "couldn't write to $dir"
+	mv -f "$new" "$dir/afk" || fail "couldn't write $dir/afk"
+	new=""
+	# afk is installed. From here on a reader that went away (a closed
+	# pipe) doesn't turn that into a failure.
+	trap '' PIPE
 
 	# The receipt is how "afk update" knows this script installed it.
 	state="${XDG_STATE_HOME:-}"
@@ -179,21 +204,25 @@ main() {
 	target="$dir/afk"
 	receipt=yes
 	sum=$(sha256_of "$target") || receipt=no
+	[ -n "$sum" ] || receipt=no
 	mkdir -p "$state/afk" 2>/dev/null || receipt=no
 	if [ "$receipt" = yes ]; then
 		{ printf 'install.sh\n%s\n%s\n' "$target" "$sum" >"$state/afk/install"; } 2>/dev/null || receipt=no
 	fi
 
-	say "Installed afk $version to $target"
+	say "Installed afk $version to $target" || :
 	case ":${PATH:-}:" in
-	*":$dir:"* | *":$asked:"*) ;;
-	*) say "$dir isn't on your PATH. Add it, for example with: export PATH=\"$dir:\$PATH\"" ;;
+	*":$dir:"* | *":$asked:"* | *":$asked/:"*) ;;
+	*) say "$dir isn't on your PATH. Add it, for example with: export PATH=\"$dir:\$PATH\"" || : ;;
 	esac
 	if [ "$receipt" = yes ]; then
-		if updates_itself "$version"; then
-			say "Later, \"afk update\" moves it to the newest release."
+		if ! updates_itself "$version"; then
+			say "afk $version can't update an afk this script installed. To update it, run this script again." || :
+		elif [ -n "${AFK_BASE_URL:-}" ]; then
+			# afk update reads GitHub's releases, not a mirror.
+			say "\"afk update\" downloads from GitHub, not from $base. To update from $base, run this script again." || :
 		else
-			say "afk $version can't update an afk this script installed. To update it, run this script again."
+			say "Later, \"afk update\" moves it to the newest release." || :
 		fi
 	else
 		printf 'install.sh: afk is installed, but the receipt could not be written to %s, so "afk update" will not replace this afk. Make that folder writable and run this script again. Until then, this script is how to update it.\n' "$state/afk/install" >&2

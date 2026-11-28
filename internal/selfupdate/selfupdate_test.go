@@ -96,11 +96,13 @@ func TestFetchTellsAMissingBundleFromOneItCouldNotGet(t *testing.T) {
 	if err != nil || got.Bundle != nil {
 		t.Errorf("no bundle: %v, bundle %q", err, got.Bundle)
 	}
-	// A bundle the server failed to send is an error, not "unsigned".
+	// A bundle the server failed to send is not "unsigned": the release
+	// is fetched, and it says why there is no bundle to verify.
 	rel.Bundle, rel.BundleStatus = []byte("{}"), 503
 	down := selfupdatetest.Server(t, rel)
-	if _, err := (selfupdate.Source{Base: down.URL}).Fetch(ctx, "0.6.0", "linux", "arm64"); err == nil || !strings.Contains(err.Error(), "503") {
-		t.Errorf("a bundle that couldn't be downloaded: %v", err)
+	got, err = selfupdate.Source{Base: down.URL}.Fetch(ctx, "0.6.0", "linux", "arm64")
+	if err != nil || got.Bundle != nil || got.BundleErr == nil || !strings.Contains(got.BundleErr.Error(), "503") || string(got.Binary) != "afk" {
+		t.Errorf("a bundle that couldn't be downloaded: %v, bundle %q, bundle error %v", err, got.Bundle, got.BundleErr)
 	}
 }
 
@@ -114,6 +116,13 @@ func TestFetchSaysWhenAReleaseHasNoFilesYet(t *testing.T) {
 	_, err := selfupdate.Source{Base: srv.URL}.Fetch(context.Background(), "0.7.0", "linux", "arm64")
 	if !errors.Is(err, selfupdate.ErrNotPublished) {
 		t.Errorf("got %v", err)
+	}
+	// The files go up one at a time: the checksums file can be there
+	// before the archive it lists.
+	half := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.7.0", Binary: []byte("afk"), OS: "linux", Arch: "arm64", NoArchive: true})
+	_, err = selfupdate.Source{Base: half.URL}.Fetch(context.Background(), "0.7.0", "linux", "arm64")
+	if !errors.Is(err, selfupdate.ErrNotPublished) || !strings.Contains(err.Error(), ".tar.gz") {
+		t.Errorf("checksums up, archive not: %v", err)
 	}
 }
 
@@ -308,7 +317,7 @@ func TestInstallScript(t *testing.T) {
 	if st, _ := os.Stat(target); st.Mode().Perm()&0o111 == 0 {
 		t.Errorf("not executable: %v", st.Mode())
 	}
-	for _, want := range []string{"afk 9.9.9", "SHA-256", "cosign isn't installed", "isn't on your PATH", `Later, "afk update"`} {
+	for _, want := range []string{"afk 9.9.9", "SHA-256", "cosign isn't installed", "isn't on your PATH", `"afk update" downloads from GitHub, not from ` + good.URL} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -324,6 +333,9 @@ func TestInstallScript(t *testing.T) {
 	}
 	if selfupdate.ByScript(filepath.Join(home, ".local", "state", "afk"), target) {
 		t.Error("the receipt claims a file the script didn't install")
+	}
+	if !selfupdate.Replaced(filepath.Join(home, ".local", "state", "afk"), target) {
+		t.Error("the receipt names this path and another file is there: that isn't reported")
 	}
 
 	// The same under every shell here that might be sh.
@@ -350,6 +362,13 @@ func TestInstallScript(t *testing.T) {
 	early := selfupdatetest.Server(t, selfupdatetest.Release{Version: "9.9.10", OS: runtime.GOOS, Arch: runtime.GOARCH, Unpublished: true})
 	if _, out, err := run(early.URL); err == nil || !strings.Contains(out, "may not be up yet") {
 		t.Errorf("a release with no files yet: %v\n%s", err, out)
+	}
+	// Its checksums file is up and its archive isn't.
+	half := selfupdatetest.Server(t, selfupdatetest.Release{Version: "9.9.10", Binary: []byte("afk"), OS: runtime.GOOS, Arch: runtime.GOARCH, NoArchive: true})
+	if h, out, err := run(half.URL); err == nil || !strings.Contains(out, "may not all be up yet") {
+		t.Errorf("a release with only its checksums up: %v\n%s", err, out)
+	} else if _, serr := os.Lstat(filepath.Join(h, ".local", "bin", "afk")); serr == nil {
+		t.Error("something was installed from a release with no archive")
 	}
 
 	// An afk in the archive that is a link, or empty, is not installed.
@@ -521,4 +540,113 @@ func pathWithout(t *testing.T, name string) string {
 		dirs = append(dirs, stand)
 	}
 	return strings.Join(dirs, string(os.PathListSeparator))
+}
+
+// Folders with awkward names: a backslash in the name, a folder asked
+// for with a trailing slash that is on PATH without it, and a relative
+// folder named like an option.
+func TestInstallScriptOddFolders(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a POSIX shell script")
+	}
+	for _, tool := range []string{"sh", "curl", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s isn't installed", tool)
+		}
+	}
+	script, _ := filepath.Abs("../../install.sh")
+	rel := selfupdatetest.Release{Version: "9.9.9", Binary: []byte("#!/bin/sh\necho afk 9.9.9\n"), OS: runtime.GOOS, Arch: runtime.GOARCH}
+	srv := selfupdatetest.Server(t, rel)
+	for _, shell := range []string{"sh", "bash", "dash"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		run := func(dir, path, cwd string) (string, string, error) {
+			home := t.TempDir()
+			cmd := exec.Command(shell, script)
+			cmd.Dir = cwd
+			cmd.Env = []string{"HOME=" + home, "PATH=" + path, "AFK_BASE_URL=" + srv.URL, "TMPDIR=" + t.TempDir(), "AFK_INSTALL_DIR=" + dir}
+			out, err := cmd.CombinedOutput()
+			return filepath.Join(home, ".local", "state", "afk"), string(out), err
+		}
+		// A backslash in the folder's name: sha256sum and shasum put one
+		// in front of the hash when given such a name.
+		dir := filepath.Join(t.TempDir(), `my\tools`)
+		state, out, err := run(dir, pathWithout(t, "cosign"), "")
+		real, _ := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatalf("%s, a backslash in the folder: %v\n%s", shell, err, out)
+		}
+		if !selfupdate.ByScript(state, filepath.Join(real, "afk")) {
+			rec, _ := os.ReadFile(filepath.Join(state, selfupdate.ReceiptName))
+			t.Errorf("%s: the receipt for a folder with a backslash isn't accepted: %q", shell, rec)
+		}
+		// A linked folder asked for with a trailing slash; PATH has it
+		// without the slash.
+		link := filepath.Join(t.TempDir(), "tools")
+		if err := os.Symlink(t.TempDir(), link); err != nil {
+			t.Fatal(err)
+		}
+		_, out, err = run(link+"/", pathWithout(t, "cosign")+string(os.PathListSeparator)+link, "")
+		if err != nil {
+			t.Fatalf("%s, a trailing slash: %v\n%s", shell, err, out)
+		}
+		if strings.Contains(out, "isn't on your PATH") {
+			t.Errorf("%s: %s is on PATH (asked for as %s/), and the script says it isn't:\n%s", shell, link, link, out)
+		}
+		// A relative folder whose name mkdir and cd would take for an
+		// option, or for the folder cd was in before.
+		for _, name := range []string{"-", "-p"} {
+			work := t.TempDir()
+			state, out, err = run(name, pathWithout(t, "cosign"), work)
+			realWork, _ := filepath.EvalSymlinks(work)
+			if err != nil || !selfupdate.ByScript(state, filepath.Join(realWork, name, "afk")) {
+				t.Errorf("%s, AFK_INSTALL_DIR=%s: %v\n%s", shell, name, err, out)
+			}
+			// Nothing is left beside the binary.
+			if left, _ := os.ReadDir(filepath.Join(realWork, name)); len(left) != 1 {
+				t.Errorf("%s, AFK_INSTALL_DIR=%s: the folder holds %v", shell, name, left)
+			}
+		}
+	}
+}
+
+// A copy that fails part way doesn't leave its half-written file in the
+// install folder.
+func TestInstallScriptLeavesNoHalfCopy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a POSIX shell script")
+	}
+	for _, tool := range []string{"sh", "curl", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s isn't installed", tool)
+		}
+	}
+	script, _ := filepath.Abs("../../install.sh")
+	rel := selfupdatetest.Release{Version: "9.9.9", Binary: []byte("#!/bin/sh\necho afk 9.9.9\n"), OS: runtime.GOOS, Arch: runtime.GOARCH}
+	srv := selfupdatetest.Server(t, rel)
+	// A cp that writes some of the file and then fails, as a full disk
+	// would have it.
+	bin := t.TempDir()
+	cp := "#!/bin/sh\nfor last; do :; done\nprintf half > \"$last\"\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "cp"), []byte(cp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	home, dir := t.TempDir(), t.TempDir()
+	cmd := exec.Command("sh", script)
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + string(os.PathListSeparator) + pathWithout(t, "cosign"), "AFK_BASE_URL=" + srv.URL, "TMPDIR=" + t.TempDir(), "AFK_INSTALL_DIR=" + dir}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "couldn't write to") {
+		t.Fatalf("a failed copy: %v\n%s", err, out)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		var names []string
+		for _, e := range left {
+			names = append(names, e.Name())
+		}
+		t.Errorf("a failed copy left %v in the install folder", names)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "state", "afk", selfupdate.ReceiptName)); err == nil {
+		t.Error("a receipt was written for an afk that wasn't installed")
+	}
 }

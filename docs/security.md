@@ -74,7 +74,7 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 | `<cli> --version` | whether a CLI is installed and working | the version text, capped at 4 KiB |
 | `~/.config/afk/config.toml` | your settings | the whole file; secrets in it are only references |
 | The instruction files at your project's root (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and the other names a CLI reads) | whether the project's [instructions](guides/instructions.md) reach each CLI | whether each exists, whether AFK wrote it, and whether it includes `AGENTS.md`; nothing from them is kept or sent anywhere |
-| `~/.local/state/afk/install` | whether the install script put this `afk` in place, so `afk update` may replace it | the path on its second line and the SHA-256 on its third, which AFK compares with the file's own. With no home directory AFK reads no receipt |
+| `~/.local/state/afk/install` (under `$XDG_STATE_HOME` when that is set to a full path) | whether the install script put this `afk` in place, so `afk update` may replace it | the path on its second line and the SHA-256 on its third, which AFK compares with the file's own. With no home directory AFK reads no receipt |
 | `.afk/config.json` in your project | routing settings | `route.prefer`, `route.prefer_free`, `route.rules`, `permissions.default` and the older `router.prefer_free_for_low_risk`; anything else is ignored with a warning |
 
 ## What AFK writes

@@ -151,8 +151,11 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	method, command, note := selfInstall(exe, resolved, home)
 	state := config.PathsFor(home, o.env.Getenv).State
 	script := selfupdate.ByScript(state, exe, resolved)
-	if script {
+	switch {
+	case script:
 		method, command, note = "the install script", nil, ""
+	case method == "self-managed" && selfupdate.Replaced(state, exe, resolved):
+		note = "the install script put an afk here, and this isn't that file any more: something else was put in its place, so AFK won't replace it. To have afk update look after it again, run the install script again (see " + selfupdate.Repo + "#install)"
 	}
 	var newest string
 	if viaNpm(method) {
@@ -211,8 +214,9 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	if !pinsVersion(method) {
 		// Homebrew installs what its own index has, which can trail the
 		// release for a while, and it says so itself (exit 0 with "already
-		// installed"), so what it printed is shown.
-		if said := strings.TrimSpace(firstLines(out, 6)); said != "" {
+		// installed"), so the end of what it printed is shown: the start
+		// is its own auto-update.
+		if said := lastLines(out, 6, 1024); said != "" {
 			fmt.Fprintln(stdout, said)
 		}
 		fmt.Fprintf(stdout, "%s finished. Start afk again; afk version shows what %s installed.\n", strings.Join(cmd, " "), method)
@@ -220,6 +224,26 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	}
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
 	return 0
+}
+
+// lastLines is the last n lines of a command's output that have
+// something on them, one per line, and no more than max bytes of them.
+func lastLines(b []byte, n, max int) string {
+	var kept []string
+	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0 && len(kept) < n; i-- {
+		if l := strings.TrimSpace(lines[i]); l != "" {
+			kept = append([]string{l}, kept...)
+		}
+	}
+	s := strings.Join(kept, "\n")
+	if len(s) > max {
+		// The end is what says how it went. The cut lands on a whole
+		// character.
+		s = strings.ToValidUTF8(s[len(s)-max:], "")
+		s = "..." + s
+	}
+	return s
 }
 
 // pinsVersion says whether an install method's command names the version
@@ -302,6 +326,9 @@ func scriptUpdate(ctx context.Context, o hops, version, state, exe, resolved str
 // verifyBundle has cosign check that the release's checksums file was
 // signed by this repository's release workflow.
 func verifyBundle(ctx context.Context, o hops, rel selfupdate.Release) error {
+	if rel.BundleErr != nil {
+		return fmt.Errorf("the cosign signature for %s couldn't be downloaded, so it wasn't verified (%v)", rel.ChecksumsName, rel.BundleErr)
+	}
 	if len(rel.Bundle) == 0 {
 		return fmt.Errorf("the release has no cosign signature for %s to verify", rel.ChecksumsName)
 	}
@@ -326,7 +353,10 @@ func verifyBundle(ctx context.Context, o hops, rel selfupdate.Release) error {
 		if why == "" && err != nil {
 			why = err.Error()
 		}
-		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow. It said: %s", rel.ChecksumsName, why)
+		if why == "" {
+			return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow (it exited %d and said nothing)", rel.ChecksumsName, code)
+		}
+		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow. It said: %s", rel.ChecksumsName, strings.TrimSuffix(why, "."))
 	}
 	return nil
 }

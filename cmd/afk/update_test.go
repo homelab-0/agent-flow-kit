@@ -133,6 +133,25 @@ func TestAfkUpdate(t *testing.T) {
 	if !strings.Contains(out, "already installed") {
 		t.Errorf("what brew said isn't shown: %q", out)
 	}
+	// brew updates itself first and says a good deal about it. What it
+	// says about afk comes last, and is what gets shown.
+	bf := newFake(t, nil)
+	bf.yes = true
+	bf.home = t.TempDir()
+	bf.releases = selfupdate.Source{Base: selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.5.0", Binary: []byte("new"), OS: runtime.GOOS, Arch: runtime.GOARCH}).URL}
+	brewSaid := "==> Auto-updating Homebrew...\nAdjust how often this is run with `$HOMEBREW_AUTO_UPDATE_SECS` or disable with\n`$HOMEBREW_NO_AUTO_UPDATE=1`. Hide these hints with `$HOMEBREW_NO_ENV_HINTS=1` (see `man brew`).\n==> Auto-updated Homebrew!\nUpdated 2 taps (homebrew/core and homebrew/cask).\n==> New Formulae\nfoo: a thing\nbar: another\n\nYou have 12 outdated formulae installed.\n\nWarning: afk 0.4.0 already installed\n"
+	bf.answer["brew upgrade"] = func([]string) ([]byte, int) { return []byte(brewSaid), 0 }
+	var bo, be bytes.Buffer
+	const brewExe = "/opt/homebrew/Cellar/afk/0.4.0/bin/afk"
+	if code := selfUpdate(bf.ops(), "0.4.0", brewExe, brewExe, bf.home, []string{"-y"}, &bo, &be); code != 0 || !strings.Contains(bo.String(), "Warning: afk 0.4.0 already installed\n") || strings.Contains(bo.String(), "Auto-updating") {
+		t.Errorf("brew after its auto-update: %d %q %q", code, bo.String(), be.String())
+	}
+	// One enormous line is not printed whole.
+	brewSaid = strings.Repeat("#", 200000) + " the end\n"
+	bo.Reset()
+	if code := selfUpdate(bf.ops(), "0.4.0", brewExe, brewExe, bf.home, []string{"-y"}, &bo, &be); code != 0 || bo.Len() > 2048 || !strings.Contains(bo.String(), "the end") {
+		t.Errorf("a very long line from brew: %d, %d bytes printed", code, bo.Len())
+	}
 	// Scoop can't update an app that is running: afk says what to run.
 	if f, code, _, errs := run("0.4.0", "C:/Users/me/scoop/apps/afk/current/afk.exe", true); code != 1 || !strings.Contains(errs, "scoop update afk") || len(installs(f)) != 0 {
 		t.Errorf("scoop: %d %q %v", code, errs, f.ran)
@@ -224,7 +243,9 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("built from source by hand"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errs := update(f, exe, "-y"); code != 1 || !strings.Contains(errs, "can't replace it") || now(exe) != "built from source by hand" {
+	// afk says the script put an afk here once, and how to hand this
+	// path back to it.
+	if code, _, errs := update(f, exe, "-y"); code != 1 || !strings.Contains(errs, "won't replace it") || !strings.Contains(errs, "run the install script again") || now(exe) != "built from source by hand" {
 		t.Errorf("a hand build at the script's path: %d %q, now %q", code, errs, now(exe))
 	}
 
@@ -299,11 +320,29 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "cosign couldn't verify") || !strings.Contains(errs, "no matching signatures") || now(exe) != "the old afk" {
 		t.Errorf("cosign rejects: %d %q", code, errs)
 	}
+	// cosign that fails and says nothing isn't quoted as saying ".".
+	f, exe = setup(selfupdatetest.Release{Bundle: []byte("{}")})
+	f.found = map[string]bool{"cosign": true}
+	f.answer["cosign verify-blob"] = func([]string) ([]byte, int) { return nil, 1 }
+	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "cosign couldn't verify") || strings.Contains(errs, "It said") || strings.Contains(errs, "..") || now(exe) != "the old afk" {
+		t.Errorf("a silent cosign: %d %q", code, errs)
+	}
 	// A bundle the download failed for is not "this release is unsigned".
 	f, exe = setup(selfupdatetest.Release{Bundle: []byte("{}"), BundleStatus: 503})
 	f.found = map[string]bool{"cosign": true}
 	if code, _, errs := update(f, exe); code != 1 || strings.Contains(errs, "no cosign signature") || !strings.Contains(errs, "503") || now(exe) != "the old afk" {
 		t.Errorf("a bundle that couldn't be downloaded: %d %q", code, errs)
+	}
+	// Without cosign nothing would have read the bundle, so a server
+	// that failed to send it doesn't hold the update back.
+	f, exe = setup(selfupdatetest.Release{Bundle: []byte("{}"), BundleStatus: 503})
+	if code, out, errs := update(f, exe); code != 0 || now(exe) != "the new afk" || !strings.Contains(out, "cosign isn't installed") {
+		t.Errorf("a bundle that couldn't be downloaded, without cosign: %d %q %q", code, out, errs)
+	}
+	// The checksums file is up and the archive isn't yet.
+	f, exe = setup(selfupdatetest.Release{NoArchive: true})
+	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "aren't up yet") || now(exe) != "the old afk" {
+		t.Errorf("a release with only its checksums up: %d %q", code, errs)
 	}
 	f, exe = setup(selfupdatetest.Release{})
 	f.found = map[string]bool{"cosign": true}
@@ -319,5 +358,25 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	}
 	if code, _, errs := update(f, other); code != 1 || !strings.Contains(errs, "can't replace it") || now(other) != "built by hand" {
 		t.Errorf("another afk: %d %q", code, errs)
+	}
+}
+
+func TestLastLines(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		n    int
+		max  int
+		want string
+	}{
+		{"", 3, 100, ""},
+		{"\n\n", 3, 100, ""},
+		{"a\nb\nc\n", 2, 100, "b\nc"},
+		{"a\r\n\r\n  b  \r\n", 5, 100, "a\nb"},
+		{"one\ntwo", 5, 5, "...e\ntwo"},
+		{"h\u00e9llo", 1, 4, "...llo"},
+	} {
+		if got := lastLines([]byte(c.in), c.n, c.max); got != c.want {
+			t.Errorf("lastLines(%q, %d, %d) = %q, want %q", c.in, c.n, c.max, got, c.want)
+		}
 	}
 }

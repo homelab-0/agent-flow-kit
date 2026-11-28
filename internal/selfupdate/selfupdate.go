@@ -114,6 +114,11 @@ type Release struct {
 	// bundle is the caller's: it needs the cosign program.
 	ChecksumsName string
 	Bundle        []byte
+	// BundleErr is why the bundle couldn't be downloaded, when the
+	// release may well have one. A caller that verifies signatures stops
+	// on it; one that has no cosign to verify with has no use for the
+	// bundle, and goes on.
+	BundleErr error
 }
 
 // ArchiveName is the release archive for a platform.
@@ -163,6 +168,11 @@ func (s Source) Fetch(ctx context.Context, version, goos, goarch string) (Releas
 	}
 	archive, err := s.get(ctx, r.URL, maxArchive)
 	if err != nil {
+		if notFound(err) {
+			// The release's files go up one at a time, the checksums
+			// file among the first.
+			return Release{}, fmt.Errorf("%w: afk %s has no %s yet", ErrNotPublished, version, name)
+		}
 		return Release{}, err
 	}
 	got := sha256.Sum256(archive)
@@ -174,12 +184,13 @@ func (s Source) Fetch(ctx context.Context, version, goos, goarch string) (Releas
 	}
 	// A release without a bundle still updates, and the caller says the
 	// signature wasn't checked. A bundle that couldn't be downloaded is
-	// another matter: that is an error, not a release without one.
+	// another matter: that is not a release without one, and the caller
+	// that would have verified it is told why it can't.
 	switch b, err := s.get(ctx, dir+r.ChecksumsName+".sigstore.json", maxSmall); {
 	case err == nil:
 		r.Bundle = b
 	case !notFound(err):
-		return Release{}, err
+		r.BundleErr = err
 	}
 	return r, nil
 }
@@ -322,33 +333,49 @@ const ReceiptName = "install"
 // the same place), the receipt no longer claims anything: that file was
 // never the script's to replace.
 func ByScript(stateDir string, paths ...string) bool {
+	named, same := receipt(stateDir, paths)
+	return named && same
+}
+
+// Replaced says whether the script's receipt names this executable's
+// path and the file there is no longer the one it recorded: something
+// else was put where the script installed afk. AFK doesn't replace that
+// file; it can say that running the script again would.
+func Replaced(stateDir string, paths ...string) bool {
+	named, same := receipt(stateDir, paths)
+	return named && !same
+}
+
+// receipt reads the script's receipt: whether it names one of these
+// paths as a regular file, and whether that file is still the one whose
+// SHA-256 it recorded.
+func receipt(stateDir string, paths []string) (named, same bool) {
 	// A relative state directory (no home directory is known) would be
 	// read from wherever afk happens to run, a repository included.
 	if !filepath.IsAbs(stateDir) {
-		return false
+		return false, false
 	}
 	b, err := os.ReadFile(filepath.Join(stateDir, ReceiptName))
 	if err != nil || len(b) > 8192 {
-		return false
+		return false, false
 	}
 	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "install.sh" {
-		return false
+		return false, false
 	}
 	want := filepath.Clean(strings.TrimSpace(lines[1]))
 	if want == "." || !filepath.IsAbs(want) {
-		return false
+		return false, false
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Dir(want))
 	if err != nil {
-		return false
+		return false, false
 	}
 	want = filepath.Join(dir, filepath.Base(want))
 	fi, err := os.Lstat(want)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxArchive {
-		return false
+		return false, false
 	}
-	claimed := false
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -357,17 +384,17 @@ func ByScript(stateDir string, paths ...string) bool {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
 		}
-		claimed = claimed || p == want
+		named = named || p == want
 	}
-	if !claimed {
-		return false
+	if !named {
+		return false, false
 	}
 	bin, err := os.ReadFile(want)
 	if err != nil {
-		return false
+		return true, false
 	}
 	sum := sha256.Sum256(bin)
-	return strings.EqualFold(strings.TrimSpace(lines[2]), hex.EncodeToString(sum[:]))
+	return true, strings.EqualFold(strings.TrimSpace(lines[2]), hex.EncodeToString(sum[:]))
 }
 
 // WriteReceipt records that the afk at target, holding bin, is the
@@ -389,6 +416,10 @@ func WriteReceipt(stateDir, target string, bin []byte) error {
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.WriteString(body); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return err
 	}

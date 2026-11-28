@@ -30,10 +30,12 @@ type Release struct {
 	// Archive, when set, is served as the archive instead of one built
 	// from Binary (its checksum is the real one).
 	Archive []byte
-	// Unpublished is a release that is tagged and has no files yet, and
-	// BundleStatus an HTTP status the bundle's URL answers with instead
-	// of the bundle.
+	// Unpublished is a release that is tagged and has no files yet,
+	// NoArchive one whose checksums file is up and whose archive isn't,
+	// and BundleStatus an HTTP status the bundle's URL answers with
+	// instead of the bundle.
 	Unpublished  bool
+	NoArchive    bool
 	BundleStatus int
 }
 
@@ -99,7 +101,9 @@ func Logged(t testing.TB, releases ...Release) (*httptest.Server, func() []strin
 		if !r.NoSum {
 			sums += hex.EncodeToString(sum[:]) + "  " + name + "\n"
 		}
-		files[dir+name] = archive
+		if !r.NoArchive {
+			files[dir+name] = archive
+		}
 		files[dir+"afk_"+r.Version+"_checksums.txt"] = []byte(sums)
 		if r.Bundle != nil {
 			files[dir+"afk_"+r.Version+"_checksums.txt.sigstore.json"] = r.Bundle
