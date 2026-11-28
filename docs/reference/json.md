@@ -26,9 +26,14 @@ Fields AFK can't know are `null`, never zero.
   "task_guessed": true,
   "prefer": "balanced",
   "choice": { "...": "a route" },
-  "by_harness": [ { "...": "the best route on each installed CLI, highest score first" } ]
+  "by_harness": [ { "...": "the best route on each installed CLI, highest score first" } ],
+  "rules": [
+    { "name": "security work goes to Claude", "source": "config", "task": ["security"], "use": ["claude"], "applies": false, "removed": 0 }
+  ]
 }
 ```
+
+`rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. It is empty when there are none.
 
 Version 2 drops the routes' `role` and `memory_mode` fields that version 1 had. Version 1 is no longer read or written.
 
@@ -56,6 +61,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `router_source` | `afk-benchmarks`, or `afk-benchmarks+litellm` for a gateway model |
 | `litellm_base_url` | the gateway, for a gateway route |
 | `auth_alerts` | pools waiting for a sign-in, with the command to run |
+| `rules` | the [route rules](../guides/routing.md#route-rules) that applied when this route was chosen, each with `name`, `source`, `use`, `never` and `removed` (absent when none did) |
 | `reason` | one line explaining the pick |
 | `cross_family_review` | for a review, whether the reviewer is from a different model family than the work it reviews |
 | `specialist_domain` | set for a specialist model, for example `security` |

@@ -70,6 +70,8 @@ type Route struct {
 	// Pacing leans routing toward plan quota about to reset unused and
 	// away from a plan that will run out first (default on).
 	Pacing *bool `toml:"pacing,omitempty"`
+	// Rules are the rules routing can't break: [[route.rule]].
+	Rules []RouteRule `toml:"rule,omitempty"`
 }
 
 // Permissions is the default permission mode. Reserved: the modes are
@@ -423,6 +425,20 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	oneOf("route.prefer", c.Route.Prefer, Prefers)
 	oneOf("route.failover", c.Route.Failover, Failovers)
+	if len(c.Route.Rules) > MaxRules {
+		bad("route.rule", "at most %d rules", MaxRules)
+	}
+	ruleNames := map[string]bool{}
+	for _, ru := range c.Route.Rules {
+		if field, msg := ru.problem(false); msg != "" {
+			bad("route.rule", "%s: %s", field, msg)
+			continue
+		}
+		if ruleNames[ru.Name] {
+			bad("route.rule", "two rules are called %q", ru.Name)
+		}
+		ruleNames[ru.Name] = true
+	}
 	oneOf("permissions.default", c.Permissions.Default, Modes)
 	for _, t := range sortedKeys(c.Permissions.Task) {
 		oneOf("permissions.task."+t, c.Permissions.Task[t], Modes)

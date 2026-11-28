@@ -23,6 +23,7 @@ var cfgKnown = map[string]cfgMeta{
 	"route.prefer_free":          {"Routing", "Free first for small work", "Prefer free and local models for low-risk tasks."},
 	"route.allow_metered":        {"Routing", "Pay-per-token models", "Allow API models billed per token. Off keeps routing on your plans, gateways and local models."},
 	"route.allow_free_reviewers": {"Routing", "Free reviewers", "Let free and local models take reviews."},
+	"route rule (add)":           {"Route rules", "Add a rule", "A rule routing can't break. Give it a name, then set who it uses or never uses, and which tasks and folders it is for."},
 	"alerts.at":                  {"Alerts", "Alert at", "Tell you when a plan's window is this full, by the figure its own CLI reports. Several shares are separated by commas (80, 95); off turns these alerts off. Each is raised once per window."},
 	"alerts.pace":                {"Alerts", "Running out early", "Tell you when a window is heading to run out before it resets, at the rate so far. Only for a window with a reported figure."},
 	"alerts.unused":              {"Alerts", "Unused at reset", "Tell you when a window is about to reset with at least this share projected unused, so you can spend it. 0 or off turns it off."},
@@ -46,6 +47,25 @@ func cfgInfo(key string) cfgMeta {
 		return m
 	}
 	switch {
+	case strings.HasPrefix(key, "project rule."):
+		return cfgMeta{"Route rules", strings.TrimPrefix(key, "project rule."), "A rule this project adds in its .afk/config.json. It can only narrow routing, and it is the project's to change."}
+	case strings.HasPrefix(key, "route.rule."):
+		rest := strings.TrimPrefix(key, "route.rule.")
+		if i := strings.LastIndex(rest, "."); i > 0 {
+			who := "A CLI's name means that CLI on its own sign-in. A pool id names one pool. The classes are plan, free, local, gateway and metered."
+			fields := map[string][2]string{
+				"task":  {"for tasks", "The kinds of task the rule is for, separated by commas. Empty means every kind."},
+				"repo":  {"in folder", "A path pattern for the git repository the task runs in, such as ~/work/acme/**. Empty means anywhere."},
+				"use":   {"use only", "Only these may take a task the rule applies to. " + who},
+				"never": {"never use", "These may not take a task the rule applies to. " + who},
+			}
+			if rest[i+1:] == "name" {
+				return cfgMeta{"Route rules", rest[:i], "A rule routing can't break, by the name the route card shows. ↵ renames it and x x removes it. Rules only narrow routing; when they leave no route AFK says which rule did it."}
+			}
+			if f, ok := fields[rest[i+1:]]; ok {
+				return cfgMeta{"Route rules", "  " + f[0], f[1] + " This is part of the rule \"" + rest[:i] + "\"."}
+			}
+		}
 	case strings.HasPrefix(key, "gateway."):
 		parts := strings.SplitN(strings.TrimPrefix(key, "gateway."), ".", 2)
 		if len(parts) == 2 {
@@ -159,7 +179,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.
