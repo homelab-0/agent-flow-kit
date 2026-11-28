@@ -5,3 +5,8 @@ vendor = "Alibaba"
 bins = ["qwen"]
 npm_package = "@qwen-code/qwen-code"
 login_note = "qwen"
+
+[instructions]
+# From Qwen Code's documentation (its memory page): it loads all of them.
+reads = [["QWEN.md", ".qwen/QWEN.local.md", "AGENTS.md"]]
+checked = "docs 2026-11-28"

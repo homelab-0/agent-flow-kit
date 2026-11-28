@@ -151,7 +151,11 @@ func (p *projectSkills) ask(in io.Reader, out io.Writer) error {
 }
 
 // excludeMark heads AFK's lines in .git/info/exclude.
-const excludeMark = "# afk: copies AFK made of this repository's skills and MCP servers"
+const excludeMark = "# afk: files AFK wrote in this repository (skills, MCP servers, instruction files)"
+
+// oldExcludeMark is the heading AFK wrote before it kept instruction
+// files there too.
+const oldExcludeMark = "# afk: copies AFK made of this repository's skills and MCP servers"
 
 // exclude adds AFK's new copies to .git/info/exclude and drops the ones
 // it removed. Nothing happens outside a git repository.
@@ -219,7 +223,7 @@ func gitExclude(root string, add, drop []string) error {
 		return nil
 	}
 	if len(fresh) > 0 {
-		if !has[excludeMark] {
+		if !has[excludeMark] && !has[oldExcludeMark] {
 			keep = append(keep, excludeMark)
 		}
 		keep = append(keep, fresh...)

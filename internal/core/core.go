@@ -631,7 +631,8 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 	doc := map[string]any{
 		"schema": engine.SchemaExplain, "task": d.task, "task_guessed": d.guessed, "prefer": d.prefer,
 		"choice": d.choice, "by_harness": alts, "rules": d.st.ruleInfo(d.task, effects),
-		"mode": d.mode, "mode_source": d.modeSource, "mode_by_harness": modesFor(d.installed, d.mode),
+		"instructions": c.instructionsInfo(ctx, d.repo, d.st.settings.InstructionsWarn),
+		"mode":         d.mode, "mode_source": d.modeSource, "mode_by_harness": modesFor(d.installed, d.mode),
 	}
 	b, err := json.Marshal(doc)
 	if err != nil {

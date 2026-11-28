@@ -50,7 +50,7 @@ func planError(msg string) (*engine.LaunchPlan, error) {
 // perm is the permission mode asked for ("" is ask). When the CLI can't do
 // it, the next stricter mode it can do is used and the plan says so; a CLI
 // that can do nothing as strict is refused.
-func (c *Core) LaunchPlan(_ context.Context, r engine.Route, mode string, perm string, pass []string, prompt string) (*engine.LaunchPlan, error) {
+func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt string) (*engine.LaunchPlan, error) {
 	h, m, e := r.Harness, r.Model, r.Effort
 	if mode != "interactive" && mode != "print" {
 		return nil, &UsageError{"--mode must be interactive or print"}
@@ -170,6 +170,7 @@ func (c *Core) LaunchPlan(_ context.Context, r engine.Route, mode string, perm s
 		Schema: engine.SchemaLaunchPlan, OK: true, Argv: argv,
 		EnvSet: set, EnvFrom: from, EnvUnset: unset, Cwd: cwd, Answer: answer,
 		Mode: ran, ModeNote: modeNote, ConfigNote: configNote,
+		InstructionsNote: c.instructionsNote(ctx, h),
 	}, nil
 }
 

@@ -77,6 +77,9 @@ type Output struct {
 	// ConfigNote says what the run did about the directory's own settings
 	// outside a trusted repository.
 	ConfigNote string
+	// InstructionsNote says the CLI started without the project's
+	// instructions.
+	InstructionsNote string
 }
 
 // ErrReported is an answer document that says the run failed.
@@ -297,6 +300,9 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		}
 		if out.ConfigNote != "" && d.Note != nil {
 			d.Note("afk: " + out.ConfigNote)
+		}
+		if out.InstructionsNote != "" && d.Note != nil {
+			d.Note("afk: note: " + out.InstructionsNote)
 		}
 		// A later attempt never runs looser than this one did.
 		if out.Mode != "" && rank(out.Mode) < rank(mode) {

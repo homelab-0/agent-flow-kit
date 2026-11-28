@@ -58,6 +58,11 @@ Above the card is the header: Esc, AFK's mascot, standing in front of its hammoc
 
 The top box is the pick: the CLI, model and effort, the kind of task (and whether AFK guessed it), why this route, and how much of its pool is left in the current window (five hours, or a week when that is what the CLI reports; the reset shows its day when it is more than a day away). Below it is the best route on every other installed CLI, with its model, effort, score, pool headroom and cost, then the model gateway and each [local engine](local-models.md) as rows of their own (a local row's headroom column says `this PC` and its GPU).
 
+Two kinds of line can follow the routes:
+
+- `rule:` names the [route rules](routing.md#route-rules) that shaped the list. The Why panel says what each one removed.
+- `!` warns that the selected CLI would start without the [project's instructions](instructions.md), and names the command that fixes it. It follows the selection, so moving to a CLI that has them clears it.
+
 ## Keys
 
 | Key | Does |
@@ -88,6 +93,7 @@ The top box is the pick: the CLI, model and effort, the kind of task (and whethe
 - **cost class**: subscription, free, local or metered
 - **effort**: the effort and, when it was raised, why
 - **effective**: the final score the routes are ranked by
+- **rules**: each route rule that applied to the task, what it says and how many usable routes it removed
 
 ## When a route can't start
 

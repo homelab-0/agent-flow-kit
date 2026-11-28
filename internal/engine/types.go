@@ -221,6 +221,49 @@ type Explain struct {
 	// Rules are the route rules in config and in the project, each with
 	// whether it applied to this task and what it removed.
 	Rules []RuleInfo `json:"rules,omitempty"`
+	// Instructions is whether the project's instructions reach each
+	// installed CLI.
+	Instructions *InstructionsInfo `json:"instructions,omitempty"`
+}
+
+// InstructionsInfo is the project's instruction files and each installed
+// CLI's state for them.
+type InstructionsInfo struct {
+	// Source is "AGENTS.md" when the project has one.
+	Source string `json:"source,omitempty"`
+	// Warn is instructions.warn: whether a CLI that would start without
+	// the project's instructions is warned about.
+	Warn      bool             `json:"warn"`
+	Harnesses []InstructionRow `json:"harnesses"`
+}
+
+// InstructionRow is one CLI's state: ok, none, missing, shadowed, stale
+// or unknown.
+type InstructionRow struct {
+	Harness string   `json:"harness"`
+	State   string   `json:"state"`
+	Reads   []string `json:"reads"`
+	Note    string   `json:"note"`
+	Fix     string   `json:"fix,omitempty"`
+	File    string   `json:"file,omitempty"`
+	// Warning is set for a CLI that would start without instructions
+	// the project has.
+	Warning string `json:"warning,omitempty"`
+}
+
+// InstructionsWarning is what to say about starting a CLI here: "" when
+// it has the project's instructions, the project has none, AFK doesn't
+// know what the CLI reads, or the warning is switched off.
+func (e *Explain) InstructionsWarning(harness string) string {
+	if e == nil || e.Instructions == nil || !e.Instructions.Warn {
+		return ""
+	}
+	for _, r := range e.Instructions.Harnesses {
+		if r.Harness == harness {
+			return r.Warning
+		}
+	}
+	return ""
 }
 
 // RuleInfo is one route rule and what it did to this routing question.
@@ -323,6 +366,9 @@ type LaunchPlan struct {
 	// ConfigNote says what a one-shot run outside a trusted repository
 	// does about the settings that directory carries.
 	ConfigNote string `json:"config_note,omitempty"`
+	// InstructionsNote says the CLI would start without the project's
+	// instructions, and what fixes that.
+	InstructionsNote string `json:"instructions_note,omitempty"`
 }
 
 // ParseLaunchPlan reads and checks a launch plan.

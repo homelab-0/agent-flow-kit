@@ -24,3 +24,10 @@ dir = "~/.pi/agent/skills"
 # Pi reads .agents/skills from the working directory up to the repository root (its documentation).
 project_dir = ".agents/skills"
 format = "skill-md"
+
+[instructions]
+# From Pi's documentation (docs.pi.dev/latest/configuration): an
+# AGENTS.override.md replaces the folder's AGENTS.md or CLAUDE.md.
+reads = [["AGENTS.override.md"], ["AGENTS.md", "AGENTS.MD"], ["CLAUDE.md", "CLAUDE.MD"]]
+pick = "first"
+checked = "docs 2026-11-28"

@@ -33,6 +33,8 @@ Fields AFK can't know are `null`, never zero.
 }
 ```
 
+`instructions` says whether the project's [instructions](../guides/instructions.md) reach each installed CLI: `source` (`AGENTS.md` when the project has one), `warn` (the `instructions.warn` setting) and `harnesses`, each with `harness`, `state`, `reads`, `note`, and for a CLI that would start without them a `fix` (`sync`, `link` or `adopt`), the `file` it is about and the `warning` AFK shows.
+
 `rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. It is empty when there are none.
 
 Version 2 drops the routes' `role` and `memory_mode` fields that version 1 had. Version 1 is no longer read or written.
@@ -92,6 +94,7 @@ When nothing qualifies there is no route document: afk exits with code 4 and say
 | `cwd` | where to start it |
 | `mode`, `mode_note` | the permission mode the CLI runs in, and why when it is stricter than the one asked for |
 | `config_note` | for a one-shot run (or one without a terminal) outside a trusted repository: what happens to the settings that directory carries |
+| `instructions_note` | set when the CLI would start without the [project's instructions](../guides/instructions.md), with what fixes it; absent otherwise and when `instructions.warn` is off |
 | `answer` | print mode only: `{"format":"json","file":null}` (the answer is on stdout) or, for Codex, `{"format":"text-file","file":"<path>"}` |
 
 A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`. See [scripting](../guides/scripting.md#applying-a-plan) for how to apply one.
@@ -103,6 +106,31 @@ A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`
 ```
 
 Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `binary`, `resolved_path`, `version`, `install_method`, `package`, `update_command` (a list of words, never a shell string), `auth` (`authenticated`, `signed_out`, `unknown`, `not_installed`), `auth_note`, `login`, `efforts` (always a list), `effort_flag`. Without `--all`, only installed CLIs are listed.
+
+## Instructions (`afk-instructions/1`)
+
+`afk instructions --json`:
+
+```json
+{
+  "schema": "afk-instructions/1",
+  "root": "/home/you/work/app",
+  "source": "AGENTS.md",
+  "files": [
+    { "path": "AGENTS.md", "by": "you" },
+    { "path": "CLAUDE.md", "by": "you" }
+  ],
+  "harnesses": [
+    { "harness": "claude", "state": "shadowed", "reads": ["CLAUDE.md"], "file": "CLAUDE.md", "fix": "link",
+      "note": "reads CLAUDE.md, which doesn't include AGENTS.md", "checked": "docs 2026-11-28" },
+    { "harness": "codex", "state": "ok", "reads": ["AGENTS.md"], "note": "reads AGENTS.md", "checked": "docs 2026-11-28" }
+  ]
+}
+```
+
+`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against.
+
+`afk instructions sync --json` prints `afk-instructions-sync/1`: `root`, `dry_run`, `done` (each file written, with `kind`, `path`, `for` and `note`) and the `harnesses` rows afterwards.
 
 ## Pools (`afk-router-pools/5`)
 

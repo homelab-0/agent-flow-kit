@@ -188,6 +188,11 @@ type Settings struct {
 	// its plan, models and usage when its last answer is a few minutes
 	// old. Off, the last answer is kept until afk harness scan.
 	AutoDiscover bool
+	// InstructionsWarn is instructions.warn: say when the chosen CLI
+	// would start without the project's instructions. InstructionsCommit
+	// is instructions.commit: leave AFK's files for a CLI out of
+	// .git/info/exclude.
+	InstructionsWarn, InstructionsCommit bool
 	// BenchSources says which feeds a sync reads (a missing name is on).
 	BenchSources map[string]bool
 	// BenchWeights is bench.weights; BenchCustom the user's own sources.
@@ -250,7 +255,7 @@ func Resolve(e Env) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
+	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
 	s.Warnings = append(s.Warnings, f.Warnings...)
 	c := f.Config
 
@@ -415,6 +420,10 @@ func Resolve(e Env) (Settings, error) {
 	if c.Discovery.Auto != nil {
 		s.AutoDiscover = *c.Discovery.Auto
 	}
+	if c.Instructions.Warn != nil {
+		s.InstructionsWarn = *c.Instructions.Warn
+	}
+	s.InstructionsCommit = c.Instructions.Commit != nil && *c.Instructions.Commit
 	if e.getenv("AFK_SKIP_BENCHMARK_AUTOSYNC") == "1" {
 		s.BenchAutosync = false
 	}

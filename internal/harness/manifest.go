@@ -39,7 +39,37 @@ type Manifest struct {
 	Modes     Modes     `toml:"modes"`
 	Skills    Skills    `toml:"skills"`
 	MCP       MCP       `toml:"mcp"`
+	// Instructions is which files in a repository the harness reads as
+	// the project's instructions.
+	Instructions Instructions `toml:"instructions"`
 }
+
+// Instructions is which files at a repository's root a harness reads as
+// the project's instructions (AGENTS.md, CLAUDE.md and the like), as its
+// own documentation says. With no reads, AFK doesn't know and says so.
+type Instructions struct {
+	// Reads are the file names, relative to the repository root, in
+	// groups. With pick "first" only the first group that has a file is
+	// read (Claude Code reads AGENTS.md only when there is no CLAUDE.md);
+	// with "all" (the default) every file is.
+	Reads [][]string `toml:"reads"`
+	Pick  string     `toml:"pick"`
+	// Since is the CLI version a name started being read at, for names
+	// an older install doesn't read.
+	Since map[string]string `toml:"since"`
+	// Include is how one of its files pulls in another, with {path} (and
+	// {name}) where the other file goes: "@{path}". Empty when it can't.
+	Include string `toml:"include"`
+	// Writes is the file AFK writes for this CLI when it reads none that
+	// carries the project's instructions. Empty: AFK writes none.
+	Writes string `toml:"writes"`
+	// Checked says what the table was checked against: a CLI version, or
+	// "docs <date>" for its documentation as read on that day.
+	Checked string `toml:"checked"`
+}
+
+// Known reports whether the manifest says what the harness reads.
+func (i Instructions) Known() bool { return len(i.Reads) > 0 }
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the
 // servers in mcp.toml there; an empty file means AFK doesn't manage them.
@@ -530,6 +560,30 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: mcp.format needs mcp.file", path)
 		}
 	}
+	switch m.Instructions.Pick {
+	case "", "all", "first":
+	default:
+		return fmt.Errorf("%s: instructions.pick must be first or all", path)
+	}
+	inRepo := func(f string) bool {
+		c := filepath.ToSlash(filepath.Clean(f))
+		return f != "" && !filepath.IsAbs(f) && !strings.HasPrefix(f, "~") && c != "." && c != ".." && !strings.HasPrefix(c, "../") && !strings.ContainsAny(f, "\n\x00*?")
+	}
+	for _, g := range m.Instructions.Reads {
+		for _, f := range g {
+			if !inRepo(f) {
+				return fmt.Errorf("%s: instructions.reads takes files inside the repository", path)
+			}
+		}
+	}
+	if w := m.Instructions.Writes; w != "" {
+		if !inRepo(w) || !strings.HasSuffix(strings.ToLower(w), ".md") {
+			return fmt.Errorf("%s: instructions.writes must be a Markdown file inside the repository", path)
+		}
+	}
+	if inc := m.Instructions.Include; inc != "" && (!strings.Contains(inc, "{path}") || strings.ContainsAny(inc, "\n\x00")) {
+		return fmt.Errorf("%s: instructions.include needs {path}, as in @{path}", path)
+	}
 	switch m.Modes.ProjectConfig {
 	case "", "unknown", "trusted", "never":
 	default:
@@ -598,6 +652,18 @@ func merge(base, over Manifest) Manifest {
 	set(&base.MCP.Format, over.MCP.Format)
 	set(&base.MCP.Verified, over.MCP.Verified)
 	set(&base.MCP.ProjectFile, over.MCP.ProjectFile)
+	if in := over.Instructions; in.Reads != nil {
+		// An override's reads replace the built-in ones; an empty list
+		// says "unknown".
+		base.Instructions.Reads = in.Reads
+	}
+	set(&base.Instructions.Pick, over.Instructions.Pick)
+	set(&base.Instructions.Include, over.Instructions.Include)
+	set(&base.Instructions.Writes, over.Instructions.Writes)
+	set(&base.Instructions.Checked, over.Instructions.Checked)
+	if over.Instructions.Since != nil {
+		base.Instructions.Since = over.Instructions.Since
+	}
 	o := over.Modes
 	set(&base.Modes.Verified, o.Verified)
 	list(&base.Modes.BypassFlags, o.BypassFlags)

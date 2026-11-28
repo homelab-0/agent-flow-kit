@@ -20,3 +20,11 @@ file = "~/.gemini/settings.json"
 format = "gemini-json"
 # A project's .gemini/settings.json, from Gemini CLI's documentation.
 project_file = ".gemini/settings.json"
+
+[instructions]
+# From Gemini CLI's documentation (geminicli.com/docs/cli/gemini-md): only
+# GEMINI.md, unless context.fileName in its settings names others.
+reads = [["GEMINI.md"]]
+include = "@{path}"
+writes = "GEMINI.md"
+checked = "docs 2026-11-28"

@@ -230,6 +230,13 @@ var semverRE = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?`)
 
 // version runs "<bin> --version" with a time limit and pulls out the first
 // version number. A CLI that fails or hangs is reported, not fatal.
+// VersionOf asks the CLI at bin for its version ("" when it doesn't
+// answer in time or prints none).
+func VersionOf(ctx context.Context, bin string, limit time.Duration) string {
+	v, _ := version(ctx, bin, limit)
+	return v
+}
+
 func version(ctx context.Context, bin string, limit time.Duration) (string, string) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
