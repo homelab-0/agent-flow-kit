@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ const (
 const updateHelp = `Usage: afk update [--check] [-y] [--dry-run]
 
 Updates afk itself, the way it was installed: the install script, npm,
-bun, pnpm, Homebrew, Scoop or go install. It shows what it will do first
+bun, pnpm, Homebrew or go install. It shows what it will do first
 and asks once; -y skips the question.
 
 An afk from the install script is replaced by AFK itself: it downloads
@@ -82,7 +83,9 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 	case has("/Cellar/") || has("/Caskroom/"):
 		return "Homebrew", func(string) []string { return []string{"brew", "upgrade", "afk"} }, ""
 	case has("/scoop/apps/"):
-		return "Scoop", func(string) []string { return []string{"scoop", "update", "afk"} }, ""
+		// Scoop won't update an app while it is running, and afk would
+		// be running it.
+		return "Scoop", nil, "this afk was installed with Scoop, which can't update an app that is running. Close afk and run: scoop update afk"
 	case home != "" && has(gobin):
 		return "go", func(v string) []string { return []string{"go", "install", afkModule + "@v" + v} }, ""
 	}
@@ -93,7 +96,7 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 			}
 		}
 	}
-	return "self-managed", nil, "this afk wasn't installed with the install script, npm, bun, pnpm, Homebrew, Scoop or go install, so AFK can't replace it. Get the new one from " + selfupdate.Repo + "/releases, or install it with: npm install -g " + afkPackage
+	return "self-managed", nil, "this afk wasn't installed with the install script, npm, bun, pnpm, Homebrew or go install, so AFK can't replace it. Get the new one from " + selfupdate.Repo + "/releases, or install it with: npm install -g " + afkPackage
 }
 
 // viaNpm says whether npm is where an install method's releases come
@@ -146,7 +149,8 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	}
 	ctx := context.Background()
 	method, command, note := selfInstall(exe, resolved, home)
-	script := selfupdate.ByScript(config.PathsFor(home, o.env.Getenv).State, exe, resolved)
+	state := config.PathsFor(home, o.env.Getenv).State
+	script := selfupdate.ByScript(state, exe, resolved)
 	if script {
 		method, command, note = "the install script", nil, ""
 	}
@@ -177,7 +181,7 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		return 0
 	}
 	if script {
-		return scriptUpdate(ctx, o, newest, exe, resolved, yes, dry, stdout, stderr)
+		return scriptUpdate(ctx, o, newest, state, exe, resolved, yes, dry, stdout, stderr)
 	}
 	if command == nil {
 		fmt.Fprintln(stderr, "afk update: "+note)
@@ -205,8 +209,12 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		return 1
 	}
 	if !pinsVersion(method) {
-		// brew and scoop install what their own index has, which can
-		// trail the release for a while.
+		// Homebrew installs what its own index has, which can trail the
+		// release for a while, and it says so itself (exit 0 with "already
+		// installed"), so what it printed is shown.
+		if said := strings.TrimSpace(firstLines(out, 6)); said != "" {
+			fmt.Fprintln(stdout, said)
+		}
 		fmt.Fprintf(stdout, "%s finished. Start afk again; afk version shows what %s installed.\n", strings.Join(cmd, " "), method)
 		return 0
 	}
@@ -215,15 +223,15 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 }
 
 // pinsVersion says whether an install method's command names the version
-// it installs. Homebrew and Scoop take theirs from their own index.
+// it installs. Homebrew takes its from its own index.
 func pinsVersion(method string) bool {
-	return method != "Homebrew" && method != "Scoop"
+	return method != "Homebrew"
 }
 
 // scriptUpdate replaces an afk the install script put in place: it
 // downloads the release archive, checks it and renames the new binary
 // over the old one.
-func scriptUpdate(ctx context.Context, o hops, version, exe, resolved string, yes, dry bool, stdout, stderr io.Writer) int {
+func scriptUpdate(ctx context.Context, o hops, version, state, exe, resolved string, yes, dry bool, stdout, stderr io.Writer) int {
 	target := resolved
 	if target == "" {
 		target = exe
@@ -259,6 +267,10 @@ func scriptUpdate(ctx context.Context, o hops, version, exe, resolved string, ye
 		}
 	}
 	rel, err := o.releases.Fetch(ctx, version, runtime.GOOS, runtime.GOARCH)
+	if errors.Is(err, selfupdate.ErrNotPublished) {
+		fmt.Fprintf(stderr, "afk update: afk %s was just released and its files aren't up yet. Try again in a few minutes. Nothing was changed.\n", version)
+		return 1
+	}
 	if err != nil {
 		fmt.Fprintf(stderr, "afk update: %v. Nothing was changed.\n", err)
 		return 1
@@ -278,6 +290,12 @@ func scriptUpdate(ctx context.Context, o hops, version, exe, resolved string, ye
 		return 1
 	}
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", version)
+	// The receipt names the binary it claims by its SHA-256, so it is
+	// brought up to date with the one just written.
+	if err := selfupdate.WriteReceipt(state, target, rel.Binary); err != nil {
+		fmt.Fprintf(stderr, "afk update: afk is updated, but the install script's receipt couldn't be rewritten (%v), so the next afk update won't know this afk is the script's. Run the install script again to put that right.\n", err)
+		return 3
+	}
 	return 0
 }
 
@@ -304,7 +322,11 @@ func verifyBundle(ctx context.Context, o hops, rel selfupdate.Release) error {
 		"--certificate-identity-regexp", selfupdate.Identity,
 		"--certificate-oidc-issuer", selfupdate.Issuer, sums})
 	if err != nil || code != 0 {
-		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow: %s", rel.ChecksumsName, strings.TrimSpace(firstLines(out, 3)))
+		why := strings.TrimSpace(firstLines(out, 6))
+		if why == "" && err != nil {
+			why = err.Error()
+		}
+		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow. It said: %s", rel.ChecksumsName, why)
 	}
 	return nil
 }

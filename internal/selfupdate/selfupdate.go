@@ -151,6 +151,11 @@ func (s Source) Fetch(ctx context.Context, version, goos, goarch string) (Releas
 	dir := s.base() + "/releases/download/v" + version + "/"
 	r := Release{Version: version, Archive: name, URL: dir + name, ChecksumsName: "afk_" + version + "_checksums.txt"}
 	if r.Checksums, err = s.get(ctx, dir+r.ChecksumsName, maxSmall); err != nil {
+		if notFound(err) {
+			// GitHub names a release as soon as it is tagged; its files
+			// are uploaded by the release workflow some minutes later.
+			return Release{}, fmt.Errorf("%w: afk %s has no %s yet", ErrNotPublished, version, r.ChecksumsName)
+		}
 		return Release{}, err
 	}
 	if r.Sum = sumFor(r.Checksums, name); r.Sum == "" {
@@ -167,12 +172,34 @@ func (s Source) Fetch(ctx context.Context, version, goos, goarch string) (Releas
 	if r.Binary, err = binaryFrom(archive); err != nil {
 		return Release{}, fmt.Errorf("%s: %w", name, err)
 	}
-	// The bundle is optional here: a release without one still updates,
-	// and the caller says the signature wasn't checked.
-	if b, err := s.get(ctx, dir+r.ChecksumsName+".sigstore.json", maxSmall); err == nil {
+	// A release without a bundle still updates, and the caller says the
+	// signature wasn't checked. A bundle that couldn't be downloaded is
+	// another matter: that is an error, not a release without one.
+	switch b, err := s.get(ctx, dir+r.ChecksumsName+".sigstore.json", maxSmall); {
+	case err == nil:
 		r.Bundle = b
+	case !notFound(err):
+		return Release{}, err
 	}
 	return r, nil
+}
+
+// ErrNotPublished is a release that is tagged and has no files yet.
+var ErrNotPublished = errors.New("the release is still being published")
+
+// statusError is a download that got an HTTP status other than 200.
+type statusError struct {
+	name string
+	code int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("couldn't download %s: HTTP %d", e.name, e.code)
+}
+
+func notFound(err error) bool {
+	var se *statusError
+	return errors.As(err, &se) && se.code == http.StatusNotFound
 }
 
 func (s Source) get(ctx context.Context, url string, limit int64) ([]byte, error) {
@@ -186,7 +213,7 @@ func (s Source) get(ctx context.Context, url string, limit int64) ([]byte, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("couldn't download %s: HTTP %d", path.Base(url), resp.StatusCode)
+		return nil, &statusError{name: path.Base(url), code: resp.StatusCode}
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -280,8 +307,8 @@ func Replace(target string, bin []byte) error {
 }
 
 // ReceiptName is the file the install script leaves in AFK's state
-// directory: the word "install.sh" on the first line and the path it
-// installed afk to on the second.
+// directory. It has three lines: the word "install.sh", the path afk was
+// installed to, and the SHA-256 of the afk that was put there.
 const ReceiptName = "install"
 
 // ByScript says whether the install script put this executable where it
@@ -291,15 +318,21 @@ const ReceiptName = "install"
 // way to it may be links (a ~/.local on another disk), and a link that
 // leads to the file counts as the file. But when the named path has
 // itself become a link to something else, say to a package manager's
-// afk, the receipt no longer claims anything: that other file was never
-// the script's to replace.
+// afk, or now holds another file (an afk you built yourself and put in
+// the same place), the receipt no longer claims anything: that file was
+// never the script's to replace.
 func ByScript(stateDir string, paths ...string) bool {
+	// A relative state directory (no home directory is known) would be
+	// read from wherever afk happens to run, a repository included.
+	if !filepath.IsAbs(stateDir) {
+		return false
+	}
 	b, err := os.ReadFile(filepath.Join(stateDir, ReceiptName))
 	if err != nil || len(b) > 8192 {
 		return false
 	}
 	lines := strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
-	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "install.sh" {
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "install.sh" {
 		return false
 	}
 	want := filepath.Clean(strings.TrimSpace(lines[1]))
@@ -311,9 +344,11 @@ func ByScript(stateDir string, paths ...string) bool {
 		return false
 	}
 	want = filepath.Join(dir, filepath.Base(want))
-	if fi, err := os.Lstat(want); err != nil || !fi.Mode().IsRegular() {
+	fi, err := os.Lstat(want)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxArchive {
 		return false
 	}
+	claimed := false
 	for _, p := range paths {
 		if p == "" {
 			continue
@@ -322,9 +357,46 @@ func ByScript(stateDir string, paths ...string) bool {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
 		}
-		if p == want {
-			return true
-		}
+		claimed = claimed || p == want
 	}
-	return false
+	if !claimed {
+		return false
+	}
+	bin, err := os.ReadFile(want)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(bin)
+	return strings.EqualFold(strings.TrimSpace(lines[2]), hex.EncodeToString(sum[:]))
+}
+
+// WriteReceipt records that the afk at target, holding bin, is the
+// install script's to update: what the script writes when it installs,
+// kept current after AFK replaces the binary itself.
+func WriteReceipt(stateDir, target string, bin []byte) error {
+	if !filepath.IsAbs(stateDir) || !filepath.IsAbs(target) {
+		return errors.New("the receipt needs absolute paths")
+	}
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(bin)
+	body := "install.sh\n" + target + "\n" + hex.EncodeToString(sum[:]) + "\n"
+	path := filepath.Join(stateDir, ReceiptName)
+	tmp, err := os.CreateTemp(stateDir, ".install-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.WriteString(body); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

@@ -1,9 +1,14 @@
 package selfupdate_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +32,17 @@ func TestLatestReadsTheTagFromTheRedirect(t *testing.T) {
 	empty := selfupdatetest.Server(t)
 	if v, err := (selfupdate.Source{Base: empty.URL}).Latest(context.Background()); err == nil {
 		t.Fatalf("no release gave %q", v)
+	}
+	// A redirect that isn't to a release's tag names no version.
+	for _, to := range []string{"/login", "/releases/tag/v1.2.3-rc.1", "/releases/tag/v1.2.3/../../x", "/releases/tag/1.2.3", "https://example.invalid/releases/tag/v1.2"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", to)
+			w.WriteHeader(http.StatusFound)
+		}))
+		if v, err := (selfupdate.Source{Base: srv.URL}).Latest(context.Background()); err == nil {
+			t.Errorf("a redirect to %s gave version %q", to, v)
+		}
+		srv.Close()
 	}
 }
 
@@ -54,9 +70,72 @@ func TestFetchChecksTheArchiveBeforeUnpackingIt(t *testing.T) {
 	if _, err := (selfupdate.Source{Base: unlisted.URL}).Fetch(ctx, "0.6.0", "linux", "arm64"); err == nil || !strings.Contains(err.Error(), "doesn't list") {
 		t.Errorf("an unlisted archive: %v", err)
 	}
-	// A release without a bundle still fetches; the caller decides.
+	// There is no archive AFK can unpack for Windows.
 	if rel, err := (selfupdate.Source{Base: bad.URL}).Fetch(ctx, "0.6.0", "windows", "amd64"); err == nil {
 		t.Errorf("windows gave %+v", rel)
+	}
+}
+
+// The checksum is checked before anything in the archive is read: an
+// archive that isn't one, with a checksum that doesn't match, fails on
+// the checksum.
+func TestFetchChecksTheSumBeforeReadingTheArchive(t *testing.T) {
+	srv := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.6.0", OS: "linux", Arch: "arm64", Archive: []byte("not an archive at all"), BadSum: true})
+	_, err := selfupdate.Source{Base: srv.URL}.Fetch(context.Background(), "0.6.0", "linux", "arm64")
+	if err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Errorf("got %v, want the checksum to fail first", err)
+	}
+}
+
+func TestFetchTellsAMissingBundleFromOneItCouldNotGet(t *testing.T) {
+	ctx := context.Background()
+	rel := selfupdatetest.Release{Version: "0.6.0", Binary: []byte("afk"), OS: "linux", Arch: "arm64"}
+	// A release without a bundle still fetches; the caller decides.
+	none := selfupdatetest.Server(t, rel)
+	got, err := selfupdate.Source{Base: none.URL}.Fetch(ctx, "0.6.0", "linux", "arm64")
+	if err != nil || got.Bundle != nil {
+		t.Errorf("no bundle: %v, bundle %q", err, got.Bundle)
+	}
+	// A bundle the server failed to send is an error, not "unsigned".
+	rel.Bundle, rel.BundleStatus = []byte("{}"), 503
+	down := selfupdatetest.Server(t, rel)
+	if _, err := (selfupdate.Source{Base: down.URL}).Fetch(ctx, "0.6.0", "linux", "arm64"); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("a bundle that couldn't be downloaded: %v", err)
+	}
+}
+
+// GitHub names a release before the release workflow has uploaded its
+// files. That is its own error, so the caller can say "try again".
+func TestFetchSaysWhenAReleaseHasNoFilesYet(t *testing.T) {
+	srv := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.7.0", OS: "linux", Arch: "arm64", Unpublished: true})
+	if v, err := (selfupdate.Source{Base: srv.URL}).Latest(context.Background()); err != nil || v != "0.7.0" {
+		t.Fatalf("latest: %q %v", v, err)
+	}
+	_, err := selfupdate.Source{Base: srv.URL}.Fetch(context.Background(), "0.7.0", "linux", "arm64")
+	if !errors.Is(err, selfupdate.ErrNotPublished) {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestFetchRefusesAnAfkThatIsNotAFile(t *testing.T) {
+	for name, entries := range map[string][]tar.Header{
+		"a link named afk":   {{Name: "afk", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+		"a hard link":        {{Name: "afk", Typeflag: tar.TypeLink, Linkname: "LICENSE"}},
+		"a folder named afk": {{Name: "afk/", Typeflag: tar.TypeDir}},
+		"an empty afk":       {{Name: "afk", Typeflag: tar.TypeReg}},
+		"no afk":             {{Name: "LICENSE", Typeflag: tar.TypeReg, Uname: "x"}},
+		"afk somewhere else": {{Name: "bin/afk", Typeflag: tar.TypeReg, Uname: "x"}, {Name: "../afk", Typeflag: tar.TypeReg, Uname: "x"}},
+	} {
+		srv := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.6.0", OS: "linux", Arch: "arm64", Archive: selfupdatetest.ArchiveOf(t, entries...)})
+		if rel, err := (selfupdate.Source{Base: srv.URL}).Fetch(context.Background(), "0.6.0", "linux", "arm64"); err == nil {
+			t.Errorf("%s: unpacked %q", name, rel.Binary)
+		}
+	}
+	// "./afk" is the same file.
+	srv := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.6.0", OS: "linux", Arch: "arm64",
+		Archive: selfupdatetest.ArchiveOf(t, tar.Header{Name: "./afk", Typeflag: tar.TypeReg, Uname: "real"})})
+	if rel, err := (selfupdate.Source{Base: srv.URL}).Fetch(context.Background(), "0.6.0", "linux", "arm64"); err != nil || string(rel.Binary) != "real" {
+		t.Errorf("./afk: %q %v", rel.Binary, err)
 	}
 }
 
@@ -81,6 +160,18 @@ func TestReplaceSwapsTheBinaryInOneStep(t *testing.T) {
 	if err := selfupdate.Replace(filepath.Join(dir, "missing", "afk"), []byte("x")); err == nil {
 		t.Error("a folder that isn't there was written to")
 	}
+	// A rename that fails (the target is a folder with something in it)
+	// leaves no temporary file behind.
+	blocked := filepath.Join(dir, "taken")
+	if err := os.MkdirAll(filepath.Join(blocked, "inside"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := selfupdate.Replace(blocked, []byte("x")); err == nil {
+		t.Error("a folder was replaced by a file")
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 2 {
+		t.Errorf("a failed replace left something behind: %v", left)
+	}
 }
 
 func TestByScriptGoesByTheReceipt(t *testing.T) {
@@ -92,23 +183,52 @@ func TestByScriptGoesByTheReceipt(t *testing.T) {
 	if selfupdate.ByScript(state, bin) {
 		t.Fatal("no receipt, but it says the script installed it")
 	}
+	sumX := sha256.Sum256([]byte("x"))
+	sum := hex.EncodeToString(sumX[:])
 	write := func(body string) {
 		if err := os.WriteFile(filepath.Join(state, selfupdate.ReceiptName), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("install.sh\n" + bin + "\n")
+	write("install.sh\n" + bin + "\n" + sum + "\n")
 	if !selfupdate.ByScript(state, "", bin) {
 		t.Error("the receipt names this binary")
 	}
 	if selfupdate.ByScript(state, filepath.Join(t.TempDir(), "afk")) {
 		t.Error("another afk isn't the one the script installed")
 	}
-	for _, body := range []string{"", "something\n" + bin + "\n", "install.sh\n", "install.sh\nrelative/afk\n"} {
+	for _, body := range []string{
+		"", "something\n" + bin + "\n" + sum + "\n", "install.sh\n", "install.sh\nrelative/afk\n" + sum + "\n",
+		"install.sh\n" + bin + "\n", "install.sh\n" + bin + "\n\n", "install.sh\n" + bin + "\n" + strings.Repeat("0", 64) + "\n",
+	} {
 		write(body)
 		if selfupdate.ByScript(state, bin) {
 			t.Errorf("receipt %q was taken", body)
 		}
+	}
+	// WriteReceipt writes what ByScript reads.
+	if err := selfupdate.WriteReceipt(state, bin, []byte("x")); err != nil || !selfupdate.ByScript(state, bin) {
+		t.Errorf("a written receipt isn't read back: %v", err)
+	}
+	// Another file put at the same path later (an afk built by hand) is
+	// not the script's: the receipt names the binary it installed.
+	if err := os.WriteFile(bin, []byte("built from source by hand"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if selfupdate.ByScript(state, bin) {
+		t.Error("a stale receipt claimed another file at the same path")
+	}
+	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// With no home directory the state folder is a relative path, which
+	// would be read from wherever afk runs. That is never a receipt.
+	t.Chdir(filepath.Dir(state))
+	if selfupdate.ByScript(filepath.Base(state), bin) {
+		t.Error("a receipt in the current directory was taken")
+	}
+	if err := selfupdate.WriteReceipt(filepath.Base(state), bin, []byte("x")); err == nil {
+		t.Error("a receipt was written to a relative folder")
 	}
 
 	if runtime.GOOS == "windows" {
@@ -116,7 +236,6 @@ func TestByScriptGoesByTheReceipt(t *testing.T) {
 	}
 	// A link to the installed file is the installed file, and so is the
 	// file reached through a linked folder.
-	write("install.sh\n" + bin + "\n")
 	alias := filepath.Join(t.TempDir(), "afk-alias")
 	if err := os.Symlink(bin, alias); err != nil {
 		t.Fatal(err)
@@ -128,14 +247,14 @@ func TestByScriptGoesByTheReceipt(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(bin), linked); err != nil {
 		t.Fatal(err)
 	}
-	write("install.sh\n" + filepath.Join(linked, "afk") + "\n")
+	write("install.sh\n" + filepath.Join(linked, "afk") + "\n" + sum + "\n")
 	if !selfupdate.ByScript(state, bin) {
 		t.Error("a receipt through a linked folder doesn't name the file")
 	}
 	// The named path later became a link to someone else's afk: the
-	// receipt doesn't claim that file.
+	// receipt doesn't claim that file, even one with the same content.
 	theirs := filepath.Join(t.TempDir(), "afk")
-	if err := os.WriteFile(theirs, []byte("a package manager's"), 0o755); err != nil {
+	if err := os.WriteFile(theirs, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(bin); err != nil {
@@ -144,7 +263,7 @@ func TestByScriptGoesByTheReceipt(t *testing.T) {
 	if err := os.Symlink(theirs, bin); err != nil {
 		t.Fatal(err)
 	}
-	write("install.sh\n" + bin + "\n")
+	write("install.sh\n" + bin + "\n" + sum + "\n")
 	if selfupdate.ByScript(state, bin, theirs) {
 		t.Error("the receipt claimed a file its path only links to")
 	}
@@ -189,7 +308,7 @@ func TestInstallScript(t *testing.T) {
 	if st, _ := os.Stat(target); st.Mode().Perm()&0o111 == 0 {
 		t.Errorf("not executable: %v", st.Mode())
 	}
-	for _, want := range []string{"afk 9.9.9", "SHA-256", "cosign isn't installed", "isn't on your PATH"} {
+	for _, want := range []string{"afk 9.9.9", "SHA-256", "cosign isn't installed", "isn't on your PATH", `Later, "afk update"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
@@ -197,6 +316,85 @@ func TestInstallScript(t *testing.T) {
 	if !selfupdate.ByScript(filepath.Join(home, ".local", "state", "afk"), target) {
 		rec, _ := os.ReadFile(filepath.Join(home, ".local", "state", "afk", selfupdate.ReceiptName))
 		t.Errorf("the receipt doesn't name the install: %q", rec)
+	}
+
+	// The receipt stops claiming the path once another file is there.
+	if err := os.WriteFile(target, []byte("built by hand"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if selfupdate.ByScript(filepath.Join(home, ".local", "state", "afk"), target) {
+		t.Error("the receipt claims a file the script didn't install")
+	}
+
+	// The same under every shell here that might be sh.
+	for _, shell := range []string{"bash", "dash"} {
+		if _, err := exec.LookPath(shell); err != nil {
+			continue
+		}
+		h := t.TempDir()
+		cmd := exec.Command(shell, script)
+		cmd.Env = []string{"HOME=" + h, "PATH=" + pathWithout(t, "cosign"), "AFK_BASE_URL=" + good.URL, "TMPDIR=" + t.TempDir()}
+		if out, err := cmd.CombinedOutput(); err != nil || !selfupdate.ByScript(filepath.Join(h, ".local", "state", "afk"), filepath.Join(h, ".local", "bin", "afk")) {
+			t.Errorf("under %s: %v\n%s", shell, err, out)
+		}
+	}
+
+	// A release from before afk update knew about this script: the
+	// script says to run it again instead of promising afk update.
+	older := selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.5.0", Binary: []byte("#!/bin/sh\necho afk 0.5.0\n"), OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if _, out, err := run(older.URL); err != nil || strings.Contains(out, "Later,") || !strings.Contains(out, "run this script again") {
+		t.Errorf("an older release: %v\n%s", err, out)
+	}
+
+	// The newest release is tagged and its files aren't up yet.
+	early := selfupdatetest.Server(t, selfupdatetest.Release{Version: "9.9.10", OS: runtime.GOOS, Arch: runtime.GOARCH, Unpublished: true})
+	if _, out, err := run(early.URL); err == nil || !strings.Contains(out, "may not be up yet") {
+		t.Errorf("a release with no files yet: %v\n%s", err, out)
+	}
+
+	// An afk in the archive that is a link, or empty, is not installed.
+	for name, entry := range map[string]tar.Header{
+		"a link":  {Name: "afk", Typeflag: tar.TypeSymlink, Linkname: script},
+		"nothing": {Name: "afk", Typeflag: tar.TypeReg},
+	} {
+		odd := selfupdatetest.Server(t, selfupdatetest.Release{Version: "9.9.9", OS: runtime.GOOS, Arch: runtime.GOARCH, Archive: selfupdatetest.ArchiveOf(t, entry)})
+		h, out, err := run(odd.URL)
+		if _, serr := os.Lstat(filepath.Join(h, ".local", "bin", "afk")); err == nil || serr == nil {
+			t.Errorf("an archive whose afk is %s was installed: %v\n%s", name, err, out)
+		}
+	}
+
+	// A folder where afk would go: nothing is installed, and nothing is
+	// dropped into that folder.
+	taken := t.TempDir()
+	if err := os.Mkdir(filepath.Join(taken, "afk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h, out, err := run(good.URL, "AFK_INSTALL_DIR="+taken)
+	inside, _ := os.ReadDir(filepath.Join(taken, "afk"))
+	if _, rerr := os.Stat(filepath.Join(h, ".local", "state", "afk", selfupdate.ReceiptName)); err == nil || len(inside) != 0 || rerr == nil || !strings.Contains(out, "is a folder") {
+		t.Errorf("afk is a folder: %v, inside %v\n%s", err, inside, out)
+	}
+
+	// A relative AFK_INSTALL_DIR, with a CDPATH that would send cd to a
+	// folder of the same name somewhere else.
+	work, elsewhere := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(elsewhere, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h = t.TempDir()
+	cmd := exec.Command("sh", script)
+	cmd.Dir = work
+	cmd.Env = []string{"HOME=" + h, "PATH=" + pathWithout(t, "cosign"), "AFK_BASE_URL=" + good.URL, "TMPDIR=" + t.TempDir(), "CDPATH=" + elsewhere, "AFK_INSTALL_DIR=bin"}
+	rout, err := cmd.CombinedOutput()
+	realWork, _ := filepath.EvalSymlinks(work)
+	want := filepath.Join(realWork, "bin", "afk")
+	if err != nil || !selfupdate.ByScript(filepath.Join(h, ".local", "state", "afk"), want) || !strings.Contains(string(rout), "to "+want+"\n") || !strings.Contains(string(rout), `PATH="`+filepath.Dir(want)+":") {
+		rec, _ := os.ReadFile(filepath.Join(h, ".local", "state", "afk", selfupdate.ReceiptName))
+		t.Errorf("a relative folder with CDPATH set: %v\nreceipt %q\n%s", err, rec, rout)
+	}
+	if left, _ := os.ReadDir(filepath.Join(elsewhere, "bin")); len(left) != 0 {
+		t.Errorf("afk went where CDPATH pointed: %v", left)
 	}
 
 	// A named version and another folder.
@@ -273,13 +471,16 @@ func TestInstallScriptVerifiesWithCosign(t *testing.T) {
 		t.Fatalf("accepted signature: %v\n%s", err, out)
 	}
 	args, _ := os.ReadFile(filepath.Join(home, "cosign-args"))
-	for _, want := range []string{"verify-blob", "--bundle", "release\\.yml@refs/tags/", "token.actions.githubusercontent.com", "afk_9.9.9_checksums.txt"} {
+	// The script and afk update must ask cosign for the same signer.
+	for _, want := range []string{"verify-blob", "--bundle", "--certificate-identity-regexp " + selfupdate.Identity + " ", "--certificate-oidc-issuer " + selfupdate.Issuer + " ", "afk_9.9.9_checksums.txt"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("cosign wasn't given %q: %s", want, args)
 		}
 	}
-	home, out, err = run(srv.URL, "exit 1")
-	if err == nil || !strings.Contains(out, "nothing was installed") {
+	// What cosign said is shown, so a signature that doesn't match can
+	// be told from a cosign that couldn't reach Sigstore.
+	home, out, err = run(srv.URL, "echo 'error: getting TUF root: connection refused' >&2; exit 1")
+	if err == nil || !strings.Contains(out, "nothing was installed") || !strings.Contains(out, "cosign: error: getting TUF root") {
 		t.Errorf("rejected signature: %v\n%s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "afk")); err == nil {

@@ -23,7 +23,7 @@ The checksums file and the archive come from the same release, so the checksum c
 |---|---|
 | `AFK_VERSION` | the version to install, such as `0.5.0`. The default is the newest release |
 | `AFK_INSTALL_DIR` | where `afk` goes. The default is `~/.local/bin` |
-| `AFK_BASE_URL` | a mirror of the repository's releases, for a machine that can't reach GitHub |
+| `AFK_BASE_URL` | a mirror of the repository's releases, for a machine that can't reach GitHub. `afk update` reads GitHub only, so on such a machine you update by running the script again |
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh | AFK_VERSION=0.5.0 sh
@@ -31,7 +31,11 @@ curl -fsSL https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/ins
 
 To read the script before running it, download it first: `curl -fsSLO https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh`, then `sh install.sh`.
 
-The script leaves a two-line receipt in `~/.local/state/afk/install` (`$XDG_STATE_HOME/afk/install`) naming the file it installed. That is how [`afk update`](#updating) knows it may replace that file. If the receipt can't be written, the script says so and exits with status 3: `afk` is installed, but `afk update` will leave it alone until you run the script again with that folder writable. `afk update` also leaves it alone if the installed path is later replaced by a link to another afk.
+The script leaves a three-line receipt in `~/.local/state/afk/install` (`$XDG_STATE_HOME/afk/install`): the path it installed `afk` to and that file's SHA-256. That is how [`afk update`](#updating) knows it may replace the file. If the receipt can't be written, the script says so and exits with status 3: `afk` is installed, but `afk update` will leave it alone until you run the script again with that folder writable. `afk update` also leaves the file alone once it is no longer the one the script installed: a link to another afk, or an afk you built yourself and put at the same path.
+
+`afk update` learned about the script in 0.6.0. When you install an older version with `AFK_VERSION`, the script tells you to run it again to update.
+
+GitHub lists a release a few minutes before the release workflow has uploaded its files. If you run the script in that window it says the files may not be up yet. Try again shortly, or set `AFK_VERSION` to the release before.
 
 On Windows, use npm or a release zip.
 
@@ -124,10 +128,10 @@ afk update           # show what it will do, ask, then do it
 | the install script | downloads the new release archive from GitHub, checks its SHA-256 against the release's checksums file (and the signature, when `cosign` is installed), and replaces the `afk` file. A download that fails a check changes nothing |
 | npm, bun, pnpm | runs that tool's install command for the new version |
 | `go install` | runs `go install ...@v<version>` |
-| Homebrew, Scoop | runs `brew upgrade afk` or `scoop update afk`. Those install what their own index has, which can trail a new release, so check `afk version` afterwards |
-| npx, mise, a system package, an archive you unpacked | changes nothing and tells you the command to run |
+| Homebrew | runs `brew upgrade afk` and shows what brew said. Homebrew installs what its own index has, which can trail a new release, so check `afk version` afterwards |
+| Scoop, npx, mise, a system package, an archive you unpacked | changes nothing and tells you the command to run. Scoop can't update an app while it is running, so close afk first |
 
-The newest version comes from npm for an npm, bun or pnpm install, and from this repository's GitHub releases for the others. `--dry-run` shows what would happen, and `-y` skips the question.
+The newest version comes from npm (`npm view`, against the registry your npm is set up with) for an npm, bun, pnpm, npx or mise install, and from this repository's GitHub releases for the others. After an update from the install script, AFK rewrites the receipt for the new file; if it can't, afk is updated and it exits with status 3 and tells you to run the script again. `--dry-run` shows what would happen, and `-y` skips the question.
 
 You can also run the same install command again: the script, `npm install -g @homelab0/afk@latest`, `go install ...@latest`, or a newer archive.
 

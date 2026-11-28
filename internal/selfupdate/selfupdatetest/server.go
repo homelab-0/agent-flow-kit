@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -26,6 +27,14 @@ type Release struct {
 	BadSum bool
 	NoSum  bool
 	Bundle []byte
+	// Archive, when set, is served as the archive instead of one built
+	// from Binary (its checksum is the real one).
+	Archive []byte
+	// Unpublished is a release that is tagged and has no files yet, and
+	// BundleStatus an HTTP status the bundle's URL answers with instead
+	// of the bundle.
+	Unpublished  bool
+	BundleStatus int
 }
 
 // Archive is a release archive holding one afk.
@@ -61,13 +70,27 @@ func Archive(t testing.TB, bin []byte) []byte {
 // the newest.
 func Server(t testing.TB, releases ...Release) *httptest.Server {
 	t.Helper()
+	srv, _ := Logged(t, releases...)
+	return srv
+}
+
+// Logged is Server, with the paths that were asked for so far.
+func Logged(t testing.TB, releases ...Release) (*httptest.Server, func() []string) {
+	t.Helper()
 	files := map[string][]byte{}
+	status := map[string]int{}
 	latest := ""
 	for _, r := range releases {
 		latest = r.Version
+		if r.Unpublished {
+			continue
+		}
 		dir := "/releases/download/v" + r.Version + "/"
 		name := fmt.Sprintf("afk_%s_%s_%s.tar.gz", r.Version, r.OS, r.Arch)
-		archive := Archive(t, r.Binary)
+		archive := r.Archive
+		if archive == nil {
+			archive = Archive(t, r.Binary)
+		}
 		sum := sha256.Sum256(archive)
 		if r.BadSum {
 			sum = sha256.Sum256([]byte("something else"))
@@ -81,8 +104,20 @@ func Server(t testing.TB, releases ...Release) *httptest.Server {
 		if r.Bundle != nil {
 			files[dir+"afk_"+r.Version+"_checksums.txt.sigstore.json"] = r.Bundle
 		}
+		if r.BundleStatus != 0 {
+			status[dir+"afk_"+r.Version+"_checksums.txt.sigstore.json"] = r.BundleStatus
+		}
 	}
+	var mu sync.Mutex
+	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		asked = append(asked, req.URL.Path)
+		mu.Unlock()
+		if code := status[req.URL.Path]; code != 0 {
+			http.Error(w, "unavailable", code)
+			return
+		}
 		switch {
 		case req.URL.Path == "/releases/latest" && latest != "":
 			http.Redirect(w, req, "/releases/tag/v"+latest, http.StatusFound)
@@ -97,5 +132,43 @@ func Server(t testing.TB, releases ...Release) *httptest.Server {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), asked...)
+	}
+}
+
+// ArchiveOf is a release archive with the given entries, for archives a
+// release would never hold.
+func ArchiveOf(t testing.TB, entries ...tar.Header) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, h := range entries {
+		body := []byte(h.Uname) // the entry's content travels in Uname
+		h.Uname = ""
+		if h.Typeflag == tar.TypeReg {
+			h.Size = int64(len(body))
+		}
+		if h.Mode == 0 {
+			h.Mode = 0o755
+		}
+		if err := tw.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := tw.Write(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }

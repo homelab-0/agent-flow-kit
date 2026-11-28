@@ -35,7 +35,8 @@ func TestSelfInstallReadsTheMethodFromThePath(t *testing.T) {
 		{"/opt/afk/afk", "/opt/afk/afk", "self-managed", ""},
 		{"/opt/homebrew/bin/afk", "/opt/homebrew/Cellar/afk/0.4.0/bin/afk", "Homebrew", "brew upgrade afk"},
 		{"/home/linuxbrew/.linuxbrew/bin/afk", "/home/linuxbrew/.linuxbrew/Caskroom/afk/0.4.0/afk", "Homebrew", "brew upgrade afk"},
-		{"C:/Users/me/scoop/shims/afk.exe", "C:/Users/me/scoop/apps/afk/current/afk.exe", "Scoop", "scoop update afk"},
+		// Scoop won't update an app that is running, so afk says what to run.
+		{"C:/Users/me/scoop/shims/afk.exe", "C:/Users/me/scoop/apps/afk/current/afk.exe", "Scoop", ""},
 		{"/usr/bin/afk", "/usr/bin/afk", "a system package", ""},
 		{"/usr/local/bin/afk", "/usr/local/bin/afk", "self-managed", ""},
 		// npm under Homebrew's node is still npm.
@@ -55,13 +56,20 @@ func TestSelfInstallReadsTheMethodFromThePath(t *testing.T) {
 
 func TestAfkUpdate(t *testing.T) {
 	const npmExe = "/usr/local/lib/node_modules/@homelab0/afk-linux-x64/bin/afk"
+	// The home directory is a folder of the test's, so no receipt on the
+	// machine the test runs on is read. "~" in exe stands for it.
 	run := func(have, exe string, yes bool, argv ...string) (*fakeOps, int, string, string) {
 		f := newFake(t, nil)
 		f.yes = yes
+		f.home = t.TempDir()
+		exe = strings.Replace(exe, "~", filepath.ToSlash(f.home), 1)
 		f.answer["npm view"] = npmView("0.5.0")
+		f.answer["brew upgrade"] = func([]string) ([]byte, int) {
+			return []byte("Warning: afk 0.4.0 already installed\n"), 0
+		}
 		f.releases = selfupdate.Source{Base: selfupdatetest.Server(t, selfupdatetest.Release{Version: "0.5.0", Binary: []byte("new"), OS: runtime.GOOS, Arch: runtime.GOARCH}).URL}
 		var out, errb bytes.Buffer
-		code := selfUpdate(f.ops(), have, exe, exe, "/home/me", argv, &out, &errb)
+		code := selfUpdate(f.ops(), have, exe, exe, f.home, argv, &out, &errb)
 		return f, code, out.String(), errb.String()
 	}
 	installs := func(f *fakeOps) []string {
@@ -84,7 +92,7 @@ func TestAfkUpdate(t *testing.T) {
 		return append(append([]byte("npm warn config something\n"), b...), []byte("\nnpm notice New minor version of npm available\n")...), c
 	}
 	var no, ne bytes.Buffer
-	if code := selfUpdate(noisy.ops(), "0.4.0", npmExe, npmExe, "/home/me", []string{"--check"}, &no, &ne); code != 0 || !strings.Contains(no.String(), "afk 0.5.0 is out") {
+	if code := selfUpdate(noisy.ops(), "0.4.0", npmExe, npmExe, t.TempDir(), []string{"--check"}, &no, &ne); code != 0 || !strings.Contains(no.String(), "afk 0.5.0 is out") {
 		t.Errorf("noisy npm: %d %q %q", code, no.String(), ne.String())
 	}
 	// --check and --dry-run change nothing.
@@ -106,7 +114,7 @@ func TestAfkUpdate(t *testing.T) {
 		t.Errorf("self-managed: %d %q", code, errs)
 	}
 	// go install needs no npm: the newest version comes from GitHub.
-	f, code, out, _ = run("0.4.0", "/home/me/go/bin/afk", true)
+	f, code, out, _ = run("0.4.0", "~/go/bin/afk", true)
 	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "go install github.com/homelab-0/agent-flow-kit/cmd/afk@v0.5.0" {
 		t.Errorf("go install: %d %q %v", code, out, f.ran)
 	}
@@ -121,12 +129,20 @@ func TestAfkUpdate(t *testing.T) {
 	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "brew upgrade afk" || strings.Contains(out, "Updated to afk 0.5.0") || !strings.Contains(out, "brew upgrade afk finished") {
 		t.Errorf("brew: %d %q %v", code, out, got)
 	}
+	// brew exits 0 when it did nothing, and says so: that is passed on.
+	if !strings.Contains(out, "already installed") {
+		t.Errorf("what brew said isn't shown: %q", out)
+	}
+	// Scoop can't update an app that is running: afk says what to run.
+	if f, code, _, errs := run("0.4.0", "C:/Users/me/scoop/apps/afk/current/afk.exe", true); code != 1 || !strings.Contains(errs, "scoop update afk") || len(installs(f)) != 0 {
+		t.Errorf("scoop: %d %q %v", code, errs, f.ran)
+	}
 	// Nobody to ask and no -y: nothing is run.
 	fk := newFake(t, nil)
 	fk.tty = false
 	fk.answer["npm view"] = npmView("0.5.0")
 	var o, e bytes.Buffer
-	if code := selfUpdate(fk.ops(), "0.4.0", npmExe, npmExe, "/home/me", nil, &o, &e); code != 2 || len(installs(fk)) != 0 {
+	if code := selfUpdate(fk.ops(), "0.4.0", npmExe, npmExe, t.TempDir(), nil, &o, &e); code != 2 || len(installs(fk)) != 0 {
 		t.Errorf("no terminal: %d %v", code, fk.ran)
 	}
 }
@@ -134,6 +150,7 @@ func TestAfkUpdate(t *testing.T) {
 // An afk the install script put in place is replaced by AFK itself, from
 // a release archive it checked first.
 func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
+	var asked func() []string
 	setup := func(rel selfupdatetest.Release) (*fakeOps, string) {
 		f := newFake(t, nil)
 		f.yes = true
@@ -142,7 +159,8 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 		if rel.Binary == nil {
 			rel.Binary = []byte("the new afk")
 		}
-		f.releases = selfupdate.Source{Base: selfupdatetest.Server(t, rel).URL}
+		srv, log := selfupdatetest.Logged(t, rel)
+		f.releases, asked = selfupdate.Source{Base: srv.URL}, log
 		dir := filepath.Join(f.home, ".local", "bin")
 		state := filepath.Join(f.home, ".local", "state", "afk")
 		for _, d := range []string{dir, state} {
@@ -154,7 +172,7 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 		if err := os.WriteFile(exe, []byte("the old afk"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(state, selfupdate.ReceiptName), []byte("install.sh\n"+exe+"\n"), 0o644); err != nil {
+		if err := selfupdate.WriteReceipt(state, exe, []byte("the old afk")); err != nil {
 			t.Fatal(err)
 		}
 		return f, exe
@@ -169,11 +187,17 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 		return string(b)
 	}
 
-	// --check and --dry-run download nothing.
+	// --check and --dry-run download nothing: the only thing asked for
+	// is which release is the newest.
 	f, exe := setup(selfupdatetest.Release{})
 	for _, flag := range []string{"--check", "--dry-run"} {
 		if code, out, _ := update(f, exe, flag); code != 0 || !strings.Contains(out, "afk 0.6.0 is out") || now(exe) != "the old afk" {
 			t.Errorf("%s: %d %q", flag, code, out)
+		}
+	}
+	for _, p := range asked() {
+		if p != "/releases/latest" {
+			t.Errorf("--check or --dry-run asked for %s", p)
 		}
 	}
 	if _, out, _ := update(f, exe, "--dry-run"); !strings.Contains(out, "install script") || !strings.Contains(out, "/releases/download/v0.6.0/afk_0.6.0_") || !strings.Contains(out, exe) {
@@ -189,6 +213,53 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	}
 	if st, _ := os.Stat(exe); st.Mode().Perm()&0o100 == 0 {
 		t.Errorf("the new afk isn't executable: %v", st.Mode())
+	}
+	// The receipt follows the binary, so the next update still knows it.
+	state := filepath.Join(f.home, ".local", "state", "afk")
+	if !selfupdate.ByScript(state, exe) {
+		t.Error("after an update the receipt no longer names this afk")
+	}
+	// An afk built by hand and put at the same path is not the script's:
+	// the receipt names the binary it installed, and this isn't it.
+	if err := os.WriteFile(exe, []byte("built from source by hand"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := update(f, exe, "-y"); code != 1 || !strings.Contains(errs, "can't replace it") || now(exe) != "built from source by hand" {
+		t.Errorf("a hand build at the script's path: %d %q, now %q", code, errs, now(exe))
+	}
+
+	// A receipt that can't be rewritten: afk is updated and says the
+	// next update won't know it, with its own exit status.
+	f, exe = setup(selfupdatetest.Release{})
+	state = filepath.Join(f.home, ".local", "state", "afk")
+	if runtime.GOOS != "windows" && os.Getuid() != 0 {
+		if err := os.Chmod(state, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		code, _, errs := update(f, exe)
+		os.Chmod(state, 0o755)
+		if code != 3 || now(exe) != "the new afk" || !strings.Contains(errs, "receipt couldn't be rewritten") {
+			t.Errorf("a receipt that can't be written: %d %q", code, errs)
+		}
+	}
+
+	// With no home directory the state folder is relative. A receipt in
+	// the folder afk happens to run in (a repository's) decides nothing.
+	f, exe = setup(selfupdatetest.Release{})
+	repo := t.TempDir()
+	if err := selfupdate.WriteReceipt(filepath.Join(repo, ".local", "state", "afk"), exe, []byte("the old afk")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	var ro, re bytes.Buffer
+	if code := selfUpdate(f.ops(), "0.5.0", exe, exe, "", []string{"-y"}, &ro, &re); code != 1 || now(exe) != "the old afk" {
+		t.Errorf("no home directory: %d %q %q", code, ro.String(), re.String())
+	}
+
+	// A release that is tagged and has no files yet.
+	f, exe = setup(selfupdatetest.Release{Unpublished: true})
+	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "aren't up yet") || now(exe) != "the old afk" {
+		t.Errorf("a release with no files yet: %d %q", code, errs)
 	}
 
 	// A no changes nothing, and so does a run with nobody to ask.
@@ -225,8 +296,14 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	f, exe = setup(selfupdatetest.Release{Bundle: []byte("{}")})
 	f.found = map[string]bool{"cosign": true}
 	f.answer["cosign verify-blob"] = func([]string) ([]byte, int) { return []byte("no matching signatures"), 1 }
-	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "cosign couldn't verify") || now(exe) != "the old afk" {
+	if code, _, errs := update(f, exe); code != 1 || !strings.Contains(errs, "cosign couldn't verify") || !strings.Contains(errs, "no matching signatures") || now(exe) != "the old afk" {
 		t.Errorf("cosign rejects: %d %q", code, errs)
+	}
+	// A bundle the download failed for is not "this release is unsigned".
+	f, exe = setup(selfupdatetest.Release{Bundle: []byte("{}"), BundleStatus: 503})
+	f.found = map[string]bool{"cosign": true}
+	if code, _, errs := update(f, exe); code != 1 || strings.Contains(errs, "no cosign signature") || !strings.Contains(errs, "503") || now(exe) != "the old afk" {
+		t.Errorf("a bundle that couldn't be downloaded: %d %q", code, errs)
 	}
 	f, exe = setup(selfupdatetest.Release{})
 	f.found = map[string]bool{"cosign": true}

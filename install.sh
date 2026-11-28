@@ -22,6 +22,10 @@
 set -eu
 
 REPO="https://github.com/homelab-0/agent-flow-kit"
+# The first release whose "afk update" can replace an afk this script
+# installed. An older one is updated by running this script again.
+UPDATE_SINCE_MAJOR=0
+UPDATE_SINCE_MINOR=6
 IDENTITY='^https://github.com/homelab-0/agent-flow-kit/\.github/workflows/release\.yml@refs/tags/'
 ISSUER="https://token.actions.githubusercontent.com"
 
@@ -52,6 +56,19 @@ sha256_of() {
 	fi
 }
 
+# updates_itself VERSION says whether that release's "afk update" knows
+# about this script's receipt.
+updates_itself() {
+	major="${1%%.*}"
+	rest="${1#*.}"
+	minor="${rest%%.*}"
+	case "$major$minor" in
+	*[!0-9]* | "") return 1 ;;
+	esac
+	[ "$major" -gt "$UPDATE_SINCE_MAJOR" ] ||
+		{ [ "$major" -eq "$UPDATE_SINCE_MAJOR" ] && [ "$minor" -ge "$UPDATE_SINCE_MINOR" ]; }
+}
+
 main() {
 	command -v curl >/dev/null 2>&1 || fail "curl is needed to download afk"
 	command -v tar >/dev/null 2>&1 || fail "tar is needed to unpack afk"
@@ -72,7 +89,9 @@ main() {
 	base="${base%/}"
 	version="${AFK_VERSION:-}"
 	version="${version#v}"
+	newest=no
 	if [ -z "$version" ]; then
+		newest=yes
 		# releases/latest redirects to the newest release's tag.
 		case "$base" in
 		https://*) latest=$(curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null -w '%{url_effective}' "$base/releases/latest") ;;
@@ -95,7 +114,12 @@ main() {
 	trap 'rm -rf "$tmp"; exit 130' INT TERM
 
 	say "Downloading afk $version for $os/$arch"
-	fetch "$from/$sums" "$tmp/$sums" || fail "couldn't download $sums from $from"
+	fetch "$from/$sums" "$tmp/$sums" || {
+		# GitHub names a release as soon as it is tagged, and the release
+		# workflow uploads its files some minutes later.
+		[ "$newest" = no ] || fail "couldn't download $sums from $from. If afk $version was released in the last few minutes its files may not be up yet: try again shortly, or set AFK_VERSION to the release before it"
+		fail "couldn't download $sums from $from"
+	}
 	fetch "$from/$archive" "$tmp/$archive" || fail "couldn't download $archive from $from"
 
 	want=$(awk -v name="$archive" '$2 == name || $2 == "*" name {print $1; exit}' "$tmp/$sums")
@@ -109,21 +133,36 @@ main() {
 		cosign verify-blob --bundle "$tmp/$sums.sigstore.json" \
 			--certificate-identity-regexp "$IDENTITY" \
 			--certificate-oidc-issuer "$ISSUER" \
-			"$tmp/$sums" >/dev/null 2>&1 ||
+			"$tmp/$sums" >"$tmp/cosign.out" 2>&1 || {
+			# What cosign said is shown: a signature that doesn't match and
+			# a cosign that couldn't reach Sigstore need different fixes.
+			sed 's/^/cosign: /' "$tmp/cosign.out" | head -n 20 >&2
 			fail "cosign couldn't verify that $sums was signed by AFK's release workflow, so nothing was installed"
+		}
 		say "Verified the signature on $sums with cosign"
 	else
 		say "cosign isn't installed, so the signature on $sums wasn't checked"
 	fi
 
-	tar -xzf "$tmp/$archive" -C "$tmp" afk || fail "couldn't unpack $archive"
-	[ -f "$tmp/afk" ] || fail "$archive has no afk in it"
-	chmod 755 "$tmp/afk"
+	mkdir "$tmp/out" || fail "couldn't make a temporary folder"
+	tar -xzf "$tmp/$archive" -C "$tmp/out" afk || fail "couldn't unpack $archive"
+	# The afk in the archive is a file with something in it, not a link
+	# to a file that is already on this machine.
+	if [ -L "$tmp/out/afk" ] || [ ! -f "$tmp/out/afk" ] || [ ! -s "$tmp/out/afk" ]; then
+		fail "$archive has no afk in it"
+	fi
+	chmod 755 "$tmp/out/afk"
 
 	mkdir -p "$dir" || fail "couldn't create $dir"
+	# The folder by its full path, so a relative AFK_INSTALL_DIR (and a
+	# CDPATH that would send cd somewhere else) can't put one path in the
+	# receipt and the binary in another.
+	asked="$dir"
+	dir=$(CDPATH='' cd -- "$dir" && pwd -P) || fail "couldn't open $asked"
+	[ ! -d "$dir/afk" ] || fail "$dir/afk is a folder, so afk can't be installed as $dir/afk. Set AFK_INSTALL_DIR to another folder"
 	# Copy beside the target, then rename: an afk that is running keeps
 	# working, and there is never half a file.
-	cp "$tmp/afk" "$dir/.afk-new.$$" || fail "couldn't write to $dir"
+	cp "$tmp/out/afk" "$dir/.afk-new.$$" || fail "couldn't write to $dir"
 	mv -f "$dir/.afk-new.$$" "$dir/afk" || {
 		rm -f "$dir/.afk-new.$$"
 		fail "couldn't write $dir/afk"
@@ -135,20 +174,27 @@ main() {
 	/*) ;;
 	*) state="$HOME/.local/state" ;;
 	esac
-	target=$(cd "$dir" && pwd -P)/afk
+	# It names the file and its SHA-256, so it stops claiming the path
+	# once something else is put there.
+	target="$dir/afk"
 	receipt=yes
+	sum=$(sha256_of "$target") || receipt=no
 	mkdir -p "$state/afk" 2>/dev/null || receipt=no
 	if [ "$receipt" = yes ]; then
-		{ printf 'install.sh\n%s\n' "$target" >"$state/afk/install"; } 2>/dev/null || receipt=no
+		{ printf 'install.sh\n%s\n%s\n' "$target" "$sum" >"$state/afk/install"; } 2>/dev/null || receipt=no
 	fi
 
 	say "Installed afk $version to $target"
 	case ":${PATH:-}:" in
-	*":$dir:"*) ;;
+	*":$dir:"* | *":$asked:"*) ;;
 	*) say "$dir isn't on your PATH. Add it, for example with: export PATH=\"$dir:\$PATH\"" ;;
 	esac
 	if [ "$receipt" = yes ]; then
-		say "Later, \"afk update\" moves it to the newest release."
+		if updates_itself "$version"; then
+			say "Later, \"afk update\" moves it to the newest release."
+		else
+			say "afk $version can't update an afk this script installed. To update it, run this script again."
+		fi
 	else
 		printf 'install.sh: afk is installed, but the receipt could not be written to %s, so "afk update" will not replace this afk. Make that folder writable and run this script again. Until then, this script is how to update it.\n' "$state/afk/install" >&2
 		exit 3
