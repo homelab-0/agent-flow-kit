@@ -4,9 +4,9 @@
 
 # AFK
 
-**One command for every coding agent on your machine.**
+**Use every AI plan you pay for, from one place, without putting the accounts at risk.**
 
-AFK finds the agent CLIs you have installed (Claude Code, Codex, OpenCode, Grok, Gemini, Copilot and more), picks the best one for the task in front of you, and starts it with the right model and effort.
+AFK finds the agent CLIs you have installed (Claude Code, Codex, OpenCode, Grok, Gemini, Copilot and more), picks the best one for the task in front of you, and starts it with the right model and effort. Each CLI runs on its own sign-in: AFK never copies, forwards or imitates a login.
 
 [Install](#install) · [Quick start](#quick-start) · [How routing works](#how-routing-works) · [Supported CLIs](#supported-clis) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
@@ -33,6 +33,14 @@ If you pay for more than one AI coding plan, or use a mix of plans, free models 
 
 ## Install
 
+With the install script, on Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh | sh
+```
+
+It downloads the release archive for your machine into `~/.local/bin`, and installs it only when its SHA-256 matches the release's checksums file. When [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is installed it also verifies that file's signature, and stops if that fails. See [install](docs/getting-started/install.md#with-the-install-script) for its settings.
+
 With npm (Node 18 or newer):
 
 ```sh
@@ -50,7 +58,7 @@ go install github.com/homelab-0/agent-flow-kit/cmd/afk@latest
 
 Or download an archive from [GitHub releases](https://github.com/homelab-0/agent-flow-kit/releases). Each release has SHA-256 checksums signed with cosign; see [install](docs/getting-started/install.md) for how to verify them and for building from source.
 
-`afk version` shows which build you have, and `afk update` moves it to the newest release the way it was installed (npm, bun, pnpm or `go install`), after showing the command. `afk harness update <name>` does the same for an agent CLI. AFK needs no `bash`, `jq` or `yq`: everything runs in the one binary.
+`afk version` shows which build you have, and `afk update` moves it to the newest release the way it was installed (the install script, npm, bun, pnpm or `go install`), after showing what it will do. `afk harness update <name>` does the same for an agent CLI. AFK needs no `bash`, `jq` or `yq`: everything runs in the one binary.
 
 ## Quick start
 
@@ -238,7 +246,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] MCP servers and skills: define them once in AFK and sync them into every installed CLI's own config
 - [x] Packaging: GoReleaser builds with signed checksums, npm with native binaries
 - [x] `afk update`
-- [ ] Homebrew tap, install script
+- [x] Install script that checks the release's checksums and signature, and `afk update` for it
+- [ ] Homebrew tap, AUR package, Scoop bucket
 - [ ] Routing for every discovered CLI
 - [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, and keys scoped to one harness (keys scoped to a provider across CLIs are still to come)
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
@@ -268,6 +277,7 @@ internal/launch/    foreground launch of the chosen CLI
 internal/runrec/    run records
 internal/alerts/    limit alerts and the status line
 internal/instructions/  which instruction files reach which CLI
+internal/selfupdate/    fetch and check a release for an afk the install script installed
 internal/gitstat/   files changed and commits for receipts
 docs/               reference docs
 ```

@@ -65,6 +65,12 @@ Options that take a value also accept `--option=value`.
 
 `afk harness doctor`, `login`, `add`, `update` and `remove` are described in [agent CLIs](../guides/harnesses.md#installing-and-updating-clis-from-afk). Their options: `--json`, `-y`/`--yes` (don't ask), `--dry-run` (show, run nothing), `--version <v>` (`add`), `--device` (`login`).
 
+## `afk update`
+
+Updates AFK itself. It shows what it will do and asks once; `-y` skips the question, `--dry-run` stops after showing it, and `--check` only says whether a newer afk is out.
+
+What it does depends on how AFK was installed: an afk from the [install script](../getting-started/install.md#with-the-install-script) is replaced by AFK itself, from a release archive it checks first; npm, bun, pnpm, `go install`, Homebrew and Scoop installs run that tool's own command; for anything else it tells you what to run. See [updating](../getting-started/install.md#updating).
+
 ## `afk trust`
 
 `afk trust add <dir>`, `afk trust list` and `afk trust remove <dir>`, each with `--json`; `add` and `remove` take `--dry-run`. See [yolo stays deliberate](../guides/permissions.md#yolo-stays-deliberate).

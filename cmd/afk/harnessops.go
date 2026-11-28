@@ -21,6 +21,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
+	"github.com/homelab-0/agent-flow-kit/internal/selfupdate"
 )
 
 const harnessOpsHelp = `
@@ -59,6 +60,10 @@ type hops struct {
 	isTTY   bool
 	lock    string
 	now     func() time.Time
+	// releases is where afk's own releases are read from, and look finds
+	// a program on PATH.
+	releases selfupdate.Source
+	look     func(name string) (string, error)
 }
 
 func hostOps() hops {
@@ -103,6 +108,7 @@ func hostOps() hops {
 		isTTY: tty,
 		lock:  config.PathsFor(home, os.Getenv).Lock,
 		now:   time.Now,
+		look:  exec.LookPath,
 	}
 }
 

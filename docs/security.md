@@ -74,6 +74,7 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 | `<cli> --version` | whether a CLI is installed and working | the version text, capped at 4 KiB |
 | `~/.config/afk/config.toml` | your settings | the whole file; secrets in it are only references |
 | The instruction files at your project's root (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and the other names a CLI reads) | whether the project's [instructions](guides/instructions.md) reach each CLI | whether each exists, whether AFK wrote it, and whether it includes `AGENTS.md`; nothing from them is kept or sent anywhere |
+| `~/.local/state/afk/install` | whether the install script put this `afk` in place, so `afk update` may replace it | the path on its second line |
 | `.afk/config.json` in your project | routing settings | `route.prefer`, `route.prefer_free`, `route.rules`, `permissions.default` and the older `router.prefer_free_for_low_risk`; anything else is ignored with a warning |
 
 ## What AFK writes
@@ -82,6 +83,8 @@ Caches, signals and run records under `~/.config/afk/` (see [configuration](refe
 
 In a repository AFK writes only when you ask. `afk instructions sync` writes a CLI's instructions file when that file doesn't exist, marked as AFK's on its first line and listed in `.git/info/exclude`. It never changes a file you wrote; `afk instructions link` and `adopt` do, one file at a time, after showing the change and asking.
 
+`afk update` replaces AFK's own executable only when the install script's receipt names it, after showing what it will download and asking. For every other install it runs the package manager's command or tells you which to run.
+
 AFK does not change your CLIs' own settings. Yolo applies to one launch and is never written into a CLI's config.
 
 ## What AFK sends
@@ -89,6 +92,7 @@ AFK does not change your CLIs' own settings. Yolo applies to one launch and is n
 - The gateway you configured, for its model list.
 - The public benchmark feeds (Hugging Face's dataset server for the LMArena leaderboards, and models.dev), when the benchmark catalog is refreshed: about once a day, or when you run `afk bench sync`. These are plain GETs with no key, token or identifier of yours.
 - Your npm registry, when you run `afk harness add` or `update`: npm is run from a directory of AFK's own, so the registry is the one in your own npm settings, never one a repository's `.npmrc` names.
+- GitHub, when you run `afk update` on an afk that didn't come from npm: one request to this repository's releases page for the newest version. For an afk the [install script](getting-started/install.md#with-the-install-script) put in place, a yes then downloads that release's archive, checksums file and signature bundle. These are plain GETs with no key, token or identifier of yours. AFK replaces its own file only after the archive's SHA-256 matches the checksums file, and, when `cosign` is installed, after cosign verified that file's signature.
 
 With `alerts.desktop` on, [limit alerts](guides/pools.md#limit-alerts) are handed to this machine's own notifier (`notify-send` or `osascript`), with the alert's text as an argument and never as part of a script. They go nowhere else.
 

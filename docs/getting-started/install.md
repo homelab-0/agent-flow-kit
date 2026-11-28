@@ -2,6 +2,39 @@
 
 AFK is a single Go program, `afk`. It needs at least one supported agent CLI installed and signed in (see [harnesses](../guides/harnesses.md)).
 
+## With the install script
+
+On Linux and macOS (amd64 and arm64), with `curl` and `tar`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh | sh
+```
+
+The script:
+
+1. finds the newest [release](https://github.com/homelab-0/agent-flow-kit/releases) and downloads the archive for your machine and the release's checksums file;
+2. compares the archive's SHA-256 with the one in the checksums file, and installs nothing when they differ;
+3. when `cosign` is installed, verifies that the checksums file was signed by this repository's release workflow, and installs nothing when that fails. Without `cosign` it says the signature wasn't checked;
+4. puts `afk` in `~/.local/bin` and tells you if that folder isn't on your `PATH`.
+
+The checksums file and the archive come from the same release, so the checksum catches a damaged or swapped download. The cosign signature is what ties the release to this repository; install `cosign` first if you want that checked.
+
+| Variable | What it changes |
+|---|---|
+| `AFK_VERSION` | the version to install, such as `0.5.0`. The default is the newest release |
+| `AFK_INSTALL_DIR` | where `afk` goes. The default is `~/.local/bin` |
+| `AFK_BASE_URL` | a mirror of the repository's releases, for a machine that can't reach GitHub |
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh | AFK_VERSION=0.5.0 sh
+```
+
+To read the script before running it, download it first: `curl -fsSLO https://raw.githubusercontent.com/homelab-0/agent-flow-kit/master/install.sh`, then `sh install.sh`.
+
+The script leaves a two-line receipt in `~/.local/state/afk/install` (`$XDG_STATE_HOME/afk/install`) naming the file it installed. That is how [`afk update`](#updating) knows it may replace that file.
+
+On Windows, use npm or a release zip.
+
 ## With npm
 
 You need Node 18 or newer.
@@ -60,7 +93,7 @@ afk version
 afk harness
 ```
 
-That is all AFK needs: the route card, `-p`, `--explain`, `--launch-plan`, `afk harness` and `afk bench sync` run entirely in the `afk` binary. Nothing else (no `bash`, `jq`, `yq` or `curl`) has to be installed.
+That is all AFK needs: the route card, `-p`, `--explain`, `--launch-plan`, `afk harness` and `afk bench sync` run entirely in the `afk` binary. Nothing else (no `bash`, `jq`, `yq` or `curl`) has to be installed to run it.
 
 ## Settings
 
@@ -79,8 +112,25 @@ The old file is not deleted or changed, but once `config.toml` exists it is no l
 
 ## Updating
 
-Run the same install command again: `npm install -g @homelab0/afk@latest`, `go install ...@latest`, or a newer archive.
+```sh
+afk update --check   # is a newer afk out?
+afk update           # show what it will do, ask, then do it
+```
+
+`afk update` works the way AFK was installed:
+
+| Installed with | What `afk update` does |
+|---|---|
+| the install script | downloads the new release archive from GitHub, checks its SHA-256 against the release's checksums file (and the signature, when `cosign` is installed), and replaces the `afk` file. A download that fails a check changes nothing |
+| npm, bun, pnpm | runs that tool's install command for the new version |
+| `go install` | runs `go install ...@v<version>` |
+| Homebrew, Scoop | runs `brew upgrade afk` or `scoop update afk` |
+| npx, mise, a system package, an archive you unpacked | changes nothing and tells you the command to run |
+
+The newest version comes from npm for an npm, bun or pnpm install, and from this repository's GitHub releases for the others. `--dry-run` shows what would happen, and `-y` skips the question.
+
+You can also run the same install command again: the script, `npm install -g @homelab0/afk@latest`, `go install ...@latest`, or a newer archive.
 
 ## Uninstall
 
-Run `npm uninstall -g @homelab0/afk`, or delete the binary. AFK's own files live under `~/.config/afk/` (`config.toml`, `afk.lock`, caches, signals and run records; `$XDG_CONFIG_HOME/afk/` when that is set, and the file `AFK_CONFIG` names if you use it), `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`) and `~/.local/state/agent-flow-kit/` (the separate Claude config directory used for gateway routes); delete them too if you want nothing left. AFK does not change your agent CLIs' own settings.
+Run `npm uninstall -g @homelab0/afk`, or delete the binary (`~/.local/bin/afk` after the install script). AFK's own files live under `~/.config/afk/` (`config.toml`, `afk.lock`, caches, signals and run records; `$XDG_CONFIG_HOME/afk/` when that is set, and the file `AFK_CONFIG` names if you use it), `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`) and `~/.local/state/agent-flow-kit/` (the separate Claude config directory used for gateway routes); delete them too if you want nothing left. AFK does not change your agent CLIs' own settings.
