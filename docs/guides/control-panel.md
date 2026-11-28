@@ -52,7 +52,7 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Project instructions, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
@@ -61,6 +61,7 @@ The settings in effect and the path of `config.toml`, in groups (Routing, Route 
 | `alerts.pace`, `alerts.desktop` | switches it on or off and saves it |
 | `alerts.at`, `alerts.unused`, `alerts.unused_within` | opens an input with the current value (`80, 95`, `25`, `6h`); `↵` saves, `esc` cancels. `off` turns the first two off. See [limit alerts](pools.md#limit-alerts) |
 | `route.rule.<name>.*`, `route rule (add)` | see [route rules](#route-rules) below |
+| `instructions.warn`, `instructions.commit` and the rows under them | see [project instructions](#project-instructions) below |
 | `gateway.<name>.*`, `gateway (add)` | see [gateways](#gateways) below |
 | `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels |
 
@@ -75,6 +76,15 @@ Each of your [route rules](routing.md#route-rules) has its rows here: the rule's
 3. To limit the rule, fill in **for tasks** (`security, review`) or **in folder** (`~/work/acme/**`). Saving an empty value takes that part out.
 
 `↵` on the rule's name renames it, and `x` on any of its rows removes the rule (press it twice). A rule the project adds in its `.afk/config.json` shows as one dim row: it is the project's to change.
+
+### Project instructions
+
+This group is about the project AFK is running in. See [project instructions](instructions.md) for what the states mean.
+
+- **Warn before a CLI starts without them** and **Let AFK's files be committed** are switches (`instructions.warn`, `instructions.commit`).
+- **This project** shows whether the repository has an `AGENTS.md`.
+- One dim row per installed CLI says what it reads here. A row that starts with `!` is a CLI that would start without the project's instructions.
+- A row appears for each fix that applies: **Write what is missing** (`afk instructions sync`), **Keep `<file>` too** (`link`) and **Make `<file>` the source** (`adopt`). `↵` shows what will change and asks; `↵` again does it, `esc` cancels.
 
 ### Gateways
 

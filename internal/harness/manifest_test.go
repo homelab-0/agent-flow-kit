@@ -246,3 +246,47 @@ func TestModeIn(t *testing.T) {
 		}
 	}
 }
+
+// An override's [instructions] table replaces what the built-in says a CLI
+// reads, and an empty reads list means "unknown".
+func TestInstructionsOverride(t *testing.T) {
+	defer func() { manifests = loadEmbedded(); rebuild() }()
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("gemini.toml", "name = \"gemini\"\n[instructions]\nreads = [[\"AGENTS.md\"], [\"GEMINI.md\"]]\npick = \"first\"\nchecked = \"0.40.0\"\n")
+	write("codex.toml", "name = \"codex\"\n[instructions]\nreads = []\n")
+	if _, err := LoadOverrides(dir); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := ManifestFor("gemini")
+	want := [][]string{{"AGENTS.md"}, {"GEMINI.md"}}
+	if !reflect.DeepEqual(g.Instructions.Reads, want) || g.Instructions.Pick != "first" || g.Instructions.Checked != "0.40.0" {
+		t.Fatalf("override not applied: %+v", g.Instructions)
+	}
+	// What the override leaves out stays as the built-in has it.
+	if g.Instructions.Include != "@{path}" || g.Instructions.Writes != "GEMINI.md" {
+		t.Fatalf("defaults lost: %+v", g.Instructions)
+	}
+	c, _ := ManifestFor("codex")
+	if c.Instructions.Known() {
+		t.Fatalf("an empty reads list should mean unknown: %+v", c.Instructions)
+	}
+	// An override that sets something else leaves the table alone.
+	cl, _ := ManifestFor("claude")
+	if !cl.Instructions.Known() || cl.Instructions.Since["AGENTS.md"] == "" {
+		t.Fatalf("claude's table changed: %+v", cl.Instructions)
+	}
+
+	bad := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bad, "pi.toml"), []byte("name = \"pi\"\n[instructions]\nreads = [[\"../AGENTS.md\"]]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOverrides(bad); err == nil || !strings.Contains(err.Error(), "pi.toml") {
+		t.Errorf("a path outside the repository: %v", err)
+	}
+}

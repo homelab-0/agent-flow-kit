@@ -38,6 +38,30 @@ type Card struct {
 	Loc       *time.Location
 	// Rules are the route rules that applied to this task.
 	Rules []engine.RuleInfo
+	// NoInstructions says, for each CLI that would start without the
+	// project's instructions, what to tell the person.
+	NoInstructions map[string]string
+}
+
+// instructionLines warn that the selected CLI would start without the
+// project's instructions. They wrap, so the fix at the end is never cut.
+func (t Theme) instructionLines(c Card, width int) []line {
+	if c.Sel < 0 || c.Sel >= len(c.Rows) {
+		return nil
+	}
+	text := c.NoInstructions[c.Rows[c.Sel].Harness]
+	if text == "" {
+		return nil
+	}
+	var out []line
+	for i, l := range wrap(text, max(width-4, 20)) {
+		mark := "   "
+		if i == 0 {
+			mark = " ! "
+		}
+		out = append(out, line{sg(t.Warn, mark+l)})
+	}
+	return out
 }
 
 // rulesLine names the rules that applied, under the routes they shaped.
@@ -333,6 +357,7 @@ func (t Theme) CardLines(c Card, width int, hints bool) []line {
 	if len(c.Rules) > 0 {
 		out = append(out, t.rulesLine(c, w))
 	}
+	out = append(out, t.instructionLines(c, w)...)
 	if hints {
 		out = append(out, nil, t.hints())
 	}
@@ -374,6 +399,7 @@ func (t Theme) CompactLines(c Card, width int, hints bool) []line {
 	if len(c.Rules) > 0 {
 		out = append(out, t.rulesLine(c, width))
 	}
+	out = append(out, t.instructionLines(c, width)...)
 	if hints {
 		out = append(out, fitLine(line{sg(t.Plain, "  "), sg(t.Key, "↵"), sg(t.Dim, " go "), sg(t.Key, "↑↓"), sg(t.Dim, " pick "), sg(t.Key, "?"), sg(t.Dim, " why "), sg(t.Key, "esc")}, width))
 	}

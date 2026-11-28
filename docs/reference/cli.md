@@ -19,6 +19,7 @@ afk update [--check] [-y] [--dry-run]   update afk itself, the way it was instal
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
 afk rules [add|set|remove|test]    rules routing can't break
+afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
 afk pools --line | --waybar        every plan on one line, for a status bar
 afk pools check [--json]           the limit alerts that are new since the last check
@@ -29,7 +30,7 @@ afk serve start|status|stop        run it in the background, or ask about the ru
 afk --help
 ```
 
-A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `rules`, `pools`, `skills`, `mcp`, `status`, `keys` or `serve` needs `--` before it.
+A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys` or `serve` needs `--` before it.
 
 ## Options
 
@@ -83,6 +84,19 @@ Options that take a value also accept `--option=value`.
 `--task`, `--use` and `--never` take lists separated by commas. `<who>` is a CLI, a pool id or one of `plan`, `free`, `local`, `gateway`, `metered`. A name AFK doesn't know here is saved with a note on stderr, because it matches no route.
 
 `add`, `set` and `remove` change only config.toml, keeping its comments and order. A project's rules live in its `.afk/config.json` and are the project's to change. Exit status: 0 done, 1 the rule couldn't be saved or isn't there, 2 a usage error; `test` exits 4 when the rules leave no route, and names the rule.
+
+## `afk instructions`
+
+Whether the project's [instructions](../guides/instructions.md) reach each installed CLI, and the fixes.
+
+| Command | What it does |
+|---|---|
+| `afk instructions [status] [--json]` | the project's instruction files, and for each installed CLI what it reads and its state (`ok`, `missing`, `shadowed`, `stale`, `-` or `unknown`). `--json` prints [`afk-instructions/1`](json.md#instructions-afk-instructions1) |
+| `afk instructions sync [--dry-run] [--json]` | writes the file a CLI needs when it reads another name than `AGENTS.md`: a pointer, or a copy where the CLI can't include a file. It never changes a file you wrote |
+| `afk instructions link <file> [-y] [--dry-run]` | adds a line at the top of a file you wrote that includes `AGENTS.md` |
+| `afk instructions adopt <file> [--replace] [-y] [--dry-run]` | makes a file you wrote the source: its text becomes `AGENTS.md` and the file becomes a pointer. `--replace` is needed when `AGENTS.md` exists and says something else |
+
+All of them take `--repo <dir>` for another project. `link` and `adopt` change a file you wrote, so they print what they will do and ask; `-y` answers yes, and without a terminal they exit 1 unless it is given. Exit status: 0 done, 1 refused or failed, 2 a usage error.
 
 ## `afk pools`
 

@@ -27,3 +27,10 @@ edits = ["--mode", "accept-edits"]
 auto = ["--mode", "auto"]
 yolo = ["--dangerously-skip-permissions"]
 mode_flags = ["--mode"]
+
+[instructions]
+# From Antigravity's documentation (antigravity.google/docs/rules): rules
+# add up, none replaces another.
+reads = [["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"]]
+include = "@[{name}]({path})"
+checked = "docs 2026-11-28"

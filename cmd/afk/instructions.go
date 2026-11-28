@@ -1,0 +1,380 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/x/term"
+
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/instructions"
+)
+
+const instructionsUsage = `afk instructions — one set of project instructions for every CLI
+
+  afk instructions [status] [--json]
+      which file each installed CLI reads in this project, and whether
+      the project's instructions reach it
+
+  afk instructions sync [--dry-run] [--json]
+      write the small file a CLI needs when it reads another name than
+      AGENTS.md (a pointer to AGENTS.md, or a copy where the CLI can't
+      include a file). Files you wrote are never changed.
+
+  afk instructions link <file> [-y] [--dry-run]
+      keep a file you wrote beside AGENTS.md: add one line at its top
+      that includes AGENTS.md
+
+  afk instructions adopt <file> [--replace] [-y] [--dry-run]
+      make a file you wrote the source: its text becomes AGENTS.md and
+      the file becomes a pointer to it. --replace is needed when the
+      project already has an AGENTS.md that says something else.
+
+AGENTS.md at the root of the repository is the source. What each CLI
+reads comes from its own documentation, kept in its manifest; where the
+manifest doesn't say, AFK shows "unknown" and warns about nothing.
+
+link and adopt change a file you wrote, so they show what they will do
+and ask first (-y answers yes). Files AFK writes say so on their first
+line and are listed in .git/info/exclude, unless instructions.commit is
+on. --repo <dir> picks another project.
+`
+
+// instrDeps is what the command needs from outside (tests replace it).
+type instrDeps struct {
+	c           *core.Core
+	in          io.Reader
+	interactive bool
+}
+
+type instrFlags struct {
+	json, dryRun, yes, replace bool
+	repo                       string
+	args                       []string
+}
+
+func parseInstrFlags(argv []string) (instrFlags, error) {
+	var f instrFlags
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		switch {
+		case a == "--json":
+			f.json = true
+		case a == "--dry-run":
+			f.dryRun = true
+		case a == "-y" || a == "--yes":
+			f.yes = true
+		case a == "--replace":
+			f.replace = true
+		case a == "--repo":
+			if i+1 >= len(argv) {
+				return f, errors.New("--repo needs a directory")
+			}
+			i++
+			f.repo = argv[i]
+		case strings.HasPrefix(a, "--repo="):
+			f.repo = a[len("--repo="):]
+		case a == "--":
+			f.args = append(f.args, argv[i+1:]...)
+			return f, nil
+		case strings.HasPrefix(a, "-") && len(a) > 1:
+			return f, fmt.Errorf("unknown option %s", a)
+		default:
+			f.args = append(f.args, a)
+		}
+	}
+	return f, nil
+}
+
+func instructionsCmd(argv []string, stdout, stderr io.Writer) int {
+	d := instrDeps{c: core.New(), in: os.Stdin, interactive: term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())}
+	return instructionsRun(d, argv, stdout, stderr)
+}
+
+func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
+	if len(argv) > 0 && (argv[0] == "-h" || argv[0] == "--help" || argv[0] == "help") {
+		fmt.Fprint(stdout, instructionsUsage)
+		return 0
+	}
+	cmd := "status"
+	if len(argv) > 0 && !strings.HasPrefix(argv[0], "-") {
+		cmd, argv = argv[0], argv[1:]
+	}
+	f, err := parseInstrFlags(argv)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk instructions:", err)
+		return 2
+	}
+	dir := f.repo
+	if dir == "" {
+		dir = d.c.Cwd
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		fmt.Fprintf(stderr, "afk instructions: %s is not a directory\n", dir)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root := core.InstructionsRoot(dir)
+	readers := d.c.InstructionReaders(ctx)
+	fail := func(err error) int {
+		fmt.Fprintln(stderr, "afk instructions:", err)
+		return 1
+	}
+	switch cmd {
+	case "status":
+		if len(f.args) > 0 || f.dryRun || f.yes || f.replace {
+			fmt.Fprintln(stderr, "afk instructions: status takes only --json and --repo")
+			return 2
+		}
+		st := instructions.Scan(root, readers)
+		if f.json {
+			return printJSON(stdout, stderr, struct {
+				Schema string `json:"schema"`
+				instructions.Status
+			}{"afk-instructions/1", st})
+		}
+		fmt.Fprint(stdout, instructionsText(st))
+		return 0
+	case "sync":
+		if len(f.args) > 0 || f.yes || f.replace {
+			fmt.Fprintln(stderr, "afk instructions: sync takes only --dry-run, --json and --repo")
+			return 2
+		}
+		plan, err := instructions.Plan(root, readers)
+		if err != nil {
+			return fail(err)
+		}
+		done := plan
+		if !f.dryRun {
+			if done, err = instructions.Apply(root, plan); err != nil {
+				return fail(err)
+			}
+			if err := instrExclude(d.c, root, readers, done); err != nil {
+				fmt.Fprintln(stderr, "afk: warning: couldn't update .git/info/exclude:", err)
+			}
+		}
+		if done == nil {
+			done = []instructions.Action{}
+		}
+		st := instructions.Scan(root, readers)
+		if f.json {
+			return printJSON(stdout, stderr, map[string]any{"schema": "afk-instructions-sync/1", "root": root, "dry_run": f.dryRun, "done": done, "harnesses": st.Rows})
+		}
+		for _, a := range done {
+			verb := map[bool]string{true: "Would write", false: "Wrote"}[f.dryRun]
+			fmt.Fprintf(stdout, "%s %s for %s: %s.\n", verb, a.Path, strings.Join(a.For, ", "), a.Note)
+		}
+		if len(done) == 0 {
+			switch {
+			case st.Source == "" && len(st.Files) == 0:
+				fmt.Fprintf(stdout, "This project has no instructions file. Write an %s at %s and every CLI that reads it gets it.\n", instructions.Source, root)
+			case st.Source == "":
+				fmt.Fprintf(stdout, "This project has no %s yet, so there is nothing to write from.\n", instructions.Source)
+			default:
+				fmt.Fprintln(stdout, "Nothing to write.")
+			}
+		}
+		fmt.Fprint(stdout, instructionsNext(st))
+		return 0
+	case "link", "adopt":
+		if len(f.args) != 1 || f.json || (cmd == "link" && f.replace) {
+			fmt.Fprintf(stderr, "afk instructions %s: needs one file, such as CLAUDE.md (afk instructions --help)\n", cmd)
+			return 2
+		}
+		var plan []instructions.Action
+		if cmd == "link" {
+			plan, err = instructions.PlanLink(root, f.args[0], readers)
+		} else {
+			plan, err = instructions.PlanAdopt(root, f.args[0], readers, f.replace)
+		}
+		if errors.Is(err, instructions.ErrDiffers) {
+			fmt.Fprintf(stderr, "afk instructions: this project already has an %[1]s that says something else. Either keep both (afk instructions link %[2]s adds a line to %[2]s that includes %[1]s), or replace %[1]s with the text of %[2]s (afk instructions adopt %[2]s --replace).\n", instructions.Source, f.args[0])
+			return 1
+		}
+		if err != nil {
+			return fail(err)
+		}
+		if len(plan) == 0 {
+			fmt.Fprintf(stdout, "%s already includes %s. Nothing to change.\n", f.args[0], instructions.Source)
+			return 0
+		}
+		for _, a := range plan {
+			fmt.Fprintf(stdout, "%s %s.\n", a.Path, a.Note)
+		}
+		if f.dryRun {
+			fmt.Fprintln(stdout, "Nothing was changed (--dry-run).")
+			return 0
+		}
+		if !f.yes {
+			if !d.interactive {
+				fmt.Fprintf(stderr, "afk instructions: %s changes a file you wrote, so it asks first; pass -y to say yes here\n", cmd)
+				return 1
+			}
+			fmt.Fprint(stdout, "Go ahead? [y/N] ")
+			ans, _ := bufio.NewReader(d.in).ReadString('\n')
+			if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+				fmt.Fprintln(stdout, "Nothing was changed.")
+				return 1
+			}
+		}
+		if _, err := instructions.Apply(root, plan); err != nil {
+			return fail(err)
+		}
+		// With a source in place, the CLIs that read another name can
+		// have their file too.
+		var wrote []instructions.Action
+		if more, err := instructions.Plan(root, readers); err == nil && len(more) > 0 {
+			if wrote, err = instructions.Apply(root, more); err == nil {
+				for _, a := range wrote {
+					fmt.Fprintf(stdout, "Wrote %s for %s: %s.\n", a.Path, strings.Join(a.For, ", "), a.Note)
+				}
+			}
+		}
+		if err := instrExclude(d.c, root, readers, wrote); err != nil {
+			fmt.Fprintln(stderr, "afk: warning: couldn't update .git/info/exclude:", err)
+		}
+		fmt.Fprintln(stdout, "Done.")
+		fmt.Fprint(stdout, instructionsNext(instructions.Scan(root, readers)))
+		return 0
+	}
+	fmt.Fprintf(stderr, "afk instructions: unknown command %q\n%s", cmd, instructionsUsage)
+	return 2
+}
+
+// instrExclude keeps .git/info/exclude in step with the files sync just
+// wrote for a CLI: each new one is listed there, unless git already
+// tracks it. With instructions.commit on nothing is listed, and AFK's
+// files that were are taken out. A file you wrote, or one that took the
+// place of yours (adopt), is never listed.
+func instrExclude(c *core.Core, root string, readers []instructions.Reader, wrote []instructions.Action) error {
+	commit := false
+	if s, err := c.LoadSettings(root); err == nil {
+		commit = s.InstructionsCommit
+	}
+	var add, drop []string
+	if commit {
+		seen := map[string]bool{}
+		for _, r := range readers {
+			if w := r.Writes; w != "" && !seen[w] && instructions.WrittenByAFK(root, w, readers) {
+				seen[w] = true
+				drop = append(drop, "/"+w)
+			}
+		}
+		return gitExclude(root, nil, drop)
+	}
+	for _, a := range wrote {
+		if a.Kind == "write" && !gitTracked(root, a.Path) {
+			add = append(add, "/"+a.Path)
+		}
+	}
+	return gitExclude(root, add, nil)
+}
+
+// gitTracked reports whether git already tracks a file (false outside a
+// repository or without git).
+func gitTracked(root, rel string) bool {
+	return exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", rel).Run() == nil
+}
+
+// instructionMark is a state as the status table shows it.
+func instructionMark(state string) string {
+	switch state {
+	case instructions.OK:
+		return "ok"
+	case instructions.None:
+		return "-"
+	case instructions.Unknown:
+		return "unknown"
+	}
+	return "! " + state
+}
+
+// instructionsText is the status for people.
+func instructionsText(st instructions.Status) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Project: %s\n", st.Root)
+	switch {
+	case st.Source != "":
+		fmt.Fprintf(&b, "Source:  %s\n", st.Source)
+	case len(st.Files) == 0:
+		fmt.Fprintf(&b, "Source:  none. This project has no instructions file; write an %s here and every CLI that reads it gets it.\n", instructions.Source)
+	default:
+		fmt.Fprintf(&b, "Source:  no %s yet\n", instructions.Source)
+	}
+	if len(st.Files) > 0 {
+		var fs []string
+		for _, f := range st.Files {
+			who := map[string]string{"you": "yours", "afk": "AFK's", "afk, edited": "AFK's, edited since"}[f.By]
+			if f.Path == st.Source {
+				who = "the source"
+			}
+			fs = append(fs, f.Path+" ("+who+")")
+		}
+		fmt.Fprintf(&b, "Files:   %s\n", strings.Join(fs, ", "))
+	}
+	if len(st.Rows) == 0 {
+		b.WriteString("\nNo agent CLI is installed.\n")
+		return b.String()
+	}
+	b.WriteString("\n")
+	w := 3
+	for _, r := range st.Rows {
+		w = max(w, len(r.Harness))
+	}
+	for _, r := range st.Rows {
+		fmt.Fprintf(&b, "%s%s%s\n", pad(r.Harness, w+2), pad(instructionMark(r.State), 12), r.Note)
+	}
+	b.WriteString(instructionsNext(st))
+	return b.String()
+}
+
+// instructionsNext says what to run for the CLIs that would start
+// without the project's instructions ("" when there are none).
+func instructionsNext(st instructions.Status) string {
+	var sync, plain []string
+	fixes := map[string][]string{} // "link CLAUDE.md" -> CLIs
+	var order []string
+	for _, r := range st.Rows {
+		switch {
+		case !r.Starts():
+		case r.Fix == instructions.FixSync:
+			sync = append(sync, r.Harness)
+		case r.Fix == "":
+			plain = append(plain, r.Harness)
+		default:
+			k := r.Fix + " " + r.File
+			if fixes[k] == nil {
+				order = append(order, k)
+			}
+			fixes[k] = append(fixes[k], r.Harness)
+		}
+	}
+	var b strings.Builder
+	if len(sync)+len(order)+len(plain) > 0 {
+		b.WriteString("\n")
+	}
+	if len(sync) > 0 {
+		fmt.Fprintf(&b, "afk instructions sync writes the file %s %s.\n", strings.Join(sync, ", "), map[bool]string{true: "needs", false: "need"}[len(sync) == 1])
+	}
+	for _, k := range order {
+		fix, file, _ := strings.Cut(k, " ")
+		who := strings.Join(fixes[k], ", ")
+		if fix == instructions.FixLink {
+			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s. afk instructions adopt %s makes it the source instead.\n", file, file, instructions.Source, who, file)
+		} else {
+			fmt.Fprintf(&b, "afk instructions adopt %s makes %s the source (%s), for %s.\n", file, file, instructions.Source, who)
+		}
+	}
+	if len(plain) > 0 {
+		fmt.Fprintf(&b, "%s: AFK has no file to write for %s; see the note above.\n", strings.Join(plain, ", "), map[bool]string{true: "it", false: "them"}[len(plain) == 1])
+	}
+	return b.String()
+}

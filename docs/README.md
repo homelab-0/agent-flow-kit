@@ -15,6 +15,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [The control panel](guides/control-panel.md): the Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs, and `afk status`
 - [Skills](guides/skills.md): one copy of every skill, synced into each CLI, with drift you decide on
 - [MCP servers](guides/mcp.md): one list of MCP servers, written into each CLI in its own format, with a tools/list test
+- [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it
 - [How routing works](guides/routing.md): task kinds, scoring, the rules no route can break, your own route rules (`afk rules`), effort
 - [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports and what `afk harness` shows
 - [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left

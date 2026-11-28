@@ -199,6 +199,10 @@ Discovery reports each CLI's version, how it was installed (mise, npm, bun, pnpm
 
 Adding a CLI means adding one entry to [`internal/harness/registry.go`](internal/harness/registry.go).
 
+### One set of project instructions
+
+Not every CLI reads the same instructions file. A project with only a `CLAUDE.md` gives Codex nothing, and a `CLAUDE.md` you wrote hides `AGENTS.md` from Claude Code. `afk instructions` shows which file each installed CLI reads in your project, AFK warns before it routes a task to a CLI that would start without your rules, and three commands fix it without touching a file you wrote unless you say yes. See [project instructions](docs/guides/instructions.md).
+
 ## Configuration
 
 Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|set|edit|path|migrate` (`afk config set route.prefer cheap`). Secrets in it are references (`key = "env:LITELLM_KEY"`), never values. `afk config migrate` copies an older `~/.config/afk/router.json` into it. A project's `.afk/config.json` can set only its own routing preferences, never a gateway or a key. Precedence and every key are in the [configuration reference](docs/reference/configuration.md). These environment variables still apply, and win over the file:
@@ -242,7 +246,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config
 - [x] Limit forecasts and alerts: every plan on one line for your status bar (`afk pools --line`, `--waybar`), and an alert before a plan runs out
 - [x] Route rules: say where work may go in your own words (`afk rules`), per kind of task or per repository, and routing never breaks one
-- [ ] One set of project instructions
+- [x] One set of project instructions: AFK knows which file each CLI reads (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), warns before a CLI starts without your project's rules, and fixes it (`afk instructions`)
 - [ ] Real sessions inside AFK: follow-ups, live output, approvals, and switching plans mid-conversation
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
@@ -262,6 +266,8 @@ internal/config/    config.toml, afk.lock, project settings, afk config
 internal/engine/    route, explain, launch-plan and pool types
 internal/launch/    foreground launch of the chosen CLI
 internal/runrec/    run records
+internal/alerts/    limit alerts and the status line
+internal/instructions/  which instruction files reach which CLI
 internal/gitstat/   files changed and commits for receipts
 docs/               reference docs
 ```

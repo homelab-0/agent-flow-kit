@@ -27,19 +27,31 @@ const Version = 1
 
 // Config is config.toml.
 type Config struct {
-	Version     int                  `toml:"version"`
-	Route       Route                `toml:"route"`
-	Permissions Permissions          `toml:"permissions"`
-	Trust       Trust                `toml:"trust"`
-	Harness     map[string]Harness   `toml:"harness"`
-	Discovery   Discovery            `toml:"discovery"`
-	Gateway     map[string]Gateway   `toml:"gateway"`
-	Local       Local                `toml:"local"`
-	Bench       Bench                `toml:"bench"`
-	Serve       Serve                `toml:"serve"`
-	Alerts      Alerts               `toml:"alerts"`
-	Telemetry   map[string]Telemetry `toml:"telemetry"`
-	Source      map[string]Source    `toml:"source"`
+	Version      int                  `toml:"version"`
+	Route        Route                `toml:"route"`
+	Permissions  Permissions          `toml:"permissions"`
+	Trust        Trust                `toml:"trust"`
+	Harness      map[string]Harness   `toml:"harness"`
+	Discovery    Discovery            `toml:"discovery"`
+	Gateway      map[string]Gateway   `toml:"gateway"`
+	Local        Local                `toml:"local"`
+	Bench        Bench                `toml:"bench"`
+	Serve        Serve                `toml:"serve"`
+	Alerts       Alerts               `toml:"alerts"`
+	Instructions Instructions         `toml:"instructions"`
+	Telemetry    map[string]Telemetry `toml:"telemetry"`
+	Source       map[string]Source    `toml:"source"`
+}
+
+// Instructions is how AFK looks after a project's instruction files
+// (AGENTS.md and what each CLI reads).
+type Instructions struct {
+	// Warn false stops the route card and one-shot runs saying that the
+	// chosen CLI would start without the project's instructions.
+	Warn *bool `toml:"warn,omitempty"`
+	// Commit true leaves the files AFK writes for a CLI out of
+	// .git/info/exclude, so they can be committed.
+	Commit *bool `toml:"commit,omitempty"`
 }
 
 // Discovery is how AFK learns what each installed CLI has.

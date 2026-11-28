@@ -22,31 +22,17 @@ Small, visible pieces first. Then the working loop, because two later features w
 
 | Step | Features | State |
 |---|---|---|
-| 1 | [One set of project instructions](#one-set-of-project-instructions), [install paths](#install-paths) | in progress |
+| 1 | [Install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | planned |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | planned |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
-Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), and route rules, now in [how routing works](guides/routing.md#route-rules).
+Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), route rules, now in [how routing works](guides/routing.md#route-rules), and one set of [project instructions](guides/instructions.md).
 
 Also planned, from the earlier list: routing for every discovered CLI (arrives with [real sessions](#real-sessions) and [packs](#packs)), work sources (issue trackers and webhooks), OpenTelemetry traces, and `afk flow`.
 
 ---
-
-## One set of project instructions
-
-**What you see.** A project's rules reach whichever CLI takes the task. The route card warns when the chosen CLI would start without them.
-
-**How it works.** `AGENTS.md` at the repository root is the source. Each CLI's manifest says which instruction files that CLI reads, with the version it was checked on. For a CLI that doesn't read `AGENTS.md`, AFK writes its file as a short pointer to `AGENTS.md` where the CLI supports including another file, and as a marked copy where it doesn't.
-
-- AFK never overwrites a file it didn't write. A hand-written `CLAUDE.md` is shown as different, and you choose: keep both, or make it the source.
-- Generated files carry a header saying AFK wrote them and from what. They are listed in `.git/info/exclude` unless you ask to commit them.
-- Where a manifest doesn't say what a CLI reads, AFK says `unknown` and warns about nothing.
-
-**Commands.** `afk instructions status`, `afk instructions sync`, `afk instructions adopt <file>`.
-
-**Done when.** The status shows, for each installed CLI, the file it reads and whether it matches; no hand-written file is ever changed without a yes; the route card warning appears only for a CLI whose manifest is checked.
 
 ## Install paths
 

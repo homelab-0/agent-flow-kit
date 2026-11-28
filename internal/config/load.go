@@ -167,6 +167,8 @@ var Defaults = map[string]any{
 	"permissions.default":        "ask",
 	"bench.autosync":             true,
 	"discovery.auto":             true,
+	"instructions.warn":          true,
+	"instructions.commit":        false,
 	"alerts.at":                  []any{80, 95}, // DefaultAlertAt, as a decoded list
 	"alerts.pace":                true,
 	"alerts.unused":              DefaultAlertUnused,

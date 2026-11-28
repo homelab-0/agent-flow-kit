@@ -73,11 +73,14 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 | Session folders of each CLI | recent activity per pool | file names and modification times, not contents |
 | `<cli> --version` | whether a CLI is installed and working | the version text, capped at 4 KiB |
 | `~/.config/afk/config.toml` | your settings | the whole file; secrets in it are only references |
+| The instruction files at your project's root (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and the other names a CLI reads) | whether the project's [instructions](guides/instructions.md) reach each CLI | whether each exists, whether AFK wrote it, and whether it includes `AGENTS.md`; nothing from them is kept or sent anywhere |
 | `.afk/config.json` in your project | routing settings | `route.prefer`, `route.prefer_free`, `route.rules`, `permissions.default` and the older `router.prefer_free_for_low_risk`; anything else is ignored with a warning |
 
 ## What AFK writes
 
 Caches, signals and run records under `~/.config/afk/` (see [configuration](reference/configuration.md#files-afk-keeps)). None of them hold a token, but they can quote a prompt or a CLI's error text, so a new file is readable by you alone (mode 600; a file that already exists keeps its mode). Run records keep a gateway's host but drop any user info in its address.
+
+In a repository AFK writes only when you ask. `afk instructions sync` writes a CLI's instructions file when that file doesn't exist, marked as AFK's on its first line and listed in `.git/info/exclude`. It never changes a file you wrote; `afk instructions link` and `adopt` do, one file at a time, after showing the change and asking.
 
 AFK does not change your CLIs' own settings. Yolo applies to one launch and is never written into a CLI's config.
 

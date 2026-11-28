@@ -32,6 +32,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk trust add|list|remove [dir]    where yolo may run
   afk pools clear [pool...]          forget recorded pool failures
   afk rules [add|set|remove|test]    rules routing can't break
+  afk instructions [sync|link|adopt] one set of project instructions for every CLI
   afk skills [status|sync|diff ...]  one copy of every skill, in every CLI
   afk mcp [status|sync|test ...]     one list of MCP servers, in every CLI
   afk status [--tab <tab>]           the control panel: plans, engines, runs
@@ -72,7 +73,8 @@ On the route card: ↵ launch · ↑↓/jk pick · tab effort · e edit the prom
 y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
-"rules", "skills", "mcp", "status" or "version" needs "--" before it.
+"rules", "instructions", "skills", "mcp", "status" or "version" needs "--"
+before it.
 `
 
 // runGo is afk on the Go engine.
@@ -222,6 +224,9 @@ func explainText(ex *engine.Explain) string {
 	fmt.Fprintf(&b, "  why: %s\n", reason)
 	for _, ru := range ex.Applied() {
 		fmt.Fprintf(&b, "  rule: %s\n", ruleLine(ru))
+	}
+	if w := ex.InstructionsWarning(r.Harness); w != "" {
+		fmt.Fprintf(&b, "  instructions: %s\n", w)
 	}
 	if len(ex.ByHarness) > 0 {
 		b.WriteString("best per installed CLI:\n")

@@ -229,6 +229,10 @@ type ConfigEdit struct {
 	// does and what it risks. Enter then turns it on; turning it off
 	// asks nothing.
 	Confirm string
+	// Action, when set, makes the row something to do, not a value: enter
+	// shows Confirm and asks, and a yes saves "yes" under the row's key.
+	// It is the verb for the key hint ("write it").
+	Action string
 }
 
 type panelData struct {
@@ -286,17 +290,19 @@ type Panel struct {
 	cfgRemove                string // the section x was pressed on once
 	// A switch waiting for its yes: the key, and what is asked.
 	cfgAskKey, cfgAsk string
-	ask               *panelAsk
-	pal               *palette // the command palette, when open
-	api               apiState // what is open over the API tab
-	id                int
-	gens              map[Tab]int // the latest load of each tab
-	loading           map[Tab]bool
-	notice            string
-	ctx               context.Context
-	stop              context.CancelFunc
-	now               func() time.Time
-	version           string
+	// cfgAskDo is the verb when the question is about an action row.
+	cfgAskDo string
+	ask      *panelAsk
+	pal      *palette // the command palette, when open
+	api      apiState // what is open over the API tab
+	id       int
+	gens     map[Tab]int // the latest load of each tab
+	loading  map[Tab]bool
+	notice   string
+	ctx      context.Context
+	stop     context.CancelFunc
+	now      func() time.Time
+	version  string
 	// standalone: Route quits rather than going back to a composer.
 	standalone bool
 	quit       bool
@@ -495,8 +501,15 @@ func (p *Panel) key(k string) tea.Cmd {
 		return p.configTyping(k)
 	}
 	if p.cfgAskKey != "" {
-		key := p.cfgAskKey
-		p.cfgAskKey, p.cfgAsk = "", ""
+		key, do := p.cfgAskKey, p.cfgAskDo
+		p.cfgAskKey, p.cfgAsk, p.cfgAskDo = "", "", ""
+		if do != "" {
+			if k == "enter" || k == "y" {
+				return p.configSave(key, "yes")
+			}
+			p.notice = "nothing was changed"
+			return nil
+		}
 		if k == "enter" || k == "y" {
 			return p.configSave(key, "on")
 		}
@@ -1227,6 +1240,9 @@ func (p *Panel) configLines(w int) ([]line, line) {
 		for _, l := range wrap(p.cfgAsk, max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, "  "+l)})
 		}
+		if p.cfgAskDo != "" {
+			return out, line{sg(t.Key, "↵"), sg(t.Dim, " "+p.cfgAskDo+"  "), sg(t.Key, "esc"), sg(t.Dim, " cancel  ")}
+		}
 		return out, line{sg(t.Key, "↵"), sg(t.Dim, " turn on  "), sg(t.Key, "esc"), sg(t.Dim, " leave off  ")}
 	}
 	if p.cfgKey != "" {
@@ -1309,6 +1325,10 @@ func (p *Panel) configChange(step int) tea.Cmd {
 	}
 	if !ok {
 		p.notice = key + " can't be changed here yet; e opens config.toml"
+		return nil
+	}
+	if e.Action != "" {
+		p.cfgAskKey, p.cfgAsk, p.cfgAskDo = key, e.Confirm, e.Action
 		return nil
 	}
 	if len(e.Choices) == 0 {
