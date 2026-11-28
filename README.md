@@ -210,7 +210,7 @@ The [docs](docs/README.md) cover installing, the route card, how routing works, 
 
 ## Roadmap
 
-AFK is becoming a standalone tool. Work is tracked in pull requests against `master`.
+AFK is becoming a standalone tool. Work is tracked in pull requests against `master`. What comes next, feature by feature, is specified in the [roadmap](docs/roadmap.md).
 
 - [x] Route card, launch and receipts in Go
 - [x] Harness discovery in Go (`afk harness`)
@@ -222,14 +222,20 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] `afk harness login/add/update/remove/doctor`, with installs recorded in `afk.lock`
 - [ ] One-shot runs (`-p`) in `auto` in their own git worktree
 - [ ] AI gateways: LiteLLM, OpenRouter and any OpenAI- or Anthropic-compatible endpoint, with keys held as references (env var, OS keychain, 1Password)
-- [ ] MCP servers and skills: define them once in AFK and sync them into every installed CLI's own config
+- [x] MCP servers and skills: define them once in AFK and sync them into every installed CLI's own config
 - [x] Packaging: GoReleaser builds with signed checksums, npm with native binaries
-- [ ] Homebrew tap, install script, `afk update`
+- [x] `afk update`
+- [ ] Homebrew tap, install script
 - [ ] Routing for every discovered CLI
 - [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, and keys scoped to one harness (keys scoped to a provider across CLIs are still to come)
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
 - [ ] Telemetry: OpenTelemetry traces of routing and runs for Langfuse, LangSmith or any OTLP collector
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config
+- [ ] Limit forecasts and alerts, route rules, one set of project instructions
+- [ ] Real sessions inside AFK: follow-ups, live output, approvals, and switching plans mid-conversation
+- [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
+- [ ] Hooks, packs, `afk mcp serve` and an ACP agent
+- [ ] Tool calling in `afk serve`, background runs, an account safety report
 
 ## Project layout
 

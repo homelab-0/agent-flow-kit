@@ -2,7 +2,7 @@
 
 AFK runs the best agent CLI on your machine for the task in front of you. These pages cover what AFK does today, how to use it, and the exact formats it reads and writes.
 
-Anything not built yet is marked **Planned** and listed in the [roadmap](../README.md#roadmap).
+Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifies what comes next, feature by feature.
 
 ## Getting started
 
@@ -36,5 +36,6 @@ Anything not built yet is marked **Planned** and listed in the [roadmap](../READ
 
 ## More
 
+- [Roadmap](roadmap.md): the spec for the features being built next
 - [Security and privacy](security.md): what AFK reads, what it never stores, and the login rules
 - [Development](development.md): architecture, tests and the parity fixtures
