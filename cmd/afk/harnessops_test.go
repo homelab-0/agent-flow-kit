@@ -12,6 +12,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/selfupdate"
 )
 
 // fakeOps is a machine where nothing real runs: commands are answered from
@@ -23,6 +24,12 @@ type fakeOps struct {
 	answer map[string]func(argv []string) ([]byte, int)
 	yes    bool
 	tty    bool
+	// releases stands in for GitHub, home is the home directory when a
+	// test needs to put something in it, and found are the programs
+	// "on PATH".
+	releases selfupdate.Source
+	home     string
+	found    map[string]bool
 }
 
 func newFake(t *testing.T, installed map[string]string) *fakeOps {
@@ -41,7 +48,10 @@ func newFake(t *testing.T, installed map[string]string) *fakeOps {
 }
 
 func (f *fakeOps) ops() hops {
-	home := f.t.TempDir()
+	home := f.home
+	if home == "" {
+		home = f.t.TempDir()
+	}
 	return hops{
 		env: harness.Env{Home: home, Path: f.bin, BinDir: f.bin, OS: runtime.GOOS, Getenv: func(string) string { return "" }},
 		run: func(ctx context.Context, argv []string) ([]byte, int, error) {
@@ -61,10 +71,17 @@ func (f *fakeOps) ops() hops {
 			f.ran = append(f.ran, append([]string{"(tty)"}, argv...))
 			return 0, nil
 		},
-		confirm: func(string) bool { return f.yes },
-		isTTY:   f.tty,
-		lock:    filepath.Join(home, "afk.lock"),
-		now:     func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) },
+		confirm:  func(string) bool { return f.yes },
+		isTTY:    f.tty,
+		lock:     filepath.Join(home, "afk.lock"),
+		now:      func() time.Time { return time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC) },
+		releases: f.releases,
+		look: func(name string) (string, error) {
+			if f.found[name] {
+				return "/usr/bin/" + name, nil
+			}
+			return "", os.ErrNotExist
+		},
 	}
 }
 
