@@ -15,9 +15,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Version is the config.toml schema version this AFK reads and writes.
@@ -35,6 +37,7 @@ type Config struct {
 	Local       Local                `toml:"local"`
 	Bench       Bench                `toml:"bench"`
 	Serve       Serve                `toml:"serve"`
+	Alerts      Alerts               `toml:"alerts"`
 	Telemetry   map[string]Telemetry `toml:"telemetry"`
 	Source      map[string]Source    `toml:"source"`
 }
@@ -178,6 +181,120 @@ type Serve struct {
 	// local engine or a free pool answers. Only config.toml can turn it
 	// on, never a repository.
 	PlanRuns *bool `toml:"plan_runs,omitempty"`
+}
+
+// Alerts is when AFK tells you about a plan's limits. The figures are
+// the ones each CLI reported; an alert never comes from an estimate of
+// usage.
+type Alerts struct {
+	// At are the shares of a window used, in percent, at which to alert
+	// (default 80 and 95). An empty list turns these off.
+	At []int `toml:"at,omitempty"`
+	// Pace alerts when a window is projected to run out before it resets
+	// (default on).
+	Pace *bool `toml:"pace,omitempty"`
+	// Unused alerts when a window resets within UnusedWithin with at
+	// least this percent projected unused (default 25; 0 turns it off).
+	Unused *int `toml:"unused,omitempty"`
+	// UnusedWithin is how close to the reset the unused alert may fire:
+	// a span such as 6h, 90m or 1d (default 6h).
+	UnusedWithin string `toml:"unused_within,omitempty"`
+	// Desktop also sends each alert as a desktop notification (default
+	// off).
+	Desktop *bool `toml:"desktop,omitempty"`
+}
+
+// The alert defaults.
+var (
+	DefaultAlertAt           = []int{80, 95}
+	DefaultAlertUnused       = 25
+	DefaultAlertUnusedWithin = 6 * time.Hour
+)
+
+// AlertSettings are the alert settings in effect.
+type AlertSettings struct {
+	// At are the percent-used thresholds, lowest first, without repeats.
+	At           []int
+	Pace         bool
+	Unused       int
+	UnusedWithin time.Duration
+	Desktop      bool
+}
+
+// MaxAlertSpan is the longest alerts.unused_within: a weekly window.
+const MaxAlertSpan = 7 * 24 * time.Hour
+
+// ParseSpan reads a span of time as config writes one: 6h, 90m, 1d, or
+// 1d12h. A day is 24 hours.
+func ParseSpan(s string) (time.Duration, error) {
+	rest := strings.TrimSpace(s)
+	var days time.Duration
+	if i := strings.IndexByte(rest, 'd'); i > 0 {
+		n, err := strconv.Atoi(rest[:i])
+		if err != nil || n < 0 || n > 366 {
+			return 0, fmt.Errorf("%q is not a span of time such as 6h, 90m or 1d", s)
+		}
+		days, rest = time.Duration(n)*24*time.Hour, rest[i+1:]
+		if rest == "" {
+			return days, nil
+		}
+	}
+	d, err := time.ParseDuration(rest)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%q is not a span of time such as 6h, 90m or 1d", s)
+	}
+	return days + d, nil
+}
+
+// FormatSpan writes a span of time the way ParseSpan reads one: 6h, 90m,
+// 1d, 1d12h.
+func FormatSpan(d time.Duration) string {
+	if d <= 0 {
+		return "0m"
+	}
+	d = d.Round(time.Minute)
+	days := d / (24 * time.Hour)
+	d -= days * 24 * time.Hour
+	out := ""
+	if days > 0 {
+		out = fmt.Sprintf("%dd", days)
+	}
+	switch h, m := d/time.Hour, (d%time.Hour)/time.Minute; {
+	case d == 0:
+	case m == 0:
+		out += fmt.Sprintf("%dh", h)
+	case days == 0 && h < 2:
+		out += fmt.Sprintf("%dm", d/time.Minute)
+	default:
+		out += fmt.Sprintf("%dh%dm", h, m)
+	}
+	return out
+}
+
+// settings works out the alert settings in effect. It is only called on
+// a config that passed validate, so a bad value falls back to its default.
+func (a Alerts) settings() AlertSettings {
+	s := AlertSettings{At: DefaultAlertAt, Pace: true, Unused: DefaultAlertUnused, UnusedWithin: DefaultAlertUnusedWithin}
+	if a.At != nil {
+		s.At = nil
+		for _, n := range a.At {
+			if n >= 1 && n <= 100 && !slices.Contains(s.At, n) {
+				s.At = append(s.At, n)
+			}
+		}
+		sort.Ints(s.At)
+	}
+	if a.Pace != nil {
+		s.Pace = *a.Pace
+	}
+	if a.Unused != nil && *a.Unused >= 0 && *a.Unused <= 100 {
+		s.Unused = *a.Unused
+	}
+	if d, err := ParseSpan(a.UnusedWithin); a.UnusedWithin != "" && err == nil && d > 0 && d <= MaxAlertSpan {
+		s.UnusedWithin = d
+	}
+	s.Desktop = a.Desktop != nil && *a.Desktop
+	return s
 }
 
 // DefaultServeListen is where afk serve listens when serve.listen is unset.
@@ -367,6 +484,23 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	if c.Serve.Listen != "" && !ServeListenOK(c.Serve.Listen) {
 		bad("serve.listen", "an address and port to listen on, such as 127.0.0.1:8484 (this machine only) or 0.0.0.0:8484 (every network interface)")
 	}
+	if len(c.Alerts.At) > 5 {
+		bad("alerts.at", "at most 5 thresholds")
+	}
+	for _, n := range c.Alerts.At {
+		if n < 1 || n > 100 {
+			bad("alerts.at", "%d is not a percent from 1 to 100", n)
+			break
+		}
+	}
+	if u := c.Alerts.Unused; u != nil && (*u < 0 || *u > 100) {
+		bad("alerts.unused", "a percent from 0 to 100 (0 turns it off)")
+	}
+	if w := c.Alerts.UnusedWithin; w != "" {
+		if d, err := ParseSpan(w); err != nil || d <= 0 || d > MaxAlertSpan {
+			bad("alerts.unused_within", "a span of time up to 7d, such as 6h, 90m or 1d")
+		}
+	}
 	for _, n := range sortedKeys(c.Telemetry) {
 		t := c.Telemetry[n]
 		if t.Key != "" {
@@ -457,8 +591,8 @@ func lineOf(lines map[string]int, key string) int {
 }
 
 // KeyType is the kind of value a key holds: string, bool, int, float,
-// strings (a list), table (a section), or "" for a key that isn't in the
-// schema.
+// strings or ints (a list), table (a section), or "" for a key that isn't
+// in the schema.
 func KeyType(key string) string {
 	t := reflect.TypeOf(Config{})
 	parts := strings.Split(key, ".")
@@ -490,8 +624,11 @@ func KeyType(key string) string {
 	case reflect.Float64:
 		return "float"
 	case reflect.Slice:
-		if t.Elem().Kind() == reflect.String {
+		switch t.Elem().Kind() {
+		case reflect.String:
 			return "strings"
+		case reflect.Int:
+			return "ints"
 		}
 	case reflect.Struct, reflect.Map:
 		return "table"

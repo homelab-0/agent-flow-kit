@@ -52,12 +52,14 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
 | `route.prefer`, `route.failover`, `permissions.default` | steps to the next value (`←` steps back) and saves it |
 | `route.learn`, `route.pacing`, `route.prefer_free`, `route.allow_metered`, `route.allow_free_reviewers`, `bench.autosync` | switches it on or off and saves it |
+| `alerts.pace`, `alerts.desktop` | switches it on or off and saves it |
+| `alerts.at`, `alerts.unused`, `alerts.unused_within` | opens an input with the current value (`80, 95`, `25`, `6h`); `↵` saves, `esc` cancels. `off` turns the first two off. See [limit alerts](pools.md#limit-alerts) |
 | `gateway.<name>.*`, `gateway (add)` | see [gateways](#gateways) below |
 | `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels |
 

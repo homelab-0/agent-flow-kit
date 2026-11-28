@@ -106,7 +106,7 @@ func headerModel(t *testing.T, width int) *Model {
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
 	m.Init()
 	m.Update(explainMsg{ex: f.ex})
-	m.Update(poolsMsg{f.pools})
+	m.Update(poolsMsg{p: f.pools})
 	return m
 }
 

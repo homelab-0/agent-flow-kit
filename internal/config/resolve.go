@@ -204,6 +204,9 @@ type Settings struct {
 	// call through an AFK key may run a CLI on its own sign-in.
 	ServeListen   string
 	ServePlanRuns bool
+	// Alerts is when AFK tells you about a plan's limits ([alerts]).
+	// Only config.toml sets it, never a repository.
+	Alerts AlertSettings
 	// Warnings from config.toml and the project's file.
 	Warnings []Problem
 	// FromTOML says whether config.toml was found (else router.json, if
@@ -394,6 +397,7 @@ func Resolve(e Env) (Settings, error) {
 		s.ServeListen = DefaultServeListen
 	}
 	s.ServePlanRuns = c.Serve.PlanRuns != nil && *c.Serve.PlanRuns
+	s.Alerts = c.Alerts.settings()
 	if c.Discovery.Auto != nil {
 		s.AutoDiscover = *c.Discovery.Auto
 	}

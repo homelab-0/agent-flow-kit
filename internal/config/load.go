@@ -167,6 +167,11 @@ var Defaults = map[string]any{
 	"permissions.default":        "ask",
 	"bench.autosync":             true,
 	"discovery.auto":             true,
+	"alerts.at":                  []any{80, 95}, // DefaultAlertAt, as a decoded list
+	"alerts.pace":                true,
+	"alerts.unused":              DefaultAlertUnused,
+	"alerts.unused_within":       "6h",
+	"alerts.desktop":             false,
 }
 
 // Get looks a key up in config.toml: its value, and whether config.toml

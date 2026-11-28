@@ -22,45 +22,17 @@ Small, visible pieces first. Then the working loop, because two later features w
 
 | Step | Features | State |
 |---|---|---|
-| 1 | [Limit forecasts and alerts](#limit-forecasts-and-alerts), [route rules](#route-rules), [one set of project instructions](#one-set-of-project-instructions), [install paths](#install-paths) | in progress |
+| 1 | [Route rules](#route-rules), [one set of project instructions](#one-set-of-project-instructions), [install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | planned |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | planned |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
+Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar).
+
 Also planned, from the earlier list: routing for every discovered CLI (arrives with [real sessions](#real-sessions) and [packs](#packs)), work sources (issue trackers and webhooks), OpenTelemetry traces, and `afk flow`.
 
 ---
-
-## Limit forecasts and alerts
-
-**What you see.** Your limits wherever you already look, and a warning before a plan runs out instead of after.
-
-```console
-$ afk pools --line
-claude 38% left · codex 71% left ↻9h · agy 55% left · grok ?
-```
-
-- `afk pools --line` prints one line for tmux, Starship or any status bar. A plan that will run out before its window resets is marked `!`; one that resets soon is marked `↻` with the time left; an unknown one shows `?`.
-- `afk pools --waybar` prints the JSON a Waybar custom module reads: `text`, `tooltip` (the full `afk pools` report), `class` (`ok`, `warning`, `critical`, `unknown`) and `percentage`.
-- An alert is raised once per window when a plan crosses a threshold you set, when it is projected to run out before its reset, or when it is about to reset with a lot unused.
-- Alerts show as a line in the TUI. With `alerts.desktop` on they are also sent as desktop notifications.
-
-**How it works.** The figures are the ones `afk pools` already has: each CLI's own report, reused for five minutes. Nothing new is asked of a vendor and no prompt is sent. `afk pools check` works out the alerts once and exits, so a timer or a status bar that already calls AFK every minute is all the scheduling it needs; `--line` and `--waybar` do the same check on each call. Which alerts have fired for which window is kept in `~/.local/state/afk/alerts.json`, so each fires once.
-
-Desktop notifications use what the system has: `notify-send` on Linux and `osascript` on macOS. Where neither exists AFK says so once and keeps the TUI line.
-
-**Settings.**
-
-| Key | Default | Meaning |
-|---|---|---|
-| `alerts.at` | `[80, 95]` | percent of a window used at which to alert; an empty list turns these off |
-| `alerts.pace` | `true` | alert when a window is projected to run out before it resets |
-| `alerts.unused` | `25` | alert when a window resets within `alerts.unused_within` with at least this percent projected unused; `0` turns it off |
-| `alerts.unused_within` | `"6h"` | how close to the reset the unused alert may fire |
-| `alerts.desktop` | `false` | also send alerts as desktop notifications |
-
-**Done when.** A status bar can show every plan from one command; each alert fires once per window in tests with a fixed clock; a projection never appears for a window that has no measured reading; the Config tab has the five rows.
 
 ## Route rules
 
@@ -250,7 +222,7 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 - `afk queue add "<prompt>"` holds a task until a plan has room; `--when reset` waits for a window that is about to reset with quota unused.
 - The Runs view lists each run as running, done, failed or needs you. From there: read the answer, see the diff, apply or discard it, or reply to continue that conversation.
 - A run that needs a permission you haven't given waits as "needs you". It never guesses.
-- Done, failed and needs-you raise [alerts](#limit-forecasts-and-alerts) and [hooks](#hooks).
+- Done, failed and needs-you raise [alerts](guides/pools.md#limit-alerts) and [hooks](#hooks).
 
 **How it works.** One small supervisor process owns the runs and writes each run's events to a file the TUI reads, so closing AFK doesn't stop them. Everything you run unattended goes through one set of limits per plan: `limits.plan.concurrent` (default 1), `limits.plan.per_hour` (default 30) and `limits.plan.reserve` (default 30 percent of a window left untouched). They can be changed or switched off, like every default.
 

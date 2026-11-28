@@ -693,7 +693,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		"permissions.default": {Choices: []string{"read-only", "ask", "edits", "auto"}},
 		"trust.repos":         {Value: strings.Join(st.TrustedDirs, ", "), Hint: "folders where yolo is allowed, separated by commas"},
 	}
-	for _, k := range []string{"route.learn", "route.pacing", "route.prefer_free", "route.allow_metered", "route.allow_free_reviewers", "bench.autosync", "discovery.auto"} {
+	for _, k := range []string{"alerts.pace", "alerts.desktop", "route.learn", "route.pacing", "route.prefer_free", "route.allow_metered", "route.allow_free_reviewers", "bench.autosync", "discovery.auto"} {
 		v.Edit[k] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	}
 	add("route.prefer", st.Prefer)
@@ -703,6 +703,28 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("route.prefer_free", yes[st.PreferFree])
 	add("route.allow_metered", yes[st.AllowMetered])
 	add("route.allow_free_reviewers", yes[st.AllowFreeReviewers])
+	// Limit alerts: when AFK tells you about a plan's usage.
+	al := st.Alerts
+	ats := make([]string, len(al.At))
+	for i, n := range al.At {
+		ats[i] = strconv.Itoa(n)
+	}
+	atShown := "off"
+	if len(ats) > 0 {
+		atShown = strings.Join(ats, ", ") + " % used"
+	}
+	add("alerts.at", atShown)
+	v.Edit["alerts.at"] = tui.ConfigEdit{Value: strings.Join(ats, ", "), Hint: "percent of a window used at which to alert, separated by commas; off for none"}
+	add("alerts.pace", yes[al.Pace])
+	unusedShown := "off"
+	if al.Unused > 0 {
+		unusedShown = fmt.Sprintf("%d %% or more", al.Unused)
+	}
+	add("alerts.unused", unusedShown)
+	v.Edit["alerts.unused"] = tui.ConfigEdit{Value: strconv.Itoa(al.Unused), Hint: "percent projected unused at a reset that is worth an alert; 0 or off for none"}
+	add("alerts.unused_within", config.FormatSpan(al.UnusedWithin))
+	v.Edit["alerts.unused_within"] = tui.ConfigEdit{Value: config.FormatSpan(al.UnusedWithin), Hint: "how close to the reset, such as 6h, 90m or 1d"}
+	add("alerts.desktop", yes[al.Desktop])
 	add("permissions.default", st.Mode)
 	gw := "none"
 	if st.GatewayURL != "" {
@@ -861,6 +883,14 @@ func (s panelSource) ConfigSet(_ context.Context, key, value string) (string, er
 			raw = "true"
 		case "off":
 			raw = "false"
+		}
+	}
+	switch key {
+	case "alerts.at":
+		raw = strings.ReplaceAll(raw, "%", "")
+	case "alerts.unused":
+		if raw = strings.TrimSpace(strings.ReplaceAll(raw, "%", "")); raw == "off" {
+			raw = "0"
 		}
 	}
 	if strings.HasPrefix(key, "harness.") && strings.HasSuffix(key, ".vendor_usage") {
