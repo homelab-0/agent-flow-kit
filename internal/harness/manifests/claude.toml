@@ -57,3 +57,14 @@ format = "claude-json"
 verified = "2.1.332"
 # A repository's own servers: Claude Code reads .mcp.json itself.
 project_file = ".mcp.json"
+
+[instructions]
+# From Claude Code's documentation (code.claude.com/docs/en/memory). A
+# CLAUDE.md in the folder wins: AGENTS.md is read only when there is none,
+# unless Claude's own "Project instructions" setting says otherwise.
+reads = [["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"], ["AGENTS.md", ".claude/AGENTS.md"]]
+pick = "first"
+since = { "AGENTS.md" = "2.1.277", ".claude/AGENTS.md" = "2.1.277" }
+include = "@{path}"
+writes = "CLAUDE.md"
+checked = "docs 2026-11-28"

@@ -22,6 +22,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -735,6 +736,13 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	}
 	add(ruleNew, "↵ to add one")
 	v.Edit[ruleNew] = tui.ConfigEdit{Hint: "a name for the rule, for example: client code stays on paid plans"}
+	// Project instructions: the two settings, this project's state for
+	// each installed CLI, and a row for each thing AFK can do about it.
+	add("instructions.warn", yes[st.InstructionsWarn])
+	add("instructions.commit", yes[st.InstructionsCommit])
+	v.Edit["instructions.warn"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	v.Edit["instructions.commit"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	s.instructionRows(ctx, add, v.Edit)
 	// Limit alerts: when AFK tells you about a plan's usage.
 	al := st.Alerts
 	ats := make([]string, len(al.At))
@@ -854,6 +862,127 @@ func vendorUsageWarning(l harness.VendorLookup) string {
 // gatewayNew is the Config tab's row that adds a gateway.
 const gatewayNew = "gateway (add)"
 
+// The Config tab's keys for a project's instructions.
+const (
+	instrProject = "project instructions"
+	instrCLI     = "instructions: "
+	instrSync    = "instructions (sync)"
+	instrLink    = "instructions (link "
+	instrAdopt   = "instructions (adopt "
+)
+
+// instructionsRoot is the project the panel is about.
+func (s panelSource) instructionsRoot() string {
+	dir := s.repo
+	if dir == "" {
+		dir = s.c.Cwd
+	}
+	return core.InstructionsRoot(dir)
+}
+
+// instructionRows adds this project's instructions to the Config tab:
+// its source, each installed CLI's state, and the fixes as rows to press
+// enter on.
+func (s panelSource) instructionRows(ctx context.Context, add func(k, v string), edit map[string]tui.ConfigEdit) {
+	root := s.instructionsRoot()
+	readers := s.c.InstructionReaders(ctx)
+	st := instructions.Scan(root, readers)
+	switch {
+	case st.Source != "":
+		add(instrProject, st.Source+" in "+root)
+	case len(st.Files) > 0:
+		add(instrProject, "no "+instructions.Source+" yet in "+root)
+	default:
+		add(instrProject, "no instructions file in "+root)
+	}
+	for _, r := range st.Rows {
+		mark := ""
+		if r.Starts() {
+			mark = "! "
+		}
+		add(instrCLI+r.Harness, mark+r.Note)
+	}
+	if plan, err := instructions.Plan(root, readers); err == nil && len(plan) > 0 {
+		var what []string
+		for _, a := range plan {
+			what = append(what, a.Path+" for "+strings.Join(a.For, ", ")+" ("+a.Note+")")
+		}
+		add(instrSync, "↵ writes "+plan[0].Path)
+		edit[instrSync] = tui.ConfigEdit{Action: "write", Confirm: "AFK writes " + strings.Join(what, "; ") + ". No file you wrote is changed."}
+	}
+	seen := map[string]bool{}
+	for _, r := range st.Rows {
+		if !r.Starts() || r.File == "" || seen[r.File] || (r.Fix != instructions.FixLink && r.Fix != instructions.FixAdopt) {
+			continue
+		}
+		seen[r.File] = true
+		if r.Fix == instructions.FixLink {
+			if plan, err := instructions.PlanLink(root, r.File, readers); err == nil && len(plan) > 0 {
+				k := instrLink + r.File + ")"
+				add(k, "↵ adds a line that includes "+instructions.Source)
+				edit[k] = tui.ConfigEdit{Action: "add the line", Confirm: "You wrote " + r.File + ", so AFK asks first. " + r.File + " " + plan[0].Note + "; the rest of it stays as it is."}
+			}
+		}
+		if plan, err := instructions.PlanAdopt(root, r.File, readers, true); err == nil && len(plan) > 0 {
+			var what []string
+			for _, a := range plan {
+				if a.Kind == "source" {
+					what = append(what, a.Path+" is "+a.Note)
+				} else {
+					what = append(what, a.Path+" "+a.Note)
+				}
+			}
+			k := instrAdopt + r.File + ")"
+			add(k, "↵ makes it the source")
+			edit[k] = tui.ConfigEdit{Action: "make it the source", Confirm: "You wrote " + r.File + ", so AFK asks first. " + strings.Join(what, ", and ") + "."}
+		}
+	}
+}
+
+// instructionDo runs one of the instruction rows' actions.
+func (s panelSource) instructionDo(ctx context.Context, key string) (string, bool, error) {
+	root := s.instructionsRoot()
+	readers := s.c.InstructionReaders(ctx)
+	var plan []instructions.Action
+	var err error
+	switch {
+	case key == instrSync:
+		plan, err = instructions.Plan(root, readers)
+	case strings.HasPrefix(key, instrLink):
+		plan, err = instructions.PlanLink(root, strings.TrimSuffix(strings.TrimPrefix(key, instrLink), ")"), readers)
+	case strings.HasPrefix(key, instrAdopt):
+		plan, err = instructions.PlanAdopt(root, strings.TrimSuffix(strings.TrimPrefix(key, instrAdopt), ")"), readers, true)
+	default:
+		return "", false, nil
+	}
+	if err != nil {
+		return "", true, err
+	}
+	done, err := instructions.Apply(root, plan)
+	if err != nil {
+		return "", true, err
+	}
+	wrote := done
+	// After a link or an adopt the other CLIs can have their file too.
+	if key != instrSync {
+		wrote = nil
+		if more, perr := instructions.Plan(root, readers); perr == nil {
+			if d, aerr := instructions.Apply(root, more); aerr == nil {
+				wrote, done = d, append(done, d...)
+			}
+		}
+	}
+	_ = instrExclude(s.c, root, readers, wrote)
+	if len(done) == 0 {
+		return "nothing to change", true, nil
+	}
+	var names []string
+	for _, a := range done {
+		names = append(names, a.Path)
+	}
+	return "wrote " + strings.Join(names, ", "), true, nil
+}
+
 // The Config tab's keys for route rules: one row per field of each of
 // your rules (route.rule.<name>.<field>), a row per project rule, and the
 // row that adds one.
@@ -934,9 +1063,12 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 // ConfigSet writes one setting to the user's config.toml, as afk config
 // set does: the file's comments and order are kept, and the value is
 // checked before anything is written.
-func (s panelSource) ConfigSet(_ context.Context, key, value string) (string, error) {
+func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, error) {
 	if key == gatewayNew {
 		return s.addGateway(value)
+	}
+	if msg, ok, err := s.instructionDo(ctx, key); ok {
+		return msg, err
 	}
 	if key == ruleNew {
 		name := strings.TrimSpace(value)

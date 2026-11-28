@@ -74,3 +74,9 @@ file = "$CODEX_HOME/config.toml|~/.codex/config.toml"
 format = "codex-toml"
 # A trusted project's .codex/config.toml, from Codex's documentation.
 project_file = ".codex/config.toml"
+
+[instructions]
+# From Codex's documentation: one file a folder, AGENTS.override.md first.
+reads = [["AGENTS.override.md"], ["AGENTS.md"]]
+pick = "first"
+checked = "docs 2026-11-28"

@@ -20,3 +20,8 @@ file = "~/.copilot/mcp-config.json"
 # Copilot CLI reads a repository's .mcp.json itself (in trusted folders).
 project_file = ".mcp.json"
 format = "copilot-json"
+
+[instructions]
+# From Copilot CLI's documentation: all of these are combined.
+reads = [["AGENTS.md", ".github/copilot-instructions.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"]]
+checked = "docs 2026-11-28"

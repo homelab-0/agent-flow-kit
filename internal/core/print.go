@@ -184,7 +184,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	} else {
 		stdout, stderr, exit = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
 	}
-	out := oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: plan.ModeNote, ConfigNote: plan.ConfigNote}
+	out := oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: plan.ModeNote, ConfigNote: plan.ConfigNote, InstructionsNote: plan.InstructionsNote}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
 			out.Answer = b

@@ -53,7 +53,7 @@ Each CLI is run with JSON output, so errors reported with exit code 0 are still 
 
 ## Output
 
-Plain: the answer on stdout; a line on stderr for each failover (`afk: claude/sonnet failed (pool); trying codex / gpt-6.1-sol`) and, when every attempt failed, the reason.
+Plain: the answer on stdout; a line on stderr for each failover (`afk: claude/sonnet failed (pool); trying codex / gpt-6.1-sol`) and, when every attempt failed, the reason. When the CLI that takes the run would start without the [project's instructions](instructions.md), a line on stderr says so (`afk: note: codex would start without this project's instructions: ...`); the run goes ahead.
 
 With `--json`, one line:
 

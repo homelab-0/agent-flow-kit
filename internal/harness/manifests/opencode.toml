@@ -39,3 +39,10 @@ file = "~/.config/opencode/opencode.json"
 format = "opencode-json"
 # opencode.json in the project root, from OpenCode's documentation.
 project_file = "opencode.json"
+
+[instructions]
+# From OpenCode's documentation (opencode.ai/docs/rules): a folder's
+# AGENTS.md wins over its CLAUDE.md.
+reads = [["AGENTS.md"], ["CLAUDE.md"]]
+pick = "first"
+checked = "docs 2026-11-28"

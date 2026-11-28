@@ -23,6 +23,10 @@ var cfgKnown = map[string]cfgMeta{
 	"route.prefer_free":          {"Routing", "Free first for small work", "Prefer free and local models for low-risk tasks."},
 	"route.allow_metered":        {"Routing", "Pay-per-token models", "Allow API models billed per token. Off keeps routing on your plans, gateways and local models."},
 	"route.allow_free_reviewers": {"Routing", "Free reviewers", "Let free and local models take reviews."},
+	"instructions.warn":          {"Project instructions", "Warn before a CLI starts without them", "Say on the route card, and before a one-shot run, when the chosen CLI would start without this project's instructions: it reads another file than the one the project has."},
+	"instructions.commit":        {"Project instructions", "Let AFK's files be committed", "Off, the files AFK writes for a CLI (a pointer to AGENTS.md, or a copy) are listed in .git/info/exclude, so they stay out of commits. On, they are left for you to commit."},
+	"project instructions":       {"Project instructions", "This project", "The instructions file of the project AFK is running in. AGENTS.md at the root of the repository is the source every CLI should end up reading."},
+	"instructions (sync)":        {"Project instructions", "Write what is missing", "Write the small file a CLI needs when it reads another name than AGENTS.md: a pointer to AGENTS.md, or a copy where the CLI can't include a file. A file you wrote is never changed."},
 	"route rule (add)":           {"Route rules", "Add a rule", "A rule routing can't break. Give it a name, then set who it uses or never uses, and which tasks and folders it is for."},
 	"alerts.at":                  {"Alerts", "Alert at", "Tell you when a plan's window is this full, by the figure its own CLI reports. Several shares are separated by commas (80, 95); off turns these alerts off. Each is raised once per window."},
 	"alerts.pace":                {"Alerts", "Running out early", "Tell you when a window is heading to run out before it resets, at the rate so far. Only for a window with a reported figure."},
@@ -47,6 +51,15 @@ func cfgInfo(key string) cfgMeta {
 		return m
 	}
 	switch {
+	case strings.HasPrefix(key, "instructions: "):
+		h := strings.TrimPrefix(key, "instructions: ")
+		return cfgMeta{"Project instructions", "  " + h, "Whether this project's instructions reach " + h + ", from the files " + h + "'s own documentation says it reads. AFK looks at the root of the repository."}
+	case strings.HasPrefix(key, "instructions (link "):
+		f := strings.TrimSuffix(strings.TrimPrefix(key, "instructions (link "), ")")
+		return cfgMeta{"Project instructions", "Keep " + f + " too", "Keep " + f + " beside AGENTS.md: AFK adds one line at its top that includes AGENTS.md, so the CLIs that read " + f + " get both. It asks first, because you wrote that file."}
+	case strings.HasPrefix(key, "instructions (adopt "):
+		f := strings.TrimSuffix(strings.TrimPrefix(key, "instructions (adopt "), ")")
+		return cfgMeta{"Project instructions", "Make " + f + " the source", "Make " + f + " the one source: its text becomes AGENTS.md, and " + f + " becomes a pointer to it. It asks first, because you wrote that file."}
 	case strings.HasPrefix(key, "project rule."):
 		return cfgMeta{"Route rules", strings.TrimPrefix(key, "project rule."), "A rule this project adds in its .afk/config.json. It can only narrow routing, and it is the project's to change."}
 	case strings.HasPrefix(key, "route.rule."):
@@ -179,7 +192,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Project instructions", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

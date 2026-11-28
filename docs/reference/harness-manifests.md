@@ -45,6 +45,21 @@ auto = ["--permission-mode", "auto"]
 | `modes.config_flags`, `modes.config_keys` | flags that take a `key=value` setting (Codex `-c`), and the keys among them that change the mode; `--pass` refuses those keys, and any key below them, unless the run is yolo |
 | `modes.print.*` | the same table for one-shot (`-p`) runs, when it differs; an override changes only the entries it sets |
 
+### Instructions
+
+Which files at a repository's root the CLI reads as the project's instructions. See [project instructions](../guides/instructions.md).
+
+| Field | Meaning |
+|---|---|
+| `instructions.reads` | the file names, relative to the repository root, in groups: `[["CLAUDE.md", ".claude/CLAUDE.md"], ["AGENTS.md"]]`. Leave it out when you don't know; AFK then shows `unknown` and never warns about that CLI |
+| `instructions.pick` | `first` when only the first group that has a file is read (Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md`); `all`, the default, when every file is |
+| `instructions.since` | the CLI version a name started being read at, for names an older install doesn't read: `{ "AGENTS.md" = "2.1.277" }` |
+| `instructions.include` | how one of its files includes another, with `{path}` where the other file goes: `@{path}` for Claude Code, `@[{name}]({path})` for Antigravity. Leave it out when it can't |
+| `instructions.writes` | the file `afk instructions sync` writes for this CLI when it reads none that carries `AGENTS.md`: a pointer when `include` is set, a copy otherwise. Leave it out for a CLI that reads `AGENTS.md` itself |
+| `instructions.checked` | what the table was checked against: a CLI version, or `docs <date>` for its documentation as read that day |
+
+An override that sets `instructions.reads` replaces the built-in list, and `reads = []` marks the CLI as unknown. The other fields change only when the override sets them.
+
 ### Skills
 
 | Field | Meaning |

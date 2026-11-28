@@ -65,6 +65,8 @@ func run(argv []string) int {
 			return poolsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "rules":
 			return rulesCmd(argv[1:], os.Stdout, os.Stderr)
+		case "instructions":
+			return instructionsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "mcp":
 			return mcpCmd(argv[1:], os.Stdout, os.Stderr)
 		case "skills":
@@ -424,6 +426,9 @@ func plainRun(eng tui.Backend, args cli.Args, ask bool) int {
 		}
 		if plan.ConfigNote != "" {
 			fmt.Fprintln(os.Stderr, "afk: "+plan.ConfigNote)
+		}
+		if plan.InstructionsNote != "" {
+			fmt.Fprintln(os.Stderr, "afk: note: "+plan.InstructionsNote)
 		}
 	}, func() {}, func(receipt tui.Receipt, fill func() tui.Receipt, save func(string) error) {
 		if !ask {

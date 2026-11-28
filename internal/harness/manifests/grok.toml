@@ -28,3 +28,9 @@ edits = ["--permission-mode", "acceptEdits"]
 auto = ["--permission-mode", "auto"]
 yolo = ["--always-approve"]
 mode_flags = ["--permission-mode"]
+
+[instructions]
+# From Grok's documentation (docs.x.ai/build/features/project-rules): it
+# reads any of these in a folder.
+reads = [["AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Claude.md", "CLAUDE.local.md"]]
+checked = "docs 2026-11-28"

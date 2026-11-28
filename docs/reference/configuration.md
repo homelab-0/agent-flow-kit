@@ -183,6 +183,15 @@ When AFK tells you about a plan's limits. See [limit alerts](../guides/pools.md#
 | `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span such as `6h`, `90m` or `1d`, up to `7d`. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
 | `desktop` | bool | `false` | also send each alert as a desktop notification (`notify-send` on Linux, `osascript` on macOS) |
 
+### `[instructions]`
+
+How AFK looks after a project's [instructions](../guides/instructions.md). Only `config.toml` can set these, never a repository.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `warn` | bool | `true` | say on the route card, in `--explain` and before a one-shot run when the chosen CLI would start without the project's instructions |
+| `commit` | bool | `false` | leave the files `afk instructions sync` writes out of `.git/info/exclude`, so you can commit them |
+
 ### `[bench]`
 
 | Key | Type | Default | Meaning |
@@ -387,6 +396,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.local/state/agent-flow-kit/gateway-claude/` | the separate Claude config for gateway routes |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
+| `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept until its executable changes, for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.
