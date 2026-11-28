@@ -26,7 +26,9 @@ type Repo struct {
 	// Permission mode: may only be stricter than yours (reserved).
 	Mode string
 	// Rules are the project's route rules. They can only narrow routing.
-	Rules []RouteRule
+	// RuleFiles names the file each one came from.
+	Rules     []RouteRule
+	RuleFiles []string
 	// The old "router" block, read as before for compatibility.
 	Legacy   LegacyRepo
 	Warnings []Problem
@@ -44,31 +46,65 @@ var repoAllowed = map[string][]string{
 	"permissions": {"default"},
 }
 
-// LoadRepo reads the project's file for a folder: <repo>/.afk/config.json,
-// or the one at the root of the git repository the folder is in when the
-// folder has none, so a project's settings hold in its subfolders too.
-// When both exist the folder's file is the project's, and the rules of
-// the one at the root still hold: a rule is never lost by going deeper.
+// LoadRepo reads the project's files for a folder: its own
+// .afk/config.json, and the one of every folder above it up to the root
+// of the git repository it is in. A project's settings hold in its
+// subfolders, and going deeper can only add to them:
+//
+//   - every file's rules hold
+//   - the strictest permissions.default of them holds
+//   - a route preference comes from the nearest file that sets one
+//
+// Path is the nearest file there is.
 func LoadRepo(repo string) *Repo {
 	if repo == "" {
 		return &Repo{}
 	}
 	r := loadRepoFile(repo)
 	root := GitRoot(repo)
-	if root == "" || root == realDir(repo) {
+	if root == "" {
 		return r
 	}
-	top := loadRepoFile(root)
-	if !r.Exists {
-		return top
-	}
-	r.Rules = append(r.Rules, top.Rules...)
-	for _, w := range top.Warnings {
-		if strings.HasPrefix(w.Key, "route.rules") {
-			r.Warnings = append(r.Warnings, w)
+	for d := realDir(repo); d != root && filepath.Dir(d) != d; {
+		d = filepath.Dir(d)
+		up := loadRepoFile(d)
+		if !up.Exists {
+			continue
+		}
+		if !r.Exists {
+			r.Path, r.Exists = up.Path, true
+		}
+		r.Rules = append(r.Rules, up.Rules...)
+		r.RuleFiles = append(r.RuleFiles, up.RuleFiles...)
+		r.Warnings = append(r.Warnings, up.Warnings...)
+		if up.Mode != "" && (r.Mode == "" || ModeRank(up.Mode) < ModeRank(r.Mode)) {
+			r.Mode = up.Mode
+		}
+		if r.Prefer == "" {
+			r.Prefer = up.Prefer
+		}
+		if r.PreferFree == nil {
+			r.PreferFree = up.PreferFree
+		}
+		if r.Legacy.PreferFree == nil {
+			r.Legacy.PreferFree = up.Legacy.PreferFree
 		}
 	}
 	return r
+}
+
+// SameDir reports whether two paths are one folder, however each was
+// written (a symlink, another spelling on a file system that ignores
+// case).
+func SameDir(a, b string) bool {
+	return SameFile(a, b) || realDir(a) == realDir(b)
+}
+
+// SameFile reports whether two paths are one file.
+func SameFile(a, b string) bool {
+	fa, err1 := os.Stat(a)
+	fb, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
 }
 
 // loadRepoFile reads <dir>/.afk/config.json.
@@ -128,6 +164,10 @@ func loadRepoFile(dir string) *Repo {
 		default:
 			warn(k, "a repository can set only route preferences (route.prefer, route.prefer_free), route rules (route.rules) and a stricter permissions.default; ignored")
 		}
+	}
+	r.RuleFiles = make([]string, len(r.Rules))
+	for i := range r.RuleFiles {
+		r.RuleFiles[i] = r.Path
 	}
 	return r
 }
@@ -438,8 +478,8 @@ func Resolve(e Env) (Settings, error) {
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})
 	}
-	for _, ru := range repo.Rules {
-		s.Rules = append(s.Rules, Rule{RouteRule: ru, Project: true})
+	for i, ru := range repo.Rules {
+		s.Rules = append(s.Rules, Rule{RouteRule: ru, Project: true, File: repo.RuleFiles[i]})
 	}
 	if c.Discovery.Auto != nil {
 		s.AutoDiscover = *c.Discovery.Auto

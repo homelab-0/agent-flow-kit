@@ -236,7 +236,8 @@ func ruleWhen(task []string, repo string) string {
 
 // knownRuleNames are the CLIs, classes and pools a rule can name here.
 func knownRuleNames(c *core.Core) map[string]bool {
-	known := map[string]bool{router.LocalPool: true, "opencode-free": true}
+	// api-metered is what a CLI signed in with an API key draws on.
+	known := map[string]bool{router.LocalPool: true, "opencode-free": true, "api-metered": true}
 	for _, n := range core.Routable {
 		known[n] = true
 	}

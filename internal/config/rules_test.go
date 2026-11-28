@@ -37,12 +37,11 @@ never = ["free", "local", "gateway"]
 		t.Errorf("warnings %v", f.Warnings)
 	}
 	for name, body := range map[string]string{
-		"no name":                   `use = ["claude"]`,
-		"unknown task":              "name = \"x\"\ntask = [\"sleeping\"]",
-		"relative repo":             "name = \"x\"\nrepo = \"work/acme\"",
-		"odd name in use":           "name = \"x\"\nuse = [\"Claude Code\"]",
-		"two-line name":             "name = \"a\\nb\"",
-		"a name that reorders text": "name = \"safe\\u202Eeerf\"\nnever = [\"free\"]",
+		"no name":         `use = ["claude"]`,
+		"unknown task":    "name = \"x\"\ntask = [\"sleeping\"]",
+		"relative repo":   "name = \"x\"\nrepo = \"work/acme\"",
+		"odd name in use": "name = \"x\"\nuse = [\"Claude Code\"]",
+		"two-line name":   "name = \"a\\nb\"",
 	} {
 		if _, err := Parse("config.toml", []byte("version = 1\n[[route.rule]]\n"+body+"\n")); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -75,7 +74,13 @@ func TestMatchPath(t *testing.T) {
 		{"/srv/**/secret", "/srv/a/open", false},
 		{"~", "/home/me", true},
 		{"/**", "/anything/at/all", true},
-		{"~/work/[", "/home/me/work/[", false}, // a broken pattern matches nothing
+		// A part that can't be read as a pattern is matched as written.
+		{"~/work/[", "/home/me/work/[", true},
+		{"~/work/[", "/home/me/work/x", false},
+		{"~/work/[drafts/**", "/home/me/work/[drafts/api", true},
+		{"/a/b", "a/b", false}, // a relative folder is not /a/b
+		{"/", "/", true},
+		{"/", "/x", false},
 	} {
 		if got := MatchPath(tc.pattern, tc.dir, home); got != tc.want {
 			t.Errorf("MatchPath(%q, %q) = %v", tc.pattern, tc.dir, got)
@@ -407,13 +412,19 @@ func TestARuleHoldsThroughASymlinkAWildcardCovers(t *testing.T) {
 
 func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
 	for _, repo := range []string{"~/work/[", "~/work/[a-/**", `~/work/x\`} {
-		field, msg := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).problem(false)
-		if field != "repo" || msg == "" {
+		ru := RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}
+		if field, msg := ru.advice(); field != "repo" || msg == "" {
 			t.Errorf("%q was accepted (%q %q)", repo, field, msg)
 		}
+		if err := AddRule(PathsFor(t.TempDir(), nil), ru); err == nil || !strings.Contains(err.Error(), "can't be read as a pattern") {
+			t.Errorf("afk rules add took %q: %v", repo, err)
+		}
+	}
+	if err := AddRule(PathsFor(t.TempDir(), nil), RouteRule{Name: "safe\u202eeerf", Never: []string{"free"}}); err == nil || !strings.Contains(err.Error(), "text-direction") {
+		t.Errorf("a name that reorders text was added: %v", err)
 	}
 	for _, repo := range []string{"~/work/[ab]cme/**", `~/work/acme \[old]`, "~/work/*/?", "/"} {
-		if field, msg := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).problem(false); msg != "" {
+		if field, msg := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).advice(); msg != "" {
 			t.Errorf("%q was refused: %s %s", repo, field, msg)
 		}
 	}

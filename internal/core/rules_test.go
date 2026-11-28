@@ -288,3 +288,84 @@ func TestFailoverStaysInsideTheRules(t *testing.T) {
 		}
 	}
 }
+
+// The CLI starts in the folder you are in, so that folder's own project
+// file holds when --repo names another folder of the same repository.
+func TestRepoFlagInsideOneRepositoryKeepsTheFoldersRules(t *testing.T) {
+	c := rulesCore(t, "")
+	repo := filepath.Join(c.Home, "repos", "mono")
+	svc := filepath.Join(repo, "svc")
+	docs := filepath.Join(repo, "docs")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(svc, ".afk"), filepath.Join(svc, "internal", "api"), docs} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(svc, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"svc stays off Codex","never":["codex"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, cwd := range []string{svc, filepath.Join(svc, "internal", "api")} {
+		c.Cwd = cwd
+		for _, other := range []string{"", repo, docs} {
+			ex, err := c.Explain(ctx, engine.RouteFlags{Repo: other}, "fix")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ex.Rules) != 1 || !ex.Rules[0].Applies || ex.Choice.Harness == "codex" {
+				t.Errorf("in %s with --repo %q: route %s, rules %+v", cwd[len(repo):], other, ex.Choice.Harness, ex.Rules)
+			}
+			if _, err := c.Explain(ctx, engine.RouteFlags{Harness: "codex", Model: "gpt-6-astra", Repo: other}, "fix"); err == nil {
+				t.Errorf("in %s with --repo %q: pinned codex is allowed", cwd[len(repo):], other)
+			}
+		}
+	}
+	// Standing in docs, --repo svc brings svc's rule along.
+	c.Cwd = docs
+	if ex, err := c.Explain(ctx, engine.RouteFlags{Repo: svc}, "fix"); err != nil || len(ex.Rules) != 1 {
+		t.Errorf("in docs with --repo svc: %+v %v", ex.Rules, err)
+	}
+	if ex, err := c.Explain(ctx, engine.RouteFlags{}, "fix"); err != nil || len(ex.Rules) != 0 {
+		t.Errorf("in docs: %+v %v", ex.Rules, err)
+	}
+}
+
+// No rule is listed twice, however the two folders overlap.
+func TestRepoFlagListsEachRuleOnce(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"mine\"\nnever = [\"grok\"]\n")
+	a, b := filepath.Join(c.Home, "a"), filepath.Join(c.Home, "b")
+	for _, d := range []string{a, b} {
+		for _, sub := range []string{".git", ".afk", "sub"} {
+			if err := os.MkdirAll(filepath.Join(d, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(d, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"`+filepath.Base(d)+`","never":["codex"]}]}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	for _, tc := range []struct {
+		cwd, repo string
+		want      int
+	}{{a, "", 2}, {a, a, 2}, {filepath.Join(a, "sub"), a, 2}, {a, filepath.Join(a, "sub"), 2}, {a, b, 3}, {filepath.Join(a, "sub"), filepath.Join(b, "sub"), 3}, {a, "sub", 2}} {
+		c.Cwd = tc.cwd
+		ex, err := c.Explain(ctx, engine.RouteFlags{Repo: tc.repo}, "fix")
+		if err != nil || len(ex.Rules) != tc.want {
+			t.Errorf("in %s with --repo %q: %d rules, want %d: %+v %v", tc.cwd[len(c.Home):], tc.repo, len(ex.Rules), tc.want, ex.Rules, err)
+		}
+	}
+}
+
+// OpenCode on another vendor's model, pinned: AFK can't see how it is
+// paid for, so a rule about a class stops it and says so.
+func TestAPinOfOpenCodeOnAnotherVendorsModelIsNotAPlanRoute(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"nothing billed per token\"\nnever = [\"metered\"]\n")
+	ctx := context.Background()
+	for _, model := range []string{"xai/grok-4.5", "xai/grok-4.6", "ollama/qwen3"} {
+		_, err := c.Explain(ctx, engine.RouteFlags{Harness: "opencode", Model: model}, "fix")
+		if err == nil || !strings.Contains(err.Error(), "can't tell") {
+			t.Errorf("pinned opencode / %s: %v", model, err)
+		}
+	}
+}

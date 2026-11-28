@@ -269,7 +269,15 @@ A cloned repository is someone else's file, so its `.afk/config.json` may only m
 
 Anything else (a gateway, a key, an install, telemetry, a work source, trust, a looser mode, other `route` keys) is ignored, and AFK prints a warning naming each key.
 
-AFK reads the file from the current directory (or `--repo <dir>`), and when that folder has none, from the root of the git repository it is in, so a project's settings hold in its subfolders. When a subfolder has a file of its own, that file sets `route.prefer`, `route.prefer_free` and `permissions.default`, and the `route.rules` of the file at the repository's root still hold along with its own. With `--repo <dir>`, the rules of the project you are standing in hold too, because that is where the CLI starts.
+AFK reads the file in the current directory (or `--repo <dir>`) and the one in every folder above it, up to the root of the git repository, so a project's settings hold in its subfolders. Going deeper can only add to them:
+
+- every file's `route.rules` hold
+- the strictest `permissions.default` among them holds, so an empty file in a subfolder doesn't loosen the root's mode
+- `route.prefer` and `route.prefer_free` come from the nearest file that sets them
+
+Outside a git repository only the folder's own file is read. With `--repo <dir>`, the rules of the project you are standing in hold too, because that is where the CLI starts.
+
+A rule AFK wouldn't write itself (a name with a text-direction mark in it) is kept in force and warned about, in a project's file and in config.toml alike.
 
 From the older `router` block only `prefer_free_for_low_risk` is still read, as `route.prefer_free`. Its `litellm_base_url`, `allow_metered_api`, `allow_free_reviewers` and `security_models` are ignored with a warning naming each, even for a project in `trust.repos`: a gateway receives your key, and the others would spend money, lower review quality or claim an entitlement on your behalf. Set them in your own config.toml instead.
 

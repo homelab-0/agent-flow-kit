@@ -201,7 +201,11 @@ func TestAPinAFKCannotClassifyIsStoppedByAnyRuleItMightBreak(t *testing.T) {
 		{"use of a class", "pi", "some-model", Rule{Use: []string{RulePlan}}, true, true},
 		{"the CLI itself", "pi", "some-model", Rule{Never: []string{"pi"}}, true, false},
 		{"another CLI", "pi", "some-model", Rule{Never: []string{"codex"}}, false, false},
-		{"local and gateway", "pi", "some-model", Rule{Never: []string{RuleLocal, RuleGateway}}, false, false},
+		// OpenCode and Pi take any provider: a model AFK doesn't know may
+		// well be a local one or one behind a gateway.
+		{"local", "opencode", "ollama/qwen3-coder", Rule{Never: []string{RuleLocal}}, true, true},
+		{"gateway", "opencode", "openrouter/anthropic/claude-sonnet", Rule{Never: []string{RuleGateway}}, true, true},
+		{"local on pi", "pi", "lmstudio/qwen", Rule{Never: []string{RuleLocal}}, true, true},
 		{"use of the CLI", "pi", "some-model", Rule{Use: []string{"pi", "claude"}}, false, false},
 	} {
 		tc.rule.Name = tc.name
@@ -237,5 +241,103 @@ func TestACLIOnAnAPIKeyIsMeteredToARule(t *testing.T) {
 	}
 	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "codex only", Use: []string{"codex"}}}}); got.IsFallback() {
 		t.Error("a rule that names the CLI no longer matches it on an API key")
+	}
+}
+
+// OpenCode can run another vendor's model, and the catalog files that
+// model under the vendor's plan. AFK can't see how OpenCode pays for it,
+// so the router never offers it, and a pin of it is no plan route.
+func TestAPinOnAnotherVendorsPlanIsNotTakenForThePlan(t *testing.T) {
+	probe := &Probe{
+		Harnesses: map[string]HarnessState{"opencode": {Installed: true}, "grok": {Installed: true}},
+		Pools:     map[string]Pool{},
+		// What a probe writes: opencode only ever on its own free pool.
+		Bindings: map[string][]string{"opencode-free": {"opencode"}, "xai-grok": {"grok"}},
+	}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{"opencode"}}); !got.IsFallback() && got.Model == "xai/grok-4.5" {
+		t.Fatalf("the router offers it: %+v", got)
+	}
+	for _, rules := range [][]Rule{
+		{{Name: "nothing billed per token", Never: []string{RuleMetered}}},
+		{{Name: "paid plans only", Use: []string{RulePlan}}},
+	} {
+		for _, model := range []string{"xai/grok-4.5", "xai/grok-4.6"} {
+			if name, unsure := r.RuledOut("opencode", model, rules); name == "" || !unsure {
+				t.Errorf("%q and a pin of opencode / %s: %q unsure=%v", rules[0].Name, model, name, unsure)
+			}
+		}
+	}
+	// Grok CLI itself, signed in, is on its plan.
+	if name, _ := r.RuledOut("grok", "grok-4.5", []Rule{{Name: "plans", Use: []string{RulePlan}}}); name != "" {
+		t.Errorf("grok on its own plan is stopped by %q", name)
+	}
+	// A rule that names OpenCode still decides it.
+	if name, _ := r.RuledOut("opencode", "xai/grok-4.5", []Rule{{Name: "oc", Use: []string{"opencode"}}}); name != "" {
+		t.Errorf("use = [opencode] stops opencode: %q", name)
+	}
+}
+
+// Codex is asked whether it is on its plan or an API key. When it gives
+// no answer AFK doesn't take it for the plan: a rule about a class or a
+// pool stops it, routed or pinned, and a rule that names Codex decides.
+func TestCodexWithNoAnswerAboutItsSignInIsNotThePlan(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"codex": {Installed: true}}, Pools: map[string]Pool{},
+		Bindings: map[string][]string{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	if got := r.Select(Input{Stage: "build", Risk: "medium"}); got.IsFallback() || got.Harness != "codex" {
+		t.Fatalf("without a rule codex still routes: %+v", got)
+	}
+	for _, rules := range [][]Rule{
+		{{Name: "nothing billed per token", Never: []string{RuleMetered}}},
+		{{Name: "paid plans only", Use: []string{RulePlan}}},
+		{{Name: "not the ChatGPT plan", Never: []string{"openai-plus"}}},
+	} {
+		if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: rules}); !got.IsFallback() {
+			t.Errorf("%q let through %s / %s", rules[0].Name, got.Harness, got.Model)
+		}
+		for _, model := range []string{"gpt-6-astra", "a-model-not-in-the-catalog"} {
+			if name, unsure := r.RuledOut("codex", model, rules); name == "" || !unsure {
+				t.Errorf("%q and a pin of codex / %s: %q unsure=%v", rules[0].Name, model, name, unsure)
+			}
+		}
+	}
+	byName := []Rule{{Name: "codex only", Use: []string{"codex"}}}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: byName}); got.IsFallback() {
+		t.Error("use = [codex] no longer matches codex")
+	}
+	if name, _ := r.RuledOut("codex", "gpt-6-astra", byName); name != "" {
+		t.Errorf("use = [codex] stops the pin: %q", name)
+	}
+	// With an answer, it is what the answer says.
+	probe.Bindings = map[string][]string{"openai-plus": {"codex"}}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "plans", Use: []string{RulePlan}}}}); got.IsFallback() {
+		t.Error("codex on its plan is stopped by use = [plan]")
+	}
+	// A probe that didn't look at sign-ins at all holds nothing back.
+	probe.Bindings = nil
+	if name, _ := r.RuledOut("codex", "gpt-6-astra", []Rule{{Name: "plans", Use: []string{RulePlan}}}); name != "" {
+		t.Errorf("with no sign-in information: %q", name)
+	}
+}
+
+// Select and a pin see every route the router can offer the same way.
+func TestSelectAndAPinAgree(t *testing.T) {
+	hs := map[string]HarnessState{}
+	for _, h := range probeHarnesses {
+		hs[h] = HarnessState{Installed: true}
+	}
+	for _, binds := range []map[string][]string{nil, {"api-metered": {"codex"}}, {"openai-plus": {"codex"}}, {}} {
+		r := &Router{Catalog: DefaultCatalog(), Probe: &Probe{Harnesses: hs, Pools: map[string]Pool{}, Bindings: binds}}
+		for _, c := range withReported(r.candidates(true), r.Probe) {
+			if !native(c) || !r.Probe.signedIn(c.Harness, c.EntitlementPool) {
+				continue
+			}
+			want := r.subjectFor(c, r.Probe)
+			got, known := r.pinSubject(c.Harness, c.Model)
+			if known == want.unsure || got != want {
+				t.Errorf("%v: %s / %s: Select sees %+v, the pin %+v (known=%v)", binds, c.Harness, c.Model, want, got, known)
+			}
+		}
 	}
 }

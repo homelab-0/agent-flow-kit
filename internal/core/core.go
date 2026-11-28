@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -177,6 +178,30 @@ type state struct {
 	// for "~".
 	roots []string
 	home  string
+
+	// held keeps the answer for each path pattern asked about: one
+	// routing question asks about the same rules several times, and a
+	// pattern with wildcards is looked up on disk.
+	heldMu sync.Mutex
+	held   map[string]bool
+}
+
+// applies reports whether a rule's conditions hold for a kind of task
+// here.
+func (st *state) applies(ru config.Rule, task string) bool {
+	return ru.AppliesWhere(task, func(pattern string) bool {
+		st.heldMu.Lock()
+		defer st.heldMu.Unlock()
+		ok, asked := st.held[pattern]
+		if !asked {
+			ok = config.MatchAny(pattern, st.roots, st.home)
+			if st.held == nil {
+				st.held = map[string]bool{}
+			}
+			st.held[pattern] = ok
+		}
+		return ok
+	})
 }
 
 // rulesFor are the route rules whose conditions hold for a kind of task
@@ -184,7 +209,7 @@ type state struct {
 func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
 	for _, ru := range st.settings.Rules {
-		if ru.Does() && ru.Applies(task, st.roots, st.home) {
+		if ru.Does() && st.applies(ru, task) {
 			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Use: ru.Use, Never: ru.Never})
 		}
 	}
@@ -198,7 +223,7 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 	var out []engine.RuleInfo
 	for _, ru := range st.settings.Rules {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
-			Applies: ru.Does() && ru.Applies(task, st.roots, st.home)}
+			Applies: ru.Does() && st.applies(ru, task)}
 		if ru.Project {
 			info.Source = "project"
 		}
@@ -234,10 +259,28 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	// the rules for that folder hold as well: its path rules, and its own
 	// project's rules. --repo can add rules, never take one away.
 	roots := config.RuleRoots(repo)
-	if here := c.cwd(); config.RuleRoot(here) != config.RuleRoot(repo) {
-		roots = append(roots, config.RuleRoots(here)...)
-		for _, ru := range config.LoadRepo(here).Rules {
-			s.Rules = append(s.Rules, config.Rule{RouteRule: ru, Project: true})
+	if here := c.cwd(); !config.SameDir(here, repo) {
+		for _, root := range config.RuleRoots(here) {
+			if !slices.Contains(roots, root) {
+				roots = append(roots, root)
+			}
+		}
+		// The folders may share files (two folders of one repository):
+		// a rule both read is one rule.
+		mine := config.LoadRepo(here)
+		for i, ru := range mine.Rules {
+			dup := false
+			for _, have := range s.Rules {
+				dup = dup || (have.Project && have.Name == ru.Name && (have.File == mine.RuleFiles[i] || config.SameFile(have.File, mine.RuleFiles[i])))
+			}
+			if !dup {
+				s.Rules = append(s.Rules, config.Rule{RouteRule: ru, Project: true, File: mine.RuleFiles[i]})
+			}
+		}
+		for _, w := range mine.Warnings {
+			if !slices.Contains(s.Warnings, w) {
+				s.Warnings = append(s.Warnings, w)
+			}
 		}
 	}
 	return &state{r: r, settings: s, roots: roots, home: c.Home}, nil

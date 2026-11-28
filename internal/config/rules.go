@@ -37,8 +37,10 @@ type RouteRule struct {
 // Rule is a route rule in effect, with where it came from.
 type Rule struct {
 	RouteRule
-	// Project says the rule is the project's (.afk/config.json).
-	Project bool `json:"project,omitempty"`
+	// Project says the rule is the project's (.afk/config.json), and File
+	// which file it is in.
+	Project bool   `json:"project,omitempty"`
+	File    string `json:"-"`
 }
 
 // RuleTasks are the kinds of task a rule can be for (the --task kinds).
@@ -63,10 +65,6 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 		return "name", "a rule needs a name"
 	case len(r.Name) > 80 || plain(r.Name) != r.Name || strings.TrimSpace(r.Name) != r.Name:
 		return "name", "a rule's name is one short line"
-	case strings.ContainsAny(r.Name, bidiControls):
-		// A name is shown on the route card and in messages; one that
-		// reorders the text around it could read as another rule.
-		return "name", "a rule's name can't hold text-direction marks"
 	}
 	for _, t := range r.Task {
 		if !contains(RuleTasks, t) {
@@ -82,13 +80,6 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 		case r.Repo != "~" && !strings.HasPrefix(r.Repo, "~/") && !filepath.IsAbs(r.Repo):
 			return "repo", "an absolute path or one under ~, such as ~/work/acme/**"
 		}
-		// A pattern that can't be read would match nothing, and a rule
-		// that never applies looks the same as one that does.
-		for _, seg := range splitPath(r.Repo) {
-			if _, err := path.Match(seg, ""); err != nil {
-				return "repo", fmt.Sprintf("%q can't be read as a pattern: [ starts a set such as [ab], so write \\[ for a bracket in a folder's name", seg)
-			}
-		}
 	}
 	for field, list := range map[string][]string{"use": r.Use, "never": r.Never} {
 		for _, t := range list {
@@ -100,6 +91,36 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 	return "", ""
 }
 
+// advice is what AFK refuses in a rule it is asked to write and only
+// warns about in one that is already in a file: a rule someone has been
+// relying on stays in force, and a file that loaded yesterday loads
+// today.
+func (r RouteRule) advice() (field, msg string) {
+	if strings.ContainsAny(r.Name, bidiControls) {
+		// A name is shown on the route card and in messages; one that
+		// reorders the text around it could read as another rule.
+		return "name", "a rule's name can't hold text-direction marks"
+	}
+	for _, seg := range splitPath(r.Repo) {
+		if _, err := path.Match(seg, ""); err != nil {
+			return "repo", fmt.Sprintf("%q can't be read as a pattern: [ starts a set such as [ab], so write \\[ for a bracket in a folder's name", seg)
+		}
+	}
+	return "", ""
+}
+
+// adviceWarning is advice about a rule that is already in a file.
+func (r RouteRule) adviceWarning() string {
+	switch field, msg := r.advice(); field {
+	case "":
+		return ""
+	case "repo":
+		return msg + "; until then that part is matched as it is written"
+	default:
+		return msg + "; the rule still holds"
+	}
+}
+
 // Does reports whether the rule has an effect. One without use or never
 // is allowed (it is how a rule starts in the TUI) and does nothing.
 func (r RouteRule) Does() bool { return len(r.Use) > 0 || len(r.Never) > 0 }
@@ -108,14 +129,24 @@ func (r RouteRule) Does() bool { return len(r.Use) > 0 || len(r.Never) > 0 }
 // in a folder. roots are the ways that folder is known (RuleRoots); a
 // repo pattern that matches any of them matches.
 func (r Rule) Applies(task string, roots []string, home string) bool {
+	return r.AppliesWhere(task, func(pattern string) bool { return MatchAny(pattern, roots, home) })
+}
+
+// AppliesWhere is Applies with the path question put to holds, so that
+// someone who asks about many rules and kinds of task in one place can
+// look each pattern up once.
+func (r Rule) AppliesWhere(task string, holds func(pattern string) bool) bool {
 	if len(r.Task) > 0 && !contains(r.Task, task) {
 		return false
 	}
-	if r.Project || r.Repo == "" {
-		return true
-	}
+	return r.Project || r.Repo == "" || holds(r.Repo)
+}
+
+// MatchAny reports whether a pattern matches any of the ways a folder is
+// known (RuleRoots).
+func MatchAny(pattern string, roots []string, home string) bool {
 	for _, root := range roots {
-		if MatchPath(r.Repo, root, home) {
+		if MatchPath(pattern, root, home) {
 			return true
 		}
 	}
@@ -127,16 +158,29 @@ func (r Rule) Applies(task string, roots []string, home string) bool {
 // are one folder, and a rule for one must hold for the other.
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
-// maxGlob is how many folders a pattern's wildcards are looked up in to
-// find the ones that are symlinks.
-const maxGlob = 256
+// The most a pattern's wildcards are looked up for symlinks in one match:
+// folders read, and links followed. Past either, AFK stops looking and
+// takes the rule to apply (see MatchPath).
+const (
+	maxLookupDirs  = 2048
+	maxLookupLinks = 512
+)
 
 // MatchPath reports whether a folder matches a rule's path pattern. "~"
 // is the home directory, "*" and "?" match within one path segment, and
 // "**" matches any number of segments, none included: "~/work/acme/**"
 // matches ~/work/acme and everything under it.
+//
+// The folder a task runs in is known by its real path, so the folders the
+// pattern names are matched by their real paths too: a home directory
+// that is a symlink, or a linked folder a wildcard covers. Only the part
+// before the first "**" is looked up. When that would take more looking
+// than AFK does for one rule, the rule is taken to apply: a rule that
+// holds somewhere it wasn't meant to shows on the route card, and one
+// that silently doesn't hold shows nowhere.
 func MatchPath(pattern, dir, home string) bool {
-	if dir == "" {
+	if dir == "" || !(filepath.IsAbs(dir) || strings.HasPrefix(dir, "/")) {
+		// A pattern is an absolute path; a relative folder is none.
 		return false
 	}
 	if pattern == "~" || strings.HasPrefix(pattern, "~/") {
@@ -149,51 +193,141 @@ func MatchPath(pattern, dir, home string) bool {
 	if matchSegs(pat, segs) {
 		return true
 	}
-	// The folder a task runs in is known by its real path. When the
-	// pattern reaches it through a symlink (a home directory that is
-	// one, or a folder a wildcard matches), match the folders the
-	// pattern names by their real paths too. Only the part before the
-	// first "**" is looked up: what "**" covers is not walked.
+	return matchThroughLinks(pattern, pat, segs)
+}
+
+// matchThroughLinks matches the folder against the pattern with the
+// symlinks in the pattern's lead (what comes before its first "**")
+// followed.
+func matchThroughLinks(pattern string, pat, segs []string) bool {
 	n := 0
 	for n < len(pat) && pat[n] != "**" {
 		n++
 	}
-	if n == 0 {
+	start := string(filepath.Separator)
+	skip := 0
+	if vol := filepath.VolumeName(pattern); vol != "" {
+		// A drive or a share is where the walk starts, not a folder in it.
+		start = vol + string(filepath.Separator)
+		skip = len(splitPath(start))
+	}
+	if n <= skip {
 		return false
 	}
-	lead := string(filepath.Separator) + filepath.Join(pat[:n]...)
-	if vol := filepath.VolumeName(pattern); vol != "" {
-		lead = vol + string(filepath.Separator) + filepath.Join(pat[1:n]...)
+	l := &linkLookup{rest: pat[n:], segs: segs}
+	return l.walk(start, pat[skip:n], false) || l.over
+}
+
+// linkLookup is one walk of a pattern's lead.
+type linkLookup struct {
+	rest, segs  []string
+	dirs, links int
+	// over says the walk was cut short.
+	over bool
+}
+
+// escapeSeg writes a real folder name so that matchSegs reads it as that
+// name and not as a pattern.
+func escapeSeg(s string) string {
+	if !strings.ContainsAny(s, `\*?[`) {
+		return s
 	}
-	rest := pat[n:]
-	try := func(found string) bool {
-		real, err := filepath.EvalSymlinks(found)
-		return err == nil && real != found && matchSegs(append(splitPath(real), rest...), segs)
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(`\*?[`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
 	}
-	if !strings.ContainsAny(lead, "*?[") {
-		// Nothing to look up: resolve the deepest part that exists and
-		// keep what follows it as written.
-		for d := lead; ; d = filepath.Dir(d) {
-			if real, err := filepath.EvalSymlinks(d); err == nil {
-				tail, _ := filepath.Rel(d, lead)
-				resolved := filepath.Join(real, tail)
-				return resolved != lead && matchSegs(append(splitPath(resolved), rest...), segs)
+	return b.String()
+}
+
+func escaped(real string) []string {
+	out := splitPath(real)
+	for i, s := range out {
+		out[i] = escapeSeg(s)
+	}
+	return out
+}
+
+func wild(seg string) bool { return strings.ContainsAny(seg, `*?[\`) }
+
+// walk follows the lead from the real folder at, and reports whether the
+// task's folder is reached. linked says a symlink was followed on the way
+// here: without one, the pattern as written already failed to match.
+func (l *linkLookup) walk(at string, lead []string, linked bool) bool {
+	if l.over {
+		return false
+	}
+	if len(lead) == 0 {
+		return linked && matchSegs(append(escaped(at), l.rest...), l.segs)
+	}
+	seg := lead[0]
+	if !wild(seg) {
+		next := filepath.Join(at, seg)
+		fi, err := os.Lstat(next)
+		switch {
+		case err != nil:
+			// Nothing there: the rest is kept as it is written.
+			return linked && matchSegs(append(append(escaped(at), lead...), l.rest...), l.segs)
+		case fi.Mode()&os.ModeSymlink != 0:
+			real, ok := l.follow(next)
+			return ok && l.walk(real, lead[1:], true)
+		case !fi.IsDir():
+			return false
+		}
+		return l.walk(next, lead[1:], linked)
+	}
+	if l.dirs++; l.dirs > maxLookupDirs {
+		l.over = true
+		return false
+	}
+	entries, err := os.ReadDir(at)
+	if err != nil {
+		return false
+	}
+	// The folders here that aren't links, taken together: nothing below
+	// them is looked at when this is the lead's last part.
+	if len(lead) == 1 && linked && matchSegs(append(append(escaped(at), seg), l.rest...), l.segs) {
+		return true
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if ok, err := path.Match(fold(seg), fold(name)); err != nil || !ok {
+			continue
+		}
+		next := filepath.Join(at, name)
+		switch {
+		case e.Type()&os.ModeSymlink != 0:
+			if real, ok := l.follow(next); ok && l.walk(real, lead[1:], true) {
+				return true
 			}
-			if filepath.Dir(d) == d {
-				return false
+		case e.IsDir() && len(lead) > 1:
+			if l.walk(next, lead[1:], linked) {
+				return true
 			}
 		}
-	}
-	found, err := filepath.Glob(lead)
-	if err != nil || len(found) > maxGlob {
-		return false
-	}
-	for _, f := range found {
-		if try(f) {
-			return true
+		if l.over {
+			return false
 		}
 	}
 	return false
+}
+
+// follow resolves a symlink to the folder it leads to.
+func (l *linkLookup) follow(link string) (string, bool) {
+	if l.links++; l.links > maxLookupLinks {
+		l.over = true
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(link)
+	if err != nil {
+		return "", false
+	}
+	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
+		return "", false
+	}
+	return real, true
 }
 
 func splitPath(p string) []string {
@@ -206,29 +340,54 @@ func splitPath(p string) []string {
 	return out
 }
 
-func matchSegs(pat, segs []string) bool {
-	for len(pat) > 0 {
-		if pat[0] == "**" {
-			for i := 0; i <= len(segs); i++ {
-				if matchSegs(pat[1:], segs[i:]) {
-					return true
-				}
-			}
-			return false
-		}
-		if len(segs) == 0 {
-			return false
-		}
-		p, s := pat[0], segs[0]
-		if foldCase {
-			p, s = strings.ToLower(p), strings.ToLower(s)
-		}
-		if ok, err := path.Match(p, s); err != nil || !ok {
-			return false
-		}
-		pat, segs = pat[1:], segs[1:]
+func fold(s string) string {
+	if foldCase {
+		return strings.ToLower(s)
 	}
-	return len(segs) == 0
+	return s
+}
+
+// matchSegs matches path segments against pattern segments. A pattern
+// segment that can't be read as a pattern (an unclosed "[") is matched as
+// it is written.
+func matchSegs(pat, segs []string) bool {
+	// seen[i][j] says pat[i:] against segs[j:] was tried and failed, so a
+	// pattern with many "**" stays quick.
+	seen := make([][]bool, len(pat)+1)
+	for i := range seen {
+		seen[i] = make([]bool, len(segs)+1)
+	}
+	var match func(i, j int) bool
+	match = func(i, j int) bool {
+		for i < len(pat) {
+			if seen[i][j] {
+				return false
+			}
+			if pat[i] == "**" {
+				for k := j; k <= len(segs); k++ {
+					if match(i+1, k) {
+						return true
+					}
+				}
+				seen[i][j] = true
+				return false
+			}
+			if j == len(segs) {
+				return false
+			}
+			p, s := fold(pat[i]), fold(segs[j])
+			ok, err := path.Match(p, s)
+			if err != nil {
+				ok = p == s
+			}
+			if !ok {
+				return false
+			}
+			i, j = i+1, j+1
+		}
+		return j == len(segs)
+	}
+	return match(0, 0)
 }
 
 // RuleRoot is the folder a rule's repo pattern is matched against for a
@@ -267,7 +426,10 @@ func RuleRoots(dir string) []string {
 			break
 		}
 	}
-	if as != out[0] {
+	// The same folder under the name it was reached by, and nothing
+	// else: a link inside one repository that leads into another is not
+	// the first repository.
+	if as != out[0] && SameFile(as, out[0]) {
 		out = append(out, as)
 	}
 	return out
@@ -299,6 +461,9 @@ func (r *Repo) repoRules(raw json.RawMessage, warn func(key, msg string)) {
 			continue
 		}
 		seen[ru.Name] = true
+		if msg := ru.adviceWarning(); msg != "" {
+			warn(key+".name", msg)
+		}
 		r.Rules = append(r.Rules, ru)
 	}
 }
@@ -427,6 +592,9 @@ func AddRule(paths Paths, r RouteRule) error {
 	if field, msg := r.problem(false); msg != "" {
 		return fmt.Errorf("%s: %s", field, msg)
 	}
+	if field, msg := r.advice(); msg != "" {
+		return fmt.Errorf("%s: %s", field, msg)
+	}
 	return editRules(paths, func(doc []byte) ([]byte, error) {
 		blocks, err := ruleBlocks(doc)
 		if err != nil {
@@ -489,13 +657,32 @@ func RemoveRule(paths Paths, name string) (bool, error) {
 			removed = true
 			before, after := doc[:b.from], doc[b.lastEnd:]
 			// One blank line is enough where the rule was; the blank
-			// lines anywhere else in the file are not AFK's to change.
-			for len(after) > 0 && after[0] == '\n' && (len(before) == 0 || bytes.HasSuffix(before, []byte("\n\n"))) {
-				after = after[1:]
+			// lines anywhere else in the file are not AFK's to change. A
+			// line may end in "\r\n".
+			blankAhead := func() int {
+				switch {
+				case bytes.HasPrefix(after, []byte("\r\n")):
+					return 2
+				case bytes.HasPrefix(after, []byte("\n")):
+					return 1
+				}
+				return 0
+			}
+			blankBehind := func() int {
+				switch {
+				case bytes.HasSuffix(before, []byte("\n\r\n")):
+					return 2
+				case bytes.HasSuffix(before, []byte("\n\n")):
+					return 1
+				}
+				return 0
+			}
+			for blankAhead() > 0 && (len(before) == 0 || blankBehind() > 0) {
+				after = after[blankAhead():]
 			}
 			if len(after) == 0 {
-				for bytes.HasSuffix(before, []byte("\n\n")) {
-					before = before[:len(before)-1]
+				for blankBehind() > 0 {
+					before = before[:len(before)-blankBehind()]
 				}
 			}
 			return append(append([]byte(nil), before...), after...), nil
@@ -551,13 +738,16 @@ func SetRuleFields(paths Paths, name string, fields []RuleField) error {
 	type change struct{ field, lit string }
 	var changes []change
 	var rename *change
+	renamed := ""
+	set := map[string]bool{}
 	for _, f := range fields {
 		lit, err := ruleLiteral(f.Field, f.Value)
 		if err != nil {
 			return err
 		}
+		set[f.Field] = lit != ""
 		if f.Field == "name" {
-			rename = &change{f.Field, lit}
+			rename, renamed = &change{f.Field, lit}, f.Value
 			continue
 		}
 		changes = append(changes, change{f.Field, lit})
@@ -592,6 +782,24 @@ func SetRuleFields(paths Paths, name string, fields []RuleField) error {
 				doc = splice(doc, k.valStart, k.valEnd, ch.lit)
 			case ch.lit != "":
 				doc = insertLine(doc, b.lastEnd, ch.field+" = "+ch.lit)
+			}
+		}
+		// What AFK only warns about in a file it reads, it refuses to
+		// write: but only for the fields this change gives a value, so
+		// a rule with an old problem can still be repaired a field at a
+		// time.
+		if f, err := Parse(paths.Config, doc); err == nil {
+			last := name
+			if rename != nil {
+				last = strings.TrimSpace(renamed)
+			}
+			for _, ru := range f.Config.Route.Rules {
+				if ru.Name != last {
+					continue
+				}
+				if field, msg := ru.advice(); msg != "" && set[field] {
+					return nil, fmt.Errorf("%s: %s", field, msg)
+				}
 			}
 		}
 		return doc, nil

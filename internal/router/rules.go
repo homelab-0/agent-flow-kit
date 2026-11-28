@@ -50,6 +50,10 @@ type RuleEffect struct {
 // ruleSubject is what a rule is checked against: one candidate route.
 type ruleSubject struct {
 	harness, pool, class string
+	// unsure says AFK can't tell which plan or price the route runs on:
+	// only the CLI is known. A rule that might be about such a route
+	// stops it (Rule.stopsUnknown).
+	unsure bool
 }
 
 // subjectOf describes a candidate for the rules. The classes don't
@@ -83,6 +87,9 @@ func (s ruleSubject) named(list []string) bool {
 
 // allows reports whether the rule lets the subject through.
 func (ru Rule) allows(s ruleSubject) bool {
+	if s.unsure {
+		return !ru.stopsUnknown(s.harness)
+	}
 	if s.named(ru.Never) {
 		return false
 	}
@@ -145,10 +152,25 @@ func (r *Router) subjectFor(c Candidate, probe *Probe) ruleSubject {
 	s := subjectOf(c, cclass, c.IsFree != nil && *c.IsFree)
 	// A CLI signed in with an API key bills its own models per token,
 	// whatever plan the catalog files them under.
-	if s.class == RulePlan && native(c) && planHome[c.EntitlementPool] == c.Harness && onAPIKey(probe, c.Harness) {
-		s.class, s.pool = RuleMetered, "api-metered"
+	if s.class == RulePlan && native(c) && planHome[c.EntitlementPool] == c.Harness {
+		switch {
+		case onAPIKey(probe, c.Harness):
+			s.class, s.pool = RuleMetered, "api-metered"
+		case loginUnknown(probe, c.Harness, c.EntitlementPool):
+			s = ruleSubject{harness: c.Harness, unsure: true}
+		}
 	}
 	return s
+}
+
+// loginUnknown reports whether AFK asked which sign-in a CLI is on and
+// got no answer. Codex is the one CLI that is asked (its plan or an API
+// key): when its own status command is slow, missing or says something
+// AFK doesn't know, the probe binds it to neither, and a rule must not
+// take it for the plan.
+func loginUnknown(probe *Probe, harness, pool string) bool {
+	return harness == "codex" && probe != nil && probe.Bindings != nil &&
+		!contains(probe.Bindings[pool], harness) && !contains(probe.Bindings["api-metered"], harness)
 }
 
 // onAPIKey reports whether the probe found the CLI signed in with an API
@@ -168,10 +190,17 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 	}
 	for _, c := range cands {
 		if c.Harness == harness && (c.Model == model || c.CanonicalModel == model) && native(c) {
-			return r.subjectFor(c, r.Probe), true
+			// A CLI running another vendor's model (OpenCode on a Grok
+			// model) is on that vendor's plan only when AFK can see it
+			// signed in there. Otherwise how it pays is not known.
+			if r.Probe != nil && !r.Probe.signedIn(c.Harness, c.EntitlementPool) {
+				return ruleSubject{harness: harness, unsure: true}, false
+			}
+			s = r.subjectFor(c, r.Probe)
+			return s, !s.unsure
 		}
 	}
-	s = ruleSubject{harness: harness}
+	s = ruleSubject{harness: harness, unsure: true}
 	pool := planPool[harness]
 	switch {
 	case harness == "opencode":
@@ -180,28 +209,27 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 		if !(strings.HasPrefix(model, "opencode/") && strings.HasSuffix(model, "-free")) {
 			return s, false
 		}
-		s.pool, s.class = pool, RuleFree
-	case pool == "":
+		s.pool, s.class, s.unsure = pool, RuleFree, false
+	case pool == "" || loginUnknown(r.Probe, harness, pool):
 		return s, false
 	case onAPIKey(r.Probe, harness):
 		s.pool, s.class = "api-metered", RuleMetered
 	default:
 		s.pool, s.class = pool, RulePlan
 	}
+	s.unsure = false
 	return s, true
 }
 
-// stopsUnknown reports whether the rule stops a pinned route whose plan
-// and price AFK can't tell. Such a route is the CLI on its own sign-in,
-// so it is neither local nor behind a gateway; a rule that names the CLI
-// decides it, and a rule that names any other class or a pool might be
-// about it, which is enough to stop it.
+// stopsUnknown reports whether the rule stops a route whose plan and
+// price AFK can't tell. Only the CLI is known, so a rule that names that
+// CLI decides it. A rule that names anything else (a class, a pool) might
+// be about it, and that is enough to stop it: OpenCode and Pi take any
+// provider, so a model AFK doesn't know may be local, behind a gateway,
+// free or billed per token.
 func (ru Rule) stopsUnknown(harness string) bool {
-	about := func(t string) bool {
-		return t != "" && t != RuleLocal && t != RuleGateway && !contains(probeHarnesses, t)
-	}
 	for _, t := range ru.Never {
-		if t == harness || about(t) {
+		if t == harness || (t != "" && !contains(probeHarnesses, t)) {
 			return true
 		}
 	}
@@ -218,12 +246,12 @@ func (r *Router) RuledOut(harness, model string, rules []Rule) (name string, uns
 		return "", false
 	}
 	s, known := r.pinSubject(harness, model)
+	if !known {
+		s = ruleSubject{harness: harness, unsure: true}
+	}
 	for _, ru := range rules {
-		if known && !ru.allows(s) {
-			return ru.Name, false
-		}
-		if !known && ru.stopsUnknown(harness) {
-			return ru.Name, !contains(ru.Never, harness)
+		if !ru.allows(s) {
+			return ru.Name, s.unsure && !contains(ru.Never, harness)
 		}
 	}
 	return "", false

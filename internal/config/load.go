@@ -127,6 +127,12 @@ func (f *File) parse() error {
 	if probs := c.validate(f.Path, f.lines); len(probs) > 0 {
 		return Errors(probs)
 	}
+	// What AFK wouldn't write itself and still reads: said, not refused.
+	for _, ru := range c.Route.Rules {
+		if msg := ru.adviceWarning(); msg != "" {
+			f.Warnings = append(f.Warnings, Problem{File: f.Path, Line: lineOf(f.lines, "route.rule"), Key: "route.rule", Msg: fmt.Sprintf("the rule %q: %s", plain(ru.Name), msg)})
+		}
+	}
 	return nil
 }
 
