@@ -19,6 +19,8 @@ afk update [--check] [-y] [--dry-run]   update afk itself, the way it was instal
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
 afk pools [--json]                 each pool's state, what's left, and its pacing
+afk pools --line | --waybar        every plan on one line, for a status bar
+afk pools check [--json]           the limit alerts that are new since the last check
 afk pools clear [pool...]          forget recorded pool failures
 afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
@@ -68,6 +70,12 @@ Options that take a value also accept `--option=value`.
 ## `afk pools`
 
 `afk pools` lists each plan and gateway pool: its state and, when its CLI reported one, how much is left and where that figure came from (`usage unknown` otherwise; AFK never estimates). Under a measured pool whose window is 5 hours or a week, a second line says where its window is heading (or that it is too early in the window to say) at the rate so far, and how much [plan pacing](../guides/routing.md#plan-pacing) moves routing because of it. `--json` prints the [pools document](json.md#pools-afk-router-pools5), with every figure and each pool's `pacing`.
+
+`afk pools --line` prints every plan on one line for a status bar (`claude 38% left ! · codex 71% left ↻4h · grok ?`), and `afk pools --waybar` prints that as JSON for a Waybar custom module (`text`, `tooltip`, `class`, `percentage`). See [in your status bar](../guides/pools.md#in-your-status-bar). `--json`, `--line` and `--waybar` are one at a time.
+
+`afk pools check` prints the [limit alerts](../guides/pools.md#limit-alerts) that are new since its last run, one per line, and prints nothing when there are none. It exits 0 either way, and 1 only when it can't read the pools or record what it showed. `--json` prints `{"new": [...], "active": [...]}`.
+
+None of these sends a prompt or asks a vendor anything new: they read what each CLI last reported.
 
 ## `afk keys`
 

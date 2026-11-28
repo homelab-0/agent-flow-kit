@@ -25,7 +25,7 @@ func composeModel(t *testing.T, width int, motion bool) (*Model, *time.Time) {
 		Now: func() time.Time { return now }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
 	m.Init()
 	m.Update(previewMsg{f.ex})
-	m.Update(poolsMsg{f.pools})
+	m.Update(poolsMsg{p: f.pools})
 	return m, &now
 }
 
@@ -407,5 +407,38 @@ func TestComposerOpensTheLastSession(t *testing.T) {
 	m.Update(key("enter"))
 	if d := m.Decision(); !d.Open || d.RunHere || d.Launch || d.Cancelled {
 		t.Errorf("decision = %+v, want Open only", d)
+	}
+}
+
+func TestComposerShowsNewLimitAlerts(t *testing.T) {
+	f := fixtures(t)
+	h := designHeader
+	asked := 0
+	m := New(f, Options{Width: 100, FPS: 30, Dark: true, Compose: true, Header: &h,
+		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
+		Alerts: func(p *engine.Pools) []string {
+			asked++
+			if p == nil {
+				t.Error("asked about alerts without the pools")
+			}
+			return []string{"codex: 82% of the weekly window used, resets in 30h"}
+		}})
+	m.Init()
+	m.Update(previewMsg{f.ex})
+	// The alerts are worked out where the pools are read, off the UI loop.
+	msg, ok := m.poolsCmd()().(poolsMsg)
+	if !ok || asked != 1 || len(msg.alerts) != 1 {
+		t.Fatalf("pools message %+v, asked %d", msg, asked)
+	}
+	m.Update(msg)
+	m.Update(msg) // the same alert twice is one line
+	view := ansi.Strip(m.View().Content)
+	if n := strings.Count(view, "▲ codex: 82% of the weekly window used, resets in 30h"); n != 1 {
+		t.Fatalf("the alert is shown %d times in\n%s", n, view)
+	}
+	// It stays while a prompt is typed: a key clears a notice, not an alert.
+	typeText(m, "fix")
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "▲ codex: 82%") {
+		t.Errorf("typing dropped the alert:\n%s", view)
 	}
 }

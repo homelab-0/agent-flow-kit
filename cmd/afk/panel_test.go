@@ -408,3 +408,56 @@ func TestBenchSources(t *testing.T) {
 		t.Errorf("own source %+v", s)
 	}
 }
+
+// The five alert settings are rows of the Config tab, each one changed
+// there and written to config.toml.
+func TestAlertSettingsFromTheTab(t *testing.T) {
+	c := panelCore(t)
+	s := newPanelSource(c, "")
+	ctx := context.Background()
+	row := func(key string) string {
+		t.Helper()
+		v, err := s.Config(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := v.Edit[key]; !ok {
+			t.Errorf("%s can't be changed from the tab", key)
+		}
+		for _, r := range v.Rows {
+			if r[0] == key {
+				return r[1]
+			}
+		}
+		t.Errorf("no %s row", key)
+		return ""
+	}
+	for key, want := range map[string]string{
+		"alerts.at": "80, 95 % used", "alerts.pace": "on", "alerts.unused": "25 % or more", "alerts.unused_within": "6h", "alerts.desktop": "off",
+	} {
+		if got := row(key); got != want {
+			t.Errorf("%s shows %q by default, want %q", key, got, want)
+		}
+	}
+	for _, c := range []struct{ key, value, want string }{
+		{"alerts.at", "70, 90%", "70, 90 % used"},
+		{"alerts.at", "off", "off"},
+		{"alerts.pace", "off", "off"},
+		{"alerts.unused", "40%", "40 % or more"},
+		{"alerts.unused", "off", "off"},
+		{"alerts.unused_within", "1d", "1d"},
+		{"alerts.desktop", "on", "on"},
+	} {
+		if msg, err := s.ConfigSet(ctx, c.key, c.value); err != nil || !strings.Contains(msg, "saved") {
+			t.Fatalf("%s = %s: %q %v", c.key, c.value, msg, err)
+		}
+		if got := row(c.key); got != c.want {
+			t.Errorf("%s shows %q after saving %q, want %q", c.key, got, c.value, c.want)
+		}
+	}
+	for _, bad := range [][2]string{{"alerts.at", "120"}, {"alerts.at", "lots"}, {"alerts.unused", "150"}, {"alerts.unused_within", "soon"}, {"alerts.unused_within", "9d"}} {
+		if _, err := s.ConfigSet(ctx, bad[0], bad[1]); err == nil {
+			t.Errorf("%s = %s was saved", bad[0], bad[1])
+		}
+	}
+}

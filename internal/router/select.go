@@ -225,6 +225,10 @@ var planHome = map[string]string{
 	"anthropic-max": "claude", "openai-plus": "codex", "xai-grok": "grok", "antigravity-pool": "agy",
 }
 
+// PlanCLI is the CLI whose own login a plan pool is ("" for a pool that
+// is not a plan).
+func PlanCLI(pool string) string { return planHome[pool] }
+
 // signedIn reports whether a CLI can draw on a plan pool: its own plan
 // always (the pool's state covers sign-in), another vendor's plan only
 // when the CLI is signed in to it. Unknown bindings hold nothing back.

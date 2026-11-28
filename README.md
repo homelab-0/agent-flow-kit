@@ -231,7 +231,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
 - [ ] Telemetry: OpenTelemetry traces of routing and runs for Langfuse, LangSmith or any OTLP collector
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config
-- [ ] Limit forecasts and alerts, route rules, one set of project instructions
+- [x] Limit forecasts and alerts: every plan on one line for your status bar (`afk pools --line`, `--waybar`), and an alert before a plan runs out
+- [ ] Route rules, one set of project instructions
 - [ ] Real sessions inside AFK: follow-ups, live output, approvals, and switching plans mid-conversation
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent

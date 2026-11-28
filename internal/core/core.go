@@ -596,6 +596,11 @@ func (c *Core) Pools(ctx context.Context) (*engine.Pools, error) {
 	if err != nil {
 		return nil, err
 	}
+	return EnginePools(p)
+}
+
+// EnginePools is a probe as the front end reads it.
+func EnginePools(p *router.Probe) (*engine.Pools, error) {
 	p.Schema = engine.SchemaPools
 	b, err := json.Marshal(p)
 	if err != nil {

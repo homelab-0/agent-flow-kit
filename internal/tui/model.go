@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ type Options struct {
 	// CanOpen says whether the last run here left a session its CLI can
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
 	CanOpen func() string
+	// Alerts, when set, is asked for the limit alerts to show each time
+	// pool usage is read: the ones not shown here before.
+	Alerts func(*engine.Pools) []string
 	// Panel is the control panel's data; nil leaves the tabs out.
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
@@ -125,8 +129,11 @@ type (
 		ex  *engine.Explain
 		err error
 	}
-	poolsMsg struct{ p *engine.Pools }
-	planMsg  struct {
+	poolsMsg struct {
+		p      *engine.Pools
+		alerts []string
+	}
+	planMsg struct {
 		plan *engine.LaunchPlan
 		err  error
 	}
@@ -156,11 +163,14 @@ type Model struct {
 
 	yoloArmed bool
 	notice    string
-	errText   string
-	nextBest  int
-	input     textinput.Model
-	yoloSet   bool // y has set the yolo toggle
-	pick      int  // the router's choice among the rows
+	// alerts are the limit alerts to show under the composer and the
+	// route card: they stay until the next prompt is sent.
+	alerts   []string
+	errText  string
+	nextBest int
+	input    textinput.Model
+	yoloSet  bool // y has set the yolo toggle
+	pick     int  // the router's choice among the rows
 
 	// The composer.
 	cin        textinput.Model
@@ -241,15 +251,19 @@ func (m *Model) explainCmd() tea.Cmd {
 }
 
 func (m *Model) poolsCmd() tea.Cmd {
-	be, parent := m.be, m.ctx
+	be, parent, alerts := m.be, m.ctx, m.opt.Alerts
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, poolsTimeout)
 		defer cancel()
 		p, err := be.Pools(ctx)
 		if err != nil {
-			return poolsMsg{nil}
+			return poolsMsg{}
 		}
-		return poolsMsg{p}
+		msg := poolsMsg{p: p}
+		if alerts != nil {
+			msg.alerts = alerts(p)
+		}
+		return msg
 	}
 }
 
@@ -355,6 +369,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case poolsMsg:
 		if msg.p != nil {
 			m.card.Pools = msg.p
+		}
+		for _, a := range msg.alerts {
+			if !slices.Contains(m.alerts, a) {
+				m.alerts = append(m.alerts, a)
+			}
 		}
 		return m, nil
 	case explainMsg:
@@ -675,6 +694,9 @@ func (m *Model) render() string {
 		return join(lines)
 	case sCard:
 		lines := m.cardBody(compact, true)
+		for _, a := range m.alerts {
+			lines = append(lines, fitLine(line{sg(t.Warn, " ▲ "+a)}, max(w, 1)))
+		}
 		if m.notice != "" {
 			lines = append(lines, fitLine(line{sg(t.Warn, " "+m.notice)}, max(w, 1)))
 		}
