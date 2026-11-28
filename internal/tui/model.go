@@ -438,6 +438,7 @@ func (m *Model) onExplain(msg explainMsg) tea.Cmd {
 		m.card.Yolo = msg.ex.Mode == "yolo"
 	}
 	m.card.Task, m.card.Guessed, m.card.Prefer = msg.ex.Task, msg.ex.TaskGuessed, msg.ex.Prefer
+	m.card.Rules = msg.ex.Applied()
 	m.card.Rows, m.card.Sel, m.card.Efforts = rows, sel, map[int]string{}
 	m.pick = sel
 	if m.opt.Yes {

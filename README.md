@@ -162,6 +162,15 @@ For each installed CLI, AFK considers every model that CLI can run and scores it
 
 Effort starts from the task kind and goes up for harder work, within what the CLI supports. Two rules are fixed: a review never goes to a free or local model, and a plan login is never sent through a gateway.
 
+You can add rules of your own, and routing never breaks one. When your rules leave no route, AFK tells you which rule did it and starts nothing.
+
+```sh
+afk rules add "security work goes to Claude" --task security --use claude
+afk rules add "client code stays on paid plans" --repo "~/work/acme/**" --never free,local,gateway
+```
+
+See [route rules](docs/guides/routing.md#route-rules).
+
 Press `?` on the route card to see the working:
 
 <p align="center">
@@ -232,7 +241,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Telemetry: OpenTelemetry traces of routing and runs for Langfuse, LangSmith or any OTLP collector
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config
 - [x] Limit forecasts and alerts: every plan on one line for your status bar (`afk pools --line`, `--waybar`), and an alert before a plan runs out
-- [ ] Route rules, one set of project instructions
+- [x] Route rules: say where work may go in your own words (`afk rules`), per kind of task or per repository, and routing never breaks one
+- [ ] One set of project instructions
 - [ ] Real sessions inside AFK: follow-ups, live output, approvals, and switching plans mid-conversation
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent

@@ -103,6 +103,27 @@ tasks = ["coding_complex", "coding_review"]
 | `pacing` | bool | `true` | let [plan pacing](../guides/routing.md#plan-pacing) move route scores toward quota about to reset unused and away from a plan that will run out first. A project file can't set it |
 | `security_models` | list | none | specialist security models you are entitled to (`mythos`, `daybreak-blue`, or `all`) |
 
+### `[[route.rule]]`
+
+A [route rule](../guides/routing.md#route-rules) narrows where work may go. Each `[[route.rule]]` block is one rule, and there can be up to 50. `afk rules` and the Config tab write these for you.
+
+```toml
+[[route.rule]]
+name = "client code stays on paid plans"
+repo = "~/work/acme/**"
+never = ["free", "local", "gateway"]
+```
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | how the rule is shown, changed and removed. One short line; no two rules share a name |
+| `task` | list | the kinds of task it is for (`coding`, `quick`, `complex`, `review`, `architecture`, `webdev`, `research`, `security`). None means every kind |
+| `repo` | string | a path pattern for the git repository the task runs in: an absolute path or one under `~`, with `*`, `?` and `**`. None means anywhere |
+| `use` | list | only these may take the task: CLIs, pool ids, or `plan`, `free`, `local`, `gateway`, `metered` |
+| `never` | list | these may not |
+
+A rule with neither `use` nor `never` is valid and does nothing.
+
 ### `[trust]`
 
 | Key | Type | Meaning |
@@ -218,7 +239,14 @@ A cloned repository is someone else's file, so its `.afk/config.json` may only m
 
 ```json
 {
-  "route": { "prefer": "cheap", "prefer_free": true },
+  "route": {
+    "prefer": "cheap",
+    "prefer_free": true,
+    "rules": [
+      { "name": "this code stays off free tiers", "never": ["free"] },
+      { "name": "reviews here go to Codex", "task": ["review"], "use": ["codex"] }
+    ]
+  },
   "permissions": { "default": "read-only" }
 }
 ```
@@ -227,6 +255,7 @@ A cloned repository is someone else's file, so its `.afk/config.json` may only m
 |---|---|
 | `route.prefer` | as in config.toml |
 | `route.prefer_free` | as in config.toml |
+| `route.rules` | [route rules](../guides/routing.md#route-rules) for this project, added to yours: `name`, `task`, `use` and `never` as in `[[route.rule]]`. They take no `repo`, because they are for this project. A rule only narrows, so a project can keep work away from a route but can't open one you haven't allowed. A rule that isn't valid is ignored with a warning |
 | `permissions.default` | a [permission mode](../guides/permissions.md), taken only when it is stricter than yours |
 
 Anything else (a gateway, a key, an install, telemetry, a work source, trust, a looser mode, other `route` keys) is ignored, and AFK prints a warning naming each key. AFK reads the file from the current directory, or from `--repo <dir>`.

@@ -42,6 +42,7 @@ A model is only considered when all of these hold:
 - Metered pay-per-token API models are skipped unless allowed (`allow_metered_api`).
 - Specialist security models are considered only when you are entitled to them (`security_models`).
 - With `--harness`, only that CLI.
+- **None of your [route rules](#route-rules) removes it.**
 
 ## 4. The score
 
@@ -94,11 +95,81 @@ Effort starts from the task class and is clamped to what the chosen CLI supports
 
 When the exact level isn't supported, AFK takes the nearest one, the higher one on a tie. `--effort` (or `tab` on the route card) overrides it.
 
+## Route rules
+
+A route rule is something you say about where work may go, and routing can't break it. Each rule has a name, and the route card shows the name whenever the rule shaped the routes on it.
+
+```toml
+[[route.rule]]
+name = "security work goes to Claude"
+task = ["security"]
+use = ["claude"]
+
+[[route.rule]]
+name = "client code stays on paid plans"
+repo = "~/work/acme/**"
+never = ["free", "local", "gateway"]
+```
+
+You don't have to write that by hand. `afk rules add` writes it, and the Config tab has a **Route rules** group where you add a rule, fill in its parts and remove it.
+
+```sh
+afk rules add "security work goes to Claude" --task security --use claude
+afk rules add "client code stays on paid plans" --repo "~/work/acme/**" --never free,local,gateway
+afk rules                                   # your rules, and the project's
+afk rules test "audit the login flow"       # what the rules do to this task; starts nothing
+afk rules set "security work goes to Claude" --use claude,codex
+afk rules remove "security work goes to Claude"
+```
+
+A rule has two conditions, both optional. A rule with neither always applies.
+
+- `task`: the kinds of task it is for (`coding`, `quick`, `complex`, `review`, `architecture`, `webdev`, `research`, `security`).
+- `repo`: a path pattern for the git repository the task runs in (the folder itself outside a repository). `~` is your home directory, `*` matches within one folder name, and `**` matches any depth, so `~/work/acme/**` covers `~/work/acme` and everything under it.
+
+And two effects:
+
+- `use`: only these may take the task.
+- `never`: these may not.
+
+Both take a list. Each entry is one of:
+
+| Entry | What it matches |
+|---|---|
+| a CLI (`claude`, `codex`, `opencode`, `grok`, `agy`, `pi`) | that CLI on its own sign-in. Not a gateway or local model that happens to run through it |
+| a pool id (`anthropic-max`, `openai-plus`, ...; `afk pools` lists yours) | every route that draws on that plan, whichever CLI runs it |
+| `plan` | a CLI on its own paid sign-in |
+| `free` | a vendor's or a CLI's free tier |
+| `local` | a model on this machine |
+| `gateway` | a model behind a gateway |
+| `metered` | an API billed per token |
+
+Every route is in exactly one of the five classes: a local model is `local` and a gateway model is `gateway` whatever they cost.
+
+What a rule can and can't do:
+
+- **Rules only narrow.** They are applied after everything in [who may take the work](#3-who-may-take-the-work), so a rule never brings back a route that was set aside, and `use = ["metered"]` doesn't switch on metered models.
+- **AFK never sets a rule aside.** When the rules leave no route, AFK says which rule did it and starts nothing (exit code 4). Failover after a failed run obeys the rules too.
+- **A pin obeys them.** `--harness` with `--model` skips the scoring, not your rules.
+- **A project can add its own**, in its `.afk/config.json`, and those can only narrow too. This is how a repository says where its code may not go. See [what a project can set](../reference/configuration.md#what-a-project-can-set).
+
+`--explain` and the Why panel (`?` on the route card) list each rule that applied and how many usable routes it removed. `afk rules test` shows the same for any prompt, along with the rules that didn't apply and why:
+
+```text
+$ afk rules test --task security "audit the login flow"
+task: security
+applies: "security work goes to Claude" (use claude): removed 4 routes
+doesn't apply: "client code stays on paid plans" (it is in ~/work/acme/**)
+route: claude / opus [effort high]
+```
+
+A name in `use` or `never` that AFK doesn't know (a CLI you haven't installed yet, a typo) is saved, and AFK tells you it matches no route. For `use` that means the rule leaves nothing until the name exists.
+
 ## Pinning
 
 - `--harness <cli>`: route among that CLI's models only.
 - `--model <id>`: use this model. Without `--harness`, AFK looks up which installed CLI serves it; if more than one does, it asks you to choose.
-- `--harness` and `--model` together skip the router entirely.
+- `--harness` and `--model` together skip the router's scoring and its set-aside plans. Your [route rules](#route-rules) still hold.
 
 ## When nothing qualifies
 
@@ -109,6 +180,12 @@ afk: the router found no usable model for this task on claude; anthropic-max is 
 ```
 
 A pool waiting for a sign-in gets the sign-in command instead. Pinning a route with `--harness` and `--model` skips the router, so you can still use a plan AFK thinks is spent.
+
+When your [route rules](#route-rules) are what left nothing, the message names them, and a pin doesn't get around it:
+
+```text
+afk: no route is left for this task on claude,codex,opencode,grok,agy,pi: the routes that were usable were removed by the rule "only local here" (6 routes). AFK never sets a rule aside to find a route (afk rules lists them)
+```
 
 ## Project settings
 

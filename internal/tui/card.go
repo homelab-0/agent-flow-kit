@@ -36,6 +36,21 @@ type Card struct {
 	Pools     *engine.Pools
 	Now       time.Time
 	Loc       *time.Location
+	// Rules are the route rules that applied to this task.
+	Rules []engine.RuleInfo
+}
+
+// rulesLine names the rules that applied, under the routes they shaped.
+func (t Theme) rulesLine(c Card, width int) line {
+	names := make([]string, len(c.Rules))
+	for i, r := range c.Rules {
+		names[i] = r.Name
+	}
+	label := " rule: "
+	if len(names) > 1 {
+		label = " rules: "
+	}
+	return fitLine(line{sg(t.Dim, label), sg(t.Plain, strings.Join(names, " · "))}, width)
 }
 
 // Route is row i with the user's effort applied.
@@ -315,6 +330,9 @@ func (t Theme) CardLines(c Card, width int, hints bool) []line {
 	for i := range c.Rows {
 		out = append(out, t.tableRow(c, i, w))
 	}
+	if len(c.Rules) > 0 {
+		out = append(out, t.rulesLine(c, w))
+	}
 	if hints {
 		out = append(out, nil, t.hints())
 	}
@@ -352,6 +370,9 @@ func (t Theme) CompactLines(c Card, width int, hints bool) []line {
 	}
 	if len(also) > 0 {
 		out = append(out, fitLine(line{sg(t.Dim, "  also: "+strings.Join(also, " · "))}, width))
+	}
+	if len(c.Rules) > 0 {
+		out = append(out, t.rulesLine(c, width))
 	}
 	if hints {
 		out = append(out, fitLine(line{sg(t.Plain, "  "), sg(t.Key, "↵"), sg(t.Dim, " go "), sg(t.Key, "↑↓"), sg(t.Dim, " pick "), sg(t.Key, "?"), sg(t.Dim, " why "), sg(t.Key, "esc")}, width))
@@ -459,6 +480,24 @@ func (t Theme) WhyLines(c Card, width int) []line {
 	)
 	if alerts := alertText(orig.AuthAlerts); alerts != "" {
 		lines = append(lines, row("sign-in", sg(t.Warn, "! "+alerts)))
+	}
+	for i, ru := range c.Rules {
+		label := ""
+		if i == 0 {
+			label = "rules"
+		}
+		did := "removed no route"
+		switch {
+		case ru.Removed == 1:
+			did = "removed 1 route"
+		case ru.Removed > 1:
+			did = fmt.Sprintf("removed %d routes", ru.Removed)
+		}
+		if ru.Source == "project" {
+			did += " · this project's"
+		}
+		// Two rows a rule, so a long name never cuts what it did.
+		lines = append(lines, row(label, sg(t.Plain, ru.Name)), row("", sg(t.Dim, ru.Effect()+" · "+did)))
 	}
 	out := []line{t.promptLine(c.Prompt, width), t.top("Why "+routeName(r)+" / "+r.Model, w, t.Border)}
 	for _, l := range lines {
