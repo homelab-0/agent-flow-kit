@@ -6,14 +6,17 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // RunModel is a turn running inside AFK: the notes so far (a failover, a
-// stricter permission mode) and a line saying which route is working and
-// for how long. esc or ctrl+c stops the turn, never AFK. Its last frame is
-// empty: the caller prints what the turn left behind.
+// stricter permission mode), what the CLI is doing (its last steps and the
+// end of the answer as it is written), and a line saying which route is
+// working and for how long. esc or ctrl+c stops the turn, never AFK. Its
+// last frame is empty: the caller prints what the turn left behind.
 type RunModel struct {
 	theme  Theme
 	motion bool
@@ -27,17 +30,35 @@ type RunModel struct {
 	spin    int
 	label   string
 	notes   []string
-	done    bool
+	// log is what the CLI has done in this attempt.
+	log   session.Log
+	width int
+	done  bool
 	// Stopped: the person stopped the turn.
 	Stopped bool
 }
 
-// RunEvent is news from a running turn: a note for the person, or the
-// route now at work.
+// RunEvent is news from a running turn: a note for the person, the route
+// now at work, or something the CLI did.
 type RunEvent struct {
 	Note  string
 	Label string
+	// Reset: another attempt is starting, so what the last one showed is
+	// dropped.
+	Reset bool
+	// Event is something the CLI did in the turn.
+	Event *session.Event
 }
+
+// What a running turn shows of the CLI's work: its latest steps, and the
+// last lines of the answer so far.
+const (
+	liveSteps = 5
+	liveLines = 8
+	// liveTail is how much of the end of the answer is looked at for
+	// those lines.
+	liveTail = 4096
+)
 
 type (
 	runEventMsg struct {
@@ -52,8 +73,11 @@ type (
 func NewRun(dark, motion bool, work func(ctx context.Context, ev func(RunEvent))) *RunModel {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &RunModel{theme: NewTheme(dark), motion: motion, now: time.Now, work: work,
-		ctx: ctx, cancel: cancel, events: make(chan RunEvent, 64)}
+		ctx: ctx, cancel: cancel, events: make(chan RunEvent, 256)}
 }
+
+// Cancel stops the turn's work, for a caller whose program ended early.
+func (m *RunModel) Cancel() { m.cancel() }
 
 // Notes are the notes the turn gave, in order.
 func (m *RunModel) Notes() []string { return m.notes }
@@ -93,6 +117,8 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		m.theme = NewTheme(msg.IsDark())
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
 	case spinMsg:
 		m.spin++
 		if !m.done {
@@ -104,6 +130,12 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.ev.Label != "" {
 			m.label = msg.ev.Label
+		}
+		if msg.ev.Reset {
+			m.log.Reset()
+		}
+		if msg.ev.Event != nil {
+			m.log.Add(*msg.ev.Event)
 		}
 		return m, m.listen()
 	case runDoneMsg:
@@ -130,8 +162,20 @@ func (m *RunModel) Render() string {
 	}
 	t := m.theme
 	var out []line
+	w := m.width
+	if w <= 0 {
+		w = 80
+	}
 	for _, n := range m.notes {
 		out = append(out, line{sg(t.Dim, "  "+n)})
+	}
+	out = append(out, t.stepLines(m.log, liveSteps, w)...)
+	if tail := answerTail(m.log.Text(), liveLines, w-2); len(tail) > 0 {
+		out = append(out, nil)
+		for _, l := range tail {
+			out = append(out, line{sg(t.Plain, "  "+l)})
+		}
+		out = append(out, nil)
 	}
 	glyph := "·"
 	if m.motion {
@@ -153,6 +197,86 @@ func (m *RunModel) Render() string {
 		l = append(l, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
 	}
 	return join(append(out, l))
+}
+
+// stepLines are the last n steps of a turn, one a line, with a count of
+// the ones before them.
+func (t Theme) stepLines(log session.Log, n, w int) []line {
+	steps := log.Steps
+	var out []line
+	if earlier := len(steps) - n + log.More; len(steps) > n {
+		steps = steps[len(steps)-n:]
+		out = append(out, line{sg(t.Dim, "  …"+plural(earlier, "earlier step", "earlier steps"))})
+	}
+	for _, s := range steps {
+		st := t.Dim
+		if s.Status == session.StepFailed {
+			st = t.Warn
+		}
+		out = append(out, line{sg(st, "  "+truncate(oneLine(CleanOutput(s.Line())), max(w-2, 8)))})
+	}
+	return out
+}
+
+// StepsText is what a finished turn did, for the transcript: every step
+// up to most, one a line, then a count of the rest. "" when it did nothing
+// AFK was told about.
+func (t Theme) StepsText(log session.Log, most, width int) string {
+	steps := log.Steps
+	rest := log.More
+	if len(steps) > most {
+		rest += len(steps) - most
+		steps = steps[:most]
+	}
+	if width <= 0 {
+		width = 80
+	}
+	var out []line
+	for _, s := range steps {
+		// A step the turn ended on never finished.
+		if s.Status == session.StepStarted {
+			s.Status = ""
+		}
+		st := t.Dim
+		if s.Status == session.StepFailed {
+			st = t.Warn
+		}
+		out = append(out, line{sg(st, "  "+truncate(oneLine(CleanOutput(s.Line())), width-2))})
+	}
+	if rest > 0 {
+		out = append(out, line{sg(t.Dim, "  …and "+plural(rest, "more step", "more steps"))})
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return join(out)
+}
+
+// answerTail is the last n lines of an answer still being written, each
+// cut to fit w cells.
+func answerTail(text string, n, w int) []string {
+	if len(text) > liveTail {
+		text = text[len(text)-liveTail:]
+		// Start at a line, or at least at a whole character.
+		if i := strings.IndexByte(text, '\n'); i >= 0 && i < len(text)-1 {
+			text = text[i+1:]
+		} else {
+			text = strings.ToValidUTF8(text, "")
+		}
+	}
+	text = strings.TrimRight(CleanOutput(text), "\n ")
+	if text == "" || w < 8 {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.ReplaceAll(l, "\t", "    ")
+		out = append(out, strings.Split(ansi.Hardwrap(l, w, true), "\n")...)
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
 }
 
 // PromptText is a sent prompt as the transcript shows it.

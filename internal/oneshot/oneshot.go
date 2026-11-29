@@ -266,6 +266,10 @@ type Result struct {
 	// its output named one ("" otherwise). The CLI can reopen it by this
 	// id.
 	Session string
+	// Continued: the run carried on a conversation it was given, rather
+	// than starting a session of its own. The caller that hands a run a
+	// conversation sets it.
+	Continued bool
 	// Tried lists harness/model for every attempt, in order.
 	Tried []string
 	// Exit is the last attempt's exit status (1 when it exited 0 but its

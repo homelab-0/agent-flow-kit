@@ -67,6 +67,9 @@ type Options struct {
 	// CanOpen says whether the last run here left a session its CLI can
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
 	CanOpen func() string
+	// Conversation, when set, is the conversation the next task run here
+	// carries on.
+	Conversation *Conversation
 	// Alerts, when set, is asked for the limit alerts to show each time
 	// pool usage is read: the ones not shown here before.
 	Alerts func(*engine.Pools) []string
@@ -74,6 +77,17 @@ type Options struct {
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
 	Version string
+}
+
+// Conversation is a conversation AFK is holding with one CLI, as the
+// composer shows it.
+type Conversation struct {
+	// Harness is the CLI it is with; Label is its route in a few words.
+	Harness, Label string
+	// Turn is the number the next turn gets: 2 after the first answer.
+	Turn int
+	// Reroute: /route was asked and no task has run since.
+	Reroute bool
 }
 
 // Decision is how the card ended.
@@ -90,6 +104,12 @@ type Decision struct {
 	// Open: reopen the last run's session in its CLI's own screen, and
 	// come back.
 	Open bool
+	// Fresh: /new was asked, so the conversation is over and the next
+	// task starts another.
+	Fresh bool
+	// Reroute: /route was asked, so the next task is routed again and
+	// stays in the conversation only if its CLI is picked.
+	Reroute bool
 	// Exit is set with Cancelled when the person asked to leave AFK (from
 	// the composer or a tab), not just to drop one prompt's card.
 	Exit bool
@@ -144,11 +164,14 @@ type (
 type Model struct {
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
-	opt      Options
-	be       Backend
-	theme    Theme
-	width    int
-	height   int
+	// fresh is set by /new: the conversation the composer opened with is
+	// over.
+	fresh  bool
+	opt    Options
+	be     Backend
+	theme  Theme
+	width  int
+	height int
 	// panel is the open control panel (nil: the card or composer).
 	panel *Panel
 	st    state
@@ -319,6 +342,8 @@ func (m *Model) finish(d Decision) tea.Cmd {
 	d.Pools = m.card.Pools
 	d.Prompt = m.card.Prompt
 	d.Flags = m.opt.Flags
+	d.Fresh = m.fresh
+	d.Reroute = m.opt.Conversation != nil && m.opt.Conversation.Reroute
 	m.dec = d
 	m.st = sDone
 	m.cancel()

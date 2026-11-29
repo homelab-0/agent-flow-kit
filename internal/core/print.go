@@ -55,6 +55,10 @@ type PrintRequest struct {
 type Conversation struct {
 	Route   engine.Route
 	Session string
+	// Reroute lets the router pick this turn's route as for a new task.
+	// The turn carries the conversation on only when the pick is the
+	// conversation's CLI; any other pick starts a new conversation there.
+	Reroute bool
 }
 
 // CanContinue reports whether a follow-up can go to a CLI: its manifest
@@ -85,9 +89,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// The conversation's CLI, and its model unless another is pinned.
 		// The decision still runs, so the mode, the rules and what is
 		// installed are checked as for any run.
-		req.Flags.Harness = cv.Route.Harness
-		if req.Flags.Model == "" {
-			req.Flags.Model = cv.Route.Model
+		if !cv.Reroute {
+			req.Flags.Harness = cv.Route.Harness
+			if req.Flags.Model == "" {
+				req.Flags.Model = cv.Route.Model
+			}
 		}
 	}
 	d, err := c.decide(ctx, req.Flags, req.Prompt)
@@ -97,6 +103,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	first, err := toEngineRoute(d.choice)
 	if err != nil {
 		return oneshot.Result{}, err
+	}
+	if cv := req.Continue; cv != nil && first.Harness != cv.Route.Harness {
+		// Routed again, and the pick is another CLI: the conversation is
+		// not there, so this is a new one.
+		req.Continue = nil
 	}
 	if cv := req.Continue; cv != nil && first.Harness == cv.Route.Harness && first.Model == cv.Route.Model {
 		// The route as it was first chosen: its pool, and how it is
@@ -152,7 +163,9 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if first.EntitlementPool == "" {
 		firstPool = d.st.r.PoolFor(first.Harness, first.Model)
 	}
-	return oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps), nil
+	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
+	res.Continued = req.Continue != nil && res.Attempts > 0
+	return res, nil
 }
 
 func toEngineRoute(v any) (engine.Route, error) {

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,9 @@ var taskKinds = []string{"auto", "coding", "quick", "complex", "review", "archit
 const exitHint = "press ctrl+c again to exit"
 
 const composePlaceholder = "Describe a task. AFK routes it to the right CLI."
+
+// followPlaceholder is the input's hint while a conversation is open.
+const followPlaceholder = "Follow up, or /new for a fresh conversation."
 
 type (
 	previewMsg struct{ ex *engine.Explain }
@@ -279,6 +283,21 @@ func (m *Model) command(text string) string {
 		}
 		m.openLast = true
 		return ""
+	case "new":
+		if m.opt.Conversation == nil {
+			return "no conversation to leave: the next task starts one"
+		}
+		m.opt.Conversation, m.fresh = nil, true
+		return "new conversation: the next task is routed afresh"
+	case "route":
+		cv := m.opt.Conversation
+		if cv == nil {
+			return "no conversation to stay in: the next task is routed as always"
+		}
+		next := *cv
+		next.Reroute = true
+		m.opt.Conversation = &next
+		return "the next task is routed again: it stays in this conversation only if " + cv.Harness + " is picked"
 	case "clear":
 		f.Harness, f.Model, f.Effort, f.Prefer = "", "", "", ""
 		return ""
@@ -314,12 +333,16 @@ func (m *Model) composeLines() []line {
 		return append(out, line{sg(t.Dim, "  "), sg(t.Key, "↑↓"), sg(t.Dim, " pick · "), sg(t.Key, "tab"), sg(t.Dim, " complete · "), sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "esc"), sg(t.Dim, " close")})
 	}
 	out = append(out, m.statusLine(w))
+	if cl := m.convLine(); cl != nil {
+		out = append(out, fitLine(cl, w))
+	}
 	if m.help {
 		for _, l := range []line{
 			m.enterHelp(),
 			{sg(t.Key, "  tab"), sg(t.Dim, " task kind: "+strings.Join(taskKinds, ", "))},
 			{sg(t.Key, "  /"), sg(t.Dim, " or "), sg(t.Key, "ctrl+p"), sg(t.Dim, " every command, with what it does  "), sg(t.Key, "/update"), sg(t.Dim, " the agent CLIs")},
 			{sg(t.Key, "  /harness /model /effort /prefer"), sg(t.Dim, " pin a choice  "), sg(t.Key, "/clear"), sg(t.Dim, " unpin")},
+			{sg(t.Key, "  /new"), sg(t.Dim, " a fresh conversation  "), sg(t.Key, "/route"), sg(t.Dim, " route the next task again")},
 			{sg(t.Key, "  2-8"), sg(t.Dim, " open a tab (on an empty input)")},
 			{sg(t.Key, "  esc"), sg(t.Dim, " clear the input  "), sg(t.Key, "ctrl+c"), sg(t.Dim, " twice, or "), sg(t.Key, "ctrl+d"), sg(t.Dim, ", exit")},
 		} {
@@ -352,7 +375,11 @@ func (m *Model) inputBar(w int) line {
 	val := m.cin.Value()
 	l := line{sg(t.Accent, " › ")}
 	if val == "" {
-		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, composePlaceholder))
+		ph := composePlaceholder
+		if m.opt.Conversation != nil && m.opt.RunHere {
+			ph = followPlaceholder
+		}
+		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, ph))
 	} else {
 		pos := min(m.cin.Position(), len([]rune(val)))
 		r := []rune(val)
@@ -369,6 +396,23 @@ func (m *Model) inputBar(w int) line {
 		l = append(l, sg(t.Plain, before), sg(t.Accent, "▏"), sg(t.Plain, after))
 	}
 	return fitLine(l, w).pad(w, t.Plain).on(bar)
+}
+
+// convLine says where the next task run here goes when a conversation is
+// open: on with it, or to a new one. Nil when there is none.
+func (m *Model) convLine() line {
+	cv := m.opt.Conversation
+	if cv == nil || !m.opt.RunHere {
+		return nil
+	}
+	t := m.theme
+	switch pin := m.opt.Flags.Harness; {
+	case pin != "" && pin != cv.Harness:
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · /harness is pinned to "+pin+", so the next task leaves the one with "+cv.Harness)}
+	case cv.Reroute:
+		return line{sg(t.Dim, "  ↳ routed again · turn "+strconv.Itoa(cv.Turn)+" with "+cv.Harness+" if it is picked, else a new conversation")}
+	}
+	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn)+" · "), sg(t.Key, "/new"), sg(t.Dim, " starts a fresh one")}
 }
 
 // statusLine is the prefer mode, the task kind, any pinned choices, and

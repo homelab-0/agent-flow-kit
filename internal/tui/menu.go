@@ -48,6 +48,8 @@ func slashCmds() []slashCmd {
 		slashCmd{name: "mode", args: "<mode>", desc: "what the CLI may do without asking, for this session", tab: noTab, needsArg: true,
 			values: func(*Model) []string { return []string{"read-only", "ask", "edits", "auto"} }},
 		slashCmd{name: "clear", desc: "unpin the CLI, model, effort and prefer mode", tab: noTab},
+		slashCmd{name: "new", desc: "start a fresh conversation with the next task", tab: noTab},
+		slashCmd{name: "route", desc: "route the next task again instead of staying on the conversation's CLI", tab: noTab},
 		slashCmd{name: "open", desc: "reopen the last run's session in its CLI", tab: noTab},
 		slashCmd{name: "rate", args: "<1|2|3>", desc: "rate the last run: solved, partly, wrong pick", tab: noTab, needsArg: true,
 			values: func(*Model) []string { return []string{"1", "2", "3"} }},

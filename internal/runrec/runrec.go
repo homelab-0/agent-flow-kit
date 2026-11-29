@@ -45,6 +45,11 @@ type Record struct {
 	// Session is the CLI's own id for the session, when it reported one:
 	// what `afk` hands back to the CLI to reopen it.
 	Session string `json:"session,omitempty"`
+	// Conversation is the id of the run that began the conversation this
+	// run is a turn of, and Turn its number in it (1 for that first run).
+	// Both are absent for a run that is no part of one.
+	Conversation string `json:"conversation,omitempty"`
+	Turn         int    `json:"turn,omitempty"`
 	// Key is the name of the AFK API key a served run was made with
 	// (Where is "serve").
 	Key string `json:"key,omitempty"`
