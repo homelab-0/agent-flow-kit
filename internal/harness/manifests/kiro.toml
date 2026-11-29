@@ -4,3 +4,7 @@ display = "Kiro CLI"
 vendor = "AWS"
 bins = ["kiro-cli"]
 login_note = "kiro-cli login"
+
+# Kiro's installation page (kiro.dev/docs/getting-started/installation, read
+# 2026-11-29) gives no command for a first install of the CLI, so AFK
+# lists none.

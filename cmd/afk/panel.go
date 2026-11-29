@@ -157,6 +157,13 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
 			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
 		}
+		if a, ok := harness.Lookup(h.Name); ok && !h.Installed {
+			env := s.c.Harness
+			if env.OS == "" {
+				env = harness.HostEnv()
+			}
+			row.Install = installHint(hops{env: env, look: lookOn(env)}, a)
+		}
 		if settings.Disabled[h.Name] {
 			row.Routes = "off"
 		} else {

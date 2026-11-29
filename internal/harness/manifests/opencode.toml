@@ -3,7 +3,7 @@ name = "opencode"
 display = "OpenCode"
 vendor = "SST"
 bins = ["opencode"]
-npm_package = "opencode-ai"
+npm_package = "@opencode/cli"
 efforts = ["low", "medium", "high"]
 effort_flag = "--variant <level>"
 self_update = "upgrade"
@@ -46,3 +46,31 @@ project_file = "opencode.json"
 reads = [["AGENTS.md"], ["CLAUDE.md"]]
 pick = "first"
 checked = "docs 2026-11-28"
+
+# How OpenCode's README says to install it, in its order
+# (github.com/anomalyco/opencode). The README names the npm package
+# @opencode/cli. Its pacman, AUR, mise and Nix ways are left to you.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://opencode.ai/v2/install"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "anomalyco/tap/opencode-v2"
+note = "the vendor's own tap, which it keeps up to date"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "opencode"
+note = "Homebrew's own formula, which the vendor says is updated less"
+checked = "docs 2026-11-29"

@@ -11,3 +11,19 @@ login_note = "cursor-agent login"
 # applied as rules beside .cursor/rules.
 reads = [["AGENTS.md", "CLAUDE.md"]]
 checked = "docs 2026-11-28"
+
+# How Cursor says to install it (cursor.com/docs/cli/installation). The
+# page calls the program `agent`.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://cursor.com/install"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://cursor.com/install?win32=true"
+shell = "powershell"
+checked = "docs 2026-11-29"
