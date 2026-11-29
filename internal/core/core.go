@@ -786,6 +786,21 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if len(installed) == 0 {
 		return nil, &NotInstalledError{"none of " + strings.Join(Routable, " ") + " is installed"}
 	}
+	if f.Avoid != "" {
+		var left []string
+		for _, h := range installed {
+			if h != f.Avoid {
+				left = append(left, h)
+			}
+		}
+		if f.Harness == f.Avoid {
+			return nil, &UsageError{f.Avoid + " asked for this, so AFK doesn't send it back to " + f.Avoid}
+		}
+		if len(left) == 0 {
+			return nil, &NotInstalledError{"no CLI other than " + f.Avoid + " is installed"}
+		}
+		installed = left
+	}
 	pinH, pinM := f.Harness, f.Model
 	if pinH != "" && !contains(installed, pinH) {
 		return nil, &NotInstalledError{fmt.Sprintf("%s is not installed here (found: %s)", pinH, strings.Join(installed, ","))}

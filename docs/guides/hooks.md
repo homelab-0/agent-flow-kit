@@ -26,7 +26,7 @@ You can add, change and remove hooks in the **Config** tab, under Hooks. The add
 | `limit.alert` | a [limit alert](pools.md#limit-alerts) went off. Each alert reaches the hooks once, whether the TUI, a status bar or `afk pools check` saw it first |
 | `conversation.switch` | `/switch` moved the conversation to another CLI |
 
-A hook fires for the runs AFK starts: in AFK, with `afk -p`, a CLI opened from the route card, `afk race`, `/second`, `/switch --summary` and served calls (`afk serve`). `where` says which (`here`, `print`, `open`, `race`, `second`, `switch`, `serve`).
+A hook fires for the runs AFK starts: in AFK, with `afk -p`, a CLI opened from the route card, `afk race`, `/second`, `/switch --summary` served calls (`afk serve`) and runs [`afk mcp serve`](mcp-serve.md) starts. `where` says which (`here`, `print`, `open`, `race`, `second`, `switch`, `serve`, `mcp`).
 
 ## What a hook gets
 
