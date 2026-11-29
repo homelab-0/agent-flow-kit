@@ -441,13 +441,17 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		bad("route.rule", "at most %d rules", MaxRules)
 	}
 	ruleNames := map[string]bool{}
-	for _, ru := range c.Route.Rules {
+	for i, ru := range c.Route.Rules {
+		// Each problem points at its own rule.
+		at := func(format string, a ...any) {
+			out = append(out, Problem{File: file, Line: ruleLine(lines, i), Key: "route.rule", Msg: fmt.Sprintf(format, a...)})
+		}
 		if field, msg := ru.problem(false); msg != "" {
-			bad("route.rule", "%s: %s", field, msg)
+			at("%s: %s", field, msg)
 			continue
 		}
 		if ruleNames[ru.Name] {
-			bad("route.rule", "two rules are called %q", ru.Name)
+			at("two rules are called %q", ru.Name)
 		}
 		ruleNames[ru.Name] = true
 	}

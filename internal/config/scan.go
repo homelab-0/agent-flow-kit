@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2/unstable"
@@ -199,10 +200,25 @@ func lineEndAt(doc []byte, off int) int {
 // lines maps every key and table to its line, for error messages.
 func lines(entries []entry) map[string]int {
 	m := map[string]int{}
+	rules := 0
 	for _, e := range entries {
 		if _, ok := m[e.path]; !ok {
 			m[e.path] = e.line
 		}
+		// Each [[route.rule]] has a line of its own (see ruleLine).
+		if e.table && e.array && e.path == "route.rule" {
+			m["route.rule#"+strconv.Itoa(rules)] = e.line
+			rules++
+		}
 	}
 	return m
+}
+
+// ruleLine is the line of the i-th rule: its own [[route.rule]] header,
+// or the line of the list when the rules are written as one.
+func ruleLine(lines map[string]int, i int) int {
+	if l, ok := lines["route.rule#"+strconv.Itoa(i)]; ok {
+		return l
+	}
+	return lineOf(lines, "route.rule")
 }

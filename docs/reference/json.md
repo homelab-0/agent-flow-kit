@@ -35,7 +35,7 @@ Fields AFK can't know are `null`, never zero.
 
 `instructions` says whether the project's [instructions](../guides/instructions.md) reach each installed CLI: `source` (`AGENTS.md` when the project has one), `warn` (the `instructions.warn` setting) and `harnesses`, each with `harness`, `state`, `reads`, `note`, and for a CLI that would start without them a `fix` (`sync`, `link` or `adopt`), the `file` it is about and the `warning` AFK shows.
 
-`rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. It is empty when there are none.
+`rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. `unsure` is how many of those went because AFK couldn't tell which sign-in they run on (absent when none), and `note` says when the rule applies only because the lookup of its `repo` pattern was cut short. The key is absent when there are no rules.
 
 Version 2 drops the routes' `role` and `memory_mode` fields that version 1 had. Version 1 is no longer read or written.
 
@@ -63,7 +63,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `router_source` | `afk-benchmarks`, or `afk-benchmarks+litellm` for a gateway model |
 | `litellm_base_url` | the gateway, for a gateway route |
 | `auth_alerts` | pools waiting for a sign-in, with the command to run |
-| `rules` | the [route rules](../guides/routing.md#route-rules) that applied when this route was chosen, each with `name`, `source`, `use`, `never` and `removed` (absent when none did) |
+| `rules` | the [route rules](../guides/routing.md#route-rules) that applied when this route was chosen, each with `name`, `source`, `use`, `never`, `removed` and, when some were removed for want of knowing their sign-in, `unsure` (absent when none did) |
 | `reason` | one line explaining the pick |
 | `cross_family_review` | for a review, whether the reviewer is from a different model family than the work it reviews |
 | `specialist_domain` | set for a specialist model, for example `security` |

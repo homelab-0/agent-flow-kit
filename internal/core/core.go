@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -171,9 +172,48 @@ func (c *Core) InstalledRoutable() []string {
 type state struct {
 	r        *router.Router
 	settings Settings
-	// root is the folder route rules are matched against (the git root
-	// of where the task runs), and home the home directory for "~".
-	root, home string
+	// roots are the folders route rules are matched against: the git
+	// root of where the task runs, by each path it is known by, and the
+	// project's when --repo names another. home is the home directory
+	// for "~".
+	roots []string
+	home  string
+
+	// held keeps the answer for each path pattern asked about: one
+	// routing question asks about the same rules several times, and a
+	// pattern with wildcards is looked up on disk.
+	heldMu sync.Mutex
+	held   map[string]config.Match
+}
+
+// lookup is how a path pattern fares here, looked up once.
+func (st *state) lookup(pattern string) config.Match {
+	st.heldMu.Lock()
+	defer st.heldMu.Unlock()
+	m, asked := st.held[pattern]
+	if !asked {
+		m = config.LookupAny(pattern, st.roots, st.home)
+		if st.held == nil {
+			st.held = map[string]config.Match{}
+		}
+		st.held[pattern] = m
+	}
+	return m
+}
+
+// applies reports whether a rule's conditions hold for a kind of task
+// here.
+func (st *state) applies(ru config.Rule, task string) bool {
+	return ru.AppliesWhere(task, func(pattern string) bool { return st.lookup(pattern) != config.NoMatch })
+}
+
+// appliesNote says when a rule that applies here does so only because
+// there was more under its repo pattern than AFK looks through.
+func (st *state) appliesNote(ru config.Rule) string {
+	if !ru.Project && ru.Repo != "" && st.lookup(ru.Repo) == config.TakenToMatch {
+		return config.TakenToMatchNote
+	}
+	return ""
 }
 
 // rulesFor are the route rules whose conditions hold for a kind of task
@@ -181,7 +221,7 @@ type state struct {
 func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
 	for _, ru := range st.settings.Rules {
-		if ru.Does() && ru.Applies(task, st.root, st.home) {
+		if ru.Does() && st.applies(ru, task) {
 			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Use: ru.Use, Never: ru.Never})
 		}
 	}
@@ -193,16 +233,22 @@ func (st *state) rulesFor(task string) []router.Rule {
 // many usable routes it removed.
 func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.RuleInfo {
 	var out []engine.RuleInfo
+	// effects are in the order rulesFor gave the rules to the router, so
+	// the nth rule that applies is the nth effect: two project files can
+	// each have a rule of the same name.
+	nth := 0
 	for _, ru := range st.settings.Rules {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
-			Applies: ru.Does() && ru.Applies(task, st.root, st.home)}
+			Applies: ru.Does() && st.applies(ru, task)}
 		if ru.Project {
 			info.Source = "project"
 		}
-		for _, e := range effects {
-			if info.Applies && e.Name == info.Name && e.Source == info.Source {
-				info.Removed = e.Removed
+		if info.Applies {
+			info.Note = st.appliesNote(ru)
+			if nth < len(effects) && effects[nth].Name == info.Name && effects[nth].Source == info.Source {
+				info.Removed, info.Unsure = effects[nth].Removed, effects[nth].Unsure
 			}
+			nth++
 		}
 		out = append(out, info)
 	}
@@ -227,7 +273,35 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
 	}
-	return &state{r: r, settings: s, root: config.RuleRoot(repo), home: c.Home}, nil
+	// The CLI starts in the working directory whatever --repo says, so
+	// the rules for that folder hold as well: its path rules, and its own
+	// project's rules. --repo can add rules, never take one away.
+	roots := config.RuleRoots(repo)
+	if here := c.cwd(); !config.SameDir(here, repo) {
+		for _, root := range config.RuleRoots(here) {
+			if !slices.Contains(roots, root) {
+				roots = append(roots, root)
+			}
+		}
+		// The folders may share files (two folders of one repository):
+		// a rule both read is one rule.
+		mine := config.LoadRepo(here)
+		for i, ru := range mine.Rules {
+			dup := false
+			for _, have := range s.Rules {
+				dup = dup || (have.Project && have.Name == ru.Name && (have.File == mine.RuleFiles[i] || config.SameFile(have.File, mine.RuleFiles[i])))
+			}
+			if !dup {
+				s.Rules = append(s.Rules, config.Rule{RouteRule: ru, Project: true, File: mine.RuleFiles[i]})
+			}
+		}
+		for _, w := range mine.Warnings {
+			if !slices.Contains(s.Warnings, w) {
+				s.Warnings = append(s.Warnings, w)
+			}
+		}
+	}
+	return &state{r: r, settings: s, roots: roots, home: c.Home}, nil
 }
 
 // probeEnv is what the pool probe reads, for these settings.
@@ -543,7 +617,9 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 			return nil, &PlanRunsError{Harness: pinH}
 		}
 		// A rule holds for a route pinned by hand too.
-		if name := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); name != "" {
+		if name, unsure := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); unsure {
+			return nil, &NoRouteError{fmt.Sprintf("AFK can't tell which plan or price %s / %s runs on, so the rule %q stops it for this task here; AFK never sets a rule aside (afk rules lists them)", pinH, pinM, name)}
+		} else if name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
 		}
 		d.choice = map[string]any{

@@ -43,7 +43,7 @@ A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `rules
 | `--harness <cli>` | only this CLI: `claude`, `codex`, `opencode`, `grok`, `agy`, `pi` |
 | `--model <id>` | this model; without `--harness`, the CLI that serves it is looked up |
 | `--effort <level>` | `low`, `medium` or `high` |
-| `--repo <dir>` | the project whose `.afk/config.json` applies (default: the current directory); the CLI still starts in the current directory |
+| `--repo <dir>` | the project whose `.afk/config.json` applies (default: the current directory); the CLI still starts in the current directory, so the [route rules](../guides/routing.md#route-rules) of that directory hold as well |
 | `--explain`, `--dry-run` | show the decision; start nothing |
 | `--json` | machine-readable output for `--explain` and `-p` |
 | `--mode <mode>` | the [permission mode](../guides/permissions.md): `read-only`, `ask`, `edits`, `auto` or `yolo` |
@@ -83,13 +83,13 @@ What it does depends on how AFK was installed: an afk from the [install script](
 |---|---|
 | `afk rules [--json]` | lists your rules, then the ones the project you are in adds. `--json` prints `{"rules": [...]}`, each with `name`, `task`, `repo`, `use`, `never` and `project: true` for a project's |
 | `afk rules add <name> [--task <kinds>] [--repo <pattern>] [--use <who>] [--never <who>]` | adds a rule to config.toml. It needs `--use` or `--never`. Put the name in quotes when it has spaces |
-| `afk rules set <name> [--name <new name>] [--task ...] [--repo ...] [--use ...] [--never ...]` | changes the parts you name. An empty value (`--repo ""`) takes that part out |
-| `afk rules remove <name>` | takes a rule out of config.toml |
+| `afk rules set <name> [--name <new name>] [--task ...] [--repo ...] [--use ...] [--never ...]` | changes the parts you name in one write: when any of them is refused, none is saved. An empty value (`--repo ""`) takes that part out |
+| `afk rules remove <name>` | takes a rule out of config.toml, with the comment lines right above it. Everything after the rule stays |
 | `afk rules test [--task <kind>] [--repo <dir>] [--json] <prompt>` | shows which rules apply to the task, how many routes each removes, and the route that is left. It starts nothing |
 
 `--task`, `--use` and `--never` take lists separated by commas. `<who>` is a CLI, a pool id or one of `plan`, `free`, `local`, `gateway`, `metered`. A name AFK doesn't know here is saved with a note on stderr, because it matches no route.
 
-`add`, `set` and `remove` change only config.toml, keeping its comments and order. A project's rules live in its `.afk/config.json` and are the project's to change. Exit status: 0 done, 1 the rule couldn't be saved or isn't there, 2 a usage error; `test` exits 4 when the rules leave no route, and names the rule.
+`add`, `set` and `remove` change only config.toml, keeping its comments and order. A rule written as an inline list (`rule = [{ ... }]`) is listed, and `set` and `remove` say to change it with `afk config edit`. A project's rules live in its `.afk/config.json` and are the project's to change. Exit status: 0 done, 1 the rule couldn't be saved or isn't there, 2 a usage error; `test` exits 4 when the rules leave no route, and names the rule.
 
 ## `afk instructions`
 

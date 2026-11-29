@@ -626,7 +626,7 @@ func (r *Router) Select(in Input) Route {
 		}
 		// The rules come last, so what a rule is said to have removed is
 		// only ever a route that was usable without it.
-		if !tally.allows(subjectOf(c, cclass, isFree)) {
+		if !tally.allows(r.subjectFor(c, probe)) {
 			continue
 		}
 

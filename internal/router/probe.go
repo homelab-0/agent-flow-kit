@@ -117,7 +117,10 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	go func() { defer wg.Done(); codexQ = probeCodexQuota(e) }()
 	go func() {
 		defer wg.Done()
-		if e.CodexLoginMode != nil && nonEmpty(codexAuthPath(e)) {
+		// Codex is asked when it has a login file, and also when it is
+		// installed without one: it can keep its login in the system's
+		// keyring, and then only Codex can say how it is signed in.
+		if e.CodexLoginMode != nil && (nonEmpty(codexAuthPath(e)) || (e.Installed != nil && e.Installed("codex"))) {
 			codexMode = e.CodexLoginMode(ctx)
 		}
 	}()
@@ -581,7 +584,7 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	if !signedOut["claude"] && (exists(claudeCredsPath(e)) || isDir(claudeDir(e))) {
 		add("anthropic-max", "claude")
 	}
-	if !signedOut["codex"] && nonEmpty(codexAuthPath(e)) {
+	if !signedOut["codex"] && (nonEmpty(codexAuthPath(e)) || codexMode != "") {
 		// Three answers: the plan, an API key, or Codex couldn't say (slow,
 		// missing or unfamiliar output). The last binds Codex to neither:
 		// its sessions are counted against no pool and its plan pool shows

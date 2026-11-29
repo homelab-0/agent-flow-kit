@@ -34,6 +34,35 @@ func TestTheCardNamesTheRulesThatApplied(t *testing.T) {
 	}
 }
 
+// Why says when a rule removed a route only because AFK couldn't tell
+// which sign-in it runs on, with or without a note, and in a narrow
+// window the reason takes more rows and isn't cut.
+func TestWhySaysWhatARuleCouldNotTell(t *testing.T) {
+	c := fixtureCard(t, -1)
+	c.Rules = []engine.RuleInfo{{Name: "paid plans only", Source: "config", Use: []string{"plan"}, Applies: true, Removed: 3, Unsure: 1}}
+	squash := func(w int) string {
+		// The text of the box's rows, without the frame or the breaks
+		// between rows.
+		var words []string
+		for _, l := range strings.Split(ansi.Strip(join(NewTheme(true).WhyLines(c, w))), "\n") {
+			words = append(words, strings.Fields(strings.Trim(l, "│ "))...)
+		}
+		return strings.Join(words, " ")
+	}
+	for _, w := range []int{80, 40} {
+		if got := squash(w); !strings.Contains(got, "removed 3 routes") || !strings.Contains(got, "1 of them because AFK can't tell which sign-in they run on") {
+			t.Errorf("width %d: Why doesn't say one route was unplaced:\n%s", w, got)
+		}
+	}
+	c.Rules[0].Removed, c.Rules[0].Unsure, c.Rules[0].Note = 1, 1, "taken to apply: too many folders"
+	for _, w := range []int{80, 40} {
+		got := squash(w)
+		if !strings.Contains(got, "because AFK can't tell which sign-in it runs on") || !strings.Contains(got, "taken to apply, not checked in full (afk rules test)") {
+			t.Errorf("width %d:\n%s", w, got)
+		}
+	}
+}
+
 // A rule's rows in the Config tab sit in their own group, the rule's name
 // first and its parts under it.
 func TestRuleRowsInTheConfigTab(t *testing.T) {
