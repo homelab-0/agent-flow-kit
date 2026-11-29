@@ -46,8 +46,8 @@ removes them.
 The runs are kept by a small supervisor process that afk bg starts when
 none is running and that ends when there is nothing left to do. Closing
 AFK, or the terminal, doesn't stop them. They start at once, all of them,
-with the environment of the afk bg that started the supervisor. A run may
-go on for two hours.
+with the environment of the afk command that started the supervisor. A
+run may go on for two hours.
 Each one fires the run.start and run.end hooks.
 
 The prompt and the answer are kept in a private file under
@@ -466,11 +466,18 @@ func bgOneCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk bg %s: %v\n", sub, err)
 		return 1
 	}
+	// Marked running, but shown as failed: lost with its supervisor.
+	lost := j.Status == bg.Running
 	j = bg.Shown(dir, j)
+	lost = lost && j.Status != bg.Running
 	if sub == "remove" {
 		if err := bg.Remove(dir, id); err != nil {
 			fmt.Fprintln(stderr, "afk bg remove:", err)
 			return 1
+		}
+		if lost {
+			// No supervisor will put it away now.
+			j = abandonBG(func(string, ...any) {})(j)
 		}
 		fmt.Fprintf(stdout, "Forgot %s.", id)
 		if j.Branch != "" {
@@ -528,12 +535,17 @@ func unreserveBG(id string) {
 	}
 }
 
-// abandonBG puts away a job that didn't run to its end: its worktree is
-// settled (kept when it holds changes) and its unused record removed.
+// abandonBG puts away a job that didn't run to its end, and removes its
+// unused record. A job that never started has its worktree settled. One
+// that did keeps its worktree as it is: its CLI may outlive a supervisor
+// that was killed, and still be working in it. afk runs discard removes
+// it once you know.
 func abandonBG(logf func(string, ...any)) bg.Abandoner {
 	return func(j bg.Job) bg.Job {
 		root := worktreeRoot()
-		if t, err := worktree.Load(root, j.ID); err == nil {
+		if t, err := worktree.Load(root, j.ID); err == nil && j.Started != "" {
+			j.Branch = t.Branch
+		} else if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			kept, files, err := worktree.Settle(ctx, root, &t)
 			cancel()

@@ -146,7 +146,7 @@ func TestARunLeftByADeadSupervisorIsFailed(t *testing.T) {
 	if err := Remove(dir, "r-1"); err != nil {
 		t.Errorf("a lost run can't be removed: %v", err)
 	}
-	if err := Save(dir, Job{ID: "r-2", Status: Running, PID: 1, Created: Stamp(time.Now())}); err != nil {
+	if err := Save(dir, Job{ID: "r-2", Status: Running, PID: os.Getpid(), Supervisor: "gone", Created: Stamp(time.Now())}); err != nil {
 		t.Fatal(err)
 	}
 	abandoned := ""
