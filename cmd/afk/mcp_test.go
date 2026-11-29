@@ -179,6 +179,18 @@ func TestMCPAddCommand(t *testing.T) {
 	if _, code := mcpRun(d, "add", "lonely"); code != 1 {
 		t.Errorf("a name alone: %d", code)
 	}
+	for _, bad := range [][]string{
+		{"q", "https://x.example/mcp?token=ghp_secret"}, // a key in the query string
+		{"u", "echo", "bad\xffutf"},                     // not UTF-8
+		{"hh", "--help"},                                // help, not a command
+	} {
+		if out, code := mcpRun(d, append([]string{"add"}, bad...)...); code != 1 {
+			t.Errorf("%q was accepted: %d %s", bad, code, out)
+		}
+	}
+	if out, code := mcpRun(d, "add", "--help"); code != 0 || !strings.Contains(out, "afk mcp add") {
+		t.Errorf("help: %d %s", code, out)
+	}
 	got, err := mcp.Load(d.env.Config, d.env.Gateways)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%d servers, %v", len(got), err)
@@ -191,7 +203,36 @@ func TestMCPAddCommand(t *testing.T) {
 		t.Errorf("pw: %+v", pw)
 	}
 	raw, _ := os.ReadFile(d.env.Config)
-	if strings.Contains(string(raw), "ghp_secret123") {
+	if strings.Contains(string(raw), "ghp_secret") {
 		t.Error("the refused token reached mcp.toml")
+	}
+}
+
+// A symlinked mcp.toml (dotfiles) stays a link, with its own mode.
+func TestMCPAddKeepsSymlink(t *testing.T) {
+	d, home := testMCP(t, "")
+	real := filepath.Join(home, "dotfiles", "mcp.toml")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(d.env.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, d.env.Config); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := mcpRun(d, "add", "docs", "https://docs.example/mcp"); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	if fi, err := os.Lstat(d.env.Config); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("mcp.toml is no longer a symlink")
+	}
+	fi, _ := os.Stat(real)
+	raw, _ := os.ReadFile(real)
+	if fi.Mode().Perm() != 0o600 || !strings.Contains(string(raw), "docs.example") {
+		t.Errorf("mode %v:\n%s", fi.Mode().Perm(), raw)
 	}
 }

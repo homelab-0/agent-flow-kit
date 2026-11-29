@@ -77,7 +77,7 @@ afk mcp add playwright npx -y @playwright/mcp@latest
 afk mcp add tools via:work
 ```
 
-The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. Then `afk mcp sync` writes the server into your CLIs. Type the variable's name, never the token: AFK refuses a token, but your shell has already saved the line in its history.
+The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. AFK refuses a token after an address, a password in it and a query string (it may hold a key). It can't tell a token passed to a command as an argument, so give a command its secrets with `env` in `mcp.toml` instead. Either way, type the variable's name, never the token: your shell saves the line in its history. Then `afk mcp sync` writes the server into your CLIs.
 
 ### Loading the token
 
@@ -155,7 +155,7 @@ A box under the list shows the selected server: its URL or command, the variable
 | `playwright npx @playwright/mcp@latest` | a command AFK's CLIs run |
 | `tools via:work` | a server reached through your `[gateway.work]` |
 
-The line is checked against the whole of `mcp.toml` before anything is written. A token itself, a password in the address, a name already in use or a gateway you don't have is refused and the file is left alone. Then `s` adds the server to your CLIs and `t` tests it.
+The line is checked against the whole of `mcp.toml` before anything is written. A token itself, a password or query string in the address, a name already in use or a gateway you don't have is refused and the file is left alone. Then `s` adds the server to your CLIs and `t` tests it.
 
 `↑` `↓` pick a server and `←` `→` a CLI. `space` turns it on or off for that CLI, `s` syncs, `t` tests the server, `↵` connects and lists its tools with their descriptions (`↑` `↓` scroll, `esc` goes back; it counts as a test), and `e` opens `mcp.toml` in your editor. When an entry has drifted, a box names it: `k` keeps the CLI's entry and `c` restores AFK's.
 

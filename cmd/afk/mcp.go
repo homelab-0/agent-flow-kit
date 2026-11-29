@@ -14,11 +14,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 const mcpHelp = `Usage: afk mcp [status] [--json]
@@ -157,7 +159,9 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	if sub == "add" {
 		// Everything after the name is the server's: a command's own
 		// flags (npx -y ...) are not afk's.
-		if len(argv) == 1 && (argv[0] == "-h" || argv[0] == "--help") {
+		// Help is asked for in the name's place; after the name, a -h
+		// belongs to the server's command.
+		if len(argv) > 0 && (argv[0] == "-h" || argv[0] == "--help") {
 			fmt.Fprint(stdout, mcpHelp)
 			return 0
 		}
@@ -598,6 +602,16 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	if !mcp.ValidName(name) {
 		return "", fmt.Errorf("the name %q must be lowercase letters, digits, - and _", name)
 	}
+	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "--help") {
+		return "", errors.New("after the name comes the server's address, command or via:<gateway>")
+	}
+	for _, a := range rest {
+		// TOML holds only UTF-8: a stray byte would be read back as
+		// another character, so the server would get a different argument.
+		if !utf8.ValidString(a) {
+			return "", fmt.Errorf("%q is not valid UTF-8", a)
+		}
+	}
 	q := func(s string) string { return strconv.Quote(s) }
 	var b strings.Builder
 	b.WriteString("\n[[server]]\nname = " + q(name) + "\n")
@@ -615,6 +629,10 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		if u.User != nil {
 			return "", errors.New("leave the password out of the address; name the variable holding the token after it (env:NAME)")
 		}
+		if u.RawQuery != "" || u.Fragment != "" {
+			// A query string often holds a key, and mcp.toml must not.
+			return "", errors.New("leave the query string out of the address (it may hold a key); name the variable holding the token after it (env:NAME)")
+		}
 		b.WriteString("url = " + q(rest[0]) + "\n")
 		switch {
 		case len(rest) == 1:
@@ -630,7 +648,26 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		}
 		b.WriteString("command = [" + strings.Join(parts, ", ") + "]\n")
 	}
-	old, err := os.ReadFile(d.env.Config)
+	if err := os.MkdirAll(filepath.Dir(d.env.Config), 0o755); err != nil {
+		return "", err
+	}
+	// The same lock mcp.AddToConfig takes, so two adds at once (the tab
+	// and afk mcp add) can't each write over the other's server.
+	l, err := statefile.Acquire(d.env.Config+".lock", 10*time.Second, 5*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer l.Release()
+	// A symlinked mcp.toml (dotfiles) is written through, not replaced.
+	dest := d.env.Config
+	if r, err := filepath.EvalSymlinks(dest); err == nil {
+		dest = r
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(dest); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	old, err := os.ReadFile(dest)
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
@@ -647,10 +684,7 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	doc := append(bytes.TrimRight(old, "\n"), '\n')
 	doc = append(doc, b.String()...)
 	// Check the whole file as it would be, in a scratch copy beside it.
-	if err := os.MkdirAll(filepath.Dir(d.env.Config), 0o755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(d.env.Config), ".mcp-*.toml")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".mcp-*.toml")
 	if err != nil {
 		return "", err
 	}
@@ -666,10 +700,10 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		// The message names the scratch file; say it about mcp.toml.
 		return "", errors.New(strings.ReplaceAll(err.Error(), tmp.Name(), "mcp.toml"))
 	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return "", err
 	}
-	return name, os.Rename(tmp.Name(), d.env.Config)
+	return name, os.Rename(tmp.Name(), dest)
 }
 
 // testMCPServer lists a server's tools and records the result as its last
