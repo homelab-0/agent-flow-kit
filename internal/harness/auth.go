@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,11 +34,7 @@ const (
 func claudeAuth(e Env) (AuthState, string) {
 	// Claude Code reads its login from CLAUDE_CONFIG_DIR when that is set,
 	// and from ~/.claude otherwise. Only the selected directory counts.
-	path := e.home(".claude", ".credentials.json")
-	if dir := e.getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		path = filepath.Join(dir, ".credentials.json")
-	}
-	st, why := fileState(path, "Claude ")
+	st, why := fileState(claudeLoginFile(e), "Claude ")
 	if st == AuthSignedOut && e.OS == "darwin" {
 		// On macOS Claude Code keeps its login in the Keychain, which
 		// AFK does not read.
@@ -47,11 +44,50 @@ func claudeAuth(e Env) (AuthState, string) {
 }
 
 func codexAuth(e Env) (AuthState, string) {
+	return fileState(codexLoginFile(e), "Codex ")
+}
+
+// claudeLoginFile and codexLoginFile are where the two CLIs keep their
+// login. AFK looks at the file's size and time, never inside it.
+func claudeLoginFile(e Env) string {
+	if dir := e.getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, ".credentials.json")
+	}
+	return e.home(".claude", ".credentials.json")
+}
+
+func codexLoginFile(e Env) string {
 	home := e.getenv("CODEX_HOME")
 	if home == "" {
 		home = e.home(".codex")
 	}
-	return fileState(filepath.Join(home, "auth.json"), "Codex ")
+	return filepath.Join(home, "auth.json")
+}
+
+// LoginMark says which login a CLI is looking at, as far as that shows
+// without opening anything: for Claude Code and Codex the login file's
+// path, size and time; for another CLI what its login check finds. Two
+// marks that differ mean an answer about the one sign-in says nothing
+// about the other: another config directory, or a login written since.
+func LoginMark(e Env, a Adapter) string {
+	var path string
+	switch a.Manifest.Name {
+	case "claude":
+		path = claudeLoginFile(e)
+	case "codex":
+		path = codexLoginFile(e)
+	default:
+		if a.auth == nil {
+			return ""
+		}
+		st, _ := a.auth(e)
+		return string(st)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return path + "|none"
+	}
+	return path + "|" + strconv.FormatInt(fi.Size(), 10) + "|" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
 }
 
 // fileState: signed in when the login file exists and is bigger than an
@@ -156,13 +192,21 @@ func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (s
 // tell. Only those words are looked for; the rest of the answer is dropped
 // without being kept or printed.
 func CodexLoginMode(ctx context.Context, e Env) string {
+	mode, _ := CodexLogin(ctx, e)
+	return mode
+}
+
+// CodexLogin is CodexLoginMode, and whether Codex answered: the command
+// started, came back by itself in time, and said something AFK can read.
+// "Not logged in" names neither kind of sign-in and is still an answer.
+func CodexLogin(ctx context.Context, e Env) (mode string, answered bool) {
 	a, ok := Lookup("codex")
 	if !ok {
-		return ""
+		return "", false
 	}
 	bin := Locate(e, a)
 	if bin == "" {
-		return ""
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -170,22 +214,37 @@ func CodexLoginMode(ctx context.Context, e Env) string {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
-	_ = cmd.Run()
-	mode := ClassifyCodexLogin(out.String())
+	err := cmd.Run()
+	mode, known := classifyCodexLogin(out.String())
 	out.Reset()
-	return mode
+	// Codex exits non-zero when it is signed out, which is an answer. A
+	// command that couldn't start, was stopped by a signal (its exit code
+	// is -1 then) or ran out of time gave none, and neither did one that
+	// printed something AFK can't read as any of the three.
+	var exit *exec.ExitError
+	exited := err == nil || (errors.As(err, &exit) && exit.ExitCode() > 0)
+	answered = ctx.Err() == nil && exited && known
+	return mode, answered
 }
 
 // ClassifyCodexLogin reads `codex login status` output.
 func ClassifyCodexLogin(s string) string {
+	mode, _ := classifyCodexLogin(s)
+	return mode
+}
+
+// classifyCodexLogin is ClassifyCodexLogin, and whether the output said
+// one of the things Codex is known to say: signed out, an API key, or
+// ChatGPT.
+func classifyCodexLogin(s string) (mode string, known bool) {
 	l := strings.ToLower(s)
 	switch {
 	case strings.Contains(l, "not logged in"):
-		return ""
+		return "", true
 	case strings.Contains(l, "api key"):
-		return "apikey"
+		return "apikey", true
 	case strings.Contains(l, "chatgpt"):
-		return "chatgpt"
+		return "chatgpt", true
 	}
-	return ""
+	return "", false
 }

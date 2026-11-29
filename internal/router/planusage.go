@@ -30,9 +30,14 @@ type PlanUsage struct {
 	// or "" when Claude didn't name it.
 	Window string `json:"window,omitempty"`
 	// ResetsAt is when the fullest window resets (unix seconds), 0 unknown.
-	ResetsAt int64  `json:"resets_at_epoch,omitempty"`
-	Observed int64  `json:"observed_epoch"`
-	Source   string `json:"source"`
+	ResetsAt int64 `json:"resets_at_epoch,omitempty"`
+	// FiveHourResetsAt and SevenDayResetsAt are when those two windows
+	// reset, so each figure is dropped at its own reset and not kept for
+	// as long as the fullest window lasts.
+	FiveHourResetsAt int64  `json:"five_hour_resets_at_epoch,omitempty"`
+	SevenDayResetsAt int64  `json:"seven_day_resets_at_epoch,omitempty"`
+	Observed         int64  `json:"observed_epoch"`
+	Source           string `json:"source"`
 }
 
 // UsagePath is where readings are kept.
@@ -90,11 +95,15 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 			pct = 100
 		}
 		r := math.Round(pct)
+		resets := int64(0)
+		if w.ResetsAt != nil {
+			resets = int64(*w.ResetsAt)
+		}
 		switch name {
 		case "five_hour":
-			u.FiveHourPct = &r
+			u.FiveHourPct, u.FiveHourResetsAt = &r, resets
 		case "seven_day":
-			u.SevenDayPct = &r
+			u.SevenDayPct, u.SevenDayResetsAt = &r, resets
 		}
 		if !found || pct > used {
 			used = pct
@@ -113,15 +122,18 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 		// now, and the other windows stand.
 		used, found = 100, true
 		full := 100.0
-		switch last.Info.RateLimitType {
-		case "five_hour":
-			u.FiveHourPct = &full
-		case "seven_day":
-			u.SevenDayPct = &full
-		}
 		u.Window = windowName(last.Info.RateLimitType)
+		u.ResetsAt = 0
 		if last.Info.ResetsAt != nil {
 			u.ResetsAt = int64(*last.Info.ResetsAt)
+		} else if w, ok := last.Info.UnifiedWindows[last.Info.RateLimitType]; ok && w.ResetsAt != nil {
+			u.ResetsAt = int64(*w.ResetsAt)
+		}
+		switch last.Info.RateLimitType {
+		case "five_hour":
+			u.FiveHourPct, u.FiveHourResetsAt = &full, u.ResetsAt
+		case "seven_day":
+			u.SevenDayPct, u.SevenDayResetsAt = &full, u.ResetsAt
 		}
 	}
 	if !found {
@@ -190,10 +202,44 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	if !ok || u.Observed == 0 || now.Unix()-u.Observed > int64(UsageMaxAge/time.Second) || now.Unix() < u.Observed-300 {
 		return quota{}, false
 	}
+	// A window that has reset since the reading no longer has the figure
+	// the reading gave for it, whatever the other window is doing.
+	if u.FiveHourResetsAt != 0 && u.FiveHourResetsAt <= now.Unix() {
+		u.FiveHourPct, u.FiveHourResetsAt = nil, 0
+	}
+	if u.SevenDayResetsAt != 0 && u.SevenDayResetsAt <= now.Unix() {
+		u.SevenDayPct, u.SevenDayResetsAt = nil, 0
+	}
+	standIn := false
 	if u.ResetsAt != 0 && u.ResetsAt <= now.Unix() {
-		return quota{}, false
+		// The fullest window is over. A named window's own figure still
+		// stands when its reset is known and ahead: the fuller of those
+		// takes the main figure's place, and is marked as standing in.
+		// That holds whichever window was the fullest, a limit the CLI
+		// didn't name included.
+		was := u.Window
+		found := false
+		if was != "5h" && u.FiveHourPct != nil && u.FiveHourResetsAt != 0 {
+			u.UsedPct, u.Window, u.ResetsAt, found = *u.FiveHourPct, "5h", u.FiveHourResetsAt, true
+		}
+		if was != "weekly" && u.SevenDayPct != nil && u.SevenDayResetsAt != 0 && (!found || *u.SevenDayPct > u.UsedPct) {
+			u.UsedPct, u.Window, u.ResetsAt, found = *u.SevenDayPct, "weekly", u.SevenDayResetsAt, true
+		}
+		if !found {
+			return quota{}, false
+		}
+		// The window that reset has no figure any more.
+		switch was {
+		case "5h":
+			u.FiveHourPct, u.FiveHourResetsAt = nil, 0
+		case "weekly":
+			u.SevenDayPct, u.SevenDayResetsAt = nil, 0
+		}
+		standIn = true
 	}
 	q := quota{OK: true, Source: u.Source, UsedPct: u.UsedPct, FiveHourPct: u.FiveHourPct, SevenDayPct: u.SevenDayPct, Window: u.Window, FetchedEpochRaw: u.Observed}
+	q.FiveHourResetsEpoch, q.SevenDayResetsEpoch = epochOf(u.FiveHourResetsAt), epochOf(u.SevenDayResetsAt)
+	q.StandIn = standIn
 	if q.Source == "" {
 		q.Source = "plan_usage"
 	}

@@ -169,7 +169,7 @@ Inference engines on this machine; see [local models](../guides/local-models.md)
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `auto` | bool | `true` | AFK asks each installed CLI for its plan, models and usage, and asks again once the answer is five minutes old. `false` keeps the last answer until you run `afk harness scan` (or press refresh on the Harnesses tab), or until the CLI's binary changes |
+| `auto` | bool | `true` | AFK asks each installed CLI for its plan, models and usage, and asks again once the answer is five minutes old. It asks each CLI's status command whether it is signed in whenever it starts. `false` keeps the last answers, the one about being signed in too, until you run `afk harness scan` (or press refresh on the Harnesses tab), sign in with `afk harness login`, the CLI's binary changes, or (for Claude Code and Codex) the CLI's login file changes or another config directory is in use |
 
 ### `[alerts]`
 
@@ -177,10 +177,10 @@ When AFK tells you about a plan's limits. See [limit alerts](../guides/pools.md#
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `at` | list of whole numbers | `[80, 95]` | percent of a window used at which to alert, from 1 to 100, five at most. `[]` turns these alerts off (`afk config set alerts.at off`) |
+| `at` | list of whole numbers | `[80, 95]` | percent of a window used at which to alert, from 1 to 100, five at most. `[]` turns these alerts off (`afk config set alerts.at off`), and with them the one raised when a run on a plan has just failed with a rate-limit or quota error |
 | `pace` | bool | `true` | alert when a window is heading to run out before it resets, at the rate so far |
 | `unused` | whole number | `25` | alert when a window resets within `unused_within` with at least this percent projected unused. `0` turns it off |
-| `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span such as `6h`, `90m` or `1d`, up to `7d`. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
+| `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span of whole minutes such as `6h`, `90m` or `1d`, from `1m` up to `7d`. `afk config set` and the Config tab take nothing else; a shorter or uneven span already in the file (`90s`) still loads and counts as the next whole minute. Never more than the last quarter of the window, so a 5-hour window counts as about to reset in its last 75 minutes at most. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
 | `desktop` | bool | `false` | also send each alert as a desktop notification (`notify-send` on Linux, `osascript` on macOS) |
 
 ### `[instructions]`
@@ -404,6 +404,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.config/afk/state/runs/<id>.json` | [run records](../guides/runs.md) |
 | `~/.config/afk/pool-signals.json` | [failure signals](../guides/pools.md#failure-signals) |
 | `~/.config/afk/state/accounts.json` | what each CLI last reported about this account (plan name, model names, usage figures; never a login), reused for five minutes; `AFK_ACCOUNTS_FILE` names another file |
+| `~/.config/afk/state/signin.json` | what each CLI's status command last said about being signed in (yes or no, and for Codex whether it is on its plan or an API key; never a login), with the path, size and time of the login file it was about, which is how AFK knows the answer is for another login. The [status line](../guides/pools.md#in-your-status-bar) and `afk pools check` reuse it for five minutes, and everything does while `discovery.auto` is off. `afk harness scan` and `afk harness login` clear it; `AFK_SIGNIN_FILE` names another file |
 | `~/.config/afk/state/plan-usage.json` | the last plan usage a CLI reported in AFK's own runs (Claude's `rate_limit_event`), see [how usage is measured](../guides/pools.md#how-usage-is-measured); `AFK_PLAN_USAGE_FILE` names another file |
 | `~/.config/afk/harness-bin-cache.json` | which CLIs answered `--version`, five minutes |
 | `~/.config/afk/benchmarks.json` | the [synced benchmark catalog](benchmark-catalog.md#refreshing-it), used when present and current; `.sync-attempt` beside it marks the last attempt |

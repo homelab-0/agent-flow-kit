@@ -75,8 +75,13 @@ type Options struct {
 	// session.follow can be switched there.
 	Follows func() bool
 	// Alerts, when set, is asked for the limit alerts to show each time
-	// pool usage is read: the ones not shown here before.
-	Alerts func(*engine.Pools) []string
+	// pool usage is read: the ones not shown here before. shown, when
+	// not nil, is called with the lines that were on a screen that draws
+	// them, once they were (more than once when a window too short for
+	// all of them shows the rest later), and never for a line that
+	// wasn't (with --yes nothing is drawn), so an alert nobody saw is
+	// still new the next time.
+	Alerts func(*engine.Pools) (lines []string, shown func(drawn []string))
 	// Panel is the control panel's data; nil leaves the tabs out.
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
@@ -159,6 +164,7 @@ type (
 	poolsMsg struct {
 		p      *engine.Pools
 		alerts []string
+		shown  func(drawn []string)
 	}
 	planMsg struct {
 		plan *engine.LaunchPlan
@@ -195,7 +201,14 @@ type Model struct {
 	notice    string
 	// alerts are the limit alerts to show under the composer and the
 	// route card: they stay until the next prompt is sent.
-	alerts   []string
+	alerts []string
+	// unshown are the looks at pool usage whose alerts haven't been on
+	// screen long enough to count as shown. ackWait is the alerts a wait
+	// is under way for (nil for none), and ackGen tells that wait's
+	// message from an older one's.
+	unshown  []alertBatch
+	ackWait  []string
+	ackGen   int
 	errText  string
 	nextBest int
 	input    textinput.Model
@@ -305,7 +318,7 @@ func (m *Model) poolsCmd() tea.Cmd {
 		}
 		msg := poolsMsg{p: p}
 		if alerts != nil {
-			msg.alerts = alerts(p)
+			msg.alerts, msg.shown = alerts(p)
 		}
 		return msg
 	}
@@ -372,6 +385,132 @@ func (m *Model) finish(d Decision) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	mod, cmd := m.update(msg)
+	if ack := m.ackAlerts(); ack != nil {
+		return mod, tea.Batch(cmd, ack)
+	}
+	return mod, cmd
+}
+
+// alertBatch is the alerts one look at pool usage brought that haven't
+// been reported as shown, and what to call with the ones that were.
+type alertBatch struct {
+	lines []string
+	shown func(drawn []string)
+}
+
+// ackAfter is how long alerts have to stay on a screen that draws them
+// before they count as shown. The terminal is drawn on a timer, many
+// times a second, and a frame that another replaces before the timer
+// fires is never drawn at all: a key pressed right as the alerts arrive
+// (? for the shortcuts) does that.
+var ackAfter = 250 * time.Millisecond
+
+// alertsDrawnMsg says the wait that began with gen is over.
+type alertsDrawnMsg struct{ gen int }
+
+// Where the alert rows begin under the composer and under the route card.
+const (
+	composeAlertIndent = "  "
+	cardAlertIndent    = " "
+)
+
+// alertsOnScreen is the alerts the screen that follows this update draws
+// whole: the composer and the route card draw them, as many as the
+// window has rows for.
+func (m *Model) alertsOnScreen() []string {
+	if m.panel != nil || (m.st != sCompose && m.st != sCard) {
+		return nil
+	}
+	indent := cardAlertIndent
+	if m.st == sCompose {
+		// The composer leaves the alert lines out while its shortcuts
+		// or the command menu are open.
+		if m.help || len(m.menuItems()) > 0 {
+			return nil
+		}
+		indent = composeAlertIndent
+	}
+	_, n := m.alertLines(indent)
+	return m.alerts[:n]
+}
+
+// split is a batch's alerts that are among those drawn, and the rest.
+func (b alertBatch) split(drawn []string) (on, rest []string) {
+	for _, l := range b.lines {
+		if slices.Contains(drawn, l) {
+			on = append(on, l)
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	return on, rest
+}
+
+// ackAlerts keeps the wait after which the alerts on screen count as
+// shown. It starts one when an alert nobody reported is drawn, starts it
+// over when what is drawn changes, and drops it when the alerts leave
+// the screen. With --yes nothing is drawn and nothing is ever reported.
+func (m *Model) ackAlerts() tea.Cmd {
+	on := m.alertsOnScreen()
+	due := false
+	for _, b := range m.unshown {
+		drawn, _ := b.split(on)
+		due = due || len(drawn) > 0
+	}
+	if !due {
+		if m.ackWait != nil {
+			m.ackWait = nil
+			m.ackGen++
+		}
+		return nil
+	}
+	if m.ackWait != nil && slices.Equal(m.ackWait, on) {
+		return nil
+	}
+	m.ackGen++
+	m.ackWait = slices.Clone(on)
+	gen := m.ackGen
+	return tea.Tick(ackAfter, func(time.Time) tea.Msg { return alertsDrawnMsg{gen} })
+}
+
+// alertsDrawn reports the alerts that were on screen for the whole wait.
+// The rest stay new: a window too short for all of a look's alerts
+// reports the ones it drew.
+func (m *Model) alertsDrawn(msg alertsDrawnMsg) tea.Cmd {
+	if msg.gen != m.ackGen || m.ackWait == nil {
+		return nil
+	}
+	on := m.ackWait
+	m.ackWait = nil
+	var fns []func()
+	var rest []alertBatch
+	for _, b := range m.unshown {
+		drawn, left := b.split(on)
+		if len(drawn) > 0 {
+			shown := b.shown
+			fns = append(fns, func() { shown(drawn) })
+		}
+		if len(left) > 0 {
+			rest = append(rest, alertBatch{lines: left, shown: b.shown})
+		}
+	}
+	m.unshown = rest
+	if len(fns) == 0 {
+		return nil
+	}
+	return func() tea.Msg {
+		for _, f := range fns {
+			f()
+		}
+		return nil
+	}
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if drawn, ok := msg.(alertsDrawnMsg); ok {
+		return m, m.alertsDrawn(drawn)
+	}
 	if ws, ok := msg.(tea.WindowSizeMsg); ok {
 		m.height = ws.Height
 		if m.panel != nil {
@@ -426,6 +565,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !slices.Contains(m.alerts, a) {
 				m.alerts = append(m.alerts, a)
 			}
+		}
+		if msg.shown != nil && len(msg.alerts) > 0 {
+			m.unshown = append(m.unshown, alertBatch{lines: msg.alerts, shown: msg.shown})
 		}
 		return m, nil
 	case explainMsg:
@@ -766,9 +908,8 @@ func (m *Model) render() string {
 		return join(lines)
 	case sCard:
 		lines := m.cardBody(compact, true)
-		for _, a := range m.alerts {
-			lines = append(lines, fitLine(line{sg(t.Warn, " ▲ "+a)}, max(w, 1)))
-		}
+		rows, _ := m.alertLines(cardAlertIndent)
+		lines = append(lines, rows...)
 		if m.notice != "" {
 			lines = append(lines, fitLine(line{sg(t.Warn, " "+m.notice)}, max(w, 1)))
 		}

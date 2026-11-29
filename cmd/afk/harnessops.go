@@ -19,6 +19,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/selfupdate"
@@ -636,6 +637,12 @@ func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "afk harness login: %v\n", err)
 		return 127
+	}
+	// Whatever AFK had written down about who is signed in is out of
+	// date now. When that can't be dropped, say so: a kept "signed out"
+	// would go on being given.
+	if err := core.ForgetSignIns(o.env.Home, o.env.Getenv); err != nil {
+		fmt.Fprintf(stderr, "afk harness login: could not drop the sign-in answers AFK had kept (%v); run afk harness scan so the CLIs are asked again\n", err)
 	}
 	checked, ok := statusOf(context.Background(), o, a)
 	switch {

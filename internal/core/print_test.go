@@ -206,8 +206,13 @@ func TestNoPlanKeepsARunOffEverySignIn(t *testing.T) {
 	}
 	// In keeps the engine's stand-ins and moves it to another folder.
 	dir := t.TempDir()
-	if in := c.In(dir); in.Cwd != dir || in.Headless == nil || in.Home != c.Home {
+	if in := c.In(dir); in.Cwd != dir || in.Headless == nil || in.Home != c.Home || in.ReuseSignIn {
 		t.Errorf("In: %+v", in)
+	}
+	// A run that reuses sign-in answers still does from the other folder.
+	c.ReuseSignIn = true
+	if in := c.In(dir); !in.ReuseSignIn {
+		t.Error("In dropped ReuseSignIn, so the same run would start every status command again")
 	}
 }
 

@@ -131,7 +131,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	// CLI's own screen.
 	opt.RunHere = isCore
 	if isCore {
-		opt.Alerts = func(p *engine.Pools) []string { return tuiAlerts(context.Background(), c, p) }
+		opt.Alerts = func(p *engine.Pools) ([]string, func([]string)) { return tuiAlerts(context.Background(), c, p) }
 		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere

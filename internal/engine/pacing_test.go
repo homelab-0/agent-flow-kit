@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,5 +45,28 @@ func TestReadAgo(t *testing.T) {
 		if got := (Pool{ObservedAt: c.in}).ReadAgo(now); got != c.want {
 			t.Errorf("ReadAgo(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+}
+
+// A route card left open keeps the projection its probe made. Once the
+// time it names has passed, the line names none.
+func TestPaceTextNamesNoRunOutTimeThatHasPassed(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	out := now.Add(30 * time.Minute).Format(time.RFC3339)
+	pc := &Pacing{Window: "5h", ResetsAt: now.Add(3 * time.Hour).Format(time.RFC3339), ElapsedPct: 40, RunsOutAt: &out, RunsOut: true}
+	if got := PaceText(pc, now, time.UTC); got != "5h window runs out 12:30 at this rate, before it resets in 3h" {
+		t.Errorf("at 12:00: %q", got)
+	}
+	for _, later := range []time.Duration{30 * time.Minute, 40 * time.Minute} {
+		at := now.Add(later)
+		got := PaceText(pc, at, time.UTC)
+		if strings.Contains(got, "12:30") || !strings.Contains(got, "was heading to run out") {
+			t.Errorf("at %s: %q", at.Format("15:04"), got)
+		}
+	}
+	// The same when only the time was kept (a document from an older AFK).
+	pc.RunsOut = false
+	if got := PaceText(pc, now.Add(time.Hour), time.UTC); strings.Contains(got, "on pace") || strings.Contains(got, "12:30") {
+		t.Errorf("without runs_out: %q", got)
 	}
 }

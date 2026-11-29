@@ -219,7 +219,7 @@ func TestAnUnratedModelRanksBelowEveryRatedOne(t *testing.T) {
 	}
 }
 
-func TestOnlyExactWindowLengthsAreTheFiveHourAndWeeklyFigures(t *testing.T) {
+func TestOnlyTheirOwnLengthsAreTheFiveHourAndWeeklyFigures(t *testing.T) {
 	q, ok := accountQuota(HarnessState{Windows: []harness.Window{{Minutes: 60, UsedPct: 10}, {Minutes: 1440, UsedPct: 30}}}, "x", 0)
 	if !ok || q.FiveHourPct != nil || q.SevenDayPct != nil || q.UsedPct != 30 || q.Window != "other" {
 		t.Errorf("quota = %+v", q)

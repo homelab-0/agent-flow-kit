@@ -413,15 +413,15 @@ func TestComposerOpensTheLastSession(t *testing.T) {
 func TestComposerShowsNewLimitAlerts(t *testing.T) {
 	f := fixtures(t)
 	h := designHeader
-	asked := 0
+	asked, shown := 0, 0
 	m := New(f, Options{Width: 100, FPS: 30, Dark: true, Compose: true, Header: &h,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-		Alerts: func(p *engine.Pools) []string {
+		Alerts: func(p *engine.Pools) ([]string, func([]string)) {
 			asked++
 			if p == nil {
 				t.Error("asked about alerts without the pools")
 			}
-			return []string{"codex: 82% of the weekly window used, resets in 30h"}
+			return []string{"codex: 82% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 		}})
 	m.Init()
 	m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
@@ -430,7 +430,14 @@ func TestComposerShowsNewLimitAlerts(t *testing.T) {
 	if !ok || asked != 1 || len(msg.alerts) != 1 {
 		t.Fatalf("pools message %+v, asked %d", msg, asked)
 	}
-	m.Update(msg)
+	// The composer draws them, so they are reported as shown, once
+	// they have been on screen for a moment.
+	if _, cmd := m.Update(msg); cmd == nil || shown != 0 {
+		t.Fatalf("the composer drew the alert and waits for nothing (shown %d)", shown)
+	}
+	if settle(m); shown != 1 {
+		t.Fatalf("shown %d times", shown)
+	}
 	m.Update(msg) // the same alert twice is one line
 	view := ansi.Strip(m.View().Content)
 	if n := strings.Count(view, "▲ codex: 82% of the weekly window used, resets in 30h"); n != 1 {
@@ -440,5 +447,65 @@ func TestComposerShowsNewLimitAlerts(t *testing.T) {
 	typeText(m, "fix")
 	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "▲ codex: 82%") {
 		t.Errorf("typing dropped the alert:\n%s", view)
+	}
+}
+
+// With --yes the model goes from routing to launching and never draws an
+// alert, so it never says one was shown: the alert is still new for the
+// next screen that can show it.
+func TestYesNeverUsesUpAnAlert(t *testing.T) {
+	f := fixtures(t)
+	shown := 0
+	m := New(f, Options{Prompt: framePrompt, Yes: true, Width: 100, FPS: 30, Dark: true,
+		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
+		Alerts: func(*engine.Pools) ([]string, func([]string)) {
+			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
+		}})
+	m.Init()
+	run := func(cmd tea.Cmd) {
+		// Only the acknowledgement is run: the other commands start
+		// timers and the launch.
+		if cmd != nil && m.st != sLaunching {
+			cmd()
+		}
+	}
+	_, cmd := m.Update(m.poolsCmd()())
+	run(cmd)
+	_, cmd = m.Update(explainMsg{ex: f.ex})
+	if m.st != sLaunching {
+		t.Fatalf("state %v", m.st)
+	}
+	_ = cmd
+	if ack := m.ackAlerts(); ack != nil || shown != 0 {
+		t.Errorf("an alert no frame drew was reported as shown (%d)", shown)
+	}
+	// The same alert on the route card is drawn, and is reported.
+	m2 := New(f, Options{Prompt: framePrompt, Width: 100, FPS: 30, Dark: true,
+		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
+		Alerts: func(*engine.Pools) ([]string, func([]string)) {
+			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
+		}})
+	m2.Init()
+	shown = 0
+	// update is Update without the acknowledgement, which is looked at
+	// on its own here.
+	m2.update(m2.poolsCmd()())
+	if m2.st == sRouting && m2.ackAlerts() != nil {
+		t.Error("reported as shown while the routing line is all that is drawn")
+	}
+	m2.update(explainMsg{ex: f.ex})
+	if m2.st != sCard || len(m2.unshown) != 1 {
+		t.Fatalf("state %v, %d unreported", m2.st, len(m2.unshown))
+	}
+	if m2.ackAlerts() == nil || shown != 0 {
+		t.Fatalf("the route card draws the alert, and nothing waits to report it (shown %d)", shown)
+	}
+	ack := m2.alertsDrawn(alertsDrawnMsg{m2.ackGen})
+	if ack == nil {
+		t.Fatal("the route card drew the alert, and nothing reports it")
+	}
+	ack()
+	if shown != 1 || len(m2.unshown) != 0 || m2.ackAlerts() != nil {
+		t.Errorf("reported %d times, %d left", shown, len(m2.unshown))
 	}
 }
