@@ -1,0 +1,52 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+func TestSwitchEndsTheComposerWithTheCLI(t *testing.T) {
+	m := followModel(t, &Conversation{Harness: "claude", Label: "claude / opus", Turn: 3})
+	send(m, "/switch --summary codex")
+	if d := m.Decision(); d.Switch != "codex" || !d.SwitchSummary || d.RunHere {
+		t.Fatalf("%+v", d)
+	}
+	for _, tc := range []struct{ cmd, want string }{
+		{"/switch claude", "already with claude"},
+		{"/switch", "switch to which CLI?"},
+		{"/switch codex grok", "takes one CLI"},
+		{"/switch --fast codex", "--summary"},
+	} {
+		m := followModel(t, &Conversation{Harness: "claude", Label: "claude / opus", Turn: 3})
+		send(m, tc.cmd)
+		if d := m.Decision(); d.Switch != "" {
+			t.Errorf("%s: %+v", tc.cmd, d)
+		}
+		if s := ansi.Strip(m.Render()); !strings.Contains(s, tc.want) {
+			t.Errorf("%s:\n%s", tc.cmd, s)
+		}
+	}
+	m = followModel(t, nil)
+	send(m, "/switch codex")
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "no conversation to move") || m.Decision().Switch != "" {
+		t.Errorf("no conversation:\n%s", s)
+	}
+}
+
+func TestAWaitingHandoffIsShownAndNewDropsIt(t *testing.T) {
+	m := followModel(t, nil)
+	m.opt.Handoff = &Handoff{To: "codex", Path: "/tmp/note.md"}
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "handoff to codex") {
+		t.Errorf("handoff line:\n%s", s)
+	}
+	send(m, "/new")
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "handoff to codex dropped") || m.opt.Handoff != nil {
+		t.Errorf("after /new:\n%s", s)
+	}
+	send(m, "x")
+	if d := m.Decision(); !d.Fresh {
+		t.Errorf("%+v", d)
+	}
+}

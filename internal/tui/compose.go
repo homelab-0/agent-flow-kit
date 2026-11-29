@@ -245,6 +245,10 @@ func (m *Model) submit(here bool) tea.Cmd {
 			m.cin.Blur()
 			return m.finish(Decision{Open: true})
 		}
+		if m.switchTo != "" {
+			m.cin.Blur()
+			return m.finish(Decision{Cancelled: true})
+		}
 		// The command may have changed a pin or the conversation: route
 		// the preview again, so the lines under the input say where the
 		// next task goes now.
@@ -259,6 +263,39 @@ func (m *Model) submit(here bool) tea.Cmd {
 		return m.finish(Decision{RunHere: true})
 	}
 	return m.reroute()
+}
+
+// switchCmd is /switch [--summary] <cli>: move the open conversation to
+// another CLI with a handoff note. The composer ends, AFK writes and shows
+// the note, and the next task goes there after it.
+func (m *Model) switchCmd(arg string) string {
+	summary := false
+	var cli string
+	for _, w := range strings.Fields(arg) {
+		switch {
+		case w == "--summary":
+			summary = true
+		case strings.HasPrefix(w, "-"):
+			return "/switch [--summary] <cli>: --summary is the only flag"
+		case cli == "":
+			cli = w
+		default:
+			return "/switch takes one CLI: /switch <cli>"
+		}
+	}
+	cv := m.opt.Conversation
+	switch {
+	case !m.opt.RunHere:
+		return "/switch moves a conversation run here, and none is"
+	case cv == nil:
+		return "no conversation to move: /harness <cli> sends the next task there"
+	case cli == "":
+		return "switch to which CLI? /switch <cli>, with --summary to ask " + cv.Harness + " for a summary first"
+	case cli == cv.Harness:
+		return "the conversation is already with " + cli
+	}
+	m.switchTo, m.switchSummary = cli, summary
+	return ""
 }
 
 // command applies a slash command and returns a notice for an unknown one.
@@ -316,7 +353,14 @@ func (m *Model) command(text string) string {
 		}
 		m.openLast = true
 		return ""
+	case "switch":
+		return m.switchCmd(arg)
 	case "new":
+		if m.opt.Handoff != nil {
+			to := m.opt.Handoff.To
+			m.opt.Handoff, m.opt.Conversation, m.fresh = nil, nil, true
+			return "handoff to " + to + " dropped: the next task is routed afresh"
+		}
 		if m.opt.Conversation == nil {
 			return "no conversation to leave: the next task starts one"
 		}
@@ -375,7 +419,7 @@ func (m *Model) composeLines() []line {
 			{sg(t.Key, "  tab"), sg(t.Dim, " task kind: "+strings.Join(taskKinds, ", "))},
 			{sg(t.Key, "  /"), sg(t.Dim, " or "), sg(t.Key, "ctrl+p"), sg(t.Dim, " every command, with what it does  "), sg(t.Key, "/update"), sg(t.Dim, " the agent CLIs")},
 			{sg(t.Key, "  /harness /model /effort /prefer"), sg(t.Dim, " pin a choice  "), sg(t.Key, "/clear"), sg(t.Dim, " unpin")},
-			{sg(t.Key, "  /new"), sg(t.Dim, " a fresh conversation  "), sg(t.Key, "/route"), sg(t.Dim, " route the next task again")},
+			{sg(t.Key, "  /new"), sg(t.Dim, " a fresh conversation  "), sg(t.Key, "/route"), sg(t.Dim, " route the next task again  "), sg(t.Key, "/switch <cli>"), sg(t.Dim, " carry it on elsewhere")},
 			{sg(t.Key, "  2-8"), sg(t.Dim, " open a tab (on an empty input)")},
 			{sg(t.Key, "  esc"), sg(t.Dim, " clear the input  "), sg(t.Key, "ctrl+c"), sg(t.Dim, " twice, or "), sg(t.Key, "ctrl+d"), sg(t.Dim, ", exit")},
 		} {
@@ -433,11 +477,14 @@ func (m *Model) inputBar(w int) line {
 // convLine says where the next task run here goes when a conversation is
 // open: on with it, or to a new one. Nil when there is none.
 func (m *Model) convLine() line {
+	t := m.theme
+	if h := m.opt.Handoff; h != nil && m.opt.RunHere {
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "handoff to "+h.To), sg(t.Dim, " · the next task goes there after the note (edit it at "+h.Path+"; /new drops it)")}
+	}
 	cv := m.conversation()
 	if cv == nil {
 		return nil
 	}
-	t := m.theme
 	f := m.opt.Flags
 	fresh := func(why string) line {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · "+why)}

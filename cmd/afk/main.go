@@ -24,6 +24,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
+	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
@@ -139,6 +140,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	// asked for the next one.
 	var conv *conversation
 	reroute := false
+	// A handoff note /switch wrote, waiting for the next task.
+	var pend *tui.Handoff
 	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
@@ -151,7 +154,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	}
 	opt.CanOpen = func() string { return ran.canOpen() }
 	for {
-		opt.Conversation = nil
+		opt.Conversation, opt.Handoff = nil, pend
 		if isCore && follows(c, opt.Flags.Repo) {
 			opt.Conversation = conv.info(reroute)
 		} else {
@@ -175,12 +178,26 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			return code
 		}
 		if dec.Fresh {
-			conv = nil
+			conv, pend = nil, nil
+		}
+		if dec.Switch != "" && isCore {
+			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			if h, note := runner.switchTo(dec, conv); h != nil {
+				conv, pend = nil, h
+				next = note
+			} else {
+				next = note
+			}
+			opt.Header = nil
 		}
 		reroute = conv != nil && dec.Reroute
 		if dec.RunHere && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			runner.handoff = pend
 			r, cv, again := runner.run(dec, conv)
+			if runner.handoff == nil {
+				pend = nil // the note went with the task
+			}
 			if r != nil {
 				ran = r
 			}
@@ -227,7 +244,7 @@ func afterCard(dec tui.Decision, composer bool, sessions, last int) (notice stri
 	switch {
 	case dec.Err != nil:
 		return "", true, 4
-	case dec.Launch, dec.RunHere, dec.Open:
+	case dec.Launch, dec.RunHere, dec.Open, dec.Switch != "":
 		return "", false, 0
 	case !dec.Cancelled:
 		return "", true, 1
@@ -286,6 +303,10 @@ type conversation struct {
 	// first is the run id of its first turn; turns is how many it has had.
 	first string
 	turns int
+	// log is its turns as AFK showed them, and base the repository as it
+	// was when it began: what a handoff note is built from.
+	log  []handoff.Turn
+	base gitstat.Snapshot
 	// saved is how many of its turns have a record. A record is numbered
 	// after the ones written before it, so a record that could not be
 	// written leaves no gap, and no later record names a first run that
@@ -327,6 +348,9 @@ type here struct {
 	// play, when set, runs a turn's program in place of the terminal
 	// (tests).
 	play func(*tui.RunModel) error
+	// handoff is a /switch note for the next turn: it is sent ahead of
+	// the task, to its CLI, and set to nil once it has been.
+	handoff *tui.Handoff
 }
 
 // once prints a note the first time it is asked to under key.
@@ -378,6 +402,23 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if follow != nil && dec.Flags.Harness != "" && dec.Flags.Harness != follow.route.Harness {
 		follow = nil // pinned to another CLI: a new conversation, there
 	}
+	// A /switch note goes ahead of the task, to its CLI, in a new
+	// conversation. It is read now, so an edit made after it was shown is
+	// what is sent.
+	prompt, flags, notePath := dec.Prompt, dec.Flags, ""
+	if h.handoff != nil {
+		text, err := handoff.Read(h.handoff.Path)
+		if err != nil {
+			unreserve()
+			lipgloss.Println(theme.WarnText("the handoff note can't be read: " + err.Error()))
+			lipgloss.Println(theme.NoteText("the task is back in the input: fix the note, or /new to drop it"))
+			return nil, conv, dec.Prompt
+		}
+		if flags.Harness != h.handoff.To {
+			flags.Harness, flags.Model = h.handoff.To, ""
+		}
+		prompt, notePath, follow, conv = handoff.Prompt(text, dec.Prompt), h.handoff.Path, nil, nil
+	}
 	var res oneshot.Result
 	var runErr error
 	// What the attempt now running has done, and its route: a turn that is
@@ -387,7 +428,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	done := make(chan struct{})
 	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
 		defer close(done)
-		req := core.PrintRequest{Flags: dec.Flags, Prompt: dec.Prompt, Pass: h.pass,
+		req := core.PrintRequest{Flags: flags, Prompt: prompt, Pass: h.pass,
 			Started: func(r engine.Route) {
 				at = r
 				log.Reset()
@@ -476,6 +517,16 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if unchecked {
 		next = nil
 	}
+	if notePath != "" && (res.OK || next != nil) {
+		h.handoff = nil // the note was taken; a turn that failed keeps it for the next try
+	}
+	if next != nil && next != conv && (conv == nil || next.first != conv.first) {
+		// A new conversation: the repository as it was when it began.
+		next.base, next.log = snap, nil
+	}
+	if next != nil && res.OK {
+		next.log = append(next.log[:len(next.log):len(next.log)], handoff.Turn{Prompt: dec.Prompt, Answer: tui.CleanOutput(res.Output)})
+	}
 	steps := func() {
 		if st := theme.StepsText(log, stepsShown, width); st != "" {
 			lipgloss.Println(st)
@@ -519,6 +570,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if res.Continued || (follow != nil && next == conv) {
 			// A follow-up that failed, or that no CLI was run for.
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
+			if offer := h.switchOffer(dec.Flags.Repo, follow, res.Error); offer != "" {
+				lipgloss.Println(theme.NoteText(offer))
+			}
 			draft = dec.Prompt
 		}
 	}
@@ -561,6 +615,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
+		Handoff: notePath,
 	}}
 	if next == nil {
 		if err := out.save(""); err != nil && dir != "" {

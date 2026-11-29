@@ -12,6 +12,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/mode read-only\|ask\|edits\|auto` | the [permission mode](permissions.md) for the rest of this AFK session (no argument: your configured default) |
 | `/new` | start a fresh [conversation](#conversations) with the next task |
 | `/route` | route the next task again; it stays in the conversation only when the pick is the same CLI, launched the same way |
+| `/switch [--summary] <cli>` | carry the conversation on with another CLI, from a [handoff note](#moving-a-conversation-to-another-cli) you see first |
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
@@ -62,7 +63,7 @@ Added --since to afk report.
 
 - The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI, launched the way the conversation's was (see below), the conversation carries on. If it picks another CLI, or the same one launched another way, a new conversation starts there.
 - AFK runs the CLI once per turn and gives it the session id it reported on the turn before (`claude -p --resume <id>`, `codex exec … resume <id>`). Nothing stays running between turns, and AFK reads nothing from the CLI's own transcript files.
-- A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it. The same goes for a follow-up AFK can't start at all, for example because the CLI was removed or a [route rule](routing.md#route-rules) doesn't allow it for this kind of task. The rules are read again for every turn and hold for the route the conversation is on: a rule against gateways stops a follow-up in a conversation that runs through one. When a pin is what stops it, the note names the pin, since `/new` would take the pin along.
+- A follow-up is never moved to another route by itself. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, `/switch <cli>` to [carry the conversation on elsewhere](#moving-a-conversation-to-another-cli), or type `/new` to let the router place it. On a limit, AFK names the CLIs `/switch` can take it to. The same goes for a follow-up AFK can't start at all, for example because the CLI was removed or a [route rule](routing.md#route-rules) doesn't allow it for this kind of task. The rules are read again for every turn and hold for the route the conversation is on: a rule against gateways stops a follow-up in a conversation that runs through one. When a pin is what stops it, the note names the pin, since `/new` would take the pin along.
 - `/harness` with another CLI wins over the conversation: the next task starts a new one there, and the line above the input says so.
 - `/effort` goes with the follow-up, and so does `/model` when the conversation's CLI serves that model. A model only another CLI serves takes the next task to that CLI, as it does outside a conversation, and a new conversation starts there. The line above the input says which of the two it will be.
 - A CLI keeps its sessions where it was started, and a gateway or local launch has a folder of its own. So a conversation is carried on only by a route launched the same way: the CLI's own sign-in, the same gateway, or the same local engine. In a conversation that runs through a gateway, `/model` with a model of Claude Code's own plan starts a new conversation on the plan, and the same holds for `/route` when the pick is launched another way.
@@ -73,6 +74,34 @@ Added --since to afk report.
 - `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before, and its run is saved with no conversation. It applies from the next prompt you send, and the line above the input goes away as soon as you are back from the tabs.
 
 The two continue commands are taken from each CLI's own help and documentation. They have not yet been run against a signed-in Claude Code or Codex. If a CLI exits on a follow-up without reporting anything at all (no session, no step, no text and no error of its own), it may not know the command, so AFK closes that conversation, tells you why, and puts the prompt back so you can send it as a new task. That covers a CLI that exits cleanly with no answer too. A failure the CLI reports itself, such as a limit or a dropped connection, leaves the conversation open, whether it comes with words or not. So does a CLI that could not be started at all.
+
+### Moving a conversation to another CLI
+
+`/switch <cli>` moves the open conversation to another CLI, for example when its plan has run out:
+
+```text
+› /switch codex
+  handoff note for codex, from what passed through AFK (~/.config/afk/state/handoff/20261129T104512Z-claude-to-codex.md):
+  ──────────────────────────────────────────────────────────────────────────
+# Handoff from claude / sonnet · medium
+…
+## Conversation so far
+### Turn 1
+…
+## Files changed since the conversation began
+- internal/report/total.go
+## Diff
+…
+  ──────────────────────────────────────────────────────────────────────────
+  ↳ handoff to codex · the next task goes there after the note (edit it at …; /new drops it)
+```
+
+- AFK writes the note itself, from what passed through it: your prompts, the answers it showed you, the files changed since the conversation began and their diff against the commit it began on. No model writes it, so it works when the plan is already out. AFK reads nothing from a CLI's own transcript files.
+- The note is shown before anything is sent. It is a file (readable only by you, in `~/.config/afk/state/handoff/`), and the next task sends it as it is then, so you can edit it first. `/new` drops it.
+- Your next task goes to that CLI after the note, as the first turn of a new conversation there, in the same folder. That run's record names the note (`handoff`). If the turn fails, the note waits for the next try.
+- `/switch --summary <cli>` first asks the outgoing CLI for a summary, one more turn on its session in read-only mode, and puts it at the top of the note. That costs a turn on the plan you're leaving, so it is never the default; ctrl+c skips it.
+- `/switch` is your pick, like `/harness`, so it goes wherever you say. When a follow-up fails on a limit, AFK offers it only with `route.failover = "any"` (the default): `none` keeps conversations where they are, and `same-pool` doesn't offer it either, because another CLI draws on another plan.
+- Answers are cut at 6 KB each, prompts at 4 KB and the diff at 48 KB, so the note fits in the next CLI's prompt. A cut says so.
 
 While a turn runs, AFK shows the CLI's latest steps and the end of its answer. A very long turn keeps its first 100 steps and its latest 400 and counts the ones between.
 

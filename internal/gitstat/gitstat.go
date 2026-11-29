@@ -88,8 +88,50 @@ func (s Snapshot) OK() bool { return s.ok }
 
 // Since is what changed after the snapshot.
 func (s Snapshot) Since() Change {
+	ch, _ := s.since()
+	return ch
+}
+
+// ChangedFiles lists the files changed after the snapshot, sorted, from
+// the top of the work tree. ok is false when that isn't known.
+func (s Snapshot) ChangedFiles() (files []string, ok bool) {
+	ch, set := s.since()
+	if ch.Files == nil {
+		return nil, false
+	}
+	for p := range set {
+		files = append(files, p)
+	}
+	sort.Strings(files)
+	return files, true
+}
+
+// Diff is git's diff of files against the snapshot's commit, as text, cut
+// at max bytes (cut reports that). Untracked files are not in it; with no
+// commit to compare to there is no diff.
+func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
+	if !s.ok || s.Head == "" || len(files) == 0 {
+		return "", false
+	}
+	c, cancel := ctx()
+	defer cancel()
+	out, err := git(c, s.Dir, append([]string{"diff", "--no-color", "--no-ext-diff", s.Head, "--"}, files...)...)
+	if err != nil {
+		return "", false
+	}
+	if len(out) > max {
+		out = out[:max]
+		if i := strings.LastIndexByte(out, '\n'); i > 0 {
+			out = out[:i+1]
+		}
+		return out, true
+	}
+	return out, false
+}
+
+func (s Snapshot) since() (Change, map[string]bool) {
 	if !s.ok {
-		return Change{}
+		return Change{}, nil
 	}
 	c, cancel := ctx()
 	defer cancel()
@@ -116,7 +158,7 @@ func (s Snapshot) Since() Change {
 	if s.Head != "" && head != "" && head != s.Head {
 		out, err := git(c, s.Dir, "diff", "--name-only", "-z", s.Head, head)
 		if err != nil {
-			return ch
+			return ch, nil
 		}
 		for _, p := range splitZ(out) {
 			files[p] = true
@@ -125,7 +167,7 @@ func (s Snapshot) Since() Change {
 	// Dirty now: new, or changed since the snapshot.
 	now, err := dirty(c, s.Dir)
 	if err != nil {
-		return ch
+		return ch, nil
 	}
 	var recheck []string
 	for _, p := range now {
@@ -138,7 +180,7 @@ func (s Snapshot) Since() Change {
 	if len(recheck) > 0 {
 		hs, err := hashFiles(c, s.Dir, recheck)
 		if err != nil {
-			return ch
+			return ch, nil
 		}
 		for _, p := range recheck {
 			if hs[p] != s.Dirty[p] {
@@ -158,7 +200,7 @@ func (s Snapshot) Since() Change {
 	}
 	n := len(files)
 	ch.Files = &n
-	return ch
+	return ch, files
 }
 
 // dirty lists tracked files that differ from HEAD and untracked files that
