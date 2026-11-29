@@ -1,7 +1,7 @@
 # Command line
 
 ```text
-afk [options] [prompt...]          start an interactive session (route card)
+afk [options] [prompt...]          the composer, or the route card for a prompt
 afk -p [options] prompt...         print one answer and exit
 afk --explain [options] [prompt]   show the choice and the alternatives
 afk --launch-plan --route <json>   print the launch plan for a route
