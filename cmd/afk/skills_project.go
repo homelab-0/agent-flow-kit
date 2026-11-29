@@ -223,8 +223,8 @@ func gitExclude(root string, add, drop []string, strays bool) error {
 // heading was. Under that heading a later line is AFK's too when it is a
 // skill copy's pattern, or (with strays) exactly a pattern this call is
 // about. 0.5.0 kept no instruction files, so a line about one under its
-// heading is never AFK's, right under it or later: instruction files are
-// edited with strays off, and such a line then stays the person's own,
+// heading is never AFK's, right under it or later, whichever command is
+// the first to change the file: such a line stays the person's own,
 // outside AFK's block. The first change gives the block its end line, and
 // from then on only what is inside is AFK's.
 func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
@@ -285,7 +285,7 @@ func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 	// person's.
 	var yours []string
 	for _, l := range block {
-		if old && !closed && !strays && asked[l] {
+		if old && !closed && instructionPattern(l) {
 			yours = append(yours, l)
 			continue
 		}
@@ -317,6 +317,18 @@ func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 		return "", true
 	}
 	return strings.Join(out, nl) + nl, true
+}
+
+// instructionPattern reports whether a line of the exclude file is the
+// pattern AFK writes for an instructions file it made for a CLI:
+// "/CLAUDE.md", "/GEMINI.md".
+func instructionPattern(line string) bool {
+	for _, a := range harness.All() {
+		if w := a.Manifest.Instructions.Writes; w != "" && line == "/"+w {
+			return true
+		}
+	}
+	return false
 }
 
 // skillCopyPattern reports whether a line of the exclude file is the

@@ -44,8 +44,10 @@ codex   ok          reads AGENTS.md
 gemini  ! missing   doesn't read AGENTS.md
 
 afk instructions sync writes the file gemini needs.
-afk instructions link CLAUDE.md adds a line to CLAUDE.md that includes AGENTS.md, for claude. afk instructions adopt CLAUDE.md makes it the source instead.
+afk instructions link CLAUDE.md adds a line to CLAUDE.md that includes AGENTS.md, for claude. afk instructions adopt CLAUDE.md --replace makes it the source instead, in place of what AGENTS.md says now.
 ```
+
+The commands under the table are printed as they run. AFK plans each one before it names it, so `adopt` carries `--replace` when `AGENTS.md` says something else, and a command that would be refused isn't printed: the row's note says why AFK has no change to offer.
 
 Each installed CLI has one of these states:
 
@@ -107,7 +109,7 @@ Adds one line at the top of your file that includes `AGENTS.md`, in the form of 
 
 `link` writes that one line and nothing else. When another CLI still needs a file of its own, AFK says so afterwards and `sync` writes it.
 
-Name the file the way `afk instructions` prints it. `CLAUDE.md` and `.github/copilot-instructions.md` are paths from the root of the project, and they mean those files from any folder of the repository, so the command AFK prints always works where you are. Any other path is taken as your shell takes it, from the folder you are in: `afk instructions link ../CLAUDE.md`, `./CLAUDE.md` for a file of that name in a subfolder, or an absolute path. `--repo` doesn't change that. The same goes for `adopt`.
+Name the file the way `afk instructions` prints it. `CLAUDE.md` and `.github/copilot-instructions.md` are paths from the root of the project, and they mean those files from any folder of the repository, so the command AFK prints always works where you are. Any other path is taken as your shell takes it, from the folder you are in: `afk instructions link ../CLAUDE.md`, `./CLAUDE.md` for a file of that name in a subfolder, or an absolute path. A path with `..` in the middle of it (`sub/../CLAUDE.md`) is a path too, and is read from the folder you are in. `--repo` doesn't change that. When a folder such as `.claude` is a link to another folder of the project, `./.claude/CLAUDE.md` and its absolute path mean the same file as `.claude/CLAUDE.md`: the name the CLI opens. The same goes for `adopt`.
 
 An include counts when a CLI would follow it. AFK doesn't count a line inside a fenced code block or inside an HTML comment (`<!-- @AGENTS.md -->`): the first is an example, and AFK can't tell that a CLI follows the second, so it takes it that the CLI doesn't.
 
@@ -136,7 +138,7 @@ A line that is nothing but an include of `AGENTS.md` (the one `link` adds, in an
 
 The text is read from the root once it is `AGENTS.md`. For a file in a folder that changes what a path in it means: `@AGENTS.md` in `.claude/CLAUDE.md` names `.claude/AGENTS.md`, and at the root it would name the source itself. `adopt` stops on such a line and shows it. Other paths in the file are yours to check; AFK moves the text and doesn't rewrite it.
 
-Another name can be a link to the file you adopt: a `CLAUDE.md` that is a symlink to `.github/copilot-instructions.md`, say. The two are one file, so `adopt` counts the CLIs that read either name. A CLI that gets to the file through a link in another folder is given a copy of `AGENTS.md` there in place of a pointer, because an include line is a path from a folder and AFK can't tell which of the two folders that CLI would start from. The same holds for a file in a folder that is itself a link. For the same reason `link` adds no line for such a CLI, and `afk instructions` doesn't call a CLI `ok` on the strength of an include line that names `AGENTS.md` from only one of the two folders.
+Another name can be a link to the file you adopt: a `CLAUDE.md` that is a symlink to `.github/copilot-instructions.md`, say. The two are one file, so `adopt` counts the CLIs that read either name. A CLI that gets to the file through a link in another folder is given a copy of `AGENTS.md` there in place of a pointer, because an include line is a path from a folder and AFK can't tell which of the two folders that CLI would start from. The same holds for a file in a folder that is itself a link. For the same reason `link` adds no line for such a CLI, and `afk instructions` doesn't call a CLI `ok` on the strength of an include line that names `AGENTS.md` from only one of the two folders. A link that leads out of the project is treated the same way: AFK can't say what an include line names from out there, so the CLI is shown as `shadowed` with a note that says so, and AFK writes nothing.
 
 Use this for a project that only has a `CLAUDE.md`.
 
@@ -160,7 +162,7 @@ To commit AFK's files instead, turn `instructions.commit` on (`afk config set in
 
 AFK keeps its lines between two comment lines of its own, `# afk: files AFK wrote in this repository …` and `# afk: end`, and only ever removes a line from between them. A line you add anywhere else in the file stays, also when it names the same file. The only names AFK looks for there are the ones it writes files under (`CLAUDE.md` and `GEMINI.md` today), so a line for `CLAUDE.local.md` is never its business.
 
-One case is a guess. AFK 0.5.0 wrote its heading once and added every later line at the end of the file, so in a file from that version AFK can't tell its lines from yours by where they are. There it takes as its own the lines right under its old heading and any later line that has the shape of a skill copy's pattern (`/.claude/skills/<name>/` and the like), which is what 0.5.0 wrote. The skills and MCP commands also take a later line that is exactly the pattern they are adding or removing. 0.5.0 never listed an instruction file, so a later `/CLAUDE.md` or `/GEMINI.md` line in such a file is yours and stays. The first change AFK makes puts the two comment lines in, and from then on nothing outside them is touched.
+One case is a guess. AFK 0.5.0 wrote its heading once and added every later line at the end of the file, so in a file from that version AFK can't tell its lines from yours by where they are. There it takes as its own the lines right under its old heading and any later line that has the shape of a skill copy's pattern (`/.claude/skills/<name>/` and the like), which is what 0.5.0 wrote. The skills and MCP commands also take a later line that is exactly the pattern they are adding or removing. 0.5.0 never listed an instruction file, so a `/CLAUDE.md` or `/GEMINI.md` line in such a file is yours and stays, right under the old heading or later, whichever AFK command changes the file first. The first change AFK makes puts the two comment lines in, and from then on nothing outside them is touched.
 
 A file you wrote is never listed. That includes the pointer `adopt` leaves in place of your `CLAUDE.md`: it replaced a file of yours, so it is yours to commit.
 

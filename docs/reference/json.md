@@ -121,14 +121,14 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
     { "path": "CLAUDE.md", "by": "you" }
   ],
   "harnesses": [
-    { "harness": "claude", "state": "shadowed", "reads": ["CLAUDE.md"], "file": "CLAUDE.md", "fix": "link",
+    { "harness": "claude", "state": "shadowed", "reads": ["CLAUDE.md"], "file": "CLAUDE.md", "fix": "link", "adopt": "replace",
       "note": "reads CLAUDE.md, which doesn't include AGENTS.md", "checked": "docs 2026-11-28" },
     { "harness": "codex", "state": "ok", "reads": ["AGENTS.md"], "note": "reads AGENTS.md", "checked": "docs 2026-11-28" }
   ]
 }
 ```
 
-`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`, `stale` when it is AFK's copy of an older `AGENTS.md`, and `personal` for a personal or override file (`CLAUDE.local.md`, `AGENTS.override.md`), which is never the `file` of a fix. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against.
+`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`, `stale` when it is AFK's copy of an older `AGENTS.md`, and `personal` for a personal or override file (`CLAUDE.local.md`, `AGENTS.override.md`), which is never the `file` of a fix. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against. A row names a `fix` only when that command would run as things are. Beside a `link` or `adopt` fix, `adopt` says how `afk instructions adopt <file>` would go: `adopt` when it runs as it is, `replace` when the project's `AGENTS.md` says something else and the command takes `--replace`. It is absent when adopt would be refused. When no change is open, the row has no `fix` and its `note` ends with the reason.
 
 `afk instructions sync --json` prints `afk-instructions-sync/1`: `root`, `dry_run`, `done` (each file written, with `kind`, `path`, `for` and `note`) and the `harnesses` rows afterwards.
 

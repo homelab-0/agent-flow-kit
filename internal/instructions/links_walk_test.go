@@ -491,12 +491,23 @@ func walkWithLinks(t *testing.T, seed int64, projects int, linkedRoot bool) {
 	}
 }
 
-// inPlan reports whether the path k is a file the plan names under another
-// spelling: through a link, or with other capitals on a file system that
-// ignores case, where Claude.md on disk is the CLAUDE.md the plan wrote.
+// inPlan reports whether the path k is a file the plan names: the same
+// name with other capitals on a file system that ignores case, where
+// Claude.md on disk is the CLAUDE.md the plan wrote, or the same file
+// through a linked folder. A plan never names a link, so the file a planned
+// name leads to through a link is not planned: a write there went through
+// the link.
 func inPlan(root string, planned map[string]bool, k string) bool {
+	fk, err := os.Lstat(filepath.Join(root, filepath.FromSlash(k)))
+	if err != nil {
+		return false
+	}
 	for p := range planned {
-		if oneFile(root, filepath.ToSlash(p), filepath.ToSlash(k)) {
+		at, err := inProject(root, filepath.ToSlash(p))
+		if err != nil {
+			continue
+		}
+		if fp, err := os.Lstat(at); err == nil && os.SameFile(fp, fk) {
 			return true
 		}
 	}

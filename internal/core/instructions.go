@@ -161,6 +161,9 @@ func InstructionsWarning(row instructions.Row) string {
 		fix = "afk instructions link " + row.File + " fixes it"
 	case instructions.FixAdopt:
 		fix = "afk instructions adopt " + row.File + " shares them"
+		if row.Adopt == instructions.AdoptReplace {
+			fix = "afk instructions adopt " + row.File + " --replace shares them"
+		}
 	}
 	return row.Harness + " would start without this project's instructions: it " + row.Note + " (" + fix + ")"
 }

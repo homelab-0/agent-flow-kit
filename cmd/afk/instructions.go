@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -292,7 +291,27 @@ func fileArg(root, cwd, arg string, names []string) string {
 		}
 		return rel
 	}
+	// named is a path that, as it is written, is one of the names a CLI
+	// reads from the root: .claude/CLAUDE.md stays that name when .claude
+	// is a link to another folder, since that is the name the CLI opens.
+	named := func(abs string) string {
+		for _, base := range []string{root, realRoot} {
+			rel, err := filepath.Rel(base, filepath.Clean(abs))
+			if err != nil {
+				continue
+			}
+			for _, n := range names {
+				if strings.EqualFold(n, filepath.ToSlash(rel)) {
+					return rel
+				}
+			}
+		}
+		return ""
+	}
 	if filepath.IsAbs(arg) {
+		if rel := named(arg); rel != "" {
+			return rel
+		}
 		if rel := in(arg); rel != "" {
 			return rel
 		}
@@ -301,13 +320,18 @@ func fileArg(root, cwd, arg string, names []string) string {
 	slashed := filepath.ToSlash(arg)
 	explicit := strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "../")
 	if !explicit {
+		// Only the name as a CLI's manifest spells it: sub/../CLAUDE.md is
+		// a path, and a shell reads it from this folder.
 		for _, n := range names {
-			if strings.EqualFold(n, path.Clean(slashed)) {
+			if strings.EqualFold(n, slashed) {
 				return arg
 			}
 		}
 	}
 	abs := filepath.Join(cwd, arg)
+	if rel := named(abs); explicit && rel != "" {
+		return rel
+	}
 	rel := in(abs)
 	switch {
 	case explicit && rel == "":
@@ -428,6 +452,7 @@ func instructionsNext(st instructions.Status) string {
 	var sync []string
 	var plain []instructions.Row
 	fixes := map[string][]string{} // "link CLAUDE.md" -> CLIs
+	adopts := map[string]string{}  // and how its file would be adopted
 	var order []string
 	for _, r := range st.Rows {
 		switch {
@@ -442,6 +467,7 @@ func instructionsNext(st instructions.Status) string {
 				order = append(order, k)
 			}
 			fixes[k] = append(fixes[k], r.Harness)
+			adopts[k] = r.Adopt
 		}
 	}
 	var b strings.Builder
@@ -454,12 +480,19 @@ func instructionsNext(st instructions.Status) string {
 	for _, k := range order {
 		fix, file, _ := strings.Cut(k, " ")
 		who := strings.Join(fixes[k], ", ")
+		// Each command is printed as it runs: adopt with --replace when
+		// the source says something else, and not at all when it would be
+		// refused.
+		replace := " --replace makes it the source instead, in place of what " + instructions.Source + " says now"
 		switch {
-		case fix == instructions.FixLink && !instructions.CanAdopt(st.Root):
-			// The source is a link, which adopt leaves as it is.
+		case fix == instructions.FixLink && adopts[k] == "":
 			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s.\n", file, file, instructions.Source, who)
+		case fix == instructions.FixLink && adopts[k] == instructions.AdoptReplace:
+			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s. afk instructions adopt %s%s.\n", file, file, instructions.Source, who, file, replace)
 		case fix == instructions.FixLink:
 			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s. afk instructions adopt %s makes it the source instead.\n", file, file, instructions.Source, who, file)
+		case adopts[k] == instructions.AdoptReplace:
+			fmt.Fprintf(&b, "afk instructions adopt %s --replace makes %s the source, in place of what %s says now, for %s.\n", file, file, instructions.Source, who)
 		default:
 			fmt.Fprintf(&b, "afk instructions adopt %s makes %s the source (%s), for %s.\n", file, file, instructions.Source, who)
 		}

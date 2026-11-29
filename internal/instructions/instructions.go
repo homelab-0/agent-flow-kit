@@ -76,6 +76,11 @@ type Row struct {
 	// File is the file a fix is about, and Fix what to run.
 	File string `json:"file,omitempty"`
 	Fix  string `json:"fix,omitempty"`
+	// Adopt says how making File the source would be asked for, when it
+	// would run: AdoptPlain, or AdoptReplace when the project's source
+	// says something else, so adopt takes --replace. For a link fix it is
+	// the other choice; "" when adopt would be refused.
+	Adopt string `json:"adopt,omitempty"`
 	// Note says it in a sentence.
 	Note string `json:"note"`
 	// Checked is what the manifest's table was checked against.
@@ -218,8 +223,11 @@ type kind struct {
 	// alt is where the file really is, when that is another folder of the
 	// project than its name says (the name is a link, or sits in a linked
 	// folder). An include line is a path from a folder, and AFK can't tell
-	// which of the two a CLI starts from.
+	// which of the two a CLI starts from. out says the file is really
+	// outside the project, where the same holds and AFK can't even say
+	// what a line would name.
 	alt string
+	out bool
 }
 
 // carries reports whether the file at rel brings the source to a CLI
@@ -230,13 +238,16 @@ func (k kind) carries(include, rel string) bool {
 	if k.same || k.current {
 		return true
 	}
-	return include != "" && includes(k.body, include, rel) && (k.alt == "" || includes(k.body, include, k.alt))
+	return include != "" && !k.out && includes(k.body, include, rel) && (k.alt == "" || includes(k.body, include, k.alt))
 }
 
 // unsure reports whether the file has an include line that names the
 // source from its name's folder and not from the folder it is really in.
 func (k kind) unsure(include, rel string) bool {
-	return !k.same && !k.current && k.alt != "" && include != "" && includes(k.body, include, rel) && !includes(k.body, include, k.alt)
+	if k.same || k.current || include == "" || !includes(k.body, include, rel) {
+		return false
+	}
+	return k.out || (k.alt != "" && !includes(k.body, include, k.alt))
 }
 
 // fences follows a Markdown text line by line and says which lines are
@@ -550,31 +561,34 @@ func (t tree) kind(rel string, src []byte) (kind, bool) {
 		return kind{by: "you", same: true, body: lf(text)}, true
 	}
 	k := classify(text, src)
-	k.alt = t.elsewhere(rel)
+	k.alt, k.out = t.elsewhere(rel)
 	return k, true
 }
 
 // elsewhere is where the file at rel really is, by its path from the
 // root, when that is in another folder of the project than rel's own. It
-// is "" for a file that is where its name says, and for one outside the
-// project, which AFK can't judge.
-func (t tree) elsewhere(rel string) string {
+// is "" for a file that is where its name says. out says the file is
+// really outside the project: a link leads there.
+func (t tree) elsewhere(rel string) (in string, out bool) {
 	real, err := filepath.EvalSymlinks(t.path(rel))
 	if err != nil {
-		return ""
+		return "", false
 	}
 	realRoot, err := filepath.EvalSymlinks(t.root)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	in, err := filepath.Rel(realRoot, real)
-	if err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) {
-		return ""
+	in, err = filepath.Rel(realRoot, real)
+	if err != nil {
+		return "", false
+	}
+	if in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) {
+		return "", true
 	}
 	if in = filepath.ToSlash(in); path.Dir(in) != path.Dir(path.Clean(rel)) {
-		return in
+		return in, false
 	}
-	return ""
+	return "", false
 }
 
 // present is the files, among names, that exist, each once (two spellings
@@ -670,8 +684,48 @@ func readSource(root string) ([]byte, error) {
 	return b, nil
 }
 
-// Scan works out each reader's state for the project at root.
-func Scan(root string, readers []Reader) Status { return scan(tree{root: root}, readers) }
+// Scan works out each reader's state for the project at root. The fix a
+// row names is one that runs: each is planned here, and a fix that would
+// be refused is not named.
+func Scan(root string, readers []Reader) Status {
+	st := scan(tree{root: root}, readers)
+	for i := range st.Rows {
+		row := &st.Rows[i]
+		if row.Fix != FixLink && row.Fix != FixAdopt {
+			continue
+		}
+		if _, err := PlanAdopt(root, row.File, readers, true); err == nil {
+			row.Adopt = AdoptPlain
+			if _, err := PlanAdopt(root, row.File, readers, false); errors.Is(err, ErrDiffers) {
+				row.Adopt = AdoptReplace
+			}
+		} else if row.Fix == FixAdopt {
+			row.Note += "; AFK has no change to offer for " + row.File + " as it is: " + err.Error()
+			row.Fix, row.File = "", ""
+			continue
+		}
+		if row.Fix != FixLink {
+			continue
+		}
+		if _, err := PlanLink(root, row.File, readers); err != nil {
+			// No line can be added. Making the file the source may still
+			// be open.
+			if row.Adopt != "" {
+				row.Fix = FixAdopt
+				continue
+			}
+			row.Note += "; AFK has no change to offer for " + row.File + " as it is: " + err.Error()
+			row.Fix, row.File = "", ""
+		}
+	}
+	return st
+}
+
+// How a row's file would be adopted (Row.Adopt).
+const (
+	AdoptPlain   = "adopt"
+	AdoptReplace = "replace"
+)
 
 func scan(t tree, readers []Reader) Status {
 	root := t.root
@@ -1073,10 +1127,9 @@ func spellings(root string, readers []Reader, rel string) []string {
 			if contains(out, n) {
 				continue
 			}
+			// The same file by any way there: another spelling, a link to
+			// it, or a name through a linked folder.
 			p := filepath.Join(root, filepath.FromSlash(n))
-			if !strings.EqualFold(n, rel) && !isLink(p) {
-				continue
-			}
 			if o, err := os.Stat(p); err == nil && os.SameFile(fi, o) {
 				out = append(out, n)
 			}

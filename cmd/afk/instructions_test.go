@@ -133,7 +133,7 @@ func TestInstructionsLinkAndAdoptAskFirst(t *testing.T) {
 	_, out, _ := runInstr(t, c, "", false)
 	for _, want := range []string{
 		"claude  ! shadowed  reads CLAUDE.md, which doesn't include AGENTS.md\n",
-		"afk instructions link CLAUDE.md adds a line to CLAUDE.md that includes AGENTS.md, for claude. afk instructions adopt CLAUDE.md makes it the source instead.\n",
+		"afk instructions link CLAUDE.md adds a line to CLAUDE.md that includes AGENTS.md, for claude. afk instructions adopt CLAUDE.md --replace makes it the source instead, in place of what AGENTS.md says now.\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)

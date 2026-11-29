@@ -272,3 +272,18 @@ func TestACancelledVersionLookupIsNotKept(t *testing.T) {
 		t.Errorf("a minute after a cancelled lookup: claude is %s (%s)", r.State, r.Note)
 	}
 }
+
+// The warning names the command as it runs: adopt takes --replace when the
+// project's source says something else.
+func TestTheWarningNamesAdoptAsItRuns(t *testing.T) {
+	row := instructions.Row{Harness: "claude", Note: "reads CLAUDE.md, which you wrote", Fix: instructions.FixAdopt, File: "CLAUDE.md"}
+	for adopt, want := range map[string]string{
+		instructions.AdoptPlain:   "(afk instructions adopt CLAUDE.md shares them)",
+		instructions.AdoptReplace: "(afk instructions adopt CLAUDE.md --replace shares them)",
+	} {
+		row.Adopt = adopt
+		if got := InstructionsWarning(row); !strings.HasSuffix(got, want) {
+			t.Errorf("adopt %q: %s\nwant it to end %s", adopt, got, want)
+		}
+	}
+}
