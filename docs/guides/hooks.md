@@ -22,11 +22,11 @@ You can add, change and remove hooks in the **Config** tab, under Hooks. The add
 | `run.start` | a CLI starts. A run that fails over to another route starts again, so this can fire more than once for one prompt |
 | `run.end` | a run ended, however it ended: `outcome` is `ok`, `failed` or `stopped`. A route that couldn't be started ends this way too, as `failed` |
 | `run.failed` | a run failed, after any failover. It fires with `run.end`, not in place of it |
-| `needs.you` | AFK stopped and is waiting on you: a run you started in AFK or with `afk -p` failed with no route left to try, or AFK couldn't pick a route for the prompt at all. Served calls, race sides, second opinions and `/switch`'s summary don't raise it, and neither do a mistyped command or a Ctrl+C |
+| `needs.you` | AFK stopped and is waiting on you: a run you started in AFK or with `afk -p` failed with no route left to try, or AFK couldn't pick a route for the prompt at all. Served calls, `afk acp` turns, race sides, second opinions and `/switch`'s summary don't raise it, and neither do a mistyped command or a Ctrl+C |
 | `limit.alert` | a [limit alert](pools.md#limit-alerts) went off. Each alert reaches the hooks once, whether the TUI, a status bar or `afk pools check` saw it first |
 | `conversation.switch` | `/switch` moved the conversation to another CLI |
 
-A hook fires for the runs AFK starts: in AFK, with `afk -p`, a CLI opened from the route card, `afk race`, `/second`, `/switch --summary` served calls (`afk serve`) and runs [`afk mcp serve`](mcp-serve.md) starts. `where` says which (`here`, `print`, `open`, `race`, `second`, `switch`, `serve`, `mcp`).
+A hook fires for the runs AFK starts: in AFK, with `afk -p`, a CLI opened from the route card, `afk race`, `/second`, `/switch --summary` served calls (`afk serve`) runs [`afk mcp serve`](mcp-serve.md) starts and turns from an editor through [`afk acp`](acp.md). `where` says which (`here`, `print`, `open`, `race`, `second`, `switch`, `serve`, `mcp`, `acp`).
 
 ## What a hook gets
 

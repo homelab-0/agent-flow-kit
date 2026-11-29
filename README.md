@@ -169,6 +169,7 @@ afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
 afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
 afk mcp serve                           AFK as an MCP server: your other plans, from inside a CLI
+afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk worktrees                           runs whose changes wait in a worktree
@@ -319,7 +320,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
-- [ ] Packs with skills, MCP servers and CLI manifests, and an ACP agent
+- [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations
+- [ ] Packs with skills, MCP servers and CLI manifests
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 
 ## Project layout
