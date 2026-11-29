@@ -15,7 +15,7 @@ Schema `afk-run/1`:
 | `schema` | `afk-run/1` |
 | `id` | the run id |
 | `started_at`, `ended_at`, `duration_s` | when it ran |
-| `where` | where it ran: `here`, `serve` for a call answered by [`afk serve`](serve.md), `race` for a side of an [`afk race`](race.md), `second` for a [`/second`](route-card.md#a-second-opinion) review, or `mcp` for a run [`afk mcp serve`](mcp-serve.md) started from another CLI |
+| `where` | where it ran: `here`, `serve` for a call answered by [`afk serve`](serve.md), `race` for a side of an [`afk race`](race.md), `second` for a [`/second`](route-card.md#a-second-opinion) review, `mcp` for a run [`afk mcp serve`](mcp-serve.md) started from another CLI, or `acp` for a turn sent from an editor through [`afk acp`](acp.md) |
 | `key` | for a served call, the name of the API key it came in with |
 | `route` | the full route that was launched; a gateway address keeps its host but loses any user info |
 | `exit` | the CLI's exit code; 130 for a turn you stopped inside AFK, which is saved when it is part of a conversation |

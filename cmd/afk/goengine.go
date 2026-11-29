@@ -39,6 +39,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk status [--tab <tab>]           the control panel: plans, engines, runs
   afk keys [add|set|rotate|revoke]   AFK's own API keys, for afk serve
   afk serve [--listen host:port]     AFK as a model API for gateways
+  afk acp [--mode edits]             AFK as an agent for an editor (ACP)
   afk worktrees                      runs whose changes wait in a worktree
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--check cmd] prompt      the task on two vendors at once; keep one
@@ -81,7 +82,7 @@ On the route card: ↵ launch · ↑↓/jk pick · tab effort · e edit the prom
 y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
-"rules", "instructions", "skills", "mcp", "status", "keys", "serve",
+"rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
 "worktrees", "runs", "race" or "version" needs "--" before it, and so do the
 prompts "update" and "report" on their own (or with only their options).
 `

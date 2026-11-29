@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,32 @@ type mcpRig struct {
 // newMCPRig starts afk mcp serve over pipes, with stub CLIs for claude,
 // codex and grok, as the MCP client client.
 func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
+	t.Helper()
+	r, c := newStubCore(t)
+	if f.limits == (apikey.Limits{}) && f.mode == "" {
+		f.limits = apikey.DefaultLimits(apikey.KindRouter)
+	}
+	if f.mode == "" {
+		f.mode, f.dir = "read-only", t.TempDir()
+	}
+	s := newMCPServer(c, f, r.runs, "", nestedRun(func(k string) string { return rigEnv[k] }, rigAncestors))
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	r.in = inW
+	r.out = bufio.NewScanner(outR)
+	r.out.Buffer(make([]byte, 1<<20), 16<<20)
+	done := make(chan struct{})
+	go func() { s.server().Run(context.Background(), inR, outW); outW.Close(); close(done) }()
+	t.Cleanup(func() { inW.Close(); outR.Close(); <-done })
+	r.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "clientInfo": map[string]any{"name": client, "version": "1"}, "capabilities": map[string]any{}})
+	return r
+}
+
+// newStubCore is a core whose CLIs are stubs for claude, codex and grok,
+// and the rig that records what they ran. A prompt with PLEASE-FAIL in it
+// fails; claude names a session (stub-session-N, N its run) and, for a
+// prompt with USE-TOOL in it, reads a file first.
+func newStubCore(t *testing.T) (*mcpRig, *core.Core) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stubs")
@@ -81,30 +108,26 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 			}
 			switch filepath.Base(argv[0]) {
 			case "codex":
-				return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
+				r.mu.Lock()
+				n := len(r.ran)
+				r.mu.Unlock()
+				return []byte(`{"type":"thread.started","thread_id":"stub-session-` + strconv.Itoa(n) + `"}` + "\n" +
+					`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
 			case "grok":
 				return []byte("hello there\n"), nil, 0
 			}
-			return []byte(`{"type":"result","is_error":false,"result":"hello there"}` + "\n"), nil, 0
+			r.mu.Lock()
+			n := len(r.ran)
+			r.mu.Unlock()
+			out := `{"type":"system","subtype":"init","session_id":"stub-session-` + strconv.Itoa(n) + `"}` + "\n"
+			if strings.Contains(strings.Join(argv, " "), "USE-TOOL") {
+				out += `{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"go.mod"}}]}}` + "\n" +
+					`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]}}` + "\n"
+			}
+			return []byte(out + `{"type":"result","is_error":false,"result":"hello there"}` + "\n"), nil, 0
 		},
 	}
-	if f.limits == (apikey.Limits{}) && f.mode == "" {
-		f.limits = apikey.DefaultLimits(apikey.KindRouter)
-	}
-	if f.mode == "" {
-		f.mode, f.dir = "read-only", t.TempDir()
-	}
-	s := newMCPServer(c, f, r.runs, "", nestedRun(func(k string) string { return rigEnv[k] }, rigAncestors))
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	r.in = inW
-	r.out = bufio.NewScanner(outR)
-	r.out.Buffer(make([]byte, 1<<20), 16<<20)
-	done := make(chan struct{})
-	go func() { s.server().Run(context.Background(), inR, outW); outW.Close(); close(done) }()
-	t.Cleanup(func() { inW.Close(); outR.Close(); <-done })
-	r.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "clientInfo": map[string]any{"name": client, "version": "1"}, "capabilities": map[string]any{}})
-	return r
+	return r, c
 }
 
 // call sends a request and returns its result (or error) as JSON, skipping

@@ -160,7 +160,7 @@ Events: `route.chosen`, `run.start`, `run.end`, `run.failed`, `needs.you`, `limi
 
 Both are limited like an [API key](guides/serve.md): rate limits and the permission mode are set where you register them.
 
-**Shipped so far.** `afk mcp serve`, with all four tools, its limits on its command line, runs that never go back to the CLI that asked (when AFK knows that CLI by the name it gives, or by `--from`), and no handing work on from inside its own runs or a call through `afk serve`. See [AFK inside your CLI](guides/mcp-serve.md). `afk acp` is next.
+**Shipped so far.** `afk mcp serve`, with all four tools, its limits on its command line, runs that never go back to the CLI that asked (when AFK knows that CLI by the name it gives, or by `--from`), and no handing work on from inside its own runs or a call through `afk serve`. See [AFK inside your CLI](guides/mcp-serve.md). `afk acp`, as an ACP version 1 agent: routed turns in the session's folder, the answer and tool calls streamed, follow-ups on the same conversation, cancel, modes up to its `--mode`, and its limits on its command line. See [AFK in your editor](guides/acp.md). Not yet: permission requests answered in the editor (they come with the native drivers), loading old sessions, and the MCP servers an editor passes.
 
 ---
 

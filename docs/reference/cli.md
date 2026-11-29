@@ -19,6 +19,7 @@ afk pack [list] [--json] | add <url> [--ref R] [-y] | show <name> | update [<nam
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk mcp serve [--mode|--dir|--from|--per-minute|--per-day|--concurrent]   AFK as an MCP server for the CLI you are in
+afk acp [--mode|--per-minute|--per-day|--concurrent]   AFK as an agent for an editor that speaks ACP
 afk status [--tab <tab>]           the control panel on its own
 afk version                        the version of this build
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
@@ -40,7 +41,7 @@ afk race keep <race> a|b|none      choose a race's side later
 afk --help
 ```
 
-A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt. And for `hooks`: `afk hooks`, `afk hooks --json`, `afk hooks list`, `afk hooks test <event>`, `afk hooks remove <n>` and `afk hooks add <event> -- <command>` are the command; `afk hooks are broken` is a prompt. And for `pack` (or `packs`): `afk pack`, `afk pack list`, `afk pack add <url>` (an https, ssh or `user@host:path` url, or an absolute path, then `--ref` and `-y`), `afk pack show <name>`, `afk pack remove <name>` and `afk pack update` with at most one name are the command; `afk pack my bags for the trip` is a prompt.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `acp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt. And for `hooks`: `afk hooks`, `afk hooks --json`, `afk hooks list`, `afk hooks test <event>`, `afk hooks remove <n>` and `afk hooks add <event> -- <command>` are the command; `afk hooks are broken` is a prompt. And for `pack` (or `packs`): `afk pack`, `afk pack list`, `afk pack add <url>` (an https, ssh or `user@host:path` url, or an absolute path, then `--ref` and `-y`), `afk pack show <name>`, `afk pack remove <name>` and `afk pack update` with at most one name are the command; `afk pack my bags for the trip` is a prompt.
 
 ## Options
 
@@ -275,6 +276,10 @@ See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `impo
 ## `afk mcp serve`
 
 `afk mcp serve` is an MCP server on stdin and stdout, for a CLI to start: `claude mcp add afk -- afk mcp serve`. Its tools are `route`, `run`, `usage` and `second_opinion`. `--mode` (`read-only` by default, or `answer`, `edits`, `auto`, `yolo`), `--dir` (default: the folder it starts in), `--from <cli>` and `--per-minute`, `--per-day`, `--concurrent` set what its runs may do. See [AFK inside your CLI](../guides/mcp-serve.md).
+
+## `afk acp`
+
+`afk acp` is an Agent Client Protocol agent on stdin and stdout, for an editor to start. Each prompt is routed and run on the CLI AFK picks, in the session's folder; a follow-up carries on the conversation. `--mode` (`edits` by default, or `read-only`, `auto`, `yolo`) is the mode sessions start in and the most they can be moved to, and `--per-minute`, `--per-day`, `--concurrent` limit its turns. See [AFK in your editor](../guides/acp.md).
 
 ## Exit codes
 
