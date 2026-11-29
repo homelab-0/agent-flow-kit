@@ -176,6 +176,7 @@ afk worktrees                           runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--check cmd] prompt           the task on two vendors at once; keep one
 afk bg prompt                           send a task to the background, in its own worktree
+afk queue add [--when reset] prompt     hold a task until a plan has room
 afk config get|set|edit|path|migrate    your settings
 afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
@@ -325,7 +326,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Packs with skills, MCP servers and CLI manifests
 - [x] Tool calling in `afk serve`: a caller's own tools offered to Claude Code, and its calls returned in the caller's format
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
-- [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal
+- [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`)
 - [ ] The run queue and per-plan limits for unattended runs, and the Runs view in the TUI
 - [ ] An account safety report
 

@@ -37,6 +37,7 @@ type Config struct {
 	Local        Local                `toml:"local"`
 	Bench        Bench                `toml:"bench"`
 	Serve        Serve                `toml:"serve"`
+	Limits       Limits               `toml:"limits"`
 	Alerts       Alerts               `toml:"alerts"`
 	Instructions Instructions         `toml:"instructions"`
 	Session      Session              `toml:"session"`
@@ -210,6 +211,55 @@ type Serve struct {
 	// checkout, and whose mode lets it edit, a worktree of its own
 	// (default true): its changes wait on a branch until you apply them.
 	Worktrees *bool `toml:"worktrees,omitempty"`
+}
+
+// Limits are limits AFK keeps to by itself.
+type Limits struct {
+	// Plan holds for each plan, for what AFK runs on it unattended: the
+	// runs afk bg and afk queue start.
+	Plan PlanLimits `toml:"plan"`
+}
+
+// PlanLimits are the limits on one plan's unattended runs. 0 turns one
+// off.
+type PlanLimits struct {
+	// Concurrent is how many may run on the plan at once (default 1).
+	Concurrent *int `toml:"concurrent,omitempty"`
+	// PerHour is how many may start on the plan in an hour (default 30).
+	PerHour *int `toml:"per_hour,omitempty"`
+	// Reserve is the share of each of the plan's windows, in percent,
+	// that they leave for you (default 30): none starts while a window's
+	// reported figure is past 100 minus this.
+	Reserve *int `toml:"reserve,omitempty"`
+}
+
+// The plan limit defaults, and the highest value each takes.
+const (
+	DefaultPlanConcurrent = 1
+	DefaultPlanPerHour    = 30
+	DefaultPlanReserve    = 30
+	MaxPlanConcurrent     = 16
+	MaxPlanPerHour        = 600
+	MaxPlanReserve        = 99
+)
+
+// PlanLimitSettings are the plan limits in effect; 0 is off.
+type PlanLimitSettings struct {
+	Concurrent, PerHour, Reserve int
+}
+
+func (p PlanLimits) settings() PlanLimitSettings {
+	s := PlanLimitSettings{Concurrent: DefaultPlanConcurrent, PerHour: DefaultPlanPerHour, Reserve: DefaultPlanReserve}
+	if v := p.Concurrent; v != nil && *v >= 0 && *v <= MaxPlanConcurrent {
+		s.Concurrent = *v
+	}
+	if v := p.PerHour; v != nil && *v >= 0 && *v <= MaxPlanPerHour {
+		s.PerHour = *v
+	}
+	if v := p.Reserve; v != nil && *v >= 0 && *v <= MaxPlanReserve {
+		s.Reserve = *v
+	}
+	return s
 }
 
 // Alerts is when AFK tells you about a plan's limits. The figures are
@@ -544,6 +594,15 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	if c.Serve.Listen != "" && !ServeListenOK(c.Serve.Listen) {
 		bad("serve.listen", "an address and port to listen on, such as 127.0.0.1:8484 (this machine only) or 0.0.0.0:8484 (every network interface)")
+	}
+	if v := c.Limits.Plan.Concurrent; v != nil && (*v < 0 || *v > MaxPlanConcurrent) {
+		bad("limits.plan.concurrent", "a number of runs from 0 to %d (0 turns the limit off)", MaxPlanConcurrent)
+	}
+	if v := c.Limits.Plan.PerHour; v != nil && (*v < 0 || *v > MaxPlanPerHour) {
+		bad("limits.plan.per_hour", "a number of runs from 0 to %d (0 turns the limit off)", MaxPlanPerHour)
+	}
+	if v := c.Limits.Plan.Reserve; v != nil && (*v < 0 || *v > MaxPlanReserve) {
+		bad("limits.plan.reserve", "a percent from 0 to %d (0 turns the reserve off)", MaxPlanReserve)
 	}
 	if len(c.Alerts.At) > 5 {
 		bad("alerts.at", "at most 5 thresholds")

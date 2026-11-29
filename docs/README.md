@@ -26,7 +26,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Permission modes](guides/permissions.md): read-only, ask, edits, auto and yolo, per CLI, and `afk trust`
 - [One-shot answers (`-p`)](guides/print-mode.md): headless runs with failover
 - [Worktrees](guides/worktrees.md): runs nobody is watching edit a worktree of their own, and `afk runs apply` or `discard` decides what reaches your checkout
-- [Background runs](guides/background.md): `afk bg` sends a task off to run in a worktree of its own while you keep working, kept by a supervisor that outlives your terminal
+- [Background runs](guides/background.md): `afk bg` sends a task off to run in a worktree of its own while you keep working, kept by a supervisor that outlives your terminal; `afk queue` holds tasks until a plan has room, under per-plan limits
 - [Racing two routes](guides/race.md): `afk race` gives the task to two vendors at once, each in a worktree, and you keep one side or neither
 - [Hooks](guides/hooks.md): your own commands, run when a run ends or fails, AFK needs you, a plan reaches a limit, or a conversation moves to another CLI
 - [Packs](guides/packs.md): `afk pack add <git url>` brings in someone else's route rules and leaderboards, pinned by commit and hash, shown before they are installed and before every update

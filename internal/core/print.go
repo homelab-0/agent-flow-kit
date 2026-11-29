@@ -244,7 +244,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 			if err != nil {
 				return engine.Route{}, false
 			}
-			r, ok, err := st.routeIn(d.task, d.prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool, ExcludePools: d.exclude})
+			r, ok, err := st.routeIn(d.task, d.prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool, ExcludePools: d.exclude, OnlyPools: d.only})
 			if err != nil || !ok {
 				return engine.Route{}, false
 			}

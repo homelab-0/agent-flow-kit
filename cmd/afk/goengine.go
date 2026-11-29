@@ -44,6 +44,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--check cmd] prompt      the task on two vendors at once; keep one
   afk bg prompt                      send a task to the background, in its own worktree
+  afk queue add prompt               hold a task until a plan has room (--when reset)
   afk report [--month YYYY-MM]       a month on your plans: runs, windows used
   afk hooks [add|remove|test]        your own commands on AFK's events
   afk version                        the version of this build

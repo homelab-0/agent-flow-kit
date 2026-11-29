@@ -5,7 +5,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,15 +18,15 @@ import (
 )
 
 func TestParseBG(t *testing.T) {
-	j, err := parseBG([]string{"--mode", "auto", "--harness=codex", "--model", "gpt-5", "--effort", "high", "fix", "the", "--", "--flaky", "test"})
+	j, err := parseBG([]string{"--mode", "auto", "--harness=codex", "--model", "gpt-5", "--effort", "high", "fix", "the", "--", "--flaky", "test"}, false)
 	if err != nil || j.Mode != "auto" || j.Harness != "codex" || j.Model != "gpt-5" || j.Effort != "high" || j.Prompt != "fix the --flaky test" {
 		t.Errorf("%+v %v", j, err)
 	}
-	if j, _ := parseBG([]string{"hi"}); j.Mode != "edits" {
+	if j, _ := parseBG([]string{"hi"}, false); j.Mode != "edits" {
 		t.Errorf("default mode %q", j.Mode)
 	}
 	for _, bad := range [][]string{{"--mode", "wild", "x"}, {"--model", "m", "x"}, {"--effort", "max", "x"}, {"--nope", "x"}, {"--task"}} {
-		if _, err := parseBG(bad); err == nil {
+		if _, err := parseBG(bad, false); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -134,5 +136,87 @@ func TestAStoppedQueuedRunLeavesNothing(t *testing.T) {
 	runs, _ := runrec.Dir()
 	if _, err := os.Stat(filepath.Join(runs, j.ID+".json")); err == nil {
 		t.Error("its reserved record is still there")
+	}
+}
+
+// Two queued tasks on one plan run one after the other under the default
+// limits.plan.concurrent of 1: the second waits, and says why.
+func TestQueuedRunsOnOnePlanRunInTurn(t *testing.T) {
+	r := newRaceRig(t)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	release := make(chan struct{})
+	var once sync.Once
+	r.edit = func(name, dir string) {
+		first := false
+		once.Do(func() { first = true })
+		if first {
+			<-release
+		}
+	}
+	var ids []string
+	for _, p := range []string{"write the release notes for v1", "write the release notes for v2"} {
+		j, err := queueBG(r.repo, bg.Job{Prompt: p, Mode: "edits", Harness: "claude"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, j.ID)
+	}
+	logf := func(string, ...any) {}
+	newCore := func() *core.Core { return r.rc.c }
+	s := &bg.Supervisor{Dir: bgDir(), Poll: 10 * time.Millisecond, Idle: 50 * time.Millisecond, Recheck: 20 * time.Millisecond,
+		Run: runBGJob(newCore, logf), Abandon: abandonBG(logf), Admit: admitBG(newCore)}
+	done := make(chan error, 1)
+	go func() { _, err := s.Serve(context.Background()); done <- err }()
+	waiting := ""
+	for deadline := time.Now().Add(20 * time.Second); waiting == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		for _, id := range ids {
+			if j, _ := bg.Load(bgDir(), id); j.Status == bg.Queued && j.Waiting != "" {
+				waiting = j.Waiting
+			}
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := queueCmd(nil, &out, &errb); code != 0 || !strings.Contains(out.String(), "waiting: no plan has room: claude has 1 background run running (limits.plan.concurrent is 1)") {
+		t.Errorf("afk queue %d %s %s", code, out.String(), errb.String())
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(waiting, "limits.plan.concurrent is 1") {
+		t.Errorf("waiting: %q", waiting)
+	}
+	for _, id := range ids {
+		if j, _ := bg.Load(bgDir(), id); j.Status != bg.Done || j.Pool != "anthropic-max" || j.Waiting != "" || slices.Contains(j.AvoidPools, "anthropic-max") || !slices.Contains(j.AvoidPools, "openai-plus") {
+			t.Errorf("%s: %+v", id, j)
+		}
+	}
+	out.Reset()
+	if code := queueCmd([]string{"--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"runs":[]`) {
+		t.Errorf("afk queue --json %d %s", code, out.String())
+	}
+}
+
+// A task queued for a reset waits while no plan's CLI says its window is
+// about to reset.
+func TestARunQueuedForAResetWaitsForOne(t *testing.T) {
+	r := newRaceRig(t)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	j, err := queueBG(r.repo, bg.Job{Prompt: "write the release notes for v1", Mode: "edits", When: "reset"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, why := admitBG(func() *core.Core { return r.rc.c })(context.Background(), j, []bg.Job{j}, nil)
+	if !strings.Contains(why, "no plan's window is within 6h of its reset with quota unused") || got.Pool != "" {
+		t.Errorf("%q %+v", why, got)
+	}
+	if j, err := parseBG([]string{"--when", "reset", "x"}, true); err != nil || j.When != "reset" {
+		t.Errorf("%+v %v", j, err)
+	}
+	if _, err := parseBG([]string{"--when", "reset", "x"}, false); err == nil {
+		t.Error("afk bg took --when")
+	}
+	if _, err := parseBG([]string{"--when=later", "x"}, true); err == nil {
+		t.Error("--when later")
 	}
 }

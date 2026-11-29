@@ -42,6 +42,18 @@ type RouteFlags struct {
 	// serve's tool calls): the route is one whose CLI can take them, and
 	// the run has the CLI's own tools off.
 	Tools string
+	// Pools, when set, keeps the route to some pools: a background run
+	// keeps off the plans that have no room under limits.plan, and a run
+	// queued for a reset goes only to a plan about to reset. (A pointer,
+	// so the flags can still be compared.)
+	Pools *PoolLimits
+}
+
+// PoolLimits are the pools a route stays off (Avoid), and, when Only is
+// set, the only ones it may draw on. A pinned route on another pool is
+// refused.
+type PoolLimits struct {
+	Avoid, Only []string
 }
 
 // PlanError is a route AFK will not start, with its reason.

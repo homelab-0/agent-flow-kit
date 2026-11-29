@@ -690,3 +690,32 @@ func TestAlertKeysAreSetLikeAnyOther(t *testing.T) {
 		t.Errorf("alerts.pace default: %v %v %v", v, set, err)
 	}
 }
+
+func TestPlanLimits(t *testing.T) {
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	s, err := Resolve(Env{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PlanLimits != (PlanLimitSettings{Concurrent: 1, PerHour: 30, Reserve: 30}) {
+		t.Errorf("defaults %+v", s.PlanLimits)
+	}
+	for _, kv := range [][2]string{{"limits.plan.concurrent", "2"}, {"limits.plan.per_hour", "0"}, {"limits.plan.reserve", "10"}} {
+		if _, err := SetKey(paths, kv[0], kv[1], false); err != nil {
+			t.Fatalf("%s: %v", kv[0], err)
+		}
+	}
+	for _, kv := range [][2]string{{"limits.plan.concurrent", "-1"}, {"limits.plan.per_hour", "601"}, {"limits.plan.reserve", "100"}, {"limits.plan.reserve", "lots"}} {
+		if _, err := SetKey(paths, kv[0], kv[1], false); err == nil {
+			t.Errorf("%s = %s was saved", kv[0], kv[1])
+		}
+	}
+	if s, err = Resolve(Env{Home: home}); err != nil || s.PlanLimits != (PlanLimitSettings{Concurrent: 2, PerHour: 0, Reserve: 10}) {
+		t.Errorf("set %+v %v", s.PlanLimits, err)
+	}
+	f, _ := Load(paths.Config)
+	if v, set, err := f.Get("limits.plan.concurrent"); err != nil || !set || v != int64(2) {
+		t.Errorf("get %v %v %v", v, set, err)
+	}
+}
