@@ -208,7 +208,7 @@ func TestStripYoloAndDirIn(t *testing.T) {
 	}
 	// codex exec can't ask the user: one-shot ask keeps the read-only
 	// sandbox and puts MCP tool calls to Codex's reviewer, so MCP works.
-	if f, ran, note, _ := codex.ModeFlags("ask", true); ran != "ask" || !reflect.DeepEqual(f, append([]string{"--sandbox", "read-only"}, codexReviewed...)) || note != "" {
+	if f, ran, note, _ := codex.ModeFlags("ask", true); ran != "ask" || !reflect.DeepEqual(f, append([]string{"--sandbox", "read-only"}, codexReviewed...)) || !strings.Contains(note, "reviewer") {
 		t.Errorf("codex exec ask: %q %s %q", f, ran, note)
 	}
 	if f, _, _, _ := codex.ModeFlags("read-only", true); !reflect.DeepEqual(f, []string{"--sandbox", "read-only"}) {
@@ -297,5 +297,28 @@ func TestInstructionsOverride(t *testing.T) {
 	}
 	if _, err := LoadOverrides(bad); err == nil || !strings.Contains(err.Error(), "pi.toml") {
 		t.Errorf("a path outside the repository: %v", err)
+	}
+}
+
+// A Codex older than modes.older_before gets the flags it knows: the
+// granular policy and approvals_reviewer would stop it from starting.
+func TestCodexOlderVersionKeepsOldFlags(t *testing.T) {
+	codex, _ := ManifestFor("codex")
+	for _, v := range []string{"codex-cli 0.171.3", "0.99.0"} {
+		old := codex.ForVersion(v)
+		if f, _, _, _ := old.ModeFlags("auto", false); !reflect.DeepEqual(f, []string{"--sandbox", "workspace-write", "--ask-for-approval", "never"}) {
+			t.Errorf("%s auto: %q", v, f)
+		}
+		if f, ran, note, _ := old.ModeFlags("ask", true); ran != "read-only" || !reflect.DeepEqual(f, []string{"--sandbox", "read-only"}) || note == "" {
+			t.Errorf("%s exec ask: %q %s %q", v, f, ran, note)
+		}
+	}
+	for _, v := range []string{"codex-cli 0.172.0", "0.180.1", "", "unknown"} {
+		if f, _, _, _ := codex.ForVersion(v).ModeFlags("auto", true); !reflect.DeepEqual(f, append([]string{"--sandbox", "workspace-write"}, codexReviewed...)) {
+			t.Errorf("%q exec auto: %q", v, f)
+		}
+	}
+	if !VersionLess("0.171.9", "0.172.0") || VersionLess("0.172.0", "0.172.0") || !VersionLess("0.172.0-rc.1", "0.172.0") {
+		t.Error("VersionLess")
 	}
 }

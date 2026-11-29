@@ -40,6 +40,7 @@ format = "codex-items"
 
 [modes]
 verified = "0.172.0"
+older_before = "0.172.0"
 answer_only = "0.172.0"
 read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # ask: a read-only sandbox that asks before anything beyond reading
@@ -88,6 +89,24 @@ answer = ["--sandbox", "read-only", "--ignore-user-config", "--disable", "shell_
 read-only = ["--sandbox", "read-only"]
 ask = ["--sandbox", "read-only", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
 auto = ["--sandbox", "workspace-write", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
+yolo = ["--dangerously-bypass-approvals-and-sandbox"]
+
+[modes.print.notes]
+ask = "files stay read-only; MCP tool calls go to Codex's own reviewer, not you"
+
+# Before 0.172.0 AFK passed these. A Codex that doesn't know the granular
+# policy or approvals_reviewer refuses to start with them, so an older
+# one keeps the old flags: MCP tool calls not marked read-only are turned
+# away there, and one-shot ask runs read-only.
+[modes.older]
+read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
+ask = ["--sandbox", "read-only", "--ask-for-approval", "on-request"]
+auto = ["--sandbox", "workspace-write", "--ask-for-approval", "never"]
+yolo = ["--dangerously-bypass-approvals-and-sandbox"]
+
+[modes.older_print]
+read-only = ["--sandbox", "read-only"]
+auto = ["--sandbox", "workspace-write"]
 yolo = ["--dangerously-bypass-approvals-and-sandbox"]
 
 [skills]

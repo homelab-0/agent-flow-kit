@@ -95,6 +95,14 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	if !ok {
 		return planError("no launch for " + h + " here (is it installed?)")
 	}
+	if man.Modes.OlderBefore != "" {
+		// An older CLI gets the flags it knows (modes.older_before).
+		if a, ok := harness.Lookup(h); ok {
+			if bin := harness.Locate(c.Harness, a); bin != "" {
+				man = man.ForVersion(c.versionFor(ctx, h, bin))
+			}
+		}
+	}
 	var cont []string
 	if session != "" {
 		if cont = man.ContinueArgv(session); cont == nil {
