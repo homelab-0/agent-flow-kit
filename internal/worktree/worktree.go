@@ -386,6 +386,15 @@ func writeMeta(root string, t Tree) error {
 	return statefile.WriteFile(metaPath(root, t.Run), append(b, '\n'))
 }
 
+// ErrNoWorktree is what Load's error is (errors.Is) when the run has no
+// worktree: it changed nothing, or its changes were applied or discarded.
+var ErrNoWorktree = errors.New("no worktree")
+
+type noTree string
+
+func (n noTree) Error() string        { return "no worktree for " + string(n) }
+func (n noTree) Is(target error) bool { return target == ErrNoWorktree }
+
 // Load reads one run's worktree.
 func Load(root, run string) (Tree, error) {
 	if !validRun.MatchString(run) {
@@ -393,7 +402,7 @@ func Load(root, run string) (Tree, error) {
 	}
 	b, err := os.ReadFile(metaPath(root, run))
 	if errors.Is(err, fs.ErrNotExist) {
-		return Tree{}, fmt.Errorf("no worktree for %s", run)
+		return Tree{}, noTree(run)
 	}
 	if err != nil {
 		return Tree{}, err

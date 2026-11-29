@@ -1,0 +1,956 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/charmbracelet/x/term"
+
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/tui"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
+)
+
+const raceUsage = `afk race — the same task on two routes from different vendors
+
+  afk race [options] [--] "<prompt>"   run it on both, side by side
+  afk race keep <race> a|b|none        choose later: bring in one side's
+                                       changes, or neither
+
+Options:
+  --check "<command>"   run this in each side's worktree once its CLI is
+                        done ("go test ./..."), and show whether it passed
+  --check-timeout <d>   how long the check may take (default 10m)
+  --harness <cli>       race this CLI; give it twice to name both sides
+  --task <kind>         the kind of task, as for afk --task
+  --mode <mode>         the permission mode for both sides (default edits)
+  --keep a|b|none       choose now, without being asked
+  --json                one JSON object with both sides, and no question
+
+AFK picks the best route it has for the task, then the best one from a
+different vendor (another model maker, on another plan). Each side starts
+from your checkout's last commit in a git worktree of its own, on
+afk/<run>, so your working copy is untouched until you choose. Both run
+at the same time, one session on each plan.
+
+Keeping a side brings its changes in as uncommitted changes and removes
+both worktrees. When they don't apply to your checkout as it is now, AFK
+says which file and why and changes nothing. Keeping neither removes
+both. Which side you kept is saved with the two runs' records.
+
+A worktree keeps changes out of your working copy. It is not a sandbox:
+the CLIs, and your check command, can still read and write anything you
+can.
+`
+
+// raceOpts is what afk race was asked for.
+type raceOpts struct {
+	Prompt       string
+	Check        string
+	CheckTimeout time.Duration
+	Harnesses    []string
+	Task, Mode   string
+	Keep         string
+	JSON         bool
+}
+
+func parseRace(argv []string) (raceOpts, error) {
+	o := raceOpts{CheckTimeout: 10 * time.Minute, Mode: "edits"}
+	var words []string
+	value := func(i *int, name string) (string, error) {
+		a := argv[*i]
+		if v, ok := strings.CutPrefix(a, name+"="); ok {
+			return v, nil
+		}
+		if *i+1 >= len(argv) {
+			return "", fmt.Errorf("%s needs a value", name)
+		}
+		*i++
+		return argv[*i], nil
+	}
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		name, _, _ := strings.Cut(a, "=")
+		var v string
+		var err error
+		switch name {
+		case "--":
+			words = append(words, argv[i+1:]...)
+			i = len(argv)
+			continue
+		case "--json":
+			o.JSON = true
+			continue
+		case "--check", "--check-timeout", "--harness", "--task", "--mode", "--keep", "-p", "--prompt":
+			if v, err = value(&i, name); err != nil {
+				return o, err
+			}
+		default:
+			if strings.HasPrefix(a, "-") {
+				return o, fmt.Errorf("unknown option %s", a)
+			}
+			words = append(words, a)
+			continue
+		}
+		switch name {
+		case "--check":
+			o.Check = strings.TrimSpace(v)
+		case "--check-timeout":
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				return o, fmt.Errorf("--check-timeout %q is not a duration (90s, 10m)", v)
+			}
+			o.CheckTimeout = d
+		case "--harness":
+			if len(o.Harnesses) == 2 {
+				return o, errors.New("a race has two sides: --harness at most twice")
+			}
+			o.Harnesses = append(o.Harnesses, v)
+		case "--task":
+			o.Task = v
+		case "--mode":
+			if harness.ModeRank(v) < 0 {
+				return o, fmt.Errorf("--mode %q is not a permission mode (read-only, ask, edits, auto or yolo)", v)
+			}
+			o.Mode = v
+		case "--keep":
+			switch v {
+			case "a", "b", "none":
+			default:
+				return o, fmt.Errorf("--keep is a, b or none, not %q", v)
+			}
+			o.Keep = v
+		case "-p", "--prompt":
+			words = append(words, v)
+		}
+	}
+	o.Prompt = strings.TrimSpace(strings.Join(words, " "))
+	if len(o.Harnesses) == 2 && o.Harnesses[0] == o.Harnesses[1] {
+		return o, fmt.Errorf("both sides are %s; a race needs two different CLIs", o.Harnesses[0])
+	}
+	return o, nil
+}
+
+// makerOf is who made the route's model, so that a race's two sides come
+// from different vendors: the model family the router knows, else what
+// the model's name says, else the CLI's vendor.
+func makerOf(r engine.Route) string {
+	if f, _ := r.Raw["model_family"].(string); f != "" && !strings.HasPrefix(f, "local") {
+		return f
+	}
+	for _, m := range []string{r.CanonicalModel, r.Model} {
+		if f := router.FamilyOf(m); f != "" {
+			return f
+		}
+	}
+	if man, ok := harness.ManifestFor(r.Harness); ok && man.Vendor != "" {
+		return strings.ToLower(man.Vendor)
+	}
+	return r.Harness
+}
+
+// onPlan says the route is a CLI on its own sign-in: a race is between
+// plans, and a gateway or local route is pinned some other way.
+func onPlan(r engine.Route) bool {
+	return r.Harness != "" && r.LaunchClass != router.LocalLaunch && r.EntitlementPool != router.LocalPool && r.EntitlementPool != "litellm-local"
+}
+
+// pickRace chooses the two sides: the best route for the task, then the
+// best one from another vendor on another plan. Named CLIs take their
+// best route each.
+func pickRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, named []string) ([2]engine.Route, error) {
+	var sides [2]engine.Route
+	best := func(h string) (engine.Route, error) {
+		g := f
+		g.Harness = h
+		ex, err := c.Explain(ctx, g, prompt)
+		if err != nil {
+			return engine.Route{}, fmt.Errorf("%s: %w", h, err)
+		}
+		return ex.Choice, nil
+	}
+	differs := func(a, b engine.Route) bool {
+		if a.Harness == b.Harness || makerOf(a) == makerOf(b) {
+			return false
+		}
+		return a.EntitlementPool == "" || a.EntitlementPool != b.EntitlementPool
+	}
+	if len(named) == 2 {
+		for i, h := range named {
+			r, err := best(h)
+			if err != nil {
+				return sides, err
+			}
+			sides[i] = r
+		}
+		if sides[0].EntitlementPool != "" && sides[0].EntitlementPool == sides[1].EntitlementPool {
+			return sides, fmt.Errorf("%s and %s draw on the same plan (%s); a race runs one session on each of two plans", named[0], named[1], sides[0].EntitlementPool)
+		}
+		return sides, nil
+	}
+	ex, err := c.Explain(ctx, f, prompt)
+	if err != nil {
+		return sides, err
+	}
+	var rows []engine.Route
+	for _, r := range ex.ByHarness {
+		if onPlan(r) {
+			rows = append(rows, r)
+		}
+	}
+	if len(named) == 1 {
+		a, err := best(named[0])
+		if err != nil {
+			return sides, err
+		}
+		rows = append([]engine.Route{a}, rows...)
+	}
+	if len(rows) == 0 {
+		return sides, errors.New("no CLI on its own plan can take this task here")
+	}
+	sides[0] = rows[0]
+	for _, r := range rows[1:] {
+		if differs(sides[0], r) {
+			sides[1] = r
+			return sides, nil
+		}
+	}
+	return sides, fmt.Errorf("only %s (%s) can take this task here; a race needs a CLI from another vendor, on its own plan", sides[0].Harness, makerOf(sides[0]))
+}
+
+// raceCheck is the check command's result in one side's worktree.
+type raceCheck struct {
+	Passed   bool   `json:"passed"`
+	Exit     int    `json:"exit"`
+	TimedOut bool   `json:"timed_out,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// Output is the end of what it printed.
+	Output string `json:"output"`
+	// Wrote are files the check itself changed or added (build output,
+	// say). They are part of the side's changes.
+	Wrote []string `json:"wrote,omitempty"`
+}
+
+// raceSide is one side of a race, as it ended.
+type raceSide struct {
+	Side    string       `json:"side"`
+	Route   engine.Route `json:"route"`
+	Run     string       `json:"run,omitempty"`
+	Branch  string       `json:"branch,omitempty"`
+	OK      bool         `json:"ok"`
+	Exit    int          `json:"exit"`
+	Error   string       `json:"error,omitempty"`
+	Output  string       `json:"output"`
+	Seconds int64        `json:"seconds"`
+	Files   []string     `json:"files"`
+	Patch   string       `json:"patch,omitempty"`
+	Check   *raceCheck   `json:"check,omitempty"`
+
+	tree   *worktree.Tree
+	record bool
+	rec    runrec.Record
+}
+
+// race is a race as it ended.
+type race struct {
+	ID    string      `json:"race,omitempty"`
+	Sides []*raceSide `json:"sides"`
+	Kept  string      `json:"kept,omitempty"`
+}
+
+// racer runs a race from the checkout at repo.
+type racer struct {
+	c    *core.Core
+	repo string
+	root string // worktrees
+	runs string // run records; "" keeps none
+	// note gets the lines said while the sides work.
+	note func(string)
+	// shell runs a check command (tests); nil runs it with sh -c.
+	shell func(ctx context.Context, dir, command string) ([]byte, int, error)
+}
+
+func (rc *racer) say(format string, a ...any) {
+	if rc.note != nil {
+		rc.note(fmt.Sprintf(format, a...))
+	}
+}
+
+// run runs both sides at once and settles their worktrees.
+func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*race, error) {
+	rs := &race{}
+	// Both worktrees exist before either CLI starts, so a race never runs
+	// one side alone because the other had nowhere to work.
+	for i, r := range sides {
+		s := &raceSide{Side: string(rune('a' + i)), Route: r, Files: []string{}}
+		id := ""
+		if rc.runs != "" {
+			if rid, err := runrec.Reserve(rc.runs); err == nil {
+				id, s.record = rid, true
+			}
+		}
+		if id == "" {
+			id = worktree.NewID()
+		}
+		t, err := worktree.Create(ctx, rc.root, rc.repo, id, "race")
+		if err != nil {
+			if s.record {
+				_ = os.Remove(filepath.Join(rc.runs, id+".json"))
+			}
+			rc.abandon(rs)
+			switch {
+			case errors.Is(err, worktree.ErrNotRepo):
+				return nil, errors.New("a race runs in git worktrees, and this folder is not in a git checkout")
+			case errors.Is(err, worktree.ErrNoCommit):
+				return nil, errors.New("a race starts both sides from your last commit, and this checkout has none yet")
+			case errors.Is(err, worktree.ErrNotCommitted):
+				return nil, errors.New("this folder isn't in the checkout's last commit, so the worktrees wouldn't have it; commit it first")
+			}
+			return nil, fmt.Errorf("no worktree for side %s: %v", s.Side, err)
+		}
+		s.Run, s.tree = id, &t
+		rs.Sides = append(rs.Sides, s)
+	}
+	rs.ID = rs.Sides[0].Run
+	if !rs.Sides[0].record && rs.Sides[1].record {
+		rs.ID = rs.Sides[1].Run
+	}
+	if !rs.Sides[0].record && !rs.Sides[1].record {
+		rs.ID = ""
+	}
+	var wg sync.WaitGroup
+	for _, s := range rs.Sides {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rc.runSide(ctx, o, s)
+		}()
+	}
+	wg.Wait()
+	for _, s := range rs.Sides {
+		rc.save(rs, s)
+	}
+	return rs, nil
+}
+
+// abandon settles the worktrees made so far, before anything ran in them.
+func (rc *racer) abandon(rs *race) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, s := range rs.Sides {
+		_, _, _ = worktree.Settle(ctx, rc.root, s.tree)
+		if s.record {
+			_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+		}
+	}
+}
+
+func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
+	t := s.tree
+	// Whatever happens, even a panic, the worktree is settled.
+	settled := false
+	settle := func() {
+		if settled {
+			return
+		}
+		settled = true
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		kept, files, err := worktree.Settle(sctx, rc.root, t)
+		if files != nil {
+			s.Files = files
+		}
+		if kept || err != nil {
+			s.Branch = t.Branch
+		} else {
+			s.tree = nil
+		}
+		if err != nil && s.Error == "" {
+			s.Error = "what it changed couldn't be read: " + err.Error()
+		}
+	}
+	defer settle()
+
+	c := rc.c.In(t.Dir())
+	c.NoTerminal = true
+	// The worktree is as trusted as the checkout it was made from.
+	c.TrustDir = rc.repo
+	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: s.Route.Effort, NotYourPin: true}
+	req := core.PrintRequest{Flags: f, Prompt: o.Prompt}
+	label := s.Side + " " + s.Route.Harness
+	started := time.Now()
+	res, err := c.Print(ctx, req, func(line string) { rc.say("%s: %s", label, line) })
+	ended := time.Now()
+	s.Seconds = int64(ended.Sub(started).Round(time.Second) / time.Second)
+	switch {
+	case err != nil:
+		s.Exit, s.Error = core.ExitCode(err), err.Error()
+	case res.Interrupted:
+		s.Exit, s.Error = res.Exit, "stopped"
+	default:
+		s.OK, s.Exit, s.Output = res.OK, res.Exit, tui.CleanOutput(res.Output)
+		if !res.OK {
+			s.Error = strings.TrimSpace(res.Error)
+		}
+		if res.Route.Harness != "" {
+			s.Route = res.Route
+		}
+	}
+	if s.OK {
+		rc.say("%s finished in %s", label, (time.Duration(s.Seconds) * time.Second).String())
+	} else {
+		rc.say("%s failed in %s (exit %d)", label, (time.Duration(s.Seconds) * time.Second).String(), s.Exit)
+	}
+	if o.Check != "" && ctx.Err() == nil {
+		s.Check = rc.check(ctx, t, o)
+		pass := "passed"
+		if !s.Check.Passed {
+			pass = fmt.Sprintf("failed (exit %d)", s.Check.Exit)
+		}
+		if s.Check.Error != "" {
+			pass = s.Check.Error
+		}
+		rc.say("%s: the check %s", label, pass)
+	}
+	settle()
+	if s.tree != nil {
+		pctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		var b bytes.Buffer
+		if err := worktree.Patch(pctx, *s.tree, &b); err == nil {
+			s.Patch = b.String()
+		}
+		cancel()
+	}
+	s.rec = runrec.Record{
+		ID: s.Run, Where: "race", Route: s.Route.Redacted(), Exit: s.Exit, Session: res.Session, Worktree: s.Branch,
+		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended), DurationS: s.Seconds,
+	}
+	n := len(s.Files)
+	s.rec.FilesChanged = &n
+}
+
+// check runs the check command in the side's worktree, and says which
+// files it changed beyond what the CLI did.
+func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceCheck {
+	before, _ := worktree.Changes(ctx, *t)
+	cctx, cancel := context.WithTimeout(ctx, o.CheckTimeout)
+	defer cancel()
+	shell := rc.shell
+	if shell == nil {
+		shell = runShell
+	}
+	out, exit, err := shell(cctx, t.Dir(), o.Check)
+	ch := &raceCheck{Exit: exit, Output: tail(string(out), 4096)}
+	switch {
+	case cctx.Err() == context.DeadlineExceeded && ctx.Err() == nil:
+		ch.TimedOut, ch.Error = true, "the check ran past "+o.CheckTimeout.String()+" and was stopped"
+	case err != nil:
+		ch.Error = "the check couldn't start: " + err.Error()
+	default:
+		ch.Passed = exit == 0
+	}
+	after, _ := worktree.Changes(ctx, *t)
+	had := map[string]bool{}
+	for _, f := range before {
+		had[f] = true
+	}
+	for _, f := range after {
+		if !had[f] {
+			ch.Wrote = append(ch.Wrote, f)
+		}
+	}
+	return ch
+}
+
+// runShell runs command with the platform's shell in dir, stdin closed.
+// err is set only when it could not be started.
+func runShell(ctx context.Context, dir, command string) ([]byte, int, error) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "cmd", "/C", command)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+	}
+	cmd.Dir = dir
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return out, ee.ExitCode(), nil
+	}
+	if err != nil {
+		return out, -1, err
+	}
+	return out, 0, nil
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return "…" + strings.ToValidUTF8(s[len(s)-n:], "")
+}
+
+// save writes a side's run record, with the race it was part of.
+func (rc *racer) save(rs *race, s *raceSide) {
+	if !s.record {
+		return
+	}
+	other := ""
+	for _, o := range rs.Sides {
+		if o != s && o.record {
+			other = o.Run
+		}
+	}
+	s.rec.Race = &runrec.Race{ID: rs.ID, Side: s.Side, Other: other}
+	if s.Check != nil && s.Check.Error == "" {
+		e := s.Check.Exit
+		s.rec.Race.Check = &e
+	}
+	if _, err := runrec.Write(rc.runs, s.rec); err != nil {
+		rc.say("side %s's run record couldn't be saved: %v", s.Side, err)
+		_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+		s.record = false
+	}
+}
+
+// keep brings in the chosen side's changes ("a", "b") or neither
+// ("none"), removes both worktrees, and records the choice. The side's
+// changes go in all or none; when they don't apply, nothing is changed,
+// nothing is removed and the choice is not recorded.
+func keep(ctx context.Context, root, runs string, sides []*raceSide, choice string) (applied []string, warn []string, err error) {
+	var chosen *raceSide
+	if choice != "none" {
+		for _, s := range sides {
+			if s.Side == choice {
+				chosen = s
+			}
+		}
+		if chosen == nil {
+			return nil, nil, fmt.Errorf("this race has no side %s", choice)
+		}
+	}
+	tree := func(s *raceSide) (*worktree.Tree, error) {
+		if s.Run == "" {
+			return nil, nil
+		}
+		t, err := worktree.Load(root, s.Run)
+		if errors.Is(err, worktree.ErrNoWorktree) {
+			if s.Branch != "" {
+				return nil, fmt.Errorf("side %s's worktree (%s) is gone: were its changes applied or discarded with afk runs?", s.Side, s.Branch)
+			}
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &t, nil
+	}
+	if chosen != nil {
+		t, err := tree(chosen)
+		if err != nil {
+			return nil, nil, err
+		}
+		if t != nil {
+			applied, err = worktree.Apply(ctx, *t)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	for _, s := range sides {
+		t, err := tree(s)
+		if err == nil && t != nil {
+			err = worktree.Discard(ctx, root, *t)
+		}
+		if err != nil {
+			warn = append(warn, fmt.Sprintf("side %s's worktree wasn't removed: %v", s.Side, err))
+		}
+	}
+	for _, s := range sides {
+		if runs == "" || s.Run == "" {
+			continue
+		}
+		rec, err := runrec.Get(runs, s.Run)
+		if err != nil || rec.Race == nil {
+			continue
+		}
+		k := chosen == s
+		rec.Race.Kept = &k
+		if _, err := runrec.Write(runs, rec); err != nil {
+			warn = append(warn, fmt.Sprintf("side %s's run record wasn't updated: %v", s.Side, err))
+		}
+	}
+	return applied, warn, nil
+}
+
+func raceCmd(argv []string, stdin *os.File, stdout, stderr io.Writer) int {
+	if len(argv) > 0 {
+		switch argv[0] {
+		case "-h", "--help", "help":
+			fmt.Fprint(stdout, raceUsage)
+			return 0
+		case "keep":
+			return raceKeepCmd(argv[1:], stdout, stderr)
+		}
+	}
+	o, err := parseRace(argv)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race:", err)
+		return 2
+	}
+	if o.Prompt == "" {
+		fmt.Fprintln(stderr, "afk race: needs a prompt (afk race --help)")
+		return 2
+	}
+	c := core.New()
+	s, err := c.LoadSettings(c.Cwd)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race:", err)
+		return 1
+	}
+	for _, w := range s.Warnings {
+		fmt.Fprintln(stderr, "afk: warning:", w)
+	}
+	runs, err := runrec.Dir()
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race: the runs won't be saved:", err)
+		runs = ""
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ask := o.Keep == "" && !o.JSON && term.IsTerminal(stdin.Fd()) && isTerminal(stdout)
+	rc := &racer{c: c, repo: c.Cwd, root: worktreeRoot(), runs: runs}
+	return rc.main(ctx, o, bufio.NewReader(stdin), ask, stdout, stderr)
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(f.Fd())
+}
+
+// main runs the race, shows it, and keeps what you choose.
+func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask bool, stdout, stderr io.Writer) int {
+	var mu sync.Mutex
+	rc.note = func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintln(stderr, line)
+	}
+	f := engine.RouteFlags{Repo: rc.repo, Perm: o.Mode, Task: o.Task, NotYourPin: true}
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	sides, err := pickRace(pctx, rc.c, f, o.Prompt, o.Harnesses)
+	cancel()
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race:", err)
+		return core.ExitCode(err)
+	}
+	for i, r := range sides {
+		rc.say("%c  %s", 'a'+i, routeName(r))
+	}
+	rc.say("Both are working, each in a worktree of its own. ctrl+c stops both.")
+	rs, err := rc.run(ctx, o, sides)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race:", err)
+		return 1
+	}
+	interrupted := ctx.Err() != nil
+	if o.Keep != "" && !interrupted {
+		rs.Kept = o.Keep
+	}
+	if rs.Kept != "" {
+		kctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		applied, warn, err := keep(kctx, rc.root, rc.runs, rs.Sides, rs.Kept)
+		cancel()
+		for _, w := range warn {
+			fmt.Fprintln(stderr, "afk race:", w)
+		}
+		if err != nil {
+			rs.Kept = ""
+			if o.JSON {
+				printJSON(stdout, stderr, rs)
+			} else {
+				rc.show(stdout, rs)
+			}
+			fmt.Fprintf(stderr, "afk race: side %s not kept: %v\n", o.Keep, err)
+			return 1
+		}
+		if o.JSON {
+			return printJSON(stdout, stderr, rs)
+		}
+		rc.show(stdout, rs)
+		keptLine(stdout, rs.Kept, applied, rc.repo)
+		return raceExit(rs)
+	}
+	if o.JSON {
+		if code := printJSON(stdout, stderr, rs); code != 0 {
+			return code
+		}
+		if interrupted {
+			return 130
+		}
+		return raceExit(rs)
+	}
+	rc.show(stdout, rs)
+	if interrupted {
+		fmt.Fprintln(stdout, "\nStopped.", later(rs))
+		return 130
+	}
+	if !ask {
+		fmt.Fprintln(stdout, "\n"+later(rs))
+		return raceExit(rs)
+	}
+	for {
+		fmt.Fprint(stdout, "\nKeep a, b or none? (d a or d b shows a side's diff; enter decides later) ")
+		line, err := in.ReadString('\n')
+		line = strings.TrimSpace(line)
+		if line == "" {
+			fmt.Fprintln(stdout, "\n"+later(rs))
+			return raceExit(rs)
+		}
+		if side, ok := strings.CutPrefix(line, "d "); ok {
+			rc.diff(stdout, stderr, rs, strings.TrimSpace(side))
+			continue
+		}
+		switch line {
+		case "a", "b", "none", "n", "neither":
+		default:
+			fmt.Fprintf(stdout, "%q is not a, b, none or d a/d b.\n", line)
+			if err != nil {
+				return raceExit(rs)
+			}
+			continue
+		}
+		if line == "n" || line == "neither" {
+			line = "none"
+		}
+		kctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		applied, warn, kerr := keep(kctx, rc.root, rc.runs, rs.Sides, line)
+		cancel()
+		for _, w := range warn {
+			fmt.Fprintln(stderr, "afk race:", w)
+		}
+		if kerr != nil {
+			fmt.Fprintf(stdout, "Side %s not kept: %v\n", line, kerr)
+			continue
+		}
+		keptLine(stdout, line, applied, rc.repo)
+		return raceExit(rs)
+	}
+}
+
+func raceExit(rs *race) int {
+	for _, s := range rs.Sides {
+		if s.OK {
+			return 0
+		}
+	}
+	return 5
+}
+
+func keptLine(w io.Writer, choice string, applied []string, repo string) {
+	switch {
+	case choice == "none":
+		fmt.Fprintln(w, "Kept neither; both worktrees are removed and your working copy is as it was.")
+	case len(applied) == 0:
+		fmt.Fprintf(w, "Kept side %s. It changed no files, so there was nothing to bring in.\n", choice)
+	default:
+		fmt.Fprintf(w, "Kept side %s: %s brought into %s, uncommitted. Both worktrees are removed.\n", choice, files(len(applied)), repo)
+	}
+}
+
+func files(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// later is how to choose after afk race has ended.
+func later(rs *race) string {
+	if rs.ID == "" {
+		return "Neither side's changes are in your working copy. afk worktrees lists what waits; afk runs apply or discard acts on one."
+	}
+	return "Neither side's changes are in your working copy. afk race keep " + rs.ID + " a|b|none chooses; until then both wait in their worktrees."
+}
+
+func routeName(r engine.Route) string {
+	s := r.Harness
+	if r.Model != "" {
+		s += " / " + r.Model
+	}
+	if r.Effort != "" {
+		s += " (" + r.Effort + ")"
+	}
+	return s
+}
+
+// show writes both sides: route, time, exit, files changed, the check and
+// the start of the answer.
+func (rc *racer) show(w io.Writer, rs *race) {
+	if rs.ID != "" {
+		fmt.Fprintf(w, "Race %s\n", rs.ID)
+	}
+	for _, s := range rs.Sides {
+		fmt.Fprintf(w, "\n%s  %s\n", s.Side, routeName(s.Route))
+		state := "finished"
+		if !s.OK {
+			state = fmt.Sprintf("failed (exit %d)", s.Exit)
+			if s.Error != "" {
+				state += ": " + cutLine(s.Error, 160)
+			}
+		}
+		fmt.Fprintf(w, "   %s, %s\n", (time.Duration(s.Seconds) * time.Second).String(), state)
+		switch len(s.Files) {
+		case 0:
+			fmt.Fprintln(w, "   no files changed")
+		default:
+			list := s.Files
+			more := ""
+			if len(list) > 6 {
+				more = fmt.Sprintf(" and %d more", len(list)-6)
+				list = list[:6]
+			}
+			fmt.Fprintf(w, "   %s changed: %s%s\n", files(len(s.Files)), strings.Join(list, ", "), more)
+		}
+		if ch := s.Check; ch != nil {
+			switch {
+			case ch.Error != "":
+				fmt.Fprintln(w, "   check:", ch.Error)
+			case ch.Passed:
+				fmt.Fprintln(w, "   check passed")
+			default:
+				fmt.Fprintf(w, "   check failed (exit %d): %s\n", ch.Exit, cutLine(tailLines(ch.Output, 3), 200))
+			}
+			if len(ch.Wrote) > 0 {
+				fmt.Fprintf(w, "   the check itself wrote %s, which is part of this side's changes\n", strings.Join(ch.Wrote, ", "))
+			}
+		}
+		if s.Output != "" {
+			for _, l := range strings.Split(headLines(s.Output, 6), "\n") {
+				fmt.Fprintln(w, "   │ "+l)
+			}
+		}
+	}
+}
+
+func headLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = append(lines[:n], "…")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, " ")
+}
+
+func (rc *racer) diff(stdout, stderr io.Writer, rs *race, side string) {
+	for _, s := range rs.Sides {
+		if s.Side != side {
+			continue
+		}
+		if s.tree == nil {
+			fmt.Fprintf(stdout, "Side %s changed no files.\n", side)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := pageOut(stdout, func(w io.Writer) error { return worktree.Patch(ctx, *s.tree, w) }); err != nil {
+			fmt.Fprintln(stderr, "afk race:", err)
+		}
+		return
+	}
+	fmt.Fprintf(stdout, "There is no side %q; the sides are a and b.\n", side)
+}
+
+// raceKeepCmd is afk race keep <race> a|b|none.
+func raceKeepCmd(argv []string, stdout, stderr io.Writer) int {
+	if len(argv) != 2 {
+		fmt.Fprintln(stderr, "afk race keep: needs the race and a, b or none (afk race keep r-1a2b a)")
+		return 2
+	}
+	id, choice := argv[0], argv[1]
+	if choice != "a" && choice != "b" && choice != "none" {
+		fmt.Fprintf(stderr, "afk race keep: %q is not a, b or none\n", choice)
+		return 2
+	}
+	runs, err := runrec.Dir()
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race keep:", err)
+		return 1
+	}
+	sides, err := raceSides(runs, id)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race keep:", err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	applied, warn, err := keep(ctx, worktreeRoot(), runs, sides, choice)
+	for _, w := range warn {
+		fmt.Fprintln(stderr, "afk race keep:", w)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "afk race keep: side %s not kept: %v\n", choice, err)
+		return 1
+	}
+	repo := ""
+	if len(applied) > 0 {
+		repo = "your checkout"
+	}
+	keptLine(stdout, choice, applied, repo)
+	return 0
+}
+
+// raceSides reads a race's two sides back from their run records.
+func raceSides(runs, id string) ([]*raceSide, error) {
+	first, err := runrec.Get(runs, id)
+	if err != nil || first.Race == nil || first.Race.ID != id {
+		return nil, fmt.Errorf("%s is not a race (afk race prints its id)", id)
+	}
+	recs := []runrec.Record{first}
+	if first.Race.Other != "" {
+		other, err := runrec.Get(runs, first.Race.Other)
+		if err != nil || other.Race == nil || other.Race.ID != id {
+			return nil, fmt.Errorf("the other side of %s (%s) has no record", id, first.Race.Other)
+		}
+		recs = append(recs, other)
+	}
+	var sides []*raceSide
+	for _, r := range recs {
+		if r.Race.Kept != nil {
+			was := "neither"
+			for _, x := range recs {
+				if x.Race.Kept != nil && *x.Race.Kept {
+					was = "side " + x.Race.Side
+				}
+			}
+			return nil, fmt.Errorf("race %s was already settled: you kept %s", id, was)
+		}
+		sides = append(sides, &raceSide{Side: r.Race.Side, Run: r.ID, Branch: r.Worktree, Route: r.Route})
+	}
+	return sides, nil
+}
