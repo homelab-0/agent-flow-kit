@@ -345,6 +345,10 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 	}
 	var mu sync.Mutex
 	running := map[string]context.CancelFunc{}
+	// unsaved are runs that ended but whose end couldn't be written yet:
+	// the write is tried again each pass, and until then the jobs are
+	// seen as they ended, so a plan they held has room again.
+	unsaved := map[string]Job{}
 	var wg sync.WaitGroup
 	defer func() {
 		mu.Lock()
@@ -353,6 +357,11 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		}
 		mu.Unlock()
 		wg.Wait()
+		for _, out := range unsaved {
+			if err := Save(s.Dir, out); err != nil {
+				logf("%s: how it ended couldn't be saved: %v", out.ID, err)
+			}
+		}
 		release(held)
 	}()
 	recheck := s.Recheck
@@ -364,13 +373,46 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 	// freed is set when a run ends: the jobs waiting are asked about
 	// again at once, since a plan may have room now.
 	var freed atomic.Bool
+	// One job is asked about at a time, off this loop, so a slow check
+	// (the plans' usage is read for it) never holds up a stop.
+	type verdict struct {
+		j    Job
+		wait string
+	}
+	verdicts := make(chan verdict, 1)
+	admitting := false
 	quiet := time.Time{}
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	for {
+		// Before the jobs are read: a run that ends after this is seen
+		// on the next pass.
+		if freed.Swap(false) {
+			clear(asked)
+		}
+		mu.Lock()
+		for id, out := range unsaved {
+			if err := Save(s.Dir, out); err == nil {
+				delete(unsaved, id)
+			}
+		}
+		mu.Unlock()
 		jobs, err := List(s.Dir)
 		if err != nil {
 			logf("can't read the jobs: %v", err)
+		}
+		mu.Lock()
+		for i := range jobs {
+			if out, ok := unsaved[jobs[i].ID]; ok {
+				jobs[i] = out
+			}
+		}
+		mu.Unlock()
+		var decided *verdict
+		select {
+		case v := <-verdicts:
+			admitting, decided = false, &v
+		default:
 		}
 		// The running jobs first, so a stop is seen before any admission
 		// is asked about; then the queued ones oldest first, so a slot
@@ -382,9 +424,6 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 			}
 			return qa && jobs[a].Created < jobs[b].Created
 		})
-		if freed.Swap(false) {
-			clear(asked)
-		}
 		busy := false
 		for i, j := range jobs {
 			mu.Lock()
@@ -407,27 +446,38 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 					continue
 				}
 				if s.Admit != nil {
-					if last, ok := asked[j.ID]; ok && now().Sub(last) < recheck {
+					if decided == nil || decided.j.ID != j.ID {
+						if admitting {
+							continue
+						}
+						if last, ok := asked[j.ID]; ok && now().Sub(last) < recheck {
+							continue
+						}
+						asked[j.ID], admitting = now(), true
+						seen := append([]Job(nil), jobs...)
+						st := append([]Start(nil), lastHour(starts, now())...)
+						wg.Add(1)
+						go func(j Job) {
+							defer wg.Done()
+							out, wait := s.admit(ctx, j, seen, st)
+							verdicts <- verdict{out, wait}
+						}(j)
 						continue
 					}
-					asked[j.ID] = now()
-					starts = lastHour(starts, now())
-					admitted, wait := s.admit(ctx, j, jobs, starts)
-					if wait != "" {
-						if j.Waiting != wait {
-							j.Waiting = wait
+					v := *decided
+					decided = nil
+					if v.wait != "" {
+						if j.Waiting != v.wait {
+							j.Waiting = v.wait
 							if err := Save(s.Dir, j); err != nil {
 								logf("%s: %v", j.ID, err)
 							}
 						}
 						continue
 					}
-					if stopAsked(s.Dir, j.ID) {
-						// Asked to stop while it was being admitted: the
-						// next pass puts it away.
-						continue
-					}
-					j = admitted
+					// Asked to stop while it was checked: the stop above
+					// has put it away already.
+					j = v.j
 				}
 				delete(asked, j.ID)
 				j.Status, j.Started, j.PID, j.Supervisor, j.Waiting = Running, Stamp(now()), os.Getpid(), token, ""
@@ -462,11 +512,12 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 						}
 						time.Sleep(200 * time.Millisecond)
 					}
-					if err != nil {
-						logf("%s: how it ended couldn't be saved: %v", j.ID, err)
-					}
 					_ = os.Remove(stopPath(s.Dir, j.ID))
 					mu.Lock()
+					if err != nil {
+						logf("%s: how it ended couldn't be saved yet: %v", j.ID, err)
+						unsaved[j.ID] = out
+					}
 					delete(running, j.ID)
 					mu.Unlock()
 					freed.Store(true)

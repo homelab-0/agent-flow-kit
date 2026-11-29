@@ -210,3 +210,55 @@ func TestAdmissionIsOldestFirstAndHonoursAStop(t *testing.T) {
 		t.Errorf("r-2: %+v", j)
 	}
 }
+
+// A slow admission doesn't hold up a stop of a running job.
+func TestASlowAdmissionDoesNotHoldUpAStop(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i, id := range []string{"r-1", "r-2"} {
+		if err := Save(dir, Job{ID: id, Prompt: "p", Status: Queued, Created: Stamp(base.Add(time.Duration(i) * time.Minute))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slow := make(chan struct{})
+	s := &Supervisor{Dir: dir, Recheck: time.Hour,
+		Admit: func(_ context.Context, j Job, _ []Job, _ []Start) (Job, string) {
+			if j.ID == "r-2" {
+				<-slow
+			}
+			return j, ""
+		},
+		Run: func(ctx context.Context, j Job) Job {
+			if j.ID == "r-1" {
+				<-ctx.Done()
+				j.Status = Stopped
+				return j
+			}
+			j.Status = Done
+			return j
+		}}
+	done := serve(t, s)
+	for deadline := time.Now().Add(5 * time.Second); mustLoad(t, dir, "r-1").Status != Running; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("r-1 never started")
+		}
+	}
+	if err := RequestStop(dir, "r-1"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := false
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if mustLoad(t, dir, "r-1").Status == Stopped {
+			stopped = true
+			break
+		}
+	}
+	close(slow)
+	wait(t, done)
+	if !stopped {
+		t.Error("the stop waited for the admission")
+	}
+	if j := mustLoad(t, dir, "r-2"); j.Status != Done {
+		t.Errorf("r-2: %+v", j)
+	}
+}
