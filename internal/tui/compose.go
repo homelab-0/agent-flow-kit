@@ -249,6 +249,11 @@ func (m *Model) submit(here bool) tea.Cmd {
 			m.cin.Blur()
 			return m.finish(Decision{Cancelled: true})
 		}
+		if m.second {
+			m.second = false
+			m.cin.Blur()
+			return m.finish(Decision{Cancelled: true, Second: true, SecondTo: m.secondTo})
+		}
 		// The command may have changed a pin or the conversation: route
 		// the preview again, so the lines under the input say where the
 		// next task goes now.
@@ -374,6 +379,18 @@ func (m *Model) command(text string) string {
 		return ""
 	case "switch":
 		return m.switchCmd(arg)
+	case "second":
+		switch {
+		case !m.opt.RunHere || m.opt.CanSecond == nil:
+			return "/second reviews an answer given here, and there is none yet"
+		case len(strings.Fields(arg)) > 1:
+			return "/second takes at most one CLI: /second [cli]"
+		}
+		if why := m.opt.CanSecond(); why != "" {
+			return why
+		}
+		m.second, m.secondTo = true, strings.TrimSpace(arg)
+		return ""
 	case "new":
 		if m.opt.Handoff != nil {
 			to := m.opt.Handoff.To

@@ -64,6 +64,9 @@ type Record struct {
 	// the check command's result and, once you chose, whether this side
 	// was the one kept.
 	Race *Race `json:"race,omitempty"`
+	// Reviews is set on a /second run: the id of the run whose answer it
+	// reviewed.
+	Reviews string `json:"reviews,omitempty"`
 }
 
 // Race is one side of a race between two routes on the same task.

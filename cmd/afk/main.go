@@ -160,6 +160,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		return "rated " + ran.rec.ID + ": " + outcome
 	}
 	opt.CanOpen = func() string { return ran.canOpen() }
+	opt.CanSecond = func() string { return canSecond(ran) }
 	for {
 		opt.Conversation, opt.Handoff = nil, pend
 		if isCore && follows(c, opt.Flags.Repo) {
@@ -213,6 +214,11 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			next = note
 			opt.Header = nil
 		}
+		if dec.Second && isCore {
+			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			next = runner.second(dec, ran)
+			opt.Header = nil
+		}
 		reroute = conv != nil && dec.Reroute
 		if dec.RunHere && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
@@ -255,8 +261,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		if dec.Cancelled {
 			opt.Draft = dec.Prompt
 		}
-		if dec.Switch != "" {
-			// The task that failed before /switch stays in the input.
+		if dec.Switch != "" || dec.Second {
+			// What was typed before /switch or /second stays in the input.
 			opt.Draft = typed
 		}
 	}
@@ -271,7 +277,7 @@ func afterCard(dec tui.Decision, composer bool, sessions, last int) (notice stri
 	switch {
 	case dec.Err != nil:
 		return "", true, 4
-	case dec.Launch, dec.RunHere, dec.Open, dec.Switch != "":
+	case dec.Launch, dec.RunHere, dec.Open, dec.Switch != "", dec.Second:
 		return "", false, 0
 	case !dec.Cancelled:
 		return "", true, 1
@@ -308,6 +314,11 @@ type ranHere struct {
 	// route is the route that answered, as it ran (the record keeps a
 	// redacted copy).
 	route engine.Route
+	// prompt and answer are the task and the answer as AFK showed them
+	// ("" when it gave none), and snap the repository as it was before
+	// the run: what /second sends for review.
+	prompt, answer string
+	snap           gitstat.Snapshot
 }
 
 func (r *ranHere) save(outcome string) error {
@@ -678,7 +689,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 		Handoff: notePath,
-	}}
+	}, prompt: dec.Prompt, snap: snap}
+	if res.OK {
+		out.answer = tui.CleanOutput(res.Output)
+	}
 	if next == nil {
 		if err := out.save(""); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))

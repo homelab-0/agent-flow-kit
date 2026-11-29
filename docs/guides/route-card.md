@@ -13,6 +13,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/new` | start a fresh [conversation](#conversations) with the next task |
 | `/route` | route the next task again; it stays in the conversation only when the pick is the same CLI, launched the same way |
 | `/switch [--summary] <cli>` | carry the conversation on with another CLI, from a [handoff note](#moving-a-conversation-to-another-cli) you see first |
+| `/second [cli]` | a [second opinion](#a-second-opinion): the last answer, and what changed, reviewed read-only by a CLI from another vendor |
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
@@ -105,6 +106,16 @@ The two continue commands are taken from each CLI's own help and documentation. 
 - `/switch --summary <cli>` first asks the outgoing CLI for a summary, one more turn on its session in read-only mode, and puts it at the top of the note. That turn is billed as the conversation is (its plan, or its key or extra usage, which AFK names before it runs), so it is never the default; ctrl+c skips it.
 - `/switch` is your pick, like `/harness`, so it goes wherever you say. When a follow-up fails on a limit, AFK offers it only with `route.failover = "any"` (the default): `none` keeps conversations where they are, and `same-pool` doesn't offer it either, because another CLI draws on another plan.
 - A CLI gets its prompt as one command-line argument, which Linux limits to 128 KiB, so the note is kept under 96 KB. Answers are cut at 6 KB each, prompts at 4 KB, the summary at 8 KB and the diff at 48 KB; when a long conversation is still too big, the oldest answers are left out first, then the oldest prompts, then the diff is cut. At most 300 changed files are listed. Each cut says so in the note. A note (with the task) over 120 KB, after your edits, is refused when it would be sent, and the task goes back in the input.
+
+### A second opinion
+
+`/second` sends the last answer given here to a CLI from another vendor for review, and prints the review under it:
+
+- What is sent: the task, the answer (up to 48 KB), and, when files changed in the repository since that task started, their list and the diff (up to 48 KB). Changes you made yourself since then are in it too, since AFK can't tell them apart.
+- Who reviews: the best route for a review task from a different model maker than the one that wrote the answer, on another plan, among CLIs on their own sign-ins. `/second codex` names the CLI; one whose route would run the author's maker's model is refused. When no other vendor can review, AFK says so and runs nothing. The vendor is told apart the same way as for a [race](race.md#which-two-routes).
+- How: one run in `read-only` mode, in this folder, outside the conversation. It doesn't carry on any session, and the next task goes where it would have gone. It is an ordinary run on the reviewer's plan, so a CLI on an API key isn't used for it while `route.allow_metered` is off. ctrl+c stops it, and it stops by itself after 10 minutes.
+- The review is advice. AFK changes nothing because of it, and the answer and its changes stay as they were.
+- It gets a [run record](runs.md) with `where` set to `second` and `reviews` naming the run it reviewed.
 
 While a turn runs, AFK shows the CLI's latest steps and the end of its answer. A very long turn keeps its first 100 steps and its latest 400 and counts the ones between.
 
