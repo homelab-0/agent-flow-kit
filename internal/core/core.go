@@ -80,6 +80,18 @@ func New() *Core {
 	return &Core{Home: he.Home, Getenv: os.Getenv, Harness: he, Cwd: cwd, Live: true, Now: time.Now, Environ: os.Environ}
 }
 
+// CodexLoginMode is how Codex says it is signed in ("chatgpt", "apikey"
+// or ""), asked the way the pool probe asks: a kept answer is used, and
+// auto_discover decides as it does there.
+func (c *Core) CodexLoginMode(ctx context.Context) string {
+	s, _ := c.LoadSettings(c.Cwd)
+	ask := c.codexLoginMode(s.AutoDiscover)
+	if ask == nil {
+		return ""
+	}
+	return ask(ctx)
+}
+
 // codexLoginMode is how the pool probe learns whether Codex uses the
 // ChatGPT plan or an API key, from Codex's own status command and
 // without opening Codex's auth.json. The answer is kept like a sign-in
@@ -738,6 +750,12 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// served call there with serve.plan_runs off.
 		if pool := st.r.PoolFor(pinH, pinM); f.NoPlan && (pool == "" || contains(d.exclude, pool) || st.r.OnAPIKey(pinH) != "") {
 			return nil, &PlanRunsError{Harness: pinH}
+		}
+		// A served call names its route, but the caller isn't you: a CLI
+		// that bills a key is not started for it with pay-per-token
+		// routes off.
+		if why := st.r.OnAPIKey(pinH); why != "" && f.NotYourPin && !st.settings.AllowMetered {
+			return nil, &NoRouteError{fmt.Sprintf("%s runs on an API key (%s), which is billed per token, and pay-per-token routes are off, so a served call doesn't go there (turn on route.allow_metered to allow it, or take the key away from afk serve's environment to run on the plan)", pinH, why)}
 		}
 		// A rule holds for a route pinned by hand too.
 		if name, unsure := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); unsure {

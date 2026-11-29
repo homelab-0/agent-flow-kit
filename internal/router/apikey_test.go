@@ -306,3 +306,22 @@ func TestAKeyLeavesGatewayAndLocalRoutesAlone(t *testing.T) {
 		t.Errorf("the local route with claude on a key: %+v", got)
 	}
 }
+
+// The shared pay-per-token pool's state is an API model's. A failure on
+// it doesn't set aside a CLI's own key.
+func TestTheSharedMeteredPoolDoesNotSetAKeyAside(t *testing.T) {
+	p := keyedProbe(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "chatgpt", "claude")
+	mp := p.Pools[MeteredPool]
+	mp.PoolID, mp.State, mp.SetAside, mp.CostClass = MeteredPool, "exhausted", true, MeteredPool
+	p.Pools[MeteredPool] = mp
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, AllowMetered: true}
+	if got := r.Select(in); got.IsFallback() || got.Harness != "claude" || got.EntitlementPool != MeteredPool {
+		t.Errorf("claude's key, with the shared pool set aside: %+v", got)
+	}
+	// Its own key set aside still keeps it out.
+	p.KeySetAside = map[string]Pool{"claude": {State: "exhausted", SetAside: true}}
+	if got := r.Select(in); !got.IsFallback() && got.Harness == "claude" {
+		t.Errorf("claude's own key set aside, and routed there: %+v", got)
+	}
+}

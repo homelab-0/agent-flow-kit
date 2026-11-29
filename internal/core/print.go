@@ -307,12 +307,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	if note != nil {
 		// A run that an API key pays for says so before it starts, each
 		// time: it costs money the plan would not.
-		keyNote := ""
-		if r.PoolQuotaSource == router.SourceAPIKey {
-			if keyNote = r.PoolUsageNote; keyNote == "" {
-				keyNote = router.APIKeyNote(r.Harness, "")
-			}
-		}
+		keyNote := KeyNote(r)
 		for _, n := range []string{keyNote, modeNote, configNote} {
 			if n != "" {
 				note("afk: " + n)
@@ -604,4 +599,18 @@ func (c *Core) notePlanUsage(r engine.Route, stdout []byte) {
 		return
 	}
 	_ = router.RecordPlanUsage(router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.UsagePath(), pool, u)
+}
+
+// KeyNote is the sentence said before a run that an API key pays for
+// ("claude runs on an API key, billed per token (ANTHROPIC_API_KEY is
+// set)"), or "" for any other route. Every way of starting a run says it:
+// it costs money the plan would not.
+func KeyNote(r engine.Route) string {
+	if r.PoolQuotaSource != router.SourceAPIKey {
+		return ""
+	}
+	if r.PoolUsageNote != "" {
+		return r.PoolUsageNote
+	}
+	return router.APIKeyNote(r.Harness, "")
 }

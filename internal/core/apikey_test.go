@@ -353,3 +353,41 @@ func TestTheHintForAKeySetAside(t *testing.T) {
 		t.Errorf("with pay-per-token off: %q", got)
 	}
 }
+
+// A served call names its route, but the caller isn't the person: a CLI
+// that bills a key is not started for it with pay-per-token routes off,
+// even with serve.plan_runs on. With them on it runs, as a pay-per-token
+// route. Without the key it is a plan run.
+func TestAServedPinDoesNotStartACLIOnAKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	served := engine.RouteFlags{Harness: "claude", Model: "sonnet", NotYourPin: true}
+	c, ran := keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "")
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: served}, nil)
+	var nr *NoRouteError
+	if !errors.As(err, &nr) || !strings.Contains(err.Error(), "a served call doesn't go there") || !strings.Contains(err.Error(), "route.allow_metered") || len(*ran) != 0 {
+		t.Fatalf("a served pin on a key: %v (ran %v)", err, *ran)
+	}
+	c, ran = keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "[route]\nallow_metered = true\n")
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: served}, nil)
+	if err != nil || !res.OK || len(*ran) != 1 || res.Route.PoolQuotaSource != router.SourceAPIKey {
+		t.Errorf("with pay-per-token on: %+v, %v", res.Route, err)
+	}
+	c, ran = keyedCore(t, nil, "")
+	if res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: served}, nil); err != nil || !res.OK || len(*ran) != 1 {
+		t.Errorf("no key: %+v, %v", res, err)
+	}
+}
+
+func TestKeyNote(t *testing.T) {
+	if n := KeyNote(engine.Route{Harness: "claude", PoolQuotaSource: router.SourceAPIKey, PoolUsageNote: "claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)"}); n != "claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)" {
+		t.Error(n)
+	}
+	if n := KeyNote(engine.Route{Harness: "claude", PoolQuotaSource: router.SourceAPIKey}); n != "claude runs on an API key, billed per token" {
+		t.Error(n)
+	}
+	if n := KeyNote(engine.Route{Harness: "claude", PoolQuotaSource: "claude_rate_limit_event"}); n != "" {
+		t.Error(n)
+	}
+}

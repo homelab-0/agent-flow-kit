@@ -298,6 +298,16 @@ var planHome = map[string]string{
 	"anthropic-max": "claude", "openai-plus": "codex", "xai-grok": "grok", "antigravity-pool": "agy",
 }
 
+// PlanCLIs are the CLIs whose own login is a plan pool, sorted.
+func PlanCLIs() []string {
+	out := make([]string, 0, len(planHome))
+	for _, h := range planHome {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // PlanCLI is the CLI whose own login a plan pool is ("" for a pool that
 // is not a plan).
 func PlanCLI(pool string) string { return planHome[pool] }
@@ -604,9 +614,13 @@ func (r *Router) Select(in Input) Route {
 			pool = defaultPool(c.CostClass)
 		}
 		// A failed run on the key set the key aside, not the plan and
-		// not another CLI's key.
-		if kp, aside := probe.KeySetAside[c.Harness]; keyed && aside {
-			pool = kp
+		// not another CLI's key. The shared api-metered pool's state is
+		// an API model's, which says nothing about this key.
+		if keyed {
+			pool = defaultPool(MeteredPool)
+			if kp, aside := probe.KeySetAside[c.Harness]; aside {
+				pool = kp
+			}
 		}
 		cclass := c.CostClass
 		if cclass == "" {

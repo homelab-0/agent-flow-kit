@@ -634,6 +634,9 @@ func openCLI(eng tui.Backend, dec tui.Decision, opt tui.Options, dark, motion bo
 	s := sessionInfo{eng: eng, route: dec.Route, plan: dec.Plan, before: dec.Pools.Headroom(dec.Route.EntitlementPool)}
 	return s.run(func(id string) {
 		lipgloss.Println(theme.LaunchText(dec.Route, "here", id, dec.Yolo, width))
+		if n := core.KeyNote(dec.Route); n != "" {
+			lipgloss.Println(theme.Warn.Render("  " + n))
+		}
 		if dec.Plan != nil && dec.Plan.ModeNote != "" {
 			lipgloss.Println(theme.Dim.Render("  " + dec.Plan.ModeNote))
 		}
@@ -702,6 +705,9 @@ func plainRun(eng tui.Backend, args cli.Args, ask bool) int {
 			reason = reason[:160]
 		}
 		fmt.Fprintf(os.Stderr, "afk: %s / %s%s — %s (run %s)\n", r.Harness, r.Model, e, reason, id)
+		if n := core.KeyNote(r); n != "" {
+			fmt.Fprintln(os.Stderr, "afk: "+n)
+		}
 		if plan.ModeNote != "" {
 			fmt.Fprintln(os.Stderr, "afk: "+plan.ModeNote)
 		}

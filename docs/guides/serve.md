@@ -151,7 +151,7 @@ afk config set serve.plan_runs true
 
 The same switch is on the control panel's API tab (`p`), and on the Config tab as `serve.plan_runs`, next to `serve.listen`.
 
-A CLI that [runs on an API key](pools.md#a-cli-on-an-api-key) counts as on its own sign-in here too, so it answers served calls only with this switch on. Where AFK picks the route, `route.allow_metered` has to be on as well.
+A CLI that [runs on an API key](pools.md#a-cli-on-an-api-key) counts as on its own sign-in here too, so it answers served calls only with this switch on. It also needs `route.allow_metered` on, for a router key and for a harness key that names that CLI: a served call is someone else's choice of route, and AFK doesn't spend per token for them unasked.
 
 While it is off (the default), a call can be answered only by a [gateway](gateways.md), a [local engine](local-models.md) or a free pool, and a harness key's call is refused with 403 and a message that names this setting. The switch takes effect at once, without restarting `afk serve`.
 

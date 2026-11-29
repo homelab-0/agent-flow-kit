@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,13 +137,14 @@ func TestMarkAPIKeys(t *testing.T) {
 	bin := t.TempDir()
 	vars := map[string]string{"ANTHROPIC_API_KEY": "sk-secret-value", "XAI_API_KEY": "xai-secret-value"}
 	e := Env{Home: home, OS: "linux", BinDir: bin, Getenv: func(k string) string { return vars[k] }}
+	plan := []string{"agy", "claude", "codex", "grok"}
 	r := Report{Harnesses: []Info{
 		{Name: "claude", Installed: true, Auth: AuthOK},
 		{Name: "grok", Installed: true, Auth: AuthOK},
 		{Name: "codex", Installed: true, Auth: AuthOK},
 		{Name: "agy", Auth: AuthNotInstalled},
 	}}
-	MarkAPIKeys(t.Context(), e, &r, false)
+	MarkAPIKeys(t.Context(), e, &r, plan, nil)
 	want := map[string]string{"claude": "ANTHROPIC_API_KEY is set", "grok": "XAI_API_KEY is set", "codex": "", "agy": ""}
 	for _, h := range r.Harnesses {
 		if h.APIKey != want[h.Name] {
@@ -160,14 +162,14 @@ func TestMarkAPIKeys(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".grok", "auth.json"), []byte(`{"token":"x"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	MarkAPIKeys(t.Context(), e, &r, false)
+	MarkAPIKeys(t.Context(), e, &r, plan, nil)
 	if r.Harnesses[1].APIKey != "" {
 		t.Errorf("grok with a saved sign-in: %q", r.Harnesses[1].APIKey)
 	}
 
 	// CODEX_API_KEY names the command that reads it.
 	vars["CODEX_API_KEY"] = "k"
-	MarkAPIKeys(t.Context(), e, &r, false)
+	MarkAPIKeys(t.Context(), e, &r, plan, nil)
 	if got := r.Harnesses[2].APIKey; got != "CODEX_API_KEY is set, which codex exec reads" {
 		t.Errorf("codex with CODEX_API_KEY: %q", got)
 	}
@@ -178,14 +180,19 @@ func TestMarkAPIKeys(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	MarkAPIKeys(t.Context(), e, &r, true)
+	MarkAPIKeys(t.Context(), e, &r, plan, func(ctx context.Context) string { return CodexLoginMode(ctx, e) })
 	if got := r.Harnesses[2].APIKey; got != "signed in with an API key" {
 		t.Errorf("codex signed in with a key: %q", got)
 	}
 	// Not asked when Codex doesn't look signed in.
 	r.Harnesses[2].Auth = AuthSignedOut
-	MarkAPIKeys(t.Context(), e, &r, true)
+	MarkAPIKeys(t.Context(), e, &r, plan, func(ctx context.Context) string { return CodexLoginMode(ctx, e) })
 	if got := r.Harnesses[2].APIKey; got != "" {
 		t.Errorf("codex signed out: %q", got)
+	}
+	// A CLI routing doesn't treat as a plan isn't marked either.
+	MarkAPIKeys(t.Context(), e, &r, []string{"codex"}, nil)
+	if got := r.Harnesses[0].APIKey; got != "" {
+		t.Errorf("claude, not one of the CLIs asked about: %q", got)
 	}
 }

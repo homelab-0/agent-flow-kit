@@ -12,7 +12,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -21,7 +23,8 @@ const harnessHelp = `Usage: afk harness [list] [--all] [--json]
 
 Shows the agent CLIs AFK found on this machine: version, how each was
 installed, the command that updates it, and whether it looks signed in.
-Nothing is changed; each CLI is only asked for its --version.
+Nothing is changed; each CLI is only asked for its --version and its own
+sign-in status command (and Codex whether that sign-in is an API key).
 
   --all    also list the CLIs AFK supports that are not installed
   --json   machine-readable output (schema ` + harness.Schema + `)
@@ -60,7 +63,7 @@ func harnessCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	env := harness.HostEnv()
 	r := harness.Discover(context.Background(), env, harness.Options{})
-	harness.MarkAPIKeys(context.Background(), env, &r, true)
+	harness.MarkAPIKeys(context.Background(), env, &r, router.PlanCLIs(), core.New().CodexLoginMode)
 	if asJSON {
 		if !all {
 			r.Harnesses = r.Installed()

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -400,18 +401,20 @@ func nodePkg(p, fallback string) string {
 	return parts[0]
 }
 
-// MarkAPIKeys fills APIKey for each installed CLI whose runs a key pays
-// for, by the same rules routing uses: a variable from the manifest's
-// auth.api_key_env is set (only whether it is set is looked at), or Codex
-// says it is signed in with an API key (`codex login status`, asked only
-// when Codex looks signed in and askCodex is true).
-func MarkAPIKeys(ctx context.Context, e Env, r *Report, askCodex bool) {
+// MarkAPIKeys fills APIKey for each installed CLI in only whose runs a
+// key pays for, by the same rules routing uses: a variable from the
+// manifest's auth.api_key_env is set (only whether it is set is looked
+// at), or Codex says it is signed in with an API key. codexMode answers
+// that (`codex login status`, or a kept answer); it is asked only when
+// Codex looks signed in, and nil asks nothing.
+func MarkAPIKeys(ctx context.Context, e Env, r *Report, only []string, codexMode func(context.Context) string) {
 	for i := range r.Harnesses {
 		h := &r.Harnesses[i]
-		if !h.Installed {
+		h.APIKey = ""
+		if !h.Installed || !slices.Contains(only, h.Name) {
 			continue
 		}
-		if h.Name == "codex" && askCodex && h.Auth == AuthOK && CodexLoginMode(ctx, e) == "apikey" {
+		if h.Name == "codex" && codexMode != nil && h.Auth == AuthOK && codexMode(ctx) == "apikey" {
 			h.APIKey = "signed in with an API key"
 			continue
 		}
