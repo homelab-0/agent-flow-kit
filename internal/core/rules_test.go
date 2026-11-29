@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -367,5 +368,115 @@ func TestAPinOfOpenCodeOnAnotherVendorsModelIsNotAPlanRoute(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "can't tell") {
 			t.Errorf("pinned opencode / %s: %v", model, err)
 		}
+	}
+}
+
+// Two project files on the way up may each have a rule of the same name
+// (LoadRepo keeps both). Each is shown with what it removed itself.
+func TestSameNamedRulesInTwoProjectFilesKeepTheirOwnCounts(t *testing.T) {
+	c := rulesCore(t, "")
+	repo := filepath.Join(c.Home, "repos", "mono")
+	svc := filepath.Join(repo, "svc")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), filepath.Join(svc, ".afk")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"where this code may go","never":["a-cli-not-here"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc, ".afk", "config.json"), []byte(`{"route":{"rules":[{"name":"where this code may go","never":["codex"]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.Cwd = svc
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{}, "fix the failing test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.Rules) != 2 {
+		t.Fatalf("rules: %+v", ex.Rules)
+	}
+	for _, ru := range ex.Rules {
+		if len(ru.Never) == 1 && ru.Never[0] == "a-cli-not-here" && ru.Removed != 0 {
+			t.Errorf("the root's rule names a CLI that isn't here and is said to have removed %d routes", ru.Removed)
+		}
+		if len(ru.Never) == 1 && ru.Never[0] == "codex" && ru.Removed == 0 {
+			t.Errorf("svc's rule removed codex and is said to have removed nothing")
+		}
+	}
+}
+
+// Codex gave no answer about its sign-in. A rule about free tiers, local
+// models and gateways isn't about it, so Codex still routes; one that
+// tells the plan from an API key stops it, and the message says AFK
+// couldn't tell, for routing as it does for a pin.
+func TestCodexWithNoAnswerAboutItsSignIn(t *testing.T) {
+	ctx := context.Background()
+	c := rulesCore(t, "[[route.rule]]\nname = \"client code stays on paid plans\"\nnever = [\"free\", \"local\", \"gateway\"]\n")
+	c.CodexLogin = func(context.Context) string { return "" }
+	ex, err := c.Explain(ctx, engine.RouteFlags{Harness: "codex"}, "fix the failing test")
+	if err != nil || ex.Choice.Harness != "codex" {
+		t.Fatalf("never = [free, local, gateway] and --harness codex: %v", err)
+	}
+	c = rulesCore(t, "[[route.rule]]\nname = \"paid plans only\"\nuse = [\"plan\"]\n")
+	c.CodexLogin = func(context.Context) string { return "" }
+	_, err = c.Explain(ctx, engine.RouteFlags{Harness: "codex"}, "fix the failing test")
+	if err == nil || !strings.Contains(err.Error(), "paid plans only") || !strings.Contains(err.Error(), "can't tell which sign-in") {
+		t.Errorf("use = [plan] and --harness codex: %v", err)
+	}
+}
+
+// A rule that applies only because AFK stopped looking says so in the
+// explain document, and a pattern is looked up once for one question.
+func TestARuleTakenToApplySaysSo(t *testing.T) {
+	c := rulesCore(t, "[[route.rule]]\nname = \"client folders\"\nrepo = \"~/src/*/*/client-*\"\nnever = [\"a-cli-not-here\"]\n\n[[route.rule]]\nname = \"elsewhere\"\nrepo = \"~/nowhere/**\"\nnever = [\"a-cli-not-here\"]\n")
+	for i := 0; i < 70; i++ {
+		for j := 0; j < 70; j++ {
+			if err := os.MkdirAll(filepath.Join(c.Home, "src", fmt.Sprintf("org%02d", i), fmt.Sprintf("repo%02d", j)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{}, "fix the failing test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.Rules) != 2 {
+		t.Fatalf("rules: %+v", ex.Rules)
+	}
+	if ru := ex.Rules[0]; !ru.Applies || !strings.Contains(ru.Note, "taken to apply") {
+		t.Errorf("the wide rule: applies=%v note=%q", ru.Applies, ru.Note)
+	}
+	if ru := ex.Rules[1]; ru.Applies || ru.Note != "" {
+		t.Errorf("the rule for another folder: applies=%v note=%q", ru.Applies, ru.Note)
+	}
+}
+
+func TestAPatternIsLookedUpOnceForAQuestion(t *testing.T) {
+	// The real path: on macOS the temporary folder is behind a link.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "work", "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := &state{home: home, roots: []string{filepath.Join(home, "elsewhere")}}
+	ru := config.Rule{RouteRule: config.RouteRule{Name: "x", Repo: "~/work/*", Never: []string{"free"}}}
+	if st.applies(ru, "coding") {
+		t.Fatal("applies in a folder it doesn't name")
+	}
+	// The disk changes; the answer for this question doesn't.
+	if err := os.Symlink(filepath.Join(home, "elsewhere"), filepath.Join(home, "work", "b")); err != nil {
+		t.Skip(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if st.applies(ru, "coding") {
+		t.Error("the same question got two answers")
+	}
+	if fresh := (&state{home: home, roots: st.roots}); !fresh.applies(ru, "coding") {
+		t.Error("the next question should see the link")
 	}
 }

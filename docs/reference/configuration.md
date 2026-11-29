@@ -273,7 +273,7 @@ AFK reads the file in the current directory (or `--repo <dir>`) and the one in e
 
 - every file's `route.rules` hold
 - the strictest `permissions.default` among them holds, so an empty file in a subfolder doesn't loosen the root's mode
-- `route.prefer` and `route.prefer_free` come from the nearest file that sets them
+- `route.prefer` and `route.prefer_free` come from the nearest file that sets them (for `prefer_free`, under either its new name or the older `router.prefer_free_for_low_risk`)
 
 Outside a git repository only the folder's own file is read. With `--repo <dir>`, the rules of the project you are standing in hold too, because that is where the CLI starts.
 

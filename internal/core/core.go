@@ -183,25 +183,37 @@ type state struct {
 	// routing question asks about the same rules several times, and a
 	// pattern with wildcards is looked up on disk.
 	heldMu sync.Mutex
-	held   map[string]bool
+	held   map[string]config.Match
+}
+
+// lookup is how a path pattern fares here, looked up once.
+func (st *state) lookup(pattern string) config.Match {
+	st.heldMu.Lock()
+	defer st.heldMu.Unlock()
+	m, asked := st.held[pattern]
+	if !asked {
+		m = config.LookupAny(pattern, st.roots, st.home)
+		if st.held == nil {
+			st.held = map[string]config.Match{}
+		}
+		st.held[pattern] = m
+	}
+	return m
 }
 
 // applies reports whether a rule's conditions hold for a kind of task
 // here.
 func (st *state) applies(ru config.Rule, task string) bool {
-	return ru.AppliesWhere(task, func(pattern string) bool {
-		st.heldMu.Lock()
-		defer st.heldMu.Unlock()
-		ok, asked := st.held[pattern]
-		if !asked {
-			ok = config.MatchAny(pattern, st.roots, st.home)
-			if st.held == nil {
-				st.held = map[string]bool{}
-			}
-			st.held[pattern] = ok
-		}
-		return ok
-	})
+	return ru.AppliesWhere(task, func(pattern string) bool { return st.lookup(pattern) != config.NoMatch })
+}
+
+// appliesNote says when a rule that applies here does so only because
+// there was more under its repo pattern than AFK looks through.
+func (st *state) appliesNote(ru config.Rule) string {
+	if !ru.Project && ru.Repo != "" && st.lookup(ru.Repo) == config.TakenToMatch {
+		return config.TakenToMatchNote
+	}
+	return ""
 }
 
 // rulesFor are the route rules whose conditions hold for a kind of task
@@ -221,16 +233,22 @@ func (st *state) rulesFor(task string) []router.Rule {
 // many usable routes it removed.
 func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.RuleInfo {
 	var out []engine.RuleInfo
+	// effects are in the order rulesFor gave the rules to the router, so
+	// the nth rule that applies is the nth effect: two project files can
+	// each have a rule of the same name.
+	nth := 0
 	for _, ru := range st.settings.Rules {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
 			Applies: ru.Does() && st.applies(ru, task)}
 		if ru.Project {
 			info.Source = "project"
 		}
-		for _, e := range effects {
-			if info.Applies && e.Name == info.Name && e.Source == info.Source {
-				info.Removed = e.Removed
+		if info.Applies {
+			info.Note = st.appliesNote(ru)
+			if nth < len(effects) && effects[nth].Name == info.Name && effects[nth].Source == info.Source {
+				info.Removed, info.Unsure = effects[nth].Removed, effects[nth].Unsure
 			}
+			nth++
 		}
 		out = append(out, info)
 	}

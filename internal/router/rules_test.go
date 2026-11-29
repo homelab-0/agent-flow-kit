@@ -1,8 +1,13 @@
 package router
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func rulesRouter() *Router {
@@ -335,9 +340,116 @@ func TestSelectAndAPinAgree(t *testing.T) {
 			}
 			want := r.subjectFor(c, r.Probe)
 			got, known := r.pinSubject(c.Harness, c.Model)
-			if known == want.unsure || got != want {
+			if known != want.known() || !reflect.DeepEqual(got, want) {
 				t.Errorf("%v: %s / %s: Select sees %+v, the pin %+v (known=%v)", binds, c.Harness, c.Model, want, got, known)
 			}
 		}
+	}
+}
+
+// Codex that gave no answer about its sign-in is on its plan or on an API
+// key, and nothing else. Only a rule that tells those two apart stops
+// it: one about free tiers, local models or another vendor's plan can't
+// be about it.
+func TestCodexWithNoAnswerIsOnlyStoppedByARuleThatTellsPlanFromKey(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"codex": {Installed: true}}, Pools: map[string]Pool{},
+		Bindings: map[string][]string{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	for _, rules := range [][]Rule{
+		{{Name: "client code stays on paid plans", Never: []string{RuleFree, RuleLocal, RuleGateway}}},
+		{{Name: "no free tiers", Never: []string{RuleFree}}},
+		{{Name: "nothing local", Never: []string{RuleLocal}}},
+		{{Name: "not Claude's plan", Never: []string{"anthropic-max"}}},
+		{{Name: "plan or metered, both fine", Use: []string{RulePlan, RuleMetered}}},
+	} {
+		got := r.Select(Input{Stage: "build", Risk: "medium", AllowMetered: true, Rules: rules})
+		if got.IsFallback() || got.Harness != "codex" {
+			t.Errorf("%q removed codex, which is none of the things it names: %+v", rules[0].Name, got.Rules)
+		}
+		for _, model := range []string{"gpt-6-astra", "a-model-not-in-the-catalog"} {
+			if name, _ := r.RuledOut("codex", model, rules); name != "" {
+				t.Errorf("%q stops a pin of codex / %s", name, model)
+			}
+		}
+	}
+	// A rule that does tell them apart stops it, and the routes it took
+	// out are counted as ones AFK couldn't place.
+	got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "paid plans only", Use: []string{RulePlan}}}})
+	if !got.IsFallback() || len(got.Rules) != 1 || got.Rules[0].Removed == 0 || got.Rules[0].Unsure != got.Rules[0].Removed {
+		t.Fatalf("use = [plan] with no answer from codex: %+v", got.Rules)
+	}
+	if text := RulesText(got.Rules); !strings.Contains(text, "can't tell which sign-in") {
+		t.Errorf("the no-route text doesn't say why: %s", text)
+	}
+	// A rule that stops Codex on either sign-in is not a matter of not
+	// knowing, for a pin or for routing.
+	only := []Rule{{Name: "only Claude", Use: []string{"claude"}}}
+	if name, unsure := r.RuledOut("codex", "gpt-6-astra", only); name == "" || unsure {
+		t.Errorf("use = [claude] and a pin of codex: %q unsure=%v", name, unsure)
+	}
+	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: only}); !got.IsFallback() || got.Rules[0].Unsure != 0 {
+		t.Errorf("use = [claude]: %+v", got.Rules)
+	}
+	if text := RulesText([]RuleEffect{{Name: "x", Removed: 3, Unsure: 1}}); !strings.Contains(text, "3 routes, 1 of them because") {
+		t.Errorf("a mixed count reads: %s", text)
+	}
+}
+
+// A pin of a model AFK knows nothing about, on a CLI that takes any
+// provider: "can't tell" is said only when there is something the route
+// could be that the rule would let through.
+func TestAnUnknownPinIsOnlyCalledUnknownWhenThatIsWhyItStops(t *testing.T) {
+	r := rulesRouter()
+	for _, c := range []struct {
+		rule   Rule
+		unsure bool
+	}{
+		{Rule{Name: "plans", Use: []string{RulePlan}}, true},
+		{Rule{Name: "no free", Never: []string{RuleFree}}, true},
+		{Rule{Name: "claude or plans", Use: []string{"claude", RulePlan}}, true},
+		{Rule{Name: "only claude", Use: []string{"claude"}}, false},
+		{Rule{Name: "never opencode", Never: []string{"opencode"}}, false},
+	} {
+		name, unsure := r.RuledOut("opencode", "some/model-nobody-lists", []Rule{c.rule})
+		if name == "" || unsure != c.unsure {
+			t.Errorf("%q: stopped by %q, unsure=%v, want unsure=%v", c.rule.Name, name, unsure, c.unsure)
+		}
+	}
+}
+
+// Codex can keep its login in the system's keyring, with no auth.json.
+// It is still asked how it is signed in, and its answer is what the
+// rules go by.
+func TestCodexWithoutALoginFileIsStillAskedHowItIsSignedIn(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]string{"chatgpt": "openai-plus", "apikey": "api-metered"} {
+		cat := DefaultCatalog()
+		probe := ProbePools(context.Background(), cat, ProbeEnv{
+			Home: home, Getenv: func(string) string { return "" }, Now: time.Unix(1764158400, 0),
+			Installed:      func(h string) bool { return h == "codex" },
+			CodexLoginMode: func(context.Context) string { return mode },
+			SignedIn:       func(context.Context, string) (bool, bool) { return true, true },
+		})
+		if !contains(probe.Bindings[want], "codex") {
+			t.Errorf("codex said %s and is bound to %v", mode, probe.Bindings)
+		}
+		r := &Router{Catalog: cat, Probe: probe}
+		got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "paid plans only", Use: []string{RulePlan}}}})
+		if (mode == "chatgpt") == got.IsFallback() {
+			t.Errorf("codex said %s, and use = [plan] gave %+v", mode, got)
+		}
+	}
+	// A Codex that isn't installed is asked nothing.
+	asked := false
+	ProbePools(context.Background(), DefaultCatalog(), ProbeEnv{
+		Home: home, Getenv: func(string) string { return "" }, Now: time.Unix(1764158400, 0),
+		Installed:      func(string) bool { return false },
+		CodexLoginMode: func(context.Context) string { asked = true; return "chatgpt" },
+	})
+	if asked {
+		t.Error("a codex that isn't installed was asked how it is signed in")
 	}
 }

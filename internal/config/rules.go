@@ -95,30 +95,47 @@ func (r RouteRule) problem(project bool) (field, msg string) {
 // warns about in one that is already in a file: a rule someone has been
 // relying on stays in force, and a file that loaded yesterday loads
 // today.
-func (r RouteRule) advice() (field, msg string) {
+func (r RouteRule) advice() []ruleAdvice {
+	var out []ruleAdvice
 	if strings.ContainsAny(r.Name, bidiControls) {
 		// A name is shown on the route card and in messages; one that
 		// reorders the text around it could read as another rule.
-		return "name", "a rule's name can't hold text-direction marks"
+		out = append(out, ruleAdvice{"name", "a rule's name can't hold text-direction marks"})
 	}
 	for _, seg := range splitPath(r.Repo) {
 		if _, err := path.Match(seg, ""); err != nil {
-			return "repo", fmt.Sprintf("%q can't be read as a pattern: [ starts a set such as [ab], so write \\[ for a bracket in a folder's name", seg)
+			out = append(out, ruleAdvice{"repo", fmt.Sprintf("%q can't be read as a pattern: [ starts a set such as [ab], so %s", seg, bracketAdvice)})
+			break
 		}
 	}
-	return "", ""
+	return out
 }
 
-// adviceWarning is advice about a rule that is already in a file.
-func (r RouteRule) adviceWarning() string {
-	switch field, msg := r.advice(); field {
-	case "":
-		return ""
-	case "repo":
-		return msg + "; until then that part is matched as it is written"
-	default:
-		return msg + "; the rule still holds"
+// ruleAdvice is one thing AFK wouldn't write in a rule, and the field
+// it is in.
+type ruleAdvice struct{ field, msg string }
+
+// bracketAdvice is how to name a folder with a bracket in it. Where "\"
+// separates folders it can't also escape, and "?" stands in for the
+// bracket.
+var bracketAdvice = func() string {
+	if filepath.Separator == '\\' {
+		return "write ? in place of a bracket in a folder's name"
 	}
+	return "write \\[ for a bracket in a folder's name"
+}()
+
+// adviceWarnings is the advice about a rule that is already in a file.
+func (r RouteRule) adviceWarnings() []string {
+	var out []string
+	for _, a := range r.advice() {
+		if a.field == "repo" {
+			out = append(out, a.msg+"; until then that part is matched as it is written")
+		} else {
+			out = append(out, a.msg+"; the rule still holds")
+		}
+	}
+	return out
 }
 
 // Does reports whether the rule has an effect. One without use or never
@@ -145,13 +162,42 @@ func (r Rule) AppliesWhere(task string, holds func(pattern string) bool) bool {
 // MatchAny reports whether a pattern matches any of the ways a folder is
 // known (RuleRoots).
 func MatchAny(pattern string, roots []string, home string) bool {
+	return LookupAny(pattern, roots, home) != NoMatch
+}
+
+// Match is how a path pattern fared against a folder.
+type Match int
+
+const (
+	// NoMatch: the folder is not one the pattern names.
+	NoMatch Match = iota
+	// Matches: it is.
+	Matches
+	// TakenToMatch: the pattern as written doesn't name the folder, and
+	// there were more folders under its wildcards than AFK looks through
+	// for a symlink that might lead there. The rule is taken to apply,
+	// and whoever shows it says so (see LookupPath).
+	TakenToMatch
+)
+
+// LookupAny is LookupPath for every way a folder is known (RuleRoots):
+// a match by any of them is a match.
+func LookupAny(pattern string, roots []string, home string) Match {
+	out := NoMatch
 	for _, root := range roots {
-		if MatchPath(pattern, root, home) {
-			return true
+		switch LookupPath(pattern, root, home) {
+		case Matches:
+			return Matches
+		case TakenToMatch:
+			out = TakenToMatch
 		}
 	}
-	return false
+	return out
 }
+
+// TakenToMatchNote is what to say about a rule that applies only because
+// the lookup was cut short.
+const TakenToMatchNote = "taken to apply: there are too many folders under its repo pattern's wildcards to check each for a symlink that leads here. A pattern with fewer wildcards before ** is checked in full"
 
 // foldCase says paths are compared without regard to case, as the usual
 // file systems of macOS and Windows do: there ~/Work/Acme and ~/work/acme
@@ -159,11 +205,13 @@ func MatchAny(pattern string, roots []string, home string) bool {
 var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 
 // The most a pattern's wildcards are looked up for symlinks in one match:
-// folders read, and links followed. Past either, AFK stops looking and
-// takes the rule to apply (see MatchPath).
+// folders read, links to folders followed, and links looked at to see
+// whether they lead to a folder. Past any of them AFK stops looking and
+// takes the rule to apply (see LookupPath).
 const (
-	maxLookupDirs  = 2048
+	maxLookupDirs  = 4096
 	maxLookupLinks = 512
+	maxLookupStats = 8192
 )
 
 // MatchPath reports whether a folder matches a rule's path pattern. "~"
@@ -179,19 +227,35 @@ const (
 // holds somewhere it wasn't meant to shows on the route card, and one
 // that silently doesn't hold shows nowhere.
 func MatchPath(pattern, dir, home string) bool {
+	return LookupPath(pattern, dir, home) != NoMatch
+}
+
+// LookupPath is MatchPath that also says when the answer is "taken to
+// apply" and not a match that was found.
+func LookupPath(pattern, dir, home string) Match {
 	if dir == "" || !(filepath.IsAbs(dir) || strings.HasPrefix(dir, "/")) {
 		// A pattern is an absolute path; a relative folder is none.
-		return false
+		return NoMatch
 	}
+	var pat []string
 	if pattern == "~" || strings.HasPrefix(pattern, "~/") {
 		if home == "" {
-			return false
+			return NoMatch
 		}
-		pattern = filepath.Join(home, strings.TrimPrefix(pattern[1:], "/"))
+		// The home directory is a folder, not a pattern: a bracket or a
+		// star in its name stands for itself.
+		rest := strings.TrimPrefix(pattern[1:], "/")
+		pat = escaped(home)
+		if rest != "" {
+			pat = append(pat, splitPath(rest)...)
+		}
+		pattern = filepath.Join(home, rest)
+	} else {
+		pat = splitPath(pattern)
 	}
-	pat, segs := splitPath(pattern), splitPath(dir)
+	segs := splitPath(dir)
 	if matchSegs(pat, segs) {
-		return true
+		return Matches
 	}
 	return matchThroughLinks(pattern, pat, segs)
 }
@@ -199,7 +263,7 @@ func MatchPath(pattern, dir, home string) bool {
 // matchThroughLinks matches the folder against the pattern with the
 // symlinks in the pattern's lead (what comes before its first "**")
 // followed.
-func matchThroughLinks(pattern string, pat, segs []string) bool {
+func matchThroughLinks(pattern string, pat, segs []string) Match {
 	n := 0
 	for n < len(pat) && pat[n] != "**" {
 		n++
@@ -212,16 +276,22 @@ func matchThroughLinks(pattern string, pat, segs []string) bool {
 		skip = len(splitPath(start))
 	}
 	if n <= skip {
-		return false
+		return NoMatch
 	}
 	l := &linkLookup{rest: pat[n:], segs: segs}
-	return l.walk(start, pat[skip:n], false) || l.over
+	switch {
+	case l.walk(start, pat[skip:n], false):
+		return Matches
+	case l.over:
+		return TakenToMatch
+	}
+	return NoMatch
 }
 
 // linkLookup is one walk of a pattern's lead.
 type linkLookup struct {
-	rest, segs  []string
-	dirs, links int
+	rest, segs         []string
+	dirs, links, stats int
 	// over says the walk was cut short.
 	over bool
 }
@@ -250,7 +320,28 @@ func escaped(real string) []string {
 	return out
 }
 
-func wild(seg string) bool { return strings.ContainsAny(seg, `*?[\`) }
+// literal is the folder a pattern segment names when it can name only
+// one: it has no wildcard that is not escaped, or it can't be read as a
+// pattern at all and is matched as it is written.
+func literal(seg string) (name string, ok bool) {
+	if !strings.ContainsAny(seg, `*?[\`) {
+		return seg, true
+	}
+	if _, err := path.Match(seg, ""); err != nil {
+		return seg, true
+	}
+	var b strings.Builder
+	for i := 0; i < len(seg); i++ {
+		switch seg[i] {
+		case '*', '?', '[':
+			return "", false
+		case '\\':
+			i++ // path.Match read the pattern, so a character follows
+		}
+		b.WriteByte(seg[i])
+	}
+	return b.String(), true
+}
 
 // walk follows the lead from the real folder at, and reports whether the
 // task's folder is reached. linked says a symlink was followed on the way
@@ -263,8 +354,8 @@ func (l *linkLookup) walk(at string, lead []string, linked bool) bool {
 		return linked && matchSegs(append(escaped(at), l.rest...), l.segs)
 	}
 	seg := lead[0]
-	if !wild(seg) {
-		next := filepath.Join(at, seg)
+	if name, ok := literal(seg); ok {
+		next := filepath.Join(at, name)
 		fi, err := os.Lstat(next)
 		switch {
 		case err != nil:
@@ -299,6 +390,15 @@ func (l *linkLookup) walk(at string, lead []string, linked bool) bool {
 		next := filepath.Join(at, name)
 		switch {
 		case e.Type()&os.ModeSymlink != 0:
+			// A link to a file leads to no folder, and doesn't use up
+			// the links that are followed.
+			if l.stats++; l.stats > maxLookupStats {
+				l.over = true
+				return false
+			}
+			if fi, err := os.Stat(next); err != nil || !fi.IsDir() {
+				continue
+			}
 			if real, ok := l.follow(next); ok && l.walk(real, lead[1:], true) {
 				return true
 			}
@@ -461,7 +561,7 @@ func (r *Repo) repoRules(raw json.RawMessage, warn func(key, msg string)) {
 			continue
 		}
 		seen[ru.Name] = true
-		if msg := ru.adviceWarning(); msg != "" {
+		for _, msg := range ru.adviceWarnings() {
 			warn(key+".name", msg)
 		}
 		r.Rules = append(r.Rules, ru)
@@ -592,8 +692,8 @@ func AddRule(paths Paths, r RouteRule) error {
 	if field, msg := r.problem(false); msg != "" {
 		return fmt.Errorf("%s: %s", field, msg)
 	}
-	if field, msg := r.advice(); msg != "" {
-		return fmt.Errorf("%s: %s", field, msg)
+	for _, a := range r.advice() {
+		return fmt.Errorf("%s: %s", a.field, a.msg)
 	}
 	return editRules(paths, func(doc []byte) ([]byte, error) {
 		blocks, err := ruleBlocks(doc)
@@ -797,8 +897,10 @@ func SetRuleFields(paths Paths, name string, fields []RuleField) error {
 				if ru.Name != last {
 					continue
 				}
-				if field, msg := ru.advice(); msg != "" && set[field] {
-					return nil, fmt.Errorf("%s: %s", field, msg)
+				for _, a := range ru.advice() {
+					if set[a.field] {
+						return nil, fmt.Errorf("%s: %s", a.field, a.msg)
+					}
 				}
 			}
 		}

@@ -24,7 +24,9 @@ type Repo struct {
 	Prefer     string
 	PreferFree *bool
 	// Permission mode: may only be stricter than yours (reserved).
-	Mode string
+	// ModeFile is the file it is set in.
+	Mode     string
+	ModeFile string
 	// Rules are the project's route rules. They can only narrow routing.
 	// RuleFiles names the file each one came from.
 	Rules     []RouteRule
@@ -61,6 +63,9 @@ func LoadRepo(repo string) *Repo {
 		return &Repo{}
 	}
 	r := loadRepoFile(repo)
+	if r.Mode != "" {
+		r.ModeFile = r.Path
+	}
 	root := GitRoot(repo)
 	if root == "" {
 		return r
@@ -78,16 +83,16 @@ func LoadRepo(repo string) *Repo {
 		r.RuleFiles = append(r.RuleFiles, up.RuleFiles...)
 		r.Warnings = append(r.Warnings, up.Warnings...)
 		if up.Mode != "" && (r.Mode == "" || ModeRank(up.Mode) < ModeRank(r.Mode)) {
-			r.Mode = up.Mode
+			r.Mode, r.ModeFile = up.Mode, up.Path
 		}
 		if r.Prefer == "" {
 			r.Prefer = up.Prefer
 		}
-		if r.PreferFree == nil {
-			r.PreferFree = up.PreferFree
-		}
-		if r.Legacy.PreferFree == nil {
-			r.Legacy.PreferFree = up.Legacy.PreferFree
+		// The nearest file that says anything about free routes decides,
+		// under the new key or the old one: a subfolder's old key is not
+		// outvoted by the new key in a folder above it.
+		if r.PreferFree == nil && r.Legacy.PreferFree == nil {
+			r.PreferFree, r.Legacy.PreferFree = up.PreferFree, up.Legacy.PreferFree
 		}
 	}
 	return r
@@ -451,7 +456,7 @@ func Resolve(e Env) (Settings, error) {
 	s.TrustedDirs = c.Trust.Repos
 	s.Mode = s.ModeFor("")
 	if repo.Mode != "" && ModeRank(repo.Mode) > ModeRank(s.Mode) {
-		s.Warnings = append(s.Warnings, Problem{File: repo.Path, Key: "permissions.default", Msg: "a repository can only make the mode stricter than yours (" + s.Mode + "); ignored"})
+		s.Warnings = append(s.Warnings, Problem{File: repo.ModeFile, Key: "permissions.default", Msg: "a repository can only make the mode stricter than yours (" + s.Mode + "); ignored"})
 	}
 
 	for _, n := range sortedKeys(c.Harness) {

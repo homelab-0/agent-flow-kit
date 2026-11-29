@@ -45,6 +45,9 @@ type RuleEffect struct {
 	// Removed is how many routes that were otherwise usable the rule
 	// took out.
 	Removed int `json:"removed"`
+	// Unsure is how many of those it took out because AFK couldn't tell
+	// which sign-in they run on, not because they are what it names.
+	Unsure int `json:"unsure,omitempty"`
 }
 
 // ruleSubject is what a rule is checked against: one candidate route.
@@ -54,7 +57,14 @@ type ruleSubject struct {
 	// only the CLI is known. A rule that might be about such a route
 	// stops it (Rule.stopsUnknown).
 	unsure bool
+	// either says the route is one of these and AFK can't tell which (a
+	// CLI that is on its plan or on an API key, and didn't say). A rule
+	// lets it through only when it lets every one of them through.
+	either []ruleSubject
 }
+
+// known says AFK can tell what the route is.
+func (s ruleSubject) known() bool { return !s.unsure && len(s.either) == 0 }
 
 // subjectOf describes a candidate for the rules. The classes don't
 // overlap: a local model is local and a gateway model is gateway,
@@ -87,6 +97,14 @@ func (s ruleSubject) named(list []string) bool {
 
 // allows reports whether the rule lets the subject through.
 func (ru Rule) allows(s ruleSubject) bool {
+	if len(s.either) > 0 {
+		for _, alt := range s.either {
+			if !ru.allows(alt) {
+				return false
+			}
+		}
+		return true
+	}
 	if s.unsure {
 		return !ru.stopsUnknown(s.harness)
 	}
@@ -96,14 +114,45 @@ func (ru Rule) allows(s ruleSubject) bool {
 	return len(ru.Use) == 0 || s.named(ru.Use)
 }
 
+// cantTell reports whether the rule stops the subject only because AFK
+// doesn't know what the route is: there is something it could be that
+// the rule would let through.
+func (ru Rule) cantTell(s ruleSubject) bool {
+	if ru.allows(s) {
+		return false
+	}
+	if len(s.either) > 0 {
+		for _, alt := range s.either {
+			if ru.allows(alt) {
+				return true
+			}
+		}
+		return false
+	}
+	if !s.unsure || contains(ru.Never, s.harness) {
+		return false
+	}
+	if len(ru.Use) == 0 || contains(ru.Use, s.harness) {
+		return true
+	}
+	// use names only CLIs, and not this one: it is stopped whatever it
+	// runs on. A class or a pool in use is something it might be.
+	for _, t := range ru.Use {
+		if t != "" && !contains(probeHarnesses, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // ruleTally counts what each rule removed in one Select.
 type ruleTally struct {
-	rules   []Rule
-	removed []int
+	rules           []Rule
+	removed, unsure []int
 }
 
 func newRuleTally(rules []Rule) *ruleTally {
-	return &ruleTally{rules: rules, removed: make([]int, len(rules))}
+	return &ruleTally{rules: rules, removed: make([]int, len(rules)), unsure: make([]int, len(rules))}
 }
 
 // allows checks a candidate against every rule. A candidate more than
@@ -113,6 +162,9 @@ func (t *ruleTally) allows(s ruleSubject) bool {
 	for i, ru := range t.rules {
 		if !ru.allows(s) {
 			t.removed[i]++
+			if ru.cantTell(s) {
+				t.unsure[i]++
+			}
 			ok = false
 		}
 	}
@@ -129,7 +181,7 @@ func (t *ruleTally) effects() []RuleEffect {
 		if ru.Project {
 			src = "project"
 		}
-		out[i] = RuleEffect{Name: ru.Name, Source: src, Use: ru.Use, Never: ru.Never, Removed: t.removed[i]}
+		out[i] = RuleEffect{Name: ru.Name, Source: src, Use: ru.Use, Never: ru.Never, Removed: t.removed[i], Unsure: t.unsure[i]}
 	}
 	return out
 }
@@ -157,10 +209,20 @@ func (r *Router) subjectFor(c Candidate, probe *Probe) ruleSubject {
 		case onAPIKey(probe, c.Harness):
 			s.class, s.pool = RuleMetered, "api-metered"
 		case loginUnknown(probe, c.Harness, c.EntitlementPool):
-			s = ruleSubject{harness: c.Harness, unsure: true}
+			s = planOrKey(s)
 		}
 	}
 	return s
+}
+
+// planOrKey is a CLI that is on its plan or on an API key, when it
+// didn't say which: it is one of the two and nothing else, so only a rule
+// that tells them apart stops it.
+func planOrKey(plan ruleSubject) ruleSubject {
+	return ruleSubject{harness: plan.harness, either: []ruleSubject{
+		plan,
+		{harness: plan.harness, pool: "api-metered", class: RuleMetered},
+	}}
 }
 
 // loginUnknown reports whether AFK asked which sign-in a CLI is on and
@@ -197,7 +259,7 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 				return ruleSubject{harness: harness, unsure: true}, false
 			}
 			s = r.subjectFor(c, r.Probe)
-			return s, !s.unsure
+			return s, s.known()
 		}
 	}
 	s = ruleSubject{harness: harness, unsure: true}
@@ -210,8 +272,10 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 			return s, false
 		}
 		s.pool, s.class, s.unsure = pool, RuleFree, false
-	case pool == "" || loginUnknown(r.Probe, harness, pool):
+	case pool == "":
 		return s, false
+	case loginUnknown(r.Probe, harness, pool):
+		return planOrKey(ruleSubject{harness: harness, pool: pool, class: RulePlan}), false
 	case onAPIKey(r.Probe, harness):
 		s.pool, s.class = "api-metered", RuleMetered
 	default:
@@ -245,13 +309,10 @@ func (r *Router) RuledOut(harness, model string, rules []Rule) (name string, uns
 	if len(rules) == 0 {
 		return "", false
 	}
-	s, known := r.pinSubject(harness, model)
-	if !known {
-		s = ruleSubject{harness: harness, unsure: true}
-	}
+	s, _ := r.pinSubject(harness, model)
 	for _, ru := range rules {
 		if !ru.allows(s) {
-			return ru.Name, s.unsure && !contains(ru.Never, harness)
+			return ru.Name, ru.cantTell(s)
 		}
 	}
 	return "", false
@@ -273,7 +334,16 @@ func RulesText(effects []RuleEffect) string {
 		if e.Removed == 1 {
 			n = "route"
 		}
-		parts = append(parts, fmt.Sprintf("%s %q (%d %s)", who, e.Name, e.Removed, n))
+		unsure := ""
+		switch {
+		case e.Unsure == e.Removed && e.Removed == 1:
+			unsure = ", because AFK can't tell which sign-in it runs on"
+		case e.Unsure == e.Removed:
+			unsure = ", because AFK can't tell which sign-in they run on"
+		case e.Unsure > 0:
+			unsure = fmt.Sprintf(", %d of them because AFK can't tell which sign-in they run on", e.Unsure)
+		}
+		parts = append(parts, fmt.Sprintf("%s %q (%d %s%s)", who, e.Name, e.Removed, n, unsure))
 	}
 	switch len(parts) {
 	case 0:

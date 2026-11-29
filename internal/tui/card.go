@@ -524,6 +524,11 @@ func (t Theme) WhyLines(c Card, width int) []line {
 		}
 		// Two rows a rule, so a long name never cuts what it did.
 		lines = append(lines, row(label, sg(t.Plain, ru.Name)), row("", sg(t.Dim, ru.Effect()+" · "+did)))
+		if ru.Note != "" {
+			// It applies for want of a full lookup, not because its
+			// pattern was seen to match: afk rules test says why.
+			lines = append(lines, row("", sg(t.Warn, "taken to apply, not checked in full (afk rules test)")))
+		}
 	}
 	out := []line{t.promptLine(c.Prompt, width), t.top("Why "+routeName(r)+" / "+r.Model, w, t.Border)}
 	for _, l := range lines {

@@ -295,3 +295,19 @@ func TestRulesInAProjectSubfolderAndInlineRules(t *testing.T) {
 		t.Errorf("remove of an inline rule: rc %d %q", rc, errOut)
 	}
 }
+
+func TestRuleLineSaysWhatItCouldNotTell(t *testing.T) {
+	ru := engine.RuleInfo{Name: "paid plans only", Use: []string{"plan"}, Removed: 3, Unsure: 3}
+	if got := ruleLine(ru); !strings.Contains(got, "removed 3 routes, because AFK can't tell which sign-in they run on") {
+		t.Errorf("every route unplaced: %s", got)
+	}
+	ru.Unsure = 1
+	if got := ruleLine(ru); !strings.Contains(got, "removed 3 routes, 1 of them because AFK can't tell") {
+		t.Errorf("one route unplaced: %s", got)
+	}
+	ru.Unsure, ru.Note = 0, "taken to apply: too many folders"
+	got := ruleLine(ru)
+	if strings.Contains(got, "can't tell") || !strings.HasSuffix(got, "\n    taken to apply: too many folders") {
+		t.Errorf("a rule taken to apply: %q", got)
+	}
+}

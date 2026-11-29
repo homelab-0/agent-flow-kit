@@ -330,3 +330,210 @@ func TestRemovingARuleFromACRLFFile(t *testing.T) {
 		}
 	}
 }
+
+// A part AFK can't read as a pattern is matched as it is written, behind
+// a linked home directory and when that folder is itself a link.
+func TestAnUnreadablePartIsMatchedAsWrittenBehindALinkToo(t *testing.T) {
+	base := realTemp(t)
+	realHome := filepath.Join(base, "vol", "u")
+	home := filepath.Join(base, "home-u")
+	api := filepath.Join(realHome, "work", "[drafts", "api")
+	mkdirs(t, api)
+	if err := os.Symlink(realHome, home); err != nil {
+		t.Skip(err)
+	}
+	// Control: with a home that is no link the rule holds as written.
+	if !MatchPath("~/work/[drafts/api", api, realHome) {
+		t.Fatal("control: as written, it should hold")
+	}
+	// Control: the last part before ** is handled.
+	if !MatchPath("~/work/[drafts/**", api, home) {
+		t.Error("linked home: ~/work/[drafts/** doesn't hold")
+	}
+	for _, pattern := range []string{"~/work/[drafts/api", "~/work/[drafts/api/**", "~/work/[drafts/*"} {
+		if !MatchPath(pattern, api, home) {
+			t.Errorf("linked home: %q doesn't hold in ~/work/[drafts/api though it is matched as written without the link", pattern)
+		}
+	}
+	// And when the folder with the bracket is itself the link.
+	data := filepath.Join(base, "data", "x")
+	mkdirs(t, data, filepath.Join(realHome, "clients"))
+	if err := os.Symlink(data, filepath.Join(realHome, "clients", "[acme")); err != nil {
+		t.Skip(err)
+	}
+	if !MatchPath("~/clients/[acme/**", data, realHome) {
+		t.Error("~/clients/[acme is a link: the rule doesn't hold in the folder it leads to")
+	}
+}
+
+// The home directory "~" stands for is a folder: a bracket in its name is
+// that bracket, not a set.
+func TestAHomeDirectoryIsNotReadAsAPattern(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "u[ab]")
+	other := filepath.Join(base, "ua")
+	mkdirs(t, filepath.Join(home, "work", "acme"), filepath.Join(other, "work", "acme"))
+	if !MatchPath("~/work/**", filepath.Join(home, "work", "acme"), home) {
+		t.Error("home is u[ab]: ~/work/** doesn't hold in ~/work/acme")
+	}
+	if MatchPath("~/work/**", filepath.Join(other, "work", "acme"), home) {
+		t.Error("home is u[ab]: ~/work/** holds under ua, someone else's home")
+	}
+}
+
+// A rule whose name AFK would no longer write still can't be given a
+// pattern AFK can't read: each field being set is checked.
+func TestSetRefusesAnUnreadablePatternWhateverElseIsWrongWithTheRule(t *testing.T) {
+	home := t.TempDir()
+	paths := writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"‏no free\"\nnever = [\"free\"]\n")
+	err := SetRuleField(paths, "‏no free", "repo", "~/work/[other")
+	if err == nil {
+		b, _ := os.ReadFile(paths.Config)
+		t.Errorf("AFK wrote a pattern it can't read:\n%s", b)
+	}
+	// The same in one call that also leaves the name alone.
+	paths = writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"‏no free\"\nnever = [\"free\"]\n")
+	if err := SetRuleFields(paths, "‏no free", []RuleField{{"never", "free,local"}, {"repo", "/srv/[x"}}); err == nil {
+		t.Error("AFK wrote a pattern it can't read (several fields)")
+	}
+}
+
+// "A route preference comes from the nearest file that sets one" holds
+// when the nearest file uses the older router.prefer_free_for_low_risk
+// and the repository root the newer route.prefer_free.
+func TestTheNearestFileDecidesUnderTheOlderKeyToo(t *testing.T) {
+	base := realTemp(t)
+	repo := filepath.Join(base, "mono")
+	svc := filepath.Join(repo, "svc")
+	mkdirs(t, filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), filepath.Join(svc, ".afk"))
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(`{"route":{"prefer_free":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc, ".afk", "config.json"), []byte(`{"router":{"prefer_free_for_low_risk":false}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Resolve(Env{Home: base, Repo: svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.PreferFree {
+		t.Error("svc says prefer_free is off (older key); the root's route.prefer_free = true won")
+	}
+}
+
+// A looser mode in a file above is warned about under that file's name,
+// not the nearest file's.
+func TestTheLooserModeWarningNamesTheFileTheKeyIsIn(t *testing.T) {
+	base := realTemp(t)
+	repo := filepath.Join(base, "mono")
+	svc := filepath.Join(repo, "svc")
+	mkdirs(t, filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), filepath.Join(svc, ".afk"))
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(`{"permissions":{"default":"yolo"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(svc, ".afk", "config.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Resolve(Env{Home: base, Repo: svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	warned := false
+	for _, w := range s.Warnings {
+		if w.Key != "permissions.default" {
+			continue
+		}
+		warned = true
+		if w.File != filepath.Join(repo, ".afk", "config.json") {
+			t.Errorf("the warning names %s; the key is in the root's file", strings.TrimPrefix(w.File, base))
+		}
+	}
+	if !warned {
+		t.Error("a looser mode in the root's file drew no warning")
+	}
+}
+
+// More folders under a pattern's wildcards than AFK looks through: the
+// rule is taken to apply, and that is a different answer from a match, so
+// whoever shows the rule can say why it holds here.
+func TestALookupCutShortSaysSo(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	for i := 0; i < 70; i++ {
+		for j := 0; j < 70; j++ {
+			mkdirs(t, filepath.Join(home, "src", fmt.Sprintf("org%02d", i), fmt.Sprintf("repo%02d", j)))
+		}
+	}
+	elsewhere := filepath.Join(base, "personal", "notes")
+	mkdirs(t, elsewhere)
+	inside := filepath.Join(home, "src", "org01", "repo02", "client-a")
+	mkdirs(t, inside)
+	const wide = "~/src/*/*/client-*"
+	if got := LookupPath(wide, elsewhere, home); got != TakenToMatch {
+		t.Errorf("LookupPath over 4,900 folders = %v, want TakenToMatch", got)
+	}
+	if got := LookupAny(wide, []string{elsewhere}, home); got != TakenToMatch || !MatchAny(wide, []string{elsewhere}, home) {
+		t.Errorf("LookupAny = %v", got)
+	}
+	// The folder the pattern names as written is a match, with no lookup.
+	if got := LookupPath(wide, inside, home); got != Matches {
+		t.Errorf("the folder the pattern names: %v", got)
+	}
+	// A tree of ordinary size is looked through in full.
+	if got := LookupPath("~/src/org0?/repo0?/client-*", elsewhere, home); got != NoMatch {
+		t.Errorf("100 folders: %v, want NoMatch", got)
+	}
+	if TakenToMatchNote == "" {
+		t.Error("nothing to say about it")
+	}
+}
+
+// Links to files lead to no folder. A folder full of them doesn't use up
+// the links AFK follows, so the one link that does lead to the task's
+// folder is still found.
+func TestLinksToFilesDoNotUseUpTheLookup(t *testing.T) {
+	base := realTemp(t)
+	home := filepath.Join(base, "home")
+	clients := filepath.Join(home, "clients")
+	target := filepath.Join(base, "vol", "acme")
+	mkdirs(t, clients, target)
+	file := filepath.Join(base, "a-file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= maxLookupLinks+10; i++ {
+		if err := os.Symlink(file, filepath.Join(clients, fmt.Sprintf("a%04d", i))); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(clients, "zz-acme")); err != nil {
+		t.Skip(err)
+	}
+	if got := LookupPath("~/clients/*", target, home); got != Matches {
+		t.Errorf("the linked folder after %d links to files: %v, want Matches", maxLookupLinks+11, got)
+	}
+	elsewhere := filepath.Join(base, "elsewhere")
+	mkdirs(t, elsewhere)
+	if got := LookupPath("~/clients/*", elsewhere, home); got != NoMatch {
+		t.Errorf("a folder no link leads to: %v, want NoMatch", got)
+	}
+}
+
+func TestLiteralSegments(t *testing.T) {
+	for seg, want := range map[string]string{
+		"acme":      "acme",
+		`\[acme`:    "[acme",
+		`a\*b\?c`:   "a*b?c",
+		"[drafts":   "[drafts", // unreadable: as written
+		`trailing\`: `trailing\`,
+	} {
+		if got, ok := literal(seg); !ok || got != want {
+			t.Errorf("literal(%q) = %q, %v; want %q", seg, got, ok, want)
+		}
+	}
+	for _, seg := range []string{"*", "a?", "[ab]c", `\[a*`} {
+		if got, ok := literal(seg); ok {
+			t.Errorf("literal(%q) = %q, and it has a wildcard", seg, got)
+		}
+	}
+}

@@ -413,8 +413,8 @@ func TestARuleHoldsThroughASymlinkAWildcardCovers(t *testing.T) {
 func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
 	for _, repo := range []string{"~/work/[", "~/work/[a-/**", `~/work/x\`} {
 		ru := RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}
-		if field, msg := ru.advice(); field != "repo" || msg == "" {
-			t.Errorf("%q was accepted (%q %q)", repo, field, msg)
+		if got := ru.advice(); len(got) != 1 || got[0].field != "repo" || got[0].msg == "" {
+			t.Errorf("%q was accepted (%v)", repo, got)
 		}
 		if err := AddRule(PathsFor(t.TempDir(), nil), ru); err == nil || !strings.Contains(err.Error(), "can't be read as a pattern") {
 			t.Errorf("afk rules add took %q: %v", repo, err)
@@ -424,8 +424,8 @@ func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
 		t.Errorf("a name that reorders text was added: %v", err)
 	}
 	for _, repo := range []string{"~/work/[ab]cme/**", `~/work/acme \[old]`, "~/work/*/?", "/"} {
-		if field, msg := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).advice(); msg != "" {
-			t.Errorf("%q was refused: %s %s", repo, field, msg)
+		if got := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).advice(); len(got) != 0 {
+			t.Errorf("%q was refused: %v", repo, got)
 		}
 	}
 	home := t.TempDir()

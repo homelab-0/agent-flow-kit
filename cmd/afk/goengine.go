@@ -171,7 +171,17 @@ func ruleLine(ru engine.RuleInfo) string {
 	case ru.Removed > 1:
 		did = fmt.Sprintf("removed %d routes", ru.Removed)
 	}
-	return fmt.Sprintf("%q (%s%s): %s", ru.Name, ru.Effect(), whose, did)
+	switch {
+	case ru.Unsure > 0 && ru.Unsure == ru.Removed:
+		did += ", because AFK can't tell which sign-in they run on"
+	case ru.Unsure > 0:
+		did += fmt.Sprintf(", %d of them because AFK can't tell which sign-in they run on", ru.Unsure)
+	}
+	line := fmt.Sprintf("%q (%s%s): %s", ru.Name, ru.Effect(), whose, did)
+	if ru.Note != "" {
+		line += "\n    " + ru.Note
+	}
+	return line
 }
 
 // explainText is the --explain report for people, as the bash engine
