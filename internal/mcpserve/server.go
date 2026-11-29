@@ -49,6 +49,9 @@ type Server struct {
 	Tools        []Tool
 	// Log gets the server's own problems; stdout is the protocol.
 	Log func(format string, args ...any)
+	// Drain is how long Run waits, once it has cancelled the calls still
+	// running, for them to finish (0: three minutes).
+	Drain time.Duration
 
 	out    sync.Mutex
 	w      io.Writer
@@ -130,10 +133,28 @@ loop:
 				s.handle(ctx, m)
 				continue
 			}
+			// The call's cancel is in place before the next message is
+			// read, so a cancel right behind it finds it.
+			cctx, ccancel := context.WithCancel(ctx)
+			key := string(m.ID)
+			s.mu.Lock()
+			if old := s.calls[key]; old != nil {
+				old()
+			}
+			s.calls[key] = ccancel
+			s.mu.Unlock()
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				s.handle(ctx, m)
+				defer func() {
+					s.mu.Lock()
+					if s.calls[key] != nil {
+						delete(s.calls, key)
+					}
+					s.mu.Unlock()
+					ccancel()
+				}()
+				s.handle(cctx, m)
 			}()
 		}
 	}
@@ -145,11 +166,21 @@ loop:
 	case <-time.After(5 * time.Second):
 	}
 	cancel()
+	// A cancelled run still stops its CLI and puts its worktree away,
+	// which can take a while; the process mustn't end under it.
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(s.drain()):
+		s.Log("calls still running after %s; leaving them", s.drain())
 	}
 	return sc.Err()
+}
+
+func (s *Server) drain() time.Duration {
+	if s.Drain > 0 {
+		return s.Drain
+	}
+	return 3 * time.Minute
 }
 
 func (s *Server) send(v any) {
@@ -277,18 +308,9 @@ func (s *Server) call(ctx context.Context, m request) {
 	if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
 		p.Arguments = json.RawMessage("{}")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	key := string(m.ID)
 	s.mu.Lock()
-	s.calls[key] = cancel
 	client := s.client
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.calls, key)
-		s.mu.Unlock()
-	}()
 	info := CallInfo{Client: client, Progress: func(string) {}}
 	if tok := p.Meta.ProgressToken; len(tok) > 0 && string(tok) != "null" {
 		var mu sync.Mutex

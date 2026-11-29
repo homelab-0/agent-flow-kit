@@ -7,19 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
-	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -49,8 +46,9 @@ Its tools:
                   another vendor
 
 A task never goes back to the CLI that asked (AFK reads its name when it
-connects; --from names it when it doesn't say), and a run AFK started
-this way can't hand work on again.
+connects; --from names it when it doesn't say), an afk mcp serve inside
+a run it started hands nothing on, and a call that came through afk
+serve gets nothing from it.
 
 Its limits are set where you register it, like an API key's:
   --mode <mode>    read-only (default), edits, auto or yolo: what a run may
@@ -58,7 +56,8 @@ Its limits are set where you register it, like an API key's:
   --dir <folder>   the folder runs work in (default: where the CLI started it)
   --per-minute N, --per-day N, --concurrent N
                    how many runs it lets through (0 is no limit; the
-                   defaults are an AFK key's: 10 a minute, 500 a day, 2 at once)
+                   defaults are an AFK key's: 10 a minute, 500 a day, 2 at once;
+                   each server the CLI starts counts on its own)
 
 Runs use your CLIs' own sign-ins: it is you, asking from one of your CLIs.
 Runs are recorded like afk -p runs (afk runs), as "mcp".
@@ -79,26 +78,30 @@ const mcpServedEnv = "AFK_SERVE_RUN"
 var clientCLIs = []struct{ word, cli string }{
 	{"claude", "claude"}, {"codex", "codex"}, {"gemini", "gemini"}, {"grok", "grok"}, {"cursor", "cursor"},
 	{"copilot", "copilot"}, {"opencode", "opencode"}, {"qwen", "qwen"}, {"kimi", "kimi"}, {"devin", "devin"},
+	{"antigravity", "agy"},
 }
 
-// askerOf is the CLI that is calling: --from when given, else what its
-// MCP client name says ("" when it says nothing AFK knows).
+// askerOf is the CLI that is calling: what its MCP client name says, and
+// --from only when the name says nothing AFK knows. One registration can
+// be synced into every CLI, so the name the CLI gives wins over a --from
+// that was written for another.
 func askerOf(from, client string) string {
-	if from != "" {
-		return from
-	}
 	c := strings.ToLower(client)
 	for _, w := range clientCLIs {
 		if strings.Contains(c, w.word) {
 			return w.cli
 		}
 	}
-	return ""
+	if c == "pi" || strings.HasPrefix(c, "pi-") || strings.HasPrefix(c, "pi ") {
+		return "pi"
+	}
+	return from
 }
 
-// askerMaker is whose models the asking CLI runs, when its maker is the
-// only one it runs.
-var askerMaker = map[string]string{"claude": "anthropic", "codex": "openai", "gemini": "google", "grok": "xai"}
+// askerMaker is whose models the asking CLI runs, for the CLIs that run
+// one maker's models. A CLI not here (OpenCode, pi, Cursor, Copilot) runs
+// several, so AFK can't tell from the CLI whose model asked.
+var askerMaker = map[string]string{"claude": "anthropic", "codex": "openai", "gemini": "google", "agy": "google", "grok": "xai", "kimi": "moonshot", "qwen": "alibaba"}
 
 type mcpServeFlags struct {
 	mode, dir, from string
@@ -175,6 +178,11 @@ func parseMCPServe(argv []string) (mcpServeFlags, error) {
 		if err != nil {
 			return f, err
 		}
+		if filepath.Dir(wd) == wd {
+			// Claude Desktop starts its servers at the root: a run there
+			// would read the whole disk.
+			return f, fmt.Errorf("it was started in %s, the root of the disk; give runs a folder with --dir <folder>, or --mode answer for none", wd)
+		}
 		f.dir = wd
 	}
 	abs, err := filepath.Abs(f.dir)
@@ -197,7 +205,6 @@ type mcpServer struct {
 	limiter *apikey.Limiter
 	from    string
 	nested  string // why this server hands no work on, when it is inside a run
-	marker  *runMarker
 }
 
 func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
@@ -215,10 +222,8 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
 	c := core.New()
 	c.NoTerminal = true
-	paths := config.PathsFor(home, os.Getenv)
 	runs := runrec.DirFor(home, os.Getenv)
-	st, _ := readServeState(paths)
-	s := newMCPServer(c, f, runs, worktree.Root(home, os.Getenv), filepath.Join(paths.State, "mcp-serve"), st.PID)
+	s := newMCPServer(c, f, runs, worktree.Root(home, os.Getenv), nestedRun(os.Getenv, afkAncestors))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	srv := s.server()
@@ -230,19 +235,18 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees, markers string, servePID int) *mcpServer {
+func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, nested string) *mcpServer {
 	s := &mcpServer{
 		c:       c,
 		key:     apikey.Key{Name: mcpServeKey, Kind: apikey.KindRouter, Limits: f.limits, Dir: f.dir, Mode: f.mode},
 		limiter: &apikey.Limiter{},
 		from:    f.from,
-		marker:  &runMarker{dir: markers},
 	}
 	if f.mode == "answer" {
 		s.key.Dir, s.key.Mode = "", ""
 	}
 	serve.SeedLimiterFrom(s.limiter, runsDir, time.Now(), "mcp")
-	s.nested = nestedRun(os.Getenv, markers, servePID)
+	s.nested = nested
 	base := c.Environ
 	c.Environ = func() []string {
 		env := os.Environ()
@@ -398,8 +402,7 @@ func (s *mcpServer) begin() (func(), string) {
 		}
 		return nil, msg + ". The limits are set where the server is registered (afk mcp serve --help)"
 	}
-	s.marker.add()
-	return func() { s.marker.done(); release() }, ""
+	return release, ""
 }
 
 func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
@@ -417,6 +420,9 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 	if a.Model != "" && a.CLI == "" {
 		return "model needs cli: name the CLI that runs it", true
 	}
+	if a.CLI != "" && !knownCLI(a.CLI) {
+		return fmt.Sprintf("AFK doesn't know a CLI called %q", a.CLI), true
+	}
 	release, why := s.begin()
 	if why != "" {
 		return why, true
@@ -427,9 +433,6 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 		call.Model = "afk/" + a.Task
 	}
 	if a.CLI != "" {
-		if !knownCLI(a.CLI) {
-			return fmt.Sprintf("AFK doesn't know a CLI called %q", a.CLI), true
-		}
 		k := s.key
 		k.Kind, k.Harness = apikey.KindHarness, a.CLI
 		call.Key, call.Model = k, a.CLI+"/"+a.Model
@@ -442,9 +445,13 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 	return outcomeText(o, asker, ci.Client), !o.OK
 }
 
+// httpHint is the part of a served call's error that points at the HTTP
+// API, which an MCP caller doesn't have.
+var httpHint = regexp.MustCompile(` \((GET|POST) /v1/[^)]*\)`)
+
 func outcomeText(o serve.Outcome, asker, client string) string {
 	if !o.OK {
-		return o.Error
+		return httpHint.ReplaceAllString(o.Error, "")
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(o.Text, "\n"))
@@ -475,6 +482,9 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 	if asker == "" {
 		return "AFK can't tell which CLI is asking (it says it is " + strconv.Quote(ci.Client) + "), so it can't be sure the review goes to another vendor; register the server with --from <cli>", true
 	}
+	if maker == "" {
+		return asker + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor", true
+	}
 	release, why := s.begin()
 	if why != "" {
 		return why, true
@@ -497,7 +507,7 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 		if r.Harness == asker || !onPlan(r) || ex.ModeByHarness[r.Harness].Mode == "" {
 			continue
 		}
-		if maker != "" && (!known || m == maker) {
+		if !known || m == maker {
 			continue
 		}
 		pick = r
@@ -537,93 +547,82 @@ func secondPrompt(question, answer, focus string, noFiles bool) string {
 	return b.String()
 }
 
-// nestedRun says why this server is inside a run an afk mcp serve
-// started, or "" when it isn't. A CLI passes its environment on to its
-// MCP servers, mostly: when it doesn't (Codex keeps only a few
-// variables), an ancestor process that is an afk mcp serve with a run
-// going says it too.
+// nestedRun says why this server must hand no work on, or "" when it
+// may: it is inside a run an afk mcp serve started (a CLI asking itself
+// through AFK would loop), or inside a call that came through afk serve
+// (whose caller isn't you, and would reach your plans whatever
+// serve.plan_runs says).
 //
-// A run that came through afk serve is refused too: the caller of a
-// served call isn't you, and afk mcp serve would give it your plans
-// whatever serve.plan_runs says. servePID is the running afk serve's
-// process (0 for none).
-func nestedRun(getenv func(string) string, markers string, servePID int) string {
-	const why = "this is a run AFK started for afk mcp serve, so it hands no work on: a CLI asking itself through AFK would loop"
-	const served = "this run came through afk serve, so afk mcp serve hands it no work: a served call reaches your plans only as serve.plan_runs allows"
+// A CLI passes its environment on to its MCP servers, mostly. When it
+// doesn't (Codex keeps only a few variables), the processes above this
+// one say it: one of them is afk serve or afk mcp serve. When they can't
+// be read, runs are refused rather than risked.
+func nestedRun(getenv func(string) string, up func() ([]afkAncestor, error)) string {
 	if getenv(mcpServedEnv) != "" {
-		return served
+		return mcpServedWhy
 	}
 	if getenv(mcpNestedEnv) != "" {
-		return why
+		return mcpNestedWhy
 	}
-	for _, pid := range ancestors() {
-		if servePID > 0 && pid == servePID {
-			return served
-		}
-		if _, err := os.Stat(filepath.Join(markers, strconv.Itoa(pid))); err == nil {
-			return why
+	list, err := up()
+	if err != nil {
+		return "AFK can't see the processes above it (" + err.Error() + "), so it can't be sure this isn't a run it started or a call through afk serve; it hands no work on"
+	}
+	for _, a := range list {
+		switch a {
+		case ancestorServe:
+			return mcpServedWhy
+		case ancestorMCPServe:
+			return mcpNestedWhy
+		case ancestorAFK:
+			return "on Windows AFK can't tell an afk serve or afk mcp serve above it from AFK itself, so inside any afk it hands no work on"
 		}
 	}
 	return ""
 }
 
-// ancestors are this process's parent, its parent and so on, from ps
-// (none on Windows, or when ps can't say).
-func ancestors() []int {
-	if runtime.GOOS == "windows" {
-		return nil
+const (
+	mcpNestedWhy = "this is a run AFK started for afk mcp serve, so it hands no work on: a CLI asking itself through AFK would loop"
+	mcpServedWhy = "this run came through afk serve, so afk mcp serve hands it no work: a served call reaches your plans only as serve.plan_runs allows"
+)
+
+// afkAncestor is what an afk process above this one is doing.
+type afkAncestor int
+
+const (
+	ancestorServe    afkAncestor = iota + 1 // afk serve
+	ancestorMCPServe                        // afk mcp serve
+	ancestorAFK                             // afk, doing what can't be seen (Windows)
+)
+
+// classifyAFK says what a process with this command line is, when it is
+// afk serve or afk mcp serve. args is the whole line, as ps prints it; afk
+// may be started through a wrapper (node, a mise shim), so the word that
+// is afk is looked for.
+func classifyAFK(args string, self string) (afkAncestor, bool) {
+	f := strings.Fields(args)
+	at := 0
+	if len(f) > 1 {
+		// A wrapper that runs afk: npm's package starts it with node.
+		switch strings.TrimSuffix(filepath.Base(f[0]), ".exe") {
+		case "node", "nodejs", "bun", "deno", "sh", "bash":
+			at = 1
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-A", "-o", "pid=", "-o", "ppid=").Output()
-	if err != nil {
-		return nil
-	}
-	parent := map[int]int{}
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Fields(l)
-		if len(f) != 2 {
+	for i := at; i < len(f) && i <= at; i++ {
+		w := f[i]
+		base := strings.TrimSuffix(filepath.Base(w), ".exe")
+		if base != "afk" && (self == "" || w != self) {
 			continue
 		}
-		p, e1 := strconv.Atoi(f[0])
-		pp, e2 := strconv.Atoi(f[1])
-		if e1 == nil && e2 == nil {
-			parent[p] = pp
+		rest := f[i+1:]
+		switch {
+		case len(rest) > 0 && rest[0] == "serve":
+			return ancestorServe, true
+		case len(rest) > 1 && rest[0] == "mcp" && rest[1] == "serve":
+			return ancestorMCPServe, true
 		}
+		return 0, false
 	}
-	var chain []int
-	seen := map[int]bool{}
-	for p := os.Getppid(); p > 1 && !seen[p] && len(chain) < 64; p = parent[p] {
-		seen[p] = true
-		chain = append(chain, p)
-	}
-	return chain
-}
-
-// runMarker is the file that says this process has a run going: a file
-// named by its pid in the markers folder, there while any run is.
-type runMarker struct {
-	dir string
-	mu  sync.Mutex
-	n   int
-}
-
-func (m *runMarker) path() string { return filepath.Join(m.dir, strconv.Itoa(os.Getpid())) }
-
-func (m *runMarker) add() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.n++; m.n == 1 && m.dir != "" {
-		if os.MkdirAll(m.dir, 0o700) == nil {
-			_ = os.WriteFile(m.path(), nil, 0o600)
-		}
-	}
-}
-
-func (m *runMarker) done() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.n--; m.n == 0 && m.dir != "" {
-		_ = os.Remove(m.path())
-	}
+	return 0, false
 }

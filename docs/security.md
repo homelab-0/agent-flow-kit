@@ -59,7 +59,7 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 - Calls are logged by key name, model, route and status. Prompts and answers are never logged or stored.
 - A model name from a caller is checked before it becomes a command argument, and a prompt can never be read as an option.
 
-[`afk mcp serve`](guides/mcp-serve.md) runs only when a CLI of yours starts it, and talks only to that CLI, over stdin and stdout. Its runs use your CLIs' own sign-ins, read-only in its folder unless you registered it with another `--mode`, and within the rate limits on its command line. A run it starts never goes back to the CLI that asked and can't hand work on again. A call that came through `afk serve` gets nothing from it, so a caller of `afk serve` can't reach your plans that way.
+[`afk mcp serve`](guides/mcp-serve.md) runs only when a CLI of yours starts it, and talks only to that CLI, over stdin and stdout. Its runs use your CLIs' own sign-ins, read-only in its folder unless you registered it with another `--mode`, and within the rate limits on its command line. A run it starts never goes back to the CLI that asked, and another `afk mcp serve` inside that run hands nothing on. A call that came through `afk serve` gets nothing from it, so a caller of `afk serve` can't reach your plans that way. AFK tells both cases from the environment it gives each run, and from the processes above it, since some CLIs (Codex) drop most of the environment. When it can't read those processes, runs are refused. On Windows that includes being inside any `afk`.
 
 ## What AFK reads
 

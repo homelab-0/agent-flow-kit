@@ -31,10 +31,11 @@ The model in your CLI sees only what it passes to the tool, so `run` and `second
 
 ## It never asks itself
 
-- A task never goes back to the CLI that asked. AFK reads the CLI's name when it connects (Claude Code says `claude-code`, Codex says `codex-mcp-client`). If a CLI's name isn't one AFK knows, register the server with `--from <cli>`. Until then `run` and `route` say they may route back to it, and `second_opinion` refuses, because AFK can't be sure the review goes to another vendor.
-- `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only.
-- A run AFK started this way can't hand work on again. Each CLI a run starts is told so, and an `afk mcp serve` inside that CLI refuses `run` and `second_opinion`. Codex keeps most variables from its MCP servers. That is why, on Linux and macOS, AFK also looks at the processes above it: if one of them is an `afk mcp serve` with a run going, it refuses too.
-- A call that came through [`afk serve`](serve.md) is refused by every tool. Whoever called `afk serve` isn't you, and through `afk mcp serve` they could reach your plans whatever `serve.plan_runs` says.
+- A task never goes back to the CLI that asked. AFK reads the CLI's name when it connects (Claude Code says `claude-code`, Codex says `codex-mcp-client`). The name wins over `--from`, so one registration synced into every CLI still knows each one. `--from <cli>` is for a CLI whose name AFK doesn't know. Without it, `run` and `route` say they may route back to that CLI, and `second_opinion` refuses, because AFK can't be sure the review goes to another vendor.
+- `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only. A CLI that runs several makers' models (OpenCode, pi, Cursor, Copilot) can't ask for one, since AFK can't tell whose model is asking.
+- An `afk mcp serve` inside a run another `afk mcp serve` started refuses `run` and `second_opinion`, so CLIs can't hand a task back and forth through it. Each CLI a run starts is told so in its environment. Codex keeps most variables from its MCP servers, so AFK also looks at the processes above it: if one of them is `afk mcp serve`, it refuses. This guard is for `afk mcp serve` only. A run in `edits`, `auto` or `yolo` can still start a CLI from its shell, as any command can.
+- A call that came through [`afk serve`](serve.md) is refused by every tool, found the same two ways. Whoever called `afk serve` isn't you, and through `afk mcp serve` they could reach your plans whatever `serve.plan_runs` says.
+- When AFK can't read the processes above it, `run` and `second_opinion` refuse rather than risk it. Windows gives a process's name but not its command line, so there, inside any `afk` (its own TUI included), they refuse as well.
 
 ## Limits, set where you register it
 
@@ -47,10 +48,12 @@ claude mcp add afk -- afk mcp serve --mode read-only --per-minute 5
 | Flag | |
 |---|---|
 | `--mode <mode>` | what a run may do: `read-only` (default), `edits`, `auto` or `yolo` ([permission modes](permissions.md)). `answer` gives runs no folder: the CLI runs in an empty folder with its tools, MCP servers and skills off, as an `afk serve` key with no folder does |
-| `--dir <folder>` | where runs work. By default this is the folder the CLI started the server in, which is usually your project |
+| `--dir <folder>` | where runs work. By default this is the folder the CLI started the server in, which is usually your project. A server started at the root of the disk (Claude Desktop does that) won't start without `--dir` or `--mode answer` |
 | `--from <cli>` | the CLI that asks, when its MCP client name doesn't say |
 | `--per-minute N`, `--per-day N`, `--concurrent N` | how many runs it lets through. The defaults are an AFK key's: 10 a minute, 500 a day and 2 at once. 0 turns that limit off |
 
 `second_opinion` always runs read-only, or in answer mode when the server has no folder. In `edits`, `auto` and `yolo`, a run in a git checkout works in a [worktree](worktrees.md) of its own while `serve.worktrees` is on, and its reply says which branch holds the changes.
 
-Runs use your CLIs' own sign-ins: it is you, asking from one of your CLIs on this machine, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules, `route.allow_metered` and the trust list for `yolo`. Runs are recorded like `afk -p` runs, with where `mcp` ([afk runs](runs.md)), and the per-day limit counts those records, so it holds across restarts.
+Runs use your CLIs' own sign-ins: it is you, asking from one of your CLIs on this machine, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules, `route.allow_metered` and the trust list for `yolo`. Runs are recorded like `afk -p` runs, with where `mcp` ([afk runs](runs.md)).
+
+The limits count per server. Each CLI session starts its own `afk mcp serve`, so two sessions open at once get the limits twice over. The per-day count starts from the runs recorded in the last 24 hours, so it holds across restarts. A call AFK refuses before it runs, such as one naming a CLI it doesn't know, uses none of them.

@@ -4,11 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -82,7 +83,7 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 	if f.mode == "" {
 		f.mode, f.dir = "read-only", t.TempDir()
 	}
-	s := newMCPServer(c, f, r.runs, "", filepath.Join(home, "markers"), 0)
+	s := newMCPServer(c, f, r.runs, "", nestedRun(os.Getenv, func() ([]afkAncestor, error) { return nil, nil }))
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	r.in = inW
@@ -250,8 +251,12 @@ func TestAskerOf(t *testing.T) {
 			t.Errorf("%s: %q", client, got)
 		}
 	}
-	if askerOf("grok", "claude-code") != "grok" {
-		t.Error("--from doesn't win")
+	// --from is for a client whose name says nothing AFK knows.
+	if askerOf("grok", "Zed") != "grok" || askerOf("grok", "claude-code") != "claude" {
+		t.Error("--from is not the fallback")
+	}
+	if askerOf("", "pi") != "pi" || askerOf("", "api-client") != "" || askerOf("", "Antigravity") != "agy" {
+		t.Error("pi or agy")
 	}
 }
 
@@ -269,19 +274,24 @@ func TestParseMCPServe(t *testing.T) {
 }
 
 // A CLI that keeps its environment from its MCP servers (Codex) still
-// can't loop: an ancestor with a run going says so.
+// can't loop, or reach your plans for a served call: the processes above
+// say so. When they can't be read, nothing is handed on.
 func TestNestedRunSeenFromAnAncestor(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no ps")
-	}
-	markers := t.TempDir()
 	none := func(string) string { return "" }
-	if why := nestedRun(none, markers, 0); why != "" {
-		t.Fatalf("nested with no marker: %s", why)
+	up := func(a ...afkAncestor) func() ([]afkAncestor, error) {
+		return func() ([]afkAncestor, error) { return a, nil }
 	}
-	// Under afk serve: its process is an ancestor.
-	if why := nestedRun(none, markers, os.Getppid()); !strings.Contains(why, "afk serve") {
+	if why := nestedRun(none, up()); why != "" {
+		t.Fatalf("nested with no afk above: %s", why)
+	}
+	if why := nestedRun(none, up(ancestorServe)); !strings.Contains(why, "afk serve") {
 		t.Errorf("under afk serve: %q", why)
+	}
+	if why := nestedRun(none, up(ancestorMCPServe)); !strings.Contains(why, "loop") {
+		t.Errorf("under afk mcp serve: %q", why)
+	}
+	if why := nestedRun(none, func() ([]afkAncestor, error) { return nil, errors.New("no ps") }); why == "" {
+		t.Error("unreadable processes let runs through")
 	}
 	served := func(k string) string {
 		if k == mcpServedEnv {
@@ -289,11 +299,73 @@ func TestNestedRunSeenFromAnAncestor(t *testing.T) {
 		}
 		return ""
 	}
-	if why := nestedRun(served, markers, 0); !strings.Contains(why, "afk serve") {
+	if why := nestedRun(served, up()); !strings.Contains(why, "afk serve") {
 		t.Errorf("with %s: %q", mcpServedEnv, why)
 	}
-	os.WriteFile(filepath.Join(markers, strconv.Itoa(os.Getppid())), nil, 0o600)
-	if nestedRun(none, markers, 0) == "" {
-		t.Error("the parent's run marker isn't seen")
+}
+
+func TestClassifyAFK(t *testing.T) {
+	for args, want := range map[string]afkAncestor{
+		"/home/j/.local/bin/afk serve --listen 127.0.0.1:8484":                    ancestorServe,
+		"node /usr/lib/node_modules/@homelab0/afk/bin/afk mcp serve --from codex": ancestorMCPServe,
+		"afk mcp serve":         ancestorMCPServe,
+		"afk":                   0,
+		"afk -p serve the soup": 0,
+		"afk mcp sync":          0,
+		"claude -p afk serve":   0,
+		"/usr/bin/zsh":          0,
+	} {
+		got, _ := classifyAFK(args, "")
+		if got != want {
+			t.Errorf("%q: %v, want %v", args, got, want)
+		}
+	}
+	// This very binary, whatever it is called.
+	if got, _ := classifyAFK("/tmp/x/afk-dev mcp serve", "/tmp/x/afk-dev"); got != ancestorMCPServe {
+		t.Errorf("self: %v", got)
+	}
+}
+
+// The real process list: go test runs under no afk serve.
+func TestAFKAncestorsReadsTheProcessList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("toolhelp")
+	}
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("no ps")
+	}
+	if _, err := afkAncestors(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMCPServeFromDoesNotOverrideAKnownClient(t *testing.T) {
+	r := newMCPRig(t, "codex-mcp-client", mcpServeFlags{mode: "read-only", dir: t.TempDir(), from: "claude", limits: apikey.DefaultLimits(apikey.KindRouter)})
+	for i := 0; i < 3; i++ {
+		if text, isErr := r.tool("run", map[string]any{"prompt": "write a haiku"}); isErr {
+			t.Fatal(text)
+		}
+	}
+	for _, h := range r.clisRun() {
+		if h == "codex" {
+			t.Fatalf("a run went back to codex: %v", r.clisRun())
+		}
+	}
+}
+
+func TestMCPServeABadCallUsesNoLimit(t *testing.T) {
+	r := newMCPRig(t, "claude-code", mcpServeFlags{mode: "read-only", dir: t.TempDir(), limits: apikey.Limits{PerMinute: 1}})
+	if _, isErr := r.tool("run", map[string]any{"prompt": "x", "cli": "nosuch"}); !isErr {
+		t.Fatal("an unknown cli ran")
+	}
+	if text, isErr := r.tool("run", map[string]any{"prompt": "x"}); isErr {
+		t.Errorf("the bad call used the limit: %s", text)
+	}
+}
+
+func TestMCPServeSecondOpinionFromAManyVendorCLIIsRefused(t *testing.T) {
+	r := newMCPRig(t, "opencode", mcpServeFlags{})
+	if text, isErr := r.tool("second_opinion", map[string]any{"question": "q", "answer": "a"}); !isErr || !strings.Contains(text, "more than one maker") {
+		t.Errorf("%v %s", isErr, text)
 	}
 }

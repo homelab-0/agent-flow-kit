@@ -96,3 +96,25 @@ func TestACancelledCallStops(t *testing.T) {
 		t.Errorf("after cancel, an unknown tool: %v (the cancelled call must not answer)", m)
 	}
 }
+
+// A cancel sent right behind its call still stops it.
+func TestACancelRightBehindItsCallStopsIt(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		stopped := make(chan struct{})
+		slow := Tool{Name: "slow", Schema: map[string]any{"type": "object"}, Call: func(ctx context.Context, _ CallInfo, _ json.RawMessage) (string, bool) {
+			select {
+			case <-ctx.Done():
+				close(stopped)
+			case <-time.After(5 * time.Second):
+			}
+			return "x", true
+		}}
+		w, _ := start(t, slow)
+		go io.WriteString(w, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`+"\n"+`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`+"\n")
+		select {
+		case <-stopped:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("round %d: the cancel was lost", i)
+		}
+	}
+}

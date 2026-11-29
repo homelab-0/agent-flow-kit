@@ -309,7 +309,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		if wid == "" {
 			wid = worktree.NewID()
 		}
-		t, err := worktree.Create(ctx, b.Worktrees, dir, wid, "serve")
+		t, err := worktree.Create(ctx, b.Worktrees, dir, wid, b.where())
 		switch {
 		case err == nil:
 			wt, trustDir, dir = &t, dir, t.Dir()
