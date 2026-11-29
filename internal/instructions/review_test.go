@@ -765,3 +765,333 @@ func TestAdoptNeverLeavesTheSourceIncludingItself(t *testing.T) {
 		t.Errorf("AGENTS.md:\n%q", got)
 	}
 }
+
+// With the built-in manifests. The rules were adopted from
+// .github/copilot-instructions.md while CLAUDE.md was a link to it, so
+// that file is now AFK's copy of AGENTS.md. Someone then makes that file
+// the real one again: AGENTS.md (and the CLAUDE.md link) are removed and
+// AGENTS.md is linked to it. The file AGENTS.md leads to is now the
+// source, and it still carries AFK's first line. It is the source all
+// the same: sync, which never asks, must not take it for one of AFK's
+// stale copies and write a note in its place.
+func TestSyncNeverWritesTheFileAGENTSmdLeadsTo(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := project(t, map[string]string{".github/copilot-instructions.md": "# The rules\nnever force-push\n"})
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	plan, err := PlanAdopt(root, ".github/copilot-instructions.md", rs, false)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, ".github/copilot-instructions.md")); !strings.HasPrefix(got, markPrefix+whatCopy) {
+		t.Fatalf("setup: the adopted file isn't AFK's copy:\n%s", got)
+	}
+	for _, n := range []string{"AGENTS.md", "CLAUDE.md"} {
+		if err := os.Remove(filepath.Join(root, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	if src, _ := readSource(root); !strings.Contains(string(src), "never force-push") {
+		t.Fatalf("setup: the source doesn't hold the rules:\n%s", src)
+	}
+	plan, err = Plan(root, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range plan {
+		if isSource(root, a.Path) {
+			t.Errorf("sync plans to write the source itself (%s is the file AGENTS.md leads to): %s", a.Path, a.Says())
+		}
+	}
+	if _, err := Apply(root, plan); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); !strings.Contains(got, "never force-push") {
+		t.Errorf("after sync the rules are gone. AGENTS.md reads:\n%s", got)
+	}
+}
+
+// The same with the CLAUDE.md link left in place: sync changes nothing
+// in the source, however often it runs, and is done.
+func TestSyncLeavesALinkedSourceAloneOnEveryRun(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := project(t, map[string]string{".github/copilot-instructions.md": "# The rules\nnever force-push\n"})
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	plan, err := PlanAdopt(root, ".github/copilot-instructions.md", rs, false)
+	apply(t, root, plan, err)
+	if err := os.Remove(filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	before := mustRead(t, filepath.Join(root, "AGENTS.md"))
+	for i := 0; i < 2; i++ {
+		plan, err := Plan(root, rs)
+		apply(t, root, plan, err)
+	}
+	if after := mustRead(t, filepath.Join(root, "AGENTS.md")); after != before {
+		t.Errorf("sync changed what AGENTS.md says:\n--- before\n%s--- after two syncs\n%s", before, after)
+	}
+	if more, _ := Plan(root, rs); len(more) != 0 {
+		t.Errorf("sync is never done: %s", more[0].Says())
+	}
+}
+
+// adopt of a file in a folder: a line "@AGENTS.md" there is not an include
+// of the root's AGENTS.md (from .claude/ it names .claude/AGENTS.md). The
+// text moves to the root, where that very line would include the file it
+// is in, so adopt stops and shows the line, with and without --replace.
+func TestAdoptFromAFolderNeverLeavesTheSourceIncludingItself(t *testing.T) {
+	rs := readers("2.1.332")
+	for _, files := range []map[string]string{
+		{".claude/CLAUDE.md": "@AGENTS.md\n\n# Claude rules\nnever force-push\n"},
+		{"AGENTS.md": "# Team\n", ".claude/CLAUDE.md": "@AGENTS.md\n\n# Claude rules\n"},
+		{".claude/CLAUDE.md": "# Claude rules\nsee @./AGENTS.md too\n"},
+	} {
+		root := project(t, files)
+		plan, err := PlanAdopt(root, ".claude/CLAUDE.md", rs, true)
+		if err == nil || !strings.Contains(err.Error(), "would include AGENTS.md itself") || !strings.Contains(err.Error(), "AGENTS.md") {
+			t.Errorf("%v: planned %+v, %v", files, plan, err)
+		}
+		if got := mustRead(t, filepath.Join(root, ".claude/CLAUDE.md")); got != files[".claude/CLAUDE.md"] {
+			t.Errorf("the file changed: %q", got)
+		}
+	}
+	// The include of the source as the folder names it is the one link
+	// adds: it is left out, and the rest becomes the source.
+	root := project(t, map[string]string{".claude/CLAUDE.md": "@../AGENTS.md\n\n# Claude rules\n"})
+	plan, err := PlanAdopt(root, ".claude/CLAUDE.md", rs, false)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != "# Claude rules\n" {
+		t.Errorf("AGENTS.md: %q", got)
+	}
+}
+
+// A line is the include and nothing else only as it was written. With a
+// comment beside it, or one that it closes, taking the line out would
+// take the person's words with it or leave a comment open over the whole
+// new source: adopt stops and shows the line.
+func TestAdoptKeepsWhatSharesALineWithAnInclude(t *testing.T) {
+	rs := readers("2.1.332")
+	for _, text := range []string{
+		"@AGENTS.md <!-- keep: legal asked for this wording, see ticket 4411 -->\n\n# Claude only\n",
+		"<!-- maintainers: keep this short\n--> @AGENTS.md\n# Claude only\nnever force-push\n",
+	} {
+		root := project(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": text})
+		if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+			t.Fatalf("setup: the line isn't counted as an include: %+v", row)
+		}
+		plan, err := PlanAdopt(root, "CLAUDE.md", rs, true)
+		if err == nil || !strings.Contains(err.Error(), "@AGENTS.md") {
+			t.Errorf("%q: planned %+v, %v", text, plan, err)
+		}
+		if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != "# Team\n" {
+			t.Errorf("AGENTS.md changed: %q", got)
+		}
+	}
+	// A comment that opens and closes on lines of its own doesn't stand in
+	// the way: the include line between them is just the include.
+	root := project(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "<!--\nnote\n-->\n@AGENTS.md\n# Claude only\n"})
+	plan, err := PlanAdopt(root, "CLAUDE.md", rs, true)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != "<!--\nnote\n-->\n# Claude only\n" {
+		t.Errorf("AGENTS.md: %q", got)
+	}
+}
+
+// .claude is a link to a folder of this project at another depth. A
+// pointer written through it with the path from .claude/ (../AGENTS.md)
+// would, from the folder the file is really in, name a file that isn't
+// the source. AFK writes a copy there, as it does for a linked file.
+func TestAFileInALinkedFolderGetsACopy(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.200")
+	root := project(t, map[string]string{"config/agents/claude/CLAUDE.md": "# The rules\n"})
+	if err := os.Symlink("config/agents/claude", filepath.Join(root, ".claude")); err != nil {
+		t.Skip(err)
+	}
+	plan, err := PlanAdopt(root, ".claude/CLAUDE.md", rs, false)
+	apply(t, root, plan, err)
+	real := filepath.Join(root, "config", "agents", "claude", "CLAUDE.md")
+	got := mustRead(t, real)
+	if !strings.HasPrefix(got, markPrefix+whatCopy) || !strings.Contains(got, "# The rules") {
+		t.Errorf("config/agents/claude/CLAUDE.md is not AFK's copy:\n%s", got)
+	}
+	if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+		t.Errorf("claude after adopt: %+v", row)
+	}
+	// A pointer: the path in it must lead to the source from the folder the
+	// file is in, too.
+	for _, l := range strings.Split(got, "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(l), "@"); ok {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(real), filepath.FromSlash(p))); err != nil {
+				t.Errorf("the pointer AFK left at config/agents/claude/CLAUDE.md says %q, which from that folder is no file: %v", l, err)
+			}
+		}
+	}
+}
+
+// AFK itself names this adopt (no AGENTS.md; the rules are in
+// .claude/CLAUDE.md and CLAUDE.md is a link to it, for the CLIs that read
+// the root). Claude Code reads the file under both names. A pointer
+// "@../AGENTS.md" is right from .claude/ and, from the root where the
+// link is, names the AGENTS.md of the folder above the project, so the
+// file gets a copy.
+func TestAFileOneCLIReadsFromTwoFoldersGetsACopy(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := project(t, map[string]string{".claude/CLAUDE.md": "# The rules\n"})
+	if err := os.Symlink(".claude/CLAUDE.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	named := false
+	for _, r := range Scan(root, rs).Rows {
+		named = named || (r.Fix == FixAdopt && r.File == ".claude/CLAUDE.md")
+	}
+	if !named {
+		t.Fatal("setup: no row names adopt .claude/CLAUDE.md")
+	}
+	plan, err := PlanAdopt(root, ".claude/CLAUDE.md", rs, false)
+	apply(t, root, plan, err)
+	got := mustRead(t, filepath.Join(root, "CLAUDE.md")) // what claude reads at the root
+	if !strings.HasPrefix(got, markPrefix+whatCopy) || !strings.Contains(got, "# The rules") {
+		t.Errorf("claude reads CLAUDE.md at the root, and it is not AFK's copy:\n%s", got)
+	}
+}
+
+// link on a file a CLI reaches only by a link from another folder is
+// refused, and for that reason: claude can include a file, so "no CLI
+// can include one" would be wrong.
+func TestLinkSaysWhyItAddsNoLineForALinkFromAnotherFolder(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := project(t, map[string]string{"AGENTS.md": "# Team\n", ".github/copilot-instructions.md": "# Mine\n"})
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	_, err := PlanLink(root, ".github/copilot-instructions.md", rs)
+	if err == nil || !strings.Contains(err.Error(), "through a link from another folder") || strings.Contains(err.Error(), "can include another file") {
+		t.Errorf("link: %v", err)
+	}
+}
+
+// The fix a row names is one that runs. With an AGENTS.md that is a link
+// to nothing the project has no source, and adopt would be refused
+// because AGENTS.md is a link: no row names it, and the note says why.
+func TestNoRowNamesAnAdoptThatIsRefused(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := project(t, map[string]string{"CLAUDE.md": "# The rules\n"})
+	if err := os.Symlink("nowhere.md", filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	said := false
+	for _, r := range Scan(root, rs).Rows {
+		if r.Fix == FixAdopt {
+			t.Errorf("%s's row names adopt %s, which is refused", r.Harness, r.File)
+		}
+		said = said || strings.Contains(r.Note, "AGENTS.md is there and can't be read as instructions")
+	}
+	if !said || CanAdopt(root) {
+		t.Errorf("no row says why: %+v", Scan(root, rs).Rows)
+	}
+	if _, err := PlanAdopt(root, "CLAUDE.md", rs, false); err == nil {
+		t.Error("setup: adopt is planned")
+	}
+	// A source that is a link to a file is read, and adopt still leaves
+	// the link: a CLI that can't include a file is offered nothing.
+	root = project(t, map[string]string{"docs/rules.md": "# Team\n", "X.md": "# x only\n"})
+	if err := os.Symlink("docs/rules.md", filepath.Join(root, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	plain := []Reader{{Harness: "x", Installed: true, Writes: "X.md", Groups: [][]string{{"X.md"}}}}
+	row, _ := Scan(root, plain).Row("x")
+	if row.State != Shadowed || row.Fix != "" || !strings.Contains(row.Note, "AGENTS.md is a link") {
+		t.Errorf("x: %+v", row)
+	}
+}
+
+// A plan's follow-up is worked out on the files as the plan leaves them,
+// and a link to a file the plan changes reads as the changed file.
+func TestAPlannedFileIsReadThroughALinkToIt(t *testing.T) {
+	root := project(t, map[string]string{"docs/claude.md": "old\n"})
+	if err := os.Symlink("docs/claude.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	tr := tree{root: root, over: map[string]string{"docs/claude.md": "new\n"}}
+	if got, ok := tr.read("CLAUDE.md"); !ok || got != "new\n" {
+		t.Errorf("through the link: %q %v", got, ok)
+	}
+	if got, ok := (tree{root: root}).read("CLAUDE.md"); !ok || got != "old\n" {
+		t.Errorf("with no plan: %q %v", got, ok)
+	}
+}
+
+// What AFK writes to change the file a name is read as: never a link,
+// never the source under another name, never a personal file.
+func TestWritable(t *testing.T) {
+	root := project(t, map[string]string{"AGENTS.md": "# Team\n", "docs/copy.md": "x\n", "CLAUDE.local.md": "mine\n", "PLAIN.md": "p\n"})
+	for name, target := range map[string]string{"TOCOPY.md": "docs/copy.md", "TOSOURCE.md": "AGENTS.md", "TOMINE.md": "CLAUDE.local.md", "TONOTHING.md": "nowhere.md", "OUT.md": filepath.Join(filepath.Dir(root), "outside.md")} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := os.Link(filepath.Join(root, "AGENTS.md"), filepath.Join(root, "HARD.md")); err != nil {
+		t.Skip(err)
+	}
+	tr := tree{root: root}
+	for name, want := range map[string]string{"PLAIN.md": "PLAIN.md", "NEW.md": "NEW.md", "TOCOPY.md": "docs/copy.md", "TOSOURCE.md": "", "TOMINE.md": "", "TONOTHING.md": "", "OUT.md": "", "HARD.md": ""} {
+		if got := tr.writable(name); got != want {
+			t.Errorf("writable(%s) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// AFK's pointer, moved into another folder and linked back under its
+// name: its line names the source from the name's folder and another file
+// from the folder it is really in. AFK doesn't call that ok; sync turns
+// the file into a copy, which is right from both.
+func TestAPointerMovedToAnotherFolderIsNotCalledOK(t *testing.T) {
+	rs := builtin(func(n string) bool { return n == "gemini" }, "2.1.332")
+	root := project(t, map[string]string{"AGENTS.md": "# Team\n"})
+	plan, err := Plan(root, rs)
+	apply(t, root, plan, err)
+	if row, _ := Scan(root, rs).Row("gemini"); row.State != OK || row.Via != "GEMINI.md" {
+		t.Fatalf("setup: %+v", row)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "GEMINI.md"), filepath.Join(root, "notes", "gemini.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("notes/gemini.md", filepath.Join(root, "GEMINI.md")); err != nil {
+		t.Skip(err)
+	}
+	row, _ := Scan(root, rs).Row("gemini")
+	if row.State != Stale || row.Fix != FixSync || row.File != "notes/gemini.md" || !strings.Contains(row.Note, "in another folder") {
+		t.Fatalf("moved and linked: %+v", row)
+	}
+	plan, err = Plan(root, rs)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "notes", "gemini.md")); !strings.HasPrefix(got, markPrefix+whatCopy) {
+		t.Errorf("notes/gemini.md:\n%s", got)
+	}
+	if fi, err := os.Lstat(filepath.Join(root, "GEMINI.md")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced")
+	}
+	if row, _ := Scan(root, rs).Row("gemini"); row.State != OK {
+		t.Errorf("after sync: %+v", row)
+	}
+	// A file someone wrote, read through such a link: the note says what
+	// AFK can't tell, and no fix is named for a link.
+	root = project(t, map[string]string{"AGENTS.md": "# Team\n", "notes/gemini.md": "@AGENTS.md\n# mine\n"})
+	if err := os.Symlink("notes/gemini.md", filepath.Join(root, "GEMINI.md")); err != nil {
+		t.Skip(err)
+	}
+	row, _ = Scan(root, rs).Row("gemini")
+	if row.State != Shadowed || row.Fix != "" || !strings.Contains(row.Note, "can't tell which of the two") {
+		t.Errorf("hand-written through a link: %+v", row)
+	}
+}

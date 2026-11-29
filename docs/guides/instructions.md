@@ -95,6 +95,8 @@ The first line of each file says AFK wrote it and that `AGENTS.md` is the one to
 
 `sync` never overwrites a file you wrote, and that includes a link: where the file's name is already a symlink, even one whose target is missing, AFK leaves it and says so. A link is never written through either. When a name a CLI reads is a link to one of AFK's copies elsewhere in the project, `sync` refreshes the copy and leaves the link as it is. When the copy a link leads to is outside the project, AFK has no file it may write: `afk instructions` shows the CLI as `stale` with no fix and says why. `--dry-run` shows what it would write.
 
+`AGENTS.md` itself can be a link. The file it leads to is then the source, whatever its first line says, so `sync` never writes it, and neither does anything else.
+
 ### link: keep your file beside AGENTS.md
 
 ```sh
@@ -105,7 +107,7 @@ Adds one line at the top of your file that includes `AGENTS.md`, in the form of 
 
 `link` writes that one line and nothing else. When another CLI still needs a file of its own, AFK says so afterwards and `sync` writes it.
 
-The file is named as your shell would take it: from a subfolder, `afk instructions link ../CLAUDE.md` and `afk instructions link ./notes.md` are paths from where you are. A bare name that isn't in the folder you are in is taken from the root of the project, which is how `afk instructions` prints its files, so `afk instructions link CLAUDE.md` works from anywhere in the repository. The same goes for `adopt`.
+Name the file the way `afk instructions` prints it. `CLAUDE.md` and `.github/copilot-instructions.md` are paths from the root of the project, and they mean those files from any folder of the repository, so the command AFK prints always works where you are. Any other path is taken as your shell takes it, from the folder you are in: `afk instructions link ../CLAUDE.md`, `./CLAUDE.md` for a file of that name in a subfolder, or an absolute path. `--repo` doesn't change that. The same goes for `adopt`.
 
 An include counts when a CLI would follow it. AFK doesn't count a line inside a fenced code block or inside an HTML comment (`<!-- @AGENTS.md -->`): the first is an example, and AFK can't tell that a CLI follows the second, so it takes it that the CLI doesn't.
 
@@ -130,9 +132,11 @@ GEMINI.md is written for gemini: a pointer to AGENTS.md.
 Go ahead? [y/N]
 ```
 
-A line that is nothing but an include of `AGENTS.md` (the one `link` adds, in any form AFK counts as an include) is left out of the text that becomes `AGENTS.md`, which would otherwise include itself. When the include sits inside a sentence of yours ("See @AGENTS.md for the rest"), AFK doesn't rewrite the sentence: `adopt` stops, shows the line, and asks you to take it out first.
+A line that is nothing but an include of `AGENTS.md` (the one `link` adds, in any form AFK counts as an include) is left out of the text that becomes `AGENTS.md`, which would otherwise include itself. When the include shares its line with anything of yours, a sentence ("See @AGENTS.md for the rest") or a comment, AFK doesn't rewrite the line: `adopt` stops, shows it, and asks you to take it out first.
 
-Another name can be a link to the file you adopt: a `CLAUDE.md` that is a symlink to `.github/copilot-instructions.md`, say. The two are one file, so `adopt` counts the CLIs that read either name. A CLI that gets to the file only through a link in another folder is given a copy of `AGENTS.md` there in place of a pointer, because an include line is a path from a folder and AFK can't tell which of the two folders that CLI would start from. For the same reason `link` adds no line for such a CLI.
+The text is read from the root once it is `AGENTS.md`. For a file in a folder that changes what a path in it means: `@AGENTS.md` in `.claude/CLAUDE.md` names `.claude/AGENTS.md`, and at the root it would name the source itself. `adopt` stops on such a line and shows it. Other paths in the file are yours to check; AFK moves the text and doesn't rewrite it.
+
+Another name can be a link to the file you adopt: a `CLAUDE.md` that is a symlink to `.github/copilot-instructions.md`, say. The two are one file, so `adopt` counts the CLIs that read either name. A CLI that gets to the file through a link in another folder is given a copy of `AGENTS.md` there in place of a pointer, because an include line is a path from a folder and AFK can't tell which of the two folders that CLI would start from. The same holds for a file in a folder that is itself a link. For the same reason `link` adds no line for such a CLI, and `afk instructions` doesn't call a CLI `ok` on the strength of an include line that names `AGENTS.md` from only one of the two folders.
 
 Use this for a project that only has a `CLAUDE.md`.
 
@@ -162,7 +166,7 @@ A file you wrote is never listed. That includes the pointer `adopt` leaves in pl
 
 ## In the TUI
 
-The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows every file that will be written and asks before doing it. The question is drawn above the rows, whole. In a window too short to show all of it AFK shows none of it, says so, and takes no yes until the window is taller. The yes is a yes to that question: if the project's files changed since it was asked, also when the tab has loaded again in the meantime, nothing is written and AFK says so. See [the control panel](control-panel.md#project-instructions).
+The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows every file that will be written and asks before doing it. The question is drawn above the rows, whole. In a window too small to show all of it, too short or too narrow, AFK shows none of it, says so, and takes no yes until it fits. The yes is a yes to that question: if the project's files changed since it was asked, also when the tab has loaded again in the meantime, nothing is written and AFK says so. See [the control panel](control-panel.md#project-instructions).
 
 ## What AFK doesn't do
 

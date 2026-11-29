@@ -70,7 +70,7 @@ func TestExcludeEditHoldsForRandomFiles(t *testing.T) {
 		if text != "" && nl == "\r\n" && strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 			fail("crlf", "CRLF lost: %q -> %q", text, got)
 		}
-		if strings.Count(got, excludeMark) > 1 || strings.Count(got, excludeEnd) > 1 || strings.Contains(got, oldExcludeMark) && markAt >= 0 && mark == excludeMark {
+		if strings.Count(got, excludeMark) > 1 || strings.Count(got, excludeEnd) > 1 || strings.Contains(got, oldExcludeMark) {
 			fail("marks", "marks: %q -> %q", text, got)
 		}
 		// With a closed block, every line outside it is kept, in order.
@@ -107,6 +107,63 @@ func TestExcludeEditHoldsForRandomFiles(t *testing.T) {
 			}
 			if strings.Join(outside, "|") != strings.Join(after, "|") {
 				fail("outside", "a line outside a closed block changed:\n%q\nadd %v drop %v\n-> %q", text, add, drop, got)
+			}
+		}
+	}
+}
+
+// excludeEdit with the instruction files' rule (strays off): a second run
+// changes nothing, and a line that is neither in AFK's block nor a skill
+// copy's pattern is never removed.
+func TestExcludeEditForInstructionFilesHoldsForRandomFiles(t *testing.T) {
+	rng := rand.New(rand.NewSource(11))
+	pool := []string{"/CLAUDE.md", "/GEMINI.md", "/.claude/skills/a/", "/.mcp.json", "*.log", "# mine", "", "/notes.txt"}
+	pats := []string{"/CLAUDE.md", "/GEMINI.md"}
+	seen := map[string]bool{}
+	fail := func(key, f string, a ...any) {
+		if !seen[key] {
+			seen[key] = true
+			t.Errorf(f, a...)
+		}
+	}
+	for it := 0; it < 20000; it++ {
+		var lines []string
+		n := rng.Intn(7)
+		markAt := rng.Intn(n + 1)
+		for i := 0; i <= n; i++ {
+			if i == markAt {
+				lines = append(lines, oldExcludeMark)
+				// What 0.5.0 could write under it: skill copies and MCP files.
+				for j := rng.Intn(3); j > 0; j-- {
+					lines = append(lines, []string{"/.claude/skills/a/", "/.mcp.json"}[rng.Intn(2)])
+				}
+			}
+			if i < n {
+				lines = append(lines, pool[rng.Intn(len(pool))])
+			}
+		}
+		text := strings.Join(lines, "\n") + "\n"
+		var add, drop []string
+		for _, p := range pats {
+			switch rng.Intn(3) {
+			case 0:
+				add = append(add, p)
+			case 1:
+				drop = append(drop, p)
+			}
+		}
+		got, changed := excludeEdit(text, add, drop, false)
+		if !changed {
+			continue
+		}
+		if again, ch := excludeEdit(got, add, drop, false); ch {
+			fail("loop", "rewrites on every run:\n%q\nadd %v drop %v\n-> %q\n-> %q", text, add, drop, got, again)
+		}
+		// 0.5.0 never wrote an instruction file's line: every one in the
+		// file is the person's, and none may go.
+		for _, p := range pats {
+			if strings.Count(text, p+"\n") > strings.Count(got, p+"\n") {
+				fail("gone", "a %s line that 0.5.0 can't have written is gone:\n%q\nadd %v drop %v\n-> %q", p, text, add, drop, got)
 			}
 		}
 	}

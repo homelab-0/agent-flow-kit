@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -198,7 +199,7 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		var plan []instructions.Action
-		file := fileArg(root, dir, f.args[0])
+		file := fileArg(root, d.c.Cwd, f.args[0], instructions.Names(readers))
 		if cmd == "link" {
 			plan, err = instructions.PlanLink(root, file, readers)
 		} else {
@@ -264,31 +265,61 @@ func applyFailed(stderr io.Writer, err error, done []instructions.Action) int {
 	return 1
 }
 
-// fileArg is a file named on the command line as a path from the
-// project's root. A relative path is from the folder the command runs
-// in, as a shell would take it. A bare name that isn't there is taken
-// from the root, which is how afk instructions prints its files.
-func fileArg(root, dir, arg string) string {
+// fileArg is a file named on the command line, as a path from the
+// project's root. A name as afk instructions prints it (CLAUDE.md,
+// .github/copilot-instructions.md) is that file of the project from any
+// folder, since those names are paths from the root. Anything else is a
+// path as a shell takes it, from the folder the command runs in: one that
+// starts with ./ or ../, an absolute one, or a name that is a file there.
+// Links in the folders on the way are followed, so a project reached
+// through a linked folder is still this project. A path that leads out of
+// the project is returned in full, for the refusal to name.
+func fileArg(root, cwd, arg string, names []string) string {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return arg
+	}
+	// in is an absolute path as a path from the root ("" when it is not
+	// inside). The file itself may be a link: only its folders are followed.
+	in := func(abs string) string {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+		if err != nil {
+			return ""
+		}
+		rel, err := filepath.Rel(realRoot, filepath.Join(dir, filepath.Base(abs)))
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return ""
+		}
+		return rel
+	}
 	if filepath.IsAbs(arg) {
+		if rel := in(arg); rel != "" {
+			return rel
+		}
 		return arg
 	}
-	realRoot, err1 := filepath.EvalSymlinks(root)
-	realDir, err2 := filepath.EvalSymlinks(dir)
-	if err1 != nil || err2 != nil {
-		return arg
-	}
-	sub, err := filepath.Rel(realRoot, realDir)
-	if err != nil || sub == "." || sub == ".." || strings.HasPrefix(sub, ".."+string(filepath.Separator)) {
-		return arg
-	}
-	here := filepath.Join(sub, arg)
 	slashed := filepath.ToSlash(arg)
-	if !strings.HasPrefix(slashed, "./") && !strings.HasPrefix(slashed, "../") {
-		if _, err := os.Lstat(filepath.Join(realRoot, here)); err != nil {
-			return arg
+	explicit := strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "../")
+	if !explicit {
+		for _, n := range names {
+			if strings.EqualFold(n, path.Clean(slashed)) {
+				return arg
+			}
 		}
 	}
-	return here
+	abs := filepath.Join(cwd, arg)
+	rel := in(abs)
+	switch {
+	case explicit && rel == "":
+		return abs
+	case explicit:
+		return rel
+	case rel != "":
+		if _, err := os.Lstat(filepath.Join(realRoot, rel)); err == nil {
+			return rel
+		}
+	}
+	return arg
 }
 
 // instrExclude keeps .git/info/exclude in step with the files AFK wrote
@@ -423,9 +454,13 @@ func instructionsNext(st instructions.Status) string {
 	for _, k := range order {
 		fix, file, _ := strings.Cut(k, " ")
 		who := strings.Join(fixes[k], ", ")
-		if fix == instructions.FixLink {
+		switch {
+		case fix == instructions.FixLink && !instructions.CanAdopt(st.Root):
+			// The source is a link, which adopt leaves as it is.
+			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s.\n", file, file, instructions.Source, who)
+		case fix == instructions.FixLink:
 			fmt.Fprintf(&b, "afk instructions link %s adds a line to %s that includes %s, for %s. afk instructions adopt %s makes it the source instead.\n", file, file, instructions.Source, who, file)
-		} else {
+		default:
 			fmt.Fprintf(&b, "afk instructions adopt %s makes %s the source (%s), for %s.\n", file, file, instructions.Source, who)
 		}
 	}

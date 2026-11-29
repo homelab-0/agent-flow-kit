@@ -767,3 +767,138 @@ func TestAFileNamedFromASubfolder(t *testing.T) {
 		t.Errorf("adopt CLAUDE.md from sub/: rc %d\n%s%s", rc, out, errOut)
 	}
 }
+
+// AFK 0.5.0 wrote its lines at the end of .git/info/exclude, so a line
+// someone adds with `echo /GEMINI.md >> .git/info/exclude` lands right
+// under AFK's block, with no blank line between. 0.5.0 never listed an
+// instruction file, so that line can only be the person's own. A sync
+// leaves it in, and git still doesn't offer the private file.
+func TestExcludeKeepsYourLineRightUnderThe050Lines(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Rules\n", "GEMINI.md": "# my private Gemini notes\n"})
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := oldExcludeMark + "\n/.claude/skills/review/\n/GEMINI.md\n"
+	if err := os.WriteFile(exclude, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		out, _ := exec.Command("git", "-C", repo, "status", "--porcelain", "--", "GEMINI.md").Output()
+		return strings.TrimSpace(string(out))
+	}
+	if s := status(); s != "" {
+		t.Fatalf("setup: git already sees GEMINI.md: %q", s)
+	}
+	if rc, out, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
+		t.Fatalf("rc %d %s %s", rc, out, errOut)
+	}
+	if got := read(t, exclude); !strings.Contains(got, "/GEMINI.md") {
+		t.Errorf("sync took the person's own /GEMINI.md line out of a 0.5.0 file:\n--- before\n%s--- after\n%s", before, got)
+	}
+	if s := status(); s != "" {
+		t.Errorf("the private file is now offered to git: %q", s)
+	}
+}
+
+// The same at the level of excludeEdit, for both names AFK writes.
+func TestExcludeEditKeepsAnInstructionLineUnderTheOldHeading(t *testing.T) {
+	for _, name := range []string{"/CLAUDE.md", "/GEMINI.md"} {
+		text := oldExcludeMark + "\n/.claude/skills/review/\n" + name + "\n"
+		got, changed := excludeEdit(text, nil, []string{name}, false)
+		if changed || !strings.Contains(got, name) {
+			t.Errorf("%s under the 0.5.0 heading, which 0.5.0 can't have written, was taken out:\n%q", name, got)
+		}
+	}
+}
+
+// The command afk instructions prints is "afk instructions link
+// CLAUDE.md", and it means the project's CLAUDE.md from anywhere in the
+// repository: also from a folder that has a CLAUDE.md of its own (a
+// nested one, as Claude Code reads). That one is ./CLAUDE.md.
+func TestTheCommandStatusPrintsWorksFromAFolderWithItsOwnFile(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "# Claude only\n"}) // c.Cwd is repo/sub
+	if err := os.WriteFile(filepath.Join(repo, "sub", "CLAUDE.md"), []byte("# only for sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, out, _ := runInstr(t, c, "", false)
+	if !strings.Contains(out, "afk instructions link CLAUDE.md adds a line to CLAUDE.md") {
+		t.Fatalf("setup: status doesn't name the link:\n%s", out)
+	}
+	rc, out, errOut := runInstr(t, c, "", false, "link", "CLAUDE.md", "--dry-run")
+	if rc != 0 || !strings.Contains(out, "CLAUDE.md gets the line @AGENTS.md at its top") {
+		t.Errorf("afk instructions link CLAUDE.md, as status printed it, from sub/: rc %d\n%s%s", rc, out, errOut)
+	}
+	// The folder's own file, named as a shell would: no CLI reads it as
+	// the project's instructions, and the refusal names that file.
+	rc, _, errOut = runInstr(t, c, "", false, "link", "./CLAUDE.md", "--dry-run")
+	if rc == 0 || !strings.Contains(errOut, "sub/CLAUDE.md is not an instructions file") {
+		t.Errorf("link ./CLAUDE.md from sub/: rc %d %s", rc, errOut)
+	}
+}
+
+// An absolute path is a path to the file whichever way the project was
+// reached: through a linked folder ($PWD/CLAUDE.md where the home folder
+// or the checkout is a link) it works as a relative path from there does.
+func TestAnAbsolutePathThroughALinkedFolder(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "# Claude only\n"})
+	alias := filepath.Join(c.Home, "app-link")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Skip(err)
+	}
+	c.Cwd = alias
+	if rc, out, errOut := runInstr(t, c, "", false, "link", "./CLAUDE.md", "--dry-run"); rc != 0 {
+		t.Fatalf("setup: the relative path is refused too: %d %s%s", rc, out, errOut)
+	}
+	rc, out, errOut := runInstr(t, c, "", false, "link", filepath.Join(alias, "CLAUDE.md"), "--dry-run")
+	if rc != 0 {
+		t.Errorf("link <absolute path through a link to the project>: rc %d\n%s%s", rc, out, errOut)
+	}
+	// One that leads out of the project is refused by its own name.
+	out2 := filepath.Join(c.Home, "CLAUDE.md")
+	if rc, _, errOut := runInstr(t, c, "", false, "link", out2, "--dry-run"); rc == 0 || !strings.Contains(errOut, "is not a file in this project") {
+		t.Errorf("link %s: rc %d %s", out2, rc, errOut)
+	}
+	if rc, _, errOut := runInstr(t, c, "", false, "link", "../CLAUDE.md", "--dry-run"); rc == 0 || !strings.Contains(errOut, "is not a file in this project") {
+		t.Errorf("link ../CLAUDE.md from the root: rc %d %s", rc, errOut)
+	}
+}
+
+// With --repo, a relative path is still taken from the folder the command
+// runs in, so the path a shell completes is the file AFK takes. A name as
+// afk instructions prints it is the project's file from there too.
+func TestARelativePathWithRepoIsFromWhereYouAre(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "# Claude only\n"})
+	c.Cwd = filepath.Dir(repo) // <home>/repos, outside the project
+	// --repo is given in full: the process's own working folder is not the
+	// test's.
+	rc, out, errOut := runInstr(t, c, "", false, "link", "app/CLAUDE.md", "--repo", repo, "--dry-run")
+	if rc != 0 {
+		t.Errorf("from %s, link app/CLAUDE.md --repo %s: rc %d\n%s%s", c.Cwd, repo, rc, out, errOut)
+	}
+	if rc, out, errOut := runInstr(t, c, "", false, "link", "CLAUDE.md", "--repo", repo, "--dry-run"); rc != 0 {
+		t.Errorf("from %s, link CLAUDE.md --repo %s: rc %d\n%s%s", c.Cwd, repo, rc, out, errOut)
+	}
+}
+
+// With an AGENTS.md that is a link, adopt is refused (AFK leaves links as
+// they are), so status doesn't offer it beside the link that does run.
+func TestStatusOffersNoAdoptIntoALinkedSource(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"sub/rules.md": "# Team\n", "CLAUDE.md": "# Claude only\n"})
+	if err := os.Symlink(filepath.Join("sub", "rules.md"), filepath.Join(repo, "AGENTS.md")); err != nil {
+		t.Skip(err)
+	}
+	_, out, _ := runInstr(t, c, "", false)
+	if !strings.Contains(out, "afk instructions link CLAUDE.md adds a line to CLAUDE.md") || strings.Contains(out, "adopt CLAUDE.md") {
+		t.Errorf("status:\n%s", out)
+	}
+	if rc, _, errOut := runInstr(t, c, "", false, "adopt", "CLAUDE.md", "--replace", "-y"); rc == 0 || !strings.Contains(errOut, "AGENTS.md is a link") {
+		t.Errorf("adopt: rc %d %s", rc, errOut)
+	}
+	if rc, out, errOut := runInstr(t, c, "", false, "link", "CLAUDE.md", "-y"); rc != 0 {
+		t.Errorf("link: rc %d %s%s", rc, out, errOut)
+	}
+	if got := read(t, filepath.Join(repo, "sub", "rules.md")); got != "# Team\n" {
+		t.Errorf("the linked source changed: %q", got)
+	}
+}

@@ -215,12 +215,28 @@ type kind struct {
 	current bool   // AFK's copy of the source as it is now
 	stale   bool   // AFK's copy of an older source
 	body    string // the text an include line is looked for in
+	// alt is where the file really is, when that is another folder of the
+	// project than its name says (the name is a link, or sits in a linked
+	// folder). An include line is a path from a folder, and AFK can't tell
+	// which of the two a CLI starts from.
+	alt string
 }
 
 // carries reports whether the file at rel brings the source to a CLI
-// with this include form ("" for one that can't include a file).
+// with this include form ("" for one that can't include a file). A file
+// that is really in another folder carries it by an include line only
+// when the line names the source from both.
 func (k kind) carries(include, rel string) bool {
-	return k.same || k.current || (include != "" && includes(k.body, include, rel))
+	if k.same || k.current {
+		return true
+	}
+	return include != "" && includes(k.body, include, rel) && (k.alt == "" || includes(k.body, include, k.alt))
+}
+
+// unsure reports whether the file has an include line that names the
+// source from its name's folder and not from the folder it is really in.
+func (k kind) unsure(include, rel string) bool {
+	return !k.same && !k.current && k.alt != "" && include != "" && includes(k.body, include, rel) && !includes(k.body, include, k.alt)
 }
 
 // fences follows a Markdown text line by line and says which lines are
@@ -463,6 +479,23 @@ func (t tree) changeable(rel string) bool {
 	return err == nil && !isLink(p)
 }
 
+// adoptable reports whether adopt could write the source here: where it
+// goes is free, or holds a file that is not a link.
+func (t tree) adoptable() bool {
+	if _, ok := t.over[Source]; ok {
+		return true
+	}
+	p, err := inProject(t.root, Source)
+	if err != nil || isLink(p) {
+		return false
+	}
+	if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	src, err := readSource(t.root)
+	return err == nil && src != nil
+}
+
 // linkTarget is the file of this project a link at rel leads to, by its
 // path from the root. It is "" when rel isn't a link, or leads out of the
 // project or to nothing.
@@ -489,14 +522,57 @@ func (t tree) linkTarget(rel string) string {
 // writable is the file AFK writes to change what is read at rel: rel
 // itself, or the project file a link at rel leads to. A link is never
 // written, whatever it leads to. It is "" when there is no file AFK may
-// change: the link leaves the project, or leads to the source or to a
-// personal file.
+// change: the file is the source under another name, or the link leaves
+// the project, or leads to a personal file.
 func (t tree) writable(rel string) string {
+	if isSource(t.root, rel) {
+		return ""
+	}
 	if t.changeable(rel) {
 		return rel
 	}
-	if to := t.linkTarget(rel); to != "" && to != Source && !Personal(to) && t.changeable(to) {
+	if to := t.linkTarget(rel); to != "" && !Personal(to) && t.changeable(to) {
 		return to
+	}
+	return ""
+}
+
+// kind reads the file at rel. A file that is the source under another
+// name (AGENTS.md is a link to it, or it to AGENTS.md) is the source's own
+// text whatever its first line says: it is never one of AFK's files, so
+// nothing ever writes it again.
+func (t tree) kind(rel string, src []byte) (kind, bool) {
+	text, ok := t.read(rel)
+	if !ok {
+		return kind{by: "you"}, false
+	}
+	if src != nil && rel != Source && isSource(t.root, rel) {
+		return kind{by: "you", same: true, body: lf(text)}, true
+	}
+	k := classify(text, src)
+	k.alt = t.elsewhere(rel)
+	return k, true
+}
+
+// elsewhere is where the file at rel really is, by its path from the
+// root, when that is in another folder of the project than rel's own. It
+// is "" for a file that is where its name says, and for one outside the
+// project, which AFK can't judge.
+func (t tree) elsewhere(rel string) string {
+	real, err := filepath.EvalSymlinks(t.path(rel))
+	if err != nil {
+		return ""
+	}
+	realRoot, err := filepath.EvalSymlinks(t.root)
+	if err != nil {
+		return ""
+	}
+	in, err := filepath.Rel(realRoot, real)
+	if err != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	if in = filepath.ToSlash(in); path.Dir(in) != path.Dir(path.Clean(rel)) {
+		return in
 	}
 	return ""
 }
@@ -623,11 +699,10 @@ func scan(t tree, readers []Reader) Status {
 			}
 			continue
 		}
-		text, ok := t.read(n)
+		k, ok := t.kind(n, src)
 		if !ok {
 			continue
 		}
-		k := classify(text, src)
 		kinds[n] = k
 		f := File{Path: n, By: k.by, Stale: k.stale, Personal: k.by != "afk" && Personal(n)}
 		for _, r := range readers {
@@ -670,11 +745,8 @@ func scan(t tree, readers []Reader) Status {
 			}
 			// The same file under another spelling, or one AFK can't read:
 			// that one brings nothing to anyone.
-			text, ok := t.read(n)
-			if !ok {
-				return kind{by: "you"}
-			}
-			return classify(text, src)
+			k, _ := t.kind(n, src)
+			return k
 		}
 		switch {
 		case src == nil && len(own) == 0:
@@ -694,6 +766,11 @@ func scan(t tree, readers []Reader) Status {
 			case len(shared) == 0:
 				// Only personal files: nothing here is meant for it.
 				row.State, row.Note = None, "this project has only personal instructions ("+strings.Join(own, ", ")+")"
+			case !t.adoptable():
+				// Something is where the source would go, and it is no
+				// source: a fix named here would be refused.
+				row.State = Missing
+				row.Note = "reads none of this project's instructions (" + strings.Join(shared, ", ") + "); " + Source + " is there and can't be read as instructions (a link that leads nowhere, a folder, or a file too large), and AFK leaves it as it is"
 			case len(share) == 0:
 				// Every one of them is a link: there is none AFK would
 				// make a source from.
@@ -756,7 +833,12 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 			continue
 		}
 		note := "reads " + n + ", AFK's copy of an older " + Source
-		if !k.stale {
+		switch {
+		case k.stale:
+		case k.unsure(r.Include, n):
+			// AFK's pointer, moved to another folder and linked back.
+			note = "reads " + n + ", a link to AFK's file in another folder, where its include line may name another file"
+		default:
 			// AFK's own file, with no line this CLI understands: AFK
 			// writes it again.
 			note = "reads " + n + ", AFK's file, which has no line it understands"
@@ -808,8 +890,18 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 		break
 	}
 	note = "reads " + strings.Join(reads, ", ") + ", which " + map[bool]string{true: "doesn't", false: "don't"}[len(reads) == 1] + " include " + Source
+	for _, n := range reads {
+		if kindOf(n).unsure(r.Include, n) {
+			note = "reads " + n + ", which includes " + Source + " from its own folder, but is really a file in another folder, and AFK can't tell which of the two the line is read from"
+			break
+		}
+	}
 	if hand == "" && len(links) > 0 {
 		note += "; " + linksNote(links)
+	}
+	if fix == FixAdopt && !t.adoptable() {
+		// Adopt writes the source, and this one is a link.
+		return Shadowed, note + "; " + linksNote([]string{Source}), "", "", ""
 	}
 	return Shadowed, note, "", hand, fix
 }
@@ -933,21 +1025,35 @@ func (r Reader) needsAny(names []string) bool {
 	return false
 }
 
-// fromElsewhere reports whether the reader gets to a file only by a
-// name in another folder than the file's own (names[0]): a link to it
-// from somewhere else. An include line is a path from a folder, and AFK
-// can't tell which of the two the CLI would start from, so such a reader
-// gets the source's text.
+// fromElsewhere reports whether the reader gets to a file by a name in
+// another folder than the file's own (names[0]): a link to it from
+// somewhere else, whether or not it also reads the file under its own
+// name. An include line is a path from a folder, and AFK can't tell which
+// of the two the CLI would start from, so such a reader gets the source's
+// text.
 func (r Reader) fromElsewhere(names []string) bool {
-	if r.needs(names[0]) {
-		return false
-	}
 	for _, n := range names[1:] {
-		if r.needs(n) && path.Dir(n) == path.Dir(names[0]) {
-			return false
+		if r.needs(n) && path.Dir(n) != path.Dir(names[0]) {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// linkedFolder reports whether the file at rel is in another folder of
+// the project than its path says: one of the folders on the way is a
+// link. A path written into the file would be read from either.
+func linkedFolder(root, rel string) bool {
+	p, err := inProject(root, rel)
+	if err != nil {
+		return false
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
+	in, err := filepath.Rel(realRoot, p)
+	return err == nil && filepath.ToSlash(in) != path.Clean(rel)
 }
 
 // spellings is every name the file at rel goes by: rel, and each other
@@ -985,8 +1091,9 @@ func spellings(root string, readers []Reader, rel string) []string {
 // a file; or only a note when no CLI needs the file at all. names is
 // every name the file goes by, the one it is written under first. The
 // CLIs on this machine decide, and when none of them needs it, every CLI
-// AFK knows does.
-func fileFor(names []string, readers []Reader, src []byte) (content, note string, who []string) {
+// AFK knows does. elsewhere says the file sits in a linked folder, where
+// no include line can be trusted, so it gets the text.
+func fileFor(names []string, readers []Reader, src []byte, elsewhere bool) (content, note string, who []string) {
 	rel := names[0]
 	var forms []string
 	copyIt, any := false, false
@@ -997,7 +1104,7 @@ func fileFor(names []string, readers []Reader, src []byte) (content, note string
 			}
 			any = true
 			who = append(who, r.Harness)
-			if r.Include == "" || r.fromElsewhere(names) {
+			if r.Include == "" || elsewhere || r.fromElsewhere(names) {
 				copyIt = true
 			} else if !contains(forms, r.Include) {
 				forms = append(forms, r.Include)
@@ -1037,7 +1144,7 @@ func planFor(t tree, readers []Reader) ([]Action, error) {
 			return a
 		}
 		a := &Action{Kind: kind, Path: rel}
-		a.content, a.Note, _ = fileFor(spellings(t.root, readers, rel), readers, src)
+		a.content, a.Note, _ = fileFor(spellings(t.root, readers, rel), readers, src, linkedFolder(t.root, rel))
 		if kind == "refresh" {
 			a.Note = "AFK's file, brought up to date with " + Source
 			if b, err := readRegular(t.path(rel)); err == nil {
@@ -1278,8 +1385,8 @@ var ErrDiffers = errors.New("the project already has a different " + Source)
 // (the text is about to become the source, and would include itself).
 // Every form AFK counts as an include is looked for. A line that is
 // nothing but the include is left out; one that includes the source in
-// the middle of a sentence can't be taken out without changing what the
-// person wrote, and is returned as inline. For one of AFK's files that
+// the middle of a sentence, or beside a comment, can't be taken out
+// without changing what the person wrote, and is returned as inline. For one of AFK's files that
 // was edited since, body is what follows its first line.
 func handWritten(body, rel string, readers []Reader) (text, inline string) {
 	var keep []string
@@ -1296,7 +1403,10 @@ func handWritten(body, rel string, readers []Reader) (text, inline string) {
 				if vis == "" || r.Include == "" || !includes(vis, r.Include, rel) {
 					continue
 				}
-				if t := strings.TrimSpace(vis); t == includeWith(r.Include, p) || t == includeWith(r.Include, "./"+p) {
+				// Only a line that is the include and nothing else is taken
+				// out. One that also holds a comment, or closes one, has
+				// more of the person's on it.
+				if t := strings.TrimSpace(l); t == includeWith(r.Include, p) || t == includeWith(r.Include, "./"+p) {
 					own = true
 				} else if inline == "" {
 					inline = strings.TrimSpace(l)
@@ -1312,6 +1422,28 @@ func handWritten(body, rel string, readers []Reader) (text, inline string) {
 		return body, inline
 	}
 	return strings.TrimLeft(strings.Join(keep, "\n"), "\r\n"), inline
+}
+
+// includesSource reports whether a text, read as the source at the root,
+// includes the source in any CLI's form.
+func includesSource(text string, readers []Reader) bool {
+	for _, r := range readers {
+		if r.Include != "" && includes(text, r.Include, Source) {
+			return true
+		}
+	}
+	return false
+}
+
+// selfInclude is the first line of a text that, read as the source at the
+// root, includes the source.
+func selfInclude(text string, readers []Reader) string {
+	for _, line := range strings.Split(text, "\n") {
+		if includesSource(strings.TrimRight(line, "\r"), readers) {
+			return strings.TrimSpace(line)
+		}
+	}
+	return Source
 }
 
 // includesInline is why a file can't be adopted as it is: one of its
@@ -1369,6 +1501,16 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 			b = []byte(own)
 		}
 	}
+	// The text is read from the root once it is the source. A line that
+	// meant another file from the folder it was in (@AGENTS.md in
+	// .claude/CLAUDE.md is .claude/AGENTS.md) would there include the
+	// source itself.
+	if _, inline := handWritten(string(b), Source, readers); inline != "" || includesSource(string(b), readers) {
+		if inline == "" {
+			inline = selfInclude(string(b), readers)
+		}
+		return nil, fmt.Errorf("%s has the line %q. In %s at the root of the project that line would include %s itself: take the line out, or say which file it means, then adopt", rel, inline, Source, Source)
+	}
 	srcPath, err := inProject(root, Source)
 	if err != nil {
 		return nil, err
@@ -1397,7 +1539,7 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	a := Action{Kind: "point", Path: rel, was: was}
 	var note string
 	names := spellings(root, readers, name)
-	a.content, note, a.For = fileFor(names, readers, b)
+	a.content, note, a.For = fileFor(names, readers, b, linkedFolder(root, rel))
 	a.Note = "becomes " + strings.Replace(note, "a copy", "AFK's copy", 1)
 	plan = append(plan, a)
 	// With that done, what would afk instructions sync write? It is part
@@ -1451,7 +1593,8 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 	}
 	names := spellings(root, readers, name)
 	var forms, who []string
-	any := false
+	any, elsewhere := false, false
+	linked := linkedFolder(root, rel)
 	collect := func(installedOnly bool) {
 		for _, r := range readers {
 			if installedOnly && !r.Installed {
@@ -1463,7 +1606,10 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 			any = true
 			// A CLI that gets here by a link in another folder can't be
 			// given an include line: see fromElsewhere.
-			if r.Include != "" && !r.fromElsewhere(names) {
+			if r.Include != "" && (linked || r.fromElsewhere(names)) {
+				elsewhere = true
+			}
+			if r.Include != "" && !linked && !r.fromElsewhere(names) {
 				who = append(who, r.Harness)
 				if !contains(forms, r.Include) {
 					forms = append(forms, r.Include)
@@ -1478,6 +1624,8 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 	switch {
 	case !any:
 		return nil, fmt.Errorf("every CLI that reads %s reads %s too; there is nothing to add", rel, Source)
+	case len(forms) == 0 && elsewhere:
+		return nil, fmt.Errorf("a CLI gets to %s through a link from another folder, and a line that includes %s would name a different file from there, so AFK adds none. Put the text of %s into %s yourself, or make it the source with afk instructions adopt %s", rel, Source, rel, Source, rel)
 	case len(forms) == 0:
 		return nil, fmt.Errorf("no CLI that reads %s can include another file; afk instructions adopt %s makes it the source instead", rel, rel)
 	}
@@ -1499,6 +1647,10 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 	return []Action{{Kind: "link", Path: rel, For: who, Note: "gets the line " + strings.Join(add, " and ") + " at its top",
 		content: strings.Join(add, nl) + nl + nl + text, was: rawHash(b)}}, nil
 }
+
+// CanAdopt reports whether adopt could write the source in this project:
+// where AGENTS.md goes is free, or holds a file that is not a link.
+func CanAdopt(root string) bool { return tree{root: root}.adoptable() }
 
 // WrittenByAFK reports whether the file at root is one AFK wrote and
 // nobody changed since.

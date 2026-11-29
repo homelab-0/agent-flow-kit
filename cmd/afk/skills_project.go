@@ -223,9 +223,10 @@ func gitExclude(root string, add, drop []string, strays bool) error {
 // heading was. Under that heading a later line is AFK's too when it is a
 // skill copy's pattern, or (with strays) exactly a pattern this call is
 // about. 0.5.0 kept no instruction files, so a line about one under its
-// heading is never AFK's: instruction files are edited with strays off.
-// The first change gives the block its end line, and from then on only
-// what is inside is AFK's.
+// heading is never AFK's, right under it or later: instruction files are
+// edited with strays off, and such a line then stays the person's own,
+// outside AFK's block. The first change gives the block its end line, and
+// from then on only what is inside is AFK's.
 func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 	nl := "\n"
 	if strings.Contains(text, "\r\n") {
@@ -279,7 +280,15 @@ func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 		own = append(own, l)
 		has[l] = true
 	}
+	// yours are lines under the 0.5.0 heading that 0.5.0 can't have
+	// written: they go below the block, where they are nobody's but the
+	// person's.
+	var yours []string
 	for _, l := range block {
+		if old && !closed && !strays && asked[l] {
+			yours = append(yours, l)
+			continue
+		}
 		take(l)
 	}
 	for _, l := range rest {
@@ -303,7 +312,7 @@ func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 	if len(own) > 0 {
 		out = append(append(append(out, excludeMark), own...), excludeEnd)
 	}
-	out = append(out, after...)
+	out = append(append(out, yours...), after...)
 	if len(out) == 0 {
 		return "", true
 	}

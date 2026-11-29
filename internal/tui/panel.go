@@ -297,21 +297,25 @@ type Panel struct {
 	// cfgAskDo is the verb when the question is about an action row, and
 	// cfgAskYes what a yes to it saves.
 	cfgAskDo, cfgAskYes string
-	// askRows is how many rows the question takes, and askCut whether
-	// the last frame had too little room to show them all.
-	askRows int
-	askCut  bool
-	ask     *panelAsk
-	pal     *palette // the command palette, when open
-	api     apiState // what is open over the API tab
-	id      int
-	gens    map[Tab]int // the latest load of each tab
-	loading map[Tab]bool
-	notice  string
-	ctx     context.Context
-	stop    context.CancelFunc
-	now     func() time.Time
-	version string
+	// askRows is how many rows the question takes. askDrawn is whether
+	// the frame being built has every word of it (set where it is drawn,
+	// taken back when something else takes the body's place), and askShown
+	// whether the last frame showed all of it inside the window. Only then
+	// is a yes an answer to it.
+	askRows  int
+	askDrawn bool
+	askShown bool
+	ask      *panelAsk
+	pal      *palette // the command palette, when open
+	api      apiState // what is open over the API tab
+	id       int
+	gens     map[Tab]int // the latest load of each tab
+	loading  map[Tab]bool
+	notice   string
+	ctx      context.Context
+	stop     context.CancelFunc
+	now      func() time.Time
+	version  string
 	// standalone: Route quits rather than going back to a composer.
 	standalone bool
 	quit       bool
@@ -510,8 +514,8 @@ func (p *Panel) key(k string) tea.Cmd {
 		return p.configTyping(k)
 	}
 	if p.cfgAskKey != "" {
-		if p.askCut && (k == "enter" || k == "y") {
-			// The last frame couldn't show the whole question, so this
+		if !p.askShown && (k == "enter" || k == "y") {
+			// The last frame didn't show the whole question, so this
 			// isn't an answer to it.
 			return nil
 		}
@@ -826,6 +830,7 @@ func (p *Panel) Lines() []line {
 	out = append(out, p.subtitle(w), nil)
 	var body []line
 	var hint line
+	p.askDrawn, p.askRows = false, 0
 	switch {
 	case p.data.err[p.tab] != "":
 		body = []line{{sg(t.Warn, " ! "+p.data.err[p.tab])}, nil, {sg(t.Dim, " r to try again")}}
@@ -856,6 +861,7 @@ func (p *Panel) Lines() []line {
 	}
 	if p.pal != nil {
 		body, hint = p.palLines(w), line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "↵"), sg(t.Dim, " run  "), sg(t.Key, "esc"), sg(t.Dim, " close  ")}
+		p.askDrawn = false
 	}
 	if a := p.ask; a != nil && a.tab == p.tab && p.loaded(p.tab) && p.data.err[p.tab] == "" {
 		// The input sits above the rows, so it never scrolls out of view.
@@ -868,6 +874,16 @@ func (p *Panel) Lines() []line {
 	}
 	if f := p.filter[p.tab]; f != "" && p.loaded(p.tab) && p.rows() == 0 && p.data.err[p.tab] == "" {
 		body = []line{{sg(t.Dim, " Nothing matches “"+f+"”. "), sg(t.Key, "esc"), sg(t.Dim, " clears the filter.")}}
+		p.askDrawn = false
+	}
+	// A question is waiting for its yes. The frame shows all of it or none
+	// of it: when the tab drew something else in its place, or a row of it
+	// would be cut at the side, the body says so instead.
+	asking := p.tab == TabConfig && p.cfgAskKey != "" && p.pal == nil
+	tooSmall := []line{{sg(t.Warn, " The window is too small to show this question.")}, {sg(t.Dim, " Make it larger to answer, or press "), sg(t.Key, "esc"), sg(t.Dim, ".")}}
+	p.askShown = asking && p.askDrawn
+	if asking && p.askRows > 0 && !p.askDrawn {
+		body = tooSmall
 	}
 	// The tab's own keys on the left, the panel's at the right; the
 	// tab's on a second row when both don't fit.
@@ -894,13 +910,15 @@ func (p *Panel) Lines() []line {
 		if p.notice != "" {
 			room -= 1 + len(wrap(p.notice, max(w-2, 20)))
 		}
+		real := room
 		room = max(room, 1)
-		p.askCut = false
-		if p.tab == TabConfig && p.cfgAskKey != "" && p.pal == nil {
+		if asking {
 			// The question is the top of the body. When even that doesn't
-			// fit, nothing of it is shown and no yes is taken.
-			if p.askCut = p.askRows > room; p.askCut {
-				body = []line{{sg(t.Warn, " The window is too short to show this question.")}, {sg(t.Dim, " Make it taller to answer, or press "), sg(t.Key, "esc"), sg(t.Dim, ".")}}
+			// fit the rows the window really has, nothing of it is shown
+			// and no yes is taken.
+			if p.askShown && p.askRows > real {
+				p.askShown = false
+				body = tooSmall
 			}
 			body = body[:min(len(body), room)]
 		} else {
@@ -1264,10 +1282,17 @@ func (p *Panel) configLines(w int) ([]line, line) {
 		// The question goes above the rows, all of it: a yes is a yes to
 		// what is on screen, so none of it may scroll out of view.
 		var q []line
-		for _, l := range wrap(p.cfgAsk, max(w-4, 20)) {
+		qw := max(w-4, 20)
+		// Every word of it, or it isn't the question: a row wider than the
+		// window is cut at the side, and so is a word wider than a row.
+		whole := qw+2 <= w
+		for _, word := range strings.Fields(p.cfgAsk) {
+			whole = whole && lenCells(word) <= qw
+		}
+		for _, l := range wrap(p.cfgAsk, qw) {
 			q = append(q, line{sg(t.Plain, "  "+l)})
 		}
-		p.askRows = len(q)
+		p.askRows, p.askDrawn = len(q), whole
 		out = append(append(q, nil), out...)
 		if p.cfgAskDo != "" {
 			return out, line{sg(t.Key, "↵"), sg(t.Dim, " "+p.cfgAskDo+"  "), sg(t.Key, "esc"), sg(t.Dim, " cancel  ")}
