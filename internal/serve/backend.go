@@ -398,6 +398,9 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}
+		if usage != nil {
+			rec.Tokens = &runrec.Tokens{Input: usage.Input, Output: usage.Output}
+		}
 		if _, err := runrec.Write(b.RunsDir, rec); err != nil {
 			unreserve()
 			out.Run = ""

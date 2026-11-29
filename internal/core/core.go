@@ -326,6 +326,7 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 		installed = router.VerifyBinaries(ctx, c.Harness, c.getenv)
 	}
 	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
+	c.keepUsage(probe)
 	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing}
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
@@ -1059,7 +1060,9 @@ func (c *Core) Probe(ctx context.Context) (*router.Probe, error) {
 	if installed == nil {
 		installed = router.VerifyBinaries(ctx, c.Harness, c.getenv)
 	}
-	return router.ProbePools(ctx, cat, c.probeEnv(s, installed)), nil
+	p := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
+	c.keepUsage(p)
+	return p, nil
 }
 
 // gatewayPool is the pool the model gateway's routes draw on.

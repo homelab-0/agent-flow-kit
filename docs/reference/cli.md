@@ -13,6 +13,7 @@ afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
 afk bench mine [--task <class>] [--days N] [--json]  how each CLI and model did on your own runs
+afk report [--month YYYY-MM] [--json]          a month on your plans: runs, windows used, tokens
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
@@ -36,7 +37,7 @@ afk race keep <race> a|b|none      choose a race's side later
 afk --help
 ```
 
-A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt.
 
 ## Options
 
@@ -221,6 +222,17 @@ Prints what your run records say about each CLI and model, per task class: your 
 | `--task <class>` | only the task classes that contain it (`review`, `coding`) |
 | `--days N` | how far back to read; 180 unless you give another, the same window routing reads |
 | `--json` | one object, schema `afk-bench-mine/1`: `since`, `learn` and `rows`, each with `task_class`, `harness`, `model`, `runs`, every count, each signal with its weight and points, and `adjustment` |
+
+## `afk report`
+
+A month on your plans: runs and time per plan, how much of each window that reset was used at the last reading near its reset (`unknown` otherwise), the tokens CLIs reported, and the plans you barely touched. See [the plan report](../guides/report.md).
+
+| Option | |
+|---|---|
+| `--month YYYY-MM` | which month, in local time; this one unless you give another |
+| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
+
+Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
 
 ## `afk skills`
 
