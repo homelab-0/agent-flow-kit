@@ -187,6 +187,11 @@ type EngineRow struct {
 	// NoAPI marks an engine without the Anthropic Messages API: Claude
 	// Code can't run on it, so AFK only shows it.
 	NoAPI bool
+	// Embedding are its embedding models, which afk serve passes
+	// embeddings calls on to. EmbedOnly marks an engine with no chat
+	// models: only embeddings go there.
+	Embedding []string
+	EmbedOnly bool
 }
 
 // RunRow is one recorded session.

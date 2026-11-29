@@ -226,13 +226,23 @@ type Auth struct {
 // is left out; AFK then runs the next stricter mode it can do. Print, when
 // set, replaces the table for one-shot (-p) runs.
 type Modes struct {
-	Verified string     `toml:"verified"` // the CLI version the flags were checked against
-	ReadOnly *[]string  `toml:"read-only"`
-	Ask      *[]string  `toml:"ask"`
-	Edits    *[]string  `toml:"edits"`
-	Auto     *[]string  `toml:"auto"`
-	Yolo     *[]string  `toml:"yolo"`
-	Print    *ModeFlags `toml:"print"`
+	Verified string `toml:"verified"` // the CLI version the flags were checked against
+	// Answer is stricter than read-only: the CLI only answers, with no
+	// tools, no MCP servers, no skills and no hooks, so it can read none
+	// of your files. afk serve runs a key that has no folder this way. A
+	// CLI without it can't take such a call.
+	Answer *[]string `toml:"answer"`
+	// AnswerOnly, when set, is the one version of the CLI its answer
+	// flags hold for: they switch named tools off, so a later version
+	// could bring a new tool they don't name. Another version is refused
+	// answer mode until AFK (or an override) names it.
+	AnswerOnly string     `toml:"answer_only"`
+	ReadOnly   *[]string  `toml:"read-only"`
+	Ask        *[]string  `toml:"ask"`
+	Edits      *[]string  `toml:"edits"`
+	Auto       *[]string  `toml:"auto"`
+	Yolo       *[]string  `toml:"yolo"`
+	Print      *ModeFlags `toml:"print"`
 	// BypassFlags are other spellings of the yolo flag (aliases): given
 	// through --pass, they make the run yolo too.
 	BypassFlags []string `toml:"bypass_flags"`
@@ -265,6 +275,7 @@ type Modes struct {
 
 // ModeFlags is a mode table without the version.
 type ModeFlags struct {
+	Answer   *[]string `toml:"answer"`
 	ReadOnly *[]string `toml:"read-only"`
 	Ask      *[]string `toml:"ask"`
 	Edits    *[]string `toml:"edits"`
@@ -272,8 +283,9 @@ type ModeFlags struct {
 	Yolo     *[]string `toml:"yolo"`
 }
 
-// PermissionModes are AFK's modes, strictest first.
-var PermissionModes = []string{"read-only", "ask", "edits", "auto", "yolo"}
+// PermissionModes are AFK's modes, strictest first. answer is AFK's own,
+// for afk serve; --mode doesn't offer it.
+var PermissionModes = []string{"answer", "read-only", "ask", "edits", "auto", "yolo"}
 
 // ModeRank is a mode's place in PermissionModes, -1 for an unknown mode.
 func ModeRank(m string) int {
@@ -288,6 +300,8 @@ func ModeRank(m string) int {
 func (f ModeFlags) get(mode string) (*[]string, bool) {
 	var p *[]string
 	switch mode {
+	case "answer":
+		p = f.Answer
 	case "read-only":
 		p = f.ReadOnly
 	case "ask":
@@ -306,7 +320,7 @@ func (m Modes) table(print bool) ModeFlags {
 	if print && m.Print != nil {
 		return *m.Print
 	}
-	return ModeFlags{ReadOnly: m.ReadOnly, Ask: m.Ask, Edits: m.Edits, Auto: m.Auto, Yolo: m.Yolo}
+	return ModeFlags{Answer: m.Answer, ReadOnly: m.ReadOnly, Ask: m.Ask, Edits: m.Edits, Auto: m.Auto, Yolo: m.Yolo}
 }
 
 // HasModes reports whether the manifest says how to run the CLI in any
@@ -441,6 +455,13 @@ func (m Manifest) ModeIn(pass []string) string {
 		}
 	}
 	return ""
+}
+
+// CanAnswer is whether the CLI can run in answer mode: no tools, no MCP
+// servers, no skills and no hooks.
+func (m Manifest) CanAnswer(print bool) bool {
+	_, has := m.Modes.table(print).get("answer")
+	return has
 }
 
 // ModeFlags works out the flags for a requested mode. When the CLI can't
@@ -723,6 +744,7 @@ func merge(base, over Manifest) Manifest {
 	}
 	o := over.Modes
 	set(&base.Modes.Verified, o.Verified)
+	set(&base.Modes.AnswerOnly, o.AnswerOnly)
 	list(&base.Modes.BypassFlags, o.BypassFlags)
 	list(&base.Modes.DirFlags, o.DirFlags)
 	list(&base.Modes.UserConfig, o.UserConfig)
@@ -731,7 +753,7 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Modes.ConfigFlags, o.ConfigFlags)
 	list(&base.Modes.ConfigKeys, o.ConfigKeys)
 	for _, p := range []struct{ dst, src **[]string }{
-		{&base.Modes.ReadOnly, &o.ReadOnly}, {&base.Modes.Ask, &o.Ask}, {&base.Modes.Edits, &o.Edits},
+		{&base.Modes.Answer, &o.Answer}, {&base.Modes.ReadOnly, &o.ReadOnly}, {&base.Modes.Ask, &o.Ask}, {&base.Modes.Edits, &o.Edits},
 		{&base.Modes.Auto, &o.Auto}, {&base.Modes.Yolo, &o.Yolo},
 	} {
 		if *p.src != nil {
@@ -743,7 +765,7 @@ func merge(base, over Manifest) Manifest {
 		// built-in table is left as it is.
 		t := base.Modes.table(true)
 		for _, p := range []struct{ dst, src **[]string }{
-			{&t.ReadOnly, &o.Print.ReadOnly}, {&t.Ask, &o.Print.Ask}, {&t.Edits, &o.Print.Edits},
+			{&t.Answer, &o.Print.Answer}, {&t.ReadOnly, &o.Print.ReadOnly}, {&t.Ask, &o.Print.Ask}, {&t.Edits, &o.Print.Edits},
 			{&t.Auto, &o.Print.Auto}, {&t.Yolo, &o.Print.Yolo},
 		} {
 			if *p.src != nil {

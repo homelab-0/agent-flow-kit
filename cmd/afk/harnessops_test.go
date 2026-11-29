@@ -219,7 +219,7 @@ func TestHarnessLogin(t *testing.T) {
 
 func TestHarnessDoctor(t *testing.T) {
 	// claude's help lacks --permission-mode; its status command fails.
-	f := newFake(t, map[string]string{"claude": "--dangerously-skip-permissions"})
+	f := newFake(t, map[string]string{"claude": "--dangerously-skip-permissions --tools --strict-mcp-config --disable-slash-commands --setting-sources"})
 	f.answer["claude auth"] = func([]string) ([]byte, int) { return nil, 1 }
 	code, out, _ := hrun(t, f.ops(), "doctor", "--json")
 	if code != 1 || !strings.Contains(out, `"missing_flags":["--permission-mode"]`) || !strings.Contains(out, `"auth_status":"signed_out"`) || !strings.Contains(out, "afk harness login claude") {

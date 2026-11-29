@@ -95,6 +95,10 @@ type CoreBackend struct {
 	TempDir string
 	// Timeout ends a run that takes longer (0: DefaultTimeout).
 	Timeout time.Duration
+	// LocalEngines, when set, lists the engines on this machine in place
+	// of probing for them (tests).
+	LocalEngines func(context.Context) ([]router.LocalEngine, error)
+	engines      engineCache
 }
 
 // DefaultTimeout is the longest a served run may take.
@@ -235,11 +239,12 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 	}
 
 	// Where the CLI works. A key with no folder of its own gets a new
-	// empty one for each call, removed afterwards, and runs read-only in
-	// it: the call can only answer.
+	// empty one for each call, removed afterwards, and runs in answer
+	// mode: no tools, no MCP servers, no skills, so the call can only
+	// answer and reads none of your files, wherever they are.
 	dir, mode := k.Dir, k.RunMode()
 	if dir == "" {
-		mode = "read-only"
+		mode = "answer"
 		d, err := os.MkdirTemp(b.TempDir, "afk-serve-")
 		if err != nil {
 			return failure(500, KindUpstream, "no working folder for the run: %v", err)
@@ -364,7 +369,10 @@ func printError(err error) Outcome {
 	var usage *core.UsageError
 	var missing *core.NotInstalledError
 	var noRoute *core.NoRouteError
+	var answer *core.AnswerModeError
 	switch {
+	case errors.As(err, &answer):
+		return failure(403, KindPermission, "%s", answer.Error())
 	case errors.As(err, &plan):
 		who := "a CLI"
 		if plan.Harness != "" {

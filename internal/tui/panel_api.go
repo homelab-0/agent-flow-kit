@@ -296,7 +296,7 @@ func (k KeyRow) fields() []apiField {
 	}
 	out = append(out,
 		apiField{id: "dir", label: "Folder", value: dir, start: k.Dir, hint: "a folder calls may work in, or none",
-			desc: "With none, a call can only answer: it runs read-only in a new empty folder that is deleted afterwards, so it sees and changes none of your files. With a folder, calls run there in the mode below."},
+			desc: "With none, a call can only answer: it runs in a new empty folder with its tools, MCP servers and skills off, so it can't read or change your files. Only Claude Code and Codex can run that way. With a folder, calls run there in the mode below."},
 		apiField{id: "mode", label: "May do", value: mode, choices: apiModes,
 			desc: "What a call may do in the folder: read-only reads it, edits changes files, auto also runs commands the CLI judges safe, yolo runs anything without asking."})
 	return out
