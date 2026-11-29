@@ -38,7 +38,7 @@ func TestModeFlags(t *testing.T) {
 			"read-only": {[]string{"--sandbox", "read-only", "--ask-for-approval", "never"}, "read-only", ""},
 			"ask":       {[]string{"--sandbox", "read-only", "--ask-for-approval", "on-request"}, "ask", ""},
 			"edits":     {[]string{"--sandbox", "read-only", "--ask-for-approval", "on-request"}, "ask", "codex: can't run in edits, running in ask"},
-			"auto":      {[]string{"--sandbox", "workspace-write", "--ask-for-approval", "never"}, "auto", ""},
+			"auto":      {append([]string{"--sandbox", "workspace-write"}, codexReviewed...), "auto", ""},
 			"yolo":      {[]string{"--dangerously-bypass-approvals-and-sandbox"}, "yolo", ""},
 		},
 		"grok": {
@@ -71,7 +71,7 @@ func TestModeFlags(t *testing.T) {
 	}
 	// One-shot tables.
 	codex, _ := ManifestFor("codex")
-	if f, ran, _, _ := codex.ModeFlags("auto", true); !reflect.DeepEqual(f, []string{"--sandbox", "workspace-write"}) || ran != "auto" {
+	if f, ran, _, _ := codex.ModeFlags("auto", true); !reflect.DeepEqual(f, append([]string{"--sandbox", "workspace-write"}, codexReviewed...)) || ran != "auto" {
 		t.Errorf("codex exec auto: %q", f)
 	}
 	oc, _ := ManifestFor("opencode")
@@ -206,11 +206,19 @@ func TestStripYoloAndDirIn(t *testing.T) {
 	if d := codex.DirIn([]string{"-c", "x=1"}); d != "" {
 		t.Errorf("-c taken for -C: %q", d)
 	}
-	// codex exec can't ask: one-shot ask runs read-only, and says so.
-	if f, ran, note, _ := codex.ModeFlags("ask", true); ran != "read-only" || !reflect.DeepEqual(f, []string{"--sandbox", "read-only"}) || note == "" {
+	// codex exec can't ask the user: one-shot ask keeps the read-only
+	// sandbox and puts MCP tool calls to Codex's reviewer, so MCP works.
+	if f, ran, note, _ := codex.ModeFlags("ask", true); ran != "ask" || !reflect.DeepEqual(f, append([]string{"--sandbox", "read-only"}, codexReviewed...)) || note != "" {
 		t.Errorf("codex exec ask: %q %s %q", f, ran, note)
 	}
+	if f, _, _, _ := codex.ModeFlags("read-only", true); !reflect.DeepEqual(f, []string{"--sandbox", "read-only"}) {
+		t.Errorf("codex exec read-only: %q", f)
+	}
 }
+
+// codexReviewed is the granular approval policy that refuses everything
+// outside the sandbox and sends MCP tool calls to Codex's reviewer.
+var codexReviewed = []string{"-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", `approvals_reviewer="auto_review"`}
 
 func TestModeIn(t *testing.T) {
 	claude, _ := ManifestFor("claude")
@@ -236,6 +244,7 @@ func TestModeIn(t *testing.T) {
 		{codex, []string{"--profile", "loose"}, "--profile"},
 		{codex, []string{"-c", `sandbox_mode="danger-full-access"`}, "-c sandbox_mode"},
 		{codex, []string{"-c", "approval_policy=never"}, "-c approval_policy"},
+		{codex, []string{"-c", `approvals_reviewer="user"`}, "-c approvals_reviewer"},
 		{codex, []string{"--config=sandbox_workspace_write.network_access=true"}, "--config sandbox_workspace_write.network_access"},
 		{codex, []string{"-c", "model_provider=oss", "--search"}, ""},
 		{codex, []string{"-c"}, ""},
