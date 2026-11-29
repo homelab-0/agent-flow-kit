@@ -117,8 +117,12 @@ type Route struct {
 	// CLI reported (codex_rate_limits, claude_rate_limit_event), a failure
 	// signal (runtime_signal:<kind>), the gateway probe, unauthenticated,
 	// or unknown. Only a reading carries figures.
-	PoolQuotaSource   string  `json:"pool_quota_source,omitempty"`
-	PoolUsageNote     string  `json:"pool_usage_note,omitempty"`
+	PoolQuotaSource string `json:"pool_quota_source,omitempty"`
+	PoolUsageNote   string `json:"pool_usage_note,omitempty"`
+	// ExtraUsage: the plan is spent and the route draws on its extra
+	// usage (credits, overage), billed beyond the plan. Such a route is
+	// pay-per-token and a last resort.
+	ExtraUsage        bool    `json:"extra_usage,omitempty"`
 	BenchmarkName     string  `json:"benchmark_name"`
 	BenchmarkScore    float64 `json:"benchmark_score"`
 	BenchmarkBasis    string  `json:"benchmark_basis"`
@@ -187,6 +191,10 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 			if _, aside := r.KeySetAside(c.Harness); aside || !allowMetered {
 				continue
 			}
+		} else if r.Probe != nil && !allowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(r.Probe.Pools[c.EntitlementPool]) {
+			// Nor one whose plan is spent, where the run would draw on
+			// its extra usage.
+			continue
 		}
 		if (c.Model == model || c.CanonicalModel == model) && contains(installed, c.Harness) {
 			if _, seen := out[c.Harness]; !seen {
@@ -593,7 +601,7 @@ func (r *Router) Select(in Input) Route {
 
 	cands := withReported(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), probe)
 	tally := newRuleTally(in.Rules)
-	var routes []Route
+	var routes, lastResort []Route
 	for _, c := range cands {
 		if !probe.Harnesses[c.Harness].Installed {
 			continue
@@ -698,7 +706,13 @@ func (r *Router) Select(in Input) Route {
 		if !probe.signedIn(c.Harness, c.EntitlementPool) {
 			continue
 		}
-		if pool.State == "exhausted" || pool.State == "offline" || pool.State == "auth_required" {
+		// A spent plan whose extra usage can still be drawn on is a
+		// last resort, kept apart and used only when nothing else is left.
+		extra := !keyed && pool.State == "exhausted" && in.AllowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(pool)
+		if extra {
+			c.CostClass, cclass = MeteredPool, MeteredPool
+		}
+		if !extra && (pool.State == "exhausted" || pool.State == "offline" || pool.State == "auth_required") {
 			continue
 		}
 		if len(only) > 0 && !only[c.Harness] {
@@ -838,6 +852,10 @@ func (r *Router) Select(in Input) Route {
 		if keyed {
 			route.PoolQuotaSource, route.PoolUsageNote = SourceAPIKey, APIKeyNote(c.Harness, probe.APIKey[c.Harness])
 		}
+		if extra {
+			route.ExtraUsage, route.IsFree = true, false
+			route.PoolUsageNote = ExtraNote(c.Harness, pool.Extra)
+		}
 		if engURL != nil {
 			le, _ := probe.localEngineAt(*engURL)
 			route.EngineURL, route.Engine, route.EngineHost, route.EngineGPU, route.EngineState = engURL, le.Engine, "this PC", probe.LocalGPU, le.State
@@ -850,7 +868,14 @@ func (r *Router) Select(in Input) Route {
 		if paceAdj != nil {
 			route.Reason += fmt.Sprintf(" (pacing: %s; %+.1f)", PaceText(pool.Pacing, probe.now(), time.Local), *paceAdj)
 		}
+		if extra {
+			lastResort = append(lastResort, route)
+			continue
+		}
 		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		routes = lastResort
 	}
 	sortRoutes(routes)
 	if len(routes) > 0 {
