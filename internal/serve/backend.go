@@ -440,6 +440,8 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	req.Started = func(r engine.Route) {
 		mu.Lock()
 		named, at = "", r
+		// Words from an attempt that failed aren't this one's.
+		said.Reset()
 		mu.Unlock()
 		if call.Started != nil {
 			call.Started(r)
@@ -485,21 +487,28 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		// the call goes back to the caller, not to another route.
 		return streamed || shown || (tools != nil && tools.called())
 	}
+	if tools != nil {
+		// Stopped for a call to the caller's tool, and not because the
+		// caller went away or the time ran out: that is an answer.
+		req.Answered = func() bool { return ctx.Err() == nil && tools.called() }
+	}
 
 	started := time.Now()
 	runCtx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
-	watched := make(chan []ToolCall, 1)
+	watched := make(chan struct{})
 	if tools != nil {
-		go func() { watched <- tools.watch(runCtx, stopRun) }()
+		go func() { defer close(watched); tools.watch(runCtx, stopRun) }()
 	} else {
-		watched <- nil
+		close(watched)
 	}
 	res, err := c.Print(runCtx, req, nil)
 	stopRun()
-	calls := <-watched
-	if len(calls) == 0 && tools != nil {
-		// A call written as the run ended still counts.
+	<-watched
+	var calls []ToolCall
+	if tools != nil {
+		// Read once the CLI is gone, so the file is final: a call written
+		// as the run was stopped counts too.
 		calls = tools.read()
 	}
 	ended := time.Now()

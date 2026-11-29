@@ -83,15 +83,15 @@ func (t *toolFiles) read() []ToolCall {
 var toolPoll, toolSettle = 100 * time.Millisecond, 400 * time.Millisecond
 
 // watch waits for the model's first call, gives it a moment for any it
-// makes at the same time, then stops the run and returns them. It returns
-// nil when the run ends without one.
-func (t *toolFiles) watch(ctx context.Context, stop func()) []ToolCall {
+// makes at the same time, then stops the run. It returns when it has, or
+// when the run ends without a call.
+func (t *toolFiles) watch(ctx context.Context, stop func()) {
 	tick := time.NewTicker(toolPoll)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return
 		case <-tick.C:
 		}
 		if !t.called() {
@@ -101,8 +101,7 @@ func (t *toolFiles) watch(ctx context.Context, stop func()) []ToolCall {
 		case <-ctx.Done():
 		case <-time.After(toolSettle):
 		}
-		calls := t.read()
 		stop()
-		return calls
+		return
 	}
 }

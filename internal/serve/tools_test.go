@@ -6,8 +6,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
 // toolCLI stands in for a CLI that calls the caller's tools: it finds the
@@ -95,13 +97,17 @@ func TestOpenAIToolCall(t *testing.T) {
 	}
 	argv, _ := r.lastRun()
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{"--strict-mcp-config", "--allowedTools mcp__afk-tools", "--permission-mode default"} {
+	for _, want := range []string{"--strict-mcp-config", "--allowedTools mcp__afk-tools", "--permission-mode dontAsk"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv %q lacks %q", joined, want)
 		}
 	}
 	if r.runCount() != 1 {
 		t.Errorf("a call to the caller's tool went on to another route: %d runs", r.runCount())
+	}
+	// A call is an answer: the run finished, it wasn't stopped.
+	if recs := runrec.LoadAll(r.runs, time.Time{}); len(recs) != 1 || recs[0].Exit != 0 || recs[0].Route.Harness != "claude" {
+		t.Errorf("run record %+v", recs)
 	}
 
 	// The caller runs the tool and sends its result; the model answers.

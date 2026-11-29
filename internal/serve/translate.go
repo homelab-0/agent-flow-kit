@@ -92,11 +92,7 @@ func parseOpenAI(body []byte) (*request, error) {
 				Parameters  json.RawMessage `json:"parameters"`
 			} `json:"function"`
 		} `json:"tools"`
-		Functions []struct {
-			Name        string          `json:"name"`
-			Description string          `json:"description"`
-			Parameters  json.RawMessage `json:"parameters"`
-		} `json:"functions"`
+		Functions         json.RawMessage `json:"functions"`
 		ToolChoice        json.RawMessage `json:"tool_choice"`
 		FunctionCall      json.RawMessage `json:"function_call"`
 		ParallelToolCalls *bool           `json:"parallel_tool_calls"`
@@ -129,8 +125,10 @@ func parseOpenAI(body []byte) (*request, error) {
 		}
 		req.Tools = append(req.Tools, Tool{Name: t.Function.Name, Description: t.Function.Description, Schema: t.Function.Parameters})
 	}
-	for _, f := range in.Functions {
-		req.Tools = append(req.Tools, Tool{Name: f.Name, Description: f.Description, Schema: f.Parameters})
+	if s := strings.TrimSpace(string(in.Functions)); s != "" && s != "null" && s != "[]" {
+		// The old functions API answers in function_call, which AFK
+		// doesn't write: answering it in tool_calls would be missed.
+		return nil, bad("functions", "AFK takes tools, not the older functions field: send them as tools of type function")
 	}
 	if offersNone(in.ToolChoice) || offersNone(in.FunctionCall) {
 		req.Tools = nil
@@ -150,8 +148,10 @@ func parseOpenAI(body []byte) (*request, error) {
 
 const errForced = "AFK offers your tools to the model, which calls one or answers as it sees fit: an agent CLI can't be made to call one. Send tool_choice auto, or leave it out"
 
-// toolName is the names a tool may have: what both APIs take.
-var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+// toolName is the names a tool may have. Both APIs take 64 characters,
+// but the CLI offers a tool under its MCP name, mcp__afk-tools__<name>,
+// which must fit in those 64 too.
+var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,48}$`)
 
 // checkTools refuses a tool AFK can't offer: one with no usable name, a
 // name given twice, or a schema that isn't an object.
@@ -160,7 +160,7 @@ func checkTools(tools []Tool, param string) error {
 	for i, t := range tools {
 		p := fmt.Sprintf("%s[%d]", param, i)
 		if !toolName.MatchString(t.Name) {
-			return bad(p+".name", "%q is not a tool name: use 1 to 64 letters, digits, _ or -", t.Name)
+			return bad(p+".name", "%q is not a tool name: use 1 to 48 letters, digits, _ or -", t.Name)
 		}
 		if seen[t.Name] {
 			return bad(p+".name", "the tool %q is given twice", t.Name)
@@ -170,6 +170,9 @@ func checkTools(tools []Tool, param string) error {
 			var obj map[string]any
 			if json.Unmarshal(t.Schema, &obj) != nil {
 				return bad(p, "the tool %q has a schema that is not a JSON object", t.Name)
+			}
+			if ty, ok := obj["type"]; ok && ty != "object" {
+				return bad(p, "the tool %q takes %v arguments; a tool's arguments are an object", t.Name, ty)
 			}
 		}
 	}
@@ -220,11 +223,15 @@ func effort(s string) string {
 }
 
 type oaMessage struct {
-	Role       string          `json:"role"`
-	Content    json.RawMessage `json:"content"`
-	Name       string          `json:"name"`
-	ToolCallID string          `json:"tool_call_id"`
-	ToolCalls  []struct {
+	Role         string          `json:"role"`
+	Content      json.RawMessage `json:"content"`
+	Name         string          `json:"name"`
+	ToolCallID   string          `json:"tool_call_id"`
+	FunctionCall *struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function_call"`
+	ToolCalls []struct {
 		ID       string `json:"id"`
 		Function struct {
 			Name      string `json:"name"`
@@ -256,6 +263,12 @@ func (m oaMessage) turn(i int) (turn, error) {
 			b.WriteString("\n")
 		}
 		fmt.Fprintf(&b, "(called the tool %s with %s%s)", c.Function.Name, c.Function.Arguments, callID(c.ID))
+	}
+	if f := m.FunctionCall; f != nil {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "(called the tool %s with %s)", f.Name, f.Arguments)
 	}
 	text = b.String()
 	if role == "tool" && m.ToolCallID != "" {

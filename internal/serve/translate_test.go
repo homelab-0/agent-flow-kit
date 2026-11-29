@@ -68,6 +68,9 @@ func TestParseOpenAI(t *testing.T) {
 		`{"model":"m","tools":[{"type":"function","function":{"name":"f"}},{"type":"function","function":{"name":"f"}}],"messages":[{"role":"user","content":"x"}]}`,
 		`{"model":"m","tools":[{"type":"function","function":{"name":"f","parameters":[1]}}],"messages":[{"role":"user","content":"x"}]}`,
 		`{"model":"m","tools":[{"type":"custom","custom":{"name":"f"}}],"messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"m","tools":[{"type":"function","function":{"name":"` + strings.Repeat("a", 49) + `"}}],"messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"m","tools":[{"type":"function","function":{"name":"f","parameters":{"type":"array"}}}],"messages":[{"role":"user","content":"x"}]}`,
+		`{"model":"m","functions":[{"name":"f"}],"messages":[{"role":"user","content":"x"}]}`,
 		`{"model":"m","function_call":{"name":"f"},"functions":[{"name":"f"}],"messages":[{"role":"user","content":"x"}]}`,
 	} {
 		if _, err := parseOpenAI([]byte(body)); err == nil {

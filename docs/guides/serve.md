@@ -116,23 +116,23 @@ Every response says which CLI and model answered: the `X-AFK-Route` and `X-AFK-R
 
 ### Tool calling
 
-A request that lists `tools` has them offered to the model, the way a model API would. The model answers in text, or calls one or more of them, and a call comes back in the caller's own format: `tool_calls` with `finish_reason: "tool_calls"` (OpenAI), or `tool_use` blocks with `stop_reason: "tool_use"` (Anthropic), streamed or whole. Any words the model said before the call come with it. The caller runs the tool and sends the result in its next request, with the conversation so far, as it would to any model.
+A request that lists `tools` has them offered to the model, the way a model API would. The model answers in text, or calls one or more of them (several when it calls them at the same time), and a call comes back in the caller's own format: `tool_calls` with `finish_reason: "tool_calls"` (OpenAI), or `tool_use` blocks with `stop_reason: "tool_use"` (Anthropic), streamed or whole. Any words the model said before the call come with it. The caller runs the tool and sends the result in its next request, with the conversation so far, as it would to any model.
 
 How it works, for each request with tools:
 
 1. AFK writes the tools to a new temporary folder, with an MCP config that starts `afk mcp tools`: a small MCP server that offers only those tools.
 2. The CLI runs in a new empty folder, with its own tools, MCP servers, skills and settings switched off, and that one server allowed. It can answer or call your tools, and nothing else. A key with a folder runs this way too, since the CLI must not use its own tools in place of yours.
-3. When the model calls a tool, the server writes the call down and holds it. AFK waits a moment for any calls the model makes at the same time, stops the CLI, and answers with the calls. The run's record says it was stopped.
+3. When the model calls a tool, the server writes the call down and holds it. AFK waits a moment for any calls the model makes at the same time, stops the CLI, and answers with the calls. The run counts as finished: its record has exit 0, and hooks hear `run.end` with `ok`.
 4. The next request carries the result in the conversation, with the call's id, and starts a new run, as every call does.
 
 The model sees each tool as the CLI names MCP tools (`mcp__afk-tools__lookup` in Claude Code), and the call comes back to you under your own name.
 
-Which CLIs take tools is in each CLI's manifest (its [`completion` block](../reference/harness-manifests.md#fields)). Today that is Claude Code. A router key with a tool request routes only to those CLIs; a harness key for another CLI gets 400, as does a request that reaches none.
+Which CLIs take tools is in each CLI's manifest (its [`completion` block](../reference/harness-manifests.md#fields)). Today that is Claude Code. A router key with a tool request routes only to those CLIs; a harness key for another CLI gets 400, and a request when none of them is installed gets 503.
 
 - `tool_choice: "none"` (or Anthropic's `{"type": "none"}`) sends the request without its tools.
 - `parallel_tool_calls: false` (or Anthropic's `disable_parallel_tool_use`) returns only the first call when the model made several.
-- OpenAI's older `functions` field works too.
-- Only your own function tools: a `custom` OpenAI tool or one of Anthropic's server tools (web search, code execution) gets 400, since a CLI has nothing to run it with. A tool name is 1 to 64 letters, digits, `_` or `-`.
+- OpenAI's older `functions` field gets 400: send the same functions as `tools` of type `function`. An earlier `function_call` in the conversation is read as a tool call.
+- Only your own function tools: a `custom` OpenAI tool or one of Anthropic's server tools (web search, code execution) gets 400, since a CLI has nothing to run it with. A tool name is 1 to 48 letters, digits, `_` or `-` (the CLI adds `mcp__afk-tools__` in front, and the whole name must fit in the APIs' 64), and its arguments must be an object.
 
 ## What a call may do
 

@@ -56,7 +56,11 @@ func mcpToolsCmd(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			_ = json.Unmarshal(t.Schema, &schema)
 		}
 		name := t.Name
-		srv.Tools = append(srv.Tools, mcpserve.Tool{Name: name, Description: t.Description, Schema: schema,
+		// Read-only to the CLI, which it is: the call runs nothing here.
+		// It also lets Claude Code make several calls at once, where a
+		// tool that changes things is called one at a time, and the
+		// first call here never returns.
+		srv.Tools = append(srv.Tools, mcpserve.Tool{Name: name, Description: t.Description, Schema: schema, ReadOnly: true,
 			Call: func(ctx context.Context, _ mcpserve.CallInfo, args json.RawMessage) (string, bool) {
 				line, _ := json.Marshal(serve.ToolCall{Name: name, Arguments: args})
 				mu.Lock()
