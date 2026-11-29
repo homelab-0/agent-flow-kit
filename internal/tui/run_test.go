@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 func TestRunModelShowsTheTurnAndStops(t *testing.T) {
@@ -30,8 +31,11 @@ func TestRunModelShowsTheTurnAndStops(t *testing.T) {
 	if s := ansi.Strip(m.Render()); !strings.Contains(s, "Routing") || !strings.Contains(s, "esc stop") {
 		t.Errorf("before a route is known: %q", s)
 	}
-	m.Update(runEventMsg{RunEvent{Note: " a note "}, true})
-	m.Update(runEventMsg{RunEvent{Label: "codex / sol · medium"}, true})
+	// News reaches the frame as the work reports it.
+	m.report(RunEvent{Note: " a note "})
+	m.report(RunEvent{Label: "codex / sol · medium"})
+	m.Update(runEventMsg{<-m.events, true})
+	m.Update(runEventMsg{<-m.events, true})
 	s := ansi.Strip(m.Render())
 	if !strings.Contains(s, "  a note") || !strings.Contains(s, "Running  codex / sol · medium · 12s") {
 		t.Errorf("running: %q", s)
@@ -58,5 +62,108 @@ func TestCleanOutputAndRouteLabel(t *testing.T) {
 	}
 	if got := RouteLabel(engine.Route{Harness: "codex", Model: "sol", Effort: "high"}); got != "codex / sol · high" {
 		t.Error(got)
+	}
+}
+
+// A CLI can print faster than the frame is drawn. What it did may then be
+// missing from the frame; AFK's own notes and the start of another attempt
+// never are, and every note reaches the transcript.
+func TestNotesSurviveACLIThatPrintsFast(t *testing.T) {
+	m := NewRun(true, false, func(context.Context, func(RunEvent)) {})
+	text := &session.Event{Kind: session.Text, Text: "w "}
+	// The frame is behind: the buffer is full of the CLI's text.
+	for i := 0; i < 2*cap(m.events); i++ {
+		m.report(RunEvent{Event: text})
+	}
+	if len(m.events) != cap(m.events) {
+		t.Fatalf("%d of %d waiting", len(m.events), cap(m.events))
+	}
+	sent := make(chan struct{})
+	go func() {
+		m.report(RunEvent{Note: "runs with your own settings only"})
+		m.report(RunEvent{Label: "codex / sol", Reset: true})
+		m.report(RunEvent{Note: "claude/opus failed (pool); trying codex / sol"})
+		close(sent)
+	}()
+	// They wait for room rather than being dropped.
+	select {
+	case <-sent:
+		t.Fatal("AFK's own news did not wait for the frame")
+	case <-time.After(100 * time.Millisecond):
+	}
+	var got []RunEvent
+	for len(got) < cap(m.events)+3 {
+		select {
+		case e := <-m.events:
+			got = append(got, e)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d events read; AFK's own were dropped", len(got))
+		}
+	}
+	<-sent
+	tail := got[len(got)-3:]
+	if tail[0].Note == "" || !tail[1].Reset || tail[1].Label != "codex / sol" || tail[2].Note == "" {
+		t.Errorf("the frame got %+v", tail)
+	}
+	if n := m.Notes(); len(n) != 2 || n[0] != "runs with your own settings only" {
+		t.Errorf("notes for the transcript: %q", n)
+	}
+	// A turn being stopped is never held up for the frame: the note is
+	// still kept for the transcript.
+	for i := 0; i < cap(m.events); i++ {
+		m.report(RunEvent{Event: text})
+	}
+	m.Cancel()
+	done := make(chan struct{})
+	go func() {
+		m.report(RunEvent{Note: "stopped"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a note held up a turn that was being stopped")
+	}
+	if n := m.Notes(); len(n) != 3 || n[2] != "stopped" {
+		t.Errorf("notes: %q", n)
+	}
+}
+
+// The turn's work runs once, in the program. A caller whose program ended
+// without starting it can tell, and it then never starts.
+func TestAbandonedWorkNeverStarts(t *testing.T) {
+	ran := 0
+	m := NewRun(true, false, func(context.Context, func(RunEvent)) { ran++ })
+	if !m.Abandon() || m.Abandon() {
+		t.Fatal("the work of a program that never ran was not there to abandon, or was twice")
+	}
+	// The program's first command, should it run after all.
+	for _, c := range m.Init()().(tea.BatchMsg) {
+		if c != nil {
+			go c()
+		}
+	}
+	select {
+	case _, open := <-m.events:
+		if open {
+			t.Error("an event from work that was abandoned")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the events were never closed")
+	}
+	if ran != 0 {
+		t.Errorf("abandoned work ran %d times", ran)
+	}
+	// Work that started is not there to abandon.
+	started := make(chan struct{})
+	m = NewRun(true, false, func(context.Context, func(RunEvent)) { close(started) })
+	for _, c := range m.Init()().(tea.BatchMsg) {
+		if c != nil {
+			go c()
+		}
+	}
+	<-started
+	if m.Abandon() {
+		t.Error("work that had started was reported as never started")
 	}
 }

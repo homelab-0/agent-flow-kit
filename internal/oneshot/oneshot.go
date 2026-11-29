@@ -17,6 +17,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/failsig"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // MaxAttempts is how many routes one run tries.
@@ -166,7 +167,8 @@ func isFailure(v any) bool {
 }
 
 // failureText is the first error message in the values: error.data.message,
-// error.message, the result of an is_error document, or message.
+// error.message, the result or the first of the errors of an is_error
+// document, or message.
 func failureText(vals []any) string {
 	for _, v := range vals {
 		// Only a value that reports the failure: a status line before it
@@ -187,10 +189,21 @@ func failureText(vals []any) string {
 		}
 		if ie, ok := m["is_error"].(bool); ok && ie {
 			cands = append(cands, m["result"])
+			// An error result can carry a list of errors in place of
+			// its result text.
+			if list, ok := m["errors"].([]any); ok {
+				for _, e := range list {
+					if em, ok := e.(map[string]any); ok {
+						e = em["message"]
+					}
+					cands = append(cands, e)
+				}
+			}
 		}
 		cands = append(cands, m["message"])
 		for _, c := range cands {
-			if s, ok := c.(string); ok && s != "" {
+			// Blank is not a reason: the next candidate may be one.
+			if s, ok := c.(string); ok && strings.TrimSpace(s) != "" {
 				return s
 			}
 		}
@@ -265,6 +278,10 @@ type Result struct {
 	// its output named one ("" otherwise). The CLI can reopen it by this
 	// id.
 	Session string
+	// Continued: the run carried on a conversation it was given, rather
+	// than starting a session of its own. The caller that hands a run a
+	// conversation sets it.
+	Continued bool
 	// Tried lists harness/model for every attempt, in order.
 	Tried []string
 	// Exit is the last attempt's exit status (1 when it exited 0 but its
@@ -530,14 +547,10 @@ func SessionID(stdout []byte) string {
 			continue
 		}
 		for _, k := range sessionKeys {
-			if id, ok := m[k].(string); ok && sessionIDRE.MatchString(id) {
+			if id, ok := m[k].(string); ok && session.ValidID(id) {
 				return id
 			}
 		}
 	}
 	return ""
 }
-
-// sessionIDRE is what a session id may look like: it is passed to the CLI
-// as an argument later, so nothing that could read as an option or a path.
-var sessionIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{3,127}$`)

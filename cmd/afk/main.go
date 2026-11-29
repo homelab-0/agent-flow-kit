@@ -28,6 +28,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -131,8 +132,14 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	opt.RunHere = isCore
 	if isCore {
 		opt.Alerts = func(p *engine.Pools) ([]string, func([]string)) { return tuiAlerts(context.Background(), c, p) }
+		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere
+	// The conversation a task run here carries on, and whether /route was
+	// asked for the next one.
+	var conv *conversation
+	reroute := false
+	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
 			return "nothing to rate yet"
@@ -144,6 +151,12 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	}
 	opt.CanOpen = func() string { return ran.canOpen() }
 	for {
+		opt.Conversation = nil
+		if isCore && follows(c, opt.Flags.Repo) {
+			opt.Conversation = conv.info(reroute)
+		} else {
+			conv, reroute = nil, false
+		}
 		model := tui.New(eng, opt)
 		p := tea.NewProgram(tui.WithKittyLogos(tui.WithOverlay(model, overlay), logos), tea.WithFPS(opt.FPS))
 		_, err := p.Run()
@@ -153,6 +166,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			return 1
 		}
 		dec := model.Decision()
+		draft := ""
 		next, done, code := afterCard(dec, opt.Compose, sessions, last)
 		if done {
 			if dec.Err != nil {
@@ -160,10 +174,17 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			}
 			return code
 		}
+		if dec.Fresh {
+			conv = nil
+		}
+		reroute = conv != nil && dec.Reroute
 		if dec.RunHere && isCore {
-			if r := runHere(c, dec, args.Pass, tui.NewTheme(dark).WithLogos(logos), dark, motion, width); r != nil {
+			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			r, cv, again := runner.run(dec, conv)
+			if r != nil {
 				ran = r
 			}
+			conv, reroute, draft = cv, false, again
 			sessions++
 			// The transcript carries on under the header already printed.
 			opt.Header = nil
@@ -190,7 +211,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		opt.Flags = dec.Flags
 		opt.Flags.Task = task
 		opt.Compose, opt.Resumed, opt.Prompt = true, true, ""
-		opt.Draft, opt.Notice = "", next
+		opt.Draft, opt.Notice = draft, next
 		if dec.Cancelled {
 			opt.Draft = dec.Prompt
 		}
@@ -257,11 +278,85 @@ func (r *ranHere) save(outcome string) error {
 	return err
 }
 
-// runHere runs one prompt inside AFK: the router picks, the CLI runs
-// headless (as afk -p runs it, with failover), and the answer and a
-// receipt are printed under the prompt. It returns the run's record, or
-// nil when nothing ran.
-func runHere(c *core.Core, dec tui.Decision, pass []string, theme tui.Theme, dark, motion bool, width int) *ranHere {
+// conversation is the conversation AFK is holding with one CLI: a task
+// run here goes on with it, on the CLI's own session.
+type conversation struct {
+	route   engine.Route
+	session string
+	// first is the run id of its first turn; turns is how many it has had.
+	first string
+	turns int
+	// saved is how many of its turns have a record. A record is numbered
+	// after the ones written before it, so a record that could not be
+	// written leaves no gap, and no later record names a first run that
+	// isn't there.
+	saved int
+}
+
+// info is the conversation as the composer shows it (nil for none).
+func (cv *conversation) info(reroute bool) *tui.Conversation {
+	if cv == nil {
+		return nil
+	}
+	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute}
+}
+
+// follows reports whether a task run here carries on the conversation
+// (session.follow). Settings that can't be read leave it on, its default.
+func follows(c *core.Core, repo string) bool {
+	if repo == "" {
+		repo = c.Cwd
+	}
+	s, err := c.LoadSettings(repo)
+	return err != nil || s.SessionFollow
+}
+
+// stepsShown is the most steps of a finished turn the transcript lists.
+const stepsShown = 12
+
+// here is what running turns inside AFK needs from one turn to the next.
+type here struct {
+	c      *core.Core
+	pass   []string
+	theme  tui.Theme
+	dark   bool
+	motion bool
+	width  int
+	// said are the notes about a CLI already given, so each is given once.
+	said map[string]bool
+	// play, when set, runs a turn's program in place of the terminal
+	// (tests).
+	play func(*tui.RunModel) error
+}
+
+// once prints a note the first time it is asked to under key.
+func (h *here) once(key, note string) {
+	if h.said[key] {
+		return
+	}
+	if h.said == nil {
+		h.said = map[string]bool{}
+	}
+	h.said[key] = true
+	lipgloss.Println(h.theme.NoteText(note))
+}
+
+// run runs one prompt inside AFK: the router picks, the CLI runs headless
+// (as afk -p runs it, with failover), and what it did, its answer and a
+// receipt are printed under the prompt. With a conversation, the prompt is
+// a follow-up in it: it goes to the conversation's CLI on its session, and
+// is never moved to another route. It returns the run's record (nil when
+// nothing ran), the conversation the next prompt carries on (nil for
+// none), and the prompt when it should go back in the input: a follow-up
+// that got no answer.
+func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *conversation, draft string) {
+	c, theme, width := h.c, h.theme, h.width
+	// session.follow as it is now: it can be switched off on the Config
+	// tab of the composer this prompt was typed in.
+	following := follows(c, dec.Flags.Repo)
+	if !following {
+		conv = nil
+	}
 	dir, err := runrec.Dir()
 	id := ""
 	if err == nil {
@@ -279,18 +374,55 @@ func runHere(c *core.Core, dec tui.Decision, pass []string, theme tui.Theme, dar
 	snap := gitstat.Take(cwd)
 	started := time.Now()
 
+	follow := conv
+	if follow != nil && dec.Flags.Harness != "" && dec.Flags.Harness != follow.route.Harness {
+		follow = nil // pinned to another CLI: a new conversation, there
+	}
 	var res oneshot.Result
 	var runErr error
-	rm := tui.NewRun(dark, motion, func(ctx context.Context, ev func(tui.RunEvent)) {
-		res, runErr = c.Print(ctx, core.PrintRequest{Flags: dec.Flags, Prompt: dec.Prompt, Pass: pass,
-			Started: func(r engine.Route) { ev(tui.RunEvent{Label: tui.RouteLabel(r)}) }},
-			func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
+	// What the attempt now running has done, and its route: a turn that is
+	// stopped has no result to read them from.
+	var log session.Log
+	var at engine.Route
+	done := make(chan struct{})
+	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
+		defer close(done)
+		req := core.PrintRequest{Flags: dec.Flags, Prompt: dec.Prompt, Pass: h.pass,
+			Started: func(r engine.Route) {
+				at = r
+				log.Reset()
+				ev(tui.RunEvent{Label: tui.RouteLabel(r), Reset: true})
+			},
+			Events: func(_ engine.Route, e session.Event) {
+				log.Add(e)
+				ev(tui.RunEvent{Event: &e})
+			}}
+		if follow != nil {
+			req.Continue = &core.Conversation{Route: follow.route, Session: follow.session, Reroute: dec.Reroute}
+		}
+		res, runErr = c.Print(ctx, req, func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
 	})
-	if _, err := tea.NewProgram(rm).Run(); err != nil {
-		fmt.Fprintln(os.Stderr, "afk:", err)
+	play := h.play
+	if play == nil {
+		play = func(rm *tui.RunModel) error {
+			_, err := tea.NewProgram(rm).Run()
+			return err
+		}
 	}
-	ended := time.Now()
+	if err := play(rm); err != nil {
+		fmt.Fprintln(os.Stderr, "afk:", err)
+		rm.Cancel()
+	}
 	defer fmt.Println() // a line between this turn and the next prompt
+	if rm.Abandon() {
+		// The turn's program ended before it ran anything (no terminal
+		// to draw on), so there is no turn to wait for.
+		unreserve()
+		lipgloss.Println(theme.WarnText("nothing was run: the turn could not be shown"))
+		return nil, conv, dec.Prompt
+	}
+	<-done // the turn is over, so nothing else writes res, log or at
+	ended := time.Now()
 	for _, n := range rm.Notes() {
 		lipgloss.Println(theme.NoteText(n))
 	}
@@ -298,14 +430,84 @@ func runHere(c *core.Core, dec tui.Decision, pass []string, theme tui.Theme, dar
 		// Nothing ran: a usage problem, or no route for this task.
 		unreserve()
 		lipgloss.Println(theme.WarnText(strings.TrimSpace(runErr.Error())))
-		return nil
+		if follow != nil {
+			// A follow-up is held to its conversation, so nothing else
+			// took it. The prompt goes back in the input.
+			note := "this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open: /new starts a fresh one, and the task is then routed as a new one"
+			if pin := pinned(dec.Flags); pin != "" {
+				// What is pinned goes with the task into a new
+				// conversation too, so /new alone changes nothing.
+				note = "this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open. " + pin + " is pinned, and a pin holds in a new conversation too: /clear lifts it"
+			}
+			lipgloss.Println(theme.NoteText(note))
+			return nil, conv, dec.Prompt
+		}
+		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
+	route := res.Route
+	if route.Harness == "" {
+		route = at
+	}
+	sess := res.Session
+	if !session.ValidID(sess) {
+		sess = log.Session
+	}
+	if !session.ValidID(sess) && res.Continued && follow != nil {
+		// A follow-up that ended before its CLI named the session is
+		// still a turn of the conversation's: /open reopens that one.
+		sess = follow.session
+	}
+	next = nextConversation(conv, res, stopped, route, sess, id)
+	if !following {
+		// session.follow is off: a run is on its own, whatever it named.
+		next = nil
+	}
+	// A follow-up the CLI refused outright, by a continue command AFK has
+	// only read about: the command may be wrong for this version, so the
+	// conversation is closed and the next task is routed as a new one.
+	// A failure the CLI reported itself (a limit, a dropped connection),
+	// with words or without, is not that: it took the command and ran.
+	// A CLI that exits cleanly having said and done nothing did not take
+	// it either.
+	unchecked := res.Continued && !stopped && !core.ContinueChecked(conv.route.Harness) &&
+		log.Session == "" && len(log.Steps) == 0 && log.Text() == "" && !log.Errored &&
+		(!res.OK || (strings.TrimSpace(res.Output) == "" && !session.ValidID(res.Session)))
+	if unchecked {
+		next = nil
+	}
+	steps := func() {
+		if st := theme.StepsText(log, stepsShown, width); st != "" {
+			lipgloss.Println(st)
+		}
+	}
 	switch {
 	case stopped:
+		steps()
+		if part := strings.TrimSpace(tui.CleanOutput(log.Text())); part != "" {
+			fmt.Println()
+			fmt.Println(part)
+			fmt.Println()
+		}
 		lipgloss.Println(theme.WarnText("stopped; " + strings.Join(res.Tried, ", ") + " was interrupted"))
+		if next != nil && next != conv {
+			lipgloss.Println(theme.NoteText("the conversation is kept: the next task carries on from here (/new for a fresh one)"))
+		}
+	case unchecked:
+		lipgloss.Println(theme.WarnText("no answer: tried " + strings.Join(res.Tried, ", ")))
+		if e := strings.TrimSpace(tui.CleanOutput(res.Error)); e != "" {
+			lipgloss.Println(theme.NoteText(e))
+		}
+		lipgloss.Println(theme.NoteText(conv.route.Harness + " did not take the follow-up. How AFK carries on a " + conv.route.Harness + " conversation has not been checked against an install yet, so this one is closed: send the task again and it is routed as a new one"))
+		unreserve()
+		return nil, nil, dec.Prompt
 	case res.OK:
-		lipgloss.Println(theme.LaunchText(res.Route, "ran here", id, false, width))
+		where := "ran here"
+		if res.Continued {
+			where = fmt.Sprintf("same conversation · turn %d", next.turns)
+		}
+		lipgloss.Println(theme.LaunchText(res.Route, where, id, false, width))
+		steps()
 		fmt.Println()
 		fmt.Println(strings.TrimRight(tui.CleanOutput(res.Output), "\n"))
 		fmt.Println()
@@ -314,35 +516,114 @@ func runHere(c *core.Core, dec tui.Decision, pass []string, theme tui.Theme, dar
 		if e := strings.TrimSpace(tui.CleanOutput(res.Error)); e != "" {
 			lipgloss.Println(theme.NoteText(e))
 		}
+		if res.Continued || (follow != nil && next == conv) {
+			// A follow-up that failed, or that no CLI was run for.
+			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
+			draft = dec.Prompt
+		}
 	}
-	if res.Route.Harness == "" {
+	// The route the record is for: the one that answered, or the one a
+	// stopped turn was on. A stopped turn is part of its conversation, so
+	// it has a record like any other turn of it.
+	ranOn := res.Route
+	if stopped && next != nil && next != conv {
+		ranOn = route
+	}
+	if ranOn.Harness == "" {
 		unreserve()
-		return nil
+		return nil, next, draft
+	}
+	if next == nil && res.Route.Harness != "" && following {
+		// Say once why the next task won't be a follow-up.
+		name := res.Route.Harness
+		if !core.CanContinue(name) {
+			h.once(name, "AFK can't carry on a conversation with "+name+" yet: each task there starts fresh")
+		} else {
+			h.once(name+"/id", name+" named no session for this run, so the next task starts fresh")
+		}
 	}
 	exit := res.Exit
 	if stopped {
 		exit = 130
 	}
-	pre := dec.Pools.Headroom(res.Route.EntitlementPool)
-	rc := tui.Receipt{Route: res.Route, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
+	pre := dec.Pools.Headroom(ranOn.EntitlementPool)
+	rc := tui.Receipt{Route: ranOn, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	if pools, err := c.Pools(ctx); err == nil {
-		rc.PoolAfter = pools.Headroom(res.Route.EntitlementPool)
+		rc.PoolAfter = pools.Headroom(ranOn.EntitlementPool)
 	}
 	cancel()
 	ch := snap.Since()
 	rc.Files, rc.Commits = ch.Files, ch.Commits
 	lipgloss.Println(theme.ReceiptText(rc))
-	out := &ranHere{dir: dir, route: res.Route, rec: runrec.Record{
-		ID: id, Where: "here", Route: res.Route.Redacted(), Exit: exit, Session: res.Session,
+	out := &ranHere{dir: dir, route: ranOn, rec: runrec.Record{
+		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 	}}
-	if err := out.save(""); err != nil && dir != "" {
-		lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+	if next == nil {
+		if err := out.save(""); err != nil && dir != "" {
+			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+		}
+		return out, nil, draft
 	}
-	return out
+	// The record's place in the conversation, among the records written.
+	n := *next
+	if n.saved == 0 {
+		n.first = id
+	}
+	out.rec.Conversation, out.rec.Turn = n.first, n.saved+1
+	if err := out.save(""); err != nil {
+		if dir != "" {
+			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+		}
+		return out, next, draft
+	}
+	n.saved++
+	return out, &n, draft
+}
+
+// pinned names what the flags pin a task to ("" for nothing): "the model
+// opus", "grok", "grok / grok-5".
+func pinned(f engine.RouteFlags) string {
+	switch {
+	case f.Harness != "" && f.Model != "":
+		return f.Harness + " / " + f.Model
+	case f.Model != "":
+		return "the model " + f.Model
+	}
+	return f.Harness
+}
+
+// nextConversation is the conversation once a turn has ended. conv is the
+// one the turn was given (nil for none), route and sess the route and the
+// session id of its last attempt, id the run's id. A follow-up that failed
+// leaves the conversation as it was, and so does a new one that never got
+// going; a turn that was stopped is still part of it.
+func nextConversation(conv *conversation, res oneshot.Result, stopped bool, route engine.Route, sess, id string) *conversation {
+	if !res.OK && !stopped {
+		return conv
+	}
+	if res.Continued && conv != nil {
+		n := *conv
+		n.turns++
+		if session.ValidID(sess) {
+			n.session = sess
+		}
+		if res.OK {
+			n.route = res.Route
+		}
+		return &n
+	}
+	switch {
+	case route.Harness != "" && core.CanContinue(route.Harness) && session.ValidID(sess):
+		return &conversation{route: route, session: sess, first: id, turns: 1}
+	case res.OK:
+		// Answered by a CLI AFK can't carry on with.
+		return nil
+	}
+	return conv
 }
 
 // openCLI gives the terminal to the chosen CLI, then prints the receipt

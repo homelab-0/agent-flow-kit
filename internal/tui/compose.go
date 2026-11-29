@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,9 +39,18 @@ const exitHint = "press ctrl+c again to exit"
 
 const composePlaceholder = "Describe a task. AFK routes it to the right CLI."
 
+// followPlaceholder is the input's hint while a conversation is open.
+const followPlaceholder = "Follow up, or /new for a fresh conversation."
+
 type (
-	previewMsg struct{ ex *engine.Explain }
-	escMsg     struct{}
+	// previewMsg is the preview for the pins f, and gen its number
+	// among the previews asked for.
+	previewMsg struct {
+		ex  *engine.Explain
+		f   engine.RouteFlags
+		gen int
+	}
+	escMsg struct{}
 )
 
 func (m *Model) escTick(every time.Duration) tea.Cmd {
@@ -75,16 +85,38 @@ func (m *Model) compact() bool { return m.width > 0 && m.width < compactBelow }
 // previewCmd routes an empty task in the background, for the status
 // line's routes and headroom. A failure just leaves the line without them.
 func (m *Model) previewCmd() tea.Cmd {
-	be, f, parent := m.be, m.opt.Flags, m.ctx
+	m.previewGen++
+	be, f, parent, gen := m.be, m.previewFlags(), m.ctx, m.previewGen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, explainTimeout)
 		defer cancel()
 		ex, err := be.Explain(ctx, f, "")
 		if err != nil {
-			return previewMsg{nil}
+			return previewMsg{nil, f, gen}
 		}
-		return previewMsg{ex}
+		return previewMsg{ex, f, gen}
 	}
+}
+
+// conversation is the conversation the next task run here carries on, nil
+// for none.
+func (m *Model) conversation() *Conversation {
+	if !m.opt.RunHere || m.followOff {
+		return nil
+	}
+	return m.opt.Conversation
+}
+
+// previewFlags are the pins the preview is routed with: the ones in hand,
+// and, for a model pinned with no CLI while a conversation is open, the
+// conversation's CLI as the one that keeps it when it serves that model
+// (as the follow-up itself is routed).
+func (m *Model) previewFlags() engine.RouteFlags {
+	f := m.opt.Flags
+	if cv := m.conversation(); cv != nil && !cv.Reroute && f.Model != "" && f.Harness == "" {
+		f.Stay = cv.Harness
+	}
+	return f
 }
 
 // onEscTick advances the intro and keeps Esc swaying in the composer.
@@ -213,7 +245,10 @@ func (m *Model) submit(here bool) tea.Cmd {
 			m.cin.Blur()
 			return m.finish(Decision{Open: true})
 		}
-		return nil
+		// The command may have changed a pin or the conversation: route
+		// the preview again, so the lines under the input say where the
+		// next task goes now.
+		return m.previewCmd()
 	}
 	if k := taskKinds[m.taskIdx]; k != "auto" {
 		m.opt.Flags.Task = k
@@ -281,6 +316,21 @@ func (m *Model) command(text string) string {
 		}
 		m.openLast = true
 		return ""
+	case "new":
+		if m.opt.Conversation == nil {
+			return "no conversation to leave: the next task starts one"
+		}
+		m.opt.Conversation, m.fresh = nil, true
+		return "new conversation: the next task is routed afresh"
+	case "route":
+		cv := m.opt.Conversation
+		if cv == nil {
+			return "no conversation to stay in: the next task is routed as always"
+		}
+		next := *cv
+		next.Reroute = true
+		m.opt.Conversation = &next
+		return "the next task is routed again (it stays here only if " + cv.Harness + " is picked)"
 	case "clear":
 		f.Harness, f.Model, f.Effort, f.Prefer = "", "", "", ""
 		return ""
@@ -316,12 +366,16 @@ func (m *Model) composeLines() []line {
 		return append(out, line{sg(t.Dim, "  "), sg(t.Key, "↑↓"), sg(t.Dim, " pick · "), sg(t.Key, "tab"), sg(t.Dim, " complete · "), sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "esc"), sg(t.Dim, " close")})
 	}
 	out = append(out, m.statusLine(w))
+	if cl := m.convLine(); cl != nil {
+		out = append(out, fitLine(cl, w))
+	}
 	if m.help {
 		for _, l := range []line{
 			m.enterHelp(),
 			{sg(t.Key, "  tab"), sg(t.Dim, " task kind: "+strings.Join(taskKinds, ", "))},
 			{sg(t.Key, "  /"), sg(t.Dim, " or "), sg(t.Key, "ctrl+p"), sg(t.Dim, " every command, with what it does  "), sg(t.Key, "/update"), sg(t.Dim, " the agent CLIs")},
 			{sg(t.Key, "  /harness /model /effort /prefer"), sg(t.Dim, " pin a choice  "), sg(t.Key, "/clear"), sg(t.Dim, " unpin")},
+			{sg(t.Key, "  /new"), sg(t.Dim, " a fresh conversation  "), sg(t.Key, "/route"), sg(t.Dim, " route the next task again")},
 			{sg(t.Key, "  2-8"), sg(t.Dim, " open a tab (on an empty input)")},
 			{sg(t.Key, "  esc"), sg(t.Dim, " clear the input  "), sg(t.Key, "ctrl+c"), sg(t.Dim, " twice, or "), sg(t.Key, "ctrl+d"), sg(t.Dim, ", exit")},
 		} {
@@ -353,7 +407,11 @@ func (m *Model) inputBar(w int) line {
 	val := m.cin.Value()
 	l := line{sg(t.Accent, " › ")}
 	if val == "" {
-		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, composePlaceholder))
+		ph := composePlaceholder
+		if m.conversation() != nil && m.opt.RunHere {
+			ph = followPlaceholder
+		}
+		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, ph))
 	} else {
 		pos := min(m.cin.Position(), len([]rune(val)))
 		r := []rune(val)
@@ -370,6 +428,56 @@ func (m *Model) inputBar(w int) line {
 		l = append(l, sg(t.Plain, before), sg(t.Accent, "▏"), sg(t.Plain, after))
 	}
 	return fitLine(l, w).pad(w, t.Plain).on(bar)
+}
+
+// convLine says where the next task run here goes when a conversation is
+// open: on with it, or to a new one. Nil when there is none.
+func (m *Model) convLine() line {
+	cv := m.conversation()
+	if cv == nil {
+		return nil
+	}
+	t := m.theme
+	f := m.opt.Flags
+	fresh := func(why string) line {
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · "+why)}
+	}
+	switch pin := f.Harness; {
+	case pin != "" && pin != cv.Harness:
+		return fresh("the next task goes to " + pin + ", as pinned")
+	case cv.Reroute:
+		return line{sg(t.Dim, "  ↳ routed again · stays with "+cv.Harness+" only if it is picked")}
+	case f.Model != "":
+		// A pinned model stays here when the route it runs on is
+		// launched as the conversation's is: this CLI, on the same
+		// sign-in, gateway or local engine. Otherwise it starts a
+		// conversation where it runs. The preview routed with these
+		// pins knows which.
+		on := cv.Route
+		on.Harness = cv.Harness
+		native := !on.IsGateway() && !on.IsLocal()
+		var to *engine.Route
+		if m.pinned != nil && m.previewFor == m.previewFlags() && m.pinned.Choice.Harness != "" {
+			to = &m.pinned.Choice
+		}
+		switch {
+		case to == nil && pin == "":
+			return line{sg(t.Dim, "  ↳ same conversation if "+cv.Harness+" serves "+f.Model+", else a new one")}
+		case to == nil && !native:
+			return line{sg(t.Dim, "  ↳ same conversation if "+f.Model+" runs "+on.HowLaunched()+", else a new one")}
+		case to == nil:
+			// The conversation's CLI and a model, both pinned, on a
+			// conversation on the CLI's own sign-in: a route pinned
+			// whole always runs there, so no preview is needed to say
+			// it stays.
+		case to.Harness != cv.Harness:
+			return fresh(f.Model + " runs on " + to.Harness)
+		case !to.SameLaunch(on):
+			// Where it runs, and where the conversation is.
+			return fresh(f.Model + " runs " + to.HowLaunched() + ", not " + on.HowLaunched())
+		}
+	}
+	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}
 }
 
 // statusLine is the prefer mode, the task kind, any pinned choices, and

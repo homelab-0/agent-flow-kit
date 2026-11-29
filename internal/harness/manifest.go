@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // Manifest is one harness described as data: what it is called, how it is
@@ -118,6 +120,15 @@ type Session struct {
 	Resume []string `toml:"resume"`
 	// Verified is the CLI version the command was checked against.
 	Verified string `toml:"verified"`
+	// Continue is what a one-shot run adds to carry on a session instead
+	// of starting one: the words go into the run's command, with "{id}"
+	// where the session id goes (Claude Code's "--resume {id}", Codex's
+	// "resume {id}"). A CLI with none can't take a follow-up: each prompt
+	// starts a new conversation there.
+	Continue []string `toml:"continue"`
+	// ContinueVerified is the CLI version Continue was checked against
+	// ("" for one taken from the CLI's documentation).
+	ContinueVerified string `toml:"continue_verified"`
 }
 
 // ModelList is how a harness says which models this account can use. AFK
@@ -164,6 +175,19 @@ func (m Manifest) ResumeArgv(id string) []string {
 	}
 	out := make([]string, 0, len(m.Session.Resume)-1)
 	for _, a := range m.Session.Resume[1:] {
+		out = append(out, strings.ReplaceAll(a, "{id}", id))
+	}
+	return out
+}
+
+// ContinueArgv is what a one-shot run adds to carry on session id; nil
+// when the harness can't, or id is not one a CLI gave.
+func (m Manifest) ContinueArgv(id string) []string {
+	if len(m.Session.Continue) == 0 || !session.ValidID(id) {
+		return nil
+	}
+	out := make([]string, 0, len(m.Session.Continue))
+	for _, a := range m.Session.Continue {
 		out = append(out, strings.ReplaceAll(a, "{id}", id))
 	}
 	return out
@@ -488,6 +512,9 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: session.resume needs a program and {id}", path)
 		}
 	}
+	if c := m.Session.Continue; len(c) > 0 && !strings.Contains(strings.Join(c, " "), "{id}") {
+		return fmt.Errorf("%s: session.continue needs {id}", path)
+	}
 	if len(m.ModelList.Command) > 0 {
 		if strings.TrimSpace(m.ModelList.Command[0]) == "" {
 			return fmt.Errorf("%s: model_list.command needs a program", path)
@@ -632,6 +659,8 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Auth.Errors, over.Auth.Errors)
 	list(&base.Session.Resume, over.Session.Resume)
 	set(&base.Session.Verified, over.Session.Verified)
+	list(&base.Session.Continue, over.Session.Continue)
+	set(&base.Session.ContinueVerified, over.Session.ContinueVerified)
 	list(&base.ModelList.Command, over.ModelList.Command)
 	set(&base.ModelList.Format, over.ModelList.Format)
 	set(&base.ModelList.Verified, over.ModelList.Verified)

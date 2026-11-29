@@ -24,7 +24,7 @@ func alertComposer(t *testing.T, width, height int) *Model {
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}})
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
-	m.Update(previewMsg{f.ex})
+	m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
 	return m
 }
 

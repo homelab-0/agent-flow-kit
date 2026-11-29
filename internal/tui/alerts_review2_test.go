@@ -25,7 +25,7 @@ func TestAnAlertNotDrawnIsNotReported(t *testing.T) {
 				return []string{"codex: 82% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 			}})
 		m.Init()
-		m.Update(previewMsg{f.ex})
+		m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
 		press(m, open) // the person is quicker than the pool probe
 		msg := m.poolsCmd()()
 		_, cmd := m.Update(msg)

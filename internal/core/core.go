@@ -447,6 +447,21 @@ func (st *state) route(task, prefer string, only []string, pool string) (router.
 	return st.routeIn(task, prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool})
 }
 
+// A task is routed as its first round, on code.
+const routeRound = 1
+
+var routeSurfaces = []string{"code"}
+
+// taskFields are the stage, risk and benchmark class the decision's task
+// is routed as: what a route the router picks for it carries.
+func (d *decision) taskFields() (stage, risk, class string) {
+	stage, risk, err := router.TaskRoute(d.task, d.prefer)
+	if err != nil {
+		return "", "", ""
+	}
+	return stage, risk, router.TaskClass(stage, risk, routeSurfaces, routeRound, 0)
+}
+
 // routeIn is route with the limits in lim (OnlyHarnesses, OnlyPool,
 // ExcludePools, OnlyEngineURL).
 func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, bool, error) {
@@ -456,7 +471,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	}
 	pf := st.settings.PreferFree || prefer == "cheap" || task == "quick"
 	r := st.r.Select(router.Input{
-		Stage: stage, Risk: risk, Round: 1, Surfaces: []string{"code"},
+		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyEngineURL: lim.OnlyEngineURL,
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
@@ -570,6 +585,14 @@ type decision struct {
 // decide routes a prompt: checks the flags, finds the installed CLIs and
 // asks the router.
 func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (*decision, error) {
+	return c.decideHeld(ctx, f, prompt, nil)
+}
+
+// decideHeld is decide for a follow-up that keeps its conversation's
+// route. held is that route, and f pins its CLI and model. A route through
+// a gateway or to a local model is checked against the rules as what it
+// is: the pin alone would be read as the CLI on its own sign-in.
+func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt string, held *engine.Route) (*decision, error) {
 	repo := f.Repo
 	if repo == "" {
 		repo = c.Cwd
@@ -619,22 +642,9 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 		return nil, err
 	}
 	if pinM != "" && pinH == "" {
-		served := st.r.ServedBy(pinM, installed, st.settings.AllowMetered)
-		switch len(served) {
-		case 0:
-			return nil, &UsageError{fmt.Sprintf("no installed CLI is known to serve %s; name one with --harness", pinM)}
-		case 1:
-			for h, m := range served {
-				pinH, pinM = h, m
-			}
-		default:
-			var hs []string
-			for _, h := range installed {
-				if _, ok := served[h]; ok {
-					hs = append(hs, h)
-				}
-			}
-			return nil, &UsageError{fmt.Sprintf("%s is served by %s; choose one with --harness", pinM, strings.Join(hs, " and "))}
+		pinH, pinM, err = servingCLI(pinM, st.r.ServedBy(pinM, installed, st.settings.AllowMetered), f.Stay, installed)
+		if err != nil {
+			return nil, err
 		}
 	}
 	mode, modeSource, err := c.permMode(settings, f.Perm, task)
@@ -650,6 +660,16 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 	}
 	if f.NoPlan {
 		d.exclude = planPools(st.r.Catalog)
+	}
+	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {
+		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {
+			return nil, &PlanRunsError{Harness: pinH}
+		}
+		if name := st.r.HeldRuledOut(held.Harness, held.LaunchClass, held.EntitlementPool, held.CostClass, st.rulesFor(task)); name != "" {
+			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s %s for this task here, and that is the route this conversation is on; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM, held.HowLaunched())}
+		}
+		d.choice = *held
+		return d, nil
 	}
 	if pinH != "" && pinM != "" {
 		// A pinned route runs the CLI on its own sign-in, unless the
@@ -689,6 +709,32 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 	}
 	d.choice = r
 	return d, nil
+}
+
+// servingCLI is the CLI a model pinned with no CLI runs on, and that CLI's
+// name for the model. served is each installed CLI that serves it, with
+// its name for it. The one CLI that serves it takes it; among several,
+// stay (the CLI of the conversation in hand) does when it is one of them,
+// and otherwise the person is asked to name one.
+func servingCLI(model string, served map[string]string, stay string, installed []string) (string, string, error) {
+	if m, ok := served[stay]; ok && stay != "" {
+		return stay, m, nil
+	}
+	switch len(served) {
+	case 0:
+		return "", "", &UsageError{fmt.Sprintf("no installed CLI is known to serve %s; name one with --harness", model)}
+	case 1:
+		for h, m := range served {
+			return h, m, nil
+		}
+	}
+	var hs []string
+	for _, h := range installed {
+		if _, ok := served[h]; ok {
+			hs = append(hs, h)
+		}
+	}
+	return "", "", &UsageError{fmt.Sprintf("%s is served by %s; choose one with --harness", model, strings.Join(hs, " and "))}
 }
 
 // Explain decides the route for a prompt and, unless a CLI is pinned, the

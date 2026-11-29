@@ -48,7 +48,7 @@ func TestTheNotifierLineIsDrawnWhole(t *testing.T) {
 		Alerts: func(p *engine.Pools) ([]string, func([]string)) { return []string{note}, func([]string) { shown++ } }})
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 50})
-	m.Update(previewMsg{f.ex})
+	m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
 	m.Update(m.poolsCmd()())
 	settle(m)
 	view := ansi.Strip(m.View().Content)

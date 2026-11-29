@@ -26,6 +26,11 @@ type RouteFlags struct {
 	// a local engine or a free pool may answer. afk serve sets it while
 	// serve.plan_runs is off.
 	NoPlan bool
+	// Stay names the CLI a model pinned with no CLI goes to when that CLI
+	// is one of those that serve it: the CLI of the conversation the
+	// prompt is a follow-up in. A model it doesn't serve goes to the CLI
+	// that does, as outside a conversation.
+	Stay string
 }
 
 // PlanError is a route AFK will not start, with its reason.

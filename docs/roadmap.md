@@ -23,7 +23,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 | Step | Features | State |
 |---|---|---|
 | 1 | [Install paths](#install-paths) | in progress |
-| 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | planned |
+| 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | planned |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
@@ -73,6 +73,8 @@ Shipped from this section: the [install script](getting-started/install.md#with-
 **Settings.** `session.follow` (default `true`: a follow-up continues the conversation), `session.driver.<cli>` (`auto`, `native`, `acp`, `resume`).
 
 **Done when.** A three-turn conversation works on Claude Code and Codex with the third turn using what the first established; text streams; an edit can be approved or refused in AFK; stopping a turn leaves the conversation usable; all of it runs in tests against recorded CLI output, and has been checked once against each real CLI.
+
+**So far.** The resume driver is in for Claude Code and Codex: follow-ups, the steps and the answer shown as they happen, `/new`, `/route` and `session.follow`, described in [conversations](guides/route-card.md#conversations). It runs in tests against stub CLIs that print each CLI's documented output. Not yet: the native and ACP drivers, permission requests answered in AFK, `session.driver.<cli>`, and the check against each real CLI.
 
 **Open points.** Which interface each CLI offers on current versions, and whether permission requests come through it, must be checked against the real CLIs before each native driver is written.
 

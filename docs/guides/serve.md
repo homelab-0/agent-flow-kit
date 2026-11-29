@@ -93,7 +93,7 @@ Some things a chat API offers have no equivalent in a CLI run, and AFK is explic
 - **Text only.** A message with an image, audio or a file is refused with 400. It is not dropped and answered as if it had been seen.
 - **Your tools are not passed on.** The CLI is an agent with tools of its own. A request that lists `tools` is answered in plain text; one that forces a tool call (`tool_choice` other than `auto` or `none`) is refused with 400.
 - **Sampling settings are ignored**: `temperature`, `top_p`, `max_tokens`, `stop` and the like. The response's `X-AFK-Ignored` header names the ones the request carried.
-- **Token usage is the CLI's own count or nothing.** Claude Code and Codex report tokens, and AFK passes them on (they cover the whole run, the CLI's own system prompt included). For a CLI that reports none, an OpenAI response has no `usage`; an Anthropic response, where the field is required, carries zeros and the header `X-AFK-Usage: not-reported`. AFK never estimates.
+- **Token usage is the CLI's own count or nothing.** Claude Code and Codex report tokens, and AFK passes them on (the CLI's own figure, its system prompt included; Claude Code's leaves out what its subagents spent). For a CLI that reports none, an OpenAI response has no `usage`; an Anthropic response, where the field is required, carries zeros and the header `X-AFK-Usage: not-reported`. AFK never estimates.
 - **A prompt is at most 120 KiB.** It reaches the CLI as one command argument, and that is what the operating system allows. A longer conversation gets 413.
 
 ### Streaming
