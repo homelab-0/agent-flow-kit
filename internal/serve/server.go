@@ -236,6 +236,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 	if !req.Stream {
 		o := s.Backend.Run(r.Context(), c)
 		if !o.OK {
+			routeHeaders(w, o)
 			a.fail(w, o)
 		} else {
 			routeHeaders(w, o)
@@ -304,6 +305,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 				}
 			}
 			if st == nil && !o.OK {
+				routeHeaders(w, o)
 				a.fail(w, o)
 				s.log(k.Name, req.Model, o, started)
 				return
@@ -321,7 +323,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 			o := <-result
 			wg.Wait()
 			if o.OK || o.Status == 0 {
-				o = Outcome{Status: 499, Kind: KindUpstream, Error: "the caller went away", Route: o.Route, Run: o.Run}
+				o = Outcome{Status: 499, Kind: KindUpstream, Error: "the caller went away", Route: o.Route, Run: o.Run, Branch: o.Branch}
 			}
 			s.log(k.Name, req.Model, o, started)
 			return

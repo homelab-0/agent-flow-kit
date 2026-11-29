@@ -1098,14 +1098,19 @@ func (c *Core) checkYolo() error {
 }
 
 func (c *Core) checkYoloWith(s Settings) error {
-	dir := c.cwd()
-	if c.TrustDir != "" {
-		dir = c.TrustDir
-	}
-	if err := config.CheckYolo(s, c.Home, dir); err != nil {
+	if err := config.CheckYolo(s, c.Home, c.trustDir()); err != nil {
 		return &UsageError{err.Error()}
 	}
 	return nil
+}
+
+// trustDir is the folder whose trust counts for a run: TrustDir when set
+// (a worktree of a checkout counts as the checkout), else where it runs.
+func (c *Core) trustDir() string {
+	if c.TrustDir != "" {
+		return c.TrustDir
+	}
+	return c.cwd()
 }
 
 func (c *Core) cwd() string {

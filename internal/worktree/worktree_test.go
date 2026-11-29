@@ -219,3 +219,137 @@ func TestRoot(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A run can rewrite everything in its worktree, the .git file included.
+// AFK's own git commands still use the worktree's real git folder, so a
+// filter the run defined in a git folder of its own never runs.
+func TestARunCantPointAFKsGitElsewhere(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	root := t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-10", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	if err := os.MkdirAll(filepath.Join(tr.Path, ".evil"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A copy of a real git folder, with a filter that runs a command.
+	run(t, tr.Path, "init", "-q", "--bare", ".evil")
+	write(t, filepath.Join(tr.Path, ".evil", "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n[filter \"p\"]\n\tclean = touch "+pwned+"; cat\n")
+	write(t, filepath.Join(tr.Path, ".git"), "gitdir: ./.evil\n")
+	write(t, filepath.Join(tr.Path, ".gitattributes"), "* filter=p\n")
+	write(t, filepath.Join(tr.Path, "x.txt"), "x\n")
+	if _, _, err := Settle(ctx, root, &tr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pwned); err == nil {
+		t.Fatal("a filter from the run's own git folder ran")
+	}
+	if err := Discard(ctx, root, tr); err != nil {
+		t.Fatalf("discard after the run changed .git: %v", err)
+	}
+	if _, err := os.Stat(tr.Path); !os.IsNotExist(err) {
+		t.Fatal("worktree left")
+	}
+}
+
+// Diff settings of yours don't change the patch: no prefix, no context
+// and a textconv driver would each break or corrupt an apply.
+func TestPatchIgnoresYourDiffSettings(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	run(t, dir, "config", "diff.noprefix", "true")
+	run(t, dir, "config", "diff.context", "0")
+	run(t, dir, "config", "diff.upper.textconv", "tr a-z A-Z")
+	write(t, filepath.Join(dir, ".gitattributes"), "*.dat diff=upper\n")
+	run(t, dir, "add", ".gitattributes")
+	run(t, dir, "commit", "-q", "-m", "attrs")
+	root := t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-11", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tr.Path, "new.dat"), "hello\n")
+	write(t, filepath.Join(tr.Path, "a.txt"), "one\ntwo\n")
+	if _, _, err := Settle(ctx, root, &tr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(ctx, tr); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(dir, "new.dat")); got != "hello\n" {
+		t.Fatalf("new.dat = %q", got)
+	}
+	if got := read(t, filepath.Join(dir, "a.txt")); got != "one\ntwo\n" {
+		t.Fatalf("a.txt = %q", got)
+	}
+}
+
+// A repository the run made inside the worktree is a gitlink in a patch,
+// which would apply as nothing: Settle keeps it and Apply refuses.
+func TestNestedRepositoriesAreNotApplied(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	root := t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-12", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(tr.Path, "vendor", "lib")
+	if err := os.MkdirAll(lib, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, lib, "init", "-q")
+	write(t, filepath.Join(lib, "l.go"), "package lib\n")
+	run(t, lib, "add", "-A")
+	run(t, lib, "commit", "-q", "-m", "lib")
+	kept, files, err := Settle(ctx, root, &tr)
+	if err != nil || !kept || len(files) == 0 {
+		t.Fatalf("kept=%v files=%v err=%v", kept, files, err)
+	}
+	if _, err := Apply(ctx, tr); err == nil || !strings.Contains(err.Error(), "vendor/lib") {
+		t.Fatalf("apply of a nested repository: %v", err)
+	}
+}
+
+func TestCreateRefusesWhatItCantDo(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	root := t.TempDir()
+	// A folder that isn't committed wouldn't be in the worktree.
+	if err := os.MkdirAll(filepath.Join(dir, "newpkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Create(ctx, root, filepath.Join(dir, "newpkg"), "r-13", ""); err != ErrNotCommitted {
+		t.Fatalf("new folder: %v", err)
+	}
+	// A branch named afk blocks afk/<run>.
+	run(t, dir, "branch", "afk")
+	if _, err := Create(ctx, root, dir, "r-14", ""); err == nil || !strings.Contains(err.Error(), "branch named afk") {
+		t.Fatalf("afk branch: %v", err)
+	}
+	run(t, dir, "branch", "-D", "afk")
+	// Git that can't run is an error, never "not a repository" (which
+	// would let the call edit your folder in place).
+	t.Setenv("PATH", t.TempDir())
+	if _, err := Create(ctx, root, dir, "r-15", ""); err == nil || err == ErrNotRepo || err == ErrNoCommit {
+		t.Fatalf("no git: %v", err)
+	}
+}
+
+func TestLoadRejectsAnEditedNote(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	root := t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-16", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := read(t, filepath.Join(root, "r-16.json"))
+	write(t, filepath.Join(root, "r-16.json"), strings.Replace(b, tr.Base, "--output=/tmp/x", 1))
+	if _, err := Load(root, "r-16"); err == nil {
+		t.Fatal("a note with a bad base was loaded")
+	}
+}

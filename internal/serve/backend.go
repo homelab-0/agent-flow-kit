@@ -234,7 +234,15 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 }
 
 // Run answers one call.
-func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
+func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
+	// A call that failed after changing files says where its changes
+	// wait, in the error itself: a failure has no afk object, and a
+	// stream's headers are long gone by then.
+	defer func() {
+		if !o.OK && o.Branch != "" {
+			o.Error = strings.TrimRight(o.Error, ". ") + ". What it changed so far waits on " + o.Branch + " (afk runs diff " + strings.TrimPrefix(o.Branch, worktree.BranchPrefix) + ")"
+		}
+	}()
 	k := call.Key
 	task, model, fail := b.resolve(ctx, k, call.Model)
 	if fail != nil {
@@ -299,6 +307,9 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 		case errors.Is(err, worktree.ErrNotRepo), errors.Is(err, worktree.ErrNoCommit):
 			// No commit to start a worktree from: the call runs in the
 			// folder itself, as it did before worktrees.
+		case errors.Is(err, worktree.ErrNotCommitted):
+			unreserve()
+			return failure(500, KindUpstream, "this key's folder isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK")
 		default:
 			unreserve()
 			return failure(500, KindUpstream, "no worktree for the run: %v", err)
@@ -309,7 +320,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 		if wt == nil {
 			return
 		}
-		sctx, scancel := context.WithTimeout(context.Background(), time.Minute)
+		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer scancel()
 		if kept, _, err := worktree.Settle(sctx, b.Worktrees, wt); kept || err != nil {
 			branch = wt.Branch
@@ -362,9 +373,14 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 	ended := time.Now()
 	settle()
 	if err != nil {
-		unreserve()
 		out := printError(err)
-		out.Branch = branch
+		if branch != "" {
+			// The record's id names the worktree; keeping it reserved
+			// keeps the id from being handed out again.
+			out.Branch, out.Run = branch, id
+		} else {
+			unreserve()
+		}
 		return out
 	}
 	mu.Lock()

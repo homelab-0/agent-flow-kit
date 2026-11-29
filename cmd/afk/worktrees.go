@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -104,6 +108,9 @@ func worktreesCmd(argv []string, stdout, stderr io.Writer) int {
 		if where == "" {
 			where = "run"
 		}
+		if r.Busy() {
+			what = "still running"
+		}
 		fmt.Fprintf(stdout, "%s  %s  %s  %s, %s\n", r.Run, r.Branch, r.Repo, where, what)
 	}
 	fmt.Fprintln(stdout, "\nafk runs diff|apply|discard <run> to look at, bring in or remove a run's changes.")
@@ -149,7 +156,7 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	switch sub {
 	case "diff":
-		if err := worktree.Patch(ctx, t, stdout); err != nil {
+		if err := pageOut(stdout, func(w io.Writer) error { return worktree.Patch(ctx, t, w) }); err != nil {
 			fmt.Fprintln(stderr, "afk runs diff:", err)
 			return 1
 		}
@@ -183,4 +190,37 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Removed %s's worktree and %s.\n", t.Run, t.Branch)
 		return 0
 	}
+}
+
+// pageOut writes what write produces to stdout, through your pager
+// ($PAGER, else less) when stdout is a terminal, so a long diff can be
+// read from the top.
+func pageOut(stdout io.Writer, write func(io.Writer) error) error {
+	f, ok := stdout.(*os.File)
+	if !ok || !term.IsTerminal(f.Fd()) {
+		return write(stdout)
+	}
+	argv := strings.Fields(os.Getenv("PAGER"))
+	if len(argv) == 0 {
+		argv = []string{"less", "-R", "-F", "-X"}
+	}
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return write(stdout)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = f, os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return write(stdout)
+	}
+	if err := cmd.Start(); err != nil {
+		return write(stdout)
+	}
+	werr := write(in)
+	in.Close()
+	cerr := cmd.Wait()
+	if werr != nil && cerr == nil {
+		return werr // a pager closed early ends the write; that's not an error
+	}
+	return nil
 }

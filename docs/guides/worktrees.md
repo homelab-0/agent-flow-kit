@@ -8,17 +8,19 @@ A worktree keeps changes out of your working copy. It is not a sandbox. The CLI 
 
 ## What happens on a call
 
-1. AFK makes a worktree at `~/.local/state/afk/worktrees/<run>` (or `$XDG_STATE_HOME/afk/worktrees/<run>`). It is on a new branch, `afk/<run>`, and starts from the commit your checkout is on. Changes you haven't committed are not in it.
+1. AFK makes a worktree at `~/.local/state/afk/worktrees/<run>` (or `$XDG_STATE_HOME/afk/worktrees/<run>`). It is on a new branch, `afk/<run>`, and starts from the commit your checkout is on. Only what that commit holds is in it: changes you haven't committed are not, and neither are ignored files such as `.env` or `.claude/settings.local.json`.
 2. The CLI runs in the worktree's copy of the key's folder. If the key's folder is a subfolder of the repository, the CLI runs in the same subfolder.
 3. When the run ends, AFK looks at what changed against the starting commit. That covers commits the CLI made, changes it didn't commit and new files. Files your `.gitignore` leaves out are left out here too.
    - Nothing changed: the worktree and its branch are removed.
-   - Something changed: they stay. The response says where, in the `X-AFK-Worktree` header and as `worktree` in the `afk` object (`{"run": "r-1c04", "worktree": "afk/r-1c04", ...}`). The run record gets `worktree` too.
+   - Something changed: they stay. The response says where, in the `X-AFK-Worktree` header and as `worktree` in the `afk` object (`{"run": "r-1c04", "worktree": "afk/r-1c04", ...}`). A streamed answer has sent its headers before the run ends, so there only the last chunk's `afk` object carries it. A call that fails after changing files keeps its worktree too, and its error message names the branch. The run record gets `worktree` too.
 
-AFK never commits in a worktree and never stages anything there. It reads the changes through an index of its own. Git hooks don't run for AFK's own git commands, and neither does the repository's fsmonitor.
+AFK never commits in a worktree and never stages anything there. It reads the changes through an index of its own. Git hooks don't run for AFK's own git commands, and neither does the repository's fsmonitor. The run can change anything in its worktree, the `.git` file too, so AFK never lets git find the repository from inside it: its commands name the worktree's git folder (recorded when the worktree was made) outright. The patch is made with git's plumbing, so your diff settings (no prefix, less context, a textconv driver) don't change it.
 
-A key whose folder isn't in a git checkout, or is in one with no commit yet, runs in the folder itself, as before. A `read-only` key always runs in its folder, since it changes nothing.
+A repository the run makes inside the worktree, or a submodule it fills in, holds changes a patch can't carry. AFK keeps such a worktree, and `afk runs apply` refuses it and names the folder, so you can bring that work over yourself.
 
-`yolo` in a worktree follows your checkout's trust: if `afk trust` covers the checkout, it covers AFK's worktrees of it.
+A key whose folder isn't in a git checkout, or is in one with no commit yet, runs in the folder itself, as before. A `read-only` key always runs in its folder, since it changes nothing. A key whose folder is in a checkout but not in its last commit (a folder you haven't committed yet, or an ignored one) gets an error: the worktree wouldn't have it. So does a repository with a branch named `afk`, since git can't make `afk/<run>` branches beside it. Git failing for any other reason is an error too, never a reason to edit your folder in place.
+
+A worktree follows your checkout's trust: if `afk trust` covers the checkout, it covers AFK's worktrees of it, for `yolo` and for the project settings (hooks, permission rules) a CLI loads only in a trusted folder.
 
 ## Looking at the changes and bringing them in
 
@@ -30,9 +32,13 @@ afk runs apply r-1c04 --discard  # the same, then remove the worktree and branch
 afk runs discard r-1c04          # throw them away
 ```
 
+`afk worktrees` lists a run that is still going as "still running", and `afk runs` leaves it alone until it ends. A run whose `afk serve` stopped part way counts as ended.
+
+`afk runs diff` shows the patch through your pager (`$PAGER`, or `less`) when it writes to a terminal.
+
 Apply is all or nothing. AFK checks the whole patch against your checkout as it is now before writing anything. If one file doesn't apply, because you changed the same lines meanwhile for example, it names the file, says why, and leaves your working copy as it was. You can then open the worktree yourself, or merge its branch, since `afk/<run>` is an ordinary branch.
 
-Binary files apply byte for byte.
+Binary files apply byte for byte, and symlinks as symlinks.
 
 The control panel shows the same thing. On the Usage tab's run history (`afk status`, then `]` to the runs), a run whose changes are waiting shows its branch, and three keys act on it: `d` shows the diff, `a` applies it and removes the worktree, and `x` twice discards it.
 

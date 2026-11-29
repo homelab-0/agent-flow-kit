@@ -161,3 +161,67 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+// A call that fails after changing files says where they wait, in the
+// error and the headers.
+func TestAFailedCallSaysWhereItsChangesWait(t *testing.T) {
+	r := newRig(t, true)
+	root := t.TempDir()
+	r.backend.Worktrees = root
+	work := gitRepo(t)
+	r.answer = func([]string) ([]byte, []byte, int) {
+		r.mu.Lock()
+		dir := r.dirs[len(r.dirs)-1]
+		r.mu.Unlock()
+		_ = os.WriteFile(filepath.Join(dir, "half.go"), []byte("package main\n"), 0o644)
+		return []byte("boom\n"), []byte("boom\n"), 1
+	}
+	token := r.key(apikey.New{Name: "agent", Kind: apikey.KindHarness, Harness: "claude", Models: []string{"sonnet"}, Dir: work, Mode: "edits"})
+	resp, body := r.post("/v1/chat/completions", token, `{"model":"claude/sonnet","messages":[{"role":"user","content":"fix it"}]}`)
+	if resp.StatusCode == 200 {
+		t.Fatalf("200 %s", body)
+	}
+	br := resp.Header.Get("X-AFK-Worktree")
+	if !strings.HasPrefix(br, "afk/") || !strings.Contains(body, br) {
+		t.Fatalf("header %q, body %s", br, body)
+	}
+	if _, err := worktree.Load(root, strings.TrimPrefix(br, "afk/")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAKeyFolderThatIsntCommittedIsRefused(t *testing.T) {
+	r := newRig(t, true)
+	r.backend.Worktrees = t.TempDir()
+	work := gitRepo(t)
+	sub := filepath.Join(work, "newpkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	token := r.key(apikey.New{Name: "agent", Kind: apikey.KindHarness, Harness: "claude", Models: []string{"sonnet"}, Dir: sub, Mode: "edits"})
+	resp, body := r.post("/v1/chat/completions", token, `{"model":"claude/sonnet","messages":[{"role":"user","content":"fix"}]}`)
+	if resp.StatusCode != 500 || !strings.Contains(body, "last commit") || r.runCount() != 0 {
+		t.Fatalf("%d %s, runs %d", resp.StatusCode, body, r.runCount())
+	}
+}
+
+// A worktree of a trusted checkout keeps the checkout's project settings
+// (hooks and permission rules), as the checkout itself would.
+func TestAWorktreeKeepsTheCheckoutsProjectSettings(t *testing.T) {
+	r := newRig(t, true)
+	work := gitRepo(t)
+	cfg := filepath.Join(r.home, ".config", "afk", "config.toml")
+	doc := "version = 1\n\n[serve]\nplan_runs = true\n\n[trust]\nrepos = [" + strings.ReplaceAll(jsonString(work), `\`, `\\`) + "]\n"
+	if err := os.WriteFile(cfg, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.backend.Worktrees = t.TempDir()
+	token := r.key(apikey.New{Name: "agent", Kind: apikey.KindHarness, Harness: "claude", Models: []string{"sonnet"}, Dir: work, Mode: "edits"})
+	if resp, body := r.post("/v1/chat/completions", token, `{"model":"claude/sonnet","messages":[{"role":"user","content":"fix"}]}`); resp.StatusCode != 200 {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	argv, _ := r.lastRun()
+	if strings.Contains(strings.Join(argv, " "), "--setting-sources user") {
+		t.Fatalf("trusted checkout's worktree ran without its project settings: %v", argv)
+	}
+}

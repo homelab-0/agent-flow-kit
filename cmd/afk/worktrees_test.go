@@ -38,6 +38,18 @@ func TestWorktreesAndRunsCommands(t *testing.T) {
 	}
 
 	var out, errb bytes.Buffer
+	// While the run is going, afk runs leaves it alone.
+	if code := worktreesCmd(nil, &out, &errb); code != 0 || !strings.Contains(out.String(), "still running") {
+		t.Fatalf("worktrees while running: %q", out.String())
+	}
+	if code := runsCmd([]string{"discard", "r-77"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "still going") {
+		t.Fatalf("discard while running: %d %q", code, errb.String())
+	}
+	if _, _, err := worktree.Settle(context.Background(), root, &tr); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
 	if code := worktreesCmd(nil, &out, &errb); code != 0 || !strings.Contains(out.String(), "r-77  afk/r-77") || !strings.Contains(out.String(), "1 file changed") {
 		t.Fatalf("worktrees: %d %q %q", code, out.String(), errb.String())
 	}
