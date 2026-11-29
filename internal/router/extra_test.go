@@ -108,3 +108,24 @@ func TestExtraText(t *testing.T) {
 		t.Error(n)
 	}
 }
+
+// Only a plain decimal is read as a number. Anything else is left to the
+// CLI (its own answer decides), and shows as the CLI printed it.
+func TestExtraAmountsAreReadStrictly(t *testing.T) {
+	for _, s := range []string{"$0.00", "0,00", "1.234,56", "Inf", "NaN", " 5 USD", "1e3"} {
+		if _, ok := amount(s); ok {
+			t.Errorf("%q read as a number", s)
+		}
+	}
+	for _, s := range []string{"0", "-3", "0.00"} {
+		if ExtraUsable(&harness.Extra{Enabled: true, Balance: s}) {
+			t.Errorf("%q usable", s)
+		}
+	}
+	if !ExtraUsable(&harness.Extra{Enabled: true, Balance: "12.50"}) {
+		t.Error("12.50 not usable")
+	}
+	if got := ExtraText(&harness.Extra{Enabled: true, Balance: "56656.970"}); !strings.Contains(got, "56656.970") {
+		t.Error(got)
+	}
+}

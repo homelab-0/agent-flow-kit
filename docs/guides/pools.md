@@ -93,8 +93,9 @@ Some plans let their CLI keep going once the plan's windows run out: Codex's cre
   ```
 
 - Extra usage that is off, a balance of 0 or a cap that is used up is not a route. A balance or cap AFK can't read as a number counts as usable, and the CLI's own answer decides.
-- A plan a failed run set aside is not drawn on: a run that failed on the plan had the extra usage too. `afk pools clear` takes it back, as for any plan.
-- [Rules](routing.md#route-rules) see such a route as `metered`, not `plan`.
+- A plan a failed run set aside is not drawn on: a run that failed on the plan had the extra usage too. The mark lasts as long as any [failure signal](#failure-signals) does (an hour for a quota failure), or until `afk pools clear` takes it back.
+- What you didn't name by hand doesn't draw on extra usage while `route.allow_metered` is off: not `--model` alone, not a served call from `afk serve`, and not a follow-up in a conversation that began on the plan. A pin you type (`--harness` and `--model`) runs there, as any pin does, and says it draws on the extra usage first. A follow-up after the plan refills is back on the plan, and the note goes away.
+- [Rules](routing.md#route-rules) see such a route as `metered`, not `plan`, a pin included. The rule tally in `afk rules` may count a last-resort route a rule removed even when another route ran; that is known and harmless.
 - AFK never spends extra usage on a plan that still has room by routing there. A run on a plan close to its limit can still cross into its extra usage, as it would in the CLI itself; that is the plan's setting, made in the vendor's account page.
 - `afk pools` and the Usage tab say, beside a spent plan's extra usage, that it is used only as a last resort with `route.allow_metered` on.
 

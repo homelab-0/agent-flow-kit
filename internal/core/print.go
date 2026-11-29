@@ -107,6 +107,19 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 		}
 		held.PoolQuotaSource, held.PoolUsageNote = "", ""
 	}
+	// Extra usage is the plan's state now, not when the conversation began.
+	switch {
+	case !isKeyed && now.ExtraUsage:
+		held.ExtraUsage, held.CostClass, held.PoolUsageNote = true, now.CostClass, now.PoolUsageNote
+	case held.ExtraUsage && !now.ExtraUsage:
+		held.ExtraUsage, held.PoolUsageNote = false, ""
+		if !isKeyed {
+			held.CostClass = ""
+			if r.Catalog != nil {
+				held.CostClass = r.Catalog.Pools[held.EntitlementPool].CostClass
+			}
+		}
+	}
 	return held
 }
 

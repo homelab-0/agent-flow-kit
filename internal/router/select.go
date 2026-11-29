@@ -191,6 +191,10 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 			if _, aside := r.KeySetAside(c.Harness); aside || !allowMetered {
 				continue
 			}
+		} else if r.Probe != nil && !allowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(r.Probe.Pools[c.EntitlementPool]) {
+			// Nor one whose plan is spent, where the run would draw on
+			// its extra usage.
+			continue
 		}
 		if (c.Model == model || c.CanonicalModel == model) && contains(installed, c.Harness) {
 			if _, seen := out[c.Harness]; !seen {
@@ -704,7 +708,7 @@ func (r *Router) Select(in Input) Route {
 		}
 		// A spent plan whose extra usage can still be drawn on is a
 		// last resort, kept apart and used only when nothing else is left.
-		extra := !keyed && pool.State == "exhausted" && in.AllowMetered && planHome[c.EntitlementPool] != "" && OnExtra(pool)
+		extra := !keyed && pool.State == "exhausted" && in.AllowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(pool)
 		if extra {
 			c.CostClass, cclass = MeteredPool, MeteredPool
 		}

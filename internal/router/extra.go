@@ -41,10 +41,24 @@ func ExtraUsable(x *harness.Extra) bool {
 	return true
 }
 
-// amount reads a figure as the CLI printed it ("56656.97", "12,500").
+// amount reads a figure only when it is a plain decimal ("56656.97",
+// "0", "-3.5"). Anything else (a thousands or decimal comma, a currency
+// sign, "Inf") is not read: what it means is left to the CLI.
 func amount(s string) (float64, bool) {
-	s = strings.ReplaceAll(strings.TrimSpace(s), ",", "")
-	if s == "" || strings.ContainsAny(s, "eE") {
+	s = strings.TrimSpace(s)
+	digits, dots := 0, 0
+	for i, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '.':
+			dots++
+		case r == '-' && i == 0:
+		default:
+			return 0, false
+		}
+	}
+	if digits == 0 || dots > 1 {
 		return 0, false
 	}
 	f, err := strconv.ParseFloat(s, 64)
@@ -78,9 +92,7 @@ func ExtraText(x *harness.Extra) string {
 		}
 		return t + " used"
 	case x.Balance != "":
-		if f, ok := amount(x.Balance); ok {
-			return "credits " + strconv.FormatFloat(f, 'f', 2, 64)
-		}
+		// As the CLI reported it: AFK doesn't reformat a figure.
 		return "credits " + x.Balance
 	}
 	return "on"

@@ -769,6 +769,13 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		if why := st.r.OnAPIKey(pinH); why != "" && held != nil && held.PoolQuotaSource != router.SourceAPIKey && !st.settings.AllowMetered {
 			return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s, and %s now runs on an API key (%s), which is billed per token, and pay-per-token routes are off (turn on route.allow_metered to carry on there, or take the key away to run on the plan)", pinH, pinM, pinH, why)}
 		}
+		// Extra usage is billed beyond the plan. A served call or a
+		// follow-up didn't name it, so with pay-per-token routes off it
+		// doesn't start there; a pin you type does, and says so.
+		if pool := st.r.PoolFor(pinH, pinM); (f.NotYourPin || held != nil) && !st.settings.AllowMetered && st.r.OnAPIKey(pinH) == "" &&
+			router.PlanCLI(pool) == pinH && st.r.Probe != nil && router.OnExtra(st.r.Probe.Pools[pool]) {
+			return nil, &NoRouteError{fmt.Sprintf("the %s plan is spent and a run on %s / %s would draw on its extra usage, which is billed beyond the plan, and pay-per-token routes are off (turn on route.allow_metered to allow it, or wait for the plan to refill)", pool, pinH, pinM)}
+		}
 		choice := map[string]any{
 			"harness": pinH, "model": pinM, "effort": nilIfEmpty(f.Effort), "entitlement_pool": nil,
 			"reason": "pinned by --harness and --model", "pinned": true,

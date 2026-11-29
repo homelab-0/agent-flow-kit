@@ -82,3 +82,76 @@ func TestASpentPlanWithExtraUsageEndToEnd(t *testing.T) {
 		t.Errorf("pinned notes: %q", notes)
 	}
 }
+
+func spentClaude(c *Core) {
+	c.Accounts = func(_ context.Context, h string) (harness.Account, bool) {
+		if h != "claude" {
+			return harness.Account{}, false
+		}
+		return harness.Account{Windows: []harness.Window{{Minutes: 300, UsedPct: 100, ResetsAt: time.Now().Add(time.Hour).Unix()}},
+			Extra: &harness.Extra{Enabled: true, Spent: "4.10", Limit: "50", Currency: "USD"}, At: time.Now().Unix(), UsageSource: "vendor"}, true
+	}
+}
+
+// What didn't name the route by hand doesn't draw on extra usage with
+// pay-per-token routes off: a served call, --model alone, a follow-up.
+func TestExtraUsageNeedsAllowMeteredUnlessYouPin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	held := engine.Route{Harness: "claude", Model: "sonnet", LaunchClass: "claude-native", EntitlementPool: "anthropic-max", CostClass: "subscription"}
+	for name, req := range map[string]PrintRequest{
+		"served":     {Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet", NotYourPin: true}},
+		"model only": {Prompt: "hi", Flags: engine.RouteFlags{Model: "sonnet"}},
+		"follow-up":  {Prompt: "and now", Continue: &Conversation{Route: held, Session: "11111111-1111-1111-1111-111111111111"}},
+	} {
+		c, ran := keyedCore(t, nil, "")
+		spentClaude(c)
+		_, err := c.Print(context.Background(), req, nil)
+		if err == nil || len(*ran) != 0 {
+			t.Errorf("%s: ran %v, err %v", name, *ran, err)
+		}
+	}
+	// With them on, a follow-up runs and says it draws on extra usage.
+	c, ran := keyedCore(t, nil, "[route]\nallow_metered = true\n")
+	spentClaude(c)
+	var notes []string
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "and now", Continue: &Conversation{Route: held, Session: "11111111-1111-1111-1111-111111111111"}}, func(s string) { notes = append(notes, s) })
+	if err != nil || len(*ran) != 1 || !res.Route.ExtraUsage || res.Route.CostClass != router.MeteredPool {
+		t.Fatalf("follow-up on: %+v, %v", res.Route, err)
+	}
+	if !strings.Contains(strings.Join(notes, "|"), "draws on its extra usage") {
+		t.Errorf("notes: %q", notes)
+	}
+}
+
+// A follow-up after the plan refilled drops the extra-usage note.
+func TestAFollowUpAfterTheRefillIsOnThePlan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, _ := keyedCore(t, nil, "")
+	held := engine.Route{Harness: "claude", Model: "sonnet", LaunchClass: "claude-native", EntitlementPool: "anthropic-max", CostClass: router.MeteredPool, ExtraUsage: true,
+		PoolUsageNote: "claude's plan is spent, so this run draws on its extra usage, billed beyond the plan (4.10 of 50 USD used)"}
+	var notes []string
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "and now", Continue: &Conversation{Route: held, Session: "11111111-1111-1111-1111-111111111111"}}, func(s string) { notes = append(notes, s) })
+	if err != nil || res.Route.ExtraUsage || res.Route.CostClass == router.MeteredPool || res.Route.PoolUsageNote != "" {
+		t.Fatalf("%+v, %v", res.Route, err)
+	}
+	if strings.Contains(strings.Join(notes, "|"), "extra usage") {
+		t.Errorf("notes: %q", notes)
+	}
+}
+
+// A rule against pay-per-token routes stops a pin on extra usage.
+func TestANeverMeteredRuleStopsAPinOnExtraUsage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran := keyedCore(t, nil, "[[route.rule]]\nname = \"no per-token\"\nnever = [\"metered\"]\n")
+	spentClaude(c)
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "no per-token") || len(*ran) != 0 {
+		t.Fatalf("ran %v, err %v", *ran, err)
+	}
+}

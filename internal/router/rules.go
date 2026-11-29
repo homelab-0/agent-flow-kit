@@ -208,6 +208,9 @@ func (r *Router) subjectFor(c Candidate, probe *Probe) ruleSubject {
 		switch {
 		case onAPIKey(probe, c.Harness):
 			s.class, s.pool = RuleMetered, "api-metered"
+		case probe != nil && OnExtra(probe.Pools[c.EntitlementPool]):
+			// A spent plan's extra usage is billed beyond the plan.
+			s.class = RuleMetered
 		case loginUnknown(probe, c.Harness, c.EntitlementPool):
 			s = planOrKey(s)
 		}
@@ -278,6 +281,8 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 		return planOrKey(ruleSubject{harness: harness, pool: pool, class: RulePlan}), false
 	case onAPIKey(r.Probe, harness):
 		s.pool, s.class = "api-metered", RuleMetered
+	case r.Probe != nil && planHome[pool] == harness && OnExtra(r.Probe.Pools[pool]):
+		s.pool, s.class = pool, RuleMetered
 	default:
 		s.pool, s.class = pool, RulePlan
 	}
