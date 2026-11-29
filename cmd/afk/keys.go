@@ -48,10 +48,12 @@ client calls afk serve with one of these keys.
   afk keys revoke <name>      stop the key working, keep its record
   afk keys rm <name>          delete the key
 
-What a call may do. By default a call can only answer: its run is
-read-only, in a new empty folder that is deleted afterwards, so it sees
-and changes none of your files. --dir and --mode let one key's calls do
-agent work in one folder instead.
+What a call may do. By default a call can only answer: the CLI runs in
+a new empty folder that is deleted afterwards, with its tools, MCP
+servers, skills and hooks switched off, so it can't read or change any
+of your files. Only Claude Code and Codex can be run that way; a key
+with no folder can't reach the others. --dir and --mode let one key's
+calls do agent work in one folder instead.
 
 Limits. A new router key starts at 10 a minute, 500 a day and 2 at once;
 a harness key at 6, 200 and 1. A call over a limit gets HTTP 429, so a

@@ -141,7 +141,9 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	// trusted repository the CLI is kept to your own settings where it
 	// has a flag for that, and the plan says so either way.
 	configNote := ""
-	if (mode == "print" || c.NoTerminal) && (man.Modes.ProjectConfig == "" || man.Modes.ProjectConfig == "unknown") {
+	// An answer-mode run loads no settings at all, so there is nothing
+	// of the directory's to keep out.
+	if ran != "answer" && (mode == "print" || c.NoTerminal) && (man.Modes.ProjectConfig == "" || man.Modes.ProjectConfig == "unknown") {
 		if flags, note := c.projectConfig(man); note != "" {
 			modeFlags, configNote = append(modeFlags, flags...), note
 		}

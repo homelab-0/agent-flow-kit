@@ -538,12 +538,12 @@ func cut(s string, n int) string {
 
 // rank orders the permission modes, strictest first.
 func rank(m string) int {
-	for i, x := range []string{"read-only", "ask", "edits", "auto", "yolo"} {
+	for i, x := range []string{"answer", "read-only", "ask", "edits", "auto", "yolo"} {
 		if x == m {
 			return i
 		}
 	}
-	return 1
+	return 2
 }
 
 func plural(n int, one, many string) string {

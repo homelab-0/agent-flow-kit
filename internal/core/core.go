@@ -514,6 +514,18 @@ type NoRouteError struct{ Msg string }
 
 func (e *NoRouteError) Error() string { return e.Msg }
 
+// AnswerModeError is an answer-mode call (afk serve, a key with no
+// folder) that only CLIs which can't run with their tools off could take.
+// Harness is the CLI, when one was named.
+type AnswerModeError struct{ Harness string }
+
+func (e *AnswerModeError) Error() string {
+	if e.Harness != "" {
+		return e.Harness + " can't be run with its tools switched off, so a call with no folder can't reach it: it could read your files. Give the key a folder (afk keys set <name> --dir <folder>) to use " + e.Harness
+	}
+	return "none of the CLIs here can be run with their tools switched off, which a call with no folder needs"
+}
+
 // PlanRunsError is a request that only a CLI's own sign-in could answer,
 // made with RouteFlags.NoPlan. Harness is the CLI, when one was named.
 type PlanRunsError struct{ Harness string }
@@ -657,6 +669,20 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	if pinH != "" {
 		d.list = []string{pinH}
+	}
+	// An answer-mode call (afk serve, a key with no folder) goes only to
+	// a CLI that can run with its tools, MCP servers and skills off.
+	if mode == "answer" {
+		var can []string
+		for _, h := range d.list {
+			if man, ok := harness.ManifestFor(h); ok && man.CanAnswer(true) {
+				can = append(can, h)
+			}
+		}
+		if len(can) == 0 {
+			return nil, &AnswerModeError{Harness: pinH}
+		}
+		d.list = can
 	}
 	if f.NoPlan {
 		d.exclude = planPools(st.r.Catalog)
