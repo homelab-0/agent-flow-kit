@@ -190,6 +190,9 @@ type Probe struct {
 	// Messages API: Claude Code can't run on them, so they get no routes
 	// and are only shown, with a gateway in front as the way to use them.
 	LocalNoAPI []LocalEngine `json:"local_no_api,omitempty"`
+	// LocalEmbed are engines found on this machine with embedding models
+	// and no chat models: afk serve passes embeddings calls on to them.
+	LocalEmbed []LocalEngine `json:"local_embed,omitempty"`
 	at         time.Time     // when the probe ran
 }
 

@@ -41,6 +41,9 @@ type LocalEngine struct {
 	Models []string `json:"models"`
 	// State is "idle" or "loaded" when the engine says; "" unknown.
 	State string `json:"state,omitempty"`
+	// Embedding are its models that make embeddings, which afk serve can
+	// pass an embeddings call on to. They are never chat models.
+	Embedding []string `json:"embedding,omitempty"`
 	// noMessages marks an engine found without the Anthropic Messages API.
 	noMessages bool
 }
@@ -60,14 +63,24 @@ func IsLoopbackURL(u string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ProbeLocal looks for the engines on this machine and nothing else: no
+// CLI, gateway or vendor is asked. afk serve uses it to find an engine
+// for an embeddings call.
+func ProbeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []LocalEngine) {
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: 4 * time.Second}
+	}
+	return probeLocal(ctx, e)
+}
+
 // probeLocal looks for an engine at each address, all at once. Only
 // loopback addresses are probed; two addresses that reach the same engine
 // are kept once. It returns the engines Claude Code can run on, and apart
 // from them the ones without the Anthropic Messages API, which need a
-// gateway in front.
-func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI []LocalEngine) {
+// gateway in front, and the ones with embedding models only.
+func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []LocalEngine) {
 	if !e.Live || len(e.LocalURLs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -90,13 +103,17 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI []LocalEngine) {
 	for _, f := range found {
 		switch {
 		case f == nil:
-		case f.noMessages:
+		case f.noMessages && len(f.Models) > 0:
 			noAPI = append(noAPI, *f)
 		case len(f.Models) > 0:
 			usable = append(usable, *f)
+		case len(f.Embedding) > 0:
+			embedOnly = append(embedOnly, *f)
+		case f.noMessages:
+			noAPI = append(noAPI, *f)
 		}
 	}
-	return usable, noAPI
+	return usable, noAPI, embedOnly
 }
 
 // probeEngine finds which engine answers at base and the chat models it
@@ -129,7 +146,11 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		if le.Engine == "" {
 			le.Engine = engineFromOwner(m.OwnedBy)
 		}
-		if okModelName(m.ID) && !reNotChat.MatchString(m.ID) {
+		switch {
+		case !okModelName(m.ID):
+		case reEmbed.MatchString(m.ID) && !reRerank.MatchString(m.ID):
+			le.Embedding = append(le.Embedding, m.ID)
+		case !reNotChat.MatchString(m.ID):
 			le.Models = append(le.Models, m.ID)
 		}
 	}
@@ -137,9 +158,10 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		le.Engine = engineFromProbe(ctx, c, base)
 	}
 	if le.Engine == "lmstudio" {
-		le.Models = lmStudioChat(ctx, c, base, le.Models)
+		le.Models, le.Embedding = lmStudioModels(ctx, c, base, le.Models, le.Embedding)
 	}
 	sort.Strings(le.Models)
+	sort.Strings(le.Embedding)
 	return le
 }
 
@@ -184,10 +206,16 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 				Capabilities []string `json:"capabilities"`
 			}
 			body, _ := json.Marshal(map[string]string{"model": name})
-			if getJSON(ctx, c, base+"/api/show", body, &show) && contains(show.Capabilities, "tools") {
-				mu.Lock()
+			if !getJSON(ctx, c, base+"/api/show", body, &show) {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case contains(show.Capabilities, "tools"):
 				le.Models = append(le.Models, name)
-				mu.Unlock()
+			case contains(show.Capabilities, "embedding"):
+				le.Embedding = append(le.Embedding, name)
 			}
 		}(m.Name)
 	}
@@ -207,12 +235,25 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}()
 	wg.Wait()
 	sort.Strings(le.Models)
+	sort.Strings(le.Embedding)
 	return le
+}
+
+// lmStudioModels sorts LM Studio's models by what its own API says they
+// are: language models for chat, embeddings models for embeddings. When
+// it doesn't answer, the lists are left as the names suggest.
+func lmStudioModels(ctx context.Context, c *http.Client, base string, models, embed []string) (chat, embedding []string) {
+	chat = lmStudioChat(ctx, c, base, models, &embedding)
+	if embedding == nil {
+		embedding = embed
+	}
+	return chat, embedding
 }
 
 // lmStudioChat keeps the models LM Studio lists as language models (its
 // own API says which are embeddings); all of them when it doesn't answer.
-func lmStudioChat(ctx context.Context, c *http.Client, base string, models []string) []string {
+// The embeddings models it lists go to embed.
+func lmStudioChat(ctx context.Context, c *http.Client, base string, models []string, embed *[]string) []string {
 	var v0 struct {
 		Data []struct {
 			ID   string `json:"id"`
@@ -223,9 +264,15 @@ func lmStudioChat(ctx context.Context, c *http.Client, base string, models []str
 		return models
 	}
 	llm := map[string]bool{}
+	*embed = []string{}
 	for _, m := range v0.Data {
-		if m.Type == "llm" || m.Type == "vlm" {
+		switch m.Type {
+		case "llm", "vlm":
 			llm[m.ID] = true
+		case "embeddings":
+			if okModelName(m.ID) {
+				*embed = append(*embed, m.ID)
+			}
 		}
 	}
 	var out []string
@@ -287,6 +334,13 @@ func engineFromProbe(ctx context.Context, c *http.Client, base string) string {
 }
 
 var reNotChat = regexp.MustCompile(`(?i)embed|rerank|whisper|tts|bge-|e5-`)
+
+// reEmbed are names of embedding models, for an engine that doesn't say
+// which models make embeddings.
+var reEmbed = regexp.MustCompile(`(?i)embed|bge-|e5-|gte-|minilm`)
+
+// reRerank are reranker models, which make no embeddings.
+var reRerank = regexp.MustCompile(`(?i)rerank`)
 
 func okModelName(n string) bool {
 	return n != "" && len(n) <= 120 && !strings.ContainsAny(n, "\x00\n\r\x1b")

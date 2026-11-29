@@ -354,6 +354,18 @@ func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.P
 	}
 }
 
+// LocalEngines are the inference engines on this machine, with their
+// chat and embedding models. Only the engines are probed.
+func (c *Core) LocalEngines(ctx context.Context) ([]router.LocalEngine, error) {
+	s, err := c.LoadSettings(c.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	e := router.ProbeEnv{Home: c.Home, Getenv: c.getenv, Now: c.now(), LocalURLs: s.LocalURLs, Live: c.Live}
+	usable, noAPI, embed := router.ProbeLocal(ctx, e)
+	return append(append(usable, noAPI...), embed...), nil
+}
+
 // OutcomeMaxAge is how far back ratings count: models and CLIs change.
 const OutcomeMaxAge = 180 * 24 * time.Hour
 
