@@ -361,7 +361,7 @@ token_idle = "90m"
 
 type refusingCache struct{ memCache }
 
-func (refusingCache) Put(string, string, time.Duration) error { return errors.New("no") }
+func (*refusingCache) Put(string, string, time.Duration) error { return errors.New("no") }
 
 // A cache that won't take the token doesn't send every call to
 // 1Password; a late 401 for an old token keeps the new one; a failure
