@@ -15,9 +15,10 @@ import (
 //	claude 38% left ! · codex 71% left ↻4h · grok ? · agy 55% left
 //
 // A plan projected to run out before its reset is marked "!", one that
-// resets within alerts.unused_within shows "↻" and the time left, and one
-// with no reported figure shows "?". Nothing here is estimated: a figure
-// is a CLI's own report or it isn't shown.
+// resets within alerts.unused_within (and in the last quarter of its
+// window) shows "↻" and the time left, a figure read a while ago shows
+// its age, and a plan with no reported figure shows "?". Nothing here is
+// estimated: a figure is a CLI's own report or it isn't shown.
 func Line(rs []Reading, s config.AlertSettings, now time.Time) string {
 	if len(rs) == 0 {
 		return "no plans"
@@ -39,11 +40,20 @@ func status(r Reading, s config.AlertSettings, now time.Time) string {
 		return "?"
 	}
 	out := fmt.Sprintf("%.0f%% left", left(r))
-	if r.Pacing != nil && r.Pacing.RunsOutAt != nil {
-		out += " !"
+	if pc := r.Pacing; pc != nil && pc.RunsOutAt != nil {
+		if dry, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err == nil && dry.After(now) {
+			out += " !"
+		}
 	}
-	if d := r.Resets.Sub(now); !r.Resets.IsZero() && d > 0 && d <= s.UnusedWithin {
+	if d := r.Resets.Sub(now); !r.Resets.IsZero() && d > 0 && d <= UnusedSpan(s, r.Window) {
 		out += " ↻" + engine.Span(d)
+	}
+	// An old figure says so: it is what the CLI last reported, not what
+	// the plan has now.
+	if !r.Observed.IsZero() {
+		if a := engine.ReadAgo(r.Observed.UTC().Format(time.RFC3339), now); a != "" {
+			out += " (" + a + ")"
+		}
 	}
 	return out
 }
@@ -72,6 +82,11 @@ func ForWaybar(rs []Reading, res Result, s config.AlertSettings, tooltip string,
 	rank := map[string]int{"unknown": 0, "ok": 1, LevelWarning: 2, LevelCritical: 3}
 	for _, r := range rs {
 		if r.UsedPct == nil {
+			// A plan that just refused a run for its limit has no figure
+			// while it is set aside, and is as pressing as one at 100%.
+			if r.Spent && rank[LevelCritical] > rank[w.Class] {
+				w.Class = LevelCritical
+			}
 			continue
 		}
 		l := int(math.Round(left(r)))

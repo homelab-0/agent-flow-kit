@@ -140,7 +140,7 @@ func alertsCore(t *testing.T, used float64, extra map[string]string) (*core.Core
 	c.Now = func() time.Time { return now }
 	usage := filepath.Join(c.Home, "plan-usage.json")
 	wk := used
-	if err := router.RecordPlanUsage(usage, "anthropic-max", router.PlanUsage{UsedPct: used, SevenDayPct: &wk, ResetsAt: now.Unix() + 30*3600, Observed: now.Unix() - 60, Source: "claude_rate_limit_event"}); err != nil {
+	if err := router.RecordPlanUsage(usage, "anthropic-max", router.PlanUsage{UsedPct: used, SevenDayPct: &wk, Window: "weekly", ResetsAt: now.Unix() + 30*3600, SevenDayResetsAt: now.Unix() + 30*3600, Observed: now.Unix() - 60, Source: "claude_rate_limit_event"}); err != nil {
 		t.Fatal(err)
 	}
 	env := map[string]string{"AFK_LOCAL_ENGINES": "off", "AFK_PLAN_USAGE_FILE": usage,
@@ -216,10 +216,17 @@ func TestPoolsCheckRaisesEachAlertOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := tuiAlerts(t.Context(), c, ep); len(got) != 1 || !strings.HasPrefix(got[0], "claude: 82%") {
-		t.Errorf("tui alerts %q", got)
+	got, shown := tuiAlerts(t.Context(), c, ep)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "claude: 82%") || shown == nil {
+		t.Fatalf("tui alerts %q, shown %v", got, shown != nil)
 	}
-	if got := tuiAlerts(t.Context(), c, ep); len(got) != 0 {
+	// Until the TUI says it drew the line, the alert is still new: a run
+	// with --yes asks and never draws.
+	if got, _ := tuiAlerts(t.Context(), c, ep); len(got) != 1 {
+		t.Errorf("an alert nobody saw was used up: %q", got)
+	}
+	shown()
+	if got, shown := tuiAlerts(t.Context(), c, ep); len(got) != 0 || shown != nil {
 		t.Errorf("tui alerts again %q", got)
 	}
 	if rc := poolsCheck(c, []string{"now"}, &out, &errb); rc != 2 {

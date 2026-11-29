@@ -28,6 +28,10 @@ type Pool struct {
 	FiveHourUsedPct    *float64 `json:"five_hour_used_pct,omitempty"`
 	FableWeeklyUsedPct *float64 `json:"fable_weekly_used_pct,omitempty"`
 	ResetsAt           *string  `json:"resets_at,omitempty"`
+	// When the 5-hour and the weekly window reset, when the CLI said:
+	// ResetsAt is only the reset of the window the main figure is for.
+	FiveHourResetsAt *string `json:"five_hour_resets_at,omitempty"`
+	WeeklyResetsAt   *string `json:"weekly_resets_at,omitempty"`
 	// Window is the window the figure and reset are for ("5h", "weekly"),
 	// when the reading names it.
 	Window string `json:"window,omitempty"`
@@ -118,10 +122,10 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		// A plan split into groups (Antigravity) has one of each per group:
 		// the fullest is the figure.
 		if w.Minutes == 300 && (q.FiveHourPct == nil || used > *q.FiveHourPct) {
-			q.FiveHourPct = f64(used)
+			q.FiveHourPct, q.FiveHourResetsEpoch = f64(used), epochOf(w.ResetsAt)
 		}
 		if w.Minutes == 10080 && (q.SevenDayPct == nil || used > *q.SevenDayPct) {
-			q.SevenDayPct = f64(used)
+			q.SevenDayPct, q.SevenDayResetsEpoch = f64(used), epochOf(w.ResetsAt)
 		}
 		if w.UsedPct <= fullest {
 			continue
@@ -147,6 +151,14 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		q.PlanType = &p
 	}
 	return q, q.OK
+}
+
+// epochOf is a reset time as a quota carries it: nil for unknown.
+func epochOf(unix int64) *float64 {
+	if unix == 0 {
+		return nil
+	}
+	return f64(float64(unix))
 }
 
 // vendorQuota is accountQuota for figures that came from the vendor's

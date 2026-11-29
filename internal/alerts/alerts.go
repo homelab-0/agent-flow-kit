@@ -1,6 +1,7 @@
 // Package alerts works out when to tell someone about a plan's limits:
 // a window has crossed a share they set, it is heading to run out before
-// it resets, or it is about to reset with a lot unused.
+// it resets, it is about to reset with a lot unused, or the plan has just
+// refused a run for its limit.
 //
 // Every figure here is one the plan's own CLI reported. A plan without a
 // reported figure raises nothing, and nothing is estimated to fill the
@@ -22,6 +23,7 @@ const (
 	KindUsed   = "used"   // a window crossed a threshold
 	KindPace   = "pace"   // a window runs out before its reset at this rate
 	KindUnused = "unused" // a window resets soon with a lot unused
+	KindSpent  = "spent"  // the plan refused a run for its limit
 )
 
 // The levels, from least to most pressing.
@@ -44,26 +46,42 @@ type Reading struct {
 	// Resets is when that window resets; zero when unknown.
 	Resets time.Time
 	// FiveHourPct and WeeklyPct are the two windows' own figures, when
-	// the CLI reported them.
-	FiveHourPct, WeeklyPct *float64
+	// the CLI reported them, and FiveHourResets and WeeklyResets when
+	// each of those resets (zero when it didn't say).
+	FiveHourPct, WeeklyPct       *float64
+	FiveHourResets, WeeklyResets time.Time
+	// Observed is when the CLI reported the figures; zero when unknown.
+	Observed time.Time
 	// Pacing is the router's projection for the window, if it made one.
 	Pacing *engine.Pacing
 	// SignedOut says the plan's CLI is installed but not signed in.
 	// SetAside says a failed run, not a usage figure, is why the plan
-	// isn't used now.
-	SignedOut, SetAside bool
+	// isn't used now. Spent says that run was refused for the plan's
+	// limit, and SetAsideUntil is when the plan is used again (zero: when
+	// someone clears it).
+	SignedOut, SetAside, Spent bool
+	SetAsideUntil              time.Time
 }
 
 // FromPool is a pool's reading under the given name.
 func FromPool(name string, p engine.Pool) Reading {
+	at := func(s string) time.Time {
+		t, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			return time.Time{}
+		}
+		return t
+	}
 	r := Reading{Pool: p.PoolID, Name: name, UsedPct: p.UsedPct, FiveHourPct: p.FiveHourUsedPct, WeeklyPct: p.WeeklyUsedPct, Pacing: p.Pacing}
+	r.FiveHourResets, r.WeeklyResets, r.Observed = at(p.FiveHourResetsAt), at(p.WeeklyResetsAt), at(p.ObservedAt)
 	r.SignedOut = p.QuotaSource == "unauthenticated"
 	r.SetAside = strings.HasPrefix(p.QuotaSource, "runtime_signal:")
+	r.Spent = p.QuotaSource == "runtime_signal:quota"
+	r.SetAsideUntil = at(p.SetAsideUntil)
 	if p.UsedPct != nil {
+		// Only a window the reading named. Which window a figure is for
+		// is never worked out from the figures.
 		r.Window = p.Window()
-		if p.UsageWindow != "" && p.UsageWindow != "5h" && p.UsageWindow != "weekly" {
-			r.Window = "" // a window of another length: not one AFK names
-		}
 	}
 	if t, ok := p.Resets(); ok {
 		r.Resets = t
@@ -81,7 +99,9 @@ type Alert struct {
 	Kind   string `json:"kind"`
 	Window string `json:"window,omitempty"`
 	Level  string `json:"level"`
-	Text   string `json:"text"`
+	// Threshold is the share a used alert is for.
+	Threshold int    `json:"threshold,omitempty"`
+	Text      string `json:"text"`
 	// Resets is when the window the alert is about resets (RFC 3339),
 	// when that is known.
 	Resets string `json:"resets_at,omitempty"`
@@ -92,8 +112,39 @@ type Result struct {
 	// Active are the alerts whose condition holds, whether or not they
 	// were raised before.
 	Active []Alert
-	// seen are the "<pool>/<window>" pairs a figure was reported for.
-	seen map[string]bool
+	// seen is the figure reported for each "<pool>/<window>".
+	seen map[string]float64
+}
+
+// key is what an alert is recorded under: its pool, window and kind. A
+// used alert has one record per window, which holds the highest
+// threshold shown.
+func (a Alert) key() string {
+	return a.Pool + "/" + windowKey(a.Window) + "/" + a.Kind
+}
+
+// age is how old a reading is, for the end of a line: " (read 3h ago)",
+// or "" for a fresh one.
+func age(r Reading, now time.Time) string {
+	if r.Observed.IsZero() {
+		return ""
+	}
+	if a := engine.ReadAgo(r.Observed.UTC().Format(time.RFC3339), now); a != "" {
+		return " (read " + a + ")"
+	}
+	return ""
+}
+
+// UnusedSpan is how close to a window's reset the unused alert may be
+// raised: alerts.unused_within, and never more than the last quarter of
+// the window, so a 5-hour window isn't called "about to reset" when it
+// has just begun.
+func UnusedSpan(s config.AlertSettings, window string) time.Duration {
+	span := s.UnusedWithin
+	if l := engine.WindowLength(window); l > 0 && l/4 < span {
+		span = l / 4
+	}
+	return span
 }
 
 // windowLabel names a window in a sentence.
@@ -116,35 +167,70 @@ func windowKey(w string) string {
 }
 
 // Evaluate works out which alerts hold for the readings. Nothing is
-// raised for a reading without a reported figure.
+// raised for a reading without a reported figure, or for a window that
+// has reset since the figure was read.
 func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Location) Result {
-	res := Result{seen: map[string]bool{}}
+	res := Result{seen: map[string]float64{}}
 	at := append([]int(nil), s.At...)
 	sort.Ints(at)
+	stamp := func(t time.Time) string {
+		if t.IsZero() || !t.After(now) {
+			return ""
+		}
+		return t.UTC().Format(time.RFC3339)
+	}
+	over := func(t time.Time) bool { return !t.IsZero() && !t.After(now) }
 	for _, r := range rs {
+		// A plan that refused a run is the last threshold there is, so it
+		// goes with alerts.at: off turns it off too.
+		if r.Spent && len(at) > 0 {
+			text := r.Name + ": a run was refused for the plan's limit; set aside "
+			if until := stamp(r.SetAsideUntil); until != "" {
+				text += "for " + engine.Span(r.SetAsideUntil.Sub(now))
+			} else {
+				text += "until it is cleared"
+			}
+			res.Active = append(res.Active, Alert{
+				ID:   r.Pool + "/" + windowKey("") + "/" + KindSpent,
+				Pool: r.Pool, Name: r.Name, Kind: KindSpent, Level: LevelCritical, Text: text, Resets: stamp(r.SetAsideUntil),
+			})
+		}
 		if r.UsedPct == nil {
 			continue
 		}
-		resets := ""
-		if !r.Resets.IsZero() && r.Resets.After(now) {
-			resets = r.Resets.UTC().Format(time.RFC3339)
-		}
+		old := age(r, now)
 		type fig struct {
 			window string
 			used   float64
-			resets string
+			resets time.Time
 		}
-		figs := []fig{{r.Window, *r.UsedPct, resets}}
-		// The other window's own figure counts too: a weekly window at
-		// 85% matters even while the 5-hour one is fuller.
-		if r.Window != "5h" && r.FiveHourPct != nil {
-			figs = append(figs, fig{"5h", *r.FiveHourPct, ""})
+		var figs []fig
+		// Each window's own figure goes under its own name, with its own
+		// reset. A figure whose window has reset says nothing about the
+		// window that began since.
+		if r.Window != "5h" && r.FiveHourPct != nil && !over(r.FiveHourResets) {
+			figs = append(figs, fig{"5h", *r.FiveHourPct, r.FiveHourResets})
 		}
-		if r.Window != "weekly" && r.WeeklyPct != nil {
-			figs = append(figs, fig{"weekly", *r.WeeklyPct, ""})
+		if r.Window != "weekly" && r.WeeklyPct != nil && !over(r.WeeklyResets) {
+			figs = append(figs, fig{"weekly", *r.WeeklyPct, r.WeeklyResets})
+		}
+		if !over(r.Resets) {
+			main := fig{r.Window, *r.UsedPct, r.Resets}
+			said := false
+			if r.Window == "" {
+				// The reading didn't name the main figure's window. When
+				// a named window's own figure is as high, that alert
+				// says it already, and says whose it is.
+				for _, f := range figs {
+					said = said || f.used >= main.used
+				}
+			}
+			if !said {
+				figs = append([]fig{main}, figs...)
+			}
 		}
 		for _, f := range figs {
-			res.seen[r.Pool+"/"+windowKey(f.window)] = true
+			res.seen[r.Pool+"/"+windowKey(f.window)] = f.used
 			crossed := 0
 			for _, t := range at {
 				if f.used >= float64(t) {
@@ -159,31 +245,39 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 				level = LevelCritical
 			}
 			text := fmt.Sprintf("%s: %.0f%% of %s used", r.Name, f.used, windowLabel(f.window))
-			if f.resets != "" {
-				text += ", resets in " + engine.Span(r.Resets.Sub(now))
+			if stamp(f.resets) != "" {
+				text += ", resets in " + engine.Span(f.resets.Sub(now))
 			}
 			res.Active = append(res.Active, Alert{
 				ID:   fmt.Sprintf("%s/%s/%s:%d", r.Pool, windowKey(f.window), KindUsed, crossed),
-				Pool: r.Pool, Name: r.Name, Kind: KindUsed, Window: f.window, Level: level, Text: text, Resets: f.resets,
+				Pool: r.Pool, Name: r.Name, Kind: KindUsed, Window: f.window, Level: level, Threshold: crossed, Text: text + old, Resets: stamp(f.resets),
 			})
 		}
+		// A projection is for the window the reading named, and only for
+		// that one.
 		pc := r.Pacing
-		if pc == nil || resets == "" {
+		resets := stamp(r.Resets)
+		if pc == nil || resets == "" || pc.Window == "" || pc.Window != r.Window {
 			continue
 		}
 		switch {
 		case s.Pace && pc.RunsOutAt != nil:
+			// A time already past is not a projection: the reading is
+			// too old to say when the window runs out.
+			if dry, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err != nil || !dry.After(now) {
+				continue
+			}
 			if t := engine.PaceText(pc, now, loc); t != "" {
 				res.Active = append(res.Active, Alert{
 					ID:   r.Pool + "/" + windowKey(pc.Window) + "/" + KindPace,
-					Pool: r.Pool, Name: r.Name, Kind: KindPace, Window: pc.Window, Level: LevelWarning, Text: r.Name + ": " + t, Resets: resets,
+					Pool: r.Pool, Name: r.Name, Kind: KindPace, Window: pc.Window, Level: LevelWarning, Text: r.Name + ": " + t + old, Resets: resets,
 				})
 			}
-		case s.Unused > 0 && pc.UnusedAtResetPct != nil && *pc.UnusedAtResetPct >= float64(s.Unused) && r.Resets.Sub(now) <= s.UnusedWithin:
+		case s.Unused > 0 && pc.UnusedAtResetPct != nil && *pc.UnusedAtResetPct >= float64(s.Unused) && r.Resets.Sub(now) <= UnusedSpan(s, pc.Window):
 			if t := engine.PaceText(pc, now, loc); t != "" {
 				res.Active = append(res.Active, Alert{
 					ID:   r.Pool + "/" + windowKey(pc.Window) + "/" + KindUnused,
-					Pool: r.Pool, Name: r.Name, Kind: KindUnused, Window: pc.Window, Level: LevelInfo, Text: r.Name + ": " + t, Resets: resets,
+					Pool: r.Pool, Name: r.Name, Kind: KindUnused, Window: pc.Window, Level: LevelInfo, Text: r.Name + ": " + t + old, Resets: resets,
 				})
 			}
 		}

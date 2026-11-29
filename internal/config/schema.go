@@ -529,8 +529,10 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		bad("alerts.unused", "a percent from 0 to 100 (0 turns it off)")
 	}
 	if w := c.Alerts.UnusedWithin; w != "" {
-		if d, err := ParseSpan(w); err != nil || d <= 0 || d > MaxAlertSpan {
-			bad("alerts.unused_within", "a span of time up to 7d, such as 6h, 90m or 1d")
+		// Whole minutes: a shorter span would be shown as nothing, and
+		// no status bar asks more often than that.
+		if d, err := ParseSpan(w); err != nil || d < time.Minute || d%time.Minute != 0 || d > MaxAlertSpan {
+			bad("alerts.unused_within", "a span of whole minutes from 1m up to 7d, such as 6h, 90m or 1d")
 		}
 	}
 	for _, n := range sortedKeys(c.Telemetry) {

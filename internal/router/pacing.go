@@ -24,12 +24,6 @@ type ScorePart = engine.ScorePart
 // BenchPart is one leaderboard's share of a blended score.
 type BenchPart = engine.BenchPart
 
-// Window lengths AFK knows.
-var windowLength = map[string]time.Duration{
-	"5h":     5 * time.Hour,
-	"weekly": 7 * 24 * time.Hour,
-}
-
 // paceMinElapsed is how far into a window a projection starts.
 const paceMinElapsed = engine.PaceMinElapsed
 
@@ -55,14 +49,18 @@ func pace(p Pool, now time.Time) *Pacing {
 	if !measuredSources[p.QuotaSource] || p.UsedPct == nil || p.ResetsAt == nil {
 		return nil
 	}
-	length, ok := windowLength[poolWindow(p)]
-	if !ok {
+	// Only a window the reading named is projected: its length is what
+	// the projection divides by, and a guessed one would give a figure
+	// that looks measured and isn't.
+	length := engine.WindowLength(poolWindow(p))
+	if length == 0 {
 		return nil
 	}
 	reset, err := time.Parse(time.RFC3339, *p.ResetsAt)
 	if err != nil || !reset.After(now) {
 		return nil
 	}
+	probed := now
 	at := now
 	if !p.observed.IsZero() && p.observed.Before(now) {
 		at = p.observed
@@ -92,6 +90,12 @@ func pace(p Pool, now time.Time) *Pacing {
 	case projected > 100:
 		rate := used / elapsed // percent of the window per window
 		dry := now.Add(time.Duration((100 - used) / rate * float64(length)))
+		if !dry.After(probed) {
+			// The reading is old enough that the time it projects is
+			// already past. Whether the plan ran dry since isn't known,
+			// so nothing is projected from it.
+			return nil
+		}
 		if dry.Before(reset) {
 			s := dry.UTC().Format(time.RFC3339)
 			out.RunsOutAt = &s
@@ -105,18 +109,9 @@ func pace(p Pool, now time.Time) *Pacing {
 }
 
 // poolWindow is the window a pool's figure is for, as engine.Pool.Window
-// names it.
+// names it: the one the reading named, and "" when it named none.
 func poolWindow(p Pool) string {
-	if p.Window != "" {
-		return p.Window
-	}
-	switch {
-	case p.WeeklyUsedPct == nil:
-		return "5h"
-	case p.FiveHourUsedPct == nil || *p.WeeklyUsedPct > *p.FiveHourUsedPct:
-		return "weekly"
-	}
-	return "5h"
+	return engine.KnownWindow(p.Window)
 }
 
 // PaceText is the pacing line for people, in loc.

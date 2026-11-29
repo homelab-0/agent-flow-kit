@@ -407,6 +407,9 @@ type Pool struct {
 	// The plan's own windows, when the CLI reports them.
 	FiveHourUsedPct *float64 `json:"five_hour_used_pct"`
 	WeeklyUsedPct   *float64 `json:"weekly_used_pct"`
+	// When each of those windows resets (RFC 3339), when the CLI said.
+	FiveHourResetsAt string `json:"five_hour_resets_at"`
+	WeeklyResetsAt   string `json:"weekly_resets_at"`
 	// UsageWindow is the window the figure and reset are for, as the
 	// reading named it ("5h", "weekly"); "" when it didn't.
 	UsageWindow string `json:"window"`
@@ -415,6 +418,9 @@ type Pool struct {
 	// ObservedAt is when the CLI reported the figure (RFC 3339); "" when
 	// there is no reported figure.
 	ObservedAt string `json:"observed_at"`
+	// SetAsideUntil is when a pool a failed run set aside is used again
+	// (RFC 3339); "" when it isn't set aside, or holds until cleared.
+	SetAsideUntil string `json:"set_aside_until"`
 }
 
 // StaleReading is how old a reported figure gets before its age is shown
@@ -448,21 +454,35 @@ func ReadAgo(observedAt string, now time.Time) string {
 	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
 }
 
-// Window names the window a pool's figure is for: the one the reading
-// named, else "weekly" when the weekly reading is the fuller one (or the
-// only one), else "5h".
+// Window names the window a pool's figure and reset are for, "5h" or
+// "weekly", when the reading named it. It is "" otherwise: a window of
+// another length, or a reading that didn't say. The window is never
+// worked out from which figure is the fuller one: a plan can have a
+// third limit, and the figure would then be put on a window it isn't
+// for.
 func (p Pool) Window() string {
-	if p.UsageWindow == "5h" || p.UsageWindow == "weekly" {
-		return p.UsageWindow
+	return KnownWindow(p.UsageWindow)
+}
+
+// KnownWindow is a reading's window name when it is one AFK names and
+// knows the length of, and "" otherwise.
+func KnownWindow(named string) string {
+	if named == "5h" || named == "weekly" {
+		return named
 	}
-	// The figure shown is the fuller window's, so name that one.
-	switch {
-	case p.WeeklyUsedPct == nil:
-		return "5h"
-	case p.FiveHourUsedPct == nil || *p.WeeklyUsedPct > *p.FiveHourUsedPct:
-		return "weekly"
+	return ""
+}
+
+// WindowLength is how long a named window is; 0 for one AFK doesn't
+// know.
+func WindowLength(window string) time.Duration {
+	switch window {
+	case "5h":
+		return 5 * time.Hour
+	case "weekly":
+		return 7 * 24 * time.Hour
 	}
-	return "5h"
+	return 0
 }
 
 // Resets is when the pool's window resets, if the engine knows.

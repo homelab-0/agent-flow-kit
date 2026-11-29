@@ -122,3 +122,28 @@ func TestASignalHidesTheReadingsWindows(t *testing.T) {
 		t.Fatalf("reading: %+v", pool)
 	}
 }
+
+// Each window's figure stands until its own reset. When the fuller
+// window is over, the other one's figure is what the plan has, with its
+// own reset; a figure whose window is over is gone.
+func TestEachWindowsFigureEndsWithItsOwnReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan-usage.json")
+	now := time.Unix(1795000000, 0)
+	ev := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.88,"resetsAt":` + itoa64(now.Unix()+3600) + `},"seven_day":{"utilization":0.60,"resetsAt":` + itoa64(now.Unix()+60*3600) + `}}}}`
+	u, ok := ParseClaudeUsage([]byte(ev), now)
+	if !ok || u.Window != "5h" || u.FiveHourResetsAt != now.Unix()+3600 || u.SevenDayResetsAt != now.Unix()+60*3600 {
+		t.Fatalf("reading %+v %v", u, ok)
+	}
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok := readPlanUsage(path, "anthropic-max", now.Add(time.Minute))
+	if !ok || q.Window != "5h" || q.UsedPct != 88 || q.FiveHourResetsEpoch == nil || q.SevenDayResetsEpoch == nil {
+		t.Fatalf("while both stand: %+v %v", q, ok)
+	}
+	// Two hours on the 5-hour window is over. The weekly figure stands.
+	q, ok = readPlanUsage(path, "anthropic-max", now.Add(2*time.Hour))
+	if !ok || q.Window != "weekly" || q.UsedPct != 60 || q.FiveHourPct != nil || q.ResetsAtEpoch == nil || int64(*q.ResetsAtEpoch) != now.Unix()+60*3600 {
+		t.Errorf("after the 5-hour reset: %+v %v", q, ok)
+	}
+}

@@ -227,13 +227,14 @@ func usageText(p router.Pool) string {
 	var parts []string
 	switch {
 	case p.HeadroomPct != nil:
-		w := "5h"
+		// A window of another length (a month, say), or one the CLI
+		// didn't name: it is not called the 5-hour window.
+		w := "this period"
 		switch p.Window {
 		case "weekly":
 			w = "week"
-		case "other":
-			// A window of another length (a month, say).
-			w = "this period"
+		case "5h":
+			w = "5h"
 		}
 		parts = append(parts, fmt.Sprintf("%s %.0f%% left", w, *p.HeadroomPct))
 	case p.QuotaSource == router.SourceSignedOut:
@@ -571,8 +572,15 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.FiveHour = &f
 			}
 		} else {
-			if p.Window != "other" {
+			// Only a figure the CLI gave for the 5-hour window goes in
+			// that column: the main figure when it named that window,
+			// else the window's own figure when it reported one.
+			switch {
+			case p.Window == "5h":
 				row.FiveHour = p.HeadroomPct
+			case p.FiveHourUsedPct != nil:
+				f := 100 - *p.FiveHourUsedPct
+				row.FiveHour = &f
 			}
 			if p.WeeklyUsedPct != nil {
 				w := 100 - *p.WeeklyUsedPct
@@ -590,7 +598,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		if p.QuotaSource == router.SourceVendor && !p.SetAside {
 			row.Note = "from " + vendorOf(h) + "'s usage service, with " + h + "'s saved login (you turned this on)"
 		}
-		if p.Window == "other" && p.HeadroomPct != nil && !p.SetAside {
+		if p.Window != "5h" && p.Window != "weekly" && p.HeadroomPct != nil && !p.SetAside {
 			row.Note = strings.TrimPrefix(fmt.Sprintf("%.0f%% left this period · %s", *p.HeadroomPct, row.Note), " · ")
 			row.Note = strings.TrimSuffix(row.Note, " · ")
 		}

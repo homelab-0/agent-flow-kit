@@ -264,10 +264,15 @@ func (t Theme) poolLine(c Card, r engine.Route) line {
 		return append(l, sg(t.Dim, " "+poolWhy(r)))
 	}
 	l = append(l, sg(t.Plain, " "+pctText(head)+" left"))
-	if win == "" {
+	// The window is named only when the reading named it; the reset and
+	// the reading's age are shown either way.
+	if tail := strings.TrimSpace(win + " " + resets); tail != "" {
+		age = " · " + tail + age
+	}
+	if age == "" {
 		return l
 	}
-	return append(l, sg(t.Dim, " · "+win+" "+resets+age))
+	return append(l, sg(t.Dim, age))
 }
 
 // poolFigure is a route's headroom with the window and reset time it is

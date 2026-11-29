@@ -277,6 +277,10 @@ type quota struct {
 	ResetsAt       *string  `json:"resets_at"`
 	ResetsAtEpoch  *float64 `json:"resets_at_epoch,omitempty"`
 	Window         string   `json:"window,omitempty"`
+	// When the 5-hour and the weekly figure's own windows reset, when
+	// the reading says.
+	FiveHourResetsEpoch *float64 `json:"five_hour_resets_at_epoch,omitempty"`
+	SevenDayResetsEpoch *float64 `json:"seven_day_resets_at_epoch,omitempty"`
 	// Limits are the kinds of window the CLI's account report listed
 	// ("5h", "weekly", "other"), expired ones too; nil when the reading
 	// isn't a full report.
@@ -530,6 +534,16 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	if p.ResetsAt == nil && live.OK && live.ResetsAtEpoch != nil && src == live.Source {
 		r := time.Unix(int64(*live.ResetsAtEpoch), 0).UTC().Format(time.RFC3339)
 		p.ResetsAt = &r
+	}
+	if live.OK && src == live.Source {
+		stamp := func(epoch *float64) *string {
+			if epoch == nil {
+				return nil
+			}
+			r := time.Unix(int64(*epoch), 0).UTC().Format(time.RFC3339)
+			return &r
+		}
+		p.FiveHourResetsAt, p.WeeklyResetsAt = stamp(live.FiveHourResetsEpoch), stamp(live.SevenDayResetsEpoch)
 	}
 	if active {
 		if kind != "" {

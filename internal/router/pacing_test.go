@@ -124,3 +124,46 @@ func TestPaceSkipsAnUnknownWindow(t *testing.T) {
 		t.Errorf("a 60-minute window was projected: %+v", pc)
 	}
 }
+
+// A reading that didn't name its window is not projected: the window's
+// length would be a guess, and so would the figure.
+func TestPaceSkipsAWindowTheReadingDidNotName(t *testing.T) {
+	now := time.Unix(1795000000, 0)
+	p := measured(60, "", 3*time.Hour, now)
+	five, week := 60.0, 20.0
+	p.FiveHourUsedPct, p.WeeklyUsedPct = &five, &week
+	if pc := pace(p, now); pc != nil {
+		t.Errorf("an unnamed window was projected: %+v", pc)
+	}
+}
+
+// A reading old enough that the time it projects has passed projects
+// nothing: whether the plan ran dry since isn't known.
+func TestPaceDropsAProjectionAlreadyPast(t *testing.T) {
+	taken := time.Unix(1795000000, 0)
+	p := measured(70, "5h", 3*time.Hour, taken) // 2 h in, 70% used: dry in about 51 minutes
+	p.observed = taken
+	if pc := pace(p, taken.Add(30*time.Minute)); pc == nil || pc.RunsOutAt == nil {
+		t.Fatalf("half an hour on: %+v", pc)
+	}
+	if pc := pace(p, taken.Add(2*time.Hour)); pc != nil {
+		t.Errorf("two hours on, the projection names a time already past: %+v", pc)
+	}
+}
+
+// A Codex figure goes on the 5-hour or the weekly window only when the
+// window's length says so. A window with no length given counts for the
+// main figure and is put on neither.
+func TestCodexFiguresGoOnTheWindowTheirLengthNames(t *testing.T) {
+	now := int64(1795000000)
+	doc := `{"type":"token_count","rate_limits":{"primary":{"used_percent":70,"resets_at":` + itoa64(now+1800) + `},"secondary":{"used_percent":20,"window_minutes":10079,"resets_at":` + itoa64(now+90000) + `}}}`
+	q, ok := parseCodexRateLimits([]byte(doc), now)
+	if !ok || q.UsedPct != 70 || q.Window != "" || q.FiveHourPct != nil || q.SevenDayPct == nil || *q.SevenDayPct != 20 || q.SevenDayResetsEpoch == nil {
+		t.Errorf("%+v %v", q, ok)
+	}
+	for mins, want := range map[float64]string{0: "", 60: "other", 299: "5h", 300: "5h", 10080: "weekly", 43200: "other"} {
+		if got := codexWindow(mins); got != want {
+			t.Errorf("%v minutes: %q, want %q", mins, got, want)
+		}
+	}
+}

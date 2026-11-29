@@ -130,6 +130,10 @@ func poolsList(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	// A status bar runs these every minute or so. They use the sign-in
+	// answers of the last five minutes and don't start every CLI's
+	// status command each time.
+	c.ReuseSignIn = c.ReuseSignIn || line || waybar
 	p, err := c.Probe(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk pools:", err)
@@ -183,6 +187,7 @@ func poolsCheck(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	c.ReuseSignIn = true // a timer runs this; see poolsList
 	p, err := c.Probe(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk pools:", err)
@@ -256,15 +261,18 @@ func probeReadings(p *router.Probe) ([]alerts.Reading, error) {
 }
 
 // tuiAlerts are the limit alerts the TUI hasn't shown yet, as lines for
-// under the composer or the route card. With alerts.desktop on they go to the desktop too.
-func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) []string {
+// under the composer or the route card, and what to call once they are
+// on screen: only then are they recorded as shown. With alerts.desktop
+// on they go to the desktop too.
+func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string, func()) {
 	st, err := c.LoadSettings(c.Cwd)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	now := c.Now()
+	path := alertsPath(c)
 	res := alerts.Evaluate(planReadings(pools, nil), st.Alerts, now, time.Local)
-	fresh, _ := alerts.Fresh(alertsPath(c), alerts.ChannelTUI, res, now)
+	fresh, _ := alerts.Pending(path, alerts.ChannelTUI, res, now)
 	var out []string
 	for _, a := range fresh {
 		out = append(out, a.Text)
@@ -272,7 +280,10 @@ func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) []string 
 	if note := sendDesktop(ctx, c, st.Alerts, res, now); note != "" {
 		out = append(out, note)
 	}
-	return out
+	if len(fresh) == 0 {
+		return out, nil
+	}
+	return out, func() { _ = alerts.Mark(path, alerts.ChannelTUI, fresh, now) }
 }
 
 // alertsPath is where AFK keeps which alerts it has shown.
@@ -284,10 +295,12 @@ func alertsPath(c *core.Core) string {
 var desktopNotify alerts.Notifier = alerts.Desktop
 
 // sendDesktop sends the alerts not yet sent to the desktop, when
-// alerts.desktop is on. It returns something to tell the person, once,
-// when this system has no notifier. An alert is recorded before it is
-// sent, so a notifier that fails drops it instead of trying again every
-// minute; it still shows in AFK and in afk pools check.
+// alerts.desktop is on. It returns something to tell the person, once:
+// that this system has no notifier, or that the notifier is there and
+// failed (under cron or ssh it has no session to show anything in). An
+// alert is recorded before it is sent, so a notifier that fails drops it
+// instead of trying again every minute; it still shows in AFK and in afk
+// pools check.
 func sendDesktop(ctx context.Context, c *core.Core, s config.AlertSettings, res alerts.Result, now time.Time) string {
 	if !s.Desktop {
 		return ""
@@ -297,13 +310,28 @@ func sendDesktop(ctx context.Context, c *core.Core, s config.AlertSettings, res 
 	if err != nil {
 		return ""
 	}
+	var failed error
+	sent := false
 	for _, a := range fresh {
-		if err := desktopNotify(ctx, a); errors.Is(err, alerts.ErrNoNotifier) {
+		switch err := desktopNotify(ctx, a); {
+		case errors.Is(err, alerts.ErrNoNotifier):
 			if alerts.SayNoNotifier(path) {
 				return "alerts.desktop is on, but " + alerts.ErrNoNotifier.Error() + "; alerts still show in AFK and in afk pools check"
 			}
 			return ""
+		case err != nil && failed == nil:
+			failed = err
+		case err == nil:
+			sent = true
 		}
+	}
+	switch {
+	case failed != nil:
+		if alerts.SayNotifierFailed(path) {
+			return fmt.Sprintf("alerts.desktop is on, but the desktop notifier failed (%v), so an alert was not shown there; alerts still show in AFK and in afk pools check", failed)
+		}
+	case sent:
+		alerts.NotifierWorks(path)
 	}
 	return ""
 }

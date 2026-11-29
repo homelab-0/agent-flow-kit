@@ -236,7 +236,7 @@ func TestLineAndWaybar(t *testing.T) {
 	rs := []Reading{
 		{Pool: "anthropic-max", Name: "claude", Window: "weekly", UsedPct: f(62), Resets: t0.Add(30 * time.Hour),
 			Pacing: &engine.Pacing{Window: "weekly", ResetsAt: t0.Add(30 * time.Hour).Format(time.RFC3339), RunsOutAt: &out}},
-		{Pool: "openai-plus", Name: "codex", Window: "5h", UsedPct: f(29), Resets: t0.Add(9 * time.Hour)},
+		{Pool: "openai-plus", Name: "codex", Window: "weekly", UsedPct: f(29), Resets: t0.Add(9 * time.Hour)},
 		{Pool: "xai-grok", Name: "grok"},
 		{Pool: "antigravity-pool", Name: "agy", SignedOut: true},
 	}

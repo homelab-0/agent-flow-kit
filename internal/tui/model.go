@@ -68,8 +68,11 @@ type Options struct {
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
 	CanOpen func() string
 	// Alerts, when set, is asked for the limit alerts to show each time
-	// pool usage is read: the ones not shown here before.
-	Alerts func(*engine.Pools) []string
+	// pool usage is read: the ones not shown here before. shown, when
+	// not nil, is called once those lines are on a screen that draws
+	// them, and never when they aren't (with --yes nothing is drawn), so
+	// an alert nobody saw is still new the next time.
+	Alerts func(*engine.Pools) (lines []string, shown func())
 	// Panel is the control panel's data; nil leaves the tabs out.
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
@@ -132,6 +135,7 @@ type (
 	poolsMsg struct {
 		p      *engine.Pools
 		alerts []string
+		shown  func()
 	}
 	planMsg struct {
 		plan *engine.LaunchPlan
@@ -166,6 +170,7 @@ type Model struct {
 	// alerts are the limit alerts to show under the composer and the
 	// route card: they stay until the next prompt is sent.
 	alerts   []string
+	unshown  []func() // called once the alerts they came with are drawn
 	errText  string
 	nextBest int
 	input    textinput.Model
@@ -261,7 +266,7 @@ func (m *Model) poolsCmd() tea.Cmd {
 		}
 		msg := poolsMsg{p: p}
 		if alerts != nil {
-			msg.alerts = alerts(p)
+			msg.alerts, msg.shown = alerts(p)
 		}
 		return msg
 	}
@@ -326,6 +331,31 @@ func (m *Model) finish(d Decision) tea.Cmd {
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	mod, cmd := m.update(msg)
+	if ack := m.ackAlerts(); ack != nil {
+		return mod, tea.Batch(cmd, ack)
+	}
+	return mod, cmd
+}
+
+// ackAlerts reports the alerts as shown once the screen that follows
+// this update draws them: the composer and the route card do. It is nil
+// while nothing new is on such a screen.
+func (m *Model) ackAlerts() tea.Cmd {
+	if len(m.unshown) == 0 || m.panel != nil || (m.st != sCompose && m.st != sCard) {
+		return nil
+	}
+	fns := m.unshown
+	m.unshown = nil
+	return func() tea.Msg {
+		for _, f := range fns {
+			f()
+		}
+		return nil
+	}
+}
+
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if ws, ok := msg.(tea.WindowSizeMsg); ok {
 		m.height = ws.Height
 		if m.panel != nil {
@@ -374,6 +404,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !slices.Contains(m.alerts, a) {
 				m.alerts = append(m.alerts, a)
 			}
+		}
+		if msg.shown != nil && len(msg.alerts) > 0 {
+			m.unshown = append(m.unshown, msg.shown)
 		}
 		return m, nil
 	case explainMsg:

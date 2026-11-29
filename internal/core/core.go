@@ -60,6 +60,11 @@ type Core struct {
 	acctMemo map[string]accountEntry
 	signMu   sync.Mutex
 	signMemo map[string]signAnswer
+	// ReuseSignIn lets this run use a sign-in answer another run got in
+	// the last five minutes, instead of starting each CLI's status
+	// command again. It is for a command a status bar or a timer runs
+	// every minute.
+	ReuseSignIn bool
 	// NoTerminal says afk's output is not a terminal. A CLI started that
 	// way skips its own "trust this folder?" question, as a one-shot run
 	// does.
@@ -76,21 +81,41 @@ func New() *Core {
 }
 
 // codexLoginMode is how the pool probe learns whether Codex uses the
-// ChatGPT plan or an API key, without opening Codex's auth.json.
-func (c *Core) codexLoginMode() func(ctx context.Context) string {
+// ChatGPT plan or an API key, from Codex's own status command and
+// without opening Codex's auth.json. The answer is kept like a sign-in
+// answer (see signedIn).
+func (c *Core) codexLoginMode(auto bool) func(ctx context.Context) string {
 	if c.CodexLogin != nil {
 		return c.CodexLogin
 	}
 	if !c.Live {
 		return nil
 	}
-	return func(ctx context.Context) string { return harness.CodexLoginMode(ctx, c.Harness) }
+	return func(ctx context.Context) string {
+		a, ok := harness.Lookup("codex")
+		if !ok {
+			return ""
+		}
+		const key = "codex:login"
+		if e, ok := c.keptSignIn(key, a, auto); ok && e.Mode != "" {
+			return e.Mode
+		}
+		mode := harness.CodexLoginMode(ctx, c.Harness)
+		if mode != "" && ctx.Err() == nil {
+			c.keepSignIn(key, a, signInEntry{Mode: mode})
+		}
+		return mode
+	}
 }
 
 // signedIn is how the pool probe asks a CLI's own status command whether
-// it is signed in. An answer is kept for half a minute, so the few probes
-// one afk makes at startup ask each CLI once.
-func (c *Core) signedIn() func(ctx context.Context, h string) (bool, bool) {
+// it is signed in. An answer is kept for half a minute in this process,
+// so the few probes one afk makes at startup ask each CLI once. It is
+// also written down, and read back by a command that is run over and
+// over (ReuseSignIn: the status line and afk pools check) for five
+// minutes, and by every command while discovery.auto is off, until the
+// next scan. An answer the CLI didn't give is never kept.
+func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bool) {
 	if c.SignIn != nil {
 		return c.SignIn
 	}
@@ -108,14 +133,24 @@ func (c *Core) signedIn() func(ctx context.Context, h string) (bool, bool) {
 		if !ok {
 			return false, false
 		}
-		st, known := harness.StatusSignIn(ctx, c.Harness, a, 5*time.Second)
-		if ctx.Err() == nil {
+		memo := func(in, known bool) {
 			c.signMu.Lock()
 			if c.signMemo == nil {
 				c.signMemo = map[string]signAnswer{}
 			}
-			c.signMemo[h] = signAnswer{in: st == harness.AuthOK, known: known, at: time.Now()}
+			c.signMemo[h] = signAnswer{in: in, known: known, at: time.Now()}
 			c.signMu.Unlock()
+		}
+		if e, ok := c.keptSignIn(h, a, auto); ok {
+			memo(e.In, true)
+			return e.In, true
+		}
+		st, known := harness.StatusSignIn(ctx, c.Harness, a, 5*time.Second)
+		if ctx.Err() == nil {
+			memo(st == harness.AuthOK, known)
+			if known {
+				c.keepSignIn(h, a, signInEntry{In: st == harness.AuthOK})
+			}
 		}
 		return st == harness.AuthOK, known
 	}
@@ -309,7 +344,7 @@ func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.P
 	return router.ProbeEnv{
 		Home: c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL,
 		LocalURLs: s.LocalURLs, GPU: gpuName(s.LocalGPU),
-		Installed: installed, Live: c.Live, CodexLoginMode: c.codexLoginMode(), SignedIn: c.signedIn(), Account: c.account(s.VendorUsage, s.AutoDiscover),
+		Installed: installed, Live: c.Live, CodexLoginMode: c.codexLoginMode(s.AutoDiscover), SignedIn: c.signedIn(s.AutoDiscover), Account: c.account(s.VendorUsage, s.AutoDiscover),
 	}
 }
 
