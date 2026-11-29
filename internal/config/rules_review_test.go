@@ -645,7 +645,11 @@ func TestARuleWarningPointsAtItsOwnRule(t *testing.T) {
 // A project file above that is there and can't be read is said, not
 // passed over as if the folder had none.
 func TestAProjectFileThatCannotBeReadIsSaid(t *testing.T) {
-	root := t.TempDir()
+	// The real path: on macOS the temp folder is behind a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	sub := filepath.Join(root, "services", "api")
 	for _, d := range []string{filepath.Join(root, ".git"), sub, filepath.Join(root, ".afk", "config.json")} {
 		// A folder where the file would be: reading it fails for everyone,
