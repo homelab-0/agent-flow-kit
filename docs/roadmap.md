@@ -194,6 +194,8 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 
 **Done when.** Two queued tasks on one plan run one after the other; a queue stops at the reserve and says so; closing and reopening AFK shows the same list; a needs-you run resumes when answered.
 
+**Shipped so far.** `afk bg "<prompt>"`, with `list`, `show`, `stop` and `remove`: each run in a worktree of its own, kept by a supervisor that is started on demand, outlives the terminal and ends when idle. Runs are recorded with `where: "bg"` and fire `run.start` and `run.end`. See [Background runs](guides/background.md). Not yet: `afk queue` and the `limits.plan.*` settings, the Runs view and `ctrl+b`, needs-you runs, and alerts for done and failed runs.
+
 ## Account safety report
 
 `afk safety` shows, for each plan, the patterns vendors are known to look at: the most sessions at once, the hours with traffic, how much ran unattended, and whether a key or a network address exposes the plan to anything but you. Each line links the vendor's own policy page. Lines read "fine" or "worth a look", never "safe": no vendor publishes its thresholds, so AFK can't know them.

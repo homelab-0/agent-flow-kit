@@ -695,3 +695,10 @@ func remove(ctx context.Context, t Tree) error {
 	}
 	return nil
 }
+
+// Adopt marks the worktree as run by this process, for a run made in one
+// process and run in another (afk bg makes it, its supervisor runs it).
+func Adopt(root string, t *Tree) error {
+	t.Running, t.PID = true, os.Getpid()
+	return writeMeta(root, *t)
+}
