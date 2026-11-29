@@ -173,13 +173,22 @@ func (p *projectSkills) exclude(done []skills.Action) error {
 			add = append(add, pat)
 		}
 	}
-	return gitExclude(p.root, add, drop)
+	return gitExclude(p.root, add, drop, true)
 }
 
-// gitExclude adds patterns to the repository's .git/info/exclude, under
-// AFK's mark, and takes others out. Nothing happens outside a git
-// repository.
-func gitExclude(root string, add, drop []string) error {
+// excludeEnd closes AFK's lines there. What is outside the two lines is
+// never AFK's.
+const excludeEnd = "# afk: end"
+
+// gitExclude adds patterns to the repository's .git/info/exclude, between
+// AFK's two lines, and takes others out. Only AFK's own lines are ever
+// taken out: the ones between its mark and its end line. A line with the
+// same text that someone put elsewhere in the file is theirs. Nothing
+// happens outside a git repository.
+//
+// strays says whether the patterns are of a kind AFK 0.5.0 already wrote
+// (skill copies, MCP files); see excludeEdit.
+func gitExclude(root string, add, drop []string, strays bool) error {
 	if len(add) == 0 && len(drop) == 0 {
 		return nil
 	}
@@ -195,43 +204,148 @@ func gitExclude(root string, add, drop []string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	if len(b) == 0 {
-		lines = nil
-	}
-	has := map[string]bool{}
-	for _, l := range lines {
-		has[l] = true
-	}
-	gone := map[string]bool{}
-	for _, d := range drop {
-		gone[d] = true
-	}
-	var keep, fresh []string
-	for _, l := range lines {
-		if !gone[l] {
-			keep = append(keep, l)
-		}
-	}
-	for _, a := range add {
-		if !has[a] {
-			fresh = append(fresh, a)
-			has[a] = true
-		}
-	}
-	if len(fresh) == 0 && len(keep) == len(lines) {
+	text, changed := excludeEdit(string(b), add, drop, strays)
+	if !changed {
 		return nil
-	}
-	if len(fresh) > 0 {
-		if !has[excludeMark] && !has[oldExcludeMark] {
-			keep = append(keep, excludeMark)
-		}
-		keep = append(keep, fresh...)
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return err
 	}
-	return statefile.WriteFile(file, []byte(strings.Join(keep, "\n")+"\n"))
+	return statefile.WriteFile(file, []byte(text))
+}
+
+// excludeEdit is gitExclude's change to the file's text. The file keeps
+// its line ends.
+//
+// A file from before the end line has AFK's lines right under the heading,
+// up to the next blank line or comment. AFK 0.5.0 (the old heading) also
+// wrote every later line of its own at the end of the file, wherever the
+// heading was. Under that heading a later line is AFK's too when it is a
+// skill copy's pattern, or (with strays) exactly a pattern this call is
+// about. 0.5.0 kept no instruction files, so a line about one under its
+// heading is never AFK's, right under it or later, whichever command is
+// the first to change the file: such a line stays the person's own,
+// outside AFK's block. The first change gives the block its end line, and
+// from then on only what is inside is AFK's.
+func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
+	nl := "\n"
+	if strings.Contains(text, "\r\n") {
+		nl = "\r\n"
+	}
+	var lines []string
+	if body := strings.TrimRight(text, "\r\n"); body != "" {
+		for _, l := range strings.Split(body, "\n") {
+			lines = append(lines, strings.TrimRight(l, "\r"))
+		}
+	}
+	head, block, rest := lines, []string(nil), []string(nil)
+	closed, old := false, false
+	for i, l := range lines {
+		if l != excludeMark && l != oldExcludeMark {
+			continue
+		}
+		head, old = lines[:i], l == oldExcludeMark
+		to := i + 1
+		for j := to; j < len(lines); j++ {
+			if lines[j] == excludeEnd {
+				to, closed = j, true
+				break
+			}
+		}
+		if closed {
+			block, rest = lines[i+1:to], lines[to+1:]
+			break
+		}
+		for to < len(lines) && strings.TrimSpace(lines[to]) != "" && !strings.HasPrefix(strings.TrimSpace(lines[to]), "#") {
+			to++
+		}
+		block, rest = lines[i+1:to], lines[to:]
+		break
+	}
+	gone, asked := map[string]bool{}, map[string]bool{}
+	for _, d := range drop {
+		gone[d], asked[d] = true, true
+	}
+	for _, a := range add {
+		asked[a] = true
+	}
+	has := map[string]bool{}
+	var own, after []string
+	changed := false
+	take := func(l string) {
+		if gone[l] {
+			changed = true
+			return
+		}
+		own = append(own, l)
+		has[l] = true
+	}
+	// yours are lines under the 0.5.0 heading that 0.5.0 can't have
+	// written: they go below the block, where they are nobody's but the
+	// person's.
+	var yours []string
+	for _, l := range block {
+		if old && !closed && instructionPattern(l) {
+			yours = append(yours, l)
+			continue
+		}
+		take(l)
+	}
+	for _, l := range rest {
+		if old && !closed && (skillCopyPattern(l) || (strays && asked[l])) {
+			take(l)
+			continue
+		}
+		after = append(after, l)
+	}
+	for _, a := range add {
+		if !has[a] {
+			own = append(own, a)
+			has[a] = true
+			changed = true
+		}
+	}
+	if !changed {
+		return text, false
+	}
+	out := append([]string{}, head...)
+	if len(own) > 0 {
+		out = append(append(append(out, excludeMark), own...), excludeEnd)
+	}
+	out = append(append(out, yours...), after...)
+	if len(out) == 0 {
+		return "", true
+	}
+	return strings.Join(out, nl) + nl, true
+}
+
+// instructionPattern reports whether a line of the exclude file is the
+// pattern AFK writes for an instructions file it made for a CLI:
+// "/CLAUDE.md", "/GEMINI.md".
+func instructionPattern(line string) bool {
+	for _, a := range harness.All() {
+		if w := a.Manifest.Instructions.Writes; w != "" && line == "/"+w {
+			return true
+		}
+	}
+	return false
+}
+
+// skillCopyPattern reports whether a line of the exclude file is the
+// pattern AFK writes for a skill it copied: "/<a CLI's project skills
+// folder>/<name>/".
+func skillCopyPattern(line string) bool {
+	for _, a := range harness.All() {
+		d := a.Manifest.Skills.ProjectDir
+		if d == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "/"+d+"/")
+		if name, isDir := strings.CutSuffix(rest, "/"); ok && isDir && name != "" && !strings.ContainsAny(name, "/*?[") {
+			return true
+		}
+	}
+	return false
 }
 
 // noteUndecided says which project skills still wait for a scope.
