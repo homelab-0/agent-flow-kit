@@ -369,7 +369,7 @@ func TestAPinnedModelSaysWhereTheNextTaskGoes(t *testing.T) {
 // A long shell command is shown in full in the transcript, wrapped under
 // its first line, and no line reaches the terminal's last column.
 func TestLongStepWrapsInTheTranscript(t *testing.T) {
-	cmd := `/usr/bin/bash -lc "rg -n -i 'hindsight' /home/user/.codex/config.toml /home/user/.mcp.json /home/user/.config/mcp.json"`
+	cmd := `/usr/bin/bash -lc "rg -n -i 'context7' /home/me/.codex/config.toml /home/me/.mcp.json /home/me/.config/mcp.json"`
 	var log session.Log
 	log.Add(session.Event{Kind: session.Tool, Step: &session.Step{Name: "shell", Detail: cmd, Status: session.StepDone}})
 	th := NewTheme(true)
