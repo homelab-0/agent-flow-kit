@@ -430,10 +430,12 @@ func TestComposerShowsNewLimitAlerts(t *testing.T) {
 	if !ok || asked != 1 || len(msg.alerts) != 1 {
 		t.Fatalf("pools message %+v, asked %d", msg, asked)
 	}
-	// The composer draws them, so they are reported as shown.
-	if _, cmd := m.Update(msg); cmd == nil {
-		t.Fatal("the composer drew the alert and didn't say so")
-	} else if cmd(); shown != 1 {
+	// The composer draws them, so they are reported as shown, once
+	// they have been on screen for a moment.
+	if _, cmd := m.Update(msg); cmd == nil || shown != 0 {
+		t.Fatalf("the composer drew the alert and waits for nothing (shown %d)", shown)
+	}
+	if settle(m); shown != 1 {
 		t.Fatalf("shown %d times", shown)
 	}
 	m.Update(msg) // the same alert twice is one line
@@ -495,9 +497,12 @@ func TestYesNeverUsesUpAnAlert(t *testing.T) {
 	if m2.st != sCard || len(m2.unshown) != 1 {
 		t.Fatalf("state %v, %d unreported", m2.st, len(m2.unshown))
 	}
-	ack := m2.ackAlerts()
+	if m2.ackAlerts() == nil || shown != 0 {
+		t.Fatalf("the route card draws the alert, and nothing waits to report it (shown %d)", shown)
+	}
+	ack := m2.alertsDrawn(alertsDrawnMsg{m2.ackGen})
 	if ack == nil {
-		t.Fatal("the route card draws the alert, and nothing reports it")
+		t.Fatal("the route card drew the alert, and nothing reports it")
 	}
 	ack()
 	if shown != 1 || len(m2.unshown) != 0 || m2.ackAlerts() != nil {

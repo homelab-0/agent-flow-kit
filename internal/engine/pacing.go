@@ -46,7 +46,9 @@ func PaceText(pc *Pacing, now time.Time, loc *time.Location) string {
 	case pc.UnusedAtResetPct != nil:
 		return fmt.Sprintf("%s window %s with ~%.0f%% unused at this rate", pc.Window, in, *pc.UnusedAtResetPct)
 	case pc.RunsOutAt != nil:
-		if t, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err == nil {
+		// Only a time still ahead is named: a card left open past it
+		// would otherwise say "runs out 12:30" at 12:40.
+		if t, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err == nil && t.After(now) {
 			when := t.In(loc).Format("15:04")
 			if t.Sub(now) > 20*time.Hour {
 				when = t.In(loc).Format("Mon 15:04")
@@ -54,7 +56,7 @@ func PaceText(pc *Pacing, now time.Time, loc *time.Location) string {
 			return fmt.Sprintf("%s window runs out %s at this rate, before it %s", pc.Window, when, in)
 		}
 	}
-	if pc.RunsOut {
+	if pc.RunsOut || pc.RunsOutAt != nil {
 		// Projected to run out, from a reading old enough that the time
 		// has passed: no time is named.
 		return fmt.Sprintf("%s window was heading to run out before it %s (by a reading too old to say when)", pc.Window, in)

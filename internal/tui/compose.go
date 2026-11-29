@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -338,9 +339,8 @@ func (m *Model) composeLines() []line {
 	}
 	hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
 	out = append(out, hint)
-	for _, a := range m.alerts {
-		out = append(out, t.alertRows(a, "  ", w)...)
-	}
+	rows, _ := m.alertLines(composeAlertIndent)
+	out = append(out, rows...)
 	if m.notice != "" {
 		out = append(out, fitLine(line{sg(t.Warn, "  "+m.notice)}, w))
 	}
@@ -472,14 +472,66 @@ func (m *Model) runUpdate(what string) tea.Cmd {
 }
 
 // alertRows is one alert on as many rows as it needs. An alert is
-// recorded as shown once it is drawn, so it is never cut to one row.
+// recorded as shown once it is drawn, so nothing of it is cut: not at
+// the end of a row, and not in the middle of a word wider than one (the
+// path of a notifier that failed).
 func (t Theme) alertRows(a, indent string, w int) []line {
 	var out []line
 	lead := indent + "▲ "
-	for _, part := range wrap(a, max(w-ansi.StringWidth(lead), 8)) {
+	for _, part := range wrapAll(a, w-ansi.StringWidth(lead)) {
 		// Never wider than the terminal, however narrow it is.
 		out = append(out, fitLine(line{sg(t.Warn, lead+part)}, w))
 		lead = indent + "  "
 	}
 	return out
+}
+
+// alertLines is the alerts as the composer or the route card draws them,
+// and how many of them that is. A frame taller than the window loses its
+// top rows, so only as many alerts are drawn as the window has rows for,
+// from the first; a last row says how many are left. Those stay new.
+func (m *Model) alertLines(indent string) (rows []line, drawn int) {
+	t, w := m.theme, m.width
+	if len(m.alerts) == 0 || w <= ansi.StringWidth(indent+"▲ ") {
+		return nil, 0
+	}
+	var per [][]line
+	total := 0
+	for _, a := range m.alerts {
+		r := t.alertRows(a, indent, w)
+		per, total = append(per, r), total+len(r)
+	}
+	room := m.height
+	if m.notice != "" {
+		room--
+	}
+	if m.height <= 0 || total <= room {
+		for _, r := range per {
+			rows = append(rows, r...)
+		}
+		return rows, len(per)
+	}
+	// The rows that say how many are left out, which need room too.
+	more := func(left int) []line {
+		text := fmt.Sprintf("%d more alerts: a taller window shows them", left)
+		if left == 1 {
+			text = "1 more alert: a taller window shows it"
+		}
+		return t.alertRows(text, indent, w)
+	}
+	for drawn < len(per) {
+		need := len(rows) + len(per[drawn])
+		if left := len(per) - drawn - 1; left > 0 {
+			need += len(more(left))
+		}
+		if need > room {
+			break
+		}
+		rows = append(rows, per[drawn]...)
+		drawn++
+	}
+	if tail := more(len(per) - drawn); len(rows)+len(tail) <= room {
+		rows = append(rows, tail...)
+	}
+	return rows, drawn
 }

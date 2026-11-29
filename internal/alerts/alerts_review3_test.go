@@ -32,8 +32,8 @@ func TestAnEarlierResetIsRaisedOnceNotEveryMinute(t *testing.T) {
 				raised++
 			}
 		}
-		if raised > 1 {
-			t.Errorf("%s: the same alert for the same window was raised %d times in 30 minutes, want at most once", ch, raised)
+		if raised != 1 {
+			t.Errorf("%s: the alert for the window that resets sooner was raised %d times in 30 minutes, want once", ch, raised)
 		}
 	}
 }
@@ -62,8 +62,8 @@ func TestAMarkForAnEarlierResetIsWritten(t *testing.T) {
 			}
 		}
 	}
-	if raised > 1 {
-		t.Errorf("drawn and marked %d times in 5 minutes, want at most once", raised)
+	if raised != 1 {
+		t.Errorf("drawn and marked %d times in 5 minutes, want once", raised)
 	}
 }
 

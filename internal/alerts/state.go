@@ -197,6 +197,11 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 	var out []Alert
 	ch := st.Fired[channel]
 	for _, a := range res.Active {
+		if t, err := time.Parse(time.RFC3339, a.Resets); err == nil && !t.After(now) {
+			// Worked out a while ago, and its window has ended since:
+			// there is nothing left to tell.
+			continue
+		}
 		if f, ok := ch[a.key()]; ok && f.shown(a) {
 			continue
 		}
@@ -208,13 +213,21 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 // shown reports whether the record says an alert was shown for its
 // window, at its threshold or a higher one.
 func (f fired) shown(a Alert) bool {
-	if f.covers(a) {
-		return a.Threshold <= f.Threshold
-	}
-	for _, o := range f.Also {
-		if o.covers(a) {
-			return a.Threshold <= o.Threshold
+	for _, o := range append([]fired{f}, f.Also...) {
+		if !o.covers(a) {
+			continue
 		}
+		if a.Threshold <= o.Threshold {
+			return true
+		}
+		if a.Resets == "" {
+			// A figure with no reset names no window: the first record
+			// that could be its window's decides.
+			return false
+		}
+		// A reported reset can bring two records onto one window (each
+		// follows what is said now). The alert was shown when either
+		// holds it.
 	}
 	return false
 }
@@ -228,6 +241,11 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			// Asked for a while ago and only shown now, after its
 			// window ended. There is nothing left to hold it back for,
 			// and the record of the window that began since stays.
+			continue
+		}
+		if l := engine.WindowLength(a.Window); a.Resets == "" && l > 0 && !a.read.IsZero() && now.Sub(a.read) >= l {
+			// The same for a figure with no reset: a window's length
+			// after it was read, its window is taken to be over.
 			continue
 		}
 		ch := st.Fired[channel]
@@ -244,6 +262,11 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			was.Also = nil
 			if was.covers(a) {
 				f.Threshold = max(f.Threshold, was.Threshold)
+				// A figure that leaves the reset out says nothing against
+				// the one the record knows: the window still ends then.
+				if a.Resets == "" && was.running(now) {
+					f.Resets, f.Read = was.Resets, ""
+				}
 				// A figure with no reset, read inside the span the
 				// record stands for: the span stays where it began.
 				if first, err := time.Parse(time.RFC3339, was.Read); err == nil && f.Read != "" && was.Resets == "" {
@@ -294,6 +317,16 @@ func (f fired) covers(a Alert) bool {
 		// made earlier than that is of a window that is over.
 		l := engine.WindowLength(a.Window)
 		at, err := time.Parse(time.RFC3339, f.At)
+		// Nor is a reset that had passed when the record's figure was
+		// read the reset of the record's window: it is an old answer,
+		// looked at late.
+		seen := at
+		if r, rerr := time.Parse(time.RFC3339, f.Read); rerr == nil {
+			seen = r
+		}
+		if err == nil && !is.After(seen) {
+			return false
+		}
 		return l == 0 || (err == nil && at.After(is.Add(-l)))
 	}
 	// The alert comes without a reset: a record still there is of the

@@ -623,7 +623,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Resets, row.ResetsWindow = t, p.Window
 			}
 		}
-		row.Pace, row.Leans = paceText(p.Pacing)
+		row.Pace, row.Leans = paceText(p.Pacing, v.Updated)
 		row.RunsToday = runsToday[h]
 		v.Plans = append(v.Plans, row)
 	}
@@ -1723,16 +1723,17 @@ func balanceText(b string) string {
 
 // paceText says where a plan's window is heading at the rate so far, and
 // whether route.pacing leans toward it. "" when AFK has no measured pace.
-func paceText(pc *router.Pacing) (string, bool) {
+func paceText(pc *router.Pacing, now time.Time) (string, bool) {
 	if pc == nil {
 		return "", false
 	}
 	switch {
 	case pc.RunsOutAt != nil:
-		if t, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err == nil {
+		// Only a time still ahead is named.
+		if t, err := time.Parse(time.RFC3339, *pc.RunsOutAt); err == nil && t.After(now) {
 			return "may run out " + t.Local().Format("Mon 15:04") + ", before the reset", false
 		}
-		return "may run out before the reset", false
+		return "was heading to run out before the reset", false
 	case pc.RunsOut:
 		// Projected by a reading old enough that the time has passed.
 		return "was heading to run out before the reset", false

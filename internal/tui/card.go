@@ -585,7 +585,7 @@ func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line,
 		effect = sg(t.Dim, "no change to the score")
 	}
 	out := []line{row("pacing", effect, sg(t.Dim, "   at the rate so far"))}
-	for _, l := range wrap(text, max(room, 20)) {
+	for _, l := range wrapAll(text, max(room, 8)) {
 		out = append(out, row("", sg(t.Dim, l)))
 	}
 	return out

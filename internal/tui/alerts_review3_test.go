@@ -24,7 +24,7 @@ func TestTheWhyPanelShowsTheWholePacingLine(t *testing.T) {
 	r.Pacing = &engine.Pacing{Window: "weekly", ResetsAt: "2026-11-28T16:00:00Z", ElapsedPct: 70, RunsOut: true, Adjustment: -4}
 	r.PacingAdjustment = &adj
 	c.Rows[c.Sel] = r
-	for _, width := range []int{80, 120, 200} {
+	for _, width := range []int{30, 40, 80, 120, 200} {
 		out := strings.Join(plainLines(join(NewTheme(true).WhyLines(c, width))), "\n")
 		// The line takes more than one row: read the rows as one text.
 		text := strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ")
@@ -49,10 +49,8 @@ func TestTheNotifierLineIsDrawnWhole(t *testing.T) {
 	m.Init()
 	m.Update(tea.WindowSizeMsg{Width: 200, Height: 50})
 	m.Update(previewMsg{f.ex})
-	_, cmd := m.Update(m.poolsCmd()())
-	if cmd != nil {
-		cmd()
-	}
+	m.Update(m.poolsCmd()())
+	settle(m)
 	view := ansi.Strip(m.View().Content)
 	if shown != 1 {
 		t.Fatalf("the line was recorded as said %d times, want 1", shown)

@@ -24,7 +24,11 @@ func TestComposerAlertRowsFitANarrowTerminal(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 		m.Update(previewMsg{f.ex})
 		m.Update(m.poolsCmd()())
-		for _, l := range strings.Split(ansi.Strip(m.Render()), "\n") {
+		out := ansi.Strip(m.Render())
+		if !strings.Contains(out, "▲") {
+			t.Fatalf("width %d: no alert row drawn:\n%s", width, out)
+		}
+		for _, l := range strings.Split(out, "\n") {
 			if !strings.Contains(l, "▲") && !strings.HasPrefix(l, "    ") {
 				continue
 			}

@@ -540,7 +540,7 @@ func (c *Core) In(dir string) *Core {
 	return &Core{
 		Home: c.Home, Getenv: c.Getenv, Harness: c.Harness, Cwd: dir, Live: c.Live, Now: c.Now,
 		Installed: c.Installed, Environ: c.Environ, CodexLogin: c.CodexLogin, SignIn: c.SignIn,
-		Accounts: c.Accounts, NoTerminal: c.NoTerminal, Headless: c.Headless,
+		Accounts: c.Accounts, NoTerminal: c.NoTerminal, Headless: c.Headless, ReuseSignIn: c.ReuseSignIn,
 	}
 }
 

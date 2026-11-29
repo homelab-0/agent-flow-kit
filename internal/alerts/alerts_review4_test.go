@@ -111,7 +111,15 @@ func TestRandomWindowsToldOnceAndNeverLost(t *testing.T) {
 			now = now.Add(time.Duration(1+rng.Intn(25)) * time.Minute)
 			r, g, k := w.reading(now)
 			res := Evaluate([]Reading{r}, defaults, now, time.UTC)
-			thr := simActive(res)
+			// What the reading itself calls for: its threshold while the
+			// reset it reports is ahead, nothing once that has passed.
+			thr := 0
+			if r.Resets.After(now) {
+				thr = simThreshold(*r.UsedPct)
+			}
+			if got := simActive(res); got != thr {
+				t.Fatalf("seed %d step %d: a reading at %v%% that resets %s is raised at %d%%, want %d%%", seed, step, *r.UsedPct, r.Resets.Sub(now), got, thr)
+			}
 			for _, ch := range []string{ChannelCheck, ChannelDesktop, ChannelTUI} {
 				if ch == ChannelDesktop && rng.Intn(3) == 0 {
 					continue // not every look goes to the desktop
@@ -184,7 +192,7 @@ func TestAFigureReadInsideTheHeldSpanIsNotToldAgain(t *testing.T) {
 }
 
 // AFK's TUI as it really calls: Pending when it starts, Mark once the
-// line is drawn, with the time it asked at (cmd/afk tuiAlerts). Several
+// line is drawn, with the time it is drawn at (cmd/afk tuiAlerts). Several
 // AFKs are open, each drawing some steps after it asked. Resets are
 // always reported. A window's alert that one AFK had drawn before another
 // asked is not drawn by that other one.
@@ -216,7 +224,7 @@ func TestRandomTUIsThatDrawLate(t *testing.T) {
 					rest = append(rest, s)
 					continue
 				}
-				if err := Mark(path, ChannelTUI, s.got, s.asked); err != nil {
+				if err := Mark(path, ChannelTUI, s.got, now); err != nil {
 					t.Fatal(err)
 				}
 				for _, a := range s.got {
@@ -252,14 +260,10 @@ func TestRandomTUIsThatDrawLate(t *testing.T) {
 			if len(used) > 0 {
 				open = append(open, session{asked: now, got: used, key: id{g, k}, draw: step + rng.Intn(30)})
 			} else if th := simActive(res); th > drawn[id{g, k}] {
-				// Not pending though it holds: some AFK must have it.
-				held := false
-				for _, s := range open {
-					held = held || s.key == id{g, k}
-				}
-				if !held {
-					t.Fatalf("seed %d step %d: group %d window %d at %d%% is neither drawn nor pending", seed, step, g, k, th)
-				}
+				// It holds and no AFK has drawn it. One that asked and
+				// hasn't drawn yet has recorded nothing, so it is still
+				// pending for this one.
+				t.Fatalf("seed %d step %d: group %d window %d at %d%% is neither drawn nor pending", seed, step, g, k, th)
 			}
 		}
 	}
