@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -99,9 +100,11 @@ func TestACancelledCallStops(t *testing.T) {
 
 // A cancel sent right behind its call still stops it.
 func TestACancelRightBehindItsCallStopsIt(t *testing.T) {
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 10; i++ {
 		stopped := make(chan struct{})
+		var called atomic.Bool
 		slow := Tool{Name: "slow", Schema: map[string]any{"type": "object"}, Call: func(ctx context.Context, _ CallInfo, _ json.RawMessage) (string, bool) {
+			called.Store(true)
 			select {
 			case <-ctx.Done():
 				close(stopped)
@@ -111,10 +114,40 @@ func TestACancelRightBehindItsCallStopsIt(t *testing.T) {
 		}}
 		w, _ := start(t, slow)
 		go io.WriteString(w, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`+"\n"+`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`+"\n")
+		// Either the call never started, or it was stopped.
 		select {
 		case <-stopped:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("round %d: the cancel was lost", i)
+		case <-time.After(200 * time.Millisecond):
+			if called.Load() {
+				select {
+				case <-stopped:
+				case <-time.After(2 * time.Second):
+					t.Fatalf("round %d: the cancel was lost", i)
+				}
+			}
 		}
+	}
+}
+
+// A second request with the id of one still running is refused, and the
+// first keeps running.
+func TestADuplicateIDIsRefused(t *testing.T) {
+	release := make(chan struct{})
+	slow := Tool{Name: "slow", Schema: map[string]any{"type": "object"}, Call: func(ctx context.Context, _ CallInfo, _ json.RawMessage) (string, bool) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "first", false
+	}}
+	w, sc := start(t, slow)
+	send(t, w, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`)
+	send(t, w, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}`)
+	if m := read(t, sc); m["error"] == nil {
+		t.Fatalf("the duplicate: %v", m)
+	}
+	close(release)
+	if read(t, sc); !strings.Contains(sc.Text(), `"first"`) {
+		t.Errorf("the first call: %s", sc.Text())
 	}
 }

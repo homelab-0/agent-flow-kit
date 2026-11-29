@@ -35,7 +35,8 @@ The model in your CLI sees only what it passes to the tool, so `run` and `second
 - `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only. A CLI that runs several makers' models (OpenCode, pi, Cursor, Copilot) can't ask for one, since AFK can't tell whose model is asking.
 - An `afk mcp serve` inside a run another `afk mcp serve` started refuses `run` and `second_opinion`, so CLIs can't hand a task back and forth through it. Each CLI a run starts is told so in its environment. Codex keeps most variables from its MCP servers, so AFK also looks at the processes above it: if one of them is `afk mcp serve`, it refuses. This guard is for `afk mcp serve` only. A run in `edits`, `auto` or `yolo` can still start a CLI from its shell, as any command can.
 - A call that came through [`afk serve`](serve.md) is refused by every tool, found the same two ways. Whoever called `afk serve` isn't you, and through `afk mcp serve` they could reach your plans whatever `serve.plan_runs` says.
-- When AFK can't read the processes above it, `run` and `second_opinion` refuse rather than risk it. Windows gives a process's name but not its command line, so there, inside any `afk` (its own TUI included), they refuse as well.
+- AFK reads the processes above it from `/proc` on Linux and with `ps` on macOS. When it can't read them, `run` and `second_opinion` refuse rather than risk it; `route` and `usage` still answer, since they run nothing. Windows gives a process's name but not its command line, so there, inside any `afk` (its own TUI included), `run` and `second_opinion` refuse as well.
+- A CLI that starts its MCP servers from a background service, or in a sandbox with processes of its own, hides the processes above, and then only the environment can tell. Don't register `afk mcp serve` in such a CLI on a machine that runs `afk serve` for others.
 
 ## Limits, set where you register it
 
@@ -56,4 +57,4 @@ claude mcp add afk -- afk mcp serve --mode read-only --per-minute 5
 
 Runs use your CLIs' own sign-ins: it is you, asking from one of your CLIs on this machine, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules, `route.allow_metered` and the trust list for `yolo`. Runs are recorded like `afk -p` runs, with where `mcp` ([afk runs](runs.md)).
 
-The limits count per server. Each CLI session starts its own `afk mcp serve`, so two sessions open at once get the limits twice over. The per-day count starts from the runs recorded in the last 24 hours, so it holds across restarts. A call AFK refuses before it runs, such as one naming a CLI it doesn't know, uses none of them.
+The limits count per server. Each CLI session starts its own `afk mcp serve`, so two sessions open at once get the limits twice over. The per-day count starts from the runs recorded in the last 24 hours, so it holds across restarts. A call that never reaches a CLI, such as one naming a CLI it doesn't know or a model that CLI doesn't list, uses none of them.

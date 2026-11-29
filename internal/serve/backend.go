@@ -276,6 +276,9 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		defer os.RemoveAll(d)
 		dir = d
 	} else if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		if b.where() == "mcp" {
+			return failure(500, KindUpstream, "the folder afk mcp serve runs in (%s) is not there any more; register it again with --dir", dir)
+		}
 		return failure(500, KindUpstream, "this key's folder is not there any more; set it again in AFK")
 	}
 
@@ -318,7 +321,11 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 			// folder itself, as it did before worktrees.
 		case errors.Is(err, worktree.ErrNotCommitted):
 			unreserve()
-			return failure(409, KindInvalid, "this key's folder isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK")
+			who := "this key's folder"
+			if b.where() == "mcp" {
+				who = "the folder afk mcp serve runs in"
+			}
+			return failure(409, KindInvalid, "%s isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK", who)
 		default:
 			unreserve()
 			return failure(500, KindUpstream, "no worktree for the run: %v", err)

@@ -21,6 +21,9 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
+// rigAncestors is what the rig's server sees above it (a test may set it).
+var rigAncestors = func() ([]afkAncestor, error) { return nil, nil }
+
 type mcpRig struct {
 	t    *testing.T
 	home string
@@ -83,7 +86,7 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 	if f.mode == "" {
 		f.mode, f.dir = "read-only", t.TempDir()
 	}
-	s := newMCPServer(c, f, r.runs, "", nestedRun(os.Getenv, func() ([]afkAncestor, error) { return nil, nil }))
+	s := newMCPServer(c, f, r.runs, "", nestedRun(os.Getenv, rigAncestors))
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	r.in = inW
@@ -281,16 +284,16 @@ func TestNestedRunSeenFromAnAncestor(t *testing.T) {
 	up := func(a ...afkAncestor) func() ([]afkAncestor, error) {
 		return func() ([]afkAncestor, error) { return a, nil }
 	}
-	if why := nestedRun(none, up()); why != "" {
-		t.Fatalf("nested with no afk above: %s", why)
+	if g := nestedRun(none, up()); g.kind != guardNone {
+		t.Fatalf("nested with no afk above: %s", g.why)
 	}
-	if why := nestedRun(none, up(ancestorServe)); !strings.Contains(why, "afk serve") {
-		t.Errorf("under afk serve: %q", why)
+	if g := nestedRun(none, up(ancestorServe)); g.kind != guardServed {
+		t.Errorf("under afk serve: %+v", g)
 	}
-	if why := nestedRun(none, up(ancestorMCPServe)); !strings.Contains(why, "loop") {
-		t.Errorf("under afk mcp serve: %q", why)
+	if g := nestedRun(none, up(ancestorMCPServe)); g.kind != guardNested {
+		t.Errorf("under afk mcp serve: %+v", g)
 	}
-	if why := nestedRun(none, func() ([]afkAncestor, error) { return nil, errors.New("no ps") }); why == "" {
+	if g := nestedRun(none, func() ([]afkAncestor, error) { return nil, errors.New("no ps") }); g.kind != guardUnknown {
 		t.Error("unreadable processes let runs through")
 	}
 	served := func(k string) string {
@@ -299,8 +302,8 @@ func TestNestedRunSeenFromAnAncestor(t *testing.T) {
 		}
 		return ""
 	}
-	if why := nestedRun(served, up()); !strings.Contains(why, "afk serve") {
-		t.Errorf("with %s: %q", mcpServedEnv, why)
+	if g := nestedRun(served, up()); g.kind != guardServed {
+		t.Errorf("with %s: %+v", mcpServedEnv, g)
 	}
 }
 
@@ -314,6 +317,11 @@ func TestClassifyAFK(t *testing.T) {
 		"afk mcp sync":          0,
 		"claude -p afk serve":   0,
 		"/usr/bin/zsh":          0,
+		"/Users/j/Library/Application Support/afk/bin/afk serve --listen x": ancestorServe,
+		"/home/john smith/.local/bin/afk mcp serve":                         ancestorMCPServe,
+		"node /home/john smith/lib/afk/bin/afk mcp serve":                   ancestorMCPServe,
+		"codex exec -p /tmp/afk serve":                                      0,
+		"sh -c afk serve":                                                   0,
 	} {
 		got, _ := classifyAFK(args, "")
 		if got != want {
@@ -367,5 +375,45 @@ func TestMCPServeSecondOpinionFromAManyVendorCLIIsRefused(t *testing.T) {
 	r := newMCPRig(t, "opencode", mcpServeFlags{})
 	if text, isErr := r.tool("second_opinion", map[string]any{"question": "q", "answer": "a"}); !isErr || !strings.Contains(text, "more than one maker") {
 		t.Errorf("%v %s", isErr, text)
+	}
+}
+
+func TestClassifyArgv(t *testing.T) {
+	for argv, want := range map[string]afkAncestor{
+		"/home/john smith/bin/afk|serve": ancestorServe,
+		"afk|mcp|serve|--from|codex":     ancestorMCPServe,
+		"node|/x/afk|mcp|serve":          ancestorMCPServe,
+		"claude|-p|afk serve":            0,
+		"afk|-p|serve":                   0,
+	} {
+		if got, _ := classifyArgv(strings.Split(argv, "|"), ""); got != want {
+			t.Errorf("%q: %v, want %v", argv, got, want)
+		}
+	}
+}
+
+// When AFK can't see the processes above it, it hands no work on, but
+// route and usage still answer: they run nothing.
+func TestMCPServeUnknownAncestryRefusesOnlyRuns(t *testing.T) {
+	old := rigAncestors
+	rigAncestors = func() ([]afkAncestor, error) { return nil, errors.New("no ps") }
+	defer func() { rigAncestors = old }()
+	r := newMCPRig(t, "claude-code", mcpServeFlags{})
+	if _, isErr := r.tool("run", map[string]any{"prompt": "x"}); !isErr {
+		t.Error("run went ahead")
+	}
+	if text, isErr := r.tool("route", map[string]any{"prompt": "x"}); isErr {
+		t.Errorf("route refused: %s", text)
+	}
+}
+
+// A call that never reaches a CLI gives its limit back.
+func TestMCPServeACallThatNeverRanGivesItsLimitBack(t *testing.T) {
+	r := newMCPRig(t, "claude-code", mcpServeFlags{mode: "read-only", dir: t.TempDir(), limits: apikey.Limits{PerMinute: 1}})
+	if _, isErr := r.tool("run", map[string]any{"prompt": "x", "cli": "grok", "model": "grok-9"}); !isErr {
+		t.Fatal("a model grok doesn't list ran")
+	}
+	if text, isErr := r.tool("run", map[string]any{"prompt": "x"}); isErr {
+		t.Errorf("the refused call used the limit: %s", text)
 	}
 }

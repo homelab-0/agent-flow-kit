@@ -138,19 +138,23 @@ loop:
 			cctx, ccancel := context.WithCancel(ctx)
 			key := string(m.ID)
 			s.mu.Lock()
-			if old := s.calls[key]; old != nil {
-				old()
+			_, busy := s.calls[key]
+			if !busy {
+				s.calls[key] = ccancel
 			}
-			s.calls[key] = ccancel
 			s.mu.Unlock()
+			if busy {
+				// JSON-RPC ids are unique among requests in flight.
+				ccancel()
+				s.fail(m.ID, codeInvalidRequest, "a request with this id is still running")
+				continue
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer func() {
 					s.mu.Lock()
-					if s.calls[key] != nil {
-						delete(s.calls, key)
-					}
+					delete(s.calls, key)
 					s.mu.Unlock()
 					ccancel()
 				}()
@@ -323,6 +327,10 @@ func (s *Server) call(ctx context.Context, m request) {
 			s.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
 				"params": map[string]any{"progressToken": tok, "progress": at, "message": msg}})
 		}
+	}
+	if ctx.Err() != nil {
+		// Cancelled before it started: nothing runs, and no answer.
+		return
 	}
 	text, isErr := tool.Call(ctx, info, p.Arguments)
 	if ctx.Err() != nil && isErr {

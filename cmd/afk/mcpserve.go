@@ -204,7 +204,7 @@ type mcpServer struct {
 	key     apikey.Key
 	limiter *apikey.Limiter
 	from    string
-	nested  string // why this server hands no work on, when it is inside a run
+	guard   runGuard // whether this server may hand work on, and why not
 }
 
 func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
@@ -226,6 +226,9 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	s := newMCPServer(c, f, runs, worktree.Root(home, os.Getenv), nestedRun(os.Getenv, afkAncestors))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The first signal stops the server and lets runs settle; the next
+	// one ends the process as usual.
+	go func() { <-ctx.Done(); stop() }()
 	srv := s.server()
 	srv.Log = func(format string, a ...any) { fmt.Fprintf(stderr, "afk mcp serve: "+format+"\n", a...) }
 	if err := srv.Run(ctx, os.Stdin, stdout); err != nil {
@@ -235,7 +238,7 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, nested string) *mcpServer {
+func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, guard runGuard) *mcpServer {
 	s := &mcpServer{
 		c:       c,
 		key:     apikey.Key{Name: mcpServeKey, Kind: apikey.KindRouter, Limits: f.limits, Dir: f.dir, Mode: f.mode},
@@ -246,7 +249,7 @@ func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, nest
 		s.key.Dir, s.key.Mode = "", ""
 	}
 	serve.SeedLimiterFrom(s.limiter, runsDir, time.Now(), "mcp")
-	s.nested = nested
+	s.guard = guard
 	base := c.Environ
 	c.Environ = func() []string {
 		env := os.Environ()
@@ -335,11 +338,11 @@ func (s *mcpServer) flags(task, asker string) engine.RouteFlags {
 
 // servedRun says this server is inside a call that came through afk
 // serve: it answers nothing then, not even what your plans look like.
-func (s *mcpServer) servedRun() bool { return strings.Contains(s.nested, "afk serve") }
+func (s *mcpServer) servedRun() bool { return s.guard.kind == guardServed }
 
 func (s *mcpServer) route(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
 	if s.servedRun() {
-		return s.nested, true
+		return s.guard.why, true
 	}
 	a, bad := readArgs(raw)
 	if bad != "" {
@@ -375,7 +378,7 @@ func (s *mcpServer) dirOrHome() string {
 
 func (s *mcpServer) usage(ctx context.Context, _ mcpserve.CallInfo, _ json.RawMessage) (string, bool) {
 	if s.servedRun() {
-		return s.nested, true
+		return s.guard.why, true
 	}
 	p, err := s.c.Probe(ctx)
 	if err != nil {
@@ -391,8 +394,8 @@ func (s *mcpServer) usage(ctx context.Context, _ mcpserve.CallInfo, _ json.RawMe
 // begin is the start of a run: refused inside a run AFK started, and
 // counted against the limits.
 func (s *mcpServer) begin() (func(), string) {
-	if s.nested != "" {
-		return nil, s.nested
+	if s.guard.kind != guardNone {
+		return nil, s.guard.why
 	}
 	release, denied := s.limiter.Acquire(s.key)
 	if denied != nil {
@@ -403,6 +406,14 @@ func (s *mcpServer) begin() (func(), string) {
 		return nil, msg + ". The limits are set where the server is registered (afk mcp serve --help)"
 	}
 	return release, ""
+}
+
+// refund gives back the limit a call took when it never reached a CLI:
+// nothing ran, so nothing counts.
+func (s *mcpServer) refund(o serve.Outcome) {
+	if !o.OK && o.Route.Harness == "" && o.Branch == "" {
+		s.limiter.Unhit(s.key.Name)
+	}
 }
 
 func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
@@ -442,6 +453,7 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 	}
 	ci.Progress("running")
 	o := s.b.Run(ctx, call)
+	s.refund(o)
 	return outcomeText(o, asker, ci.Client), !o.OK
 }
 
@@ -485,11 +497,9 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 	if maker == "" {
 		return asker + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor", true
 	}
-	release, why := s.begin()
-	if why != "" {
-		return why, true
+	if s.guard.kind != guardNone {
+		return s.guard.why, true
 	}
-	defer release()
 	mode := "read-only"
 	if s.key.Dir == "" {
 		mode = "answer"
@@ -520,6 +530,11 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 		}
 		return "no CLI from a vendor other than " + who + " can review here, " + mode + " and on its own plan", true
 	}
+	release, why := s.begin()
+	if why != "" {
+		return why, true
+	}
+	defer release()
 	k := s.key
 	k.Kind, k.Harness, k.Mode = apikey.KindHarness, pick.Harness, mode
 	if mode == "answer" {
@@ -527,6 +542,7 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 	}
 	ci.Progress("asking " + routeName(pick))
 	o := s.b.Run(ctx, serve.Call{Key: k, Model: pick.Harness + "/" + pick.Model, Prompt: prompt, Avoid: asker, Effort: pick.Effort})
+	s.refund(o)
 	return outcomeText(o, asker, ci.Client), !o.OK
 }
 
@@ -557,29 +573,45 @@ func secondPrompt(question, answer, focus string, noFiles bool) string {
 // doesn't (Codex keeps only a few variables), the processes above this
 // one say it: one of them is afk serve or afk mcp serve. When they can't
 // be read, runs are refused rather than risked.
-func nestedRun(getenv func(string) string, up func() ([]afkAncestor, error)) string {
+func nestedRun(getenv func(string) string, up func() ([]afkAncestor, error)) runGuard {
 	if getenv(mcpServedEnv) != "" {
-		return mcpServedWhy
+		return runGuard{guardServed, mcpServedWhy}
 	}
 	if getenv(mcpNestedEnv) != "" {
-		return mcpNestedWhy
+		return runGuard{guardNested, mcpNestedWhy}
 	}
 	list, err := up()
 	if err != nil {
-		return "AFK can't see the processes above it (" + err.Error() + "), so it can't be sure this isn't a run it started or a call through afk serve; it hands no work on"
+		return runGuard{guardUnknown, "AFK can't see the processes above it (" + err.Error() + "), so it can't be sure this isn't a run it started or a call through afk serve; it hands no work on"}
 	}
 	for _, a := range list {
 		switch a {
 		case ancestorServe:
-			return mcpServedWhy
+			return runGuard{guardServed, mcpServedWhy}
 		case ancestorMCPServe:
-			return mcpNestedWhy
+			return runGuard{guardNested, mcpNestedWhy}
 		case ancestorAFK:
-			return "on Windows AFK can't tell an afk serve or afk mcp serve above it from AFK itself, so inside any afk it hands no work on"
+			return runGuard{guardUnknown, "on Windows AFK can't tell an afk serve or afk mcp serve above it from AFK itself, so inside any afk it hands no work on"}
 		}
 	}
-	return ""
+	return runGuard{}
 }
+
+// runGuard is whether this server may hand work on: guardNone, or why
+// not. Only guardServed refuses route and usage too.
+type runGuard struct {
+	kind guardKind
+	why  string
+}
+
+type guardKind int
+
+const (
+	guardNone    guardKind = iota
+	guardNested            // inside a run an afk mcp serve started
+	guardServed            // inside a call that came through afk serve
+	guardUnknown           // AFK can't tell, so it doesn't risk it
+)
 
 const (
 	mcpNestedWhy = "this is a run AFK started for afk mcp serve, so it hands no work on: a CLI asking itself through AFK would loop"
@@ -595,34 +627,69 @@ const (
 	ancestorAFK                             // afk, doing what can't be seen (Windows)
 )
 
-// classifyAFK says what a process with this command line is, when it is
-// afk serve or afk mcp serve. args is the whole line, as ps prints it; afk
-// may be started through a wrapper (node, a mise shim), so the word that
-// is afk is looked for.
-func classifyAFK(args string, self string) (afkAncestor, bool) {
-	f := strings.Fields(args)
+// classifyArgv says what a process with this argv is, when it is afk
+// serve or afk mcp serve. afk may be started through a wrapper (node, a
+// shell shim), so the word that is afk is looked for in the first two.
+func classifyArgv(argv []string, self string) (afkAncestor, bool) {
 	at := 0
-	if len(f) > 1 {
-		// A wrapper that runs afk: npm's package starts it with node.
-		switch strings.TrimSuffix(filepath.Base(f[0]), ".exe") {
+	if len(argv) > 1 {
+		switch strings.TrimSuffix(filepath.Base(argv[0]), ".exe") {
 		case "node", "nodejs", "bun", "deno", "sh", "bash":
 			at = 1
 		}
 	}
-	for i := at; i < len(f) && i <= at; i++ {
-		w := f[i]
-		base := strings.TrimSuffix(filepath.Base(w), ".exe")
-		if base != "afk" && (self == "" || w != self) {
-			continue
-		}
-		rest := f[i+1:]
-		switch {
-		case len(rest) > 0 && rest[0] == "serve":
-			return ancestorServe, true
-		case len(rest) > 1 && rest[0] == "mcp" && rest[1] == "serve":
-			return ancestorMCPServe, true
-		}
+	if at >= len(argv) {
 		return 0, false
+	}
+	w := argv[at]
+	if strings.TrimSuffix(filepath.Base(w), ".exe") != "afk" && (self == "" || w != self) {
+		return 0, false
+	}
+	return subcommand(argv[at+1:])
+}
+
+func subcommand(rest []string) (afkAncestor, bool) {
+	switch {
+	case len(rest) > 0 && rest[0] == "serve":
+		return ancestorServe, true
+	case len(rest) > 1 && rest[0] == "mcp" && rest[1] == "serve":
+		return ancestorMCPServe, true
 	}
 	return 0, false
 }
+
+// classifyAFK is classifyArgv for a command line as ps prints it: the
+// arguments joined by spaces, so a path with a space in it can't be told
+// from two words. The line is afk when its first word that is afk (or
+// ends in /afk) is the start of the line, or ends one path that starts it
+// (spaces and all), maybe after a wrapper; the words after it name the
+// subcommand.
+func classifyAFK(args string, self string) (afkAncestor, bool) {
+	if self != "" && strings.HasPrefix(args, self+" ") {
+		return subcommand(strings.Fields(args[len(self):]))
+	}
+	loc := afkWord.FindStringIndex(args)
+	if loc == nil {
+		return 0, false
+	}
+	head := strings.TrimRight(args[:loc[1]], " \t")
+	if strings.Contains(head, " -") {
+		// An option before it: afk is some other program's argument.
+		return 0, false
+	}
+	if strings.ContainsAny(head, " \t") {
+		path := head
+		first, after, _ := strings.Cut(head, " ")
+		switch strings.TrimSuffix(filepath.Base(first), ".exe") {
+		case "node", "nodejs", "bun", "deno", "sh", "bash":
+			path = strings.TrimLeft(after, " ")
+		}
+		if !strings.HasPrefix(path, "/") {
+			return 0, false
+		}
+	}
+	return subcommand(strings.Fields(args[loc[1]:]))
+}
+
+// afkWord is afk as a word or the end of a path.
+var afkWord = regexp.MustCompile(`(^|/)afk(\.exe)?(\s|$)`)

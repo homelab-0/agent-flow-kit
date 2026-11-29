@@ -157,3 +157,13 @@ func plural(n int, one, many string) string {
 	}
 	return many
 }
+
+// Unhit takes back the newest call counted for name: one that was let
+// through but never ran, so it shouldn't count against the limits.
+func (l *Limiter) Unhit(name string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hits[name]; len(h) > 0 {
+		l.hits[name] = h[:len(h)-1]
+	}
+}
