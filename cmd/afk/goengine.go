@@ -170,8 +170,11 @@ func explainCmd(c *core.Core, args cli.Args, stdout, stderr io.Writer) int {
 // `"client code stays on paid plans" (never free, local): removed 4 routes`.
 func ruleLine(ru engine.RuleInfo) string {
 	whose := ""
-	if ru.Source == "project" {
+	switch ru.Source {
+	case "project":
 		whose = ", this project's"
+	case "pack":
+		whose = ", the " + ru.Pack + " pack's"
 	}
 	did := "removed nothing"
 	switch {

@@ -67,6 +67,9 @@ func run(argv []string) int {
 	if isHooksCommand(argv) {
 		return hooksCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isPackCommand(argv) {
+		return packCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if len(argv) > 0 {
 		switch argv[0] {
 		case "harness", "harnesses":

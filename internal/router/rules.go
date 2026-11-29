@@ -30,6 +30,8 @@ type Rule struct {
 	// Project says the rule came from the project's own file, not the
 	// person's config.
 	Project bool
+	// Pack names the pack the rule came from (afk pack), if one did.
+	Pack string
 	// Use keeps only the routes it names; Never drops the ones it names.
 	// Each entry is a CLI's name (that CLI on its own sign-in), a pool
 	// id, or a class.
@@ -38,10 +40,12 @@ type Rule struct {
 
 // RuleEffect is what a rule did to one routing question.
 type RuleEffect struct {
-	Name   string   `json:"name"`
-	Source string   `json:"source"` // "config" or "project"
-	Use    []string `json:"use,omitempty"`
-	Never  []string `json:"never,omitempty"`
+	Name   string `json:"name"`
+	Source string `json:"source"` // "config", "project" or "pack"
+	// Pack names the pack a "pack" rule came from.
+	Pack  string   `json:"pack,omitempty"`
+	Use   []string `json:"use,omitempty"`
+	Never []string `json:"never,omitempty"`
 	// Removed is how many routes that were otherwise usable the rule
 	// took out.
 	Removed int `json:"removed"`
@@ -178,10 +182,13 @@ func (t *ruleTally) effects() []RuleEffect {
 	out := make([]RuleEffect, len(t.rules))
 	for i, ru := range t.rules {
 		src := "config"
-		if ru.Project {
+		switch {
+		case ru.Project:
 			src = "project"
+		case ru.Pack != "":
+			src = "pack"
 		}
-		out[i] = RuleEffect{Name: ru.Name, Source: src, Use: ru.Use, Never: ru.Never, Removed: t.removed[i], Unsure: t.unsure[i]}
+		out[i] = RuleEffect{Name: ru.Name, Source: src, Pack: ru.Pack, Use: ru.Use, Never: ru.Never, Removed: t.removed[i], Unsure: t.unsure[i]}
 	}
 	return out
 }
@@ -350,8 +357,11 @@ func RulesText(effects []RuleEffect) string {
 			continue
 		}
 		who := "the rule"
-		if e.Source == "project" {
+		switch e.Source {
+		case "project":
 			who = "this project's rule"
+		case "pack":
+			who = "the " + e.Pack + " pack's rule"
 		}
 		n := "routes"
 		if e.Removed == 1 {

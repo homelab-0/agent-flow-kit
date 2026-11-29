@@ -749,6 +749,9 @@ func (p *Panel) key(k string) tea.Cmd {
 			default:
 				p.cfgRemove = e.Remove
 				p.notice = "press x again to remove " + e.Remove + " from config.toml"
+				if name, ok := strings.CutPrefix(e.Remove, "pack."); ok {
+					p.notice = "press x again to remove the pack " + name + " (its folder and its line in afk.lock)"
+				}
 			}
 			return nil
 		}

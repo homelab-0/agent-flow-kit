@@ -336,13 +336,15 @@ func (e *Explain) InstructionsWarning(harness string) string {
 // RuleInfo is one route rule and what it did to this routing question.
 type RuleInfo struct {
 	Name string `json:"name"`
-	// Source is "config" (your config.toml) or "project" (the project's
-	// .afk/config.json).
-	Source string   `json:"source"`
-	Task   []string `json:"task,omitempty"`
-	Repo   string   `json:"repo,omitempty"`
-	Use    []string `json:"use,omitempty"`
-	Never  []string `json:"never,omitempty"`
+	// Source is "config" (your config.toml), "project" (the project's
+	// .afk/config.json) or "pack" (a pack, afk pack).
+	Source string `json:"source"`
+	// Pack names the pack a rule of Source "pack" came from.
+	Pack  string   `json:"pack,omitempty"`
+	Task  []string `json:"task,omitempty"`
+	Repo  string   `json:"repo,omitempty"`
+	Use   []string `json:"use,omitempty"`
+	Never []string `json:"never,omitempty"`
 	// Applies says the rule's conditions held for this task here.
 	Applies bool `json:"applies"`
 	// Removed is how many routes that were otherwise usable it took out,
