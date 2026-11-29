@@ -34,3 +34,19 @@ mode_flags = ["--mode"]
 reads = [["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"]]
 include = "@[{name}]({path})"
 checked = "docs 2026-11-28"
+
+# How Google says to install it (the README of
+# github.com/google-antigravity/antigravity-cli).
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://antigravity.google/cli/install.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://antigravity.google/cli/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"

@@ -20,7 +20,7 @@ func updateAll(ctx context.Context, o hops, f hflags, stdout, stderr io.Writer) 
 		if !in.Installed {
 			continue
 		}
-		p, err := planUpdate(ctx, o, a, in)
+		p, err := planUpdate(ctx, o, a, in, f, true)
 		if err != nil {
 			skipped = append(skipped, a.Name+": "+err.Error())
 			continue
