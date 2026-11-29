@@ -315,6 +315,9 @@ func (d *Decoder) claude(b []byte) []Event {
 					out = append(out, d.text(bl.Text)...)
 				}
 			case "tool_use":
+				// What is written after a call is not the sentence
+				// before it going on.
+				d.gap = true
 				if bl.Name == "" {
 					continue
 				}

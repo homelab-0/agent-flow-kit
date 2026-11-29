@@ -120,6 +120,37 @@ func (r Route) WithEffort(effort string) Route {
 	return r
 }
 
+// WithTask returns a copy of the route for another task: its stage, risk
+// and benchmark class. A route carried on from an earlier turn was picked
+// for that turn's task. When the class is another one, the scores it was
+// picked on are that class's and are dropped, and reason says why the
+// route is the one now.
+func (r Route) WithTask(stage, risk, class, reason string) Route {
+	other := r.TaskClass != class
+	r.Stage, r.Risk, r.TaskClass = stage, risk, class
+	if other {
+		r.Reason = reason
+		r.BenchmarkScore, r.EffectiveScore, r.PacingAdjustment = nil, nil, nil
+		r.ScoreParts, r.BenchmarkParts = nil, nil
+	}
+	if r.Raw == nil {
+		return r
+	}
+	raw := make(map[string]any, len(r.Raw)+3)
+	for k, v := range r.Raw {
+		raw[k] = v
+	}
+	raw["stage"], raw["risk"], raw["task_class"] = stage, risk, class
+	if other {
+		raw["reason"] = reason
+		raw["benchmark_score"], raw["effective_score"], raw["pacing_adjustment"] = nil, nil, nil
+		delete(raw, "score_parts")
+		delete(raw, "benchmark_parts")
+	}
+	r.Raw = raw
+	return r
+}
+
 // Redacted is the route as it may be stored: the gateway address keeps its
 // host and path but loses any user info and query.
 func (r Route) Redacted() Route {

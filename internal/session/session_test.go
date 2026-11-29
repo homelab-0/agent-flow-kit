@@ -132,6 +132,20 @@ func TestClaudeTextBlocksOfOneMessageAreOneParagraph(t *testing.T) {
 			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}]}}`,
 			`{"type":"assistant","message":{"id":"msg_3","content":[{"type":"text","text":"Second."}]}}`,
 		}, "First.\n\nSecond."},
+		// What is written after a call is a paragraph of its own, in
+		// the message the call is in too.
+		"text, a call and text on one line": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"I will read it."},{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"text","text":"Done."}]}}`,
+		}, "I will read it.\n\nDone."},
+		"text, a call and text, a line each": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"I will read it."}]}}`,
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}]}}`,
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]}}`,
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"Done "},{"type":"text","text":"now."}]}}`,
+		}, "I will read it.\n\nDone now."},
+		"a call before any text": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}},{"type":"text","text":"Done."}]}}`,
+		}, "Done."},
 		"an empty block first": {[]string{
 			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"First."}]}}`,
 			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"text","text":""},{"type":"text","text":"Second "},{"type":"text","text":"half."}]}}`,

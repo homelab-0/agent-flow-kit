@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
 // gatewayCore is printCore with a gateway configured, the given
@@ -208,5 +211,114 @@ func TestAFollowUpIsRatedUnderItsOwnTask(t *testing.T) {
 	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: pinned, Flags: engine.RouteFlags{Task: "security"}}, nil)
 	if r := res.Route; err != nil || !res.Continued || r.TaskClass != "" || r.Stage != "" || r.Risk != "" {
 		t.Errorf("a route pinned by hand got a task: %+v (%v)", r, err)
+	}
+}
+
+// A run's record is written from the route's JSON, and a route that came
+// out of Print writes the object it was read from. The follow-up's task
+// has to be in that, or the file and the rating read back from it still
+// say the first turn's.
+func TestAFollowUpsTaskIsInTheSavedRecord(t *testing.T) {
+	c, _, _ := gatewayCore(t, "")
+	first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Task: "coding", Harness: "claude"}}, nil)
+	if err != nil || first.Route.TaskClass == "" || first.Route.Raw == nil || first.Route.EffectiveScore == nil {
+		t.Fatalf("a routed run: %+v, %v", first.Route, err)
+	}
+	cv := &Conversation{Route: first.Route, Session: claudeSession}
+	saved := func(r engine.Route) runrec.Record {
+		t.Helper()
+		// As cmd/afk writes it.
+		b, err := json.Marshal(runrec.Record{ID: "r-1", Route: r.Redacted()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back runrec.Record
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		return back
+	}
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "security", Effort: "high"}}, nil)
+	if err != nil || !res.Continued {
+		t.Fatalf("a follow-up: %v %v", res.Continued, err)
+	}
+	back := saved(res.Route)
+	if r := back.Route; r.TaskClass != "security" || r.Stage != "review-security" || r.Risk != "low" || r.Effort != "high" || r.EntitlementPool != first.Route.EntitlementPool {
+		t.Errorf("the saved record of a security follow-up says %s / %s / %s, effort %s, pool %s", r.Stage, r.Risk, r.TaskClass, r.Effort, r.EntitlementPool)
+	}
+	// The scores it was picked on were the first task's.
+	if r := back.Route; r.EffectiveScore != nil || r.BenchmarkScore != nil || r.Reason == first.Route.Reason || r.Reason == "" {
+		t.Errorf("a security run is saved with the coding pick's scores or reason: %v %v %q", r.EffectiveScore, r.BenchmarkScore, r.Reason)
+	}
+	solved := runrec.Solved
+	back.Outcome = &solved
+	for k := range Outcomes([]runrec.Record{back}) {
+		if k.TaskClass != "security" {
+			t.Errorf("the rating is counted under %q", k.TaskClass)
+		}
+	}
+	// The same task again: nothing of the pick is lost.
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "coding"}}, nil)
+	if err != nil || !res.Continued {
+		t.Fatalf("a follow-up: %v %v", res.Continued, err)
+	}
+	if r := saved(res.Route).Route; r.TaskClass != first.Route.TaskClass || r.EffectiveScore == nil || *r.EffectiveScore != *first.Route.EffectiveScore || r.Reason != first.Route.Reason {
+		t.Errorf("the same task: %s, score %v, reason %q", r.TaskClass, r.EffectiveScore, r.Reason)
+	}
+	// --prefer best is this turn's class as the router would give it.
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "architecture", Prefer: "best"}}, nil)
+	stage, risk, _ := router.TaskRoute("architecture", "best")
+	if r := saved(res.Route).Route; err != nil || r.Stage != stage || r.Risk != risk || r.TaskClass != router.TaskClass(stage, risk, []string{"code"}, 1, 0) {
+		t.Errorf("--prefer best: %s / %s / %s (%v)", r.Stage, r.Risk, r.TaskClass, err)
+	}
+}
+
+// /route on a conversation whose route was pinned by hand: the router
+// picks this turn. When it picks the conversation's model the turn stays
+// in the conversation, and it is the router's pick, with a task, not the
+// pin again.
+func TestRoutedAgainFromAPinnedConversationIsTheRoutersPick(t *testing.T) {
+	c, _, _ := gatewayCore(t, "")
+	first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Task: "coding", Harness: "claude"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Task: "coding", Harness: "claude", Model: first.Route.Model}}, nil)
+	if err != nil || !pin.Route.Pinned || pin.Route.TaskClass != "" {
+		t.Fatalf("a pinned run: %+v %v", pin.Route, err)
+	}
+	cv := &Conversation{Route: pin.Route, Session: claudeSession, Reroute: true}
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "coding", Harness: "claude"}}, nil)
+	if err != nil || !res.Continued {
+		t.Fatalf("routed again: %v %v", res.Continued, err)
+	}
+	if r := res.Route; r.Pinned || r.TaskClass != first.Route.TaskClass || r.EntitlementPool != first.Route.EntitlementPool {
+		t.Errorf("the router picked %s / %s for this turn, and the run is pinned %v, class %q, pool %q", r.Harness, r.Model, r.Pinned, r.TaskClass, r.EntitlementPool)
+	}
+}
+
+// The composer says "same conversation" for the conversation's CLI and a
+// model both pinned, on a conversation on the CLI's own sign-in, without
+// waiting for a preview. That holds because a route pinned whole runs on
+// the CLI's own sign-in whatever the model: one only a gateway serves,
+// with a gateway configured and pay-per-token models allowed, too.
+func TestAWholePinOnTheCLIsOwnSignInStaysThere(t *testing.T) {
+	for _, toml := range []string{"", "[route]\nallow_metered = true\n"} {
+		for _, model := range []string{"qwen36-27b", "opus", "no-such-model"} {
+			c, argvs, envs := gatewayCore(t, toml)
+			native := engine.Route{Harness: "claude", Model: "sonnet", EntitlementPool: "anthropic-max", LaunchClass: "claude-native"}
+			cv := &Conversation{Route: native, Session: claudeSession}
+			res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Harness: "claude", Model: model}}, nil)
+			if err != nil {
+				// A rule or a plan-only run may refuse it; nothing ran.
+				if len(*argvs) != 0 {
+					t.Errorf("%q %s: refused (%v) and still ran %q", toml, model, err, *argvs)
+				}
+				continue
+			}
+			if !res.Continued || configDir((*envs)[0]) != "" || res.Route.IsGateway() || res.Route.IsLocal() {
+				t.Errorf("%q %s: left the conversation: %q", toml, model, (*argvs)[0])
+			}
+		}
 	}
 }

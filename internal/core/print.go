@@ -139,14 +139,20 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		req.Continue = nil
 	}
 	if cv := req.Continue; cv != nil && first.Model == cv.Route.Model {
-		// The route as it was first chosen: its pool, and how it is
-		// launched (a gateway or local route stays one).
-		first = cv.Route
+		// The follow-up's pin names the CLI and the model only. The
+		// route is the conversation's, as it was first chosen: its pool,
+		// and how it is launched (a gateway or local route stays one).
+		// A route the router picked afresh for this turn (/route) is
+		// already this turn's.
+		if first.Pinned {
+			first = cv.Route
+		}
 		// The task is this turn's, which need not be the one the
 		// conversation began with: a run is rated under its own. A route
 		// pinned by hand carries no task, and still doesn't.
 		if first.TaskClass != "" {
-			first.Stage, first.Risk, first.TaskClass = d.taskFields()
+			stage, risk, class := d.taskFields()
+			first = first.WithTask(stage, risk, class, "the conversation's route, picked for an earlier task")
 		}
 		if req.Flags.Effort != "" {
 			first = first.WithEffort(req.Flags.Effort)

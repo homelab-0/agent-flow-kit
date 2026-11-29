@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -272,5 +273,32 @@ func TestAProgramKilledMidTurnDoesNotHang(t *testing.T) {
 		if n := int(killed.Load()); n != i+1 {
 			t.Fatalf("turn %d: the program was killed %d times in all, want %d", i+1, n, i+1)
 		}
+	}
+}
+
+// The run file of a follow-up says the follow-up's own task: a security
+// question in a coding conversation is read back, and rated, as a
+// security run.
+func TestAFollowUpsRunFileHasItsOwnTask(t *testing.T) {
+	h, _, _ := hereWith(t, "")
+	ran, conv, _, out := h.send(t, "add a flag", engine.RouteFlags{Harness: "claude", Task: "coding"}, nil)
+	if ran == nil || conv == nil || ran.rec.Route.TaskClass == "" {
+		t.Fatalf("no routed conversation:\n%s", out)
+	}
+	was := ran.rec.Route.TaskClass
+	ran, next, _, out := h.send(t, "is this safe", engine.RouteFlags{Task: "security"}, conv)
+	if ran == nil || next == nil || next.turns != 2 {
+		t.Fatalf("follow-up: %+v\n%s", next, out)
+	}
+	b, err := os.ReadFile(filepath.Join(ran.dir, ran.rec.ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec runrec.Record
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if r := rec.Route; r.TaskClass != "security" || r.Stage != "review-security" || r.TaskClass == was || rec.Turn != 2 {
+		t.Errorf("the run file of the security follow-up says stage %q, risk %q, class %q (turn %d)\n%s", r.Stage, r.Risk, r.TaskClass, rec.Turn, b)
 	}
 }
