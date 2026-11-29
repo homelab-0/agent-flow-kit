@@ -277,6 +277,9 @@ type quota struct {
 	ResetsAt       *string  `json:"resets_at"`
 	ResetsAtEpoch  *float64 `json:"resets_at_epoch,omitempty"`
 	Window         string   `json:"window,omitempty"`
+	// StandIn: the fullest window reset since the reading, and the
+	// figure is the other named window's.
+	StandIn bool `json:"-"`
 	// When the 5-hour and the weekly figure's own windows reset, when
 	// the reading says.
 	FiveHourResetsEpoch *float64 `json:"five_hour_resets_at_epoch,omitempty"`
@@ -522,6 +525,7 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 		p.WeeklyUsedPct, p.FiveHourUsedPct = live.SevenDayPct, live.FiveHourPct
 		p.FableWeeklyUsedPct, p.ResetsAt = live.FableWeeklyPct, live.ResetsAt
 		p.Window, p.LimitWindows = live.Window, live.Limits
+		p.StandIn = live.StandIn
 		if live.PlanType != nil {
 			p.Plan = strings.TrimSpace(*live.PlanType)
 		}

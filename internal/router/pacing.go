@@ -94,6 +94,7 @@ func pace(p Pool, now time.Time) *Pacing {
 			// Lean away, more the longer the plan would sit empty.
 			short := float64(reset.Sub(dry)) / float64(length)
 			out.Adjustment = -PaceMaxAdjustment * math.Min(1, short*2)
+			out.RunsOut = true
 			// The time is given only while it is ahead. From a reading
 			// old enough that it has passed, whether the plan ran dry
 			// since isn't known: routing still leans away, and no time
@@ -105,6 +106,9 @@ func pace(p Pool, now time.Time) *Pacing {
 		}
 	}
 	out.Adjustment = math.Round(out.Adjustment*10) / 10
+	if out.Adjustment == 0 {
+		out.Adjustment = 0 // not the -0 a small lean away rounds to
+	}
 	return out
 }
 

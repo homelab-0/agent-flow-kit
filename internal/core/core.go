@@ -83,7 +83,8 @@ func New() *Core {
 // codexLoginMode is how the pool probe learns whether Codex uses the
 // ChatGPT plan or an API key, from Codex's own status command and
 // without opening Codex's auth.json. The answer is kept like a sign-in
-// answer (see signedIn).
+// answer (see signedIn), also when Codex names neither kind. A command
+// that didn't start or didn't come back is no answer and isn't kept.
 func (c *Core) codexLoginMode(auto bool) func(ctx context.Context) string {
 	if c.CodexLogin != nil {
 		return c.CodexLogin
@@ -97,12 +98,15 @@ func (c *Core) codexLoginMode(auto bool) func(ctx context.Context) string {
 			return ""
 		}
 		const key = "codex:login"
-		if e, ok := c.keptSignIn(key, a, auto); ok && e.Mode != "" {
+		// A kept answer with no mode is Codex having said neither kind
+		// (it is signed out, say). That is kept too, so a status bar
+		// doesn't start Codex every minute to hear it again.
+		if e, ok := c.keptSignIn(key, a, auto); ok {
 			return e.Mode
 		}
 		asked := c.beforeSignIn(a)
-		mode := harness.CodexLoginMode(ctx, c.Harness)
-		if mode != "" && ctx.Err() == nil {
+		mode, answered := harness.CodexLogin(ctx, c.Harness)
+		if answered && ctx.Err() == nil {
 			c.keepSignIn(key, a, signInEntry{Mode: mode}, asked)
 		}
 		return mode

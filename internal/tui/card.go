@@ -503,7 +503,7 @@ func (t Theme) WhyLines(c Card, width int) []line {
 	if poolBasis != "" {
 		lines = append(lines, row("pool figure", sg(t.Dim, poolBasis)))
 	}
-	lines = append(lines, t.pacingRows(c, orig, row)...)
+	lines = append(lines, t.pacingRows(c, orig, row, w-21)...)
 	lines = append(lines,
 		row("cost class", sg(t.Plain, cost), sg(t.Dim, costNote)),
 		row("effort", sg(t.Plain, effort), sg(t.Dim, effortNote)),
@@ -563,8 +563,10 @@ func (t Theme) WhyLines(c Card, width int) []line {
 }
 
 // pacingRows say where the route's plan window is heading and what that
-// did to the score: two rows, so the narrow box never cuts the projection.
-func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line) []line {
+// did to the score: the effect on one row and the projection under it,
+// on as many rows of room cells as it needs, so the narrow box never
+// cuts it.
+func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line, room int) []line {
 	text := engine.PaceText(r.Pacing, c.now(), c.loc())
 	if text == "" {
 		return nil
@@ -582,7 +584,11 @@ func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line)
 	default:
 		effect = sg(t.Dim, "no change to the score")
 	}
-	return []line{row("pacing", effect, sg(t.Dim, "   at the rate so far")), row("", sg(t.Dim, text))}
+	out := []line{row("pacing", effect, sg(t.Dim, "   at the rate so far"))}
+	for _, l := range wrap(text, max(room, 20)) {
+		out = append(out, row("", sg(t.Dim, l)))
+	}
+	return out
 }
 
 func alertText(a []any) string {

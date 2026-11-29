@@ -742,7 +742,7 @@ func (m *Model) render() string {
 	case sCard:
 		lines := m.cardBody(compact, true)
 		for _, a := range m.alerts {
-			lines = append(lines, fitLine(line{sg(t.Warn, " ▲ "+a)}, max(w, 1)))
+			lines = append(lines, t.alertRows(a, " ", w)...)
 		}
 		if m.notice != "" {
 			lines = append(lines, fitLine(line{sg(t.Warn, " "+m.notice)}, max(w, 1)))

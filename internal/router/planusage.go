@@ -210,20 +210,25 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	if u.SevenDayResetsAt != 0 && u.SevenDayResetsAt <= now.Unix() {
 		u.SevenDayPct, u.SevenDayResetsAt = nil, 0
 	}
+	standIn := false
 	if u.ResetsAt != 0 && u.ResetsAt <= now.Unix() {
+		standIn = true
 		// The fullest window is over. The other one's figure still
 		// stands when its own reset is known and ahead.
 		switch {
 		case u.Window == "5h" && u.SevenDayPct != nil && u.SevenDayResetsAt != 0:
 			u.UsedPct, u.Window, u.ResetsAt = *u.SevenDayPct, "weekly", u.SevenDayResetsAt
+			u.FiveHourPct, u.FiveHourResetsAt = nil, 0
 		case u.Window == "weekly" && u.FiveHourPct != nil && u.FiveHourResetsAt != 0:
 			u.UsedPct, u.Window, u.ResetsAt = *u.FiveHourPct, "5h", u.FiveHourResetsAt
+			u.SevenDayPct, u.SevenDayResetsAt = nil, 0
 		default:
 			return quota{}, false
 		}
 	}
 	q := quota{OK: true, Source: u.Source, UsedPct: u.UsedPct, FiveHourPct: u.FiveHourPct, SevenDayPct: u.SevenDayPct, Window: u.Window, FetchedEpochRaw: u.Observed}
 	q.FiveHourResetsEpoch, q.SevenDayResetsEpoch = epochOf(u.FiveHourResetsAt), epochOf(u.SevenDayResetsAt)
+	q.StandIn = standIn
 	if q.Source == "" {
 		q.Source = "plan_usage"
 	}

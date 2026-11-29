@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
@@ -338,7 +339,7 @@ func (m *Model) composeLines() []line {
 	hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
 	out = append(out, hint)
 	for _, a := range m.alerts {
-		out = append(out, fitLine(line{sg(t.Warn, "  ▲ "+a)}, w))
+		out = append(out, t.alertRows(a, "  ", w)...)
 	}
 	if m.notice != "" {
 		out = append(out, fitLine(line{sg(t.Warn, "  "+m.notice)}, w))
@@ -468,4 +469,16 @@ func (m *Model) runUpdate(what string) tea.Cmd {
 		return nil
 	}
 	return execPaused(argv, false, func(err error) tea.Msg { return updateDoneMsg{err} })
+}
+
+// alertRows is one alert on as many rows as it needs. An alert is
+// recorded as shown once it is drawn, so it is never cut to one row.
+func (t Theme) alertRows(a, indent string, w int) []line {
+	var out []line
+	lead := indent + "▲ "
+	for _, part := range wrap(a, max(w-ansi.StringWidth(lead), 20)) {
+		out = append(out, line{sg(t.Warn, lead+part)})
+		lead = indent + "  "
+	}
+	return out
 }

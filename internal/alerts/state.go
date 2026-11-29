@@ -47,9 +47,21 @@ const dipMargin = 5
 type fired struct {
 	At     string `json:"at"`
 	Resets string `json:"resets_at,omitempty"`
+	// Read is when the CLI reported the figure the alert was about, for
+	// a figure with no reset time: the window it is of is taken to be
+	// over a window's length after that.
+	Read string `json:"read_at,omitempty"`
 	// Threshold is the highest share shown, for a used alert.
 	Threshold int `json:"threshold,omitempty"`
+	// Also are the other windows the same alert was shown for that are
+	// still running. A plan can have several windows of one length (a
+	// group of models each), and the alert is for the fullest: when
+	// that changes from one to the other and back, neither is new.
+	Also []fired `json:"also,omitempty"`
 }
+
+// maxAlso is how many other windows a record remembers.
+const maxAlso = 8
 
 // state is alerts.json: which alerts were shown where, for which window.
 // A record's key is "<pool>/<window>/<kind>".
@@ -185,7 +197,7 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 	var out []Alert
 	ch := st.Fired[channel]
 	for _, a := range res.Active {
-		if f, ok := ch[a.key()]; ok && f.covers(a) && a.Threshold <= f.Threshold {
+		if f, ok := ch[a.key()]; ok && f.shown(a) {
 			continue
 		}
 		out = append(out, a)
@@ -193,37 +205,68 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 	return out
 }
 
-// record writes down that alerts were shown on a channel.
+// shown reports whether the record says an alert was shown for its
+// window, at its threshold or a higher one.
+func (f fired) shown(a Alert) bool {
+	if f.covers(a) {
+		return a.Threshold <= f.Threshold
+	}
+	for _, o := range f.Also {
+		if o.covers(a) {
+			return a.Threshold <= o.Threshold
+		}
+	}
+	return false
+}
+
+// record writes down that alerts were shown on a channel. Every alert
+// pending gave is written: one that isn't would be new again on the next
+// look, a minute later.
 func record(st *state, channel string, shown []Alert, now time.Time) {
 	for _, a := range shown {
+		if t, err := time.Parse(time.RFC3339, a.Resets); err == nil && !t.After(now) {
+			// Asked for a while ago and only shown now, after its
+			// window ended. There is nothing left to hold it back for,
+			// and the record of the window that began since stays.
+			continue
+		}
 		ch := st.Fired[channel]
 		if ch == nil {
 			ch = map[string]fired{}
 			st.Fired[channel] = ch
 		}
 		f := fired{At: now.UTC().Format(time.RFC3339), Resets: a.Resets, Threshold: a.Threshold}
+		if a.Resets == "" && !a.read.IsZero() {
+			f.Read = a.read.UTC().Format(time.RFC3339)
+		}
 		if was, ok := ch[a.key()]; ok {
-			switch {
-			case was.covers(a):
-				if was.Threshold > f.Threshold {
-					f.Threshold = was.Threshold
+			others := was.Also
+			was.Also = nil
+			if was.covers(a) {
+				f.Threshold = max(f.Threshold, was.Threshold)
+			} else if was.running(now) {
+				// Another window under the same name, still running.
+				others = append([]fired{was}, others...)
+			}
+			for _, o := range others {
+				switch {
+				case !o.running(now):
+				case o.covers(a):
+					f.Threshold = max(f.Threshold, o.Threshold)
+				case len(f.Also) < maxAlso:
+					f.Also = append(f.Also, o)
 				}
-			case laterReset(was.Resets, a.Resets):
-				// The record is of a later window than the alert, which
-				// was asked for a while ago and only shown now. The
-				// newer window's record stays.
-				continue
 			}
 		}
 		ch[a.key()] = f
 	}
 }
 
-// laterReset reports whether reset time a is after b, both known.
-func laterReset(a, b string) bool {
-	ta, err1 := time.Parse(time.RFC3339, a)
-	tb, err2 := time.Parse(time.RFC3339, b)
-	return err1 == nil && err2 == nil && ta.After(tb)
+// running reports whether a record is of a window with a known reset
+// that is still ahead.
+func (f fired) running(now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, f.Resets)
+	return err == nil && t.After(now)
 }
 
 // covers reports whether a record was made in the window an alert is
@@ -271,6 +314,30 @@ func prune(st *state, res Result, now time.Time) bool {
 	for chName, ch := range st.Fired {
 		for key, f := range ch {
 			a, on := active[key]
+			// The other windows the record holds end at their resets.
+			// When the record's own window has ended and one of them
+			// runs on, that one is the record.
+			if len(f.Also) > 0 {
+				var keep []fired
+				for _, o := range f.Also {
+					if on && a.Resets != "" && a.Resets != o.Resets && o.covers(a) {
+						o.Resets = a.Resets
+						changed = true
+					}
+					if o.running(now) {
+						keep = append(keep, o)
+					}
+				}
+				if len(keep) != len(f.Also) {
+					changed = true
+				}
+				f.Also = keep
+				if len(keep) > 0 && f.Resets != "" && !f.running(now) {
+					f, f.Also = keep[0], keep[1:]
+					changed = true
+				}
+				ch[key] = f
+			}
 			// A CLI that reports "resets in N minutes" lands a little
 			// differently each time, and a window's reset is only
 			// learned when the CLI gives it. The record follows what is
@@ -303,7 +370,15 @@ func prune(st *state, res Result, now time.Time) bool {
 				if keep == 0 {
 					keep = forget
 				}
-				if at, err := time.Parse(time.RFC3339, f.At); err != nil || now.Sub(at) > keep {
+				// The window is taken to be over a window's length after
+				// the figure was read, which is when Evaluate stops
+				// raising it. A figure read after that is a later
+				// window's. Without that time, the alert's own is used.
+				from := f.At
+				if f.Read != "" && engine.WindowLength(windowOf(key)) > 0 {
+					from = f.Read
+				}
+				if at, err := time.Parse(time.RFC3339, from); err != nil || now.Sub(at) >= keep {
 					drop = true
 				}
 			}

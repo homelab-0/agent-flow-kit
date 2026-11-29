@@ -18,8 +18,10 @@ type Pacing struct {
 	// UnusedAtResetPct is the share of the window projected to be left
 	// over at the reset, when the pace so far won't use it all.
 	UnusedAtResetPct *float64 `json:"unused_at_reset_pct,omitempty"`
-	// RunsOutAt is when the window is projected to run dry, when that is
-	// before the reset.
+	// RunsOut says the window is projected to run dry before its reset.
+	// RunsOutAt is when, while that time is still ahead: from a reading
+	// old enough that it has passed, no time is given.
+	RunsOut   bool    `json:"runs_out,omitempty"`
 	RunsOutAt *string `json:"runs_out_at,omitempty"`
 	// Adjustment is the points route.pacing adds to routes on this pool.
 	Adjustment float64 `json:"adjustment"`
@@ -52,7 +54,7 @@ func PaceText(pc *Pacing, now time.Time, loc *time.Location) string {
 			return fmt.Sprintf("%s window runs out %s at this rate, before it %s", pc.Window, when, in)
 		}
 	}
-	if pc.Adjustment < 0 {
+	if pc.RunsOut {
 		// Projected to run out, from a reading old enough that the time
 		// has passed: no time is named.
 		return fmt.Sprintf("%s window was heading to run out before it %s (by a reading too old to say when)", pc.Window, in)

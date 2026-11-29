@@ -96,6 +96,9 @@ func TestA429IsNotCalledThePlansLimit(t *testing.T) {
 	if strings.Contains(got, "refused for the plan's limit") {
 		t.Errorf("a 429 was reported as the plan's limit: %q", got)
 	}
+	if !strings.Contains(got, "a run failed with a rate-limit or quota error") {
+		t.Errorf("a 429 that set the plan aside raised no alert that says so: %q", got)
+	}
 }
 
 // Antigravity's plan is split into groups, each with its own 5-hour

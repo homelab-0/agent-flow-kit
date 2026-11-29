@@ -1733,6 +1733,9 @@ func paceText(pc *router.Pacing) (string, bool) {
 			return "may run out " + t.Local().Format("Mon 15:04") + ", before the reset", false
 		}
 		return "may run out before the reset", false
+	case pc.RunsOut:
+		// Projected by a reading old enough that the time has passed.
+		return "was heading to run out before the reset", false
 	case pc.UnusedAtResetPct != nil && *pc.UnusedAtResetPct >= 5:
 		txt := fmt.Sprintf("~%.0f%% may go unused", *pc.UnusedAtResetPct)
 		if pc.Adjustment > 0 {

@@ -52,6 +52,10 @@ type Reading struct {
 	FiveHourResets, WeeklyResets time.Time
 	// Observed is when the CLI reported the figures; zero when unknown.
 	Observed time.Time
+	// StandIn says the main figure is not the reading's fullest any
+	// more: that window has reset since, and this is the other named
+	// window's figure from the same reading.
+	StandIn bool
 	// Pacing is the router's projection for the window, if it made one.
 	Pacing *engine.Pacing
 	// SignedOut says the plan's CLI is installed but not signed in.
@@ -75,6 +79,7 @@ func FromPool(name string, p engine.Pool) Reading {
 	}
 	r := Reading{Pool: p.PoolID, Name: name, UsedPct: p.UsedPct, FiveHourPct: p.FiveHourUsedPct, WeeklyPct: p.WeeklyUsedPct, Pacing: p.Pacing}
 	r.FiveHourResets, r.WeeklyResets, r.Observed = at(p.FiveHourResetsAt), at(p.WeeklyResetsAt), at(p.ObservedAt)
+	r.StandIn = p.StandIn
 	r.SignedOut = p.QuotaSource == "unauthenticated"
 	r.SetAside = strings.HasPrefix(p.QuotaSource, "runtime_signal:")
 	r.Spent = p.QuotaSource == "runtime_signal:quota"
@@ -106,6 +111,8 @@ type Alert struct {
 	// Resets is when the window the alert is about resets (RFC 3339),
 	// when that is known.
 	Resets string `json:"resets_at,omitempty"`
+	// read is when the CLI reported the figure the alert is about.
+	read time.Time
 }
 
 // Result is what holds now.
@@ -242,8 +249,11 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 		// The main figure is the fullest window's. When it is a named
 		// window's, any limit the CLI didn't name is no fuller: that is
 		// what is known of it now, and it is enough to tell that a limit
-		// alerted on before has turned over.
-		if r.Window != "" && !over(r.Window, r.Resets) {
+		// alerted on before has turned over. Not so for a figure that
+		// stands in: the fullest window has reset since the reading, the
+		// other named window's figure took its place, and a limit the
+		// CLI didn't name may well be fuller than that.
+		if r.Window != "" && !r.StandIn && !over(r.Window, r.Resets) {
 			res.seen[r.Pool+"/"+windowKey("")] = *r.UsedPct
 		}
 		for _, f := range figs {
@@ -267,7 +277,7 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 			}
 			res.Active = append(res.Active, Alert{
 				ID:   fmt.Sprintf("%s/%s/%s:%d", r.Pool, windowKey(f.window), KindUsed, crossed),
-				Pool: r.Pool, Name: r.Name, Kind: KindUsed, Window: f.window, Level: level, Threshold: crossed, Text: text + old, Resets: stamp(f.resets),
+				Pool: r.Pool, Name: r.Name, Kind: KindUsed, Window: f.window, Level: level, Threshold: crossed, Text: text + old, Resets: stamp(f.resets), read: r.Observed,
 			})
 		}
 		// A projection is for the window the reading named, and only for

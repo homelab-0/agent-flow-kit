@@ -33,3 +33,28 @@ func TestUnusedWithinIsWholeMinutes(t *testing.T) {
 		}
 	}
 }
+
+// The rule holds where a value is saved, by `afk config set` and by the
+// Config tab alike, and a value it refuses leaves the file as it was.
+func TestSavingUnusedWithinTakesWholeMinutesOnly(t *testing.T) {
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	if _, err := SetKey(paths, "alerts.unused_within", "90m", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, span := range []string{"20s", "90s", "1m30s", "0m", "8d"} {
+		if _, err := SetKey(paths, "alerts.unused_within", span, false); err == nil {
+			t.Errorf("%s was saved", span)
+		}
+		if _, err := SetKeys(paths, [][2]string{{"alerts.unused", "40"}, {"alerts.unused_within", span}}, false); err == nil {
+			t.Errorf("%s was saved along with another key", span)
+		}
+	}
+	s, err := Resolve(Env{Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Alerts.UnusedWithin != 90*time.Minute || s.Alerts.Unused != 25 {
+		t.Errorf("after the refused saves: within %v, unused %d", s.Alerts.UnusedWithin, s.Alerts.Unused)
+	}
+}

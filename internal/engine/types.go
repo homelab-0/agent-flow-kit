@@ -413,6 +413,9 @@ type Pool struct {
 	// UsageWindow is the window the figure and reset are for, as the
 	// reading named it ("5h", "weekly"); "" when it didn't.
 	UsageWindow string `json:"window"`
+	// StandIn says the reading's fullest window has reset since it was
+	// taken, and the figure is the other window's from that reading.
+	StandIn bool `json:"stand_in"`
 	// Pacing is where a measured window is heading, when projected.
 	Pacing *Pacing `json:"pacing"`
 	// ObservedAt is when the CLI reported the figure (RFC 3339); "" when

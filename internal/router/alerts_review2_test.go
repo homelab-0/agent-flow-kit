@@ -22,8 +22,15 @@ func TestPaceKeepsLeaningAwayOnceTheRunOutTimePasses(t *testing.T) {
 	}
 	t.Logf("reading 20 minutes old: runs out %s, adjustment %.1f", *fresh.RunsOutAt, fresh.Adjustment)
 	if old == nil {
-		t.Errorf("reading 40 minutes old: no pacing at all (adjustment 0), was %.1f ten minutes before the projected run-out", fresh.Adjustment)
-	} else {
-		t.Logf("reading 40 minutes old: %+v", old)
+		t.Fatalf("reading 40 minutes old: no pacing at all (adjustment 0), was %.1f ten minutes before the projected run-out", fresh.Adjustment)
+	}
+	if old.Adjustment != fresh.Adjustment || old.Adjustment >= 0 {
+		t.Errorf("reading 40 minutes old leans %.1f, and leaned %.1f while the run-out was ahead", old.Adjustment, fresh.Adjustment)
+	}
+	if !old.RunsOut || old.RunsOutAt != nil {
+		t.Errorf("reading 40 minutes old: runs_out %v with a time %v, want it marked as running out and no time named", old.RunsOut, old.RunsOutAt)
+	}
+	if !fresh.RunsOut {
+		t.Errorf("a projected run-out with its time ahead isn't marked as running out")
 	}
 }

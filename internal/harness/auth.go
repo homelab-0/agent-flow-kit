@@ -192,13 +192,21 @@ func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (s
 // tell. Only those words are looked for; the rest of the answer is dropped
 // without being kept or printed.
 func CodexLoginMode(ctx context.Context, e Env) string {
+	mode, _ := CodexLogin(ctx, e)
+	return mode
+}
+
+// CodexLogin is CodexLoginMode, and whether Codex answered at all: the
+// command started and came back in time. An answer that names neither
+// kind of sign-in ("Not logged in") is still an answer.
+func CodexLogin(ctx context.Context, e Env) (mode string, answered bool) {
 	a, ok := Lookup("codex")
 	if !ok {
-		return ""
+		return "", false
 	}
 	bin := Locate(e, a)
 	if bin == "" {
-		return ""
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -206,10 +214,14 @@ func CodexLoginMode(ctx context.Context, e Env) string {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
-	_ = cmd.Run()
-	mode := ClassifyCodexLogin(out.String())
+	err := cmd.Run()
+	mode = ClassifyCodexLogin(out.String())
 	out.Reset()
-	return mode
+	// Codex exits non-zero when it is signed out, which is an answer.
+	// A command that couldn't start, or was stopped, gave none.
+	var exit *exec.ExitError
+	answered = ctx.Err() == nil && (err == nil || errors.As(err, &exit))
+	return mode, answered
 }
 
 // ClassifyCodexLogin reads `codex login status` output.

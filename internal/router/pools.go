@@ -35,6 +35,11 @@ type Pool struct {
 	// Window is the window the figure and reset are for ("5h", "weekly"),
 	// when the reading names it.
 	Window string `json:"window,omitempty"`
+	// StandIn says the reading's fullest window has reset since the
+	// reading was taken, and the figure and reset here are the other
+	// named window's from the same reading. A limit the CLI didn't name
+	// may be fuller than this figure.
+	StandIn bool `json:"stand_in,omitempty"`
 	// LimitWindows are the kinds of limit the plan's CLI listed in its
 	// account report: "5h", "weekly", "other". A kind that is missing is
 	// a limit the plan doesn't have, as far as the CLI says. Absent when
