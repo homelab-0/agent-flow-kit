@@ -336,6 +336,9 @@ func routeHeaders(w http.ResponseWriter, o Outcome) {
 	if o.Run != "" {
 		w.Header().Set("X-AFK-Run", o.Run)
 	}
+	if o.Branch != "" {
+		w.Header().Set("X-AFK-Worktree", o.Branch)
+	}
 }
 
 func (s *Server) log(key, model string, o Outcome, started time.Time) {
@@ -356,6 +359,9 @@ func (s *Server) log(key, model string, o Outcome, started time.Time) {
 	line := fmt.Sprintf("key=%s model=%s route=%s status=%d time=%s", key, clean(model), clean(route), status, s.now().Sub(started).Round(100*time.Millisecond))
 	if o.Run != "" {
 		line += " run=" + o.Run
+	}
+	if o.Branch != "" {
+		line += " worktree=" + o.Branch
 	}
 	if !o.OK && o.Kind != "" {
 		line += " error=" + o.Kind

@@ -28,6 +28,8 @@ afk pools clear [pool...]          forget recorded pool failures
 afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
+afk worktrees [--json]             runs whose changes wait in a worktree
+afk runs diff|apply|discard <run>  look at, bring in or remove those changes
 afk --help
 ```
 
@@ -147,6 +149,16 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 `afk serve start` runs it in the background instead and returns once it is listening; its output goes to `~/.local/state/afk/serve.log`.
 
 `afk serve status` exits 0 and prints the address when one is running, 1 when none is (`--json`: `afk-serve-status/1`). `afk serve stop` asks it to finish.
+
+## `afk worktrees` and `afk runs`
+
+`afk worktrees` lists the runs whose changes wait in a [worktree](../guides/worktrees.md) of their own: run id, branch, repository, what started the run and how many files changed. `--json` prints the same with each worktree's starting commit and changed files.
+
+| Command | What it does |
+|---|---|
+| `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |
+| `afk runs apply <run> [--discard]` | bring them into the checkout the run started from, as uncommitted changes. All or nothing: when a file doesn't apply, nothing is written and the error names it. `--discard` then removes the worktree and its branch |
+| `afk runs discard <run>` | remove the run's worktree and its `afk/<run>` branch |
 
 ## `afk pools clear`
 

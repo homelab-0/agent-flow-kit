@@ -80,6 +80,10 @@ func run(argv []string) int {
 			return keysCmd(argv[1:], os.Stdout, os.Stderr)
 		case "serve":
 			return serveCmd(argv[1:], os.Stdout, os.Stderr)
+		case "worktrees":
+			return worktreesCmd(argv[1:], os.Stdout, os.Stderr)
+		case "runs":
+			return runsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "version", "--version":
 			return versionCmd(argv[1:], os.Stdout, os.Stderr)
 		}

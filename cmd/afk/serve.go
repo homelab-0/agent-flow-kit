@@ -21,6 +21,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 const serveUsage = `afk serve — AFK as a model API for gateways and other clients
@@ -181,7 +182,7 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	srv := &serve.Server{
 		Keys: store, Limiter: limiter, Version: version, Log: logLine,
-		Backend: &serve.CoreBackend{Core: c, RunsDir: runs},
+		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv)},
 	}
 	// Runs end with the server: their context is the server's.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

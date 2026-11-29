@@ -204,6 +204,10 @@ type Serve struct {
 	// local engine or a free pool answers. Only config.toml can turn it
 	// on, never a repository.
 	PlanRuns *bool `toml:"plan_runs,omitempty"`
+	// Worktrees gives each call through a key whose folder is in a git
+	// checkout, and whose mode lets it edit, a worktree of its own
+	// (default true): its changes wait on a branch until you apply them.
+	Worktrees *bool `toml:"worktrees,omitempty"`
 }
 
 // Alerts is when AFK tells you about a plan's limits. The figures are

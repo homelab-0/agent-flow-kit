@@ -170,6 +170,8 @@ afk skills [status|sync|diff]           one copy of every skill, in every CLI
 afk mcp [status|sync|test]              one list of MCP servers, in every CLI
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
+afk worktrees                           runs whose changes wait in a worktree
+afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk config get|set|edit|path|migrate    your settings
 afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
@@ -302,6 +304,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Local engines on this machine (Ollama, LM Studio, llama.cpp, vLLM and others), found and routed to
 - [x] Conversations inside AFK: a follow-up carries on the same CLI session, with the steps shown as they happen (Claude Code and Codex)
 - [x] Switching CLIs mid-conversation (`/switch`), from a handoff note AFK writes itself and shows you first
+- [x] Worktrees: a served call that edits a git checkout works on its own branch, and `afk runs apply` or `discard` decides what reaches your working copy
 - [ ] The rest of real sessions: approvals answered in AFK
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent

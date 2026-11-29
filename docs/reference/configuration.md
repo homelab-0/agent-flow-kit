@@ -223,6 +223,7 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 |---|---|---|---|
 | `listen` | string | `127.0.0.1:8484` | where [`afk serve`](../guides/serve.md) listens, as `host:port`. The default is this machine only; `0.0.0.0:8484` is every network interface. The API is plain HTTP |
 | `plan_runs` | bool | `false` | `true` lets a call through an AFK key run a CLI on its own sign-in (your subscriptions). Off, a call is answered only by a gateway, a local engine or a free pool. Read [using your subscriptions](../guides/serve.md#using-your-subscriptions) first. Only `config.toml` can set it, never a repository |
+| `worktrees` | bool | `true` | a call through a key whose folder is in a git checkout, and whose mode edits, works in a [worktree](../guides/worktrees.md) of its own; its changes wait on `afk/<run>` until you apply or discard them. `false` lets it edit the folder directly |
 | `tls` | bool | | reserved |
 
 ### Reserved sections

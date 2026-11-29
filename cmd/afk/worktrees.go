@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
+)
+
+const worktreesUsage = `afk worktrees — the worktrees runs left their changes in
+
+  afk worktrees [--json]        each run's worktree, branch and changed files
+
+A run that edits files without you watching (a call through an AFK key
+with a folder and a mode that edits) works in a git worktree of its own,
+on the branch afk/<run>, started from your checkout's last commit. Its
+changes stay there until you bring them in:
+
+  afk runs diff <run>           the run's changes, as a patch
+  afk runs apply <run>          bring them into your checkout, uncommitted
+  afk runs discard <run>        remove the worktree and its branch
+
+A worktree keeps changes out of your working copy. It is not a sandbox:
+the CLI in it can still read and write anything you can.
+`
+
+const runsUsage = `afk runs — what to do with a run's changes
+
+  afk runs diff <run>               the changes the run made, as a patch
+  afk runs apply <run> [--discard]  bring them into the checkout the run
+                                    was started from, as uncommitted
+                                    changes; --discard then removes the
+                                    worktree and its branch
+  afk runs discard <run>            remove the run's worktree and branch
+
+afk worktrees lists the runs that have changes waiting. Apply is all or
+nothing: when a change doesn't apply to your checkout as it is now, it
+says which file and why, and leaves your working copy as it was.
+`
+
+func worktreeRoot() string {
+	e := configEnv()
+	return worktree.Root(e.Home, e.Getenv)
+}
+
+func worktreesCmd(argv []string, stdout, stderr io.Writer) int {
+	asJSON := false
+	for _, a := range argv {
+		switch a {
+		case "-h", "--help", "help":
+			fmt.Fprint(stdout, worktreesUsage)
+			return 0
+		case "--json":
+			asJSON = true
+		default:
+			fmt.Fprintf(stderr, "afk worktrees: unknown argument %q\n", a)
+			return 2
+		}
+	}
+	root := worktreeRoot()
+	list, err := worktree.List(root)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk worktrees:", err)
+		return 1
+	}
+	type row struct {
+		worktree.Tree
+		Files []string `json:"files"`
+		Error string   `json:"error,omitempty"`
+	}
+	rows := []row{}
+	for _, t := range list {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		files, err := worktree.Changes(ctx, t)
+		cancel()
+		r := row{Tree: t, Files: files}
+		if r.Files == nil {
+			r.Files = []string{}
+		}
+		if err != nil {
+			r.Error = err.Error()
+		}
+		rows = append(rows, r)
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, map[string]any{"root": root, "worktrees": rows})
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(stdout, "No run has changes waiting in a worktree.")
+		return 0
+	}
+	for _, r := range rows {
+		what := fmt.Sprintf("%d files changed", len(r.Files))
+		if len(r.Files) == 1 {
+			what = "1 file changed"
+		}
+		if r.Error != "" {
+			what = r.Error
+		}
+		where := r.Where
+		if where == "" {
+			where = "run"
+		}
+		fmt.Fprintf(stdout, "%s  %s  %s  %s, %s\n", r.Run, r.Branch, r.Repo, where, what)
+	}
+	fmt.Fprintln(stdout, "\nafk runs diff|apply|discard <run> to look at, bring in or remove a run's changes.")
+	return 0
+}
+
+func runsCmd(argv []string, stdout, stderr io.Writer) int {
+	if len(argv) == 0 || argv[0] == "-h" || argv[0] == "--help" || argv[0] == "help" {
+		fmt.Fprint(stdout, runsUsage)
+		return 0
+	}
+	sub := argv[0]
+	var ids []string
+	discard := false
+	for _, a := range argv[1:] {
+		switch {
+		case a == "--discard" && sub == "apply":
+			discard = true
+		case strings.HasPrefix(a, "-"):
+			fmt.Fprintf(stderr, "afk runs %s: unknown option %s\n", sub, a)
+			return 2
+		default:
+			ids = append(ids, a)
+		}
+	}
+	switch sub {
+	case "diff", "apply", "discard":
+	default:
+		fmt.Fprintf(stderr, "afk runs: unknown command %q (diff, apply or discard)\n", sub)
+		return 2
+	}
+	if len(ids) != 1 {
+		fmt.Fprintf(stderr, "afk runs %s: needs one run id (afk worktrees lists them)\n", sub)
+		return 2
+	}
+	root := worktreeRoot()
+	t, err := worktree.Load(root, ids[0])
+	if err != nil {
+		fmt.Fprintf(stderr, "afk runs %s: %v\n", sub, err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	switch sub {
+	case "diff":
+		if err := worktree.Patch(ctx, t, stdout); err != nil {
+			fmt.Fprintln(stderr, "afk runs diff:", err)
+			return 1
+		}
+		return 0
+	case "apply":
+		files, err := worktree.Apply(ctx, t)
+		if err != nil {
+			fmt.Fprintln(stderr, "afk runs apply:", err)
+			return 1
+		}
+		n := fmt.Sprintf("%d files", len(files))
+		if len(files) == 1 {
+			n = "1 file"
+		}
+		fmt.Fprintf(stdout, "Applied %s from %s to %s, uncommitted.\n", n, t.Branch, t.Repo)
+		if !discard {
+			fmt.Fprintf(stdout, "The worktree is still there; afk runs discard %s removes it.\n", t.Run)
+			return 0
+		}
+		if err := worktree.Discard(ctx, root, t); err != nil {
+			fmt.Fprintln(stderr, "afk runs apply: applied, but the worktree couldn't be removed:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Removed the worktree and %s.\n", t.Branch)
+		return 0
+	default:
+		if err := worktree.Discard(ctx, root, t); err != nil {
+			fmt.Fprintln(stderr, "afk runs discard:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Removed %s's worktree and %s.\n", t.Run, t.Branch)
+		return 0
+	}
+}
