@@ -25,7 +25,7 @@ const (
 const updateHelp = `Usage: afk update [--check] [-y] [--dry-run]
 
 Updates afk itself, the way it was installed: the install script, npm,
-bun, pnpm, Homebrew or go install. It shows what it will do first
+bun, pnpm, mise, Homebrew or go install. It shows what it will do first
 and asks once; -y skips the question.
 
 An afk from the install script is replaced by AFK itself: it downloads
@@ -72,12 +72,34 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 	switch {
 	case has("/_npx/"):
 		return "npx", nil, "this afk was started with npx, which keeps its own copy. Run: npx " + afkPackage + "@latest"
-	case has("/mise/"):
-		return "mise", nil, "this afk was installed with mise. Run: mise upgrade npm:" + afkPackage
+	case has("/installs/npm-homelab0-afk/"):
+		// mise's npm backend, wherever its data folder is. mise upgrade
+		// stays inside the version the config asks for, so an afk set to
+		// an exact version never moves. mise use -g sets your global mise
+		// config to the new version and installs it; a project's own
+		// mise.toml that pins afk keeps its version there.
+		return "mise", func(v string) []string { return []string{"mise", "use", "-g", "npm:" + afkPackage + "@" + v} }, ""
+	case has("/mise/installs/go/"):
+		// go install with mise's Go: which Go (and so which bin folder)
+		// a go install now lands in depends on the folder it runs from,
+		// so AFK says what to run instead of guessing.
+		return "go", nil, "this afk was built with go install under a Go that mise manages. From the folder you installed it in, run: go install " + afkModule + "@latest"
+	case has("/mise/installs/") && !has("/node_modules/"):
+		// Another mise backend (github, ubi, aqua): AFK doesn't know
+		// which tool name it was installed as. npm under mise's Node
+		// falls through to npm below.
+		return "mise", nil, "this afk was installed with a mise backend AFK can't update itself. Update it with mise, for example: mise use -g <tool>@latest"
 	case has("/.bun/"):
 		return "bun", func(v string) []string { return []string{"bun", "add", "-g", afkPackage + "@" + v} }, ""
 	case has("/pnpm/"):
 		return "pnpm", func(v string) []string { return []string{"pnpm", "add", "-g", afkPackage + "@" + v} }, ""
+	case has("/mise/installs/node/") && nodePrefix(resolved) != "":
+		// npm with a Node that mise manages: the npm on PATH may be
+		// another Node's, so the install names this one's prefix.
+		prefix := nodePrefix(resolved)
+		return "npm", func(v string) []string {
+			return []string{"npm", "install", "-g", "--prefix", prefix, afkPackage + "@" + v}
+		}, ""
 	case has("/node_modules/"):
 		return "npm", func(v string) []string { return []string{"npm", "install", "-g", afkPackage + "@" + v} }, ""
 	case has("/Cellar/") || has("/Caskroom/"):
@@ -208,7 +230,11 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	}
 	out, code, err := o.run(ctx, cmd)
 	if err != nil || code != 0 {
-		fmt.Fprintf(stderr, "afk update: %s failed (exit %d): %s\n", strings.Join(cmd, " "), code, strings.TrimSpace(firstLines(out, 6)))
+		said := strings.TrimSpace(firstLines(out, 6))
+		if err != nil {
+			said = strings.TrimSpace(said + " " + err.Error())
+		}
+		fmt.Fprintf(stderr, "afk update: %s failed (exit %d): %s\n", strings.Join(cmd, " "), code, said)
 		return 1
 	}
 	if !pinsVersion(method) {
@@ -221,6 +247,9 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		}
 		fmt.Fprintf(stdout, "%s finished. Start afk again; afk version shows what %s installed.\n", strings.Join(cmd, " "), method)
 		return 0
+	}
+	if method == "mise" {
+		return miseAfter(ctx, o, out, newest, stdout)
 	}
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
 	return 0
@@ -359,4 +388,50 @@ func verifyBundle(ctx context.Context, o hops, rel selfupdate.Release) error {
 		return fmt.Errorf("cosign couldn't verify that %s was signed by AFK's release workflow. It said: %s", rel.ChecksumsName, strings.TrimSuffix(why, "."))
 	}
 	return nil
+}
+
+// miseAfter reports a mise update: what mise warned about (a config of
+// its own that outranks the global one, say), and whether mise now
+// resolves afk to the new version outside any project.
+func miseAfter(ctx context.Context, o hops, out []byte, newest string, stdout io.Writer) int {
+	for _, l := range strings.Split(string(out), "\n") {
+		if t := strings.TrimSpace(l); strings.Contains(t, "WARN") || strings.Contains(t, "overrides") {
+			fmt.Fprintln(stdout, t)
+		}
+	}
+	cur, code, err := o.run(ctx, []string{"mise", "current", "npm:" + afkPackage})
+	now := miseVersion(cur)
+	if err == nil && code == 0 && now != "" && now != newest {
+		fmt.Fprintf(stdout, "mise installed afk %s and set it in its global config, but still picks afk %s: another mise config outranks the global one (see what mise said above, or run: mise current npm:%s).\n", newest, now, afkPackage)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
+	fmt.Fprintln(stdout, "mise's global config now pins afk to that version, so afk update moves it from here on (mise upgrade alone won't). A project whose own mise.toml pins afk keeps the version it pins.")
+	return 0
+}
+
+// nodePrefix is npm's global prefix for an afk inside a Node install:
+// the folder above lib/node_modules (node_modules on Windows).
+func nodePrefix(resolved string) string {
+	p := filepath.ToSlash(resolved)
+	for _, mark := range []string{"/lib/node_modules/", "/node_modules/"} {
+		if i := strings.Index(p, mark); i > 0 {
+			return filepath.FromSlash(p[:i])
+		}
+	}
+	return ""
+}
+
+// miseVersion is the version on mise current's output: the first line
+// whose first word is a version (mise may warn first), or "".
+func miseVersion(out []byte) string {
+	for _, l := range strings.Split(string(out), "\n") {
+		f := strings.Fields(l)
+		if len(f) > 0 {
+			if _, ok := versionOf(plainVersion, f[0]); ok {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }
