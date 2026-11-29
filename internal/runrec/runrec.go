@@ -50,6 +50,9 @@ type Record struct {
 	// Both are absent for a run that is no part of one.
 	Conversation string `json:"conversation,omitempty"`
 	Turn         int    `json:"turn,omitempty"`
+	// Handoff is the path of the /switch note this run was sent after,
+	// for the first turn of a conversation moved from another CLI.
+	Handoff string `json:"handoff,omitempty"`
 	// Key is the name of the AFK API key a served run was made with
 	// (Where is "serve").
 	Key string `json:"key,omitempty"`

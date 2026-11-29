@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // maxHashed caps how many already-dirty files are fingerprinted up front.
@@ -43,6 +44,43 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Stdout = &out
 	err := cmd.Run()
 	return out.String(), err
+}
+
+// gitUpTo is git with its output kept to at most max bytes: over reports
+// that there was more, and git is stopped then, so a huge diff is never
+// held in memory.
+func gitUpTo(ctx context.Context, dir string, max int, args ...string) (string, bool, error) {
+	if max < 0 {
+		max = 0
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", dir, "--no-optional-locks"}, quiet...), args...)...)
+	w := &capped{max: max, stop: cancel}
+	cmd.Stdout = w
+	err := cmd.Run()
+	return w.buf.String(), w.over, err
+}
+
+// capped keeps the first max bytes written to it, and calls stop once
+// more come.
+type capped struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+	stop func()
+}
+
+func (w *capped) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room < len(p) {
+		w.buf.Write(p[:max(room, 0)])
+		if !w.over {
+			w.over = true
+			w.stop()
+		}
+		return len(p), nil
+	}
+	return w.buf.Write(p)
 }
 
 func ctx() (context.Context, context.CancelFunc) {
@@ -88,8 +126,187 @@ func (s Snapshot) OK() bool { return s.ok }
 
 // Since is what changed after the snapshot.
 func (s Snapshot) Since() Change {
+	ch, _ := s.since()
+	return ch
+}
+
+// ChangedFiles lists the files changed after the snapshot, sorted, from
+// the top of the work tree. ok is false when that isn't known.
+func (s Snapshot) ChangedFiles() (files []string, ok bool) {
+	ch, set := s.since()
+	if ch.Files == nil {
+		return nil, false
+	}
+	for p := range set {
+		files = append(files, p)
+	}
+	sort.Strings(files)
+	return files, true
+}
+
+// Diff is git's diff of files against the snapshot's commit, as text, cut
+// at max bytes (cut reports that). A new file is shown whole, as added.
+// With no commit to compare to, only new files are shown. File names are
+// taken literally, never as patterns.
+func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
+	if !s.ok || len(files) == 0 {
+		return "", false
+	}
+	c, cancel := ctx()
+	defer cancel()
+	untracked := map[string]bool{}
+	for _, part := range chunks(files, 200) {
+		out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--"}, part...)...)
+		if err != nil {
+			return "", false
+		}
+		for _, p := range splitZ(out) {
+			untracked[p] = true
+		}
+	}
+	var b strings.Builder
+	add := func(text string) bool {
+		if b.Len()+len(text) > max {
+			b.WriteString(cutAt(text, max-b.Len()))
+			return false
+		}
+		b.WriteString(text)
+		return true
+	}
+	// Files in the commit the snapshot was taken on; any other tracked
+	// file is new since, staged or committed.
+	old := map[string]bool{}
+	if s.Head != "" {
+		for _, part := range chunks(files, 200) {
+			out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", s.Head, "--"}, part...)...)
+			if err != nil {
+				return "", false
+			}
+			for _, p := range splitZ(out) {
+				old[p] = true
+			}
+		}
+	}
+	var tracked []string
+	for _, f := range files {
+		switch {
+		case untracked[f]:
+		case !old[f] && MaySecret(f):
+			// New since the snapshot, and its name says it may hold a
+			// secret: named, its content left out.
+			if !add("new file " + f + ": not shown, its name says it may hold secrets\n") {
+				return b.String(), true
+			}
+		default:
+			tracked = append(tracked, f)
+		}
+	}
+	if s.Head != "" {
+		for _, part := range chunks(tracked, 200) {
+			out, over, err := gitUpTo(c, s.Dir, max-b.Len(), append([]string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", s.Head, "--"}, part...)...)
+			if err != nil && !over {
+				return "", false
+			}
+			if over {
+				out = cutAt(out, len(out)-1)
+			}
+			if !add(out) || over {
+				return b.String(), true
+			}
+		}
+	}
+	for _, f := range files {
+		if !untracked[f] {
+			continue
+		}
+		if MaySecret(f) {
+			// Its name says it may hold a key or password: it is named,
+			// and its content stays here.
+			if !add("new file " + f + ": not shown, its name says it may hold secrets\n") {
+				return b.String(), true
+			}
+			continue
+		}
+		// git diff --no-index exits 1 when the files differ.
+		out, over, _ := gitUpTo(c, s.Dir, max-b.Len(), "diff", "--no-color", "--no-ext-diff", "--no-index", "--", os.DevNull, f)
+		if c.Err() != nil {
+			return b.String(), true // git ran out of time: what is here is not all of it
+		}
+		if over {
+			out = cutAt(out, len(out)-1)
+		}
+		if !add(out) || over {
+			return b.String(), true
+		}
+	}
+	return b.String(), false
+}
+
+// MaySecret reports a file whose name says it may hold a key, a token or
+// a password: a dotfile (.env, .npmrc), a key or certificate, or a name
+// with credential, secret, token or password in it.
+func MaySecret(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if strings.HasPrefix(base, ".") {
+		return true
+	}
+	for _, ext := range []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"} {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	for _, w := range []string{"credential", "secret", "token", "password", "passwd", "id_rsa", "id_ed25519"} {
+		if strings.Contains(base, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// cutAt is s cut to at most n bytes, at the end of a line when there is
+// one, and never inside a UTF-8 character.
+func cutAt(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[:i+1]
+	}
+	return TrimPartialRune(s)
+}
+
+// TrimPartialRune drops a UTF-8 character cut short at the end of s.
+func TrimPartialRune(s string) string {
+	for i := len(s) - 1; i >= 0 && i >= len(s)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			if !utf8.FullRuneInString(s[i:]) {
+				return s[:i]
+			}
+			break
+		}
+	}
+	return s
+}
+
+func chunks(xs []string, n int) [][]string {
+	var out [][]string
+	for len(xs) > n {
+		out = append(out, xs[:n])
+		xs = xs[n:]
+	}
+	if len(xs) > 0 {
+		out = append(out, xs)
+	}
+	return out
+}
+
+func (s Snapshot) since() (Change, map[string]bool) {
 	if !s.ok {
-		return Change{}
+		return Change{}, nil
 	}
 	c, cancel := ctx()
 	defer cancel()
@@ -116,7 +333,7 @@ func (s Snapshot) Since() Change {
 	if s.Head != "" && head != "" && head != s.Head {
 		out, err := git(c, s.Dir, "diff", "--name-only", "-z", s.Head, head)
 		if err != nil {
-			return ch
+			return ch, nil
 		}
 		for _, p := range splitZ(out) {
 			files[p] = true
@@ -125,7 +342,7 @@ func (s Snapshot) Since() Change {
 	// Dirty now: new, or changed since the snapshot.
 	now, err := dirty(c, s.Dir)
 	if err != nil {
-		return ch
+		return ch, nil
 	}
 	var recheck []string
 	for _, p := range now {
@@ -138,7 +355,7 @@ func (s Snapshot) Since() Change {
 	if len(recheck) > 0 {
 		hs, err := hashFiles(c, s.Dir, recheck)
 		if err != nil {
-			return ch
+			return ch, nil
 		}
 		for _, p := range recheck {
 			if hs[p] != s.Dirty[p] {
@@ -158,7 +375,7 @@ func (s Snapshot) Since() Change {
 	}
 	n := len(files)
 	ch.Files = &n
-	return ch
+	return ch, files
 }
 
 // dirty lists tracked files that differ from HEAD and untracked files that
