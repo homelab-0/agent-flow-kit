@@ -102,6 +102,12 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 		return string(answerFile), true
 	}
 	if parsed {
+		// Codex's events: its last agent message is the answer, even an
+		// empty one (its answer file is then empty too). The rest of its
+		// stream is status, not the answer.
+		if msg, ok := lastCodexMessage(vals); ok {
+			return msg, true
+		}
 		// A stream (claude's stream-json) carries status events too; when
 		// it has a result document, that is the answer.
 		hasResult := false
@@ -131,6 +137,25 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 		}
 	}
 	return string(stdout), true
+}
+
+// lastCodexMessage is the text of the last agent_message item in codex
+// exec --json events, and whether there was one.
+func lastCodexMessage(vals []any) (string, bool) {
+	text, found := "", false
+	for _, v := range vals {
+		m, ok := v.(map[string]any)
+		if !ok || m["type"] != "item.completed" {
+			continue
+		}
+		it, ok := m["item"].(map[string]any)
+		if !ok || it["type"] != "agent_message" {
+			continue
+		}
+		text, _ = it["text"].(string)
+		found = true
+	}
+	return text, found
 }
 
 // decodeAll reads every JSON value in b. parsed is false when b is empty
