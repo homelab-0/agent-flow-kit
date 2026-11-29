@@ -58,8 +58,28 @@ const (
 	// An empty answer is kept only briefly: an engine that is starting
 	// up should be found soon after.
 	engineCacheEmpty = 3 * time.Second
-	probeFor         = 10 * time.Second
 )
+
+// probeEngines runs the one probe and lets the callers waiting on it go,
+// whatever happens to it.
+func (b *CoreBackend) probeEngines(ctx context.Context, done chan struct{}) (engines []router.LocalEngine, err error) {
+	c := &b.engines
+	defer func() {
+		c.mu.Lock()
+		if err == nil {
+			c.engines, c.at, c.ttl = engines, time.Now(), engineCacheFor
+			if len(engines) == 0 {
+				c.ttl = engineCacheEmpty
+			}
+		}
+		c.running = nil
+		close(done)
+		c.mu.Unlock()
+	}()
+	// The probe is the server's, not this caller's: a caller that hangs
+	// up doesn't cut it short for the others. It has its own time limit.
+	return b.Core.LocalEngines(context.WithoutCancel(ctx))
+}
 
 func (b *CoreBackend) localEngines(ctx context.Context) ([]router.LocalEngine, error) {
 	if b.LocalEngines != nil {
@@ -77,25 +97,7 @@ func (b *CoreBackend) localEngines(ctx context.Context) ([]router.LocalEngine, e
 			done := make(chan struct{})
 			c.running = done
 			c.mu.Unlock()
-			// The probe is the server's, not this caller's: a caller that
-			// hangs up doesn't cut it short for the others.
-			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeFor)
-			engines, err := b.Core.LocalEngines(pctx)
-			cancel()
-			c.mu.Lock()
-			if err == nil {
-				c.engines, c.at, c.ttl = engines, time.Now(), engineCacheFor
-				if len(engines) == 0 {
-					c.ttl = engineCacheEmpty
-				}
-			}
-			c.running = nil
-			close(done)
-			c.mu.Unlock()
-			if err != nil {
-				return nil, err
-			}
-			return engines, nil
+			return b.probeEngines(ctx, done)
 		}
 		wait := c.running
 		c.mu.Unlock()
@@ -188,9 +190,16 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		s.log(k.Name, model, o, started)
 		return
 	}
-	// A harness key is refused before it counts against its limits.
+	// A call that can't go anywhere is refused before it counts against
+	// the key's limits.
 	if k.Kind != apikey.KindRouter {
 		o := failure(403, KindPermission, "a harness key reaches %s only; send embeddings calls with a router key (afk keys add <name>)", k.Harness)
+		a.fail(w, o)
+		s.log(k.Name, model, o, started)
+		return
+	}
+	if name, ok := strings.CutPrefix(model, LocalPrefix); !ok || name == "" {
+		o := failure(404, KindNotFound, "embeddings come from a local engine on this machine: name the model local/<model>, as the engine lists it (not %q)", model)
 		a.fail(w, o)
 		s.log(k.Name, model, o, started)
 		return
@@ -246,6 +255,13 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 	got, err := io.ReadAll(io.LimitReader(resp.Body, maxEmbedAnswer+1))
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			o := failure(504, KindUpstream, "the local engine took longer than %s", embedTimeout)
+			o.Route = route.Route
+			a.fail(w, o)
+			s.log(k.Name, model, o, started)
+			return
+		}
 		fail502("the local engine's answer could not be read: %v", err)
 		return
 	}
@@ -263,8 +279,12 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		// and everything else are the engine's trouble, not the key's.
 		o := failure(502, KindUpstream, "the local engine refused the call (%d): %s", resp.StatusCode, msg)
 		switch resp.StatusCode {
-		case 400, 404, 413, 422:
+		case 400, 404, 422:
 			o.Status, o.Kind = resp.StatusCode, KindInvalid
+		case 413:
+			o.Status, o.Kind = 413, KindTooLarge
+		case 408, 504:
+			o.Status = 504
 		case 429, 503:
 			o.Status, o.Kind, o.RetryAfter = 503, KindOverloaded, 10*time.Second
 		}
@@ -280,6 +300,14 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 		fail502("the local engine's answer is not a JSON object")
 		return
 	}
+	if _, ok := doc["data"]; !ok {
+		msg := engineError(got)
+		if msg == "" {
+			msg = "it has no data"
+		}
+		fail502("the local engine gave no embeddings: %s", msg)
+		return
+	}
 	doc["model"], _ = json.Marshal(model)
 	w.Header().Set("X-AFK-Route", "local/"+t.Model)
 	writeJSON(w, 200, doc)
@@ -287,8 +315,9 @@ func (s *Server) embeddings(w http.ResponseWriter, r *http.Request) {
 	s.log(k.Name, model, route, started)
 }
 
-// maxEmbedAnswer is the largest answer an engine may give one call.
-const maxEmbedAnswer = 256 << 20
+// maxEmbedAnswer is the largest answer an engine may give one call. The
+// answer is held about twice over while it is passed on.
+const maxEmbedAnswer = 128 << 20
 
 // embedClient talks only to engines on this machine; it follows no
 // redirect, so a call can't be sent anywhere else.

@@ -151,7 +151,7 @@ func TestEmbeddingsCountAgainstTheKeysLimits(t *testing.T) {
 func TestAnEnginesOwnTroubleIsNotTheKeys(t *testing.T) {
 	r, e := embedRig(t)
 	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{}})
-	for _, tc := range []struct{ engine, want int }{{401, 502}, {403, 502}, {500, 502}, {429, 503}, {503, 503}, {302, 502}, {422, 422}} {
+	for _, tc := range []struct{ engine, want int }{{401, 502}, {403, 502}, {500, 502}, {429, 503}, {503, 503}, {302, 502}, {422, 422}, {413, 413}, {504, 504}} {
 		e.mu.Lock()
 		e.fail = tc.engine
 		e.mu.Unlock()
