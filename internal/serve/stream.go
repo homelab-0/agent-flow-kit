@@ -6,9 +6,9 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
-// Usage is the token count a CLI reported for a run. It is the CLI's own
-// figure for everything the run spent, its own system prompt and tool
-// steps included, never an estimate.
+// Usage is the token count a CLI reported for a run: the CLI's own figure,
+// never an estimate. What a CLI leaves out of its figure is left out here
+// too (Claude Code's doesn't count what its subagents spent).
 type Usage = session.Usage
 
 // decoder reads a CLI's output lines as they are printed: the answer's

@@ -31,6 +31,9 @@ func turn(t *testing.T, format, file string) ([]Event, *Log) {
 			log.Add(ev)
 		}
 	}
+	if err := sc.Err(); err != nil {
+		t.Fatalf("%s was not read to its end: %v", file, err)
+	}
 	return evs, log
 }
 

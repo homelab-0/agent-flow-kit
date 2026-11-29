@@ -529,6 +529,14 @@ type decision struct {
 // decide routes a prompt: checks the flags, finds the installed CLIs and
 // asks the router.
 func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (*decision, error) {
+	return c.decideHeld(ctx, f, prompt, nil)
+}
+
+// decideHeld is decide for a follow-up that keeps its conversation's
+// route. held is that route, and f pins its CLI and model. A route through
+// a gateway or to a local model is checked against the rules as what it
+// is: the pin alone would be read as the CLI on its own sign-in.
+func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt string, held *engine.Route) (*decision, error) {
 	repo := f.Repo
 	if repo == "" {
 		repo = c.Cwd
@@ -596,6 +604,16 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 	}
 	if f.NoPlan {
 		d.exclude = planPools(st.r.Catalog)
+	}
+	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {
+		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {
+			return nil, &PlanRunsError{Harness: pinH}
+		}
+		if name := st.r.HeldRuledOut(held.Harness, held.LaunchClass, held.EntitlementPool, held.CostClass, st.rulesFor(task)); name != "" {
+			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s %s for this task here, and that is the route this conversation is on; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM, held.HowLaunched())}
+		}
+		d.choice = *held
+		return d, nil
 	}
 	if pinH != "" && pinM != "" {
 		// A pinned route runs the CLI on its own sign-in, unless the

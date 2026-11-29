@@ -15,9 +15,12 @@ type Log struct {
 	// More counts the steps left out of Steps: the ones between its first
 	// logHead and the rest.
 	More int
-	// Failed is what the CLI said when it reported the turn failed.
-	Failed string
-	text   strings.Builder
+	// Failed is what the CLI said when it reported the turn failed, and
+	// Errored is whether it reported that at all: some failures come with
+	// no words.
+	Failed  string
+	Errored bool
+	text    strings.Builder
 	// keys are the steps' keys, one for each of Steps. at is where a step
 	// that has an id is: its number among all the turn's steps, counted
 	// from 0, whether it is still kept or not.
@@ -55,7 +58,7 @@ func (l *Log) Add(ev Event) {
 	case Text:
 		l.text.WriteString(ev.Text)
 	case Failed:
-		l.Failed = ev.Text
+		l.Failed, l.Errored = ev.Text, true
 	case Tool, File:
 		if ev.Step == nil {
 			return
@@ -72,7 +75,11 @@ func (l *Log) Add(ev Event) {
 			if s.ID != "" && key == l.gone {
 				return
 			}
-			key = "f\x00" + s.ID + "\x00" + s.Detail
+			path := s.path
+			if path == "" {
+				path = s.Detail
+			}
+			key = "f\x00" + s.ID + "\x00" + path
 		}
 		if n, ok := l.at[key]; ok && s.ID != "" {
 			// The end of a call that is already listed, or was: one left

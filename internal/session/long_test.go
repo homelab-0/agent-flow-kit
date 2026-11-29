@@ -40,7 +40,11 @@ func TestALongTurnCountsEachStepOnce(t *testing.T) {
 			if i >= logHead {
 				want = n - maxLogSteps + i
 			}
-			if !strings.HasSuffix(s.Detail, fmt.Sprint(want)) && !strings.HasSuffix(s.Detail, fmt.Sprint(want)+".go") {
+			detail := fmt.Sprintf("ls %d", want)
+			if format == "claude-events" {
+				detail = fmt.Sprintf("f%d.go", want)
+			}
+			if s.Detail != detail {
 				t.Fatalf("%s: step %d of the log is %q; it should be the turn's step %d", format, i, s.Detail, want)
 			}
 			if s.Status != StepDone {

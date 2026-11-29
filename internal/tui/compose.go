@@ -41,10 +41,12 @@ const composePlaceholder = "Describe a task. AFK routes it to the right CLI."
 const followPlaceholder = "Follow up, or /new for a fresh conversation."
 
 type (
-	// previewMsg is the preview for the pins f.
+	// previewMsg is the preview for the pins f, and gen its number
+	// among the previews asked for.
 	previewMsg struct {
-		ex *engine.Explain
-		f  engine.RouteFlags
+		ex  *engine.Explain
+		f   engine.RouteFlags
+		gen int
 	}
 	escMsg struct{}
 )
@@ -81,16 +83,26 @@ func (m *Model) compact() bool { return m.width > 0 && m.width < compactBelow }
 // previewCmd routes an empty task in the background, for the status
 // line's routes and headroom. A failure just leaves the line without them.
 func (m *Model) previewCmd() tea.Cmd {
-	be, f, parent := m.be, m.previewFlags(), m.ctx
+	m.previewGen++
+	be, f, parent, gen := m.be, m.previewFlags(), m.ctx, m.previewGen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, explainTimeout)
 		defer cancel()
 		ex, err := be.Explain(ctx, f, "")
 		if err != nil {
-			return previewMsg{nil, f}
+			return previewMsg{nil, f, gen}
 		}
-		return previewMsg{ex, f}
+		return previewMsg{ex, f, gen}
 	}
+}
+
+// conversation is the conversation the next task run here carries on, nil
+// for none.
+func (m *Model) conversation() *Conversation {
+	if !m.opt.RunHere || m.followOff {
+		return nil
+	}
+	return m.opt.Conversation
 }
 
 // previewFlags are the pins the preview is routed with: the ones in hand,
@@ -99,7 +111,7 @@ func (m *Model) previewCmd() tea.Cmd {
 // (as the follow-up itself is routed).
 func (m *Model) previewFlags() engine.RouteFlags {
 	f := m.opt.Flags
-	if cv := m.opt.Conversation; cv != nil && m.opt.RunHere && !cv.Reroute && f.Model != "" && f.Harness == "" {
+	if cv := m.conversation(); cv != nil && !cv.Reroute && f.Model != "" && f.Harness == "" {
 		f.Stay = cv.Harness
 	}
 	return f
@@ -420,30 +432,44 @@ func (m *Model) inputBar(w int) line {
 // convLine says where the next task run here goes when a conversation is
 // open: on with it, or to a new one. Nil when there is none.
 func (m *Model) convLine() line {
-	cv := m.opt.Conversation
-	if cv == nil || !m.opt.RunHere {
+	cv := m.conversation()
+	if cv == nil {
 		return nil
 	}
 	t := m.theme
 	f := m.opt.Flags
+	fresh := func(why string) line {
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · "+why)}
+	}
 	switch pin := f.Harness; {
 	case pin != "" && pin != cv.Harness:
-		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · the next task goes to "+pin+", as pinned")}
+		return fresh("the next task goes to " + pin + ", as pinned")
 	case cv.Reroute:
 		return line{sg(t.Dim, "  ↳ routed again · stays with "+cv.Harness+" only if it is picked")}
-	case pin == "" && f.Model != "":
-		// A model pinned with no CLI stays here when this CLI serves it,
-		// and otherwise goes to the CLI that does. The preview routed
-		// with these pins knows which.
-		to := ""
-		if m.preview != nil && m.previewFor == m.previewFlags() {
-			to = m.preview.Choice.Harness
+	case f.Model != "":
+		// A pinned model stays here when the route it runs on is
+		// launched as the conversation's is: this CLI, on the same
+		// sign-in, gateway or local engine. Otherwise it starts a
+		// conversation where it runs. The preview routed with these
+		// pins knows which.
+		on := cv.Route
+		on.Harness = cv.Harness
+		native := !on.IsGateway() && !on.IsLocal()
+		var to *engine.Route
+		if m.pinned != nil && m.previewFor == m.previewFlags() && m.pinned.Choice.Harness != "" {
+			to = &m.pinned.Choice
 		}
 		switch {
-		case to == "":
+		case to == nil && pin == "":
 			return line{sg(t.Dim, "  ↳ same conversation if "+cv.Harness+" serves "+f.Model+", else a new one")}
-		case to != cv.Harness:
-			return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · "+f.Model+" runs on "+to)}
+		case to == nil && !native:
+			return line{sg(t.Dim, "  ↳ same conversation if "+f.Model+" runs "+on.HowLaunched()+", else a new one")}
+		case to == nil:
+		case to.Harness != cv.Harness:
+			return fresh(f.Model + " runs on " + to.Harness)
+		case !to.SameLaunch(on):
+			// Where it runs, and where the conversation is.
+			return fresh(f.Model + " runs " + to.HowLaunched() + ", not " + on.HowLaunched())
 		}
 	}
 	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}

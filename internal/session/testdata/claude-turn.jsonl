@@ -8,7 +8,7 @@
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_02","name":"Edit","input":{"file_path":"cmd/afk/report.go","old_string":"a","new_string":"b"}}]},"parent_tool_use_id":null}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_02","content":"ok"}]},"parent_tool_use_id":null}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_03","name":"Task","input":{"description":"look around"}}]},"parent_tool_use_id":null}
-{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"subagent words"}},"parent_tool_use_id":"toolu_03"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"subagent words"}]},"parent_tool_use_id":"toolu_03"}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_sub","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":"toolu_03"}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_03","content":"done"}]},"parent_tool_use_id":null}
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_04","name":"Bash","input":{"command":"go test ./cmd/afk/\n  -run Report","description":"run the tests"}}]},"parent_tool_use_id":null}

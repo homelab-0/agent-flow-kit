@@ -8,6 +8,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -65,11 +66,15 @@ type Step struct {
 	// Op is what was done to a file: edit, write, add or delete.
 	Op     string `json:"op,omitempty"`
 	Status string `json:"status"`
+	// path is the changed file's path as the CLI gave it, for telling two
+	// changes of one call apart: Detail is cut and cleaned for showing,
+	// and two paths can read the same there.
+	path string
 }
 
-// Usage is the token count a CLI reported for a run. It is the CLI's own
-// figure for everything the run spent, its own system prompt and tool
-// steps included, never an estimate.
+// Usage is the token count a CLI reported for a run: the CLI's own figure,
+// never an estimate. What a CLI leaves out of its figure is left out here
+// too (Claude Code's doesn't count what its subagents spent).
 type Usage struct {
 	Input  int `json:"input"`
 	Output int `json:"output"`
@@ -142,6 +147,58 @@ func (d *Decoder) text(s string) []Event {
 	return []Event{{Kind: Text, Text: s}}
 }
 
+// read decodes a line into v. A field that arrives as another JSON type
+// than v expects is left empty and the rest of the line is still read: a
+// CLI that changes the shape of one field doesn't lose the line's text or
+// usage with it.
+func read(b []byte, v any) bool {
+	err := json.Unmarshal(b, v)
+	var te *json.UnmarshalTypeError
+	return err == nil || errors.As(err, &te)
+}
+
+// set reports whether a JSON value is there and says something: not
+// missing, null, false or an empty string.
+func set(raw json.RawMessage) bool {
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null", "false", `""`:
+		return false
+	}
+	return true
+}
+
+// Words are the messages in a JSON value a CLI reports errors in: a
+// string, or a list of strings or of objects with a message.
+func Words(raw json.RawMessage) []string {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		if one = strings.TrimSpace(one); one != "" {
+			return []string{one}
+		}
+		return nil
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	var out []string
+	for _, it := range list {
+		var s string
+		var obj struct {
+			Message string `json:"message"`
+		}
+		switch {
+		case json.Unmarshal(it, &s) == nil:
+		case json.Unmarshal(it, &obj) == nil:
+			s = obj.Message
+		}
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // claudeFileTools are Claude Code's tools that write a file, with what
 // each does to it.
 var claudeFileTools = map[string]string{"Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit", "Write": "write"}
@@ -158,7 +215,9 @@ func (d *Decoder) claude(b []byte) []Event {
 		Parent  *string `json:"parent_tool_use_id"`
 		IsError bool    `json:"is_error"`
 		Result  string  `json:"result"`
-		Event   struct {
+		// Errors is what an error result says in place of result.
+		Errors json.RawMessage `json:"errors"`
+		Event  struct {
 			Type  string `json:"type"`
 			Delta struct {
 				Type string `json:"type"`
@@ -171,7 +230,7 @@ func (d *Decoder) claude(b []byte) []Event {
 		} `json:"message"`
 		// Error is set on a message Claude Code wrote itself in place of
 		// the model's: a limit, a sign-in or an API error.
-		Error string `json:"error"`
+		Error json.RawMessage `json:"error"`
 		Usage *struct {
 			Input       int `json:"input_tokens"`
 			CacheCreate int `json:"cache_creation_input_tokens"`
@@ -179,7 +238,7 @@ func (d *Decoder) claude(b []byte) []Event {
 			Output      int `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(b, &ev) != nil {
+	if !read(b, &ev) {
 		return nil
 	}
 	// What a subagent writes and calls is not the turn's own.
@@ -199,7 +258,11 @@ func (d *Decoder) claude(b []byte) []Event {
 			out = append(out, Event{Kind: Used, Usage: &u})
 		}
 		if ev.IsError {
-			return append(out, Event{Kind: Failed, Text: ev.Result})
+			said := ev.Result
+			if strings.TrimSpace(said) == "" {
+				said = strings.Join(Words(ev.Errors), "; ")
+			}
+			return append(out, Event{Kind: Failed, Text: said})
 		}
 		return append(out, Event{Kind: Done})
 	case "stream_event":
@@ -236,7 +299,7 @@ func (d *Decoder) claude(b []byte) []Event {
 				// A message Claude Code wrote itself (its limit or
 				// sign-in notice) is not the answer: the result line
 				// that follows reports the failure.
-				if !d.partial && !d.pieces && ev.Error == "" && ev.Message.Model != "<synthetic>" {
+				if !d.partial && !d.pieces && !set(ev.Error) && ev.Message.Model != "<synthetic>" {
 					d.gap = true
 					out = append(out, d.text(bl.Text)...)
 				}
@@ -338,7 +401,7 @@ func (d *Decoder) codex(b []byte) []Event {
 			Output int `json:"output_tokens"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(b, &ev) != nil {
+	if !read(b, &ev) {
 		return nil
 	}
 	started := ev.Type == "item.started"
@@ -405,7 +468,7 @@ func (d *Decoder) codex(b []byte) []Event {
 				if op == "" {
 					op = "edit"
 				}
-				out = append(out, Event{Kind: File, Step: &Step{ID: it.ID, Name: "file_change", Detail: oneLine(c.Path), Op: op, Status: status}})
+				out = append(out, Event{Kind: File, Step: &Step{ID: it.ID, Name: "file_change", Detail: oneLine(c.Path), Op: op, Status: status, path: c.Path}})
 			}
 			return out
 		}

@@ -167,7 +167,8 @@ func isFailure(v any) bool {
 }
 
 // failureText is the first error message in the values: error.data.message,
-// error.message, the result of an is_error document, or message.
+// error.message, the result or the first of the errors of an is_error
+// document, or message.
 func failureText(vals []any) string {
 	for _, v := range vals {
 		// Only a value that reports the failure: a status line before it
@@ -188,6 +189,16 @@ func failureText(vals []any) string {
 		}
 		if ie, ok := m["is_error"].(bool); ok && ie {
 			cands = append(cands, m["result"])
+			// An error result can carry a list of errors in place of
+			// its result text.
+			if list, ok := m["errors"].([]any); ok {
+				for _, e := range list {
+					if em, ok := e.(map[string]any); ok {
+						e = em["message"]
+					}
+					cands = append(cands, e)
+				}
+			}
 		}
 		cands = append(cands, m["message"])
 		for _, c := range cands {

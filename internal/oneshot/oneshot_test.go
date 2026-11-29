@@ -470,3 +470,20 @@ func TestTheMarkComesFromTheErrorNotTheAnswer(t *testing.T) {
 		t.Fatalf("marks %v", f.marks)
 	}
 }
+
+// Claude Code's error result can carry a list of errors in place of its
+// result text: the first of them is the reason.
+func TestAnErrorResultsErrorsAreTheReason(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["resume failed"]}`: "resume failed",
+		`{"type":"result","is_error":true,"errors":[{"message":"no such session"}]}`:                      "no such session",
+		`{"type":"result","is_error":true,"result":"limit reached","errors":["x"]}`:                       "limit reached",
+		`{"type":"result","is_error":true,"errors":[]}`:                                                   errReported.Error(),
+		`{"type":"result","is_error":true,"errors":"not a list"}`:                                         errReported.Error(),
+	} {
+		text, ok := Answer([]byte(line+"\n"), nil)
+		if ok || text != want {
+			t.Errorf("%s: %q, %v; want the failure %q", line, text, ok, want)
+		}
+	}
+}

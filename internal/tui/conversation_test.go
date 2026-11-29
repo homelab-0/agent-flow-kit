@@ -23,7 +23,7 @@ func followModel(t *testing.T, cv *Conversation) *Model {
 	m := New(f, Options{Width: 110, FPS: 30, Dark: true, Compose: true, RunHere: true, Conversation: cv,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
 	m.Init()
-	m.Update(previewMsg{f.ex, m.previewFlags()})
+	m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
 	return m
 }
 
@@ -330,16 +330,21 @@ func TestAPinnedModelSaysWhereTheNextTaskGoes(t *testing.T) {
 	if last := f.asked[len(f.asked)-1]; last.Stay != "claude" || last.Model != "gpt-6.1-sol" {
 		t.Errorf("the preview was routed with %+v", last)
 	}
-	for model, want := range map[string]string{
-		"opus":        "↳ claude / sonnet · medium · same conversation · turn 2",
-		"shared":      "↳ claude / sonnet · medium · same conversation · turn 2",
-		"both-others": "↳ same conversation if claude serves both-others, else a new one",
-		"":            "↳ claude / sonnet · medium · same conversation · turn 2",
+	for _, tc := range [][2]string{
+		{"/model opus", "↳ claude / sonnet · medium · same conversation · turn 2"},
+		{"/model shared", "↳ claude / sonnet · medium · same conversation · turn 2"},
+		{"/model both-others", "↳ same conversation if claude serves both-others, else a new one"},
+		// The command alone lifts the pin. With a space after it the
+		// menu is open, and enter would take the menu's first model.
+		{"/model", "↳ claude / sonnet · medium · same conversation · turn 2"},
 	} {
-		command("/model " + model)
-		if got := line(); !strings.Contains(got, want) {
-			t.Errorf("/model %s: %q", model, got)
+		command(tc[0])
+		if got := line(); !strings.Contains(got, tc[1]) {
+			t.Errorf("%s: %q", tc[0], got)
 		}
+	}
+	if m.opt.Flags.Model != "" {
+		t.Errorf("/model left the pin %q", m.opt.Flags.Model)
 	}
 	// A preview that comes back after the pins changed says nothing about
 	// the pins in hand.

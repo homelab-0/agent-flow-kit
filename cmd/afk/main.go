@@ -132,6 +132,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	opt.RunHere = isCore
 	if isCore {
 		opt.Alerts = func(p *engine.Pools) []string { return tuiAlerts(context.Background(), c, p) }
+		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere
 	// The conversation a task run here carries on, and whether /route was
@@ -285,6 +286,11 @@ type conversation struct {
 	// first is the run id of its first turn; turns is how many it has had.
 	first string
 	turns int
+	// saved is how many of its turns have a record. A record is numbered
+	// after the ones written before it, so a record that could not be
+	// written leaves no gap, and no later record names a first run that
+	// isn't there.
+	saved int
 }
 
 // info is the conversation as the composer shows it (nil for none).
@@ -292,7 +298,7 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 	if cv == nil {
 		return nil
 	}
-	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Turn: cv.turns + 1, Reroute: reroute}
+	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute}
 }
 
 // follows reports whether a task run here carries on the conversation
@@ -347,7 +353,8 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	c, theme, width := h.c, h.theme, h.width
 	// session.follow as it is now: it can be switched off on the Config
 	// tab of the composer this prompt was typed in.
-	if conv != nil && !follows(c, dec.Flags.Repo) {
+	following := follows(c, dec.Flags.Repo)
+	if !following {
 		conv = nil
 	}
 	dir, err := runrec.Dir()
@@ -426,7 +433,13 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if follow != nil {
 			// A follow-up is held to its conversation, so nothing else
 			// took it. The prompt goes back in the input.
-			lipgloss.Println(theme.NoteText("this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open: /new starts a fresh one, and the task is then routed as a new one"))
+			note := "this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open: /new starts a fresh one, and the task is then routed as a new one"
+			if pin := pinned(dec.Flags); pin != "" {
+				// What is pinned goes with the task into a new
+				// conversation too, so /new alone changes nothing.
+				note = "this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open. " + pin + " is pinned, and a pin holds in a new conversation too: /clear lifts it"
+			}
+			lipgloss.Println(theme.NoteText(note))
 			return nil, conv, dec.Prompt
 		}
 		return nil, conv, ""
@@ -440,14 +453,26 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if !session.ValidID(sess) {
 		sess = log.Session
 	}
+	if !session.ValidID(sess) && res.Continued && follow != nil {
+		// A follow-up that ended before its CLI named the session is
+		// still a turn of the conversation's: /open reopens that one.
+		sess = follow.session
+	}
 	next = nextConversation(conv, res, stopped, route, sess, id)
+	if !following {
+		// session.follow is off: a run is on its own, whatever it named.
+		next = nil
+	}
 	// A follow-up the CLI refused outright, by a continue command AFK has
 	// only read about: the command may be wrong for this version, so the
 	// conversation is closed and the next task is routed as a new one.
-	// A failure the CLI reported itself (a limit, a dropped connection)
-	// is not that: it took the command and ran.
-	unchecked := res.Continued && !res.OK && !stopped && !core.ContinueChecked(conv.route.Harness) &&
-		log.Session == "" && len(log.Steps) == 0 && log.Text() == "" && log.Failed == ""
+	// A failure the CLI reported itself (a limit, a dropped connection),
+	// with words or without, is not that: it took the command and ran.
+	// A CLI that exits cleanly having said and done nothing did not take
+	// it either.
+	unchecked := res.Continued && !stopped && !core.ContinueChecked(conv.route.Harness) &&
+		log.Session == "" && len(log.Steps) == 0 && log.Text() == "" && !log.Errored &&
+		(!res.OK || (strings.TrimSpace(res.Output) == "" && !session.ValidID(res.Session)))
 	if unchecked {
 		next = nil
 	}
@@ -468,6 +493,14 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if next != nil && next != conv {
 			lipgloss.Println(theme.NoteText("the conversation is kept: the next task carries on from here (/new for a fresh one)"))
 		}
+	case unchecked:
+		lipgloss.Println(theme.WarnText("no answer: tried " + strings.Join(res.Tried, ", ")))
+		if e := strings.TrimSpace(tui.CleanOutput(res.Error)); e != "" {
+			lipgloss.Println(theme.NoteText(e))
+		}
+		lipgloss.Println(theme.NoteText(conv.route.Harness + " did not take the follow-up. How AFK carries on a " + conv.route.Harness + " conversation has not been checked against an install yet, so this one is closed: send the task again and it is routed as a new one"))
+		unreserve()
+		return nil, nil, dec.Prompt
 	case res.OK:
 		where := "ran here"
 		if res.Continued {
@@ -483,11 +516,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if e := strings.TrimSpace(tui.CleanOutput(res.Error)); e != "" {
 			lipgloss.Println(theme.NoteText(e))
 		}
-		switch {
-		case unchecked:
-			lipgloss.Println(theme.NoteText(conv.route.Harness + " did not take the follow-up. How AFK carries on a " + conv.route.Harness + " conversation has not been checked against an install yet, so this one is closed: send the task again and it is routed as a new one"))
-			draft = dec.Prompt
-		case res.Continued, follow != nil && next == conv:
+		if res.Continued || (follow != nil && next == conv) {
 			// A follow-up that failed, or that no CLI was run for.
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
 			draft = dec.Prompt
@@ -504,7 +533,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		unreserve()
 		return nil, next, draft
 	}
-	if next == nil && res.Route.Harness != "" && follows(c, dec.Flags.Repo) {
+	if next == nil && res.Route.Harness != "" && following {
 		// Say once why the next task won't be a follow-up.
 		name := res.Route.Harness
 		if !core.CanContinue(name) {
@@ -533,16 +562,38 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 	}}
-	if !session.ValidID(sess) {
-		out.rec.Session = ""
+	if next == nil {
+		if err := out.save(""); err != nil && dir != "" {
+			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+		}
+		return out, nil, draft
 	}
-	if next != nil {
-		out.rec.Conversation, out.rec.Turn = next.first, next.turns
+	// The record's place in the conversation, among the records written.
+	n := *next
+	if n.saved == 0 {
+		n.first = id
 	}
-	if err := out.save(""); err != nil && dir != "" {
-		lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+	out.rec.Conversation, out.rec.Turn = n.first, n.saved+1
+	if err := out.save(""); err != nil {
+		if dir != "" {
+			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
+		}
+		return out, next, draft
 	}
-	return out, next, draft
+	n.saved++
+	return out, &n, draft
+}
+
+// pinned names what the flags pin a task to ("" for nothing): "the model
+// opus", "grok", "grok / grok-5".
+func pinned(f engine.RouteFlags) string {
+	switch {
+	case f.Harness != "" && f.Model != "":
+		return f.Harness + " / " + f.Model
+	case f.Model != "":
+		return "the model " + f.Model
+	}
+	return f.Harness
 }
 
 // nextConversation is the conversation once a turn has ended. conv is the

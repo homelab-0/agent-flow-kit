@@ -199,6 +199,34 @@ func (r Route) IsGateway() bool { return strings.HasSuffix(r.LaunchClass, "-gate
 // IsLocal reports a route to a model running on this machine.
 func (r Route) IsLocal() bool { return r.LaunchClass == "claude-local" }
 
+// SameLaunch reports whether two routes run the same CLI the same way: on
+// its own sign-in, through the same gateway, or against the same local
+// engine. A CLI keeps its sessions where it was started (a gateway or
+// local launch has a folder of its own), so a conversation can only be
+// carried on by a route that launches as its own does.
+func (r Route) SameLaunch(o Route) bool {
+	switch {
+	case r.Harness != o.Harness, r.IsGateway() != o.IsGateway(), r.IsLocal() != o.IsLocal():
+		return false
+	case r.IsGateway():
+		return r.LitellmBaseURL == o.LitellmBaseURL
+	case r.IsLocal():
+		return r.EngineURL == o.EngineURL
+	}
+	return true
+}
+
+// HowLaunched says how a route runs its CLI, in a few words.
+func (r Route) HowLaunched() string {
+	switch {
+	case r.IsLocal():
+		return "on a local model"
+	case r.IsGateway():
+		return "through a gateway"
+	}
+	return "on its own sign-in"
+}
+
 // SameAs reports whether two routes start the same thing.
 func (r Route) SameAs(o Route) bool {
 	return r.Harness == o.Harness && r.Model == o.Model && r.LaunchClass == o.LaunchClass

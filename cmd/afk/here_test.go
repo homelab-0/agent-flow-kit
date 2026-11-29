@@ -41,6 +41,10 @@ type stubCLIs struct {
 	stop func(name string, argv []string) bool
 	// prog is the program of the turn now running.
 	prog *tea.Program
+	// installed are the CLIs the router is told are here. grok has a
+	// stub on disk and is left out until a test asks for it, so that no
+	// unpinned task is routed to it.
+	installed map[string]bool
 }
 
 func (s *stubCLIs) names() []string {
@@ -108,12 +112,12 @@ func hereWith(t *testing.T, config string) (*here, *stubCLIs, string) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "signals.json"), "AFK_SKIP_BENCHMARK_AUTOSYNC": "1", "AFK_LOCAL_ENGINES": "off"}
 	stubs := &stubCLIs{answer: func(name string, _ []string) (string, int) { return said(name, "from "+name), 0 }}
-	installed := map[string]bool{"claude": true, "codex": true}
+	stubs.installed = map[string]bool{"claude": true, "codex": true}
 	c := &core.Core{
 		Home: home, Getenv: func(k string) string { return env[k] }, Cwd: repo,
 		Harness:   harness.Env{Home: home, Path: bin, BinDir: bin, OS: runtime.GOOS, Getenv: func(string) string { return "" }},
 		Environ:   func() []string { return []string{"PATH=/usr/bin"} },
-		Installed: func(name string) bool { return installed[name] },
+		Installed: func(name string) bool { return stubs.installed[name] },
 		Now:       func() time.Time { return time.Unix(1764158400, 0) },
 		Headless: func(ctx context.Context, argv, _ []string, _ string) ([]byte, []byte, int) {
 			stubs.ran = append(stubs.ran, argv)
@@ -153,8 +157,11 @@ func printed(t *testing.T, fn func()) (raw, plain string) {
 	}
 	oldOut, oldFwd := os.Stdout, lipgloss.Writer.Forward
 	os.Stdout, lipgloss.Writer.Forward = w, w
-	got := make(chan string)
+	// Room for the one result, so the reader ends even when fn ends the
+	// test and nobody takes it.
+	got := make(chan string, 1)
 	go func() {
+		defer r.Close()
 		var b bytes.Buffer
 		_, _ = io.Copy(&b, r)
 		got <- b.String()
@@ -444,19 +451,28 @@ func TestATurnThatCannotBeShownDoesNotHang(t *testing.T) {
 		draft string
 		out   string
 	}
-	got := make(chan result, 1)
-	go func() {
-		var r result
-		r.ran, r.conv, r.draft, r.out = h.send(t, "add a flag", engine.RouteFlags{Harness: "claude"}, nil)
-		got <- r
-	}()
-	select {
-	case r := <-got:
-		if r.ran != nil || r.conv != nil || r.draft != "add a flag" || len(stubs.ran) != 0 || !strings.Contains(r.out, "nothing was run") {
-			t.Errorf("ran %v, draft %q, runs %d\n%s", r.ran != nil, r.draft, len(stubs.ran), r.out)
+	// The transcript is taken here, not in the goroutine that may hang:
+	// one left waiting must not keep the process's output for itself.
+	var r result
+	hung := false
+	_, r.out = printed(t, func() {
+		got := make(chan result, 1)
+		go func() {
+			var r result
+			r.ran, r.conv, r.draft = h.run(tui.Decision{RunHere: true, Prompt: "add a flag", Flags: engine.RouteFlags{Harness: "claude"}}, nil)
+			got <- r
+		}()
+		select {
+		case r = <-got:
+		case <-time.After(20 * time.Second):
+			hung = true
 		}
-	case <-time.After(20 * time.Second):
+	})
+	if hung {
 		t.Fatal("here.run is still waiting for a turn whose program never started")
+	}
+	if r.ran != nil || r.conv != nil || r.draft != "add a flag" || len(stubs.ran) != 0 || !strings.Contains(r.out, "nothing was run") {
+		t.Errorf("ran %v, draft %q, runs %d\n%s", r.ran != nil, r.draft, len(stubs.ran), r.out)
 	}
 }
 
@@ -464,33 +480,46 @@ func TestATurnThatCannotBeShownDoesNotHang(t *testing.T) {
 // turn.
 func TestConversationStates(t *testing.T) {
 	h, stubs, _ := hereWith(t, "")
+	// fail is the CLI that fails; "first" is whichever is run first.
 	fail := ""
+	failed := func(name string) string {
+		if name == "codex" {
+			return `{"type":"thread.started","thread_id":"` + stubCodexSession + `"}` + "\n" + `{"type":"turn.failed","error":{"message":"internal error"}}` + "\n"
+		}
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" + `{"type":"result","is_error":true,"result":"internal error"}` + "\n"
+	}
 	stubs.answer = func(name string, _ []string) (string, int) {
+		if fail == "first" {
+			fail = name
+		}
 		if name == fail {
-			return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" + `{"type":"result","is_error":true,"result":"internal error"}` + "\n", 1
+			return failed(name), 1
 		}
 		return said(name, "from "+name), 0
 	}
 	// A first turn that fails on its first route and is answered by
 	// another CLI: the conversation is with the CLI that answered, on its
-	// session.
-	fail = "claude"
+	// session. Whichever CLI the router picks first is the one that fails.
+	fail = "first"
 	ran, conv, _, out := h.send(t, "add a flag", engine.RouteFlags{}, nil)
 	if ran == nil {
 		t.Fatalf("no answer:\n%s", out)
 	}
-	if got := stubs.names(); got[0] == "claude" {
-		if conv == nil || conv.route.Harness != "codex" || conv.session != stubCodexSession || ran.route.Harness != "codex" {
-			t.Errorf("after a failover to codex: %+v", conv)
-		}
+	other, session := map[string]string{"claude": "codex", "codex": "claude"}[fail], map[string]string{"claude": stubCodexSession, "codex": stubClaudeSession}[fail]
+	if got := stubs.names(); len(got) != 2 || got[0] != fail || got[1] != other {
+		t.Fatalf("%s failed, and the CLIs run were %v\n%s", fail, got, out)
+	}
+	if conv == nil || conv.route.Harness != other || conv.session != session || ran.route.Harness != other || ran.rec.Session != session {
+		t.Errorf("after a failover from %s to %s: %+v, record on %s with session %q", fail, other, conv, ran.route.Harness, ran.rec.Session)
 	}
 	fail = ""
 	conv = h.began(t, "claude")
+	stubs.installed["grok"] = true
 	// /harness with a CLI that can't carry on: answered there, and the
 	// old conversation does not come back for the next prompt.
 	ran, next, _, out := h.send(t, "elsewhere", engine.RouteFlags{Harness: "grok", Model: "grok-5"}, conv)
 	if ran == nil {
-		t.Skipf("grok is not a route here:\n%s", out)
+		t.Fatalf("grok is not a route here:\n%s", out)
 	}
 	if next != nil || slices.Contains(stubs.last(), stubClaudeSession) {
 		t.Errorf("after an answer from grok the conversation with claude is still open: %+v\n%s", next, out)
