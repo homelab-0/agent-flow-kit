@@ -188,13 +188,17 @@ func TestMCPAddCommand(t *testing.T) {
 		t.Errorf("a name alone: %d", code)
 	}
 	for _, bad := range [][]string{
-		{"q", "https://x.example/mcp?token=ghp_secret"}, // a key in the query string
-		{"u", "echo", "bad\xffutf"},                     // not UTF-8
-		{"hh", "--help"},                                // help, not a command
+		{"q", "https://x.example/mcp?token=ghp_secret"},          // a key in the query string
+		{"u", "echo", "bad\xffutf"},                              // not UTF-8
+		{"hh", "--help"},                                         // help, not a command
+		{"op", "https://x.example/mcp", "op://Vault/item/field"}, // only env:NAME names a token
 	} {
 		if out, code := mcpRun(d, append([]string{"add"}, bad...)...); code != 1 {
 			t.Errorf("%q was accepted: %d %s", bad, code, out)
 		}
+	}
+	if out, code := mcpRun(d, "bridge", "conn"); code != 1 || !strings.Contains(out, "bridge was removed") {
+		t.Errorf("bridge: %d %s", code, out)
 	}
 	if out, code := mcpRun(d, "add", "--help"); code != 0 || !strings.Contains(out, "afk mcp add") {
 		t.Errorf("help: %d %s", code, out)

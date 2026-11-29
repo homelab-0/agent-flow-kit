@@ -131,6 +131,14 @@ command = ["a"]`,
 			t.Errorf("accepted:\n%s", bad)
 		}
 	}
+	// An op:// bearer (the bridge 0.7.0 had) says it is no longer supported.
+	op := newFixture(t, `[[server]]
+name = "x"
+url = "https://h/mcp"
+bearer = "op://Vault/item/field"`)
+	if _, err := Load(op.env.Config, op.env.Gateways); err == nil || !strings.Contains(err.Error(), "no longer supported") {
+		t.Errorf("op:// bearer: %v", err)
+	}
 	f := newFixture(t, servers)
 	s, err := Load(f.env.Config, f.env.Gateways)
 	if err != nil || len(s) != 2 || s[0].URL != "https://gw.lan/mcp/github" || s[0].BearerEnv != "GH_MCP_TOKEN" || !s[0].All || s[1].Command != "npx" {

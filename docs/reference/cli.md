@@ -17,7 +17,7 @@ afk report [--month YYYY-MM] [--json]          a month on your plans: runs, wind
 afk hooks [--json] | add <event> -- <cmd...> | remove <n> | test <event>   your own commands on AFK's events
 afk pack [list] [--json] | add <url> [--ref R] [-y] | show <name> | update [<name>] [-y] | remove <name>   packs from git
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
-afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
+afk mcp status|sync|test|add|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk mcp serve [--mode|--dir|--from|--per-minute|--per-day|--concurrent]   AFK as an MCP server for the CLI you are in
 afk acp [--mode|--per-minute|--per-day|--concurrent]   AFK as an agent for an editor that speaks ACP
 afk status [--tab <tab>]           the control panel on its own
