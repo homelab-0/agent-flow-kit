@@ -172,6 +172,8 @@ func ruleLine(ru engine.RuleInfo) string {
 		did = fmt.Sprintf("removed %d routes", ru.Removed)
 	}
 	switch {
+	case ru.Unsure > 0 && ru.Removed == 1:
+		did += ", because AFK can't tell which sign-in it runs on"
 	case ru.Unsure > 0 && ru.Unsure == ru.Removed:
 		did += ", because AFK can't tell which sign-in they run on"
 	case ru.Unsure > 0:

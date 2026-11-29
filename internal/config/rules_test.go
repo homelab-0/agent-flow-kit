@@ -334,7 +334,17 @@ func TestMatchPathEdges(t *testing.T) {
 		{"~/**/acme", "/home/me/acme", true},
 		{`~/work/acme \[old]/**`, "/home/me/work/acme [old]/x", true},
 		{"~/**", "", false}, // no folder is known: no path rule applies
+		// What follows ~ is one path with it.
+		{"~/work/..", "/home/me", true},
+		{"~/work/../**", "/home/me/x", true},
+		{"~/./work", "/home/me/work", true},
+		{"~/..", "/home", true},
+		{"~/../you/**", "/home/you/x", true},
+		{"~/../..", "/home", false},
 	} {
+		if runtime.GOOS == "windows" && strings.Contains(tc.pattern, `\`) {
+			continue // a backslash separates folders there
+		}
 		if got := MatchPath(tc.pattern, tc.dir, home); got != tc.want {
 			t.Errorf("MatchPath(%q, %q) = %v, want %v", tc.pattern, tc.dir, got, tc.want)
 		}
@@ -411,7 +421,12 @@ func TestARuleHoldsThroughASymlinkAWildcardCovers(t *testing.T) {
 }
 
 func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
-	for _, repo := range []string{"~/work/[", "~/work/[a-/**", `~/work/x\`} {
+	repos := []string{"~/work/[", "~/work/[a-/**"}
+	if runtime.GOOS != "windows" {
+		// On Windows a backslash separates folders and escapes nothing.
+		repos = append(repos, `~/work/x\`)
+	}
+	for _, repo := range repos {
 		ru := RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}
 		if got := ru.advice(); len(got) != 1 || got[0].field != "repo" || got[0].msg == "" {
 			t.Errorf("%q was accepted (%v)", repo, got)
@@ -431,6 +446,9 @@ func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
 	home := t.TempDir()
 	if err := AddRule(PathsFor(home, nil), RouteRule{Name: "x", Repo: "~/work/[", Never: []string{"free"}}); err == nil || !strings.Contains(err.Error(), "repo") {
 		t.Errorf("afk rules add took a pattern that matches nothing: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // the escaped bracket below is a Unix spelling
 	}
 	// A bracket in a folder's name survives the trip through config.toml.
 	const lit = `~/work/acme \[old]/**`

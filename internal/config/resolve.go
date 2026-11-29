@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // Repo is what a repository's .afk/config.json may set. A cloned
@@ -73,6 +74,8 @@ func LoadRepo(repo string) *Repo {
 	for d := realDir(repo); d != root && filepath.Dir(d) != d; {
 		d = filepath.Dir(d)
 		up := loadRepoFile(d)
+		// A file above that can't be read still has its warning passed on.
+		r.Warnings = append(r.Warnings, up.Warnings...)
 		if !up.Exists {
 			continue
 		}
@@ -81,7 +84,6 @@ func LoadRepo(repo string) *Repo {
 		}
 		r.Rules = append(r.Rules, up.Rules...)
 		r.RuleFiles = append(r.RuleFiles, up.RuleFiles...)
-		r.Warnings = append(r.Warnings, up.Warnings...)
 		if up.Mode != "" && (r.Mode == "" || ModeRank(up.Mode) < ModeRank(r.Mode)) {
 			r.Mode, r.ModeFile = up.Mode, up.Path
 		}
@@ -112,12 +114,28 @@ func SameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
 }
 
+// readProblem is why a file couldn't be read, without its path (the
+// warning names the file already).
+func readProblem(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
 // loadRepoFile reads <dir>/.afk/config.json.
 func loadRepoFile(dir string) *Repo {
 	r := &Repo{}
 	r.Path = filepath.Join(dir, ".afk", "config.json")
 	b, err := os.ReadFile(r.Path)
-	if errors.Is(err, fs.ErrNotExist) || err != nil {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return r
+	}
+	if err != nil {
+		// It is there and can't be read: whatever rules or mode it holds
+		// are not applied, and that is said, not passed over.
+		r.Warnings = append(r.Warnings, Problem{File: r.Path, Msg: "can't be read (" + readProblem(err) + "); the rules and the mode it may set are not applied"})
 		return r
 	}
 	r.Exists = true

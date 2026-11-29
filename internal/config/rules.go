@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -214,6 +215,10 @@ const (
 	maxLookupStats = 8192
 )
 
+// maxLookupEntries is how many folder entries one lookup reads, files
+// included (a variable so a test can lower it).
+var maxLookupEntries = 65536
+
 // MatchPath reports whether a folder matches a rule's path pattern. "~"
 // is the home directory, "*" and "?" match within one path segment, and
 // "**" matches any number of segments, none included: "~/work/acme/**"
@@ -244,10 +249,22 @@ func LookupPath(pattern, dir, home string) Match {
 		}
 		// The home directory is a folder, not a pattern: a bracket or a
 		// star in its name stands for itself.
+		// What follows it is one path with it: ~/work/.. is the home
+		// directory, and ~/.. the folder above it.
 		rest := strings.TrimPrefix(pattern[1:], "/")
 		pat = escaped(home)
 		if rest != "" {
-			pat = append(pat, splitPath(rest)...)
+			for _, s := range splitPath(rest) {
+				switch {
+				case s == ".":
+				case s == "..":
+					if len(pat) > 0 {
+						pat = pat[:len(pat)-1]
+					}
+				default:
+					pat = append(pat, s)
+				}
+			}
 		}
 		pattern = filepath.Join(home, rest)
 	} else {
@@ -290,8 +307,8 @@ func matchThroughLinks(pattern string, pat, segs []string) Match {
 
 // linkLookup is one walk of a pattern's lead.
 type linkLookup struct {
-	rest, segs         []string
-	dirs, links, stats int
+	rest, segs                  []string
+	dirs, links, stats, entries int
 	// over says the walk was cut short.
 	over bool
 }
@@ -369,22 +386,22 @@ func (l *linkLookup) walk(at string, lead []string, linked bool) bool {
 		}
 		return l.walk(next, lead[1:], linked)
 	}
-	if l.dirs++; l.dirs > maxLookupDirs {
-		l.over = true
-		return false
-	}
-	entries, err := os.ReadDir(at)
-	if err != nil {
-		return false
-	}
 	// The folders here that aren't links, taken together: nothing below
 	// them is looked at when this is the lead's last part.
 	if len(lead) == 1 && linked && matchSegs(append(append(escaped(at), seg), l.rest...), l.segs) {
 		return true
 	}
+	if l.dirs++; l.dirs > maxLookupDirs {
+		l.over = true
+		return false
+	}
+	entries, ok := l.readDir(at)
+	if !ok {
+		return false
+	}
 	for _, e := range entries {
 		name := e.Name()
-		if ok, err := path.Match(fold(seg), fold(name)); err != nil || !ok {
+		if ok, err := matchName(seg, name); err != nil || !ok {
 			continue
 		}
 		next := filepath.Join(at, name)
@@ -447,6 +464,43 @@ func fold(s string) string {
 	return s
 }
 
+// matchName matches one name against one part of a pattern. Where names
+// are compared without regard to case, the two are also tried in lower
+// case. The part as it is written is tried first, so a class such as
+// [A-z] keeps every character between its two ends.
+func matchName(seg, name string) (bool, error) {
+	ok, err := path.Match(seg, name)
+	if err != nil || ok || !foldCase {
+		return ok, err
+	}
+	return path.Match(strings.ToLower(seg), strings.ToLower(name))
+}
+
+// readDir is the entries of one folder, by name. Every entry read counts
+// toward what one lookup reads: a folder with a hundred thousand files in
+// it is not read to its end. ok is false when the folder can't be read or
+// the lookup is over its limit (l.over says which).
+func (l *linkLookup) readDir(dir string) (entries []os.DirEntry, ok bool) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	for {
+		batch, err := f.ReadDir(256)
+		if l.entries += len(batch); l.entries > maxLookupEntries {
+			l.over = true
+			return nil, false
+		}
+		entries = append(entries, batch...)
+		if err != nil || len(batch) == 0 {
+			break
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, true
+}
+
 // matchSegs matches path segments against pattern segments. A pattern
 // segment that can't be read as a pattern (an unclosed "[") is matched as
 // it is written.
@@ -475,10 +529,9 @@ func matchSegs(pat, segs []string) bool {
 			if j == len(segs) {
 				return false
 			}
-			p, s := fold(pat[i]), fold(segs[j])
-			ok, err := path.Match(p, s)
+			ok, err := matchName(pat[i], segs[j])
 			if err != nil {
-				ok = p == s
+				ok = fold(pat[i]) == fold(segs[j])
 			}
 			if !ok {
 				return false

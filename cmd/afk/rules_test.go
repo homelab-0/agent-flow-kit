@@ -305,7 +305,11 @@ func TestRuleLineSaysWhatItCouldNotTell(t *testing.T) {
 	if got := ruleLine(ru); !strings.Contains(got, "removed 3 routes, 1 of them because AFK can't tell") {
 		t.Errorf("one route unplaced: %s", got)
 	}
-	ru.Unsure, ru.Note = 0, "taken to apply: too many folders"
+	ru.Removed = 1
+	if got := ruleLine(ru); !strings.Contains(got, "removed 1 route, because AFK can't tell which sign-in it runs on") {
+		t.Errorf("the one route unplaced: %s", got)
+	}
+	ru.Removed, ru.Unsure, ru.Note = 3, 0, "taken to apply: too many folders"
 	got := ruleLine(ru)
 	if strings.Contains(got, "can't tell") || !strings.HasSuffix(got, "\n    taken to apply: too many folders") {
 		t.Errorf("a rule taken to apply: %q", got)

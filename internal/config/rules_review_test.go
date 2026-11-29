@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -71,10 +73,16 @@ func TestAnExistingRuleAFKWouldNotWriteStillLoads(t *testing.T) {
 		t.Error("set took another pattern that can't be read")
 	}
 	// ...and can be repaired.
-	if err := SetRuleField(paths, "drafts", "repo", `~/work/\[drafts`); err != nil {
+	repair := `~/work/\[drafts`
+	if runtime.GOOS == "windows" {
+		// A backslash separates folders there: ? is the spelling the
+		// advice names.
+		repair = "~/work/?drafts"
+	}
+	if err := SetRuleField(paths, "drafts", "repo", repair); err != nil {
 		t.Errorf("repair: %v", err)
 	}
-	if f, err := Load(paths.Config); err != nil || len(f.Warnings) != 0 || f.Config.Route.Rules[0].Repo != `~/work/\[drafts` {
+	if f, err := Load(paths.Config); err != nil || len(f.Warnings) != 0 || f.Config.Route.Rules[0].Repo != repair {
 		t.Errorf("after the repair: %+v %v", f, err)
 	}
 	// Or removed, as it was.
@@ -534,6 +542,134 @@ func TestLiteralSegments(t *testing.T) {
 	for _, seg := range []string{"*", "a?", "[ab]c", `\[a*`} {
 		if got, ok := literal(seg); ok {
 			t.Errorf("literal(%q) = %q, and it has a wildcard", seg, got)
+		}
+	}
+}
+
+// Where names are compared without regard to case, a class keeps the
+// characters between its two ends as they are written.
+func TestAClassKeepsItsRangeWhereCaseIsIgnored(t *testing.T) {
+	was := foldCase
+	defer func() { foldCase = was }()
+	foldCase = true
+	for _, tc := range []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{"/work/[A-z]", "/work/_", true}, // _ is between Z and a
+		{"/work/[A-z]", "/work/q", true},
+		{"/work/Acme", "/work/acme", true},
+		{"/work/[a-c]cme", "/work/Acme", true},
+		{"/work/[a-c]cme", "/work/_cme", false},
+	} {
+		if got := MatchPath(tc.pattern, tc.dir, ""); got != tc.want {
+			t.Errorf("%s against %s: %v, want %v", tc.pattern, tc.dir, got, tc.want)
+		}
+	}
+	foldCase = false
+	if MatchPath("/work/Acme", "/work/acme", "") {
+		t.Error("with case kept, Acme matched acme")
+	}
+}
+
+// A folder with more entries than one lookup reads is not read to its
+// end: the lookup stops and the rule is taken to apply.
+func TestAFolderTooLargeToReadCutsTheLookupShort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks")
+	}
+	was := maxLookupEntries
+	defer func() { maxLookupEntries = was }()
+	maxLookupEntries = 50
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := filepath.Join(base, "clients")
+	if err := os.MkdirAll(filepath.Join(base, "real", "acme"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(clients, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "real", "acme"), filepath.Join(clients, "acme")); err != nil {
+		t.Skip(err)
+	}
+	pattern := filepath.ToSlash(clients) + "/*"
+	if got := LookupPath(pattern, filepath.Join(base, "real", "acme"), ""); got != Matches {
+		t.Fatalf("a small folder: %v, want Matches", got)
+	}
+	if got := LookupPath(pattern, filepath.Join(base, "elsewhere"), ""); got != NoMatch {
+		t.Fatalf("a small folder, another project: %v, want NoMatch", got)
+	}
+	for i := 0; i < 60; i++ {
+		if err := os.WriteFile(filepath.Join(clients, fmt.Sprintf("note-%03d.txt", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := LookupPath(pattern, filepath.Join(base, "elsewhere"), ""); got != TakenToMatch {
+		t.Errorf("a folder over the limit: %v, want TakenToMatch", got)
+	}
+	// A match the pattern has as written needs no lookup at all.
+	if got := LookupPath(pattern, filepath.Join(clients, "acme"), ""); got != Matches {
+		t.Errorf("the path as written: %v, want Matches", got)
+	}
+}
+
+// Each rule's warning points at its own [[route.rule]].
+func TestARuleWarningPointsAtItsOwnRule(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	text := "version = 1\n\n[[route.rule]]\nname = \"one\"\nrepo = \"~/a/[\"\nnever = [\"free\"]\n\n[[route.rule]]\nname = \"two\"\nrepo = \"~/b/[\"\nnever = [\"free\"]\n"
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(path)
+	if err != nil || len(f.Warnings) != 2 {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if f.Warnings[0].Line != 3 || f.Warnings[1].Line != 8 || !strings.Contains(f.Warnings[1].Msg, `"two"`) {
+		t.Errorf("warnings: %+v", f.Warnings)
+	}
+	// Two rules with one name: the error is at the second.
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "[\"\n", "x\"\n"), `"two"`, `"one"`)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Load(path)
+	var probs Errors
+	if !errors.As(err, &probs) || len(probs) != 1 || probs[0].Line != 8 {
+		t.Errorf("two rules, one name: %v", err)
+	}
+}
+
+// A project file above that is there and can't be read is said, not
+// passed over as if the folder had none.
+func TestAProjectFileThatCannotBeReadIsSaid(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "services", "api")
+	for _, d := range []string{filepath.Join(root, ".git"), sub, filepath.Join(root, ".afk", "config.json")} {
+		// A folder where the file would be: reading it fails for everyone,
+		// root included.
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := LoadRepo(sub)
+	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Msg, "can't be read") || r.Warnings[0].File != filepath.Join(root, ".afk", "config.json") {
+		t.Errorf("from a subfolder: %+v", r.Warnings)
+	}
+	if r = LoadRepo(root); len(r.Warnings) != 1 || r.Exists {
+		t.Errorf("at the root: %+v", r)
+	}
+	// No file, and a file where the .afk folder would be, are both no
+	// config and no warning.
+	other := t.TempDir()
+	if err := os.WriteFile(filepath.Join(other, ".afk"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{other, t.TempDir()} {
+		if r := LoadRepo(dir); len(r.Warnings) != 0 || r.Exists {
+			t.Errorf("%s: %+v", dir, r)
 		}
 	}
 }

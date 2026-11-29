@@ -118,7 +118,7 @@ never = ["free", "local", "gateway"]
 |---|---|---|
 | `name` | string | how the rule is shown, changed and removed. One short line; no two rules share a name |
 | `task` | list | the kinds of task it is for (`coding`, `quick`, `complex`, `review`, `architecture`, `webdev`, `research`, `security`). None means every kind |
-| `repo` | string | a path pattern for the git repository the task runs in: an absolute path or one under `~`, with `*`, `?`, `[ab]` and `**` (`\\[` in TOML for a bracket in a folder's name). A pattern that can't be read is refused. None means anywhere. See [how it matches](../guides/routing.md#route-rules) |
+| `repo` | string | a path pattern for the git repository the task runs in: an absolute path or one under `~`, with `*`, `?`, `[ab]` and `**`. For a bracket in a folder's name write `\\[` in TOML; on Windows, where a backslash separates folders, write `?` in its place (it matches any one character, so a little more than the bracket). `afk rules add` and `afk rules set` refuse a pattern that can't be read. One that is already in the file is loaded with a warning and its unreadable part is matched as it is written, so the rule still holds in the folder it names until you repair it. None means anywhere. See [how it matches](../guides/routing.md#route-rules) |
 | `use` | list | only these may take the task: CLIs, pool ids, or `plan`, `free`, `local`, `gateway`, `metered` |
 | `never` | list | these may not |
 
