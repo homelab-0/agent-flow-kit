@@ -84,6 +84,8 @@ func run(argv []string) int {
 			return worktreesCmd(argv[1:], os.Stdout, os.Stderr)
 		case "runs":
 			return runsCmd(argv[1:], os.Stdout, os.Stderr)
+		case "race":
+			return raceCmd(argv[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "version", "--version":
 			return versionCmd(argv[1:], os.Stdout, os.Stderr)
 		}

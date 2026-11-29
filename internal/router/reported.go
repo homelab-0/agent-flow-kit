@@ -130,7 +130,7 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			}
 			c := Candidate{
 				ID: h + ":" + b, Harness: h, LaunchClass: h + "-native", EntitlementPool: pool,
-				Model: b, CanonicalModel: b, ModelFamily: familyOf(b), Effort: "medium", SupportedEfforts: efforts[b],
+				Model: b, CanonicalModel: b, ModelFamily: FamilyOf(b), Effort: "medium", SupportedEfforts: efforts[b],
 				Benchmarks: map[string]Benchmark{}, unrated: true,
 			}
 			if pool == "opencode-free" {
@@ -175,9 +175,9 @@ func atListedTiers(c Candidate, tiers []string) Candidate {
 	return c
 }
 
-// familyOf guesses a model's maker from its name, for cross-family
-// review only; "" when the name doesn't say.
-func familyOf(model string) string {
+// FamilyOf guesses a model's maker from its name, for cross-family
+// review and for telling a race's two vendors apart; "" when the name doesn't say.
+func FamilyOf(model string) string {
 	m := strings.ToLower(model)
 	if i := strings.LastIndex(m, "/"); i >= 0 {
 		m = m[i+1:]

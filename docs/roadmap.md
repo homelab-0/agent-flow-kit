@@ -86,9 +86,11 @@ Shipped: `/switch` with a handoff note, described in [moving a conversation to a
 
 ## Worktrees
 
-Shipped for served calls, described in [worktrees](guides/worktrees.md). A call through a key whose folder is in a git checkout, and whose mode edits, works on `afk/<run>` under `~/.local/state/afk/worktrees/`. `afk worktrees` lists the runs with changes waiting, and `afk runs diff`, `apply` and `discard` act on them, as do `d`, `a` and `x` on the Usage tab's run history. `serve.worktrees` switches it off. Not yet: races and background runs, which will use the same worktrees when they ship.
+Shipped for served calls, described in [worktrees](guides/worktrees.md). A call through a key whose folder is in a git checkout, and whose mode edits, works on `afk/<run>` under `~/.local/state/afk/worktrees/`. `afk worktrees` lists the runs with changes waiting, and `afk runs diff`, `apply` and `discard` act on them, as do `d`, `a` and `x` on the Usage tab's run history. `serve.worktrees` switches it off. [Races](guides/race.md) use them too. Not yet: background runs, which will use the same worktrees when they ship.
 
 ## Second opinion and race
+
+`afk race` has shipped, described in [racing two routes](guides/race.md): two vendors at once in worktrees of their own, `--check`, keep one side or neither (now or with `afk race keep`), and the choice saved in both run records. Still planned: `/second`, the race suggestion, and a race view in the TUI.
 
 **What you see.**
 

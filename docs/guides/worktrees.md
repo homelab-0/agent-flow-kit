@@ -2,7 +2,7 @@
 
 A run that edits files while nobody is watching works in a git worktree of its own. Its changes wait on a branch until you look at them and decide. Your working copy doesn't change in the meantime.
 
-Today that means a call through an [`afk serve`](serve.md) key that has a folder and a mode that edits (`edits`, `auto` or `yolo`). Races and background runs will use the same worktrees when they ship ([roadmap](../roadmap.md)).
+That means a call through an [`afk serve`](serve.md) key that has a folder and a mode that edits (`edits`, `auto` or `yolo`), and each side of an [`afk race`](race.md). Background runs will use the same worktrees when they ship ([roadmap](../roadmap.md)).
 
 A worktree keeps changes out of your working copy. It is not a sandbox. The CLI in it can still read and write anything your user account can, outside the worktree too, and run what its mode allows.
 

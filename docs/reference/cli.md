@@ -30,10 +30,12 @@ afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
 afk worktrees [--json]             runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
+afk race [options] prompt          the task on two vendors at once; keep one
+afk race keep <race> a|b|none      choose a race's side later
 afk --help
 ```
 
-A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt.
 
 ## Options
 
@@ -159,6 +161,22 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 | `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |
 | `afk runs apply <run> [--discard]` | bring them into the checkout the run started from, as uncommitted changes. All or nothing: when a file doesn't apply, nothing is written and the error names it. `--discard` then removes the worktree and its branch |
 | `afk runs discard <run>` | remove the run's worktree and its `afk/<run>` branch |
+
+## `afk race`
+
+`afk race [options] "<prompt>"` runs the task on two routes from different vendors at once, each in a worktree of its own, and shows both. See [racing two routes](../guides/race.md).
+
+| Option | Meaning |
+|---|---|
+| `--check "<command>"` | run this in each side's worktree once its CLI is done, and show whether it passed |
+| `--check-timeout <d>` | how long the check may take (`10m` unless given) |
+| `--harness <cli>` | race this CLI; give it twice to name both sides |
+| `--task <kind>` | the kind of task, as for `afk --task` |
+| `--mode <mode>` | the permission mode for both sides (`edits` unless given) |
+| `--keep a\|b\|none` | choose now, without being asked |
+| `--json` | one object with both sides (route, time, exit, files, patch, check) and no question; `files` is `null` when what a side changed couldn't be read |
+
+`afk race keep <race> a|b|none` chooses later. Exit status: 0 when at least one side finished, 5 when both failed, 1 when the race couldn't start or the kept side didn't apply, 2 a usage error (yolo outside a trusted folder too), 3 a CLI you named isn't installed, 4 no route AFK will start (as for `afk -p`), 130 when you stopped it before the sides were done.
 
 ## `afk pools clear`
 

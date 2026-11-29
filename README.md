@@ -172,6 +172,7 @@ afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk worktrees                           runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
+afk race [--check cmd] prompt           the task on two vendors at once; keep one
 afk config get|set|edit|path|migrate    your settings
 afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
@@ -306,7 +307,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Switching CLIs mid-conversation (`/switch`), from a handoff note AFK writes itself and shows you first
 - [x] Worktrees: a served call that edits a git checkout works on its own branch, and `afk runs apply` or `discard` decides what reaches your working copy
 - [ ] The rest of real sessions: approvals answered in AFK
-- [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
+- [x] Races: `afk race` gives a task to two vendors at once, each in its own worktree, with an optional check command, and you keep one side or neither
+- [ ] Second opinion (`/second`), your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 
