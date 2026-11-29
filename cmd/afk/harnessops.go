@@ -87,7 +87,9 @@ func hostOps() hops {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			if argv[0] == "npm" {
+			// npm and mise run from a folder of AFK's own, so no project's
+			// mise.toml (its pins, env or trust prompt) or .npmrc applies.
+			if argv[0] == "npm" || argv[0] == "mise" {
 				cmd.Dir = npmDir(home)
 			}
 			var out bytes.Buffer
