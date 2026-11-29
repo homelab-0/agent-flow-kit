@@ -9,16 +9,21 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 const mcpHelp = `Usage: afk mcp [status] [--json]
@@ -27,6 +32,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp import [--all | <server>...] [--json]
        afk mcp keep|restore <server> <cli> [--project]
        afk mcp enable|disable <server> <cli> [--project]
+       afk mcp add <server> <url> [env:NAME | op://... [account:NAME]] | <command>... | via:<gateway>
        afk mcp scope <server> project|global
        afk mcp edit|path
 
@@ -36,6 +42,11 @@ into every installed CLI's own MCP config, in that CLI's format.
   status    each server in each CLI; nothing is changed
   sync      write new and changed servers into the CLIs (--dry-run shows the plan)
   test      connect to a server and list its tools (tools/list)
+  add       add a server to mcp.toml: an address and the variable holding its
+            token or its 1Password reference, a command (everything after the
+            name), or a gateway
+  bridge    what a CLI runs for a server with an op:// token: reads it from
+            1Password, keeps it in memory, and passes the CLI's calls on
   import    list the servers you added to a CLI yourself; with --all or
             names, add them to mcp.toml (the CLIs' files don't change)
   keep      leave a CLI's edited entry as its own; AFK stops managing it
@@ -119,7 +130,53 @@ func mcpGateways(s config.Settings) map[string]string {
 
 func mcpEnvFor(home string, getenv func(string) string, s config.Settings) mcp.Env {
 	dir := config.PathsFor(home, getenv).Dir
-	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(dir, "state", "mcp.json"), Gateways: mcpGateways(s)}
+	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(dir, "state", "mcp.json"), Gateways: mcpGateways(s),
+		Bridge: bridgeCommand()}
+}
+
+// bridgeCommand is how a CLI runs this afk's MCP bridge. The afk found on
+// PATH is named when it is this program, since a package manager's path
+// to it survives an upgrade and the resolved one may not.
+func bridgeCommand() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	if p, err := exec.LookPath("afk"); err == nil && filepath.IsAbs(p) {
+		a, errA := os.Stat(p)
+		b, errB := os.Stat(exe)
+		if errA == nil && errB == nil && os.SameFile(a, b) {
+			exe = p
+		}
+	}
+	return []string{exe, "mcp", "bridge"}
+}
+
+// mcpBridge serves one op:// server on stdin and stdout for a CLI. Its
+// log goes to stderr, which the CLIs keep; the token never does.
+func mcpBridge(d mcpDeps, name string, stderr io.Writer) int {
+	sv, ok, err := d.env.Find(name)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk mcp bridge:", err)
+		return 1
+	}
+	if !ok {
+		fmt.Fprintf(stderr, "afk mcp bridge: no server called %s in %s\n", name, tildePath(d.env.Config))
+		return 1
+	}
+	if sv.BearerRef == "" {
+		fmt.Fprintf(stderr, "afk mcp bridge: %s's token isn't an op:// reference; the CLIs reach it directly\n", name)
+		return 1
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	b := &mcp.Bridge{Server: sv, Tokens: mcp.NewTokens(),
+		Log: func(f string, a ...any) { fmt.Fprintf(stderr, "afk mcp bridge: "+f+"\n", a...) }}
+	if err := b.Run(ctx, os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(stderr, "afk mcp bridge:", err)
+		return 1
+	}
+	return 0
 }
 
 func hostMCP() (mcpDeps, error) {
@@ -150,6 +207,26 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	sub := "status"
 	if len(argv) > 0 && !strings.HasPrefix(argv[0], "-") {
 		sub, argv = argv[0], argv[1:]
+	}
+	if sub == "add" {
+		// Everything after the name is the server's: a command's own
+		// flags (npx -y ...) are not afk's.
+		// Help is asked for in the name's place; after the name, a -h
+		// belongs to the server's command.
+		if len(argv) > 0 && (argv[0] == "-h" || argv[0] == "--help") {
+			fmt.Fprint(stdout, mcpHelp)
+			return 0
+		}
+		if len(argv) > 0 && argv[0] == "--" {
+			argv = argv[1:]
+		}
+		name, err := addMCPServerFields(d, argv)
+		if err != nil {
+			fmt.Fprintln(stderr, "afk mcp:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s is in %s. Run afk mcp sync to add it to your CLIs, and afk mcp test %s to try it.\n", name, tildePath(d.env.Config), name)
+		return 0
 	}
 	asJSON, dry, inProject, all := false, false, false, false
 	var args []string
@@ -229,6 +306,11 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	case "path":
 		fmt.Fprintln(stdout, d.env.Config)
 		return 0
+	case "bridge":
+		if !need(1, "bridge <server>") {
+			return 2
+		}
+		return mcpBridge(d, args[0], stderr)
 	case "import":
 		return mcpImport(d, args, all, asJSON, stdout, stderr)
 	case "edit":
@@ -563,13 +645,29 @@ const mcpTemplate = `# MCP servers AFK writes into each agent CLI (afk mcp sync)
 // before it is written; a line that doesn't make a valid server changes
 // nothing.
 func addMCPServer(d mcpDeps, spec string) (string, error) {
-	f := strings.Fields(spec)
+	return addMCPServerFields(d, strings.Fields(spec))
+}
+
+// addMCPServerFields is addMCPServer with the line already split, as
+// afk mcp add gets it from the shell (a command's argument may hold a
+// space).
+func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	if len(f) < 2 {
 		return "", errors.New("type a name, then an address, a command, or via:<gateway>")
 	}
 	name, rest := f[0], f[1:]
 	if !mcp.ValidName(name) {
 		return "", fmt.Errorf("the name %q must be lowercase letters, digits, - and _", name)
+	}
+	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "--help") {
+		return "", errors.New("after the name comes the server's address, command or via:<gateway>")
+	}
+	for _, a := range rest {
+		// TOML holds only UTF-8: a stray byte would be read back as
+		// another character, so the server would get a different argument.
+		if !utf8.ValidString(a) {
+			return "", fmt.Errorf("%q is not valid UTF-8", a)
+		}
 	}
 	q := func(s string) string { return strconv.Quote(s) }
 	var b strings.Builder
@@ -588,13 +686,26 @@ func addMCPServer(d mcpDeps, spec string) (string, error) {
 		if u.User != nil {
 			return "", errors.New("leave the password out of the address; name the variable holding the token after it (env:NAME)")
 		}
+		if u.RawQuery != "" || u.Fragment != "" {
+			// A query string often holds a key, and mcp.toml must not.
+			return "", errors.New("leave the query string out of the address (it may hold a key); name the variable holding the token after it (env:NAME)")
+		}
 		b.WriteString("url = " + q(rest[0]) + "\n")
 		switch {
 		case len(rest) == 1:
 		case len(rest) == 2 && strings.HasPrefix(rest[1], "env:") && len(rest[1]) > 4:
 			b.WriteString("bearer = " + q(rest[1]) + "\n")
+		case (len(rest) == 2 || len(rest) == 3) && strings.HasPrefix(rest[1], "op://"):
+			b.WriteString("bearer = " + q(rest[1]) + "\n")
+			if len(rest) == 3 {
+				acc, ok := strings.CutPrefix(rest[2], "account:")
+				if !ok || acc == "" {
+					return "", errors.New("after an op:// reference comes only account:<1Password account>")
+				}
+				b.WriteString("op_account = " + q(acc) + "\n")
+			}
 		default:
-			return "", errors.New("after the address comes only env:NAME, the variable holding its token (never the token)")
+			return "", errors.New("after the address comes only env:NAME, the variable holding its token, or an op:// reference (never the token)")
 		}
 	default:
 		parts := make([]string, len(rest))
@@ -603,7 +714,32 @@ func addMCPServer(d mcpDeps, spec string) (string, error) {
 		}
 		b.WriteString("command = [" + strings.Join(parts, ", ") + "]\n")
 	}
-	old, err := os.ReadFile(d.env.Config)
+	if err := os.MkdirAll(filepath.Dir(d.env.Config), 0o755); err != nil {
+		return "", err
+	}
+	// The same lock mcp.AddToConfig takes, so two adds at once (the tab
+	// and afk mcp add) can't each write over the other's server.
+	l, err := statefile.Acquire(d.env.Config+".lock", 10*time.Second, 5*time.Minute)
+	if err != nil {
+		return "", err
+	}
+	defer l.Release()
+	// A symlinked mcp.toml (dotfiles) is written through, not replaced.
+	dest := d.env.Config
+	if r, err := filepath.EvalSymlinks(dest); err == nil {
+		dest = r
+	} else if t, err := os.Readlink(dest); err == nil {
+		// A link to a file not made yet (a fresh dotfiles checkout).
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(dest), t)
+		}
+		dest = t
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(dest); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	old, err := os.ReadFile(dest)
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
@@ -620,10 +756,7 @@ func addMCPServer(d mcpDeps, spec string) (string, error) {
 	doc := append(bytes.TrimRight(old, "\n"), '\n')
 	doc = append(doc, b.String()...)
 	// Check the whole file as it would be, in a scratch copy beside it.
-	if err := os.MkdirAll(filepath.Dir(d.env.Config), 0o755); err != nil {
-		return "", err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(d.env.Config), ".mcp-*.toml")
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".mcp-*.toml")
 	if err != nil {
 		return "", err
 	}
@@ -639,10 +772,10 @@ func addMCPServer(d mcpDeps, spec string) (string, error) {
 		// The message names the scratch file; say it about mcp.toml.
 		return "", errors.New(strings.ReplaceAll(err.Error(), tmp.Name(), "mcp.toml"))
 	}
-	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+	if err := os.Chmod(tmp.Name(), mode); err != nil {
 		return "", err
 	}
-	return name, os.Rename(tmp.Name(), d.env.Config)
+	return name, os.Rename(tmp.Name(), dest)
 }
 
 // testMCPServer lists a server's tools and records the result as its last

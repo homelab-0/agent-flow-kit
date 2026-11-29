@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -54,8 +55,12 @@ type MCPRow struct {
 	// token and Env the variables it is passed (names only); TestError
 	// the last test's error; Files each CLI's MCP config file.
 	Where, Token, TestError string
-	Env                     []string
-	Files                   map[string]string
+	// TokenRef is a 1Password reference the bridge reads (op://...), kept
+	// in memory for TokenIdle after its last use.
+	TokenRef  string
+	TokenIdle time.Duration
+	Env       []string
+	Files     map[string]string
 }
 
 // MCPDrift is an entry edited in a CLI since AFK wrote it.
@@ -156,7 +161,7 @@ func (p *Panel) mcpKey(k string) tea.Cmd {
 	switch k {
 	case "a":
 		p.ask = &panelAsk{tab: TabMCP, label: "new server",
-			hint: "A name, then where it is. An address: github https://api.example/mcp env:GITHUB_MCP_TOKEN (the last part names the variable holding its token; leave it out for none). A command: playwright npx @playwright/mcp@latest. Through a gateway: tools via:work.",
+			hint: "A name, then where it is. An address: github https://api.example/mcp env:GITHUB_MCP_TOKEN (the last part names the variable holding its token; leave it out for none), or op://vault/item/field for a 1Password token AFK reads itself. A command: playwright npx @playwright/mcp@latest. Through a gateway: tools via:work.",
 			done: func(text string) tea.Cmd { return p.mcpDo("add", text) }}
 		return nil
 	case "e":
@@ -306,7 +311,7 @@ func (p *Panel) mcpLines(w int) ([]line, line) {
 			nst = t.Bold
 		}
 		hstate, htext := mcpHealth(r)
-		row := line{sg(nst, "  "+col(r.Name, nw)), sg(t.Dim, col(mcpHow(r), 18)), sg(t.Plain, col(tl, 6)), t.dot(hstate), sg(t.Dim, " "+col(htext, 11))}
+		row := line{sg(nst, "  "+col(r.Name, nw)), sg(t.Dim, col(mcpHow(r), 17)+" "), sg(t.Plain, col(tl, 6)), t.dot(hstate), sg(t.Dim, " "+col(htext, 11))}
 		for j, c := range v.Cols {
 			cell := r.Cells[c]
 			st := skillStyle(t, cell)
@@ -420,6 +425,9 @@ func mcpHow(r MCPRow) string {
 	case r.Project && r.Scope == "global":
 		return "project → all"
 	case r.Via == "http":
+		if r.TokenRef != "" {
+			return "http · 1Password"
+		}
 		if r.Token != "" {
 			return "http · $" + r.Token
 		}
@@ -468,6 +476,9 @@ func (p *Panel) mcpBox(w int) []line {
 	default:
 		if r.Where != "" {
 			body = append(body, t.field(map[bool]string{true: "url", false: "command"}[r.Via == "http"], sg(t.Plain, r.Where)))
+		}
+		if r.TokenRef != "" {
+			body = append(body, t.field("token", sg(t.Plain, r.TokenRef), sg(t.Dim, fmt.Sprintf(" (read by afk mcp bridge, kept in memory %s after last use)", shortDur(r.TokenIdle)))))
 		}
 		if r.Token != "" {
 			body = append(body, t.field("token", sg(t.Plain, "$"+r.Token), sg(t.Dim, " (a variable name; AFK never reads it)")))
@@ -525,4 +536,14 @@ func mcpHas(v *MCPView, c string) bool {
 		}
 	}
 	return false
+}
+
+// shortDur is a duration as people write it: 4h, 90m, 1h30m.
+func shortDur(d time.Duration) string {
+	s := d.Round(time.Minute).String() // 4h0m0s, 1h30m0s, 5m0s
+	s = strings.TrimSuffix(s, "0s")
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }

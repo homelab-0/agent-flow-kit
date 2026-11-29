@@ -167,7 +167,7 @@ afk pools [--line|--waybar|check|clear] how much of each plan is left
 afk rules [add|set|remove|test]         rules routing can't break
 afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
-afk mcp [status|sync|test]              one list of MCP servers, in every CLI
+afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk worktrees                           runs whose changes wait in a worktree
