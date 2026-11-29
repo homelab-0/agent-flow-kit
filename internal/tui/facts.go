@@ -90,6 +90,8 @@ func costText(c string) string {
 		return "plan"
 	case "local":
 		return "free"
+	case "api-metered":
+		return "pay-per-token"
 	case "":
 		return unknownText
 	}
@@ -393,6 +395,8 @@ func poolLeft(r engine.Route) string {
 		return pctText(r.PoolHeadroomPct) + " left"
 	case r.PoolQuotaSource == "unauthenticated":
 		return "not signed in"
+	case r.PoolQuotaSource == "api_key":
+		return "on an API key"
 	}
 	return usageUnknown
 }
@@ -403,6 +407,10 @@ func poolWhy(r engine.Route) string {
 	s := poolLeft(r)
 	if s == usageUnknown && r.PoolUsageNote != "" {
 		s += " · " + r.PoolUsageNote
+	}
+	// A CLI on an API key: the note is the whole of it.
+	if r.PoolQuotaSource == "api_key" && r.PoolUsageNote != "" {
+		s = r.PoolUsageNote
 	}
 	return s
 }

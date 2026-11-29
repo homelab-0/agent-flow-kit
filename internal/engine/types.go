@@ -219,6 +219,8 @@ func (r Route) PoolBasis() string {
 		return "measured at the last afk -p run"
 	case r.PoolQuotaSource == "unauthenticated":
 		return "not signed in"
+	case r.PoolQuotaSource == "api_key":
+		return "billed to an API key"
 	case strings.HasPrefix(r.PoolQuotaSource, "runtime_signal:"):
 		return "set by a failed run"
 	}

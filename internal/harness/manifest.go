@@ -209,6 +209,14 @@ type Auth struct {
 	// Errors are words in a failed run's output that mean the login is
 	// gone.
 	Errors []string `toml:"errors"`
+	// APIKeyEnv are the variables that put a run of the harness on an
+	// API key, billed per token, in place of the plan it is signed in
+	// to. APIKeyWhen says when: "" whenever one is set, "signed-out"
+	// only when the harness has no saved sign-in (the saved one wins).
+	// APIKeyChecked says what that was checked against.
+	APIKeyEnv     []string `toml:"api_key_env"`
+	APIKeyWhen    string   `toml:"api_key_when"`
+	APIKeyChecked string   `toml:"api_key_checked"`
 }
 
 // Modes are the flags for each permission mode. A mode a harness can't do

@@ -46,7 +46,37 @@ Each CLI is asked through [its own module](harnesses.md#what-afk-asks-each-cli),
 
 A [failure signal](#failure-signals) from a real run sets a pool aside for a while. That is a state, not a figure: the pool shows as set aside, with no percentage made up for it.
 
-Which plan Codex uses (ChatGPT or an API key) comes from `codex login status`; when it can't answer, Codex is bound to neither rather than guessed. Claude's and Codex's folders follow `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set. Which vendor plans OpenCode or Pi are signed in to is written only inside their credential files, so AFK doesn't count them against those plans: OpenCode draws on its own free pool. If Claude's or Codex's own status command says it is signed out, or Grok or Antigravity (which have no status command) is installed with no login on disk, that plan's pool is offline, shows `not signed in`, and AFK says which sign-in command to run. Being installed is not being signed in.
+Which plan Codex uses (ChatGPT or an API key) comes from `codex login status`; when it can't answer, Codex is bound to neither rather than guessed. A CLI that runs on an API key draws on no plan at all: see [a CLI on an API key](#a-cli-on-an-api-key). Claude's and Codex's folders follow `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set. Which vendor plans OpenCode or Pi are signed in to is written only inside their credential files, so AFK doesn't count them against those plans: OpenCode draws on its own free pool. If Claude's or Codex's own status command says it is signed out, or Grok or Antigravity (which have no status command) is installed with no login on disk, that plan's pool is offline, shows `not signed in`, and AFK says which sign-in command to run. Being installed is not being signed in.
+
+## A CLI on an API key
+
+A CLI signed in to a plan can still be run on an API key, and then every run is billed per token to the key's account and the plan isn't touched. AFK counts such a CLI as pay-per-token, whichever CLI it is:
+
+| CLI | AFK counts it as on an API key when | From |
+|---|---|---|
+| Claude Code | `ANTHROPIC_API_KEY` is set | its documentation: the key is used in place of the subscription even when signed in, and always with `-p`, which is how AFK runs it |
+| Codex | `codex login status` says "API key", or `CODEX_API_KEY` is set | the CLI's own answer; and its documentation, for the variable `codex exec` reads |
+| Grok | `XAI_API_KEY` is set and there is no saved sign-in | its documentation: a saved sign-in wins over the variable |
+
+AFK looks only at whether the variable is set. It never reads, keeps or prints the value.
+
+What follows from it:
+
+- **Routing leaves the CLI out** while `route.allow_metered` is off, which is the default. AFK is for running on what you already pay for, and it doesn't spend on a key without being told to. The message says which variable it saw and the two ways on: turn `route.allow_metered` on, or take the variable out of the shell AFK starts from.
+- **With `route.allow_metered` on** the CLI is routed to as a pay-per-token route. Its cost shows as `pay-per-token`, it has no headroom figure, and the plan's usage neither helps nor hurts it.
+- **A route you pin still runs** (`--harness` with `--model`, or `/harness` and `/model`). The pin is your choice, and the route card says it is billed to the key.
+- **Every run a key pays for says so before it starts**: `afk: claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)`.
+- **[Rules](routing.md#rules) see it as `metered`**, not `plan`.
+- **`afk serve` treats it as the CLI's own sign-in.** A served call reaches it only with `serve.plan_runs` on, as for a CLI on its plan. A variable is all AFK knows the key by, and that is not enough to send someone else's call there unasked.
+- `afk pools` shows the plan as `on an API key, pay-per-token`, and the Harnesses and Usage tabs and `afk harness scan` say `API key` where they would say `signed in`.
+
+What AFK can't see:
+
+- A key set inside the CLI's own settings, such as a per-model `api_key` or `env_key` in Grok's `config.toml`.
+- Other ways Claude Code is billed outside a subscription (`ANTHROPIC_AUTH_TOKEN`, Bedrock, Vertex). Its documentation doesn't say how those rank against a sign-in, so AFK doesn't guess.
+- Whether you declined the key when Claude Code asked in an interactive session. AFK's own runs use `-p`, where the key is always used.
+
+These come from each vendor's documentation as read on 2026-11-29 and have not been checked against a signed-in install. The variables are in the [manifests](../reference/harness-manifests.md) as `auth.api_key_env`.
 
 ## Pool states
 

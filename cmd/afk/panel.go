@@ -79,6 +79,27 @@ func planLabel(pid, reported string) string {
 	return name + " · " + reported
 }
 
+// apiKeyNote says, for a CLI whose runs are billed to an API key, what
+// that means for routing and what to do about it.
+func apiKeyNote(name, why string, allowed bool) string {
+	s := router.APIKeyNote(name, why)
+	if allowed {
+		return s + ". AFK routes to it as a pay-per-token route, and its plan's usage is not what its runs draw on"
+	}
+	return s + ". AFK doesn't route to it while pay-per-token models are off (Config), and a route you pin there still runs"
+}
+
+// joinNotes is the notes that say something, in order.
+func joinNotes(notes ...string) string {
+	var out []string
+	for _, n := range notes {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, " · ")
+}
+
 // signInText is a CLI's sign-in state in words. "signed in" is kept for
 // the CLI's own status command saying so; a login file that is merely
 // there is "login on disk".
@@ -157,6 +178,12 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
 			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
 		}
+		// A CLI whose runs an API key pays for says so, in place of
+		// anything about a plan.
+		if why := r.OnAPIKey(h.Name); why != "" && h.Installed {
+			row.SignIn = "API key"
+			row.Note = joinNotes(apiKeyNote(h.Name, why, settings.AllowMetered), row.Note)
+		}
 		if settings.Disabled[h.Name] {
 			row.Routes = "off"
 		} else {
@@ -198,7 +225,12 @@ func harnessRoutes(r *router.Router, h string) (string, []string) {
 			models = append(models, c.Model)
 		}
 	}
-	if len(models) > 0 {
+	switch {
+	case len(models) == 0:
+	case r.OnAPIKey(h) != "":
+		// The CLI's own models, billed to an API key.
+		kinds = append(kinds, "pay-per-token")
+	default:
 		kinds = append(kinds, "plan")
 	}
 	if gw > 0 {
@@ -239,6 +271,8 @@ func usageText(p router.Pool) string {
 		parts = append(parts, fmt.Sprintf("%s %.0f%% left", w, *p.HeadroomPct))
 	case p.QuotaSource == router.SourceSignedOut:
 		return "not signed in"
+	case p.QuotaSource == router.SourceAPIKey:
+		return "on an API key, pay-per-token"
 	case p.QuotaSource == router.SourceUnknown:
 		return "usage unknown"
 	}
@@ -611,6 +645,12 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				// The CLI's own module says why it has no figure.
 				row.Note = p.UsageNote + ", so AFK shows none"
 			}
+		}
+		// A CLI on an API key says so first. A figure its plan still
+		// reports is the plan's, and stays.
+		if why := r.OnAPIKey(h); why != "" && p.QuotaSource != router.SourceSignedOut {
+			row.SignIn = "API key"
+			row.Note = joinNotes(apiKeyNote(h, why, settings.AllowMetered), row.Note)
 		}
 		if x := extraText(p.Extra); x != "" {
 			if row.Note != "" {

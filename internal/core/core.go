@@ -674,7 +674,10 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if pinH != "" && pinM != "" {
 		// A pinned route runs the CLI on its own sign-in, unless the
 		// catalog says that model there is free.
-		if pool := st.r.PoolFor(pinH, pinM); f.NoPlan && (pool == "" || contains(d.exclude, pool)) {
+		// A CLI on an API key is still on its own sign-in: AFK knows of
+		// the key from a variable, and that is not enough to send a
+		// served call there with serve.plan_runs off.
+		if pool := st.r.PoolFor(pinH, pinM); f.NoPlan && (pool == "" || contains(d.exclude, pool) || st.r.OnAPIKey(pinH) != "") {
 			return nil, &PlanRunsError{Harness: pinH}
 		}
 		// A rule holds for a route pinned by hand too.
@@ -683,10 +686,17 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		} else if name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
 		}
-		d.choice = map[string]any{
+		choice := map[string]any{
 			"harness": pinH, "model": pinM, "effort": nilIfEmpty(f.Effort), "entitlement_pool": nil,
 			"reason": "pinned by --harness and --model", "pinned": true,
 		}
+		// A pin is yours to make, on a CLI that bills an API key too.
+		// The route says what it will cost.
+		if why := st.r.OnAPIKey(pinH); why != "" {
+			choice["entitlement_pool"], choice["cost_class"] = router.MeteredPool, router.MeteredPool
+			choice["pool_quota_source"], choice["pool_usage_note"] = router.SourceAPIKey, router.APIKeyNote(pinH, why)
+		}
+		d.choice = choice
 		return d, nil
 	}
 	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude})
@@ -702,7 +712,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		if why := router.RulesText(r.Rules); why != "" {
 			return nil, &NoRouteError{"no route is left for this task on " + strings.Join(d.list, ",") + ": the routes that were usable were removed by " + why + ". AFK never sets a rule aside to find a route (afk rules lists them)"}
 		}
-		return nil, &NoRouteError{"the router found no usable model for this task on " + strings.Join(d.list, ",") + signInHint(st.r.Probe, d.list) + poolHint(st.r, d.list, st.settings.GatewayURL != "")}
+		return nil, &NoRouteError{"the router found no usable model for this task on " + strings.Join(d.list, ",") + signInHint(st.r.Probe, d.list) + apiKeyHint(st.r, d.list, st.settings.AllowMetered) + poolHint(st.r, d.list, st.settings.GatewayURL != "")}
 	}
 	if f.Effort != "" {
 		r.Effort = f.Effort
@@ -1019,6 +1029,25 @@ func modesFor(clis []string, mode string) map[string]engine.ModeInfo {
 
 // signInHint says which of the CLIs asked for needs a sign-in, with the
 // command, when that is why nothing could be routed.
+// apiKeyHint says which of the given CLIs were left out because their
+// runs are billed to an API key while pay-per-token routes are off, and
+// the two ways out.
+func apiKeyHint(r *router.Router, list []string, allowed bool) string {
+	if r == nil || allowed {
+		return ""
+	}
+	var parts []string
+	for _, h := range list {
+		if why := r.OnAPIKey(h); why != "" {
+			parts = append(parts, h+" runs on an API key ("+why+")")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; " + strings.Join(parts, " and ") + ", which is billed per token, and pay-per-token routes are off (turn on route.allow_metered to route there, or take the key away to run on the plan)"
+}
+
 // poolHint says, for each pool that the given CLIs draw on and that the
 // router set aside, why and what to do about it. A sign-in failure is left
 // to signInHint.

@@ -155,7 +155,8 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		codexQ = q
 	}
 
-	binds := accountBindings(e, harnesses, codexMode, signedOut)
+	keyed := apiKeys(e, harnesses, codexMode)
+	binds := accountBindings(e, harnesses, codexMode, signedOut, keyed)
 
 	sig := readSignals(e.SignalsPath())
 	// Claude's plan usage as its last one-shot run through AFK reported it.
@@ -177,7 +178,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	claudeMt := mtime(claudeCredsPath(e))
 	grokMt := mtime(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
 
-	pc := poolCalc{cat: cat, sig: sig, now: e.Now.Unix(), gatewayOn: gw.Online, harnesses: harnesses, binds: binds, signedOut: signedOut}
+	pc := poolCalc{cat: cat, sig: sig, now: e.Now.Unix(), gatewayOn: gw.Online, harnesses: harnesses, binds: binds, signedOut: signedOut, keyed: keyed}
 	pools := map[string]Pool{
 		"anthropic-max":    pc.calc("anthropic-max", false, []string{"claude"}, claudeQ, claudeMt),
 		"openai-plus":      pc.calc("openai-plus", false, []string{"codex"}, codexQ, openaiMt),
@@ -199,6 +200,9 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			p.Extra = hs.Extra
 			if p.UsedPct == nil && p.QuotaSource == SourceUnknown {
 				p.UsageNote = hs.UsageNote
+			}
+			if p.QuotaSource == SourceAPIKey {
+				p.UsageNote = APIKeyNote(planHome[id], keyed[planHome[id]])
 			}
 		}
 		pools[id] = p
@@ -249,7 +253,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			unavailable[m] = v
 		}
 	}
-	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, Local: local, LocalNoAPI: localNoAPI, LocalGPU: gpu, at: e.Now}
+	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, Local: local, LocalNoAPI: localNoAPI, LocalGPU: gpu, at: e.Now}
 }
 
 func reauth(h string) string {
@@ -418,7 +422,9 @@ type poolCalc struct {
 	harnesses map[string]HarnessState
 	binds     map[string][]string
 	signedOut map[string]bool // CLIs whose own status command says signed out
-	feeding   map[string][]string
+	// keyed are the CLIs whose runs are billed to an API key (apiKeys).
+	keyed   map[string]string
+	feeding map[string][]string
 }
 
 // Where a pool's figures come from when no CLI reported them.
@@ -432,6 +438,9 @@ const (
 	SourceVendor = "vendor_usage"
 	// SourceSignedOut: the plan's own CLI is installed but not signed in.
 	SourceSignedOut = "unauthenticated"
+	// SourceAPIKey: the plan's own CLI runs on an API key, so its runs
+	// don't draw on the plan and no plan figure is theirs.
+	SourceAPIKey = "api_key"
 )
 
 // signInPools are the plan pools whose own CLI AFK can tell is signed out
@@ -451,7 +460,9 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	// Not signed in: the plan's own CLI says so, or (for a CLI with no
 	// status command) it has no login on disk.
 	_, signIn := signInPools[pid]
-	unauth := !active && len(bound) == 0 && (signIn || pc.signedOut[planHome[pid]]) && pc.harnesses[planHome[pid]].Installed
+	// A CLI on an API key is not signed out of anything it needs.
+	keyed := pc.keyed[planHome[pid]] != "" && planHome[pid] != ""
+	unauth := !active && !keyed && len(bound) == 0 && (signIn || pc.signedOut[planHome[pid]]) && pc.harnesses[planHome[pid]].Installed
 
 	var used *float64
 	var src string
@@ -489,6 +500,8 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 		}
 	case local:
 		src = "gateway_probe"
+	case keyed:
+		src = SourceAPIKey
 	default:
 		src = SourceUnknown
 	}
@@ -592,27 +605,29 @@ func maxInt64(a, b int64) int64 {
 // that plan's pool, but which plan is written only inside its credential
 // file, so AFK no longer binds them to vendor pools: opencode draws on its
 // own free pool, and pi on none.
-func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, signedOut map[string]bool) map[string][]string {
+func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, signedOut map[string]bool, keyed map[string]string) map[string][]string {
 	out := map[string][]string{}
 	add := func(pool, harness string) {
 		if !contains(out[pool], harness) {
 			out[pool] = append(out[pool], harness)
 		}
 	}
-	if !signedOut["claude"] && (exists(claudeCredsPath(e)) || isDir(claudeDir(e))) {
+	// A CLI whose runs are billed to an API key draws on that, whatever
+	// plan it is also signed in to.
+	for name := range keyed {
+		add("api-metered", name)
+	}
+	if keyed["claude"] == "" && !signedOut["claude"] && (exists(claudeCredsPath(e)) || isDir(claudeDir(e))) {
 		add("anthropic-max", "claude")
 	}
-	if !signedOut["codex"] && (nonEmpty(codexAuthPath(e)) || codexMode != "") {
+	if keyed["codex"] == "" && !signedOut["codex"] && (nonEmpty(codexAuthPath(e)) || codexMode != "") {
 		// Three answers: the plan, an API key, or Codex couldn't say (slow,
 		// missing or unfamiliar output). The last binds Codex to neither:
 		// its sessions are counted against no pool and its plan pool shows
 		// no figure, so a metered login is never taken for the plan.
 		// Codex still routes; only the pool arithmetic waits for an answer.
-		switch codexMode {
-		case "chatgpt":
+		if codexMode == "chatgpt" {
 			add("openai-plus", "codex")
-		case "apikey":
-			add("api-metered", "codex")
 		}
 	}
 	// Antigravity keeps its sign-in under its own folder; installed with
@@ -620,7 +635,7 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	if h["agy"].Installed && dirHasEntries(filepath.Join(e.Home, ".gemini", "antigravity-cli")) {
 		add("antigravity-pool", "agy")
 	}
-	if nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
+	if keyed["grok"] == "" && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
 		add("xai-grok", "grok")
 	}
 	if h["opencode"].Installed || exists(e.path("AFK_OPENCODE_AUTH_FILE", ".local/share/opencode/auth.json")) {
@@ -628,6 +643,30 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	}
 	for k := range out {
 		sort.Strings(out[k])
+	}
+	return out
+}
+
+// apiKeys says which CLIs' runs are billed to an API key and not to the
+// plan the CLI has, and how AFK knows, in words for the person: a
+// variable that CLI takes a key from is set (the manifest's
+// auth.api_key_env; only whether it is set is looked at), or Codex said
+// it is signed in with one. Nothing here is a guess: a CLI AFK can't
+// tell this about is not in the list.
+func apiKeys(e ProbeEnv, h map[string]HarnessState, codexMode string) map[string]string {
+	out := map[string]string{}
+	if codexMode == "apikey" {
+		out["codex"] = "signed in with an API key"
+	}
+	for _, name := range planHome {
+		if out[name] != "" || !h[name].Installed {
+			continue
+		}
+		// Grok is the one CLI here whose saved sign-in wins over a key.
+		saved := name == "grok" && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+		if v := harness.APIKeyVar(name, e.getenv, saved); v != "" {
+			out[name] = v + " is set"
+		}
 	}
 	return out
 }

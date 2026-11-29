@@ -272,7 +272,15 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	launch.PrepareDirs(plan.EnvSet)
 	modeNote, configNote, instrNote := plan.ModeNote, plan.ConfigNote, plan.InstructionsNote
 	if note != nil {
-		for _, n := range []string{modeNote, configNote} {
+		// A run that an API key pays for says so before it starts, each
+		// time: it costs money the plan would not.
+		keyNote := ""
+		if r.PoolQuotaSource == router.SourceAPIKey {
+			if keyNote = r.PoolUsageNote; keyNote == "" {
+				keyNote = router.APIKeyNote(r.Harness, "")
+			}
+		}
+		for _, n := range []string{keyNote, modeNote, configNote} {
 			if n != "" {
 				note("afk: " + n)
 			}

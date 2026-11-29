@@ -387,6 +387,8 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 		switch pl.QuotaSource {
 		case router.SourceSignedOut:
 			left = "not signed in"
+		case router.SourceAPIKey:
+			left = "on an API key, pay-per-token"
 		case "gateway_probe", "local_probe":
 			left = "no quota" // a gateway or a local engine has none
 		}
@@ -403,6 +405,8 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 			basis = ", reported by the vendor's usage service"
 		case pl.QuotaSource == router.SourceUnknown && pl.UsageNote != "":
 			basis = " (" + pl.UsageNote + ")"
+		case pl.QuotaSource == router.SourceAPIKey && p.APIKey[router.PlanCLI(id)] != "":
+			basis = " (" + p.APIKey[router.PlanCLI(id)] + ")"
 		case pl.QuotaSource == "claude_rate_limit_event":
 			basis = ", reported by claude at the last afk -p run"
 		case strings.HasPrefix(pl.QuotaSource, "runtime_signal:"):
@@ -412,6 +416,11 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 			if a := engine.ReadAgo(*pl.ObservedAt, now); a != "" {
 				basis += " " + a
 			}
+		}
+		// The plan's own figure is still the plan's, and is shown. What
+		// the CLI's runs are billed to is said beside it.
+		if cli := router.PlanCLI(id); pl.QuotaSource != router.SourceAPIKey && p.APIKey[cli] != "" {
+			basis += " · " + cli + " itself runs on an API key (" + p.APIKey[cli] + ")"
 		}
 		if pl.Plan != "" {
 			basis += " · plan " + pl.Plan

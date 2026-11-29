@@ -187,6 +187,27 @@ func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (s
 	return AuthUnknown, false
 }
 
+// APIKeyVar names the variable that puts a run of the harness on an API
+// key in place of its plan, "" when none does. Only whether a variable is
+// set is looked at; its value is never read further, kept or printed.
+// savedLogin is whether the harness has a sign-in of its own saved: some
+// CLIs use the key only without one.
+func APIKeyVar(name string, getenv func(string) string, savedLogin bool) string {
+	man, ok := ManifestFor(name)
+	if !ok || getenv == nil {
+		return ""
+	}
+	if man.Auth.APIKeyWhen == "signed-out" && savedLogin {
+		return ""
+	}
+	for _, v := range man.Auth.APIKeyEnv {
+		if strings.TrimSpace(getenv(v)) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // CodexLoginMode asks Codex how it is signed in (`codex login status`):
 // "chatgpt" for the ChatGPT plan, "apikey" for an API key, "" when it can't
 // tell. Only those words are looked for; the rest of the answer is dropped

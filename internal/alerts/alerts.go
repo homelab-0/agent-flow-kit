@@ -66,6 +66,9 @@ type Reading struct {
 	// someone clears it).
 	SignedOut, SetAside, Spent bool
 	SetAsideUntil              time.Time
+	// OnAPIKey says the plan's CLI runs on an API key, billed per token,
+	// so there is no plan figure to show for its runs.
+	OnAPIKey bool
 }
 
 // FromPool is a pool's reading under the given name.
@@ -81,6 +84,7 @@ func FromPool(name string, p engine.Pool) Reading {
 	r.FiveHourResets, r.WeeklyResets, r.Observed = at(p.FiveHourResetsAt), at(p.WeeklyResetsAt), at(p.ObservedAt)
 	r.StandIn = p.StandIn
 	r.SignedOut = p.QuotaSource == "unauthenticated"
+	r.OnAPIKey = p.QuotaSource == "api_key"
 	r.SetAside = strings.HasPrefix(p.QuotaSource, "runtime_signal:")
 	r.Spent = p.QuotaSource == "runtime_signal:quota"
 	r.SetAsideUntil = at(p.SetAsideUntil)

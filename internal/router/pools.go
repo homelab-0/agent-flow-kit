@@ -182,6 +182,10 @@ type Probe struct {
 	// Bindings lists, per pool, the CLIs signed in to it. Nil means
 	// unknown, and then no candidate is held back for want of a login.
 	Bindings map[string][]string `json:"bindings,omitempty"`
+	// APIKey says, for each CLI whose runs are billed to an API key and
+	// not to the plan it has, how AFK knows: "ANTHROPIC_API_KEY is set",
+	// "signed in with an API key". Such a CLI is bound to api-metered.
+	APIKey map[string]string `json:"api_key,omitempty"`
 	// Local are the inference engines found on this machine, and LocalGPU
 	// its GPU ("" when it can't tell).
 	Local    []LocalEngine `json:"local,omitempty"`

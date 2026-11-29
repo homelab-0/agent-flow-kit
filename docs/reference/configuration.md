@@ -32,7 +32,7 @@ For each setting, the first of these that sets it wins:
 | learn from your ratings | | `AFK_ROUTER_LEARN` | never | `route.learn` | `true` |
 | plan pacing | | `AFK_ROUTER_PACING` | never | `route.pacing` | `true` |
 | free first for low-risk work | `--prefer cheap` | `AFK_ROUTER_PREFER_FREE` | `route.prefer_free`, `router.prefer_free_for_low_risk` | `route.prefer_free` | `false` |
-| metered API models | | `AFK_ROUTER_ALLOW_METERED_API` | never | `route.allow_metered` | `false` |
+| pay-per-token routes | | `AFK_ROUTER_ALLOW_METERED_API` | never | `route.allow_metered` | `false` |
 | free reviewers | | `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | never | `route.allow_free_reviewers` | `false` |
 | security models | | `AFK_SECURITY_MODELS` | never | `route.security_models` | none |
 | gateway | | `AFK_LITELLM_BASE_URL` | never | `[gateway.<name>]` | none |
@@ -49,7 +49,7 @@ version = 1
 [route]
 prefer = "balanced"        # balanced | cheap | best
 prefer_free = false        # free and local models first for low-risk work
-allow_metered = false      # allow pay-per-token API models
+allow_metered = false      # allow pay-per-token routes
 allow_free_reviewers = false
 security_models = ["mythos"]
 
@@ -96,7 +96,7 @@ tasks = ["coding_complex", "coding_review"]
 |---|---|---|---|
 | `prefer` | string | `balanced` | `balanced`, `cheap` (free and local first) or `best` (strongest model for the kind); `--prefer` wins |
 | `prefer_free` | bool | `false` | prefer free and local models for low-risk work |
-| `allow_metered` | bool | `false` | allow pay-per-token API models |
+| `allow_metered` | bool | `false` | allow pay-per-token routes: API models, and a CLI that [runs on an API key](../guides/pools.md#a-cli-on-an-api-key) in place of its plan |
 | `allow_free_reviewers` | bool | `false` | let free and local models take reviews |
 | `failover` | string | `any` | where a failed [one-shot run](../guides/print-mode.md#failover) may go next: `any` (the next best route), `same-pool` (another model on the same CLI and plan) or `none` (report the failure). A project file can't set it |
 | `learn` | bool | `true` | let your [ratings](../guides/routing.md#your-ratings) of past sessions move route scores. A project file can't set it |

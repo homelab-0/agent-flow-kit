@@ -193,6 +193,11 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 // catalog ("" when the catalog doesn't list it). A pinned route carries no
 // pool of its own; this is the pool its failures are recorded against.
 func (r *Router) PoolFor(harness, model string) string {
+	// Whatever model a CLI on an API key runs on its own sign-in, the
+	// key pays for it.
+	if planPool[harness] != "" && planHome[planPool[harness]] == harness && onAPIKey(r.Probe, harness) {
+		return MeteredPool
+	}
 	var cands []Candidate
 	if r.Catalog != nil {
 		cands = r.Catalog.Candidates
@@ -209,6 +214,39 @@ func (r *Router) PoolFor(harness, model string) string {
 		}
 	}
 	return ""
+}
+
+// MeteredPool is the pool, and the cost class, of a route billed per
+// token: an API model, or a CLI's own models when the CLI runs on an API
+// key.
+const MeteredPool = "api-metered"
+
+// keyedNative reports whether the candidate is one of a CLI's own plan
+// models, run on that CLI's own sign-in, while the CLI is on an API key.
+func keyedNative(c Candidate, probe *Probe) bool {
+	return native(c) && planHome[c.EntitlementPool] == c.Harness && onAPIKey(probe, c.Harness)
+}
+
+// OnAPIKey says how AFK knows the CLI's runs are billed to an API key and
+// not to its plan ("ANTHROPIC_API_KEY is set"), "" when they are not, or
+// AFK can't tell.
+func (r *Router) OnAPIKey(harness string) string {
+	if !onAPIKey(r.Probe, harness) {
+		return ""
+	}
+	if why := r.Probe.APIKey[harness]; why != "" {
+		return why
+	}
+	return "it is signed in with an API key"
+}
+
+// APIKeyNote is the sentence shown in place of a plan's usage for a CLI
+// that runs on an API key.
+func APIKeyNote(harness, why string) string {
+	if why == "" {
+		return harness + " runs on an API key, billed per token"
+	}
+	return harness + " runs on an API key, billed per token (" + why + ")"
 }
 
 // launchable reports whether AFK can launch the candidate at all. Which
@@ -523,6 +561,17 @@ func (r *Router) Select(in Input) Route {
 		if !probe.Harnesses[c.Harness].Installed {
 			continue
 		}
+		// A CLI whose runs are billed to an API key runs its plan's
+		// models per token. The plan is not what such a route draws on,
+		// so it is a pay-per-token route: picked only when those are
+		// allowed, and never shown with the plan's headroom.
+		// ownPool is the pool of the sign-in the route runs on, which is
+		// still the CLI's own: a route kept off a CLI's sign-in
+		// (ExcludePools) is kept off it with a key set too.
+		keyed, ownPool := keyedNative(c, probe), c.EntitlementPool
+		if keyed {
+			c.EntitlementPool, c.CostClass = MeteredPool, MeteredPool
+		}
 		pool, ok := probe.Pools[c.EntitlementPool]
 		if !ok {
 			pool = defaultPool(c.CostClass)
@@ -612,7 +661,7 @@ func (r *Router) Select(in Input) Route {
 		if in.OnlyPool != "" && c.EntitlementPool != in.OnlyPool {
 			continue
 		}
-		if contains(in.ExcludePools, c.EntitlementPool) {
+		if contains(in.ExcludePools, c.EntitlementPool) || contains(in.ExcludePools, ownPool) {
 			continue
 		}
 		if in.OnlyEngineURL != "" && c.engineURL != in.OnlyEngineURL {
@@ -739,6 +788,9 @@ func (r *Router) Select(in Input) Route {
 			RouterSource: source, LitellmBaseURL: gwURL, AuthAlerts: alerts,
 			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
+		}
+		if keyed {
+			route.PoolQuotaSource, route.PoolUsageNote = SourceAPIKey, APIKeyNote(c.Harness, probe.APIKey[c.Harness])
 		}
 		if engURL != nil {
 			le, _ := probe.localEngineAt(*engURL)
