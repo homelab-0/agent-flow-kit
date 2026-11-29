@@ -102,3 +102,27 @@ func TestReportCommandWords(t *testing.T) {
 		}
 	}
 }
+
+func TestReportFiveHourOnlyAndAntigravity(t *testing.T) {
+	utc := time.UTC
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, utc)
+	from, to, _ := monthBounds("2026-11", now, utc)
+	recs := []runrec.Record{{Route: engine.Route{Harness: "agy", EntitlementPool: "antigravity-pool", CostClass: "subscription"}, EndedAt: "2026-11-10T10:00:00Z", DurationS: 60}}
+	readings := []usagehist.Reading{
+		// Used straight from its CLI, 5-hour figures only, half used: not barely touched.
+		{Pool: "openai-plus", Window: "5h", UsedPct: 50, ResetsAt: "2026-11-10T15:00:00Z", ObservedAt: "2026-11-10T14:30:00Z"},
+		// Only low 5-hour figures: barely touched.
+		{Pool: "xai-grok", Window: "5h", UsedPct: 5, ResetsAt: "2026-11-10T15:00:00Z", ObservedAt: "2026-11-10T14:30:00Z"},
+	}
+	var b bytes.Buffer
+	printReport(&b, buildReport(recs, readings, from, to, now), utc)
+	s := b.String()
+	for _, want := range []string{"xai-grok: no recorded runs", "windows   not kept: Antigravity"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "openai-plus: ") {
+		t.Errorf("busy 5-hour plan listed as barely touched:\n%s", s)
+	}
+}

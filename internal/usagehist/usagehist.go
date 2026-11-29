@@ -34,7 +34,7 @@ const MaxSize = 8 << 20
 // Reading is one window of one pool, as its CLI reported it.
 type Reading struct {
 	Schema string `json:"schema"`
-	// Pool is the entitlement pool (claude-plan, codex-plan, ...); Plan
+	// Pool is the entitlement pool (anthropic-max, openai-plus, ...); Plan
 	// the plan name the CLI reported with it, when it did.
 	Pool string `json:"pool"`
 	Plan string `json:"plan,omitempty"`

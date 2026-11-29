@@ -60,7 +60,7 @@ type reportPlan struct {
 	TokenRun int            `json:"token_runs"`
 	// Barely is set when the plan's weekly windows read near their reset
 	// averaged under barelyUsed percent, or when it has windows this month
-	// but no recorded runs and no weekly figure.
+	// but no recorded runs and no usage figure (weekly, or a 5-hour one of 25% or more).
 	Barely string `json:"barely_touched,omitempty"`
 }
 
@@ -215,18 +215,23 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 			}
 			return p.Windows[i].ResetsAt < p.Windows[j].ResetsAt
 		})
-		sum, n := 0.0, 0
+		sum, n, fiveBusy := 0.0, 0, false
 		for _, w := range p.Windows {
-			if w.Window == "weekly" && w.UsedPct != nil {
+			if w.UsedPct == nil {
+				continue
+			}
+			if w.Window == "weekly" {
 				sum += *w.UsedPct
 				n++
+			} else if *w.UsedPct >= barelyUsed {
+				fiveBusy = true
 			}
 		}
 		switch {
 		case n > 0 && sum/float64(n) < barelyUsed:
 			p.Barely = fmt.Sprintf("its weekly windows were %.0f%% used on average at the last reading before their reset", sum/float64(n))
-		case p.Runs == 0 && n == 0 && len(p.Windows) > 0:
-			p.Barely = "no recorded runs this month, and no weekly figure to say otherwise"
+		case p.Runs == 0 && n == 0 && len(p.Windows) > 0 && !fiveBusy:
+			p.Barely = "no recorded runs this month, and no usage figure to say otherwise"
 		}
 		rep.Plans = append(rep.Plans, *p)
 	}
@@ -320,7 +325,9 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 			}
 			fmt.Fprintf(w, "  5-hour    %s\n", line)
 		}
-		if len(p.Windows) == 0 {
+		if len(p.Windows) == 0 && p.Pool == antigravityPool {
+			fmt.Fprintln(w, "  windows   not kept: Antigravity's figures are its fullest model group's, not one window's")
+		} else if len(p.Windows) == 0 {
 			fmt.Fprintln(w, "  windows   unknown: no usage reading this month")
 		}
 		if p.Tokens != nil {
@@ -420,3 +427,6 @@ func reportCmd(argv []string, stdout, stderr io.Writer) int {
 	printReport(stdout, rep, loc)
 	return 0
 }
+
+// antigravityPool's usage isn't kept in the history (see core.Readings).
+const antigravityPool = "antigravity-pool"

@@ -15,12 +15,12 @@ func rd(pool, window string, used float64, resets, at string) Reading {
 
 func TestAddKeepsNewReadingsOnly(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "state", File)
-	a := rd("claude-plan", "weekly", 40, "2026-11-08T09:00:00Z", "2026-11-07T10:00:00Z")
+	a := rd("anthropic-max", "weekly", 40, "2026-11-08T09:00:00Z", "2026-11-07T10:00:00Z")
 	if err := Add(p, []Reading{a, {Pool: "x", Window: "5h"}}); err != nil {
 		t.Fatal(err)
 	}
 	// The same observation again, then a new one.
-	b := rd("claude-plan", "weekly", 55, "2026-11-08T09:00:00Z", "2026-11-07T20:00:00Z")
+	b := rd("anthropic-max", "weekly", 55, "2026-11-08T09:00:00Z", "2026-11-07T20:00:00Z")
 	if err := Add(p, []Reading{a}); err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +39,14 @@ func TestAddKeepsNewReadingsOnly(t *testing.T) {
 func TestLoadKeepsTheRangeAndBothFiles(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, File)
-	old := rd("codex-plan", "5h", 10, "2026-10-31T05:00:00Z", "2026-10-31T04:30:00Z")
+	old := rd("openai-plus", "5h", 10, "2026-10-31T05:00:00Z", "2026-10-31T04:30:00Z")
 	if err := Add(p, []Reading{old}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(p, p+".1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Add(p, []Reading{rd("codex-plan", "5h", 70, "2026-11-02T05:00:00Z", "2026-11-02T04:30:00Z")}); err != nil {
+	if err := Add(p, []Reading{rd("openai-plus", "5h", 70, "2026-11-02T05:00:00Z", "2026-11-02T04:30:00Z")}); err != nil {
 		t.Fatal(err)
 	}
 	all, _ := Load(p, time.Time{}, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
