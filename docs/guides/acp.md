@@ -6,7 +6,7 @@ Register it as a custom agent, with the command `afk acp`. In Zed, that goes und
 
 ```json
 "agent_servers": {
-  "AFK": { "command": "afk", "args": ["acp"] }
+  "AFK": { "type": "custom", "command": "afk", "args": ["acp"] }
 }
 ```
 
@@ -15,9 +15,9 @@ Register it as a custom agent, with the command `afk acp`. In Zed, that goes und
 - AFK says which CLI and model it picked before the answer starts, as the agent's thinking.
 - The answer appears as it is written, for a CLI whose output AFK can read as it comes (Claude Code, Codex). Other CLIs give their answer when they finish.
 - The tools the CLI calls and the files it changes show as tool calls, each with its state. A changed file links to its place in the folder.
-- A follow-up carries on the same conversation with the same CLI, as it does in AFK ([conversations](route-card.md#conversations)), while `session.follow` is on. A turn that fails leaves the conversation as it was.
+- A follow-up carries on the same conversation with the same CLI, as it does in AFK ([conversations](route-card.md#conversations)), while `session.follow` is on. A turn that fails leaves the conversation as it was. A new thread in the editor starts a new conversation, the way `/new` does in AFK.
 - Stopping a turn from the editor stops the CLI. The turn ends as cancelled, and the conversation can go on.
-- A turn that fails shows the error the CLI gave.
+- A turn that fails shows the error the CLI gave. Once a turn has shown an answer, a tool call or a file change, it isn't moved to another route when its CLI fails: the next CLI would start from changes you were shown as someone else's.
 
 A prompt can take text, files you link (passed to the CLI by their path, as `@/path/to/file`) and files the editor embeds (passed with their text). Images and audio aren't taken yet.
 
@@ -42,7 +42,7 @@ Like [`afk mcp serve`](mcp-serve.md), it has its limits on its command line:
 | `--mode <mode>` | the mode sessions start in, and the most they can be moved to |
 | `--per-minute N`, `--per-day N`, `--concurrent N` | how many turns it lets through. The defaults are an AFK key's: 10 a minute, 500 a day and 2 at once. 0 turns that limit off |
 
-Turns use your CLIs' own sign-ins, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules and `route.allow_metered`. Turns are recorded like `afk -p` runs, with where `acp` ([afk runs](runs.md)), and fire [hooks](hooks.md) the same way. A turn may run for up to two hours.
+Turns use your CLIs' own sign-ins, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules and `route.allow_metered`. Turns are recorded like `afk -p` runs, with where `acp` ([afk runs](runs.md)). They fire the `run.start`, `run.end` and `run.failed` [hooks](hooks.md), but not `needs.you`: the editor shows you the failure itself. A turn may run for up to two hours.
 
 Turns run in the session's folder itself, not in a worktree, since the editor shows that folder. A session at the root of the disk is refused.
 

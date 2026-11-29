@@ -188,6 +188,9 @@ type acpSession struct {
 	cwd  string
 	mode string
 	conv *core.Conversation
+	// tools numbers the session's tool calls: ACP wants an id unique in
+	// the session, across its turns.
+	tools *acpTools
 }
 
 func newACPAgent(c *core.Core, f acpFlags, runsDir string, guard runGuard) *acpAgent {
@@ -216,7 +219,7 @@ func (a *acpAgent) NewSession(_ context.Context, cwd string) (string, []acp.Mode
 	defer a.mu.Unlock()
 	a.n++
 	id := fmt.Sprintf("afk-%d-%d", os.Getpid(), a.n)
-	a.sessions[id] = &acpSession{cwd: cwd, mode: a.top}
+	a.sessions[id] = &acpSession{cwd: cwd, mode: a.top, tools: &acpTools{cwd: cwd}}
 	return id, a.modes(), a.top, nil
 }
 
@@ -260,9 +263,15 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 	text := func(t string) {
 		send(acp.Update{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": t}})
 	}
-	tools := &acpTools{cwd: sess.cwd, send: send}
+	// One prompt at a time runs in a session, so its tools are this
+	// turn's alone.
+	tools := sess.tools
+	tools.send = send
+	var at engine.Route // the attempt running, for a turn stopped before it ends
 	call := serve.Call{Key: key, Prompt: prompt, Delta: text,
 		Started: func(r engine.Route) {
+			at = r
+			tools.attempt()
 			send(acp.Update{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "AFK picked " + tui.RouteLabel(r) + "\n"}})
 		},
 		Events: func(_ engine.Route, ev session.Event) { tools.event(ev) },
@@ -272,6 +281,11 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 	}
 	o := a.b.Run(ctx, call)
 	release(!(o.OK || o.Launched))
+	if o.Route.Harness == "" {
+		// A run that was stopped has no route of its own: it was on the
+		// attempt that started last, as the TUI keeps it.
+		o.Route = at
+	}
 	a.mu.Lock()
 	if cur := a.sessions[id]; cur != nil && follow {
 		cur.conv = acpNext(cur.conv, o)
@@ -339,7 +353,20 @@ type acpTools struct {
 	cwd  string
 	send func(acp.Update)
 	n    int
-	seen map[string]bool
+	// run counts the attempts the session has started: a CLI numbers its
+	// calls afresh in each run (codex's item_0), so its ids are kept
+	// apart by the run they came from.
+	run int
+	// seen maps the CLI's ids in this run to the ids sent, and edits the
+	// calls that edit a file, by path, so the change joins its call.
+	seen  map[string]string
+	edits map[string]string
+}
+
+// attempt starts a new run: the CLI's ids from here on are new ones.
+func (t *acpTools) attempt() {
+	t.run++
+	t.seen, t.edits = map[string]string{}, map[string]string{}
 }
 
 func (t *acpTools) newID() string {
@@ -353,7 +380,7 @@ func (t *acpTools) event(ev session.Event) {
 		return
 	}
 	if t.seen == nil {
-		t.seen = map[string]bool{}
+		t.attempt()
 	}
 	status := map[string]string{session.StepStarted: "in_progress", session.StepDone: "completed", session.StepFailed: "failed"}[st.Status]
 	if status == "" {
@@ -361,33 +388,57 @@ func (t *acpTools) event(ev session.Event) {
 	}
 	switch ev.Kind {
 	case session.Tool:
-		id := st.ID
-		if id != "" && t.seen["t:"+id] {
-			t.send(acp.Update{"sessionUpdate": "tool_call_update", "toolCallId": "afk-" + id, "status": status})
+		if sent, ok := t.seen[st.ID]; ok && st.ID != "" {
+			t.send(acp.Update{"sessionUpdate": "tool_call_update", "toolCallId": sent, "status": status})
 			return
 		}
-		if id == "" {
-			id = t.newID()
-		} else {
-			t.seen["t:"+id] = true
-			id = "afk-" + id
+		id := t.newID()
+		if st.ID != "" {
+			t.seen[st.ID] = id
+		}
+		kind := acpToolKind(st.Name)
+		if kind == "edit" && st.Detail != "" {
+			t.edits[st.Detail] = id
 		}
 		t.send(acp.Update{"sessionUpdate": "tool_call", "toolCallId": id, "title": strings.TrimSpace(st.Name + " " + st.Detail),
-			"kind": acpToolKind(st.Name), "status": status})
+			"kind": kind, "status": status})
 	case session.File:
+		loc := t.location(st.Detail)
+		if id, ok := t.edits[st.Detail]; ok {
+			// The change a call made: it joins that call, which the
+			// editor already shows.
+			if loc != nil {
+				t.send(acp.Update{"sessionUpdate": "tool_call_update", "toolCallId": id, "locations": loc})
+			}
+			return
+		}
 		u := acp.Update{"sessionUpdate": "tool_call", "toolCallId": t.newID(), "title": strings.TrimSpace(st.Op + " " + st.Detail),
 			"kind": "edit", "status": "completed"}
 		if st.Op == "delete" {
 			u["kind"] = "delete"
 		}
-		if p := st.Detail; p != "" && !strings.Contains(p, "…") {
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(t.cwd, p)
-			}
-			u["locations"] = []map[string]any{{"path": p}}
+		if loc != nil {
+			u["locations"] = loc
 		}
 		t.send(u)
 	}
+}
+
+// location is a changed file's place for the editor, when its path as
+// shown is one that is there: what is shown is cut and cleaned, and a
+// path it no longer matches would point the editor nowhere. A deleted
+// file has no place.
+func (t *acpTools) location(p string) []map[string]any {
+	if p == "" {
+		return nil
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(t.cwd, p)
+	}
+	if _, err := os.Stat(p); err != nil {
+		return nil
+	}
+	return []map[string]any{{"path": p}}
 }
 
 // acpToolKind is ACP's kind for a CLI's tool, by its name.

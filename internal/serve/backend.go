@@ -387,15 +387,29 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	var decFor string
 	var usage *Usage
 	streamed := false
-	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt, Started: call.Started, Continue: call.Continue}
+	shown := false // the caller was shown a tool call or a file change
+	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt, Continue: call.Continue}
 	var named string // the session the running attempt named, from its events
+	req.Started = func(r engine.Route) {
+		mu.Lock()
+		named = ""
+		mu.Unlock()
+		if call.Started != nil {
+			call.Started(r)
+		}
+	}
 	req.Events = func(r engine.Route, ev session.Event) {
 		if ev.Kind == session.Started {
 			mu.Lock()
 			named = ev.Session
 			mu.Unlock()
 		}
-		if call.Events != nil && ev.Kind != session.Text {
+		if call.Events != nil && (ev.Kind == session.Tool || ev.Kind == session.File) {
+			// The caller has seen what this attempt did, so, as with
+			// text, no other route takes over from it.
+			mu.Lock()
+			shown = true
+			mu.Unlock()
 			call.Events(r, ev)
 		}
 	}
@@ -419,7 +433,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	req.Stop = func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return streamed
+		return streamed || shown
 	}
 
 	started := time.Now()

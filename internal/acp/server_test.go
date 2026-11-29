@@ -154,6 +154,10 @@ func TestPromptText(t *testing.T) {
 	if err != nil || got != "look at\n@/p/a.go\n<file path=\"/p/b.go\">\npackage b\n</file>" {
 		t.Errorf("%q %v", got, err)
 	}
+	got, err = PromptText(raw(`{"type":"text","text":"one"}`, `{"type":"text","text":"two"}`, `{"type":"resource_link","name":"a","uri":"file:///My%20Project/a.go#L10"}`))
+	if err != nil || got != "one\ntwo\n@/My Project/a.go" {
+		t.Errorf("%q %v", got, err)
+	}
 	for _, bad := range [][]json.RawMessage{raw(`{"type":"audio"}`), raw(`{"type":"text","text":"  "}`), raw(`{"type":"resource","resource":{"uri":"x","blob":"AA=="}}`)} {
 		if _, err := PromptText(bad); err == nil {
 			t.Errorf("%s was taken", bad[0])

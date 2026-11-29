@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -443,6 +444,7 @@ func (s *Server) runTurn(t *turn, id, prompt string, reqID json.RawMessage) {
 // offer them.
 func PromptText(blocks []json.RawMessage) (string, error) {
 	var b strings.Builder
+	prevText := false
 	for _, raw := range blocks {
 		var c struct {
 			Type     string `json:"type"`
@@ -457,8 +459,14 @@ func PromptText(blocks []json.RawMessage) (string, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return "", fmt.Errorf("a prompt block doesn't read: %v", err)
 		}
+		text := c.Type == "text"
 		switch c.Type {
 		case "text":
+			if prevText {
+				// Two text blocks are two pieces of the prompt, not one
+				// word run together.
+				sep(&b)
+			}
 			b.WriteString(c.Text)
 		case "resource_link":
 			if c.URI == "" {
@@ -475,6 +483,7 @@ func PromptText(blocks []json.RawMessage) (string, error) {
 		default:
 			return "", fmt.Errorf("AFK doesn't take %q prompt blocks", c.Type)
 		}
+		prevText = text
 	}
 	if strings.TrimSpace(b.String()) == "" {
 		return "", fmt.Errorf("the prompt is empty")
@@ -489,10 +498,12 @@ func sep(b *strings.Builder) {
 	}
 }
 
-// filePath is a file:// address as a path, any other address as it is.
+// filePath is a file:// address as a path (decoded, without the query or
+// the fragment an editor may add for a line), any other address as it is.
 func filePath(uri string) string {
-	if p, ok := strings.CutPrefix(uri, "file://"); ok && strings.HasPrefix(p, "/") {
-		return p
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || !strings.HasPrefix(u.Path, "/") {
+		return uri
 	}
-	return uri
+	return filepath.FromSlash(u.Path)
 }

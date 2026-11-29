@@ -5,13 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/acp"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/serve"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // acpRig is afk acp over pipes, on the stub CLIs.
@@ -229,5 +235,78 @@ func TestACPToolKinds(t *testing.T) {
 		if got := acpToolKind(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// toolIDs are the tool call ids announced since the last prompt.
+func (r *acpRig) toolIDs() []string {
+	var ids []string
+	for _, n := range r.notes {
+		if n["method"] != "session/update" {
+			continue
+		}
+		u := n["params"].(map[string]any)["update"].(map[string]any)
+		if u["sessionUpdate"] == "tool_call" {
+			ids = append(ids, u["toolCallId"].(string))
+		}
+	}
+	return ids
+}
+
+func TestACPToolIDsAreNewInEachTurn(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	id := r.session(t.TempDir())
+	r.prompt(id, "USE-TOOL one")
+	first := r.toolIDs()
+	r.prompt(id, "USE-TOOL two")
+	second := r.toolIDs()
+	if len(first) != 1 || len(second) != 1 || first[0] == second[0] {
+		t.Errorf("tool ids %v then %v", first, second)
+	}
+}
+
+func TestACPAnEditJoinsItsCall(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644)
+	var got []acp.Update
+	tl := &acpTools{cwd: dir, send: func(u acp.Update) { got = append(got, u) }}
+	tl.event(session.Event{Kind: session.Tool, Step: &session.Step{ID: "toolu_1", Name: "Edit", Detail: "a.go", Status: session.StepStarted}})
+	tl.event(session.Event{Kind: session.Tool, Step: &session.Step{ID: "toolu_1", Name: "Edit", Detail: "a.go", Status: session.StepDone}})
+	tl.event(session.Event{Kind: session.File, Step: &session.Step{Name: "Edit", Detail: "a.go", Op: "edit", Status: session.StepDone}})
+	if len(got) != 3 || got[0]["sessionUpdate"] != "tool_call" || got[2]["sessionUpdate"] != "tool_call_update" || got[2]["toolCallId"] != got[0]["toolCallId"] {
+		t.Fatalf("%v", got)
+	}
+	if loc := got[2]["locations"].([]map[string]any); loc[0]["path"] != filepath.Join(dir, "a.go") {
+		t.Errorf("location %v", loc)
+	}
+	// A path that isn't there gets no location.
+	got = nil
+	tl.event(session.Event{Kind: session.File, Step: &session.Step{Name: "Write", Detail: "gone.go", Op: "write", Status: session.StepDone}})
+	if len(got) != 1 || got[0]["locations"] != nil {
+		t.Errorf("%v", got)
+	}
+	// A new run's ids are new, even when the CLI's repeat.
+	tl.attempt()
+	got = nil
+	tl.event(session.Event{Kind: session.Tool, Step: &session.Step{ID: "toolu_1", Name: "Read", Status: session.StepStarted}})
+	if len(got) != 1 || got[0]["sessionUpdate"] != "tool_call" {
+		t.Errorf("a new run's first call: %v", got)
+	}
+}
+
+func TestACPAStoppedFirstTurnKeepsItsConversation(t *testing.T) {
+	r := engine.Route{Harness: "claude", Model: "m"}
+	if c := acpNext(nil, serve.Outcome{Stopped: true, Route: r, Session: "abcd-1234"}); c == nil || c.Session != "abcd-1234" {
+		t.Errorf("stopped: %+v", c)
+	}
+	held := &core.Conversation{Route: r, Session: "abcd-1234"}
+	if c := acpNext(held, serve.Outcome{Error: "boom"}); c != held {
+		t.Errorf("a failed turn changed it: %+v", c)
+	}
+	if c := acpNext(held, serve.Outcome{OK: true, Continued: true, Route: r, Session: "efgh-5678"}); c == nil || c.Session != "efgh-5678" {
+		t.Errorf("continued: %+v", c)
+	}
+	if c := acpNext(held, serve.Outcome{OK: true, Route: engine.Route{Harness: "grok"}}); c != nil {
+		t.Errorf("answered where AFK can't carry on: %+v", c)
 	}
 }
