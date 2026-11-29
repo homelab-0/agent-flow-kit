@@ -371,8 +371,8 @@ func (codexFormat) entry(s Server) (map[string]any, error) {
 		return e, nil
 	}
 	e := map[string]any{"command": s.Command, "args": strs(s.Args)}
-	if len(s.Env) > 0 {
-		e["env_vars"] = strs(s.Env)
+	if env := append(append([]string{}, s.Env...), s.PassEnv...); len(env) > 0 {
+		e["env_vars"] = strs(env)
 	}
 	return e, nil
 }

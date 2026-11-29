@@ -17,11 +17,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml/v2"
 )
@@ -49,9 +51,16 @@ type ServerConfig struct {
 	// Env names environment variables the server needs. Each CLI is told
 	// to pass them through; their values are never read or written.
 	Env []string `toml:"env"`
-	// Bearer is "env:NAME": the variable holding the token sent as
-	// "Authorization: Bearer ..." to an HTTP server.
+	// Bearer is "env:NAME", the variable holding the token sent as
+	// "Authorization: Bearer ..." to an HTTP server, or a 1Password
+	// reference (op://vault/item/field) that AFK's bridge reads itself.
 	Bearer string `toml:"bearer"`
+	// OPAccount is the 1Password account an op:// bearer is read from
+	// (op read --account); empty uses op's default.
+	OPAccount string `toml:"op_account"`
+	// TokenIdle is how long the bridge keeps an op:// token in memory
+	// after its last use ("4h" by default).
+	TokenIdle string `toml:"token_idle"`
 	// Harnesses is "all" (the default) or a list of CLI names.
 	Harnesses any `toml:"harnesses"`
 }
@@ -66,6 +75,14 @@ type Server struct {
 	Args      []string `json:"args,omitempty"`
 	Env       []string `json:"env,omitempty"`
 	BearerEnv string   `json:"bearer_env,omitempty"`
+	// BearerRef is an op:// reference: the CLIs run AFK's bridge, which
+	// reads the token from 1Password and keeps it in memory for TokenIdle.
+	BearerRef string        `json:"bearer_ref,omitempty"`
+	OPAccount string        `json:"op_account,omitempty"`
+	TokenIdle time.Duration `json:"token_idle,omitempty"`
+	// PassEnv names variables a CLI that trims an MCP server's
+	// environment (Codex) should still pass: set on the bridge's entry.
+	PassEnv []string `json:"-"`
 	// All is true for harnesses = "all"; else Harnesses lists them.
 	All       bool     `json:"all"`
 	Harnesses []string `json:"harnesses,omitempty"`
@@ -84,10 +101,23 @@ func (s Server) For(harness string) bool {
 	return false
 }
 
+const opSeg = `[^/\s"'?#]+( [^/\s"'?#]+)*`
+
 var (
 	reName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	reVar  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// reOPRef is op://vault/item/field, optionally /section/field. A name
+	// may hold single spaces ("My Item"); it is passed to op as one
+	// argument, never through a shell. No quotes, ? or #.
+	reOPRef = regexp.MustCompile(`^op://` + opSeg + `/` + opSeg + `(/` + opSeg + `){1,2}$`)
+	reOPAcc = regexp.MustCompile(`^[A-Za-z0-9.@_-]{1,128}$`)
+	reVar   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
+
+// DefaultTokenIdle is how long an op:// token stays in memory unused.
+const DefaultTokenIdle = 4 * time.Hour
+
+// ValidOPRef reports whether s is a 1Password secret reference AFK reads.
+func ValidOPRef(s string) bool { return reOPRef.MatchString(s) }
 
 // ValidName reports whether s can name a server in every CLI's config.
 func ValidName(s string) bool { return reName.MatchString(s) }
@@ -187,14 +217,43 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New("env is for stdio servers; an http server takes bearer")
 	}
 	if c.Bearer != "" {
-		name, ok := strings.CutPrefix(c.Bearer, "env:")
-		if !ok || !reVar.MatchString(name) {
-			return s, errors.New(`bearer must be "env:NAME", the variable that holds the token (never the token)`)
-		}
 		if s.Kind != "http" {
 			return s, errors.New("bearer is for http servers")
 		}
-		s.BearerEnv = name
+		if strings.HasPrefix(c.Bearer, "op://") {
+			if !ValidOPRef(c.Bearer) {
+				return s, errors.New(`bearer = "op://vault/item/field" is not a 1Password reference AFK can read`)
+			}
+			if pu, _ := url.Parse(s.URL); pu == nil || (pu.Scheme != "https" && !loopback(pu.Hostname())) {
+				return s, errors.New(`a bearer = "op://..." token goes only to an https:// url (or one on this machine)`)
+			}
+			s.BearerRef = c.Bearer
+		} else {
+			name, ok := strings.CutPrefix(c.Bearer, "env:")
+			if !ok || !reVar.MatchString(name) {
+				return s, errors.New(`bearer must be "env:NAME", the variable that holds the token, or "op://vault/item/field" (never the token)`)
+			}
+			s.BearerEnv = name
+		}
+	}
+	if c.OPAccount != "" || c.TokenIdle != "" {
+		if s.BearerRef == "" {
+			return s, errors.New(`op_account and token_idle go with bearer = "op://..."`)
+		}
+		if c.OPAccount != "" && !reOPAcc.MatchString(c.OPAccount) {
+			return s, fmt.Errorf("op_account %q is not an account name", c.OPAccount)
+		}
+		s.OPAccount = c.OPAccount
+	}
+	if s.BearerRef != "" {
+		s.TokenIdle = DefaultTokenIdle
+		if c.TokenIdle != "" {
+			d, err := time.ParseDuration(c.TokenIdle)
+			if err != nil || d < time.Minute || d > 7*24*time.Hour {
+				return s, fmt.Errorf("token_idle %q: give a duration from 1m to 168h, such as \"4h\"", c.TokenIdle)
+			}
+			s.TokenIdle = d
+		}
 	}
 	switch h := c.Harnesses.(type) {
 	case nil:
@@ -216,4 +275,12 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New(`harnesses must be "all" or a list of CLI names`)
 	}
 	return s, nil
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

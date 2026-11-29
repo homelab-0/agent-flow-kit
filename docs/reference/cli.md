@@ -13,7 +13,7 @@ afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
-afk mcp status|sync|test|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
+afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
 afk version                        the version of this build
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed

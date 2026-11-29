@@ -161,3 +161,91 @@ func TestMCPImportCommand(t *testing.T) {
 		t.Errorf("importing an sse server by name should fail:\n%s", out)
 	}
 }
+
+// afk mcp add takes the same line as the tab's a, split by the shell: a
+// command keeps its own flags and an argument with a space in it, and a
+// token in place of env:NAME is refused.
+func TestMCPAddCommand(t *testing.T) {
+	d, _ := testMCP(t, "")
+	if out, code := mcpRun(d, "add", "conn", "https://c.example/mcp", "env:CONN_TOKEN"); code != 0 || !strings.Contains(out, "afk mcp sync") {
+		t.Fatalf("http: %d %s", code, out)
+	}
+	if out, code := mcpRun(d, "add", "pw", "npx", "-y", "@playwright/mcp", "--output-dir", "/tmp/my dir"); code != 0 {
+		t.Fatalf("command: %d %s", code, out)
+	}
+	if out, code := mcpRun(d, "add", "gh", "https://api.example/mcp", "ghp_secret123"); code != 1 || !strings.Contains(out, "never the token") {
+		t.Errorf("a token was not refused: %d %s", code, out)
+	}
+	if _, code := mcpRun(d, "add", "lonely"); code != 1 {
+		t.Errorf("a name alone: %d", code)
+	}
+	for _, bad := range [][]string{
+		{"q", "https://x.example/mcp?token=ghp_secret"}, // a key in the query string
+		{"u", "echo", "bad\xffutf"},                     // not UTF-8
+		{"hh", "--help"},                                // help, not a command
+	} {
+		if out, code := mcpRun(d, append([]string{"add"}, bad...)...); code != 1 {
+			t.Errorf("%q was accepted: %d %s", bad, code, out)
+		}
+	}
+	if out, code := mcpRun(d, "add", "--help"); code != 0 || !strings.Contains(out, "afk mcp add") {
+		t.Errorf("help: %d %s", code, out)
+	}
+	got, err := mcp.Load(d.env.Config, d.env.Gateways)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%d servers, %v", len(got), err)
+	}
+	conn, pw := got[0], got[1]
+	if conn.URL != "https://c.example/mcp" || conn.BearerEnv != "CONN_TOKEN" {
+		t.Errorf("conn: %+v", conn)
+	}
+	if pw.Command != "npx" || len(pw.Args) != 4 || pw.Args[0] != "-y" || pw.Args[3] != "/tmp/my dir" {
+		t.Errorf("pw: %+v", pw)
+	}
+	raw, _ := os.ReadFile(d.env.Config)
+	if strings.Contains(string(raw), "ghp_secret") {
+		t.Error("the refused token reached mcp.toml")
+	}
+}
+
+// A symlinked mcp.toml (dotfiles) stays a link, with its own mode.
+func TestMCPAddKeepsSymlink(t *testing.T) {
+	d, home := testMCP(t, "")
+	real := filepath.Join(home, "dotfiles", "mcp.toml")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(d.env.Config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, d.env.Config); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := mcpRun(d, "add", "docs", "https://docs.example/mcp"); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	if fi, err := os.Lstat(d.env.Config); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("mcp.toml is no longer a symlink")
+	}
+	fi, _ := os.Stat(real)
+	raw, _ := os.ReadFile(real)
+	if fi.Mode().Perm() != 0o600 || !strings.Contains(string(raw), "docs.example") {
+		t.Errorf("mode %v:\n%s", fi.Mode().Perm(), raw)
+	}
+	// A link to a file that isn't there yet gets the file, not replaced.
+	if err := os.Remove(real); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := mcpRun(d, "add", "docs", "https://docs.example/mcp"); code != 0 {
+		t.Fatalf("dangling: %d %s", code, out)
+	}
+	if fi, err := os.Lstat(d.env.Config); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("a dangling mcp.toml link was replaced")
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Fatal("the link's target was not created")
+	}
+}
