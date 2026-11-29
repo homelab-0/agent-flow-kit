@@ -115,6 +115,11 @@ func TestAfkUpdate(t *testing.T) {
 	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "mise use -g npm:@homelab0/afk@0.5.0" || !strings.Contains(out, "Updated to afk 0.5.0") || !strings.Contains(out, "mise.toml pins afk") {
 		t.Errorf("mise: %d %q %v", code, out, got)
 	}
+	// A registry or cache that is behind never takes afk down a version.
+	f, code, out, _ = run("0.6.0", "~/.local/share/mise/installs/npm-homelab0-afk/0.6.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", true)
+	if code != 0 || !strings.Contains(out, "is the newest") || len(installs(f)) != 0 {
+		t.Errorf("older on npm: %d %q %v", code, out, f.ran)
+	}
 	// A build AFK can't replace says how to get the new one.
 	if f, code, _, errs := run("0.4.0", "/opt/afk/afk", true); code != 1 || !strings.Contains(errs, "releases") || len(installs(f)) != 0 {
 		t.Errorf("self-managed: %d %q", code, errs)
