@@ -28,6 +28,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk --explain [options] [prompt]   show the choice and the alternatives
   afk harness [--all] [--json]       the agent CLIs found on this machine
   afk bench sync [--json]            refresh the benchmark catalog now
+  afk bench mine [--json]            how each CLI and model did on your runs
   afk config get|set|edit|path|migrate   your settings (config.toml)
   afk trust add|list|remove [dir]    where yolo may run
   afk pools clear [pool...]          forget recorded pool failures
@@ -41,6 +42,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk worktrees                      runs whose changes wait in a worktree
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--check cmd] prompt      the task on two vendors at once; keep one
+  afk report [--month YYYY-MM]       a month on your plans: runs, windows used
   afk version                        the version of this build
   afk update [--check] [-y]          update afk itself, the way it was installed
 
@@ -79,8 +81,8 @@ y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "status", "keys", "serve",
-"worktrees", "runs", "race" or "version" needs "--" before it, and so does the
-prompt "update" on its own.
+"worktrees", "runs", "race" or "version" needs "--" before it, and so do the
+prompts "update" and "report" on their own (or with only their options).
 `
 
 // runGo is afk on the Go engine.

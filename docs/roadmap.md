@@ -24,7 +24,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 |---|---|---|
 | 1 | [Install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
-| 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | in progress |
+| 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | shipped, with the follow-ups each section names |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
@@ -117,6 +117,8 @@ Shipped, described in [your runs](guides/routing.md#your-runs): `afk bench mine`
 **Done when.** The view matches the run records exactly; each signal has a test; turning `route.learn` off stops all of them moving scores.
 
 ## Plan report
+
+Shipped, described in [the plan report](guides/report.md): `afk report` for a month, with runs and time per plan, each finished window's use at its last reading near the reset (`unknown` otherwise), the plans barely touched, and token counts, from `~/.local/state/afk/usage-history.ndjson`. Not yet: token counts for runs other than served calls, and the price comparison, which waits on list prices in the catalog.
 
 `afk report` for a month: runs and time per plan, how much of each finished window was used at its last reading, the plan you barely touched, and token counts where the CLI reported them. A price comparison appears only for models whose list price is in the catalog and whose tokens were reported, and is labelled as list price. A window with no reading near its reset shows `unknown`, never a guess. This needs a small history of usage readings, kept in `~/.local/state/afk/usage-history.ndjson`.
 

@@ -55,6 +55,9 @@ func run(argv []string) int {
 	if isUpdateCommand(argv) {
 		return updateCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isReportCommand(argv) {
+		return reportCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if len(argv) > 0 {
 		switch argv[0] {
 		case "harness", "harnesses":
