@@ -35,6 +35,9 @@ type RouteFlags struct {
 	// prompt is a follow-up in. A model it doesn't serve goes to the CLI
 	// that does, as outside a conversation.
 	Stay string
+	// Avoid is a CLI the route never uses: afk mcp serve sets it to the
+	// CLI that asked, so a task it hands on never comes back to it.
+	Avoid string
 }
 
 // PlanError is a route AFK will not start, with its reason.

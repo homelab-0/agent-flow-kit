@@ -1,0 +1,56 @@
+# AFK inside your CLI: `afk mcp serve`
+
+`afk mcp serve` is an MCP server. Add it to the CLI you work in, and that CLI's model can hand a task to your other plans: ask Codex from inside Claude Code, or have Claude check a plan Codex wrote. Each run uses that CLI's own sign-in, the same way AFK always runs it.
+
+Add it to one CLI:
+
+```sh
+claude mcp add afk -- afk mcp serve
+codex mcp add afk -- afk mcp serve
+```
+
+Or add it to every CLI AFK manages, through [AFK's own list](mcp.md):
+
+```sh
+afk mcp add afk -- afk mcp serve
+afk mcp sync
+```
+
+In the MCP tab, press `a` and type `afk afk mcp serve`, then `s` to sync.
+
+## Its tools
+
+| Tool | What it does |
+|---|---|
+| `route` | which CLI and model AFK would pick for a task, and why, without running anything |
+| `run` | runs a task on the route AFK picks and returns the answer, with the route and the run's id. `cli` (and `model`) pin it to one CLI |
+| `usage` | each plan's usage and what is left, as each CLI reports it, the same as `afk pools`. Anything a CLI doesn't report shows as unknown |
+| `second_opinion` | a model from another vendor reviews an answer, plan or change, read-only, and returns its review |
+
+The model in your CLI sees only what it passes to the tool, so `run` and `second_opinion` say to give the whole task. The CLI that runs it starts fresh in the folder and knows nothing of your conversation.
+
+## It never asks itself
+
+- A task never goes back to the CLI that asked. AFK reads the CLI's name when it connects (Claude Code says `claude-code`, Codex says `codex-mcp-client`). If a CLI's name isn't one AFK knows, register the server with `--from <cli>`. Until then `run` and `route` say they may route back to it, and `second_opinion` refuses, because AFK can't be sure the review goes to another vendor.
+- `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only.
+- A run AFK started this way can't hand work on again. Each CLI a run starts is told so, and an `afk mcp serve` inside that CLI refuses `run` and `second_opinion`. Codex keeps most variables from its MCP servers. That is why, on Linux and macOS, AFK also looks at the processes above it: if one of them is an `afk mcp serve` with a run going, it refuses too.
+- A call that came through [`afk serve`](serve.md) is refused by every tool. Whoever called `afk serve` isn't you, and through `afk mcp serve` they could reach your plans whatever `serve.plan_runs` says.
+
+## Limits, set where you register it
+
+Like an [API key](serve.md), the server has its limits on its command line:
+
+```sh
+claude mcp add afk -- afk mcp serve --mode read-only --per-minute 5
+```
+
+| Flag | |
+|---|---|
+| `--mode <mode>` | what a run may do: `read-only` (default), `edits`, `auto` or `yolo` ([permission modes](permissions.md)). `answer` gives runs no folder: the CLI runs in an empty folder with its tools, MCP servers and skills off, as an `afk serve` key with no folder does |
+| `--dir <folder>` | where runs work. By default this is the folder the CLI started the server in, which is usually your project |
+| `--from <cli>` | the CLI that asks, when its MCP client name doesn't say |
+| `--per-minute N`, `--per-day N`, `--concurrent N` | how many runs it lets through. The defaults are an AFK key's: 10 a minute, 500 a day and 2 at once. 0 turns that limit off |
+
+`second_opinion` always runs read-only, or in answer mode when the server has no folder. In `edits`, `auto` and `yolo`, a run in a git checkout works in a [worktree](worktrees.md) of its own while `serve.worktrees` is on, and its reply says which branch holds the changes.
+
+Runs use your CLIs' own sign-ins: it is you, asking from one of your CLIs on this machine, so `serve.plan_runs` doesn't apply. AFK's other routing settings still do, such as route rules, `route.allow_metered` and the trust list for `yolo`. Runs are recorded like `afk -p` runs, with where `mcp` ([afk runs](runs.md)), and the per-day limit counts those records, so it holds across restarts.

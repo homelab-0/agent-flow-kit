@@ -37,6 +37,9 @@ type Call struct {
 	Prompt string
 	// Delta, when set, is given the answer's text as it is written.
 	Delta func(string)
+	// Avoid is a CLI the call never runs on (the CLI that asked, for
+	// afk mcp serve).
+	Avoid string
 }
 
 // Outcome is how a call ended.
@@ -102,6 +105,12 @@ type CoreBackend struct {
 	Worktrees string
 	// Timeout ends a run that takes longer (0: DefaultTimeout).
 	Timeout time.Duration
+	// Where names the calls in run records and hooks ("" is "serve").
+	Where string
+	// OwnPlans lets your CLIs' own sign-ins answer whatever
+	// serve.plan_runs says: afk mcp serve is you, on this machine, asking
+	// from one of your CLIs.
+	OwnPlans bool
 	// LocalEngines, when set, lists the engines on this machine in place
 	// of probing for them (tests).
 	LocalEngines func(context.Context) ([]router.LocalEngine, error)
@@ -335,7 +344,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	c := b.Core.In(dir)
 	c.NoTerminal = true
 	c.TrustDir = trustDir
-	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns}
+	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns && !b.OwnPlans, Avoid: call.Avoid}
 	if k.Kind == apikey.KindHarness {
 		flags.Harness, flags.Model = k.Harness, model
 		flags.NotYourPin = true
@@ -349,7 +358,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	var decFor string
 	var usage *Usage
 	streamed := false
-	req := core.PrintRequest{Where: "serve", Flags: flags, Prompt: call.Prompt}
+	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt}
 	req.Line = func(r engine.Route, line []byte) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -394,7 +403,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	if id != "" {
 		exit := res.Exit
 		rec := runrec.Record{
-			ID: id, Where: "serve", Key: k.Name, Route: res.Route.Redacted(), Exit: exit, Session: res.Session, Worktree: branch,
+			ID: id, Where: b.where(), Key: k.Name, Route: res.Route.Redacted(), Exit: exit, Session: res.Session, Worktree: branch,
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}
@@ -433,6 +442,13 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	return out
 }
 
+func (b *CoreBackend) where() string {
+	if b.Where == "" {
+		return "serve"
+	}
+	return b.Where
+}
+
 // printError is a call that never reached a CLI.
 func printError(err error) Outcome {
 	var plan *core.PlanRunsError
@@ -464,9 +480,14 @@ func printError(err error) Outcome {
 // SeedLimiter gives the limiter the served runs of the last 24 hours, by
 // key, so restarting afk serve doesn't give each key a fresh day.
 func SeedLimiter(l *apikey.Limiter, runsDir string, now time.Time) {
+	SeedLimiterFrom(l, runsDir, now, "serve")
+}
+
+// SeedLimiterFrom is SeedLimiter for the runs recorded as where.
+func SeedLimiterFrom(l *apikey.Limiter, runsDir string, now time.Time, where string) {
 	by := map[string][]time.Time{}
 	for _, r := range runrec.Load(runsDir, now.Add(-24*time.Hour)) {
-		if r.Where != "serve" || r.Key == "" {
+		if r.Where != where || r.Key == "" {
 			continue
 		}
 		if t, err := time.Parse(time.RFC3339, r.StartedAt); err == nil {

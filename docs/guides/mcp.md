@@ -68,11 +68,14 @@ afk mcp enable|disable <server> <cli> turn a server on or off for one CLI
 afk mcp scope <server> project|global add a server from .mcp.json for this project or every project
 afk mcp edit                          open mcp.toml in your editor
 afk mcp path                          print where mcp.toml is
+afk mcp serve [--mode …] [--from …]   AFK itself as an MCP server (see AFK inside your CLI)
 ```
 
 `test` reads the token from its variable and sends it only to that server. Its result (up or down, how many tools) is kept for the MCP tab.
 
 `add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with the variable holding its token or its `op://` reference, a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
+
+`afk mcp add <server> -- <command>` works too, as `claude mcp add` takes it. To give every CLI AFK itself, see [AFK inside your CLI](mcp-serve.md): `afk mcp add afk -- afk mcp serve`.
 
 ```sh
 afk mcp add open-connector https://connector.example/mcp env:CONNECTOR_TOKEN

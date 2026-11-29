@@ -160,6 +160,8 @@ Events: `route.chosen`, `run.start`, `run.end`, `run.failed`, `needs.you`, `limi
 
 Both are limited like an [API key](guides/serve.md): rate limits and the permission mode are set where you register them.
 
+**Shipped so far.** `afk mcp serve`, with all four tools, its limits on its command line, and runs that never go back to the CLI that asked or hand work on again. See [AFK inside your CLI](guides/mcp-serve.md). `afk acp` is next.
+
 ---
 
 ## `afk serve` for agent clients

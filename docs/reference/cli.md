@@ -18,6 +18,7 @@ afk hooks [--json] | add <event> -- <cmd...> | remove <n> | test <event>   your 
 afk pack [list] [--json] | add <url> [--ref R] [-y] | show <name> | update [<name>] [-y] | remove <name>   packs from git
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
+afk mcp serve [--mode|--dir|--from|--per-minute|--per-day|--concurrent]   AFK as an MCP server for the CLI you are in
 afk status [--tab <tab>]           the control panel on its own
 afk version                        the version of this build
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
@@ -270,6 +271,10 @@ See [Skills](../guides/skills.md#commands). `edit <name>` opens a central skill 
 ## `afk mcp`
 
 See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `import` take `--json` (schemas `afk-mcp/1`, `afk-mcp-sync/1`, `afk-mcp-test/1`; `import` prints `afk-mcp-found/1` when it only lists, and `afk-mcp-import/1` when it adds), and `sync` takes `--dry-run`. Exit status: 0 done, 1 a change or test failed (a failed sync puts every file back), 2 a usage error.
+
+## `afk mcp serve`
+
+`afk mcp serve` is an MCP server on stdin and stdout, for a CLI to start: `claude mcp add afk -- afk mcp serve`. Its tools are `route`, `run`, `usage` and `second_opinion`. `--mode` (`read-only` by default, or `answer`, `edits`, `auto`, `yolo`), `--dir` (default: the folder it starts in), `--from <cli>` and `--per-minute`, `--per-day`, `--concurrent` set what its runs may do. See [AFK inside your CLI](../guides/mcp-serve.md).
 
 ## Exit codes
 
