@@ -365,3 +365,36 @@ func TestAPinnedModelSaysWhereTheNextTaskGoes(t *testing.T) {
 		t.Errorf("routed again with %+v", last)
 	}
 }
+
+// A long shell command is shown in full in the transcript, wrapped under
+// its first line, and no line reaches the terminal's last column.
+func TestLongStepWrapsInTheTranscript(t *testing.T) {
+	cmd := `/usr/bin/bash -lc "rg -n -i 'hindsight' /home/devbox/.codex/config.toml /home/devbox/.mcp.json /home/devbox/.config/mcp.json"`
+	var log session.Log
+	log.Add(session.Event{Kind: session.Tool, Step: &session.Step{Name: "shell", Detail: cmd, Status: session.StepDone}})
+	th := NewTheme(true)
+	lines := plainLines(th.StepsText(log, 12, 60))
+	if len(lines) < 2 {
+		t.Fatalf("not wrapped: %q", lines)
+	}
+	var all []string
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w >= 60 {
+			t.Errorf("line %d is %d cells wide: %q", i, w, l)
+		}
+		if i > 0 && !strings.HasPrefix(l, "    ") {
+			t.Errorf("continuation not indented: %q", l)
+		}
+		all = append(all, strings.TrimSpace(l))
+	}
+	if got := strings.Join(all, " "); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll("shell "+cmd, " ", "") {
+		t.Errorf("text lost in wrapping:\n%s", got)
+	}
+	// A huge one stops after a few lines, and says it was cut.
+	log = session.Log{}
+	log.Add(session.Event{Kind: session.Tool, Step: &session.Step{Name: "shell", Detail: strings.Repeat("word ", 400), Status: session.StepDone}})
+	lines = plainLines(th.StepsText(log, 12, 60))
+	if len(lines) != stepWrapLines || !strings.HasSuffix(lines[len(lines)-1], "…") {
+		t.Errorf("%d lines, last %q", len(lines), lines[len(lines)-1])
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -369,13 +370,20 @@ type Modes struct {
 	// flags hold for: they switch named tools off, so a later version
 	// could bring a new tool they don't name. Another version is refused
 	// answer mode until AFK (or an override) names it.
-	AnswerOnly string     `toml:"answer_only"`
-	ReadOnly   *[]string  `toml:"read-only"`
-	Ask        *[]string  `toml:"ask"`
-	Edits      *[]string  `toml:"edits"`
-	Auto       *[]string  `toml:"auto"`
-	Yolo       *[]string  `toml:"yolo"`
-	Print      *ModeFlags `toml:"print"`
+	AnswerOnly string `toml:"answer_only"`
+	// OlderBefore, when set, is the first version the tables above hold
+	// for. An installed CLI older than it runs with Older (and OlderPrint
+	// for one-shot runs) in their place: flags that version doesn't know
+	// would stop it from starting at all.
+	OlderBefore string     `toml:"older_before"`
+	Older       *ModeFlags `toml:"older"`
+	OlderPrint  *ModeFlags `toml:"older_print"`
+	ReadOnly    *[]string  `toml:"read-only"`
+	Ask         *[]string  `toml:"ask"`
+	Edits       *[]string  `toml:"edits"`
+	Auto        *[]string  `toml:"auto"`
+	Yolo        *[]string  `toml:"yolo"`
+	Print       *ModeFlags `toml:"print"`
 	// BypassFlags are other spellings of the yolo flag (aliases): given
 	// through --pass, they make the run yolo too.
 	BypassFlags []string `toml:"bypass_flags"`
@@ -414,6 +422,9 @@ type ModeFlags struct {
 	Edits    *[]string `toml:"edits"`
 	Auto     *[]string `toml:"auto"`
 	Yolo     *[]string `toml:"yolo"`
+	// Notes says, per mode, what that mode does differently on this CLI
+	// in a way the user should hear: shown where a fallback would be.
+	Notes map[string]string `toml:"notes"`
 }
 
 // PermissionModes are AFK's modes, strictest first. answer is AFK's own,
@@ -597,6 +608,60 @@ func (m Manifest) CanAnswer(print bool) bool {
 	return has
 }
 
+// ForVersion is the manifest as it applies to an installed version: below
+// modes.older_before, the older tables take the place of the current ones.
+// A version AFK couldn't read gets the current tables.
+func (m Manifest) ForVersion(version string) Manifest {
+	v := semverRE.FindString(version)
+	if m.Modes.OlderBefore == "" || v == "" || !VersionLess(v, m.Modes.OlderBefore) {
+		return m
+	}
+	if o := m.Modes.Older; o != nil {
+		m.Modes.Answer, m.Modes.ReadOnly, m.Modes.Ask, m.Modes.Edits, m.Modes.Auto, m.Modes.Yolo = o.Answer, o.ReadOnly, o.Ask, o.Edits, o.Auto, o.Yolo
+	}
+	if m.Modes.OlderPrint != nil {
+		m.Modes.Print = m.Modes.OlderPrint
+	}
+	return m
+}
+
+// VersionLess compares dotted versions number by number. Only the digits
+// a part starts with count, and a version with a suffix (2.1.277-rc.1)
+// comes before the same version without one.
+func VersionLess(a, b string) bool {
+	core := func(v string) (nums []int, pre bool) {
+		v = strings.TrimLeft(v, "vV")
+		if i := strings.IndexAny(v, "-+"); i >= 0 {
+			pre = v[i] == '-'
+			v = v[:i]
+		}
+		for _, part := range strings.Split(v, ".") {
+			n := 0
+			for n < len(part) && part[n] >= '0' && part[n] <= '9' {
+				n++
+			}
+			x, _ := strconv.Atoi(part[:n])
+			nums = append(nums, x)
+		}
+		return nums, pre
+	}
+	as, apre := core(a)
+	bs, bpre := core(b)
+	for i := 0; i < len(as) || i < len(bs); i++ {
+		var x, y int
+		if i < len(as) {
+			x = as[i]
+		}
+		if i < len(bs) {
+			y = bs[i]
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return apre && !bpre
+}
+
 // ModeFlags works out the flags for a requested mode. When the CLI can't
 // do it, the next stricter mode it can do is used (never a looser one):
 // mode is what runs and note says why it differs. ok is false when the CLI
@@ -612,6 +677,8 @@ func (m Manifest) ModeFlags(requested string, print bool) (flags []string, mode,
 			mode = PermissionModes[i]
 			if mode != requested {
 				note = fmt.Sprintf("%s: can't run in %s, running in %s", m.Name, requested, mode)
+			} else if n := t.Notes[mode]; n != "" {
+				note = m.Name + ": " + n
 			}
 			return append([]string{}, (*f)...), mode, note, true
 		}
@@ -884,6 +951,13 @@ func merge(base, over Manifest) Manifest {
 	o := over.Modes
 	set(&base.Modes.Verified, o.Verified)
 	set(&base.Modes.AnswerOnly, o.AnswerOnly)
+	set(&base.Modes.OlderBefore, o.OlderBefore)
+	if o.Older != nil {
+		base.Modes.Older = o.Older
+	}
+	if o.OlderPrint != nil {
+		base.Modes.OlderPrint = o.OlderPrint
+	}
 	list(&base.Modes.BypassFlags, o.BypassFlags)
 	list(&base.Modes.DirFlags, o.DirFlags)
 	list(&base.Modes.UserConfig, o.UserConfig)
@@ -911,7 +985,26 @@ func merge(base, over Manifest) Manifest {
 				*p.dst = *p.src
 			}
 		}
+		// A built-in note describes the built-in flags: a mode the
+		// override redefines loses it, and the override's own notes win.
+		notes := map[string]string{}
+		for k, v := range t.Notes {
+			if _, redefined := o.Print.get(k); !redefined {
+				notes[k] = v
+			}
+		}
+		for k, v := range o.Print.Notes {
+			notes[k] = v
+		}
+		t.Notes = notes
 		base.Modes.Print = &t
+	}
+	// The older tables stand in for the built-in ones only: once an
+	// override sets mode flags of its own, they apply whatever the
+	// version, unless it names older tables too.
+	if o.OlderBefore == "" && o.Older == nil && o.OlderPrint == nil &&
+		(o.Print != nil || o.Answer != nil || o.ReadOnly != nil || o.Ask != nil || o.Edits != nil || o.Auto != nil || o.Yolo != nil) {
+		base.Modes.OlderBefore, base.Modes.Older, base.Modes.OlderPrint = "", nil, nil
 	}
 	return base
 }
