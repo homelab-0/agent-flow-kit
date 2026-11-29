@@ -25,7 +25,7 @@ const (
 const updateHelp = `Usage: afk update [--check] [-y] [--dry-run]
 
 Updates afk itself, the way it was installed: the install script, npm,
-bun, pnpm, Homebrew or go install. It shows what it will do first
+bun, pnpm, mise, Homebrew or go install. It shows what it will do first
 and asks once; -y skips the question.
 
 An afk from the install script is replaced by AFK itself: it downloads
@@ -73,7 +73,11 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 	case has("/_npx/"):
 		return "npx", nil, "this afk was started with npx, which keeps its own copy. Run: npx " + afkPackage + "@latest"
 	case has("/mise/"):
-		return "mise", nil, "this afk was installed with mise. Run: mise upgrade npm:" + afkPackage
+		// mise upgrade stays inside the version the config asks for, so
+		// an afk set to an exact version never moves. mise use -g sets
+		// your global mise config to the new version and installs it; a
+		// project's own mise.toml that pins afk keeps its version there.
+		return "mise", func(v string) []string { return []string{"mise", "use", "-g", "npm:" + afkPackage + "@" + v} }, ""
 	case has("/.bun/"):
 		return "bun", func(v string) []string { return []string{"bun", "add", "-g", afkPackage + "@" + v} }, ""
 	case has("/pnpm/"):
@@ -223,6 +227,9 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		return 0
 	}
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
+	if method == "mise" {
+		fmt.Fprintln(stdout, "mise's global config now asks for that version. A project whose own mise.toml pins afk keeps the version it pins.")
+	}
 	return 0
 }
 

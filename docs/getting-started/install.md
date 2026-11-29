@@ -127,9 +127,10 @@ afk update           # show what it will do, ask, then do it
 |---|---|
 | the install script | downloads the new release archive from GitHub, checks its SHA-256 against the release's checksums file (and the signature, when `cosign` is installed), and replaces the `afk` file. A download that fails a check changes nothing. With `cosign` installed, a signature that is missing or couldn't be downloaded also changes nothing |
 | npm, bun, pnpm | runs that tool's install command for the new version |
+| mise | runs `mise use -g npm:@homelab0/afk@<version>`, which sets your global mise config to the new version and installs it. `mise upgrade` alone stays inside whatever version your config asks for, so an afk set to an exact version never moved with it. A project whose own `mise.toml` pins afk keeps the version it pins there |
 | `go install` | runs `go install ...@v<version>` |
 | Homebrew | runs `brew upgrade afk` and shows the last lines of what brew said. Homebrew installs what its own index has, which can trail a new release, so check `afk version` afterwards |
-| Scoop, npx, mise, a system package, an archive you unpacked | changes nothing and tells you the command to run. Scoop can't update an app while it is running, so close afk first |
+| Scoop, npx, a system package, an archive you unpacked | changes nothing and tells you the command to run. Scoop can't update an app while it is running, so close afk first |
 
 The newest version comes from npm (`npm view`, against the registry your npm is set up with) for an npm, bun, pnpm, npx or mise install, and from this repository's GitHub releases for the others. After an update from the install script, AFK rewrites the receipt for the new file; if it can't, afk is updated and it exits with status 3 and tells you to run the script again. `--dry-run` shows what would happen, and `-y` skips the question.
 

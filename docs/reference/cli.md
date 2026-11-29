@@ -70,7 +70,7 @@ Options that take a value also accept `--option=value`.
 
 Updates AFK itself. It shows what it will do and asks once; `-y` skips the question, `--dry-run` stops after showing it, and `--check` only says whether a newer afk is out.
 
-What it does depends on how AFK was installed: an afk from the [install script](../getting-started/install.md#with-the-install-script) is replaced by AFK itself, from a release archive it checks first; npm, bun, pnpm, `go install` and Homebrew installs run that tool's own command; for anything else (Scoop, npx, mise, a system package) it tells you what to run. Exit status: 0 done or nothing to do, 1 no update was made (you said no, the download or a check failed, or the tool it ran failed), 2 nobody to ask and no `-y`, 3 updated but the install script's receipt couldn't be rewritten. See [updating](../getting-started/install.md#updating).
+What it does depends on how AFK was installed: an afk from the [install script](../getting-started/install.md#with-the-install-script) is replaced by AFK itself, from a release archive it checks first; npm, bun, pnpm, mise (`mise use -g npm:@homelab0/afk@<version>`), `go install` and Homebrew installs run that tool's own command; for anything else (Scoop, npx, a system package) it tells you what to run. Exit status: 0 done or nothing to do, 1 no update was made (you said no, the download or a check failed, or the tool it ran failed), 2 nobody to ask and no `-y`, 3 updated but the install script's receipt couldn't be rewritten. See [updating](../getting-started/install.md#updating).
 
 ## `afk trust`
 

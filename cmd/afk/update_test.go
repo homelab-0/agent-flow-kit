@@ -41,7 +41,7 @@ func TestSelfInstallReadsTheMethodFromThePath(t *testing.T) {
 		{"/usr/local/bin/afk", "/usr/local/bin/afk", "self-managed", ""},
 		// npm under Homebrew's node is still npm.
 		{"/opt/homebrew/bin/afk", "/opt/homebrew/lib/node_modules/@homelab0/afk/node_modules/@homelab0/afk-darwin-arm64/bin/afk", "npm", "npm install -g @homelab0/afk@0.5.0"},
-		{"/home/me/.local/share/mise/shims/afk", "/home/me/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", "mise", ""},
+		{"/home/me/.local/share/mise/shims/afk", "/home/me/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", "mise", "mise use -g npm:@homelab0/afk@0.5.0"},
 	} {
 		method, command, note := selfInstall(c.exe, c.resolved, "/home/me")
 		got := ""
@@ -108,6 +108,12 @@ func TestAfkUpdate(t *testing.T) {
 	f, code, out, _ := run("0.4.0", npmExe, true)
 	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "npm install -g @homelab0/afk@0.5.0" || !strings.Contains(out, "Updated to afk 0.5.0") {
 		t.Errorf("yes: %d %q %v", code, out, got)
+	}
+	// mise: mise upgrade would stay inside a pinned version, so afk
+	// update moves mise's global config to the new one and installs it.
+	f, code, out, _ = run("0.4.0", "~/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", true)
+	if got := installs(f); code != 0 || len(got) != 1 || got[0] != "mise use -g npm:@homelab0/afk@0.5.0" || !strings.Contains(out, "Updated to afk 0.5.0") || !strings.Contains(out, "mise.toml pins afk") {
+		t.Errorf("mise: %d %q %v", code, out, got)
 	}
 	// A build AFK can't replace says how to get the new one.
 	if f, code, _, errs := run("0.4.0", "/opt/afk/afk", true); code != 1 || !strings.Contains(errs, "releases") || len(installs(f)) != 0 {
