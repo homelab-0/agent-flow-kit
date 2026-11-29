@@ -459,12 +459,13 @@ func TestBridgeStopsWithItsContext(t *testing.T) {
 	srv := upstream(t, &tok)
 	defer srv.Close()
 	cancelled := make(chan struct{})
+	lockDir := t.TempDir()
 	s := Server{Name: "conn", Kind: "http", URL: srv.URL, BearerRef: "op://Private/conn/credential", TokenIdle: time.Hour}
 	b := &Bridge{Server: s, Tokens: &Tokens{Read: func(ctx context.Context, _, _ string) (string, error) {
 		<-ctx.Done()
 		close(cancelled)
 		return "", ctx.Err()
-	}, LockDir: t.TempDir(), Cooldown: time.Minute}, StartWait: 50 * time.Millisecond, CallWait: time.Minute}
+	}, LockDir: lockDir, Cooldown: time.Minute}, StartWait: 50 * time.Millisecond, CallWait: time.Minute}
 	in, w := io.Pipe()
 	defer w.Close()
 	out := newSyncBuf()
@@ -474,6 +475,17 @@ func TestBridgeStopsWithItsContext(t *testing.T) {
 	say(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	out.wait(t, `"id":1`)
 	cancel()
+	// The cancelled read notes its failure (a .failed file beside the
+	// lock) just after it returns. Wait for that, or the note can land
+	// while the temp folder is being removed.
+	defer func() {
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if noted, _ := filepath.Glob(filepath.Join(lockDir, "*.failed")); len(noted) > 0 {
+				time.Sleep(20 * time.Millisecond) // and closes its lock
+				return
+			}
+		}
+	}()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
