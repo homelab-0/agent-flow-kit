@@ -197,6 +197,9 @@ func TestMCPAddCommand(t *testing.T) {
 			t.Errorf("%q was accepted: %d %s", bad, code, out)
 		}
 	}
+	if out, code := mcpRun(d, "bridge", "conn"); code != 1 || !strings.Contains(out, "bridge was removed") {
+		t.Errorf("bridge: %d %s", code, out)
+	}
 	if out, code := mcpRun(d, "add", "--help"); code != 0 || !strings.Contains(out, "afk mcp add") {
 		t.Errorf("help: %d %s", code, out)
 	}

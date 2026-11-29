@@ -187,6 +187,9 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New("env is for stdio servers; an http server takes bearer")
 	}
 	if c.Bearer != "" {
+		if strings.HasPrefix(c.Bearer, "op://") {
+			return s, errors.New(`bearer = "op://..." is no longer supported for MCP servers; export the token and use bearer = "env:NAME", then run afk mcp sync`)
+		}
 		name, ok := strings.CutPrefix(c.Bearer, "env:")
 		if !ok || !reVar.MatchString(name) {
 			return s, errors.New(`bearer must be "env:NAME", the variable that holds the token (never the token)`)

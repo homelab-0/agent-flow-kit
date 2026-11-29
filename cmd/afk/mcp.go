@@ -263,6 +263,10 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	case "path":
 		fmt.Fprintln(stdout, d.env.Config)
 		return 0
+	case "bridge":
+		// A CLI may still run the entry an older afk wrote for an op:// token.
+		fmt.Fprintln(stderr, `afk mcp: the 1Password bridge was removed; give the server bearer = "env:NAME" in mcp.toml and run afk mcp sync`)
+		return 1
 	case "import":
 		return mcpImport(d, args, all, asJSON, stdout, stderr)
 	case "edit":

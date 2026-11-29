@@ -84,7 +84,7 @@ The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone.
 
 ### Tokens
 
-With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way.
+With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way. AFK 0.7.0 also took `bearer = "op://..."` through a bridge; that is gone, and such a server is refused until you change it to `env:NAME` and run `afk mcp sync`.
 
 ## Tool calls and permission modes
 
