@@ -17,13 +17,13 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [MCP servers](guides/mcp.md): one list of MCP servers, written into each CLI in its own format, with a tools/list test
 - [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it
 - [How routing works](guides/routing.md): task kinds, scoring, the rules no route can break, your own route rules (`afk rules`), effort
-- [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports and what `afk harness` shows
-- [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left
+- [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports, what `afk harness` shows, and installing one the way its vendor says to
+- [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left, and a CLI that runs on an API key in place of its plan
 - [Local models](guides/local-models.md): Ollama, LM Studio, llama.cpp, vLLM, SGLang, KoboldCpp, Docker Model Runner and other engines on this machine, found and routed to
 - [Model gateways](guides/gateways.md): routing to a LiteLLM-style gateway without exposing a plan login
 - [Permission modes](guides/permissions.md): read-only, ask, edits, auto and yolo, per CLI, and `afk trust`
 - [One-shot answers (`-p`)](guides/print-mode.md): headless runs with failover
-- [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription
+- [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
 - [Run records and receipts](guides/runs.md): what is saved after each session
 - [Scripting AFK](guides/scripting.md): `--explain --json` and `--launch-plan` for scripts and front ends
 
