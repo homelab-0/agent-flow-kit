@@ -6,12 +6,12 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 
 ## Getting started
 
-- [Install](getting-started/install.md): build from source; packaged installs are planned
+- [Install](getting-started/install.md): the install script, npm, `go install`, a release archive, or from source
 - [Quick start](getting-started/quickstart.md): your first routed session in five minutes
 
 ## Guides
 
-- [The route card](guides/route-card.md): the interactive session, the keys, the Why panel, the receipt
+- [The composer and the route card](guides/route-card.md): typing a task and running it inside AFK, conversations, the route card, the keys, the Why panel, the receipt
 - [The control panel](guides/control-panel.md): the Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs, and `afk status`
 - [Skills](guides/skills.md): one copy of every skill, synced into each CLI, with drift you decide on
 - [MCP servers](guides/mcp.md): one list of MCP servers, written into each CLI in its own format, with a tools/list test

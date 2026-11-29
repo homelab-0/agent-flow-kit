@@ -75,7 +75,26 @@ Agent CLIs · 12 of 13 supported CLIs installed
   ...
 ```
 
-Start a session. AFK shows the route card, and `↵` launches the pick:
+Start AFK and type a task. `↵` routes it, runs the pick inside AFK and prints what it did and its answer. The next prompt carries on the same conversation when the CLI can (Claude Code and Codex today):
+
+```text
+$ afk
+› add a --since flag to afk report
+▸ claude · sonnet · medium · ran here                    run r-51c2
+  Read cmd/afk/report.go
+  edit cmd/afk/report.go
+
+Added --since to afk report.
+
+  ✓ claude exited 0 · 38s · pool 62% → 61% · 1 file changed
+
+  ↳ claude / sonnet · medium · same conversation · turn 2
+› now add a test for it
+```
+
+`/new` starts a fresh conversation, `/route` routes the next task again, and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. See [the composer and conversations](docs/guides/route-card.md).
+
+Give the task on the command line and AFK shows the route card first. `↵` opens the pick in its own screen:
 
 ```sh
 afk "make the settings page responsive"
@@ -121,7 +140,7 @@ After a session you can rate the pick (`1` solved, `2` partly, `3` wrong pick). 
 
 ### The control panel
 
-AFK is also where you manage your agent CLIs. These full-screen tabs are from the design and are being built now (see the [roadmap](#roadmap)).
+AFK is also where you manage your agent CLIs. In AFK, press `2` to `8` on an empty input, or run `afk status`: Harnesses, Benchmarks, Skills, MCP, Usage, Config and API. Settings are changed on the Config tab, so you don't have to edit a file by hand. The pictures below are from the design. What each tab does today is in [the control panel](docs/guides/control-panel.md).
 
 <table>
   <tr>
@@ -137,9 +156,25 @@ AFK is also where you manage your agent CLIs. These full-screen tabs are from th
 ## Usage
 
 ```
-afk [options] [prompt]
-afk harness [--all] [--json]
-afk bench sync [--json]
+afk [options] [prompt]                  the composer, or the route card for a prompt
+afk -p [options] prompt                 one answer, then exit
+afk --explain [options] [prompt]        the choice and the alternatives
+afk status [--tab <tab>]                the control panel
+afk harness [--all] [--json]            the agent CLIs on this machine
+afk harness scan                        ask every CLI again for its plan and models
+afk harness add|update|remove|login|doctor <name>
+afk pools [--line|--waybar|check|clear] how much of each plan is left
+afk rules [add|set|remove|test]         rules routing can't break
+afk instructions [sync|link|adopt]      one set of project instructions
+afk skills [status|sync|diff]           one copy of every skill, in every CLI
+afk mcp [status|sync|test]              one list of MCP servers, in every CLI
+afk keys [add|set|rotate|revoke]        AFK's own API keys
+afk serve [--listen host:port]          AFK as a model API for gateways
+afk config get|set|edit|path|migrate    your settings
+afk trust add|list|remove [dir]         where yolo may run
+afk bench sync [--json]                 refresh the benchmark catalog
+afk update [--check] [-y]               update afk itself
+afk version
 ```
 
 | Option | Meaning |
@@ -165,7 +200,7 @@ The full reference is in the [command line reference](docs/reference/cli.md); ev
 For each installed CLI, AFK considers every model that CLI can run and scores it on:
 
 1. **Fit for the task.** Public benchmark results for that kind of work (coding, review, architecture, and so on).
-2. **Pool headroom.** How much is left in that subscription's window, as each plan's own CLI reported it: the rate limits Codex records in its session files, and the usage Claude Code prints in a one-shot run. A plan nothing has reported shows `usage unknown` and counts neither for nor against a route; AFK never estimates usage and never sends a prompt to read it. It asks a provider with a CLI's saved login only if you turn that on for that CLI (off by default). A pool that just hit a quota or sign-in error is marked down for a while.
+2. **Pool headroom.** How much is left in that subscription's window, as each plan's own CLI reported it: Codex's rate limits, the usage Claude Code prints in a one-shot run, and Antigravity's own usage figures. A plan nothing has reported shows `usage unknown` and counts neither for nor against a route; AFK never estimates usage and never sends a prompt to read it. It asks a provider with a CLI's saved login only if you turn that on for that CLI (off by default). A pool that just hit a quota or sign-in error is marked down for a while.
 3. **Cost.** Subscription, free, local or metered. `--prefer cheap` favours free and local models; `--prefer best` ignores cost.
 
 Effort starts from the task kind and goes up for harder work, within what the CLI supports. Two rules are fixed: a review never goes to a free or local model, and a plan login is never sent through a gateway.
@@ -203,9 +238,11 @@ Press `?` on the route card to see the working:
 | Pi | `pi` | ✓ | ✓ |
 | Devin CLI | `devin` | ✓ | planned |
 
-Discovery reports each CLI's version, how it was installed (mise, npm, bun, pnpm, Homebrew, uv, pipx, cargo or self-managed), the command that updates it, its effort levels, and whether it looks signed in. The sign-in check looks only at whether the CLI's login file exists and is larger than 4 bytes (an empty `{}` counts as signed out); the check never opens a credential file. Where AFK can't tell, it says `unknown`.
+Discovery reports each CLI's version, how it was installed (mise, npm, bun, pnpm, Homebrew, uv, pipx, cargo or self-managed), the command that updates it, its effort levels, and whether it is signed in. For sign-in AFK asks the CLI's own status command where it has one (`claude auth status`, `codex login status`) and counts only the exit code. For a CLI without one it looks at whether a login file exists and is larger than 4 bytes (an empty `{}` counts as signed out), and says `login on disk`. It never opens a credential file. Where AFK can't tell, it says `unknown`.
 
-Adding a CLI means adding one entry to [`internal/harness/registry.go`](internal/harness/registry.go).
+Where a CLI reports them, AFK also reads the plan it is on and the models that plan can use. A CLI that listed its models is routed only to those, whatever the benchmark catalog says. AFK keeps each answer for five minutes; `afk harness scan` asks every installed CLI again and prints what each said, and `discovery.auto = false` stops AFK asking by itself.
+
+Each CLI is described by one manifest in [`internal/harness/manifests/`](internal/harness/manifests/), and a file of your own can override a field when a CLI's release changes a flag. See [adding support for a CLI](docs/guides/harnesses.md#adding-support-for-a-cli).
 
 ### One set of project instructions
 
@@ -256,7 +293,10 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Limit forecasts and alerts: every plan on one line for your status bar (`afk pools --line`, `--waybar`), and an alert before a plan runs out
 - [x] Route rules: say where work may go in your own words (`afk rules`), per kind of task or per repository, and routing never breaks one
 - [x] One set of project instructions: AFK knows which file each CLI reads (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`), warns before a CLI starts without your project's rules, and fixes it (`afk instructions`)
-- [ ] Real sessions inside AFK: follow-ups, live output, approvals, and switching plans mid-conversation
+- [x] The control panel: Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs (`afk status`), with settings changed on the Config tab
+- [x] Local engines on this machine (Ollama, LM Studio, llama.cpp, vLLM and others), found and routed to
+- [x] Conversations inside AFK: a follow-up carries on the same CLI session, with the steps shown as they happen (Claude Code and Codex)
+- [ ] The rest of real sessions: approvals answered in AFK, and switching CLIs mid-conversation with a handoff note
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
@@ -265,11 +305,15 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 
 ```
 cmd/afk/            the afk binary
-internal/harness/   agent CLI registry and discovery
-internal/tui/       route card, why panel, receipts (Bubble Tea)
-internal/router/    route selection, benchmark catalog, pool probes
-internal/core/      the Go engine: explain, launch plans, pools, -p
+internal/cli/       command-line parsing
+internal/harness/   agent CLI manifests, discovery, sign-in and install methods
+internal/tui/       composer, route card, control panel, receipts (Bubble Tea)
+internal/router/    route selection, benchmark catalog, pool probes, route rules
+internal/core/      the Go engine: explain, launch plans, pools, -p, conversations
 internal/oneshot/   -p: reading the answer, failover
+internal/session/   one event stream from each CLI's output: text, steps, file changes
+internal/serve/     afk serve: chat requests to a headless CLI run and back
+internal/apikey/    AFK's own API keys (hashes only) and their rate limits
 internal/bench/     the benchmark sync
 internal/config/    config.toml, afk.lock, project settings, afk config
 internal/engine/    route, explain, launch-plan and pool types
@@ -277,7 +321,11 @@ internal/launch/    foreground launch of the chosen CLI
 internal/runrec/    run records
 internal/alerts/    limit alerts and the status line
 internal/instructions/  which instruction files reach which CLI
+internal/skills/    one copy of every skill, synced into each CLI
+internal/mcp/       one list of MCP servers, written into each CLI's config
 internal/selfupdate/    fetch and check a release for an afk the install script installed
+internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
+internal/statefile/ the lock and atomic write for the small state files
 internal/gitstat/   files changed and commits for receipts
 docs/               reference docs
 ```
