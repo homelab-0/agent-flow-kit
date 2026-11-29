@@ -297,7 +297,7 @@ func (m *Model) command(text string) string {
 		next := *cv
 		next.Reroute = true
 		m.opt.Conversation = &next
-		return "the next task is routed again: it stays in this conversation only if " + cv.Harness + " is picked"
+		return "the next task is routed again (it stays here only if " + cv.Harness + " is picked)"
 	case "clear":
 		f.Harness, f.Model, f.Effort, f.Prefer = "", "", "", ""
 		return ""
@@ -408,11 +408,11 @@ func (m *Model) convLine() line {
 	t := m.theme
 	switch pin := m.opt.Flags.Harness; {
 	case pin != "" && pin != cv.Harness:
-		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · /harness is pinned to "+pin+", so the next task leaves the one with "+cv.Harness)}
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · the next task goes to "+pin+", as pinned")}
 	case cv.Reroute:
-		return line{sg(t.Dim, "  ↳ routed again · turn "+strconv.Itoa(cv.Turn)+" with "+cv.Harness+" if it is picked, else a new conversation")}
+		return line{sg(t.Dim, "  ↳ routed again · stays with "+cv.Harness+" only if it is picked")}
 	}
-	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn)+" · "), sg(t.Key, "/new"), sg(t.Dim, " starts a fresh one")}
+	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}
 }
 
 // statusLine is the prefer mode, the task kind, any pinned choices, and
