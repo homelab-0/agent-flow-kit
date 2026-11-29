@@ -601,11 +601,15 @@ func (c *Core) notePlanUsage(r engine.Route, stdout []byte) {
 	_ = router.RecordPlanUsage(router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.UsagePath(), pool, u)
 }
 
-// KeyNote is the sentence said before a run that an API key pays for
+// KeyNote is the sentence said before a run that an API key or a plan's
+// extra usage pays for
 // ("claude runs on an API key, billed per token (ANTHROPIC_API_KEY is
 // set)"), or "" for any other route. Every way of starting a run says it:
 // it costs money the plan would not.
 func KeyNote(r engine.Route) string {
+	if r.ExtraUsage && r.PoolUsageNote != "" {
+		return r.PoolUsageNote
+	}
 	if r.PoolQuotaSource != router.SourceAPIKey {
 		return ""
 	}

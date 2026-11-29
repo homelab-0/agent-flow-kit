@@ -81,13 +81,30 @@ What AFK can't see:
 
 These come from each vendor's documentation as read on 2026-11-29 and have not been checked against a signed-in install. The variables are in the [manifests](../reference/harness-manifests.md) as `auth.api_key_env`, and a manifest of your own can change them: another variable, none at all (`api_key_env = []`), or when a saved sign-in wins.
 
+## Extra usage
+
+Some plans let their CLI keep going once the plan's windows run out: Codex's credits, Claude's extra usage, a Grok prepaid balance. That usage is billed beyond the plan, so AFK counts it as pay-per-token. AFK knows of it only when the plan's CLI reports it (Codex's account report, or the [vendor usage lookup](#the-vendor-usage-lookup) for Claude and Grok), and shows it beside the plan as `extra usage`.
+
+- **While `route.allow_metered` is off** (the default), a spent plan is not used, extra usage or not. When that leaves no route, the message says the extra usage is there and how to allow it.
+- **With `route.allow_metered` on**, a plan spent by a reading of its own usage, whose extra usage is on and not known to be used up, is a last resort. AFK picks it only when no other route is left, any plan, free, local or pay-per-token one included. The route card shows it as `pay-per-token` with `plan spent, extra usage`, and the run says so before it starts:
+
+  ```text
+  afk: codex's plan is spent, so this run draws on its extra usage, billed beyond the plan (credits 56656.97)
+  ```
+
+- Extra usage that is off, a balance of 0 or a cap that is used up is not a route. A balance or cap AFK can't read as a number counts as usable, and the CLI's own answer decides.
+- A plan a failed run set aside is not drawn on: a run that failed on the plan had the extra usage too. `afk pools clear` takes it back, as for any plan.
+- [Rules](routing.md#route-rules) see such a route as `metered`, not `plan`.
+- AFK never spends extra usage on a plan that still has room by routing there. A run on a plan close to its limit can still cross into its extra usage, as it would in the CLI itself; that is the plan's setting, made in the vendor's account page.
+- `afk pools` and the Usage tab say, beside a spent plan's extra usage, that it is used only as a last resort with `route.allow_metered` on.
+
 ## Pool states
 
 | State | Reported use | Effect on routing |
 |---|---|---|
 | `available` | under 75%, or unknown | normal |
 | `warning` | 75–90% | −15 on low and medium-risk work, so other plans take it |
-| `exhausted` | 90% or more, or set aside by a failed run | not used |
+| `exhausted` | 90% or more, or set aside by a failed run | not used, except a plan whose [extra usage](#extra-usage) is left, as a last resort with `route.allow_metered` on |
 | `auth_required` | a sign-in failure was recorded | not used; AFK prints the sign-in command |
 | `offline` | the gateway is down, OpenCode isn't installed, or the plan's CLI isn't signed in | not used |
 

@@ -55,6 +55,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `cost_class`, `is_free` | `subscription`, `free` or `api-metered` |
 | `entitlement_pool`, `pool_state`, `pool_used_pct`, `pool_headroom_pct` | the [pool](../guides/pools.md) and its state when routed. The two figures are `null` or absent unless the plan's CLI reported them |
 | `pool_quota_source` | where the pool figures came from: `codex_rate_limits` or `claude_rate_limit_event` (reported by the CLI; the only sources with figures), `runtime_signal:<kind>`, `gateway_probe`, `unauthenticated`, `api_key` (the CLI runs on an API key, so no plan is drawn on) or `unknown` |
+| `extra_usage` | `true` when the plan is spent and the route draws on its [extra usage](../guides/pools.md#extra-usage), billed beyond the plan; `cost_class` is then `api-metered` and `pool_usage_note` says so with the balance or cap the CLI reported. Absent otherwise |
 | `benchmark_name`, `benchmark_score`, `benchmark_basis`, `benchmark_live`, `benchmark_synced_at` | the score used and where it came from (`measured`, `capped`, `estimate`, `stale`, or `unrated` for a model the CLI listed that the catalog has no score for: it ranks at a default, which is a place in the order and not a measurement, so `benchmark_score` and `effective_score` are `null` for it) |
 | `effective_score` | the score after adjustments; routes are ranked by it |
 | `outcome_runs`, `outcome_adjustment` | when your ratings count for this route: how many, and the points they added or took away (absent otherwise) |

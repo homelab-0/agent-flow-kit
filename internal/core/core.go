@@ -778,6 +778,12 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		if why := st.r.OnAPIKey(pinH); why != "" {
 			choice["entitlement_pool"], choice["cost_class"] = router.MeteredPool, router.MeteredPool
 			choice["pool_quota_source"], choice["pool_usage_note"] = router.SourceAPIKey, router.APIKeyNote(pinH, why)
+		} else if pool := st.r.PoolFor(pinH, pinM); router.PlanCLI(pool) == pinH && st.r.Probe != nil && router.OnExtra(st.r.Probe.Pools[pool]) {
+			// A pin on a spent plan runs, as any pin does, and says it
+			// draws on the plan's extra usage.
+			p := st.r.Probe.Pools[pool]
+			choice["entitlement_pool"], choice["cost_class"], choice["extra_usage"] = pool, router.MeteredPool, true
+			choice["pool_usage_note"] = router.ExtraNote(pinH, p.Extra)
 		}
 		d.choice = choice
 		return d, nil
@@ -795,7 +801,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		if why := router.RulesText(r.Rules); why != "" {
 			return nil, &NoRouteError{"no route is left for this task on " + strings.Join(d.list, ",") + ": the routes that were usable were removed by " + why + ". AFK never sets a rule aside to find a route (afk rules lists them)"}
 		}
-		return nil, &NoRouteError{"the router found no usable model for this task on " + strings.Join(d.list, ",") + signInHint(st.r.Probe, d.list) + apiKeyHint(st.r, d.list, st.settings.AllowMetered) + poolHint(st.r, d.list, st.settings.GatewayURL != "")}
+		return nil, &NoRouteError{"the router found no usable model for this task on " + strings.Join(d.list, ",") + signInHint(st.r.Probe, d.list) + apiKeyHint(st.r, d.list, st.settings.AllowMetered) + poolHint(st.r, d.list, st.settings.GatewayURL != "", st.settings.AllowMetered)}
 	}
 	if f.Effort != "" {
 		r.Effort = f.Effort
@@ -1148,7 +1154,7 @@ func apiKeyHint(r *router.Router, list []string, allowed bool) string {
 // poolHint says, for each pool that the given CLIs draw on and that the
 // router set aside, why and what to do about it. A sign-in failure is left
 // to signInHint.
-func poolHint(r *router.Router, list []string, gateway bool) string {
+func poolHint(r *router.Router, list []string, gateway, metered bool) string {
 	if r == nil || r.Probe == nil || r.Catalog == nil {
 		return ""
 	}
@@ -1184,6 +1190,10 @@ func poolHint(r *router.Router, list []string, gateway bool) string {
 			}
 			if p.ResetsAt != nil && *p.ResetsAt != "" {
 				msg += ", resets " + *p.ResetsAt
+			}
+			// Its extra usage is there, but is billed beyond the plan.
+			if !metered && router.OnExtra(p) {
+				msg += "; its extra usage (" + router.ExtraText(p.Extra) + ") is billed beyond the plan, so AFK uses it only as a last resort with route.allow_metered on"
 			}
 		case "offline":
 			msg = id + " is offline"

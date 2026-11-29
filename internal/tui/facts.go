@@ -371,6 +371,8 @@ func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 		}
 	case r.CostClass == "free":
 		b.WriteString(", and free.")
+	case r.ExtraUsage:
+		b.WriteString("; " + r.Harness + "'s plan is spent, so this draws on its extra usage, billed beyond the plan.")
 	case r.PoolQuotaSource == "api_key":
 		b.WriteString("; " + r.Harness + " runs on an API key, billed per token.")
 	case r.PoolHeadroomPct == nil:
@@ -393,6 +395,8 @@ const usageUnknown = "usage unknown"
 // there is none.
 func poolLeft(r engine.Route) string {
 	switch {
+	case r.ExtraUsage:
+		return "plan spent, extra usage"
 	case r.PoolHeadroomPct != nil:
 		return pctText(r.PoolHeadroomPct) + " left"
 	case r.PoolQuotaSource == "unauthenticated":
@@ -411,7 +415,7 @@ func poolWhy(r engine.Route) string {
 		s += " · " + r.PoolUsageNote
 	}
 	// A CLI on an API key: the note is the whole of it.
-	if r.PoolQuotaSource == "api_key" && r.PoolUsageNote != "" {
+	if (r.PoolQuotaSource == "api_key" || r.ExtraUsage) && r.PoolUsageNote != "" {
 		s = r.PoolUsageNote
 	}
 	return s
