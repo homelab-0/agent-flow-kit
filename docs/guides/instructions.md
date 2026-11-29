@@ -47,7 +47,7 @@ afk instructions sync writes the file gemini needs.
 afk instructions link CLAUDE.md adds a line to CLAUDE.md that includes AGENTS.md, for claude. afk instructions adopt CLAUDE.md --replace makes it the source instead, in place of what AGENTS.md says now.
 ```
 
-The commands under the table are printed as they run. AFK plans each one before it names it, so `adopt` carries `--replace` when `AGENTS.md` says something else, and a command that would be refused isn't printed: the row's note says why AFK has no change to offer.
+The commands under the table are printed as they run. AFK plans each one before it names it, so `adopt` carries `--replace` when `AGENTS.md` says something else, and a command that would be refused isn't printed: the row's note says why AFK has no change to offer. When a CLI reads several files of yours and the first can't take a change, the row names the next one that can.
 
 Each installed CLI has one of these states:
 
@@ -109,7 +109,7 @@ Adds one line at the top of your file that includes `AGENTS.md`, in the form of 
 
 `link` writes that one line and nothing else. When another CLI still needs a file of its own, AFK says so afterwards and `sync` writes it.
 
-Name the file the way `afk instructions` prints it. `CLAUDE.md` and `.github/copilot-instructions.md` are paths from the root of the project, and they mean those files from any folder of the repository, so the command AFK prints always works where you are. Any other path is taken as your shell takes it, from the folder you are in: `afk instructions link ../CLAUDE.md`, `./CLAUDE.md` for a file of that name in a subfolder, or an absolute path. A path with `..` in the middle of it (`sub/../CLAUDE.md`) is a path too, and is read from the folder you are in. `--repo` doesn't change that. When a folder such as `.claude` is a link to another folder of the project, `./.claude/CLAUDE.md` and its absolute path mean the same file as `.claude/CLAUDE.md`: the name the CLI opens. The same goes for `adopt`.
+Name the file the way `afk instructions` prints it. `CLAUDE.md` and `.github/copilot-instructions.md` are paths from the root of the project, and they mean those files from any folder of the repository, so the command AFK prints always works where you are. Any other path is taken as your shell takes it, from the folder you are in: `afk instructions link ../CLAUDE.md`, `./CLAUDE.md` for a file of that name in a subfolder, or an absolute path. A path with `.` or `..` in the middle of it (`sub/../CLAUDE.md`) is a path too, and is read from the folder you are in, whether or not a file is there. `--repo` doesn't change that. When a folder such as `.claude` is a link to another folder of the project, `./.claude/CLAUDE.md` and its absolute path mean the same file as `.claude/CLAUDE.md`: the name the CLI opens. The same goes for `adopt`.
 
 An include counts when a CLI would follow it. AFK doesn't count a line inside a fenced code block or inside an HTML comment (`<!-- @AGENTS.md -->`): the first is an example, and AFK can't tell that a CLI follows the second, so it takes it that the CLI doesn't.
 

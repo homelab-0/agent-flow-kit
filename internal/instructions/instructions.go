@@ -85,6 +85,10 @@ type Row struct {
 	Note string `json:"note"`
 	// Checked is what the manifest's table was checked against.
 	Checked string `json:"checked,omitempty"`
+
+	// others are the files a link or adopt fix could be about besides
+	// File, in the order they would be tried when File's is refused.
+	others []string
 }
 
 // Starts reports whether the CLI would start without instructions the
@@ -316,6 +320,11 @@ func includes(text, include, rel string) bool {
 	}
 	p := sourcePath(rel)
 	wants := []string{includeWith(include, p), includeWith(include, "./"+p)}
+	// Most texts hold no include at all, and Scan asks this of every file
+	// before every run.
+	if !holdsAny(text, wants) {
+		return false
+	}
 	var f fences
 	commented := false
 	for _, line := range strings.Split(text, "\n") {
@@ -326,21 +335,40 @@ func includes(text, include, rel string) bool {
 		if line, commented = uncommented(line, commented); line == "" {
 			continue
 		}
-		for _, w := range wants {
-			for from := 0; ; {
-				i := strings.Index(line[from:], w)
-				if i < 0 {
-					break
-				}
-				i += from
-				before := i == 0 || strings.ContainsRune(" \t(>*-", rune(line[i-1]))
-				end := i + len(w)
-				after := end == len(line) || strings.ContainsRune(" \t.,;:)", rune(line[end]))
-				if before && after {
-					return true
-				}
-				from = i + 1
+		if includesIn(line, wants) {
+			return true
+		}
+	}
+	return false
+}
+
+// includesIn reports whether one line, with its comments taken out, holds
+// one of the include forms as a word of its own.
+func includesIn(line string, wants []string) bool {
+	for _, w := range wants {
+		for from := 0; ; {
+			i := strings.Index(line[from:], w)
+			if i < 0 {
+				break
 			}
+			i += from
+			before := i == 0 || strings.ContainsRune(" \t(>*-", rune(line[i-1]))
+			end := i + len(w)
+			after := end == len(line) || strings.ContainsRune(" \t.,;:)", rune(line[end]))
+			if before && after {
+				return true
+			}
+			from = i + 1
+		}
+	}
+	return false
+}
+
+// holdsAny reports whether text holds one of the strings anywhere.
+func holdsAny(text string, wants []string) bool {
+	for _, w := range wants {
+		if strings.Contains(text, w) {
+			return true
 		}
 	}
 	return false
@@ -686,40 +714,95 @@ func readSource(root string) ([]byte, error) {
 
 // Scan works out each reader's state for the project at root. The fix a
 // row names is one that runs: each is planned here, and a fix that would
-// be refused is not named.
+// be refused is not named. A file is planned once, however many rows name
+// it: Scan runs before every task.
 func Scan(root string, readers []Reader) Status {
 	st := scan(tree{root: root}, readers)
+	type planned struct {
+		adopt    string // AdoptPlain or AdoptReplace, "" when refused
+		adoptErr error
+		linked   bool // PlanLink was asked
+		linkErr  error
+	}
+	plans := map[string]*planned{}
+	adopt := func(file string) *planned {
+		p := plans[file]
+		if p == nil {
+			p = &planned{}
+			plans[file] = p
+			if planning != nil {
+				planning(FixAdopt, file)
+			}
+			switch _, replaces, err := planAdopt(root, file, readers, true); {
+			case err != nil:
+				p.adoptErr = err
+			case replaces:
+				p.adopt = AdoptReplace
+			default:
+				p.adopt = AdoptPlain
+			}
+		}
+		return p
+	}
+	link := func(file string) error {
+		p := adopt(file)
+		if !p.linked {
+			p.linked = true
+			if planning != nil {
+				planning(FixLink, file)
+			}
+			_, p.linkErr = PlanLink(root, file, readers)
+		}
+		return p.linkErr
+	}
 	for i := range st.Rows {
 		row := &st.Rows[i]
 		if row.Fix != FixLink && row.Fix != FixAdopt {
 			continue
 		}
-		if _, err := PlanAdopt(root, row.File, readers, true); err == nil {
-			row.Adopt = AdoptPlain
-			if _, err := PlanAdopt(root, row.File, readers, false); errors.Is(err, ErrDiffers) {
-				row.Adopt = AdoptReplace
+		// The first of the row's files with a change that runs is the one
+		// named: a line added to it when that is what the row asked for,
+		// else the file made the source.
+		first, wanted := row.File, row.Fix
+		row.Fix, row.File = "", ""
+		for _, file := range append([]string{first}, row.others...) {
+			p := adopt(file)
+			if wanted == FixLink && link(file) == nil {
+				row.Fix, row.File, row.Adopt = FixLink, file, p.adopt
+				break
 			}
-		} else if row.Fix == FixAdopt {
-			row.Note += "; AFK has no change to offer for " + row.File + " as it is: " + err.Error()
-			row.Fix, row.File = "", ""
+			if p.adopt != "" {
+				row.Fix, row.File, row.Adopt = FixAdopt, file, p.adopt
+				break
+			}
+		}
+		if row.Fix != "" {
 			continue
 		}
-		if row.Fix != FixLink {
-			continue
-		}
-		if _, err := PlanLink(root, row.File, readers); err != nil {
-			// No line can be added. Making the file the source may still
-			// be open.
-			if row.Adopt != "" {
-				row.Fix = FixAdopt
-				continue
+		// Nothing runs. The reason given is the first file's: for a line
+		// that can't be added when that was asked for, without the advice
+		// to adopt, which is refused as well.
+		why := adopt(first).adoptErr
+		if wanted == FixLink {
+			why = link(first)
+			var r linkRefused
+			if errors.As(why, &r) {
+				why = errors.New(r.why)
 			}
-			row.Note += "; AFK has no change to offer for " + row.File + " as it is: " + err.Error()
-			row.Fix, row.File = "", ""
 		}
+		row.Note += "; AFK has no change to offer for " + first + " as it is: " + why.Error()
 	}
 	return st
 }
+
+// planning, when a test sets it, is told of each plan Scan makes.
+var planning func(fix, file string)
+
+// linkRefused is a line PlanLink can't add, with what to do instead. The
+// advice names adopt, and is left out where adopt is refused too.
+type linkRefused struct{ why, advice string }
+
+func (e linkRefused) Error() string { return e.why + e.advice }
 
 // How a row's file would be adopted (Row.Adopt).
 const (
@@ -831,11 +914,11 @@ func scan(t tree, readers []Reader) Status {
 				row.State = Missing
 				row.Note = "reads none of this project's instructions (" + strings.Join(shared, ", ") + "); " + linksNote(shared)
 			default:
-				row.State, row.File, row.Fix = Missing, share[0], FixAdopt
+				row.State, row.File, row.Fix, row.others = Missing, share[0], FixAdopt, share[1:]
 				row.Note = "reads none of this project's instructions (" + strings.Join(shared, ", ") + ")"
 			}
 		default:
-			row.State, row.Note, row.Via, row.File, row.Fix = r.withSource(t, row.Reads, kindOf)
+			row.State, row.Note, row.Via, row.File, row.Fix, row.others = r.withSource(t, row.Reads, kindOf)
 		}
 		st.Rows = append(st.Rows, row)
 	}
@@ -861,10 +944,10 @@ func contains(list []string, s string) bool {
 }
 
 // withSource is a reader's state in a project that has the source.
-func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (state, note, via, file, fix string) {
+func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (state, note, via, file, fix string, others []string) {
 	for _, n := range reads {
 		if n == Source {
-			return OK, "reads " + Source, "", "", ""
+			return OK, "reads " + Source, "", "", "", nil
 		}
 	}
 	for _, n := range reads {
@@ -878,41 +961,61 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 			case k.by == "afk":
 				how = "AFK's pointer to " + Source
 			}
-			return OK, "reads " + n + ", " + how, n, "", ""
+			return OK, "reads " + n + ", " + how, n, "", "", nil
 		}
 	}
+	// One of AFK's files reached through a link AFK can't write to. With
+	// nothing of the person's beside it, that is the whole story. With a
+	// file of theirs beside it, the row is about that file, which may take
+	// a fix that runs, and the link is said after it.
+	old, link := "", ""
 	for _, n := range reads {
 		k := kindOf(n)
 		if !k.stale && k.by != "afk" {
 			continue
 		}
-		note := "reads " + n + ", AFK's copy of an older " + Source
+		note, what := "reads "+n+", AFK's copy of an older "+Source, "a link to AFK's copy of an older "+Source
 		switch {
 		case k.stale:
 		case k.unsure(r.Include, n):
 			// AFK's pointer, moved to another folder and linked back.
 			note = "reads " + n + ", a link to AFK's file in another folder, where its include line may name another file"
+			what = "a link to AFK's file in another folder, where its include line may name another file"
 		default:
 			// AFK's own file, with no line this CLI understands: AFK
 			// writes it again.
 			note = "reads " + n + ", AFK's file, which has no line it understands"
+			what = "a link to AFK's file, which has no line it understands"
 		}
 		// Through a link, the file to write is the one the link leads
 		// to. With none in the project there is no fix that runs.
 		w := t.writable(n)
 		if w == "" {
-			return Stale, note + "; " + linksNote([]string{n}), "", "", ""
+			if old == "" {
+				old, link = note+"; "+linksNote([]string{n}), n+" is "+what+", and AFK leaves links as they are"
+			}
+			continue
 		}
-		return Stale, note, "", w, FixSync
+		return Stale, note, "", w, FixSync, nil
+	}
+	if old != "" {
+		theirs := false
+		for _, n := range reads {
+			k := kindOf(n)
+			theirs = theirs || (!Personal(n) && t.changeable(n) && !k.stale && k.by != "afk")
+		}
+		if !theirs {
+			return Stale, old, "", "", "", nil
+		}
 	}
 	// It reads nothing that carries the source. AFK writes its file when
 	// nothing is there yet; a file or a link someone made is theirs.
 	if r.Writes != "" {
 		if !t.exists(r.Writes) {
 			if len(reads) == 0 {
-				return Missing, "doesn't read " + Source + sinceNote(r), "", r.Writes, FixSync
+				return Missing, "doesn't read " + Source + sinceNote(r), "", r.Writes, FixSync, nil
 			}
-			return Missing, "reads " + strings.Join(reads, ", ") + " and not " + Source, "", r.Writes, FixSync
+			return Missing, "reads " + strings.Join(reads, ", ") + " and not " + Source, "", r.Writes, FixSync, nil
 		}
 	}
 	if len(reads) == 0 {
@@ -922,7 +1025,7 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 			// the CLI reads: a link whose target is gone, or a folder.
 			note += "; " + r.Writes + " is there and can't be read as instructions, and AFK leaves it as it is"
 		}
-		return Missing, note, "", "", ""
+		return Missing, note, "", "", "", nil
 	}
 	// A personal or override file is left out of the source on purpose:
 	// it is said, and no fix is offered for it. Nor for a link: the fix a
@@ -937,11 +1040,14 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 			links = append(links, n)
 			continue
 		}
+		if hand != "" {
+			others = append(others, n)
+			continue
+		}
 		hand, fix = n, FixAdopt
 		if r.Include != "" {
 			fix = FixLink
 		}
-		break
 	}
 	note = "reads " + strings.Join(reads, ", ") + ", which " + map[bool]string{true: "doesn't", false: "don't"}[len(reads) == 1] + " include " + Source
 	for _, n := range reads {
@@ -953,11 +1059,14 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 	if hand == "" && len(links) > 0 {
 		note += "; " + linksNote(links)
 	}
+	if link != "" {
+		note += "; " + link
+	}
 	if fix == FixAdopt && !t.adoptable() {
 		// Adopt writes the source, and this one is a link.
-		return Shadowed, note + "; " + linksNote([]string{Source}), "", "", ""
+		return Shadowed, note + "; " + linksNote([]string{Source}), "", "", "", nil
 	}
-	return Shadowed, note, "", hand, fix
+	return Shadowed, note, "", hand, fix, others
 }
 
 // sinceNote says when an old install, or one AFK couldn't ask, is why
@@ -1446,14 +1555,27 @@ func handWritten(body, rel string, readers []Reader) (text, inline string) {
 	var f fences
 	commented, dropped := false, false
 	p := sourcePath(rel)
+	// The forms an include can take here, worked out once: Scan asks this
+	// of every hand-written file before every run.
+	var all []string
+	forms := make([][]string, len(readers))
+	for i, r := range readers {
+		if r.Include != "" {
+			forms[i] = []string{includeWith(r.Include, p), includeWith(r.Include, "./"+p)}
+			all = append(all, forms[i]...)
+		}
+	}
+	if !holdsAny(body, all) {
+		return body, ""
+	}
 	for _, line := range strings.Split(body, "\n") {
 		l := strings.TrimRight(line, "\r")
 		own := false
 		if commented || !f.in(l) {
 			var vis string
 			vis, commented = uncommented(l, commented)
-			for _, r := range readers {
-				if vis == "" || r.Include == "" || !includes(vis, r.Include, rel) {
+			for i, r := range readers {
+				if vis == "" || forms[i] == nil || !includesIn(vis, forms[i]) {
 					continue
 				}
 				// Only a line that is the include and nothing else is taken
@@ -1499,9 +1621,21 @@ func selfInclude(text string, readers []Reader) string {
 	return Source
 }
 
+// cutLine is a line of someone's file short enough to quote in a note: a
+// paragraph written on one line is cut after its first words.
+func cutLine(line string) string {
+	const most = 80
+	r := []rune(line)
+	if len(r) <= most {
+		return line
+	}
+	return strings.TrimRight(string(r[:most]), " \t") + "…"
+}
+
 // includesInline is why a file can't be adopted as it is: one of its
 // lines includes the source in the middle of other text.
 func includesInline(rel, line string) error {
+	line = cutLine(line)
 	return fmt.Errorf("%s includes %s in the line %q. As the source it would include itself, and AFK doesn't rewrite a sentence of yours: take that line out, then adopt", rel, Source, line)
 }
 
@@ -1512,44 +1646,52 @@ func includesInline(rel, line string) error {
 // other text it is only replaced when replace is set; ErrDiffers
 // otherwise.
 func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, error) {
+	plan, _, err := planAdopt(root, file, readers, replace)
+	return plan, err
+}
+
+// planAdopt is PlanAdopt, and also says whether the plan replaces a
+// source that says something else (which PlanAdopt refuses without
+// replace).
+func planAdopt(root, file string, readers []Reader, replace bool) ([]Action, bool, error) {
 	rel, err := inRoot(root, file)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if rel == Source || isSource(root, rel) {
-		return nil, fmt.Errorf("%s is already the source", rel)
+		return nil, false, fmt.Errorf("%s is already the source", rel)
 	}
 	name, _, b, err := yours(root, rel, readers)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	was := rawHash(b)
 	src, err := readSource(root)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switch k := classify(string(b), src); k.by {
 	case "afk":
-		return nil, fmt.Errorf("AFK wrote %s itself; there is nothing in it to adopt", rel)
+		return nil, false, fmt.Errorf("AFK wrote %s itself; there is nothing in it to adopt", rel)
 	case "afk, edited":
 		own, inline := handWritten(k.body, rel, readers)
 		if inline != "" {
-			return nil, includesInline(rel, inline)
+			return nil, false, includesInline(rel, inline)
 		}
 		b = []byte(strings.TrimLeft(own, "\r\n"))
 		if strings.TrimSpace(string(b)) == "" {
-			return nil, fmt.Errorf("%s has nothing of yours in it to adopt", rel)
+			return nil, false, fmt.Errorf("%s has nothing of yours in it to adopt", rel)
 		}
 	default:
 		// A line that includes the source (afk instructions link put one
 		// there) is not for the source: it would include itself.
 		own, inline := handWritten(string(b), rel, readers)
 		if inline != "" {
-			return nil, includesInline(rel, inline)
+			return nil, false, includesInline(rel, inline)
 		}
 		if own != string(b) {
 			if strings.TrimSpace(own) == "" {
-				return nil, fmt.Errorf("%s only includes %s; there is nothing in it to adopt", rel, Source)
+				return nil, false, fmt.Errorf("%s only includes %s; there is nothing in it to adopt", rel, Source)
 			}
 			b = []byte(own)
 		}
@@ -1562,20 +1704,21 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 		if inline == "" {
 			inline = selfInclude(string(b), readers)
 		}
-		return nil, fmt.Errorf("%s has the line %q. In %s at the root of the project that line would include %s itself: take the line out, or say which file it means, then adopt", rel, inline, Source, Source)
+		return nil, false, fmt.Errorf("%s has the line %q. In %s at the root of the project that line would include %s itself: take the line out, or say which file it means, then adopt", rel, cutLine(inline), Source, Source)
 	}
 	srcPath, err := inProject(root, Source)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if isLink(srcPath) {
-		return nil, fmt.Errorf("%s is a link to another file; AFK leaves links as they are", Source)
+		return nil, false, fmt.Errorf("%s is a link to another file; AFK leaves links as they are", Source)
 	}
 	var plan []Action
+	replaces := false
 	switch {
 	case src == nil:
 		if _, err := os.Lstat(srcPath); err == nil {
-			return nil, fmt.Errorf("%s is there and AFK can't read it as instructions; nothing to adopt into", Source)
+			return nil, false, fmt.Errorf("%s is there and AFK can't read it as instructions; nothing to adopt into", Source)
 		}
 		plan = append(plan, Action{Kind: "source", Path: Source, Note: "created from " + rel, content: string(b)})
 	case strings.TrimSpace(lf(string(src))) == strings.TrimSpace(lf(string(b))):
@@ -1585,8 +1728,9 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 		b = src
 		plan = append(plan, Action{Kind: "keep", Path: Source, Note: "already says the same, and stays as it is", content: string(src), was: rawHash(src)})
 	case !replace:
-		return nil, ErrDiffers
+		return nil, false, ErrDiffers
 	default:
+		replaces = true
 		plan = append(plan, Action{Kind: "source", Path: Source, Note: "replaced with the text of " + rel, content: string(b), was: rawHash(src)})
 	}
 	a := Action{Kind: "point", Path: rel, was: was}
@@ -1606,14 +1750,14 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	}
 	more, err := planFor(tree{root: root, over: over}, readers)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, m := range more {
 		if _, ok := over[m.Path]; !ok {
 			plan = append(plan, m)
 		}
 	}
-	return plan, nil
+	return plan, replaces, nil
 }
 
 // PlanLink is what keeping a hand-written file beside the source would
@@ -1678,9 +1822,15 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 	case !any:
 		return nil, fmt.Errorf("every CLI that reads %s reads %s too; there is nothing to add", rel, Source)
 	case len(forms) == 0 && elsewhere:
-		return nil, fmt.Errorf("a CLI gets to %s through a link from another folder, and a line that includes %s would name a different file from there, so AFK adds none. Put the text of %s into %s yourself, or make it the source with afk instructions adopt %s", rel, Source, rel, Source, rel)
+		return nil, linkRefused{
+			why:    fmt.Sprintf("a CLI gets to %s through a link from another folder, and a line that includes %s would name a different file from there, so AFK adds none. Put the text of %s into %s yourself", rel, Source, rel, Source),
+			advice: fmt.Sprintf(", or make it the source with afk instructions adopt %s", rel),
+		}
 	case len(forms) == 0:
-		return nil, fmt.Errorf("no CLI that reads %s can include another file; afk instructions adopt %s makes it the source instead", rel, rel)
+		return nil, linkRefused{
+			why:    fmt.Sprintf("no CLI that reads %s can include another file", rel),
+			advice: fmt.Sprintf("; afk instructions adopt %s makes it the source instead", rel),
+		}
 	}
 	text := string(b)
 	var add []string

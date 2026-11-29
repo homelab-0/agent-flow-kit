@@ -141,7 +141,7 @@ func (c *Core) instructionsInfo(ctx context.Context, dir string, warn bool) *eng
 	st := c.Instructions(ctx, dir)
 	info := &engine.InstructionsInfo{Source: st.Source, Warn: warn, Harnesses: []engine.InstructionRow{}}
 	for _, r := range st.Rows {
-		row := engine.InstructionRow{Harness: r.Harness, State: r.State, Reads: r.Reads, Note: r.Note, Fix: r.Fix, File: r.File}
+		row := engine.InstructionRow{Harness: r.Harness, State: r.State, Reads: r.Reads, Note: r.Note, Fix: r.Fix, File: r.File, Adopt: r.Adopt}
 		if r.Starts() {
 			row.Warning = InstructionsWarning(r)
 		}

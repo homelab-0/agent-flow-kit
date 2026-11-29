@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -339,10 +340,13 @@ func fileArg(root, cwd, arg string, names []string) string {
 		return arg
 	}
 	slashed := filepath.ToSlash(arg)
-	explicit := strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "../")
+	// A path with a . or .. in it is a path whether or not it starts with
+	// one: from sub/, x/../CLAUDE.md is sub/CLAUDE.md to a shell, and when
+	// that file isn't there the answer is that it isn't, not the root's.
+	explicit := strings.HasPrefix(slashed, "./") || strings.HasPrefix(slashed, "../") || path.Clean(slashed) != slashed
 	if !explicit {
-		// Only the name as a CLI's manifest spells it: sub/../CLAUDE.md is
-		// a path, and a shell reads it from this folder.
+		// Only the name as a CLI's manifest spells it is that file of the
+		// project from any folder.
 		for _, n := range names {
 			if strings.EqualFold(n, slashed) {
 				return arg
