@@ -44,8 +44,8 @@ func TestSelfInstallReadsTheMethodFromThePath(t *testing.T) {
 		{"/home/me/.local/share/mise/shims/afk", "/home/me/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", "mise", "mise use -g npm:@homelab0/afk@0.5.0"},
 		// npm with mise's Node is npm; go install with mise's Go is go; a
 		// mise backend AFK doesn't know says what to run.
-		{"/home/me/.local/share/mise/installs/node/22.11.0/bin/afk", "/home/me/.local/share/mise/installs/node/22.11.0/lib/node_modules/@homelab0/afk/node_modules/@homelab0/afk-linux-x64/bin/afk", "npm", "npm install -g @homelab0/afk@0.5.0"},
-		{"/home/me/.local/share/mise/installs/go/1.26.0/bin/afk", "/home/me/.local/share/mise/installs/go/1.26.0/bin/afk", "go", "go install github.com/homelab-0/agent-flow-kit/cmd/afk@v0.5.0"},
+		{"/home/me/.local/share/mise/installs/node/22.11.0/bin/afk", "/home/me/.local/share/mise/installs/node/22.11.0/lib/node_modules/@homelab0/afk/node_modules/@homelab0/afk-linux-x64/bin/afk", "npm", "npm install -g --prefix /home/me/.local/share/mise/installs/node/22.11.0 @homelab0/afk@0.5.0"},
+		{"/home/me/.local/share/mise/installs/go/1.26.0/bin/afk", "/home/me/.local/share/mise/installs/go/1.26.0/bin/afk", "go", ""},
 		{"/home/me/.local/share/mise/installs/github-homelab-0-agent-flow-kit/0.5.0/afk", "/home/me/.local/share/mise/installs/github-homelab-0-agent-flow-kit/0.5.0/afk", "mise", ""},
 		// mise's npm backend with its data folder somewhere else.
 		{"/data/tools/installs/npm-homelab0-afk/0.4.0/bin/afk", "/data/tools/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk", "mise", "mise use -g npm:@homelab0/afk@0.5.0"},
@@ -131,7 +131,7 @@ func TestAfkUpdate(t *testing.T) {
 	mf.answer["mise use"] = func([]string) ([]byte, int) {
 		return []byte("mise WARN  npm:@homelab0/afk is defined in ~/.config/mise/conf.d/pin.toml which overrides the global config\n"), 0
 	}
-	mf.answer["mise current"] = func([]string) ([]byte, int) { return []byte("0.4.0\n"), 0 }
+	mf.answer["mise current"] = func([]string) ([]byte, int) { return []byte("mise WARN  a newer mise is out\n0.4.0\n"), 0 }
 	var mo, me bytes.Buffer
 	miseExe := filepath.Join(t.TempDir(), "mise", "installs", "npm-homelab0-afk", "0.4.0", "bin", "afk")
 	if code := selfUpdate(mf.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), nil, &mo, &me); code != 1 || strings.Contains(mo.String(), "Updated to") || !strings.Contains(mo.String(), "overrides the global config") || !strings.Contains(mo.String(), "still picks afk 0.4.0") {
@@ -410,6 +410,25 @@ func TestLastLines(t *testing.T) {
 	} {
 		if got := lastLines([]byte(c.in), c.n, c.max); got != c.want {
 			t.Errorf("lastLines(%q, %d, %d) = %q, want %q", c.in, c.n, c.max, got, c.want)
+		}
+	}
+}
+
+func TestMiseVersionSkipsWarnings(t *testing.T) {
+	for in, want := range map[string]string{
+		"0.6.0\n":                       "0.6.0",
+		"mise WARN  something\n0.6.0\n": "0.6.0",
+		"0.6.0 0.5.0\n":                 "0.6.0",
+		"mise WARN  no version set\n":   "",
+		"":                              "",
+	} {
+		if got := miseVersion([]byte(in)); got != want {
+			t.Errorf("miseVersion(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for argv, want := range map[string]bool{"mise use -g x": true, "mise current x": true, "mise upgrade claude": false, "mise use x": false, "npm view": false} {
+		if got := globalMise(strings.Fields(argv)); got != want {
+			t.Errorf("globalMise(%q) = %v", argv, got)
 		}
 	}
 }

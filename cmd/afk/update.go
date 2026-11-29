@@ -80,8 +80,10 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 		// mise.toml that pins afk keeps its version there.
 		return "mise", func(v string) []string { return []string{"mise", "use", "-g", "npm:" + afkPackage + "@" + v} }, ""
 	case has("/mise/installs/go/"):
-		// go install with mise's Go puts afk in that Go's bin folder.
-		return "go", func(v string) []string { return []string{"go", "install", afkModule + "@v" + v} }, ""
+		// go install with mise's Go: which Go (and so which bin folder)
+		// a go install now lands in depends on the folder it runs from,
+		// so AFK says what to run instead of guessing.
+		return "go", nil, "this afk was built with go install under a Go that mise manages. From the folder you installed it in, run: go install " + afkModule + "@latest"
 	case has("/mise/installs/") && !has("/node_modules/"):
 		// Another mise backend (github, ubi, aqua): AFK doesn't know
 		// which tool name it was installed as. npm under mise's Node
@@ -91,6 +93,11 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 		return "bun", func(v string) []string { return []string{"bun", "add", "-g", afkPackage + "@" + v} }, ""
 	case has("/pnpm/"):
 		return "pnpm", func(v string) []string { return []string{"pnpm", "add", "-g", afkPackage + "@" + v} }, ""
+	case has("/mise/installs/node/") && nodePrefix(resolved) != "":
+		// npm with a Node that mise manages: the npm on PATH may be
+		// another Node's, so the install names this one's prefix.
+		prefix := nodePrefix(resolved)
+		return "npm", func(v string) []string { return []string{"npm", "install", "-g", "--prefix", prefix, afkPackage + "@" + v} }, ""
 	case has("/node_modules/"):
 		return "npm", func(v string) []string { return []string{"npm", "install", "-g", afkPackage + "@" + v} }, ""
 	case has("/Cellar/") || has("/Caskroom/"):
@@ -391,7 +398,7 @@ func miseAfter(ctx context.Context, o hops, out []byte, newest string, stdout io
 		}
 	}
 	cur, code, err := o.run(ctx, []string{"mise", "current", "npm:" + afkPackage})
-	now := strings.TrimSpace(firstLines(cur, 1))
+	now := miseVersion(cur)
 	if err == nil && code == 0 && now != "" && now != newest {
 		fmt.Fprintf(stdout, "mise installed afk %s and set it in its global config, but still picks afk %s: another mise config outranks the global one (see what mise said above, or run: mise current npm:%s).\n", newest, now, afkPackage)
 		return 1
@@ -399,4 +406,30 @@ func miseAfter(ctx context.Context, o hops, out []byte, newest string, stdout io
 	fmt.Fprintf(stdout, "Updated to afk %s. Start afk again to use it.\n", newest)
 	fmt.Fprintln(stdout, "mise's global config now pins afk to that version, so afk update moves it from here on (mise upgrade alone won't). A project whose own mise.toml pins afk keeps the version it pins.")
 	return 0
+}
+
+// nodePrefix is npm's global prefix for an afk inside a Node install:
+// the folder above lib/node_modules (node_modules on Windows).
+func nodePrefix(resolved string) string {
+	p := filepath.ToSlash(resolved)
+	for _, mark := range []string{"/lib/node_modules/", "/node_modules/"} {
+		if i := strings.Index(p, mark); i > 0 {
+			return filepath.FromSlash(p[:i])
+		}
+	}
+	return ""
+}
+
+// miseVersion is the version on mise current's output: the first line
+// whose first word is a version (mise may warn first), or "".
+func miseVersion(out []byte) string {
+	for _, l := range strings.Split(string(out), "\n") {
+		f := strings.Fields(l)
+		if len(f) > 0 {
+			if _, ok := versionOf(plainVersion, f[0]); ok {
+				return f[0]
+			}
+		}
+	}
+	return ""
 }

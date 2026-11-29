@@ -87,9 +87,11 @@ func hostOps() hops {
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-			// npm and mise run from a folder of AFK's own, so no project's
-			// mise.toml (its pins, env or trust prompt) or .npmrc applies.
-			if argv[0] == "npm" || argv[0] == "mise" {
+			// npm, and afk update's own mise commands, run from a folder
+			// of AFK's own, so no project's .npmrc or mise.toml (its pins,
+			// env or trust prompt) applies. mise upgrade for a CLI runs
+			// where you are, so it upgrades the one you use there.
+			if argv[0] == "npm" || globalMise(argv) {
 				cmd.Dir = npmDir(home)
 			}
 			var out bytes.Buffer
@@ -1010,4 +1012,13 @@ func missingFlags(ctx context.Context, o hops, bin string, m harness.Manifest) [
 		}
 	}
 	return missing
+}
+
+// globalMise says whether argv is one of afk update's mise commands,
+// which act on mise's global config: mise use -g, or mise current.
+func globalMise(argv []string) bool {
+	if len(argv) < 2 || argv[0] != "mise" {
+		return false
+	}
+	return argv[1] == "current" || len(argv) > 2 && argv[1] == "use" && argv[2] == "-g"
 }
