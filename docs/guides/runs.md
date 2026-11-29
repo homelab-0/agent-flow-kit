@@ -17,7 +17,7 @@ Schema `afk-run/1`:
 | `where` | where it ran: `here`, or `serve` for a call answered by [`afk serve`](serve.md) |
 | `key` | for a served call, the name of the API key it came in with |
 | `route` | the full route that was launched; a gateway address keeps its host but loses any user info |
-| `exit` | the CLI's exit code |
+| `exit` | the CLI's exit code; 130 for a turn you stopped inside AFK, which is saved when it is part of a conversation |
 | `pool_before`, `pool_after` | the pool's headroom (%) when the card opened and after the session |
 | `files_changed`, `commits` | in a git repository: files changed and commits made during the session |
 | `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |

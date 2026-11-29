@@ -24,7 +24,7 @@ func composeModel(t *testing.T, width int, motion bool) (*Model, *time.Time) {
 	m := New(f, Options{Width: width, Motion: motion, FPS: 30, Dark: true, Compose: true,
 		Now: func() time.Time { return now }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
 	m.Init()
-	m.Update(previewMsg{f.ex})
+	m.Update(previewMsg{f.ex, m.previewFlags()})
 	m.Update(poolsMsg{p: f.pools})
 	return m, &now
 }
@@ -424,7 +424,7 @@ func TestComposerShowsNewLimitAlerts(t *testing.T) {
 			return []string{"codex: 82% of the weekly window used, resets in 30h"}
 		}})
 	m.Init()
-	m.Update(previewMsg{f.ex})
+	m.Update(previewMsg{f.ex, m.previewFlags()})
 	// The alerts are worked out where the pools are read, off the UI loop.
 	msg, ok := m.poolsCmd()().(poolsMsg)
 	if !ok || asked != 1 || len(msg.alerts) != 1 {

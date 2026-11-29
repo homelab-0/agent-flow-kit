@@ -318,6 +318,9 @@ type here struct {
 	width  int
 	// said are the notes about a CLI already given, so each is given once.
 	said map[string]bool
+	// play, when set, runs a turn's program in place of the terminal
+	// (tests).
+	play func(*tui.RunModel) error
 }
 
 // once prints a note the first time it is asked to under key.
@@ -342,6 +345,11 @@ func (h *here) once(key, note string) {
 // that got no answer.
 func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *conversation, draft string) {
 	c, theme, width := h.c, h.theme, h.width
+	// session.follow as it is now: it can be switched off on the Config
+	// tab of the composer this prompt was typed in.
+	if conv != nil && !follows(c, dec.Flags.Repo) {
+		conv = nil
+	}
 	dir, err := runrec.Dir()
 	id := ""
 	if err == nil {
@@ -387,13 +395,27 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		res, runErr = c.Print(ctx, req, func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
 	})
-	if _, err := tea.NewProgram(rm).Run(); err != nil {
+	play := h.play
+	if play == nil {
+		play = func(rm *tui.RunModel) error {
+			_, err := tea.NewProgram(rm).Run()
+			return err
+		}
+	}
+	if err := play(rm); err != nil {
 		fmt.Fprintln(os.Stderr, "afk:", err)
 		rm.Cancel()
 	}
+	defer fmt.Println() // a line between this turn and the next prompt
+	if rm.Abandon() {
+		// The turn's program ended before it ran anything (no terminal
+		// to draw on), so there is no turn to wait for.
+		unreserve()
+		lipgloss.Println(theme.WarnText("nothing was run: the turn could not be shown"))
+		return nil, conv, dec.Prompt
+	}
 	<-done // the turn is over, so nothing else writes res, log or at
 	ended := time.Now()
-	defer fmt.Println() // a line between this turn and the next prompt
 	for _, n := range rm.Notes() {
 		lipgloss.Println(theme.NoteText(n))
 	}
@@ -401,6 +423,12 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		// Nothing ran: a usage problem, or no route for this task.
 		unreserve()
 		lipgloss.Println(theme.WarnText(strings.TrimSpace(runErr.Error())))
+		if follow != nil {
+			// A follow-up is held to its conversation, so nothing else
+			// took it. The prompt goes back in the input.
+			lipgloss.Println(theme.NoteText("this was a follow-up in the conversation with " + follow.route.Harness + ", which is still open: /new starts a fresh one, and the task is then routed as a new one"))
+			return nil, conv, dec.Prompt
+		}
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
@@ -416,8 +444,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// A follow-up the CLI refused outright, by a continue command AFK has
 	// only read about: the command may be wrong for this version, so the
 	// conversation is closed and the next task is routed as a new one.
+	// A failure the CLI reported itself (a limit, a dropped connection)
+	// is not that: it took the command and ran.
 	unchecked := res.Continued && !res.OK && !stopped && !core.ContinueChecked(conv.route.Harness) &&
-		log.Session == "" && len(log.Steps) == 0 && log.Text() == ""
+		log.Session == "" && len(log.Steps) == 0 && log.Text() == "" && log.Failed == ""
 	if unchecked {
 		next = nil
 	}
@@ -457,16 +487,24 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		case unchecked:
 			lipgloss.Println(theme.NoteText(conv.route.Harness + " did not take the follow-up. How AFK carries on a " + conv.route.Harness + " conversation has not been checked against an install yet, so this one is closed: send the task again and it is routed as a new one"))
 			draft = dec.Prompt
-		case res.Continued:
+		case res.Continued, follow != nil && next == conv:
+			// A follow-up that failed, or that no CLI was run for.
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
 			draft = dec.Prompt
 		}
 	}
-	if res.Route.Harness == "" {
+	// The route the record is for: the one that answered, or the one a
+	// stopped turn was on. A stopped turn is part of its conversation, so
+	// it has a record like any other turn of it.
+	ranOn := res.Route
+	if stopped && next != nil && next != conv {
+		ranOn = route
+	}
+	if ranOn.Harness == "" {
 		unreserve()
 		return nil, next, draft
 	}
-	if next == nil && follows(c, dec.Flags.Repo) {
+	if next == nil && res.Route.Harness != "" && follows(c, dec.Flags.Repo) {
 		// Say once why the next task won't be a follow-up.
 		name := res.Route.Harness
 		if !core.CanContinue(name) {
@@ -479,22 +517,25 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if stopped {
 		exit = 130
 	}
-	pre := dec.Pools.Headroom(res.Route.EntitlementPool)
-	rc := tui.Receipt{Route: res.Route, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
+	pre := dec.Pools.Headroom(ranOn.EntitlementPool)
+	rc := tui.Receipt{Route: ranOn, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	if pools, err := c.Pools(ctx); err == nil {
-		rc.PoolAfter = pools.Headroom(res.Route.EntitlementPool)
+		rc.PoolAfter = pools.Headroom(ranOn.EntitlementPool)
 	}
 	cancel()
 	ch := snap.Since()
 	rc.Files, rc.Commits = ch.Files, ch.Commits
 	lipgloss.Println(theme.ReceiptText(rc))
-	out := &ranHere{dir: dir, route: res.Route, rec: runrec.Record{
-		ID: id, Where: "here", Route: res.Route.Redacted(), Exit: exit, Session: res.Session,
+	out := &ranHere{dir: dir, route: ranOn, rec: runrec.Record{
+		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 	}}
+	if !session.ValidID(sess) {
+		out.rec.Session = ""
+	}
 	if next != nil {
 		out.rec.Conversation, out.rec.Turn = next.first, next.turns
 	}

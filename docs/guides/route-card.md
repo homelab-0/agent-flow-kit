@@ -62,14 +62,18 @@ Added --since to afk report.
 
 - The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI the conversation carries on, and if it picks another, a new one starts there.
 - AFK runs the CLI once per turn and gives it the session id it reported on the turn before (`claude -p --resume <id>`, `codex exec … resume <id>`). Nothing stays running between turns, and AFK reads nothing from the CLI's own transcript files.
-- A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it.
-- `/harness` with another CLI wins over the conversation: the next task starts a new one there, and the line above the input says so. `/model` and `/effort` go with the follow-up, which stays in the conversation.
-- Stopping a turn keeps the conversation. The next prompt carries on from where the CLI was stopped.
+- A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it. The same goes for a follow-up AFK can't start at all, for example because the CLI was removed or a [route rule](routing.md#route-rules) doesn't allow it for this kind of task.
+- `/harness` with another CLI wins over the conversation: the next task starts a new one there, and the line above the input says so.
+- `/effort` goes with the follow-up, and so does `/model` when the conversation's CLI serves that model. A model only another CLI serves takes the next task to that CLI, as it does outside a conversation, and a new conversation starts there. The line above the input says which of the two it will be.
+- Stopping a turn keeps the conversation, once the CLI has named its session. The next prompt carries on from where the CLI was stopped, and the stopped turn is saved as a run like any other, with exit code 130.
 - Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen.
-- Grok, Antigravity, OpenCode, Pi, gateways and local models can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
-- `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before.
+- A gateway or a local model runs on Claude Code, so a task answered there is carried on the same way, on the same gateway or local route.
+- Grok, Antigravity, OpenCode and Pi can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
+- `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before. It applies from the next prompt you send.
 
-The two continue commands are taken from each CLI's own help and documentation. They have not yet been run against a signed-in Claude Code or Codex. If a CLI refuses a follow-up outright, AFK closes that conversation, tells you why, and puts the prompt back so you can send it as a new task.
+The two continue commands are taken from each CLI's own help and documentation. They have not yet been run against a signed-in Claude Code or Codex. If a CLI exits on a follow-up without reporting anything at all (no session, no step, no text and no error of its own), it may not know the command, so AFK closes that conversation, tells you why, and puts the prompt back so you can send it as a new task. A failure the CLI reports itself, such as a limit or a dropped connection, leaves the conversation open.
+
+While a turn runs, AFK shows the CLI's latest steps and the end of its answer. A very long turn keeps its first 100 steps and its latest 400 and counts the ones between.
 
 ## Opening the CLI
 

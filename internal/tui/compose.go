@@ -41,8 +41,12 @@ const composePlaceholder = "Describe a task. AFK routes it to the right CLI."
 const followPlaceholder = "Follow up, or /new for a fresh conversation."
 
 type (
-	previewMsg struct{ ex *engine.Explain }
-	escMsg     struct{}
+	// previewMsg is the preview for the pins f.
+	previewMsg struct {
+		ex *engine.Explain
+		f  engine.RouteFlags
+	}
+	escMsg struct{}
 )
 
 func (m *Model) escTick(every time.Duration) tea.Cmd {
@@ -77,16 +81,28 @@ func (m *Model) compact() bool { return m.width > 0 && m.width < compactBelow }
 // previewCmd routes an empty task in the background, for the status
 // line's routes and headroom. A failure just leaves the line without them.
 func (m *Model) previewCmd() tea.Cmd {
-	be, f, parent := m.be, m.opt.Flags, m.ctx
+	be, f, parent := m.be, m.previewFlags(), m.ctx
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, explainTimeout)
 		defer cancel()
 		ex, err := be.Explain(ctx, f, "")
 		if err != nil {
-			return previewMsg{nil}
+			return previewMsg{nil, f}
 		}
-		return previewMsg{ex}
+		return previewMsg{ex, f}
 	}
+}
+
+// previewFlags are the pins the preview is routed with: the ones in hand,
+// and, for a model pinned with no CLI while a conversation is open, the
+// conversation's CLI as the one that keeps it when it serves that model
+// (as the follow-up itself is routed).
+func (m *Model) previewFlags() engine.RouteFlags {
+	f := m.opt.Flags
+	if cv := m.opt.Conversation; cv != nil && m.opt.RunHere && !cv.Reroute && f.Model != "" && f.Harness == "" {
+		f.Stay = cv.Harness
+	}
+	return f
 }
 
 // onEscTick advances the intro and keeps Esc swaying in the composer.
@@ -215,7 +231,10 @@ func (m *Model) submit(here bool) tea.Cmd {
 			m.cin.Blur()
 			return m.finish(Decision{Open: true})
 		}
-		return nil
+		// The command may have changed a pin or the conversation: route
+		// the preview again, so the lines under the input say where the
+		// next task goes now.
+		return m.previewCmd()
 	}
 	if k := taskKinds[m.taskIdx]; k != "auto" {
 		m.opt.Flags.Task = k
@@ -406,11 +425,26 @@ func (m *Model) convLine() line {
 		return nil
 	}
 	t := m.theme
-	switch pin := m.opt.Flags.Harness; {
+	f := m.opt.Flags
+	switch pin := f.Harness; {
 	case pin != "" && pin != cv.Harness:
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · the next task goes to "+pin+", as pinned")}
 	case cv.Reroute:
 		return line{sg(t.Dim, "  ↳ routed again · stays with "+cv.Harness+" only if it is picked")}
+	case pin == "" && f.Model != "":
+		// A model pinned with no CLI stays here when this CLI serves it,
+		// and otherwise goes to the CLI that does. The preview routed
+		// with these pins knows which.
+		to := ""
+		if m.preview != nil && m.previewFor == m.previewFlags() {
+			to = m.preview.Choice.Harness
+		}
+		switch {
+		case to == "":
+			return line{sg(t.Dim, "  ↳ same conversation if "+cv.Harness+" serves "+f.Model+", else a new one")}
+		case to != cv.Harness:
+			return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "new conversation"), sg(t.Dim, " · "+f.Model+" runs on "+to)}
+		}
 	}
 	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}
 }

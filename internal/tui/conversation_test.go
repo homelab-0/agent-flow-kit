@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
@@ -20,7 +23,7 @@ func followModel(t *testing.T, cv *Conversation) *Model {
 	m := New(f, Options{Width: 110, FPS: 30, Dark: true, Compose: true, RunHere: true, Conversation: cv,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
 	m.Init()
-	m.Update(previewMsg{f.ex})
+	m.Update(previewMsg{f.ex, m.previewFlags()})
 	return m
 }
 
@@ -249,5 +252,111 @@ func TestEveryConfigGroupHasAPlace(t *testing.T) {
 		if !placed[m.group] {
 			t.Errorf("%s is in the group %q, which the Config tab's order doesn't list", key, m.group)
 		}
+	}
+}
+
+// servedFake routes a pinned model to the CLI that serves it, as the
+// engine does: the conversation's CLI (Stay) when it is one of them.
+type servedFake struct {
+	*fake
+	served map[string][]string // model -> the CLIs that serve it
+	asked  []engine.RouteFlags
+}
+
+func (f *servedFake) Explain(_ context.Context, fl engine.RouteFlags, _ string) (*engine.Explain, error) {
+	f.asked = append(f.asked, fl)
+	ex := *f.ex
+	if fl.Model == "" || fl.Harness != "" {
+		return &ex, nil
+	}
+	by := f.served[fl.Model]
+	switch {
+	case slices.Contains(by, fl.Stay):
+		ex.Choice = engine.Route{Harness: fl.Stay, Model: fl.Model}
+	case len(by) == 1:
+		ex.Choice = engine.Route{Harness: by[0], Model: fl.Model}
+	default:
+		return nil, errors.New("choose one with --harness")
+	}
+	return &ex, nil
+}
+
+// A model pinned with no CLI stays in the conversation when its CLI serves
+// that model, and goes to the CLI that does otherwise. The line above the
+// input says which before the task is sent.
+func TestAPinnedModelSaysWhereTheNextTaskGoes(t *testing.T) {
+	f := &servedFake{fake: fixtures(t), served: map[string][]string{
+		"gpt-6.1-sol": {"codex"}, "opus": {"claude"}, "shared": {"claude", "codex"}, "both-others": {"codex", "grok"},
+	}}
+	h := designHeader
+	m := New(f, Options{Width: 110, FPS: 30, Dark: true, Compose: true, RunHere: true,
+		Conversation: &Conversation{Harness: "claude", Label: "claude / sonnet · medium", Turn: 2},
+		Now:          func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"}, Header: &h})
+	m.Init()
+	m.Update(m.previewCmd()()) // the preview the composer opens with
+	// command types a slash command and runs what the composer asks for
+	// next: the preview, routed again.
+	command := func(text string) {
+		t.Helper()
+		typeText(m, text)
+		_, cmd := m.Update(key("enter"))
+		if cmd == nil {
+			t.Fatalf("%s: the preview was not routed again", text)
+		}
+		msg := cmd()
+		if _, ok := msg.(previewMsg); !ok {
+			t.Fatalf("%s: %T", text, msg)
+		}
+		m.Update(msg)
+	}
+	line := func() string {
+		for _, l := range strings.Split(ansi.Strip(m.Render()), "\n") {
+			if strings.Contains(l, "↳") {
+				return strings.TrimSpace(l)
+			}
+		}
+		return ""
+	}
+	typeText(m, "/model gpt-6.1-sol")
+	_, cmd := m.Update(key("enter"))
+	// Until the preview is back, the line promises neither.
+	if got := line(); !strings.Contains(got, "↳ same conversation if claude serves gpt-6.1-sol, else a new one") {
+		t.Errorf("before the preview: %q", got)
+	}
+	m.Update(cmd())
+	if got := line(); got != "↳ new conversation · gpt-6.1-sol runs on codex" {
+		t.Errorf("a model of another CLI: %q", got)
+	}
+	if last := f.asked[len(f.asked)-1]; last.Stay != "claude" || last.Model != "gpt-6.1-sol" {
+		t.Errorf("the preview was routed with %+v", last)
+	}
+	for model, want := range map[string]string{
+		"opus":        "↳ claude / sonnet · medium · same conversation · turn 2",
+		"shared":      "↳ claude / sonnet · medium · same conversation · turn 2",
+		"both-others": "↳ same conversation if claude serves both-others, else a new one",
+		"":            "↳ claude / sonnet · medium · same conversation · turn 2",
+	} {
+		command("/model " + model)
+		if got := line(); !strings.Contains(got, want) {
+			t.Errorf("/model %s: %q", model, got)
+		}
+	}
+	// A preview that comes back after the pins changed says nothing about
+	// the pins in hand.
+	typeText(m, "/model gpt-6.1-sol")
+	_, old := m.Update(key("enter"))
+	command("/model opus")
+	m.Update(old())
+	if got := line(); !strings.Contains(got, "same conversation · turn 2") {
+		t.Errorf("a late preview for other pins: %q", got)
+	}
+	// /route: the router picks, whatever is pinned.
+	command("/model gpt-6.1-sol")
+	command("/route")
+	if got := line(); !strings.Contains(got, "routed again · stays with claude only if it is picked") {
+		t.Errorf("/route: %q", got)
+	}
+	if last := f.asked[len(f.asked)-1]; last.Stay != "" {
+		t.Errorf("routed again with %+v", last)
 	}
 }

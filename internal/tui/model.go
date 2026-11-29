@@ -204,6 +204,8 @@ type Model struct {
 	menuOff    bool            // esc closed the menu until the input changes
 	exitArmed  bool            // ctrl+c was pressed once on an empty input
 	preview    *engine.Explain // an empty task routed for the status line
+	// previewFor are the pins the preview was routed with.
+	previewFor engine.RouteFlags
 
 	// The live routing screen.
 	prog    routingProgress
@@ -420,7 +422,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.prog.add(msg.p)
 		return m, listenProgress(msg.ch, msg.gen)
 	case previewMsg:
-		m.preview = msg.ex
+		// A preview for pins that have changed since is out of date.
+		if msg.f != m.previewFlags() {
+			return m, nil
+		}
+		m.preview, m.previewFor = msg.ex, msg.f
 		return m, nil
 	case updateDoneMsg:
 		m.notice = "back from the update"

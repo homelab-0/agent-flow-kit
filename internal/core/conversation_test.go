@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -136,8 +137,115 @@ func TestAFollowUpTakesAPinnedModel(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	argv := (*ran)[1]
-	if !slices.Contains(argv, claudeSession) || !slices.Contains(argv, "low") || slices.Contains(argv, cv.Route.Model) && cv.Route.Model != res.Route.Model {
-		t.Errorf("argv %q (route %s)", argv, res.Route.Model)
+	if res.Route.Model != other || !slices.Contains(argv, other) || slices.Contains(argv, cv.Route.Model) {
+		t.Errorf("the pinned model %s was not the one run: route %s, argv %q", other, res.Route.Model, argv)
+	}
+	if !slices.Contains(argv, claudeSession) || !slices.Contains(argv, "low") {
+		t.Errorf("argv %q", argv)
+	}
+}
+
+// /model with a model only another CLI serves, typed in a conversation.
+// Outside one, a model pinned alone goes to the CLI that serves it, and so
+// it does here: the conversation's CLI is never run with a model it does
+// not have, and its refusal never sets the other CLI's model aside.
+func TestAModelOfAnotherCLIStartsAConversationThere(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, signals := printCore(t, func(argv []string) ([]byte, []byte, int) {
+		if filepath.Base(argv[0]) == "claude" && slices.Contains(argv, "gpt-6.1-sol") {
+			return []byte(`{"type":"result","is_error":true,"result":"model_not_found: gpt-6.1-sol"}`), nil, 1
+		}
+		return talks(argv)
+	})
+	cv := first(t, c, "claude")
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Model: "gpt-6.1-sol"}}, nil)
+	if err != nil || !res.OK || res.Continued || res.Route.Harness != "codex" || res.Route.Model != "gpt-6.1-sol" || res.Session != codexSession {
+		t.Fatalf("%+v %v", res, err)
+	}
+	last := (*ran)[len(*ran)-1]
+	if len(*ran) != 2 || filepath.Base(last[0]) != "codex" || slices.Contains(last, claudeSession) {
+		t.Errorf("ran %q", *ran)
+	}
+	if b, _ := os.ReadFile(signals); strings.Contains(string(b), "gpt-6.1-sol") {
+		t.Errorf("the model was set aside:\n%s", b)
+	}
+	// Pinned with its CLI, the same: a new conversation there.
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Harness: "codex"}}, nil)
+	if err != nil || !res.OK || res.Continued || res.Route.Harness != "codex" {
+		t.Fatalf("pinned to codex: %+v %v", res, err)
+	}
+	if last := (*ran)[len(*ran)-1]; filepath.Base(last[0]) != "codex" || slices.Contains(last, claudeSession) || slices.Contains(last, "resume") {
+		t.Errorf("pinned to codex: %q", last)
+	}
+}
+
+// A model more than one CLI serves stays with the conversation's CLI when
+// it is one of them; outside a conversation AFK asks which.
+func TestAModelTheConversationsCLIServesStaysInIt(t *testing.T) {
+	installed := []string{"claude", "codex", "opencode", "pi"}
+	both := map[string]string{"codex": "gpt-6.1-sol", "opencode": "openai/gpt-6.1-sol"}
+	for _, c := range []struct {
+		served     map[string]string
+		stay       string
+		harness, m string
+		problem    string
+	}{
+		{both, "opencode", "opencode", "openai/gpt-6.1-sol", ""},
+		{both, "codex", "codex", "gpt-6.1-sol", ""},
+		{both, "claude", "", "", "served by codex and opencode; choose one with --harness"},
+		{both, "", "", "", "served by codex and opencode; choose one with --harness"},
+		{map[string]string{"codex": "gpt-6.1-sol"}, "claude", "codex", "gpt-6.1-sol", ""},
+		{map[string]string{"codex": "gpt-6.1-sol"}, "", "codex", "gpt-6.1-sol", ""},
+		{nil, "claude", "", "", "no installed CLI is known to serve gpt-6.1-sol"},
+	} {
+		h, m, err := servingCLI("gpt-6.1-sol", c.served, c.stay, installed)
+		if c.problem != "" {
+			if err == nil || !strings.Contains(err.Error(), c.problem) {
+				t.Errorf("stay %q among %v: %v", c.stay, c.served, err)
+			}
+			continue
+		}
+		if err != nil || h != c.harness || m != c.m {
+			t.Errorf("stay %q among %v: %s / %s %v", c.stay, c.served, h, m, err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	// As the decision takes it: the conversation's CLI doesn't serve the
+	// model, so the one that does; a CLI pinned by hand is not moved.
+	c, _, _ := printCore(t, talks)
+	d, err := c.decide(context.Background(), engine.RouteFlags{Model: "gpt-6.1-sol", Stay: "claude"}, "x")
+	if err != nil || d.pinH != "codex" || d.pinM != "gpt-6.1-sol" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	d, err = c.decide(context.Background(), engine.RouteFlags{Harness: "claude", Stay: "codex"}, "x")
+	if err != nil || d.pinH != "claude" {
+		t.Fatalf("%+v %v", d, err)
+	}
+}
+
+// Continued says a CLI carried the conversation on. A follow-up whose
+// launch is refused runs nothing, so it is not that.
+func TestContinuedNeedsARun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, _ := printCore(t, talks)
+	cv := first(t, c, "claude")
+	before := len(*ran)
+	// A --pass flag AFK doesn't take: the plan is refused.
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Pass: []string{"--permission-mode", "plan"}}, nil)
+	if err != nil || res.OK || res.Attempts != 1 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(*ran) != before {
+		t.Fatalf("the CLI ran: %q", (*ran)[len(*ran)-1])
+	}
+	if res.Continued {
+		t.Errorf("no CLI was run (%q), and the result says the conversation was carried on", res.Error)
 	}
 }
 

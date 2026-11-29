@@ -10,18 +10,40 @@ type Log struct {
 	Session string
 	// Steps are the tool calls and file changes, each with its latest
 	// status. A tool call that writes a file is one step, with Op set.
+	// A long turn keeps its first logHead steps and its latest ones.
 	Steps []Step
-	// More counts the steps past the most a log keeps.
+	// More counts the steps left out of Steps: the ones between its first
+	// logHead and the rest.
 	More int
 	// Failed is what the CLI said when it reported the turn failed.
 	Failed string
 	text   strings.Builder
-	at     map[string]int
+	// keys are the steps' keys, one for each of Steps. at is where a step
+	// that has an id is: its number among all the turn's steps, counted
+	// from 0, whether it is still kept or not.
+	keys []string
+	at   map[string]int
+	// gone is the key of the call left out of Steps that ended last: the
+	// file change it reports next is part of it.
+	gone string
 }
 
-// maxLogSteps is the most steps a log keeps; a turn with more keeps the
-// first of them and counts the rest.
-const maxLogSteps = 500
+// A log keeps at most maxLogSteps steps: the first logHead of the turn,
+// which a transcript lists, and the latest, which a watcher shows. The
+// ones between are counted.
+const (
+	maxLogSteps = 500
+	logHead     = 100
+)
+
+// place is where the step numbered n is in Steps, and false when it was
+// left out.
+func (l *Log) place(n int) (int, bool) {
+	if n < logHead {
+		return n, true
+	}
+	return n - l.More, n-l.More >= logHead
+}
 
 // Add takes one event.
 func (l *Log) Add(ev Event) {
@@ -42,13 +64,27 @@ func (l *Log) Add(ev Event) {
 		key := "t\x00" + s.ID
 		if ev.Kind == File {
 			// The call that made the change is already listed as it.
-			if i, ok := l.at[key]; ok && s.ID != "" && l.Steps[i].Op != "" {
+			if n, ok := l.at[key]; ok && s.ID != "" {
+				if i, kept := l.place(n); !kept || l.Steps[i].Op != "" {
+					return
+				}
+			}
+			if s.ID != "" && key == l.gone {
 				return
 			}
 			key = "f\x00" + s.ID + "\x00" + s.Detail
 		}
-		if i, ok := l.at[key]; ok && s.ID != "" {
-			// The end of a call that is already listed.
+		if n, ok := l.at[key]; ok && s.ID != "" {
+			// The end of a call that is already listed, or was: one left
+			// out has been counted.
+			i, kept := l.place(n)
+			if !kept {
+				if s.Status != StepStarted {
+					delete(l.at, key)
+					l.gone = key
+				}
+				return
+			}
 			if s.Detail == "" {
 				s.Detail = l.Steps[i].Detail
 			}
@@ -56,16 +92,25 @@ func (l *Log) Add(ev Event) {
 			return
 		}
 		if len(l.Steps) >= maxLogSteps {
+			// Room for the newest: the oldest after the first logHead
+			// goes. A call still running keeps its place in at, so its
+			// end is not taken for another step.
+			old, k := l.Steps[logHead], l.keys[logHead]
+			if old.ID == "" || old.Status != StepStarted || strings.HasPrefix(k, "f\x00") {
+				delete(l.at, k)
+			}
+			l.Steps = append(l.Steps[:logHead], l.Steps[logHead+1:]...)
+			l.keys = append(l.keys[:logHead], l.keys[logHead+1:]...)
 			l.More++
-			return
 		}
 		if l.at == nil {
 			l.at = map[string]int{}
 		}
 		if s.ID != "" {
-			l.at[key] = len(l.Steps)
+			l.at[key] = len(l.Steps) + l.More
 		}
 		l.Steps = append(l.Steps, s)
+		l.keys = append(l.keys, key)
 	}
 }
 

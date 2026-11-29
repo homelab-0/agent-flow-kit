@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -30,6 +32,13 @@ type RunModel struct {
 	spin    int
 	label   string
 	notes   []string
+	// said are the notes the turn gave, kept as they are given: the
+	// transcript gets every one of them, whatever the frame had time for.
+	mu   sync.Mutex
+	said []string
+	// begun is set by whoever takes the turn's work first: the program,
+	// to run it, or a caller whose program ended without running it.
+	begun atomic.Bool
 	// log is what the CLI has done in this attempt.
 	log   session.Log
 	width int
@@ -79,19 +88,53 @@ func NewRun(dark, motion bool, work func(ctx context.Context, ev func(RunEvent))
 // Cancel stops the turn's work, for a caller whose program ended early.
 func (m *RunModel) Cancel() { m.cancel() }
 
+// Abandon keeps the turn's work from starting, for a caller whose program
+// has ended. It reports whether the work had not started, and so never
+// will: a program that could not start (no terminal to open) never ran it.
+func (m *RunModel) Abandon() bool { return m.begun.CompareAndSwap(false, true) }
+
 // Notes are the notes the turn gave, in order.
-func (m *RunModel) Notes() []string { return m.notes }
+func (m *RunModel) Notes() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.said...)
+}
+
+// report takes news from the turn's work for the frame. What the CLI did
+// is dropped when the frame is behind (a CLI can print faster than a
+// terminal draws, and the turn is never held up for the frame). AFK's own
+// news is not: a note is kept for the transcript at once, and a note or a
+// new attempt waits for room, unless the turn is being stopped.
+func (m *RunModel) report(e RunEvent) {
+	if n := strings.TrimSpace(e.Note); n != "" {
+		m.mu.Lock()
+		m.said = append(m.said, n)
+		m.mu.Unlock()
+	}
+	if e.Event != nil && e.Note == "" && !e.Reset && e.Label == "" {
+		select {
+		case m.events <- e:
+		default:
+		}
+		return
+	}
+	select {
+	case m.events <- e:
+	case <-m.ctx.Done():
+		select {
+		case m.events <- e:
+		default:
+		}
+	}
+}
 
 func (m *RunModel) Init() tea.Cmd {
 	m.started = m.now()
 	work, ctx, ch := m.work, m.ctx, m.events
 	run := func() tea.Msg {
-		work(ctx, func(e RunEvent) {
-			select {
-			case ch <- e:
-			default: // a full buffer drops the note, never blocks the turn
-			}
-		})
+		if m.begun.CompareAndSwap(false, true) {
+			work(ctx, m.report)
+		}
 		close(ch)
 		return nil
 	}
@@ -213,9 +256,22 @@ func (t Theme) stepLines(log session.Log, n, w int) []line {
 		if s.Status == session.StepFailed {
 			st = t.Warn
 		}
-		out = append(out, line{sg(st, "  "+truncate(oneLine(CleanOutput(s.Line())), max(w-2, 8)))})
+		out = append(out, line{sg(st, "  "+truncate(stepText(s), max(w-2, 8)))})
 	}
 	return out
+}
+
+// stepText is a step on one line, safe to draw: what it names comes from
+// the model, so no control characters, and none of the characters that
+// change the direction text is drawn in (a command must read as it runs).
+func stepText(s session.Step) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '\u061c', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069':
+			return -1
+		}
+		return r
+	}, oneLine(CleanOutput(s.Line())))
 }
 
 // StepsText is what a finished turn did, for the transcript: every step
@@ -241,7 +297,7 @@ func (t Theme) StepsText(log session.Log, most, width int) string {
 		if s.Status == session.StepFailed {
 			st = t.Warn
 		}
-		out = append(out, line{sg(st, "  "+truncate(oneLine(CleanOutput(s.Line())), width-2))})
+		out = append(out, line{sg(st, "  "+truncate(stepText(s), width-2))})
 	}
 	if rest > 0 {
 		out = append(out, line{sg(t.Dim, "  …and "+plural(rest, "more step", "more steps"))})

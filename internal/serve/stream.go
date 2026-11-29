@@ -24,7 +24,7 @@ type decoder struct {
 // none).
 func (d *decoder) line(b []byte) string {
 	if d.d == nil {
-		d.d = session.NewDecoder(d.format)
+		d.d = session.NewDecoder(d.format).PiecesOnly()
 	}
 	var text strings.Builder
 	for _, ev := range d.d.Line(b) {

@@ -91,7 +91,9 @@ type Decoder struct {
 	// partial is whether the CLI sends the text piece by piece; the whole
 	// messages it also prints are then not the text a second time.
 	partial bool
-	usage   *Usage
+	// pieces: only text sent piece by piece is the answer's text.
+	pieces bool
+	usage  *Usage
 	// open are the calls that started and haven't ended, by id.
 	open map[string]Step
 }
@@ -100,6 +102,16 @@ type Decoder struct {
 // unknown format, or none, gives a decoder that reports nothing.
 func NewDecoder(format string) *Decoder {
 	return &Decoder{format: format, open: map[string]Step{}}
+}
+
+// PiecesOnly makes the answer's text only what the CLI writes as it goes.
+// A CLI that was asked for its text piece by piece (Claude Code) and
+// prints a whole message with none before it is then not read as having
+// written an answer: afk serve sends text on as it comes and can't take
+// it back, so it sends only what was written as an answer.
+func (d *Decoder) PiecesOnly() *Decoder {
+	d.pieces = true
+	return d
 }
 
 // Knows reports whether the decoder can read its format at all.
@@ -154,8 +166,12 @@ func (d *Decoder) claude(b []byte) []Event {
 			} `json:"delta"`
 		} `json:"event"`
 		Message struct {
+			Model   string          `json:"model"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
+		// Error is set on a message Claude Code wrote itself in place of
+		// the model's: a limit, a sign-in or an API error.
+		Error string `json:"error"`
 		Usage *struct {
 			Input       int `json:"input_tokens"`
 			CacheCreate int `json:"cache_creation_input_tokens"`
@@ -217,7 +233,10 @@ func (d *Decoder) claude(b []byte) []Event {
 		for _, bl := range blocks {
 			switch bl.Type {
 			case "text":
-				if !d.partial {
+				// A message Claude Code wrote itself (its limit or
+				// sign-in notice) is not the answer: the result line
+				// that follows reports the failure.
+				if !d.partial && !d.pieces && ev.Error == "" && ev.Message.Model != "<synthetic>" {
 					d.gap = true
 					out = append(out, d.text(bl.Text)...)
 				}
@@ -225,7 +244,7 @@ func (d *Decoder) claude(b []byte) []Event {
 				if bl.Name == "" {
 					continue
 				}
-				st := Step{ID: bl.ID, Name: bl.Name, Detail: claudeDetail(bl.Input), Status: StepStarted}
+				st := Step{ID: bl.ID, Name: oneLine(bl.Name), Detail: claudeDetail(bl.Input), Status: StepStarted}
 				if op, ok := claudeFileTools[bl.Name]; ok {
 					st.Op = op
 				}
@@ -369,7 +388,7 @@ func (d *Decoder) codex(b []byte) []Event {
 			if it.Server != "" {
 				name = it.Server + "." + it.Tool
 			}
-			return d.step(Step{ID: it.ID, Name: name, Status: status})
+			return d.step(Step{ID: it.ID, Name: oneLine(name), Status: status})
 		case "web_search":
 			return d.step(Step{ID: it.ID, Name: "web search", Detail: oneLine(it.Query), Status: status})
 		case "file_change":
@@ -416,13 +435,21 @@ func (d *Decoder) step(st Step) []Event {
 // detailMax is the longest detail kept, in bytes.
 const detailMax = 200
 
-// oneLine is s on one line, without control characters, cut to detailMax.
+// bidiControls are the characters that change the direction text is drawn
+// in. In a command or a path they can make a line read as something it is
+// not ("gnp.exe" drawn as "exe.png").
+const bidiControls = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+
+// oneLine is s on one line, without control characters or the characters
+// that change the direction of text, cut to detailMax.
 func oneLine(s string) string {
 	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		switch {
 		case r == '\n' || r == '\t' || r == '\r':
 			return ' '
 		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
+			return -1
+		case strings.ContainsRune(bidiControls, r):
 			return -1
 		}
 		return r

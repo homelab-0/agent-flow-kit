@@ -578,22 +578,9 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 		return nil, err
 	}
 	if pinM != "" && pinH == "" {
-		served := st.r.ServedBy(pinM, installed, st.settings.AllowMetered)
-		switch len(served) {
-		case 0:
-			return nil, &UsageError{fmt.Sprintf("no installed CLI is known to serve %s; name one with --harness", pinM)}
-		case 1:
-			for h, m := range served {
-				pinH, pinM = h, m
-			}
-		default:
-			var hs []string
-			for _, h := range installed {
-				if _, ok := served[h]; ok {
-					hs = append(hs, h)
-				}
-			}
-			return nil, &UsageError{fmt.Sprintf("%s is served by %s; choose one with --harness", pinM, strings.Join(hs, " and "))}
+		pinH, pinM, err = servingCLI(pinM, st.r.ServedBy(pinM, installed, st.settings.AllowMetered), f.Stay, installed)
+		if err != nil {
+			return nil, err
 		}
 	}
 	mode, modeSource, err := c.permMode(settings, f.Perm, task)
@@ -648,6 +635,32 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 	}
 	d.choice = r
 	return d, nil
+}
+
+// servingCLI is the CLI a model pinned with no CLI runs on, and that CLI's
+// name for the model. served is each installed CLI that serves it, with
+// its name for it. The one CLI that serves it takes it; among several,
+// stay (the CLI of the conversation in hand) does when it is one of them,
+// and otherwise the person is asked to name one.
+func servingCLI(model string, served map[string]string, stay string, installed []string) (string, string, error) {
+	if m, ok := served[stay]; ok && stay != "" {
+		return stay, m, nil
+	}
+	switch len(served) {
+	case 0:
+		return "", "", &UsageError{fmt.Sprintf("no installed CLI is known to serve %s; name one with --harness", model)}
+	case 1:
+		for h, m := range served {
+			return h, m, nil
+		}
+	}
+	var hs []string
+	for _, h := range installed {
+		if _, ok := served[h]; ok {
+			hs = append(hs, h)
+		}
+	}
+	return "", "", &UsageError{fmt.Sprintf("%s is served by %s; choose one with --harness", model, strings.Join(hs, " and "))}
 }
 
 // Explain decides the route for a prompt and, unless a CLI is pinned, the

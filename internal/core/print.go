@@ -46,7 +46,9 @@ type PrintRequest struct {
 	// Continue, when set, makes the run a follow-up in a conversation:
 	// it goes to the conversation's CLI and carries on its session. A
 	// follow-up is never moved to another route, since the conversation
-	// is not there.
+	// is not there. A run pinned to another CLI, or to a model the
+	// conversation's CLI doesn't serve, is no follow-up: it starts a
+	// session of its own where it was pinned.
 	Continue *Conversation
 }
 
@@ -94,14 +96,20 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		if !CanContinue(cv.Route.Harness) {
 			return oneshot.Result{}, &UsageError{cv.Route.Harness + " can't carry on a conversation from a one-shot run"}
 		}
-		// The conversation's CLI, and its model unless another is pinned.
 		// The decision still runs, so the mode, the rules and what is
 		// installed are checked as for any run.
-		if !cv.Reroute {
-			req.Flags.Harness = cv.Route.Harness
-			if req.Flags.Model == "" {
-				req.Flags.Model = cv.Route.Model
-			}
+		switch {
+		case cv.Reroute:
+		case req.Flags.Harness != "" && req.Flags.Harness != cv.Route.Harness:
+			// Pinned to another CLI: the conversation is not there.
+			req.Continue = nil
+		case req.Flags.Model == "":
+			req.Flags.Harness, req.Flags.Model = cv.Route.Harness, cv.Route.Model
+		case req.Flags.Harness == "":
+			// A model is pinned and no CLI. The conversation's CLI takes
+			// it when it serves that model; a model only another CLI
+			// serves goes there, where the conversation is not.
+			req.Flags.Stay = cv.Route.Harness
 		}
 	}
 	d, err := c.decide(ctx, req.Flags, req.Prompt)
@@ -126,12 +134,16 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		}
 	}
 	signals := router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.SignalsPath()
+	// ran is whether any CLI was started: a route that can't be launched
+	// counts as an attempt and runs nothing.
+	ran := false
 	deps := oneshot.Deps{
 		Run: func(ctx context.Context, r engine.Route, mode string) oneshot.Output {
 			if req.Started != nil {
 				req.Started(r)
 			}
-			out := c.runHeadless(ctx, r, mode, req)
+			out, started := c.runHeadless(ctx, r, mode, req)
+			ran = ran || started
 			c.notePlanUsage(r, out.Stdout)
 			return out
 		},
@@ -172,7 +184,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		firstPool = d.st.r.PoolFor(first.Harness, first.Model)
 	}
 	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
-	res.Continued = req.Continue != nil && res.Attempts > 0
+	res.Continued = req.Continue != nil && ran
 	return res, nil
 }
 
@@ -189,7 +201,9 @@ func toEngineRoute(v any) (engine.Route, error) {
 }
 
 // runHeadless plans one print-mode launch and runs it with stdin closed.
-func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest) oneshot.Output {
+// started is whether the CLI was run at all: false when AFK would not, or
+// could not, launch the route.
+func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest) (out oneshot.Output, started bool) {
 	pass := req.Pass
 	if req.Line != nil || req.Events != nil {
 		if man, ok := harness.ManifestFor(r.Harness); ok && len(man.Stream.Flags) > 0 {
@@ -207,7 +221,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		if errors.As(err, &pe) {
 			reason = pe.Reason
 		}
-		return oneshot.Output{Exit: 127, LaunchError: fmt.Sprintf("cannot launch %s / %s here: %s", r.Harness, r.Model, reason)}
+		return oneshot.Output{Exit: 127, LaunchError: fmt.Sprintf("cannot launch %s / %s here: %s", r.Harness, r.Model, reason)}, false
 	}
 	answerFile := ""
 	var ans struct {
@@ -225,7 +239,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	env, err := launch.BuildEnv(c.environ(), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
 	if err != nil {
 		// The error names the variable, never its value.
-		return oneshot.Output{Exit: 126, Stderr: []byte("the gateway key variable is empty or not allowed: " + err.Error())}
+		return oneshot.Output{Exit: 126, Stderr: []byte("the gateway key variable is empty or not allowed: " + err.Error())}, false
 	}
 	launch.PrepareDirs(plan.EnvSet)
 	var line func([]byte)
@@ -274,13 +288,13 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	} else {
 		stdout, stderr, exit = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
 	}
-	out := oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: plan.ModeNote, ConfigNote: plan.ConfigNote, InstructionsNote: plan.InstructionsNote}
+	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: plan.ModeNote, ConfigNote: plan.ConfigNote, InstructionsNote: plan.InstructionsNote}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
 			out.Answer = b
 		}
 	}
-	return out
+	return out, true
 }
 
 func (c *Core) environ() []string {
