@@ -157,13 +157,45 @@ func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
 		if !untracked[f] {
 			continue
 		}
+		if MaySecret(f) {
+			// Its name says it may hold a key or password: it is named,
+			// and its content stays here.
+			if !add("new file " + f + ": not shown, its name says it may hold secrets\n") {
+				return b.String(), true
+			}
+			continue
+		}
 		// git diff --no-index exits 1 when the files differ.
 		out, _ := git(c, s.Dir, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", os.DevNull, f)
+		if c.Err() != nil {
+			return b.String(), true // git ran out of time: what is here is not all of it
+		}
 		if !add(out) {
 			return b.String(), true
 		}
 	}
 	return b.String(), false
+}
+
+// MaySecret reports a file whose name says it may hold a key, a token or
+// a password: a dotfile (.env, .npmrc), a key or certificate, or a name
+// with credential, secret, token or password in it.
+func MaySecret(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if strings.HasPrefix(base, ".") {
+		return true
+	}
+	for _, ext := range []string{".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"} {
+		if strings.HasSuffix(base, ext) {
+			return true
+		}
+	}
+	for _, w := range []string{"credential", "secret", "token", "password", "passwd", "id_rsa", "id_ed25519"} {
+		if strings.Contains(base, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // cutAt is s cut to at most n bytes, at the end of a line when there is

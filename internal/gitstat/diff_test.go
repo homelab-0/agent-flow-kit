@@ -91,3 +91,16 @@ func TestDiffUnbornRepo(t *testing.T) {
 	d, _ := s.Diff(files, 1<<20)
 	t.Logf("unborn: files %v ok %v diff %q", files, ok, d)
 }
+
+// A new file whose name says it may hold secrets is named, not shown.
+func TestDiffLeavesOutNewFilesThatMayHoldSecrets(t *testing.T) {
+	dir := reviewRepo(t, true, "a.go")
+	s := Take(dir)
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("API_KEY=sk-live-123\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644)
+	files, _ := s.ChangedFiles()
+	d, _ := s.Diff(files, 1<<20)
+	if strings.Contains(d, "sk-live-123") || !strings.Contains(d, "new file .env: not shown") || !strings.Contains(d, "+package main") {
+		t.Errorf("%q", d)
+	}
+}

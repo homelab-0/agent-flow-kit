@@ -110,6 +110,9 @@ type Handoff struct {
 	// To is the CLI it goes to; Path is the note, which you can edit
 	// until the next task sends it.
 	To, Path string
+	// PinHarness and PinModel are the pins as they were before /switch
+	// moved them, put back when the note is dropped.
+	PinHarness, PinModel string
 }
 
 // Decision is how the card ended.

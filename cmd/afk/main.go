@@ -182,7 +182,10 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		if dec.Fresh {
 			conv, pend = nil, nil
 		}
-		if dec.DropHandoff {
+		if dec.DropHandoff && pend != nil {
+			// Back to the conversation's own CLI: the pins are as they
+			// were before /switch moved them.
+			dec.Flags.Harness, dec.Flags.Model = pend.PinHarness, pend.PinModel
 			pend = nil
 		}
 		if dec.Switch != "" && isCore {
@@ -190,8 +193,14 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			// The conversation is kept until the next task takes the
 			// note: if that fails, /switch can pick another CLI, or the
 			// conversation can go on where it was.
+			if pend != nil {
+				// A new target for a waiting note starts from the pins
+				// as they were before the first /switch.
+				dec.Flags.Harness, dec.Flags.Model = pend.PinHarness, pend.PinModel
+			}
 			h, note := runner.switchTo(dec, conv)
 			if h != nil {
+				h.PinHarness, h.PinModel = dec.Flags.Harness, dec.Flags.Model
 				pend = h
 				note += switchPins(&dec.Flags, h.To)
 			}
@@ -426,7 +435,15 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText("the task is back in the input: fix the note, or /new to drop it"))
 			return nil, conv, dec.Prompt
 		}
+		if len(text) > handoff.MaxSend {
+			unreserve()
+			lipgloss.Println(theme.WarnText(fmt.Sprintf("the handoff note is %d KB, over the %d KB a CLI can be sent in one prompt: shorten %s, or /new to drop it", len(text)>>10, handoff.MaxSend>>10, h.handoff.Path)))
+			return nil, conv, dec.Prompt
+		}
 		if flags.Harness != h.handoff.To {
+			if flags.Harness != "" {
+				lipgloss.Println(theme.NoteText("the handoff note goes to " + h.handoff.To + ", not " + flags.Harness + " as pinned: /switch " + flags.Harness + " sends it there instead"))
+			}
 			flags.Harness, flags.Model = h.handoff.To, ""
 		}
 		// conv stays: a turn that fails leaves it as it was.
@@ -549,7 +566,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	switch {
 	case next != nil && res.OK:
 		next.log = append(slices.Clip(next.log), handoff.Turn{Prompt: dec.Prompt, Answer: tui.CleanOutput(res.Output)})
-	case next != nil && stopped:
+	case next != nil && next != conv && stopped:
+		// A stopped turn that started or carried on a conversation; one
+		// that never got going is no part of the one it was given.
 		part := strings.TrimSpace(tui.CleanOutput(log.Text()))
 		next.log = append(slices.Clip(next.log), handoff.Turn{Prompt: dec.Prompt, Answer: strings.TrimSpace(part + "\n\n(stopped before it finished)")})
 	}

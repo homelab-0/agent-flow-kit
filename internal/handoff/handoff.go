@@ -50,6 +50,10 @@ const (
 	maxAnswer  = 6 << 10
 	maxPrompt  = 4 << 10
 	maxSummary = 8 << 10
+	maxFiles   = 300
+	// MaxSend is the most a note may be when it is sent, after any edit
+	// of yours, with room for the task under Linux's 128 KiB.
+	MaxSend = 120 << 10
 )
 
 // leftOut stands in for an answer or prompt left out to fit.
@@ -90,8 +94,20 @@ func (n Note) text() string {
 	if len(n.Turns) == 0 {
 		b.WriteString("(no turn was answered)\n\n")
 	}
+	gone := 0
 	for i, t := range n.Turns {
+		if t.Prompt == leftOut && t.Answer == leftOut {
+			gone++
+			continue
+		}
+		if gone > 0 {
+			fmt.Fprintf(&b, "(turns 1 to %d %s)\n\n", gone, strings.TrimSuffix(strings.TrimPrefix(leftOut, "("), ")"))
+			gone = 0
+		}
 		fmt.Fprintf(&b, "### Turn %d\n\n**Prompt:**\n\n%s\n\n**Answer:**\n\n%s\n\n", i+1, clip(t.Prompt, maxPrompt), clip(t.Answer, maxAnswer))
+	}
+	if gone > 0 {
+		fmt.Fprintf(&b, "(all %d turns %s)\n\n", gone, strings.TrimSuffix(strings.TrimPrefix(leftOut, "("), ")"))
 	}
 	b.WriteString("## Files changed since the conversation began\n\n")
 	switch {
@@ -100,7 +116,11 @@ func (n Note) text() string {
 	case len(n.Files) == 0:
 		b.WriteString("None.\n\n")
 	default:
-		for _, f := range n.Files {
+		for i, f := range n.Files {
+			if i == maxFiles {
+				fmt.Fprintf(&b, "- and %d more (git status lists them)\n", len(n.Files)-maxFiles)
+				break
+			}
 			fmt.Fprintf(&b, "- %s\n", f)
 		}
 		b.WriteString("\n")

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -200,5 +201,69 @@ func TestAStoppedTurnIsInTheNote(t *testing.T) {
 	_, next, _, out := h.send(t, "the long part", engine.RouteFlags{}, conv)
 	if next == nil || len(next.log) != 2 || next.log[1].Prompt != "the long part" || !strings.Contains(next.log[1].Answer, "(stopped before it finished)") {
 		t.Fatalf("%+v\n%s", next, out)
+	}
+}
+
+// A handoff turn stopped before codex named a session is no part of
+// claude's conversation: its prompt is not written into claude's log.
+func TestAStoppedHandoffTurnLeavesTheOldConversationAlone(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	conv := h.began(t, "claude")
+	hd, _, _ := h.switchNow(t, "codex", conv)
+	h.handoff = hd
+	stubs.stop = func(string, []string) bool { return true }
+	stubs.answer = func(string, []string) (string, int) { return "", 130 }
+	_, next, _, out := h.send(t, "went to codex", engine.RouteFlags{}, conv)
+	stubs.stop = nil
+	if next != conv {
+		t.Skipf("next is a new conversation: %+v\n%s", next, out)
+	}
+	for _, tr := range conv.log {
+		if tr.Prompt == "went to codex" {
+			t.Errorf("claude's conversation now logs a prompt sent to codex: %+v (turns %d)", conv.log, conv.turns)
+		}
+	}
+}
+
+// Nor is a task pinned to another CLI, stopped before it named a session.
+func TestAStoppedPinnedTurnLeavesTheOldConversationAlone(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	conv := h.began(t, "claude")
+	stubs.stop = func(string, []string) bool { return true }
+	stubs.answer = func(string, []string) (string, int) { return "", 130 }
+	_, next, _, _ := h.send(t, "went to codex", engine.RouteFlags{Harness: "codex"}, conv)
+	if next != conv {
+		t.Skipf("next %+v", next)
+	}
+	if n := len(conv.log); n != 1 {
+		t.Errorf("claude's conversation log grew to %d: %+v", n, conv.log)
+	}
+}
+
+// Many changed files still make a note under the limit.
+func TestManyChangedFilesStayUnderTheLimit(t *testing.T) {
+	var files []string
+	for i := 0; i < 4000; i++ {
+		files = append(files, "generated/some/deep/path/file_"+strings.Repeat("x", 10)+string(rune('a'+i%26))+".go")
+	}
+	n := handoff.Note{From: "claude", To: "codex", Files: files, FilesKnown: true, Diff: "+x\n"}
+	if s := n.Text(); len(s) > handoff.MaxNote {
+		t.Errorf("note is %d bytes, over MaxNote %d", len(s), handoff.MaxNote)
+	}
+}
+
+// A note you made too long to send is refused before anything runs.
+func TestAHandoffNoteTooLongToSendIsRefused(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	conv := h.began(t, "claude")
+	hd, _, _ := h.switchNow(t, "codex", conv)
+	if err := os.WriteFile(hd.Path, []byte(strings.Repeat("x", handoff.MaxSend+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.handoff = hd
+	n := len(stubs.ran)
+	ran, _, draft, out := h.send(t, "finish it", engine.RouteFlags{}, conv)
+	if ran != nil || len(stubs.ran) != n || draft != "finish it" || !strings.Contains(out, "over the 120 KB") {
+		t.Errorf("ran %v, draft %q\n%s", ran, draft, out)
 	}
 }
