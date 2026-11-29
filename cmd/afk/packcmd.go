@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
@@ -51,8 +52,12 @@ func isPackCommand(argv []string) bool {
 		return len(argv) == 2
 	case "list", "--json":
 		return len(rest) == 0 || (argv[1] == "list" && len(rest) == 1 && rest[0] == "--json")
-	case "show", "remove":
+	case "show":
 		return len(rest) == 1 && config.PackNameRE.MatchString(rest[0])
+	case "remove":
+		// A quoted name is a line of afk.lock whose name isn't a pack's,
+		// as afk pack list shows it.
+		return len(rest) == 1 && (config.PackNameRE.MatchString(rest[0]) || strings.HasPrefix(rest[0], `"`))
 	case "add":
 		f, err := parsePackFlags(rest)
 		return err == nil && len(f.names) == 1 && pack.CheckURL(f.names[0]) == nil
@@ -292,9 +297,33 @@ func packContentsText(c config.PackContents, shadowed map[string]bool) string {
 		if s.Name != "" {
 			label += " (" + s.Name + ")"
 		}
-		fmt.Fprintf(&b, "  leaderboard %s: %s%s\n", label, s.URL, note)
+		fmt.Fprintf(&b, "  leaderboard %s: %s%s\n", label, benchSummary(s), note)
 	}
 	return b.String()
+}
+
+// benchSummary is a pack leaderboard and every setting that changes how
+// AFK reads its scores, so a yes is a yes to all of them.
+func benchSummary(s config.BenchCustom) string {
+	parts := []string{s.URL}
+	if len(s.Tasks) > 0 {
+		parts = append(parts, "for "+strings.Join(s.Tasks, ", "))
+	}
+	if s.Weight != nil {
+		parts = append(parts, "weight "+strconv.FormatFloat(*s.Weight, 'f', -1, 64))
+	}
+	if s.Lower != nil && *s.Lower {
+		parts = append(parts, "lower scores are better")
+	}
+	for _, kv := range [][2]string{{"format", s.Format}, {"rows", s.Rows}, {"model", s.Model}, {"score", s.Score}} {
+		if kv[1] != "" {
+			parts = append(parts, kv[0]+" "+kv[1])
+		}
+	}
+	if s.Enabled != nil && !*s.Enabled {
+		parts = append(parts, "off")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func sortedStrings[V any](m map[string]V) []string {
@@ -397,9 +426,9 @@ func packChanges(before, after config.PackContents) []string {
 		prev, had := before.Bench[id]
 		switch {
 		case !had:
-			out = append(out, "+ leaderboard "+id+": "+after.Bench[id].URL)
+			out = append(out, "+ leaderboard "+id+": "+benchSummary(after.Bench[id]))
 		case !reflect.DeepEqual(prev, after.Bench[id]):
-			out = append(out, "~ leaderboard "+id+": "+after.Bench[id].URL)
+			out = append(out, "~ leaderboard "+id+": "+benchSummary(after.Bench[id])+" (was: "+benchSummary(prev)+")")
 		}
 	}
 	for _, id := range sortedStrings(before.Bench) {

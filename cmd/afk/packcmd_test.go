@@ -25,7 +25,6 @@ func TestPackCommandWords(t *testing.T) {
 		"pack update acme -y":                   true,
 		"pack add https://github.com/acme/pack": true,
 		"pack add git@github.com:acme/pack.git -y": true,
-		"pack add /srv/acme --ref v1":              true,
 		"pack my bags for the trip":                false,
 		"pack add some sugar to the recipe":        false,
 		"pack show me how packing works":           false,
@@ -38,6 +37,11 @@ func TestPackCommandWords(t *testing.T) {
 		if got := isPackCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v, want %v", argv, got, want)
 		}
+	}
+	// A folder on this machine, as one argument (it may hold spaces).
+	dir := filepath.Join(t.TempDir(), "my packs", "acme")
+	if !isPackCommand([]string{"pack", "add", dir, "--ref", "v1"}) {
+		t.Errorf("pack add %s --ref v1 isn't the command", dir)
 	}
 }
 

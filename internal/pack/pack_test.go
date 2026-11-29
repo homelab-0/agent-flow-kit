@@ -180,7 +180,7 @@ func TestBadPackIsNotInstalled(t *testing.T) {
 }
 
 func TestCheckURL(t *testing.T) {
-	for _, ok := range []string{"https://github.com/acme/pack", "ssh://git@github.com/acme/pack.git", "git@github.com:acme/pack.git", "/srv/packs/acme", "github.com:acme/pack", "work-gh:acme/pack.git", "git@my_host:acme/pack", "https://git.example:8443/acme/pack"} {
+	for _, ok := range []string{"https://github.com/acme/pack", "ssh://git@github.com/acme/pack.git", "git@github.com:acme/pack.git", t.TempDir(), "github.com:acme/pack", "work-gh:acme/pack.git", "git@my_host:acme/pack", "https://git.example:8443/acme/pack"} {
 		if err := CheckURL(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
@@ -311,5 +311,60 @@ func TestABadLockLineIsNeverFetchedOrWalked(t *testing.T) {
 	}
 	if _, _, err := m.PlanUpdate(context.Background(), "acme"); err == nil {
 		t.Error("an update ran from a bad source")
+	}
+}
+
+// TestMain keeps your own git config out of these tests: the fixtures'
+// commits and AFK's clones both run with an empty global config and no
+// system config.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "afk-pack-gitconfig")
+	if err != nil {
+		panic(err)
+	}
+	empty := filepath.Join(dir, "gitconfig")
+	os.WriteFile(empty, nil, 0o644)
+	os.Setenv("GIT_CONFIG_GLOBAL", empty)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func TestAPackIsWrittenFromObjectsOnly(t *testing.T) {
+	needGit(t)
+	src := repo(t, map[string]string{config.PackFile: "name = \"acme\"\n", "docs/readme.md": "hi\n"})
+	m := manager(t)
+	p, err := m.PlanAdd(context.Background(), src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Discard()
+	if b, err := os.ReadFile(filepath.Join(p.stage, "docs", "readme.md")); err != nil || string(b) != "hi\n" {
+		t.Errorf("written: %q %v", b, err)
+	}
+
+	// A symbolic link in the tree makes the pack one AFK won't take.
+	if err := os.Symlink("/etc/passwd", filepath.Join(src, "rules.toml")); err != nil {
+		t.Skip("no symlinks here")
+	}
+	gitIn(t, src, "add", "-A")
+	gitIn(t, src, "commit", "-q", "-m", "link")
+	m2 := manager(t)
+	if _, err := m2.PlanAdd(context.Background(), src, ""); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("a pack with a link: %v", err)
+	}
+}
+
+func TestCheckPackPath(t *testing.T) {
+	for _, bad := range []string{"../x", "a/../../x", ".git/config", "a/.GIT/hooks/x", "/etc/x", `a\b`, "git~1/x", ".git./x", ""} {
+		if checkPackPath(bad) == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	for _, ok := range []string{"rules.toml", "docs/a b/README.md", ".github/workflows/ci.yml", ".gitignore"} {
+		if err := checkPackPath(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
 	}
 }

@@ -785,6 +785,15 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 			p.refresh = in.Version
 		}
 	}
+	if !p.drop && !p.forget && p.record == nil && p.refresh != "" {
+		// A refresh that finds nothing to change needn't take the lock
+		// (afk.lock's folder may not be writable).
+		if lock, err := config.ReadLock(o.lock); err == nil {
+			if e := lockEntry(lock, p.Harness); e == nil || npmPackageOf(e.Source) != "" || e.Version == p.refresh {
+				p.refresh = ""
+			}
+		}
+	}
 	if p.record != nil || p.drop || p.forget || p.refresh != "" {
 		// Under afk.lock's lock: afk pack writes the same file.
 		err := config.EditLock(o.lock, func(lock *config.Lock) error {

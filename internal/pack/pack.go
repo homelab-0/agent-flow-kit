@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ type Plan struct {
 	// Files lists the files the pack holds, outside .git.
 	Files []string
 	stage string
+	// oldSource and oldIntegrity are the afk.lock line an update started
+	// from; Apply refuses it if the line is no longer that.
+	oldSource, oldIntegrity string
 }
 
 // SameContent reports whether an update changes nothing.
@@ -83,9 +87,9 @@ func CheckURL(u string) error {
 			return fmt.Errorf("%q is not a pack url", u)
 		case pu.Scheme == "https" && pu.User != nil, pu.Scheme == "ssh" && func() bool { _, has := pu.User.Password(); return has }():
 			// afk.lock keeps the url; a token in it would be kept too.
-			return fmt.Errorf("%s: leave the user name and token out of the url; git's own credential helper or ssh key signs in", pu.Redacted())
+			return fmt.Errorf("%s://%s/…: leave the user name and token out of the url; git's own credential helper or ssh key signs in", pu.Scheme, pu.Hostname())
 		case pu.RawQuery != "" || pu.Fragment != "" || strings.Contains(u, "?") || strings.Contains(u, "#"):
-			return fmt.Errorf("%s: a pack url has no ?query or #fragment (afk.lock keeps the url, and a token there would be kept too)", pu.Redacted())
+			return fmt.Errorf("%s://%s/…: a pack url has no ?query or #fragment (afk.lock keeps the url, and a token there would be kept too)", pu.Scheme, pu.Hostname())
 		}
 		return nil
 	case strings.Contains(u, "::"):
@@ -138,6 +142,11 @@ func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
 	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1")
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		// ssh asks for a passphrase on the terminal unless told not to;
+		// an agent or a key without one still works.
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
 	cmd.Stdin = nil
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -163,7 +172,7 @@ func cleanEnv() []string {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
 		case "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY",
-			"GIT_PROXY_COMMAND", "GIT_CONFIG_GLOBAL":
+			"GIT_PROXY_COMMAND", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM":
 			// How you reach a host: your ssh key or wrapper, your CA.
 		default:
 			if strings.HasPrefix(k, "GIT_") || k == "LC_ALL" || k == "LANGUAGE" {
@@ -175,8 +184,12 @@ func cleanEnv() []string {
 	return env
 }
 
-// fetch clones url into a new folder under m.Dir and checks out ref (the
-// default branch when ref is ""). It returns the folder and the commit.
+// fetch clones url into a new folder under m.Dir without checking any
+// files out, picks the commit (ref, or the default branch when ref is ""),
+// and writes that commit's files itself, from git's objects. git never
+// checks a pack out, so no filter or attribute in the pack (or in your git
+// config) runs on its files, and the pack's size and names are checked
+// before anything is written. It returns the folder and the commit.
 func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, error) {
 	if err := CheckURL(url); err != nil {
 		return "", "", err
@@ -189,26 +202,125 @@ func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, e
 	}
 	m.sweep()
 	stage := filepath.Join(m.Dir, ".stage-"+randHex())
-	if _, err := m.git(ctx, m.Dir, "clone", "--quiet", "--no-recurse-submodules", "--", url, stage); err != nil {
+	fail := func(err error) (string, string, error) {
 		os.RemoveAll(stage)
 		return "", "", err
 	}
-	if ref != "" {
-		target := ref
-		if _, err := m.git(ctx, stage, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+ref+"^{commit}"); err == nil {
-			target = "refs/remotes/origin/" + ref
-		}
-		if _, err := m.git(ctx, stage, "-c", "advice.detachedHead=false", "checkout", "--quiet", "--detach", target+"^{commit}", "--"); err != nil {
-			os.RemoveAll(stage)
-			return "", "", fmt.Errorf("%s has no branch, tag or commit %q", url, ref)
+	if _, err := m.git(ctx, m.Dir, "clone", "--quiet", "--no-checkout", "--no-recurse-submodules", "--", url, stage); err != nil {
+		return fail(err)
+	}
+	commit := ""
+	for _, try := range refCandidates(ref) {
+		if out, err := m.git(ctx, stage, "rev-parse", "--verify", "--quiet", "--end-of-options", try+"^{commit}"); err == nil {
+			commit = strings.TrimSpace(out)
+			break
 		}
 	}
-	commit, err := m.git(ctx, stage, "rev-parse", "HEAD")
+	if !commitRE.MatchString(commit) {
+		if ref == "" {
+			return fail(fmt.Errorf("%s has no default branch to install", url))
+		}
+		return fail(fmt.Errorf("%s has no branch, tag or commit %q", url, ref))
+	}
+	if err := m.materialize(ctx, stage, commit); err != nil {
+		return fail(err)
+	}
+	return stage, commit, nil
+}
+
+// refCandidates are what ref may name, in the order git would take them:
+// a branch of the remote, then a tag or a commit.
+func refCandidates(ref string) []string {
+	if ref == "" {
+		return []string{"HEAD"}
+	}
+	return []string{"refs/remotes/origin/" + ref, "refs/tags/" + ref, ref}
+}
+
+// materialize writes commit's files into dir. Only regular files: a
+// symbolic link or a submodule makes the pack one AFK won't take, and so
+// do too many files, too many bytes, or a path that isn't plain, local
+// and outside .git.
+func (m *Manager) materialize(ctx context.Context, dir, commit string) error {
+	out, err := m.git(ctx, dir, "ls-tree", "-r", "-l", "-z", "--full-tree", "--end-of-options", commit)
 	if err != nil {
-		os.RemoveAll(stage)
-		return "", "", err
+		return err
 	}
-	return stage, strings.TrimSpace(commit), nil
+	type blob struct{ sha, path string }
+	var blobs []blob
+	var total int64
+	for _, rec := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+		if rec == "" {
+			continue
+		}
+		meta, path, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 4 {
+			return fmt.Errorf("git ls-tree printed %q", meta)
+		}
+		mode, kind, sha, size := f[0], f[1], f[2], f[3]
+		if err := checkPackPath(path); err != nil {
+			return err
+		}
+		switch {
+		case kind == "commit":
+			return fmt.Errorf("the pack has a submodule (%s); a pack's files are its own", path)
+		case mode == "120000":
+			return fmt.Errorf("the pack has a symbolic link (%s); AFK takes regular files only", path)
+		case kind != "blob" || (mode != "100644" && mode != "100755"):
+			return fmt.Errorf("the pack has %s, which is not a regular file", path)
+		}
+		n, err := strconv.ParseInt(size, 10, 64)
+		if err != nil {
+			return fmt.Errorf("git ls-tree printed size %q", size)
+		}
+		if total += n; total > config.MaxPackBytes {
+			return fmt.Errorf("the pack is larger than %d MB outside .git; a pack holds data AFK reads, not assets", config.MaxPackBytes>>20)
+		}
+		blobs = append(blobs, blob{sha, path})
+		if len(blobs) > config.MaxPackFiles {
+			return fmt.Errorf("the pack has more than %d files outside .git", config.MaxPackFiles)
+		}
+	}
+	for _, b := range blobs {
+		body, err := m.git(ctx, dir, "cat-file", "blob", b.sha)
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(dir, filepath.FromSlash(b.path))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return err
+		}
+		// O_EXCL: AFK creates every folder and file here itself and never
+		// a link, so nothing can point a write elsewhere.
+		f, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		_, err = f.WriteString(body)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPackPath refuses a path in a pack's tree that could write outside
+// the pack or into its .git: git doesn't check a fetched tree's names
+// unless fsck is on.
+func checkPackPath(p string) error {
+	bad := p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") || !filepath.IsLocal(filepath.FromSlash(p))
+	for _, seg := range strings.Split(p, "/") {
+		low := strings.ToLower(strings.TrimRight(seg, ". "))
+		bad = bad || seg == "" || seg == "." || seg == ".." || low == ".git" || strings.HasPrefix(low, "git~")
+	}
+	if bad || len(p) > 4096 {
+		return fmt.Errorf("the pack has a file AFK won't write: %q", p)
+	}
+	return nil
 }
 
 // sweep removes what an add or update that never finished left in the
@@ -372,7 +484,7 @@ func (m *Manager) PlanUpdate(ctx context.Context, name string) (*Plan, Installed
 	if err != nil {
 		return nil, in, err
 	}
-	p := &Plan{URL: in.URL, Ref: ref, Commit: commit, Old: in.Commit, stage: stage}
+	p := &Plan{URL: in.URL, Ref: ref, Commit: commit, Old: in.Commit, stage: stage, oldSource: in.Source, oldIntegrity: in.Integrity}
 	if err := p.read(); err != nil {
 		p.Discard()
 		return nil, in, err
@@ -433,12 +545,28 @@ func (m *Manager) Apply(p *Plan) error {
 			return fmt.Errorf("a pack called %s was installed meanwhile; nothing was changed", name)
 		case p.Old != "" && cur == nil:
 			return fmt.Errorf("the pack %s was removed meanwhile; nothing was changed", name)
-		case p.Old != "":
-			if _, c, _ := ParseSource(cur.Source); c != p.Old {
-				return fmt.Errorf("the pack %s changed meanwhile; nothing was changed. Check for an update again", name)
-			}
+		case p.Old != "" && (cur.Source != p.oldSource || cur.Integrity != p.oldIntegrity || cur.Version != p.Ref):
+			return fmt.Errorf("the pack %s changed meanwhile; nothing was changed. Check for an update again", name)
 		}
 		dest := filepath.Join(m.Dir, name)
+		// restore puts the replaced folder back after a failed install. If
+		// even that fails, the folder is kept where it is, under a name
+		// the sweep leaves alone, and the error says where.
+		restore := func(cause error) error {
+			if old == "" {
+				return cause
+			}
+			if rerr := os.Rename(old, dest); rerr != nil {
+				keep := filepath.Join(m.Dir, ".keep-"+name+"-"+randHex())
+				if os.Rename(old, keep) != nil {
+					keep = old
+				}
+				old = ""
+				return fmt.Errorf("%v; and the pack's earlier folder couldn't be put back (%v): it is kept at %s", cause, rerr, keep)
+			}
+			old = ""
+			return cause
+		}
 		if _, err := os.Lstat(dest); err == nil {
 			old = filepath.Join(m.Dir, ".old-"+name+"-"+randHex())
 			if err := os.Rename(dest, old); err != nil {
@@ -446,10 +574,7 @@ func (m *Manager) Apply(p *Plan) error {
 			}
 		}
 		if err := os.Rename(p.stage, dest); err != nil {
-			if old != "" {
-				os.Rename(old, dest)
-			}
-			return err
+			return restore(err)
 		}
 		p.stage = ""
 		l.Put(config.Install{Name: name, Kind: "pack", Version: p.Ref, Source: "git:" + p.URL + "@" + p.Commit,
@@ -458,11 +583,7 @@ func (m *Manager) Apply(p *Plan) error {
 			// Put the folder back as it was, so afk.lock and it agree.
 			// The lock is still held: dest is this install's.
 			os.RemoveAll(dest)
-			if old != "" {
-				os.Rename(old, dest)
-				old = ""
-			}
-			return err
+			return restore(err)
 		}
 		return nil
 	})
@@ -476,9 +597,21 @@ func (m *Manager) Apply(p *Plan) error {
 }
 
 // Remove takes a pack out: its line in afk.lock and its folder.
+//
+// A line of afk.lock whose name isn't a pack's (afk pack list shows it
+// quoted) is removed by that quoted name; no folder is touched for it.
 func (m *Manager) Remove(name string) error {
 	if !config.PackNameRE.MatchString(name) {
-		return fmt.Errorf("%q is not a pack name", name)
+		raw, err := strconv.Unquote(name)
+		if err != nil {
+			return fmt.Errorf("%q is not a pack name", name)
+		}
+		return config.EditLock(m.Lock, func(l *config.Lock) error {
+			if !l.Remove("pack", raw) {
+				return fmt.Errorf("afk.lock has no pack line called %s", name)
+			}
+			return nil
+		})
 	}
 	return config.HoldLock(m.Lock, func() error {
 		l, err := config.ReadLock(m.Lock)

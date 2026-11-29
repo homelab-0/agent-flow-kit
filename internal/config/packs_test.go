@@ -175,13 +175,15 @@ func TestBenchSourcesNamesAPackLeaderboard(t *testing.T) {
 }
 
 func TestPacksDir(t *testing.T) {
-	if got := PacksDir("/h", nil); got != "/h/.local/share/afk/packs" {
+	home, data := t.TempDir(), t.TempDir()
+	def := filepath.Join(home, ".local", "share", "afk", "packs")
+	if got := PacksDir(home, nil); got != def {
 		t.Error(got)
 	}
-	if got := PacksDir("/h", func(string) string { return "/x/data" }); got != "/x/data/afk/packs" {
+	if got := PacksDir(home, func(string) string { return data }); got != filepath.Join(data, "afk", "packs") {
 		t.Error(got)
 	}
-	if got := PacksDir("/h", func(string) string { return "relative" }); got != "/h/.local/share/afk/packs" {
+	if got := PacksDir(home, func(string) string { return "relative" }); got != def {
 		t.Error(got)
 	}
 }
@@ -192,12 +194,13 @@ func TestAProjectRuleDoesNotSwitchOffAPacksRule(t *testing.T) {
 	f.repoConfig(t, `{"route":{"rules":[{"name":"client code stays on paid plans","task":["review"]}]}}`)
 	installPack(t, f, "acme", map[string]string{PackFile: `name = "acme"`, "rules.toml": packRules})
 	s := resolve(t, f)
-	found := false
+	pack, project := false, false
 	for _, r := range s.Rules {
-		found = found || (r.Pack == "acme" && r.Name == "client code stays on paid plans")
+		pack = pack || (r.Pack == "acme" && r.Name == "client code stays on paid plans")
+		project = project || (r.Project && r.Name == "client code stays on paid plans")
 	}
-	if !found {
-		t.Errorf("the project's rule of the same name dropped the pack's: %+v", s.Rules)
+	if !pack || !project {
+		t.Errorf("want both the project's rule and the pack's (pack %v, project %v): %+v", pack, project, s.Rules)
 	}
 }
 
@@ -210,6 +213,12 @@ func TestPackTextIsPlain(t *testing.T) {
 	}
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
+			if _, odd := files["\x1b[2Kx"]; odd {
+				probe := filepath.Join(t.TempDir(), "\x1b[2Kx")
+				if err := os.WriteFile(probe, nil, 0o644); err != nil {
+					t.Skip("this filesystem can't hold such a name:", err)
+				}
+			}
 			f := newEnv(t)
 			installPack(t, f, "acme", files)
 			s := resolve(t, f)

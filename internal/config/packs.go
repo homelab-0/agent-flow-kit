@@ -240,7 +240,10 @@ func PackHash(dir string) (string, []string, error) {
 				return err
 			}
 			fh := sha256.New()
-			n, err := io.Copy(fh, f)
+			n, err := io.CopyN(fh, f, MaxPackBytes-size+1)
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
 			f.Close()
 			if err != nil {
 				return err

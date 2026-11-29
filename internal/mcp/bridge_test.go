@@ -475,15 +475,23 @@ func TestBridgeStopsWithItsContext(t *testing.T) {
 	say(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	out.wait(t, `"id":1`)
 	cancel()
-	// The cancelled read notes its failure (a .failed file beside the
-	// lock) just after it returns. Wait for that, or the note can land
-	// while the temp folder is being removed.
+	// The cancelled read notes its failure and lets its lock go just after
+	// Run returns. Wait until the lock can be taken, which is after both,
+	// or the temp folder can be written to while it is removed.
 	defer func() {
-		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-			if noted, _ := filepath.Glob(filepath.Join(lockDir, "*.failed")); len(noted) > 0 {
-				time.Sleep(20 * time.Millisecond) // and closes its lock
-				return
+		ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		for ctx.Err() == nil {
+			entries, _ := os.ReadDir(lockDir)
+			for _, e := range entries {
+				if name, ok := strings.CutSuffix(strings.TrimSuffix(e.Name(), ".d"), ".lock"); ok {
+					if release, err := readLock(ctx, filepath.Join(lockDir, name+".lock")); err == nil {
+						release()
+						return
+					}
+				}
 			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}()
 	select {
