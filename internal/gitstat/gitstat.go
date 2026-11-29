@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // maxHashed caps how many already-dirty files are fingerprinted up front.
@@ -107,26 +108,103 @@ func (s Snapshot) ChangedFiles() (files []string, ok bool) {
 }
 
 // Diff is git's diff of files against the snapshot's commit, as text, cut
-// at max bytes (cut reports that). Untracked files are not in it; with no
-// commit to compare to there is no diff.
+// at max bytes (cut reports that). A new file is shown whole, as added.
+// With no commit to compare to, only new files are shown. File names are
+// taken literally, never as patterns.
 func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
-	if !s.ok || s.Head == "" || len(files) == 0 {
+	if !s.ok || len(files) == 0 {
 		return "", false
 	}
 	c, cancel := ctx()
 	defer cancel()
-	out, err := git(c, s.Dir, append([]string{"diff", "--no-color", "--no-ext-diff", s.Head, "--"}, files...)...)
-	if err != nil {
-		return "", false
-	}
-	if len(out) > max {
-		out = out[:max]
-		if i := strings.LastIndexByte(out, '\n'); i > 0 {
-			out = out[:i+1]
+	untracked := map[string]bool{}
+	for _, part := range chunks(files, 200) {
+		out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--"}, part...)...)
+		if err != nil {
+			return "", false
 		}
-		return out, true
+		for _, p := range splitZ(out) {
+			untracked[p] = true
+		}
 	}
-	return out, false
+	var b strings.Builder
+	add := func(text string) bool {
+		if b.Len()+len(text) > max {
+			b.WriteString(cutAt(text, max-b.Len()))
+			return false
+		}
+		b.WriteString(text)
+		return true
+	}
+	var tracked []string
+	for _, f := range files {
+		if !untracked[f] {
+			tracked = append(tracked, f)
+		}
+	}
+	if s.Head != "" {
+		for _, part := range chunks(tracked, 200) {
+			out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", s.Head, "--"}, part...)...)
+			if err != nil {
+				return "", false
+			}
+			if !add(out) {
+				return b.String(), true
+			}
+		}
+	}
+	for _, f := range files {
+		if !untracked[f] {
+			continue
+		}
+		// git diff --no-index exits 1 when the files differ.
+		out, _ := git(c, s.Dir, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", os.DevNull, f)
+		if !add(out) {
+			return b.String(), true
+		}
+	}
+	return b.String(), false
+}
+
+// cutAt is s cut to at most n bytes, at the end of a line when there is
+// one, and never inside a UTF-8 character.
+func cutAt(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		return s[:i+1]
+	}
+	return TrimPartialRune(s)
+}
+
+// TrimPartialRune drops a UTF-8 character cut short at the end of s.
+func TrimPartialRune(s string) string {
+	for i := len(s) - 1; i >= 0 && i >= len(s)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(s[i]) {
+			if !utf8.FullRuneInString(s[i:]) {
+				return s[:i]
+			}
+			break
+		}
+	}
+	return s
+}
+
+func chunks(xs []string, n int) [][]string {
+	var out [][]string
+	for len(xs) > n {
+		out = append(out, xs[:n])
+		xs = xs[n:]
+	}
+	if len(xs) > 0 {
+		out = append(out, xs)
+	}
+	return out
 }
 
 func (s Snapshot) since() (Change, map[string]bool) {

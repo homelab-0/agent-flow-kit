@@ -137,6 +137,9 @@ type Decision struct {
 	// first.
 	Switch        string
 	SwitchSummary bool
+	// DropHandoff: a waiting handoff note was dropped (/switch back to
+	// the conversation's own CLI).
+	DropHandoff bool
 	// Exit is set with Cancelled when the person asked to leave AFK (from
 	// the composer or a tab), not just to drop one prompt's card.
 	Exit bool
@@ -195,6 +198,7 @@ type Model struct {
 	// switchTo is set by /switch: the composer ends with Decision.Switch.
 	switchTo      string
 	switchSummary bool
+	dropHandoff   bool
 	// fresh is set by /new: the conversation the composer opened with is
 	// over.
 	fresh  bool
@@ -398,6 +402,7 @@ func (m *Model) finish(d Decision) tea.Cmd {
 	if d.Switch == "" {
 		d.Switch, d.SwitchSummary = m.switchTo, m.switchSummary
 	}
+	d.DropHandoff = m.dropHandoff
 	d.Reroute = m.opt.Conversation != nil && m.opt.Conversation.Reroute
 	m.dec = d
 	m.st = sDone

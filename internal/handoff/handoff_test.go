@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNoteText(t *testing.T) {
@@ -46,5 +47,30 @@ func TestWriteAndRead(t *testing.T) {
 	}
 	if d := Dir("/h", func(string) string { return "" }); d != "/h/.config/afk/state/handoff" {
 		t.Error(d)
+	}
+}
+
+// A long conversation still makes a note that can be sent: the oldest
+// answers are left out first.
+func TestALongNoteIsKeptUnderTheLimit(t *testing.T) {
+	var turns []Turn
+	for i := 0; i < 14; i++ {
+		turns = append(turns, Turn{Prompt: "and now the next step", Answer: strings.Repeat("answer line\n", 600)})
+	}
+	turns[13].Answer = "the last answer"
+	n := Note{From: "claude", To: "codex", Turns: turns, FilesKnown: true, Files: []string{"a.go"},
+		Diff: strings.Repeat("+x\n", MaxDiff/3), Summary: strings.Repeat("s", 20<<10)}
+	s := n.Text()
+	if len(s) > MaxNote || !strings.Contains(s, leftOut) || !strings.Contains(s, "the last answer") {
+		t.Errorf("%d bytes, left out: %v", len(s), strings.Contains(s, leftOut))
+	}
+	if !strings.HasPrefix(turns[0].Answer, "answer line") {
+		t.Error("the caller's turns were changed")
+	}
+}
+
+func TestClipKeepsCharactersWhole(t *testing.T) {
+	if got := clip(strings.Repeat("é", maxAnswer), maxAnswer+1); !utf8.ValidString(got) {
+		t.Errorf("invalid UTF-8 at the end: % x", got[len(got)-20:])
 	}
 }

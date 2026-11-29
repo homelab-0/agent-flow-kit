@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 )
 
 // Turn is one prompt of the conversation and the answer AFK showed.
@@ -39,15 +41,42 @@ type Note struct {
 	Summary string
 }
 
-// Limits on what goes in a note, so it fits in the next CLI's prompt.
+// Limits on what goes in a note. A CLI is sent its prompt as one
+// command-line argument, and Linux allows one of at most 128 KiB, so the
+// whole note is kept under MaxNote, with room left for the task.
 const (
-	MaxDiff   = 48 << 10
-	maxAnswer = 6 << 10
-	maxPrompt = 4 << 10
+	MaxNote    = 96 << 10
+	MaxDiff    = 48 << 10
+	maxAnswer  = 6 << 10
+	maxPrompt  = 4 << 10
+	maxSummary = 8 << 10
 )
 
-// Text is the note as the next CLI reads it.
+// leftOut stands in for an answer or prompt left out to fit.
+const leftOut = "(left out to keep the note short enough to send; AFK's run records have the run)"
+
+// Text is the note as the next CLI reads it, at most MaxNote bytes: when
+// it would be longer, the oldest answers are left out first, then the
+// oldest prompts, then the diff is cut.
 func (n Note) Text() string {
+	n.Turns = append([]Turn(nil), n.Turns...)
+	t := n.text()
+	for i := 0; len(t) > MaxNote && i < len(n.Turns); i++ {
+		n.Turns[i].Answer = leftOut
+		t = n.text()
+	}
+	for i := 0; len(t) > MaxNote && i < len(n.Turns); i++ {
+		n.Turns[i].Prompt = leftOut
+		t = n.text()
+	}
+	if over := len(t) - MaxNote; over > 0 && n.Diff != "" {
+		n.Diff, n.DiffCut = cutLine(n.Diff, len(n.Diff)-over-64), true
+		t = n.text()
+	}
+	return t
+}
+
+func (n Note) text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Handoff from %s\n\n", n.From)
 	fmt.Fprintf(&b, "You are taking over a conversation that began with %s. AFK wrote this note from the conversation's prompts, the answers shown, and the changes made in this folder. Read it, then carry on with the task at the end.\n\n", n.From)
@@ -55,7 +84,7 @@ func (n Note) Text() string {
 		fmt.Fprintf(&b, "Folder: %s\n\n", n.Dir)
 	}
 	if s := strings.TrimSpace(n.Summary); s != "" {
-		fmt.Fprintf(&b, "## Summary from %s\n\n%s\n\n", firstWord(n.From), s)
+		fmt.Fprintf(&b, "## Summary from %s\n\n%s\n\n", firstWord(n.From), clip(s, maxSummary))
 	}
 	b.WriteString("## Conversation so far\n\n")
 	if len(n.Turns) == 0 {
@@ -102,17 +131,30 @@ func firstWord(s string) string {
 	return s
 }
 
-// clip cuts s at max bytes on a line, and says so.
+// clip cuts s at max bytes, on a line when one ends in its second half,
+// and says so.
 func clip(s string, max int) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= max {
 		return s
 	}
+	return cutLine(s, max) + "\n\n(cut short)"
+}
+
+// cutLine is s cut to at most max bytes: at the end of a line in its
+// second half when there is one, and never inside a UTF-8 character.
+func cutLine(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	if len(s) <= max {
+		return s
+	}
 	cut := s[:max]
 	if i := strings.LastIndexByte(cut, '\n'); i > max/2 {
-		cut = cut[:i]
+		return cut[:i]
 	}
-	return cut + "\n\n(cut short)"
+	return gitstat.TrimPartialRune(cut)
 }
 
 // Dir is where notes are kept: afk/state/handoff under the config folder

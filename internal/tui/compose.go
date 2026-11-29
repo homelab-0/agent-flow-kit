@@ -291,6 +291,9 @@ func (m *Model) switchCmd(arg string) string {
 		return "no conversation to move: /harness <cli> sends the next task there"
 	case cli == "":
 		return "switch to which CLI? /switch <cli>, with --summary to ask " + cv.Harness + " for a summary first"
+	case cli == cv.Harness && m.opt.Handoff != nil:
+		m.opt.Handoff, m.dropHandoff = nil, true
+		return "handoff dropped: the conversation stays with " + cli
 	case cli == cv.Harness:
 		return "the conversation is already with " + cli
 	}

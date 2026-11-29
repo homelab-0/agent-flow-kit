@@ -45,7 +45,13 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 		note.Diff, note.DiffCut = conv.base.Diff(note.Files, handoff.MaxDiff)
 	}
 	text := note.Text()
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil && os.Getenv("XDG_CONFIG_HOME") == "" {
+		// Never a folder relative to here: the note would land in the
+		// repository.
+		lipgloss.Println(theme.WarnText("the handoff note was not written: no home folder to keep it in (" + err.Error() + ")"))
+		return nil, "the conversation stays with " + conv.route.Harness
+	}
 	dir := handoff.Dir(home, os.Getenv)
 	id := time.Now().UTC().Format("20060102T150405Z") + "-" + conv.route.Harness + "-to-" + to
 	path, err := handoff.Write(dir, id, text)
@@ -65,7 +71,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 // more turn on its session. "" when it gave none; the note is made
 // without it.
 func (h *here) summary(dec tui.Decision, conv *conversation) string {
-	lipgloss.Println(h.theme.NoteText("asking " + conv.route.Harness + " for a summary first (one more turn there; ctrl+c skips it)"))
+	lipgloss.Println(h.theme.NoteText("asking " + conv.route.Harness + " for a summary first (one more turn there, billed as the conversation is; ctrl+c skips it)"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
@@ -75,7 +81,10 @@ func (h *here) summary(dec tui.Decision, conv *conversation) string {
 		Prompt:   summaryPrompt,
 		Pass:     h.pass,
 		Continue: &core.Conversation{Route: conv.route, Session: conv.session},
-	}, nil)
+	}, func(line string) {
+		// What the turn costs, if not the plan, is said before it runs.
+		lipgloss.Println(h.theme.NoteText(strings.TrimPrefix(line, "afk: ")))
+	})
 	switch {
 	case err != nil:
 		lipgloss.Println(h.theme.WarnText("no summary: " + strings.TrimSpace(err.Error()) + "; the note is made without one"))
@@ -131,4 +140,20 @@ func cutLine(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
+}
+
+// switchPins moves the pins in f for a conversation that /switch is
+// taking to the CLI to: a pin to another CLI, or a model alone, would take
+// the next task away from the conversation the note starts. It returns
+// what the notice adds about it.
+func switchPins(f *engine.RouteFlags, to string) string {
+	switch {
+	case f.Harness != "" && f.Harness != to:
+		f.Harness, f.Model = to, ""
+		return "; your /harness pin moves to " + to
+	case f.Harness == "" && f.Model != "":
+		f.Model = ""
+		return "; your /model pin is lifted"
+	}
+	return ""
 }

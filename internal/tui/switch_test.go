@@ -50,3 +50,17 @@ func TestAWaitingHandoffIsShownAndNewDropsIt(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 }
+
+// /switch back to the conversation's own CLI drops a waiting note.
+func TestSwitchBackDropsTheNote(t *testing.T) {
+	m := followModel(t, &Conversation{Harness: "claude", Label: "claude / opus", Turn: 3})
+	m.opt.Handoff = &Handoff{To: "codex", Path: "/tmp/note.md"}
+	send(m, "/switch claude")
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "handoff dropped: the conversation stays with claude") || m.opt.Handoff != nil {
+		t.Errorf("%s", s)
+	}
+	send(m, "go on")
+	if d := m.Decision(); !d.DropHandoff || d.Switch != "" || !d.RunHere {
+		t.Errorf("%+v", d)
+	}
+}

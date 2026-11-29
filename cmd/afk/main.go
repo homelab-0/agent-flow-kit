@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,6 +161,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		} else {
 			conv, reroute = nil, false
 		}
+		typed := opt.Draft // what the composer opens with: a failed task, say
 		model := tui.New(eng, opt)
 		p := tea.NewProgram(tui.WithKittyLogos(tui.WithOverlay(model, overlay), logos), tea.WithFPS(opt.FPS))
 		_, err := p.Run()
@@ -180,14 +182,20 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		if dec.Fresh {
 			conv, pend = nil, nil
 		}
+		if dec.DropHandoff {
+			pend = nil
+		}
 		if dec.Switch != "" && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
-			if h, note := runner.switchTo(dec, conv); h != nil {
-				conv, pend = nil, h
-				next = note
-			} else {
-				next = note
+			// The conversation is kept until the next task takes the
+			// note: if that fails, /switch can pick another CLI, or the
+			// conversation can go on where it was.
+			h, note := runner.switchTo(dec, conv)
+			if h != nil {
+				pend = h
+				note += switchPins(&dec.Flags, h.To)
 			}
+			next = note
 			opt.Header = nil
 		}
 		reroute = conv != nil && dec.Reroute
@@ -231,6 +239,10 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		opt.Draft, opt.Notice = draft, next
 		if dec.Cancelled {
 			opt.Draft = dec.Prompt
+		}
+		if dec.Switch != "" {
+			// The task that failed before /switch stays in the input.
+			opt.Draft = typed
 		}
 	}
 }
@@ -417,7 +429,8 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if flags.Harness != h.handoff.To {
 			flags.Harness, flags.Model = h.handoff.To, ""
 		}
-		prompt, notePath, follow, conv = handoff.Prompt(text, dec.Prompt), h.handoff.Path, nil, nil
+		// conv stays: a turn that fails leaves it as it was.
+		prompt, notePath, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, nil
 	}
 	var res oneshot.Result
 	var runErr error
@@ -483,6 +496,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText(note))
 			return nil, conv, dec.Prompt
 		}
+		if notePath != "" {
+			lipgloss.Println(theme.NoteText("the handoff note is kept and the task is back in the input: /switch picks another CLI, or /new drops the note"))
+			return nil, conv, dec.Prompt
+		}
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
@@ -517,15 +534,24 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if unchecked {
 		next = nil
 	}
-	if notePath != "" && (res.OK || next != nil) {
+	if notePath != "" && (res.OK || (next != nil && next != conv)) {
 		h.handoff = nil // the note was taken; a turn that failed keeps it for the next try
 	}
 	if next != nil && next != conv && (conv == nil || next.first != conv.first) {
-		// A new conversation: the repository as it was when it began.
+		// A new conversation: the repository as it was when it began. One
+		// a note started carries on the one the note was from, so a
+		// second /switch hands over all of it.
 		next.base, next.log = snap, nil
+		if notePath != "" && conv != nil {
+			next.base, next.log = conv.base, slices.Clone(conv.log)
+		}
 	}
-	if next != nil && res.OK {
-		next.log = append(next.log[:len(next.log):len(next.log)], handoff.Turn{Prompt: dec.Prompt, Answer: tui.CleanOutput(res.Output)})
+	switch {
+	case next != nil && res.OK:
+		next.log = append(slices.Clip(next.log), handoff.Turn{Prompt: dec.Prompt, Answer: tui.CleanOutput(res.Output)})
+	case next != nil && stopped:
+		part := strings.TrimSpace(tui.CleanOutput(log.Text()))
+		next.log = append(slices.Clip(next.log), handoff.Turn{Prompt: dec.Prompt, Answer: strings.TrimSpace(part + "\n\n(stopped before it finished)")})
 	}
 	steps := func() {
 		if st := theme.StepsText(log, stepsShown, width); st != "" {
@@ -573,6 +599,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			if offer := h.switchOffer(dec.Flags.Repo, follow, res.Error); offer != "" {
 				lipgloss.Println(theme.NoteText(offer))
 			}
+			draft = dec.Prompt
+		} else if notePath != "" {
+			lipgloss.Println(theme.NoteText("the handoff note is kept for the next try: send the task again, /switch to pick another CLI, or /new to drop the note"))
 			draft = dec.Prompt
 		}
 	}

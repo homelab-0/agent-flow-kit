@@ -80,7 +80,7 @@ Shipped from this section: the [install script](getting-started/install.md#with-
 
 ## The conversation that survives a limit
 
-Shipped: `/switch` with a handoff note, described in [moving a conversation to another CLI](guides/route-card.md#moving-a-conversation-to-another-cli). Not yet: AFK asking, on a limit, whether to switch there and then (today it names the CLIs `/switch` can take the conversation to, and the prompt goes back in the input), and a check with real CLIs.
+Shipped: `/switch` with a handoff note, described in [moving a conversation to another CLI](guides/route-card.md#moving-a-conversation-to-another-cli). Not yet: AFK asking, on a limit, whether to switch there and then (today it names the CLIs `/switch` can take the conversation to, and the prompt goes back in the input), and a check with real CLIs. Notes are kept in `~/.config/afk/state/handoff/`, beside the run records, not in `~/.local/state` as first planned.
 
 ---
 

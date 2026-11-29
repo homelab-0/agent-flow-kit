@@ -132,3 +132,73 @@ func TestALimitInAFollowUpOffersTheSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchMovesThePins(t *testing.T) {
+	f := engine.RouteFlags{Harness: "claude", Model: "opus", Effort: "high"}
+	if n := switchPins(&f, "codex"); f.Harness != "codex" || f.Model != "" || f.Effort != "high" || !strings.Contains(n, "moves to codex") {
+		t.Errorf("%+v %q", f, n)
+	}
+	f = engine.RouteFlags{Model: "opus"}
+	if n := switchPins(&f, "codex"); f.Model != "" || !strings.Contains(n, "lifted") {
+		t.Errorf("%+v %q", f, n)
+	}
+	f = engine.RouteFlags{Harness: "codex", Model: "gpt-6.1-sol"}
+	if n := switchPins(&f, "codex"); f.Model != "gpt-6.1-sol" || n != "" {
+		t.Errorf("%+v %q", f, n)
+	}
+}
+
+// The turn after a handoff carries on the new conversation, and a second
+// /switch hands over all of it, the first CLI's turns included.
+func TestASecondSwitchHandsOverEverything(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.installed["grok"] = true
+	conv := h.began(t, "claude")
+	hd, _, _ := h.switchNow(t, "codex", conv)
+	h.handoff = hd
+	_, next, _, out := h.send(t, "finish it", engine.RouteFlags{}, conv)
+	if next == nil || next.route.Harness != "codex" || len(next.log) != 2 {
+		t.Fatalf("handoff turn: %+v\n%s", next, out)
+	}
+	_, next2, _, out := h.send(t, "and the tests", engine.RouteFlags{}, next)
+	if filepath.Base(stubs.last()[0]) != "codex" || next2 == nil || next2.first != next.first {
+		t.Fatalf("the turn after: %+v\n%s", next2, out)
+	}
+	_, _, out = h.switchNow(t, "grok", next2)
+	for _, want := range []string{"add a flag", "finish it", "and the tests"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the second note lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A handoff turn that fails, or that can't be routed, keeps the note, the
+// conversation it came from, and the task.
+func TestAFailedHandoffTurnKeepsEverything(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	conv := h.began(t, "claude")
+	hd, _, _ := h.switchNow(t, "codex", conv)
+	h.handoff = hd
+	stubs.answer = func(string, []string) (string, int) { return "", 1 }
+	_, next, draft, out := h.send(t, "finish it", engine.RouteFlags{}, conv)
+	if next != conv || h.handoff == nil || draft != "finish it" {
+		t.Errorf("failed: conv %+v, handoff %+v, draft %q\n%s", next, h.handoff, draft, out)
+	}
+	// Codex is gone: nothing can be routed there.
+	delete(stubs.installed, "codex")
+	_, next, draft, out = h.send(t, "finish it", engine.RouteFlags{}, conv)
+	if next != conv || h.handoff == nil || draft != "finish it" || !strings.Contains(out, "the handoff note is kept") {
+		t.Errorf("unroutable: conv %+v, handoff %+v, draft %q\n%s", next, h.handoff, draft, out)
+	}
+}
+
+// A stopped turn is part of the conversation, so it is in the note too.
+func TestAStoppedTurnIsInTheNote(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	conv := h.began(t, "claude")
+	stubs.stop = func(string, []string) bool { return true }
+	_, next, _, out := h.send(t, "the long part", engine.RouteFlags{}, conv)
+	if next == nil || len(next.log) != 2 || next.log[1].Prompt != "the long part" || !strings.Contains(next.log[1].Answer, "(stopped before it finished)") {
+		t.Fatalf("%+v\n%s", next, out)
+	}
+}
