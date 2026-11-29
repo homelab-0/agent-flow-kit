@@ -286,7 +286,9 @@ func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string
 		return out, nil
 	}
 	return out, func() {
-		_ = alerts.Mark(path, alerts.ChannelTUI, fresh, now)
+		// At the time the line is drawn, not the time it was asked for:
+		// a window that ended in between leaves nothing to write.
+		_ = alerts.Mark(path, alerts.ChannelTUI, fresh, c.Now())
 		if trouble != "" {
 			alerts.NotifierTold(path, trouble)
 		}

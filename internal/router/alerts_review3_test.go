@@ -173,3 +173,57 @@ func TestAnAccountReportNamesWindowsAsARunDoes(t *testing.T) {
 		}
 	}
 }
+
+// When the fullest limit has reset, the fuller of the two named figures
+// stands in, whichever it is.
+func TestTheFullerNamedFigureStandsIn(t *testing.T) {
+	obs := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		five, week float64
+		window     string
+		used       float64
+	}{{30, 70, "weekly", 70}, {70, 30, "5h", 70}} {
+		path := filepath.Join(t.TempDir(), "plan-usage.json")
+		five, week := c.five, c.week
+		u := PlanUsage{UsedPct: 90, Window: "", FiveHourPct: &five, SevenDayPct: &week, Observed: obs.Unix(), Source: "claude_rate_limit_event",
+			ResetsAt: obs.Add(time.Hour).Unix(), FiveHourResetsAt: obs.Add(3 * time.Hour).Unix(), SevenDayResetsAt: obs.Add(100 * time.Hour).Unix()}
+		if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+			t.Fatal(err)
+		}
+		q, ok := readPlanUsage(path, "anthropic-max", obs.Add(2*time.Hour))
+		if !ok || !q.StandIn || q.Window != c.window || q.UsedPct != c.used {
+			t.Errorf("5-hour %v%%, weekly %v%%: %v %+v, want the %s figure", c.five, c.week, ok, q, c.window)
+		}
+	}
+}
+
+// The fullest window is the 5-hour one and it has reset, by the main
+// figure's reset alone: the reading gave the 5-hour figure no reset of
+// its own. That figure is gone with the window.
+func TestTheWindowThatResetKeepsNoFigureOfItsOwn(t *testing.T) {
+	obs := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "plan-usage.json")
+	five, week := 92.0, 40.0
+	u := PlanUsage{UsedPct: 92, Window: "5h", FiveHourPct: &five, SevenDayPct: &week, Observed: obs.Unix(), Source: "claude_rate_limit_event",
+		ResetsAt: obs.Add(time.Hour).Unix(), SevenDayResetsAt: obs.Add(100 * time.Hour).Unix()}
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok := readPlanUsage(path, "anthropic-max", obs.Add(2*time.Hour))
+	if !ok || !q.StandIn || q.Window != "weekly" || q.UsedPct != 40 {
+		t.Fatalf("after the reset: %v %+v", ok, q)
+	}
+	if q.FiveHourPct != nil {
+		t.Errorf("the 5-hour window reset and still shows %v%%", *q.FiveHourPct)
+	}
+	// And the same for a weekly window that was the fullest.
+	u = PlanUsage{UsedPct: 92, Window: "weekly", FiveHourPct: &week, SevenDayPct: &five, Observed: obs.Unix(), Source: "claude_rate_limit_event",
+		ResetsAt: obs.Add(time.Hour).Unix(), FiveHourResetsAt: obs.Add(3 * time.Hour).Unix()}
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok = readPlanUsage(path, "anthropic-max", obs.Add(2*time.Hour))
+	if !ok || !q.StandIn || q.Window != "5h" || q.UsedPct != 40 || q.SevenDayPct != nil {
+		t.Errorf("a weekly window that reset: %v %+v", ok, q)
+	}
+}

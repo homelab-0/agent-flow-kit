@@ -476,8 +476,9 @@ func (m *Model) runUpdate(what string) tea.Cmd {
 func (t Theme) alertRows(a, indent string, w int) []line {
 	var out []line
 	lead := indent + "▲ "
-	for _, part := range wrap(a, max(w-ansi.StringWidth(lead), 20)) {
-		out = append(out, line{sg(t.Warn, lead+part)})
+	for _, part := range wrap(a, max(w-ansi.StringWidth(lead), 8)) {
+		// Never wider than the terminal, however narrow it is.
+		out = append(out, fitLine(line{sg(t.Warn, lead+part)}, w))
 		lead = indent + "  "
 	}
 	return out

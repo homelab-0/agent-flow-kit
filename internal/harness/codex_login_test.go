@@ -23,8 +23,8 @@ func codexStub(t *testing.T, script string) Env {
 }
 
 // Codex saying it is signed out is an answer, with no kind of sign-in in
-// it. A codex that can't be started, or a look that was called off, is
-// no answer.
+// it. A codex that can't be started, a look that was called off, and
+// words AFK doesn't know are no answer.
 func TestCodexLoginTellsAnAnswerFromNone(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -34,7 +34,9 @@ func TestCodexLoginTellsAnAnswerFromNone(t *testing.T) {
 		{"signed out", "#!/bin/sh\necho 'Not logged in'\nexit 1\n", "", true},
 		{"the plan", "#!/bin/sh\necho 'Logged in using ChatGPT'\n", "chatgpt", true},
 		{"a key", "#!/bin/sh\necho 'Logged in using an API key - sk-***'\n", "apikey", true},
-		{"words it doesn't know", "#!/bin/sh\necho 'status: fine'\n", "", true},
+		{"signed out, exit 0", "#!/bin/sh\necho 'Not logged in'\n", "", true},
+		{"words it doesn't know", "#!/bin/sh\necho 'status: fine'\n", "", false},
+		{"an error it doesn't know", "#!/bin/sh\necho \"error: unexpected argument 'status'\" >&2\nexit 2\n", "", false},
 		{"can't start", "#!/nonexistent/interpreter\n", "", false},
 	} {
 		mode, answered := CodexLogin(ctx, codexStub(t, c.script))

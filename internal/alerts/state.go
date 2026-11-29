@@ -244,6 +244,13 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			was.Also = nil
 			if was.covers(a) {
 				f.Threshold = max(f.Threshold, was.Threshold)
+				// A figure with no reset, read inside the span the
+				// record stands for: the span stays where it began.
+				if first, err := time.Parse(time.RFC3339, was.Read); err == nil && f.Read != "" && was.Resets == "" {
+					if l := engine.WindowLength(a.Window); l > 0 && !a.read.Before(first) && a.read.Sub(first) < l {
+						f.Read = was.Read
+					}
+				}
 			} else if was.running(now) {
 				// Another window under the same name, still running.
 				others = append([]fired{was}, others...)
@@ -380,6 +387,12 @@ func prune(st *state, res Result, now time.Time) bool {
 				}
 				if at, err := time.Parse(time.RFC3339, from); err != nil || now.Sub(at) >= keep {
 					drop = true
+					// A figure read inside that span is taken to be the
+					// same window's, so while it is the one raised the
+					// record holds: the alert was already told.
+					if err == nil && from == f.Read && on && a.Resets == "" && !a.read.IsZero() && a.read.Sub(at) < keep {
+						drop = false
+					}
 				}
 			}
 			if drop {

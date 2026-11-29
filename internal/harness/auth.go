@@ -196,9 +196,9 @@ func CodexLoginMode(ctx context.Context, e Env) string {
 	return mode
 }
 
-// CodexLogin is CodexLoginMode, and whether Codex answered at all: the
-// command started and came back in time. An answer that names neither
-// kind of sign-in ("Not logged in") is still an answer.
+// CodexLogin is CodexLoginMode, and whether Codex answered: the command
+// started, came back by itself in time, and said something AFK can read.
+// "Not logged in" names neither kind of sign-in and is still an answer.
 func CodexLogin(ctx context.Context, e Env) (mode string, answered bool) {
 	a, ok := Lookup("codex")
 	if !ok {
@@ -215,25 +215,36 @@ func CodexLogin(ctx context.Context, e Env) (mode string, answered bool) {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
-	mode = ClassifyCodexLogin(out.String())
+	mode, known := classifyCodexLogin(out.String())
 	out.Reset()
-	// Codex exits non-zero when it is signed out, which is an answer.
-	// A command that couldn't start, or was stopped, gave none.
+	// Codex exits non-zero when it is signed out, which is an answer. A
+	// command that couldn't start, was stopped by a signal (its exit code
+	// is -1 then) or ran out of time gave none, and neither did one that
+	// printed something AFK can't read as any of the three.
 	var exit *exec.ExitError
-	answered = ctx.Err() == nil && (err == nil || errors.As(err, &exit))
+	exited := err == nil || (errors.As(err, &exit) && exit.ExitCode() > 0)
+	answered = ctx.Err() == nil && exited && known
 	return mode, answered
 }
 
 // ClassifyCodexLogin reads `codex login status` output.
 func ClassifyCodexLogin(s string) string {
+	mode, _ := classifyCodexLogin(s)
+	return mode
+}
+
+// classifyCodexLogin is ClassifyCodexLogin, and whether the output said
+// one of the things Codex is known to say: signed out, an API key, or
+// ChatGPT.
+func classifyCodexLogin(s string) (mode string, known bool) {
 	l := strings.ToLower(s)
 	switch {
 	case strings.Contains(l, "not logged in"):
-		return ""
+		return "", true
 	case strings.Contains(l, "api key"):
-		return "apikey"
+		return "apikey", true
 	case strings.Contains(l, "chatgpt"):
-		return "chatgpt"
+		return "chatgpt", true
 	}
-	return ""
+	return "", false
 }
