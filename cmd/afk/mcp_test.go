@@ -235,4 +235,17 @@ func TestMCPAddKeepsSymlink(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 || !strings.Contains(string(raw), "docs.example") {
 		t.Errorf("mode %v:\n%s", fi.Mode().Perm(), raw)
 	}
+	// A link to a file that isn't there yet gets the file, not replaced.
+	if err := os.Remove(real); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := mcpRun(d, "add", "docs", "https://docs.example/mcp"); code != 0 {
+		t.Fatalf("dangling: %d %s", code, out)
+	}
+	if fi, err := os.Lstat(d.env.Config); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("a dangling mcp.toml link was replaced")
+	}
+	if _, err := os.Stat(real); err != nil {
+		t.Fatal("the link's target was not created")
+	}
 }

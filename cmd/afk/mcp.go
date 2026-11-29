@@ -662,6 +662,12 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	dest := d.env.Config
 	if r, err := filepath.EvalSymlinks(dest); err == nil {
 		dest = r
+	} else if t, err := os.Readlink(dest); err == nil {
+		// A link to a file not made yet (a fresh dotfiles checkout).
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(dest), t)
+		}
+		dest = t
 	}
 	mode := os.FileMode(0o644)
 	if fi, err := os.Stat(dest); err == nil {
