@@ -318,6 +318,10 @@ type Result struct {
 	NoOther bool
 	// Interrupted: the run was cancelled (Ctrl-C).
 	Interrupted bool
+	// Launched: a CLI was started at all. A route that couldn't be
+	// launched counts as an attempt and starts nothing. The caller that
+	// launches sets it.
+	Launched bool
 }
 
 // Do runs the request: the first route, then, on a failure that is not

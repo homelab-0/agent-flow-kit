@@ -160,7 +160,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		return "rated " + ran.rec.ID + ": " + outcome
 	}
 	opt.CanOpen = func() string { return ran.canOpen() }
-	opt.CanSecond = func() string { return canSecond(ran) }
+	opt.CanSecond = func() string { return canSecond(runner.last) }
 	for {
 		opt.Conversation, opt.Handoff = nil, pend
 		if isCore && follows(c, opt.Flags.Repo) {
@@ -216,7 +216,7 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		}
 		if dec.Second && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
-			next = runner.second(dec, ran)
+			next = runner.second(dec, runner.last)
 			opt.Header = nil
 		}
 		reroute = conv != nil && dec.Reroute
@@ -395,6 +395,9 @@ type here struct {
 	// handoff is a /switch note for the next turn: it is sent ahead of
 	// the task, to its CLI, and set to nil once it has been.
 	handoff *tui.Handoff
+	// last is the last turn that started a CLI, what /second reviews. It
+	// is set even for a turn that failed and left no record.
+	last *ranHere
 }
 
 // once prints a note the first time it is asked to under key.
@@ -661,6 +664,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	if ranOn.Harness == "" {
 		unreserve()
+		if res.Launched {
+			// A failed turn has no record, but it may have changed files:
+			// /second reviews it, not an earlier one.
+			h.last = &ranHere{prompt: dec.Prompt, snap: snap, tried: res.Tried, rec: runrec.Record{Exit: res.Exit}}
+		}
 		return nil, next, draft
 	}
 	if next == nil && res.Route.Harness != "" && following {
@@ -696,6 +704,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
 	}
+	h.last = out
 	if next == nil {
 		if err := out.save(""); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))

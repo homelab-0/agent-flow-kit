@@ -451,7 +451,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	c.NoTerminal = true
 	// The worktree is as trusted as the checkout it was made from.
 	c.TrustDir = rc.repo
-	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: s.Route.Effort, NotYourPin: true}
+	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: pinnable(s.Route.Effort), NotYourPin: true}
 	req := core.PrintRequest{Flags: f, Prompt: o.Prompt}
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()

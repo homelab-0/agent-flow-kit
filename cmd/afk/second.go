@@ -75,7 +75,7 @@ func pickReviewer(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt
 		case !onPlan(r):
 			return "its best route for a review is not on its own plan (" + routeName(r) + ")"
 		case clis[r.Harness]:
-			return "it wrote the answer"
+			return "it worked on this run"
 		case makers[m]:
 			return "it would run a " + m + " model, and " + m + " wrote the answer; /second goes to another vendor"
 		case ex.ModeByHarness[r.Harness].Mode == "":
@@ -97,12 +97,12 @@ func pickReviewer(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt
 		}
 		note := ""
 		if !sure {
-			note = "AFK can't tell from its model whose model wrote the answer (" + tui.RouteLabel(ran.route) + "); " + named + " reviews it because you named it"
+			note = "AFK can't tell from its model whose model wrote the answer (" + authorLabel(ran) + "); " + named + " reviews it because you named it"
 		}
 		return ex.Choice, note, nil
 	}
 	if !sure {
-		return engine.Route{}, "", fmt.Errorf("AFK can't tell from its model whose model wrote the answer (%s), so it can't be sure a review goes to another vendor: name the reviewer, /second <cli>", tui.RouteLabel(ran.route))
+		return engine.Route{}, "", fmt.Errorf("AFK can't tell from its model whose model wrote the answer (%s), so it can't be sure a review goes to another vendor: name the reviewer, /second <cli>", authorLabel(ran))
 	}
 	ex, err := c.Explain(ctx, f, prompt)
 	if err != nil {
@@ -177,6 +177,8 @@ func reviewPrompt(task, author, ended, answer string, files []string, diff strin
 				if cut {
 					b.WriteString("(the diff is cut; read the files themselves for the rest)\n")
 				}
+			case cut:
+				b.WriteString("\n(the diff was left out to fit; read the files themselves)\n")
 			default:
 				b.WriteString("\n(no diff could be made; read the files themselves)\n")
 			}
@@ -196,7 +198,11 @@ func reviewPrompt(task, author, ended, answer string, files []string, diff strin
 		p = build(answer, diff, cut)
 	}
 	for len(p) > handoff.MaxSend && len(answer) > 1024 {
-		answer = clip(answer, len(answer)-(len(p)-handoff.MaxSend)-64, "the answer")
+		n := len(answer) - (len(p) - handoff.MaxSend) - 64
+		if n < 1024 {
+			break // the rest alone is too big
+		}
+		answer = clip(answer, n, "the answer")
 		p = build(answer, diff, cut)
 	}
 	return p, len(p) <= handoff.MaxSend
@@ -222,7 +228,7 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 	case ran.rec.Exit != 0:
 		how = fmt.Sprintf("It failed (exit %d), so its changes may be half done.", ran.rec.Exit)
 	}
-	prompt, fits := reviewPrompt(ran.prompt, tui.RouteLabel(ran.route), how, ran.answer, changed, diff, cut)
+	prompt, fits := reviewPrompt(ran.prompt, authorLabel(ran), how, ran.answer, changed, diff, cut)
 	if !fits {
 		lipgloss.Println(theme.WarnText(fmt.Sprintf("no second opinion: the task and the changed files' list alone come to more than the %d KB a CLI can be sent", handoff.MaxSend>>10)))
 		return "the answer stands as it was"
@@ -244,7 +250,7 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 	if note != "" {
 		lipgloss.Println(theme.NoteText(note))
 	}
-	flags.Harness, flags.Model, flags.Effort = rev.Harness, rev.Model, rev.Effort
+	flags.Harness, flags.Model, flags.Effort = rev.Harness, rev.Model, pinnable(rev.Effort)
 	what := "the answer"
 	if known && len(changed) > 0 {
 		what += " and the " + files(len(changed)) + " changed since its task started"
@@ -290,12 +296,16 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 		}
 		lipgloss.Println(theme.WarnText("no second opinion: " + strings.Join(res.Tried, ", ") + " failed: " + why))
 	default:
-		lipgloss.Println(theme.LaunchText(res.Route, "second opinion on "+ran.rec.ID, id, false, h.width))
+		on := "second opinion on " + ran.rec.ID
+		if ran.rec.ID == "" {
+			on = "second opinion on the last run"
+		}
+		lipgloss.Println(theme.LaunchText(res.Route, on, id, false, h.width))
 		fmt.Println()
 		fmt.Println(strings.TrimRight(tui.CleanOutput(res.Output), "\n"))
 		fmt.Println()
 	}
-	if dir != "" && res.Route.Harness == "" && !res.Interrupted && res.Exit == 127 {
+	if dir != "" && !res.Launched {
 		// The CLI never started: no run to record.
 		unreserve()
 		dir = ""
@@ -322,4 +332,22 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 		return "second opinion from " + res.Route.Harness + " is above; the answer and its changes are as they were"
 	}
 	return "the answer stands as it was"
+}
+
+// authorLabel names what wrote the answer: its route, or the routes a
+// failed run tried.
+func authorLabel(ran *ranHere) string {
+	if ran.route.Harness != "" {
+		return tui.RouteLabel(ran.route)
+	}
+	return strings.Join(ran.tried, ", ")
+}
+
+// pinnable is an effort a pin can carry ("" lets the pinned model pick).
+func pinnable(effort string) string {
+	switch effort {
+	case "low", "medium", "high":
+		return effort
+	}
+	return ""
 }

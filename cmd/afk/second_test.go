@@ -68,7 +68,7 @@ func TestSecondRefusesTheAuthorsVendor(t *testing.T) {
 	n := len(stubs.ran)
 	var notice string
 	_, out := printed(t, func() { notice = h.second(tui.Decision{Second: true, SecondTo: "claude"}, ran) })
-	if len(stubs.ran) != n || !strings.Contains(out, "claude can't review this: it wrote the answer") || notice != "the answer stands as it was" {
+	if len(stubs.ran) != n || !strings.Contains(out, "claude can't review this: it worked on this run") || notice != "the answer stands as it was" {
 		t.Fatalf("ran %d, %q %q", len(stubs.ran)-n, out, notice)
 	}
 	stubs.installed = map[string]bool{"claude": true}
@@ -133,5 +133,41 @@ func TestReviewPromptFits(t *testing.T) {
 	p, _ = reviewPrompt("t", "a", "", "x", []string{"f"}, "```\n+a\n", false)
 	if !strings.Contains(p, "````diff") {
 		t.Errorf("a diff with a fence in it isn't fenced longer:\n%s", p)
+	}
+}
+
+// After a run that failed, /second reviews that run, and its CLI's vendor
+// counts as an author, not the earlier run's alone.
+func TestSecondReviewsTheFailedRunNotAnEarlierOne(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	h.send(t, "add a total", engine.RouteFlags{Harness: "claude"}, nil)
+	stubs.answer = func(name string, _ []string) (string, int) {
+		_ = os.WriteFile("half.go", []byte("package report\n"), 0o644)
+		return "", 1
+	}
+	ran, _, _, out := h.send(t, "now the rest", engine.RouteFlags{Harness: "codex"}, nil)
+	if ran != nil || h.last == nil || h.last.prompt != "now the rest" {
+		t.Fatalf("last turn %+v / %+v\n%s", ran, h.last, out)
+	}
+	stubs.answer = func(name string, _ []string) (string, int) { return said(name, "half done"), 0 }
+	_, out = printed(t, func() { h.second(tui.Decision{Second: true}, h.last) })
+	argv := stubs.last()
+	sent := strings.Join(argv, "\x00")
+	if filepath.Base(argv[0]) != "claude" || !strings.Contains(sent, "now the rest") || !strings.Contains(sent, "It failed (exit 1)") || !strings.Contains(sent, "- half.go") {
+		t.Fatalf("reviewer %q\n%s", argv, out)
+	}
+	if strings.Contains(sent, "add a total") {
+		t.Error("the earlier run was reviewed")
+	}
+}
+
+// A task and file list too big to send are refused, not cut into a panic.
+func TestReviewPromptTooBig(t *testing.T) {
+	var files []string
+	for i := 0; i < 300; i++ {
+		files = append(files, strings.Repeat("d/", 230)+string(rune('a'+i%26)))
+	}
+	if _, ok := reviewPrompt("t", "a", "", strings.Repeat("a", 4<<10), files, "", false); ok {
+		t.Fatal("an oversized prompt was said to fit")
 	}
 }
