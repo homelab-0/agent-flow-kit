@@ -285,8 +285,7 @@ func walkWithLinks(t *testing.T, seed int64, projects int, linkedRoot bool) {
 					}
 				}
 				for k, v := range now {
-					if snap[k] != v && !planned[k] {
-						// written through a folder link: resolve
+					if snap[k] != v && !planned[k] && !inPlan(root, planned, k) {
 						report("syncunplanned", "SYNC WROTE A PATH NOT IN ITS PLAN: %s\n%s", k, ctx())
 					}
 				}
@@ -385,18 +384,7 @@ func walkWithLinks(t *testing.T, seed int64, projects int, linkedRoot bool) {
 				checkOutside(strings.ToUpper(c[0]))
 				now := treeSnapshot(root)
 				for k, v := range now {
-					if snap[k] != v && !planned[k] {
-						if real, err := filepath.EvalSymlinks(filepath.Join(root, k)); err == nil {
-							ok := false
-							for pp := range planned {
-								if r2, err := filepath.EvalSymlinks(filepath.Join(root, pp)); err == nil && r2 == real {
-									ok = true
-								}
-							}
-							if ok {
-								continue
-							}
-						}
+					if snap[k] != v && !planned[k] && !inPlan(root, planned, k) {
 						report("unplanned", "%s WROTE A PATH NOT IN ITS PLAN: %s\n%s", c[0], k, ctx())
 					}
 				}
@@ -501,4 +489,16 @@ func walkWithLinks(t *testing.T, seed int64, projects int, linkedRoot bool) {
 	if len(keys) > 0 {
 		t.Logf("seed %d, linked root %v: %v", seed, linkedRoot, keys)
 	}
+}
+
+// inPlan reports whether the path k is a file the plan names under another
+// spelling: through a link, or with other capitals on a file system that
+// ignores case, where Claude.md on disk is the CLAUDE.md the plan wrote.
+func inPlan(root string, planned map[string]bool, k string) bool {
+	for p := range planned {
+		if oneFile(root, filepath.ToSlash(p), filepath.ToSlash(k)) {
+			return true
+		}
+	}
+	return false
 }
