@@ -14,6 +14,7 @@ afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
 afk bench mine [--task <class>] [--days N] [--json]  how each CLI and model did on your own runs
 afk report [--month YYYY-MM] [--json]          a month on your plans: runs, windows used, tokens
+afk hooks [--json] | add <event> -- <cmd...> | remove <n> | test <event>   your own commands on AFK's events
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
@@ -37,7 +38,7 @@ afk race keep <race> a|b|none      choose a race's side later
 afk --help
 ```
 
-A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt. And for `hooks`: `afk hooks`, `afk hooks --json`, `afk hooks list`, `afk hooks test <event>`, `afk hooks remove <n>` and `afk hooks add <event> -- <command>` are the command; `afk hooks are broken` is a prompt.
 
 ## Options
 
@@ -233,6 +234,19 @@ A month on your plans: runs and time per plan, how much of each window that rese
 | `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
 
 Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
+
+## `afk hooks`
+
+Your [hooks](../guides/hooks.md): commands of yours AFK runs on its events.
+
+| Command | |
+|---|---|
+| `afk hooks` | list them, numbered, and say where `hooks.log` is. A hook AFK can't run is listed with `ignored:` and why. `--json` prints schema `afk-hooks/1`: `hooks` (`on`, `run`, and `ignored` for such a hook) and `log` |
+| `afk hooks add <event> -- <program> [argument...]` | add one to `config.toml`. Quote an argument with a placeholder for your shell: `afk hooks add run.end -- notify-send AFK '{text}'` |
+| `afk hooks remove <n>` | take out hook `n`, as the list numbers them (a hook AFK ignores is listed and numbered too) |
+| `afk hooks test <event>` | run the hooks for that event now with a test event, wait for them, and show what each printed |
+
+Exit status: 0 done, 1 a hook couldn't be added or removed, config.toml doesn't load, or a tested hook failed, 2 a usage error.
 
 ## `afk skills`
 

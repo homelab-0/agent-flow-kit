@@ -55,6 +55,8 @@ type Core struct {
 	// Accounts asks a CLI what this account has (tests; nil asks the CLI
 	// through its module in internal/harness).
 	Accounts func(ctx context.Context, harness string) (harness.Account, bool)
+	// Hooks runs config.toml's hooks (tests; nil runs them as written).
+	Hooks HookRunner
 
 	acctMu   sync.Mutex
 	acctMemo map[string]accountEntry
@@ -708,7 +710,7 @@ func (c *Core) In(dir string) *Core {
 	return &Core{
 		Home: c.Home, Getenv: c.Getenv, Harness: c.Harness, Cwd: dir, Live: c.Live, Now: c.Now,
 		Installed: c.Installed, Environ: c.Environ, CodexLogin: c.CodexLogin, SignIn: c.SignIn,
-		Accounts: c.Accounts, NoTerminal: c.NoTerminal, Headless: c.Headless, ReuseSignIn: c.ReuseSignIn,
+		Accounts: c.Accounts, NoTerminal: c.NoTerminal, Headless: c.Headless, ReuseSignIn: c.ReuseSignIn, Hooks: c.Hooks,
 	}
 }
 

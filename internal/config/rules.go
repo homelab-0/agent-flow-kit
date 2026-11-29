@@ -633,14 +633,18 @@ type ruleBlock struct {
 	lastEnd  int // just after its last key's line (headEnd when it has none)
 }
 
-func ruleBlocks(doc []byte) ([]ruleBlock, error) {
+func ruleBlocks(doc []byte) ([]ruleBlock, error) { return arrayBlocks(doc, "route.rule") }
+
+// arrayBlocks are the [[path]] tables in a document, in order.
+func arrayBlocks(doc []byte, path string) ([]ruleBlock, error) {
 	entries, err := scan(doc)
 	if err != nil {
 		return nil, err
 	}
+	depth := strings.Count(path, ".") + 2
 	var out []ruleBlock
 	for i, e := range entries {
-		if !e.table || !e.array || e.path != "route.rule" {
+		if !e.table || !e.array || e.path != path {
 			continue
 		}
 		b := ruleBlock{headEnd: e.lineEnd, lastEnd: e.lineEnd, to: len(doc), keys: map[string]entry{}}
@@ -665,8 +669,8 @@ func ruleBlocks(doc []byte) ([]ruleBlock, error) {
 				}
 				break
 			}
-			if len(n.comps) == 3 && n.valStart >= 0 {
-				b.keys[n.comps[2]] = n
+			if len(n.comps) == depth && n.valStart >= 0 {
+				b.keys[n.comps[depth-1]] = n
 				b.lastEnd = n.lineEnd
 			}
 		}

@@ -127,6 +127,14 @@ func (f *File) parse() error {
 	if probs := c.validate(f.Path, f.lines); len(probs) > 0 {
 		return Errors(probs)
 	}
+	// A hook AFK can't run is left out and said, never a reason to refuse
+	// the whole file: a hook for an event a newer AFK knows must not stop
+	// this one, and afk hooks remove must still be able to take it out.
+	for i, h := range c.Hooks {
+		if msg := h.Problem(); msg != "" {
+			f.Warnings = append(f.Warnings, Problem{File: f.Path, Line: hookLine(f.lines, i), Key: "hook", Msg: fmt.Sprintf("hook %d: %s; this hook is ignored", i+1, msg)})
+		}
+	}
 	// What AFK wouldn't write itself and still reads: said, not refused.
 	for i, ru := range c.Route.Rules {
 		for _, msg := range ru.adviceWarnings() {

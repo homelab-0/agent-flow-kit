@@ -43,6 +43,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--check cmd] prompt      the task on two vendors at once; keep one
   afk report [--month YYYY-MM]       a month on your plans: runs, windows used
+  afk hooks [add|remove|test]        your own commands on AFK's events
   afk version                        the version of this build
   afk update [--check] [-y]          update afk itself, the way it was installed
 
@@ -365,7 +366,7 @@ func printCmd(c *core.Core, args cli.Args, stdin *os.File, stdout, stderr io.Wri
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	res, err := c.Print(ctx, core.PrintRequest{Flags: args.Flags, Prompt: prompt, Pass: args.Pass},
+	res, err := c.Print(ctx, core.PrintRequest{Where: "print", Flags: args.Flags, Prompt: prompt, Pass: args.Pass},
 		func(line string) { fmt.Fprintln(stderr, line) })
 	if err != nil {
 		fmt.Fprintln(stderr, "afk:", err)

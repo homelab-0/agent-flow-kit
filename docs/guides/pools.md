@@ -220,9 +220,10 @@ Where alerts show:
 
 - **In AFK.** A line under the composer (or under the route card), marked `▲`, the first time AFK sees the alert, on as many rows as it needs. It stays until you send the next prompt. It counts as shown once it has been on screen for a quarter of a second: a run with `--yes`, which draws neither, leaves it for the next time, and so does a key that covers it (`?`, say) or a prompt sent before then. A window too short for every alert shows as many as it has rows for, with a row that says how many are left. Those stay new until a taller window shows them.
 - **On your desktop**, with `alerts.desktop` on: `notify-send` on Linux, `osascript` on macOS. AFK sends them whenever it reads usage, which includes every `afk pools --line` and `--waybar` call, so a status bar is all the scheduling they need. Where neither program exists AFK says so once on stderr, once in AFK, and keeps the other two. When the program is there and fails (under cron or ssh it has no session to show anything in), AFK says that once on stderr and once in AFK itself, since nobody reads a status bar's stderr; the alert is not sent again, and still shows in the other two.
+- **To a hook** of yours: a [`limit.alert` hook](hooks.md) gets each alert once, as JSON on its stdin, with `{text}` for the alert's line.
 - **From `afk pools check`**, which prints the alerts that are new since its last run, one per line, and nothing when there are none. Run it from a timer and send its lines wherever you like, for example to your phone. `--json` prints `new` and `active`, see [the JSON formats](../reference/json.md#limit-alerts).
 
-Each of the three keeps its own record of what it has shown, so a status bar sending desktop notifications never uses up the line you would have seen in AFK. The record is `~/.local/state/afk/alerts.json`; deleting it makes every current alert new again.
+Each of these keeps its own record of what it has shown, so a status bar sending desktop notifications never uses up the line you would have seen in AFK. The record is `~/.local/state/afk/alerts.json`; deleting it makes every current alert new again.
 
 Change the settings on the Config tab (the Alerts group) or with `afk config set`:
 

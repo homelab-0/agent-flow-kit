@@ -17,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/failsig"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
+	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -69,6 +70,10 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	fmt.Println(strings.TrimRight(text, "\n"))
 	lipgloss.Println(theme.EndRuleText())
 	fmt.Println()
+	ev := hooks.Event{Event: "conversation.switch", Where: "here", CLI: to, Dir: note.Dir,
+		From: &hooks.Route{CLI: conv.route.Harness, Model: conv.route.Model},
+		Text: "the conversation moves from " + tui.RouteLabel(conv.route) + " to " + to}
+	h.c.Fire(ev)
 	return &tui.Handoff{To: to, Path: path}, "the next task goes to " + to + " after this note: edit " + path + " first if you like, or /new to drop it"
 }
 
@@ -81,7 +86,7 @@ func (h *here) summary(dec tui.Decision, conv *conversation) string {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
-	res, err := h.c.Print(ctx, core.PrintRequest{
+	res, err := h.c.Print(ctx, core.PrintRequest{Where: "switch",
 		Flags:    engine.RouteFlags{Repo: dec.Flags.Repo, Perm: "read-only"},
 		Prompt:   summaryPrompt,
 		Pass:     h.pass,
