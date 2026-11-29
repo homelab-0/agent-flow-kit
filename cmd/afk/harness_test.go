@@ -52,3 +52,20 @@ func TestHarnessCmdRejectsUnknownArgs(t *testing.T) {
 		t.Fatalf("help: %d %q", code, out.String())
 	}
 }
+
+func TestRenderHarnessesAPIKey(t *testing.T) {
+	r := sampleReport()
+	r.Harnesses[0].APIKey = "ANTHROPIC_API_KEY is set"
+	out := renderHarnesses(r, false, false, true)
+	for _, want := range []string{
+		"claude  2.1.0    API key",
+		"claude: runs on an API key, billed per token (ANTHROPIC_API_KEY is set)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "authenticated") {
+		t.Errorf("a CLI on an API key is shown as authenticated:\n%s", out)
+	}
+}

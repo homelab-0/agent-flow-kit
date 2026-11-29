@@ -26,6 +26,10 @@ type RouteFlags struct {
 	// a local engine or a free pool may answer. afk serve sets it while
 	// serve.plan_runs is off.
 	NoPlan bool
+	// NotYourPin says the harness and model were chosen by someone else
+	// (a served call names them), so a CLI that bills an API key is not
+	// started for them while route.allow_metered is off, pin or no pin.
+	NotYourPin bool
 	// Stay names the CLI a model pinned with no CLI goes to when that CLI
 	// is one of those that serve it: the CLI of the conversation the
 	// prompt is a follow-up in. A model it doesn't serve goes to the CLI

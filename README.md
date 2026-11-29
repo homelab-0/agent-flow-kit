@@ -201,7 +201,7 @@ For each installed CLI, AFK considers every model that CLI can run and scores it
 
 1. **Fit for the task.** Public benchmark results for that kind of work (coding, review, architecture, and so on).
 2. **Pool headroom.** How much is left in that subscription's window, as each plan's own CLI reported it: Codex's rate limits, the usage Claude Code prints in a one-shot run, and Antigravity's own usage figures. A plan nothing has reported shows `usage unknown` and counts neither for nor against a route; AFK never estimates usage and never sends a prompt to read it. It asks a provider with a CLI's saved login only if you turn that on for that CLI (off by default). A pool that just hit a quota or sign-in error is marked down for a while.
-3. **Cost.** Subscription, free, local or metered. `--prefer cheap` favours free and local models; `--prefer best` ignores cost.
+3. **Cost.** Subscription, free, local or metered. `--prefer cheap` favours free and local models; `--prefer best` ignores cost. Pay-per-token routes are off unless you turn them on (`route.allow_metered`). That includes a CLI that runs on an API key in place of its plan, such as Claude Code with `ANTHROPIC_API_KEY` set: AFK says so wherever the CLI is shown and doesn't route to it unasked ([a CLI on an API key](docs/guides/pools.md#a-cli-on-an-api-key)).
 
 Effort starts from the task kind and goes up for harder work, within what the CLI supports. Two rules are fixed: a review never goes to a free or local model, and a plan login is never sent through a gateway.
 
@@ -289,7 +289,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Install script that checks the release's checksums and signature, and `afk update` for it
 - [ ] Homebrew tap, AUR package, Scoop bucket
 - [ ] Routing for every discovered CLI
-- [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, and keys scoped to one harness (keys scoped to a provider across CLIs are still to come)
+- [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, keys scoped to one harness (keys scoped to a provider across CLIs are still to come), and embeddings passed on to a local engine
+- [x] A CLI that runs on an API key in place of its plan counts as pay-per-token: shown as such everywhere, and not routed to or served unless `route.allow_metered` is on
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
 - [ ] Telemetry: OpenTelemetry traces of routing and runs for Langfuse, LangSmith or any OTLP collector
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config

@@ -112,7 +112,7 @@ type HarnessRow struct {
 	Name, Display, Version string
 	Installed              bool
 	SignIn                 string // "Claude Ultra", "signed out", "unknown"
-	Routes                 string // plan, gateway, plan+gw, local, —
+	Routes                 string // plan, pay-per-token, gateway, plan+gw, local, —
 	Update                 string // the command that updates it ("" none)
 	// Install is how a CLI that isn't here would be installed on this
 	// machine, as its vendor says to ("" when AFK has no way here).

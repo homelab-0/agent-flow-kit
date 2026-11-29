@@ -41,6 +41,9 @@ func scan(ctx context.Context, c *core.Core, rep harness.Report) ([]scanRow, err
 		row := scanRow{Name: h.Name, Installed: h.Installed, Version: h.Version}
 		if h.Installed {
 			row.SignIn = signInText(h)
+			if why := r.OnAPIKey(h.Name); why != "" {
+				row.SignIn = "API key, pay-per-token (" + why + ")"
+			}
 			st := r.Probe.Harnesses[h.Name]
 			row.Plan, row.ModelsKnown, row.Models, row.UsageNote = st.Plan, st.ModelsKnown, len(st.Models), st.UsageNote
 			if p, ok := r.Probe.Pools[planPool[h.Name]]; ok {

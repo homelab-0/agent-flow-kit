@@ -227,14 +227,20 @@ func TestACLIOnAnAPIKeyIsMeteredToARule(t *testing.T) {
 	probe := &Probe{Harnesses: map[string]HarnessState{"codex": {Installed: true}}, Pools: map[string]Pool{},
 		Bindings: map[string][]string{"api-metered": {"codex"}}}
 	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
-	if got := r.Select(Input{Stage: "build", Risk: "medium"}); got.IsFallback() || got.Harness != "codex" {
-		t.Fatalf("without a rule: %+v", got)
+	// It is a pay-per-token route with no rule at all: picked only when
+	// those are allowed, and then it says what it is.
+	if got := r.Select(Input{Stage: "build", Risk: "medium"}); !got.IsFallback() {
+		t.Fatalf("pay-per-token routes are off, and the router picked %s / %s (%s)", got.Harness, got.Model, got.CostClass)
+	}
+	got := r.Select(Input{Stage: "build", Risk: "medium", AllowMetered: true})
+	if got.IsFallback() || got.Harness != "codex" || got.CostClass != MeteredPool || got.EntitlementPool != MeteredPool || got.PoolQuotaSource != SourceAPIKey || got.PoolHeadroomPct != nil {
+		t.Fatalf("with pay-per-token routes allowed: %+v", got)
 	}
 	for _, rules := range [][]Rule{
 		{{Name: "nothing billed per token", Never: []string{RuleMetered}}},
 		{{Name: "paid plans only", Use: []string{RulePlan}}},
 	} {
-		if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: rules}); !got.IsFallback() {
+		if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: rules, AllowMetered: true}); !got.IsFallback() {
 			t.Errorf("%q let through %s / %s", rules[0].Name, got.Harness, got.Model)
 		}
 		if name, unsure := r.RuledOut("codex", "gpt-6-astra", rules); name == "" || unsure {
@@ -244,7 +250,7 @@ func TestACLIOnAnAPIKeyIsMeteredToARule(t *testing.T) {
 			t.Errorf("%q let a pin of an unlisted model through", rules[0].Name)
 		}
 	}
-	if got := r.Select(Input{Stage: "build", Risk: "medium", Rules: []Rule{{Name: "codex only", Use: []string{"codex"}}}}); got.IsFallback() {
+	if got := r.Select(Input{Stage: "build", Risk: "medium", AllowMetered: true, Rules: []Rule{{Name: "codex only", Use: []string{"codex"}}}}); got.IsFallback() {
 		t.Error("a rule that names the CLI no longer matches it on an API key")
 	}
 }
