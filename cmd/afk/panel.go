@@ -500,10 +500,7 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 	}
 	srcState, _ := rec["sources"].(map[string]any)
 	for _, b := range benchSourceList(st, os.Getenv) {
-		key := "bench.sources." + b.ID + ".enabled"
-		if !b.Builtin {
-			key = "bench.custom." + b.ID + ".enabled"
-		}
+		key := benchEnabledKey(b)
 		status := "not synced yet"
 		if x, _ := srcState[b.ID].(string); x != "" {
 			status = strings.ReplaceAll(x, "_", " ") + when
@@ -518,7 +515,7 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 			about += " Its key is read from " + b.KeyEnv + "."
 		}
 		out = append(out, tui.BenchSource{Key: key, ID: b.ID, Name: b.Name, Measures: b.Measures, UsedFor: tasksText(b.Tasks),
-			On: b.On, Read: true, Status: status, About: about, Own: !b.Builtin, Where: map[bool]string{true: "", false: sourceWhere(b)}[b.Builtin],
+			On: b.On, Read: true, Status: status, About: about, Own: !b.Builtin && b.Pack == "", Where: map[bool]string{true: "", false: sourceWhere(b)}[b.Builtin],
 			Weight: weightText(st.BenchWeights, b.ID, b.Tasks, b.Weight)})
 	}
 	return out
@@ -588,6 +585,9 @@ func (s panelSource) BenchDo(_ context.Context, op string, args ...string) (stri
 	case "rm":
 		if len(args) != 1 {
 			return "", errors.New("name one source")
+		}
+		if b, found := findSource(list, args[0]); found && b.Pack != "" {
+			return "", fmt.Errorf("%s comes from the pack %s; turn it off, or remove the pack in the Config tab", args[0], b.Pack)
 		}
 		ok, err := config.RemoveSection(paths, "bench.custom."+args[0])
 		if err != nil {
@@ -841,6 +841,10 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 			add(ruleProject+ru.Name, ruleSummary(ru.RouteRule))
 			continue
 		}
+		if ru.Pack != "" {
+			add(rulePack+ru.Pack+"."+ru.Name, ruleSummary(ru.RouteRule))
+			continue
+		}
 		sec := ruleKey + ru.Name
 		add(sec+".name", ruleSummary(ru.RouteRule))
 		v.Edit[sec+".name"] = tui.ConfigEdit{Value: ru.Name, Hint: "the rule's name", Remove: sec}
@@ -872,6 +876,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	}
 	add(hookNew, "↵ to add one")
 	v.Edit[hookNew] = tui.ConfigEdit{Hint: "the event, then the program and its arguments: run.end notify-send AFK \"{text}\""}
+	s.packRows(st, v, add)
 	v.Edit[ruleNew] = tui.ConfigEdit{Hint: "a name for the rule, for example: client code stays on paid plans"}
 	// Project instructions: the two settings, this project's state for
 	// each installed CLI, and a row for each thing AFK can do about it.
@@ -1137,6 +1142,7 @@ func (s panelSource) instructionDo(ctx context.Context, key, shown string) (stri
 const (
 	ruleKey     = "route.rule."
 	ruleProject = "project rule."
+	rulePack    = "pack rule."
 	ruleNew     = "route rule (add)"
 )
 
@@ -1219,6 +1225,9 @@ func (s panelSource) addGateway(value string) (string, error) {
 
 // ConfigRemove takes a gateway out of config.toml.
 func (s panelSource) ConfigRemove(_ context.Context, section string) (string, error) {
+	if msg, ok, err := s.packRemove(section); ok {
+		return msg, err
+	}
 	if name, ok := strings.CutPrefix(section, ruleKey); ok {
 		removed, err := config.RemoveRule(config.PathsFor(s.c.Home, s.getenv), name)
 		if err != nil {
@@ -1264,6 +1273,9 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 		return s.addGateway(value)
 	}
 	if msg, ok, err := s.instructionDo(ctx, key, value); ok {
+		return msg, err
+	}
+	if msg, ok, err := s.packSet(ctx, key, value); ok {
 		return msg, err
 	}
 	if key == ruleNew {

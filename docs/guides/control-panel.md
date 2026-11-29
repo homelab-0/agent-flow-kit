@@ -55,7 +55,7 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Conversations, Project instructions, Alerts, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Conversations, Project instructions, Alerts, Hooks, Packs, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
@@ -78,7 +78,7 @@ Each of your [route rules](routing.md#route-rules) has its rows here: the rule's
 2. On **never use** (or **use only**) press `↵` and type who, separated by commas: CLIs, pool ids, or `plan`, `free`, `local`, `gateway`, `metered`.
 3. To limit the rule, fill in **for tasks** (`security, review`) or **in folder** (`~/work/acme/**`). Saving an empty value takes that part out.
 
-`↵` on the rule's name renames it, and `x` on any of its rows removes the rule (press it twice). A rule the project adds in its `.afk/config.json` shows as one dim row: it is the project's to change.
+`↵` on the rule's name renames it, and `x` on any of its rows removes the rule (press it twice). A rule the project adds in its `.afk/config.json` shows as one dim row: it is the project's to change. So does a rule a [pack](packs.md) brings, with the pack's name; remove the pack to drop it.
 
 ### Project instructions
 
@@ -88,6 +88,10 @@ This group is about the project AFK is running in. See [project instructions](in
 - **This project** shows whether the repository has an `AGENTS.md`.
 - One dim row per installed CLI says what it reads here. A row that starts with `!` is a CLI that would start without the project's instructions.
 - A row appears for each fix that applies: **Write what is missing** (`afk instructions sync`), **Keep `<file>` too** (`link`) and **Make `<file>` the source** (`adopt`). `↵` shows every file that will be written and asks; `↵` again does it, `esc` cancels. The question is drawn at the top of the tab, above the rows, so all of it is on screen when you answer. When the window is too small for that, too short or too narrow, AFK says so in its place and ignores `↵` until all of the question fits. The same goes for a frame that shows something else where the question was, such as a load error. **Make `<file>` the source** is only offered when it wouldn't replace an `AGENTS.md` that says something else, and it also writes the files **Write what is missing** would write, all named in the question. A yes writes what the question named, or nothing: when the project's files changed since the question was asked, also when the tab loaded again while it was on screen, AFK says so and changes nothing. A fix is not offered for a file that is a link.
+
+### Packs
+
+Each installed [pack](packs.md) has a row with what it brings, the branch or tag it follows and its commit. `↵` on it fetches the newest commit; when something changed, an **update** row appears, and `↵` there shows what the update adds, changes and removes and asks. `x` twice removes the pack. On `pack (add)` type the pack's git url, and a branch or tag after it if you want one: AFK fetches it, and an **install** row appears. `↵` there shows everything the pack brings and asks; nothing is installed before that yes, and a yes installs exactly the commit the question named.
 
 ### Gateways
 

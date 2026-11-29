@@ -459,12 +459,13 @@ func TestBridgeStopsWithItsContext(t *testing.T) {
 	srv := upstream(t, &tok)
 	defer srv.Close()
 	cancelled := make(chan struct{})
+	lockDir := t.TempDir()
 	s := Server{Name: "conn", Kind: "http", URL: srv.URL, BearerRef: "op://Private/conn/credential", TokenIdle: time.Hour}
 	b := &Bridge{Server: s, Tokens: &Tokens{Read: func(ctx context.Context, _, _ string) (string, error) {
 		<-ctx.Done()
 		close(cancelled)
 		return "", ctx.Err()
-	}, LockDir: t.TempDir(), Cooldown: time.Minute}, StartWait: 50 * time.Millisecond, CallWait: time.Minute}
+	}, LockDir: lockDir, Cooldown: time.Minute}, StartWait: 50 * time.Millisecond, CallWait: time.Minute}
 	in, w := io.Pipe()
 	defer w.Close()
 	out := newSyncBuf()
@@ -474,6 +475,25 @@ func TestBridgeStopsWithItsContext(t *testing.T) {
 	say(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	out.wait(t, `"id":1`)
 	cancel()
+	// The cancelled read notes its failure and lets its lock go just after
+	// Run returns. Wait until the lock can be taken, which is after both,
+	// or the temp folder can be written to while it is removed.
+	defer func() {
+		ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		for ctx.Err() == nil {
+			entries, _ := os.ReadDir(lockDir)
+			for _, e := range entries {
+				if name, ok := strings.CutSuffix(strings.TrimSuffix(e.Name(), ".d"), ".lock"); ok {
+					if release, err := readLock(ctx, filepath.Join(lockDir, name+".lock")); err == nil {
+						release()
+						return
+					}
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):

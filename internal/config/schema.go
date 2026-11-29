@@ -578,8 +578,10 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		oneOf("source."+n+".mode", c.Source[n].Mode, Modes)
 	}
 	for _, n := range sortedKeys(c.Bench.Sources) {
-		if !contains(BenchSrcs, n) {
-			bad("bench.sources."+n, "unknown source; known: %s", strings.Join(BenchSrcs, ", "))
+		// A pack's leaderboard is turned on and off here too, by its id;
+		// Resolve warns about an id that is neither built in nor a pack's.
+		if !contains(BenchSrcs, n) && !benchIDRE.MatchString(n) {
+			bad("bench.sources."+n, "unknown source; known: %s, or a pack's leaderboard", strings.Join(BenchSrcs, ", "))
 		}
 	}
 	for _, id := range sortedKeys(c.Bench.Custom) {

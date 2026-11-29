@@ -26,6 +26,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Worktrees](guides/worktrees.md): runs nobody is watching edit a worktree of their own, and `afk runs apply` or `discard` decides what reaches your checkout
 - [Racing two routes](guides/race.md): `afk race` gives the task to two vendors at once, each in a worktree, and you keep one side or neither
 - [Hooks](guides/hooks.md): your own commands, run when a run ends or fails, AFK needs you, a plan reaches a limit, or a conversation moves to another CLI
+- [Packs](guides/packs.md): `afk pack add <git url>` brings in someone else's route rules and leaderboards, pinned by commit and hash, shown before they are installed and before every update
 - [The plan report](guides/report.md): `afk report` looks back over a month on your plans: runs, how much of each window was used by its reset, tokens, and the plans you barely touched
 - [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
 - [Run records and receipts](guides/runs.md): what is saved after each session

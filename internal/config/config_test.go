@@ -264,9 +264,9 @@ mode = "auto"
 	if len(s.Warnings) != 0 || !s.Disabled["grok"] || s.BenchAutosync || s.BenchSourceOn("modelsdev") || !s.BenchSourceOn("lmarena") {
 		t.Fatalf("%+v", s)
 	}
-	f.config(t, "version = 1\n[source.gh]\nmode = \"anything\"\n[bench.sources.boards]\nenabled = true\n[telemetry.lf]\nkey = \"plain\"\n")
+	f.config(t, "version = 1\n[source.gh]\nmode = \"anything\"\n[bench.sources.\"Boards!\"]\nenabled = true\n[telemetry.lf]\nkey = \"plain\"\n")
 	_, err := Resolve(f.env())
-	if err == nil || !strings.Contains(err.Error(), "source.gh.mode") || !strings.Contains(err.Error(), "bench.sources.boards") || !strings.Contains(err.Error(), "telemetry.lf.key") {
+	if err == nil || !strings.Contains(err.Error(), "source.gh.mode") || !strings.Contains(err.Error(), "bench.sources.Boards!") || !strings.Contains(err.Error(), "telemetry.lf.key") {
 		t.Errorf("reserved shapes are not validated: %v", err)
 	}
 }

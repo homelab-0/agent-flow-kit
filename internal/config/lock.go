@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -21,7 +22,7 @@ const LockVersion = 1
 
 // Lock is afk.lock: everything AFK installed, so a setup can be
 // reproduced on another machine and an install undone exactly. Installers
-// write it; nothing in this version of AFK installs yet.
+// write it: afk harness (kind harness) and afk pack (kind pack).
 type Lock struct {
 	Version  int       `toml:"version"`
 	Installs []Install `toml:"install"`
@@ -30,9 +31,9 @@ type Lock struct {
 // Install is one installed item.
 type Install struct {
 	Name    string `toml:"name"`
-	Kind    string `toml:"kind"` // skill, mcp, tool or harness
+	Kind    string `toml:"kind"` // skill, mcp, tool, harness or pack
 	Version string `toml:"version"`
-	// Source is where it came from, pinned: npm:pkg@1.2.3,
+	// Source is where it came from, pinned: npm:pkg@1.2.3, git:<url>@<commit>,
 	// github:owner/repo@<commit>, or a local path.
 	Source string `toml:"source"`
 	// Integrity is the hash of what was installed: sha256-<base64> or
@@ -44,7 +45,7 @@ type Install struct {
 }
 
 // LockKinds are the kinds of installs.
-var LockKinds = []string{"skill", "mcp", "tool", "harness"}
+var LockKinds = []string{"skill", "mcp", "tool", "harness", "pack"}
 
 var integrityRE = regexp.MustCompile(`^sha(256|384|512)-[A-Za-z0-9+/]+=*$`)
 
@@ -92,7 +93,7 @@ func (l *Lock) Validate(path string) error {
 		case in.Name == "":
 			bad("needs a name")
 		case !contains(LockKinds, in.Kind):
-			bad(fmt.Sprintf("kind %q is not one of skill, mcp, tool, harness", in.Kind))
+			bad(fmt.Sprintf("kind %q is not one of %s", in.Kind, strings.Join(LockKinds, ", ")))
 		case in.Source == "":
 			bad("needs a source")
 		case !integrityRE.MatchString(in.Integrity):
@@ -135,9 +136,51 @@ const lockHeader = "# afk.lock: what AFK installed. Written by afk; don't edit b
 // WriteLock writes afk.lock atomically, under its lock, sorted by kind
 // and name so the file diffs cleanly.
 func WriteLock(path string, l *Lock) error {
+	b, err := lockBytes(path, l)
+	if err != nil {
+		return err
+	}
+	return writeLocked(path, b)
+}
+
+// EditLock reads afk.lock, changes it with fn and writes it back, all
+// under its lock, so two afk commands never lose each other's change.
+func EditLock(path string, fn func(*Lock) error) error {
+	return withLock(path, func() error {
+		l, err := ReadLock(path)
+		if err != nil {
+			return err
+		}
+		if err := fn(l); err != nil {
+			return err
+		}
+		b, err := lockBytes(path, l)
+		if err != nil {
+			return err
+		}
+		return statefile.WriteFile(path, b)
+	})
+}
+
+// HoldLock runs fn while holding afk.lock's lock, for a change that
+// touches more than the file: fn reads it with ReadLock and writes it
+// with WriteLockHeld, never WriteLock or EditLock (the lock is not
+// re-entrant).
+func HoldLock(path string, fn func() error) error { return withLock(path, fn) }
+
+// WriteLockHeld writes afk.lock; the caller holds its lock (HoldLock).
+func WriteLockHeld(path string, l *Lock) error {
+	b, err := lockBytes(path, l)
+	if err != nil {
+		return err
+	}
+	return statefile.WriteFile(path, b)
+}
+
+func lockBytes(path string, l *Lock) ([]byte, error) {
 	l.Version = LockVersion
 	if err := l.Validate(path); err != nil {
-		return err
+		return nil, err
 	}
 	sort.SliceStable(l.Installs, func(i, j int) bool {
 		a, b := l.Installs[i], l.Installs[j]
@@ -148,9 +191,9 @@ func WriteLock(path string, l *Lock) error {
 	})
 	body, err := toml.Marshal(l)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeLocked(path, append([]byte(lockHeader), body...))
+	return append([]byte(lockHeader), body...), nil
 }
 
 // writeLocked replaces a file atomically while holding its mkdir lock

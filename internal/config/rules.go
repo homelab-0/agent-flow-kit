@@ -42,6 +42,8 @@ type Rule struct {
 	// which file it is in.
 	Project bool   `json:"project,omitempty"`
 	File    string `json:"-"`
+	// Pack names the pack the rule came from (afk pack).
+	Pack string `json:"pack,omitempty"`
 }
 
 // RuleTasks are the kinds of task a rule can be for (the --task kinds).

@@ -28,6 +28,7 @@ var cfgKnown = map[string]cfgMeta{
 	"project instructions":       {"Project instructions", "This project", "The instructions file of the project AFK is running in. AGENTS.md at the root of the repository is the source every CLI should end up reading."},
 	"instructions (sync)":        {"Project instructions", "Write what is missing", "Write the small file a CLI needs when it reads another name than AGENTS.md: a pointer to AGENTS.md, or a copy where the CLI can't include a file. A file you wrote is never changed."},
 	"hook (add)":                 {"Hooks", "Add a hook", "A command of yours AFK runs when something happens. Type the event, then the program and its arguments, such as: run.end notify-send AFK \"{text}\". Events: route.chosen, run.start, run.end, run.failed, needs.you, limit.alert, conversation.switch. An argument may hold {text} {cli} {model} {pool} {task} {mode} {where} {exit} {outcome} {duration} {dir} {event}. No shell runs it; it has 10 seconds, never fails a run, and what it prints goes to hooks.log."},
+	"pack (add)":                 {"Packs", "Add a pack", "Someone else's setup from a git repository: route rules that can only narrow routing, and leaderboards fetched over https without a key. Type its url, and a branch, tag or commit if you want one. AFK fetches it and shows everything it brings before you install it; afk.lock pins it by commit and a hash of its files. Your own config.toml wins over a pack."},
 	"route rule (add)":           {"Route rules", "Add a rule", "A rule routing can't break. Give it a name, then set who it uses or never uses, and which tasks and folders it is for."},
 	"alerts.at":                  {"Alerts", "Alert at", "Tell you when a plan's window is this full, by the figure its own CLI reports. Several shares are separated by commas (80, 95); off turns these alerts off, and the one for a plan set aside after a rate-limit or quota error. Each is raised once per window."},
 	"alerts.pace":                {"Alerts", "Running out early", "Tell you when a window is heading to run out before it resets, at the rate so far. Only for a window with a reported figure."},
@@ -72,6 +73,19 @@ func cfgInfo(key string) cfgMeta {
 				return cfgMeta{"Hooks", "  runs", "The program and its arguments, separated by spaces; quote an argument that holds spaces. No shell runs it, so nothing is expanded. An argument may hold {text} {cli} {model} {pool} {task} {mode} {where} {exit} {outcome} {duration} {dir} {event}; the program can't. afk hooks test <event> tries it."}
 			}
 		}
+	case strings.HasPrefix(key, "pack rule."):
+		rest := strings.TrimPrefix(key, "pack rule.")
+		name, rule, _ := strings.Cut(rest, ".")
+		return cfgMeta{"Route rules", rule, "A rule the pack " + name + " brings (afk pack show " + name + "). It can only narrow routing. A rule of yours with the same name is used instead; to drop this one, remove the pack in the Packs group."}
+	case strings.HasPrefix(key, "pack (install "):
+		name := strings.TrimSuffix(strings.TrimPrefix(key, "pack (install "), ")")
+		return cfgMeta{"Packs", "install " + name, "A pack AFK fetched and hasn't installed. ↵ shows everything it brings and asks."}
+	case strings.HasPrefix(key, "pack (update "):
+		name := strings.TrimSuffix(strings.TrimPrefix(key, "pack (update "), ")")
+		return cfgMeta{"Packs", "update " + name, "A newer commit of the pack " + name + ", fetched and not applied. ↵ shows what it changes and asks."}
+	case strings.HasPrefix(key, "pack."):
+		name := strings.TrimPrefix(key, "pack.")
+		return cfgMeta{"Packs", name, "An installed pack: what it brings, the branch or tag it follows and its commit. ↵ fetches the newest commit and shows what changed before anything is applied; x x removes the pack."}
 	case strings.HasPrefix(key, "project rule."):
 		return cfgMeta{"Route rules", strings.TrimPrefix(key, "project rule."), "A rule this project adds in its .afk/config.json. It can only narrow routing, and it is the project's to change."}
 	case strings.HasPrefix(key, "route.rule."):
@@ -204,7 +218,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Hooks", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Hooks", "Packs", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.
