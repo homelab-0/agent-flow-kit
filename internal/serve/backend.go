@@ -349,7 +349,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	var decFor string
 	var usage *Usage
 	streamed := false
-	req := core.PrintRequest{Flags: flags, Prompt: call.Prompt}
+	req := core.PrintRequest{Where: "serve", Flags: flags, Prompt: call.Prompt}
 	req.Line = func(r engine.Route, line []byte) {
 		mu.Lock()
 		defer mu.Unlock()

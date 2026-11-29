@@ -27,6 +27,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -35,7 +36,12 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
-func main() { os.Exit(run(os.Args[1:])) }
+func main() {
+	code := run(os.Args[1:])
+	// A hook still running gets the rest of its time before AFK exits.
+	hooks.Wait(hooks.ExitWait)
+	os.Exit(code)
+}
 
 func run(argv []string) int {
 	// Harness manifest overrides (~/.config/afk/harnesses/*.toml).
@@ -57,6 +63,9 @@ func run(argv []string) int {
 	}
 	if isReportCommand(argv) {
 		return reportCmd(argv[1:], os.Stdout, os.Stderr)
+	}
+	if isHooksCommand(argv) {
+		return hooksCmd(argv[1:], os.Stdout, os.Stderr)
 	}
 	if len(argv) > 0 {
 		switch argv[0] {
@@ -488,7 +497,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	done := make(chan struct{})
 	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
 		defer close(done)
-		req := core.PrintRequest{Flags: flags, Prompt: prompt, Pass: h.pass,
+		req := core.PrintRequest{Where: "here", Flags: flags, Prompt: prompt, Pass: h.pass,
 			Started: func(r engine.Route) {
 				at = r
 				log.Reset()
@@ -940,6 +949,13 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 		return 127
 	}
 	before(id)
+	hc := core.New().In(cwd)
+	chosen := core.RouteEvent("route.chosen", r)
+	chosen.Where, chosen.Dir, chosen.Text = "open", cwd, "AFK opens "+routeLabel(r)
+	hc.Fire(chosen)
+	started := chosen
+	started.Event, started.Text = "run.start", routeLabel(r)+" started"
+	hc.Fire(started)
 	snap := gitstat.Take(cwd)
 	pre := s.before
 	if pre == nil {
@@ -956,9 +972,15 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	if runErr != nil {
 		unreserve()
 		fmt.Fprintln(os.Stderr, "afk:", runErr)
+		failed := res
+		if failed.ExitCode == 0 {
+			failed.ExitCode = 127
+		}
+		fireOpenEnd(hc, chosen, failed, runErr)
 		return 127
 	}
 	after()
+	fireOpenEnd(hc, chosen, res, nil)
 
 	rec := runrec.Record{
 		ID: id, Where: "here", Route: r.Redacted(), Exit: res.ExitCode,
@@ -994,6 +1016,39 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	}
 	receipt(rc, fill, save)
 	return res.ExitCode
+}
+
+// fireOpenEnd fires run.end (and run.failed) for a CLI AFK opened for
+// you. Ending it with Ctrl-C or a signal is stopping it, not a failure.
+func fireOpenEnd(c *core.Core, e hooks.Event, res launch.Result, runErr error) {
+	secs := int64(res.Duration().Round(time.Second) / time.Second)
+	exit := res.ExitCode
+	name := routeLabel(engine.Route{Harness: e.CLI, Model: e.Model})
+	e.Event, e.Exit, e.DurationS = "run.end", &exit, &secs
+	switch {
+	case exit == 0:
+		e.Outcome, e.Text = "ok", name+" finished in "+hooks.Duration(secs)
+	case exit == 130 || res.Signal != "":
+		e.Outcome, e.Text = "stopped", name+" was stopped after "+hooks.Duration(secs)
+	default:
+		e.Outcome, e.Text = "failed", fmt.Sprintf("%s exited with %d after %s", name, exit, hooks.Duration(secs))
+	}
+	if runErr != nil {
+		e.Outcome, e.Error = "failed", runErr.Error()
+		e.Text = name + " couldn't be run: " + runErr.Error()
+	}
+	c.Fire(e)
+	if e.Outcome == "failed" {
+		e.Event = "run.failed"
+		c.Fire(e)
+	}
+}
+
+func routeLabel(r engine.Route) string {
+	if r.Model == "" {
+		return r.Harness
+	}
+	return r.Harness + " / " + r.Model
 }
 
 // lookArgv0 resolves a bare command name on the child's PATH; the engine

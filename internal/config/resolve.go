@@ -313,6 +313,11 @@ type Settings struct {
 	// Alerts is when AFK tells you about a plan's limits ([alerts]).
 	// Only config.toml sets it, never a repository.
 	Alerts AlertSettings
+	// Hooks are config.toml's [[hook]]s, in the file's order, those AFK
+	// can't run too (Hook.Problem; they never fire), so a hook's number is
+	// its place in the file. Only config.toml has them: a repository can't
+	// run a command of its own through AFK.
+	Hooks []Hook
 	// Warnings from config.toml and the project's file.
 	Warnings []Problem
 	// FromTOML says whether config.toml was found (else router.json, if
@@ -505,6 +510,7 @@ func Resolve(e Env) (Settings, error) {
 	s.ServePlanRuns = c.Serve.PlanRuns != nil && *c.Serve.PlanRuns
 	s.ServeWorktrees = c.Serve.Worktrees == nil || *c.Serve.Worktrees
 	s.Alerts = c.Alerts.settings()
+	s.Hooks = c.Hooks
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})
 	}

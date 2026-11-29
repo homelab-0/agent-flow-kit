@@ -200,7 +200,7 @@ func lineEndAt(doc []byte, off int) int {
 // lines maps every key and table to its line, for error messages.
 func lines(entries []entry) map[string]int {
 	m := map[string]int{}
-	rules := 0
+	rules, hooks := 0, 0
 	for _, e := range entries {
 		if _, ok := m[e.path]; !ok {
 			m[e.path] = e.line
@@ -210,8 +210,20 @@ func lines(entries []entry) map[string]int {
 			m["route.rule#"+strconv.Itoa(rules)] = e.line
 			rules++
 		}
+		if e.table && e.array && e.path == "hook" {
+			m["hook#"+strconv.Itoa(hooks)] = e.line
+			hooks++
+		}
 	}
 	return m
+}
+
+// hookLine is the line of the i-th [[hook]].
+func hookLine(lines map[string]int, i int) int {
+	if l, ok := lines["hook#"+strconv.Itoa(i)]; ok {
+		return l
+	}
+	return lineOf(lines, "hook")
 }
 
 // ruleLine is the line of the i-th rule: its own [[route.rule]] header,

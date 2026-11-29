@@ -16,6 +16,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
@@ -166,6 +167,7 @@ func poolsList(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	res := alerts.Evaluate(rs, st.Alerts, now, time.Local)
 	// A status bar already calls this every minute or so, which is all
 	// the scheduling desktop alerts need.
+	fireAlerts(c, st, res, now)
 	if note := sendDesktop(ctx, c, st.Alerts, res, now, false); note != "" {
 		fmt.Fprintln(stderr, "afk:", note)
 	}
@@ -211,6 +213,7 @@ func poolsCheck(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk pools: can't record which alerts were shown:", err)
 		return 1
 	}
+	fireAlerts(c, st, res, now)
 	if note := sendDesktop(ctx, c, st.Alerts, res, now, false); note != "" {
 		fmt.Fprintln(stderr, "afk:", note)
 	}
@@ -279,6 +282,7 @@ func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string
 		out = append(out, a.Text)
 	}
 	trouble := ""
+	fireAlerts(c, st, res, now)
 	note := sendDesktop(ctx, c, st.Alerts, res, now, true)
 	if note != "" {
 		out = append(out, note)
@@ -307,6 +311,23 @@ func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string
 // alertsPath is where AFK keeps which alerts it has shown.
 func alertsPath(c *core.Core) string {
 	return filepath.Join(config.PathsFor(c.Home, c.Getenv).State, "alerts.json")
+}
+
+// fireAlerts runs the limit.alert hooks for each alert they haven't been
+// run for. Like the desktop, a hook gets an alert once, whichever of the
+// TUI, a status bar or afk pools check saw it first.
+func fireAlerts(c *core.Core, st core.Settings, res alerts.Result, now time.Time) {
+	if !slices.ContainsFunc(st.Hooks, func(h config.Hook) bool { return h.On == "limit.alert" && h.Problem() == "" }) && c.Hooks == nil {
+		return
+	}
+	fresh, err := alerts.Fresh(alertsPath(c), alerts.ChannelHook, res, now)
+	if err != nil {
+		return
+	}
+	for _, a := range fresh {
+		c.FireWith(st, hooks.Event{Event: "limit.alert", Pool: a.Pool, Text: a.Text,
+			Alert: &hooks.Alert{ID: a.ID, Pool: a.Pool, Kind: a.Kind, Window: a.Window, Level: a.Level, Threshold: a.Threshold, ResetsAt: a.Resets}})
+	}
 }
 
 // desktopNotify sends one desktop notification; tests replace it.

@@ -25,7 +25,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 | 1 | [Install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | shipped, with the follow-ups each section names |
-| 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
+| 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | in progress: hooks shipped |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
 Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), route rules, now in [how routing works](guides/routing.md#route-rules), and one set of [project instructions](guides/instructions.md).
@@ -125,6 +125,8 @@ Shipped, described in [the plan report](guides/report.md): `afk report` for a mo
 ---
 
 ## Hooks
+
+Shipped, described in [hooks](guides/hooks.md): `[[hook]]` in config.toml, the seven events below, the event as JSON on stdin and placeholders in the arguments, `afk hooks` (list, add, remove, test), and the Hooks group in the Config tab. Output goes to `~/.local/state/afk/hooks.log`. Not yet: the needs-you of background runs, which arrives with them.
 
 **What you see.** Your own command runs when something happens in AFK.
 

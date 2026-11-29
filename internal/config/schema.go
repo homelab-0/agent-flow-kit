@@ -42,6 +42,8 @@ type Config struct {
 	Session      Session              `toml:"session"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
+	// Hooks are your own commands run when something happens: [[hook]].
+	Hooks []Hook `toml:"hook,omitempty"`
 }
 
 // Session is how prompts typed into AFK make a conversation.
@@ -478,6 +480,9 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 			at("two rules are called %q", ru.Name)
 		}
 		ruleNames[ru.Name] = true
+	}
+	if len(c.Hooks) > MaxHooks {
+		bad("hook", "at most %d hooks", MaxHooks)
 	}
 	oneOf("permissions.default", c.Permissions.Default, Modes)
 	for _, t := range sortedKeys(c.Permissions.Task) {
