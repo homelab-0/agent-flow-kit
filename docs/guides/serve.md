@@ -15,7 +15,7 @@ An agent CLI does one thing: it takes a prompt and writes back text. So a subscr
 
 It does not cover:
 
-- **Embeddings.** No agent CLI produces them, so no subscription can serve an embeddings call through AFK. `afk serve` has no `/v1/embeddings` endpoint. If something you run needs embeddings (a memory store, a vector search), point that part at a local engine such as Ollama or vLLM, or at a gateway model. Only its chat calls can go through AFK.
+- **Embeddings from a subscription.** No agent CLI produces them. `afk serve` passes an embeddings call on to a local engine on this machine instead (see [Embeddings](#embeddings)).
 - **Images, audio and speech**, in either direction.
 - **Strict JSON output.** `response_format` is ignored and named in the `X-AFK-Ignored` header. You can ask for JSON in the prompt, but nothing forces the shape of the answer, so check it.
 - **Fast, high-volume traffic.** Each call starts a CLI, which takes seconds, and the limits below are set for what one person would send. This is for automation at a person's pace, not for serving an app's users.
@@ -161,6 +161,35 @@ It is off by default because it changes what your sign-ins are used for. Each ve
 
 Making a harness key prints the same warning.
 
+## Embeddings
+
+`POST /v1/embeddings` takes OpenAI's embeddings format and passes the call on, unchanged but for the model name, to a local engine on this machine that has the model: Ollama, LM Studio, llama.cpp, vLLM and the other engines AFK finds. No CLI runs and no subscription is used.
+
+Name the model `local/<model>`, as the engine lists it:
+
+```sh
+curl http://127.0.0.1:8484/v1/embeddings \
+  -H "Authorization: Bearer $AFK_KEY" -H 'content-type: application/json' \
+  -d '{"model": "local/nomic-embed-text", "input": ["first text", "second text"]}'
+```
+
+For Ollama, a name without a tag also finds the `:latest` one, so `local/nomic-embed-text` reaches `nomic-embed-text:latest`.
+
+- Only a router key can make an embeddings call. A harness key reaches its one CLI and nothing else, so it gets a 403.
+- AFK finds embedding models the way it finds chat models. Ollama says which of its models make embeddings. LM Studio says too. For other engines AFK goes by the model's name (`embed`, `bge-`, `e5-`, `gte-`, `minilm`).
+- Each call counts against the key's limits like a chat call. Indexing a folder sends many calls in a row, so give the key it uses higher limits, or none.
+- A model no engine here has gets a 404 that lists the embedding models that are there. With no engine running, the call gets a 503.
+
+In LiteLLM, add it like any OpenAI-compatible embedding model:
+
+```yaml
+- model_name: local-embed
+  litellm_params:
+    model: openai/local/nomic-embed-text
+    api_base: http://127.0.0.1:8484/v1
+    api_key: os.environ/AFK_KEY
+```
+
 ## Limits
 
 Every key starts with limits, so a script in a loop or a busy gateway can't drain a plan or look like abuse by accident:
@@ -228,7 +257,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 ## Not there yet
 
 - The OpenAI Responses API (`/v1/responses`).
-- Passing an embeddings call on to a local engine or a gateway. A subscription can never answer one (see the top of this page).
+- Passing an embeddings call on to a gateway. Local engines take them (see [Embeddings](#embeddings)), and a subscription never can.
 - Strict JSON output.
 - Passing the caller's tools through to the model.
 - Prompts above 120 KiB.

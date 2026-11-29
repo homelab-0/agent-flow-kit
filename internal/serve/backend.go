@@ -95,6 +95,10 @@ type CoreBackend struct {
 	TempDir string
 	// Timeout ends a run that takes longer (0: DefaultTimeout).
 	Timeout time.Duration
+	// LocalEngines, when set, lists the engines on this machine in place
+	// of probing for them (tests).
+	LocalEngines func(context.Context) ([]router.LocalEngine, error)
+	engines      engineCache
 }
 
 // DefaultTimeout is the longest a served run may take.

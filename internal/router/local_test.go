@@ -76,10 +76,17 @@ func TestProbeLocalFindsEngines(t *testing.T) {
 	defer old.Close()
 	st := fakeOpenAI(t, "tabbyAPI", false, "Qwen3.6-27B-exl3")
 	defer st.Close()
-	got, noAPI := probeLocal(context.Background(), ProbeEnv{
+	em := fakeOpenAI(t, "", false, "BAAI/bge-m3", "text-embedding-nomic-embed-text-v1.5")
+	defer em.Close()
+	got, noAPI, embedOnly := probeLocal(context.Background(), ProbeEnv{
 		Live: true, HTTP: http.DefaultClient,
-		LocalURLs: []string{ol.URL, vl.URL + "/", lc.URL, old.URL, st.URL, "http://127.0.0.1:1", "http://10.0.0.5:11434", ol.URL},
+		LocalURLs: []string{ol.URL, vl.URL + "/", lc.URL, old.URL, st.URL, em.URL, "http://127.0.0.1:1", "http://10.0.0.5:11434", ol.URL},
 	})
+	// Embedding models are kept apart from chat models, for afk serve's
+	// embeddings calls; a reranker is neither.
+	if len(embedOnly) != 1 || embedOnly[0].URL != em.URL || strings.Join(embedOnly[0].Embedding, ",") != "BAAI/bge-m3,text-embedding-nomic-embed-text-v1.5" || len(embedOnly[0].Models) != 0 {
+		t.Errorf("embedding-only engines: %+v", embedOnly)
+	}
 	// Engines without the Anthropic Messages API are kept apart: shown,
 	// never routed to.
 	if len(noAPI) != 2 || noAPI[0].Engine != "vllm" || noAPI[1].Engine != "tabbyapi" || noAPI[1].URL != st.URL {
@@ -98,10 +105,13 @@ func TestProbeLocalFindsEngines(t *testing.T) {
 			t.Errorf("engine %d = %+v, want %+v", i, got[i], w)
 		}
 	}
+	if strings.Join(got[0].Embedding, ",") != "nomic-embed-text:latest" || len(got[1].Embedding) != 0 {
+		t.Errorf("embedding models: ollama %v, vllm %v", got[0].Embedding, got[1].Embedding)
+	}
 	if got[1].URL != vl.URL {
 		t.Errorf("url %q kept its slash", got[1].URL)
 	}
-	if u, n := probeLocal(context.Background(), ProbeEnv{Live: false, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL}}); u != nil || n != nil {
+	if u, n, eo := probeLocal(context.Background(), ProbeEnv{Live: false, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL}}); u != nil || n != nil || eo != nil {
 		t.Error("probed while not live")
 	}
 }
