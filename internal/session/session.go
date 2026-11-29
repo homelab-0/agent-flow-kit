@@ -93,6 +93,9 @@ type Decoder struct {
 	// wrote is whether any text came out yet; gap is whether the next
 	// text starts a new message and needs a blank line before it.
 	wrote, gap bool
+	// msg is the id of the whole message the last text came in ("" when
+	// it had none).
+	msg string
 	// partial is whether the CLI sends the text piece by piece; the whole
 	// messages it also prints are then not the text a second time.
 	partial bool
@@ -225,6 +228,7 @@ func (d *Decoder) claude(b []byte) []Event {
 			} `json:"delta"`
 		} `json:"event"`
 		Message struct {
+			ID      string          `json:"id"`
 			Model   string          `json:"model"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
@@ -292,6 +296,10 @@ func (d *Decoder) claude(b []byte) []Event {
 		if json.Unmarshal(ev.Message.Content, &blocks) != nil {
 			return nil
 		}
+		// A message's text can come as several blocks, on one line or a
+		// line each under the message's id. Only the next message starts
+		// a paragraph: a block is no boundary.
+		next := ev.Message.ID == "" || ev.Message.ID != d.msg
 		var out []Event
 		for _, bl := range blocks {
 			switch bl.Type {
@@ -300,7 +308,10 @@ func (d *Decoder) claude(b []byte) []Event {
 				// sign-in notice) is not the answer: the result line
 				// that follows reports the failure.
 				if !d.partial && !d.pieces && !set(ev.Error) && ev.Message.Model != "<synthetic>" {
-					d.gap = true
+					if next {
+						d.gap, next = true, false
+					}
+					d.msg = ev.Message.ID
 					out = append(out, d.text(bl.Text)...)
 				}
 			case "tool_use":

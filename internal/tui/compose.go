@@ -407,7 +407,7 @@ func (m *Model) inputBar(w int) line {
 	l := line{sg(t.Accent, " › ")}
 	if val == "" {
 		ph := composePlaceholder
-		if m.opt.Conversation != nil && m.opt.RunHere {
+		if m.conversation() != nil && m.opt.RunHere {
 			ph = followPlaceholder
 		}
 		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, ph))
@@ -465,6 +465,10 @@ func (m *Model) convLine() line {
 		case to == nil && !native:
 			return line{sg(t.Dim, "  ↳ same conversation if "+f.Model+" runs "+on.HowLaunched()+", else a new one")}
 		case to == nil:
+			// The conversation's CLI and a model, both pinned, on a
+			// conversation on the CLI's own sign-in: a route pinned
+			// whole always runs there, so no preview is needed to say
+			// it stays.
 		case to.Harness != cv.Harness:
 			return fresh(f.Model + " runs on " + to.Harness)
 		case !to.SameLaunch(on):

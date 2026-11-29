@@ -406,6 +406,21 @@ func (st *state) route(task, prefer string, only []string, pool string) (router.
 	return st.routeIn(task, prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool})
 }
 
+// A task is routed as its first round, on code.
+const routeRound = 1
+
+var routeSurfaces = []string{"code"}
+
+// taskFields are the stage, risk and benchmark class the decision's task
+// is routed as: what a route the router picks for it carries.
+func (d *decision) taskFields() (stage, risk, class string) {
+	stage, risk, err := router.TaskRoute(d.task, d.prefer)
+	if err != nil {
+		return "", "", ""
+	}
+	return stage, risk, router.TaskClass(stage, risk, routeSurfaces, routeRound, 0)
+}
+
 // routeIn is route with the limits in lim (OnlyHarnesses, OnlyPool,
 // ExcludePools, OnlyEngineURL).
 func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, bool, error) {
@@ -415,7 +430,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	}
 	pf := st.settings.PreferFree || prefer == "cheap" || task == "quick"
 	r := st.r.Select(router.Input{
-		Stage: stage, Risk: risk, Round: 1, Surfaces: []string{"code"},
+		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyEngineURL: lim.OnlyEngineURL,
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,

@@ -19,8 +19,11 @@ func TestALineWithAFieldOfAnotherTypeIsStillServed(t *testing.T) {
 		if a != b {
 			t.Errorf("%s: text was %q, is now %q", name, a, b)
 		}
-		if (old.usage == nil) != (now.usage == nil) {
+		switch {
+		case (old.usage == nil) != (now.usage == nil):
 			t.Errorf("%s: usage was %+v, is now %+v", name, old.usage, now.usage)
+		case old.usage != nil && *old.usage != *now.usage:
+			t.Errorf("%s: usage was %+v, is now %+v", name, *old.usage, *now.usage)
 		}
 	}
 }

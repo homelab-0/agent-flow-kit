@@ -144,7 +144,9 @@ func TestClaudesOwnNoticeIsNotTheAnswer(t *testing.T) {
 // A command, a path or a tool's name comes from the model. Nothing in a
 // step may move the cursor or change the direction text is drawn in.
 func TestAStepKeepsNoControlOrDirectionCharacters(t *testing.T) {
-	bad := "\x1b\x00\n\r\u009b" + bidiControls
+	// Written out here, not taken from the decoder's own list: a
+	// character dropped from that list must fail this.
+	bad := "\x1b\x00\n\r\u009b" + "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 	for format, lines := range map[string][]string{
 		"claude-events": {
 			`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Ba\u001b]0;x\u0007sh‮","input":{"command":"cat notes‮gpj.sh ⁦x⁩ ‏؜"}}]}}`,
@@ -191,7 +193,7 @@ func TestDecoderTakesOddInput(t *testing.T) {
 			for _, ev := range d.Line([]byte(ln)) {
 				l.Add(ev)
 				if ev.Step != nil && (len(ev.Step.Detail) > detailMax+3 || strings.ContainsAny(ev.Step.Detail, "\x00\n\r\x1b")) {
-					t.Errorf("%s: detail %q", f, ev.Step.Detail[:40])
+					t.Errorf("%s: detail %.40q", f, ev.Step.Detail)
 				}
 			}
 		}

@@ -21,7 +21,7 @@ Schema `afk-run/1`:
 | `pool_before`, `pool_after` | the pool's headroom (%) when the card opened and after the session |
 | `files_changed`, `commits` | in a git repository: files changed and commits made during the session |
 | `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |
-| `session` | the CLI's own id for the session, when it reported one (absent otherwise). `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
+| `session` | the CLI's own id for the session, when it reported one (absent otherwise). A follow-up you stopped before the CLI reported its id keeps the id of the conversation it was sent into. `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
 | `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the first run saved for it, and this run's number among the ones saved (the first is 1). A turn whose record could not be written leaves no gap. Absent for a run on its own, and for every run while `session.follow` is off |
 
 Values AFK couldn't know are `null`, never zero.

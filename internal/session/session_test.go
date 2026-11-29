@@ -76,6 +76,9 @@ func TestClaudeTurn(t *testing.T) {
 	if len(files) != 1 || files[0] != "edit cmd/afk/report.go" {
 		t.Errorf("file events %q", files)
 	}
+	if len(evs) < 2 {
+		t.Fatalf("%d events: the turn has no end", len(evs))
+	}
 	last := evs[len(evs)-1]
 	used := evs[len(evs)-2]
 	if last.Kind != Done || used.Kind != Used || used.Usage == nil || used.Usage.Input != 4312 || used.Usage.Output != 90 {
@@ -102,6 +105,44 @@ func TestClaudeTurnWithoutPartialMessages(t *testing.T) {
 	}
 }
 
+// A message's text can come as several blocks: on one line, or a line
+// each under the message's id. A block is no paragraph. The next message
+// is one, whether it names itself or not.
+func TestClaudeTextBlocksOfOneMessageAreOneParagraph(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lines []string
+		want  string
+	}{
+		"blocks on one line": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"First "},{"type":"text","text":"second."}]}}`,
+			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"text","text":"Third "},{"type":"text","text":"fourth."}]}}`,
+		}, "First second.\n\nThird fourth."},
+		"a line for each block": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"First "}]}}`,
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"second."}]}}`,
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}]}}`,
+			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"text","text":"Third."}]}}`,
+		}, "First second.\n\nThird."},
+		"no ids": {[]string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"First "},{"type":"text","text":"second."}]}}`,
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"Third."}]}}`,
+		}, "First second.\n\nThird."},
+		"a message with no text between": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"First."}]}}`,
+			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{}}]}}`,
+			`{"type":"assistant","message":{"id":"msg_3","content":[{"type":"text","text":"Second."}]}}`,
+		}, "First.\n\nSecond."},
+		"an empty block first": {[]string{
+			`{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"First."}]}}`,
+			`{"type":"assistant","message":{"id":"msg_2","content":[{"type":"text","text":""},{"type":"text","text":"Second "},{"type":"text","text":"half."}]}}`,
+		}, "First.\n\nSecond half."},
+	} {
+		if _, log := feed("claude-events", tc.lines...); log.Text() != tc.want {
+			t.Errorf("%s: %q, want %q", name, log.Text(), tc.want)
+		}
+	}
+}
+
 func TestCodexTurn(t *testing.T) {
 	evs, log := turn(t, "codex-items", "codex-turn.jsonl")
 	if log.Session != "0199a213-81c0-7800-8aa1-bbab2a035a53" {
@@ -120,8 +161,11 @@ func TestCodexTurn(t *testing.T) {
 	if got := lines(log); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("steps\n got %q\nwant %q", got, want)
 	}
+	if len(evs) < 2 {
+		t.Fatalf("%d events: the turn has no end", len(evs))
+	}
 	last, used := evs[len(evs)-1], evs[len(evs)-2]
-	if last.Kind != Done || used.Kind != Used || used.Usage.Input != 24763 || used.Usage.Output != 122 {
+	if last.Kind != Done || used.Kind != Used || used.Usage == nil || used.Usage.Input != 24763 || used.Usage.Output != 122 {
 		t.Errorf("end of the turn: %+v then %+v", used, last)
 	}
 }

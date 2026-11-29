@@ -142,6 +142,12 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// The route as it was first chosen: its pool, and how it is
 		// launched (a gateway or local route stays one).
 		first = cv.Route
+		// The task is this turn's, which need not be the one the
+		// conversation began with: a run is rated under its own. A route
+		// pinned by hand carries no task, and still doesn't.
+		if first.TaskClass != "" {
+			first.Stage, first.Risk, first.TaskClass = d.taskFields()
+		}
 		if req.Flags.Effort != "" {
 			first = first.WithEffort(req.Flags.Effort)
 		}

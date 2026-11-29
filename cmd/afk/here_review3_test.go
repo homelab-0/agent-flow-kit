@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -246,7 +247,10 @@ func TestAProgramKilledMidTurnDoesNotHang(t *testing.T) {
 	for i := 0; i < 3000; i++ {
 		b.WriteString(`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"w "}},"parent_tool_use_id":null}` + "\n")
 	}
-	stubs.stop = func(string, []string) bool { stubs.prog.Kill(); return true }
+	// Each turn must get as far as a running CLI and kill its program
+	// there: one that came back because nothing ran proves nothing.
+	var killed atomic.Int32
+	stubs.stop = func(string, []string) bool { stubs.prog.Kill(); killed.Add(1); return true }
 	stubs.answer = func(string, []string) (string, int) { return b.String(), 1 }
 	for i := 0; i < 5; i++ {
 		hung := false
@@ -264,6 +268,9 @@ func TestAProgramKilledMidTurnDoesNotHang(t *testing.T) {
 		})
 		if hung {
 			t.Fatal("here.run did not come back after its program was killed")
+		}
+		if n := int(killed.Load()); n != i+1 {
+			t.Fatalf("turn %d: the program was killed %d times in all, want %d", i+1, n, i+1)
 		}
 	}
 }

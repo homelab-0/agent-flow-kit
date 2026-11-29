@@ -231,12 +231,11 @@ func TestFollowSwitchedOffAppliesToThePromptBeingSent(t *testing.T) {
 	if slices.Contains(stubs.last(), "--resume") || strings.Contains(out, "same conversation") {
 		t.Errorf("session.follow is off and the prompt was sent into the conversation: %q\n%s", stubs.last()[1:], out)
 	}
-	if ran.rec.Conversation == conv.first || ran.rec.Turn > 1 {
-		t.Errorf("the run was recorded as turn %d of %s", ran.rec.Turn, ran.rec.Conversation)
+	// With follow off a run is on its own: no conversation comes back
+	// for the next prompt, and the record is of none.
+	if next != nil || ran.rec.Conversation != "" || ran.rec.Turn != 0 {
+		t.Errorf("session.follow is off: the conversation kept is %+v, and the run was recorded as turn %d of %q", next, ran.rec.Turn, ran.rec.Conversation)
 	}
-	// What the loop does with it next is the loop's: with follow off it
-	// keeps no conversation.
-	_ = next
 }
 
 // A model only another CLI serves, typed with /model in a conversation:

@@ -173,3 +173,40 @@ func TestAFollowUpKeepsItsRoutesPool(t *testing.T) {
 		t.Errorf("a follow-up with an effort: continued %v on %+v, %v", res.Continued, res.Route, err)
 	}
 }
+
+// A follow-up is rated under its own task. The route it carries on keeps
+// its pool and how it is launched, and takes this turn's stage, risk and
+// benchmark class: a security question asked in a coding conversation is
+// not a coding run. A route pinned by hand has no task and gets none.
+func TestAFollowUpIsRatedUnderItsOwnTask(t *testing.T) {
+	c, _, _ := gatewayCore(t, "")
+	routed := engine.Route{Harness: "claude", Model: "sonnet", EntitlementPool: "anthropic-max", Stage: "build", Risk: "low", TaskClass: "coding"}
+	cv := &Conversation{Route: routed, Session: claudeSession}
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "security"}}, nil)
+	if err != nil || !res.Continued || res.Route.EntitlementPool != "anthropic-max" {
+		t.Fatalf("a follow-up: continued %v on %+v, %v", res.Continued, res.Route, err)
+	}
+	if r := res.Route; r.TaskClass != "security" || r.Stage != "review-security" || r.Risk != "low" {
+		t.Errorf("a security follow-up to a coding turn is recorded as %s / %s / %s", r.Stage, r.Risk, r.TaskClass)
+	}
+	// The same task again: as the router classed it the first time.
+	first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Task: "coding", Harness: "claude"}}, nil)
+	if err != nil || first.Route.TaskClass == "" {
+		t.Fatalf("a routed run: %+v, %v", first.Route, err)
+	}
+	cv = &Conversation{Route: first.Route, Session: claudeSession}
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "coding"}}, nil)
+	if r := res.Route; err != nil || !res.Continued || r.TaskClass != first.Route.TaskClass || r.Stage != first.Route.Stage || r.Risk != first.Route.Risk {
+		t.Errorf("the same task: %s / %s / %s, was %s / %s / %s (%v)", r.Stage, r.Risk, r.TaskClass, first.Route.Stage, first.Route.Risk, first.Route.TaskClass, err)
+	}
+	// --prefer best is this turn's risk too.
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv, Flags: engine.RouteFlags{Task: "coding", Prefer: "best"}}, nil)
+	if err != nil || !res.Continued || res.Route.Risk != "high" {
+		t.Errorf("--prefer best: risk %q (%v)", res.Route.Risk, err)
+	}
+	pinned := &Conversation{Route: engine.Route{Harness: "claude", Model: "sonnet"}, Session: claudeSession}
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: pinned, Flags: engine.RouteFlags{Task: "security"}}, nil)
+	if r := res.Route; err != nil || !res.Continued || r.TaskClass != "" || r.Stage != "" || r.Risk != "" {
+		t.Errorf("a route pinned by hand got a task: %+v (%v)", r, err)
+	}
+}

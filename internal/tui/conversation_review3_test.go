@@ -231,6 +231,10 @@ func TestTheConversationLineFollowsTheSwitch(t *testing.T) {
 	if got := convLineOf(m); got != "" || m.previewFlags().Stay != "" {
 		t.Errorf("session.follow switched off: the line %q, the preview routed with %+v", got, m.previewFlags())
 	}
+	// The input's hint is of the conversation too.
+	if s := ansi.Strip(m.Render()); strings.Contains(s, followPlaceholder) || !strings.Contains(s, composePlaceholder) {
+		t.Errorf("session.follow switched off, and the input still asks for a follow-up:\n%s", s)
+	}
 	if f.asked == asked {
 		t.Error("the preview was not routed again without the conversation")
 	}
@@ -238,5 +242,8 @@ func TestTheConversationLineFollowsTheSwitch(t *testing.T) {
 	back()
 	if got := convLineOf(m); !strings.Contains(got, "same conversation") || m.previewFlags().Stay != "claude" {
 		t.Errorf("switched back on: %q, %+v", got, m.previewFlags())
+	}
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, followPlaceholder) {
+		t.Errorf("switched back on, and the input does not ask for a follow-up:\n%s", s)
 	}
 }

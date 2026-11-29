@@ -202,7 +202,8 @@ func failureText(vals []any) string {
 		}
 		cands = append(cands, m["message"])
 		for _, c := range cands {
-			if s, ok := c.(string); ok && s != "" {
+			// Blank is not a reason: the next candidate may be one.
+			if s, ok := c.(string); ok && strings.TrimSpace(s) != "" {
 				return s
 			}
 		}

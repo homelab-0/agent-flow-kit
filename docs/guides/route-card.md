@@ -11,7 +11,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/harness <cli>`, `/model <id>`, `/effort <level>`, `/prefer balanced\|cheap\|best` | pin a choice (no argument unpins it); `/clear` unpins all |
 | `/mode read-only\|ask\|edits\|auto` | the [permission mode](permissions.md) for the rest of this AFK session (no argument: your configured default) |
 | `/new` | start a fresh [conversation](#conversations) with the next task |
-| `/route` | route the next task again; it stays in the conversation only when the same CLI is picked |
+| `/route` | route the next task again; it stays in the conversation only when the pick is the same CLI, launched the same way |
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
@@ -60,14 +60,14 @@ Added --since to afk report.
 ▸ claude · sonnet · medium · same conversation · turn 2   run r-51c3
 ```
 
-- The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI the conversation carries on, and if it picks another, a new one starts there.
+- The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI, launched the way the conversation's was (see below), the conversation carries on. If it picks another CLI, or the same one launched another way, a new conversation starts there.
 - AFK runs the CLI once per turn and gives it the session id it reported on the turn before (`claude -p --resume <id>`, `codex exec … resume <id>`). Nothing stays running between turns, and AFK reads nothing from the CLI's own transcript files.
 - A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it. The same goes for a follow-up AFK can't start at all, for example because the CLI was removed or a [route rule](routing.md#route-rules) doesn't allow it for this kind of task. The rules are read again for every turn and hold for the route the conversation is on: a rule against gateways stops a follow-up in a conversation that runs through one. When a pin is what stops it, the note names the pin, since `/new` would take the pin along.
 - `/harness` with another CLI wins over the conversation: the next task starts a new one there, and the line above the input says so.
 - `/effort` goes with the follow-up, and so does `/model` when the conversation's CLI serves that model. A model only another CLI serves takes the next task to that CLI, as it does outside a conversation, and a new conversation starts there. The line above the input says which of the two it will be.
 - A CLI keeps its sessions where it was started, and a gateway or local launch has a folder of its own. So a conversation is carried on only by a route launched the same way: the CLI's own sign-in, the same gateway, or the same local engine. In a conversation that runs through a gateway, `/model` with a model of Claude Code's own plan starts a new conversation on the plan, and the same holds for `/route` when the pick is launched another way.
 - Stopping a turn keeps the conversation, once the CLI has named its session. The next prompt carries on from where the CLI was stopped, and the stopped turn is saved as a run like any other, with exit code 130.
-- Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen, also after a follow-up you stopped before the CLI printed anything.
+- Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen, also after a follow-up you stopped before the CLI printed anything. A gateway or local run can't be reopened yet, stopped or not.
 - A gateway or a local model runs on Claude Code, so a task answered there is carried on the same way, on the same gateway or local route.
 - Grok, Antigravity, OpenCode and Pi can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
 - `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before, and its run is saved with no conversation. It applies from the next prompt you send, and the line above the input goes away as soon as you are back from the tabs.
