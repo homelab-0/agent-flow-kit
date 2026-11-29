@@ -278,8 +278,14 @@ type RuleInfo struct {
 	Never  []string `json:"never,omitempty"`
 	// Applies says the rule's conditions held for this task here.
 	Applies bool `json:"applies"`
-	// Removed is how many routes that were otherwise usable it took out.
+	// Removed is how many routes that were otherwise usable it took out,
+	// and Unsure how many of those went because AFK couldn't tell which
+	// sign-in they run on.
 	Removed int `json:"removed"`
+	Unsure  int `json:"unsure,omitempty"`
+	// Note says when the rule applies only because AFK couldn't finish
+	// checking its repo pattern against this folder.
+	Note string `json:"note,omitempty"`
 }
 
 // Effect says what the rule does, in a few words: "use claude",

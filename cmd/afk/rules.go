@@ -167,21 +167,19 @@ func rulesRun(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, `afk rules set: needs the rule's name and what to change (afk rules set "no free tiers here" --never free,local)`)
 			return 2
 		}
-		vals := map[string]string{"task": strings.Join(f.rule.Task, ","), "repo": f.rule.Repo, "use": strings.Join(f.rule.Use, ","), "never": strings.Join(f.rule.Never, ",")}
-		for _, field := range []string{"task", "repo", "use", "never"} {
-			if !f.set[field] {
-				continue
-			}
-			if err := config.SetRuleField(paths, f.rest[0], field, vals[field]); err != nil {
-				return fail(err)
+		vals := map[string]string{"task": strings.Join(f.rule.Task, ","), "repo": f.rule.Repo, "use": strings.Join(f.rule.Use, ","), "never": strings.Join(f.rule.Never, ","), "name": f.name}
+		// One write: when any change is refused, none is made.
+		var fields []config.RuleField
+		for _, field := range []string{"task", "repo", "use", "never", "name"} {
+			if f.set[field] {
+				fields = append(fields, config.RuleField{Field: field, Value: vals[field]})
 			}
 		}
 		name := f.rest[0]
+		if err := config.SetRuleFields(paths, name, fields); err != nil {
+			return fail(err)
+		}
 		if f.set["name"] {
-			// Last, so the changes above found the rule under its old name.
-			if err := config.SetRuleField(paths, name, "name", f.name); err != nil {
-				return fail(err)
-			}
 			fmt.Fprintf(stdout, "Changed the rule %q, now called %q.\n", name, f.name)
 		} else {
 			fmt.Fprintf(stdout, "Changed the rule %q.\n", name)
@@ -238,7 +236,8 @@ func ruleWhen(task []string, repo string) string {
 
 // knownRuleNames are the CLIs, classes and pools a rule can name here.
 func knownRuleNames(c *core.Core) map[string]bool {
-	known := map[string]bool{router.LocalPool: true, "opencode-free": true}
+	// api-metered is what a CLI signed in with an API key draws on.
+	known := map[string]bool{router.LocalPool: true, "opencode-free": true, "api-metered": true}
 	for _, n := range core.Routable {
 		known[n] = true
 	}

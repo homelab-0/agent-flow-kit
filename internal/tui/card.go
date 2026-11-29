@@ -522,8 +522,31 @@ func (t Theme) WhyLines(c Card, width int) []line {
 		if ru.Source == "project" {
 			did += " · this project's"
 		}
-		// Two rows a rule, so a long name never cuts what it did.
-		lines = append(lines, row(label, sg(t.Plain, ru.Name)), row("", sg(t.Dim, ru.Effect()+" · "+did)))
+		// A row for the name and rows for what it did, so a long name
+		// never cuts that. What it did and what AFK couldn't tell are
+		// said in full, on as many rows as a narrow window takes.
+		lines = append(lines, row(label, sg(t.Plain, ru.Name)))
+		for _, s := range wrap(ru.Effect()+" · "+did, max(w-21, 12)) {
+			lines = append(lines, row("", sg(t.Dim, s)))
+		}
+		warn := func(text string) {
+			for _, s := range wrap(text, max(w-21, 12)) {
+				lines = append(lines, row("", sg(t.Warn, s)))
+			}
+		}
+		switch {
+		case ru.Unsure > 0 && ru.Removed == 1:
+			warn("because AFK can't tell which sign-in it runs on")
+		case ru.Unsure > 0 && ru.Unsure == ru.Removed:
+			warn("because AFK can't tell which sign-in they run on")
+		case ru.Unsure > 0:
+			warn(fmt.Sprintf("%d of them because AFK can't tell which sign-in they run on", ru.Unsure))
+		}
+		if ru.Note != "" {
+			// It applies for want of a full lookup, not because its
+			// pattern was seen to match: afk rules test says why.
+			warn("taken to apply, not checked in full (afk rules test)")
+		}
 	}
 	out := []line{t.promptLine(c.Prompt, width), t.top("Why "+routeName(r)+" / "+r.Model, w, t.Border)}
 	for _, l := range lines {

@@ -118,11 +118,11 @@ never = ["free", "local", "gateway"]
 |---|---|---|
 | `name` | string | how the rule is shown, changed and removed. One short line; no two rules share a name |
 | `task` | list | the kinds of task it is for (`coding`, `quick`, `complex`, `review`, `architecture`, `webdev`, `research`, `security`). None means every kind |
-| `repo` | string | a path pattern for the git repository the task runs in: an absolute path or one under `~`, with `*`, `?` and `**`. None means anywhere |
+| `repo` | string | a path pattern for the git repository the task runs in: an absolute path or one under `~`, with `*`, `?`, `[ab]` and `**`. For a bracket in a folder's name write `\\[` in TOML; on Windows, where a backslash separates folders, write `?` in its place (it matches any one character, so a little more than the bracket). `afk rules add` and `afk rules set` refuse a pattern that can't be read. One that is already in the file is loaded with a warning and its unreadable part is matched as it is written, so the rule still holds in the folder it names until you repair it. None means anywhere. See [how it matches](../guides/routing.md#route-rules) |
 | `use` | list | only these may take the task: CLIs, pool ids, or `plan`, `free`, `local`, `gateway`, `metered` |
 | `never` | list | these may not |
 
-A rule with neither `use` nor `never` is valid and does nothing.
+A rule with neither `use` nor `never` is valid and does nothing. `afk rules` and the Config tab change `[[route.rule]]` blocks in place. A rule written as an inline list (`rule = [{ ... }]` under `[route]`) is read like any other, but AFK can't edit it; change it with `afk config edit`.
 
 ### `[trust]`
 
@@ -267,7 +267,17 @@ A cloned repository is someone else's file, so its `.afk/config.json` may only m
 | `route.rules` | [route rules](../guides/routing.md#route-rules) for this project, added to yours: `name`, `task`, `use` and `never` as in `[[route.rule]]`. They take no `repo`, because they are for this project. A rule only narrows, so a project can keep work away from a route but can't open one you haven't allowed. A rule that isn't valid is ignored with a warning |
 | `permissions.default` | a [permission mode](../guides/permissions.md), taken only when it is stricter than yours |
 
-Anything else (a gateway, a key, an install, telemetry, a work source, trust, a looser mode, other `route` keys) is ignored, and AFK prints a warning naming each key. AFK reads the file from the current directory, or from `--repo <dir>`.
+Anything else (a gateway, a key, an install, telemetry, a work source, trust, a looser mode, other `route` keys) is ignored, and AFK prints a warning naming each key.
+
+AFK reads the file in the current directory (or `--repo <dir>`) and the one in every folder above it, up to the root of the git repository, so a project's settings hold in its subfolders. Going deeper can only add to them:
+
+- every file's `route.rules` hold
+- the strictest `permissions.default` among them holds, so an empty file in a subfolder doesn't loosen the root's mode
+- `route.prefer` and `route.prefer_free` come from the nearest file that sets them (for `prefer_free`, under either its new name or the older `router.prefer_free_for_low_risk`)
+
+Outside a git repository only the folder's own file is read. With `--repo <dir>`, the rules of the project you are standing in hold too, because that is where the CLI starts.
+
+A rule AFK wouldn't write itself (a name with a text-direction mark in it) is kept in force and warned about, in a project's file and in config.toml alike.
 
 From the older `router` block only `prefer_free_for_low_risk` is still read, as `route.prefer_free`. Its `litellm_base_url`, `allow_metered_api`, `allow_free_reviewers` and `security_models` are ignored with a warning naming each, even for a project in `trust.repos`: a gateway receives your key, and the others would spend money, lower review quality or claim an entitlement on your behalf. Set them in your own config.toml instead.
 

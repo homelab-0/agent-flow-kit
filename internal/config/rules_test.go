@@ -74,7 +74,13 @@ func TestMatchPath(t *testing.T) {
 		{"/srv/**/secret", "/srv/a/open", false},
 		{"~", "/home/me", true},
 		{"/**", "/anything/at/all", true},
-		{"~/work/[", "/home/me/work/[", false}, // a broken pattern matches nothing
+		// A part that can't be read as a pattern is matched as written.
+		{"~/work/[", "/home/me/work/[", true},
+		{"~/work/[", "/home/me/work/x", false},
+		{"~/work/[drafts/**", "/home/me/work/[drafts/api", true},
+		{"/a/b", "a/b", false}, // a relative folder is not /a/b
+		{"/", "/", true},
+		{"/", "/x", false},
 	} {
 		if got := MatchPath(tc.pattern, tc.dir, home); got != tc.want {
 			t.Errorf("MatchPath(%q, %q) = %v", tc.pattern, tc.dir, got)
@@ -85,24 +91,24 @@ func TestMatchPath(t *testing.T) {
 func TestRuleApplies(t *testing.T) {
 	home := "/home/me"
 	sec := Rule{RouteRule: RouteRule{Name: "s", Task: []string{"security", "review"}, Use: []string{"claude"}}}
-	if !sec.Applies("security", "/x", home) || !sec.Applies("review", "/x", home) || sec.Applies("coding", "/x", home) {
+	if !sec.Applies("security", []string{"/x"}, home) || !sec.Applies("review", []string{"/x"}, home) || sec.Applies("coding", []string{"/x"}, home) {
 		t.Error("task condition")
 	}
 	acme := Rule{RouteRule: RouteRule{Name: "a", Repo: "~/work/acme/**", Never: []string{"free"}}}
-	if !acme.Applies("coding", "/home/me/work/acme/api", home) || acme.Applies("coding", "/home/me/play", home) {
+	if !acme.Applies("coding", []string{"/home/me/work/acme/api"}, home) || acme.Applies("coding", []string{"/home/me/play"}, home) {
 		t.Error("repo condition")
 	}
 	both := Rule{RouteRule: RouteRule{Name: "b", Task: []string{"security"}, Repo: "~/work/**", Use: []string{"claude"}}}
-	if both.Applies("security", "/elsewhere", home) || both.Applies("coding", "/home/me/work/x", home) || !both.Applies("security", "/home/me/work/x", home) {
+	if both.Applies("security", []string{"/elsewhere"}, home) || both.Applies("coding", []string{"/home/me/work/x"}, home) || !both.Applies("security", []string{"/home/me/work/x"}, home) {
 		t.Error("both conditions must hold")
 	}
 	always := Rule{RouteRule: RouteRule{Name: "all", Never: []string{"metered"}}}
-	if !always.Applies("quick", "/anywhere", home) {
+	if !always.Applies("quick", []string{"/anywhere"}, home) {
 		t.Error("a rule with no condition always applies")
 	}
 	// A project's rule is for that project, wherever it is checked out.
 	proj := Rule{RouteRule: RouteRule{Name: "p", Never: []string{"free"}}, Project: true}
-	if !proj.Applies("coding", "/tmp/clone", home) {
+	if !proj.Applies("coding", []string{"/tmp/clone"}, home) {
 		t.Error("project rule")
 	}
 	if (RouteRule{Name: "empty"}).Does() || !(RouteRule{Name: "x", Never: []string{"free"}}).Does() {
@@ -312,5 +318,294 @@ func TestMatchPathThroughASymlink(t *testing.T) {
 	later := filepath.Join(realHome, "work", "next", "app")
 	if MatchPath("~/work/next/**", later, home) != true {
 		t.Error("a pattern whose folder doesn't exist yet doesn't match its path")
+	}
+}
+
+func TestMatchPathEdges(t *testing.T) {
+	home := "/home/me"
+	for _, tc := range []struct {
+		pattern, dir string
+		want         bool
+	}{
+		{"~/work/acme/", "/home/me/work/acme", true},
+		{"~/work/acme/**/", "/home/me/work/acme/x", true},
+		{"~/work/acme/../acme/**", "/home/me/work/acme/x", true},
+		{"~//work//acme", "/home/me/work/acme", true},
+		{"~/**/acme", "/home/me/acme", true},
+		{`~/work/acme \[old]/**`, "/home/me/work/acme [old]/x", true},
+		{"~/**", "", false}, // no folder is known: no path rule applies
+		// What follows ~ is one path with it.
+		{"~/work/..", "/home/me", true},
+		{"~/work/../**", "/home/me/x", true},
+		{"~/./work", "/home/me/work", true},
+		{"~/..", "/home", true},
+		{"~/../you/**", "/home/you/x", true},
+		{"~/../..", "/home", false},
+	} {
+		if runtime.GOOS == "windows" && strings.Contains(tc.pattern, `\`) {
+			continue // a backslash separates folders there
+		}
+		if got := MatchPath(tc.pattern, tc.dir, home); got != tc.want {
+			t.Errorf("MatchPath(%q, %q) = %v, want %v", tc.pattern, tc.dir, got, tc.want)
+		}
+	}
+	if MatchPath("~/work/acme/**", "/work/acme/x", "") {
+		t.Error("with no home, ~/work/acme/** matched /work/acme/x")
+	}
+}
+
+// macOS and Windows open ~/Work/Acme and ~/work/acme as one folder, so a
+// rule for one holds for the other there. Linux keeps them apart.
+func TestMatchPathFoldsCaseWhereTheFileSystemDoes(t *testing.T) {
+	was := foldCase
+	defer func() { foldCase = was }()
+	foldCase = true
+	if !MatchPath("~/Work/Acme/**", "/home/me/work/acme/api", "/home/me") || !MatchPath("/srv/client-*", "/srv/Client-A", "") {
+		t.Error("a pattern that differs only in case didn't match")
+	}
+	if MatchPath("~/work/acme/**", "/home/me/work/other", "/home/me") {
+		t.Error("folding case matched another folder")
+	}
+	foldCase = false
+	if MatchPath("~/Work/Acme/**", "/home/me/work/acme/api", "/home/me") {
+		t.Error("case was folded where the file system keeps it")
+	}
+}
+
+// A repository reached through a symlink that a wildcard covers
+// (~/clients/acme -> /data/acme with a rule for ~/clients/*) is matched
+// whichever path the task was started from.
+func TestARuleHoldsThroughASymlinkAWildcardCovers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need a privilege on Windows")
+	}
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(base, "data", "acme")
+	home := filepath.Join(base, "home")
+	for _, d := range []string{filepath.Join(real, ".git"), filepath.Join(real, "api"), filepath.Join(home, "clients")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(home, "clients", "acme")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, started := range []string{link, filepath.Join(link, "api"), real, filepath.Join(real, "api")} {
+		roots := RuleRoots(started)
+		if roots[0] != real {
+			t.Fatalf("RuleRoots(%s) = %v, want the real git root first", started, roots)
+		}
+		for pattern, want := range map[string]bool{
+			"~/clients/acme/**": true,
+			"~/clients/acme":    true,
+			"~/clients/*":       true,
+			"~/clients/*/**":    true,
+			"~/clients/**":      strings.HasPrefix(started, link), // "**" is not walked to find links
+			"~/clients/a?me":    true,
+			"~/clients/other":   false,
+			"~/other/*":         false,
+		} {
+			ru := Rule{RouteRule: RouteRule{Name: "x", Repo: pattern, Never: []string{"free"}}}
+			if got := ru.Applies("coding", roots, home); got != want {
+				t.Errorf("started in %s: %q applies = %v, want %v", strings.TrimPrefix(started, base), pattern, got, want)
+			}
+		}
+	}
+	if got := RuleRoots(""); got != nil {
+		t.Errorf("RuleRoots of no folder: %v", got)
+	}
+}
+
+func TestARepoPatternThatCannotBeReadIsRefused(t *testing.T) {
+	repos := []string{"~/work/[", "~/work/[a-/**"}
+	if runtime.GOOS != "windows" {
+		// On Windows a backslash separates folders and escapes nothing.
+		repos = append(repos, `~/work/x\`)
+	}
+	for _, repo := range repos {
+		ru := RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}
+		if got := ru.advice(); len(got) != 1 || got[0].field != "repo" || got[0].msg == "" {
+			t.Errorf("%q was accepted (%v)", repo, got)
+		}
+		if err := AddRule(PathsFor(t.TempDir(), nil), ru); err == nil || !strings.Contains(err.Error(), "can't be read as a pattern") {
+			t.Errorf("afk rules add took %q: %v", repo, err)
+		}
+	}
+	if err := AddRule(PathsFor(t.TempDir(), nil), RouteRule{Name: "safe\u202eeerf", Never: []string{"free"}}); err == nil || !strings.Contains(err.Error(), "text-direction") {
+		t.Errorf("a name that reorders text was added: %v", err)
+	}
+	for _, repo := range []string{"~/work/[ab]cme/**", `~/work/acme \[old]`, "~/work/*/?", "/"} {
+		if got := (RouteRule{Name: "x", Repo: repo, Never: []string{"free"}}).advice(); len(got) != 0 {
+			t.Errorf("%q was refused: %v", repo, got)
+		}
+	}
+	home := t.TempDir()
+	if err := AddRule(PathsFor(home, nil), RouteRule{Name: "x", Repo: "~/work/[", Never: []string{"free"}}); err == nil || !strings.Contains(err.Error(), "repo") {
+		t.Errorf("afk rules add took a pattern that matches nothing: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // the escaped bracket below is a Unix spelling
+	}
+	// A bracket in a folder's name survives the trip through config.toml.
+	const lit = `~/work/acme \[old]/**`
+	if err := AddRule(PathsFor(home, nil), RouteRule{Name: "old", Repo: lit, Never: []string{"free"}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Resolve(Env{Home: home})
+	if err != nil || len(s.Rules) != 1 || s.Rules[0].Repo != lit || !s.Rules[0].Applies("coding", []string{filepath.Join(home, "work", "acme [old]", "api")}, home) {
+		t.Errorf("after a round trip: %+v %v", s.Rules, err)
+	}
+}
+
+// Removing a rule takes the rule and the comment right above it, and
+// nothing else: what follows it stays, and so do the blank lines of the
+// rest of the file.
+func TestRemovingARuleKeepsWhatFollowsIt(t *testing.T) {
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	if err := os.MkdirAll(paths.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "# the rule\n[[route.rule]]\nname = \"gone\"\nnever = [\"free\"]\n"
+	for name, tc := range map[string][2]string{
+		"a comment after the last rule": {
+			"version = 1\n\n" + rule + "\n# TODO: ask Sam about the gateway\n# second line\n",
+			"version = 1\n\n# TODO: ask Sam about the gateway\n# second line\n",
+		},
+		"a comment before the next table, a blank line apart": {
+			"version = 1\n\n" + rule + "\n# a note of mine\n\n# trusted folders\n[trust]\nrepos = [\"~/src\"]\n",
+			"version = 1\n\n# a note of mine\n\n# trusted folders\n[trust]\nrepos = [\"~/src\"]\n",
+		},
+		"blank lines elsewhere": {
+			"version = 1\n\n\n\n[route]\nprefer = \"cheap\"\n\n\n" + rule + "\n\n[trust]\nrepos = [\"~/src\"]\n",
+			"version = 1\n\n\n\n[route]\nprefer = \"cheap\"\n\n\n[trust]\nrepos = [\"~/src\"]\n",
+		},
+		"the only thing in the file": {
+			"version = 1\n\n" + rule,
+			"version = 1\n",
+		},
+		"between two rules": {
+			"version = 1\n\n[[route.rule]]\nname = \"a\"\nuse = [\"claude\"]\n\n" + rule + "\n[[route.rule]]\nname = \"b\"\nuse = [\"codex\"]\n",
+			"version = 1\n\n[[route.rule]]\nname = \"a\"\nuse = [\"claude\"]\n\n[[route.rule]]\nname = \"b\"\nuse = [\"codex\"]\n",
+		},
+	} {
+		if err := os.WriteFile(paths.Config, []byte(tc[0]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := RemoveRule(paths, "gone"); err != nil || !ok {
+			t.Fatalf("%s: %v %v", name, ok, err)
+		}
+		if b, _ := os.ReadFile(paths.Config); string(b) != tc[1] {
+			t.Errorf("%s: file is now\n%q\nwant\n%q", name, b, tc[1])
+		}
+	}
+}
+
+// Several fields are changed in one write, or not at all.
+func TestSetRuleFieldsIsAllOrNothing(t *testing.T) {
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	if err := AddRule(paths, RouteRule{Name: "r", Task: []string{"security"}, Use: []string{"claude"}}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(paths.Config)
+	for name, fields := range map[string][]RuleField{
+		"a bad later field":      {{"use", "codex"}, {"never", "Not A Token"}},
+		"a bad task":             {{"never", "free"}, {"task", "napping"}},
+		"an empty name":          {{"use", "codex"}, {"name", " "}},
+		"a field a rule has not": {{"use", "codex"}, {"colour", "red"}},
+	} {
+		if err := SetRuleFields(paths, "r", fields); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if b, _ := os.ReadFile(paths.Config); string(b) != string(before) {
+			t.Fatalf("%s: a refused change wrote part of itself:\n%s", name, b)
+		}
+	}
+	// The new name comes last however the fields are ordered.
+	if err := SetRuleFields(paths, "r", []RuleField{{"name", "renamed"}, {"use", "codex"}, {"task", ""}, {"repo", "~/work/**"}}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Resolve(Env{Home: home})
+	want := RouteRule{Name: "renamed", Repo: "~/work/**", Use: []string{"codex"}}
+	if err != nil || len(s.Rules) != 1 || !reflect.DeepEqual(s.Rules[0].RouteRule, want) {
+		t.Errorf("after the change: %+v %v", s.Rules, err)
+	}
+}
+
+// A rule written as an inline list is read, and AFK says why it can't
+// change it instead of saying it isn't there.
+func TestARuleInAnInlineListIsNotReportedMissing(t *testing.T) {
+	home := t.TempDir()
+	paths := PathsFor(home, nil)
+	if err := os.MkdirAll(paths.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := "version = 1\n\n[route]\nrule = [{ name = \"inline\", never = [\"free\"] }]\n"
+	if err := os.WriteFile(paths.Config, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Resolve(Env{Home: home}); err != nil || len(s.Rules) != 1 {
+		t.Fatalf("the inline rule isn't read: %+v %v", s.Rules, err)
+	}
+	if ok, err := RemoveRule(paths, "inline"); ok || err == nil || !strings.Contains(err.Error(), "afk config edit") {
+		t.Errorf("remove: %v %v", ok, err)
+	}
+	if err := SetRuleField(paths, "inline", "use", "claude"); err == nil || !strings.Contains(err.Error(), "afk config edit") {
+		t.Errorf("set: %v", err)
+	}
+	if ok, err := RemoveRule(paths, "not there"); ok || err != nil {
+		t.Errorf("a rule that isn't there: %v %v", ok, err)
+	}
+	if b, _ := os.ReadFile(paths.Config); string(b) != doc {
+		t.Errorf("the file changed:\n%s", b)
+	}
+}
+
+// A project's file holds in the project's subfolders: going deeper never
+// loses a rule.
+func TestTheProjectFileHoldsInSubfolders(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(home, "repos", "app")
+	sub := filepath.Join(repo, "internal", "api")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".afk"), sub} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rootFile := `{"route":{"prefer":"cheap","rules":[{"name":"no Codex in this repo","never":["codex"]}]}}`
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte(rootFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, sub} {
+		s, err := Resolve(Env{Home: home, Repo: dir})
+		if err != nil || len(s.Rules) != 1 || s.Rules[0].Name != "no Codex in this repo" || !s.Rules[0].Project || s.Prefer != "cheap" {
+			t.Errorf("in %s: rules %+v prefer %q err %v", strings.TrimPrefix(dir, home), s.Rules, s.Prefer, err)
+		}
+	}
+	// A subfolder with a file of its own sets its own preference, and the
+	// root's rules still hold.
+	if err := os.MkdirAll(filepath.Join(sub, ".afk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subFile := `{"route":{"prefer":"best","rules":[{"name":"the API stays off free tiers","never":["free"]}]}}`
+	if err := os.WriteFile(filepath.Join(sub, ".afk", "config.json"), []byte(subFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Resolve(Env{Home: home, Repo: sub})
+	if err != nil || len(s.Rules) != 2 || s.Rules[0].Name != "the API stays off free tiers" || s.Rules[1].Name != "no Codex in this repo" || s.Prefer != "best" {
+		t.Errorf("with a file of its own: rules %+v prefer %q err %v", s.Rules, s.Prefer, err)
+	}
+	// A folder outside any repository reads only its own file.
+	out := filepath.Join(home, "notes")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Resolve(Env{Home: home, Repo: out}); err != nil || len(s.Rules) != 0 {
+		t.Errorf("outside a repository: %+v %v", s.Rules, err)
 	}
 }
