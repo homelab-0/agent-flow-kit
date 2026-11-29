@@ -104,6 +104,8 @@ Shipped for served calls, described in [worktrees](guides/worktrees.md). A call 
 
 ## Your own leaderboard
 
+Shipped, described in [your runs](guides/routing.md#your-runs): `afk bench mine` and the Benchmarks tab's Your runs view show, per kind of task, how each CLI and model did on your own runs. Run records now keep a hash of the task, whether you launched AFK's pick from the route card or picked another row, and routing reads every signal (ratings, races kept, the race check, the exit status, card picks, the same task sent again elsewhere), each listed in the Why panel. Not yet: `runs.keep_prompts` (records keep only the hash), and the public index.
+
 **What you see.** A "Your runs" view on the Benchmarks tab, and `afk bench mine`: for each kind of task, how each CLI and model did on your own work.
 
 **How it works.** Run records gain the task kind, a hash of the prompt (the prompt itself only if `runs.keep_prompts` is on), and the signals that need no keypress: you picked a different row than the router, you ran the same prompt again on another route, which side of a race you kept, the exit status, and your check command's result. Ratings stay the strongest signal.

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,5 +108,15 @@ func TestLoadOrdersBySessionEndNotFileTime(t *testing.T) {
 	got := Load(dir, now.Add(-180*24*time.Hour))
 	if len(got) != 2 || got[0].ID != "r-aa01" {
 		t.Fatalf("order %+v", got)
+	}
+}
+
+func TestHashPrompt(t *testing.T) {
+	a, b := HashPrompt("fix the flaky retry test"), HashPrompt("  fix the flaky retry test\n")
+	if a == "" || a != b || !strings.HasPrefix(a, "sha256:") || len(a) != len("sha256:")+32 {
+		t.Errorf("hashes %q %q", a, b)
+	}
+	if HashPrompt("fix the flaky retry tests") == a || HashPrompt(" \n") != "" || HashPrompt("continue") != "" {
+		t.Error("another task, or none, got the same hash")
 	}
 }

@@ -146,8 +146,9 @@ type Route struct {
 	AuthAlerts  []any   `json:"auth_alerts"`
 	Reason      string  `json:"reason"`
 
-	// Your ratings of this CLI and model on this kind of task, when there
-	// are enough of them to count, and the points they moved the score.
+	// What your runs say about this CLI and model on this kind of task,
+	// when a signal has enough of them to count: the runs that gave a
+	// signal, and the points the signals moved the score all together.
 	OutcomeRuns       *int     `json:"outcome_runs,omitempty"`
 	OutcomeAdjustment *float64 `json:"outcome_adjustment,omitempty"`
 
@@ -344,7 +345,7 @@ type Router struct {
 	Catalog    *Catalog
 	Probe      *Probe
 	Discovered []DiscoveredModel
-	// Outcomes are your ratings of past runs. Nil leaves scores to the
+	// Outcomes are what your past runs say (ratings and the other signals). Nil leaves scores to the
 	// benchmarks.
 	Outcomes map[OutcomeKey]OutcomeStats
 	// Pacing leans routes toward a measured window that is about to reset
@@ -782,10 +783,21 @@ func (r *Router) Select(in Input) Route {
 		}
 		var outRuns *int
 		var outAdj *float64
-		if st, ok := r.Outcomes[OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]; ok && st.Runs() >= MinRatedRuns {
-			n, a := st.Runs(), st.Adjustment()
+		if st, ok := r.Outcomes[OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]; ok && st.Moves() {
+			n, a := st.Seen, st.Adjustment()
 			outRuns, outAdj = &n, &a
-			add(fmt.Sprintf("your ratings of %d runs", n), a)
+			// Each signal is its own part, so the Why panel lists them;
+			// past the cap, one more part takes the excess back.
+			sum := 0.0
+			for _, sig := range st.Signals() {
+				if sig.Counted() && sig.Points != 0 {
+					add(sig.Label, sig.Points)
+					sum += sig.Points
+				}
+			}
+			if d := math.Round((a-sum)*100) / 100; d != 0 {
+				add("your runs: capped", d)
+			}
 		}
 		var paceAdj *float64
 		if r.Pacing && pool.Pacing != nil && pool.Pacing.Adjustment != 0 {
@@ -863,7 +875,13 @@ func (r *Router) Select(in Input) Route {
 		route.Reason = reasonText(route, c, pool, ef, tc, cross, in.BuilderFamily, scoreText)
 		if outAdj != nil {
 			st := r.Outcomes[OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]
-			route.Reason += fmt.Sprintf(" (your ratings: %d solved, %d partly, %d wrong pick of %d; %+.1f)", st.Solved, st.Partly, st.Wrong, st.Runs(), *outAdj)
+			var said []string
+			for _, sig := range st.Signals() {
+				if sig.Points != 0 {
+					said = append(said, fmt.Sprintf("%s %+.1f", sig.Label, sig.Points))
+				}
+			}
+			route.Reason += fmt.Sprintf(" (your runs: %s; %+.1f)", strings.Join(said, "; "), *outAdj)
 		}
 		if paceAdj != nil {
 			route.Reason += fmt.Sprintf(" (pacing: %s; %+.1f)", PaceText(pool.Pacing, probe.now(), time.Local), *paceAdj)

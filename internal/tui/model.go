@@ -157,6 +157,12 @@ type Decision struct {
 	// Flags are the route flags as the composer's slash commands left them.
 	Flags engine.RouteFlags
 	Err   error // the engine failed; nothing to launch
+	// Pick is set for a Launch you chose on the route card: "afk" for
+	// AFK's own pick, "yours" for another row, with PassedOver the row
+	// AFK had picked. A launch with no card (--yes), or after AFK's pick
+	// failed to start, leaves it empty.
+	Pick       string
+	PassedOver *engine.Route
 }
 
 type state int
@@ -250,6 +256,9 @@ type Model struct {
 	input    textinput.Model
 	yoloSet  bool // y has set the yolo toggle
 	pick     int  // the router's choice among the rows
+	// planFailed: a row failed to start on this card, so the row
+	// launched in the end says nothing about AFK's pick.
+	planFailed bool
 
 	// The composer.
 	cin        textinput.Model
@@ -693,7 +702,7 @@ func (m *Model) onExplain(msg explainMsg) tea.Cmd {
 		}
 	}
 	m.card.Rows, m.card.Sel, m.card.Efforts = rows, sel, map[int]string{}
-	m.pick = sel
+	m.pick, m.planFailed = sel, false
 	if m.opt.Yes {
 		m.st = sLaunching
 		return m.planCmd()
@@ -721,11 +730,26 @@ func (m *Model) onPlan(msg planMsg) tea.Cmd {
 			return m.finish(Decision{Err: msg.err})
 		}
 		m.errText = sentence(msg.err.Error())
+		m.planFailed = true
 		m.nextBest = m.nextRow()
 		m.st = sError
 		return nil
 	}
-	return m.finish(Decision{Launch: true, Route: m.card.Route(m.card.Sel), Plan: msg.plan, Yolo: m.card.Yolo})
+	d := Decision{Launch: true, Route: m.card.Route(m.card.Sel), Plan: msg.plan, Yolo: m.card.Yolo}
+	// A row you pinned (or a card with one row) says nothing about AFK's
+	// pick, and neither does AFK's row at another effort.
+	pinned := m.opt.Flags.Harness != "" || m.opt.Flags.Model != ""
+	if !m.opt.Yes && !m.planFailed && !pinned && len(m.card.Rows) > 1 && m.pick >= 0 && m.pick < len(m.card.Rows) && !m.card.Rows[m.pick].Pinned {
+		if e, ok := m.card.Efforts[m.pick]; m.card.Sel == m.pick && ok && e != m.card.Rows[m.pick].Effort {
+			// AFK's CLI and model, at an effort you chose.
+		} else if m.card.Sel == m.pick {
+			d.Pick = "afk"
+		} else {
+			afk := m.card.Rows[m.pick]
+			d.Pick, d.PassedOver = "yours", &afk
+		}
+	}
+	return m.finish(d)
 }
 
 func sentence(s string) string {
