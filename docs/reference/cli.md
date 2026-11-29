@@ -5,16 +5,17 @@ afk [options] [prompt...]          start an interactive session (route card)
 afk -p [options] prompt...         print one answer and exit
 afk --explain [options] [prompt]   show the choice and the alternatives
 afk --launch-plan --route <json>   print the launch plan for a route
-afk harness [--all] [--json]       the agent CLIs found on this machine
+afk harness [list] [--all] [--json]   the agent CLIs found on this machine
 afk harness doctor|login|add|update|remove <name>   check, sign in, install
 afk harness scan [--json]          ask every installed CLI again for its plan, models and usage
 afk harness update --all            update every installed CLI with something newer
 afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
-afk skills status|sync|diff|keep|restore|enable|disable|new   your skills in every CLI
-afk mcp status|sync|test|keep|restore|enable|disable|edit|path   your MCP servers in every CLI
+afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
+afk mcp status|sync|test|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
+afk version                        the version of this build
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
@@ -30,7 +31,7 @@ afk serve start|status|stop        run it in the background, or ask about the ru
 afk --help
 ```
 
-A prompt that starts with the word `harness`, `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys` or `serve` needs `--` before it.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt.
 
 ## Options
 
@@ -116,6 +117,14 @@ All of them take `--repo <dir>` for another project. `link` and `adopt` change a
 
 None of these sends a prompt or asks a vendor anything new: they read what each CLI last reported.
 
+## `afk status`
+
+`afk status [--tab <tab>]` opens the [control panel](../guides/control-panel.md) full screen, on the Usage tab or the one `--tab` names: `harnesses`, `bench`, `skills`, `mcp`, `usage`, `config` or `api`.
+
+## `afk version`
+
+Prints the version of this build. It takes no arguments (exit 2 with one); `afk --version` is the same.
+
 ## `afk keys`
 
 `afk keys` manages the API keys that callers of [`afk serve`](../guides/serve.md) sign in with. With no argument it lists them; `--json` prints `afk-keys-list/1`.
@@ -174,11 +183,11 @@ afk bench weight <id> <weight> [tasks]        set bench.weights.<task>.<id> for 
 
 ## `afk skills`
 
-See [Skills](../guides/skills.md#commands). `status` and `sync` take `--json` (schemas `afk-skills/1` and `afk-skills-sync/1`), and `sync` takes `--dry-run`. Exit status: 0 done, 1 a change failed (everything it made was put back), 2 a usage error.
+See [Skills](../guides/skills.md#commands). `edit <name>` opens a central skill in your editor, and `scope <skill> project|global` decides where a project skill goes. `status` and `sync` take `--json` (schemas `afk-skills/1` and `afk-skills-sync/1`), and `sync` takes `--dry-run`. Exit status: 0 done, 1 a change failed (everything it made was put back), 2 a usage error.
 
 ## `afk mcp`
 
-See [MCP servers](../guides/mcp.md#commands). `status`, `sync` and `test` take `--json` (schemas `afk-mcp/1`, `afk-mcp-sync/1` and `afk-mcp-test/1`), and `sync` takes `--dry-run`. Exit status: 0 done, 1 a change or test failed (a failed sync puts every file back), 2 a usage error.
+See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `import` take `--json` (schemas `afk-mcp/1`, `afk-mcp-sync/1`, `afk-mcp-test/1`; `import` prints `afk-mcp-found/1` when it only lists, and `afk-mcp-import/1` when it adds), and `sync` takes `--dry-run`. Exit status: 0 done, 1 a change or test failed (a failed sync puts every file back), 2 a usage error.
 
 ## Exit codes
 
