@@ -217,6 +217,22 @@ type rateLimits struct {
 	PlanType  *string     `json:"plan_type"`
 }
 
+// codexWindow names a window by the length Codex gives for it: "5h",
+// "weekly", "other" for a length AFK doesn't project, and "" when Codex
+// gave none. A length within a few minutes counts, in case Codex rounds
+// the one it reports.
+func codexWindow(mins float64) string {
+	switch {
+	case mins >= 295 && mins <= 305:
+		return "5h"
+	case mins >= 10070 && mins <= 10090:
+		return "weekly"
+	case mins > 0:
+		return "other"
+	}
+	return ""
+}
+
 // parseCodexRateLimits finds the last rate_limits object anywhere in the
 // line and reads its unexpired windows.
 func parseCodexRateLimits(line []byte, now int64) (quota, bool) {
@@ -269,7 +285,7 @@ func parseCodexRateLimits(line []byte, now int64) (quota, bool) {
 		return quota{}, false
 	}
 	var used []float64
-	var fh, wk, rst *float64
+	var fh, wk, rst, fhReset, wkReset *float64
 	window := ""
 	fullest := -1.0
 	for _, w := range wins {
@@ -278,11 +294,21 @@ func parseCodexRateLimits(line []byte, now int64) (quota, bool) {
 		if w.WindowMinutes != nil {
 			mins = *w.WindowMinutes
 		}
-		if mins < 1000 && fh == nil {
+		// Only a window of that length is the 5-hour or the weekly
+		// figure. One of another length, or with no length given, still
+		// counts for the main figure and is put on neither.
+		name := codexWindow(mins)
+		if name == "5h" && fh == nil {
 			fh = f64(math.Round(*w.UsedPercent))
+			if w.ResetsAt != nil {
+				fhReset = f64(*w.ResetsAt)
+			}
 		}
-		if mins >= 1000 && wk == nil {
+		if name == "weekly" && wk == nil {
 			wk = f64(math.Round(*w.UsedPercent))
+			if w.ResetsAt != nil {
+				wkReset = f64(*w.ResetsAt)
+			}
 		}
 		// The figure is the fuller window's, so its reset and name go
 		// with it.
@@ -292,22 +318,14 @@ func parseCodexRateLimits(line []byte, now int64) (quota, bool) {
 			if w.ResetsAt != nil {
 				rst = f64(*w.ResetsAt)
 			}
-			switch {
-			case mins == 300:
-				window = "5h"
-			case mins == 10080:
-				window = "weekly"
-			case mins > 0:
-				window = "other" // a length AFK doesn't project
-			default:
-				window = ""
-			}
+			window = name
 		}
 	}
 	eff := math.Max(0, math.Min(100, math.Round(maxOf(used))))
 	return quota{
 		OK: true, Source: "codex_rate_limits", UsedPct: eff,
 		FiveHourPct: fh, SevenDayPct: wk, ResetsAtEpoch: rst, PlanType: rl.PlanType, Window: window,
+		FiveHourResetsEpoch: fhReset, SevenDayResetsEpoch: wkReset,
 	}, true
 }
 

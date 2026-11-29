@@ -236,7 +236,7 @@ func TestLineAndWaybar(t *testing.T) {
 	rs := []Reading{
 		{Pool: "anthropic-max", Name: "claude", Window: "weekly", UsedPct: f(62), Resets: t0.Add(30 * time.Hour),
 			Pacing: &engine.Pacing{Window: "weekly", ResetsAt: t0.Add(30 * time.Hour).Format(time.RFC3339), RunsOutAt: &out}},
-		{Pool: "openai-plus", Name: "codex", Window: "5h", UsedPct: f(29), Resets: t0.Add(9 * time.Hour)},
+		{Pool: "openai-plus", Name: "codex", Window: "weekly", UsedPct: f(29), Resets: t0.Add(9 * time.Hour)},
 		{Pool: "xai-grok", Name: "grok"},
 		{Pool: "antigravity-pool", Name: "agy", SignedOut: true},
 	}
@@ -321,11 +321,22 @@ func TestNotifyCommand(t *testing.T) {
 
 func TestNoNotifierIsSaidOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alerts.json")
-	if !SayNoNotifier(path) {
+	if !NoteNotifier(path, NotifierMissing, "") {
 		t.Fatal("not said the first time")
 	}
-	if SayNoNotifier(path) {
+	if NoteNotifier(path, NotifierMissing, "") {
 		t.Error("said twice")
+	}
+	// The TUI says it once of its own, when it has drawn it.
+	if got, _ := NotifierUntold(path); got != NotifierMissing {
+		t.Fatalf("the TUI has %q to say", got)
+	}
+	if got, _ := NotifierUntold(path); got != NotifierMissing {
+		t.Error("looking used it up")
+	}
+	NotifierTold(path, NotifierMissing)
+	if got, _ := NotifierUntold(path); got != "" {
+		t.Errorf("said again in the TUI: %q", got)
 	}
 }
 

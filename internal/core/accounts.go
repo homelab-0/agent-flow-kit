@@ -123,11 +123,18 @@ func (c *Core) loadAccounts() {
 	}
 }
 
-// ForgetAccounts marks every kept report stale, so each CLI is asked
-// again the next time its account is needed (afk harness scan). The
-// reports themselves stay: one that says a CLI's usage command spent a
+// ForgetAccounts marks every kept report stale and drops the kept
+// sign-in answers, so each CLI is asked again the next time its account
+// is needed (afk harness scan). The reports themselves stay: one that says a CLI's usage command spent a
 // turn must keep that command off.
 func (c *Core) ForgetAccounts() error {
+	// The sign-in answers go too: a scan asks for those again as well.
+	if err := ForgetSignIns(c.Home, c.Getenv); err != nil {
+		return err
+	}
+	c.signMu.Lock()
+	c.signMemo = nil
+	c.signMu.Unlock()
 	c.acctMu.Lock()
 	defer c.acctMu.Unlock()
 	c.loadAccounts()

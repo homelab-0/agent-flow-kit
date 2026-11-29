@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSchemaRefused(t *testing.T) {
@@ -101,20 +102,28 @@ func TestParseExplainRefusesVersion1(t *testing.T) {
 	}
 }
 
-func TestWindowIsTheFullerOne(t *testing.T) {
+// The window is the one the reading named. It is never worked out from
+// which figure is the fuller: a plan can have a third limit, and its
+// figure would be put on a window it isn't for.
+func TestWindowIsTheOneTheReadingNamed(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 	for _, c := range []struct {
+		named      string
 		five, week *float64
 		want       string
 	}{
-		{nil, nil, "5h"},
-		{f(10), nil, "5h"},
-		{nil, f(10), "weekly"},
-		{f(10), f(60), "weekly"},
-		{f(70), f(60), "5h"},
+		{"", nil, nil, ""},
+		{"", f(10), f(60), ""},
+		{"", f(70), f(60), ""},
+		{"5h", f(10), f(60), "5h"},
+		{"weekly", f(70), f(60), "weekly"},
+		{"other", f(70), f(60), ""},
 	} {
-		if got := (Pool{FiveHourUsedPct: c.five, WeeklyUsedPct: c.week}).Window(); got != c.want {
-			t.Errorf("5h %v weekly %v: %s, want %s", c.five, c.week, got, c.want)
+		if got := (Pool{UsageWindow: c.named, FiveHourUsedPct: c.five, WeeklyUsedPct: c.week}).Window(); got != c.want {
+			t.Errorf("named %q: %q, want %q", c.named, got, c.want)
 		}
+	}
+	if WindowLength("5h") != 5*time.Hour || WindowLength("weekly") != 7*24*time.Hour || WindowLength("") != 0 || WindowLength("other") != 0 {
+		t.Error("window lengths")
 	}
 }
