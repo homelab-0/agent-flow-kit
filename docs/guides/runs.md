@@ -21,12 +21,15 @@ Schema `afk-run/1`:
 | `exit` | the CLI's exit code; 130 for a turn you stopped inside AFK, which is saved when it is part of a conversation |
 | `pool_before`, `pool_after` | the pool's headroom (%) when the card opened and after the session |
 | `files_changed`, `commits` | in a git repository: files changed and commits made during the session |
-| `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |
+| `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing, and so do the other signals here: see [your runs](routing.md#your-runs) |
 | `session` | the CLI's own id for the session, when it reported one (absent otherwise). A follow-up you stopped before the CLI reported its id keeps the id of the conversation it was sent into. `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
 | `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the first run saved for it, and this run's number among the ones saved (the first is 1). A turn whose record could not be written leaves no gap. Absent for a run on its own, and for every run while `session.follow` is off |
 | `worktree` | for a run that worked in a [worktree](worktrees.md) of its own and changed something: the branch its changes wait on (`afk/<id>`). It stays in the record after you apply or discard them. Absent otherwise |
 | `race` | for a side of an [`afk race`](race.md): the race id, which side (`a` or `b`), the other side's run id, the check command's exit status, and once you chose, `kept` (`true` on the side you kept). Absent otherwise |
 | `reviews` | for a `/second` review: the id of the run whose answer it reviewed. Absent otherwise |
+| `prompt_hash` | for a run in AFK, a session you opened, or a race side, when the task is 16 characters or more: `sha256:` and the first 32 hex digits of the SHA-256 of the task, with white space trimmed at either end. AFK uses it to see the [same task sent again](routing.md#your-runs) on another route. The task itself is not kept |
+| `pick`, `passed_over` | for a session you launched from the route card: `pick` is `afk` when you launched AFK's own pick, `yours` when you picked another row; then `passed_over` names AFK's pick (`harness`, and `model`, the canonical model id when there is one). Absent for a run with no card, a card with one row, a pick you pinned (`--harness`, `--model` or `/model`), and AFK's row at an effort you changed |
+| `headless` | `true` for a run in AFK that AFK ran itself and read the answer of; its exit status is a [signal](routing.md#your-runs). Absent for a session AFK handed the terminal to, whose exit status is however you left the CLI, and for records written before this field existed, so neither counts |
 | `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.

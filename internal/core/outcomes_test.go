@@ -29,7 +29,8 @@ func TestOutcomesTally(t *testing.T) {
 	}
 	got := Outcomes(recs)
 	k := router.OutcomeKeyFor("codex", "", "sol", "coding_standard")
-	if st := got[k]; st != (router.OutcomeStats{Solved: 1, Partly: 1, Wrong: 1}) || len(got) != 1 {
+	// Every record with a task class has an exit status too.
+	if st := got[k]; st != (router.OutcomeStats{Seen: 5, Solved: 1, Partly: 1, Wrong: 1, ExitOK: 5}) || len(got) != 1 {
 		t.Fatalf("tally %+v", got)
 	}
 	var many []runrec.Record

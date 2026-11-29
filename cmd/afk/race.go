@@ -502,6 +502,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	s.rec = runrec.Record{
 		ID: s.Run, Where: "race", Route: s.Route.Redacted(), Exit: s.Exit, Session: res.Session, Worktree: s.Branch,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended), DurationS: s.Seconds,
+		PromptHash: runrec.HashPrompt(o.Prompt),
 	}
 	if s.Files != nil {
 		n := len(s.Files)

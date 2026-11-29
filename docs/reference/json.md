@@ -64,7 +64,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `extra_usage` | `true` when the plan is spent and the route draws on its [extra usage](../guides/pools.md#extra-usage), billed beyond the plan; `cost_class` is then `api-metered` and `pool_usage_note` says so with the balance or cap the CLI reported. Absent otherwise |
 | `benchmark_name`, `benchmark_score`, `benchmark_basis`, `benchmark_live`, `benchmark_synced_at` | the score used and where it came from (`measured`, `capped`, `estimate`, `stale`, or `unrated` for a model the CLI listed that the catalog has no score for: it ranks at a default, which is a place in the order and not a measurement, so `benchmark_score` and `effective_score` are `null` for it) |
 | `effective_score` | the score after adjustments; routes are ranked by it |
-| `outcome_runs`, `outcome_adjustment` | when your ratings count for this route: how many, and the points they added or took away (absent otherwise) |
+| `outcome_runs`, `outcome_adjustment` | when a signal from [your runs](../guides/routing.md#your-runs) counts for this route: how many runs gave one, and the points all of them added or took away (absent otherwise). `score_parts` has each signal on its own |
 | `pacing`, `pacing_adjustment` | where the route's measured plan window is heading (below), and the points [plan pacing](../guides/routing.md#plan-pacing) moved the score (absent when pacing is off or moved nothing) |
 | `window_tokens` | the model's context window |
 | `router_source` | `afk-benchmarks`, or `afk-benchmarks+litellm` for a gateway model |

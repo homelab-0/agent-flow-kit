@@ -29,6 +29,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
@@ -699,7 +700,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
-		Handoff: notePath,
+		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Headless: true,
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
@@ -774,7 +775,10 @@ func nextConversation(conv *conversation, res oneshot.Result, stopped bool, rout
 func openCLI(eng tui.Backend, dec tui.Decision, opt tui.Options, dark, motion bool, width int, logos tui.Logos) int {
 	theme := tui.NewTheme(dark).WithLogos(logos)
 	art := opt.Header != nil && opt.Header.Art
-	s := sessionInfo{eng: eng, route: dec.Route, plan: dec.Plan, before: dec.Pools.Headroom(dec.Route.EntitlementPool)}
+	s := sessionInfo{eng: eng, route: dec.Route, plan: dec.Plan, before: dec.Pools.Headroom(dec.Route.EntitlementPool), prompt: dec.Prompt, pick: dec.Pick}
+	if p := dec.PassedOver; p != nil {
+		s.passedOver = &runrec.RouteRef{Harness: p.Harness, Model: router.OutcomeKeyFor(p.Harness, p.CanonicalModel, p.Model, "").Model}
+	}
 	return s.run(func(id string) {
 		lipgloss.Println(theme.LaunchText(dec.Route, "here", id, dec.Yolo, width))
 		if n := core.KeyNote(dec.Route); n != "" {
@@ -837,7 +841,7 @@ func plainRun(eng tui.Backend, args cli.Args, ask bool) int {
 		fmt.Fprintf(os.Stderr, "afk: cannot start %s / %s: %s\n", r.Harness, r.Model, err)
 		return 4
 	}
-	s := sessionInfo{eng: eng, route: r, plan: plan, before: r.PoolHeadroomPct}
+	s := sessionInfo{eng: eng, route: r, plan: plan, before: r.PoolHeadroomPct, prompt: args.Prompt}
 	return s.run(func(id string) {
 		e := ""
 		if r.Effort != "" {
@@ -889,6 +893,12 @@ type sessionInfo struct {
 	route  engine.Route
 	plan   *engine.LaunchPlan
 	before *float64 // pool headroom when the card opened
+	// prompt is the task the CLI starts with ("" for none), for the
+	// record's hash of it. pick and passedOver are what the route card
+	// says about AFK's pick (see runrec.Record.Pick).
+	prompt     string
+	pick       string
+	passedOver *runrec.RouteRef
 }
 
 // run starts the CLI, then measures and records the session. The three
@@ -952,6 +962,7 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 		StartedAt: runrec.Stamp(res.Started), EndedAt: runrec.Stamp(res.Ended),
 		DurationS:  int64(res.Duration().Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre),
+		PromptHash: runrec.HashPrompt(s.prompt), Pick: s.pick, PassedOver: s.passedOver,
 	}
 	rc := tui.Receipt{Route: r, ExitCode: res.ExitCode, Signal: res.Signal, Duration: res.Duration(), PoolBefore: pre, InRepo: snap.OK()}
 	fill := func() tui.Receipt {

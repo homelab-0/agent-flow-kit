@@ -12,6 +12,7 @@ afk harness update --all            update every installed CLI with something ne
 afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
+afk bench mine [--task <class>] [--days N] [--json]  how each CLI and model did on your own runs
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
@@ -210,6 +211,16 @@ afk bench weight <id> <weight> [tasks]        set bench.weights.<task>.<id> for 
 ```
 
 `tasks` is comma-separated: `complex`, `standard`, `review`, `architecture`, `security`, `webdev`, `research`, `frontier`, or the full names; `add` defaults to `complex`. `add` reads the source once and saves it only when AFK could read a score for at least one model (`--no-check` saves it anyway); the fields it found are saved with it. See [your own sources](benchmark-catalog.md#your-own-sources).
+
+## `afk bench mine`
+
+Prints what your run records say about each CLI and model, per task class: your ratings, the races you kept, the race check, the exit status, card picks and the same task asked again, as a share of runs once a cell has 5, and what they add to the route's score. See [your runs](../guides/routing.md#your-runs).
+
+| Option | |
+|---|---|
+| `--task <class>` | only the task classes that contain it (`review`, `coding`) |
+| `--days N` | how far back to read; 180 unless you give another, the same window routing reads |
+| `--json` | one object, schema `afk-bench-mine/1`: `since`, `learn` and `rows`, each with `task_class`, `harness`, `model`, `runs`, every count, each signal with its weight and points, and `adjustment` |
 
 ## `afk skills`
 

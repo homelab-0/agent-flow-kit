@@ -91,6 +91,7 @@ func (p *Panel) refilter(t Tab) {
 				}
 				return match(append(via, r.Model)...)
 			})
+			c.Mine = keep(v.Mine, func(r MineRow) bool { return match(r.Harness, r.Model) })
 			p.data.bench = &c
 		}
 	case TabRuns:

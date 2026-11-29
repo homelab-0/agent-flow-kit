@@ -21,6 +21,7 @@ const benchUsage = `afk bench — the benchmark catalog the router scores models
   afk bench sync [--json]   refresh it now from the public leaderboards
   afk bench source ...      list, add, test or turn off a leaderboard
   afk bench weight ...      set a leaderboard's weight in the blend
+  afk bench mine [--json]   how each CLI and model did on your own runs
 
 The sync reads the LMArena agent, webdev and text leaderboards, models.dev
 and every other source that is on (SWE-bench Verified and Aider Polyglot
@@ -44,6 +45,8 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 		return benchSourceCmd(argv[1:], stdout, stderr)
 	case "weight":
 		return benchWeightCmd(argv[1:], stdout, stderr)
+	case "mine":
+		return benchMineCmd(argv[1:], stdout, stderr)
 	}
 	if argv[0] != "sync" {
 		fmt.Fprintf(stderr, "afk bench: unknown command %s (see afk bench --help)\n", argv[0])

@@ -4,6 +4,7 @@ package runrec
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
@@ -67,6 +69,50 @@ type Record struct {
 	// Reviews is set on a /second run: the id of the run whose answer it
 	// reviewed.
 	Reviews string `json:"reviews,omitempty"`
+	// PromptHash is a hash of the task as it was sent (see HashPrompt),
+	// so the same task sent again can be told apart from a new one. The
+	// task itself is not kept.
+	PromptHash string `json:"prompt_hash,omitempty"`
+	// Pick is set for a run you launched from the route card: "afk" when
+	// it was AFK's own pick, "yours" when you picked another row; then
+	// PassedOver is the route AFK had picked.
+	Pick       string    `json:"pick,omitempty"`
+	PassedOver *RouteRef `json:"passed_over,omitempty"`
+	// Headless is set for a run in AFK (where "here") that AFK ran itself
+	// and read the answer of, so its exit status says how the CLI did. A
+	// session AFK handed the terminal to has none: it ends however you
+	// quit the CLI.
+	Headless bool `json:"headless,omitempty"`
+}
+
+// Picks a run launched from the route card records.
+const (
+	PickAFK   = "afk"
+	PickYours = "yours"
+)
+
+// RouteRef names a route: its CLI and model (the canonical model id when
+// there is one).
+type RouteRef struct {
+	Harness string `json:"harness"`
+	Model   string `json:"model"`
+}
+
+// MinHashed is the shortest task, in characters, HashPrompt hashes: a
+// short reply ("yes", "continue") is no task to tell apart, and its hash
+// would be easy to guess.
+const MinHashed = 16
+
+// HashPrompt is the record's hash of a task: sha256 of the task with the
+// white space at either end trimmed, as "sha256:" and 32 hex digits. ""
+// for a task shorter than MinHashed characters.
+func HashPrompt(prompt string) string {
+	p := strings.TrimSpace(prompt)
+	if utf8.RuneCountInString(p) < MinHashed {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(p))
+	return "sha256:" + hex.EncodeToString(sum[:16])
 }
 
 // Race is one side of a race between two routes on the same task.

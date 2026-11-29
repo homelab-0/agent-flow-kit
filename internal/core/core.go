@@ -382,42 +382,151 @@ func (c *Core) LocalEngines(ctx context.Context) ([]router.LocalEngine, error) {
 	return append(append(usable, noAPI...), embed...), nil
 }
 
-// OutcomeMaxAge is how far back ratings count: models and CLIs change.
+// OutcomeMaxAge is how far back run records count: models and CLIs
+// change.
 const OutcomeMaxAge = 180 * 24 * time.Hour
 
-// OutcomesPerRoute is how many of a route's newest ratings count.
+// OutcomesPerRoute is how many of a route's newest runs count, for each
+// signal.
 const OutcomesPerRoute = 30
 
-// Outcomes tallies rated run records (newest first) by CLI, model and
-// task class. Unrated runs, and runs with no task class, don't count. A
-// "wrong pick" on a route you pinned yourself says nothing about the
-// router, so it is left out.
+// AskedAgainWithin is how soon after a run the same task, sent on another
+// route, counts against the first one.
+const AskedAgainWithin = 24 * time.Hour
+
+// Outcomes tallies what run records (newest first) say about each CLI,
+// model and task class: your ratings, which side of a race you kept, the
+// race's check, the exit status, whether you launched AFK's pick from the
+// route card or picked another row over it, and whether you sent the same
+// task again on another route soon after. Runs with no task class don't
+// count. A "wrong pick" on a route you pinned yourself says nothing about
+// the router, so it is left out, and so is a pinned route's card pick.
 func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 	out := map[router.OutcomeKey]router.OutcomeStats{}
-	for _, rec := range recs {
-		if rec.Outcome == nil || rec.Route.TaskClass == "" || rec.Route.Harness == "" {
+	again := askedAgain(recs)
+	room := func(a, b int) bool { return a+b < OutcomesPerRoute }
+	for i, rec := range recs {
+		if rec.Route.TaskClass == "" || rec.Route.Harness == "" {
 			continue
 		}
-		o := *rec.Outcome
-		if o == runrec.WrongPick && rec.Route.Pinned {
-			continue
-		}
-		k := router.OutcomeKeyFor(rec.Route.Harness, rec.Route.CanonicalModel, rec.Route.Model, rec.Route.TaskClass)
+		k := recKey(rec)
 		st := out[k]
-		if st.Runs() >= OutcomesPerRoute {
-			continue
+		seen := false
+		if rec.Outcome != nil && !(*rec.Outcome == runrec.WrongPick && rec.Route.Pinned) && st.Runs() < OutcomesPerRoute {
+			switch *rec.Outcome {
+			case runrec.Solved:
+				st.Solved, seen = st.Solved+1, true
+			case runrec.Partly:
+				st.Partly, seen = st.Partly+1, true
+			case runrec.WrongPick:
+				st.Wrong, seen = st.Wrong+1, true
+			}
 		}
-		switch o {
-		case runrec.Solved:
-			st.Solved++
-		case runrec.Partly:
-			st.Partly++
-		case runrec.WrongPick:
-			st.Wrong++
-		default:
-			continue
+		if rc := rec.Race; rc != nil {
+			if rc.Kept != nil && room(st.Kept, st.NotKept) {
+				if *rc.Kept {
+					st.Kept++
+				} else {
+					st.NotKept++
+				}
+				seen = true
+			}
+			if rc.Check != nil && room(st.CheckPass, st.CheckFail) {
+				if *rc.Check == 0 {
+					st.CheckPass++
+				} else {
+					st.CheckFail++
+				}
+				seen = true
+			}
+		}
+		// 130 is a run you stopped; below 0 is no exit status at all.
+		// A session you worked in yourself ends however you quit it, so a
+		// run in AFK counts only when it was headless. Older records don't
+		// say, and don't count.
+		if rec.Exit >= 0 && rec.Exit != 130 && (rec.Where != "here" || rec.Headless) && room(st.ExitOK, st.ExitFailed) {
+			if rec.Exit == 0 {
+				st.ExitOK++
+			} else {
+				st.ExitFailed++
+			}
+			seen = true
+		}
+		if rec.Pick == runrec.PickAFK && !rec.Route.Pinned && room(st.Taken, st.PassedOver) {
+			st.Taken, seen = st.Taken+1, true
+		}
+		if rec.PromptHash != "" && rec.Where == "here" && rec.Turn <= 1 && st.Asked < OutcomesPerRoute {
+			st.Asked, seen = st.Asked+1, true
+			if again[i] {
+				st.AskedAgain++
+			}
+		}
+		if seen {
+			st.Seen++
 		}
 		out[k] = st
+		// Picking another row is a signal about the row AFK had picked.
+		// A row on the same CLI and model (another effort) is not.
+		if po := rec.PassedOver; rec.Pick == runrec.PickYours && po != nil && po.Harness != "" {
+			pk := router.OutcomeKey{Harness: po.Harness, Model: po.Model, TaskClass: rec.Route.TaskClass}
+			if pk != k {
+				if ps := out[pk]; room(ps.Taken, ps.PassedOver) {
+					// Seen stays the runs of the route itself.
+					ps.PassedOver++
+					out[pk] = ps
+				}
+			}
+		}
+	}
+	return out
+}
+
+func recKey(rec runrec.Record) router.OutcomeKey {
+	return router.OutcomeKeyFor(rec.Route.Harness, rec.Route.CanonicalModel, rec.Route.Model, rec.Route.TaskClass)
+}
+
+// askedAgain says, for each record (newest first), whether you sent the
+// same task again on another CLI or model within AskedAgainWithin of its
+// end. Only runs in AFK count (where "here") that began a conversation or
+// were no part of one: a follow-up such as "continue" says nothing.
+func askedAgain(recs []runrec.Record) []bool {
+	out := make([]bool, len(recs))
+	byHash := map[string][]int{}
+	for i, r := range recs {
+		if r.PromptHash != "" && r.Where == "here" && r.Route.Harness != "" && r.Turn <= 1 {
+			byHash[r.PromptHash] = append(byHash[r.PromptHash], i)
+		}
+	}
+	at := func(s string) (time.Time, bool) {
+		t, err := time.Parse(time.RFC3339, s)
+		return t, err == nil
+	}
+	for _, idx := range byHash {
+		if len(idx) < 2 {
+			continue
+		}
+		for _, i := range idx {
+			a := recs[i]
+			end, ok := at(a.EndedAt)
+			if !ok {
+				continue
+			}
+			ka := router.OutcomeKeyFor(a.Route.Harness, a.Route.CanonicalModel, a.Route.Model, "")
+			for _, j := range idx {
+				b := recs[j]
+				if j == i || (a.Conversation != "" && a.Conversation == b.Conversation) {
+					continue
+				}
+				if router.OutcomeKeyFor(b.Route.Harness, b.Route.CanonicalModel, b.Route.Model, "") == ka {
+					continue
+				}
+				start, ok := at(b.StartedAt)
+				if ok && !start.Before(end) && start.Sub(end) <= AskedAgainWithin {
+					out[i] = true
+					break
+				}
+			}
+		}
 	}
 	return out
 }

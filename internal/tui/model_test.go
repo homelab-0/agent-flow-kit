@@ -401,3 +401,53 @@ func TestQuitCancelsEngineCalls(t *testing.T) {
 		t.Fatal("ending the card cancels the engine call")
 	}
 }
+
+// The decision says whether you launched AFK's pick or another row, and
+// which row AFK had picked; a row launched after a failed one says
+// neither.
+func TestLaunchSaysWhetherYouTookAFKsPick(t *testing.T) {
+	f := fixtures(t)
+	m := cardModel(t, f, 80, false)
+	afk := m.card.Rows[m.pick]
+	press(m, "enter")
+	m.Update(m.planCmd()())
+	if d := m.Decision(); d.Pick != "afk" || d.PassedOver != nil {
+		t.Fatalf("AFK's pick: %q %+v", d.Pick, d.PassedOver)
+	}
+	m = cardModel(t, f, 80, false)
+	press(m, "j", "enter")
+	m.Update(m.planCmd()())
+	d := m.Decision()
+	if d.Pick != "yours" || d.PassedOver == nil || d.PassedOver.Harness != afk.Harness || d.PassedOver.Model != afk.Model {
+		t.Fatalf("another row: %q %+v (AFK picked %s)", d.Pick, d.PassedOver, afk.Harness)
+	}
+	f.planErr = &engine.PlanError{Reason: "not signed in"}
+	m = cardModel(t, f, 80, false)
+	press(m, "enter")
+	m.Update(planMsg{err: f.planErr})
+	f.planErr = nil
+	press(m, "enter")
+	m.Update(planMsg{plan: &engine.LaunchPlan{OK: true, Argv: []string{"/bin/true"}}})
+	if d := m.Decision(); !d.Launch || d.Pick != "" {
+		t.Fatalf("after a failed start: %+v", d.Pick)
+	}
+}
+
+// A row you pinned, or AFK's row at an effort you changed, says nothing
+// about AFK's pick.
+func TestLaunchPickSkipsPinsAndEfforts(t *testing.T) {
+	f := fixtures(t)
+	m := cardModel(t, f, 80, false)
+	press(m, "tab", "enter") // AFK's row, another effort
+	m.Update(m.planCmd()())
+	if d := m.Decision(); !d.Launch || d.Pick != "" {
+		t.Fatalf("another effort on AFK's row: %q", d.Pick)
+	}
+	m = cardModel(t, f, 80, false)
+	m.card.Rows[m.pick].Pinned = true
+	press(m, "j", "enter")
+	m.Update(m.planCmd()())
+	if d := m.Decision(); !d.Launch || d.Pick != "" || d.PassedOver != nil {
+		t.Fatalf("passing over a pinned row: %q %+v", d.Pick, d.PassedOver)
+	}
+}

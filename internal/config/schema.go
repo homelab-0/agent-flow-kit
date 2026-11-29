@@ -86,7 +86,7 @@ type Route struct {
 	// Failover is where a failed one-shot run may go next: any (default),
 	// same-pool or none.
 	Failover string `toml:"failover,omitempty"`
-	// Learn lets your ratings of past runs move route scores (default on).
+	// Learn lets your past runs (ratings and other signals) move route scores (default on).
 	Learn *bool `toml:"learn,omitempty"`
 	// Pacing leans routing toward plan quota about to reset unused and
 	// away from a plan that will run out first (default on).
