@@ -171,7 +171,7 @@ func TestACancelledCallNeverAnswers(t *testing.T) {
 	// The id is spelled two ways: the cancel must still find the call.
 	send(t, w, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"slow"}}`)
 	<-started
-	send(t, w, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a"}}`)
+	send(t, w, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"`+"\\u0061"+`"}}`)
 	// A ping answered means the cancel was read before the call returns.
 	send(t, w, `{"jsonrpc":"2.0","id":9,"method":"ping"}`)
 	if m := read(t, sc); m["id"] != float64(9) {
@@ -194,6 +194,9 @@ func TestItRefusesWhatIsNotARequest(t *testing.T) {
 		{`not json`, codeParse},
 		{`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, codeInvalidRequest},
 		{`"ping"`, codeInvalidRequest},
+		{`null`, codeInvalidRequest},
+		{`{"jsonrpc":"2.0","id":null,"method":"ping"}`, codeInvalidRequest},
+		{`{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}`, codeInvalidRequest},
 		{`{"jsonrpc":"2.0","id":4}`, codeInvalidRequest},
 	} {
 		send(t, w, c.line)
@@ -202,6 +205,11 @@ func TestItRefusesWhatIsNotARequest(t *testing.T) {
 		if e == nil || e["code"] != c.code {
 			t.Errorf("%s: %v", c.line, m)
 		}
+	}
+	// A field of the wrong type still gets its id back.
+	send(t, w, `{"jsonrpc":"2.0","id":7,"method":5}`)
+	if m := read(t, sc); m["id"] != float64(7) || m["error"] == nil {
+		t.Errorf("wrong type: %v", m)
 	}
 	// A response is ignored, and the server still answers after it.
 	send(t, w, `{"jsonrpc":"2.0","id":5,"result":{}}`)
@@ -213,10 +221,16 @@ func TestItRefusesWhatIsNotARequest(t *testing.T) {
 }
 
 func TestIDKeys(t *testing.T) {
-	if idKey(json.RawMessage(`"a"`)) != idKey(json.RawMessage(`"a"`)) {
+	k := func(s string) string { v, _ := idKey(json.RawMessage(s)); return v }
+	if k(`"a"`) != k("\"\\u0061\"") {
 		t.Error("one string id spelled two ways")
 	}
-	if idKey(json.RawMessage(`"1"`)) == idKey(json.RawMessage(`1`)) {
+	if k(`"1"`) == k(`1`) {
 		t.Error("the string 1 and the number 1 are different ids")
+	}
+	for _, bad := range []string{`null`, `{"a":1}`, `true`, `[1]`} {
+		if _, ok := idKey(json.RawMessage(bad)); ok {
+			t.Errorf("%s is not an id", bad)
+		}
 	}
 }

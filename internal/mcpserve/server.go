@@ -75,16 +75,25 @@ type request struct {
 // idKey is a request id as a map key: a string id by its decoded value
 // (so "\u0061" and "a" match), a number by its text, each tagged so the
 // string "1" and the number 1 stay different ids, as JSON-RPC has them.
-func idKey(id json.RawMessage) string {
-	var str string
-	if json.Unmarshal(id, &str) == nil {
-		return "s:" + str
+// Anything else (null, an object) is no id MCP allows: ok is false.
+func idKey(id json.RawMessage) (key string, ok bool) {
+	id = bytes.TrimSpace(id)
+	if len(id) == 0 {
+		return "", false
 	}
-	var n json.Number
-	if json.Unmarshal(id, &n) == nil {
-		return "n:" + n.String()
+	switch c := id[0]; {
+	case c == '"':
+		var str string
+		if json.Unmarshal(id, &str) == nil {
+			return "s:" + str, true
+		}
+	case c == '-' || (c >= '0' && c <= '9'):
+		var n json.Number
+		if json.Unmarshal(id, &n) == nil {
+			return "n:" + n.String(), true
+		}
 	}
-	return "r:" + string(id)
+	return "", false
 }
 
 // JSON-RPC error codes.
@@ -135,17 +144,40 @@ loop:
 				eof = true
 				break loop
 			}
+			if !json.Valid(raw) {
+				s.fail(nil, codeParse, "not JSON")
+				continue
+			}
+			switch raw[0] {
+			case '{':
+			case '[':
+				s.fail(nil, codeInvalidRequest, "batches are not supported")
+				continue
+			default:
+				s.fail(nil, codeInvalidRequest, "a request is a JSON object")
+				continue
+			}
 			var m request
 			if err := json.Unmarshal(raw, &m); err != nil {
-				switch {
-				case !json.Valid(raw):
-					s.fail(nil, codeParse, "not JSON")
-				case bytes.HasPrefix(raw, []byte("[")):
-					s.fail(nil, codeInvalidRequest, "batches are not supported")
-				default:
-					s.fail(nil, codeInvalidRequest, "a request is a JSON object")
+				// An object with a field of the wrong type: answer with
+				// its id when that much reads, so the client can match it.
+				var only struct {
+					ID json.RawMessage `json:"id"`
 				}
+				var id json.RawMessage
+				if json.Unmarshal(raw, &only) == nil {
+					if _, ok := idKey(only.ID); ok {
+						id = only.ID
+					}
+				}
+				s.fail(id, codeInvalidRequest, "a request's fields have the wrong types")
 				continue
+			}
+			if len(m.ID) > 0 {
+				if _, ok := idKey(m.ID); !ok {
+					s.fail(nil, codeInvalidRequest, "a request id is a string or a number")
+					continue
+				}
 			}
 			if m.Method == "" {
 				if len(m.ID) > 0 && len(m.Result) == 0 && len(m.Error) == 0 {
@@ -164,7 +196,7 @@ loop:
 			// The call's cancel is in place before the next message is
 			// read, so a cancel right behind it finds it.
 			cctx, ccancel := context.WithCancel(ctx)
-			key := idKey(m.ID)
+			key, _ := idKey(m.ID)
 			s.mu.Lock()
 			_, busy := s.calls[key]
 			call := &inflight{key: key, cancel: ccancel}
@@ -302,12 +334,17 @@ func (s *Server) handle(ctx context.Context, m request) {
 			RequestID json.RawMessage `json:"requestId"`
 		}
 		if json.Unmarshal(m.Params, &p) == nil {
-			s.mu.Lock()
-			if c := s.calls[idKey(p.RequestID)]; c != nil {
-				c.cancelled = true
-				c.cancel()
+			if key, ok := idKey(p.RequestID); ok {
+				s.mu.Lock()
+				if c := s.calls[key]; c != nil {
+					c.cancelled = true
+					c.cancel()
+					// The id is free at once: stopping a run can take a
+					// while, and the client may use the id again.
+					delete(s.calls, key)
+				}
+				s.mu.Unlock()
 			}
-			s.mu.Unlock()
 		}
 	case "ping":
 		if !notification {
@@ -390,18 +427,20 @@ func (s *Server) call(ctx context.Context, m request) {
 	}
 	text, isErr := tool.Call(ctx, info, p.Arguments)
 	if c, ok := ctx.Value(callKey{}).(*inflight); ok {
+		// One hold for both, so a cancel can't land between the check
+		// and freeing the id: once the id is free, a cancel can't find
+		// the call, and the answer goes out.
 		s.mu.Lock()
 		cancelled := c.cancelled
+		if !cancelled && s.calls[c.key] == c {
+			delete(s.calls, c.key)
+		}
 		s.mu.Unlock()
 		if cancelled {
 			// The client said it no longer wants an answer, so it gets
 			// none, whatever the tool returned.
 			return
 		}
-		// The id is free again before the answer goes out, so a client
-		// that sends its next request with it the moment it reads this
-		// isn't turned away.
-		s.forget(c)
 	}
 	if ctx.Err() != nil && isErr {
 		// Stopped because the server is shutting down: nobody is waiting.
