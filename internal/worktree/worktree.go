@@ -75,9 +75,19 @@ func (t Tree) Dir() string {
 	return filepath.Join(t.Path, t.Sub)
 }
 
-// Busy says the run is still going: its process is alive and it hasn't
-// been settled.
-func (t Tree) Busy() bool { return t.Running && t.PID > 0 && alive(t.PID) }
+// Busy says the run is still going: it hasn't been settled, and the
+// process that runs it is alive.
+func (t Tree) Busy() bool {
+	if !t.Running || t.PID <= 0 {
+		return false
+	}
+	// A process id can be reused once the run's process is gone; no run
+	// goes on for a day, so an older mark is a stale one.
+	if c, err := time.Parse(time.RFC3339, t.Created); err == nil && time.Since(c) > 24*time.Hour {
+		return false
+	}
+	return alive(t.PID)
+}
 
 // Root is where the worktrees are kept: $XDG_STATE_HOME/afk/worktrees, or
 // ~/.local/state/afk/worktrees.
@@ -135,22 +145,26 @@ func exitCode(err error) int {
 	return -1
 }
 
-var (
-	noHooksOnce sync.Once
-	noHooksDir  string
-)
-
-// noHooks is an empty folder for core.hooksPath, so no hook of the
-// repository's runs for AFK's own git commands.
+// noHooks is an empty folder of AFK's own for core.hooksPath, so no hook
+// of the repository's runs for AFK's own git commands. It lives with
+// your other per-user files, not in a shared temp folder another user
+// could fill; when it isn't there as made (a folder, yours only, empty),
+// the null device stands in.
 func noHooks() string {
-	noHooksOnce.Do(func() {
-		if d, err := os.MkdirTemp("", "afk-nohooks-"); err == nil {
-			noHooksDir = d
-		} else {
-			noHooksDir = os.DevNull
-		}
-	})
-	return noHooksDir
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return os.DevNull
+	}
+	d := filepath.Join(base, "afk", "no-hooks")
+	_ = os.MkdirAll(d, 0o700)
+	fi, err := os.Lstat(d)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+		return os.DevNull
+	}
+	if ents, err := os.ReadDir(d); err != nil || len(ents) > 0 {
+		return os.DevNull
+	}
+	return d
 }
 
 // safety is what every AFK git command runs with: no hooks, no fsmonitor,
@@ -181,7 +195,8 @@ func inTree(ctx context.Context, t Tree, env []string, out io.Writer, args ...st
 
 func gitRun(ctx context.Context, args, env []string, w io.Writer) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append(safety(), args...)...)
-	cmd.Env = append(cleanEnv(), env...)
+	// Git's messages in English: "not a git repository" is read below.
+	cmd.Env = append(append(cleanEnv(), "LC_ALL=C", "LANGUAGE="), env...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if w != nil {
@@ -211,7 +226,8 @@ func cleanEnv() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+		case "LC_ALL", "LANGUAGE",
+			"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
 			"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX",
 			"GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT":
 			continue
@@ -523,8 +539,7 @@ func patch(ctx context.Context, t Tree, to string) error {
 
 // withIndex runs fn with a throwaway index holding everything in the
 // worktree, so a diff against Base sees new files without AFK staging
-// anything in the worktree's own index. It starts as a copy of that
-// index, so files that haven't changed aren't read again.
+// anything in the worktree's own index.
 func withIndex(ctx context.Context, t Tree, fn func(env []string) (string, error)) (string, error) {
 	if fi, err := os.Stat(t.Path); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("the worktree for %s is gone (%s)", t.Run, t.Path)
@@ -537,21 +552,16 @@ func withIndex(ctx context.Context, t Tree, fn func(env []string) (string, error
 		return "", err
 	}
 	name := tmp.Name()
+	tmp.Close()
+	os.Remove(name) // git wants to create the index itself
 	defer os.Remove(name)
 	defer os.Remove(name + ".lock")
-	seeded := false
-	if src, err := os.Open(filepath.Join(t.GitDir, "index")); err == nil {
-		_, cerr := io.Copy(tmp, src)
-		src.Close()
-		seeded = cerr == nil
-	}
-	tmp.Close()
+	// The index is built from HEAD, never copied from the worktree's own:
+	// that one can carry assume-unchanged or skip-worktree marks (from
+	// core.ignoreStat, or set by the run) that would hide its edits.
 	env := []string{"GIT_INDEX_FILE=" + name}
-	if !seeded {
-		os.Remove(name) // git wants to create the index itself
-		if _, err := inTree(ctx, t, env, nil, "read-tree", "HEAD"); err != nil {
-			return "", fmt.Errorf("git read-tree: %v", err)
-		}
+	if _, err := inTree(ctx, t, env, nil, "read-tree", "HEAD"); err != nil {
+		return "", fmt.Errorf("git read-tree: %v", err)
 	}
 	if _, err := inTree(ctx, t, env, nil, "add", "-A", "--", "."); err != nil {
 		return "", fmt.Errorf("git add: %v", err)
@@ -576,6 +586,9 @@ func Settle(ctx context.Context, root string, t *Tree) (kept bool, files []strin
 	}
 	// The run may have committed and then undone its change, leaving the
 	// branch moved but the files as they were; nothing to keep either way.
+	// The note says the run ended first, so a removal that fails leaves a
+	// worktree afk runs can still remove.
+	_ = writeMeta(root, *t)
 	return false, nil, Discard(ctx, root, *t)
 }
 

@@ -219,8 +219,10 @@ func pageOut(stdout io.Writer, write func(io.Writer) error) error {
 	werr := write(in)
 	in.Close()
 	cerr := cmd.Wait()
-	if werr != nil && cerr == nil {
-		return werr // a pager closed early ends the write; that's not an error
+	if cerr != nil && werr != nil {
+		return werr
 	}
+	// A pager you quit early ends the write with a broken pipe; that's
+	// not an error.
 	return nil
 }

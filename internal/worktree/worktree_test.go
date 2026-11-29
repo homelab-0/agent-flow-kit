@@ -353,3 +353,23 @@ func TestLoadRejectsAnEditedNote(t *testing.T) {
 		t.Fatal("a note with a bad base was loaded")
 	}
 }
+
+// core.ignoreStat marks every file in the worktree's index unchanged;
+// the run's edits must still be seen.
+func TestIgnoreStatDoesntHideARunsEdits(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	run(t, dir, "config", "core.ignoreStat", "true")
+	root := t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-20", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tr.Path, "a.txt"), "changed\n")
+	run(t, tr.Path, "update-index", "--assume-unchanged", "sub/b.txt")
+	write(t, filepath.Join(tr.Path, "sub", "b.txt"), "also\n")
+	kept, files, err := Settle(ctx, root, &tr)
+	if err != nil || !kept || strings.Join(files, ",") != "a.txt,sub/b.txt" {
+		t.Fatalf("kept=%v files=%v err=%v", kept, files, err)
+	}
+}

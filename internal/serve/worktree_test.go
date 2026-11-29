@@ -200,7 +200,7 @@ func TestAKeyFolderThatIsntCommittedIsRefused(t *testing.T) {
 	}
 	token := r.key(apikey.New{Name: "agent", Kind: apikey.KindHarness, Harness: "claude", Models: []string{"sonnet"}, Dir: sub, Mode: "edits"})
 	resp, body := r.post("/v1/chat/completions", token, `{"model":"claude/sonnet","messages":[{"role":"user","content":"fix"}]}`)
-	if resp.StatusCode != 500 || !strings.Contains(body, "last commit") || r.runCount() != 0 {
+	if resp.StatusCode != 409 || !strings.Contains(body, "last commit") || r.runCount() != 0 {
 		t.Fatalf("%d %s, runs %d", resp.StatusCode, body, r.runCount())
 	}
 }

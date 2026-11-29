@@ -309,23 +309,28 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 			// folder itself, as it did before worktrees.
 		case errors.Is(err, worktree.ErrNotCommitted):
 			unreserve()
-			return failure(500, KindUpstream, "this key's folder isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK")
+			return failure(409, KindInvalid, "this key's folder isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK")
 		default:
 			unreserve()
 			return failure(500, KindUpstream, "no worktree for the run: %v", err)
 		}
 	}
 	branch := ""
+	settled := false
 	settle := func() {
-		if wt == nil {
+		if wt == nil || settled {
 			return
 		}
+		settled = true
 		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer scancel()
 		if kept, _, err := worktree.Settle(sctx, b.Worktrees, wt); kept || err != nil {
 			branch = wt.Branch
 		}
 	}
+
+	// Whatever happens to the run, even a panic, its worktree is settled.
+	defer settle()
 
 	c := b.Core.In(dir)
 	c.NoTerminal = true
