@@ -185,3 +185,14 @@ func TestToolsNeedACLIThatTakesThem(t *testing.T) {
 		t.Errorf("no Self: %d %s", resp.StatusCode, body)
 	}
 }
+
+func TestUnreadableToolCallIsNotAnEmptyAnswer(t *testing.T) {
+	r := newRig(t, true)
+	r.backend.Self = "/opt/afk/bin/afk"
+	r.answerCtx = toolCLI(t, `{"name":`)
+	token := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	resp, body := r.post("/v1/chat/completions", token, withTools)
+	if resp.StatusCode == 200 {
+		t.Errorf("a call that can't be read came back as an answer: %s", body)
+	}
+}

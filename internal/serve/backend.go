@@ -513,6 +513,18 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	}
 	ended := time.Now()
 	settle()
+	if err == nil && tools != nil && res.OK && tools.called() && (len(calls) == 0 || ctx.Err() != nil) {
+		// Print counted the stop as the answer, but there is no answer to
+		// give: the caller went away or the time ran out as the run was
+		// stopped, or the call written can't be read. The record and
+		// the caller get the failure (run.end has already fired).
+		res.OK, res.Output = false, ""
+		if ctx.Err() != nil {
+			res.Interrupted, res.Exit, res.Error = true, 130, "interrupted"
+		} else {
+			res.Exit, res.Error = 1, "the model called a tool, but AFK couldn't read the call"
+		}
+	}
 	if err != nil {
 		out := printError(err)
 		if branch != "" {
@@ -537,7 +549,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	if id != "" {
 		exit := res.Exit
 		rec := runrec.Record{
-			ID: id, Where: b.where(), Key: k.Name, Route: out.Route.Redacted(), Exit: exit, Session: res.Session, Worktree: branch,
+			ID: id, Where: b.where(), Key: k.Name, Route: out.Route.Redacted(), Exit: exit, Session: out.Session, Worktree: branch,
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}
