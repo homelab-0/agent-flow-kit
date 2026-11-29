@@ -40,6 +40,7 @@ format = "codex-items"
 
 [modes]
 verified = "0.172.0"
+older_before = "0.172.0"
 answer_only = "0.172.0"
 read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # ask: a read-only sandbox that asks before anything beyond reading
@@ -48,7 +49,16 @@ read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # never asks, so it can never write.
 ask = ["--sandbox", "read-only", "--ask-for-approval", "on-request"]
 # edits (edit freely, ask before commands) has no Codex equivalent.
-auto = ["--sandbox", "workspace-write", "--ask-for-approval", "never"]
+# auto: the workspace-write sandbox, and nothing is put to the user. With
+# approval_policy never, Codex turned away every MCP tool call not marked
+# read-only ("MCP tool call requires approval, but approval policy is
+# never"). So the policy is granular instead: going outside the sandbox,
+# rules, skills and permission requests are refused as never would, and
+# an MCP tool call goes to Codex's own automatic reviewer
+# (approvals_reviewer = "auto_review"), which allows or refuses it.
+# Checked on 0.172.0 against a stand-in model: the reviewer's allow ran
+# the call, its deny didn't, and an escalated command was refused.
+auto = ["--sandbox", "workspace-write", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
 yolo = ["--dangerously-bypass-approvals-and-sandbox"]
 bypass_flags = ["--yolo"]
 dir_flags = ["--cd", "-C"]
@@ -60,11 +70,13 @@ project_config = "trusted"
 # refused.
 mode_flags = ["--sandbox", "-s", "--ask-for-approval", "-a", "--full-auto", "--profile", "-p", "--add-dir"]
 config_flags = ["-c", "--config"]
-config_keys = ["sandbox_mode", "approval_policy", "sandbox_workspace_write", "sandbox_permissions", "profile", "profiles", "projects"]
+config_keys = ["sandbox_mode", "approval_policy", "approvals_reviewer", "sandbox_workspace_write", "sandbox_permissions", "profile", "profiles", "projects"]
 
-# codex exec can't ask (it has no --ask-for-approval), so one-shot runs
-# have no ask: ask runs read-only, pinned so ~/.codex/config.toml can't
-# loosen it, and AFK says so.
+# codex exec can't put a question to anyone (it has no --ask-for-approval).
+# One-shot ask keeps the read-only sandbox with the same granular policy as
+# auto: no writes and nothing outside the sandbox, while an MCP tool call
+# goes to Codex's automatic reviewer in place of the user. read-only puts
+# nothing to anyone: only MCP tools their server marks read-only run.
 [modes.print]
 # answer: no user config (so no MCP servers, profiles or hooks from
 # ~/.codex/config.toml) and every tool that runs or reads something
@@ -74,6 +86,26 @@ config_keys = ["sandbox_mode", "approval_policy", "sandbox_workspace_write", "sa
 # miss: answer mode is refused on any other version (modes.answer_only)
 # until it is checked again.
 answer = ["--sandbox", "read-only", "--ignore-user-config", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation"]
+read-only = ["--sandbox", "read-only"]
+ask = ["--sandbox", "read-only", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
+auto = ["--sandbox", "workspace-write", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
+yolo = ["--dangerously-bypass-approvals-and-sandbox"]
+
+[modes.print.notes]
+ask = "files stay read-only; MCP tool calls go to Codex's own reviewer, not you"
+auto = "MCP tool calls go to Codex's own reviewer, not you"
+
+# Before 0.172.0 AFK passed these. A Codex that doesn't know the granular
+# policy or approvals_reviewer refuses to start with them, so an older
+# one keeps the old flags: MCP tool calls not marked read-only are turned
+# away there, and one-shot ask runs read-only.
+[modes.older]
+read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
+ask = ["--sandbox", "read-only", "--ask-for-approval", "on-request"]
+auto = ["--sandbox", "workspace-write", "--ask-for-approval", "never"]
+yolo = ["--dangerously-bypass-approvals-and-sandbox"]
+
+[modes.older_print]
 read-only = ["--sandbox", "read-only"]
 auto = ["--sandbox", "workspace-write"]
 yolo = ["--dangerously-bypass-approvals-and-sandbox"]

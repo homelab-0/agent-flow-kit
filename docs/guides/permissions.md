@@ -21,10 +21,23 @@ Each flag was checked against the CLI's own `--help`; the version is in its [man
 | `read-only` | `--permission-mode plan` | `--sandbox read-only --ask-for-approval never` | `--permission-mode plan` | `--mode plan` | can't | `--tools read,grep,find,ls` |
 | `ask` | `--permission-mode manual` | `--sandbox read-only --ask-for-approval on-request` | `--permission-mode default` | none | none | can't: runs `read-only` |
 | `edits` | `--permission-mode acceptEdits` | can't: runs `ask` | `--permission-mode acceptEdits` | `--mode accept-edits` | can't: runs `ask` | `--tools read,grep,find,ls,edit,write` |
-| `auto` | `--permission-mode auto` | `--sandbox workspace-write --ask-for-approval never` | `--permission-mode auto` | `--mode auto` | can't: runs `ask` | can't: runs `edits` |
+| `auto` | `--permission-mode auto` | `--sandbox workspace-write`, MCP calls to Codex's reviewer (below) | `--permission-mode auto` | `--mode auto` | can't: runs `ask` | can't: runs `edits` |
 | `yolo` | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--always-approve` | `--dangerously-skip-permissions` | one-shot runs only: `--auto` | none (all tools) |
 
-One-shot runs (`-p`) use the same table, except Codex (`codex exec` takes no `--ask-for-approval`, so it can't ask: `read-only` is `--sandbox read-only`, `ask` runs `read-only` and says so, `auto` is `--sandbox workspace-write`) and OpenCode (`opencode run` takes `--auto` for `yolo`).
+One-shot runs (`-p`, and every turn run inside AFK's own screen) use the same table, except Codex and OpenCode. `opencode run` takes `--auto` for `yolo`. `codex exec` can't put a question to anyone, so for Codex:
+
+- `read-only` is `--sandbox read-only`. Nothing is put to anyone: only MCP tools their server marks read-only run.
+- `ask` keeps the read-only sandbox, and an MCP tool call goes to Codex's own automatic reviewer in your place (see below).
+- `auto` is `--sandbox workspace-write`, with MCP tool calls going to the reviewer the same way.
+
+## MCP tool calls in Codex
+
+Codex asks before an MCP tool call unless the server marks the tool read-only. With nobody to ask (`approval_policy = never`, which `codex exec` used to run with), every other call was turned away: `MCP tool call requires approval, but approval policy is never`. So in `ask` (one-shot) and `auto`, AFK gives Codex a granular approval policy with Codex's automatic reviewer (`approvals_reviewer = "auto_review"`):
+
+- An MCP tool call goes to the reviewer, a model on your own Codex plan that allows it or refuses it with a reason.
+- Anything else that would need approval is refused, as before: a command that asks to leave the sandbox, an exec-policy rule, a skill, a request for more permissions.
+
+The sandbox still limits what Codex's own commands can touch. An MCP server runs outside it, though, so a call the reviewer allows can change things through that server (a filesystem server writing a file, a GitHub server opening a pull request): in `ask` and `auto`, a model approves those calls rather than you, and AFK says so on the line printed when Codex starts. Choose `read-only` to keep them to tools marked read-only, or `ctrl+o` to approve each one yourself in Codex's own screen. The reviewer runs on your Codex sign-in, so on an API key it is billed like any other call, and a Codex set up to use another model provider may have no reviewer to ask, in which case those calls fail. The flags are `-c approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}} -c approvals_reviewer="auto_review"`, checked on Codex 0.172.0. An older Codex refuses to start with them, so with one AFK passes the flags it used before (`--ask-for-approval never`, and one-shot `ask` running `read-only`), and MCP calls behave as they did then (`modes.older_before` in the [manifest](../reference/harness-manifests.md)). AFK reads the installed version with `codex --version` and keeps it for a day per binary, so after downgrading Codex behind a shim such as mise's, delete `cli-versions.json` in AFK's state folder (`~/.config/afk/state/`) or wait a day. An [override](../reference/harness-manifests.md) that sets Codex's mode flags uses them on every version. `--pass` refuses a `-c` that sets `approvals_reviewer`, as it does for `approval_policy`.
 
 ## A CLI that can't do the mode
 
@@ -72,7 +85,7 @@ A CLI's own skip-permissions flag given through `--pass` (for example `--pass --
 
 Trust also decides whether a one-shot run loads a repository's own CLI settings (hooks, permission rules, MCP servers): see [security](../security.md#a-repositorys-own-cli-settings).
 
-AFK sets the mode, so `--pass` refuses any other flag of the CLI's that would change it: Claude's `--permission-mode`, `--settings`, `--setting-sources` and `--allowedTools`; Codex's `--sandbox`, `--ask-for-approval`, `--full-auto`, `--profile` and a `-c` that sets `sandbox_mode` or `approval_policy`; Grok's `--permission-mode`; Antigravity's `--mode`; Pi's `--tools`. Such a flag would run after AFK's own and win, while the plan and the receipt still named the stricter mode. Use `--mode` instead. A yolo run in a trusted repository takes them. The lists are `modes.mode_flags`, `modes.config_flags` and `modes.config_keys` in each [manifest](../reference/harness-manifests.md).
+AFK sets the mode, so `--pass` refuses any other flag of the CLI's that would change it: Claude's `--permission-mode`, `--settings`, `--setting-sources` and `--allowedTools`; Codex's `--sandbox`, `--ask-for-approval`, `--full-auto`, `--profile` and a `-c` that sets `sandbox_mode`, `approval_policy` or `approvals_reviewer`; Grok's `--permission-mode`; Antigravity's `--mode`; Pi's `--tools`. Such a flag would run after AFK's own and win, while the plan and the receipt still named the stricter mode. Use `--mode` instead. A yolo run in a trusted repository takes them. The lists are `modes.mode_flags`, `modes.config_flags` and `modes.config_keys` in each [manifest](../reference/harness-manifests.md).
 
 AFK passes the mode on each launch only. It never writes a mode into a CLI's own settings.
 

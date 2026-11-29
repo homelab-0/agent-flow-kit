@@ -256,7 +256,9 @@ func (t Theme) stepLines(log session.Log, n, w int) []line {
 		if s.Status == session.StepFailed {
 			st = t.Warn
 		}
-		out = append(out, line{sg(st, "  "+truncate(stepText(s), max(w-2, 8)))})
+		// One cell short of the edge: a line that fills the last column
+		// wraps its end onto a line of its own in some terminals.
+		out = append(out, line{sg(st, "  "+truncate(stepText(s), max(w-3, 8)))})
 	}
 	return out
 }
@@ -297,7 +299,9 @@ func (t Theme) StepsText(log session.Log, most, width int) string {
 		if s.Status == session.StepFailed {
 			st = t.Warn
 		}
-		out = append(out, line{sg(st, "  "+truncate(stepText(s), width-2))})
+		for _, l := range wrapStep(stepText(s), width) {
+			out = append(out, line{sg(st, l)})
+		}
 	}
 	if rest > 0 {
 		out = append(out, line{sg(t.Dim, "  …and "+plural(rest, "more step", "more steps"))})
@@ -306,6 +310,42 @@ func (t Theme) StepsText(log session.Log, most, width int) string {
 		return ""
 	}
 	return join(out)
+}
+
+// stepWrapLines is how many lines a long step (a shell command, say) may
+// take in the transcript before it is cut.
+const stepWrapLines = 6
+
+// wrapStep lays a step out for the transcript: in full where it fits in
+// stepWrapLines, wrapped at spaces where it can and indented under its
+// first line, and never in the terminal's last column.
+func wrapStep(text string, width int) []string {
+	w := max(width-3, 8)
+	if ansi.StringWidth(text) <= w {
+		return []string{"  " + text}
+	}
+	// Continuation lines sit two cells further in.
+	wrapped := strings.Split(ansi.Wrap(text, w-2, ""), "\n")
+	if first := wrapped[0]; ansi.StringWidth(first) > w-2 {
+		wrapped[0] = truncate(first, w-2)
+	}
+	cut := len(wrapped) > stepWrapLines
+	if cut {
+		wrapped = wrapped[:stepWrapLines]
+	}
+	out := make([]string, len(wrapped))
+	for i, l := range wrapped {
+		l = strings.TrimRight(l, " ")
+		if cut && i == len(wrapped)-1 {
+			l = truncate(l+" …", w-2)
+		}
+		if i == 0 {
+			out[i] = "  " + l
+		} else {
+			out[i] = "    " + l
+		}
+	}
+	return out
 }
 
 // answerTail is the last n lines of an answer still being written, each

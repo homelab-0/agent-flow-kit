@@ -112,6 +112,13 @@ The bridge needs the 1Password CLI (`op`) and the desktop app with Settings → 
 
 With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way.
 
+## Tool calls and permission modes
+
+A CLI asks before calling most MCP tools, and a turn AFK runs in its own screen (or with `-p`) can't stop to ask you. How each CLI handles that:
+
+- **Codex:** in `ask` and `auto`, AFK hands those calls to Codex's own automatic reviewer, so they run unless it refuses them; in `read-only` only tools their server marks read-only run. See [MCP tool calls in Codex](permissions.md#mcp-tool-calls-in-codex).
+- **Claude Code:** a one-shot run turns MCP calls away in `ask` and `edits` ("you haven't granted it yet"). In `read-only` it turns them away too, except tools marked read-only, which go to its own classifier as every call does in `auto`. Use `auto`, or `ctrl+o` to work in Claude Code's own screen and approve calls there.
+
 ## Importing servers you already have
 
 `afk mcp import` lists the servers in your CLIs' own MCP configs that `mcp.toml` doesn't have yet: ones you added to Claude Code, Codex, OpenCode or another CLI by hand. `--all` adds every one it can to `mcp.toml`, and naming servers adds just those. Only `mcp.toml` changes, and your CLIs' files stay as they are.

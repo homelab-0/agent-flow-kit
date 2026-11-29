@@ -40,6 +40,8 @@ auto = ["--permission-mode", "auto"]
 | `stream.flags`, `stream.format`, `stream.env`, `stream.verified` | for [`afk serve`](../guides/serve.md#streaming): the flags that make a one-shot run print its answer as it is written, and how its output lines carry the text (`claude-events` or `codex-items`). A CLI with no format is answered in one piece. `stream.env` is environment set for a served run, such as Claude Code's `CLAUDE_CODE_MAX_RETRIES = "2"`, so a refused request is reported in seconds |
 | `modes.verified` | the CLI version the mode flags were checked against |
 | `modes.read-only`, `modes.ask`, `modes.edits`, `modes.auto`, `modes.yolo` | the flags for each mode; leave a mode out when the CLI can't do it, and AFK runs the next stricter one |
+| `modes.older_before`, `modes.older`, `modes.older_print` | for a CLI older than `older_before`, the mode tables to use in place of the current ones (`older_print` for one-shot runs), when the current flags would stop that version from starting. An override that sets mode flags of its own drops the built-in older tables, so its flags apply on every version |
+| `modes.print.notes` | per mode, a line AFK prints when the CLI starts in that mode, for a difference you should know about. An override that redefines a mode drops the built-in note for it, and its own notes are added |
 | `modes.bypass_flags` | other spellings of the yolo flag (Codex `--yolo`); given through `--pass`, they make the run yolo |
 | `modes.dir_flags` | flags that move the CLI to another directory (Codex `--cd`, `-C`); yolo refuses them in `--pass` |
 | `modes.user_config` | flags that keep the CLI to your own settings (Claude `--setting-sources user`); added to a one-shot run outside a trusted repository |
