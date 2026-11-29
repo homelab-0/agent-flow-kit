@@ -93,7 +93,7 @@ For each CLI that reads another name than `AGENTS.md`, AFK writes that CLI's fil
 
 The first line of each file says AFK wrote it and that `AGENTS.md` is the one to edit. It also carries a SHA-256 of the rest of the file, which is how AFK knows whether anyone changed it. If you edit AFK's file anyway, it counts as yours from then on: `sync` leaves it alone and takes it off the list of files kept out of commits.
 
-`sync` never overwrites a file you wrote, and that includes a link: where the file's name is already a symlink, even one whose target is missing, AFK leaves it and says so. `--dry-run` shows what it would write.
+`sync` never overwrites a file you wrote, and that includes a link: where the file's name is already a symlink, even one whose target is missing, AFK leaves it and says so. A link is never written through either. When a name a CLI reads is a link to one of AFK's copies elsewhere in the project, `sync` refreshes the copy and leaves the link as it is. When the copy a link leads to is outside the project, AFK has no file it may write: `afk instructions` shows the CLI as `stale` with no fix and says why. `--dry-run` shows what it would write.
 
 ### link: keep your file beside AGENTS.md
 
@@ -104,6 +104,8 @@ afk instructions link CLAUDE.md
 Adds one line at the top of your file that includes `AGENTS.md`, in the form of each CLI that gets `AGENTS.md` only through that file. A CLI that reads `AGENTS.md` itself needs no line. The rest of the file stays as it is, with its own line endings. Use this when `CLAUDE.md` holds things that are only for Claude.
 
 `link` writes that one line and nothing else. When another CLI still needs a file of its own, AFK says so afterwards and `sync` writes it.
+
+The file is named as your shell would take it: from a subfolder, `afk instructions link ../CLAUDE.md` and `afk instructions link ./notes.md` are paths from where you are. A bare name that isn't in the folder you are in is taken from the root of the project, which is how `afk instructions` prints its files, so `afk instructions link CLAUDE.md` works from anywhere in the repository. The same goes for `adopt`.
 
 An include counts when a CLI would follow it. AFK doesn't count a line inside a fenced code block or inside an HTML comment (`<!-- @AGENTS.md -->`): the first is an example, and AFK can't tell that a CLI follows the second, so it takes it that the CLI doesn't.
 
@@ -128,7 +130,9 @@ GEMINI.md is written for gemini: a pointer to AGENTS.md.
 Go ahead? [y/N]
 ```
 
-A line that includes `AGENTS.md` (the one `link` adds) is left out of the text that becomes `AGENTS.md`, which would otherwise include itself.
+A line that is nothing but an include of `AGENTS.md` (the one `link` adds, in any form AFK counts as an include) is left out of the text that becomes `AGENTS.md`, which would otherwise include itself. When the include sits inside a sentence of yours ("See @AGENTS.md for the rest"), AFK doesn't rewrite the sentence: `adopt` stops, shows the line, and asks you to take it out first.
+
+Another name can be a link to the file you adopt: a `CLAUDE.md` that is a symlink to `.github/copilot-instructions.md`, say. The two are one file, so `adopt` counts the CLIs that read either name. A CLI that gets to the file only through a link in another folder is given a copy of `AGENTS.md` there in place of a pointer, because an include line is a path from a folder and AFK can't tell which of the two folders that CLI would start from. For the same reason `link` adds no line for such a CLI.
 
 Use this for a project that only has a `CLAUDE.md`.
 
@@ -152,13 +156,13 @@ To commit AFK's files instead, turn `instructions.commit` on (`afk config set in
 
 AFK keeps its lines between two comment lines of its own, `# afk: files AFK wrote in this repository …` and `# afk: end`, and only ever removes a line from between them. A line you add anywhere else in the file stays, also when it names the same file. The only names AFK looks for there are the ones it writes files under (`CLAUDE.md` and `GEMINI.md` today), so a line for `CLAUDE.local.md` is never its business.
 
-One case is a guess. AFK 0.5.0 wrote its heading once and added every later line at the end of the file, so in a file from that version AFK can't tell its lines from yours by where they are. There it takes as its own the lines right under its old heading and any later line that is exactly the pattern it is adding or removing. The first change AFK makes puts the two comment lines in, and from then on nothing outside them is touched.
+One case is a guess. AFK 0.5.0 wrote its heading once and added every later line at the end of the file, so in a file from that version AFK can't tell its lines from yours by where they are. There it takes as its own the lines right under its old heading and any later line that has the shape of a skill copy's pattern (`/.claude/skills/<name>/` and the like), which is what 0.5.0 wrote. The skills and MCP commands also take a later line that is exactly the pattern they are adding or removing. 0.5.0 never listed an instruction file, so a later `/CLAUDE.md` or `/GEMINI.md` line in such a file is yours and stays. The first change AFK makes puts the two comment lines in, and from then on nothing outside them is touched.
 
 A file you wrote is never listed. That includes the pointer `adopt` leaves in place of your `CLAUDE.md`: it replaced a file of yours, so it is yours to commit.
 
 ## In the TUI
 
-The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows every file that will be written and asks before doing it. The yes is a yes to that question: if the project's files changed since it was asked, also when the tab has loaded again in the meantime, nothing is written and AFK says so. See [the control panel](control-panel.md#project-instructions).
+The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows every file that will be written and asks before doing it. The question is drawn above the rows, whole. In a window too short to show all of it AFK shows none of it, says so, and takes no yes until the window is taller. The yes is a yes to that question: if the project's files changed since it was asked, also when the tab has loaded again in the meantime, nothing is written and AFK says so. See [the control panel](control-panel.md#project-instructions).
 
 ## What AFK doesn't do
 

@@ -552,7 +552,7 @@ func TestExcludeEdit(t *testing.T) {
 		{"and is not added a second time", oldExcludeMark + "\n/s/a/\n# mine\n/scratch/\n/s/b/\n", []string{"/s/b/"}, nil, ""},
 		{"and moves into the block with the next change", oldExcludeMark + "\n/s/a/\n# mine\n/scratch/\n/s/b/\n", []string{"/s/b/", "/s/c/"}, nil, block("/s/a/", "/s/b/", "/s/c/") + "# mine\n/scratch/\n"},
 	} {
-		got, changed := excludeEdit(c.text, c.add, c.drop)
+		got, changed := excludeEdit(c.text, c.add, c.drop, true)
 		if want := c.want; (want == "") == changed || (changed && got != want) {
 			t.Errorf("%s: changed %v\n%q", c.name, changed, got)
 		}
@@ -650,5 +650,120 @@ func TestSyncSaysWhyNothingIsWrittenForACLI(t *testing.T) {
 	want := "claude reads CLAUDE.md, which doesn't include AGENTS.md; CLAUDE.md is a link to another file, and AFK leaves links as they are. There is nothing for AFK to write here.\n"
 	if !strings.Contains(out, want) || strings.Contains(out, "link CLAUDE.md") {
 		t.Errorf("sync:\n%s", out)
+	}
+}
+
+// AFK 0.5.0 had no instruction files: under its heading a /GEMINI.md line
+// can only be the person's own. A sync must not take it out.
+func TestExcludeKeepsYourLineUnderThe050Heading(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Rules\n", "GEMINI.md": "# my private Gemini notes\n"})
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// What a 0.5.0 project-skills sync left, and below it the person's own
+	// lines.
+	before := oldExcludeMark + "\n/.claude/skills/review/\n\n# mine: my Gemini notes stay out of commits\n/GEMINI.md\n"
+	if err := os.WriteFile(exclude, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		out, _ := exec.Command("git", "-C", repo, "status", "--porcelain", "--", "GEMINI.md").Output()
+		return strings.TrimSpace(string(out))
+	}
+	if s := status(); s != "" {
+		t.Fatalf("setup: git already sees GEMINI.md: %q", s)
+	}
+	if rc, out, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
+		t.Fatalf("rc %d %s %s", rc, out, errOut)
+	}
+	if got := read(t, exclude); got != before {
+		t.Errorf("sync rewrote .git/info/exclude and took the person's own line out:\n--- before\n%s--- after\n%s", before, got)
+	}
+	if s := status(); s != "" {
+		t.Errorf("the private file is now offered to git: %q", s)
+	}
+}
+
+// A line 0.5.0 wrote at the end of the file stays AFK's after another
+// change closed the block.
+func TestA050SkillLineStaysAFKsAfterTheBlockIsClosed(t *testing.T) {
+	text := oldExcludeMark + "\n/.claude/skills/a/\n# mine\n/scratch/\n/.claude/skills/b/\n"
+	text, changed := excludeEdit(text, []string{"/.claude/skills/c/"}, nil, true)
+	if !changed {
+		t.Fatal("not changed")
+	}
+	// Now AFK removes its copy of skill b.
+	got, _ := excludeEdit(text, nil, []string{"/.claude/skills/b/"}, true)
+	if strings.Contains(got, "/.claude/skills/b/") {
+		t.Errorf("AFK's own 0.5.0 line for a copy it removed stays in the file for good:\n%s", got)
+	}
+	if !strings.Contains(got, "# mine\n/scratch/\n") {
+		t.Errorf("a line that isn't a skill copy's was taken:\n%s", got)
+	}
+	for line, want := range map[string]bool{"/.claude/skills/b/": true, "/.agents/skills/review/": true, "/.claude/skills/": false, "/.claude/skills/a/b/": false, "/.claude/skills/*/": false, "/scratch/": false, "/GEMINI.md": false} {
+		if skillCopyPattern(line) != want {
+			t.Errorf("%s: a skill copy's pattern is %v", line, !want)
+		}
+	}
+}
+
+// A project whose rules are in .github/copilot-instructions.md, with
+// CLAUDE.md linked to it. AFK itself names the adopt.
+func TestAdoptOfALinkedToFileLeavesClaudeItsRules(t *testing.T) {
+	c, repo := instrCore(t, nil)
+	if err := os.MkdirAll(filepath.Join(repo, ".github"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".github", "copilot-instructions.md"), []byte("# The rules\nnever force-push\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	_, out, _ := runInstr(t, c, "", false)
+	if !strings.Contains(out, "claude  ok") || !strings.Contains(out, "afk instructions adopt .github/copilot-instructions.md makes") {
+		t.Fatalf("setup: status:\n%s", out)
+	}
+	rc, plan, errOut := runInstr(t, c, "", false, "adopt", ".github/copilot-instructions.md", "-y")
+	if rc != 0 {
+		t.Fatalf("adopt: rc %d %s", rc, errOut)
+	}
+	t.Logf("the plan a yes was given to:\n%s", plan)
+	// What Claude Code reads now.
+	if got := read(t, filepath.Join(repo, "CLAUDE.md")); !strings.Contains(got, "never force-push") && !strings.Contains(got, "@AGENTS.md") {
+		t.Errorf("claude read the rules before the adopt; CLAUDE.md now reads as:\n%s", got)
+	}
+	_, out, _ = runInstr(t, c, "", false)
+	if !strings.Contains(out, "claude  ok") {
+		t.Errorf("status after the adopt:\n%s", out)
+	}
+	// And the fix the row names.
+	if rc, out, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
+		t.Errorf("afk instructions sync after the adopt: rc %d\n%s%s", rc, out, errOut)
+	}
+}
+
+// From a subfolder, a path is the path the shell would resolve.
+func TestAFileNamedFromASubfolder(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"CLAUDE.md": "# Rules\n"}) // c.Cwd is repo/sub
+	rc, out, errOut := runInstr(t, c, "", false, "adopt", "../CLAUDE.md", "--dry-run")
+	if rc != 0 {
+		t.Errorf("adopt ../CLAUDE.md from %s: rc %d %s%s", filepath.Base(c.Cwd), rc, out, errOut)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "sub", "CLAUDE.md"), []byte("# only for sub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc, out, errOut = runInstr(t, c, "", false, "adopt", "./CLAUDE.md", "--dry-run")
+	if rc == 0 || !strings.Contains(errOut, "sub/CLAUDE.md") {
+		t.Errorf("adopt ./CLAUDE.md from sub/ is about the root's CLAUDE.md, not the file named: rc %d\n%s%s", rc, out, errOut)
+	}
+	// A bare name that isn't in this folder is the one afk instructions
+	// printed, from the root.
+	if err := os.Remove(filepath.Join(repo, "sub", "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if rc, out, errOut := runInstr(t, c, "", false, "adopt", "CLAUDE.md", "--dry-run"); rc != 0 || !strings.Contains(out, "AGENTS.md is created from CLAUDE.md") {
+		t.Errorf("adopt CLAUDE.md from sub/: rc %d\n%s%s", rc, out, errOut)
 	}
 }

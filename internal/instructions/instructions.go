@@ -424,10 +424,16 @@ type tree struct {
 
 func (t tree) path(rel string) string { return filepath.Join(t.root, filepath.FromSlash(rel)) }
 
-// read is the text of the file at rel.
+// read is the text of the file at rel. A link to a file the plan
+// changes reads as what the plan leaves there.
 func (t tree) read(rel string) (string, bool) {
 	if s, ok := t.over[rel]; ok {
 		return s, true
+	}
+	if len(t.over) > 0 {
+		if s, ok := t.over[t.linkTarget(rel)]; ok {
+			return s, true
+		}
 	}
 	b, err := readRegular(t.path(rel))
 	return string(b), err == nil
@@ -455,6 +461,44 @@ func (t tree) source() ([]byte, error) {
 func (t tree) changeable(rel string) bool {
 	p, err := inProject(t.root, rel)
 	return err == nil && !isLink(p)
+}
+
+// linkTarget is the file of this project a link at rel leads to, by its
+// path from the root. It is "" when rel isn't a link, or leads out of the
+// project or to nothing.
+func (t tree) linkTarget(rel string) string {
+	p := t.path(rel)
+	if !isLink(p) {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	realRoot, err := filepath.EvalSymlinks(t.root)
+	if err != nil {
+		return ""
+	}
+	in, err := filepath.Rel(realRoot, real)
+	if err != nil || in == "." || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.ToSlash(in)
+}
+
+// writable is the file AFK writes to change what is read at rel: rel
+// itself, or the project file a link at rel leads to. A link is never
+// written, whatever it leads to. It is "" when there is no file AFK may
+// change: the link leaves the project, or leads to the source or to a
+// personal file.
+func (t tree) writable(rel string) string {
+	if t.changeable(rel) {
+		return rel
+	}
+	if to := t.linkTarget(rel); to != "" && to != Source && !Personal(to) && t.changeable(to) {
+		return to
+	}
+	return ""
 }
 
 // present is the files, among names, that exist, each once (two spellings
@@ -707,13 +751,23 @@ func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (st
 		}
 	}
 	for _, n := range reads {
-		if k := kindOf(n); k.stale {
-			return Stale, "reads " + n + ", AFK's copy of an older " + Source, "", n, FixSync
-		} else if k.by == "afk" {
+		k := kindOf(n)
+		if !k.stale && k.by != "afk" {
+			continue
+		}
+		note := "reads " + n + ", AFK's copy of an older " + Source
+		if !k.stale {
 			// AFK's own file, with no line this CLI understands: AFK
 			// writes it again.
-			return Stale, "reads " + n + ", AFK's file, which has no line it understands", "", n, FixSync
+			note = "reads " + n + ", AFK's file, which has no line it understands"
 		}
+		// Through a link, the file to write is the one the link leads
+		// to. With none in the project there is no fix that runs.
+		w := t.writable(n)
+		if w == "" {
+			return Stale, note + "; " + linksNote([]string{n}), "", "", ""
+		}
+		return Stale, note, "", w, FixSync
 	}
 	// It reads nothing that carries the source. AFK writes its file when
 	// nothing is there yet; a file or a link someone made is theirs.
@@ -879,10 +933,29 @@ func (r Reader) needsAny(names []string) bool {
 	return false
 }
 
+// fromElsewhere reports whether the reader gets to a file only by a
+// name in another folder than the file's own (names[0]): a link to it
+// from somewhere else. An include line is a path from a folder, and AFK
+// can't tell which of the two the CLI would start from, so such a reader
+// gets the source's text.
+func (r Reader) fromElsewhere(names []string) bool {
+	if r.needs(names[0]) {
+		return false
+	}
+	for _, n := range names[1:] {
+		if r.needs(n) && path.Dir(n) == path.Dir(names[0]) {
+			return false
+		}
+	}
+	return true
+}
+
 // spellings is every name the file at rel goes by: rel, and each other
-// spelling of it in a CLI's manifest that is the same file. On a file
-// system that ignores case CLAUDE.MD is CLAUDE.md, and a CLI that reads
-// the one reads the other.
+// name in a CLI's manifest that is the same file. On a file system that
+// ignores case CLAUDE.MD is CLAUDE.md, and a CLI that reads the one reads
+// the other. A name that is a link to the file is the file too: a CLI
+// that reads CLAUDE.md, a link to .github/copilot-instructions.md, reads
+// whatever that file says.
 func spellings(root string, readers []Reader, rel string) []string {
 	out := []string{rel}
 	fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
@@ -891,10 +964,14 @@ func spellings(root string, readers []Reader, rel string) []string {
 	}
 	for _, r := range readers {
 		for _, n := range r.names() {
-			if contains(out, n) || !strings.EqualFold(n, rel) {
+			if contains(out, n) {
 				continue
 			}
-			if o, err := os.Stat(filepath.Join(root, filepath.FromSlash(n))); err == nil && os.SameFile(fi, o) {
+			p := filepath.Join(root, filepath.FromSlash(n))
+			if !strings.EqualFold(n, rel) && !isLink(p) {
+				continue
+			}
+			if o, err := os.Stat(p); err == nil && os.SameFile(fi, o) {
 				out = append(out, n)
 			}
 		}
@@ -920,7 +997,7 @@ func fileFor(names []string, readers []Reader, src []byte) (content, note string
 			}
 			any = true
 			who = append(who, r.Harness)
-			if r.Include == "" {
+			if r.Include == "" || r.fromElsewhere(names) {
 				copyIt = true
 			} else if !contains(forms, r.Include) {
 				forms = append(forms, r.Include)
@@ -986,12 +1063,19 @@ func planFor(t tree, readers []Reader) ([]Action, error) {
 	// A copy of AFK's that no row complains about is still out of date: a
 	// CLI that reads the source and the copy would get two versions.
 	for _, f := range st.Files {
-		if f.By == "afk" && f.Stale && byPath[f.Path] == nil {
-			a := add(f.Path, "refresh")
-			for _, r := range readers {
-				if r.Installed && contains(r.names(), f.Path) {
-					a.For = append(a.For, r.Harness)
-				}
+		if f.By != "afk" || !f.Stale {
+			continue
+		}
+		// A link to AFK's copy is that copy: the file is written, never
+		// the link.
+		w := t.writable(f.Path)
+		if w == "" || byPath[w] != nil {
+			continue
+		}
+		a := add(w, "refresh")
+		for _, r := range readers {
+			if r.Installed && (contains(r.names(), f.Path) || contains(r.names(), w)) && !contains(a.For, r.Harness) {
+				a.For = append(a.For, r.Harness)
 			}
 		}
 	}
@@ -1191,17 +1275,32 @@ func yours(root, rel string, readers []Reader) (name, p string, text []byte, err
 var ErrDiffers = errors.New("the project already has a different " + Source)
 
 // handWritten is a file's text without the lines that include the source
-// (the text is about to become the source). For one of AFK's files that
+// (the text is about to become the source, and would include itself).
+// Every form AFK counts as an include is looked for. A line that is
+// nothing but the include is left out; one that includes the source in
+// the middle of a sentence can't be taken out without changing what the
+// person wrote, and is returned as inline. For one of AFK's files that
 // was edited since, body is what follows its first line.
-func handWritten(body, rel string, readers []Reader) string {
+func handWritten(body, rel string, readers []Reader) (text, inline string) {
 	var keep []string
 	var f fences
-	dropped := false
+	commented, dropped := false, false
+	p := sourcePath(rel)
 	for _, line := range strings.Split(body, "\n") {
+		l := strings.TrimRight(line, "\r")
 		own := false
-		if !f.in(line) {
+		if commented || !f.in(l) {
+			var vis string
+			vis, commented = uncommented(l, commented)
 			for _, r := range readers {
-				own = own || (r.Include != "" && strings.TrimSpace(line) == includeLine(r.Include, rel))
+				if vis == "" || r.Include == "" || !includes(vis, r.Include, rel) {
+					continue
+				}
+				if t := strings.TrimSpace(vis); t == includeWith(r.Include, p) || t == includeWith(r.Include, "./"+p) {
+					own = true
+				} else if inline == "" {
+					inline = strings.TrimSpace(l)
+				}
 			}
 		}
 		if !own {
@@ -1210,9 +1309,15 @@ func handWritten(body, rel string, readers []Reader) string {
 		dropped = dropped || own
 	}
 	if !dropped {
-		return body
+		return body, inline
 	}
-	return strings.TrimLeft(strings.Join(keep, "\n"), "\r\n")
+	return strings.TrimLeft(strings.Join(keep, "\n"), "\r\n"), inline
+}
+
+// includesInline is why a file can't be adopted as it is: one of its
+// lines includes the source in the middle of other text.
+func includesInline(rel, line string) error {
+	return fmt.Errorf("%s includes %s in the line %q. As the source it would include itself, and AFK doesn't rewrite a sentence of yours: take that line out, then adopt", rel, Source, line)
 }
 
 // PlanAdopt is what making file the source would do: its text becomes
@@ -1242,14 +1347,22 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	case "afk":
 		return nil, fmt.Errorf("AFK wrote %s itself; there is nothing in it to adopt", rel)
 	case "afk, edited":
-		b = []byte(strings.TrimLeft(handWritten(k.body, rel, readers), "\r\n"))
+		own, inline := handWritten(k.body, rel, readers)
+		if inline != "" {
+			return nil, includesInline(rel, inline)
+		}
+		b = []byte(strings.TrimLeft(own, "\r\n"))
 		if strings.TrimSpace(string(b)) == "" {
 			return nil, fmt.Errorf("%s has nothing of yours in it to adopt", rel)
 		}
 	default:
 		// A line that includes the source (afk instructions link put one
 		// there) is not for the source: it would include itself.
-		if own := handWritten(string(b), rel, readers); own != string(b) {
+		own, inline := handWritten(string(b), rel, readers)
+		if inline != "" {
+			return nil, includesInline(rel, inline)
+		}
+		if own != string(b) {
 			if strings.TrimSpace(own) == "" {
 				return nil, fmt.Errorf("%s only includes %s; there is nothing in it to adopt", rel, Source)
 			}
@@ -1348,7 +1461,9 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 				continue
 			}
 			any = true
-			if r.Include != "" {
+			// A CLI that gets here by a link in another folder can't be
+			// given an include line: see fromElsewhere.
+			if r.Include != "" && !r.fromElsewhere(names) {
 				who = append(who, r.Harness)
 				if !contains(forms, r.Include) {
 					forms = append(forms, r.Include)

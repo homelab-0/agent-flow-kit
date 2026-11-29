@@ -198,10 +198,11 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		var plan []instructions.Action
+		file := fileArg(root, dir, f.args[0])
 		if cmd == "link" {
-			plan, err = instructions.PlanLink(root, f.args[0], readers)
+			plan, err = instructions.PlanLink(root, file, readers)
 		} else {
-			plan, err = instructions.PlanAdopt(root, f.args[0], readers, f.replace)
+			plan, err = instructions.PlanAdopt(root, file, readers, f.replace)
 		}
 		if errors.Is(err, instructions.ErrDiffers) {
 			fmt.Fprintf(stderr, "afk instructions: this project already has an %[1]s that says something else. Either keep both (afk instructions link %[2]s adds a line to %[2]s that includes %[1]s), or replace %[1]s with the text of %[2]s (afk instructions adopt %[2]s --replace).\n", instructions.Source, f.args[0])
@@ -263,6 +264,33 @@ func applyFailed(stderr io.Writer, err error, done []instructions.Action) int {
 	return 1
 }
 
+// fileArg is a file named on the command line as a path from the
+// project's root. A relative path is from the folder the command runs
+// in, as a shell would take it. A bare name that isn't there is taken
+// from the root, which is how afk instructions prints its files.
+func fileArg(root, dir, arg string) string {
+	if filepath.IsAbs(arg) {
+		return arg
+	}
+	realRoot, err1 := filepath.EvalSymlinks(root)
+	realDir, err2 := filepath.EvalSymlinks(dir)
+	if err1 != nil || err2 != nil {
+		return arg
+	}
+	sub, err := filepath.Rel(realRoot, realDir)
+	if err != nil || sub == "." || sub == ".." || strings.HasPrefix(sub, ".."+string(filepath.Separator)) {
+		return arg
+	}
+	here := filepath.Join(sub, arg)
+	slashed := filepath.ToSlash(arg)
+	if !strings.HasPrefix(slashed, "./") && !strings.HasPrefix(slashed, "../") {
+		if _, err := os.Lstat(filepath.Join(realRoot, here)); err != nil {
+			return arg
+		}
+	}
+	return here
+}
+
 // instrExclude keeps .git/info/exclude in step with the files AFK wrote
 // for a CLI: each new one is listed there, unless git already tracks it.
 // A file that is no longer AFK's (someone edited it, or put their own in
@@ -297,7 +325,7 @@ func instrExclude(c *core.Core, root string, readers []instructions.Reader, wrot
 			}
 		}
 	}
-	return gitExclude(root, add, drop)
+	return gitExclude(root, add, drop, false)
 }
 
 // gitTracked reports whether git already tracks a file (false outside a

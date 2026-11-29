@@ -173,7 +173,7 @@ func (p *projectSkills) exclude(done []skills.Action) error {
 			add = append(add, pat)
 		}
 	}
-	return gitExclude(p.root, add, drop)
+	return gitExclude(p.root, add, drop, true)
 }
 
 // excludeEnd closes AFK's lines there. What is outside the two lines is
@@ -185,7 +185,10 @@ const excludeEnd = "# afk: end"
 // taken out: the ones between its mark and its end line. A line with the
 // same text that someone put elsewhere in the file is theirs. Nothing
 // happens outside a git repository.
-func gitExclude(root string, add, drop []string) error {
+//
+// strays says whether the patterns are of a kind AFK 0.5.0 already wrote
+// (skill copies, MCP files); see excludeEdit.
+func gitExclude(root string, add, drop []string, strays bool) error {
 	if len(add) == 0 && len(drop) == 0 {
 		return nil
 	}
@@ -201,7 +204,7 @@ func gitExclude(root string, add, drop []string) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	text, changed := excludeEdit(string(b), add, drop)
+	text, changed := excludeEdit(string(b), add, drop, strays)
 	if !changed {
 		return nil
 	}
@@ -217,10 +220,13 @@ func gitExclude(root string, add, drop []string) error {
 // A file from before the end line has AFK's lines right under the heading,
 // up to the next blank line or comment. AFK 0.5.0 (the old heading) also
 // wrote every later line of its own at the end of the file, wherever the
-// heading was, so under that heading a later line that is exactly a
-// pattern this call is about is AFK's too. The first change gives the
-// block its end line, and from then on only what is inside is AFK's.
-func excludeEdit(text string, add, drop []string) (string, bool) {
+// heading was. Under that heading a later line is AFK's too when it is a
+// skill copy's pattern, or (with strays) exactly a pattern this call is
+// about. 0.5.0 kept no instruction files, so a line about one under its
+// heading is never AFK's: instruction files are edited with strays off.
+// The first change gives the block its end line, and from then on only
+// what is inside is AFK's.
+func excludeEdit(text string, add, drop []string, strays bool) (string, bool) {
 	nl := "\n"
 	if strings.Contains(text, "\r\n") {
 		nl = "\r\n"
@@ -232,12 +238,12 @@ func excludeEdit(text string, add, drop []string) (string, bool) {
 		}
 	}
 	head, block, rest := lines, []string(nil), []string(nil)
-	closed, strays := false, false
+	closed, old := false, false
 	for i, l := range lines {
 		if l != excludeMark && l != oldExcludeMark {
 			continue
 		}
-		head, strays = lines[:i], l == oldExcludeMark
+		head, old = lines[:i], l == oldExcludeMark
 		to := i + 1
 		for j := to; j < len(lines); j++ {
 			if lines[j] == excludeEnd {
@@ -277,7 +283,7 @@ func excludeEdit(text string, add, drop []string) (string, bool) {
 		take(l)
 	}
 	for _, l := range rest {
-		if strays && !closed && asked[l] {
+		if old && !closed && (skillCopyPattern(l) || (strays && asked[l])) {
 			take(l)
 			continue
 		}
@@ -302,6 +308,23 @@ func excludeEdit(text string, add, drop []string) (string, bool) {
 		return "", true
 	}
 	return strings.Join(out, nl) + nl, true
+}
+
+// skillCopyPattern reports whether a line of the exclude file is the
+// pattern AFK writes for a skill it copied: "/<a CLI's project skills
+// folder>/<name>/".
+func skillCopyPattern(line string) bool {
+	for _, a := range harness.All() {
+		d := a.Manifest.Skills.ProjectDir
+		if d == "" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "/"+d+"/")
+		if name, isDir := strings.CutSuffix(rest, "/"); ok && isDir && name != "" && !strings.ContainsAny(name, "/*?[") {
+			return true
+		}
+	}
+	return false
 }
 
 // noteUndecided says which project skills still wait for a scope.

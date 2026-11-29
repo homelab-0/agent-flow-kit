@@ -109,3 +109,57 @@ func TestInstructionRowsInTheConfigTab(t *testing.T) {
 		}
 	}
 }
+
+// The question names every file a yes writes. All of it must be on the
+// screen when the yes is given.
+func TestTheWholeQuestionIsOnScreen(t *testing.T) {
+	// What cmd/afk builds for adopt of .github/copilot-instructions.md with
+	// claude and gemini installed (panelSource.instructionRows).
+	confirm := "You wrote .github/copilot-instructions.md, so AFK asks first. AGENTS.md is created from .github/copilot-instructions.md; " +
+		".github/copilot-instructions.md becomes a one-line note that its text is in AGENTS.md, which every CLI AFK knows of that reads this file reads too; " +
+		"CLAUDE.md is written for claude: a pointer to AGENTS.md; GEMINI.md is written for gemini: a pointer to AGENTS.md."
+	key := "instructions (adopt .github/copilot-instructions.md)"
+	for _, size := range [][2]int{{100, 30}, {80, 24}, {80, 16}, {60, 16}, {80, 12}} {
+		src := &fakePanel{}
+		p := NewPanel(context.Background(), src, NewTheme(true), TabConfig, "", time.Now)
+		p.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		p.Update(p.Init()())
+		p.raw.config = &ConfigView{Path: "/home/you/.config/afk/config.toml", Exists: true,
+			Rows: [][2]string{{key, "↵ makes it the source"}},
+			Edit: map[string]ConfigEdit{key: {Action: "make it the source", Confirm: confirm, Token: "t"}}}
+		p.data.config = p.raw.config
+		p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		s := strings.Join(strings.Fields(panelText(p)), " ")
+		if !strings.Contains(s, "↵ make it the source") {
+			t.Errorf("%dx%d: no question at all", size[0], size[1])
+			continue
+		}
+		if !strings.Contains(s, "GEMINI.md is written for gemini: a pointer to AGENTS.md.") {
+			t.Errorf("%dx%d: ↵ is offered, and the end of the question (the last file a yes writes) is not on screen", size[0], size[1])
+		}
+	}
+	// A window too short for the question shows none of it, and takes no
+	// yes until it is tall enough.
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabConfig, "", time.Now)
+	p.Update(tea.WindowSizeMsg{Width: 60, Height: 8})
+	p.Update(p.Init()())
+	p.raw.config = &ConfigView{Path: "/home/you/.config/afk/config.toml", Exists: true,
+		Rows: [][2]string{{key, "↵ makes it the source"}},
+		Edit: map[string]ConfigEdit{key: {Action: "make it the source", Confirm: confirm, Token: "t"}}}
+	p.data.config = p.raw.config
+	p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if s := panelText(p); !strings.Contains(s, "The window is too short to show this question.") || strings.Contains(s, "AGENTS.md is created") {
+		t.Fatalf("60x8:\n%s", s)
+	}
+	if cmd := p.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil || len(src.ran) != 0 || p.cfgAskKey == "" {
+		t.Errorf("a yes was taken for a question that wasn't shown: ran %v", src.ran)
+	}
+	p.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	if s := strings.Join(strings.Fields(panelText(p)), " "); !strings.Contains(s, "GEMINI.md is written for gemini: a pointer to AGENTS.md.") {
+		t.Fatalf("60x30:\n%s", s)
+	}
+	if cmd := p.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd == nil || p.cfgAskKey != "" {
+		t.Error("the yes wasn't taken once the question was on screen")
+	}
+}

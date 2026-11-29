@@ -539,3 +539,229 @@ func TestTwoSpellingsOfOneFile(t *testing.T) {
 		t.Errorf("link = %+v, %v", link, err)
 	}
 }
+
+// twoSpellings makes one file reachable as both names, as it is on a
+// file system that ignores case (macOS, Windows). On Linux a hard link
+// stands in: Stat, Lstat, SameFile and a read behave the same for both
+// names, which is all the planning code asks of the disk.
+func twoSpellings(t *testing.T, root, a, b, text string) {
+	t.Helper()
+	write(t, filepath.Join(root, a), text)
+	if _, err := os.Stat(filepath.Join(root, b)); err == nil {
+		return // the real thing
+	}
+	if err := os.Link(filepath.Join(root, a), filepath.Join(root, b)); err != nil {
+		t.Skip(err)
+	}
+}
+
+// Grok's manifest lists Claude.md, so that spelling is "listed" exactly.
+// Where case is ignored the file is also Claude Code's CLAUDE.md, and
+// Claude Code gets AGENTS.md only through it.
+func TestAdoptByAnotherListedSpelling(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	plans := map[string]string{}
+	for _, typed := range []string{"CLAUDE.md", "Claude.md"} {
+		root := t.TempDir()
+		twoSpellings(t, root, "Claude.md", "CLAUDE.md", "# The rules\n")
+		if row, _ := Scan(root, rs).Row("claude"); row.State != OK || len(row.Reads) != 1 {
+			t.Fatalf("setup: claude %+v", row)
+		}
+		plan, err := PlanAdopt(root, typed, rs, false)
+		if err != nil {
+			t.Fatalf("adopt %s: %v", typed, err)
+		}
+		var says []string
+		for _, a := range plan {
+			says = append(says, a.Says())
+			if a.Kind == "point" {
+				plans[typed] = a.content
+			}
+		}
+		t.Logf("afk instructions adopt %s:\n  %s", typed, strings.Join(says, "\n  "))
+		// The plan, carried out as it would be where the two names are one
+		// file: the file gets the new text under both names.
+		for _, a := range plan {
+			p := filepath.Join(root, filepath.FromSlash(a.Path))
+			if err := os.WriteFile(p, []byte(a.content), 0o644); err != nil { // in place: both names keep one file
+				t.Fatal(err)
+			}
+		}
+		if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+			t.Errorf("after adopt %s, claude is %s: %s", typed, row.State, row.Note)
+		}
+		if more, _ := Plan(root, rs); len(more) != 0 {
+			t.Errorf("after adopt %s, sync has work the plan did not show: %s", typed, more[0].Says())
+		}
+	}
+	if plans["CLAUDE.md"] != plans["Claude.md"] {
+		t.Errorf("one file, two plans:\nas CLAUDE.md it becomes:\n%s\nas Claude.md it becomes:\n%s", plans["CLAUDE.md"], plans["Claude.md"])
+	}
+}
+
+func TestLinkByAnotherListedSpelling(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.332")
+	root := t.TempDir()
+	write(t, filepath.Join(root, "AGENTS.md"), "# Team rules\n")
+	twoSpellings(t, root, "Claude.md", "CLAUDE.md", "# Claude only\n")
+	row, _ := Scan(root, rs).Row("claude")
+	if row.State != Shadowed || row.Fix != FixLink {
+		t.Fatalf("setup: claude %+v", row)
+	}
+	if _, err := PlanLink(root, "CLAUDE.md", rs); err != nil {
+		t.Fatalf("link CLAUDE.md: %v", err)
+	}
+	if _, err := PlanLink(root, "Claude.md", rs); err != nil {
+		t.Errorf("claude is shadowed by this very file (%s), and link Claude.md says: %v", row.Note, err)
+	}
+}
+
+// A CLI's own file that is a link to one of AFK's files: the fix is for
+// the file the link leads to, never for the link, so sync's plan applies
+// and the CLI is ok after it. A link AFK can do nothing about (its target
+// is someone's own file) gets no fix.
+func TestALinkToAFKsFileIsNeverWritten(t *testing.T) {
+	rs := readers("2.1.332")
+	root := project(t, map[string]string{"AGENTS.md": "# Rules\n", "COPYCAT.md": copyOf([]byte("# Rules\n"))})
+	if err := os.Symlink("COPYCAT.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	write(t, filepath.Join(root, "AGENTS.md"), "# Rules\nand a new one\n")
+	row, _ := Scan(root, rs).Row("claude")
+	if row.State != Stale || row.Fix != FixSync || row.File != "COPYCAT.md" {
+		t.Errorf("claude: %s, fix %q for %q (%s)", row.State, row.Fix, row.File, row.Note)
+	}
+	plan, err := Plan(root, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range plan {
+		if a.Path == "CLAUDE.md" {
+			t.Errorf("the link is in the plan: %+v", a)
+		}
+	}
+	if done, err := Apply(root, plan); err != nil {
+		t.Fatalf("sync's own plan: %v (wrote %d files)", err, len(done))
+	}
+	if fi, err := os.Lstat(filepath.Join(root, "CLAUDE.md")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link is no longer a link")
+	}
+	if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+		t.Errorf("after sync claude is %s (%s)", row.State, row.Note)
+	}
+	if more, _ := Plan(root, rs); len(more) != 0 {
+		t.Errorf("sync has more to do: %+v", more)
+	}
+	// A link that leads out of the project to one of AFK's files: there
+	// is nothing in the project to write, and no fix is named.
+	out := t.TempDir()
+	write(t, filepath.Join(out, "elsewhere.md"), copyOf([]byte("# older\n")))
+	root = project(t, map[string]string{"AGENTS.md": "# Rules\n"})
+	if err := os.Symlink(filepath.Join(out, "elsewhere.md"), filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	row, _ = Scan(root, rs).Row("claude")
+	if row.State != Stale || row.Fix != "" || !strings.Contains(row.Note, "AFK leaves links as they are") {
+		t.Errorf("a link out of the project: %s, fix %q (%s)", row.State, row.Fix, row.Note)
+	}
+	plan, err = Plan(root, rs)
+	for _, a := range plan {
+		if a.Path == "CLAUDE.md" {
+			t.Errorf("the link is in the plan: %+v", a)
+		}
+	}
+	if _, aerr := Apply(root, plan); err != nil || aerr != nil {
+		t.Errorf("sync beside that link: %v %v", err, aerr)
+	}
+}
+
+// The rules are in one CLI's file and another CLI's file is a link to
+// it, in another folder. Adopting the file leaves the source's text
+// there, not an include line: AFK can't tell which folder the CLI that
+// comes through the link would start from. Both CLIs keep their rules,
+// and a change to the source reaches them with the next sync.
+func TestAdoptOfAFileAnotherNameLinksTo(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.200")
+	root := project(t, map[string]string{".github/copilot-instructions.md": "# The rules\n"})
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	if got := spellings(root, rs, ".github/copilot-instructions.md"); !contains(got, "CLAUDE.md") {
+		t.Fatalf("names %v", got)
+	}
+	plan, err := PlanAdopt(root, ".github/copilot-instructions.md", rs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range plan {
+		if a.Path == "CLAUDE.md" {
+			t.Errorf("the link is in the plan: %+v", a)
+		}
+		if a.Path == ".github/copilot-instructions.md" && (!contains(a.For, "claude") || !strings.Contains(a.Says(), "AFK's copy of AGENTS.md")) {
+			t.Errorf("the file claude reads through the link: %s (for %v)", a.Says(), a.For)
+		}
+	}
+	apply(t, root, plan, nil)
+	if got := mustRead(t, filepath.Join(root, "CLAUDE.md")); !strings.Contains(got, "# The rules") {
+		t.Errorf("claude reads:\n%s", got)
+	}
+	if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+		t.Errorf("claude is %s (%s)", row.State, row.Note)
+	}
+	if more, _ := Plan(root, rs); len(more) != 0 {
+		t.Errorf("sync has work the plan did not show: %+v", more)
+	}
+	write(t, filepath.Join(root, "AGENTS.md"), "# The rules\nand one more\n")
+	plan, err = Plan(root, rs)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "CLAUDE.md")); !strings.Contains(got, "and one more") {
+		t.Errorf("after a change to the source claude reads:\n%s", got)
+	}
+	// Linking is not offered for a CLI that comes through a link from
+	// another folder, and is refused when asked for.
+	root = project(t, map[string]string{"AGENTS.md": "# Team\n", ".github/copilot-instructions.md": "# Mine\n"})
+	if err := os.Symlink(".github/copilot-instructions.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	if row, _ := Scan(root, rs).Row("claude"); row.Fix != "" {
+		t.Errorf("a fix is named for a link: %s %s", row.Fix, row.File)
+	}
+	if plan, err := PlanLink(root, ".github/copilot-instructions.md", rs); err == nil && len(plan) != 0 {
+		for _, a := range plan {
+			if contains(a.For, "claude") {
+				t.Errorf("an include line for claude in a file it reads from another folder: %+v", a)
+			}
+		}
+	}
+}
+
+// Every form AFK counts as an include is kept out of the source. A line
+// that is only the include is left out. One that includes the source in
+// the middle of a sentence is the person's to change: adopt says which
+// line and writes nothing.
+func TestAdoptNeverLeavesTheSourceIncludingItself(t *testing.T) {
+	rs := readers("2.1.332")
+	root := project(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "@./AGENTS.md\n\n# Claude only\n"})
+	if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+		t.Fatal("setup: @./AGENTS.md isn't counted as an include")
+	}
+	plan, err := PlanAdopt(root, "CLAUDE.md", rs, true)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != "# Claude only\n" {
+		t.Errorf("AGENTS.md:\n%q", got)
+	}
+	root = project(t, map[string]string{"AGENTS.md": "# Team\n", "CLAUDE.md": "See @AGENTS.md for the rest.\n\n# Claude only\n"})
+	if row, _ := Scan(root, rs).Row("claude"); row.State != OK {
+		t.Fatal("setup: an include in a sentence isn't counted as one")
+	}
+	if plan, err := PlanAdopt(root, "CLAUDE.md", rs, true); err == nil || !strings.Contains(err.Error(), `"See @AGENTS.md for the rest."`) {
+		t.Errorf("planned %+v, %v", plan, err)
+	}
+	// Inside a comment or a code fence it is not an include, and stays.
+	root = project(t, map[string]string{"CLAUDE.md": "# Claude\n<!-- see @AGENTS.md -->\n```\n@AGENTS.md\n```\n"})
+	plan, err = PlanAdopt(root, "CLAUDE.md", rs, false)
+	apply(t, root, plan, err)
+	if got := mustRead(t, filepath.Join(root, "AGENTS.md")); got != "# Claude\n<!-- see @AGENTS.md -->\n```\n@AGENTS.md\n```\n" {
+		t.Errorf("AGENTS.md:\n%q", got)
+	}
+}
