@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -133,6 +134,11 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	}
 	if passNote != "" {
 		modeNote = passNote
+	}
+	if ran == "answer" && man.Modes.AnswerOnly != "" {
+		if err := c.answerVersionOK(ctx, h, man.Modes.AnswerOnly); err != nil {
+			return planError(err.Error())
+		}
 	}
 
 	// A one-shot run, or one without a terminal, never shows the CLI's own "trust this folder?"
@@ -522,3 +528,45 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 	}
 	return argv
 }
+
+// answerVersionOK is whether the installed CLI is the version its answer
+// flags were checked on.
+func (c *Core) answerVersionOK(ctx context.Context, h, want string) error {
+	a, ok := harness.Lookup(h)
+	if !ok {
+		return fmt.Errorf("no launch for %s here (is it installed?)", h)
+	}
+	bin := harness.Locate(c.Harness, a)
+	if bin == "" {
+		return fmt.Errorf("no launch for %s here (is it installed?)", h)
+	}
+	v := c.versionFor(ctx, h, bin)
+	if v == "" || !versionIs(v, want) {
+		if v == "" {
+			v = "a version it wouldn't say"
+		}
+		return fmt.Errorf("%s is %s, and AFK checked how to run it with its tools off on %s only; a newer one could have a tool AFK doesn't switch off. Until AFK is updated for it, a key with no folder can't reach %s (an override can set modes.answer_only)", h, v, want, h)
+	}
+	return nil
+}
+
+// versionIs: the version text names want as a whole version, so 0.172.0
+// is not 0.172.01 or 10.172.0.
+func versionIs(text, want string) bool {
+	for i := 0; ; {
+		j := strings.Index(text[i:], want)
+		if j < 0 {
+			return false
+		}
+		j += i
+		before := j == 0 || !isVersionChar(text[j-1])
+		end := j + len(want)
+		after := end == len(text) || !isVersionChar(text[end])
+		if before && after {
+			return true
+		}
+		i = j + 1
+	}
+}
+
+func isVersionChar(b byte) bool { return b == '.' || (b >= '0' && b <= '9') }

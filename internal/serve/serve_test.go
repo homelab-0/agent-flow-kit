@@ -46,7 +46,12 @@ func newRig(t *testing.T, planRuns bool) *rig {
 		t.Fatal(err)
 	}
 	for _, h := range []string{"claude", "codex", "grok"} {
-		if err := os.WriteFile(filepath.Join(bin, h), []byte("#!/bin/sh\necho 1.0.0\n"), 0o755); err != nil {
+		// Codex's answer mode holds for the version it was checked on.
+		v := "1.0.0"
+		if man, _ := harness.ManifestFor(h); man.Modes.AnswerOnly != "" {
+			v = man.Modes.AnswerOnly
+		}
+		if err := os.WriteFile(filepath.Join(bin, h), []byte("#!/bin/sh\necho "+v+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -590,5 +595,40 @@ func TestAKeyWithNoFolderRunsWithItsToolsOff(t *testing.T) {
 			}
 		}
 		r.mu.Unlock()
+	}
+}
+
+// Codex runs with its user config and every tool that runs or reads
+// something off, and only on the version that was checked.
+func TestCodexWithNoFolderRunsWithItsToolsOff(t *testing.T) {
+	r := newRig(t, true)
+	r.answer = func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
+	}
+	codex := r.key(apikey.New{Name: "codex", Kind: apikey.KindHarness, Harness: "codex", Models: []string{"gpt-5"}})
+	resp, body := r.post("/v1/chat/completions", codex, `{"model":"codex/gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, "hello there") {
+		t.Fatalf("codex: %d %s", resp.StatusCode, body)
+	}
+	argv, _ := r.lastRun()
+	joined := strings.Join(argv, " ")
+	for _, want := range []string{"--ignore-user-config", "--disable shell_tool", "--disable unified_exec", "--disable code_mode_host", "--sandbox read-only"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("codex ran without %q: %s", want, joined)
+		}
+	}
+
+	// Another version of Codex is refused before it starts.
+	if err := os.WriteFile(filepath.Join(r.home, "bin", "codex"), []byte("#!/bin/sh\necho codex-cli 9.0.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(r.home, ".local", "state", "afk", "cli-versions.json"))
+	before := r.runCount()
+	resp, body = r.post("/v1/chat/completions", codex, `{"model":"codex/gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 403 || !strings.Contains(body, "9.0.0") {
+		t.Errorf("codex 9.0.0: %d %s", resp.StatusCode, body)
+	}
+	if r.runCount() != before {
+		t.Error("an unchecked codex ran for a key with no folder")
 	}
 }

@@ -261,6 +261,10 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "This key won't answer yet: your CLIs' own sign-ins are switched off for afk serve.")
 				fmt.Fprintln(stderr, "Turn them on with: afk config set serve.plan_runs true")
 			}
+			if man, ok := harness.ManifestFor(f.harness); ok && dir == "" && !man.CanAnswer(true) {
+				fmt.Fprintf(stderr, "This key won't answer as it is: %s can't be run with its tools switched off, which a key with no folder needs.\n", display)
+				fmt.Fprintf(stderr, "Give it a folder: afk keys set %s --dir <folder>\n", n)
+			}
 			fmt.Fprintln(stderr)
 		}
 		return printNewKey(stdout, stderr, k, token, f.json, "made")
@@ -428,6 +432,10 @@ func keyDoc(k apikey.Key) map[string]any {
 	doc := map[string]any{
 		"name": k.Name, "id": k.ID, "kind": k.Kind, "active": k.Active(), "created": k.Created,
 		"limits": k.Limits, "mode": k.RunMode(),
+	}
+	if k.Dir == "" {
+		// A key with no folder runs in answer mode, whatever it says.
+		doc["mode"] = "answer"
 	}
 	if k.Harness != "" {
 		doc["harness"] = k.Harness

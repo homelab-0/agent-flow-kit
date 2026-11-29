@@ -220,13 +220,18 @@ type Modes struct {
 	// tools, no MCP servers, no skills and no hooks, so it can read none
 	// of your files. afk serve runs a key that has no folder this way. A
 	// CLI without it can't take such a call.
-	Answer   *[]string  `toml:"answer"`
-	ReadOnly *[]string  `toml:"read-only"`
-	Ask      *[]string  `toml:"ask"`
-	Edits    *[]string  `toml:"edits"`
-	Auto     *[]string  `toml:"auto"`
-	Yolo     *[]string  `toml:"yolo"`
-	Print    *ModeFlags `toml:"print"`
+	Answer *[]string `toml:"answer"`
+	// AnswerOnly, when set, is the one version of the CLI its answer
+	// flags hold for: they switch named tools off, so a later version
+	// could bring a new tool they don't name. Another version is refused
+	// answer mode until AFK (or an override) names it.
+	AnswerOnly string     `toml:"answer_only"`
+	ReadOnly   *[]string  `toml:"read-only"`
+	Ask        *[]string  `toml:"ask"`
+	Edits      *[]string  `toml:"edits"`
+	Auto       *[]string  `toml:"auto"`
+	Yolo       *[]string  `toml:"yolo"`
+	Print      *ModeFlags `toml:"print"`
 	// BypassFlags are other spellings of the yolo flag (aliases): given
 	// through --pass, they make the run yolo too.
 	BypassFlags []string `toml:"bypass_flags"`
@@ -711,6 +716,7 @@ func merge(base, over Manifest) Manifest {
 	}
 	o := over.Modes
 	set(&base.Modes.Verified, o.Verified)
+	set(&base.Modes.AnswerOnly, o.AnswerOnly)
 	list(&base.Modes.BypassFlags, o.BypassFlags)
 	list(&base.Modes.DirFlags, o.DirFlags)
 	list(&base.Modes.UserConfig, o.UserConfig)

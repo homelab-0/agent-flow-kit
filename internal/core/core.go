@@ -517,9 +517,12 @@ func (e *NoRouteError) Error() string { return e.Msg }
 // AnswerModeError is an answer-mode call (afk serve, a key with no
 // folder) that only CLIs which can't run with their tools off could take.
 // Harness is the CLI, when one was named.
-type AnswerModeError struct{ Harness string }
+type AnswerModeError struct{ Harness, Why string }
 
 func (e *AnswerModeError) Error() string {
+	if e.Why != "" {
+		return e.Why
+	}
 	if e.Harness != "" {
 		return e.Harness + " can't be run with its tools switched off, so a call with no folder can't reach it: it could read your files. Give the key a folder (afk keys set <name> --dir <folder>) to use " + e.Harness
 	}
@@ -674,13 +677,25 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	// a CLI that can run with its tools, MCP servers and skills off.
 	if mode == "answer" {
 		var can []string
+		why := ""
 		for _, h := range d.list {
-			if man, ok := harness.ManifestFor(h); ok && man.CanAnswer(true) {
-				can = append(can, h)
+			man, ok := harness.ManifestFor(h)
+			if !ok || !man.CanAnswer(true) {
+				continue
 			}
+			if man.Modes.AnswerOnly != "" {
+				if err := c.answerVersionOK(ctx, h, man.Modes.AnswerOnly); err != nil {
+					why = err.Error()
+					continue
+				}
+			}
+			can = append(can, h)
 		}
 		if len(can) == 0 {
-			return nil, &AnswerModeError{Harness: pinH}
+			if pinH == "" {
+				why = ""
+			}
+			return nil, &AnswerModeError{Harness: pinH, Why: why}
 		}
 		d.list = can
 	}
