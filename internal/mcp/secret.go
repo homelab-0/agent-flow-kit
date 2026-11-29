@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -149,8 +150,8 @@ func (t *Tokens) Cached(s Server) (string, bool) {
 		if v, ok := t.Cache.Get(k, s.TokenIdle); ok {
 			return v, true
 		}
-		return "", false
 	}
+	// A token the cache wouldn't take is kept here, in this process.
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if l, ok := t.local[k]; ok && t.now().Sub(l.seen) < s.TokenIdle {
@@ -159,6 +160,15 @@ func (t *Tokens) Cached(s Server) (string, bool) {
 		return l.tok, true
 	}
 	return "", false
+}
+
+// ForgetIf drops the server's cached token when it is still tok: the
+// server turned tok away, and a newer one read meanwhile stays.
+func (t *Tokens) ForgetIf(s Server, tok string) {
+	if v, ok := t.Cached(s); ok && v != tok {
+		return
+	}
+	t.Forget(s)
 }
 
 // Forget drops the server's cached token (the server turned it away).
@@ -182,6 +192,12 @@ func (t *Tokens) Get(ctx context.Context, s Server, retry bool) (string, error) 
 	if v, ok := t.Cached(s); ok {
 		return v, nil
 	}
+	if _, ok := ctx.Deadline(); !ok {
+		// Never wait on 1Password for ever.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+	}
 	k := cacheKey(s)
 	if !retry {
 		t.mu.Lock()
@@ -192,14 +208,12 @@ func (t *Tokens) Get(ctx context.Context, s Server, retry bool) (string, error) 
 		}
 	}
 	if t.LockDir != "" {
-		if err := os.MkdirAll(t.LockDir, 0o700); err != nil {
-			return "", err
+		if err := privateDir(t.LockDir); err != nil {
+			return "", &TokenError{"failed", err.Error()}
 		}
 		start := t.now()
-		wait := 3 * time.Minute
-		if dl, ok := ctx.Deadline(); ok {
-			wait = time.Until(dl)
-		}
+		dl, _ := ctx.Deadline()
+		wait := time.Until(dl)
 		l, err := statefile.Acquire(filepath.Join(t.LockDir, k+".lock"), wait, 5*time.Minute)
 		if err != nil {
 			return "", &TokenError{"locked", "another AFK bridge is still waiting on the 1Password prompt"}
@@ -303,8 +317,28 @@ func (t *Tokens) lastFailure(k string) (failure, bool) {
 		return failure{}, false
 	}
 	sec, err := strconv.ParseInt(f[0], 10, 64)
-	if err != nil {
-		return failure{}, false
+	if err != nil || time.Unix(sec, 0).After(t.now().Add(time.Minute)) {
+		return failure{}, false // a note from the future is no note
 	}
 	return failure{&TokenError{f[1], f[2]}, time.Unix(sec, 0)}, true
+}
+
+// privateDir makes dir if needed and checks it is this user's alone: a
+// directory someone else made (in a shared /tmp) could hold notes that
+// keep the bridges from asking 1Password.
+func privateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() || !ownedByMe(fi) {
+		return fmt.Errorf("%s isn't a directory of yours", dir)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return os.Chmod(dir, 0o700)
+	}
+	return nil
 }

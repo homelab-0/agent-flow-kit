@@ -305,7 +305,7 @@ func (b *Bridge) dial(ctx context.Context, clientInit map[string]any, retry bool
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			// A rotated token: drop the old one and read it again.
 			resp.Body.Close()
-			b.Tokens.Forget(b.Server)
+			b.Tokens.ForgetIf(b.Server, tok)
 			if tok, err = b.Tokens.Get(ctx, b.Server, true); err != nil {
 				return nil, err
 			}
@@ -371,7 +371,9 @@ func (b *Bridge) post(ctx context.Context, body []byte, tok, session, proto stri
 // forward passes one message to the server and its answers back.
 func (b *Bridge) forward(ctx context.Context, m message, raw []byte, isReq bool) {
 	for attempt := 0; attempt < 2; attempt++ {
-		tok, err := b.Tokens.Get(ctx, b.Server, attempt > 0)
+		tctx, cancel := context.WithTimeout(ctx, b.CallWait)
+		tok, err := b.Tokens.Get(tctx, b.Server, attempt > 0)
+		cancel()
 		if err != nil {
 			if isReq {
 				b.fail(m.ID, -32000, b.Server.Name+": "+err.Error())
@@ -391,7 +393,7 @@ func (b *Bridge) forward(ctx context.Context, m message, raw []byte, isReq bool)
 		switch {
 		case resp.StatusCode == http.StatusUnauthorized && attempt == 0:
 			resp.Body.Close()
-			b.Tokens.Forget(b.Server)
+			b.Tokens.ForgetIf(b.Server, tok)
 			continue
 		case resp.StatusCode == http.StatusNotFound && session != "" && attempt == 0:
 			// The server ended the session: start a new one, then again.

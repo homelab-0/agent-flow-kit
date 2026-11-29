@@ -23,7 +23,34 @@ func systemCache() Cache {
 	if _, err := unix.KeyctlGetKeyringID(unix.KEY_SPEC_USER_KEYRING, false); err != nil {
 		return nil
 	}
-	return keyring{}
+	k := keyring{}
+	if k.works() {
+		return k
+	}
+	// A process whose session keyring doesn't hold the user keyring (a
+	// systemd service, cron) can add keys to it but not time, read or
+	// remove them. Linking it in makes them this process's own.
+	if _, err := unix.KeyctlInt(unix.KEYCTL_LINK, unix.KEY_SPEC_USER_KEYRING, unix.KEY_SPEC_SESSION_KEYRING, 0, 0); err == nil && k.works() {
+		return k
+	}
+	return nil
+}
+
+// works tries a throwaway key: added, timed, read back and removed. A
+// keyring that can't do all four would keep a token with no expiry.
+func (k keyring) works() bool {
+	const probe = "afk-mcp:probe"
+	id, err := unix.AddKey("user", probe, []byte("x"), unix.KEY_SPEC_USER_KEYRING)
+	if err != nil {
+		return false
+	}
+	defer unix.KeyctlInt(unix.KEYCTL_INVALIDATE, id, 0, 0, 0) //nolint:errcheck
+	if _, err := unix.KeyctlInt(unix.KEYCTL_SET_TIMEOUT, id, 60, 0, 0); err != nil {
+		return false
+	}
+	buf := make([]byte, 8)
+	n, err := unix.KeyctlBuffer(unix.KEYCTL_READ, id, buf, 0)
+	return err == nil && n == 1
 }
 
 func (keyring) find(key string) (int, bool) {
@@ -38,6 +65,11 @@ func (k keyring) Get(key string, idle time.Duration) (string, bool) {
 	}
 	buf := make([]byte, 8192)
 	n, err := unix.KeyctlBuffer(unix.KEYCTL_READ, id, buf, 0)
+	if err == nil && n > len(buf) {
+		// A longer token: read it again with room for all of it.
+		buf = make([]byte, n)
+		n, err = unix.KeyctlBuffer(unix.KEYCTL_READ, id, buf, 0)
+	}
 	if err != nil || n <= 0 || n > len(buf) {
 		return "", false
 	}
@@ -54,7 +86,10 @@ func (keyring) Put(key, val string, idle time.Duration) error {
 		_, _ = unix.KeyctlInt(unix.KEYCTL_INVALIDATE, id, 0, 0, 0)
 		return err
 	}
-	_ = unix.KeyctlSetperm(id, keyPerm)
+	if err := unix.KeyctlSetperm(id, keyPerm); err != nil {
+		_, _ = unix.KeyctlInt(unix.KEYCTL_INVALIDATE, id, 0, 0, 0)
+		return err
+	}
 	return nil
 }
 

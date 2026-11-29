@@ -84,7 +84,7 @@ The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone.
 
 ### Tokens from 1Password
 
-Give a server `bearer = "op://..."` and no CLI ever needs the token in its environment:
+Give a server `bearer = "op://..."` and the token stays out of every CLI's config and environment:
 
 ```toml
 [[server]]
@@ -98,9 +98,10 @@ or `afk mcp add open-connector https://connector.example/mcp op://Private/connec
 
 `afk mcp sync` writes the server into each CLI as a command, `afk mcp bridge open-connector`, which the CLI starts on its own. The bridge is a small local MCP server. It passes every call on to the real server with the token added, and reads that token itself:
 
-- **From memory first.** On Linux the token is kept in the kernel keyring, which is in memory only, never on disk, and readable by your user's processes alone. Every CLI and session shares that one copy. It expires once it goes unused for `token_idle` (4 hours by default). Each use starts the clock again.
+- **From memory first.** On Linux the token is kept in the kernel keyring, which is in memory only, never on disk, and readable by your user's processes alone. That includes an agent's own shell: while the token is cached, a command run as you could read it with `keyctl`, as it could have read the variable before. Where the keyring can't time and remove its entries (some services and sandboxes), the bridge keeps the token in its own memory instead. Every CLI and session shares that one copy. It expires once it goes unused for `token_idle` (4 hours by default). Each use starts the clock again.
 - **From 1Password when it isn't there,** with `op read`. That is the one time you see a 1Password prompt. Bridges that start together (several CLIs, or a CLI with several sessions) wait for one read under a lock, so one approval covers them all. A read that failed (a dismissed prompt) is reused for 30 seconds so the prompt doesn't come straight back.
-- **When 1Password is locked or signed out,** the CLI still gets the server. Until the token comes, it offers one tool, `unlock`, and each call says what 1Password needs (unlock it, sign in, or turn on the desktop app's CLI integration). Unlock or sign in, then call `unlock` or any tool again: the bridge reads the token and tells the CLI its tools have changed, so you don't need to restart anything. A prompt that is still on screen when the CLI stops waiting carries on, and the tools appear once you approve it.
+- **When 1Password is locked or signed out,** the CLI still gets the server. Until the token comes, it offers one tool, `unlock`, and each call says what 1Password needs (unlock it, sign in, or turn on the desktop app's CLI integration). Unlock or sign in, then call `unlock` or any tool again: the bridge reads the token and tells the CLI its tools have changed, so you don't need to restart anything. A prompt that is still on screen when the CLI stops waiting carries on, and the tools appear once you approve it. While it waits like this, the bridge offers tools only: a server's resources and prompts show up after the CLI next starts it.
+- **When the token expires while the CLI is running,** the next call asks 1Password again and waits up to two minutes for you to approve. If you don't, that call fails with what 1Password needs, and calling again (after 30 seconds, or `unlock`) asks again.
 - **When the server turns the token away** (HTTP 401, say after a rotation), the bridge drops it, reads it from 1Password once more and tries again.
 
 The bridge needs the 1Password CLI (`op`) and the desktop app with Settings → Developer → Integrate with 1Password CLI turned on. It leaves out `OP_SERVICE_ACCOUNT_TOKEN` and `OP_CONNECT_*`, so `op` asks the desktop app. Its log goes to the CLI's MCP log and never holds the token. Off Linux there is no shared keyring: each bridge keeps its own copy in memory, so each CLI session asks 1Password once.

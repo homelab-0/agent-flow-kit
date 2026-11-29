@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -355,5 +356,43 @@ token_idle = "90m"
 		if _, err := Load(cfg, nil); err == nil {
 			t.Errorf("%s was accepted", bad)
 		}
+	}
+}
+
+type refusingCache struct{ memCache }
+
+func (refusingCache) Put(string, string, time.Duration) error { return errors.New("no") }
+
+// A cache that won't take the token doesn't send every call to
+// 1Password; a late 401 for an old token keeps the new one; a failure
+// note dated in the future is ignored.
+func TestTokensEdges(t *testing.T) {
+	s := Server{Name: "conn", BearerRef: "op://Private/conn/credential", TokenIdle: time.Hour}
+	var reads atomic.Int32
+	tk := &Tokens{Read: func(context.Context, string, string) (string, error) {
+		reads.Add(1)
+		return fmt.Sprintf("tok-%d", reads.Load()), nil
+	}, Cache: &refusingCache{memCache{m: map[string]string{}}}, LockDir: t.TempDir()}
+	for range 3 {
+		if v, err := tk.Get(context.Background(), s, false); err != nil || v != "tok-1" {
+			t.Fatalf("%q %v", v, err)
+		}
+	}
+	tk.ForgetIf(s, "tok-0") // an older token than the cached one
+	if v, _ := tk.Cached(s); v != "tok-1" {
+		t.Errorf("a late 401 dropped the newer token: %q", v)
+	}
+	tk.ForgetIf(s, "tok-1")
+	if _, ok := tk.Cached(s); ok {
+		t.Error("ForgetIf kept the token it was told was refused")
+	}
+	dir := t.TempDir()
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10) + "\tlocked\tplanted"
+	if err := os.WriteFile(filepath.Join(dir, cacheKey(s)+".failed"), []byte(future), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := &Tokens{Read: func(context.Context, string, string) (string, error) { return "ok", nil }, LockDir: dir, Cooldown: time.Minute}
+	if v, err := fresh.Get(context.Background(), s, false); err != nil || v != "ok" {
+		t.Errorf("a future note blocked the read: %q %v", v, err)
 	}
 }
