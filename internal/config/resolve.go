@@ -246,7 +246,7 @@ type Settings struct {
 	// Failover is where a failed one-shot run may go next: any, same-pool
 	// or none.
 	Failover string
-	// Learn is whether your ratings of past runs move route scores.
+	// Learn is whether your past runs (ratings and other signals) move route scores.
 	Learn bool
 	// Pacing is whether a plan window's projection moves route scores.
 	Pacing      bool

@@ -345,7 +345,7 @@ type Router struct {
 	Catalog    *Catalog
 	Probe      *Probe
 	Discovered []DiscoveredModel
-	// Outcomes are your ratings of past runs. Nil leaves scores to the
+	// Outcomes are what your past runs say (ratings and the other signals). Nil leaves scores to the
 	// benchmarks.
 	Outcomes map[OutcomeKey]OutcomeStats
 	// Pacing leans routes toward a measured window that is about to reset
