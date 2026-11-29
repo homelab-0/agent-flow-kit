@@ -51,8 +51,8 @@ const (
 	maxPrompt  = 4 << 10
 	maxSummary = 8 << 10
 	maxFiles   = 300
-	// MaxSend is the most a note may be when it is sent, after any edit
-	// of yours, with room for the task under Linux's 128 KiB.
+	// MaxSend is the most a note and its task may be when sent, after any edit
+	// of yours: under Linux's 128 KiB for one argument.
 	MaxSend = 120 << 10
 )
 

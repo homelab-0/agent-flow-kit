@@ -193,13 +193,16 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			// The conversation is kept until the next task takes the
 			// note: if that fails, /switch can pick another CLI, or the
 			// conversation can go on where it was.
+			// A new target for a waiting note starts from the pins as
+			// they were before the first /switch. They change only when
+			// the switch is made.
+			base := dec.Flags
 			if pend != nil {
-				// A new target for a waiting note starts from the pins
-				// as they were before the first /switch.
-				dec.Flags.Harness, dec.Flags.Model = pend.PinHarness, pend.PinModel
+				base.Harness, base.Model = pend.PinHarness, pend.PinModel
 			}
 			h, note := runner.switchTo(dec, conv)
 			if h != nil {
+				dec.Flags = base
 				h.PinHarness, h.PinModel = dec.Flags.Harness, dec.Flags.Model
 				pend = h
 				note += switchPins(&dec.Flags, h.To)
@@ -435,9 +438,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText("the task is back in the input: fix the note, or /new to drop it"))
 			return nil, conv, dec.Prompt
 		}
-		if len(text) > handoff.MaxSend {
+		if len(handoff.Prompt(text, dec.Prompt)) > handoff.MaxSend {
 			unreserve()
-			lipgloss.Println(theme.WarnText(fmt.Sprintf("the handoff note is %d KB, over the %d KB a CLI can be sent in one prompt: shorten %s, or /new to drop it", len(text)>>10, handoff.MaxSend>>10, h.handoff.Path)))
+			lipgloss.Println(theme.WarnText(fmt.Sprintf("the handoff note and the task come to %d KB, over the %d KB a CLI can be sent in one prompt: shorten %s, or /new to drop it", len(handoff.Prompt(text, dec.Prompt))>>10, handoff.MaxSend>>10, h.handoff.Path)))
 			return nil, conv, dec.Prompt
 		}
 		if flags.Harness != h.handoff.To {
