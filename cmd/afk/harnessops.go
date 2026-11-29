@@ -545,9 +545,10 @@ func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, pkg, w
 	}
 	if integ == "" {
 		p.Notes = append(p.Notes, "npm gave no integrity hash, so it can't be recorded in afk.lock")
-		// An older record (a script install) would have update and
-		// remove act on the wrong way.
-		p.forget = true
+		// An add takes out an older record (a script install), which
+		// would have update and remove act on the wrong way. An update
+		// keeps AFK's own npm record, so it still owns the install.
+		p.forget = verb == "add"
 	} else {
 		p.record = &lockRecord{Version: ver, Source: src, Integrity: integ}
 	}
@@ -622,7 +623,7 @@ func rerunScript(ctx context.Context, o hops, a harness.Adapter, url string, f h
 	case all:
 		return nil, fmt.Errorf("it is updated by its vendor's install script, which update --all doesn't run; run afk harness update %s", a.Name)
 	case f.yes && !f.dryRun && f.method != "script":
-		return nil, fmt.Errorf("%s has no update command of its own, so updating it runs its vendor's install script again (%s), and -y doesn't run a downloaded script unless you name it: add --method script", a.Name, w.URL)
+		return nil, usageError{fmt.Errorf("%s has no update command of its own, so updating it runs its vendor's install script again (%s), and -y doesn't run a downloaded script unless you name it: add --method script", a.Name, w.URL)}
 	}
 	p, err := scriptPlan(ctx, o, a, w)
 	if err != nil {

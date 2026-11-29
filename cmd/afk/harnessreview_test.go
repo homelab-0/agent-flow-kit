@@ -80,3 +80,34 @@ func TestRemoveHintWinGet(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// An npm update that npm gives no hash for keeps AFK's own record, so AFK
+// still owns the install and remove still works.
+func TestNPMUpdateWithoutAHashKeepsTheRecord(t *testing.T) {
+	f := newFake(t, nil)
+	f.found = map[string]bool{"npm": true}
+	f.yes = true
+	cliStub(t, filepath.Join(f.bin, "node_modules", "@google", "gemini-cli", "dist", "index.js"), "gemini", "0.70.0")
+	if err := os.Symlink(filepath.Join(f.bin, "node_modules", "@google", "gemini-cli", "dist", "index.js"), filepath.Join(f.bin, "gemini")); err != nil {
+		t.Fatal(err)
+	}
+	f.answer["npm view"] = func([]string) ([]byte, int) { return []byte(`{"version":"0.72.0"}`), 0 }
+	f.answer["npm install"] = func([]string) ([]byte, int) { return nil, 0 }
+	o := f.ops()
+	l := &config.Lock{Version: config.LockVersion}
+	l.Put(config.Install{Name: "gemini", Kind: "harness", Version: "0.70.0", Source: "npm:@google/gemini-cli@0.70.0",
+		Integrity: "sha512-AAAA", Harnesses: []string{"gemini"}, InstalledAt: time.Now().UTC()})
+	if err := config.WriteLock(o.lock, l); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := hrun(t, o, "update", "gemini", "-y"); code != 0 {
+		t.Fatalf("update: %d %s %s", code, out, errs)
+	}
+	got, _ := config.ReadLock(o.lock)
+	if lockEntry(got, "gemini") == nil {
+		t.Fatal("the update without a hash dropped AFK's record of gemini")
+	}
+	if _, _, errs := hrun(t, o, "remove", "gemini", "-y"); strings.Contains(errs, "no record of gemini") {
+		t.Errorf("remove: %s", errs)
+	}
+}

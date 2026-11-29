@@ -290,7 +290,7 @@ func TestUpdateRunsTheVendorsScriptAgain(t *testing.T) {
 	}
 	// -y alone runs no script, and downloads none.
 	f.fetched = nil
-	if code, _, errs = hrun(t, o, "update", "codex", "-y"); code != 1 || !strings.Contains(errs, "-y doesn't run a downloaded script unless you name it: add --method script") || len(f.fetched) != 0 || len(ranInstall(f)) != 0 {
+	if code, _, errs = hrun(t, o, "update", "codex", "-y"); code != 2 || !strings.Contains(errs, "-y doesn't run a downloaded script unless you name it: add --method script") || len(f.fetched) != 0 || len(ranInstall(f)) != 0 {
 		t.Errorf("-y alone: %d %q fetched %v ran %v", code, errs, f.fetched, f.ran)
 	}
 	// update --all doesn't run one either, and says how to.
