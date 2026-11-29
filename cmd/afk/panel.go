@@ -889,6 +889,16 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 	root := s.instructionsRoot()
 	readers := s.c.InstructionReaders(ctx)
 	st := instructions.Scan(root, readers)
+	// Each row's question carries the fingerprint of the plan it describes
+	// (Token). A yes brings it back, so it is a yes to that plan and to no
+	// other, however often the tab was loaded again in between.
+	says := func(plan []instructions.Action) string {
+		var what []string
+		for _, a := range plan {
+			what = append(what, a.Says())
+		}
+		return strings.Join(what, "; ")
+	}
 	switch {
 	case st.Source != "":
 		add(instrProject, st.Source+" in "+root)
@@ -905,12 +915,9 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 		add(instrCLI+r.Harness, mark+r.Note)
 	}
 	if plan, err := instructions.Plan(root, readers); err == nil && len(plan) > 0 {
-		var what []string
-		for _, a := range plan {
-			what = append(what, a.Path+" for "+strings.Join(a.For, ", ")+" ("+a.Note+")")
-		}
 		add(instrSync, "↵ writes "+plan[0].Path)
-		edit[instrSync] = tui.ConfigEdit{Action: "write", Confirm: "AFK writes " + strings.Join(what, "; ") + ". No file you wrote is changed."}
+		edit[instrSync] = tui.ConfigEdit{Action: "write", Token: instructions.Fingerprint(plan),
+			Confirm: says(plan) + ". No file you wrote is changed."}
 	}
 	seen := map[string]bool{}
 	for _, r := range st.Rows {
@@ -922,65 +929,65 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 			if plan, err := instructions.PlanLink(root, r.File, readers); err == nil && len(plan) > 0 {
 				k := instrLink + r.File + ")"
 				add(k, "↵ adds a line that includes "+instructions.Source)
-				edit[k] = tui.ConfigEdit{Action: "add the line", Confirm: "You wrote " + r.File + ", so AFK asks first. " + r.File + " " + plan[0].Note + "; the rest of it stays as it is."}
+				edit[k] = tui.ConfigEdit{Action: "add the line", Token: instructions.Fingerprint(plan),
+					Confirm: "You wrote " + r.File + ", so AFK asks first. " + says(plan) + "; the rest of it stays as it is."}
 			}
 		}
-		if plan, err := instructions.PlanAdopt(root, r.File, readers, true); err == nil && len(plan) > 0 {
-			var what []string
-			for _, a := range plan {
-				if a.Kind == "source" {
-					what = append(what, a.Path+" is "+a.Note)
-				} else {
-					what = append(what, a.Path+" "+a.Note)
-				}
-			}
+		// The Config tab never replaces a source that says something else:
+		// that takes afk instructions adopt <file> --replace, typed out.
+		if plan, err := instructions.PlanAdopt(root, r.File, readers, false); err == nil && len(plan) > 0 {
 			k := instrAdopt + r.File + ")"
 			add(k, "↵ makes it the source")
-			edit[k] = tui.ConfigEdit{Action: "make it the source", Confirm: "You wrote " + r.File + ", so AFK asks first. " + strings.Join(what, ", and ") + "."}
+			edit[k] = tui.ConfigEdit{Action: "make it the source", Token: instructions.Fingerprint(plan),
+				Confirm: "You wrote " + r.File + ", so AFK asks first. " + says(plan) + "."}
 		}
 	}
 }
 
-// instructionDo runs one of the instruction rows' actions.
-func (s panelSource) instructionDo(ctx context.Context, key string) (string, bool, error) {
+// instructionDo runs one of the instruction rows' actions: the plan the
+// question described, and nothing else. shown is that plan's fingerprint,
+// as the question carried it. When the project's files changed since, the
+// plan is another one, and nothing is written.
+func (s panelSource) instructionDo(ctx context.Context, key, shown string) (string, bool, error) {
 	root := s.instructionsRoot()
-	readers := s.c.InstructionReaders(ctx)
 	var plan []instructions.Action
 	var err error
+	var readers []instructions.Reader
 	switch {
 	case key == instrSync:
+		readers = s.c.InstructionReaders(ctx)
 		plan, err = instructions.Plan(root, readers)
 	case strings.HasPrefix(key, instrLink):
+		readers = s.c.InstructionReaders(ctx)
 		plan, err = instructions.PlanLink(root, strings.TrimSuffix(strings.TrimPrefix(key, instrLink), ")"), readers)
 	case strings.HasPrefix(key, instrAdopt):
-		plan, err = instructions.PlanAdopt(root, strings.TrimSuffix(strings.TrimPrefix(key, instrAdopt), ")"), readers, true)
+		readers = s.c.InstructionReaders(ctx)
+		plan, err = instructions.PlanAdopt(root, strings.TrimSuffix(strings.TrimPrefix(key, instrAdopt), ")"), readers, false)
 	default:
 		return "", false, nil
 	}
+	if errors.Is(err, instructions.ErrDiffers) {
+		return "", true, fmt.Errorf("this project now has an %s that says something else; nothing was changed. Open the Config tab again to see what can be done", instructions.Source)
+	}
 	if err != nil {
 		return "", true, err
+	}
+	if shown == "" || shown != instructions.Fingerprint(plan) {
+		return "", true, errors.New("this project's instruction files changed since this row was shown; nothing was changed. Open the Config tab again to see what it would do now")
 	}
 	done, err := instructions.Apply(root, plan)
-	if err != nil {
-		return "", true, err
-	}
-	wrote := done
-	// After a link or an adopt the other CLIs can have their file too.
-	if key != instrSync {
-		wrote = nil
-		if more, perr := instructions.Plan(root, readers); perr == nil {
-			if d, aerr := instructions.Apply(root, more); aerr == nil {
-				wrote, done = d, append(done, d...)
-			}
-		}
-	}
-	_ = instrExclude(s.c, root, readers, wrote)
-	if len(done) == 0 {
-		return "nothing to change", true, nil
-	}
+	_ = instrExclude(s.c, root, readers, done)
 	var names []string
 	for _, a := range done {
 		names = append(names, a.Path)
+	}
+	switch {
+	case err != nil && len(done) > 0:
+		return "", true, fmt.Errorf("%w (before that, AFK wrote %s)", err, strings.Join(names, ", "))
+	case err != nil:
+		return "", true, err
+	case len(done) == 0:
+		return "nothing to change", true, nil
 	}
 	return "wrote " + strings.Join(names, ", "), true, nil
 }
@@ -1069,7 +1076,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	if key == gatewayNew {
 		return s.addGateway(value)
 	}
-	if msg, ok, err := s.instructionDo(ctx, key); ok {
+	if msg, ok, err := s.instructionDo(ctx, key, value); ok {
 		return msg, err
 	}
 	if key == ruleNew {

@@ -144,7 +144,7 @@ func (p *projectMCP) sync() (*mcp.Result, error) {
 	if len(add) == 0 {
 		return res, nil
 	}
-	if err := gitExclude(p.root, add, nil); err != nil {
+	if err := gitExclude(p.root, add, nil, true); err != nil {
 		_ = os.MkdirAll(filepath.Dir(p.pendingExcludes()), 0o755)
 		_ = os.WriteFile(p.pendingExcludes(), []byte(strings.Join(add, "\n")+"\n"), 0o644)
 		return res, fmt.Errorf("synced, but couldn't update .git/info/exclude (the next sync tries again): %w", err)

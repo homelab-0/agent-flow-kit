@@ -274,6 +274,9 @@ type InstructionRow struct {
 	Note    string   `json:"note"`
 	Fix     string   `json:"fix,omitempty"`
 	File    string   `json:"file,omitempty"`
+	// Adopt says how making File the source would be asked for, when
+	// that would run: "adopt", or "replace" when it takes --replace.
+	Adopt string `json:"adopt,omitempty"`
 	// Warning is set for a CLI that would start without instructions
 	// the project has.
 	Warning string `json:"warning,omitempty"`

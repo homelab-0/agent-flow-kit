@@ -155,7 +155,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 			if req.Started != nil {
 				req.Started(r)
 			}
-			out, started := c.runHeadless(ctx, r, mode, req)
+			out, started := c.runHeadless(ctx, r, mode, req, note)
 			ran = ran || started
 			c.notePlanUsage(r, out.Stdout)
 			return out
@@ -214,9 +214,12 @@ func toEngineRoute(v any) (engine.Route, error) {
 }
 
 // runHeadless plans one print-mode launch and runs it with stdin closed.
-// started is whether the CLI was run at all: false when AFK would not, or
-// could not, launch the route.
-func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest) (out oneshot.Output, started bool) {
+// What the person should know about the launch (a stricter mode, the
+// folder's settings, a CLI that starts without the project's
+// instructions) goes to note before the CLI starts, not after it has
+// done its work. started is whether the CLI was run at all: false when
+// AFK would not, or could not, launch the route.
+func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest, note func(string)) (out oneshot.Output, started bool) {
 	pass := req.Pass
 	if req.Line != nil || req.Events != nil {
 		if man, ok := harness.ManifestFor(r.Harness); ok && len(man.Stream.Flags) > 0 {
@@ -255,6 +258,19 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		return oneshot.Output{Exit: 126, Stderr: []byte("the gateway key variable is empty or not allowed: " + err.Error())}, false
 	}
 	launch.PrepareDirs(plan.EnvSet)
+	modeNote, configNote, instrNote := plan.ModeNote, plan.ConfigNote, plan.InstructionsNote
+	if note != nil {
+		for _, n := range []string{modeNote, configNote} {
+			if n != "" {
+				note("afk: " + n)
+			}
+		}
+		if instrNote != "" {
+			note("afk: note: " + instrNote)
+		}
+		// Said once: the run's output doesn't carry them again.
+		modeNote, configNote, instrNote = "", "", ""
+	}
 	var line func([]byte)
 	if req.Events != nil {
 		format := ""
@@ -303,7 +319,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	} else {
 		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
 	}
-	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: plan.ModeNote, ConfigNote: plan.ConfigNote, InstructionsNote: plan.InstructionsNote}
+	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: modeNote, ConfigNote: configNote, InstructionsNote: instrNote}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
 			out.Answer = b
