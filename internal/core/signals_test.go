@@ -132,3 +132,32 @@ func TestSignalsKeepTheNewestRuns(t *testing.T) {
 		t.Errorf("kept more than the newest %d of a signal: %+v", OutcomesPerRoute, st)
 	}
 }
+
+// Passing a route over is a signal about it, but not a run of it.
+func TestPassedOverIsNotARunOfTheRoute(t *testing.T) {
+	other := ran("codex", "sol")
+	other.Pick, other.PassedOver = runrec.PickYours, &runrec.RouteRef{Harness: "claude", Model: "opus"}
+	st := Outcomes([]runrec.Record{other, other})[keyOf("claude", "opus")]
+	if st.PassedOver != 2 || st.Seen != 0 {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A follow-up turn ("continue") sent again elsewhere is not the same task
+// asked again, and a session you worked in yourself has no exit signal.
+func TestFollowUpsAndInteractiveSessions(t *testing.T) {
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	a, b := ran("claude", "opus"), ran("codex", "sol")
+	for i, r := range []*runrec.Record{&a, &b} {
+		r.StartedAt, r.EndedAt = runrec.Stamp(t0.Add(time.Duration(i)*time.Hour)), runrec.Stamp(t0.Add(time.Duration(i)*time.Hour+time.Minute))
+		r.PromptHash, r.Conversation, r.Turn = "sha256:x", "r-c"+string(rune('a'+i)), 2
+	}
+	if st := Outcomes([]runrec.Record{b, a})[keyOf("claude", "opus")]; st.Asked != 0 || st.AskedAgain != 0 {
+		t.Errorf("a follow-up turn: %+v", st)
+	}
+	open := ran("grok", "g")
+	open.Exit, open.Interactive = 1, true
+	if st := Outcomes([]runrec.Record{open})[keyOf("grok", "g")]; st.ExitFailed != 0 || st.Seen != 0 {
+		t.Errorf("an interactive session's exit: %+v", st)
+	}
+}

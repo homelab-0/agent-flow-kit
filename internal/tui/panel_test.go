@@ -982,7 +982,7 @@ func TestBenchYourRunsView(t *testing.T) {
 	}
 	s := panelText(p)
 	for _, want := range []string{"Your runs", "route", "rated well", "kept", "claude-fable-5-2", "83% of 6", "too few runs", "2.1",
-		"claude · claude-fable-5-2 on your coding runs", "your ratings: 4 solved, 2 partly", "+2.1", "needs 2 runs to count"} {
+		"claude · claude-fable-5-2 on your coding runs", "your ratings: 4 solved", "+2.1", "needs 2"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}

@@ -877,7 +877,7 @@ func (r *Router) Select(in Input) Route {
 			st := r.Outcomes[OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]
 			var said []string
 			for _, sig := range st.Signals() {
-				if sig.Counted() {
+				if sig.Points != 0 {
 					said = append(said, fmt.Sprintf("%s %+.1f", sig.Label, sig.Points))
 				}
 			}

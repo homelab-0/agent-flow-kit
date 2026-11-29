@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
@@ -77,6 +78,9 @@ type Record struct {
 	// PassedOver is the route AFK had picked.
 	Pick       string    `json:"pick,omitempty"`
 	PassedOver *RouteRef `json:"passed_over,omitempty"`
+	// Interactive is set for a session AFK handed the terminal to, where
+	// the exit status is however you left the CLI.
+	Interactive bool `json:"interactive,omitempty"`
 }
 
 // Picks a run launched from the route card records.
@@ -92,12 +96,17 @@ type RouteRef struct {
 	Model   string `json:"model"`
 }
 
+// MinHashed is the shortest task, in characters, HashPrompt hashes: a
+// short reply ("yes", "continue") is no task to tell apart, and its hash
+// would be easy to guess.
+const MinHashed = 16
+
 // HashPrompt is the record's hash of a task: sha256 of the task with the
 // white space at either end trimmed, as "sha256:" and 32 hex digits. ""
-// for an empty task.
+// for a task shorter than MinHashed characters.
 func HashPrompt(prompt string) string {
 	p := strings.TrimSpace(prompt)
-	if p == "" {
+	if utf8.RuneCountInString(p) < MinHashed {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(p))

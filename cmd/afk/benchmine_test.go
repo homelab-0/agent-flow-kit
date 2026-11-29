@@ -106,7 +106,7 @@ func TestBenchMineSaysWhenLearningIsOff(t *testing.T) {
 }
 
 func TestBenchMineRefusesBadOptions(t *testing.T) {
-	for _, args := range [][]string{{"--days", "0"}, {"--days"}, {"--task"}, {"--nope"}} {
+	for _, args := range [][]string{{"--days", "0"}, {"--days"}, {"--days", "106752"}, {"--task"}, {"--task", "--json"}, {"--nope"}} {
 		var out, errb bytes.Buffer
 		if rc := benchMineCmd(args, &out, &errb); rc != 2 {
 			t.Errorf("%v: rc %d", args, rc)

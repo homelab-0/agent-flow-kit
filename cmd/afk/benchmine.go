@@ -25,12 +25,16 @@ status, how often you launched AFK's pick from the route card rather
 than another row, and how often you sent the same task again on another
 route soon after. A cell with fewer than 5 runs says "too few runs".
 The last column is what those signals add to the route's score while
-route.learn is on.
+route.learn is on. Routing reads the last 180 days, so with another
+--days it is what those runs would add, not what routing adds now.
 
   --days N        how far back to read (default 180, as routing does)
   --task <class>  only task classes that contain this (e.g. review)
   --json          one object, with every count
 `
+
+// maxMineDays is the longest window --days takes (about 100 years).
+const maxMineDays = 36500
 
 // mineMinRuns is how many runs a cell needs before it shows a share.
 const mineMinRuns = 5
@@ -103,7 +107,7 @@ func mineCell(s router.Signal) string {
 func mineRows(stats map[router.OutcomeKey]router.OutcomeStats, taskClass string) []mineRow {
 	var out []mineRow
 	for k, st := range stats {
-		if st.Seen == 0 || (taskClass != "" && !strings.Contains(k.TaskClass, taskClass)) {
+		if len(st.Signals()) == 0 || (taskClass != "" && !strings.Contains(k.TaskClass, taskClass)) {
 			continue
 		}
 		row := mineRow{TaskClass: k.TaskClass, Harness: k.Harness, Model: k.Model, Runs: st.Seen, Stats: st, Key: k, Cells: map[string]string{}, Adjustment: st.Adjustment(),
@@ -156,7 +160,8 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 			if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, "--") {
 				return v, true
 			}
-			if i+1 < len(argv) {
+			// The next word is the value, unless it is another option.
+			if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
 				i++
 				return argv[i], true
 			}
@@ -171,8 +176,8 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 		case a == "--days" || strings.HasPrefix(a, "--days="):
 			v, ok := val()
 			n, err := strconv.Atoi(v)
-			if !ok || err != nil || n < 1 {
-				fmt.Fprintln(stderr, "afk bench mine: --days takes a whole number of days, 1 or more")
+			if !ok || err != nil || n < 1 || n > maxMineDays {
+				fmt.Fprintf(stderr, "afk bench mine: --days takes a whole number of days, 1 to %d\n", maxMineDays)
 				return 2
 			}
 			days = n

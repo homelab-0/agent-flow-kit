@@ -90,15 +90,20 @@ type signalRule struct {
 	weight  float64
 	neutral float64
 	min     int
+	// onlyDown: the signal can take points away, never add them. Exit
+	// status, card picks and asking again are what an ordinary run looks
+	// like, and only AFK's own pick can be taken from the card, so a
+	// reward for them would keep raising whatever AFK picks already.
+	onlyDown bool
 }
 
 var (
-	ruleRatings = signalRule{"ratings", 1, outcomeNeutral, MinRatedRuns}
-	ruleRaces   = signalRule{"races", 0.75, 0.5, 2}
-	ruleChecks  = signalRule{"checks", 0.5, 0.7, 2}
-	ruleExit    = signalRule{"exit", 0.25, 0.9, 5}
-	rulePicks   = signalRule{"picks", 0.5, 0.8, 3}
-	ruleAsked   = signalRule{"asked again", 0.5, 0.9, 3}
+	ruleRatings = signalRule{"ratings", 1, outcomeNeutral, MinRatedRuns, false}
+	ruleRaces   = signalRule{"races", 0.75, 0.5, 2, false}
+	ruleChecks  = signalRule{"checks", 0.5, 0.7, 2, false}
+	ruleExit    = signalRule{"exit", 0.25, 0.9, 5, true}
+	rulePicks   = signalRule{"picks", 0.5, 0.8, 3, true}
+	ruleAsked   = signalRule{"asked again", 0.5, 0.9, 3, true}
 )
 
 func (r signalRule) signal(label string, good float64, of int) Signal {
@@ -108,7 +113,10 @@ func (r signalRule) signal(label string, good float64, of int) Signal {
 	}
 	n := float64(of)
 	p := r.weight * n / (n + outcomeShrink) * (s.Rate() - r.neutral) * outcomeSlope
-	s.Points = math.Round(p*100) / 100
+	if r.onlyDown {
+		p = math.Min(p, 0)
+	}
+	s.Points = math.Round(p*100)/100 + 0 // + 0 turns -0 into 0
 	return s
 }
 
@@ -144,10 +152,10 @@ func ratingsLabel(s OutcomeStats) string {
 	return "your ratings: " + strings.Join(parts, ", ")
 }
 
-// Moves says whether any signal has enough runs to move the score.
+// Moves says whether any signal moves the score.
 func (s OutcomeStats) Moves() bool {
 	for _, sig := range s.Signals() {
-		if sig.Counted() {
+		if sig.Points != 0 {
 			return true
 		}
 	}

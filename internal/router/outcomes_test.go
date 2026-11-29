@@ -73,7 +73,10 @@ func TestEachSignalMovesTheScore(t *testing.T) {
 		{"asked again", OutcomeStats{Asked: 6}, OutcomeStats{Asked: 6, AskedAgain: 6}, OutcomeStats{Asked: 2, AskedAgain: 2}},
 	} {
 		up, down := tc.good.Adjustment(), tc.bad.Adjustment()
-		if up <= 0 || down >= 0 {
+		// What an ordinary run looks like (a clean exit, AFK's pick taken,
+		// not asked again) can only take points away.
+		onlyDown := tc.name == "exit" || tc.name == "picks" || tc.name == "asked again"
+		if (onlyDown && up != 0) || (!onlyDown && up <= 0) || down >= 0 {
 			t.Errorf("%s: good %+v moved %v, bad %+v moved %v", tc.name, tc.good, up, tc.bad, down)
 		}
 		if tc.few.Moves() || tc.few.Adjustment() != 0 {
@@ -115,14 +118,16 @@ func TestSignalsAreScoreParts(t *testing.T) {
 	in := Input{Stage: "build", Risk: "medium"}
 	before := r.Select(in)
 	k := OutcomeKeyFor(before.Harness, before.CanonicalModel, before.Model, before.TaskClass)
-	r.Outcomes = map[OutcomeKey]OutcomeStats{k: {Seen: 12, Solved: 5, Wrong: 1, Taken: 5, PassedOver: 1, Asked: 6, AskedAgain: 1, ExitOK: 9, ExitFailed: 3}}
+	r.Outcomes = map[OutcomeKey]OutcomeStats{k: {Seen: 12, Solved: 5, Wrong: 1, Taken: 3, PassedOver: 2, Asked: 6, AskedAgain: 1, ExitOK: 9, ExitFailed: 3}}
 	after := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{before.Harness}})
 	if after.CandidateID != before.CandidateID {
 		t.Skipf("picked %s", after.CandidateID)
 	}
 	want := map[string]bool{}
 	for _, sig := range r.Outcomes[k].Signals() {
-		want[sig.Label] = true
+		if sig.Points != 0 {
+			want[sig.Label] = true
+		}
 	}
 	sum := 0.0
 	for _, pt := range after.ScoreParts {

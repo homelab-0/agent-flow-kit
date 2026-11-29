@@ -76,18 +76,18 @@ Ratings are the strongest of the signals below. `--explain` shows what they all 
 
 Your ratings aren't the only thing your run records say. AFK also reads the signals that need no keypress, each about the CLI and model the run was on, for its task class:
 
-| Signal | Counted | Weight | Neutral at | Needs |
-|---|---|---|---|---|
-| your ratings | solved 1, partly ½, wrong pick 0 | 1 | 60% | 2 runs |
-| races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 |
-| checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 |
-| exit status | the CLI exited with 0 or with an error; a run you stopped (130) is neither | ¼ | 90% | 5 |
-| card picks | you launched AFK's pick from the route card, or picked another row over it (the signal is about AFK's pick). Another effort of the same CLI and model is neither, and so is a route you pinned, a launch with `--yes`, or one after AFK's pick failed to start | ½ | 80% | 3 |
-| asked again | a run in AFK whose task you sent again, on another CLI or model, within a day of it ending. The same route again, a turn of the same conversation, and race sides don't count | ½ | 90% | 3 |
+| Signal | Counted | Weight | Neutral at | Needs | Moves the score |
+|---|---|---|---|---|---|
+| your ratings | solved 1, partly ½, wrong pick 0 | 1 | 60% | 2 runs | up or down |
+| races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 | up or down |
+| checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 | up or down |
+| exit status | the CLI exited with 0 or with an error. A run you stopped (130) is neither, and so is a session AFK handed the terminal to, which ends however you quit it | ¼ | 90% | 5 | down only |
+| card picks | you launched AFK's pick from the route card, or picked another row over it (the signal is about AFK's pick). AFK's row at another effort is neither, and so is a pick you pinned, a launch with `--yes`, or one after AFK's pick failed to start | ½ | 80% | 3 | down only |
+| asked again | a run in AFK whose task you sent again, on another CLI or model, within a day of it ending. The same route again, a follow-up turn of a conversation, a task under 16 characters, and race sides don't count | ½ | 90% | 3 | down only |
 
-Each signal moves the score the same way ratings do: its weight, times n / (n + 4), times 20 points per unit of its rate above or below its neutral point. The neutral point is what an ordinary route gets, so a CLI that just exits cleanly gains little. All the signals together are capped at +6 and −8, the newest 30 runs of each signal count per route, and none older than 180 days. The Why panel lists each signal that counted as its own line.
+Each signal moves the score the same way ratings do: its weight, times n / (n + 4), times 20 points per unit of its rate above or below its neutral point. The last three can only take points away. A clean exit, AFK's pick taken and a task not asked again are what an ordinary run looks like, and only AFK's own pick can be taken from the card, so rewarding them would keep raising whatever AFK picks already. All the signals together are capped at +6 and −8, the newest 30 runs of each signal count per route, and none older than 180 days. The Why panel lists each signal that counted as its own line.
 
-`afk bench mine` prints them per task class, and the Benchmarks tab's Your runs view shows them for the task you pick. A share needs 5 runs; fewer show `too few runs`, never a percentage. The last column is what the signals add to the score now, or `off` with `route.learn` off.
+`afk bench mine` prints them per task class, and the Benchmarks tab's Your runs view shows them for the task you pick. A share needs 5 runs; fewer show `too few runs`, never a percentage, though a signal can move the score sooner. The last column is what the signals add to the score now, or `off` with `route.learn` off. Routing reads 180 days, so with another `--days` the column is what those runs would add instead.
 
 ```sh
 afk bench mine
@@ -95,7 +95,7 @@ afk bench mine --task review --days 30
 afk bench mine --json      # schema afk-bench-mine/1, with every count
 ```
 
-To tell the same task from a new one, a run record keeps a hash of the task (`prompt_hash`), never the task itself. Served calls (`afk serve`) count for the exit status only: gateway automations send the same prompt all day, and nobody picks a row for them.
+To tell the same task from a new one, a run record keeps a hash of the task (`prompt_hash`), never the task itself. A task under 16 characters ("yes", "continue") gets no hash. Served calls (`afk serve`) count for the exit status only: gateway automations send the same prompt all day, and nobody picks a row for them.
 
 ### Plan pacing
 

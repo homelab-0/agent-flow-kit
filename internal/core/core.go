@@ -441,7 +441,8 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 			}
 		}
 		// 130 is a run you stopped; below 0 is no exit status at all.
-		if rec.Exit >= 0 && rec.Exit != 130 && room(st.ExitOK, st.ExitFailed) {
+		// A session you worked in yourself ends however you quit it.
+		if rec.Exit >= 0 && rec.Exit != 130 && !rec.Interactive && room(st.ExitOK, st.ExitFailed) {
 			if rec.Exit == 0 {
 				st.ExitOK++
 			} else {
@@ -452,7 +453,7 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 		if rec.Pick == runrec.PickAFK && !rec.Route.Pinned && room(st.Taken, st.PassedOver) {
 			st.Taken, seen = st.Taken+1, true
 		}
-		if rec.PromptHash != "" && rec.Where == "here" && st.Asked < OutcomesPerRoute {
+		if rec.PromptHash != "" && rec.Where == "here" && rec.Turn <= 1 && st.Asked < OutcomesPerRoute {
 			st.Asked, seen = st.Asked+1, true
 			if again[i] {
 				st.AskedAgain++
@@ -468,8 +469,8 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 			pk := router.OutcomeKey{Harness: po.Harness, Model: po.Model, TaskClass: rec.Route.TaskClass}
 			if pk != k {
 				if ps := out[pk]; room(ps.Taken, ps.PassedOver) {
+					// Seen stays the runs of the route itself.
 					ps.PassedOver++
-					ps.Seen++
 					out[pk] = ps
 				}
 			}
@@ -484,13 +485,13 @@ func recKey(rec runrec.Record) router.OutcomeKey {
 
 // askedAgain says, for each record (newest first), whether you sent the
 // same task again on another CLI or model within AskedAgainWithin of its
-// end. Only runs in AFK count (where "here"), and a turn of the same
-// conversation is not asking again.
+// end. Only runs in AFK count (where "here") that began a conversation or
+// were no part of one: a follow-up such as "continue" says nothing.
 func askedAgain(recs []runrec.Record) []bool {
 	out := make([]bool, len(recs))
 	byHash := map[string][]int{}
 	for i, r := range recs {
-		if r.PromptHash != "" && r.Where == "here" && r.Route.Harness != "" {
+		if r.PromptHash != "" && r.Where == "here" && r.Route.Harness != "" && r.Turn <= 1 {
 			byHash[r.PromptHash] = append(byHash[r.PromptHash], i)
 		}
 	}

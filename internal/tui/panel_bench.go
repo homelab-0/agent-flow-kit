@@ -502,12 +502,47 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 		}
 		return out, hint
 	}
+	// The selected row's box comes first, one line per signal, so all of
+	// it stays on screen however many rows the table has.
+	r := v.Mine[min(p.sel[TabBench], len(v.Mine)-1)]
+	bx := boxW(w)
+	var body []line
+	for _, s := range r.Signals {
+		var pts seg
+		switch {
+		case s.Cell == "—":
+			pts = sg(t.Dim, "no runs yet")
+		case !v.Learn:
+			pts = sg(t.Dim, "off")
+		case s.Counted:
+			st := t.OK
+			if s.Points < 0 {
+				st = t.Warn
+			}
+			pts = sg(st, fmt.Sprintf("%+.1f", s.Points))
+		default:
+			pts = sg(t.Dim, "needs "+itoaN(s.Min))
+		}
+		pts.s = col(pts.s, 12)
+		l := line{sg(t.Dim, col(s.Head, 17)), sg(t.Plain, col(s.Cell, 14)), pts}
+		if s.Cell != "—" {
+			l = append(l, sg(t.Dim, truncate(s.Label, max(bx-4-17-14-12, 10))))
+		}
+		body = append(body, l)
+	}
+	body = append(body, line{sg(t.Dim, col("score", 17)), sg(t.Bold, r.Effect), sg(t.Dim, "  added to the benchmark score")})
+	out = append(out, t.top(r.Harness+" · "+r.Model+" on your "+cur+" runs", bx, t.Border))
+	for _, l := range body {
+		out = append(out, t.boxLine(bx, t.Border, l))
+	}
+	out = append(out, t.bottom(bx, t.Border), nil)
 	heads := []string{}
 	for _, s := range v.Mine[0].Signals {
 		heads = append(heads, s.Head)
 	}
 	cw := 14
-	head := "   " + col("route", 30) + col("runs", 6)
+	// One column of gutter, as selRow puts in front of each row.
+	head := "    " + col("route", 30) + col("runs", 6)
 	shown := 2
 	if w >= 110 {
 		shown = 4
@@ -532,34 +567,8 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 		row = append(row, sg(est, r.Effect))
 		out = append(out, p.selRow(row, i, w))
 	}
-	r := v.Mine[min(p.sel[TabBench], len(v.Mine)-1)]
-	bx := boxW(w)
-	var body []line
-	for _, s := range r.Signals {
-		pts := sg(t.Dim, "  needs "+itoaN(s.Min)+" runs to count")
-		switch {
-		case !v.Learn:
-			pts = sg(t.Dim, "  route.learn is off")
-		case s.Counted:
-			st := t.OK
-			if s.Points < 0 {
-				st = t.Warn
-			}
-			pts = sg(st, fmt.Sprintf("  %+.1f", s.Points))
-		}
-		body = append(body, line{sg(t.Dim, col(s.Head, 17)), sg(t.Plain, col(s.Cell, 14)), pts})
-		for _, l := range wrap(s.Label, bx-24) {
-			body = append(body, line{sg(t.Dim, strings.Repeat(" ", 17)+l)})
-		}
-	}
-	body = append(body, line{sg(t.Border, strings.Repeat("─", min(bx-6, 60)))},
-		line{sg(t.Dim, col("score", 17)), sg(t.Bold, r.Effect), sg(t.Dim, "  added to the benchmark score for "+cur)})
-	out = append(out, nil, t.top(r.Harness+" · "+r.Model+" on your "+cur+" runs", bx, t.Border))
-	for _, l := range body {
-		out = append(out, t.boxLine(bx, t.Border, l))
-	}
-	out = append(out, t.bottom(bx, t.Border), nil)
-	for _, l := range wrap("Counted from your run records of the last 180 days, the same ones routing reads. A share needs 5 runs; fewer say too few runs. Ratings count the most. route.learn (Config) turns all of these off.", max(w-2, 20)) {
+	out = append(out, nil)
+	for _, l := range wrap("From your run records of the last 180 days, the same ones routing reads. A share needs 5 runs; a signal can move the score sooner (needs N). Ratings count the most. route.learn (Config) turns all of these off.", max(w-2, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, hint

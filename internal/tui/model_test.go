@@ -432,3 +432,22 @@ func TestLaunchSaysWhetherYouTookAFKsPick(t *testing.T) {
 		t.Fatalf("after a failed start: %+v", d.Pick)
 	}
 }
+
+// A row you pinned, or AFK's row at an effort you changed, says nothing
+// about AFK's pick.
+func TestLaunchPickSkipsPinsAndEfforts(t *testing.T) {
+	f := fixtures(t)
+	m := cardModel(t, f, 80, false)
+	press(m, "tab", "enter") // AFK's row, another effort
+	m.Update(m.planCmd()())
+	if d := m.Decision(); !d.Launch || d.Pick != "" {
+		t.Fatalf("another effort on AFK's row: %q", d.Pick)
+	}
+	m = cardModel(t, f, 80, false)
+	m.card.Rows[m.pick].Pinned = true
+	press(m, "j", "enter")
+	m.Update(m.planCmd()())
+	if d := m.Decision(); !d.Launch || d.Pick != "" || d.PassedOver != nil {
+		t.Fatalf("passing over a pinned row: %q %+v", d.Pick, d.PassedOver)
+	}
+}

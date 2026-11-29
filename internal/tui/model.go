@@ -736,8 +736,12 @@ func (m *Model) onPlan(msg planMsg) tea.Cmd {
 		return nil
 	}
 	d := Decision{Launch: true, Route: m.card.Route(m.card.Sel), Plan: msg.plan, Yolo: m.card.Yolo}
-	if !m.opt.Yes && !m.planFailed && m.pick >= 0 && m.pick < len(m.card.Rows) {
-		if m.card.Sel == m.pick {
+	// A row you pinned says nothing about AFK's pick, and neither does
+	// AFK's row at another effort.
+	if !m.opt.Yes && !m.planFailed && m.pick >= 0 && m.pick < len(m.card.Rows) && !m.card.Rows[m.pick].Pinned {
+		if e, ok := m.card.Efforts[m.pick]; m.card.Sel == m.pick && ok && e != m.card.Rows[m.pick].Effort {
+			// AFK's CLI and model, at an effort you chose.
+		} else if m.card.Sel == m.pick {
 			d.Pick = "afk"
 		} else {
 			afk := m.card.Rows[m.pick]

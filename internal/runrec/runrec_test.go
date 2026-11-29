@@ -112,11 +112,11 @@ func TestLoadOrdersBySessionEndNotFileTime(t *testing.T) {
 }
 
 func TestHashPrompt(t *testing.T) {
-	a, b := HashPrompt("fix the test"), HashPrompt("  fix the test\n")
+	a, b := HashPrompt("fix the flaky retry test"), HashPrompt("  fix the flaky retry test\n")
 	if a == "" || a != b || !strings.HasPrefix(a, "sha256:") || len(a) != len("sha256:")+32 {
 		t.Errorf("hashes %q %q", a, b)
 	}
-	if HashPrompt("fix the tests") == a || HashPrompt(" \n") != "" {
+	if HashPrompt("fix the flaky retry tests") == a || HashPrompt(" \n") != "" || HashPrompt("continue") != "" {
 		t.Error("another task, or none, got the same hash")
 	}
 }
