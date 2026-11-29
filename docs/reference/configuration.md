@@ -295,9 +295,9 @@ From the older `router` block only `prefer_free_for_low_risk` is still read, as 
 | `afk config get [key] [--json]` | a key's value and whether it came from config.toml or the default; with no key, the whole file. Secret references are shown as references |
 | `afk config set <key> <value> [--dry-run] [--json]` | sets one key and prints the diff. Lists take commas (`afk config set trust.repos ~/a,~/b`). The new file is validated before it is written; comments, key order and spacing are kept. `--dry-run` shows the diff and writes nothing |
 | `afk config edit` | opens a copy in `$VISUAL` or `$EDITOR` and saves it only if it validates and nobody changed the file meanwhile |
+| `afk config migrate [--dry-run] [--json]` | writes config.toml from the older settings (below) and shows the diff; `--dry-run` writes nothing |
 
 While `router.json` holds your settings and config.toml doesn't exist yet, `set` and `edit` refuse to create config.toml (it would silently stop router.json from being read): run `afk config migrate` first.
-| `afk config migrate [--dry-run] [--json]` | writes config.toml from the older settings (below) and shows the diff; `--dry-run` writes nothing |
 
 Every write replaces the file atomically (a temporary file renamed into place). The whole read, change and write happens while holding a short lock, so two `afk config set` calls never lose each other's change, and `migrate` and `edit` refuse to write over a file that changed after they read it.
 
@@ -350,10 +350,10 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_GATEWAY_KEY` | the gateway's key |
 | `AFK_GATEWAY_KEY_ENV` | the name of another variable that holds the gateway key |
 | `AFK_KEEP_SECRETS` | `1`/`true`: leave the gateway key variables in the environment of the CLIs AFK starts (they are removed by default) |
-| `AFK_ROUTER_PREFER_FREE` | `1`/`true`: as `prefer_free_for_low_risk` |
-| `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | `1`/`true`: as `allow_free_reviewers` |
-| `AFK_ROUTER_ALLOW_METERED_API` | `1`/`true`: as `allow_metered_api` |
-| `AFK_SECURITY_MODELS` | comma-separated, as `security_models` |
+| `AFK_ROUTER_PREFER_FREE` | `1`/`true`: as `route.prefer_free` |
+| `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | `1`/`true`: as `route.allow_free_reviewers` |
+| `AFK_ROUTER_ALLOW_METERED_API` | `1`/`true`: as `route.allow_metered` |
+| `AFK_SECURITY_MODELS` | comma-separated, as `route.security_models` |
 | `AFK_ROUTER_FAILOVER` | `any`, `same-pool` or `none`: as `route.failover` |
 | `AFK_ROUTER_LEARN` | `0`/`false` or `1`/`true`: as `route.learn` |
 | `AFK_ROUTER_PACING` | `0`/`false` or `1`/`true`: as `route.pacing` |
@@ -368,8 +368,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_ROUTER_BIN_CACHE_SEC` | how long a CLI's `--version` answer is remembered (default 300; `0` checks every time) |
 | `AFK_ROUTER_BIN_FAIL_CACHE_SEC` | how long a failed answer is remembered (default 30) |
 | `AFK_ROUTER_BIN_CACHE_FILE` | where those answers are kept |
-| `AFK_ROUTER_SIGNALS_FILE` | where failure signals are kept |
-| `AFK_CLAUDE_CREDS_FILE`, `AFK_CODEX_AUTH_FILE`, `AFK_GROK_AUTH_FILE`, `AFK_OPENCODE_AUTH_FILE`, `AFK_PI_AUTH_FILE` | check for a CLI's login file here instead of its default place (only that it exists and is larger than 4 bytes; it is never opened). Codex's defaults to `$CODEX_HOME/auth.json` when `CODEX_HOME` is set |
+| `AFK_CLAUDE_CREDS_FILE`, `AFK_CODEX_AUTH_FILE`, `AFK_GROK_AUTH_FILE`, `AFK_OPENCODE_AUTH_FILE` | check for a CLI's login file here instead of its default place (only that it exists and is larger than 4 bytes; it is never opened). Codex's defaults to `$CODEX_HOME/auth.json` when `CODEX_HOME` is set |
 | `AFK_CODEX_SESSIONS_DIR` | read Codex's rate limits from here |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | honoured as the CLIs themselves honour them |
 | `AFK_LOCAL_ENGINES` | `off` looks for no [local engines](../guides/local-models.md) |
