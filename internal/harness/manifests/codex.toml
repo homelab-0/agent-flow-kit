@@ -34,6 +34,7 @@ format = "codex-items"
 
 [modes]
 verified = "0.172.0"
+answer_only = "0.172.0"
 read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # ask: a read-only sandbox that asks before anything beyond reading
 # (writes, commands outside the sandbox). Pinned, so a sandbox_mode or
@@ -59,6 +60,14 @@ config_keys = ["sandbox_mode", "approval_policy", "sandbox_workspace_write", "sa
 # have no ask: ask runs read-only, pinned so ~/.codex/config.toml can't
 # loosen it, and AFK says so.
 [modes.print]
+# answer: no user config (so no MCP servers, profiles or hooks from
+# ~/.codex/config.toml) and every tool that runs or reads something
+# switched off. On 0.172.0 a call that tried exec was refused with
+# "code-mode host is disabled". Web search stays: it runs at OpenAI.
+# These name the tools to switch off, so a newer Codex could add one they
+# miss: answer mode is refused on any other version (modes.answer_only)
+# until it is checked again.
+answer = ["--sandbox", "read-only", "--ignore-user-config", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation"]
 read-only = ["--sandbox", "read-only"]
 auto = ["--sandbox", "workspace-write"]
 yolo = ["--dangerously-bypass-approvals-and-sandbox"]
