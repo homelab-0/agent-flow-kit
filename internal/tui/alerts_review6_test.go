@@ -280,26 +280,36 @@ func TestTheOverlaysHeldFrameIsNotTimeOnScreen(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// The wait is long here, so a slow machine can't run it out between
+	// two lines of the test.
+	defer func(d time.Duration) { ackAfter = d }(ackAfter)
+	ackAfter = 5 * time.Second
+	// seen is the first frame having been on screen for the whole wait.
+	seen := func(om *overlayModel) { om.first = time.Now().Add(-ackAfter) }
+
 	// The wait ends while the frame is held: nothing is reported, and it
 	// is kept for when the frame is drawn.
 	k := start()
+	om := k.top.(*overlayModel)
 	_, cmd := k.top.Update(alertsDrawnMsg{k.m.ackGen})
 	report(cmd)
 	if k.shown.Load() != 0 || cmd != nil {
 		t.Fatalf("reported %d time(s) while the program still draws an empty frame", k.shown.Load())
 	}
-	if om := k.top.(*overlayModel); om.ack == nil {
+	if len(om.acks) != 1 {
 		t.Fatal("the wait that ended during the hold was dropped")
 	}
-	// The hold ends: the wait starts over, and when it ends the alert,
-	// which stayed on screen, is reported.
+	// The hold ends: the wait starts over from the first frame.
 	k.top.Update(overlayRelease{})
-	if om := k.top.(*overlayModel); om.ack != nil || om.early || k.top.View().Content == "" {
-		t.Fatalf("after the hold: ack %v early %v", om.ack, om.early)
+	if len(om.acks) != 0 || om.first.IsZero() || k.top.View().Content == "" {
+		t.Fatalf("after the hold: %d kept, first frame at %v", len(om.acks), om.first)
 	}
 	if k.shown.Load() != 0 {
 		t.Fatal("reported the moment the frame was first drawn")
 	}
+	// Once the frame has been on screen for the wait, its end reports
+	// the alert, which stayed there.
+	seen(om)
 	_, cmd = k.top.Update(alertsDrawnMsg{k.m.ackGen})
 	report(cmd)
 	if k.shown.Load() != 1 {
@@ -307,23 +317,93 @@ func TestTheOverlaysHeldFrameIsNotTimeOnScreen(t *testing.T) {
 	}
 
 	// The hold ends before the wait does: the wait began before anything
-	// was drawn, so its end is put off once by a wait of its own.
+	// was drawn, so its end is put off by what is left of a wait counted
+	// from the first frame.
 	k = start()
+	om = k.top.(*overlayModel)
 	k.top.Update(tea.CursorPositionMsg{Y: 3})
-	if om := k.top.(*overlayModel); !om.early {
-		t.Fatal("a wait that began during the hold is taken as one that began on screen")
+	for i := 0; i < 2; i++ {
+		_, cmd = k.top.Update(alertsDrawnMsg{k.m.ackGen})
+		if k.shown.Load() != 0 || cmd == nil {
+			t.Fatalf("reported %d time(s) less than %v after the first frame", k.shown.Load(), ackAfter)
+		}
 	}
-	_, cmd = k.top.Update(alertsDrawnMsg{k.m.ackGen})
-	if k.shown.Load() != 0 || cmd == nil {
-		t.Fatalf("reported %d time(s) %v after the first frame", k.shown.Load(), ackAfter)
-	}
-	if om := k.top.(*overlayModel); om.early {
-		t.Fatal("put off more than once")
-	}
+	seen(om)
 	_, cmd = k.top.Update(alertsDrawnMsg{k.m.ackGen})
 	report(cmd)
 	if k.shown.Load() != 1 {
-		t.Errorf("reported %d times after the second wait", k.shown.Load())
+		t.Errorf("reported %d times after the wait from the first frame", k.shown.Load())
+	}
+}
+
+// While the frame is held the person opens and closes the command menu:
+// the first wait is dropped and another begins, still during the hold.
+// After the first frame the dropped wait's end comes first. It doesn't
+// use up the putting off: the running wait began before anything was
+// drawn, and its end is put off as well.
+func TestADroppedWaitDoesNotTakeThePutOffOfTheOneThatRuns(t *testing.T) {
+	defer func(d time.Duration) { ackAfter = d }(ackAfter)
+	ackAfter = 5 * time.Second
+	for _, kept := range []bool{false, true} {
+		m := alertComposer(t, 100, 40)
+		top := WithOverlay(m, &Overlay{proto: ProtoITerm, needles: map[string]string{}, imgs: map[string]string{}, holding: true})
+		shown := new(atomic.Int32)
+		top.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func([]string) { shown.Add(1) }})
+		first := alertsDrawnMsg{m.ackGen}
+		top.Update(key("/"))   // the menu: the alert rows are left out, the wait is dropped
+		top.Update(key("esc")) // closed: the alert is drawn again, a new wait begins
+		if m.ackWait == nil || m.ackGen == first.gen {
+			t.Fatalf("setup: no second wait (gen %d, wait %v)", m.ackGen, m.ackWait)
+		}
+		running := alertsDrawnMsg{m.ackGen}
+		if kept {
+			// The dropped wait ends while the frame is held, and is kept.
+			top.Update(first)
+			top.Update(overlayRelease{})
+		} else {
+			top.Update(tea.CursorPositionMsg{Y: 3})
+			if _, cmd := top.Update(first); cmd != nil {
+				alSoon(cmd)
+			}
+		}
+		if top.View().Content == "" {
+			t.Fatal("setup: still held")
+		}
+		_, cmd := top.Update(running)
+		if cmd == nil {
+			t.Errorf("kept %v: the running wait's end right after the first frame was not put off", kept)
+		}
+		alSoon(cmd)
+		if shown.Load() != 0 {
+			t.Errorf("kept %v: reported %d time(s) right after the first frame, and the wait began while it was held", kept, shown.Load())
+		}
+		// With the frame on screen for the wait, the running wait reports.
+		top.(*overlayModel).first = time.Now().Add(-ackAfter)
+		_, cmd = top.Update(running)
+		alSoon(cmd)
+		time.Sleep(20 * time.Millisecond)
+		if shown.Load() != 1 {
+			t.Errorf("kept %v: reported %d times once the frame had been on screen", kept, shown.Load())
+		}
+	}
+}
+
+// alSoon runs what an update gave back and leaves the timers be: only
+// the report of shown alerts comes back at once.
+func alSoon(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		if b, ok := msg.(tea.BatchMsg); ok {
+			for _, c := range b {
+				alSoon(c)
+			}
+		}
+	case <-time.After(30 * time.Millisecond): // a timer
 	}
 }
 

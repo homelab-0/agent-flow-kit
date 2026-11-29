@@ -20,7 +20,9 @@ import (
 // trip on what can't be known from what the CLI says: a figure with no
 // reset names no window, so with two windows the first record decides; a
 // record that followed a reset reported a few minutes early ends before
-// the window does; and a line with no reset that is drawn hours after its
+// the window does when the next figure leaves the reset out; two windows
+// that reset within sameWindow of each other are one window as far as
+// the reports go; and a line with no reset that is drawn hours after its
 // figure was read, when its window has ended and nothing was on record
 // while the figure was low, is written down as if it were of the window
 // running now.
@@ -33,34 +35,47 @@ func TestRandomWorlds(t *testing.T) {
 		tui    bool
 		late   bool
 		strict bool
+		apart  time.Duration // how far apart two windows begin (2 hours when 0)
 	}{
-		{"check/1win/resets", 1, 0, 3 * time.Minute, false, false, false},
-		{"check/1win/omit30", 1, 0.3, 3 * time.Minute, false, false, false},
-		{"check/1win/omitall", 1, 1, 0, false, false, false},
-		{"check/2win/resets", 2, 0, 3 * time.Minute, false, false, false},
-		{"check/2win/omit30", 2, 0.3, 3 * time.Minute, false, false, false},
-		{"tui/1win/resets", 1, 0, 3 * time.Minute, true, false, false},
-		{"tui/1win/omit30", 1, 0.3, 3 * time.Minute, true, false, false},
-		{"tui/1win/omitall", 1, 1, 0, true, false, false},
-		{"tui/1win/resets/late", 1, 0, 3 * time.Minute, true, true, false},
-		{"tui/1win/omit30/late", 1, 0.3, 3 * time.Minute, true, true, false},
-		{"tui/1win/omitall/late", 1, 1, 0, true, true, false},
-		{"tui/2win/resets", 2, 0, 3 * time.Minute, true, false, false},
-		{"tui/2win/omit30", 2, 0.3, 3 * time.Minute, true, false, false},
-		{"tui/2win/resets/late", 2, 0, 3 * time.Minute, true, true, false},
-		{"check/1win/omit30/nodrift", 1, 0.3, 0, false, false, true},
-		{"tui/1win/omit30/nodrift", 1, 0.3, 0, true, false, true},
-		{"tui/1win/omit30/late/nodrift", 1, 0.3, 0, true, true, false},
-		{"tui/1win/resets/late/nodrift", 1, 0, 0, true, true, true},
-		{"check/2win/resets/nodrift", 2, 0, 0, false, false, true},
-		{"tui/2win/resets/late/nodrift", 2, 0, 0, true, true, true},
+		{"check/1win/resets", 1, 0, 3 * time.Minute, false, false, true, 0},
+		{"check/1win/omit30", 1, 0.3, 3 * time.Minute, false, false, false, 0},
+		{"check/1win/omitall", 1, 1, 0, false, false, true, 0},
+		{"check/2win/resets", 2, 0, 3 * time.Minute, false, false, true, 0},
+		{"check/2win/omit30", 2, 0.3, 3 * time.Minute, false, false, false, 0},
+		{"tui/1win/resets", 1, 0, 3 * time.Minute, true, false, true, 0},
+		{"tui/1win/omit30", 1, 0.3, 3 * time.Minute, true, false, false, 0},
+		{"tui/1win/omitall", 1, 1, 0, true, false, true, 0},
+		{"tui/1win/resets/late", 1, 0, 3 * time.Minute, true, true, true, 0},
+		{"tui/1win/omit30/late", 1, 0.3, 3 * time.Minute, true, true, false, 0},
+		{"tui/1win/omitall/late", 1, 1, 0, true, true, false, 0},
+		{"tui/2win/resets", 2, 0, 3 * time.Minute, true, false, true, 0},
+		{"tui/2win/omit30", 2, 0.3, 3 * time.Minute, true, false, false, 0},
+		{"tui/2win/resets/late", 2, 0, 3 * time.Minute, true, true, true, 0},
+		{"check/1win/omit30/nodrift", 1, 0.3, 0, false, false, true, 0},
+		{"tui/1win/omit30/nodrift", 1, 0.3, 0, true, false, true, 0},
+		{"tui/1win/omit30/late/nodrift", 1, 0.3, 0, true, true, false, 0},
+		{"tui/1win/resets/late/nodrift", 1, 0, 0, true, true, true, 0},
+		{"check/2win/resets/nodrift", 2, 0, 0, false, false, true, 0},
+		{"tui/2win/resets/late/nodrift", 2, 0, 0, true, true, true, 0},
+		// Two windows that reset a quarter of an hour or so apart. More
+		// than sameWindow apart as reported, each keeps its own alerts.
+		// Within it (14 minutes, or 16 with a minute's drift either way)
+		// the two can't be told from one window whose reset is reported
+		// a little differently each time, and are told as one.
+		{"check/2win/near16/nodrift", 2, 0, 0, false, false, true, 16 * time.Minute},
+		{"check/2win/near14/nodrift", 2, 0, 0, false, false, false, 14 * time.Minute},
+		{"tui/2win/near16/late/nodrift", 2, 0, 0, true, true, true, 16 * time.Minute},
+		{"check/2win/near16/drift1", 2, 0, time.Minute, false, false, false, 16 * time.Minute},
+		{"check/2win/near20/drift1", 2, 0, time.Minute, false, false, true, 20 * time.Minute},
+		{"tui/2win/near16/drift1", 2, 0, time.Minute, true, false, false, 16 * time.Minute},
+		{"check/2win/near16/drift3", 2, 0, 3 * time.Minute, false, false, false, 16 * time.Minute},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			const seeds = 100
 			twice, lost, runs := 0, 0, 0
 			first := map[string]string{}
 			for seed := int64(1); seed <= seeds; seed++ {
-				w := newWorld(seed, c.groups, c.omit, c.drift)
+				w := newWorld(seed, c.groups, c.omit, c.drift, c.apart)
 				var vs []wViolation
 				if c.tui {
 					vs = wRunTUI(w, 400, c.late)
@@ -441,11 +456,14 @@ func wTail(log []string) string {
 	return s
 }
 
-func newWorld(seed int64, groups int, omit float64, drift time.Duration) *wWorld {
+func newWorld(seed int64, groups int, omit float64, drift, apart time.Duration) *wWorld {
+	if apart == 0 {
+		apart = 2 * time.Hour
+	}
 	rng := rand.New(rand.NewSource(seed))
 	w := &wWorld{rng: rng, start: t0, l: 5 * time.Hour, omit: omit, drift: drift}
 	for g := 0; g < groups; g++ {
-		gr := wGroup{offset: time.Duration(g) * 2 * time.Hour}
+		gr := wGroup{offset: time.Duration(g) * apart}
 		for i := 0; i < 12; i++ {
 			// 80% never sooner than 100 minutes into a window, so a look
 			// (at most 40 minutes apart) always sees the new window low.
@@ -564,10 +582,19 @@ func TestOnlyTheClosestRecordFollowsTheReset(t *testing.T) {
 		return Result{Active: []Alert{{Pool: "p", Window: "5h", Kind: KindUsed, Threshold: 95, Resets: resets}}}
 	}
 	now := t0.Add(61 * time.Minute) // 13:01
-	// The record's own window ended at 13:00; another runs to 13:20. The
-	// reset said now is 13:08, closest to the one that ended.
+	// The record's own reset, as last said, passed at 13:00; another
+	// window runs to 13:20. The reset said now is 13:08, closest to the
+	// first: that window is still running, its record follows and stays,
+	// and the other is left where it is.
 	st := state(fired{At: r(12, 0), Resets: r(13, 0), Threshold: 95, Also: []fired{{At: r(12, 0), Resets: r(13, 20), Threshold: 80}}})
 	prune(st, res(r(13, 8)), now)
+	if f := st.Fired[ChannelCheck]["p/5h/used"]; f.Resets != r(13, 8) || f.Threshold != 95 || len(f.Also) != 1 || f.Also[0].Resets != r(13, 20) || f.Also[0].Threshold != 80 {
+		t.Errorf("after a reset said as 13:08: %+v", f)
+	}
+	// With no word on it now, a record whose reset has passed gives way
+	// to the window that runs on.
+	st = state(fired{At: r(12, 0), Resets: r(13, 0), Threshold: 95, Also: []fired{{At: r(12, 0), Resets: r(13, 20), Threshold: 80}}})
+	prune(st, Result{}, now)
 	if f := st.Fired[ChannelCheck]["p/5h/used"]; f.Resets != r(13, 20) || f.Threshold != 80 || len(f.Also) != 0 {
 		t.Errorf("the window that runs to 13:20 was moved or lost: %+v", f)
 	}

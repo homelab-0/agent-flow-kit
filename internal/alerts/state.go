@@ -202,7 +202,14 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 			// there is nothing left to tell.
 			continue
 		}
-		if f, ok := ch[a.key()]; ok && f.shown(a) {
+		f, ok := ch[a.key()]
+		if ok && f.shown(a) {
+			continue
+		}
+		if ok && f.older(a) {
+			// A reading older than the one on record: it is no news
+			// about the window the record is of, and record would not
+			// write it down, so it would be told on every look.
 			continue
 		}
 		out = append(out, a)
@@ -295,41 +302,47 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			f.Read = a.read.UTC().Format(time.RFC3339)
 		}
 		if was, ok := ch[a.key()]; ok {
-			if a.Resets == "" && !a.read.IsZero() && was.after(a) {
+			if was.older(a) {
 				// A figure with no reset, read before the window the
 				// record is of began: a line drawn late, about a window
 				// that is over. It says nothing about the record's.
 				continue
 			}
-			others := was.Also
-			was.Also = nil
-			if was.covers(a) {
-				f.Threshold = max(f.Threshold, was.Threshold)
-				// A figure that leaves the reset out says nothing against
-				// the one the record knows: the window still ends then.
-				if a.Resets == "" && was.running(now) {
-					f.Resets, f.Read = was.Resets, ""
+			all := append([]fired{was}, was.Also...)
+			all[0].Also = nil
+			// Which of the records is of this alert's window: the first
+			// for a figure with no reset (it names no window, so it is no
+			// word on any other), and for one with a reset the records
+			// closest to it, as shown reads them. A record that only
+			// lies within sameWindow of the alert, with a closer one
+			// there, is of the window beside it and stays as it is.
+			best, _ := closest(all, a)
+			for i, o := range all {
+				mine := i == 0
+				if a.Resets != "" {
+					g, ok := o.gap(a)
+					mine = ok && g == best
 				}
-				// A figure with no reset, read inside the span the
-				// record stands for: the span stays where it began.
-				if first, err := time.Parse(time.RFC3339, was.Read); err == nil && f.Read != "" && was.Resets == "" {
-					if l := engine.WindowLength(a.Window); l > 0 && !a.read.Before(first) && a.read.Sub(first) < l {
-						f.Read = was.Read
-					}
-				}
-			} else if was.running(now) {
-				// Another window under the same name, still running.
-				others = append([]fired{was}, others...)
-			}
-			for _, o := range others {
 				switch {
-				case !o.running(now):
-				case a.Resets != "" && o.covers(a):
-					// The same window under another reset. (A figure with
-					// no reset names no window, so it is no word on any
-					// record but the first.)
+				case mine:
 					f.Threshold = max(f.Threshold, o.Threshold)
-				case len(f.Also) < maxAlso:
+					if i > 0 || a.Resets != "" {
+						break
+					}
+					// A figure that leaves the reset out says nothing against
+					// the one the record knows: the window still ends then.
+					if o.running(now) {
+						f.Resets, f.Read = o.Resets, ""
+					}
+					// A figure with no reset, read inside the span the
+					// record stands for: the span stays where it began.
+					if first, err := time.Parse(time.RFC3339, o.Read); err == nil && f.Read != "" && o.Resets == "" {
+						if l := engine.WindowLength(a.Window); l > 0 && !a.read.Before(first) && a.read.Sub(first) < l {
+							f.Read = o.Read
+						}
+					}
+				case o.running(now) && len(f.Also) < maxAlso:
+					// Another window under the same name, still running.
 					f.Also = append(f.Also, o)
 				}
 			}
@@ -338,10 +351,14 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 	}
 }
 
-// after reports whether a record is of a window that began after a figure
-// with no reset was read: the record's own figure was read later, or its
-// window, which resets when the record says, began later.
-func (f fired) after(a Alert) bool {
+// older reports whether an alert is a figure with no reset that was read
+// before the window a record is of began: the record's own figure was
+// read later, or its window, which resets when the record says, began
+// later. A figure whose reading time isn't known is never taken for one.
+func (f fired) older(a Alert) bool {
+	if a.Resets != "" || a.read.IsZero() {
+		return false
+	}
 	if r, err := time.Parse(time.RFC3339, f.Read); err == nil && f.Resets == "" {
 		return a.read.Before(r)
 	}
@@ -433,7 +450,14 @@ func prune(st *state, res Result, now time.Time) bool {
 					}
 				}
 			}
-			own := follows(f)
+			// The record's own window follows first: its reset as it was
+			// last said may have just passed while the one said now is
+			// still ahead.
+			if follows(f) {
+				f.Resets = a.Resets
+				ch[key] = f
+				changed = true
+			}
 			// The other windows the record holds end at their resets.
 			// When the record's own window has ended and one of them
 			// runs on, that one is the record.
@@ -454,15 +478,9 @@ func prune(st *state, res Result, now time.Time) bool {
 				f.Also = keep
 				if len(keep) > 0 && f.Resets != "" && !f.running(now) {
 					f, f.Also = keep[0], keep[1:]
-					own = false // it has followed already, as one of the others
 					changed = true
 				}
 				ch[key] = f
-			}
-			if own {
-				f.Resets = a.Resets
-				ch[key] = f
-				changed = true
 			}
 			drop := false
 			if f.Resets != "" {
