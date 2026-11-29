@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -55,8 +56,23 @@ type Job struct {
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
+	// When is "reset" for a run queued to wait for a plan's window that
+	// is about to reset with quota unused (afk queue add --when reset),
+	// and "" for one that starts as soon as a plan has room.
+	When string `json:"when,omitempty"`
 
-	Status  Status `json:"status"`
+	Status Status `json:"status"`
+	// Waiting is why a queued run hasn't started: no plan has room for it
+	// under limits.plan, or no window is about to reset.
+	Waiting string `json:"waiting,omitempty"`
+	// Pool is the plan the run counts against under limits.plan: the one
+	// its route draws on. AvoidPools and OnlyPools are what its route was
+	// kept to when it started, which a retry on another route keeps to
+	// too.
+	Pool       string   `json:"pool,omitempty"`
+	AvoidPools []string `json:"avoid_pools,omitempty"`
+	OnlyPools  []string `json:"only_pools,omitempty"`
+
 	Created string `json:"created"`
 	Started string `json:"started,omitempty"`
 	Ended   string `json:"ended,omitempty"`
@@ -279,11 +295,22 @@ type Runner func(ctx context.Context, j Job) Job
 // found, such as changes its worktree kept.
 type Abandoner func(j Job) Job
 
+// Admitter decides whether a queued job may start now. It is given the
+// job, every job there is (the ones it started already marked running),
+// and the runs started on each plan in the last hour. It returns the job
+// to start, with the plan it counts against and the pools its route is
+// kept to, or why it waits.
+type Admitter func(ctx context.Context, j Job, jobs []Job, starts []Start) (Job, string)
+
 // Supervisor runs the jobs in a folder.
 type Supervisor struct {
 	Dir     string
 	Run     Runner
 	Abandon Abandoner
+	// Admit, when set, is asked before each job starts; a job it holds
+	// back is asked about again after Recheck (default 30s).
+	Admit   Admitter
+	Recheck time.Duration
 	// Poll is how often the jobs are looked at (default 500ms), and Idle
 	// how long the supervisor stays once there is nothing to do (default
 	// 2s).
@@ -328,6 +355,15 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		wg.Wait()
 		release(held)
 	}()
+	recheck := s.Recheck
+	if recheck <= 0 {
+		recheck = 30 * time.Second
+	}
+	starts := loadStarts(s.Dir, now())
+	asked := map[string]time.Time{}
+	// freed is set when a run ends: the jobs waiting are asked about
+	// again at once, since a plan may have room now.
+	var freed atomic.Bool
 	quiet := time.Time{}
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
@@ -336,8 +372,11 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		if err != nil {
 			logf("can't read the jobs: %v", err)
 		}
+		if freed.Swap(false) {
+			clear(asked)
+		}
 		busy := false
-		for _, j := range jobs {
+		for i, j := range jobs {
 			mu.Lock()
 			cancel, mine := running[j.ID]
 			mu.Unlock()
@@ -357,10 +396,37 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 					}
 					continue
 				}
-				j.Status, j.Started, j.PID, j.Supervisor = Running, Stamp(now()), os.Getpid(), token
+				if s.Admit != nil {
+					if last, ok := asked[j.ID]; ok && now().Sub(last) < recheck {
+						continue
+					}
+					asked[j.ID] = now()
+					starts = lastHour(starts, now())
+					admitted, wait := s.admit(ctx, j, jobs, starts)
+					if wait != "" {
+						if j.Waiting != wait {
+							j.Waiting = wait
+							if err := Save(s.Dir, j); err != nil {
+								logf("%s: %v", j.ID, err)
+							}
+						}
+						continue
+					}
+					j = admitted
+				}
+				delete(asked, j.ID)
+				j.Status, j.Started, j.PID, j.Supervisor, j.Waiting = Running, Stamp(now()), os.Getpid(), token, ""
 				if err := Save(s.Dir, j); err != nil {
 					logf("%s: can't be started: %v", j.ID, err)
 					continue
+				}
+				// The jobs after this one are admitted with it running.
+				jobs[i] = j
+				if j.Pool != "" {
+					starts = append(lastHour(starts, now()), Start{Pool: j.Pool, At: j.Started})
+					if err := saveStarts(s.Dir, starts); err != nil {
+						logf("the run starts can't be saved: %v", err)
+					}
 				}
 				jctx, cancel := context.WithCancel(ctx)
 				mu.Lock()
@@ -388,6 +454,7 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 					mu.Lock()
 					delete(running, j.ID)
 					mu.Unlock()
+					freed.Store(true)
 				}(j)
 			case j.Status == Running && j.Supervisor != token:
 				// Left by a supervisor that is gone: claim() made sure no
@@ -434,6 +501,22 @@ func (s *Supervisor) run(ctx context.Context, j Job) (out Job) {
 		}
 	}()
 	return s.Run(ctx, j)
+}
+
+// admit asks Admit about j. A panic in it holds the job back: the limits
+// couldn't be checked.
+func (s *Supervisor) admit(ctx context.Context, j Job, jobs []Job, starts []Start) (out Job, wait string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out, wait = j, fmt.Sprintf("AFK failed checking the plan limits (%v); it tries again shortly", r)
+		}
+	}()
+	out, wait = s.Admit(ctx, j, jobs, starts)
+	if wait == "" {
+		// Admit decides the route's limits, never which job this is.
+		out.ID, out.Prompt, out.Repo, out.Dir, out.Status = j.ID, j.Prompt, j.Repo, j.Dir, j.Status
+	}
+	return out, wait
 }
 
 func (s *Supervisor) abandon(j Job) (out Job) {

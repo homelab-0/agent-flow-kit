@@ -45,9 +45,9 @@ removes them.
 
 The runs are kept by a small supervisor process that afk bg starts when
 none is running and that ends when there is nothing left to do. Closing
-AFK, or the terminal, doesn't stop them. They start at once, all of them,
-with the environment of the afk command that started the supervisor. A
-run may go on for two hours.
+AFK, or the terminal, doesn't stop them. A run starts as soon as a plan has room
+for it under limits.plan (afk queue --help), with the environment of the
+afk command that started the supervisor. A run may go on for two hours.
 Each one fires the run.start and run.end hooks.
 
 The prompt and the answer are kept in a private file under
@@ -82,7 +82,7 @@ func bgCmd(argv []string, stdout, stderr io.Writer) int {
 			return bgSuperviseCmd(stderr)
 		}
 	}
-	j, err := parseBG(argv)
+	j, err := parseBG(argv, false)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk bg:", err)
 		return 2
@@ -91,30 +91,40 @@ func bgCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk bg: needs a prompt (afk bg --help)")
 		return 2
 	}
-	c := core.New()
-	s, err := c.LoadSettings(c.Cwd)
-	if err != nil {
-		fmt.Fprintln(stderr, "afk bg:", err)
-		return 1
-	}
-	for _, w := range s.Warnings {
-		fmt.Fprintln(stderr, "afk: warning:", w)
-	}
-	j, err = queueBG(c.Cwd, j)
-	if err != nil {
-		fmt.Fprintln(stderr, "afk bg:", err)
-		return 1
-	}
-	if err := ensureSupervisor(); err != nil {
-		fmt.Fprintf(stderr, "afk bg: %s is queued, but the supervisor that runs it didn't start: %v\n", j.ID, err)
-		return 1
+	j, code := startBG("afk bg", j, stderr)
+	if code != 0 {
+		return code
 	}
 	fmt.Fprintf(stdout, "%s is in the background, in its own worktree on afk/%s.\n", j.ID, j.ID)
 	fmt.Fprintf(stdout, "afk bg show %s shows how it's going; afk bg list shows them all.\n", j.ID)
 	return 0
 }
 
-func parseBG(argv []string) (bg.Job, error) {
+// startBG queues a job and makes sure a supervisor will run it.
+func startBG(cmd string, j bg.Job, stderr io.Writer) (bg.Job, int) {
+	c := core.New()
+	s, err := c.LoadSettings(c.Cwd)
+	if err != nil {
+		fmt.Fprintln(stderr, cmd+":", err)
+		return j, 1
+	}
+	for _, w := range s.Warnings {
+		fmt.Fprintln(stderr, "afk: warning:", w)
+	}
+	j, err = queueBG(c.Cwd, j)
+	if err != nil {
+		fmt.Fprintln(stderr, cmd+":", err)
+		return j, 1
+	}
+	if err := ensureSupervisor(); err != nil {
+		fmt.Fprintf(stderr, "%s: %s is queued, but the supervisor that runs it didn't start: %v\n", cmd, j.ID, err)
+		return j, 1
+	}
+	return j, 0
+}
+
+// parseBG reads afk bg's options, and with when afk queue add's --when.
+func parseBG(argv []string, when bool) (bg.Job, error) {
 	j := bg.Job{Mode: "edits"}
 	var words []string
 	for i := 0; i < len(argv); i++ {
@@ -125,6 +135,11 @@ func parseBG(argv []string) (bg.Job, error) {
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
 			continue
+		case "--when":
+			if !when {
+				return j, fmt.Errorf("unknown option %s (afk queue add takes --when)", a)
+			}
+			fallthrough
 		case "--mode", "--task", "--harness", "--model", "--effort", "-p", "--prompt":
 			if !hasV {
 				if i+1 >= len(argv) {
@@ -161,6 +176,15 @@ func parseBG(argv []string) (bg.Job, error) {
 			j.Effort = v
 		case "-p", "--prompt":
 			words = append(words, v)
+		case "--when":
+			switch v {
+			case "now":
+				j.When = ""
+			case "reset":
+				j.When = "reset"
+			default:
+				return j, fmt.Errorf("--when is now or reset, not %q", v)
+			}
 		}
 	}
 	if j.Model != "" && j.Harness == "" {
@@ -258,7 +282,7 @@ func bgSuperviseCmd(stderr io.Writer) int {
 	logf := func(format string, a ...any) {
 		fmt.Fprintln(stderr, time.Now().Format(time.RFC3339), fmt.Sprintf(format, a...))
 	}
-	s := &bg.Supervisor{Dir: bgDir(), Run: runBGJob(core.New, logf), Abandon: abandonBG(logf), Log: logf}
+	s := &bg.Supervisor{Dir: bgDir(), Run: runBGJob(core.New, logf), Abandon: abandonBG(logf), Admit: admitBG(core.New), Log: logf}
 	if _, err := s.Serve(ctx); err != nil {
 		logf("afk bg: %v", err)
 		return 1
@@ -291,15 +315,25 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 			}
 		}
 		runs, _ := runrec.Dir()
-		c := newCore().In(j.Dir)
-		c.NoTerminal = true
-		// The worktree is as trusted as the checkout it was made from.
-		c.TrustDir = j.Repo
-		f := engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
+		c := bgCore(newCore, j)
+		f := bgFlags(j)
+		if len(j.AvoidPools) > 0 || len(j.OnlyPools) > 0 {
+			f.Pools = &engine.PoolLimits{Avoid: j.AvoidPools, Only: j.OnlyPools}
+		}
 		rctx, cancel := context.WithTimeout(ctx, bgTimeout)
 		defer cancel()
 		started := time.Now()
-		res, err := c.Print(rctx, core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt}, func(line string) { logf("%s: %s", j.ID, line) })
+		// A retry on another route counts against that route's plan.
+		moved := func(r engine.Route) {
+			if r.EntitlementPool == "" || r.EntitlementPool == j.Pool {
+				return
+			}
+			j.Pool = r.EntitlementPool
+			if err := bg.Save(bgDir(), j); err != nil {
+				logf("%s: %v", j.ID, err)
+			}
+		}
+		res, err := c.Print(rctx, core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt, Started: moved}, func(line string) { logf("%s: %s", j.ID, line) })
 		ended := time.Now()
 		settle()
 		switch {
@@ -375,6 +409,9 @@ func bgListCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	for _, j := range jobs {
 		fmt.Fprintf(stdout, "%s  %-8s %s  %s\n", j.ID, j.Status, bgWhat(j), oneLine(j.Prompt, 60))
+		if j.Status == bg.Queued && j.Waiting != "" {
+			fmt.Fprintf(stdout, "  waiting: %s\n", j.Waiting)
+		}
 	}
 	return 0
 }
@@ -439,6 +476,12 @@ func bgShowCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s  %s  %s\n", j.ID, j.Status, bgWhat(j))
 	fmt.Fprintf(stdout, "Asked: %s\n", oneLine(j.Prompt, 200))
+	if j.Status == bg.Queued && j.When == "reset" {
+		fmt.Fprintln(stdout, "Starts when a plan's window is about to reset with quota unused.")
+	}
+	if j.Status == bg.Queued && j.Waiting != "" {
+		fmt.Fprintf(stdout, "Waiting: %s\n", j.Waiting)
+	}
 	if j.Error != "" {
 		fmt.Fprintf(stdout, "Error: %s\n", j.Error)
 	}

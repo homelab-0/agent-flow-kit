@@ -1,4 +1,4 @@
-# Background runs: `afk bg`
+# Background runs: `afk bg` and `afk queue`
 
 `afk bg "<prompt>"` sends a task off to run on its own and comes back at once, so you can keep working. AFK routes it the way it routes any task, and the CLI runs headless in a git worktree of its own. Your working copy is untouched until you bring the changes in.
 
@@ -26,18 +26,49 @@ The run starts from your checkout's last commit, in a worktree on `afk/<run>`, a
 
 | Command | |
 |---|---|
-| `afk bg list [--json]` | every background run, newest first: queued, running, done, failed or stopped, its route and how many files it changed |
+| `afk bg list [--json]` | every background run, newest first: queued, running, done, failed or stopped, its route and how many files it changed, and why a queued one is waiting |
 | `afk bg show <run> [--json]` | one run: what you asked, its answer or its error, and the files it changed |
 | `afk bg stop <run>` | stop one that is queued or running; it ends as stopped within a second or so |
 | `afk bg remove <run>` | forget one that has ended |
 
 Its changes wait on its branch. `afk runs diff <run>` shows them, `afk runs apply <run>` brings them into your checkout as uncommitted changes, and `afk runs discard <run>` removes them. Removing a run from `afk bg` leaves its branch as it is.
 
+## Plan limits
+
+Everything AFK runs unattended keeps to one set of limits for each plan. They are in `config.toml` under `[limits.plan]`, and on the Config tab under Background runs:
+
+| Setting | Default | |
+|---|---|---|
+| `limits.plan.concurrent` | 1 | how many background runs go on one plan at once |
+| `limits.plan.per_hour` | 30 | how many start on one plan in an hour |
+| `limits.plan.reserve` | 30 | the share of each of the plan's windows, in percent, left for you |
+
+0 turns a limit off. Only your own `config.toml` sets them, never a repository's `.afk/config.json`.
+
+Before a run starts, the supervisor checks every plan. A plan that has no room is left out of the run's route, so the run goes to the next best plan, a gateway or a local model. When nothing is left, the run waits, and `afk bg list`, `afk bg show` and `afk queue` say why:
+
+```text
+r-1c05  queued   claude  write the release notes for v2
+  waiting: no plan has room: claude has 1 background run running (limits.plan.concurrent is 1)
+```
+
+A run pinned with `--harness` to a plan that has no room waits for that plan. A retry on another route keeps to the same limits.
+
+The reserve is checked against the figure each plan's own CLI reported, the one the Usage tab shows. AFK never estimates one. When a plan's CLI reports no figure, AFK can't tell how full it is, so only the other two limits hold for it. A window that has reset since its figure was read doesn't count.
+
+## Queuing a task: `afk queue`
+
+`afk queue add "<prompt>"` queues a task as a background run, with `afk bg`'s options. It starts as soon as a plan has room for it.
+
+`afk queue add --when reset "<prompt>"` waits for a plan's window that is about to reset with quota unused, and runs there, so quota that would go to waste does some work. "About to reset" is `alerts.unused_within` before a reset the plan's CLI reported (6 hours by default, and never more than the last quarter of the window, so 75 minutes of a 5-hour window). The plan must still have room under the limits. A plan whose CLI doesn't report when its window resets is never taken to be about to reset.
+
+`afk queue` (or `afk queue list [--json]`, schema `afk-queue/1`) lists the runs still waiting to start, and why each one waits. A queued task is a background run like any other: `afk bg show`, `stop` and `remove` work on it.
+
 ## How it works
 
 `afk bg` makes the run's worktree and writes the job to `~/.local/state/afk/bg/<run>.json`, then starts the supervisor when none is running. The supervisor is a small `afk` process, detached from your terminal, that runs each job and writes how it went. Closing AFK or the terminal doesn't stop it. When it has nothing left to do it ends, and the next `afk bg` starts it again. Only one runs at a time: it holds a lock the system lets go of when it ends, however it ends. Its own log, of AFK's notes and never the runs' output, is `~/.local/state/afk/bg/supervisor.log`.
 
-- Runs start as soon as the supervisor sees them, all at once. Holding them until a plan has room comes with the queue (below).
+- Runs start as soon as the supervisor sees them and a plan has room for them (above). A waiting run is checked again when another run ends, and every 30 seconds; the supervisor stays while one waits.
 - The supervisor runs with the environment of the `afk bg` command that started it (`afk bg list` and `show` start it too when a run is waiting): its `PATH`, and any API key or `AFK_*` setting set there. A run queued from another shell while it is running gets that same environment, not the new shell's.
 - While a run is queued or running, `afk runs apply` and `discard` leave its worktree alone.
 
@@ -52,6 +83,5 @@ A worktree keeps changes out of your working copy. It is not a sandbox: the CLI 
 
 These are on the [roadmap](../roadmap.md#background-runs):
 
-- `afk queue add`, which holds a task until a plan has room, and the per-plan limits on unattended runs (`limits.plan.*`).
 - The Runs view and `ctrl+b` in AFK's own screen.
 - A run that waits as "needs you" for a permission. Today each CLI runs headless in a mode it can honour without asking, as in `afk -p`.

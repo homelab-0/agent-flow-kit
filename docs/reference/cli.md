@@ -40,6 +40,8 @@ afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
 afk bg [options] prompt            send a task to the background
 afk bg list|show|stop|remove       the background runs
+afk queue add [--when reset] prompt hold a task until a plan has room
+afk queue [list]                   the runs waiting to start, and why
 afk --help
 ```
 
@@ -172,7 +174,11 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 
 ## `afk bg`
 
-`afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. See [background runs](../guides/background.md).
+`afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. A run starts when a plan has room for it under `limits.plan.*`; until then it is queued, and its `waiting` field says why. See [background runs](../guides/background.md).
+
+## `afk queue`
+
+`afk queue add [options] [--when now|reset] "<prompt>"` queues a task as a background run, with `afk bg`'s options. `--when now` (the default) starts it as soon as a plan has room; `--when reset` waits for a plan's window that is about to reset with quota unused. `afk queue` or `afk queue list [--json]` (schema `afk-queue/1`, the same run fields as `afk-bg/1`) lists the runs still waiting to start. See [plan limits](../guides/background.md#plan-limits).
 
 ## `afk race`
 
