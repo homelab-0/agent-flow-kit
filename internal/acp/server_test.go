@@ -150,8 +150,8 @@ func TestPromptText(t *testing.T) {
 		return out
 	}
 	got, err := PromptText(raw(`{"type":"text","text":"look at"}`, `{"type":"resource_link","name":"a","uri":"file:///p/a.go"}`,
-		`{"type":"resource","resource":{"uri":"file:///p/b.go","text":"package b\n"}}`))
-	if err != nil || got != "look at\n@/p/a.go\n<file path=\"/p/b.go\">\npackage b\n</file>" {
+		`{"type":"resource","resource":{"uri":"file:///p/b.go#L1:2","text":"package b\n"}}`))
+	if err != nil || got != "look at\n@/p/a.go\n<file path=\"/p/b.go\" lines=\"L1:2\">\npackage b\n</file>" {
 		t.Errorf("%q %v", got, err)
 	}
 	got, err = PromptText(raw(`{"type":"text","text":"one"}`, `{"type":"text","text":"two"}`, `{"type":"resource_link","name":"a","uri":"file:///My%20Project/a.go#L10"}`))

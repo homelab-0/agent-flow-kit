@@ -352,11 +352,10 @@ func acpDeniedText(d *apikey.Denied) string {
 type acpTools struct {
 	cwd  string
 	send func(acp.Update)
-	n    int
-	// run counts the attempts the session has started: a CLI numbers its
-	// calls afresh in each run (codex's item_0), so its ids are kept
-	// apart by the run they came from.
-	run int
+	// n numbers the calls sent, across the session, so an id is never
+	// sent twice; a CLI numbers its own calls afresh in each run (codex's
+	// item_0).
+	n int
 	// seen maps the CLI's ids in this run to the ids sent, and edits the
 	// calls that edit a file, by path, so the change joins its call.
 	seen  map[string]string
@@ -365,7 +364,6 @@ type acpTools struct {
 
 // attempt starts a new run: the CLI's ids from here on are new ones.
 func (t *acpTools) attempt() {
-	t.run++
 	t.seen, t.edits = map[string]string{}, map[string]string{}
 }
 
@@ -404,7 +402,13 @@ func (t *acpTools) event(ev session.Event) {
 			"kind": kind, "status": status})
 	case session.File:
 		loc := t.location(st.Detail)
-		if id, ok := t.edits[st.Detail]; ok {
+		// The call that made the change: by its id when the CLI gives
+		// the change one (Claude Code does), else by the file's path.
+		id, ok := t.seen[st.ID]
+		if !ok || st.ID == "" {
+			id, ok = t.edits[st.Detail]
+		}
+		if ok {
 			// The change a call made: it joins that call, which the
 			// editor already shows.
 			if loc != nil {

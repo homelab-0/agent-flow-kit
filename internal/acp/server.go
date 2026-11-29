@@ -479,7 +479,13 @@ func PromptText(blocks []json.RawMessage) (string, error) {
 				return "", fmt.Errorf("AFK takes embedded files as text only")
 			}
 			sep(&b)
-			fmt.Fprintf(&b, "<file path=%q>\n%s\n</file>", filePath(c.Resource.URI), strings.TrimRight(*c.Resource.Text, "\n"))
+			// A selection comes as a range of the file (#L10:20): the
+			// text is only that range, and the CLI is told so.
+			lines := ""
+			if u, err := url.Parse(c.Resource.URI); err == nil && u.Fragment != "" {
+				lines = fmt.Sprintf(" lines=%q", u.Fragment)
+			}
+			fmt.Fprintf(&b, "<file path=%q%s>\n%s\n</file>", filePath(c.Resource.URI), lines, strings.TrimRight(*c.Resource.Text, "\n"))
 		default:
 			return "", fmt.Errorf("AFK doesn't take %q prompt blocks", c.Type)
 		}
@@ -505,5 +511,9 @@ func filePath(uri string) string {
 	if err != nil || u.Scheme != "file" || (u.Host != "" && u.Host != "localhost") || !strings.HasPrefix(u.Path, "/") {
 		return uri
 	}
-	return filepath.FromSlash(u.Path)
+	p := u.Path
+	if len(p) > 2 && p[2] == ':' && filepath.Separator == '\\' {
+		p = p[1:] // file:///C:/x is C:/x on Windows
+	}
+	return filepath.FromSlash(p)
 }
