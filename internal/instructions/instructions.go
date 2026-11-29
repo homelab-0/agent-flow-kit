@@ -868,18 +868,54 @@ func (r Reader) needs(rel string) bool {
 	return false
 }
 
-// fileFor is what AFK writes at rel so the source reaches the CLIs that
-// get it only through that file: lines that include it, in each of those
-// CLIs' own forms; the source's text when one of them can't include a
-// file; or only a note when no CLI needs the file at all. The CLIs on
-// this machine decide, and when none of them needs it, every CLI AFK
-// knows does.
-func fileFor(rel string, readers []Reader, src []byte) (content, note string, who []string) {
+// needsAny reports whether the reader gets the source only through one
+// file, given every name that file goes by.
+func (r Reader) needsAny(names []string) bool {
+	for _, n := range names {
+		if r.needs(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// spellings is every name the file at rel goes by: rel, and each other
+// spelling of it in a CLI's manifest that is the same file. On a file
+// system that ignores case CLAUDE.MD is CLAUDE.md, and a CLI that reads
+// the one reads the other.
+func spellings(root string, readers []Reader, rel string) []string {
+	out := []string{rel}
+	fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return out
+	}
+	for _, r := range readers {
+		for _, n := range r.names() {
+			if contains(out, n) || !strings.EqualFold(n, rel) {
+				continue
+			}
+			if o, err := os.Stat(filepath.Join(root, filepath.FromSlash(n))); err == nil && os.SameFile(fi, o) {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// fileFor is what AFK writes at a file so the source reaches the CLIs
+// that get it only through that file: lines that include it, in each of
+// those CLIs' own forms; the source's text when one of them can't include
+// a file; or only a note when no CLI needs the file at all. names is
+// every name the file goes by, the one it is written under first. The
+// CLIs on this machine decide, and when none of them needs it, every CLI
+// AFK knows does.
+func fileFor(names []string, readers []Reader, src []byte) (content, note string, who []string) {
+	rel := names[0]
 	var forms []string
 	copyIt, any := false, false
 	collect := func(installedOnly bool) {
 		for _, r := range readers {
-			if (installedOnly && !r.Installed) || !r.needs(rel) {
+			if (installedOnly && !r.Installed) || !r.needsAny(names) {
 				continue
 			}
 			any = true
@@ -924,7 +960,7 @@ func planFor(t tree, readers []Reader) ([]Action, error) {
 			return a
 		}
 		a := &Action{Kind: kind, Path: rel}
-		a.content, a.Note, _ = fileFor(rel, readers, src)
+		a.content, a.Note, _ = fileFor(spellings(t.root, readers, rel), readers, src)
 		if kind == "refresh" {
 			a.Note = "AFK's file, brought up to date with " + Source
 			if b, err := readRegular(t.path(rel)); err == nil {
@@ -1247,12 +1283,16 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	}
 	a := Action{Kind: "point", Path: rel, was: was}
 	var note string
-	a.content, note, a.For = fileFor(name, readers, b)
+	names := spellings(root, readers, name)
+	a.content, note, a.For = fileFor(names, readers, b)
 	a.Note = "becomes " + strings.Replace(note, "a copy", "AFK's copy", 1)
 	plan = append(plan, a)
 	// With that done, what would afk instructions sync write? It is part
 	// of the plan, so a yes is a yes to every file that gets written.
-	over := map[string]string{name: a.content}
+	over := map[string]string{}
+	for _, n := range names {
+		over[n] = a.content
+	}
 	for _, p := range plan {
 		over[p.Path] = p.content
 	}
@@ -1296,6 +1336,7 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 	if classify(string(b), src).by == "afk" {
 		return nil, fmt.Errorf("AFK wrote %s itself; afk instructions sync keeps it up to date", rel)
 	}
+	names := spellings(root, readers, name)
 	var forms, who []string
 	any := false
 	collect := func(installedOnly bool) {
@@ -1303,7 +1344,7 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 			if installedOnly && !r.Installed {
 				continue
 			}
-			if !r.needs(name) {
+			if !r.needsAny(names) {
 				continue
 			}
 			any = true

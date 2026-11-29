@@ -497,3 +497,45 @@ func TestSyncSettlesFromAFKsOwnFiles(t *testing.T) {
 		}
 	}
 }
+
+// Where two spellings are one file (a file system that ignores case; a
+// hard link stands in for it here), a CLI that reads the one reads the
+// other. Adopting CLAUDE.MD leaves what the CLI that reads CLAUDE.md
+// needs, in the one plan.
+func TestTwoSpellingsOfOneFile(t *testing.T) {
+	rs := builtin(func(string) bool { return true }, "2.1.200")
+	root := project(t, map[string]string{"CLAUDE.MD": "# mine\n"})
+	if err := os.Link(filepath.Join(root, "CLAUDE.MD"), filepath.Join(root, "CLAUDE.md")); err != nil {
+		if !oneFile(root, "CLAUDE.MD", "CLAUDE.md") {
+			t.Skip("no hard links here:", err)
+		}
+	}
+	if got := spellings(root, rs, "CLAUDE.MD"); got[0] != "CLAUDE.MD" || !contains(got, "CLAUDE.md") {
+		t.Fatalf("spellings = %v", got)
+	}
+	plan, err := PlanAdopt(root, "CLAUDE.MD", rs, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var point *Action
+	for i := range plan {
+		switch {
+		case plan[i].Path == "CLAUDE.MD":
+			point = &plan[i]
+		case plan[i].Path == "CLAUDE.md":
+			t.Errorf("the same file is planned twice: %+v", plan[i])
+		}
+	}
+	if point == nil || !contains(point.For, "claude") || !includes(point.content, claudeForm, "CLAUDE.MD") {
+		t.Errorf("CLAUDE.MD doesn't become a pointer for claude: %+v", point)
+	}
+	// Beside a source, link adds the line claude needs.
+	root = project(t, map[string]string{"AGENTS.md": "# Rules\n", "CLAUDE.MD": "# mine\n"})
+	if err := os.Link(filepath.Join(root, "CLAUDE.MD"), filepath.Join(root, "CLAUDE.md")); err != nil && !oneFile(root, "CLAUDE.MD", "CLAUDE.md") {
+		t.Skip("no hard links here:", err)
+	}
+	link, err := PlanLink(root, "CLAUDE.MD", rs)
+	if err != nil || len(link) != 1 || !contains(link[0].For, "claude") {
+		t.Errorf("link = %+v, %v", link, err)
+	}
+}
