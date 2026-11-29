@@ -9,13 +9,10 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -32,7 +29,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp import [--all | <server>...] [--json]
        afk mcp keep|restore <server> <cli> [--project]
        afk mcp enable|disable <server> <cli> [--project]
-       afk mcp add <server> <url> [env:NAME | op://... [account:NAME]] | <command>... | via:<gateway>
+       afk mcp add <server> <url> [env:NAME] | <command>... | via:<gateway>
        afk mcp scope <server> project|global
        afk mcp edit|path
        afk mcp serve [--mode ...] [--from <cli>]   (afk mcp serve --help)
@@ -44,10 +41,7 @@ into every installed CLI's own MCP config, in that CLI's format.
   sync      write new and changed servers into the CLIs (--dry-run shows the plan)
   test      connect to a server and list its tools (tools/list)
   add       add a server to mcp.toml: an address and the variable holding its
-            token or its 1Password reference, a command (everything after the
-            name), or a gateway
-  bridge    what a CLI runs for a server with an op:// token: reads it from
-            1Password, keeps it in memory, and passes the CLI's calls on
+            token, a command (everything after the name), or a gateway
   import    list the servers you added to a CLI yourself; with --all or
             names, add them to mcp.toml (the CLIs' files don't change)
   keep      leave a CLI's edited entry as its own; AFK stops managing it
@@ -133,53 +127,7 @@ func mcpGateways(s config.Settings) map[string]string {
 
 func mcpEnvFor(home string, getenv func(string) string, s config.Settings) mcp.Env {
 	dir := config.PathsFor(home, getenv).Dir
-	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(dir, "state", "mcp.json"), Gateways: mcpGateways(s),
-		Bridge: bridgeCommand()}
-}
-
-// bridgeCommand is how a CLI runs this afk's MCP bridge. The afk found on
-// PATH is named when it is this program, since a package manager's path
-// to it survives an upgrade and the resolved one may not.
-func bridgeCommand() []string {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	if p, err := exec.LookPath("afk"); err == nil && filepath.IsAbs(p) {
-		a, errA := os.Stat(p)
-		b, errB := os.Stat(exe)
-		if errA == nil && errB == nil && os.SameFile(a, b) {
-			exe = p
-		}
-	}
-	return []string{exe, "mcp", "bridge"}
-}
-
-// mcpBridge serves one op:// server on stdin and stdout for a CLI. Its
-// log goes to stderr, which the CLIs keep; the token never does.
-func mcpBridge(d mcpDeps, name string, stderr io.Writer) int {
-	sv, ok, err := d.env.Find(name)
-	if err != nil {
-		fmt.Fprintln(stderr, "afk mcp bridge:", err)
-		return 1
-	}
-	if !ok {
-		fmt.Fprintf(stderr, "afk mcp bridge: no server called %s in %s\n", name, tildePath(d.env.Config))
-		return 1
-	}
-	if sv.BearerRef == "" {
-		fmt.Fprintf(stderr, "afk mcp bridge: %s's token isn't an op:// reference; the CLIs reach it directly\n", name)
-		return 1
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	b := &mcp.Bridge{Server: sv, Tokens: mcp.NewTokens(),
-		Log: func(f string, a ...any) { fmt.Fprintf(stderr, "afk mcp bridge: "+f+"\n", a...) }}
-	if err := b.Run(ctx, os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(stderr, "afk mcp bridge:", err)
-		return 1
-	}
-	return 0
+	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(dir, "state", "mcp.json"), Gateways: mcpGateways(s)}
 }
 
 func hostMCP() (mcpDeps, error) {
@@ -315,11 +263,6 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	case "path":
 		fmt.Fprintln(stdout, d.env.Config)
 		return 0
-	case "bridge":
-		if !need(1, "bridge <server>") {
-			return 2
-		}
-		return mcpBridge(d, args[0], stderr)
 	case "import":
 		return mcpImport(d, args, all, asJSON, stdout, stderr)
 	case "edit":
@@ -713,17 +656,8 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		case len(rest) == 1:
 		case len(rest) == 2 && strings.HasPrefix(rest[1], "env:") && len(rest[1]) > 4:
 			b.WriteString("bearer = " + q(rest[1]) + "\n")
-		case (len(rest) == 2 || len(rest) == 3) && strings.HasPrefix(rest[1], "op://"):
-			b.WriteString("bearer = " + q(rest[1]) + "\n")
-			if len(rest) == 3 {
-				acc, ok := strings.CutPrefix(rest[2], "account:")
-				if !ok || acc == "" {
-					return "", errors.New("after an op:// reference comes only account:<1Password account>")
-				}
-				b.WriteString("op_account = " + q(acc) + "\n")
-			}
 		default:
-			return "", errors.New("after the address comes only env:NAME, the variable holding its token, or an op:// reference (never the token)")
+			return "", errors.New("after the address comes only env:NAME, the variable holding its token (never the token)")
 		}
 	default:
 		parts := make([]string, len(rest))

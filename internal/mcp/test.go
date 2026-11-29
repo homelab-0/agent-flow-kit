@@ -51,10 +51,6 @@ var initParams = map[string]any{
 	"clientInfo":      map[string]any{"name": "afk", "version": "1"},
 }
 
-// TestTokens is where ListTools gets an op:// token; nil is NewTokens,
-// the same memory cache the bridges share.
-var TestTokens *Tokens
-
 // ListTools connects to a server, initializes, and lists its tools. The
 // bearer token, when the server takes one, is read from its variable here
 // and only sent to the server.
@@ -62,11 +58,7 @@ func ListTools(ctx context.Context, s Server, getenv func(string) string) ([]Too
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	wait := 20 * time.Second
-	if s.BearerRef != "" {
-		wait += 2 * time.Minute // time to approve a 1Password prompt
-	}
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	var raw json.RawMessage
 	var err error
@@ -96,16 +88,6 @@ func decodeResult(r rpcResp, what string) (json.RawMessage, error) {
 
 func httpTools(ctx context.Context, s Server, getenv func(string) string) (json.RawMessage, error) {
 	token := ""
-	if s.BearerRef != "" {
-		t := TestTokens
-		if t == nil {
-			t = NewTokens()
-		}
-		var err error
-		if token, err = t.Get(ctx, s, true); err != nil {
-			return nil, err
-		}
-	}
 	if s.BearerEnv != "" {
 		if token = getenv(s.BearerEnv); token == "" {
 			return nil, fmt.Errorf("%s is not set, so there is no token to send", s.BearerEnv)

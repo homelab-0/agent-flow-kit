@@ -29,14 +29,12 @@ harnesses = ["claude", "codex"]     # default: all
 | `url` | an HTTP (streamable) server |
 | `command` | a stdio server: the program and its arguments |
 | `via` | `http`, `stdio`, or a gateway's name in `config.toml`. Through a gateway, the server's URL is the gateway's MCP endpoint (`mcp = "..."` in `[gateway.<name>]`, default `/mcp` on the gateway's host); `path = "/mcp/github"` picks another path on that host |
-| `bearer` | `env:NAME`, the variable holding an HTTP server's token, or `op://vault/item/field`, a 1Password reference [AFK's bridge reads](#tokens-from-1password) |
-| `op_account` | with an `op://` bearer: the 1Password account to read it from (`op read --account`), when you have more than one |
-| `token_idle` | with an `op://` bearer: how long the token stays in memory after its last use (default `4h`, `1m` to `168h`) |
+| `bearer` | `env:NAME`, the variable holding an HTTP server's token |
 | `env` | names of variables a stdio server needs |
 | `harnesses` | `"all"` (the default) or a list of CLI names |
 | `[defaults] via` | the `via` for servers that set neither `url`, `command` nor `via` |
 
-**Tokens never pass through AFK's files.** `mcp.toml` holds variable names or 1Password references, never values. Each CLI is told to read the variable in its own syntax: `${NAME}` for Claude Code, `bearer_token_env_var` and `env_vars` for Codex, `{env:NAME}` for OpenCode and `$NAME` for Gemini CLI. AFK doesn't know such a syntax for Copilot CLI, so a server with a token variable or `env` shows as not supported there (`–`) rather than being written with a secret. A server with an `op://` token works in every CLI, Copilot CLI included, since each runs AFK's bridge instead.
+**Tokens never pass through AFK's files.** `mcp.toml` holds variable names, never values. Each CLI is told to read the variable in its own syntax: `${NAME}` for Claude Code, `bearer_token_env_var` and `env_vars` for Codex, `{env:NAME}` for OpenCode and `$NAME` for Gemini CLI. AFK doesn't know such a syntax for Copilot CLI, so a server with a token variable or `env` shows as not supported there (`–`) rather than being written with a secret.
 
 ## Where each CLI's entry goes
 
@@ -60,7 +58,6 @@ afk mcp [status] [--json]             each server in each CLI; changes nothing
 afk mcp sync [--dry-run] [--json]     write new and changed servers into the CLIs
 afk mcp test <server> [--json]        connect and list its tools (tools/list)
 afk mcp add <server> <where...>       add a server to mcp.toml (see below)
-afk mcp bridge <server>               what a CLI runs for a server with an op:// token
 afk mcp import [--all|<server>...]    list servers you added to a CLI yourself, or add them to mcp.toml
 afk mcp keep <server> <cli>           leave a CLI's edited entry as its own
 afk mcp restore <server> <cli>        write AFK's entry back over a CLI's edit
@@ -73,45 +70,19 @@ afk mcp serve [--mode …] [--from …]   AFK itself as an MCP server (see AFK i
 
 `test` reads the token from its variable and sends it only to that server. Its result (up or down, how many tools) is kept for the MCP tab.
 
-`add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with the variable holding its token or its `op://` reference, a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
+`add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with the variable holding its token, a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
 
 `afk mcp add <server> -- <command>` works too, as `claude mcp add` takes it. To give every CLI AFK itself, see [AFK inside your CLI](mcp-serve.md): `afk mcp add afk -- afk mcp serve`.
 
 ```sh
-afk mcp add open-connector https://connector.example/mcp env:CONNECTOR_TOKEN
+afk mcp add github https://api.example/mcp env:GITHUB_MCP_TOKEN
 afk mcp add playwright npx -y @playwright/mcp@latest
 afk mcp add tools via:work
 ```
 
 The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. AFK refuses a token after an address, a password in it, and a query string or `#fragment` (either may hold a key). It can't tell a token passed to a command as an argument, so give a command its secrets with `env` in `mcp.toml` instead. Either way, type the variable's name, never the token: your shell saves the line in its history. Then `afk mcp sync` writes the server into your CLIs.
 
-### Tokens from 1Password
-
-Give a server `bearer = "op://..."` and the token stays out of every CLI's config and environment:
-
-```toml
-[[server]]
-name = "open-connector"
-url = "https://connector.example/mcp"
-bearer = "op://Private/connector/credential"
-op_account = "my.1password.com"   # only with more than one account
-```
-
-or `afk mcp add open-connector https://connector.example/mcp op://Private/connector/credential account:my.1password.com`. The server's address must be `https://` (plain `http://` only on this machine, such as `localhost`), and the bridge never follows a redirect, so the token goes to that address alone. A vault or item name may hold spaces (`op://Private/My Item/credential`).
-
-`afk mcp sync` writes the server into each CLI as a command, `afk mcp bridge open-connector`, which the CLI starts on its own. The bridge is a small local MCP server. It passes every call on to the real server with the token added, and reads that token itself:
-
-- **From memory first.** On Linux the token is kept in the kernel keyring, which is in memory only, never on disk, and readable by your user's processes alone. That includes an agent's own shell: while the token is cached, a command run as you could read it with `keyctl`, as it could have read the variable before. Where the keyring can't time and remove its entries (some services and sandboxes), the bridge keeps the token in its own memory instead. Every CLI and session shares that one copy. It expires once it goes unused for `token_idle` (4 hours by default). Each use starts the clock again.
-- **From 1Password when it isn't there,** with `op read`. That is the one time you see a 1Password prompt. Bridges that start together (several CLIs, or a CLI with several sessions) wait for one read under a lock, so one approval covers them all. On Linux and macOS the lock is a file lock (in `/run/user/<uid>/afk/` on Linux), which the system lets go when a bridge exits however it exits, so a CLI closed mid-prompt never leaves the others waiting. On Windows it is a lock folder, which a killed bridge leaves behind for up to five minutes. A CLI that stops the bridge also stops any 1Password read it had in flight. Codex starts a server with only a few variables, so AFK's Codex entry passes the desktop session's (`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `WAYLAND_DISPLAY`, `DISPLAY`) for `op` to reach the 1Password app, and the bridge fills in the first two itself where a CLI leaves them out. A read that failed (a dismissed prompt) is reused for 30 seconds so the prompt doesn't come straight back.
-- **When 1Password is locked or signed out,** the CLI still gets the server. Until the token comes, it offers one tool, `unlock`, and each call says what 1Password needs (unlock it, sign in, or turn on the desktop app's CLI integration). Unlock or sign in, then call `unlock`: the bridge reads the token and tells the CLI its tools have changed, so you don't need to restart anything. A prompt that is still on screen when the CLI stops waiting carries on, and the tools appear once you approve it. While it waits like this, the bridge offers tools only: a server's resources and prompts show up after the CLI next starts it.
-- **When the token expires while the CLI is running,** the next call asks 1Password again and waits up to two minutes for you to approve. If you don't, that call fails with what 1Password needs, and the next tool call asks again.
-- **When the server turns the token away** (HTTP 401, say after a rotation), the bridge drops it, reads it from 1Password once more and tries again.
-
-The bridge needs the 1Password CLI (`op`) and the desktop app with Settings → Developer → Integrate with 1Password CLI turned on. It leaves out `OP_SERVICE_ACCOUNT_TOKEN` and `OP_CONNECT_*`, so `op` asks the desktop app. Its log goes to the CLI's MCP log and never holds the token. Off Linux there is no shared keyring: each bridge keeps its own copy in memory, so each CLI session asks 1Password once.
-
-`afk mcp test` reads the token the same way.
-
-### Tokens from a variable
+### Tokens
 
 With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way.
 
@@ -182,7 +153,6 @@ A box under the list shows the selected server: its URL or command, the variable
 | You type | AFK writes |
 |---|---|
 | `github https://api.example/mcp env:GITHUB_MCP_TOKEN` | an HTTP server; the last part names the variable holding its token (leave it out when there is none) |
-| `conn https://c.example/mcp op://Private/conn/credential account:my.1password.com` | an HTTP server whose token [the bridge reads from 1Password](#tokens-from-1password); `account:` is optional |
 | `playwright npx @playwright/mcp@latest` | a command AFK's CLIs run |
 | `tools via:work` | a server reached through your `[gateway.work]` |
 

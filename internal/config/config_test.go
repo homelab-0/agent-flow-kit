@@ -253,7 +253,7 @@ listen = "127.0.0.1:8484"
 [telemetry.lf]
 kind = "langfuse"
 endpoint = "https://langfuse.example.com"
-key = "op://homelab/langfuse/basic-auth"
+key = "op://Vault/langfuse/basic-auth"
 [source.gh]
 kind = "github"
 repo = "me/app"
@@ -272,7 +272,7 @@ mode = "auto"
 }
 
 func TestSecretReferences(t *testing.T) {
-	for _, ok := range []string{"env:AFK_GATEWAY_KEY", "file:/run/secrets/k", "file:~/k", "cmd:pass show gw", "op://homelab/litellm/key", "keychain:afk-gw"} {
+	for _, ok := range []string{"env:AFK_GATEWAY_KEY", "file:/run/secrets/k", "file:~/k", "cmd:pass show gw", "op://Vault/litellm/key", "keychain:afk-gw"} {
 		if _, err := ParseSecretRef(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
