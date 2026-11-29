@@ -98,9 +98,11 @@ Whether the project's [instructions](../guides/instructions.md) reach each insta
 | Command | What it does |
 |---|---|
 | `afk instructions [status] [--json]` | the project's instruction files, and for each installed CLI what it reads and its state (`ok`, `missing`, `shadowed`, `stale`, `-` or `unknown`). `--json` prints [`afk-instructions/1`](json.md#instructions-afk-instructions1) |
-| `afk instructions sync [--dry-run] [--json]` | writes the file a CLI needs when it reads another name than `AGENTS.md`: a pointer, or a copy where the CLI can't include a file. It never changes a file you wrote |
-| `afk instructions link <file> [-y] [--dry-run]` | adds a line at the top of a file you wrote that includes `AGENTS.md` |
-| `afk instructions adopt <file> [--replace] [-y] [--dry-run]` | makes a file you wrote the source: its text becomes `AGENTS.md` and the file becomes a pointer. `--replace` is needed when `AGENTS.md` exists and says something else |
+| `afk instructions sync [--dry-run] [--json]` | writes the file a CLI needs when it reads another name than `AGENTS.md`: a pointer, or a copy where the CLI can't include a file, and refreshes AFK's copies that are out of date. It never changes a file or a link you made |
+| `afk instructions link <file> [-y] [--dry-run]` | adds a line at the top of a file you wrote that includes `AGENTS.md`, for each CLI that gets `AGENTS.md` only through that file. It writes nothing else |
+| `afk instructions adopt <file> [--replace] [-y] [--dry-run]` | makes a file you wrote the source: its text becomes `AGENTS.md` and the file becomes a pointer (a copy where a CLI that needs it can't include a file, a one-line note where no CLI needs it). It also writes the files `sync` would then write, and shows them with the rest before it asks. `--replace` is needed when `AGENTS.md` exists and says something else |
+
+`<file>` is the name `afk instructions` prints (`CLAUDE.md`, `.github/copilot-instructions.md`), which means that file of the project from any folder, or a path as your shell takes it from the folder you are in (`./CLAUDE.md`, `../CLAUDE.md`, an absolute path), with or without `--repo`. `adopt` stops when a line of the file includes `AGENTS.md` beside other text, or would include `AGENTS.md` itself once the text is read from the root. `link` and `adopt` write only the files they showed, and nothing when one of those changed while they were asking, and they refuse personal files (`CLAUDE.local.md`, `AGENTS.override.md`), symlinks, paths that leave the project through a linked folder, and files over 1 MiB. See [what link and adopt refuse](../guides/instructions.md#what-link-and-adopt-refuse).
 
 All of them take `--repo <dir>` for another project. `link` and `adopt` change a file you wrote, so they print what they will do and ask; `-y` answers yes, and without a terminal they exit 1 unless it is given. Exit status: 0 done, 1 refused or failed, 2 a usage error.
 

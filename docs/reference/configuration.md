@@ -190,7 +190,7 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `warn` | bool | `true` | say on the route card, in `--explain` and before a one-shot run when the chosen CLI would start without the project's instructions |
-| `commit` | bool | `false` | leave the files `afk instructions sync` writes out of `.git/info/exclude`, so you can commit them |
+| `commit` | bool | `false` | leave the files `afk instructions sync` writes out of `.git/info/exclude`, so you can commit them. The next `sync`, `link` or `adopt` takes the earlier entries out |
 
 ### `[bench]`
 
@@ -407,7 +407,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.local/state/agent-flow-kit/gateway-claude/` | the separate Claude config for gateway routes |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
-| `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept until its executable changes, for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
+| `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 

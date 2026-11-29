@@ -33,7 +33,7 @@ Fields AFK can't know are `null`, never zero.
 }
 ```
 
-`instructions` says whether the project's [instructions](../guides/instructions.md) reach each installed CLI: `source` (`AGENTS.md` when the project has one), `warn` (the `instructions.warn` setting) and `harnesses`, each with `harness`, `state`, `reads`, `note`, and for a CLI that would start without them a `fix` (`sync`, `link` or `adopt`), the `file` it is about and the `warning` AFK shows.
+`instructions` says whether the project's [instructions](../guides/instructions.md) reach each installed CLI: `source` (`AGENTS.md` when the project has one), `warn` (the `instructions.warn` setting) and `harnesses`, each with `harness`, `state`, `reads`, `note`, and for a CLI that would start without them a `fix` (`sync`, `link` or `adopt`), the `file` it is about, `adopt` (how making that file the source would go, as in `afk instructions --json`) and the `warning` AFK shows.
 
 `rules` lists every [route rule](../guides/routing.md#route-rules) in effect here, yours (`source: "config"`) and then the project's (`"project"`): its `name`, its conditions (`task`, `repo`) and effects (`use`, `never`), whether it `applies` to this task, and how many routes that were otherwise usable it `removed`. `unsure` is how many of those went because AFK couldn't tell which sign-in they run on (absent when none), and `note` says when the rule applies only because the lookup of its `repo` pattern was cut short. The key is absent when there are no rules.
 
@@ -94,7 +94,7 @@ When nothing qualifies there is no route document: afk exits with code 4 and say
 | `cwd` | where to start it |
 | `mode`, `mode_note` | the permission mode the CLI runs in, and why when it is stricter than the one asked for |
 | `config_note` | for a one-shot run (or one without a terminal) outside a trusted repository: what happens to the settings that directory carries |
-| `instructions_note` | set when the CLI would start without the [project's instructions](../guides/instructions.md), with what fixes it; absent otherwise and when `instructions.warn` is off |
+| `instructions_note` | set when the CLI would start without the [project's instructions](../guides/instructions.md), with what fixes it; absent otherwise and when `instructions.warn` is off. `afk -p` prints it on stderr before the CLI starts |
 | `answer` | print mode only: `{"format":"json","file":null}` (the answer is on stdout) or, for Codex, `{"format":"text-file","file":"<path>"}` |
 
 A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`. See [scripting](../guides/scripting.md#applying-a-plan) for how to apply one.
@@ -121,14 +121,14 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
     { "path": "CLAUDE.md", "by": "you" }
   ],
   "harnesses": [
-    { "harness": "claude", "state": "shadowed", "reads": ["CLAUDE.md"], "file": "CLAUDE.md", "fix": "link",
+    { "harness": "claude", "state": "shadowed", "reads": ["CLAUDE.md"], "file": "CLAUDE.md", "fix": "link", "adopt": "replace",
       "note": "reads CLAUDE.md, which doesn't include AGENTS.md", "checked": "docs 2026-11-28" },
     { "harness": "codex", "state": "ok", "reads": ["AGENTS.md"], "note": "reads AGENTS.md", "checked": "docs 2026-11-28" }
   ]
 }
 ```
 
-`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against.
+`source` is absent when the project has no `AGENTS.md`. A file's `by` is `you`, `afk`, or `afk, edited` for one of AFK's that was changed since; `includes_source` is set when the file pulls in `AGENTS.md`, `stale` when it is AFK's copy of an older `AGENTS.md`, and `personal` for a personal or override file (`CLAUDE.local.md`, `AGENTS.override.md`), which is never the `file` of a fix. A row's `state` is `ok`, `none`, `missing`, `shadowed`, `stale` or `unknown`; `via` names the file `AGENTS.md` reaches the CLI through when that isn't `AGENTS.md` itself, and `checked` says what the CLI's table was checked against. A row names a `fix` only when that command would run as things are. Beside a `link` or `adopt` fix, `adopt` says how `afk instructions adopt <file>` would go: `adopt` when it runs as it is, `replace` when the project's `AGENTS.md` says something else and the command takes `--replace`. It is absent when adopt would be refused. When no change is open, the row has no `fix` and its `note` ends with the reason.
 
 `afk instructions sync --json` prints `afk-instructions-sync/1`: `root`, `dry_run`, `done` (each file written, with `kind`, `path`, `for` and `note`) and the `harnesses` rows afterwards.
 
