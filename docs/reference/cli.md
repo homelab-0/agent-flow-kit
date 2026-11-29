@@ -15,6 +15,7 @@ afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
 afk bench mine [--task <class>] [--days N] [--json]  how each CLI and model did on your own runs
 afk report [--month YYYY-MM] [--json]          a month on your plans: runs, windows used, tokens
 afk hooks [--json] | add <event> -- <cmd...> | remove <n> | test <event>   your own commands on AFK's events
+afk pack [list] [--json] | add <url> [--ref R] [-y] | show <name> | update [<name>] [-y] | remove <name>   packs from git
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI
 afk mcp status|sync|test|add|bridge|import|keep|restore|enable|disable|scope|edit|path   your MCP servers in every CLI
 afk status [--tab <tab>]           the control panel on its own
@@ -38,7 +39,7 @@ afk race keep <race> a|b|none      choose a race's side later
 afk --help
 ```
 
-A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt. And for `hooks`: `afk hooks`, `afk hooks --json`, `afk hooks list`, `afk hooks test <event>`, `afk hooks remove <n>` and `afk hooks add <event> -- <command>` are the command; `afk hooks are broken` is a prompt.
+A prompt that starts with the word `harness` (or `harnesses`), `bench`, `config`, `trust`, `rules`, `instructions`, `pools`, `skills`, `mcp`, `status`, `keys`, `serve`, `worktrees`, `runs`, `race` or `version` needs `--` before it. So does a prompt that is just `update`, or `update` followed only by its options (`--check`, `-y`, `--dry-run`); any other prompt that starts with `update` is routed as a prompt. The same goes for `report` and its options (`--month`, `--json`): `afk report the flaky test` is a prompt. And for `hooks`: `afk hooks`, `afk hooks --json`, `afk hooks list`, `afk hooks test <event>`, `afk hooks remove <n>` and `afk hooks add <event> -- <command>` are the command; `afk hooks are broken` is a prompt. And for `pack` (or `packs`): `afk pack`, `afk pack list`, `afk pack add <url>` (an https, ssh or `user@host:path` url, or an absolute path, then `--ref` and `-y`), `afk pack show <name>`, `afk pack remove <name>` and `afk pack update` with at most one name are the command; `afk pack my bags for the trip` is a prompt.
 
 ## Options
 
@@ -247,6 +248,20 @@ Your [hooks](../guides/hooks.md): commands of yours AFK runs on its events.
 | `afk hooks test <event>` | run the hooks for that event now with a test event, wait for them, and show what each printed |
 
 Exit status: 0 done, 1 a hook couldn't be added or removed, config.toml doesn't load, or a tested hook failed, 2 a usage error.
+
+## `afk pack`
+
+[Packs](../guides/packs.md): someone else's route rules and leaderboards, from a git repository.
+
+| Command | |
+|---|---|
+| `afk pack` | list the installed packs: url, commit, branch or tag, what each brings, and whether its files still match `afk.lock`. `--json` prints schema `afk-packs/1`: `dir` and `packs` (`name`, `description`, `url`, `ref`, `commit`, `integrity`, `state`, `rules`, `leaderboards`) |
+| `afk pack add <url> [--ref <ref>] [-y]` | fetch the pack, show what it brings, and install it on a yes (`-y` answers yes; outside a terminal nothing changes without it) |
+| `afk pack show <name>` | one pack in full |
+| `afk pack update [<name>] [-y]` | fetch the newest commit of the branch or tag the pack follows (every pack when no name is given), show git's file summary and the rules and leaderboards that changed, and apply it on a yes |
+| `afk pack remove <name>` | take out its folder and its line in `afk.lock` |
+
+Exit status: 0 done (or up to date), 1 a fetch or read failed, the pack is bad, or the change wasn't accepted, 2 a usage error.
 
 ## `afk skills`
 

@@ -25,7 +25,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 | 1 | [Install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | shipped, with the follow-ups each section names |
-| 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | in progress: hooks shipped |
+| 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | in progress: hooks shipped; packs shipped with route rules and leaderboards |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
 Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), route rules, now in [how routing works](guides/routing.md#route-rules), and one set of [project instructions](guides/instructions.md).
@@ -150,6 +150,8 @@ Events: `route.chosen`, `run.start`, `run.end`, `run.failed`, `needs.you`, `limi
 - For this to cover new CLIs, a manifest must say everything about launching a CLI and reading its answer. Moving the last of that out of AFK's code is part of this work, and it is what makes the remaining discovered CLIs routable.
 
 **Commands.** `afk pack add|list|show|update|remove`, and a Packs view in the TUI.
+
+**Shipped so far.** Packs with route rules (`rules.toml`) and leaderboards (`bench.toml`, https only, never a key or a local file), pinned by commit and content hash, shown before install and before each update, and in the Config tab's Packs group. See [Packs](guides/packs.md). CLI manifests, skills and MCP server definitions in packs are next.
 
 ## AFK inside other tools
 

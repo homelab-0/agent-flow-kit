@@ -298,11 +298,18 @@ func rulesList(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 // rulesText lists the rules for people: yours, then the project's.
 func rulesText(rules []config.Rule) string {
 	var b strings.Builder
-	project := false
+	from := ""
 	for _, ru := range rules {
-		if ru.Project && !project {
-			project = true
-			b.WriteString("From this project (.afk/config.json):\n")
+		where := ""
+		switch {
+		case ru.Project:
+			where = "From this project (.afk/config.json):"
+		case ru.Pack != "":
+			where = "From the " + ru.Pack + " pack (afk pack show " + ru.Pack + "):"
+		}
+		if where != from {
+			from = where
+			b.WriteString(where + "\n")
 		}
 		fmt.Fprintf(&b, "%s\n    %s\n", ru.Name, ruleSummary(ru.RouteRule))
 	}

@@ -281,7 +281,7 @@ func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
 	for _, ru := range st.settings.Rules {
 		if ru.Does() && st.applies(ru, task) {
-			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Use: ru.Use, Never: ru.Never})
+			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Pack: ru.Pack, Use: ru.Use, Never: ru.Never})
 		}
 	}
 	return out
@@ -299,12 +299,15 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 	for _, ru := range st.settings.Rules {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
 			Applies: ru.Does() && st.applies(ru, task)}
-		if ru.Project {
+		switch {
+		case ru.Project:
 			info.Source = "project"
+		case ru.Pack != "":
+			info.Source, info.Pack = "pack", ru.Pack
 		}
 		if info.Applies {
 			info.Note = st.appliesNote(ru)
-			if nth < len(effects) && effects[nth].Name == info.Name && effects[nth].Source == info.Source {
+			if nth < len(effects) && effects[nth].Name == info.Name && effects[nth].Source == info.Source && effects[nth].Pack == info.Pack {
 				info.Removed, info.Unsure = effects[nth].Removed, effects[nth].Unsure
 			}
 			nth++

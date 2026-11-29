@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/url"
@@ -288,6 +289,9 @@ type Settings struct {
 	// BenchWeights is bench.weights; BenchCustom the user's own sources.
 	BenchWeights map[string]map[string]float64
 	BenchCustom  map[string]BenchCustom
+	// BenchFrom names the pack each of BenchCustom's sources came from;
+	// a source of your own isn't in it.
+	BenchFrom map[string]string
 	// Mode is the default permission mode: permissions.default, else ask,
 	// made stricter by the project's permissions.default.
 	Mode string
@@ -318,6 +322,9 @@ type Settings struct {
 	// its place in the file. Only config.toml has them: a repository can't
 	// run a command of its own through AFK.
 	Hooks []Hook
+	// Packs are the packs afk.lock lists (afk pack), each with what it
+	// brought or why it brought nothing.
+	Packs []Pack
 	// Warnings from config.toml and the project's file.
 	Warnings []Problem
 	// FromTOML says whether config.toml was found (else router.json, if
@@ -531,7 +538,13 @@ func Resolve(e Env) (Settings, error) {
 		s.BenchAutosync = false
 	}
 	s.BenchWeights, s.BenchCustom = c.Bench.Weights, c.Bench.Custom
+	s.addPacks(paths, e)
 	for _, n := range sortedKeys(c.Bench.Sources) {
+		if !contains(BenchSrcs, n) && s.BenchFrom[n] == "" {
+			s.Warnings = append(s.Warnings, Problem{File: paths.Config, Key: "bench.sources." + n,
+				Msg: "names no built-in source (" + strings.Join(BenchSrcs, ", ") + ") and no installed pack's leaderboard; it does nothing"})
+			continue
+		}
 		if src := c.Bench.Sources[n]; src.Enabled != nil {
 			s.BenchSources[n] = *src.Enabled
 		}
@@ -667,4 +680,49 @@ func DefaultLocalURLs() []string {
 		out = append(out, "http://127.0.0.1:"+p)
 	}
 	return out
+}
+
+// addPacks adds what the installed packs bring: their rules after yours
+// and the project's, and their leaderboards. A rule or a leaderboard of
+// yours with the same name wins, and so does the first pack by name.
+func (s *Settings) addPacks(paths Paths, e Env) {
+	packs, err := LoadPacks(paths, PacksDir(e.Home, e.getenv))
+	if err != nil {
+		s.Warnings = append(s.Warnings, Problem{File: paths.Lock, Key: "pack", Msg: "the installed packs can't be read: " + err.Error() + "; no pack is used"})
+		return
+	}
+	s.Packs = packs
+	names := map[string]bool{}
+	for _, r := range s.Rules {
+		names[r.Name] = true
+	}
+	for _, p := range packs {
+		if p.Err != "" {
+			s.Warnings = append(s.Warnings, Problem{File: p.Dir, Key: "pack", Msg: fmt.Sprintf("the pack %s brings nothing: %s", p.Name, p.Err)})
+			continue
+		}
+		for _, ru := range p.Contents.Rules {
+			if names[ru.Name] {
+				continue
+			}
+			names[ru.Name] = true
+			s.Rules = append(s.Rules, Rule{RouteRule: ru, Pack: p.Name})
+		}
+		for _, id := range sortedKeys(p.Contents.Bench) {
+			if _, taken := s.BenchCustom[id]; taken {
+				continue
+			}
+			if s.BenchFrom == nil {
+				// The first source a pack brings: BenchCustom is still
+				// config.toml's own map, so copy it before adding to it.
+				own := make(map[string]BenchCustom, len(s.BenchCustom)+len(p.Contents.Bench))
+				for k, v := range s.BenchCustom {
+					own[k] = v
+				}
+				s.BenchCustom, s.BenchFrom = own, map[string]string{}
+			}
+			s.BenchCustom[id] = p.Contents.Bench[id]
+			s.BenchFrom[id] = p.Name
+		}
+	}
 }

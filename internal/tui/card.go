@@ -524,8 +524,11 @@ func (t Theme) WhyLines(c Card, width int) []line {
 		case ru.Removed > 1:
 			did = fmt.Sprintf("removed %d routes", ru.Removed)
 		}
-		if ru.Source == "project" {
+		switch ru.Source {
+		case "project":
 			did += " · this project's"
+		case "pack":
+			did += " · the " + ru.Pack + " pack's"
 		}
 		// A row for the name and rows for what it did, so a long name
 		// never cuts that. What it did and what AFK couldn't tell are

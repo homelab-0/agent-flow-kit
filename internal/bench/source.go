@@ -63,6 +63,9 @@ type Source struct {
 	Measures string `json:"measures,omitempty"`
 	About    string `json:"about,omitempty"`
 	Builtin  bool   `json:"builtin,omitempty"`
+	// Pack names the pack the source came from (afk pack); it is turned
+	// on and off as a built-in one is, with bench.sources.<id>.
+	Pack string `json:"pack,omitempty"`
 	// On is whether config turns the source on (presets have a default).
 	On bool `json:"on"`
 }

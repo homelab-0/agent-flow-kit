@@ -50,6 +50,8 @@ When more than one source scores the same model for the same kind of task, its s
 
 ## Your own sources
 
+A [pack](../guides/packs.md) can bring leaderboards too (https only, without a key). `afk bench source list` marks them with the pack's name, and they are turned on and off like a built-in source.
+
 Any leaderboard published as JSON, YAML or CSV, at an `https://` URL or in a file, can be added:
 
 ```sh

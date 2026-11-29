@@ -179,6 +179,7 @@ afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
+afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
 afk update [--check] [-y]               update afk itself
 afk version
 ```
@@ -315,7 +316,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Your own leaderboard: `afk bench mine` and the Your runs view, from your ratings, races, checks, exit status and route-card picks
 - [x] A monthly plan report: `afk report`, from a history of the usage readings each CLI reported
 - [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
-- [ ] Packs, `afk mcp serve` and an ACP agent
+- [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
+- [ ] Packs with skills, MCP servers and CLI manifests, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 
 ## Project layout

@@ -108,12 +108,27 @@ func benchSourceList(s config.Settings, getenv func(string) string) []bench.Sour
 			src.KeyEnv, src.Key = r.Arg, getenv(r.Arg)
 		}
 		src.About = "Your own leaderboard, from " + sourceWhere(src) + "."
+		if from := s.BenchFrom[id]; from != "" {
+			src.Pack = from
+			src.On = s.BenchSourceOr(id, src.On)
+			src.About = "A leaderboard the pack " + from + " brings, from " + sourceWhere(src) + "."
+		}
 		if src.Measures == "" && src.Score != "" {
 			src.Measures = src.Score + " from " + filepath.Base(sourceWhere(src))
 		}
 		out = append(out, src)
 	}
 	return out
+}
+
+// benchEnabledKey is the config.toml key that turns a source on or off:
+// bench.sources.<id> for a built-in source or a pack's, bench.custom.<id>
+// for one of yours.
+func benchEnabledKey(s bench.Source) string {
+	if s.Builtin || s.Pack != "" {
+		return "bench.sources." + s.ID + ".enabled"
+	}
+	return "bench.custom." + s.ID + ".enabled"
 }
 
 func sourceWhere(s bench.Source) string {
@@ -166,7 +181,10 @@ func benchSourceCmd(argv []string, stdout, stderr io.Writer) int {
 				state = "off"
 			}
 			kind := "built-in"
-			if !s.Builtin {
+			switch {
+			case s.Pack != "":
+				kind = "pack " + s.Pack
+			case !s.Builtin:
 				kind = "yours"
 			}
 			fmt.Fprintf(stdout, "%s  %-20s %-9s %s\n", state, s.ID, kind, strings.Join(s.Tasks, ", "))
@@ -196,10 +214,7 @@ func benchSourceCmd(argv []string, stdout, stderr io.Writer) int {
 		if !ok {
 			return fail("no source %s", argv[0])
 		}
-		key := "bench.sources." + s.ID + ".enabled"
-		if !s.Builtin {
-			key = "bench.custom." + s.ID + ".enabled"
-		}
+		key := benchEnabledKey(s)
 		if _, err := config.SetKey(paths, key, strconv.FormatBool(sub == "on"), false); err != nil {
 			return fail("%s", err)
 		}
@@ -211,6 +226,8 @@ func benchSourceCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		if s, ok := findSource(list, argv[0]); ok && s.Builtin {
 			return fail("%s is built in; turn it off with afk bench source off %s", s.Name, s.ID)
+		} else if ok && s.Pack != "" {
+			return fail("%s comes from the pack %s; turn it off with afk bench source off %s, or afk pack remove %s", s.Name, s.Pack, s.ID, s.Pack)
 		}
 		ok, err := config.RemoveSection(paths, "bench.custom."+argv[0])
 		if err != nil {

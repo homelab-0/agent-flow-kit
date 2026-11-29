@@ -206,9 +206,9 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `autosync` | bool | `true` | the daily background refresh of the [benchmark catalog](benchmark-catalog.md#refreshing-it) |
-| `sources.<name>.enabled` | bool | see meaning | turns a built-in source on or off for `afk bench sync`: `lmarena` (the three LMArena boards), `modelsdev`, `swebench` and `aider` are on by default, `artificialanalysis` is off (it needs your own key). `own` is accepted for later |
+| `sources.<name>.enabled` | bool | see meaning | turns a built-in source on or off for `afk bench sync`: `lmarena` (the three LMArena boards), `modelsdev`, `swebench` and `aider` are on by default, `artificialanalysis` is off (it needs your own key). `own` is accepted for later. It also turns a [pack's](../guides/packs.md) leaderboard on or off, by that leaderboard's id; an id that is neither built in nor an installed pack's is warned about and does nothing |
 | `weights.<task>.<source>` | number | `1` | how much a source counts when its score is [blended](benchmark-catalog.md#blending-several-sources) with others for that kind of task (`coding_complex`, `coding_standard`, `coding_review`, `architecture`, `security`, `webdev`, `research`, `frontier_synthesis`); `0` leaves it out. Not negative |
-| `custom.<id>` | table | | a [leaderboard of your own](benchmark-catalog.md#your-own-sources); `afk bench source add` writes it |
+| `custom.<id>` | table | | a [leaderboard of your own](benchmark-catalog.md#your-own-sources); `afk bench source add` writes it. One of yours wins over a pack's leaderboard with the same id |
 | `override.<model>.<task>` | number | | reserved |
 
 ### `[session]`
@@ -327,7 +327,7 @@ It writes what AFK uses today: when `AFK_LITELLM_BASE_URL` is set, that address 
 
 ## afk.lock
 
-`afk.lock` records what AFK installs and has a hash for, so a setup can be reproduced on another machine and an npm install undone exactly. `afk harness add` and `update` write it today (kind `harness`): `npm:<package>@<version>` with npm's hash, which pins that install, or `script:<url>` with the hash of the vendor's install script that was run. A script installs whatever its vendor serves that day, so that record says what ran and pins nothing, and no command undoes it. What `brew` or `winget` installed isn't recorded: they give no hash. Skills, MCP servers and tools will follow.
+`afk.lock` records what AFK installs and has a hash for, so a setup can be reproduced on another machine and an npm install undone exactly. `afk harness add` and `update` write it today (kind `harness`): `npm:<package>@<version>` with npm's hash, which pins that install, or `script:<url>` with the hash of the vendor's install script that was run. A script installs whatever its vendor serves that day, so that record says what ran and pins nothing, and no command undoes it. What `brew` or `winget` installed isn't recorded: they give no hash. `afk pack` writes kind `pack`: `version` is the branch, tag or commit it follows (empty for the default branch), `source` is `git:<url>@<commit>`, and `integrity` is a SHA-256 of the pack's files outside `.git` ([packs](../guides/packs.md#pinned-and-checked-before-an-update)). Skills, MCP servers and tools will follow.
 
 ```toml
 version = 1
@@ -425,6 +425,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |
 | `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md). Moved to `usage-history.ndjson.1` past 8 MB. Deleting it forgets the history |
+| `~/.local/share/afk/packs/<name>` | each installed [pack](../guides/packs.md), a git checkout (`$XDG_DATA_HOME/afk/packs` when that is set). Removing one by hand makes it bring nothing; `afk pack remove` also takes its line out of `afk.lock` |
 | `~/.local/state/afk/hooks.log` | what each [hook](../guides/hooks.md) printed and how it ended. Moved to `hooks.log.1` past 1 MB |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 

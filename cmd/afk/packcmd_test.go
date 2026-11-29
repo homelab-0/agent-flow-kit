@@ -1,0 +1,161 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+)
+
+func TestPackCommandWords(t *testing.T) {
+	for argv, want := range map[string]bool{
+		"pack":                                  true,
+		"packs":                                 true,
+		"pack list":                             true,
+		"pack --json":                           true,
+		"pack list --json":                      true,
+		"pack show acme":                        true,
+		"pack remove acme":                      true,
+		"pack update":                           true,
+		"pack update acme -y":                   true,
+		"pack add https://github.com/acme/pack": true,
+		"pack add git@github.com:acme/pack.git -y": true,
+		"pack add /srv/acme --ref v1":              true,
+		"pack my bags for the trip":                false,
+		"pack add some sugar to the recipe":        false,
+		"pack show me how packing works":           false,
+		"pack remove the old tests":                false,
+		"pack update the readme please":            false,
+		"pack update readme":                       true,
+		"pack update The README":                   false,
+		"pack add http://insecure.example/p":       false,
+	} {
+		if got := isPackCommand(strings.Fields(argv)); got != want {
+			t.Errorf("%q: %v, want %v", argv, got, want)
+		}
+	}
+}
+
+func packRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "HOME="+dir, "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q", "-b", "main")
+	for n, body := range files {
+		os.WriteFile(filepath.Join(dir, n), []byte(body), 0o644)
+	}
+	run("add", "-A")
+	run("commit", "-q", "-m", "one")
+	return dir
+}
+
+func TestPackAddAsksAndTheConfigTabShowsIt(t *testing.T) {
+	src := packRepo(t, map[string]string{
+		config.PackFile: "name = \"acme\"\ndescription = \"Acme's rules\"\n",
+		"rules.toml":    "[[route.rule]]\nname = \"no free for clients\"\ntask = [\"coding\"]\nnever = [\"free\"]\n",
+		"bench.toml":    "[bench.custom.acme-evals]\nurl = \"https://acme.example/b.json\"\ntasks = [\"coding_complex\"]\n",
+	})
+	c := panelCore(t)
+	s := newPanelSource(c, "")
+	m := s.packManager()
+	ctx := context.Background()
+	var out, errb bytes.Buffer
+
+	// Not a terminal and no -y: it shows what the pack brings, then
+	// changes nothing.
+	if code := packRun(ctx, m, c, []string{"add", src}, &out, &errb, false, nil); code == 0 {
+		t.Fatal("installed without a yes")
+	}
+	for _, want := range []string{"acme", "1 route rule, 1 leaderboard", "no free for clients", "https://acme.example/b.json", "data only"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the summary lacks %q:\n%s", want, out.String())
+		}
+	}
+	if list, _ := m.List(); len(list) != 0 {
+		t.Fatalf("installed: %v", list)
+	}
+	// A no at the prompt changes nothing either.
+	out.Reset()
+	if code := packRun(ctx, m, c, []string{"add", src}, &out, &errb, true, func(string) bool { return false }); code == 0 {
+		t.Fatal("installed after a no")
+	}
+	out.Reset()
+	if code := packRun(ctx, m, c, []string{"add", src}, &out, &errb, true, func(string) bool { return true }); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+
+	v, err := s.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, r := range v.Rows {
+		rows[r[0]] = r[1]
+	}
+	if !strings.Contains(rows["pack.acme"], "1 route rule, 1 leaderboard") {
+		t.Errorf("pack row: %q", rows["pack.acme"])
+	}
+	if e := v.Edit["pack.acme"]; e.Remove != "pack.acme" || e.Action == "" {
+		t.Errorf("pack row edit: %+v", e)
+	}
+	if _, ok := rows["pack rule.acme.no free for clients"]; !ok {
+		t.Errorf("the pack's rule isn't shown: %v", rows)
+	}
+	if _, ok := v.Edit["pack rule.acme.no free for clients"]; ok {
+		t.Error("a pack's rule can be edited as if it were yours")
+	}
+	if _, ok := rows[packNew]; !ok {
+		t.Error("no row to add a pack")
+	}
+
+	// x x removes it.
+	if _, err := s.ConfigRemove(ctx, "pack.acme"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := m.List(); len(list) != 0 {
+		t.Fatalf("still installed: %v", list)
+	}
+
+	// Added from the tab: the fetch waits on a yes that names what was
+	// shown.
+	if _, err := s.ConfigSet(ctx, packNew, src); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Config(ctx)
+	e, ok := v.Edit[packInstall+"acme)"]
+	if !ok || e.Token == "" || !strings.Contains(e.Confirm, "no free for clients") {
+		t.Fatalf("install row: %+v", e)
+	}
+	if _, err := s.ConfigSet(ctx, packInstall+"acme)", "yes"); err == nil {
+		t.Error("a yes that doesn't name the fetch installed it")
+	}
+	if _, err := s.ConfigSet(ctx, packNew, src); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Config(ctx)
+	e = v.Edit[packInstall+"acme)"]
+	if _, err := s.ConfigSet(ctx, packInstall+"acme)", e.Token); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := m.List(); len(list) != 1 {
+		t.Fatalf("not installed from the tab: %v", list)
+	}
+	if msg, err := s.ConfigSet(ctx, "pack.acme", "yes"); err != nil || !strings.Contains(msg, "up to date") {
+		t.Errorf("update check: %q %v", msg, err)
+	}
+}
