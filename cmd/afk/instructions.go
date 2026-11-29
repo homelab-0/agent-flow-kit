@@ -294,9 +294,30 @@ func fileArg(root, cwd, arg string, names []string) string {
 	// named is a path that, as it is written, is one of the names a CLI
 	// reads from the root: .claude/CLAUDE.md stays that name when .claude
 	// is a link to another folder, since that is the name the CLI opens.
+	// The root is found by what the folder is, not by how its path is
+	// spelled: the shell's folder can reach the project through a link
+	// (/var for /private/var on macOS).
 	named := func(abs string) string {
-		for _, base := range []string{root, realRoot} {
-			rel, err := filepath.Rel(base, filepath.Clean(abs))
+		abs = filepath.Clean(abs)
+		at, err := os.Stat(root)
+		if err != nil {
+			return ""
+		}
+		var dirs []string
+		for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
+			dirs = append(dirs, dir)
+			if dir == filepath.Dir(dir) {
+				break
+			}
+		}
+		// From the outermost folder in, so the most of what was written
+		// is kept as the name.
+		for i := len(dirs) - 1; i >= 0; i-- {
+			fi, err := os.Stat(dirs[i])
+			if err != nil || !os.SameFile(fi, at) {
+				continue
+			}
+			rel, err := filepath.Rel(dirs[i], abs)
 			if err != nil {
 				continue
 			}

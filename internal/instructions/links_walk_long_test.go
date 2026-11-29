@@ -13,23 +13,8 @@ import (
 
 // The walk of links_walk_test.go with more steps a project, folder links
 // to the root and to a folder of the same depth, the project reached
-// through a link to it, and the plan matched to the files it may write by
-// where they really are. AFK_LONG_WALK=<seed> walks from another seed and
+// through a link to it. AFK_LONG_WALK=<seed> walks from another seed and
 // AFK_WALK_N=<n> more projects.
-
-func plannedPlaces(root string, plan []Action) map[string]bool {
-	out := map[string]bool{}
-	realRoot, _ := filepath.EvalSymlinks(root)
-	for _, a := range plan {
-		p, err := inProject(root, a.Path)
-		if err != nil {
-			continue
-		}
-		rel, _ := filepath.Rel(realRoot, p)
-		out[rel] = true
-	}
-	return out
-}
 
 func TestLongWalkWithLinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -225,7 +210,7 @@ func longWalk(t *testing.T, seed int64, projects int, linkedRoot bool) {
 					}
 				}
 				for k, v := range now {
-					if snap[k] != v && !plannedPlaces(aroot, plan)[k] {
+					if snap[k] != v && !inPlan(aroot, planned, k) {
 						report("syncunplanned", "SYNC WROTE A PATH NOT IN ITS PLAN: %s\n%s", k, ctx())
 					}
 				}
@@ -324,7 +309,7 @@ func longWalk(t *testing.T, seed int64, projects int, linkedRoot bool) {
 				checkOutside(strings.ToUpper(c[0]))
 				now := treeSnapshot(root)
 				for k, v := range now {
-					if snap[k] != v && !plannedPlaces(aroot, plan)[k] {
+					if snap[k] != v && !inPlan(aroot, planned, k) {
 						report("unplanned", "%s WROTE A PATH NOT IN ITS PLAN: %s\n%s", c[0], k, ctx())
 					}
 				}

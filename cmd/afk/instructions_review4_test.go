@@ -70,10 +70,21 @@ func TestAnExplicitPathThroughALinkedFolderOfTheProject(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("setup: the printed name is refused: %d %s%s", rc, out, errOut)
 	}
-	for _, arg := range []string{"./.claude/CLAUDE.md", filepath.Join(repo, ".claude", "CLAUDE.md")} {
-		rc2, out2, errOut2 := runInstr(t, c, "", false, "adopt", arg, "--dry-run")
-		if rc2 != 0 || out2 != out {
-			t.Errorf("adopt %s: rc %d %s%s\nwhile adopt .claude/CLAUDE.md says:\n%s", arg, rc2, out2, errOut2, out)
+	// The same from a shell that got to the project through a link (on
+	// macOS /var is one to /private/var, and git names the real folder).
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Dir(repo), alias); err != nil {
+		t.Skip(err)
+	}
+	through := filepath.Join(alias, filepath.Base(repo))
+	for _, cwd := range []string{repo, through} {
+		c.Cwd = cwd
+		for _, arg := range []string{"./.claude/CLAUDE.md", filepath.Join(cwd, ".claude", "CLAUDE.md")} {
+			rc2, out2, errOut2 := runInstr(t, c, "", false, "adopt", arg, "--dry-run")
+			// The first line names the project by the folder asked from.
+			if rc2 != 0 || !strings.Contains(out2, ".claude/CLAUDE.md") || strings.Contains(out2+errOut2, "cfg/CLAUDE.md") {
+				t.Errorf("from %s, adopt %s: rc %d %s%s\nwhile adopt .claude/CLAUDE.md says:\n%s", cwd, arg, rc2, out2, errOut2, out)
+			}
 		}
 	}
 }
