@@ -367,6 +367,27 @@ func TestFailoverSetting(t *testing.T) {
 	want(t, "same-pool past another pool", res.Tried, []string{"claude/opus", "claude/sonnet"})
 }
 
+func TestAnEmptyCodexAnswerIsNotItsEventStream(t *testing.T) {
+	// Codex leaves its answer file empty when its last message is empty.
+	// The answer is then empty, not the JSONL events it printed.
+	stream := []byte(`{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"head -1 LICENSE","aggregated_output":"\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":""}}
+{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":1}}
+`)
+	if got, ok := Answer(stream, nil); !ok || got != "" {
+		t.Errorf("empty last message: got %q %v, want an empty answer", got, ok)
+	}
+	// With no answer file, the last message is the answer.
+	stream = []byte(`{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"first"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"pong"}}
+`)
+	if got, ok := Answer(stream, nil); !ok || got != "pong" {
+		t.Errorf("got %q %v, want the last message", got, ok)
+	}
+}
+
 func TestAnswerFromAStreamIsTheResultOnly(t *testing.T) {
 	got, ok := Answer(fixture(t, "claude-stream-ok.jsonl"), nil)
 	if !ok || got != "ok" {

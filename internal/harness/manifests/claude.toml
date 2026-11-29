@@ -33,6 +33,10 @@ env = { CLAUDE_CODE_MAX_RETRIES = "2" }
 
 [modes]
 verified = "2.1.332"
+# answer: no built-in tools (no file reads, shell or web fetch), no MCP
+# servers, no skills or commands, and no settings files, so none of their
+# hooks or plugins. The sign-in still works (checked on 2.1.332).
+answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
 read-only = ["--permission-mode", "plan"]
 # ask is pinned, so a defaultMode in Claude's settings can't loosen it.
 ask = ["--permission-mode", "manual"]
@@ -73,3 +77,38 @@ since = { "AGENTS.md" = "2.1.277", ".claude/AGENTS.md" = "2.1.277" }
 include = "@{path}"
 writes = "CLAUDE.md"
 checked = "docs 2026-11-28"
+
+# How Anthropic says to install it, in its order
+# (code.claude.com/docs/en/setup). The script is the one it recommends
+# and the only install that updates itself. Its apt, dnf and apk
+# repositories need root and are left to you.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://claude.ai/install.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://claude.ai/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+package = "claude-code"
+cask = true
+note = "the cask follows the stable channel, about a week behind"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "winget"
+os = ["windows"]
+package = "Anthropic.ClaudeCode"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"

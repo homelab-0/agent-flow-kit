@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	toml "github.com/pelletier/go-toml/v2"
 
@@ -44,6 +47,136 @@ type Manifest struct {
 	// Instructions is which files in a repository the harness reads as
 	// the project's instructions.
 	Instructions Instructions `toml:"instructions"`
+	// Install are the vendor's own ways to install the harness, in the
+	// order the vendor's documentation gives them.
+	Install []Install `toml:"install"`
+}
+
+// Install is one way a vendor says to install its CLI.
+type Install struct {
+	// Method is script (a script the vendor serves, which AFK downloads
+	// and shows before it is run), npm, brew or winget.
+	Method string `toml:"method"`
+	// OS are the systems the way works on, as Go names them (linux,
+	// darwin, windows). Left out: any.
+	OS []string `toml:"os"`
+	// URL is where a script is served, Shell the program it is run with
+	// (bash, sh or powershell) and Args what is passed to it.
+	URL   string   `toml:"url"`
+	Shell string   `toml:"shell"`
+	Args  []string `toml:"args"`
+	// Package is the package, formula, cask or id. For npm it defaults
+	// to npm_package. Cask says a Homebrew package is a cask.
+	Package string `toml:"package"`
+	Cask    bool   `toml:"cask"`
+	// Note is said beside the plan; Checked is what the entry was
+	// checked against ("docs <date>").
+	Note    string `toml:"note"`
+	Checked string `toml:"checked"`
+}
+
+// InstallMethods are the ways AFK can install a harness.
+var InstallMethods = []string{"script", "npm", "brew", "winget"}
+
+// Tool is the program on PATH the way needs: the script's shell, or the
+// package manager.
+func (i Install) Tool() string {
+	if i.Method == "script" {
+		return i.Shell
+	}
+	return i.Method
+}
+
+// On reports whether the way works on the system.
+func (i Install) On(goos string) bool {
+	return len(i.OS) == 0 || slices.Contains(i.OS, goos)
+}
+
+// Installs are the ways to install the harness, in the vendor's order. A
+// manifest that lists none but names an npm package has that one way.
+func (m Manifest) Installs() []Install {
+	out := make([]Install, 0, len(m.Install)+1)
+	for _, i := range m.Install {
+		if i.Method == "npm" && i.Package == "" {
+			// A file of your own may list the npm way without the
+			// package: it is the manifest's npm_package. With none
+			// there is nothing to install.
+			if i.Package = m.NPMPackage; i.Package == "" {
+				continue
+			}
+		}
+		out = append(out, i)
+	}
+	if len(out) == 0 && m.NPMPackage != "" {
+		out = append(out, Install{Method: "npm", Package: m.NPMPackage})
+	}
+	return out
+}
+
+var (
+	installPkgRE = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@/._+-]*$`)
+	installArgRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
+)
+
+func (m Manifest) validateInstall(path string) error {
+	// npm_package ends up on npm's command line, so it is a package
+	// name and never an option.
+	if m.NPMPackage != "" && !installPkgRE.MatchString(m.NPMPackage) {
+		return fmt.Errorf("%s: npm_package must be a package name", path)
+	}
+	for n, i := range m.Install {
+		at := fmt.Sprintf("%s: install %d", path, n+1)
+		if !slices.Contains(InstallMethods, i.Method) {
+			return fmt.Errorf("%s: method must be one of %s", at, strings.Join(InstallMethods, ", "))
+		}
+		for _, o := range i.OS {
+			if !slices.Contains([]string{"linux", "darwin", "windows"}, o) {
+				return fmt.Errorf("%s: os takes linux, darwin or windows", at)
+			}
+		}
+		switch i.Method {
+		case "script":
+			u, err := url.Parse(i.URL)
+			// The prefix is checked as the download checks it, so an
+			// address taken here is one the download takes.
+			if err != nil || !strings.HasPrefix(i.URL, "https://") || u.Host == "" || u.User != nil {
+				return fmt.Errorf("%s: a script needs an https url", at)
+			}
+			if !slices.Contains([]string{"bash", "sh", "powershell"}, i.Shell) {
+				return fmt.Errorf("%s: shell must be bash, sh or powershell", at)
+			}
+			// What follows the script are words such as a channel or
+			// a version, never an option of the shell's or a path.
+			for _, a := range i.Args {
+				if !installArgRE.MatchString(a) {
+					return fmt.Errorf("%s: args takes plain words such as stable or 2.1.89", at)
+				}
+			}
+			if i.Package != "" || i.Cask {
+				return fmt.Errorf("%s: a script has no package", at)
+			}
+		default:
+			// The npm way may leave the package out: it is npm_package,
+			// which a file of your own gets from the built-in manifest.
+			if !(i.Method == "npm" && i.Package == "") && !installPkgRE.MatchString(i.Package) {
+				return fmt.Errorf("%s: %s needs a package name", at, i.Method)
+			}
+			if i.URL != "" || i.Shell != "" || len(i.Args) > 0 {
+				return fmt.Errorf("%s: url, shell and args are for a script", at)
+			}
+			if i.Cask && i.Method != "brew" {
+				return fmt.Errorf("%s: cask is for brew", at)
+			}
+		}
+		for _, w := range append([]string{i.Note, i.Checked}, i.Args...) {
+			// These are printed beside the plan, so nothing in them
+			// may move the cursor or start a new line.
+			if strings.ContainsFunc(w, unicode.IsControl) {
+				return fmt.Errorf("%s: a value has a newline or a control character", at)
+			}
+		}
+	}
+	return nil
 }
 
 // Instructions is which files at a repository's root a harness reads as
@@ -215,13 +348,23 @@ type Auth struct {
 // is left out; AFK then runs the next stricter mode it can do. Print, when
 // set, replaces the table for one-shot (-p) runs.
 type Modes struct {
-	Verified string     `toml:"verified"` // the CLI version the flags were checked against
-	ReadOnly *[]string  `toml:"read-only"`
-	Ask      *[]string  `toml:"ask"`
-	Edits    *[]string  `toml:"edits"`
-	Auto     *[]string  `toml:"auto"`
-	Yolo     *[]string  `toml:"yolo"`
-	Print    *ModeFlags `toml:"print"`
+	Verified string `toml:"verified"` // the CLI version the flags were checked against
+	// Answer is stricter than read-only: the CLI only answers, with no
+	// tools, no MCP servers, no skills and no hooks, so it can read none
+	// of your files. afk serve runs a key that has no folder this way. A
+	// CLI without it can't take such a call.
+	Answer *[]string `toml:"answer"`
+	// AnswerOnly, when set, is the one version of the CLI its answer
+	// flags hold for: they switch named tools off, so a later version
+	// could bring a new tool they don't name. Another version is refused
+	// answer mode until AFK (or an override) names it.
+	AnswerOnly string     `toml:"answer_only"`
+	ReadOnly   *[]string  `toml:"read-only"`
+	Ask        *[]string  `toml:"ask"`
+	Edits      *[]string  `toml:"edits"`
+	Auto       *[]string  `toml:"auto"`
+	Yolo       *[]string  `toml:"yolo"`
+	Print      *ModeFlags `toml:"print"`
 	// BypassFlags are other spellings of the yolo flag (aliases): given
 	// through --pass, they make the run yolo too.
 	BypassFlags []string `toml:"bypass_flags"`
@@ -254,6 +397,7 @@ type Modes struct {
 
 // ModeFlags is a mode table without the version.
 type ModeFlags struct {
+	Answer   *[]string `toml:"answer"`
 	ReadOnly *[]string `toml:"read-only"`
 	Ask      *[]string `toml:"ask"`
 	Edits    *[]string `toml:"edits"`
@@ -261,8 +405,9 @@ type ModeFlags struct {
 	Yolo     *[]string `toml:"yolo"`
 }
 
-// PermissionModes are AFK's modes, strictest first.
-var PermissionModes = []string{"read-only", "ask", "edits", "auto", "yolo"}
+// PermissionModes are AFK's modes, strictest first. answer is AFK's own,
+// for afk serve; --mode doesn't offer it.
+var PermissionModes = []string{"answer", "read-only", "ask", "edits", "auto", "yolo"}
 
 // ModeRank is a mode's place in PermissionModes, -1 for an unknown mode.
 func ModeRank(m string) int {
@@ -277,6 +422,8 @@ func ModeRank(m string) int {
 func (f ModeFlags) get(mode string) (*[]string, bool) {
 	var p *[]string
 	switch mode {
+	case "answer":
+		p = f.Answer
 	case "read-only":
 		p = f.ReadOnly
 	case "ask":
@@ -295,7 +442,7 @@ func (m Modes) table(print bool) ModeFlags {
 	if print && m.Print != nil {
 		return *m.Print
 	}
-	return ModeFlags{ReadOnly: m.ReadOnly, Ask: m.Ask, Edits: m.Edits, Auto: m.Auto, Yolo: m.Yolo}
+	return ModeFlags{Answer: m.Answer, ReadOnly: m.ReadOnly, Ask: m.Ask, Edits: m.Edits, Auto: m.Auto, Yolo: m.Yolo}
 }
 
 // HasModes reports whether the manifest says how to run the CLI in any
@@ -432,6 +579,13 @@ func (m Manifest) ModeIn(pass []string) string {
 	return ""
 }
 
+// CanAnswer is whether the CLI can run in answer mode: no tools, no MCP
+// servers, no skills and no hooks.
+func (m Manifest) CanAnswer(print bool) bool {
+	_, has := m.Modes.table(print).get("answer")
+	return has
+}
+
 // ModeFlags works out the flags for a requested mode. When the CLI can't
 // do it, the next stricter mode it can do is used (never a looser one):
 // mode is what runs and note says why it differs. ok is false when the CLI
@@ -501,6 +655,9 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 func (m Manifest) validate(path string) error {
 	if m.Name == "" {
 		return fmt.Errorf("%s: name is required", path)
+	}
+	if err := m.validateInstall(path); err != nil {
+		return err
 	}
 	for _, f := range [][]string{m.Auth.Login, m.Auth.DeviceLogin, m.Auth.Status, m.Auth.Expiry} {
 		if len(f) > 0 && strings.TrimSpace(f[0]) == "" {
@@ -646,6 +803,9 @@ func merge(base, over Manifest) Manifest {
 	set(&base.Vendor, over.Vendor)
 	list(&base.Bins, over.Bins)
 	set(&base.NPMPackage, over.NPMPackage)
+	if len(over.Install) > 0 {
+		base.Install = over.Install
+	}
 	list(&base.Efforts, over.Efforts)
 	set(&base.EffortFlag, over.EffortFlag)
 	set(&base.SelfUpdate, over.SelfUpdate)
@@ -695,6 +855,7 @@ func merge(base, over Manifest) Manifest {
 	}
 	o := over.Modes
 	set(&base.Modes.Verified, o.Verified)
+	set(&base.Modes.AnswerOnly, o.AnswerOnly)
 	list(&base.Modes.BypassFlags, o.BypassFlags)
 	list(&base.Modes.DirFlags, o.DirFlags)
 	list(&base.Modes.UserConfig, o.UserConfig)
@@ -703,7 +864,7 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Modes.ConfigFlags, o.ConfigFlags)
 	list(&base.Modes.ConfigKeys, o.ConfigKeys)
 	for _, p := range []struct{ dst, src **[]string }{
-		{&base.Modes.ReadOnly, &o.ReadOnly}, {&base.Modes.Ask, &o.Ask}, {&base.Modes.Edits, &o.Edits},
+		{&base.Modes.Answer, &o.Answer}, {&base.Modes.ReadOnly, &o.ReadOnly}, {&base.Modes.Ask, &o.Ask}, {&base.Modes.Edits, &o.Edits},
 		{&base.Modes.Auto, &o.Auto}, {&base.Modes.Yolo, &o.Yolo},
 	} {
 		if *p.src != nil {
@@ -715,7 +876,7 @@ func merge(base, over Manifest) Manifest {
 		// built-in table is left as it is.
 		t := base.Modes.table(true)
 		for _, p := range []struct{ dst, src **[]string }{
-			{&t.ReadOnly, &o.Print.ReadOnly}, {&t.Ask, &o.Print.Ask}, {&t.Edits, &o.Print.Edits},
+			{&t.Answer, &o.Print.Answer}, {&t.ReadOnly, &o.Print.ReadOnly}, {&t.Ask, &o.Print.Ask}, {&t.Edits, &o.Print.Edits},
 			{&t.Auto, &o.Print.Auto}, {&t.Yolo, &o.Print.Yolo},
 		} {
 			if *p.src != nil {

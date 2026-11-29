@@ -242,6 +242,8 @@ Discovery reports each CLI's version, how it was installed (mise, npm, bun, pnpm
 
 Where a CLI reports them, AFK also reads the plan it is on and the models that plan can use. A CLI that listed its models is routed only to those, whatever the benchmark catalog says. AFK keeps each answer for five minutes; `afk harness scan` asks every installed CLI again and prints what each said, and `discovery.auto = false` stops AFK asking by itself.
 
+A CLI that isn't installed can be installed from AFK, the way its vendor says to. `afk harness add <name>` takes the first of the vendor's ways your machine can run (its install script, npm, Homebrew or WinGet), shows the command and asks before anything runs. A vendor's install script is downloaded and kept for you to read first, and is never piped into a shell. `--method` picks another way, and `i` on the Harnesses tab does the same. See [how a CLI is installed](docs/guides/harnesses.md#how-a-cli-is-installed).
+
 Each CLI is described by one manifest in [`internal/harness/manifests/`](internal/harness/manifests/), and a file of your own can override a field when a CLI's release changes a flag. See [adding support for a CLI](docs/guides/harnesses.md#adding-support-for-a-cli).
 
 ### One set of project instructions
@@ -278,6 +280,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] `afk config`: one config file, managed from the CLI
 - [x] Harness manifests and permission modes: five modes mapped per CLI, `afk trust` for yolo
 - [x] `afk harness login/add/update/remove/doctor`, with installs recorded in `afk.lock`
+- [x] `afk harness add` installs a CLI the way its vendor says to (install script, npm, Homebrew or WinGet), for people who don't use npm or mise
 - [ ] One-shot runs (`-p`) in `auto` in their own git worktree
 - [ ] AI gateways: LiteLLM, OpenRouter and any OpenAI- or Anthropic-compatible endpoint, with keys held as references (env var, OS keychain, 1Password)
 - [x] MCP servers and skills: define them once in AFK and sync them into every installed CLI's own config

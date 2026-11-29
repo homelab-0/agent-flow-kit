@@ -48,10 +48,12 @@ client calls afk serve with one of these keys.
   afk keys revoke <name>      stop the key working, keep its record
   afk keys rm <name>          delete the key
 
-What a call may do. By default a call can only answer: its run is
-read-only, in a new empty folder that is deleted afterwards, so it sees
-and changes none of your files. --dir and --mode let one key's calls do
-agent work in one folder instead.
+What a call may do. By default a call can only answer: the CLI runs in
+a new empty folder that is deleted afterwards, with its tools, MCP
+servers, skills and hooks switched off, so it can't read or change any
+of your files. Only Claude Code and Codex can be run that way; a key
+with no folder can't reach the others. --dir and --mode let one key's
+calls do agent work in one folder instead.
 
 Limits. A new router key starts at 10 a minute, 500 a day and 2 at once;
 a harness key at 6, 200 and 1. A call over a limit gets HTTP 429, so a
@@ -259,6 +261,10 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stderr, "This key won't answer yet: your CLIs' own sign-ins are switched off for afk serve.")
 				fmt.Fprintln(stderr, "Turn them on with: afk config set serve.plan_runs true")
 			}
+			if man, ok := harness.ManifestFor(f.harness); ok && dir == "" && !man.CanAnswer(true) {
+				fmt.Fprintf(stderr, "This key won't answer as it is: %s can't be run with its tools switched off, which a key with no folder needs.\n", display)
+				fmt.Fprintf(stderr, "Give it a folder: afk keys set %s --dir <folder>\n", n)
+			}
 			fmt.Fprintln(stderr)
 		}
 		return printNewKey(stdout, stderr, k, token, f.json, "made")
@@ -426,6 +432,10 @@ func keyDoc(k apikey.Key) map[string]any {
 	doc := map[string]any{
 		"name": k.Name, "id": k.ID, "kind": k.Kind, "active": k.Active(), "created": k.Created,
 		"limits": k.Limits, "mode": k.RunMode(),
+	}
+	if k.Dir == "" {
+		// A key with no folder runs in answer mode, whatever it says.
+		doc["mode"] = "answer"
 	}
 	if k.Harness != "" {
 		doc["harness"] = k.Harness

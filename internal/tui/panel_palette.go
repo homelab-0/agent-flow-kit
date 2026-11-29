@@ -37,6 +37,11 @@ func (p *Panel) palItems() []palItem {
 			}
 		}
 		for _, r := range h.Rows {
+			if !r.Installed && r.Install != "" {
+				out = append(out, palItem{label: "Install " + r.Name, desc: r.Install, tab: noTab, argv: []string{"harness", "add", r.Name}})
+			}
+		}
+		for _, r := range h.Rows {
 			if r.Installed {
 				out = append(out, palItem{label: "Sign in to " + r.Name, desc: "its own sign-in, in this terminal", tab: noTab, argv: []string{"harness", "login", r.Name}})
 			}

@@ -157,6 +157,13 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
 			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
 		}
+		if a, ok := harness.Lookup(h.Name); ok && !h.Installed {
+			env := s.c.Harness
+			if env.OS == "" {
+				env = harness.HostEnv()
+			}
+			row.Install = installHint(hops{env: env, look: lookOn(env)}, a)
+		}
 		if settings.Disabled[h.Name] {
 			row.Routes = "off"
 		} else {
@@ -647,10 +654,13 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		if r.Probe.LocalGPU != "" {
 			where += " · " + r.Probe.LocalGPU
 		}
-		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, State: le.State, Where: where, Models: le.Models})
+		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, State: le.State, Where: where, Models: le.Models, Embedding: le.Embedding})
 	}
 	for _, le := range r.Probe.LocalNoAPI {
-		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, Where: "this PC", Models: le.Models, NoAPI: true})
+		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, Where: "this PC", Models: le.Models, NoAPI: true, Embedding: le.Embedding})
+	}
+	for _, le := range r.Probe.LocalEmbed {
+		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, State: le.State, Where: "this PC", Embedding: le.Embedding, EmbedOnly: true})
 	}
 	for _, rec := range recs {
 		row := tui.RunRow{ID: rec.ID, Where: rec.Where, CLI: rec.Route.Harness, Model: rec.Route.Model, Effort: rec.Route.Effort, Exit: rec.Exit,

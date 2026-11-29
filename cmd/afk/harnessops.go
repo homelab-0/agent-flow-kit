@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,10 +34,13 @@ const harnessOpsHelp = `
                                             exit code only) and its mode flags
   afk harness login <name> [--device]       run the CLI's own sign-in in this
                                             terminal, then check it worked
-  afk harness add <name> [--version V] [-y] [--dry-run] [--json]
-                                            install it with the vendor's npm
-                                            package, pinned, and record it in
-                                            afk.lock
+  afk harness add <name> [--method M] [--version V] [-y] [--dry-run] [--json]
+                                            install it the way its vendor says
+                                            to: the first of the vendor's ways
+                                            this machine can run (its install
+                                            script, npm, brew or winget).
+                                            --method picks one; --version pins
+                                            an npm install
   afk harness update <name> [-y] [--dry-run] [--json]
                                             update it the way it was installed
   afk harness update --all [-y] [--dry-run] [--json]
@@ -46,7 +50,9 @@ const harnessOpsHelp = `
                                             remove a CLI that AFK installed
 
 add, update and remove show the command first and ask once; -y skips the
-question. AFK never sees a password or token: a CLI's sign-in is its own.
+question. A vendor's install script is downloaded and kept for you to read
+before it is run, and -y runs one only with --method script. AFK never
+sees a password or token: a CLI's sign-in is its own.
 `
 
 // hops is how the harness commands reach the machine. Tests replace it.
@@ -65,6 +71,10 @@ type hops struct {
 	// a program on PATH.
 	releases selfupdate.Source
 	look     func(name string) (string, error)
+	// fetch downloads an install script, and scripts is the folder it
+	// is kept in.
+	fetch   func(ctx context.Context, url string) (body []byte, final string, err error)
+	scripts string
 }
 
 func hostOps() hops {
@@ -106,17 +116,19 @@ func hostOps() hops {
 			ans = strings.ToLower(strings.TrimSpace(ans))
 			return ans == "y" || ans == "yes"
 		},
-		isTTY: tty,
-		lock:  config.PathsFor(home, os.Getenv).Lock,
-		now:   time.Now,
-		look:  exec.LookPath,
+		isTTY:   tty,
+		lock:    config.PathsFor(home, os.Getenv).Lock,
+		now:     time.Now,
+		look:    exec.LookPath,
+		fetch:   fetchScript,
+		scripts: filepath.Join(stateDir(home), "install"),
 	}
 }
 
 type hflags struct {
 	json, yes, dryRun, device bool
 	all                       bool
-	version                   string
+	version, method           string
 	args                      []string
 }
 
@@ -142,6 +154,14 @@ func parseHFlags(argv []string) (hflags, error) {
 			i++
 		case strings.HasPrefix(a, "--version="):
 			f.version = strings.TrimPrefix(a, "--version=")
+		case a == "--method":
+			if i+1 >= len(argv) {
+				return f, errors.New("--method needs one of " + strings.Join(harness.InstallMethods, ", "))
+			}
+			f.method = argv[i+1]
+			i++
+		case strings.HasPrefix(a, "--method="):
+			f.method = strings.TrimPrefix(a, "--method=")
 		case strings.HasPrefix(a, "-"):
 			return f, fmt.Errorf("unknown option %s", a)
 		default:
@@ -191,19 +211,32 @@ func harnessOp(o hops, verb string, argv []string, stdout, stderr io.Writer) int
 		var p *plan
 		switch verb {
 		case "add":
-			p, err = planAdd(ctx, o, a, in, f.version)
+			p, err = planAdd(ctx, o, a, in, f)
 		case "update":
-			p, err = planUpdate(ctx, o, a, in)
+			if f.method != "" && f.method != "script" {
+				return fail(2, "--method picks how add installs; update takes only --method script, which with -y agrees to running a vendor's script again")
+			}
+			p, err = planUpdate(ctx, o, a, in, f, false)
 		default:
 			p, err = planRemove(o, a, in)
 		}
 		if err != nil {
+			var ue usageError
+			if errors.As(err, &ue) {
+				return fail(2, "%v", err)
+			}
 			return fail(1, "%v", err)
 		}
 		return carryOut(ctx, o, p, f, stdout, stderr)
 	}
 	return fail(2, "unknown command (see afk harness --help)")
 }
+
+// usageError is a command used the wrong way (exit code 2), not a
+// failure to carry it out.
+type usageError struct{ error }
+
+func (e usageError) Unwrap() error { return e.error }
 
 // plan is a change to the machine, shown before it is made.
 type plan struct {
@@ -213,12 +246,29 @@ type plan struct {
 	Version   string   `json:"version,omitempty"`
 	Source    string   `json:"source,omitempty"`
 	Integrity string   `json:"integrity,omitempty"`
+	// Method is how an add installs (script, npm, brew, winget), Script
+	// the vendor's script when that is the way, and Others the other
+	// methods this machine could use (--method).
+	Method string      `json:"method,omitempty"`
+	Script *scriptInfo `json:"script,omitempty"`
+	Others []string    `json:"other_methods,omitempty"`
 	// Scripts are the package's install scripts, which run on install.
 	Scripts []string `json:"install_scripts,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
-	// lock is what happens to afk.lock afterwards.
-	record *config.Install
-	drop   bool
+	// Missing says so when an install finished and AFK can't find the
+	// CLI afterwards.
+	Missing string `json:"missing,omitempty"`
+	// record is what afk.lock gets afterwards, and drop takes the entry
+	// out. attached runs the command in this terminal, so that an
+	// installer can ask for what it needs.
+	// forget takes out a record an install that isn't recorded
+	// replaces, and refresh brings a kept record's version up to the
+	// CLI's own after an update that afk.lock has no hash for.
+	record   *lockRecord
+	drop     bool
+	forget   bool
+	refresh  string
+	attached bool
 }
 
 // npmDir is where npm runs: an empty directory of AFK's own under your
@@ -226,15 +276,20 @@ type plan struct {
 // directory it runs in, and a repository's .npmrc can name another
 // registry; your own ~/.npmrc still applies.
 func npmDir(home string) string {
-	state := os.Getenv("AFK_STATE_DIR")
-	if state == "" {
-		state = filepath.Join(home, ".local", "state", "agent-flow-kit")
-	}
-	d := filepath.Join(state, "npm")
+	d := filepath.Join(stateDir(home), "npm")
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		return home
 	}
 	return d
+}
+
+// stateDir is AFK's state folder for what it installs: AFK_STATE_DIR, or
+// one under your home. It is not made here.
+func stateDir(home string) string {
+	if state := os.Getenv("AFK_STATE_DIR"); state != "" {
+		return state
+	}
+	return filepath.Join(home, ".local", "state", "agent-flow-kit")
 }
 
 // npmInfo is what npm says about one version of a package.
@@ -371,21 +426,68 @@ func firstLines(b []byte, n int) string {
 	return strings.Join(lines, " ")
 }
 
-func planAdd(ctx context.Context, o hops, a harness.Adapter, in harness.Info, want string) (*plan, error) {
+// planAdd plans installing a CLI the way its vendor says to: the first
+// of the vendor's ways that this machine can run, or the one asked for.
+func planAdd(ctx context.Context, o hops, a harness.Adapter, in harness.Info, f hflags) (*plan, error) {
 	if in.Installed {
 		return nil, fmt.Errorf("%s is already installed (%s); use afk harness update %s", a.Name, in.ResolvedPath, a.Name)
 	}
-	if a.NPMPackage == "" {
-		return nil, fmt.Errorf("%s isn't installed from npm; install it the way its vendor describes, and AFK will find it", a.Name)
+	if f.method != "" && !slices.Contains(harness.InstallMethods, f.method) {
+		return nil, usageError{fmt.Errorf("--method takes one of %s", strings.Join(harness.InstallMethods, ", "))}
 	}
-	return npmPlan(ctx, o, "add", a, want, "")
+	w, others, err := chooseInstall(o, a, f.method)
+	if err != nil {
+		return nil, err
+	}
+	if f.version != "" && w.Method != "npm" {
+		hint := ""
+		if slices.Contains(others, "npm") {
+			hint = "; add --method npm"
+		}
+		return nil, usageError{fmt.Errorf("--version pins an npm install, and %s would be installed with %s%s", a.Name, wayText(w), hint)}
+	}
+	// A script that was not asked for by name is never run unasked: -y
+	// agrees to a command, not to a program nobody has looked at.
+	if w.Method == "script" && f.yes && !f.dryRun && f.method != "script" {
+		hint := ""
+		if len(others) > 0 {
+			hint = ", or --method " + strings.Join(others, " or --method ") + " for another way"
+		}
+		return nil, usageError{fmt.Errorf("%s's vendor installs it with a script (%s), and -y doesn't run a downloaded script unless you name it: add --method script%s", a.Name, w.URL, hint)}
+	}
+	var p *plan
+	switch w.Method {
+	case "npm":
+		p, err = npmPlan(ctx, o, "add", a, w.Package, f.version, "")
+	case "script":
+		p, err = scriptPlan(ctx, o, a, w)
+	default:
+		// forget: an older record of this CLI (an npm install since
+		// removed by hand) would have update and remove act on npm.
+		p = &plan{Verb: "add", Harness: a.Name, Command: wayCommand(w), attached: true, forget: true,
+			Notes: []string{w.Method + " gives AFK no hash of what it installs, so afk.lock doesn't list it; " + w.Method + " removes and updates it"}}
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.Method, p.Others = w.Method, others
+	if w.Note != "" {
+		p.Notes = append(p.Notes, w.Note)
+	}
+	if len(others) > 0 {
+		p.Notes = append(p.Notes, "other ways here: --method "+strings.Join(others, ", --method "))
+	}
+	return p, nil
 }
 
 // npmPlan plans an npm install of a's package. want is a version, or ""
 // or "latest" for the newest release that has been out for the cooldown;
 // have is the version installed now, which an update never goes below.
-func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, want, have string) (*plan, error) {
-	in, err := npmVersion(ctx, o, a.NPMPackage, want)
+func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, pkg, want, have string) (*plan, error) {
+	if pkg == "" {
+		pkg = a.NPMPackage
+	}
+	in, err := npmVersion(ctx, o, pkg, want)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +513,7 @@ func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, want, 
 					return nil, fmt.Errorf("%s is on %s and nothing newer is ready: %s", a.Name, have, skip)
 				}
 			}
-			if in, err = npmVersion(ctx, o, a.NPMPackage, older); err != nil {
+			if in, err = npmVersion(ctx, o, pkg, older); err != nil {
 				return nil, err
 			}
 			notes = append(notes, skip)
@@ -427,29 +529,33 @@ func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, want, 
 			return nil, fmt.Errorf("%s is on %s, which is newer than the %s npm offers; nothing to update", a.Name, have, ver)
 		}
 	}
-	src := "npm:" + a.NPMPackage + "@" + ver
+	src := "npm:" + pkg + "@" + ver
 	// A published version's contents never change. If the registry now
 	// gives another hash for the version afk.lock recorded, something
 	// replaced it.
 	if lock, err := config.ReadLock(o.lock); err == nil {
 		if e := lockEntry(lock, a.Name); e != nil && e.Source == src && e.Integrity != "" && integ != "" && e.Integrity != integ {
-			return nil, fmt.Errorf("the registry's %s@%s is not the one AFK installed: afk.lock recorded %s and npm now says %s. A published version shouldn't change, so nothing was installed; check your npm registry setting (npm config get registry) and the package's page", a.NPMPackage, ver, e.Integrity, integ)
+			return nil, fmt.Errorf("the registry's %s@%s is not the one AFK installed: afk.lock recorded %s and npm now says %s. A published version shouldn't change, so nothing was installed; check your npm registry setting (npm config get registry) and the package's page", pkg, ver, e.Integrity, integ)
 		}
 	}
-	p := &plan{Verb: verb, Harness: a.Name, Command: []string{"npm", "install", "-g", a.NPMPackage + "@" + ver},
+	p := &plan{Verb: verb, Harness: a.Name, Command: []string{"npm", "install", "-g", pkg + "@" + ver},
 		Version: ver, Source: src, Integrity: integ, Scripts: in.Scripts, Notes: notes}
 	if latest {
 		p.Notes = append(p.Notes, "latest is "+ver+"; that exact version is installed and recorded")
 	}
 	if integ == "" {
 		p.Notes = append(p.Notes, "npm gave no integrity hash, so it can't be recorded in afk.lock")
+		// An add takes out an older record (a script install), which
+		// would have update and remove act on the wrong way. An update
+		// keeps AFK's own npm record, so it still owns the install.
+		p.forget = verb == "add"
 	} else {
-		p.record = &config.Install{Name: a.Name, Kind: "harness", Version: ver, Source: src, Integrity: integ, Harnesses: []string{a.Name}}
+		p.record = &lockRecord{Version: ver, Source: src, Integrity: integ}
 	}
 	return p, nil
 }
 
-func planUpdate(ctx context.Context, o hops, a harness.Adapter, in harness.Info) (*plan, error) {
+func planUpdate(ctx context.Context, o hops, a harness.Adapter, in harness.Info, f hflags, all bool) (*plan, error) {
 	if !in.Installed {
 		return nil, fmt.Errorf("%s isn't installed; use afk harness add %s", a.Name, a.Name)
 	}
@@ -457,18 +563,75 @@ func planUpdate(ctx context.Context, o hops, a harness.Adapter, in harness.Info)
 	if err != nil {
 		return nil, err
 	}
-	ours := lockEntry(lock, a.Name) != nil
-	if ours || (in.InstallMethod == "npm" && a.NPMPackage != "") {
-		return npmPlan(ctx, o, "update", a, "latest", in.Version)
+	// What AFK installed from npm is updated from npm, as the package
+	// it was installed as. Anything else is updated the way it is
+	// installed now.
+	e := lockEntry(lock, a.Name)
+	if e != nil && npmPackageOf(e.Source) != "" {
+		return npmPlan(ctx, o, "update", a, npmPackageOf(e.Source), "latest", in.Version)
 	}
-	if len(in.UpdateCommand) == 0 {
-		return nil, fmt.Errorf("AFK doesn't know how %s was installed here (%s); update it that way", a.Name, in.ResolvedPath)
+	if in.InstallMethod == "npm" && a.NPMPackage != "" {
+		// The package is the one that is installed: a CLI whose vendor
+		// renamed its package is not moved to the new name by an update.
+		pkg := ""
+		if npmNameRE.MatchString(in.Package) {
+			pkg = in.Package
+		}
+		return npmPlan(ctx, o, "update", a, pkg, "latest", in.Version)
 	}
-	note := "installed with " + in.InstallMethod + ", so it is updated the same way"
-	if in.InstallMethod == "self-managed" {
-		note = "it updates itself"
+	if len(in.UpdateCommand) > 0 {
+		note := "installed with " + in.InstallMethod + ", so it is updated the same way"
+		if in.InstallMethod == "self-managed" {
+			note = "it updates itself"
+		}
+		p := &plan{Verb: "update", Harness: a.Name, Command: in.UpdateCommand, Notes: []string{note}}
+		return p, nil
 	}
-	return &plan{Verb: "update", Harness: a.Name, Command: in.UpdateCommand, Notes: []string{note}}, nil
+	// AFK installed it with the vendor's script and the CLI has no
+	// updater of its own: the vendor's way to update is the script
+	// again, under the same rules as the first time.
+	if e != nil {
+		if kind, url := lockSource(e.Source); kind == "script" {
+			return rerunScript(ctx, o, a, url, f, all)
+		}
+	}
+	return nil, fmt.Errorf("AFK doesn't know how %s was installed here (%s); update it that way", a.Name, in.ResolvedPath)
+}
+
+// npmNameRE is an npm package name as it is read from a path.
+var npmNameRE = regexp.MustCompile(`^(@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// rerunScript plans running the vendor's install script again for a CLI
+// AFK installed with it.
+func rerunScript(ctx context.Context, o hops, a harness.Adapter, url string, f hflags, all bool) (*plan, error) {
+	var w harness.Install
+	found := false
+	for _, x := range a.Manifest.Installs() {
+		// The script AFK ran before, when the vendor still names it;
+		// else the script the vendor names now.
+		if x.Method != "script" || wayBlocked(o, x) != "" || (found && x.URL != url) {
+			continue
+		}
+		w, found = x, true
+		if x.URL == url {
+			break
+		}
+	}
+	switch {
+	case !found:
+		return nil, fmt.Errorf("AFK installed %s with its vendor's script (%s), which it can't run here now; update it the way its vendor describes", a.Name, url)
+	case all:
+		return nil, fmt.Errorf("it is updated by its vendor's install script, which update --all doesn't run; run afk harness update %s", a.Name)
+	case f.yes && !f.dryRun && f.method != "script":
+		return nil, usageError{fmt.Errorf("%s has no update command of its own, so updating it runs its vendor's install script again (%s), and -y doesn't run a downloaded script unless you name it: add --method script", a.Name, w.URL)}
+	}
+	p, err := scriptPlan(ctx, o, a, w)
+	if err != nil {
+		return nil, err
+	}
+	p.Verb, p.Method = "update", "script"
+	p.Notes = append([]string{a.Name + " has no update command of its own; its vendor's install script installs the current release over it"}, p.Notes...)
+	return p, nil
 }
 
 func planRemove(o hops, a harness.Adapter, in harness.Info) (*plan, error) {
@@ -478,10 +641,24 @@ func planRemove(o hops, a harness.Adapter, in harness.Info) (*plan, error) {
 	}
 	e := lockEntry(lock, a.Name)
 	if e == nil {
-		return nil, fmt.Errorf("AFK didn't install %s, so it won't remove it; %s", a.Name, removeHint(in))
+		if !in.Installed {
+			return nil, fmt.Errorf("%s isn't installed, and afk.lock has no record of it", a.Name)
+		}
+		return nil, fmt.Errorf("afk.lock has no record of %s, so AFK won't remove it; %s", a.Name, removeHint(in))
 	}
-	return &plan{Verb: "remove", Harness: a.Name, Command: []string{"npm", "uninstall", "-g", a.NPMPackage},
-		Version: e.Version, Source: e.Source, drop: true}, nil
+	if pkg := npmPackageOf(e.Source); pkg != "" {
+		return &plan{Verb: "remove", Harness: a.Name, Command: []string{"npm", "uninstall", "-g", pkg},
+			Version: e.Version, Source: e.Source, drop: true}, nil
+	}
+	// Installed with the vendor's script. No vendor gives a command that
+	// undoes its script, so AFK runs none. Once the CLI is gone, the
+	// record of installing it goes too.
+	_, url := lockSource(e.Source)
+	if in.Installed {
+		return nil, fmt.Errorf("AFK installed %s with its vendor's script (%s), and the vendor gives no command that removes it; %s. Run this again afterwards and AFK drops its record", a.Name, url, removeHint(in))
+	}
+	return &plan{Verb: "remove", Harness: a.Name, Version: e.Version, Source: e.Source, drop: true,
+		Notes: []string{"AFK doesn't see " + a.Name + " on this machine; this drops AFK's record of installing it"}}, nil
 }
 
 // removeHint says how to remove a CLI that AFK did not install.
@@ -489,7 +666,7 @@ func removeHint(in harness.Info) string {
 	cmd := map[string]string{
 		"npm": "npm uninstall -g ", "bun": "bun remove -g ", "pnpm": "pnpm remove -g ",
 		"mise": "mise uninstall ", "homebrew": "brew uninstall ", "uv": "uv tool uninstall ",
-		"pipx": "pipx uninstall ", "cargo": "cargo uninstall ",
+		"pipx": "pipx uninstall ", "cargo": "cargo uninstall ", "winget": "winget uninstall --exact --id ",
 	}[in.InstallMethod]
 	where := in.ResolvedPath
 	if where == "" {
@@ -497,9 +674,9 @@ func removeHint(in harness.Info) string {
 	}
 	switch {
 	case cmd != "" && in.Package != "":
-		return "it was installed with " + in.InstallMethod + ", so remove it with: " + cmd + in.Package
+		return "it is installed with " + in.InstallMethod + ", so remove it with: " + cmd + in.Package
 	case in.InstallMethod != "" && in.InstallMethod != "self-managed":
-		return "it was installed with " + in.InstallMethod + " (" + where + "); remove it with " + in.InstallMethod
+		return "it is installed with " + in.InstallMethod + " (" + where + "); remove it with " + in.InstallMethod
 	}
 	return "it manages its own install (" + where + "); remove it with the vendor's uninstall steps or by deleting that file"
 }
@@ -516,7 +693,11 @@ func lockEntry(l *config.Lock, name string) *config.Install {
 // carryOut shows the plan, asks once, runs it and records it.
 func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.Writer) int {
 	show := func(w io.Writer) {
-		fmt.Fprintf(w, "afk harness %s %s will run:\n  %s\n", p.Verb, p.Harness, strings.Join(p.Command, " "))
+		if len(p.Command) == 0 {
+			fmt.Fprintf(w, "afk harness %s %s runs nothing:\n", p.Verb, p.Harness)
+		} else {
+			fmt.Fprintf(w, "afk harness %s %s will run:\n  %s\n", p.Verb, p.Harness, strings.Join(p.Command, " "))
+		}
 		for _, s := range p.Scripts {
 			fmt.Fprintf(w, "  the package runs this on install: %s\n", s)
 		}
@@ -544,7 +725,11 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 	}
 	if !f.yes {
 		if !o.isTTY {
-			fmt.Fprintln(stderr, "afk harness: nobody to ask here; run it again with -y to go ahead")
+			hint := "-y"
+			if p.Method == "script" {
+				hint = "-y --method script"
+			}
+			fmt.Fprintln(stderr, "afk harness: nobody to ask here; run it again with "+hint+" to go ahead")
 			return 2
 		}
 		if !o.confirm("Go ahead?") {
@@ -552,22 +737,67 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 			return 1
 		}
 	}
-	out, code, err := o.run(ctx, p.Command)
-	if err != nil || code != 0 {
-		fmt.Fprintf(stderr, "afk harness %s: %s failed (exit %d): %s\n", p.Verb, strings.Join(p.Command, " "), code, strings.TrimSpace(firstLines(out, 6)))
-		return 1
+	// What runs is the script that was shown. A file that changed while
+	// the question was open is not that script.
+	if p.Script != nil {
+		if err := sameScript(p.Script); err != nil {
+			fmt.Fprintf(stderr, "afk harness %s: %v; nothing was run\n", p.Verb, err)
+			return 1
+		}
 	}
-	if p.record != nil || p.drop {
+	switch {
+	case len(p.Command) == 0:
+	case p.attached && o.isTTY && !f.json:
+		// An installer may ask for something (a password for a cask, a
+		// licence), so it gets the terminal.
+		code, err := o.tty(p.Command)
+		if err != nil || code != 0 {
+			fmt.Fprintf(stderr, "afk harness %s: %s failed (exit %d)\n", p.Verb, strings.Join(p.Command, " "), code)
+			return 1
+		}
+	default:
+		out, code, err := o.run(ctx, p.Command)
+		if err != nil || code != 0 {
+			fmt.Fprintf(stderr, "afk harness %s: %s failed (exit %d): %s\n", p.Verb, strings.Join(p.Command, " "), code, strings.TrimSpace(firstLines(out, 6)))
+			return 1
+		}
+	}
+	// What a script, a package manager or the CLI's own updater left is
+	// read from the CLI itself, and said when AFK can't find it. npm's
+	// version is known before it runs.
+	if a, ok := harness.Lookup(p.Harness); ok && p.Verb != "remove" && len(p.Command) > 0 && npmPackageOf(p.Source) == "" {
+		in := harness.Inspect(ctx, o.env, a, harness.Options{})
+		switch {
+		case !in.Installed && p.Verb == "add":
+			p.Missing = "The install finished, but AFK doesn't see " + a.Bins[0] + " yet. An installer often adds a folder to PATH: open a new terminal and run afk harness scan."
+		case !in.Installed:
+		case p.record != nil && p.record.Version == "":
+			p.record.Version = in.Version
+			p.Version = in.Version
+		case p.record == nil:
+			p.refresh = in.Version
+		}
+	}
+	if p.record != nil || p.drop || p.forget || p.refresh != "" {
 		lock, err := config.ReadLock(o.lock)
+		changed := true
 		if err == nil {
-			if p.drop {
-				lock.Remove("harness", p.Harness)
-			} else {
-				r := *p.record
-				r.InstalledAt = o.now().UTC()
-				lock.Put(r)
+			switch e := lockEntry(lock, p.Harness); {
+			case p.drop || p.forget:
+				changed = lock.Remove("harness", p.Harness)
+			case p.record != nil:
+				lock.Put(config.Install{Name: p.Harness, Kind: "harness", Version: p.record.Version, Source: p.record.Source,
+					Integrity: p.record.Integrity, Harnesses: []string{p.Harness}, InstalledAt: o.now().UTC()})
+			case e != nil && npmPackageOf(e.Source) == "" && e.Version != p.refresh:
+				// A script's record follows the CLI: the vendor's own
+				// updater moved it on.
+				e.Version = p.refresh
+			default:
+				changed = false
 			}
-			err = config.WriteLock(o.lock, lock)
+			if changed || p.drop {
+				err = config.WriteLock(o.lock, lock)
+			}
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "afk harness %s: done, but afk.lock wasn't updated: %v\n", p.Verb, err)
@@ -576,6 +806,10 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 	}
 	if f.json {
 		return printHJSON(stdout, stderr, map[string]any{"plan": p, "dry_run": false, "done": true})
+	}
+	if p.Missing != "" {
+		fmt.Fprintln(stdout, p.Missing)
+		return 0
 	}
 	fmt.Fprintf(stdout, "Done.")
 	if a, ok := harness.Lookup(p.Harness); ok && p.Verb == "add" && a.Login != "" {
@@ -757,16 +991,18 @@ func missingFlags(ctx context.Context, o hops, bin string, m harness.Manifest) [
 	help := string(out)
 	seen := map[string]bool{}
 	var missing []string
-	for _, mode := range harness.PermissionModes {
-		flags, _, _, ok := m.ModeFlags(mode, false)
-		if !ok {
-			continue
-		}
-		for _, fl := range flags {
-			if strings.HasPrefix(fl, "--") && !seen[fl] {
-				seen[fl] = true
-				if !strings.Contains(help, fl) {
-					missing = append(missing, fl)
+	for _, print := range []bool{false, true} {
+		for _, mode := range harness.PermissionModes {
+			flags, _, _, ok := m.ModeFlags(mode, print)
+			if !ok {
+				continue
+			}
+			for _, fl := range flags {
+				if strings.HasPrefix(fl, "--") && !seen[fl] {
+					seen[fl] = true
+					if !strings.Contains(help, fl) {
+						missing = append(missing, fl)
+					}
 				}
 			}
 		}
