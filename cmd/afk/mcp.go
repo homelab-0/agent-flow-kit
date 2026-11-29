@@ -201,6 +201,9 @@ func mcpCmd(argv []string, stdout, stderr io.Writer) int {
 	if len(argv) > 0 && argv[0] == "serve" {
 		return mcpServeCmd(argv[1:], stdout, stderr)
 	}
+	if len(argv) > 0 && argv[0] == "tools" {
+		return mcpToolsCmd(argv[1:], os.Stdin, stdout, stderr)
+	}
 	d, err := hostMCP()
 	if err != nil {
 		fmt.Fprintln(stderr, "afk mcp:", err)

@@ -38,6 +38,10 @@ type RouteFlags struct {
 	// Avoid is a CLI the route never uses: afk mcp serve sets it to the
 	// CLI that asked, so a task it hands on never comes back to it.
 	Avoid string
+	// Tools is the MCP config file that offers a caller's tools (afk
+	// serve's tool calls): the route is one whose CLI can take them, and
+	// the run has the CLI's own tools off.
+	Tools string
 }
 
 // PlanError is a route AFK will not start, with its reason.

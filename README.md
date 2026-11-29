@@ -322,7 +322,9 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations
 - [ ] Packs with skills, MCP servers and CLI manifests
-- [ ] Tool calling in `afk serve`, background runs, an account safety report
+- [x] Tool calling in `afk serve`: a caller's own tools offered to Claude Code, and its calls returned in the caller's format
+- [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
+- [ ] Background runs, an account safety report
 
 ## Project layout
 

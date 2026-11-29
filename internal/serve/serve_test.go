@@ -34,6 +34,9 @@ type rig struct {
 	dirs   []string
 	envs   [][]string
 	answer func(argv []string) ([]byte, []byte, int)
+	// answerCtx, when set, stands in for the CLI instead, and sees the
+	// run's context, for a CLI that runs until it is stopped.
+	answerCtx func(ctx context.Context, argv []string) ([]byte, []byte, int)
 	// env is what AFK reads from its environment; a test may add to it
 	// before its first call.
 	env map[string]string
@@ -87,11 +90,14 @@ func newRig(t *testing.T, planRuns bool) *rig {
 			}
 			return harness.Account{}, false
 		},
-		Headless: func(_ context.Context, argv, env []string, dir string) ([]byte, []byte, int) {
+		Headless: func(ctx context.Context, argv, env []string, dir string) ([]byte, []byte, int) {
 			r.mu.Lock()
 			r.ran, r.dirs, r.envs = append(r.ran, argv), append(r.dirs, dir), append(r.envs, env)
-			answer := r.answer
+			answer, answerCtx := r.answer, r.answerCtx
 			r.mu.Unlock()
+			if answerCtx != nil {
+				return answerCtx(ctx, argv)
+			}
 			return answer(argv)
 		},
 	}

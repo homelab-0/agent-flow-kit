@@ -47,10 +47,19 @@ func (anthropic) answer(w http.ResponseWriter, req *request, o Outcome, id strin
 	w.Header().Set("X-AFK-Usage", usageKnown(o.Usage))
 	info := afkInfo(o)
 	info["usage"] = usageKnown(o.Usage)
+	content := []map[string]any{}
+	if o.Text != "" || len(o.ToolCalls) == 0 {
+		content = append(content, map[string]any{"type": "text", "text": o.Text})
+	}
+	stop := "end_turn"
+	for _, c := range o.ToolCalls {
+		stop = "tool_use"
+		content = append(content, map[string]any{"type": "tool_use", "id": "toolu_" + c.ID, "name": c.Name, "input": c.Arguments})
+	}
 	writeJSON(w, 200, map[string]any{
 		"id": "msg_" + id, "type": "message", "role": "assistant", "model": req.Model,
-		"content":     []map[string]any{{"type": "text", "text": o.Text}},
-		"stop_reason": "end_turn", "stop_sequence": nil,
+		"content":     content,
+		"stop_reason": stop, "stop_sequence": nil,
 		"usage": anthropicUsage(o.Usage),
 		"afk":   info,
 	})
@@ -86,8 +95,17 @@ func (st *anthropicStream) done(o Outcome) {
 	info := afkInfo(o)
 	info["usage"] = usageKnown(o.Usage)
 	st.s.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	stop := "end_turn"
+	for i, c := range o.ToolCalls {
+		stop = "tool_use"
+		st.s.event("content_block_start", map[string]any{"type": "content_block_start", "index": i + 1,
+			"content_block": map[string]any{"type": "tool_use", "id": "toolu_" + c.ID, "name": c.Name, "input": map[string]any{}}})
+		st.s.event("content_block_delta", map[string]any{"type": "content_block_delta", "index": i + 1,
+			"delta": map[string]any{"type": "input_json_delta", "partial_json": string(c.Arguments)}})
+		st.s.event("content_block_stop", map[string]any{"type": "content_block_stop", "index": i + 1})
+	}
 	st.s.event("message_delta", map[string]any{"type": "message_delta",
-		"delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil},
+		"delta": map[string]any{"stop_reason": stop, "stop_sequence": nil},
 		"usage": anthropicUsage(o.Usage), "afk": info})
 	st.s.event("message_stop", map[string]any{"type": "message_stop"})
 }

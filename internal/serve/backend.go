@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"encoding/json"
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -27,6 +28,21 @@ import (
 type Model struct {
 	ID    string
 	Owner string
+}
+
+// Tool is one of the caller's own tools, offered to the model.
+type Tool struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Schema is the JSON schema of its arguments.
+	Schema json.RawMessage `json:"input_schema,omitempty"`
+}
+
+// ToolCall is a call the model made to one of the caller's tools.
+type ToolCall struct {
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
 }
 
 // Call is one request to run.
@@ -49,6 +65,10 @@ type Call struct {
 	// Continue, when set, makes the call a follow-up in a conversation
 	// (see core.PrintRequest.Continue).
 	Continue *core.Conversation
+	// Tools are the caller's tools. The CLI runs with its own tools off
+	// and these offered; a call to one ends the run, and comes back in
+	// Outcome.ToolCalls for the caller to answer.
+	Tools []Tool
 }
 
 // Outcome is how a call ended.
@@ -77,6 +97,10 @@ type Outcome struct {
 	// Stopped says the run was stopped before it ended (the caller went
 	// away, or it ran past the timeout).
 	Stopped bool
+	// ToolCalls are the calls the model made to the caller's tools, when
+	// it made any: the answer is then those calls, with Text any words
+	// that came before them.
+	ToolCalls []ToolCall
 
 	// A failure: the HTTP status, the kind of error and what to say.
 	Status     int
@@ -130,6 +154,9 @@ type CoreBackend struct {
 	// serve.plan_runs says: afk mcp serve is you, on this machine, asking
 	// from one of your CLIs.
 	OwnPlans bool
+	// Self is the afk binary, which a call with tools starts as its MCP
+	// server ("" refuses such calls).
+	Self string
 	// LocalEngines, when set, lists the engines on this machine in place
 	// of probing for them (tests).
 	LocalEngines func(context.Context) ([]router.LocalEngine, error)
@@ -285,8 +312,23 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	// empty one for each call, removed afterwards, and runs in answer
 	// mode: no tools, no MCP servers, no skills, so the call can only
 	// answer and reads none of your files, wherever they are.
+	// A call with tools has the CLI's own tools off: it only answers or
+	// calls the caller's, so it runs as a key with no folder does.
+	toolCall := len(call.Tools) > 0
+	var tools *toolFiles
+	if toolCall {
+		if b.Self == "" {
+			return failure(400, KindInvalid, "this afk serve can't offer your tools to a CLI")
+		}
+		t, err := writeToolFiles(b.TempDir, b.Self, call.Tools)
+		if err != nil {
+			return failure(500, KindUpstream, "the tools can't be set up for the run: %v", err)
+		}
+		defer os.RemoveAll(t.dir)
+		tools = t
+	}
 	dir, mode := k.Dir, k.RunMode()
-	if dir == "" {
+	if dir == "" || toolCall {
 		mode = "answer"
 		d, err := os.MkdirTemp(b.TempDir, "afk-serve-")
 		if err != nil {
@@ -374,6 +416,9 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	c.NoTerminal = true
 	c.TrustDir = trustDir
 	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns && !b.OwnPlans, Avoid: call.Avoid}
+	if tools != nil {
+		flags.Tools = tools.config
+	}
 	if k.Kind == apikey.KindHarness {
 		flags.Harness, flags.Model = k.Harness, model
 		flags.NotYourPin = true
@@ -386,13 +431,17 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	var dec *decoder
 	var decFor string
 	var usage *Usage
+	var said strings.Builder // the answer's text so far, for words before a tool call
 	streamed := false
 	shown := false // the caller was shown a tool call or a file change
 	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt, Continue: call.Continue}
-	var named string // the session the running attempt named, from its events
+	var named string    // the session the running attempt named, from its events
+	var at engine.Route // the attempt running, for a run stopped before it says
 	req.Started = func(r engine.Route) {
 		mu.Lock()
-		named = ""
+		named, at = "", r
+		// Words from an attempt that failed aren't this one's.
+		said.Reset()
 		mu.Unlock()
 		if call.Started != nil {
 			call.Started(r)
@@ -424,6 +473,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 			dec, decFor = &decoder{format: format}, at
 		}
 		text := dec.line(line)
+		said.WriteString(text)
 		usage = dec.usage
 		if text != "" && call.Delta != nil {
 			streamed = true
@@ -433,13 +483,48 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	req.Stop = func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return streamed || shown
+		// A model that called one of the caller's tools has answered:
+		// the call goes back to the caller, not to another route.
+		return streamed || shown || (tools != nil && tools.called())
+	}
+	if tools != nil {
+		// Stopped for a call to the caller's tool, and not because the
+		// caller went away or the time ran out: that is an answer.
+		req.Answered = func() bool { return ctx.Err() == nil && tools.called() }
 	}
 
 	started := time.Now()
-	res, err := c.Print(ctx, req, nil)
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	watched := make(chan struct{})
+	if tools != nil {
+		go func() { defer close(watched); tools.watch(runCtx, stopRun) }()
+	} else {
+		close(watched)
+	}
+	res, err := c.Print(runCtx, req, nil)
+	stopRun()
+	<-watched
+	var calls []ToolCall
+	if tools != nil {
+		// Read once the CLI is gone, so the file is final: a call written
+		// as the run was stopped counts too.
+		calls = tools.read()
+	}
 	ended := time.Now()
 	settle()
+	if err == nil && tools != nil && res.OK && tools.called() && (len(calls) == 0 || ctx.Err() != nil) {
+		// Print counted the stop as the answer, but there is no answer to
+		// give: the caller went away or the time ran out as the run was
+		// stopped, or the call written can't be read. The record and
+		// the caller get the failure (run.end has already fired).
+		res.OK, res.Output = false, ""
+		if ctx.Err() != nil {
+			res.Interrupted, res.Exit, res.Error = true, 130, "interrupted"
+		} else {
+			res.Exit, res.Error = 1, "the model called a tool, but AFK couldn't read the call"
+		}
+	}
 	if err != nil {
 		out := printError(err)
 		if branch != "" {
@@ -457,11 +542,14 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	if !session.ValidID(out.Session) {
 		out.Session = named
 	}
+	if out.Route.Harness == "" {
+		out.Route = at
+	}
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit
 		rec := runrec.Record{
-			ID: id, Where: b.where(), Key: k.Name, Route: res.Route.Redacted(), Exit: exit, Session: res.Session, Worktree: branch,
+			ID: id, Where: b.where(), Key: k.Name, Route: out.Route.Redacted(), Exit: exit, Session: out.Session, Worktree: branch,
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}
@@ -472,6 +560,15 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 			unreserve()
 			out.Run = ""
 		}
+	}
+	if len(calls) > 0 && ctx.Err() == nil {
+		mu.Lock()
+		out.OK, out.Text, out.ToolCalls, out.Stopped = true, said.String(), calls, false
+		mu.Unlock()
+		if out.Streamed {
+			out.Text = ""
+		}
+		return out
 	}
 	if res.OK {
 		out.OK, out.Text = true, res.Output
