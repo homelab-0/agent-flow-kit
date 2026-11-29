@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -22,13 +24,14 @@ func afkAncestors() ([]afkAncestor, error) {
 	self, _ := os.Executable()
 	if runtime.GOOS == "linux" {
 		if _, err := os.Stat("/proc/self/stat"); err == nil {
-			return walkUp(procParent, func(pid int) (afkAncestor, bool) {
+			return walkUp(procParent, func(pid int) (afkAncestor, bool, error) {
 				b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 				if err != nil {
-					return 0, false
+					return 0, false, gone(err)
 				}
 				argv := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
-				return classifyArgv(argv, self)
+				a, ok := classifyArgv(argv, self)
+				return a, ok, nil
 			})
 		}
 	}
@@ -36,25 +39,36 @@ func afkAncestors() ([]afkAncestor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return walkUp(func(pid int) (int, bool) {
+	return walkUp(func(pid int) (int, bool, error) {
 		p, ok := procs[pid]
-		return p.ppid, ok
-	}, func(pid int) (afkAncestor, bool) {
-		return classifyAFK(procs[pid].args, self)
+		return p.ppid, ok, nil
+	}, func(pid int) (afkAncestor, bool, error) {
+		a, ok := classifyAFK(procs[pid].args, self)
+		return a, ok, nil
 	})
 }
 
 // walkUp follows the parents from this process's parent up to the top,
-// pid 1 included, and gives what classify says of each.
-func walkUp(parent func(pid int) (int, bool), classify func(pid int) (afkAncestor, bool)) ([]afkAncestor, error) {
+// pid 1 included, and gives what classify says of each. A process that
+// has ended stops the walk; one that can't be read (another user's, or
+// /proc mounted with hidepid) is an error, since what is above it can't
+// be known.
+func walkUp(parent func(pid int) (int, bool, error), classify func(pid int) (afkAncestor, bool, error)) ([]afkAncestor, error) {
 	var found []afkAncestor
 	seen := map[int]bool{}
 	for p := os.Getppid(); p > 0 && !seen[p] && len(seen) < 256; {
 		seen[p] = true
-		if a, ok := classify(p); ok {
+		a, ok, err := classify(p)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			found = append(found, a)
 		}
-		next, ok := parent(p)
+		next, ok, err := parent(p)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			break
 		}
@@ -63,23 +77,35 @@ func walkUp(parent func(pid int) (int, bool), classify func(pid int) (afkAncesto
 	return found, nil
 }
 
+// gone is nil for a process that has ended (its /proc entry is gone), and
+// err otherwise.
+func gone(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
 // procParent is a process's parent, from /proc/<pid>/stat: the field
 // after the command name, which is in parentheses and may hold anything.
-func procParent(pid int) (int, bool) {
+func procParent(pid int) (int, bool, error) {
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
-		return 0, false
+		return 0, false, gone(err)
 	}
 	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
-		return 0, false
+		return 0, false, errors.New("unreadable /proc stat")
 	}
 	f := strings.Fields(string(b[i+1:]))
 	if len(f) < 2 {
-		return 0, false
+		return 0, false, errors.New("unreadable /proc stat")
 	}
 	pp, err := strconv.Atoi(f[1])
-	return pp, err == nil
+	if err != nil {
+		return 0, false, errors.New("unreadable /proc stat")
+	}
+	return pp, true, nil
 }
 
 type psProc struct {

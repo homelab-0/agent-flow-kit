@@ -58,6 +58,9 @@ type Outcome struct {
 	// Branch is where the call's changes wait, when it ran in a worktree
 	// of its own and changed something.
 	Branch string
+	// Launched says a CLI was started for the call, whether or not it
+	// answered.
+	Launched bool
 
 	// A failure: the HTTP status, the kind of error and what to say.
 	Status     int
@@ -405,7 +408,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		return out
 	}
 	mu.Lock()
-	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id, Branch: branch}
+	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id, Branch: branch, Launched: res.Launched}
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit

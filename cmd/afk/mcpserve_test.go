@@ -71,6 +71,9 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 			r.mu.Lock()
 			r.ran, r.envs = append(r.ran, argv), append(r.envs, env)
 			r.mu.Unlock()
+			if strings.Contains(strings.Join(argv, " "), "PLEASE-FAIL") {
+				return nil, []byte("something broke"), 1
+			}
 			switch filepath.Base(argv[0]) {
 			case "codex":
 				return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
@@ -308,22 +311,31 @@ func TestNestedRunSeenFromAnAncestor(t *testing.T) {
 }
 
 func TestClassifyAFK(t *testing.T) {
+	// Paths with spaces are taken only when the file is there, so the
+	// ones in the table are made: D stands for a temporary folder.
+	d := t.TempDir()
+	for _, f := range []string{"bin/afk", "Application Support/afk/bin/afk", "john smith/bin/afk", "lib/afk/bin/afk", "src/afk"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(d, f)), 0o755)
+		os.WriteFile(filepath.Join(d, f), nil, 0o755)
+	}
 	for args, want := range map[string]afkAncestor{
-		"/home/j/.local/bin/afk serve --listen 127.0.0.1:8484":                    ancestorServe,
-		"node /usr/lib/node_modules/@homelab0/afk/bin/afk mcp serve --from codex": ancestorMCPServe,
+		"D/bin/afk serve --listen 127.0.0.1:8484":       ancestorServe,
+		"node D/lib/afk/bin/afk mcp serve --from codex": ancestorMCPServe,
 		"afk mcp serve":         ancestorMCPServe,
 		"afk":                   0,
 		"afk -p serve the soup": 0,
 		"afk mcp sync":          0,
 		"claude -p afk serve":   0,
 		"/usr/bin/zsh":          0,
-		"/Users/j/Library/Application Support/afk/bin/afk serve --listen x": ancestorServe,
-		"/home/john smith/.local/bin/afk mcp serve":                         ancestorMCPServe,
-		"node /home/john smith/lib/afk/bin/afk mcp serve":                   ancestorMCPServe,
-		"codex exec -p /tmp/afk serve":                                      0,
-		"sh -c afk serve":                                                   0,
+		"D/Application Support/afk/bin/afk serve --listen x": ancestorServe,
+		"D/john smith/bin/afk mcp serve":                     ancestorMCPServe,
+		"node D/john smith/bin/afk mcp serve":                ancestorMCPServe,
+		"codex exec -p /tmp/afk serve":                       0,
+		"sh -c afk serve":                                    0,
+		"/usr/bin/python3 D/src/afk serve":                   0,
+		"/usr/local/bin/codex exec D/nowhere/afk serve":      0,
 	} {
-		got, _ := classifyAFK(args, "")
+		got, _ := classifyAFK(strings.ReplaceAll(args, "D/", d+"/"), "")
 		if got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
 		}
@@ -415,5 +427,25 @@ func TestMCPServeACallThatNeverRanGivesItsLimitBack(t *testing.T) {
 	}
 	if text, isErr := r.tool("run", map[string]any{"prompt": "x"}); isErr {
 		t.Errorf("the refused call used the limit: %s", text)
+	}
+}
+
+// A run that reached a CLI counts, even when the CLI failed.
+func TestMCPServeAFailedRunStillCounts(t *testing.T) {
+	r := newMCPRig(t, "claude-code", mcpServeFlags{mode: "read-only", dir: t.TempDir(), limits: apikey.Limits{PerMinute: 1}})
+	if _, isErr := r.tool("run", map[string]any{"prompt": "PLEASE-FAIL", "cli": "grok"}); !isErr {
+		t.Fatal("the failing run answered")
+	}
+	if text, isErr := r.tool("run", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "a minute") {
+		t.Errorf("a failed run gave its limit back: %v %s", isErr, text)
+	}
+}
+
+func TestMCPServeConcurrentLimitWording(t *testing.T) {
+	s := &mcpServer{limiter: &apikey.Limiter{}, key: apikey.Key{Name: "x", Limits: apikey.Limits{Concurrent: 1}}}
+	rel, _ := s.begin()
+	defer rel(false)
+	if _, why := s.begin(); strings.Contains(why, "key") || !strings.Contains(why, "1 run going") {
+		t.Errorf("%q", why)
 	}
 }

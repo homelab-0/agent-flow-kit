@@ -393,13 +393,21 @@ func (s *mcpServer) usage(ctx context.Context, _ mcpserve.CallInfo, _ json.RawMe
 
 // begin is the start of a run: refused inside a run AFK started, and
 // counted against the limits.
-func (s *mcpServer) begin() (func(), string) {
+func (s *mcpServer) begin() (func(refund bool), string) {
 	if s.guard.kind != guardNone {
 		return nil, s.guard.why
 	}
-	release, denied := s.limiter.Acquire(s.key)
+	release, denied := s.limiter.AcquireRefundable(s.key)
 	if denied != nil {
-		msg := strings.Replace(denied.Error(), "this key's", "afk mcp serve's", 1)
+		var msg string
+		switch denied.Limit {
+		case "per_minute":
+			msg = fmt.Sprintf("afk mcp serve's limit of %d runs a minute is used up", denied.Max)
+		case "per_day":
+			msg = fmt.Sprintf("afk mcp serve's limit of %d runs a day is used up", denied.Max)
+		default:
+			msg = fmt.Sprintf("afk mcp serve already has %d %s going, its limit; wait for one to end", denied.Max, plural1(denied.Max, "run", "runs"))
+		}
 		if denied.RetryAfter > 0 && denied.Limit != "concurrent" {
 			msg += fmt.Sprintf("; try again in %s", denied.RetryAfter.Round(time.Second))
 		}
@@ -408,13 +416,16 @@ func (s *mcpServer) begin() (func(), string) {
 	return release, ""
 }
 
-// refund gives back the limit a call took when it never reached a CLI:
-// nothing ran, so nothing counts.
-func (s *mcpServer) refund(o serve.Outcome) {
-	if !o.OK && o.Route.Harness == "" && o.Branch == "" {
-		s.limiter.Unhit(s.key.Name)
+func plural1(n int, one, many string) string {
+	if n == 1 {
+		return one
 	}
+	return many
 }
+
+// ran says a call reached a CLI, so it counts against the limits; one
+// that never did gives its limit back.
+func ran(o serve.Outcome) bool { return o.OK || o.Launched || o.Branch != "" }
 
 func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
 	a, bad := readArgs(raw)
@@ -438,7 +449,8 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 	if why != "" {
 		return why, true
 	}
-	defer release()
+	reached := false
+	defer func() { release(!reached) }()
 	call := serve.Call{Key: s.key, Model: "afk/auto", Prompt: a.Prompt, Avoid: asker}
 	if a.Task != "" {
 		call.Model = "afk/" + a.Task
@@ -453,7 +465,7 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 	}
 	ci.Progress("running")
 	o := s.b.Run(ctx, call)
-	s.refund(o)
+	reached = ran(o)
 	return outcomeText(o, asker, ci.Client), !o.OK
 }
 
@@ -534,7 +546,8 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 	if why != "" {
 		return why, true
 	}
-	defer release()
+	reached := false
+	defer func() { release(!reached) }()
 	k := s.key
 	k.Kind, k.Harness, k.Mode = apikey.KindHarness, pick.Harness, mode
 	if mode == "answer" {
@@ -542,7 +555,7 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 	}
 	ci.Progress("asking " + routeName(pick))
 	o := s.b.Run(ctx, serve.Call{Key: k, Model: pick.Harness + "/" + pick.Model, Prompt: prompt, Avoid: asker, Effort: pick.Effort})
-	s.refund(o)
+	reached = ran(o)
 	return outcomeText(o, asker, ci.Client), !o.OK
 }
 
@@ -632,11 +645,8 @@ const (
 // shell shim), so the word that is afk is looked for in the first two.
 func classifyArgv(argv []string, self string) (afkAncestor, bool) {
 	at := 0
-	if len(argv) > 1 {
-		switch strings.TrimSuffix(filepath.Base(argv[0]), ".exe") {
-		case "node", "nodejs", "bun", "deno", "sh", "bash":
-			at = 1
-		}
+	if len(argv) > 1 && isWrapper(argv[0]) {
+		at = 1
 	}
 	if at >= len(argv) {
 		return 0, false
@@ -668,27 +678,31 @@ func classifyAFK(args string, self string) (afkAncestor, bool) {
 	if self != "" && strings.HasPrefix(args, self+" ") {
 		return subcommand(strings.Fields(args[len(self):]))
 	}
-	loc := afkWord.FindStringIndex(args)
-	if loc == nil {
-		return 0, false
-	}
-	head := strings.TrimRight(args[:loc[1]], " \t")
-	if strings.Contains(head, " -") {
-		// An option before it: afk is some other program's argument.
-		return 0, false
-	}
-	if strings.ContainsAny(head, " \t") {
+	for _, loc := range afkWord.FindAllStringIndex(args, -1) {
+		head := strings.TrimRight(args[:loc[1]], " \t")
+		if !strings.ContainsAny(head, " \t") {
+			return subcommand(strings.Fields(args[loc[1]:]))
+		}
+		// Words before it: one path with spaces, maybe after a wrapper,
+		// is afk only if that file is there. Anything else is some other
+		// program with afk among its arguments.
 		path := head
-		first, after, _ := strings.Cut(head, " ")
-		switch strings.TrimSuffix(filepath.Base(first), ".exe") {
-		case "node", "nodejs", "bun", "deno", "sh", "bash":
+		if first, after, _ := strings.Cut(head, " "); isWrapper(first) {
 			path = strings.TrimLeft(after, " ")
 		}
-		if !strings.HasPrefix(path, "/") {
-			return 0, false
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+			return subcommand(strings.Fields(args[loc[1]:]))
 		}
 	}
-	return subcommand(strings.Fields(args[loc[1]:]))
+	return 0, false
+}
+
+func isWrapper(word string) bool {
+	switch strings.TrimSuffix(filepath.Base(word), ".exe") {
+	case "node", "nodejs", "bun", "deno", "sh", "bash":
+		return true
+	}
+	return false
 }
 
 // afkWord is afk as a word or the end of a path.

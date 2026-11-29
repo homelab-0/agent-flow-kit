@@ -58,7 +58,7 @@ type Server struct {
 	mu     sync.Mutex
 	client string
 	ready  bool
-	calls  map[string]context.CancelFunc
+	calls  map[string]*inflight
 }
 
 type request struct {
@@ -84,7 +84,7 @@ func (s *Server) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	if s.Log == nil {
 		s.Log = func(string, ...any) {}
 	}
-	s.calls = map[string]context.CancelFunc{}
+	s.calls = map[string]*inflight{}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	sc := bufio.NewScanner(in)
@@ -105,6 +105,7 @@ func (s *Server) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 	}()
 	var wg sync.WaitGroup
+	eof := false
 loop:
 	for {
 		select {
@@ -112,6 +113,7 @@ loop:
 			break loop
 		case raw, ok := <-lines:
 			if !ok {
+				eof = true
 				break loop
 			}
 			var m request
@@ -139,8 +141,9 @@ loop:
 			key := string(m.ID)
 			s.mu.Lock()
 			_, busy := s.calls[key]
+			call := &inflight{key: key, cancel: ccancel}
 			if !busy {
-				s.calls[key] = ccancel
+				s.calls[key] = call
 			}
 			s.mu.Unlock()
 			if busy {
@@ -153,12 +156,10 @@ loop:
 			go func() {
 				defer wg.Done()
 				defer func() {
-					s.mu.Lock()
-					delete(s.calls, key)
-					s.mu.Unlock()
+					s.forget(call)
 					ccancel()
 				}()
-				s.handle(cctx, m)
+				s.handle(withCall(cctx, call), m)
 			}()
 		}
 	}
@@ -177,7 +178,33 @@ loop:
 	case <-time.After(s.drain()):
 		s.Log("calls still running after %s; leaving them", s.drain())
 	}
+	if !eof {
+		// Stopped, with stdin still open: the scanner may still be
+		// reading.
+		return nil
+	}
 	return sc.Err()
+}
+
+// inflight is a request being answered, by its id.
+type inflight struct {
+	key    string
+	cancel context.CancelFunc
+}
+
+type callKey struct{}
+
+func withCall(ctx context.Context, c *inflight) context.Context {
+	return context.WithValue(ctx, callKey{}, c)
+}
+
+// forget frees the call's id, if it is still this call's.
+func (s *Server) forget(c *inflight) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.calls[c.key] == c {
+		delete(s.calls, c.key)
+	}
 }
 
 func (s *Server) drain() time.Duration {
@@ -249,7 +276,7 @@ func (s *Server) handle(ctx context.Context, m request) {
 		if json.Unmarshal(m.Params, &p) == nil {
 			s.mu.Lock()
 			if c := s.calls[string(p.RequestID)]; c != nil {
-				c()
+				c.cancel()
 			}
 			s.mu.Unlock()
 		}
@@ -336,6 +363,12 @@ func (s *Server) call(ctx context.Context, m request) {
 	if ctx.Err() != nil && isErr {
 		// Cancelled: the client said it no longer wants an answer.
 		return
+	}
+	// The id is free again before the answer goes out, so a client that
+	// sends its next request with it the moment it reads this isn't
+	// turned away.
+	if c, ok := ctx.Value(callKey{}).(*inflight); ok {
+		s.forget(c)
 	}
 	s.reply(m.ID, map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isErr})
 }
