@@ -28,9 +28,18 @@ type Pool struct {
 	FiveHourUsedPct    *float64 `json:"five_hour_used_pct,omitempty"`
 	FableWeeklyUsedPct *float64 `json:"fable_weekly_used_pct,omitempty"`
 	ResetsAt           *string  `json:"resets_at,omitempty"`
+	// When the 5-hour and the weekly window reset, when the CLI said:
+	// ResetsAt is only the reset of the window the main figure is for.
+	FiveHourResetsAt *string `json:"five_hour_resets_at,omitempty"`
+	WeeklyResetsAt   *string `json:"weekly_resets_at,omitempty"`
 	// Window is the window the figure and reset are for ("5h", "weekly"),
 	// when the reading names it.
 	Window string `json:"window,omitempty"`
+	// StandIn says the reading's fullest window has reset since the
+	// reading was taken, and the figure and reset here are the other
+	// named window's from the same reading. A limit the CLI didn't name
+	// may be fuller than this figure.
+	StandIn bool `json:"stand_in,omitempty"`
 	// LimitWindows are the kinds of limit the plan's CLI listed in its
 	// account report: "5h", "weekly", "other". A kind that is missing is
 	// a limit the plan doesn't have, as far as the CLI says. Absent when
@@ -97,14 +106,15 @@ func (st *HarnessState) account(a harness.Account) {
 // with it.
 func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 	q := quota{Source: source, FetchedEpochRaw: st.AskedAt}
-	fullest := -1.0
+	fullest, fullestFive, fullestWeek := -1.0, -1.0, -1.0
 	for _, w := range st.Windows {
-		kind := "other"
-		switch w.Minutes {
-		case 300:
-			kind = "5h"
-		case 10080:
-			kind = "weekly"
+		// The same rule as for the figures a Codex run reports: a
+		// length a few minutes off is still that window. No length at
+		// all is a limit of another kind.
+		named := codexWindow(float64(w.Minutes))
+		kind := named
+		if kind == "" {
+			kind = "other"
 		}
 		if !contains(q.Limits, kind) {
 			q.Limits = append(q.Limits, kind)
@@ -113,15 +123,19 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 			continue
 		}
 		used := math.Max(0, math.Min(100, math.Round(w.UsedPct)))
-		// Only a window of that exact length is the 5-hour or the weekly
+		// Only a window of that length is the 5-hour or the weekly
 		// figure; another length still counts for the pool's main figure.
 		// A plan split into groups (Antigravity) has one of each per group:
 		// the fullest is the figure.
-		if w.Minutes == 300 && (q.FiveHourPct == nil || used > *q.FiveHourPct) {
-			q.FiveHourPct = f64(used)
+		// The fullest is picked on the figure as reported, as the main
+		// figure is below: picked on the rounded one, two groups a point
+		// apart could give the pool one group's figure and another's
+		// reset.
+		if kind == "5h" && (q.FiveHourPct == nil || w.UsedPct > fullestFive) {
+			q.FiveHourPct, q.FiveHourResetsEpoch, fullestFive = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
-		if w.Minutes == 10080 && (q.SevenDayPct == nil || used > *q.SevenDayPct) {
-			q.SevenDayPct = f64(used)
+		if kind == "weekly" && (q.SevenDayPct == nil || w.UsedPct > fullestWeek) {
+			q.SevenDayPct, q.SevenDayResetsEpoch, fullestWeek = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
 		if w.UsedPct <= fullest {
 			continue
@@ -131,22 +145,21 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		if w.ResetsAt != 0 {
 			q.ResetsAtEpoch = f64(float64(w.ResetsAt))
 		}
-		switch {
-		case w.Minutes == 300:
-			q.Window = "5h"
-		case w.Minutes == 10080:
-			q.Window = "weekly"
-		case w.Minutes > 0:
-			q.Window = "other"
-		default:
-			q.Window = ""
-		}
+		q.Window = named
 	}
 	if q.OK && st.Plan != "" {
 		p := st.Plan
 		q.PlanType = &p
 	}
 	return q, q.OK
+}
+
+// epochOf is a reset time as a quota carries it: nil for unknown.
+func epochOf(unix int64) *float64 {
+	if unix == 0 {
+		return nil
+	}
+	return f64(float64(unix))
 }
 
 // vendorQuota is accountQuota for figures that came from the vendor's

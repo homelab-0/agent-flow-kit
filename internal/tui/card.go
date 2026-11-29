@@ -111,7 +111,7 @@ func boxW(width int) int {
 
 func (t Theme) top(title string, w int, border lipgloss.Style) line {
 	if title == "" {
-		return line{sg(border, "╭"+strings.Repeat("─", w-2)+"╮")}
+		return line{sg(border, "╭"+strings.Repeat("─", max(w-2, 0))+"╮")}
 	}
 	title = truncate(title, w-6)
 	rest := w - 5 - lenCells(title)
@@ -119,7 +119,7 @@ func (t Theme) top(title string, w int, border lipgloss.Style) line {
 }
 
 func (t Theme) bottom(w int, border lipgloss.Style) line {
-	return line{sg(border, "╰"+strings.Repeat("─", w-2)+"╯")}
+	return line{sg(border, "╰"+strings.Repeat("─", max(w-2, 0))+"╯")}
 }
 
 // boxLine is one line inside a box: "│ " + content padded + " │".
@@ -264,10 +264,15 @@ func (t Theme) poolLine(c Card, r engine.Route) line {
 		return append(l, sg(t.Dim, " "+poolWhy(r)))
 	}
 	l = append(l, sg(t.Plain, " "+pctText(head)+" left"))
-	if win == "" {
+	// The window is named only when the reading named it; the reset and
+	// the reading's age are shown either way.
+	if tail := strings.TrimSpace(win + " " + resets); tail != "" {
+		age = " · " + tail + age
+	}
+	if age == "" {
 		return l
 	}
-	return append(l, sg(t.Dim, " · "+win+" "+resets+age))
+	return append(l, sg(t.Dim, age))
 }
 
 // poolFigure is a route's headroom with the window and reset time it is
@@ -498,7 +503,7 @@ func (t Theme) WhyLines(c Card, width int) []line {
 	if poolBasis != "" {
 		lines = append(lines, row("pool figure", sg(t.Dim, poolBasis)))
 	}
-	lines = append(lines, t.pacingRows(c, orig, row)...)
+	lines = append(lines, t.pacingRows(c, orig, row, w-21)...)
 	lines = append(lines,
 		row("cost class", sg(t.Plain, cost), sg(t.Dim, costNote)),
 		row("effort", sg(t.Plain, effort), sg(t.Dim, effortNote)),
@@ -558,8 +563,10 @@ func (t Theme) WhyLines(c Card, width int) []line {
 }
 
 // pacingRows say where the route's plan window is heading and what that
-// did to the score: two rows, so the narrow box never cuts the projection.
-func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line) []line {
+// did to the score: the effect on one row and the projection under it,
+// on as many rows of room cells as it needs, so the narrow box never
+// cuts it.
+func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line, room int) []line {
 	text := engine.PaceText(r.Pacing, c.now(), c.loc())
 	if text == "" {
 		return nil
@@ -577,7 +584,11 @@ func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line)
 	default:
 		effect = sg(t.Dim, "no change to the score")
 	}
-	return []line{row("pacing", effect, sg(t.Dim, "   at the rate so far")), row("", sg(t.Dim, text))}
+	out := []line{row("pacing", effect, sg(t.Dim, "   at the rate so far"))}
+	for _, l := range wrapAll(text, max(room, 8)) {
+		out = append(out, row("", sg(t.Dim, l)))
+	}
+	return out
 }
 
 func alertText(a []any) string {

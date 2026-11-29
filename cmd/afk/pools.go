@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -130,6 +131,10 @@ func poolsList(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	// A status bar runs these every minute or so. They use the sign-in
+	// answers of the last five minutes and don't start every CLI's
+	// status command each time.
+	c.ReuseSignIn = c.ReuseSignIn || line || waybar
 	p, err := c.Probe(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk pools:", err)
@@ -161,7 +166,7 @@ func poolsList(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	res := alerts.Evaluate(rs, st.Alerts, now, time.Local)
 	// A status bar already calls this every minute or so, which is all
 	// the scheduling desktop alerts need.
-	if note := sendDesktop(ctx, c, st.Alerts, res, now); note != "" {
+	if note := sendDesktop(ctx, c, st.Alerts, res, now, false); note != "" {
 		fmt.Fprintln(stderr, "afk:", note)
 	}
 	if waybar {
@@ -183,6 +188,7 @@ func poolsCheck(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	c.ReuseSignIn = true // a timer runs this; see poolsList
 	p, err := c.Probe(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk pools:", err)
@@ -205,7 +211,7 @@ func poolsCheck(c *core.Core, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk pools: can't record which alerts were shown:", err)
 		return 1
 	}
-	if note := sendDesktop(ctx, c, st.Alerts, res, now); note != "" {
+	if note := sendDesktop(ctx, c, st.Alerts, res, now, false); note != "" {
 		fmt.Fprintln(stderr, "afk:", note)
 	}
 	if f.json {
@@ -256,23 +262,46 @@ func probeReadings(p *router.Probe) ([]alerts.Reading, error) {
 }
 
 // tuiAlerts are the limit alerts the TUI hasn't shown yet, as lines for
-// under the composer or the route card. With alerts.desktop on they go to the desktop too.
-func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) []string {
+// under the composer or the route card, and what to call once they are
+// on screen, with the lines that are: only those are recorded as shown.
+// With alerts.desktop on they go to the desktop too.
+func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string, func(drawn []string)) {
 	st, err := c.LoadSettings(c.Cwd)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	now := c.Now()
+	path := alertsPath(c)
 	res := alerts.Evaluate(planReadings(pools, nil), st.Alerts, now, time.Local)
-	fresh, _ := alerts.Fresh(alertsPath(c), alerts.ChannelTUI, res, now)
+	fresh, _ := alerts.Pending(path, alerts.ChannelTUI, res, now)
 	var out []string
 	for _, a := range fresh {
 		out = append(out, a.Text)
 	}
-	if note := sendDesktop(ctx, c, st.Alerts, res, now); note != "" {
+	trouble := ""
+	note := sendDesktop(ctx, c, st.Alerts, res, now, true)
+	if note != "" {
 		out = append(out, note)
+		trouble, _ = alerts.NotifierUntold(path)
 	}
-	return out
+	if len(fresh) == 0 && trouble == "" {
+		return out, nil
+	}
+	return out, func(drawn []string) {
+		// Only what was drawn, at the time it was drawn, not the time it
+		// was asked for: a window that ended in between leaves nothing
+		// to write.
+		var seen []alerts.Alert
+		for _, a := range fresh {
+			if slices.Contains(drawn, a.Text) {
+				seen = append(seen, a)
+			}
+		}
+		_ = alerts.Mark(path, alerts.ChannelTUI, seen, c.Now())
+		if trouble != "" && slices.Contains(drawn, note) {
+			alerts.NotifierTold(path, trouble)
+		}
+	}
 }
 
 // alertsPath is where AFK keeps which alerts it has shown.
@@ -284,11 +313,14 @@ func alertsPath(c *core.Core) string {
 var desktopNotify alerts.Notifier = alerts.Desktop
 
 // sendDesktop sends the alerts not yet sent to the desktop, when
-// alerts.desktop is on. It returns something to tell the person, once,
-// when this system has no notifier. An alert is recorded before it is
-// sent, so a notifier that fails drops it instead of trying again every
-// minute; it still shows in AFK and in afk pools check.
-func sendDesktop(ctx context.Context, c *core.Core, s config.AlertSettings, res alerts.Result, now time.Time) string {
+// alerts.desktop is on. It returns something to tell the person, once on
+// stderr and once in the TUI (a status bar's stderr is read by nobody):
+// that this system has no notifier, or that the notifier is there and
+// failed (under cron or ssh it has no session to show anything in). An
+// alert is recorded before it is sent, so a notifier that fails drops it
+// instead of trying again every minute; it still shows in AFK and in afk
+// pools check.
+func sendDesktop(ctx context.Context, c *core.Core, s config.AlertSettings, res alerts.Result, now time.Time, inTUI bool) string {
 	if !s.Desktop {
 		return ""
 	}
@@ -297,15 +329,46 @@ func sendDesktop(ctx context.Context, c *core.Core, s config.AlertSettings, res 
 	if err != nil {
 		return ""
 	}
+	say := func(trouble, detail string) string {
+		switch trouble {
+		case alerts.NotifierMissing:
+			return "alerts.desktop is on, but " + alerts.ErrNoNotifier.Error() + "; alerts still show in AFK and in afk pools check"
+		case alerts.NotifierBroken:
+			return fmt.Sprintf("alerts.desktop is on, but the desktop notifier failed (%s), so an alert was not shown there; alerts still show in AFK and in afk pools check", detail)
+		}
+		return ""
+	}
+	first, detail := "", ""
+	var failed error
+	sent := false
+loop:
 	for _, a := range fresh {
-		if err := desktopNotify(ctx, a); errors.Is(err, alerts.ErrNoNotifier) {
-			if alerts.SayNoNotifier(path) {
-				return "alerts.desktop is on, but " + alerts.ErrNoNotifier.Error() + "; alerts still show in AFK and in afk pools check"
+		switch err := desktopNotify(ctx, a); {
+		case errors.Is(err, alerts.ErrNoNotifier):
+			if alerts.NoteNotifier(path, alerts.NotifierMissing, "") {
+				first = alerts.NotifierMissing
 			}
-			return ""
+			break loop
+		case err != nil && failed == nil:
+			failed = err
+		case err == nil:
+			sent = true
 		}
 	}
-	return ""
+	switch {
+	case failed != nil:
+		if alerts.NoteNotifier(path, alerts.NotifierBroken, failed.Error()) {
+			first, detail = alerts.NotifierBroken, failed.Error()
+		}
+	case sent:
+		alerts.NotifierWorks(path)
+	}
+	if inTUI {
+		// Whatever is wrong and hasn't been said here yet, found now or
+		// by a status bar earlier. The caller records it once drawn.
+		return say(alerts.NotifierUntold(path))
+	}
+	return say(first, detail)
 }
 
 // poolsText is the pools report for people.

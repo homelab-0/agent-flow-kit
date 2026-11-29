@@ -180,14 +180,15 @@ func taskText(task string, guessed bool) string {
 }
 
 // resetsText is when the pool's 5-hour window resets, in local time.
-// windowText is the window a pool's figure is for ("5h window").
+// windowText is the window a pool's figure is for ("5h window"), and ""
+// when the reading didn't name one: a window is never guessed.
 func windowText(pools *engine.Pools, id string) string {
 	if pools != nil {
-		if p, ok := pools.Pools[id]; ok {
+		if p, ok := pools.Pools[id]; ok && p.Window() != "" {
 			return p.Window() + " window"
 		}
 	}
-	return "5h window"
+	return ""
 }
 
 func resetsText(pools *engine.Pools, id string, loc *time.Location) string {

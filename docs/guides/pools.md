@@ -78,7 +78,7 @@ Signals are written by one-shot runs (`afk -p`) today, under a short lock so run
 
 ## Seeing it
 
-`afk pools` lists every pool with its state and, when its CLI reported one, how much is left and how that was found; otherwise `usage unknown`, `not signed in` or `set aside by a failed run`. Under a measured pool with a 5-hour or weekly window it shows where the window is heading at the rate so far, projected from when the reading was taken (in the first 10% of a window it says it is too early), for example `weekly window resets in 9h with ~58% unused at this rate` or `5h window runs out 16:40 at this rate, before it resets in 3h`, and, with [plan pacing](routing.md#plan-pacing) on, how much that moves routing. `afk pools --json` prints the [pools document](../reference/json.md#pools-afk-router-pools5), with `pacing` per pool.
+`afk pools` lists every pool with its state and, when its CLI reported one, how much is left and how that was found; otherwise `usage unknown`, `not signed in` or `set aside by a failed run`. Under a measured pool with a 5-hour or weekly window it shows where the window is heading at the rate so far, projected from when the reading was taken (in the first 10% of a window it says it is too early), for example `weekly window resets in 9h with ~58% unused at this rate` or `5h window runs out 16:40 at this rate, before it resets in 3h`, and, with [plan pacing](routing.md#plan-pacing) on, how much that moves routing. When the reading is old enough that the projected time has passed, the line names no time (`5h window was heading to run out before it resets in 2h (by a reading too old to say when)`), and routing goes on leaning away from the plan. `afk pools --json` prints the [pools document](../reference/json.md#pools-afk-router-pools5), with `pacing` per pool.
 
 `afk --explain` shows each route's pool, its state and its headroom when reported (`usage unknown` otherwise); `--explain --json` has every figure, with the source in `pool_quota_source`. The receipt shows the pool before and after a session only when both are reported readings.
 
@@ -97,9 +97,10 @@ Each installed CLI with a plan of its own is listed, in the order `claude`, `cod
 
 | You see | It means |
 |---|---|
-| `38% left` | what the plan's CLI reported for its fullest window |
+| `38% left` | what the plan's CLI reported for its fullest window. When that window has reset since the figure was read, the fuller of the 5-hour and weekly figures from the same reading that are still in their windows is shown in its place (`stand_in` in the JSON), until the CLI reports again |
 | `!` | at the rate so far, the window runs out before it resets |
-| `↻4h` | the window resets in 4 hours. Shown when the reset is within `alerts.unused_within` (6 hours unless you change it) |
+| `↻4h` | the window resets in 4 hours. Shown when the reset is within `alerts.unused_within` (6 hours unless you change it) and the window is in its last quarter, so a 5-hour window shows it in its last 75 minutes. A window the CLI didn't name never shows it, because AFK doesn't know how long it is |
+| `(3h ago)` | the CLI reported the figure three hours ago. Shown once a figure is 15 minutes old, so an old figure is never taken for the plan's state now |
 | `?` | no CLI has reported a figure for this plan. AFK shows that instead of a guess |
 | `signed out` | the CLI is installed but not signed in |
 | `set aside` | a run failed on this plan and routing is leaving it alone for now, see [failure signals](#failure-signals) |
@@ -110,10 +111,12 @@ Each installed CLI with a plan of its own is listed, in the order `claude`, `cod
 |---|---|
 | `text` | the line above |
 | `tooltip` | the full `afk pools` report |
-| `class` | `critical` when a plan is spent or past your highest `alerts.at` share, `warning` when one is past a lower share or heading to run out early, `ok` otherwise, `unknown` when no plan has a figure |
+| `class` | `critical` when a plan is spent, is set aside after a run failed with a rate-limit or quota error, or is past your highest `alerts.at` share, `warning` when one is past a lower share or heading to run out early, `ok` otherwise, `unknown` when no plan has a figure |
 | `percentage` | the share left on the plan with the least left. Absent when no plan has a figure |
 
-Both read the figures AFK already has. Each CLI's report is reused for five minutes, so calling this every minute asks a CLI at most once in five, and with [`discovery.auto`](../reference/configuration.md#discovery) off it asks nothing at all. No prompt is sent to read usage.
+Both read the figures AFK already has. Each CLI's report and its answer about being signed in are reused for five minutes, so calling this every minute starts a CLI at most once in five. With [`discovery.auto`](../reference/configuration.md#discovery) off the only thing it starts is each CLI's `--version`, once in five minutes, to see that the CLI still runs. A CLI that gave no answer is asked again the next time. Codex's answer to which kind of sign-in it uses is kept the same way, also when it says it is signed out. A `codex` that couldn't be started, was stopped before it finished, or printed something AFK doesn't recognise gave no answer. `afk pools check` works the same way. No prompt is sent to read usage.
+
+The five minutes for the sign-in answer are for these commands, which are made to be run over and over. Everything else in AFK asks each CLI whether it is signed in when it starts, so signing in shows at once. A status command that fails for some other reason reads as signed out, since only its exit code is looked at. With `discovery.auto` off nothing asks until the next scan, so that answer stays until then too, with one exception: Claude Code and Codex are asked again when their login file changes or another config directory is in use (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). AFK looks at that file's size and time and never opens it. A sign-in that leaves no file AFK can see, such as Claude Code's on macOS, shows after `afk harness scan`.
 
 Waybar, in `~/.config/waybar/config.jsonc`:
 
@@ -145,22 +148,27 @@ when = true
 
 ## Limit alerts
 
-AFK tells you about a plan's limits before you run into them. There are three kinds of alert, and each is raised once per window:
+AFK tells you about a plan's limits before you run into them. There are four kinds of alert, and each is raised once per window:
 
 | Alert | Raised when | Setting |
 |---|---|---|
 | `claude: 82% of the weekly window used, resets in 2d 3h` | a window crosses a share you set | `alerts.at` (default `[80, 95]`) |
 | `claude: weekly window runs out Thu 14:00 at this rate, before it resets in 2d` | a window is heading to run out before its reset | `alerts.pace` (default on) |
-| `codex: weekly window resets in 5h with ~40% unused at this rate` | a window is about to reset with a lot left to spend | `alerts.unused` (default 25) and `alerts.unused_within` (default `6h`) |
+| `codex: weekly window resets in 5h with ~40% unused at this rate` | a window is about to reset with a lot left to spend | `alerts.unused` (default 25) and `alerts.unused_within` (default `6h`), and only in the last quarter of the window |
+| `claude: a run failed with a rate-limit or quota error; set aside for 58m` | a run on the plan has just failed with an error that reads as a rate limit or a spent quota (an HTTP 429 counts), and routing is leaving the plan alone. AFK can't tell from the error which of the two it was, so it doesn't say | on with `alerts.at`, whatever its shares; `off` turns it off too |
 
-When a window is past several of your shares only the highest is raised. Both a plan's 5-hour and weekly figures are watched, whichever is the fuller.
+When a window is past several of your shares only the highest is raised, and a higher share crossed later in the same window is raised then. Both a plan's 5-hour and weekly figures are watched, each under its own name and with its own reset. A plan split into groups of models (Antigravity) has a window per group, and the alert is for the fullest: each group's window is raised once, however often the fullest changes from one group to another. Two groups whose windows reset within a quarter of an hour of each other are told as one window: a CLI reports a reset a little differently each time it is asked, and AFK can't tell the two apart from that. For the same reason an alert can, rarely, be raised a second time in a window's last minutes, when the CLI has just said the reset is past and then says it is still ahead.
 
-An alert is only ever raised from a figure the plan's own CLI reported. A plan showing `usage unknown` raises nothing, and the two "at this rate" alerts come from the same projection `afk pools` prints, which exists only for a measured window that is at least 10% through.
+An alert is only ever raised from a figure the plan's own CLI reported. A plan showing `usage unknown` raises nothing, and the two "at this rate" alerts come from the same projection `afk pools` prints, which exists only for a measured window that is at least 10% through. Nothing is worked out that the CLI didn't say:
+
+- A figure is put on the 5-hour or the weekly window only when the CLI named that window. Otherwise the alert says `of the plan's limit`, and nothing is projected for it.
+- A figure for a window that has reset since it was read raises nothing. When the CLI gave no reset time, a 5-hour figure read more than five hours ago and a weekly figure read more than a week ago count as that, and an alert for such a figure is held back for the same span from when the figure was read. A figure read inside that span is taken to be the same window's and isn't told again at the same share; a figure read after it is a later window's. A figure with no reset time that was read before the window on record began (for a record with no reset time, before the figure its span began with) is about a window that is over, and raises nothing.
+- An alert from a figure the CLI reported a while ago ends with its age, such as `(read 3h ago)`. A projection whose run-out time has already passed is dropped.
 
 Where alerts show:
 
-- **In AFK.** A line under the composer (or under the route card), marked `▲`, the first time AFK sees the alert. It stays until you send the next prompt.
-- **On your desktop**, with `alerts.desktop` on: `notify-send` on Linux, `osascript` on macOS. AFK sends them whenever it reads usage, which includes every `afk pools --line` and `--waybar` call, so a status bar is all the scheduling they need. Where neither program exists AFK says so once and keeps the other two.
+- **In AFK.** A line under the composer (or under the route card), marked `▲`, the first time AFK sees the alert, on as many rows as it needs. It stays until you send the next prompt. It counts as shown once it has been on screen for a quarter of a second: a run with `--yes`, which draws neither, leaves it for the next time, and so does a key that covers it (`?`, say) or a prompt sent before then. A window too short for every alert shows as many as it has rows for, with a row that says how many are left. Those stay new until a taller window shows them.
+- **On your desktop**, with `alerts.desktop` on: `notify-send` on Linux, `osascript` on macOS. AFK sends them whenever it reads usage, which includes every `afk pools --line` and `--waybar` call, so a status bar is all the scheduling they need. Where neither program exists AFK says so once on stderr, once in AFK, and keeps the other two. When the program is there and fails (under cron or ssh it has no session to show anything in), AFK says that once on stderr and once in AFK itself, since nobody reads a status bar's stderr; the alert is not sent again, and still shows in the other two.
 - **From `afk pools check`**, which prints the alerts that are new since its last run, one per line, and nothing when there are none. Run it from a timer and send its lines wherever you like, for example to your phone. `--json` prints `new` and `active`, see [the JSON formats](../reference/json.md#limit-alerts).
 
 Each of the three keeps its own record of what it has shown, so a status bar sending desktop notifications never uses up the line you would have seen in AFK. The record is `~/.local/state/afk/alerts.json`; deleting it makes every current alert new again.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -103,6 +104,39 @@ func wrap(s string, w int) []string {
 	}
 	for i := range out {
 		out[i] = truncate(out[i], w)
+	}
+	return out
+}
+
+// wrapAll is wrap that drops nothing: a word wider than a row goes on
+// over the next rows, where wrap cuts it short.
+func wrapAll(s string, w int) []string {
+	w = max(w, 1)
+	var out []string
+	cur := ""
+	for _, word := range strings.Fields(s) {
+		if cur != "" && ansi.StringWidth(cur)+1+ansi.StringWidth(word) <= w {
+			cur += " " + word
+			continue
+		}
+		if cur != "" {
+			out = append(out, cur)
+		}
+		for ansi.StringWidth(word) > w {
+			head := ansi.Truncate(word, w, "")
+			if head == "" || !strings.HasPrefix(word, head) {
+				// One character wider than the row: it goes on a row
+				// of its own.
+				_, n := utf8.DecodeRuneInString(word)
+				head = word[:n]
+			}
+			out = append(out, head)
+			word = word[len(head):]
+		}
+		cur = word
+	}
+	if cur != "" {
+		out = append(out, cur)
 	}
 	return out
 }
