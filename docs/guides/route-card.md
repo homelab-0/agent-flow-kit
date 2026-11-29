@@ -63,7 +63,7 @@ Added --since to afk report.
 - The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI the conversation carries on, and if it picks another, a new one starts there.
 - AFK runs the CLI once per turn and gives it the session id it reported on the turn before (`claude -p --resume <id>`, `codex exec … resume <id>`). Nothing stays running between turns, and AFK reads nothing from the CLI's own transcript files.
 - A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it.
-- A pin (`/harness`, `/model`, `/effort`) that names something else than the conversation's route wins: the next task starts a new conversation on what you pinned, and the line above the input says so.
+- `/harness` with another CLI wins over the conversation: the next task starts a new one there, and the line above the input says so. `/model` and `/effort` go with the follow-up, which stays in the conversation.
 - Stopping a turn keeps the conversation. The next prompt carries on from where the CLI was stopped.
 - Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen.
 - Grok, Antigravity, OpenCode, Pi, gateways and local models can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
