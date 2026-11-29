@@ -260,6 +260,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns}
 	if k.Kind == apikey.KindHarness {
 		flags.Harness, flags.Model = k.Harness, model
+		flags.NotYourPin = true
 	}
 
 	timeout := b.Timeout

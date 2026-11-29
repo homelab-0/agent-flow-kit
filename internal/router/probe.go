@@ -155,7 +155,8 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		codexQ = q
 	}
 
-	binds := accountBindings(e, harnesses, codexMode, signedOut)
+	keyed := apiKeys(e, harnesses, codexMode)
+	binds := accountBindings(e, harnesses, codexMode, signedOut, keyed)
 
 	sig := readSignals(e.SignalsPath())
 	// Claude's plan usage as its last one-shot run through AFK reported it.
@@ -177,7 +178,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	claudeMt := mtime(claudeCredsPath(e))
 	grokMt := mtime(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
 
-	pc := poolCalc{cat: cat, sig: sig, now: e.Now.Unix(), gatewayOn: gw.Online, harnesses: harnesses, binds: binds, signedOut: signedOut}
+	pc := poolCalc{cat: cat, sig: sig, now: e.Now.Unix(), gatewayOn: gw.Online, harnesses: harnesses, binds: binds, signedOut: signedOut, keyed: keyed}
 	pools := map[string]Pool{
 		"anthropic-max":    pc.calc("anthropic-max", false, []string{"claude"}, claudeQ, claudeMt),
 		"openai-plus":      pc.calc("openai-plus", false, []string{"codex"}, codexQ, openaiMt),
@@ -200,8 +201,25 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			if p.UsedPct == nil && p.QuotaSource == SourceUnknown {
 				p.UsageNote = hs.UsageNote
 			}
+			if p.QuotaSource == SourceAPIKey {
+				p.UsageNote = APIKeyNote(planHome[id], keyed[planHome[id]])
+			}
 		}
 		pools[id] = p
+	}
+
+	// What a failed run left on a CLI's API key. Codex signed in with a
+	// key has a login file whose renewal clears a sign-in failure; a key
+	// from a variable has none.
+	keyAside := map[string]Pool{}
+	for h, why := range keyed {
+		var mt int64
+		if h == "codex" && codexMode == "apikey" {
+			mt = openaiMt
+		}
+		if p, ok := pc.keyedCalc(h, why, mt); ok {
+			keyAside[h] = p
+		}
 	}
 
 	alerts := []any{}
@@ -249,7 +267,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			unavailable[m] = v
 		}
 	}
-	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, at: e.Now}
+	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, at: e.Now}
 }
 
 func reauth(h string) string {
@@ -303,8 +321,8 @@ type poolSignal struct {
 	UpdatedEpoch   *int64   `json:"updated_epoch"`
 	TTL            *int64   `json:"ttl_sec"`
 	// until is when the signal stops applying (unix seconds), 0 when it
-	// holds until cleared.
-	until int64
+	// holds until cleared, and since when it was recorded.
+	until, since int64
 }
 
 type modelSignal struct {
@@ -404,7 +422,7 @@ func activeSignal(s signals, pid string, authMtime, now int64) (*poolSignal, str
 	if now-*up >= ttl {
 		return nil, "", false
 	}
-	sg.until = *up + ttl
+	sg.until, sg.since = *up+ttl, *up
 	return &sg, kind, true
 }
 
@@ -418,7 +436,9 @@ type poolCalc struct {
 	harnesses map[string]HarnessState
 	binds     map[string][]string
 	signedOut map[string]bool // CLIs whose own status command says signed out
-	feeding   map[string][]string
+	// keyed are the CLIs whose runs are billed to an API key (apiKeys).
+	keyed   map[string]string
+	feeding map[string][]string
 }
 
 // Where a pool's figures come from when no CLI reported them.
@@ -432,6 +452,9 @@ const (
 	SourceVendor = "vendor_usage"
 	// SourceSignedOut: the plan's own CLI is installed but not signed in.
 	SourceSignedOut = "unauthenticated"
+	// SourceAPIKey: the plan's own CLI runs on an API key, so its runs
+	// don't draw on the plan and no plan figure is theirs.
+	SourceAPIKey = "api_key"
 )
 
 // signInPools are the plan pools whose own CLI AFK can tell is signed out
@@ -451,7 +474,9 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	// Not signed in: the plan's own CLI says so, or (for a CLI with no
 	// status command) it has no login on disk.
 	_, signIn := signInPools[pid]
-	unauth := !active && len(bound) == 0 && (signIn || pc.signedOut[planHome[pid]]) && pc.harnesses[planHome[pid]].Installed
+	// A CLI on an API key is not signed out of anything it needs.
+	keyed := pc.keyed[planHome[pid]] != "" && planHome[pid] != ""
+	unauth := !active && !keyed && len(bound) == 0 && (signIn || pc.signedOut[planHome[pid]]) && pc.harnesses[planHome[pid]].Installed
 
 	var used *float64
 	var src string
@@ -489,6 +514,8 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 		}
 	case local:
 		src = "gateway_probe"
+	case keyed:
+		src = SourceAPIKey
 	default:
 		src = SourceUnknown
 	}
@@ -566,6 +593,52 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	return p
 }
 
+// keyTTL is how long a sign-in failure keeps a key from a variable set
+// aside. A plan's is held until its login file is renewed; a variable
+// has no file to watch, so the key is tried again after an hour.
+const keyTTL = 3600
+
+// keyedCalc is what a failed run left on a CLI's API key: nothing (false)
+// unless a run on the key failed in a way that sets a pool aside and
+// that still holds. It carries no usage figure; a key has none.
+func (pc *poolCalc) keyedCalc(h, why string, authMtime int64) (Pool, bool) {
+	sg, kind, active := activeSignal(pc.sig, KeyedPool(h), authMtime, pc.now)
+	if !active || !(kind == "auth" || sg.UsedPct != nil) {
+		return Pool{}, false
+	}
+	if kind == "auth" && authMtime == 0 && sg.until > sg.since+keyTTL {
+		if sg.until = sg.since + keyTTL; sg.until <= pc.now {
+			return Pool{}, false
+		}
+	}
+	state := "available"
+	switch {
+	case kind == "auth":
+		state = "auth_required"
+	case sg.UsedPct == nil || *sg.UsedPct >= 90:
+		state = "exhausted"
+	case *sg.UsedPct >= 75:
+		state = "warning"
+	}
+	k := kind
+	if k == "" {
+		k = "manual"
+	}
+	p := Pool{PoolID: KeyedPool(h), Provider: h, CostClass: MeteredPool, State: state,
+		QuotaSource: "runtime_signal:" + k, UsageNote: APIKeyNote(h, why), DegradedReason: sg.DegradedReason}
+	if kind != "" {
+		p.DegradedKind = &kind
+	}
+	if state != "available" {
+		p.SetAside = true
+		if sg.until > 0 {
+			u := time.Unix(sg.until, 0).UTC().Format(time.RFC3339)
+			p.SetAsideUntil = &u
+		}
+	}
+	return p, true
+}
+
 func mtime(p string) int64 {
 	fi, err := os.Stat(p)
 	if err != nil {
@@ -592,27 +665,29 @@ func maxInt64(a, b int64) int64 {
 // that plan's pool, but which plan is written only inside its credential
 // file, so AFK no longer binds them to vendor pools: opencode draws on its
 // own free pool, and pi on none.
-func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, signedOut map[string]bool) map[string][]string {
+func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, signedOut map[string]bool, keyed map[string]string) map[string][]string {
 	out := map[string][]string{}
 	add := func(pool, harness string) {
 		if !contains(out[pool], harness) {
 			out[pool] = append(out[pool], harness)
 		}
 	}
-	if !signedOut["claude"] && (exists(claudeCredsPath(e)) || isDir(claudeDir(e))) {
+	// A CLI whose runs are billed to an API key draws on that, whatever
+	// plan it is also signed in to.
+	for name := range keyed {
+		add("api-metered", name)
+	}
+	if keyed["claude"] == "" && !signedOut["claude"] && (exists(claudeCredsPath(e)) || isDir(claudeDir(e))) {
 		add("anthropic-max", "claude")
 	}
-	if !signedOut["codex"] && (nonEmpty(codexAuthPath(e)) || codexMode != "") {
+	if keyed["codex"] == "" && !signedOut["codex"] && (nonEmpty(codexAuthPath(e)) || codexMode != "") {
 		// Three answers: the plan, an API key, or Codex couldn't say (slow,
 		// missing or unfamiliar output). The last binds Codex to neither:
 		// its sessions are counted against no pool and its plan pool shows
 		// no figure, so a metered login is never taken for the plan.
 		// Codex still routes; only the pool arithmetic waits for an answer.
-		switch codexMode {
-		case "chatgpt":
+		if codexMode == "chatgpt" {
 			add("openai-plus", "codex")
-		case "apikey":
-			add("api-metered", "codex")
 		}
 	}
 	// Antigravity keeps its sign-in under its own folder; installed with
@@ -620,7 +695,7 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	if h["agy"].Installed && dirHasEntries(filepath.Join(e.Home, ".gemini", "antigravity-cli")) {
 		add("antigravity-pool", "agy")
 	}
-	if nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
+	if keyed["grok"] == "" && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
 		add("xai-grok", "grok")
 	}
 	if h["opencode"].Installed || exists(e.path("AFK_OPENCODE_AUTH_FILE", ".local/share/opencode/auth.json")) {
@@ -628,6 +703,41 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	}
 	for k := range out {
 		sort.Strings(out[k])
+	}
+	return out
+}
+
+// apiKeys says which CLIs' runs are billed to an API key and not to the
+// plan the CLI has, and how AFK knows, in words for the person: a
+// variable that CLI takes a key from is set (the manifest's
+// auth.api_key_env; only whether it is set is looked at), or Codex said
+// it is signed in with one. Nothing here is a guess: a CLI AFK can't
+// tell this about is not in the list.
+func apiKeys(e ProbeEnv, h map[string]HarnessState, codexMode string) map[string]string {
+	out := map[string]string{}
+	if codexMode == "apikey" {
+		out["codex"] = "signed in with an API key"
+	}
+	for _, name := range planHome {
+		if out[name] != "" || !h[name].Installed {
+			continue
+		}
+		// Whether the CLI has a sign-in of its own saved, for a CLI
+		// whose saved sign-in wins over a key (Grok, as shipped).
+		saved := false
+		switch name {
+		case "grok":
+			saved = nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+		case "claude":
+			saved = exists(claudeCredsPath(e))
+		case "codex":
+			saved = nonEmpty(codexAuthPath(e))
+		}
+		// Says which command reads the key when only one way of running
+		// the CLI does, which is the way AFK runs a task.
+		if why := harness.APIKeyReason(name, e.getenv, saved); why != "" {
+			out[name] = why
+		}
 	}
 	return out
 }
