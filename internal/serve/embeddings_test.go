@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -143,5 +145,71 @@ func TestEmbeddingsCountAgainstTheKeysLimits(t *testing.T) {
 	}
 	if resp, body := r.post("/v1/embeddings", token, `{"model":"local/nomic-embed-text","input":"hi"}`); resp.StatusCode != 429 {
 		t.Errorf("second: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAnEnginesOwnTroubleIsNotTheKeys(t *testing.T) {
+	r, e := embedRig(t)
+	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{}})
+	for _, tc := range []struct{ engine, want int }{{401, 502}, {403, 502}, {500, 502}, {429, 503}, {503, 503}, {302, 502}, {422, 422}} {
+		e.mu.Lock()
+		e.fail = tc.engine
+		e.mu.Unlock()
+		resp, body := r.post("/v1/embeddings", rk, `{"model":"local/nomic-embed-text","input":"hi"}`)
+		if resp.StatusCode != tc.want {
+			t.Errorf("engine %d: caller got %d %s", tc.engine, resp.StatusCode, body)
+		}
+	}
+}
+
+// The real lookup: only the engines are probed, and a run of calls
+// shares one probe.
+func TestEmbeddingsFindTheEngineOnThisMachine(t *testing.T) {
+	r := newRig(t, false)
+	var mu sync.Mutex
+	tags := 0
+	ol := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.20.0"}`)
+		case "/api/tags":
+			mu.Lock()
+			tags++
+			mu.Unlock()
+			io.WriteString(w, `{"models":[{"name":"nomic-embed-text:latest"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["embedding"]}`)
+		case "/api/ps":
+			io.WriteString(w, `{"models":[]}`)
+		case "/v1/embeddings":
+			io.WriteString(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.25,0.5]}],"model":"nomic-embed-text:latest"}`)
+		default:
+			http.NotFound(w, req)
+		}
+	}))
+	defer ol.Close()
+	cfg := filepath.Join(r.home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n\n[local]\nurls = [\""+ol.URL+"\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.backend.LocalEngines = nil
+	r.backend.Core.Live = true
+	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{}})
+	for i := 0; i < 3; i++ {
+		resp, body := r.post("/v1/embeddings", rk, `{"model":"local/nomic-embed-text","input":"hi"}`)
+		if resp.StatusCode != 200 || !strings.Contains(body, `[0.25,0.5]`) {
+			t.Fatalf("call %d: %d %s", i, resp.StatusCode, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if tags != 1 {
+		t.Errorf("the engine was probed %d times for three calls", tags)
+	}
+	if r.runCount() != 0 {
+		t.Error("finding the engine ran a CLI")
 	}
 }

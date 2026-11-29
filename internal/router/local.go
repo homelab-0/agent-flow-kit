@@ -63,6 +63,16 @@ func IsLoopbackURL(u string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ProbeLocal looks for the engines on this machine and nothing else: no
+// CLI, gateway or vendor is asked. afk serve uses it to find an engine
+// for an embeddings call.
+func ProbeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []LocalEngine) {
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: 4 * time.Second}
+	}
+	return probeLocal(ctx, e)
+}
+
 // probeLocal looks for an engine at each address, all at once. Only
 // loopback addresses are probed; two addresses that reach the same engine
 // are kept once. It returns the engines Claude Code can run on, and apart
