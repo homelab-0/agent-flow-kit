@@ -907,6 +907,20 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("alerts.unused_within", config.FormatSpan(al.UnusedWithin))
 	v.Edit["alerts.unused_within"] = tui.ConfigEdit{Value: config.FormatSpan(al.UnusedWithin), Hint: "how close to the reset, such as 6h, 90m or 1d"}
 	add("alerts.desktop", yes[al.Desktop])
+	// The limits on each plan's unattended runs (afk bg, afk queue).
+	pl := st.PlanLimits
+	offOr := func(n int, unit string) string {
+		if n == 0 {
+			return "off"
+		}
+		return fmt.Sprintf("%d %s", n, unit)
+	}
+	add("limits.plan.concurrent", offOr(pl.Concurrent, "at a time"))
+	v.Edit["limits.plan.concurrent"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Concurrent), Hint: fmt.Sprintf("background runs on one plan at once, up to %d; 0 or off for no limit", config.MaxPlanConcurrent)}
+	add("limits.plan.per_hour", offOr(pl.PerHour, "an hour"))
+	v.Edit["limits.plan.per_hour"] = tui.ConfigEdit{Value: strconv.Itoa(pl.PerHour), Hint: fmt.Sprintf("background runs started on one plan in an hour, up to %d; 0 or off for no limit", config.MaxPlanPerHour)}
+	add("limits.plan.reserve", offOr(pl.Reserve, "% kept for you"))
+	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	add("session.follow", yes[st.SessionFollow])
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("permissions.default", st.Mode)
@@ -1312,7 +1326,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	switch key {
 	case "alerts.at":
 		raw = strings.ReplaceAll(raw, "%", "")
-	case "alerts.unused":
+	case "alerts.unused", "limits.plan.concurrent", "limits.plan.per_hour", "limits.plan.reserve":
 		if raw = strings.TrimSpace(strings.ReplaceAll(raw, "%", "")); raw == "off" {
 			raw = "0"
 		}

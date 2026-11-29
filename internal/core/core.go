@@ -615,7 +615,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	pf := st.settings.PreferFree || prefer == "cheap" || task == "quick"
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
-		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyEngineURL: lim.OnlyEngineURL,
+		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
@@ -736,8 +736,10 @@ type decision struct {
 	mode, modeSource string
 	// choice is the route: a router.Route, or the pinned route's map.
 	choice any
-	// exclude are the pools the route must stay off (RouteFlags.NoPlan).
-	exclude []string
+	// exclude are the pools the route must stay off (RouteFlags.NoPlan,
+	// RouteFlags.AvoidPools), and only, when set, the ones it must stay on
+	// (RouteFlags.OnlyPools).
+	exclude, only []string
 }
 
 // decide routes a prompt: checks the flags, finds the installed CLIs and
@@ -884,6 +886,10 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if f.NoPlan {
 		d.exclude = planPools(st.r.Catalog)
 	}
+	if f.Pools != nil {
+		d.exclude = append(d.exclude, f.Pools.Avoid...)
+		d.only = f.Pools.Only
+	}
 	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {
 		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {
 			return nil, &PlanRunsError{Harness: pinH}
@@ -902,6 +908,12 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// served call there with serve.plan_runs off.
 		if pool := st.r.PoolFor(pinH, pinM); f.NoPlan && (pool == "" || contains(d.exclude, pool) || st.r.OnAPIKey(pinH) != "") {
 			return nil, &PlanRunsError{Harness: pinH}
+		}
+		if pool := limitPool(st.r, pinH, pinM); f.Pools != nil && ((pool != "" && contains(f.Pools.Avoid, pool)) || (len(d.only) > 0 && !contains(d.only, pool))) {
+			if pool == "" {
+				pool = "a pool AFK can't name"
+			}
+			return nil, &NoRouteError{fmt.Sprintf("%s / %s draws on %s, which this run is kept off", pinH, pinM, pool)}
 		}
 		// A served call names its route, but the caller isn't you: a CLI
 		// that bills a key is not started for it with pay-per-token
@@ -947,7 +959,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		d.choice = choice
 		return d, nil
 	}
-	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude})
+	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only})
 	if err != nil {
 		return nil, err
 	}
@@ -1060,6 +1072,35 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 		return nil, err
 	}
 	return engine.ParseExplain(b)
+}
+
+// PickRoute is the route a prompt would take now, and the pool it draws
+// on, without running anything: afk bg checks it against the plan limits
+// before a run starts.
+func (c *Core) PickRoute(ctx context.Context, f engine.RouteFlags, prompt string) (engine.Route, string, error) {
+	d, err := c.decide(ctx, f, prompt)
+	if err != nil {
+		return engine.Route{}, "", err
+	}
+	r, err := toEngineRoute(d.choice)
+	if err != nil {
+		return engine.Route{}, "", err
+	}
+	pool := r.EntitlementPool
+	if pool == "" {
+		pool = limitPool(d.st.r, r.Harness, r.Model)
+	}
+	return r, pool, nil
+}
+
+// limitPool is the pool a pinned route counts against under the plan
+// limits: the catalog's for the model, or else the plan of the CLI's own
+// sign-in.
+func limitPool(r *router.Router, h, m string) string {
+	if p := r.PoolFor(h, m); p != "" {
+		return p
+	}
+	return router.OwnPlan(h)
 }
 
 // Pools reports plan pool usage, for the receipt.

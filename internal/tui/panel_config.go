@@ -35,6 +35,9 @@ var cfgKnown = map[string]cfgMeta{
 	"alerts.unused":              {"Alerts", "Unused at reset", "Tell you when a window is about to reset with at least this share projected unused, so you can spend it. 0 or off turns it off."},
 	"alerts.unused_within":       {"Alerts", "How close to the reset", "How long before a reset the unused alert may be raised, such as 6h, 90m or 1d. The status line also shows the time to a reset this close."},
 	"alerts.desktop":             {"Alerts", "Desktop notifications", "Also send each alert as a desktop notification (notify-send on Linux, osascript on macOS). A status bar or a timer running afk pools check delivers them while AFK is closed."},
+	"limits.plan.concurrent":     {"Background runs", "At once on one plan", "How many background runs (afk bg, afk queue) may run on one plan at the same time. 0 or off takes the limit away."},
+	"limits.plan.per_hour":       {"Background runs", "Starts an hour on one plan", "How many background runs may start on one plan in an hour. 0 or off takes the limit away."},
+	"limits.plan.reserve":        {"Background runs", "Left for you", "The share of each of a plan's windows that background runs leave for you: none starts on the plan while its CLI reports a window fuller than 100 minus this. A plan whose CLI reports no figure has no reserve AFK can check. 0 or off turns it off."},
 	"session.follow":             {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},
 	"permissions.default":        {"Permissions", "Default mode", "What a CLI may do without asking: read-only, ask, edits or auto. /mode changes it for one session; yolo is always a deliberate y y on the route card."},
 	"trust.repos":                {"Permissions", "Trusted folders", "Folders where yolo may run. Separate them with commas."},
@@ -218,7 +221,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Hooks", "Packs", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Background runs", "Hooks", "Packs", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

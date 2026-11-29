@@ -195,13 +195,7 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 		// over reports whether a window's figure is of a window that has
 		// ended since: its reset has passed, or, with no reset given, the
 		// figure was read a whole window's length ago.
-		over := func(window string, resets time.Time) bool {
-			if !resets.IsZero() {
-				return !resets.After(now)
-			}
-			l := engine.WindowLength(window)
-			return l > 0 && !r.Observed.IsZero() && !r.Observed.Add(l).After(now)
-		}
+		over := func(window string, resets time.Time) bool { return windowOver(r, window, resets, now) }
 		// A plan set aside for a limit is the last threshold there is, so it
 		// goes with alerts.at: off turns it off too.
 		if r.Spent && len(at) > 0 {
@@ -317,6 +311,49 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 	}
 	return res
 }
+
+// windowOver reports whether a figure of r is of a window that has ended
+// since: its reset has passed, or, with no reset given, the figure was
+// read a whole window's length ago.
+func windowOver(r Reading, window string, resets, now time.Time) bool {
+	if !resets.IsZero() {
+		return !resets.After(now)
+	}
+	l := engine.WindowLength(window)
+	return l > 0 && !r.Observed.IsZero() && !r.Observed.Add(l).After(now)
+}
+
+// Figure is one window's reported share used.
+type Figure struct {
+	// Window is "5h", "weekly", or "" when the reading didn't name it.
+	Window string
+	Used   float64
+	// Resets is when the window resets; zero when unknown.
+	Resets time.Time
+}
+
+// Current are a reading's figures for the windows that haven't reset
+// since it was taken: its main figure, and each named window's own. A
+// reading without a reported figure has none.
+func Current(r Reading, now time.Time) []Figure {
+	if r.UsedPct == nil {
+		return nil
+	}
+	var out []Figure
+	if !windowOver(r, r.Window, r.Resets, now) {
+		out = append(out, Figure{r.Window, *r.UsedPct, r.Resets})
+	}
+	if r.Window != "5h" && r.FiveHourPct != nil && !windowOver(r, "5h", r.FiveHourResets, now) {
+		out = append(out, Figure{"5h", *r.FiveHourPct, r.FiveHourResets})
+	}
+	if r.Window != "weekly" && r.WeeklyPct != nil && !windowOver(r, "weekly", r.WeeklyResets, now) {
+		out = append(out, Figure{"weekly", *r.WeeklyPct, r.WeeklyResets})
+	}
+	return out
+}
+
+// WindowName names a window in a sentence: "the 5-hour window".
+func WindowName(w string) string { return windowLabel(w) }
 
 // Worst is the most pressing level among the alerts for one pool ("" for
 // none, or for a pool with only an unused alert).

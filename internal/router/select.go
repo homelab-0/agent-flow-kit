@@ -27,6 +27,8 @@ type Input struct {
 	OnlyPool string
 	// ExcludePools leaves out the routes these pools serve.
 	ExcludePools []string
+	// OnlyPools, when set, limits the choice to routes these pools serve.
+	OnlyPools []string
 	// OnlyEngineURL limits the choice to the local engine at this address.
 	OnlyEngineURL string
 
@@ -229,6 +231,16 @@ func (r *Router) PoolFor(harness, model string) string {
 		if d.Harness == harness && (d.Model == model || d.CanonicalModel == model) && !strings.HasSuffix(d.LaunchClass, "-gateway") {
 			return d.EntitlementPool
 		}
+	}
+	return ""
+}
+
+// OwnPlan is the plan a CLI's own sign-in draws on ("" for a CLI with
+// none), whatever model it runs: what a pinned model the catalog doesn't
+// know counts against.
+func OwnPlan(harness string) string {
+	if p := planPool[harness]; planHome[p] == harness {
+		return p
 	}
 	return ""
 }
@@ -723,6 +735,9 @@ func (r *Router) Select(in Input) Route {
 			continue
 		}
 		if contains(in.ExcludePools, c.EntitlementPool) || contains(in.ExcludePools, ownPool) {
+			continue
+		}
+		if len(in.OnlyPools) > 0 && !contains(in.OnlyPools, c.EntitlementPool) {
 			continue
 		}
 		if in.OnlyEngineURL != "" && c.engineURL != in.OnlyEngineURL {

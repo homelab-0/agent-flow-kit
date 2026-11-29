@@ -72,6 +72,11 @@ auto = true                # ask each CLI again by itself every few minutes
 at = [80, 95]              # percent of a window used at which to alert
 desktop = true             # also send alerts as desktop notifications
 
+[limits.plan]
+concurrent = 1             # background runs on one plan at once
+per_hour = 30              # background runs started on one plan in an hour
+reserve = 30               # percent of each window background runs leave for you
+
 [bench]
 autosync = true
 
@@ -182,6 +187,16 @@ When AFK tells you about a plan's limits. See [limit alerts](../guides/pools.md#
 | `unused` | whole number | `25` | alert when a window resets within `unused_within` with at least this percent projected unused. `0` turns it off |
 | `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span of whole minutes such as `6h`, `90m` or `1d`, from `1m` up to `7d`. `afk config set` and the Config tab take nothing else; a shorter or uneven span already in the file (`90s`) still loads and counts as the next whole minute. Never more than the last quarter of the window, so a 5-hour window counts as about to reset in its last 75 minutes at most. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
 | `desktop` | bool | `false` | also send each alert as a desktop notification (`notify-send` on Linux, `osascript` on macOS) |
+
+### `[limits.plan]`
+
+The limits on what AFK runs unattended on each plan: the runs `afk bg` and `afk queue` start. See [plan limits](../guides/background.md#plan-limits). `0` turns one off. Only `config.toml` can set these, never a repository.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `concurrent` | whole number | `1` | how many background runs go on one plan at once, up to 16 |
+| `per_hour` | whole number | `30` | how many background runs start on one plan in an hour, up to 600 |
+| `reserve` | whole number | `30` | the share of each of the plan's windows, in percent, left for you, up to 99: no background run starts on the plan while its CLI reports a window fuller than 100 minus this. A plan whose CLI reports no figure has no reserve AFK can check |
 
 ### `[[hook]]`
 
@@ -422,6 +437,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.local/state/agent-flow-kit/gateway-claude/` | the separate Claude config for gateway routes |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
+| `~/.local/state/afk/bg/` | the [background runs](../guides/background.md): one private file per run with its prompt and answer, the supervisor's lock and log, and `starts.json`, the runs started on each plan in the last hour, for `limits.plan.per_hour` |
 | `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |
 | `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md). Moved to `usage-history.ndjson.1` past 8 MB. Deleting it forgets the history |

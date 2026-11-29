@@ -55,7 +55,7 @@ The tab was called Runs before; `/runs` and `afk status --tab runs` still open i
 
 ## Config
 
-The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Conversations, Project instructions, Alerts, Hooks, Packs, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
+The settings in effect and the path of `config.toml`, in groups (Routing, Route rules, Conversations, Project instructions, Alerts, Background runs, Hooks, Packs, Permissions, Gateways, Local models, Agent CLIs, Benchmarks) with plain names. Switches show as `● on` or `○ off`, and the selected setting's key, what it does and its values are shown beside the list (under it on a terminal narrower than 96 columns). Change a setting right here: select its row and press `↵`.
 
 | Setting | `↵` does |
 |---|---|
