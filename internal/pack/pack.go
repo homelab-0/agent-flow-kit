@@ -64,7 +64,9 @@ func (p *Plan) Discard() {
 	}
 }
 
-var scpLike = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._~/][A-Za-z0-9._~/-]*$`)
+// scpLike is [user@]host:path, the host perhaps an alias from
+// ~/.ssh/config (work-gh:org/repo).
+var scpLike = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9._~/][A-Za-z0-9._~/-]*$`)
 
 // CheckURL says whether AFK will fetch a pack from u: an https:// or
 // ssh:// url, user@host:path, or an absolute path on this machine.
@@ -77,7 +79,7 @@ func CheckURL(u string) error {
 	case strings.HasPrefix(u, "https://"), strings.HasPrefix(u, "ssh://"):
 		pu, err := url.Parse(u)
 		switch {
-		case err != nil || pu.Host == "" || strings.HasPrefix(pu.Host, "-"):
+		case err != nil || pu.Host == "" || strings.HasPrefix(pu.Host, "-") || strings.ContainsAny(u, " \t"):
 			return fmt.Errorf("%q is not a pack url", u)
 		case pu.Scheme == "https" && pu.User != nil, pu.Scheme == "ssh" && func() bool { _, has := pu.User.Password(); return has }():
 			// afk.lock keeps the url; a token in it would be kept too.
@@ -135,7 +137,7 @@ func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	full := append(append([]string{}, gitConfig...), args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
-	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1")
 	cmd.Stdin = nil
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -160,7 +162,8 @@ func cleanEnv() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch k {
-		case "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_PROXY_COMMAND":
+		case "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_SSL_CERT", "GIT_SSL_KEY",
+			"GIT_PROXY_COMMAND", "GIT_CONFIG_GLOBAL":
 			// How you reach a host: your ssh key or wrapper, your CA.
 		default:
 			if strings.HasPrefix(k, "GIT_") || k == "LC_ALL" || k == "LANGUAGE" {
@@ -214,23 +217,34 @@ func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, e
 func (m *Manager) sweep() {
 	// Under afk.lock's lock, so it never takes a fetch an Apply is
 	// installing.
-	config.HoldLock(m.Lock, func() error { m.sweepHeld(); return nil })
+	// The folders are renamed out of the way under the lock and removed
+	// after it is let go.
+	var doomed []string
+	config.HoldLock(m.Lock, func() error { doomed = m.sweepHeld(); return nil })
+	for _, d := range doomed {
+		os.RemoveAll(d)
+	}
 }
 
-func (m *Manager) sweepHeld() {
+func (m *Manager) sweepHeld() []string {
+	var doomed []string
 	entries, err := os.ReadDir(m.Dir)
 	if err != nil {
-		return
+		return nil
 	}
 	for _, e := range entries {
 		n := e.Name()
-		if !e.IsDir() || !(strings.HasPrefix(n, ".stage-") || strings.HasPrefix(n, ".old-")) {
+		if !e.IsDir() || !(strings.HasPrefix(n, ".stage-") || strings.HasPrefix(n, ".old-") || strings.HasPrefix(n, ".gone-")) {
 			continue
 		}
 		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-			os.RemoveAll(filepath.Join(m.Dir, n))
+			to := filepath.Join(m.Dir, ".gone-"+randHex())
+			if os.Rename(filepath.Join(m.Dir, n), to) == nil {
+				doomed = append(doomed, to)
+			}
 		}
 	}
+	return doomed
 }
 
 func randHex() string {
@@ -396,7 +410,8 @@ func (m *Manager) Apply(p *Plan) error {
 	if m.Now != nil {
 		now = m.Now
 	}
-	return config.HoldLock(m.Lock, func() error {
+	old := ""
+	err := config.HoldLock(m.Lock, func() error {
 		if _, err := os.Stat(p.stage); err != nil {
 			return errors.New("the fetched pack is gone (a fetch is kept for an hour); fetch it again")
 		}
@@ -424,7 +439,6 @@ func (m *Manager) Apply(p *Plan) error {
 			}
 		}
 		dest := filepath.Join(m.Dir, name)
-		old := ""
 		if _, err := os.Lstat(dest); err == nil {
 			old = filepath.Join(m.Dir, ".old-"+name+"-"+randHex())
 			if err := os.Rename(dest, old); err != nil {
@@ -446,14 +460,19 @@ func (m *Manager) Apply(p *Plan) error {
 			os.RemoveAll(dest)
 			if old != "" {
 				os.Rename(old, dest)
+				old = ""
 			}
 			return err
 		}
-		if old != "" {
-			os.RemoveAll(old)
-		}
 		return nil
 	})
+	// The replaced folder goes after the lock is let go: removing it can
+	// take a while, and the lock is for quick changes. A .old- folder
+	// left behind is swept later.
+	if old != "" {
+		os.RemoveAll(old)
+	}
+	return err
 }
 
 // Remove takes a pack out: its line in afk.lock and its folder.

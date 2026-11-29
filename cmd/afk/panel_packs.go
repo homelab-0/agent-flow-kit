@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -144,15 +145,11 @@ func (s panelSource) packSet(ctx context.Context, key, value string) (string, bo
 	m := s.packManager()
 	switch {
 	case key == packNew:
-		f := strings.Fields(value)
-		if len(f) == 0 || len(f) > 2 {
+		u, ref := splitPackAdd(value)
+		if u == "" {
 			return "", true, errors.New("type the pack's git url, and a branch, tag or commit if you want one")
 		}
-		ref := ""
-		if len(f) == 2 {
-			ref = f[1]
-		}
-		p, err := m.PlanAdd(ctx, f[0], ref)
+		p, err := m.PlanAdd(ctx, u, ref)
 		if err != nil {
 			return "", true, err
 		}
@@ -195,4 +192,22 @@ func (s panelSource) packRemove(section string) (string, bool, error) {
 		return "", true, err
 	}
 	return "pack " + name + " removed", true, nil
+}
+
+// splitPackAdd reads the add row: a url, then perhaps a branch, tag or
+// commit. A folder path may hold spaces, so a folder that exists is taken
+// whole; otherwise the last word is the ref when the rest is a url AFK
+// takes.
+func splitPackAdd(value string) (url, ref string) {
+	v := strings.TrimSpace(value)
+	if info, err := os.Stat(v); err == nil && info.IsDir() {
+		return v, ""
+	}
+	if i := strings.LastIndexAny(v, " \t"); i > 0 {
+		head, last := strings.TrimSpace(v[:i]), v[i+1:]
+		if pack.CheckRef(last) == nil && pack.CheckURL(head) == nil {
+			return head, last
+		}
+	}
+	return v, ""
 }

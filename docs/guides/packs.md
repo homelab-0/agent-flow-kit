@@ -46,7 +46,7 @@ task = ["coding"]
 never = ["free", "local"]
 ```
 
-AFK checks a pack as strictly as it checks `config.toml`. An unknown field, a rule it can't read, two rules with the same name, a file larger than 1 MB, or a file that is a symbolic link makes the whole pack bring nothing. AFK then warns about it with the reason, and `afk pack list` shows it. Other files in the repository, such as a README, are ignored.
+AFK checks a pack as strictly as it checks `config.toml`. An unknown field, a rule it can't read, two rules with the same name, a file larger than 1 MB, or a file that is a symbolic link makes the whole pack bring nothing. So does a pack with more than 1,000 files or 10 MB outside `.git`: a pack holds data, not assets, and AFK hashes all of it each time it loads. AFK then warns about it with the reason, and `afk pack list` shows it. Other files in the repository, such as a README, are ignored.
 
 Skills, MCP servers and CLI manifests in packs are planned. Anything in them that names a command will be listed when you add the pack, and nothing will be used until you accept.
 
@@ -80,7 +80,7 @@ To follow another branch or tag, remove the pack and add it again with `--ref`.
 
 ## Where packs come from
 
-`afk pack add` takes an `https://` or `ssh://` url, `user@host:path`, or an absolute path on this machine. It refuses `http://`, git's other transports (`ext::` and the rest), a network share, anything that starts with `-`, and a url with a token in it: an https user name, an ssh password, or a `?query` (`afk.lock` keeps the url, so the token would be kept too; git's own credential helper or your ssh key signs in). AFK runs git allowing only the https, ssh and file transports (a redirect to `http://` is refused as well), without a terminal prompt, submodules, hooks or Git LFS, and with line endings as committed, so a pack hashes the same on every machine. Your `GIT_SSH_COMMAND` and `GIT_SSL_CAINFO` still apply. File names and the text a pack shows (its description, rule names, leaderboard names) must be plain text: a control character or a text-direction mark makes the pack bring nothing, so nothing in it can redraw the summary you say yes to.
+`afk pack add` takes an `https://` or `ssh://` url, `[user@]host:path` (a host alias from `~/.ssh/config` works), or an absolute path on this machine. It refuses `http://`, git's other transports (`ext::` and the rest), a network share, anything that starts with `-`, and a url with a token in it: an https user name, an ssh password, or a `?query` (`afk.lock` keeps the url, so the token would be kept too; git's own credential helper or your ssh key signs in). AFK runs git allowing only the https, ssh and file transports (a redirect to `http://` is refused as well), without a terminal prompt, submodules, hooks or Git LFS, and with line endings as committed, so a pack hashes the same on every machine. Your git config (its credential helper, proxy and CA settings), `GIT_SSH_COMMAND`, `GIT_SSL_CAINFO` and `GIT_CONFIG_GLOBAL` still apply. File names and the text a pack shows (its description, rule names, leaderboard names) must be plain text: a control character or a text-direction mark makes the pack bring nothing, so nothing in it can redraw the summary you say yes to.
 
 Packs are kept in `~/.local/share/afk/packs/<name>` (`$XDG_DATA_HOME/afk/packs` when that is set), each a git checkout.
 

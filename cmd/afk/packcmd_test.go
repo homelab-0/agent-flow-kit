@@ -159,3 +159,43 @@ func TestPackAddAsksAndTheConfigTabShowsIt(t *testing.T) {
 		t.Errorf("update check: %q %v", msg, err)
 	}
 }
+
+func TestSplitPackAdd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Packs", "acme")
+	os.MkdirAll(dir, 0o755)
+	for in, want := range map[string][2]string{
+		"https://github.com/acme/pack":      {"https://github.com/acme/pack", ""},
+		"https://github.com/acme/pack v1.2": {"https://github.com/acme/pack", "v1.2"},
+		dir:                                 {dir, ""},
+		dir + " release/v1":                 {dir, "release/v1"},
+	} {
+		if u, r := splitPackAdd(in); u != want[0] || r != want[1] {
+			t.Errorf("%q: %q %q", in, u, r)
+		}
+	}
+}
+
+// A yes to one fetch never installs another fetch of the same pack, even
+// at the same commit, from another branch.
+func TestTheTabsYesNamesTheRef(t *testing.T) {
+	src := packRepo(t, map[string]string{config.PackFile: "name = \"acme\"\n"})
+	cmd := exec.Command("git", "branch", "other")
+	cmd.Dir = src
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	c := panelCore(t)
+	s := newPanelSource(c, "")
+	ctx := context.Background()
+	if _, err := s.ConfigSet(ctx, packNew, src); err != nil {
+		t.Fatal(err)
+	}
+	v, _ := s.Config(ctx)
+	shown := v.Edit[packInstall+"acme)"].Token
+	if _, err := s.ConfigSet(ctx, packNew, src+" other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, packInstall+"acme)", shown); err == nil {
+		t.Error("the yes to the first fetch installed the second")
+	}
+}

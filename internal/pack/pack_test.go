@@ -180,7 +180,7 @@ func TestBadPackIsNotInstalled(t *testing.T) {
 }
 
 func TestCheckURL(t *testing.T) {
-	for _, ok := range []string{"https://github.com/acme/pack", "ssh://git@github.com/acme/pack.git", "git@github.com:acme/pack.git", "/srv/packs/acme"} {
+	for _, ok := range []string{"https://github.com/acme/pack", "ssh://git@github.com/acme/pack.git", "git@github.com:acme/pack.git", "/srv/packs/acme", "github.com:acme/pack", "work-gh:acme/pack.git", "git@my_host:acme/pack", "https://git.example:8443/acme/pack"} {
 		if err := CheckURL(ok); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}

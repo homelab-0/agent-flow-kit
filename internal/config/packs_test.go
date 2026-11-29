@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -244,5 +245,41 @@ func TestABadLockNameIsNotRead(t *testing.T) {
 	s := resolve(t, f)
 	if len(s.Packs) != 1 || s.Packs[0].Dir != "" || s.Packs[0].Err == "" {
 		t.Errorf("%+v", s.Packs)
+	}
+}
+
+func TestPackURLAndRepoAreShownAsWritten(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"bidi url":  {PackFile: `name = "acme"`, "bench.toml": "[bench.custom.x]\nurl = \"https://a.example/\\u202emoc.elgoog/b.json\"\n"},
+		"bidi repo": {PackFile: `name = "acme"`, "rules.toml": "[[route.rule]]\nname = \"x\"\nrepo = \"~/a\\u202eb\"\nnever = [\"free\"]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newEnv(t)
+			installPack(t, f, "acme", files)
+			if s := resolve(t, f); len(s.Packs) != 1 || s.Packs[0].Err == "" {
+				t.Errorf("accepted: %+v", s.Packs)
+			}
+		})
+	}
+}
+
+func TestPackHashLimits(t *testing.T) {
+	dir := t.TempDir()
+	deep := filepath.Join(dir, strings.Repeat("d", 200), strings.Repeat("e", 200), "README.md")
+	write(t, deep, "x")
+	if _, _, err := PackHash(dir); err != nil {
+		t.Errorf("a deep path was refused: %v", err)
+	}
+	big := t.TempDir()
+	write(t, filepath.Join(big, "a.bin"), strings.Repeat("x", MaxPackBytes+1))
+	if _, _, err := PackHash(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a pack over the size limit: %v", err)
+	}
+	many := t.TempDir()
+	for i := 0; i <= MaxPackFiles; i++ {
+		os.WriteFile(filepath.Join(many, fmt.Sprintf("f%d", i)), nil, 0o644)
+	}
+	if _, _, err := PackHash(many); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("a pack over the file limit: %v", err)
 	}
 }

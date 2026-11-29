@@ -77,6 +77,9 @@ type hops struct {
 	scripts string
 }
 
+// errNoLockChange ends an EditLock that has nothing to write.
+var errNoLockChange = errors.New("afk.lock unchanged")
+
 func hostOps() hops {
 	home, _ := os.UserHomeDir()
 	tty := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
@@ -783,9 +786,9 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 		}
 	}
 	if p.record != nil || p.drop || p.forget || p.refresh != "" {
-		lock, err := config.ReadLock(o.lock)
-		changed := true
-		if err == nil {
+		// Under afk.lock's lock: afk pack writes the same file.
+		err := config.EditLock(o.lock, func(lock *config.Lock) error {
+			changed := true
 			switch e := lockEntry(lock, p.Harness); {
 			case p.drop || p.forget:
 				changed = lock.Remove("harness", p.Harness)
@@ -799,9 +802,13 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 			default:
 				changed = false
 			}
-			if changed || p.drop {
-				err = config.WriteLock(o.lock, lock)
+			if !changed && !p.drop {
+				return errNoLockChange
 			}
+			return nil
+		})
+		if errors.Is(err, errNoLockChange) {
+			err = nil
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "afk harness %s: done, but afk.lock wasn't updated: %v\n", p.Verb, err)

@@ -138,6 +138,9 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 			// What you couldn't write in a rule of your own, a pack can't
 			// bring either: a name that reorders the text around it could
 			// read as another rule.
+			if !packText(ru.Repo) {
+				return m, c, fmt.Errorf("rules.toml: the rule %q: repo is one line of plain text", plain(ru.Name))
+			}
 			for _, a := range ru.advice() {
 				return m, c, fmt.Errorf("rules.toml: the rule %q: %s: %s", plain(ru.Name), a.field, a.msg)
 			}
@@ -161,7 +164,7 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 		}
 		for _, id := range sortedKeys(doc.Bench.Custom) {
 			s := doc.Bench.Custom[id]
-			for field, v := range map[string]string{"name": s.Name, "measures": s.Measures, "rows": s.Rows, "model": s.Model, "score": s.Score, "format": s.Format} {
+			for field, v := range map[string]string{"url": s.URL, "name": s.Name, "measures": s.Measures, "rows": s.Rows, "model": s.Model, "score": s.Score, "format": s.Format} {
 				if !packText(v) {
 					return m, c, fmt.Errorf("bench.toml: %s: %s is one line of plain text", id, field)
 				}
@@ -187,9 +190,16 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 // packText says whether s may be shown as it is: no control characters
 // and no text-direction marks, which could move the cursor or reorder
 // what AFK shows you about the pack.
-func packText(s string) bool {
-	return plain(s) == s && !strings.ContainsAny(s, bidiControls) && len(s) <= 300
-}
+func packText(s string) bool { return plainLine(s) && len(s) <= 300 }
+
+func plainLine(s string) bool { return plain(s) == s && !strings.ContainsAny(s, bidiControls) }
+
+// A pack is data: at most MaxPackFiles files and MaxPackBytes in all,
+// outside .git. That keeps the hash AFK checks on every load quick.
+const (
+	MaxPackFiles = 1000
+	MaxPackBytes = 10 << 20
+)
 
 // PackHash is the content hash of a pack: every file outside .git, by
 // path and content, and every symbolic link by where it points (AFK never
@@ -199,6 +209,7 @@ func packText(s string) bool {
 func PackHash(dir string) (string, []string, error) {
 	h := sha256.New()
 	var files []string
+	var size int64
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -211,7 +222,7 @@ func PackHash(dir string) (string, []string, error) {
 		if rel == ".git" {
 			return filepath.SkipDir
 		}
-		if !packText(rel) {
+		if !plainLine(rel) || len(rel) > 4096 {
 			return fmt.Errorf("the pack has a file whose name isn't plain text: %q", rel)
 		}
 		switch t := d.Type(); {
@@ -229,16 +240,22 @@ func PackHash(dir string) (string, []string, error) {
 				return err
 			}
 			fh := sha256.New()
-			_, err = io.Copy(fh, f)
+			n, err := io.Copy(fh, f)
 			f.Close()
 			if err != nil {
 				return err
 			}
 			fmt.Fprintf(h, "F %q %x\n", rel, fh.Sum(nil))
+			if size += n; size > MaxPackBytes {
+				return fmt.Errorf("the pack is larger than %d MB outside .git; a pack holds data AFK reads, not assets", MaxPackBytes>>20)
+			}
 		default:
 			return nil
 		}
 		files = append(files, rel)
+		if len(files) > MaxPackFiles {
+			return fmt.Errorf("the pack has more than %d files outside .git", MaxPackFiles)
+		}
 		return nil
 	})
 	if err != nil {
