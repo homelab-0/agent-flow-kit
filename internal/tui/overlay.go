@@ -120,6 +120,12 @@ func WithOverlay(m tea.Model, o *Overlay) tea.Model {
 type overlayModel struct {
 	inner tea.Model
 	o     *Overlay
+	// While the first frame is held back, nothing the inner model draws
+	// is on screen, so a wait for its alerts to have been seen can't end.
+	// ack is such a wait that ended during the hold, and early says one
+	// may have begun during it: both start over from the first frame.
+	ack   *alertsDrawnMsg
+	early bool
 }
 
 func (m *overlayModel) Init() tea.Cmd {
@@ -134,7 +140,20 @@ func (m *overlayModel) Init() tea.Cmd {
 
 func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	o := m.o
+	again := func(a alertsDrawnMsg) tea.Cmd {
+		return tea.Tick(ackAfter, func(time.Time) tea.Msg { return a })
+	}
+	held := o.holding
 	switch msg := msg.(type) {
+	case alertsDrawnMsg:
+		switch {
+		case o.holding:
+			m.ack = &msg
+			return m, nil
+		case m.early:
+			m.early = false
+			return m, again(msg)
+		}
 	case tea.CursorPositionMsg:
 		if o.holding {
 			o.top, o.holding = msg.Y+1, false
@@ -178,6 +197,15 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	m.inner, cmd = m.inner.Update(msg)
+	if held && !o.holding {
+		// The first frame is drawn from here on.
+		if m.ack != nil {
+			cmd = tea.Batch(cmd, again(*m.ack))
+			m.ack = nil
+		} else {
+			m.early = true
+		}
+	}
 	return m, tea.Batch(cmd, m.schedule())
 }
 

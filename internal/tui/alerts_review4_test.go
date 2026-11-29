@@ -19,7 +19,7 @@ func TestComposerAlertRowsFitANarrowTerminal(t *testing.T) {
 		f := fixtures(t)
 		m := New(f, Options{Width: width, FPS: 30, Dark: true, Compose: true,
 			Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-			Alerts: func(p *engine.Pools) ([]string, func()) { return []string{narrowAlert}, func() {} }})
+			Alerts: func(p *engine.Pools) ([]string, func([]string)) { return []string{narrowAlert}, func([]string) {} }})
 		m.Init()
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 		m.Update(previewMsg{f.ex})
@@ -45,7 +45,7 @@ func TestCardAlertRowsFitANarrowTerminal(t *testing.T) {
 		f := fixtures(t)
 		m := New(f, Options{Prompt: framePrompt, Width: width, FPS: 30, Dark: true,
 			Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-			Alerts: func(p *engine.Pools) ([]string, func()) { return []string{narrowAlert}, func() {} }})
+			Alerts: func(p *engine.Pools) ([]string, func([]string)) { return []string{narrowAlert}, func([]string) {} }})
 		m.Init()
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
 		m.Update(explainMsg{ex: f.ex})

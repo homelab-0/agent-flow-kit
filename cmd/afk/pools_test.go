@@ -225,7 +225,7 @@ func TestPoolsCheckRaisesEachAlertOnce(t *testing.T) {
 	if got, _ := tuiAlerts(t.Context(), c, ep); len(got) != 1 {
 		t.Errorf("an alert nobody saw was used up: %q", got)
 	}
-	shown()
+	shown(got)
 	if got, shown := tuiAlerts(t.Context(), c, ep); len(got) != 0 || shown != nil {
 		t.Errorf("tui alerts again %q", got)
 	}

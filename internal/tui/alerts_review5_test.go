@@ -34,7 +34,7 @@ func alertComposer(t *testing.T, width, height int) *Model {
 func TestAnAlertReplacedBeforeItsFrameIsDrawnStaysNew(t *testing.T) {
 	m := alertComposer(t, 100, 40)
 	shown := 0
-	_, cmd := m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func() { shown++ }})
+	_, cmd := m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func([]string) { shown++ }})
 	if cmd == nil || shown != 0 {
 		t.Fatalf("the alert is on screen: a wait should begin and nothing be reported yet (shown %d)", shown)
 	}
@@ -77,7 +77,7 @@ func TestTheWaitForAnAlertIsATimer(t *testing.T) {
 	defer func() { ackAfter = old }()
 	m := alertComposer(t, 100, 40)
 	shown := 0
-	_, cmd := m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func() { shown++ }})
+	_, cmd := m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func([]string) { shown++ }})
 	if cmd == nil {
 		t.Fatal("no wait")
 	}
@@ -112,8 +112,8 @@ func TestOnlyAlertsTheWindowHasRowsForAreReported(t *testing.T) {
 	height := rows + tail
 	m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	var shown [2]int
-	m.Update(poolsMsg{alerts: a[:1], shown: func() { shown[0]++ }})
-	m.Update(poolsMsg{alerts: a[1:], shown: func() { shown[1]++ }})
+	m.Update(poolsMsg{alerts: a[:1], shown: func([]string) { shown[0]++ }})
+	m.Update(poolsMsg{alerts: a[1:], shown: func([]string) { shown[1]++ }})
 	view := strings.Join(strings.Fields(ansi.Strip(m.Render())), " ")
 	if !strings.Contains(view, strings.Join(strings.Fields("▲ "+a[0]), " ")) || strings.Contains(view, "codex:") || strings.Contains(view, "grok:") {
 		t.Fatalf("a window of %d rows:\n%s", height, ansi.Strip(m.Render()))
@@ -140,16 +140,37 @@ func TestOnlyAlertsTheWindowHasRowsForAreReported(t *testing.T) {
 	if settle(m); shown != [2]int{1, 1} {
 		t.Errorf("reported %v after the window grew", shown)
 	}
-	// One left out is said in the singular, and a window with no room
-	// at all draws and reports nothing.
+	// One left out is said in the singular. A look whose alerts don't all
+	// fit is reported for the ones that were drawn, once; the other stays
+	// new until a window that draws it has.
 	m2 := alertComposer(t, width, height)
-	n := 0
-	m2.Update(poolsMsg{alerts: a[:2], shown: func() { n++ }})
+	var got [][]string
+	m2.Update(poolsMsg{alerts: a[:2], shown: func(drawn []string) { got = append(got, drawn) }})
 	if view := strings.Join(strings.Fields(ansi.Strip(m2.Render())), " "); !strings.Contains(view, "▲ 1 more alert: a taller window shows it") {
 		t.Errorf("one alert left out:\n%s", ansi.Strip(m2.Render()))
 	}
-	if settle(m2); n != 0 {
-		t.Error("a batch with an alert that wasn't drawn was reported")
+	for i := 0; i < 3; i++ {
+		settle(m2)
+		m2.Update(spinMsg{})
+	}
+	if len(got) != 1 || len(got[0]) != 1 || got[0][0] != a[0] {
+		t.Fatalf("a look half drawn: reported %q, want the alert that was drawn, once", got)
+	}
+	if len(m2.unshown) != 1 || len(m2.unshown[0].lines) != 1 || m2.unshown[0].lines[0] != a[1] {
+		t.Fatalf("still to report: %+v", m2.unshown)
+	}
+	if _, cmd := m2.Update(tea.WindowSizeMsg{Width: width, Height: 60}); cmd == nil {
+		t.Fatal("the other alert is drawn now, and no wait began")
+	}
+	if settle(m2); len(got) != 2 || len(got[1]) != 1 || got[1][0] != a[1] || len(m2.unshown) != 0 {
+		t.Errorf("after the window grew: reported %q, %d still to report", got, len(m2.unshown))
+	}
+	// A window with no room at all draws and reports nothing.
+	m3 := alertComposer(t, width, 1)
+	n := 0
+	m3.Update(poolsMsg{alerts: a[:2], shown: func([]string) { n++ }})
+	if settle(m3); n != 0 || strings.Contains(ansi.Strip(m3.Render()), "claude:") {
+		t.Errorf("a window of one row: reported %d times\n%s", n, ansi.Strip(m3.Render()))
 	}
 }
 
@@ -161,7 +182,7 @@ func TestANoticeUnderTheAlertsTakesARow(t *testing.T) {
 		m := alertComposer(t, width, rows)
 		m.notice = notice
 		shown := 0
-		m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func() { shown++ }})
+		m.Update(poolsMsg{alerts: []string{narrowAlert}, shown: func([]string) { shown++ }})
 		// (a key would clear the notice; the wait ends without one)
 		m.notice = notice
 		want := 1
@@ -185,8 +206,8 @@ func TestAShrunkWindowStartsTheWaitOver(t *testing.T) {
 	a := []string{narrowAlert, "codex: 85% of the weekly window used, resets in 30h (read 2h ago)"}
 	m := alertComposer(t, width, 60)
 	var shown [2]int
-	m.Update(poolsMsg{alerts: a[:1], shown: func() { shown[0]++ }})
-	m.Update(poolsMsg{alerts: a[1:], shown: func() { shown[1]++ }})
+	m.Update(poolsMsg{alerts: a[:1], shown: func([]string) { shown[0]++ }})
+	m.Update(poolsMsg{alerts: a[1:], shown: func([]string) { shown[1]++ }})
 	if got := m.alertsOnScreen(); len(got) != 2 {
 		t.Fatalf("setup: %d alerts drawn", len(got))
 	}
@@ -215,7 +236,7 @@ func TestALongWordInAnAlertIsNotCut(t *testing.T) {
 	note := "alerts.desktop is on, but /usr/local/bin/notify-send-with-a-long-name failed (exit status 1)"
 	for _, width := range []int{12, 20, 24, 40} {
 		m := alertComposer(t, width, 60)
-		m.Update(poolsMsg{alerts: []string{note}, shown: func() {}})
+		m.Update(poolsMsg{alerts: []string{note}, shown: func([]string) {}})
 		var got strings.Builder
 		out := ansi.Strip(m.Render())
 		if !strings.Contains(out, "▲") {

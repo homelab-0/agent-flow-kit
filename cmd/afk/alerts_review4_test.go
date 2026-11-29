@@ -175,10 +175,10 @@ func TestATUILineDrawnLateDoesNotBringBackTheNextWindowsAlert(t *testing.T) {
 	if len(linesB) != 1 || drawnB == nil {
 		t.Fatalf("second AFK: %q", linesB)
 	}
-	drawnB()
+	drawnB(linesB)
 	// 14:01: the first AFK's tab is closed and its line is drawn.
 	now = now.Add(time.Minute)
-	drawnA()
+	drawnA(linesA)
 	// 14:02 and 14:03: AFK is started again.
 	for i := 0; i < 2; i++ {
 		now = now.Add(time.Minute)
@@ -187,7 +187,7 @@ func TestATUILineDrawnLateDoesNotBringBackTheNextWindowsAlert(t *testing.T) {
 			t.Errorf("%s: the next window's alert, drawn at 14:00, is shown again: %q", now.Format("15:04"), lines)
 		}
 		if drawn != nil {
-			drawn()
+			drawn(lines)
 		}
 	}
 }

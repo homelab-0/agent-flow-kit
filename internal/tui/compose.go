@@ -492,7 +492,9 @@ func (t Theme) alertRows(a, indent string, w int) []line {
 // from the first; a last row says how many are left. Those stay new.
 func (m *Model) alertLines(indent string) (rows []line, drawn int) {
 	t, w := m.theme, m.width
-	if len(m.alerts) == 0 || w <= ansi.StringWidth(indent+"▲ ") {
+	// A row needs room for a character two cells wide after the mark, or
+	// it is cut and the alert is not there to read.
+	if len(m.alerts) == 0 || w < ansi.StringWidth(indent+"▲ ")+2 {
 		return nil, 0
 	}
 	var per [][]line

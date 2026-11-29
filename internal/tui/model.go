@@ -69,10 +69,12 @@ type Options struct {
 	CanOpen func() string
 	// Alerts, when set, is asked for the limit alerts to show each time
 	// pool usage is read: the ones not shown here before. shown, when
-	// not nil, is called once those lines are on a screen that draws
-	// them, and never when they aren't (with --yes nothing is drawn), so
-	// an alert nobody saw is still new the next time.
-	Alerts func(*engine.Pools) (lines []string, shown func())
+	// not nil, is called with the lines that were on a screen that draws
+	// them, once they were (more than once when a window too short for
+	// all of them shows the rest later), and never for a line that
+	// wasn't (with --yes nothing is drawn), so an alert nobody saw is
+	// still new the next time.
+	Alerts func(*engine.Pools) (lines []string, shown func(drawn []string))
 	// Panel is the control panel's data; nil leaves the tabs out.
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
@@ -135,7 +137,7 @@ type (
 	poolsMsg struct {
 		p      *engine.Pools
 		alerts []string
-		shown  func()
+		shown  func(drawn []string)
 	}
 	planMsg struct {
 		plan *engine.LaunchPlan
@@ -344,11 +346,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return mod, cmd
 }
 
-// alertBatch is the alerts one look at pool usage brought, and what to
-// call once they were shown.
+// alertBatch is the alerts one look at pool usage brought that haven't
+// been reported as shown, and what to call with the ones that were.
 type alertBatch struct {
 	lines []string
-	shown func()
+	shown func(drawn []string)
 }
 
 // ackAfter is how long alerts have to stay on a screen that draws them
@@ -387,26 +389,28 @@ func (m *Model) alertsOnScreen() []string {
 	return m.alerts[:n]
 }
 
-// within reports whether every alert of a batch is among those drawn.
-func (b alertBatch) within(drawn []string) bool {
+// split is a batch's alerts that are among those drawn, and the rest.
+func (b alertBatch) split(drawn []string) (on, rest []string) {
 	for _, l := range b.lines {
-		if !slices.Contains(drawn, l) {
-			return false
+		if slices.Contains(drawn, l) {
+			on = append(on, l)
+		} else {
+			rest = append(rest, l)
 		}
 	}
-	return true
+	return on, rest
 }
 
 // ackAlerts keeps the wait after which the alerts on screen count as
-// shown. It starts one when a batch nobody reported is drawn whole,
-// starts it over when what is drawn changes, and drops it when the
-// alerts leave the screen. With --yes nothing is drawn and nothing is
-// ever reported.
+// shown. It starts one when an alert nobody reported is drawn, starts it
+// over when what is drawn changes, and drops it when the alerts leave
+// the screen. With --yes nothing is drawn and nothing is ever reported.
 func (m *Model) ackAlerts() tea.Cmd {
 	on := m.alertsOnScreen()
 	due := false
 	for _, b := range m.unshown {
-		due = due || b.within(on)
+		drawn, _ := b.split(on)
+		due = due || len(drawn) > 0
 	}
 	if !due {
 		if m.ackWait != nil {
@@ -424,8 +428,9 @@ func (m *Model) ackAlerts() tea.Cmd {
 	return tea.Tick(ackAfter, func(time.Time) tea.Msg { return alertsDrawnMsg{gen} })
 }
 
-// alertsDrawn reports the batches whose alerts were on screen for the
-// whole wait. The rest stay new.
+// alertsDrawn reports the alerts that were on screen for the whole wait.
+// The rest stay new: a window too short for all of a look's alerts
+// reports the ones it drew.
 func (m *Model) alertsDrawn(msg alertsDrawnMsg) tea.Cmd {
 	if msg.gen != m.ackGen || m.ackWait == nil {
 		return nil
@@ -435,10 +440,13 @@ func (m *Model) alertsDrawn(msg alertsDrawnMsg) tea.Cmd {
 	var fns []func()
 	var rest []alertBatch
 	for _, b := range m.unshown {
-		if b.within(on) {
-			fns = append(fns, b.shown)
-		} else {
-			rest = append(rest, b)
+		drawn, left := b.split(on)
+		if len(drawn) > 0 {
+			shown := b.shown
+			fns = append(fns, func() { shown(drawn) })
+		}
+		if len(left) > 0 {
+			rest = append(rest, alertBatch{lines: left, shown: b.shown})
 		}
 	}
 	m.unshown = rest

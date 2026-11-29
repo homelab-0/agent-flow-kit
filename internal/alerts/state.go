@@ -213,23 +213,60 @@ func pending(st *state, channel string, res Result, now time.Time) []Alert {
 // shown reports whether the record says an alert was shown for its
 // window, at its threshold or a higher one.
 func (f fired) shown(a Alert) bool {
-	for _, o := range append([]fired{f}, f.Also...) {
-		if !o.covers(a) {
+	all := append([]fired{f}, f.Also...)
+	// Two windows under one name can reset within sameWindow of each
+	// other, and both records then cover an alert of either. The record
+	// whose reset is closest to the alert's is its window's.
+	best, _ := closest(all, a)
+	for _, o := range all {
+		g, ok := o.gap(a)
+		if !ok {
 			continue
-		}
-		if a.Threshold <= o.Threshold {
-			return true
 		}
 		if a.Resets == "" {
 			// A figure with no reset names no window: the first record
 			// that could be its window's decides.
-			return false
+			return a.Threshold <= o.Threshold
 		}
 		// A reported reset can bring two records onto one window (each
 		// follows what is said now). The alert was shown when either
 		// holds it.
+		if g == best && a.Threshold <= o.Threshold {
+			return true
+		}
 	}
 	return false
+}
+
+// gap is how far a record's reset is from an alert's, for a record that
+// covers the alert (false when it doesn't). A record with no reset, or an
+// alert with none, is further than any pair of resets: a known reset is
+// the better sign of which window an alert is about.
+func (f fired) gap(a Alert) (time.Duration, bool) {
+	if !f.covers(a) {
+		return 0, false
+	}
+	was, err1 := time.Parse(time.RFC3339, f.Resets)
+	is, err2 := time.Parse(time.RFC3339, a.Resets)
+	if err1 != nil || err2 != nil {
+		return sameWindow + 1, true
+	}
+	if d := was.Sub(is); d < 0 {
+		return -d, true
+	} else {
+		return d, true
+	}
+}
+
+// closest is the smallest gap between an alert and the records that
+// cover it (false when none does).
+func closest(recs []fired, a Alert) (best time.Duration, any bool) {
+	for _, o := range recs {
+		if g, ok := o.gap(a); ok && (!any || g < best) {
+			best, any = g, true
+		}
+	}
+	return best, any
 }
 
 // record writes down that alerts were shown on a channel. Every alert
@@ -258,6 +295,12 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			f.Read = a.read.UTC().Format(time.RFC3339)
 		}
 		if was, ok := ch[a.key()]; ok {
+			if a.Resets == "" && !a.read.IsZero() && was.after(a) {
+				// A figure with no reset, read before the window the
+				// record is of began: a line drawn late, about a window
+				// that is over. It says nothing about the record's.
+				continue
+			}
 			others := was.Also
 			was.Also = nil
 			if was.covers(a) {
@@ -281,7 +324,10 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			for _, o := range others {
 				switch {
 				case !o.running(now):
-				case o.covers(a):
+				case a.Resets != "" && o.covers(a):
+					// The same window under another reset. (A figure with
+					// no reset names no window, so it is no word on any
+					// record but the first.)
 					f.Threshold = max(f.Threshold, o.Threshold)
 				case len(f.Also) < maxAlso:
 					f.Also = append(f.Also, o)
@@ -290,6 +336,20 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 		}
 		ch[a.key()] = f
 	}
+}
+
+// after reports whether a record is of a window that began after a figure
+// with no reset was read: the record's own figure was read later, or its
+// window, which resets when the record says, began later.
+func (f fired) after(a Alert) bool {
+	if r, err := time.Parse(time.RFC3339, f.Read); err == nil && f.Resets == "" {
+		return a.read.Before(r)
+	}
+	l := engine.WindowLength(a.Window)
+	if t, err := time.Parse(time.RFC3339, f.Resets); err == nil && l > 0 {
+		return a.read.Before(t.Add(-l))
+	}
+	return false
 }
 
 // running reports whether a record is of a window with a known reset
@@ -327,7 +387,10 @@ func (f fired) covers(a Alert) bool {
 		if err == nil && !is.After(seen) {
 			return false
 		}
-		return l == 0 || (err == nil && at.After(is.Add(-l)))
+		// The window began one length before its reset: a figure read
+		// before that (or, when that isn't known, a record made before
+		// it) is of the window before.
+		return l == 0 || (err == nil && seen.After(is.Add(-l)))
 	}
 	// The alert comes without a reset: a record still there is of the
 	// window the figure is for.
@@ -354,13 +417,30 @@ func prune(st *state, res Result, now time.Time) bool {
 	for chName, ch := range st.Fired {
 		for key, f := range ch {
 			a, on := active[key]
+			// A CLI that reports "resets in N minutes" lands a little
+			// differently each time, and a window's reset is only
+			// learned when the CLI gives it. The record follows what is
+			// said now, so it ends when the window does. Of the records
+			// under one name, the one closest to the reset said now is
+			// that window's; one further off is of a window beside it
+			// and stays where it is.
+			follows := func(fired) bool { return false }
+			if on && a.Resets != "" {
+				if best, any := closest(append([]fired{f}, f.Also...), a); any {
+					follows = func(o fired) bool {
+						g, ok := o.gap(a)
+						return ok && g == best && o.Resets != a.Resets
+					}
+				}
+			}
+			own := follows(f)
 			// The other windows the record holds end at their resets.
 			// When the record's own window has ended and one of them
 			// runs on, that one is the record.
 			if len(f.Also) > 0 {
 				var keep []fired
 				for _, o := range f.Also {
-					if on && a.Resets != "" && a.Resets != o.Resets && o.covers(a) {
+					if follows(o) {
 						o.Resets = a.Resets
 						changed = true
 					}
@@ -374,15 +454,12 @@ func prune(st *state, res Result, now time.Time) bool {
 				f.Also = keep
 				if len(keep) > 0 && f.Resets != "" && !f.running(now) {
 					f, f.Also = keep[0], keep[1:]
+					own = false // it has followed already, as one of the others
 					changed = true
 				}
 				ch[key] = f
 			}
-			// A CLI that reports "resets in N minutes" lands a little
-			// differently each time, and a window's reset is only
-			// learned when the CLI gives it. The record follows what is
-			// said now, so it ends when the window does.
-			if on && a.Resets != "" && a.Resets != f.Resets && f.covers(a) {
+			if own {
 				f.Resets = a.Resets
 				ch[key] = f
 				changed = true

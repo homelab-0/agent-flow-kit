@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -262,9 +263,9 @@ func probeReadings(p *router.Probe) ([]alerts.Reading, error) {
 
 // tuiAlerts are the limit alerts the TUI hasn't shown yet, as lines for
 // under the composer or the route card, and what to call once they are
-// on screen: only then are they recorded as shown. With alerts.desktop
-// on they go to the desktop too.
-func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string, func()) {
+// on screen, with the lines that are: only those are recorded as shown.
+// With alerts.desktop on they go to the desktop too.
+func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string, func(drawn []string)) {
 	st, err := c.LoadSettings(c.Cwd)
 	if err != nil {
 		return nil, nil
@@ -278,18 +279,26 @@ func tuiAlerts(ctx context.Context, c *core.Core, pools *engine.Pools) ([]string
 		out = append(out, a.Text)
 	}
 	trouble := ""
-	if note := sendDesktop(ctx, c, st.Alerts, res, now, true); note != "" {
+	note := sendDesktop(ctx, c, st.Alerts, res, now, true)
+	if note != "" {
 		out = append(out, note)
 		trouble, _ = alerts.NotifierUntold(path)
 	}
 	if len(fresh) == 0 && trouble == "" {
 		return out, nil
 	}
-	return out, func() {
-		// At the time the line is drawn, not the time it was asked for:
-		// a window that ended in between leaves nothing to write.
-		_ = alerts.Mark(path, alerts.ChannelTUI, fresh, c.Now())
-		if trouble != "" {
+	return out, func(drawn []string) {
+		// Only what was drawn, at the time it was drawn, not the time it
+		// was asked for: a window that ended in between leaves nothing
+		// to write.
+		var seen []alerts.Alert
+		for _, a := range fresh {
+			if slices.Contains(drawn, a.Text) {
+				seen = append(seen, a)
+			}
+		}
+		_ = alerts.Mark(path, alerts.ChannelTUI, seen, c.Now())
+		if trouble != "" && slices.Contains(drawn, note) {
 			alerts.NotifierTold(path, trouble)
 		}
 	}

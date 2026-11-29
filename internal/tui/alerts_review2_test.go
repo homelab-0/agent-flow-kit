@@ -21,8 +21,8 @@ func TestAnAlertNotDrawnIsNotReported(t *testing.T) {
 		shown := 0
 		m := New(f, Options{Width: 100, FPS: 30, Dark: true, Compose: true, Header: &h,
 			Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-			Alerts: func(p *engine.Pools) ([]string, func()) {
-				return []string{"codex: 82% of the weekly window used, resets in 30h"}, func() { shown++ }
+			Alerts: func(p *engine.Pools) ([]string, func([]string)) {
+				return []string{"codex: 82% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 			}})
 		m.Init()
 		m.Update(previewMsg{f.ex})

@@ -111,7 +111,7 @@ func boxW(width int) int {
 
 func (t Theme) top(title string, w int, border lipgloss.Style) line {
 	if title == "" {
-		return line{sg(border, "╭"+strings.Repeat("─", w-2)+"╮")}
+		return line{sg(border, "╭"+strings.Repeat("─", max(w-2, 0))+"╮")}
 	}
 	title = truncate(title, w-6)
 	rest := w - 5 - lenCells(title)
@@ -119,7 +119,7 @@ func (t Theme) top(title string, w int, border lipgloss.Style) line {
 }
 
 func (t Theme) bottom(w int, border lipgloss.Style) line {
-	return line{sg(border, "╰"+strings.Repeat("─", w-2)+"╯")}
+	return line{sg(border, "╰"+strings.Repeat("─", max(w-2, 0))+"╯")}
 }
 
 // boxLine is one line inside a box: "│ " + content padded + " │".

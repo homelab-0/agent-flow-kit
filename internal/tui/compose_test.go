@@ -416,12 +416,12 @@ func TestComposerShowsNewLimitAlerts(t *testing.T) {
 	asked, shown := 0, 0
 	m := New(f, Options{Width: 100, FPS: 30, Dark: true, Compose: true, Header: &h,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-		Alerts: func(p *engine.Pools) ([]string, func()) {
+		Alerts: func(p *engine.Pools) ([]string, func([]string)) {
 			asked++
 			if p == nil {
 				t.Error("asked about alerts without the pools")
 			}
-			return []string{"codex: 82% of the weekly window used, resets in 30h"}, func() { shown++ }
+			return []string{"codex: 82% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 		}})
 	m.Init()
 	m.Update(previewMsg{f.ex})
@@ -458,8 +458,8 @@ func TestYesNeverUsesUpAnAlert(t *testing.T) {
 	shown := 0
 	m := New(f, Options{Prompt: framePrompt, Yes: true, Width: 100, FPS: 30, Dark: true,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-		Alerts: func(*engine.Pools) ([]string, func()) {
-			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func() { shown++ }
+		Alerts: func(*engine.Pools) ([]string, func([]string)) {
+			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 		}})
 	m.Init()
 	run := func(cmd tea.Cmd) {
@@ -482,8 +482,8 @@ func TestYesNeverUsesUpAnAlert(t *testing.T) {
 	// The same alert on the route card is drawn, and is reported.
 	m2 := New(f, Options{Prompt: framePrompt, Width: 100, FPS: 30, Dark: true,
 		Now: func() time.Time { return frameNow }, Loc: time.UTC, Environ: []string{"PATH=/bin"},
-		Alerts: func(*engine.Pools) ([]string, func()) {
-			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func() { shown++ }
+		Alerts: func(*engine.Pools) ([]string, func([]string)) {
+			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func([]string) { shown++ }
 		}})
 	m2.Init()
 	shown = 0

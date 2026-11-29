@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/alerts"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
@@ -153,7 +155,7 @@ func TestAFailingNotifierIsSaidOnce(t *testing.T) {
 	if again, _ := tuiAlerts(context.Background(), c, nil); !strings.Contains(strings.Join(again, "\n"), "the desktop notifier failed") {
 		t.Error("a line no frame drew was used up")
 	}
-	shown()
+	shown(lines)
 	if again, _ := tuiAlerts(context.Background(), c, nil); strings.Contains(strings.Join(again, "\n"), "the desktop notifier failed") {
 		t.Errorf("said twice in the TUI: %q", again)
 	}
@@ -186,5 +188,49 @@ func TestAPlanThatRefusedARunIsCritical(t *testing.T) {
 	c.Now = func() time.Time { return now.Add(61 * time.Minute) }
 	if got := check(t, c); !strings.HasPrefix(got, "claude: 100% of the 5-hour window used, resets in 2h (read 1h ago)") {
 		t.Errorf("61 minutes later: %q", got)
+	}
+}
+
+// A look brings two lines and the window draws one: only that one is
+// recorded as shown. The other, and a notifier's failure that was not
+// drawn, are still new the next time.
+func TestOnlyTheLinesDrawnAreRecorded(t *testing.T) {
+	c, now := alertsCore(t, 96, nil)
+	if _, err := config.SetKey(config.PathsFor(c.Home, c.Getenv), "alerts.desktop", "true", false); err != nil {
+		t.Fatal(err)
+	}
+	defer func(n alerts.Notifier) { desktopNotify = n }(desktopNotify)
+	desktopNotify = func(context.Context, alerts.Alert) error { return errors.New("exit status 1") }
+	// A second pool over its threshold, so the look has two alerts.
+	used := 91.0
+	pools := func() *engine.Pools {
+		ep, err := c.Pools(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ep.Pools["openai-plus"] = engine.Pool{UsedPct: &used, FiveHourUsedPct: &used, UsageWindow: "5h", QuotaSource: "codex_rate_limits",
+			ObservedAt: now.Format(time.RFC3339), ResetsAt: now.Add(time.Hour).Format(time.RFC3339), FiveHourResetsAt: now.Add(time.Hour).Format(time.RFC3339)}
+		return ep
+	}
+	lines, shown := tuiAlerts(context.Background(), c, pools())
+	n := len(lines)
+	if n < 3 || shown == nil || !strings.Contains(lines[n-1], "the desktop notifier failed") {
+		t.Fatalf("the look: %q", lines)
+	}
+	// The window drew the first line only.
+	shown(lines[:1])
+	again, shownAgain := tuiAlerts(context.Background(), c, pools())
+	if !slices.Equal(again, lines[1:]) || shownAgain == nil {
+		t.Fatalf("after the first line was drawn: %q, want the ones that were not", again)
+	}
+	// Then the other alerts, and not the notifier's line.
+	shownAgain(again[:len(again)-1])
+	last, shownLast := tuiAlerts(context.Background(), c, pools())
+	if len(last) != 1 || !strings.Contains(last[0], "the desktop notifier failed") || shownLast == nil {
+		t.Fatalf("after the alerts were drawn: %q", last)
+	}
+	shownLast(last)
+	if rest, _ := tuiAlerts(context.Background(), c, pools()); len(rest) != 0 {
+		t.Errorf("after everything was drawn: %q", rest)
 	}
 }
