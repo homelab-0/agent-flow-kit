@@ -15,7 +15,7 @@ An agent CLI does one thing: it takes a prompt and writes back text. So a subscr
 
 It does not cover:
 
-- **Embeddings.** No agent CLI produces them, so no subscription can serve an embeddings call through AFK. `afk serve` has no `/v1/embeddings` endpoint. If something you run needs embeddings (a memory store, a vector search), point that part at a local engine such as Ollama or vLLM, or at a gateway model. Only its chat calls can go through AFK.
+- **Embeddings from a subscription.** No agent CLI produces them. `afk serve` passes an embeddings call on to a local engine on this machine instead (see [Embeddings](#embeddings)).
 - **Images, audio and speech**, in either direction.
 - **Strict JSON output.** `response_format` is ignored and named in the `X-AFK-Ignored` header. You can ask for JSON in the prompt, but nothing forces the shape of the answer, so check it.
 - **Fast, high-volume traffic.** Each call starts a CLI, which takes seconds, and the limits below are set for what one person would send. This is for automation at a person's pace, not for serving an app's users.
@@ -116,7 +116,22 @@ Every response says which CLI and model answered: the `X-AFK-Route` and `X-AFK-R
 
 ## What a call may do
 
-By default a call can only answer. Its run is in [read-only mode](permissions.md), in a new empty folder that is deleted when the run ends, and outside a trusted repository, so the CLI loads none of a project's hooks or settings. It cannot see or change your files.
+By default a call can only answer. The CLI runs in a new empty folder that is deleted when the run ends, with its tools switched off: no file reads, no shell, no web fetch, no MCP servers, no skills and no hooks. It cannot see or change your files, wherever they are.
+
+Read-only mode alone would not do this. A read-only CLI can still read any file you can, by its full path, and send it back to the caller.
+
+Only some CLIs can be run with their tools off:
+
+| CLI | How AFK switches its tools off |
+|---|---|
+| Claude Code | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""` |
+| Codex | `--ignore-user-config`, and every feature that runs or reads something disabled (`shell_tool`, `unified_exec`, `code_mode_host`, `view_image`, and others) |
+
+Codex's flags switch named tools off, so a newer Codex could bring a tool they don't name. Answer mode is therefore refused on any Codex version but the one it was checked on (`modes.answer_only` in its manifest), until AFK is updated for the new one. Until then a key with no folder reaches Claude Code only. If you have checked a newer Codex yourself, an override in `~/.config/afk/harnesses/codex.toml` can set `modes.answer_only` to it.
+
+The CLI may still read its own global instruction file into the prompt (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and list your skills' names. A caller could ask for that text back. Keep secrets out of those files.
+
+A key with no folder can't reach any other CLI. A harness key for one gets a 403 that says so, and a router key never picks one. Grok, for example, reads files and loads MCP servers and skills from other CLIs' settings, even with `--tools` set. To use such a CLI through a key, give the key a folder.
 
 If you want a key whose calls do real agent work, give that key one folder and a mode:
 
@@ -145,6 +160,35 @@ It is off by default because it changes what your sign-ins are used for. Each ve
 - reselling access, or putting the sign-in behind a public service
 
 Making a harness key prints the same warning.
+
+## Embeddings
+
+`POST /v1/embeddings` takes OpenAI's embeddings format and passes the call on, unchanged but for the model name, to a local engine on this machine that has the model: Ollama, LM Studio, llama.cpp, vLLM and the other engines AFK finds. No CLI runs and no subscription is used.
+
+Name the model `local/<model>`, as the engine lists it:
+
+```sh
+curl http://127.0.0.1:8484/v1/embeddings \
+  -H "Authorization: Bearer $AFK_KEY" -H 'content-type: application/json' \
+  -d '{"model": "local/nomic-embed-text", "input": ["first text", "second text"]}'
+```
+
+For Ollama, a name without a tag also finds the `:latest` one, so `local/nomic-embed-text` reaches `nomic-embed-text:latest`.
+
+- Only a router key can make an embeddings call. A harness key reaches its one CLI and nothing else, so it gets a 403.
+- AFK finds embedding models the way it finds chat models. Ollama says which of its models make embeddings. LM Studio says too. For other engines AFK goes by the model's name (`embed`, `bge-`, `e5-`, `gte-`, `minilm`).
+- Each call counts against the key's limits like a chat call. Indexing a folder sends many calls in a row, so give the key it uses higher limits, or none.
+- A model no engine here has gets a 404 that lists the embedding models that are there. With no engine running, the call gets a 503.
+
+In LiteLLM, add it like any OpenAI-compatible embedding model:
+
+```yaml
+- model_name: local-embed
+  litellm_params:
+    model: openai/local/nomic-embed-text
+    api_base: http://127.0.0.1:8484/v1
+    api_key: os.environ/AFK_KEY
+```
 
 ## Limits
 
@@ -213,7 +257,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 ## Not there yet
 
 - The OpenAI Responses API (`/v1/responses`).
-- Passing an embeddings call on to a local engine or a gateway. A subscription can never answer one (see the top of this page).
+- Passing an embeddings call on to a gateway. Local engines take them (see [Embeddings](#embeddings)), and a subscription never can.
 - Strict JSON output.
 - Passing the caller's tools through to the model.
 - Prompts above 120 KiB.

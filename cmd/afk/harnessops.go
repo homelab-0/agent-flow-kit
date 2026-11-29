@@ -973,16 +973,18 @@ func missingFlags(ctx context.Context, o hops, bin string, m harness.Manifest) [
 	help := string(out)
 	seen := map[string]bool{}
 	var missing []string
-	for _, mode := range harness.PermissionModes {
-		flags, _, _, ok := m.ModeFlags(mode, false)
-		if !ok {
-			continue
-		}
-		for _, fl := range flags {
-			if strings.HasPrefix(fl, "--") && !seen[fl] {
-				seen[fl] = true
-				if !strings.Contains(help, fl) {
-					missing = append(missing, fl)
+	for _, print := range []bool{false, true} {
+		for _, mode := range harness.PermissionModes {
+			flags, _, _, ok := m.ModeFlags(mode, print)
+			if !ok {
+				continue
+			}
+			for _, fl := range flags {
+				if strings.HasPrefix(fl, "--") && !seen[fl] {
+					seen[fl] = true
+					if !strings.Contains(help, fl) {
+						missing = append(missing, fl)
+					}
 				}
 			}
 		}

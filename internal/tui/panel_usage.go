@@ -295,7 +295,14 @@ func (p *Panel) engineLines(w int) ([]line, line) {
 		if len(e.Models) > 0 {
 			detail += " · " + plural(len(e.Models), "model", "models")
 		}
-		if e.NoAPI {
+		if len(e.Embedding) > 0 {
+			detail += " · " + plural(len(e.Embedding), "embedding model", "embedding models")
+		}
+		switch {
+		case e.EmbedOnly:
+			st, state = "partly", "embed"
+			detail += " · embeddings only"
+		case e.NoAPI:
 			st, state = "partly", "no API"
 			detail += " · needs a gateway"
 		}
@@ -303,13 +310,17 @@ func (p *Panel) engineLines(w int) ([]line, line) {
 	}
 	if len(v.Engines) > 0 {
 		e := v.Engines[min(p.sel[TabRuns], len(v.Engines)-1)]
-		if e.NoAPI {
+		if e.NoAPI && !e.EmbedOnly {
 			out = append(out, nil)
 			out = append(out, t.wrapField("note", engineName(e.Engine)+" has no Anthropic Messages API, so Claude Code can't run on it and AFK sends it nothing. Put a gateway in front of it (LiteLLM, agentgateway, ...) and add that gateway on the Config tab.", w-2)...)
 		}
 		if len(e.Models) > 0 {
 			out = append(out, nil)
 			out = append(out, t.wrapField("models", strings.Join(e.Models, ", "), w-2)...)
+		}
+		if len(e.Embedding) > 0 {
+			out = append(out, nil)
+			out = append(out, t.wrapField("embeddings", strings.Join(e.Embedding, ", ")+" (through afk serve as local/<model>)", w-2)...)
 		}
 	}
 	return out, nil

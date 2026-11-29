@@ -33,6 +33,10 @@ env = { CLAUDE_CODE_MAX_RETRIES = "2" }
 
 [modes]
 verified = "2.1.332"
+# answer: no built-in tools (no file reads, shell or web fetch), no MCP
+# servers, no skills or commands, and no settings files, so none of their
+# hooks or plugins. The sign-in still works (checked on 2.1.332).
+answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
 read-only = ["--permission-mode", "plan"]
 # ask is pinned, so a defaultMode in Claude's settings can't loosen it.
 ask = ["--permission-mode", "manual"]

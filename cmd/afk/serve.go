@@ -40,6 +40,8 @@ provider:
 
   POST /v1/chat/completions     OpenAI format
   POST /v1/messages             Anthropic format
+  POST /v1/embeddings           passed on to a local engine (Ollama, ...);
+                                name the model local/<model>, router keys only
   GET  /v1/models               the model names the key can ask for
 
 Callers sign in with an AFK key (afk keys add). A router key asks for
