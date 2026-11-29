@@ -50,8 +50,9 @@ An argument of `run` may hold placeholders, which AFK fills in from the event: `
 - Never put a placeholder inside a shell script. `["sh", "-c", "echo {text} >> log"]` hands the shell text a CLI or a model wrote, and it would run what is in it. Read the event from stdin, as above, or pass the value as an argument of its own: `["sh", "-c", "echo \"$1\" >> log", "sh", "{text}"]`.
 - The program, the first item, can't hold a placeholder: a value AFK got from a CLI never decides what runs.
 - It starts in your home folder with AFK's environment (your API and gateway keys included, if AFK has them), in a process group of its own, so the Ctrl+C you press in AFK doesn't reach it.
-- It has 10 seconds. Then it is stopped, with what it started. Whatever it leaves running in the background is stopped when it ends, too; to start something that outlives the hook, use `setsid`.
-- It never fails a run and never holds one up: AFK goes on while it runs. When AFK is about to exit, it waits for the hooks still running, up to their 10 seconds. That includes `afk pools --line`, so a slow `limit.alert` hook holds a status bar's call that long, once per alert.
+- It has 10 seconds. Then it is stopped, with what it started. On Linux and macOS, whatever it leaves running in the background is stopped when it ends, too, including a program it handed something to in the same process group; to start something that outlives the hook, start it in a session of its own (`setsid` on Linux). On Windows only the hook itself is stopped.
+- AFK keeps the first 4 KB of what it prints and reads past the rest, so a chatty hook fills neither memory nor disk.
+- It never fails a run and never holds one up: AFK goes on while it runs. When AFK is about to exit, it waits for the hooks still running, about 13 seconds at most (their 10, and a moment to collect what they printed). That includes `afk pools --line`, so a slow `limit.alert` hook holds a status bar's call that long, once per alert.
 - What it prints, and how it ended, goes to `~/.local/state/afk/hooks.log` (first 4 KB of output per run). The log moves to `hooks.log.1` past 1 MB.
 
 ## Trying a hook
@@ -60,4 +61,4 @@ An argument of `run` may hold placeholders, which AFK fills in from the event: `
 
 ## Only your own config
 
-Hooks live only in `config.toml`. A project's `.afk/config.json` can't add one, and AFK ignores it if it tries, so cloning a repository never gives it a way to run a command through AFK. A hook AFK can't run (an event it doesn't know, a placeholder it doesn't fill in, a placeholder in the program) is left out, with a warning naming its line; the rest of config.toml still loads, and `afk hooks remove` can take it out. The Config tab and `afk hooks add` refuse to write one.
+Hooks live only in `config.toml`. A project's `.afk/config.json` can't add one, and AFK ignores it if it tries, so cloning a repository never gives it a way to run a command through AFK. A hook AFK can't run (an event it doesn't know, a placeholder it doesn't fill in, a placeholder in the program) never runs, and AFK warns about it with its line; the rest of config.toml still loads. `afk hooks` and the Config tab still list it in its place, marked `ignored` with the reason, so `afk hooks remove <n>` can take it out. The Config tab and `afk hooks add` refuse to write one.

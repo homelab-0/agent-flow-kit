@@ -972,11 +972,15 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	if runErr != nil {
 		unreserve()
 		fmt.Fprintln(os.Stderr, "afk:", runErr)
-		fireOpenEnd(hc, chosen, launch.Result{ExitCode: 127})
+		failed := res
+		if failed.ExitCode == 0 {
+			failed.ExitCode = 127
+		}
+		fireOpenEnd(hc, chosen, failed, runErr)
 		return 127
 	}
 	after()
-	fireOpenEnd(hc, chosen, res)
+	fireOpenEnd(hc, chosen, res, nil)
 
 	rec := runrec.Record{
 		ID: id, Where: "here", Route: r.Redacted(), Exit: res.ExitCode,
@@ -1016,7 +1020,7 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 
 // fireOpenEnd fires run.end (and run.failed) for a CLI AFK opened for
 // you. Ending it with Ctrl-C or a signal is stopping it, not a failure.
-func fireOpenEnd(c *core.Core, e hooks.Event, res launch.Result) {
+func fireOpenEnd(c *core.Core, e hooks.Event, res launch.Result, runErr error) {
 	secs := int64(res.Duration().Round(time.Second) / time.Second)
 	exit := res.ExitCode
 	name := routeLabel(engine.Route{Harness: e.CLI, Model: e.Model})
@@ -1028,6 +1032,10 @@ func fireOpenEnd(c *core.Core, e hooks.Event, res launch.Result) {
 		e.Outcome, e.Text = "stopped", name+" was stopped after "+hooks.Duration(secs)
 	default:
 		e.Outcome, e.Text = "failed", fmt.Sprintf("%s exited with %d after %s", name, exit, hooks.Duration(secs))
+	}
+	if runErr != nil {
+		e.Outcome, e.Error = "failed", runErr.Error()
+		e.Text = name + " couldn't be run: " + runErr.Error()
 	}
 	c.Fire(e)
 	if e.Outcome == "failed" {

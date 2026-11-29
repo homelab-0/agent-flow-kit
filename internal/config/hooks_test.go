@@ -113,11 +113,20 @@ func TestABadHookIsIgnoredWithAWarningAndCanBeRemoved(t *testing.T) {
 		t.Fatalf("%+v", f.Warnings)
 	}
 	s, err := Resolve(Env{Home: filepath.Dir(filepath.Dir(paths.Dir)), Getenv: func(string) string { return "" }})
-	if err == nil && len(s.Hooks) > 1 {
-		t.Fatalf("the bad hook is in effect: %+v", s.Hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Listed in the file's order, so its number is the one remove takes;
+	// it never fires (Hook.Problem).
+	if len(s.Hooks) != 2 || s.Hooks[1].Problem() == "" {
+		t.Fatalf("%+v", s.Hooks)
 	}
 	if ok, err := RemoveHook(paths, 2); !ok || err != nil {
 		t.Fatal(ok, err)
+	}
+	f, _ = Load(paths.Config)
+	if len(f.Config.Hooks) != 1 || f.Config.Hooks[0].On != "run.end" {
+		t.Fatalf("%+v", f.Config.Hooks)
 	}
 }
 

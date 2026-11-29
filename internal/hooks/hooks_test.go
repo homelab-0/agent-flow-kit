@@ -108,3 +108,14 @@ func TestWhatAHookLeavesRunningIsStopped(t *testing.T) {
 	}
 	t.Fatalf("the background child %d is still running", pid)
 }
+
+func TestAChattyHookKeepsOnlyTheStartOfItsOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh")
+	}
+	r := &Runner{Hooks: []config.Hook{{On: "run.end", Run: []string{"sh", "-c", "i=0; while [ $i -lt 2000 ]; do echo 0123456789; i=$((i+1)); done"}}}}
+	res := r.Test(Event{Event: "run.end"})
+	if len(res) != 1 || res[0].Err != "" || len(res[0].Output) > maxOutput+10 || !strings.HasSuffix(res[0].Output, "[cut]") {
+		t.Fatalf("%d bytes, err %q", len(res[0].Output), res[0].Err)
+	}
+}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,5 +81,41 @@ func TestLimitAlertHooksFireOnce(t *testing.T) {
 	fireAlerts(c, st, res, now.Add(time.Minute))
 	if len(log.evs) != len(res.Active) || log.evs[0].Event != "limit.alert" || log.evs[0].Alert == nil || log.evs[0].Text == "" {
 		t.Fatalf("%d alerts, %+v", len(res.Active), log.evs)
+	}
+}
+
+// A hook AFK can't run is listed in its place, so the numbers afk hooks
+// shows are the ones remove takes.
+func TestHooksNumbersCountIgnoredHooks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	var out, errb bytes.Buffer
+	for _, h := range []string{"first", "second", "third"} {
+		if code := hooksCmd([]string{"add", "run.end", "--", "echo", h}, &out, &errb); code != 0 {
+			t.Fatal(errb.String())
+		}
+	}
+	path := filepath.Join(home, ".config", "afk", "config.toml")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = bytes.Replace(b, []byte(`run = ["echo", "second"]`), []byte(`run = ["echo", "{nope}"]`), 1)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	hooksCmd(nil, &out, &errb)
+	if !strings.Contains(out.String(), "2  on run.end") || !strings.Contains(out.String(), "ignored: {nope}") || !strings.Contains(out.String(), "3  on run.end             run echo third") {
+		t.Fatalf("%s", out.String())
+	}
+	if code := hooksCmd([]string{"remove", "3"}, &out, &errb); code != 0 {
+		t.Fatal(errb.String())
+	}
+	b, _ = os.ReadFile(path)
+	if strings.Contains(string(b), "third") || !strings.Contains(string(b), "{nope}") {
+		t.Fatalf("the wrong hook went:\n%s", b)
 	}
 }

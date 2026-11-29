@@ -265,23 +265,41 @@ func (r *Runner) run(argv []string, stdin []byte) ([]byte, error) {
 	if r.Start != nil {
 		return r.Start(ctx, argv, stdin)
 	}
-	// Output goes to a file, not a pipe: a child the hook leaves running
-	// would hold a pipe open, and the wait with it.
-	out, err := os.CreateTemp("", "afk-hook-*")
+	// Output goes to a pipe of AFK's own, an *os.File, so the wait ends
+	// when the hook does, whatever it left holding the pipe. The first
+	// maxOutput bytes are kept and the rest is read and dropped.
+	pr, pw, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	defer func() { out.Close(); os.Remove(out.Name()) }()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(stdin)
-	cmd.Stdout, cmd.Stderr = out, out
+	cmd.Stdout, cmd.Stderr = pw, pw
 	cmd.Env = r.Env
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home
 	}
 	detach(cmd)
-	cmd.WaitDelay = time.Second
 	err = cmd.Start()
+	pw.Close()
+	var kept bytes.Buffer
+	cut := false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 32<<10)
+		for {
+			n, rerr := pr.Read(buf)
+			room := maxOutput - kept.Len()
+			kept.Write(buf[:min(n, max(room, 0))])
+			if n > room {
+				cut = true
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
 	if err == nil {
 		err = cmd.Wait()
 		late := ctx.Err() == context.DeadlineExceeded
@@ -291,12 +309,18 @@ func (r *Runner) run(argv []string, stdin []byte) ([]byte, error) {
 			err = fmt.Errorf("stopped after %s", timeout)
 		}
 	}
-	b := make([]byte, maxOutput+1)
-	n, _ := out.ReadAt(b, 0)
-	if n > maxOutput {
-		return append(b[:maxOutput], "\n[cut]"...), err
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		// Something outside the hook's group still holds the pipe.
 	}
-	return b[:n], err
+	pr.Close()
+	<-done
+	b := kept.Bytes()
+	if cut {
+		b = append(b, "\n[cut]"...)
+	}
+	return b, err
 }
 
 var logMu sync.Mutex

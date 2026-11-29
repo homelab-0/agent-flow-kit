@@ -241,9 +241,9 @@ Your [hooks](../guides/hooks.md): commands of yours AFK runs on its events.
 
 | Command | |
 |---|---|
-| `afk hooks` | list them, numbered, and say where `hooks.log` is. `--json` prints schema `afk-hooks/1`: `hooks` (`on`, `run`) and `log` |
+| `afk hooks` | list them, numbered, and say where `hooks.log` is. A hook AFK can't run is listed with `ignored:` and why. `--json` prints schema `afk-hooks/1`: `hooks` (`on`, `run`, and `ignored` for such a hook) and `log` |
 | `afk hooks add <event> -- <program> [argument...]` | add one to `config.toml`. Quote an argument with a placeholder for your shell: `afk hooks add run.end -- notify-send AFK '{text}'` |
-| `afk hooks remove <n>` | take out hook `n`, as the list numbers them |
+| `afk hooks remove <n>` | take out hook `n`, as the list numbers them (a hook AFK ignores is listed and numbered too) |
 | `afk hooks test <event>` | run the hooks for that event now with a test event, wait for them, and show what each printed |
 
 Exit status: 0 done, 1 a hook couldn't be added or removed, config.toml doesn't load, or a tested hook failed, 2 a usage error.

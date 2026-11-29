@@ -133,8 +133,9 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 			list = []config.Hook{}
 		}
 		type row struct {
-			On  string   `json:"on"`
-			Run []string `json:"run"`
+			On      string   `json:"on"`
+			Run     []string `json:"run"`
+			Ignored string   `json:"ignored,omitempty"`
 		}
 		out := struct {
 			Schema string `json:"schema"`
@@ -142,7 +143,7 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 			Log    string `json:"log"`
 		}{"afk-hooks/1", []row{}, logPath}
 		for _, h := range list {
-			out.Hooks = append(out.Hooks, row(h))
+			out.Hooks = append(out.Hooks, row{h.On, h.Run, h.Problem()})
 		}
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -157,6 +158,9 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	for i, h := range st.Hooks {
 		fmt.Fprintf(stdout, "%d  on %-19s run %s\n", i+1, h.On, config.JoinArgs(h.Run))
+		if msg := h.Problem(); msg != "" {
+			fmt.Fprintf(stdout, "   ignored: %s\n", msg)
+		}
 	}
 	fmt.Fprintln(stdout, "\nlog: "+logPath)
 	return 0

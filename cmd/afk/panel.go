@@ -861,7 +861,11 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	// Hooks: each by its number, its event and what it runs.
 	for i, h := range st.Hooks {
 		sec := fmt.Sprintf("%s%d", hookKey, i+1)
-		add(sec+".on", h.On)
+		on := h.On
+		if msg := h.Problem(); msg != "" {
+			on += " · ignored: " + msg
+		}
+		add(sec+".on", on)
 		v.Edit[sec+".on"] = tui.ConfigEdit{Choices: config.HookEvents, Remove: sec}
 		add(sec+".run", config.JoinArgs(h.Run))
 		v.Edit[sec+".run"] = tui.ConfigEdit{Value: config.JoinArgs(h.Run), Hint: "the program and its arguments, such as notify-send AFK \"{text}\"", Remove: sec}
