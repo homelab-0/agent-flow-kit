@@ -68,6 +68,7 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 | `agy -p /usage --output-format json` | Antigravity's plan usage | the groups and windows; a local command that runs no turn |
 | `claude -p --input-format stream-json` with a `list_models` control request | the models your Claude plan has | the model names; no message is sent, so no turn runs |
 | `codex login status` | whether Codex uses the ChatGPT plan or an API key | only the words "ChatGPT" or "API key"; the rest of the answer is dropped |
+| `ANTHROPIC_API_KEY`, `CODEX_API_KEY`, `XAI_API_KEY` | whether a CLI [runs on an API key](guides/pools.md#a-cli-on-an-api-key) in place of its plan | whether the variable is set; the value is never read further, kept or printed |
 | Codex's session files | its rate-limit figures | the last line that mentions `rate_limits` in recent rollout files |
 | Claude's output in `afk -p` runs | its plan usage | the `rate_limit_event`'s utilization, status and reset times; the answer is read as before |
 | Session folders of each CLI | recent activity per pool | file names and modification times, not contents |

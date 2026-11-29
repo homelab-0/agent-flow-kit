@@ -21,7 +21,7 @@ var cfgKnown = map[string]cfgMeta{
 	"route.learn":                {"Routing", "Learn from ratings", "Let your ratings of past runs move route scores."},
 	"route.pacing":               {"Routing", "Plan pacing", "Lean toward a plan whose quota is about to reset unused, and away from one that will run out first."},
 	"route.prefer_free":          {"Routing", "Free first for small work", "Prefer free and local models for low-risk tasks."},
-	"route.allow_metered":        {"Routing", "Pay-per-token models", "Allow API models billed per token. Off keeps routing on your plans, gateways and local models."},
+	"route.allow_metered":        {"Routing", "Pay-per-token models", "Allow routes billed per token: API models, and a CLI that runs on an API key. Off keeps routing on your plans, gateways and local models."},
 	"route.allow_free_reviewers": {"Routing", "Free reviewers", "Let free and local models take reviews."},
 	"instructions.warn":          {"Project instructions", "Warn before a CLI starts without them", "Say on the route card, and before a one-shot run, when the chosen CLI would start without this project's instructions: it reads another file than the one the project has."},
 	"instructions.commit":        {"Project instructions", "Let AFK's files be committed", "Off, the files AFK writes for a CLI (a pointer to AGENTS.md, or a copy) are listed in .git/info/exclude, so they stay out of commits. On, they are left for you to commit."},

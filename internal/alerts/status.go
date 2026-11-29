@@ -37,6 +37,8 @@ func status(r Reading, s config.AlertSettings, now time.Time) string {
 		return "signed out"
 	case r.UsedPct == nil && r.SetAside:
 		return "set aside"
+	case r.UsedPct == nil && r.OnAPIKey:
+		return "API key"
 	case r.UsedPct == nil:
 		return "?"
 	}

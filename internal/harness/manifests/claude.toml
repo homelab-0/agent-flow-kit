@@ -12,6 +12,11 @@ self_update = "update"
 login = ["claude", "auth", "login"]
 status = ["claude", "auth", "status"]
 errors = ["authentication_failed", "invalid api key", "please run /login"]
+# From Claude Code's documentation: with ANTHROPIC_API_KEY set, the key is
+# used in place of a Claude subscription even when signed in, and usage is
+# billed to the key's API account. With -p the key is always used.
+api_key_env = ["ANTHROPIC_API_KEY"]
+api_key_checked = "docs 2026-11-29"
 
 [session]
 resume = ["claude", "--resume", "{id}"]

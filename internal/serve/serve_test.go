@@ -34,6 +34,9 @@ type rig struct {
 	dirs   []string
 	envs   [][]string
 	answer func(argv []string) ([]byte, []byte, int)
+	// env is what AFK reads from its environment; a test may add to it
+	// before its first call.
+	env map[string]string
 	// backend is the server's, so a test can give it local engines.
 	backend *CoreBackend
 }
@@ -68,12 +71,12 @@ func newRig(t *testing.T, planRuns bool) *rig {
 			t.Fatal(err)
 		}
 	}
-	r := &rig{t: t, home: home, runs: filepath.Join(home, "runs")}
+	r := &rig{t: t, home: home, runs: filepath.Join(home, "runs"), env: env}
 	r.answer = func([]string) ([]byte, []byte, int) {
 		return []byte(`{"type":"result","is_error":false,"result":"hello there"}` + "\n"), nil, 0
 	}
 	c := &core.Core{
-		Home: home, Getenv: func(k string) string { return env[k] }, Cwd: home,
+		Home: home, Getenv: func(k string) string { return r.env[k] }, Cwd: home,
 		Harness:   harness.Env{Home: home, Path: bin, BinDir: bin, OS: runtime.GOOS, Getenv: func(string) string { return "" }},
 		Environ:   func() []string { return []string{"PATH=/usr/bin"} },
 		Installed: func(string) bool { return true },
@@ -635,5 +638,21 @@ func TestCodexWithNoFolderRunsWithItsToolsOff(t *testing.T) {
 	}
 	if r.runCount() != before {
 		t.Error("an unchecked codex ran for a key with no folder")
+	}
+}
+
+// A harness key names its CLI and model, but the caller isn't you: a CLI
+// that bills an API key is not started for it while pay-per-token routes
+// are off, even with plan runs on.
+func TestAHarnessKeyDoesNotRunACLIOnAnAPIKey(t *testing.T) {
+	r := newRig(t, true)
+	r.env["XAI_API_KEY"] = "xai-secret-value"
+	grok := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Dir: t.TempDir()})
+	resp, body := r.post("/v1/chat/completions", grok, `{"model":"grok/grok-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode == 200 || !strings.Contains(body, "route.allow_metered") || strings.Contains(body, "xai-secret-value") {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	if r.runCount() != 0 {
+		t.Error("grok ran on its API key for a served call")
 	}
 }

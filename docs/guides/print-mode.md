@@ -14,7 +14,7 @@ The prompt comes from the arguments, or from stdin when there are none. The CLI 
 
 If the CLI can't be started, exits with an error, or reports one in its JSON, AFK asks the router again and tries the next best route, up to three attempts. What the failure says decides what happens next:
 
-- a sign-in, quota or rate-limit failure [sets the pool aside](pools.md#failure-signals), so the router picks from another pool;
+- a sign-in, quota or rate-limit failure [sets the pool aside](pools.md#failure-signals), so the router picks from another pool (for a CLI on an API key, the key is what is set aside, not its plan);
 - a model the provider refuses ("model not found", "no access") is set aside on its own for an hour;
 - any other failure keeps the rest of this run away from that CLI.
 
