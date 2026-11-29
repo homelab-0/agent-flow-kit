@@ -441,8 +441,10 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 			}
 		}
 		// 130 is a run you stopped; below 0 is no exit status at all.
-		// A session you worked in yourself ends however you quit it.
-		if rec.Exit >= 0 && rec.Exit != 130 && !rec.Interactive && room(st.ExitOK, st.ExitFailed) {
+		// A session you worked in yourself ends however you quit it, so a
+		// run in AFK counts only when it was headless. Older records don't
+		// say, and don't count.
+		if rec.Exit >= 0 && rec.Exit != 130 && (rec.Where != "here" || rec.Headless) && room(st.ExitOK, st.ExitFailed) {
 			if rec.Exit == 0 {
 				st.ExitOK++
 			} else {

@@ -130,11 +130,11 @@ func (s OutcomeStats) Signals() []Signal {
 		}
 	}
 	add(ruleRatings.signal(ratingsLabel(s), float64(s.Solved)+0.5*float64(s.Partly), s.Runs()))
-	add(ruleRaces.signal(fmt.Sprintf("kept in %d of %d races", s.Kept, s.Kept+s.NotKept), float64(s.Kept), s.Kept+s.NotKept))
-	add(ruleChecks.signal(fmt.Sprintf("check passed in %d of %d races", s.CheckPass, s.CheckPass+s.CheckFail), float64(s.CheckPass), s.CheckPass+s.CheckFail))
+	add(ruleRaces.signal(fmt.Sprintf("%d of %d races kept", s.Kept, s.Kept+s.NotKept), float64(s.Kept), s.Kept+s.NotKept))
+	add(ruleChecks.signal(fmt.Sprintf("%d of %d race checks passed", s.CheckPass, s.CheckPass+s.CheckFail), float64(s.CheckPass), s.CheckPass+s.CheckFail))
 	add(ruleExit.signal(fmt.Sprintf("%d of %d runs exited with an error", s.ExitFailed, s.ExitOK+s.ExitFailed), float64(s.ExitOK), s.ExitOK+s.ExitFailed))
-	add(rulePicks.signal(fmt.Sprintf("you picked another row over it %d of %d times", s.PassedOver, s.Taken+s.PassedOver), float64(s.Taken), s.Taken+s.PassedOver))
-	add(ruleAsked.signal(fmt.Sprintf("you asked again elsewhere after %d of %d runs", s.AskedAgain, s.Asked), float64(s.Asked-s.AskedAgain), s.Asked))
+	add(rulePicks.signal(fmt.Sprintf("%d of %d times you picked another row over it", s.PassedOver, s.Taken+s.PassedOver), float64(s.Taken), s.Taken+s.PassedOver))
+	add(ruleAsked.signal(fmt.Sprintf("%d of %d runs you asked again elsewhere", s.AskedAgain, s.Asked), float64(s.Asked-s.AskedAgain), s.Asked))
 	return out
 }
 
@@ -149,7 +149,7 @@ func ratingsLabel(s OutcomeStats) string {
 	if s.Wrong > 0 {
 		parts = append(parts, fmt.Sprintf("%d wrong pick", s.Wrong))
 	}
-	return "your ratings: " + strings.Join(parts, ", ")
+	return strings.Join(parts, ", ") + " (your ratings)"
 }
 
 // Moves says whether any signal moves the score.

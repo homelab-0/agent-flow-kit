@@ -141,7 +141,7 @@ func mineRows(stats map[router.OutcomeKey]router.OutcomeStats, taskClass string)
 }
 
 // effectText is a row's effect on the score: "+2.3", "0" when no signal
-// has enough runs, "off" with route.learn off.
+// moves it, "off" with route.learn off.
 func effectText(r mineRow, learn bool) string {
 	switch {
 	case !learn:

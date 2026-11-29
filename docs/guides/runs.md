@@ -28,8 +28,8 @@ Schema `afk-run/1`:
 | `race` | for a side of an [`afk race`](race.md): the race id, which side (`a` or `b`), the other side's run id, the check command's exit status, and once you chose, `kept` (`true` on the side you kept). Absent otherwise |
 | `reviews` | for a `/second` review: the id of the run whose answer it reviewed. Absent otherwise |
 | `prompt_hash` | for a run in AFK, a session you opened, or a race side, when the task is 16 characters or more: `sha256:` and the first 32 hex digits of the SHA-256 of the task, with white space trimmed at either end. AFK uses it to see the [same task sent again](routing.md#your-runs) on another route. The task itself is not kept |
-| `pick`, `passed_over` | for a session you launched from the route card: `pick` is `afk` when you launched AFK's own pick, `yours` when you picked another row; then `passed_over` names AFK's pick (`harness`, and `model`, the canonical model id when there is one). Absent for a run with no card, a pinned pick, and AFK's row at an effort you changed |
-| `interactive` | `true` for a session AFK handed the terminal to. Its exit status is however you left the CLI, so it is not a [signal](routing.md#your-runs). Absent otherwise |
+| `pick`, `passed_over` | for a session you launched from the route card: `pick` is `afk` when you launched AFK's own pick, `yours` when you picked another row; then `passed_over` names AFK's pick (`harness`, and `model`, the canonical model id when there is one). Absent for a run with no card, a card with one row, a pick you pinned (`--harness`, `--model` or `/model`), and AFK's row at an effort you changed |
+| `headless` | `true` for a run in AFK that AFK ran itself and read the answer of; its exit status is a [signal](routing.md#your-runs). Absent for a session AFK handed the terminal to, whose exit status is however you left the CLI, and for records written before this field existed, so neither counts |
 | `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.

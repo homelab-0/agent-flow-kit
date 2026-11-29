@@ -700,7 +700,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
-		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt),
+		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Headless: true,
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
@@ -962,7 +962,7 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 		StartedAt: runrec.Stamp(res.Started), EndedAt: runrec.Stamp(res.Ended),
 		DurationS:  int64(res.Duration().Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre),
-		PromptHash: runrec.HashPrompt(s.prompt), Pick: s.pick, PassedOver: s.passedOver, Interactive: true,
+		PromptHash: runrec.HashPrompt(s.prompt), Pick: s.pick, PassedOver: s.passedOver,
 	}
 	rc := tui.Receipt{Route: r, ExitCode: res.ExitCode, Signal: res.Signal, Duration: res.Duration(), PoolBefore: pre, InRepo: snap.OK()}
 	fill := func() tui.Receipt {

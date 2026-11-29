@@ -52,7 +52,7 @@ func (fakePanel) Benchmarks(_ context.Context, task string) (*BenchView, error) 
 		{ID: "my-evals", Key: "bench.custom.my-evals.enabled", Name: "my-evals", Own: true, Where: "https://example.com/board.json", Measures: "", UsedFor: "review", On: true, Read: true, Weight: "review 2", About: "Your own source."},
 	}, Learn: true, Mine: []MineRow{
 		{Harness: "claude", Model: "claude-fable-5-2", Runs: 9, Effect: "+2.1", Signals: []MineSignal{
-			{Head: "rated well", Cell: "83% of 6", Label: "your ratings: 4 solved, 2 partly", Counted: true, Points: 2.1, Min: 2},
+			{Head: "rated well", Cell: "83% of 6", Label: "4 solved, 2 partly (your ratings)", Counted: true, Points: 2.1, Min: 2},
 			{Head: "kept", Cell: "too few runs", Label: "kept in 1 of 1 races", Min: 2},
 		}},
 		{Harness: "codex", Model: "gpt-6.1-sol", Runs: 2, Effect: "0", Signals: []MineSignal{
@@ -982,7 +982,7 @@ func TestBenchYourRunsView(t *testing.T) {
 	}
 	s := panelText(p)
 	for _, want := range []string{"Your runs", "route", "rated well", "kept", "claude-fable-5-2", "83% of 6", "too few runs", "2.1",
-		"claude · claude-fable-5-2 on your coding runs", "your ratings: 4 solved", "+2.1", "needs 2"} {
+		"claude · claude-fable-5-2 on your coding runs", "4 solved, 2 partly", "+2.1", "needs 2"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}

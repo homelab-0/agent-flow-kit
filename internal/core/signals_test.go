@@ -10,7 +10,7 @@ import (
 )
 
 func ran(h, model string) runrec.Record {
-	return runrec.Record{Schema: runrec.Schema, Where: "here", Route: engine.Route{Harness: h, Model: model, TaskClass: "coding_standard"}}
+	return runrec.Record{Schema: runrec.Schema, Where: "here", Headless: true, Route: engine.Route{Harness: h, Model: model, TaskClass: "coding_standard"}}
 }
 
 func keyOf(h, model string) router.OutcomeKey {
@@ -155,8 +155,8 @@ func TestFollowUpsAndInteractiveSessions(t *testing.T) {
 	if st := Outcomes([]runrec.Record{b, a})[keyOf("claude", "opus")]; st.Asked != 0 || st.AskedAgain != 0 {
 		t.Errorf("a follow-up turn: %+v", st)
 	}
-	open := ran("grok", "g")
-	open.Exit, open.Interactive = 1, true
+	open := ran("grok", "g") // a session, or a record from before headless was kept
+	open.Exit, open.Headless = 1, false
 	if st := Outcomes([]runrec.Record{open})[keyOf("grok", "g")]; st.ExitFailed != 0 || st.Seen != 0 {
 		t.Errorf("an interactive session's exit: %+v", st)
 	}

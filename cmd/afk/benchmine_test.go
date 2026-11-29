@@ -27,7 +27,7 @@ func mineRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r := runrec.Record{ID: id, Where: "here", Route: engine.Route{Harness: h, Model: model, TaskClass: tc},
+		r := runrec.Record{ID: id, Where: "here", Headless: true, Route: engine.Route{Harness: h, Model: model, TaskClass: tc},
 			StartedAt: runrec.Stamp(now.Add(-time.Duration(n) * time.Hour)), EndedAt: runrec.Stamp(now.Add(-time.Duration(n)*time.Hour + time.Minute))}
 		if edit != nil {
 			edit(&r)

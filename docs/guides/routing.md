@@ -70,7 +70,7 @@ When a session ends, the receipt asks how it went: solved, partly, or wrong pick
 - Only the newest 30 ratings per route count, and none older than 180 days.
 - Skipped ratings, one-shot runs (they have no receipt) and a wrong pick on a route you pinned yourself don't count.
 
-Ratings are the strongest of the signals below. `--explain` shows what they all did together in `outcome_runs` (the runs that gave a signal) and `outcome_adjustment`, each signal in `score_parts`, and the reason line (`your runs: your ratings: 4 solved, 1 partly +3.3; ...`). Set `route.learn = false` (or `AFK_ROUTER_LEARN=0`) to route on benchmarks only: then none of the signals moves a score. A project can't change it.
+Ratings are the strongest of the signals below. `--explain` shows what they all did together in `outcome_runs` (the runs that gave a signal) and `outcome_adjustment`, each signal in `score_parts`, and the reason line (`your runs: 4 solved, 1 partly (your ratings) +3.3; ...`). Set `route.learn = false` (or `AFK_ROUTER_LEARN=0`) to route on benchmarks only: then none of the signals moves a score. A project can't change it.
 
 ### Your runs
 
@@ -82,10 +82,10 @@ Your ratings aren't the only thing your run records say. AFK also reads the sign
 | races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 | up or down |
 | checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 | up or down |
 | exit status | the CLI exited with 0 or with an error. A run you stopped (130) is neither, and so is a session AFK handed the terminal to, which ends however you quit it | ¼ | 90% | 5 | down only |
-| card picks | you launched AFK's pick from the route card, or picked another row over it (the signal is about AFK's pick). AFK's row at another effort is neither, and so is a pick you pinned, a launch with `--yes`, or one after AFK's pick failed to start | ½ | 80% | 3 | down only |
+| card picks | you launched AFK's pick from the route card, or picked another row over it (the signal is about AFK's pick). AFK's row at another effort is neither, and so is a pick you pinned (`--harness`, `--model`, `/model`), a card with one row, a launch with `--yes`, or one after AFK's pick failed to start | ½ | 80% | 3 | down only |
 | asked again | a run in AFK whose task you sent again, on another CLI or model, within a day of it ending. The same route again, a follow-up turn of a conversation, a task under 16 characters, and race sides don't count | ½ | 90% | 3 | down only |
 
-Each signal moves the score the same way ratings do: its weight, times n / (n + 4), times 20 points per unit of its rate above or below its neutral point. The last three can only take points away. A clean exit, AFK's pick taken and a task not asked again are what an ordinary run looks like, and only AFK's own pick can be taken from the card, so rewarding them would keep raising whatever AFK picks already. All the signals together are capped at +6 and −8, the newest 30 runs of each signal count per route, and none older than 180 days. The Why panel lists each signal that counted as its own line.
+Each signal moves the score the same way ratings do: its weight, times n / (n + 4), times 20 points per unit of its rate above or below its neutral point. The last three can only take points away. A clean exit, AFK's pick taken and a task not asked again are what an ordinary run looks like, and only AFK's own pick can be taken from the card, so rewarding them would keep raising whatever AFK picks already. All the signals together are capped at +6 and −8, the newest 30 runs of each signal count per route, and none older than 180 days. The Why panel lists each signal that moved the score as its own line. Passing a route over is a signal about it but not a run of it, so a route you only passed over shows 0 runs (`outcome_runs` 0) and can still lose points.
 
 `afk bench mine` prints them per task class, and the Benchmarks tab's Your runs view shows them for the task you pick. A share needs 5 runs; fewer show `too few runs`, never a percentage, though a signal can move the score sooner. The last column is what the signals add to the score now, or `off` with `route.learn` off. Routing reads 180 days, so with another `--days` the column is what those runs would add instead.
 

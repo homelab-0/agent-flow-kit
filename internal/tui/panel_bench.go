@@ -489,6 +489,9 @@ func (p *Panel) benchWhyLines(w int) ([]line, line) {
 // benchMineLines is the Your runs view: what your own run records say
 // about each CLI and model on this kind of task, and every signal of the
 // selected row.
+// mineRowsShown is how many rows the Your runs table shows at a time.
+const mineRowsShown = 4
+
 func (p *Panel) benchMineLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.bench
@@ -514,6 +517,8 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 			pts = sg(t.Dim, "no runs yet")
 		case !v.Learn:
 			pts = sg(t.Dim, "off")
+		case s.Counted && s.Points == 0:
+			pts = sg(t.Dim, "0")
 		case s.Counted:
 			st := t.OK
 			if s.Points < 0 {
@@ -551,7 +556,16 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 		head += col(heads[i], cw)
 	}
 	out = append(out, line{sg(t.Dim, head+"score")})
-	for i, r := range v.Mine {
+	// The table shows a few rows at a time around the selection, so the
+	// box above never scrolls away in a short terminal.
+	sel := min(p.sel[TabBench], len(v.Mine)-1)
+	from := max(0, min(sel-mineRowsShown/2, len(v.Mine)-mineRowsShown))
+	to := min(len(v.Mine), from+mineRowsShown)
+	if from > 0 {
+		out = append(out, line{sg(t.Dim, fmt.Sprintf("    ↑ %d more", from))})
+	}
+	for i := from; i < to; i++ {
+		r := v.Mine[i]
 		row := line{sg(t.Plain, "   "), t.logo(engine.Route{Harness: r.Harness}), sg(t.Plain, " "+col(r.Model, 27)), sg(t.Plain, col(itoaN(r.Runs), 6))}
 		for j := 0; j < shown && j < len(r.Signals); j++ {
 			st := t.Plain
@@ -566,6 +580,9 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 		}
 		row = append(row, sg(est, r.Effect))
 		out = append(out, p.selRow(row, i, w))
+	}
+	if to < len(v.Mine) {
+		out = append(out, line{sg(t.Dim, fmt.Sprintf("    ↓ %d more", len(v.Mine)-to))})
 	}
 	out = append(out, nil)
 	for _, l := range wrap("From your run records of the last 180 days, the same ones routing reads. A share needs 5 runs; a signal can move the score sooner (needs N). Ratings count the most. route.learn (Config) turns all of these off.", max(w-2, 20)) {

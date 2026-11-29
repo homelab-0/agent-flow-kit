@@ -78,9 +78,11 @@ type Record struct {
 	// PassedOver is the route AFK had picked.
 	Pick       string    `json:"pick,omitempty"`
 	PassedOver *RouteRef `json:"passed_over,omitempty"`
-	// Interactive is set for a session AFK handed the terminal to, where
-	// the exit status is however you left the CLI.
-	Interactive bool `json:"interactive,omitempty"`
+	// Headless is set for a run in AFK (where "here") that AFK ran itself
+	// and read the answer of, so its exit status says how the CLI did. A
+	// session AFK handed the terminal to has none: it ends however you
+	// quit the CLI.
+	Headless bool `json:"headless,omitempty"`
 }
 
 // Picks a run launched from the route card records.
