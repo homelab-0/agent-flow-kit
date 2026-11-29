@@ -180,6 +180,10 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	logLine := func(s string) {
 		fmt.Fprintln(stderr, time.Now().Format("15:04:05"), s)
 	}
+	// A served call's CLI may have afk mcp serve among its MCP servers;
+	// this tells it the call came through afk serve, so it doesn't hand
+	// the caller your plans.
+	c.Environ = func() []string { return append(os.Environ(), mcpServedEnv+"=1") }
 	srv := &serve.Server{
 		Keys: store, Limiter: limiter, Version: version, Log: logLine,
 		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv)},

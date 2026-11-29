@@ -49,16 +49,21 @@ func (l *Limiter) now() time.Time {
 // Acquire lets one call through the key's limits, or says which limit
 // turned it away. release must be called when the call's run has ended.
 func (l *Limiter) Acquire(k Key) (release func(), denied *Denied) {
+	release, _, denied = l.acquire(k)
+	return release, denied
+}
+
+func (l *Limiter) acquire(k Key) (release func(), at time.Time, denied *Denied) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
 	hits := l.trim(k.Name, now)
 	lim := k.Limits
 	if lim.Concurrent > 0 && l.active[k.Name] >= lim.Concurrent {
-		return nil, &Denied{Limit: "concurrent", Max: lim.Concurrent, RetryAfter: 5 * time.Second}
+		return nil, time.Time{}, &Denied{Limit: "concurrent", Max: lim.Concurrent, RetryAfter: 5 * time.Second}
 	}
 	if lim.PerDay > 0 && len(hits) >= lim.PerDay {
-		return nil, &Denied{Limit: "per_day", Max: lim.PerDay, RetryAfter: until(hits[len(hits)-lim.PerDay], 24*time.Hour, now)}
+		return nil, time.Time{}, &Denied{Limit: "per_day", Max: lim.PerDay, RetryAfter: until(hits[len(hits)-lim.PerDay], 24*time.Hour, now)}
 	}
 	if lim.PerMinute > 0 {
 		cut := now.Add(-time.Minute)
@@ -69,7 +74,7 @@ func (l *Limiter) Acquire(k Key) (release func(), denied *Denied) {
 		if n >= lim.PerMinute {
 			// The call that frees a slot is the PerMinute-th newest.
 			free := hits[len(hits)-lim.PerMinute]
-			return nil, &Denied{Limit: "per_minute", Max: lim.PerMinute, RetryAfter: until(free, time.Minute, now)}
+			return nil, time.Time{}, &Denied{Limit: "per_minute", Max: lim.PerMinute, RetryAfter: until(free, time.Minute, now)}
 		}
 	}
 	if l.hits == nil {
@@ -87,6 +92,22 @@ func (l *Limiter) Acquire(k Key) (release func(), denied *Denied) {
 			}
 			l.mu.Unlock()
 		})
+	}, now, nil
+}
+
+// AcquireRefundable is Acquire for a call that may turn out never to
+// run: release(true) also takes back the call's own hit, so it doesn't
+// count against the limits.
+func (l *Limiter) AcquireRefundable(k Key) (release func(refund bool), denied *Denied) {
+	rel, at, denied := l.acquire(k)
+	if denied != nil {
+		return nil, denied
+	}
+	return func(refund bool) {
+		rel()
+		if refund {
+			l.unhit(k.Name, at)
+		}
 	}, nil
 }
 
@@ -156,4 +177,17 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// unhit takes back one call counted for name at at.
+func (l *Limiter) unhit(name string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := l.hits[name]
+	for i := len(h) - 1; i >= 0; i-- {
+		if h[i].Equal(at) {
+			l.hits[name] = append(h[:i:i], h[i+1:]...)
+			return
+		}
+	}
 }

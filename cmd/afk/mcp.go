@@ -35,6 +35,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp add <server> <url> [env:NAME | op://... [account:NAME]] | <command>... | via:<gateway>
        afk mcp scope <server> project|global
        afk mcp edit|path
+       afk mcp serve [--mode ...] [--from <cli>]   (afk mcp serve --help)
 
 Keeps one list of MCP servers in ~/.config/afk/mcp.toml and writes each
 into every installed CLI's own MCP config, in that CLI's format.
@@ -56,6 +57,8 @@ into every installed CLI's own MCP config, in that CLI's format.
             only, or for every project (adds it to mcp.toml)
   edit      open mcp.toml in your editor (a commented template when new)
   path      print where mcp.toml is
+  serve     AFK itself as an MCP server, for a CLI to start: it can hand a
+            task to your other plans (afk mcp add afk -- afk mcp serve)
 
 AFK only changes entries it wrote. A server you added to a CLI yourself is
 shown as a conflict and left alone, and an edit made in a CLI is never
@@ -195,6 +198,9 @@ func hostMCP() (mcpDeps, error) {
 }
 
 func mcpCmd(argv []string, stdout, stderr io.Writer) int {
+	if len(argv) > 0 && argv[0] == "serve" {
+		return mcpServeCmd(argv[1:], stdout, stderr)
+	}
 	d, err := hostMCP()
 	if err != nil {
 		fmt.Fprintln(stderr, "afk mcp:", err)
@@ -656,10 +662,19 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		return "", errors.New("type a name, then an address, a command, or via:<gateway>")
 	}
 	name, rest := f[0], f[1:]
+	command := false
+	if len(rest) > 0 && rest[0] == "--" {
+		// afk mcp add <name> -- <command>, as claude mcp add takes it:
+		// what follows is a command, whatever it starts with.
+		rest, command = rest[1:], true
+		if len(rest) == 0 {
+			return "", errors.New("after -- comes the server's command")
+		}
+	}
 	if !mcp.ValidName(name) {
 		return "", fmt.Errorf("the name %q must be lowercase letters, digits, - and _", name)
 	}
-	if len(rest) > 0 && (rest[0] == "-h" || rest[0] == "--help") {
+	if !command && len(rest) > 0 && (rest[0] == "-h" || rest[0] == "--help") {
 		return "", errors.New("after the name comes the server's address, command or via:<gateway>")
 	}
 	for _, a := range rest {
@@ -673,12 +688,12 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	var b strings.Builder
 	b.WriteString("\n[[server]]\nname = " + q(name) + "\n")
 	switch {
-	case strings.HasPrefix(rest[0], "via:"):
+	case !command && strings.HasPrefix(rest[0], "via:"):
 		if len(rest) != 1 || rest[0] == "via:" {
 			return "", errors.New("through a gateway is just: name via:<gateway>")
 		}
 		b.WriteString("via = " + q(strings.TrimPrefix(rest[0], "via:")) + "\n")
-	case strings.HasPrefix(rest[0], "http://"), strings.HasPrefix(rest[0], "https://"):
+	case !command && (strings.HasPrefix(rest[0], "http://") || strings.HasPrefix(rest[0], "https://")):
 		u, err := url.Parse(rest[0])
 		if err != nil || u.Host == "" {
 			return "", errors.New("that address doesn't parse")

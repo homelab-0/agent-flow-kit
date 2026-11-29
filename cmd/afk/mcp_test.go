@@ -107,6 +107,8 @@ func TestAddMCPServerFromALine(t *testing.T) {
 		"docs https://docs.example/mcp",
 		"playwright npx @playwright/mcp@latest --headless",
 		"tools via:work",
+		"afk -- afk mcp serve",
+		"job -- via:worker --quiet",
 	} {
 		if _, err := addMCPServer(d, good); err != nil {
 			t.Fatalf("%q: %v", good, err)
@@ -116,7 +118,7 @@ func TestAddMCPServerFromALine(t *testing.T) {
 		t.Error("a second server with the same name was accepted")
 	}
 	got, err := mcp.Load(d.env.Config, d.env.Gateways)
-	if err != nil || len(got) != 4 {
+	if err != nil || len(got) != 6 {
 		t.Fatalf("%d servers, %v", len(got), err)
 	}
 	by := map[string]mcp.Server{}
@@ -125,6 +127,12 @@ func TestAddMCPServerFromALine(t *testing.T) {
 	}
 	if s := by["github"]; s.Kind != "http" || s.URL != "https://api.example/mcp" || s.BearerEnv != "GITHUB_MCP_TOKEN" {
 		t.Errorf("github: %+v", s)
+	}
+	if s := by["afk"]; s.Command != "afk" || strings.Join(s.Args, " ") != "mcp serve" {
+		t.Errorf("afk -- afk mcp serve: %+v", s)
+	}
+	if s := by["job"]; s.Command != "via:worker" || s.Kind != "stdio" || strings.Join(s.Args, " ") != "--quiet" {
+		t.Errorf("job -- via:worker --quiet is a command: %+v", s)
 	}
 	if s := by["playwright"]; s.Kind != "stdio" || s.Command != "npx" || len(s.Args) != 2 || s.Args[1] != "--headless" {
 		t.Errorf("playwright: %+v", s)
