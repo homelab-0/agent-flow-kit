@@ -9,13 +9,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -68,7 +64,7 @@ func (p *Plan) Discard() {
 	}
 }
 
-var scpLike = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[A-Za-z0-9._~/-]+$`)
+var scpLike = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*:[A-Za-z0-9._~/][A-Za-z0-9._~/-]*$`)
 
 // CheckURL says whether AFK will fetch a pack from u: an https:// or
 // ssh:// url, user@host:path, or an absolute path on this machine.
@@ -83,15 +79,20 @@ func CheckURL(u string) error {
 		switch {
 		case err != nil || pu.Host == "" || strings.HasPrefix(pu.Host, "-"):
 			return fmt.Errorf("%q is not a pack url", u)
-		case pu.Scheme == "https" && pu.User != nil:
+		case pu.Scheme == "https" && pu.User != nil, pu.Scheme == "ssh" && func() bool { _, has := pu.User.Password(); return has }():
 			// afk.lock keeps the url; a token in it would be kept too.
-			return fmt.Errorf("%s: leave the user name and token out of the url; git's own credential helper signs in", pu.Redacted())
+			return fmt.Errorf("%s: leave the user name and token out of the url; git's own credential helper or ssh key signs in", pu.Redacted())
+		case pu.RawQuery != "" || pu.Fragment != "" || strings.Contains(u, "?") || strings.Contains(u, "#"):
+			return fmt.Errorf("%s: a pack url has no ?query or #fragment (afk.lock keeps the url, and a token there would be kept too)", pu.Redacted())
 		}
 		return nil
 	case strings.Contains(u, "::"):
 		return fmt.Errorf("%s: AFK fetches packs over https, ssh or from a folder, not through a git transport helper", u)
 	case scpLike.MatchString(u) && !strings.Contains(u, "://"):
 		return nil
+	case strings.HasPrefix(u, `\\`) || strings.HasPrefix(u, "//"):
+		// A network share would send your sign-in to that host.
+		return fmt.Errorf("%s: a pack folder is on this machine, not a network share", u)
 	case filepath.IsAbs(u):
 		return nil
 	}
@@ -116,15 +117,25 @@ func (m *Manager) git(ctx context.Context, dir string, args ...string) (string, 
 	return RunGit(ctx, dir, args...)
 }
 
+// gitConfig is what every git command AFK runs for a pack is given: only
+// the https, ssh and file transports (a redirect to anything else is
+// refused too), no hooks, submodules or Git LFS filters from the pack, and
+// line endings as committed, so a pack hashes the same on every machine.
+var gitConfig = []string{
+	"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always",
+	"-c", "core.hooksPath=" + os.DevNull, "-c", "submodule.recurse=false", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+	"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", "-c", "core.fsmonitor=false",
+}
+
 // RunGit runs git in dir, without a terminal prompt, without git's ext and
 // fd transports, and with none of the variables that point git elsewhere.
 func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	full := append([]string{"-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "core.hooksPath=" + os.DevNull, "-c", "submodule.recurse=false"}, args...)
+	full := append(append([]string{}, gitConfig...), args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
-	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C")
+	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1", "GIT_CONFIG_NOSYSTEM=1")
 	cmd.Stdin = nil
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -148,8 +159,13 @@ func cleanEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "GIT_") || k == "LC_ALL" || k == "LANGUAGE" {
-			continue
+		switch k {
+		case "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "GIT_PROXY_COMMAND":
+			// How you reach a host: your ssh key or wrapper, your CA.
+		default:
+			if strings.HasPrefix(k, "GIT_") || k == "LC_ALL" || k == "LANGUAGE" {
+				continue
+			}
 		}
 		env = append(env, kv)
 	}
@@ -196,6 +212,12 @@ func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, e
 // packs folder: a fetch nobody installed, or a replaced folder an update
 // didn't get to remove, once it is an hour old.
 func (m *Manager) sweep() {
+	// Under afk.lock's lock, so it never takes a fetch an Apply is
+	// installing.
+	config.HoldLock(m.Lock, func() error { m.sweepHeld(); return nil })
+}
+
+func (m *Manager) sweepHeld() {
 	entries, err := os.ReadDir(m.Dir)
 	if err != nil {
 		return
@@ -217,68 +239,19 @@ func randHex() string {
 	return hex.EncodeToString(b)
 }
 
-// Hash is the content hash of a pack: every file outside .git, by path,
-// mode and content, and every symbolic link by where it points (AFK never
-// follows one in a pack). It returns the files too.
-func Hash(dir string) (string, []string, error) {
-	h := sha256.New()
-	var files []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(dir, path)
-		rel = filepath.ToSlash(rel)
-		if rel == "." {
-			return nil
-		}
-		if rel == ".git" {
-			return filepath.SkipDir
-		}
-		switch t := d.Type(); {
-		case t.IsDir():
-			return nil
-		case t&fs.ModeSymlink != 0:
-			to, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(h, "L %q %q\n", rel, to)
-		case t.IsRegular():
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			fh := sha256.New()
-			_, err = io.Copy(fh, f)
-			f.Close()
-			if err != nil {
-				return err
-			}
-			exe := info.Mode()&0o111 != 0
-			fmt.Fprintf(h, "F %q %t %x\n", rel, exe, fh.Sum(nil))
-		default:
-			return nil
-		}
-		files = append(files, rel)
-		return nil
-	})
-	if err != nil {
-		return "", nil, err
-	}
-	sort.Strings(files)
-	return "sha256-" + base64.StdEncoding.EncodeToString(h.Sum(nil)), files, nil
-}
+// Hash is the content hash of a pack (config.PackHash).
+func Hash(dir string) (string, []string, error) { return config.PackHash(dir) }
 
 // Installed is a pack's line in afk.lock.
 type Installed struct {
 	config.Install
 	URL, Commit string
+	// Problem says why AFK won't use this line of afk.lock: a name that
+	// isn't a pack's, or a source that isn't git:<url>@<commit>.
+	Problem string
 }
+
+var commitRE = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // ParseSource splits a pack's lock source, git:<url>@<commit>.
 func ParseSource(s string) (url, commit string, ok bool) {
@@ -287,7 +260,7 @@ func ParseSource(s string) (url, commit string, ok bool) {
 		return "", "", false
 	}
 	i := strings.LastIndex(rest, "@")
-	if i < 0 {
+	if i < 0 || !commitRE.MatchString(rest[i+1:]) {
 		return "", "", false
 	}
 	return rest[:i], rest[i+1:], true
@@ -304,8 +277,16 @@ func (m *Manager) List() ([]Installed, error) {
 		if in.Kind != "pack" {
 			continue
 		}
-		u, c, _ := ParseSource(in.Source)
-		out = append(out, Installed{Install: in, URL: u, Commit: c})
+		u, c, ok := ParseSource(in.Source)
+		x := Installed{Install: in, URL: u, Commit: c}
+		switch {
+		case !config.PackNameRE.MatchString(in.Name):
+			x.Name = strings.ToValidUTF8(fmt.Sprintf("%q", in.Name), "?")
+			x.Problem = "afk.lock gives it a name that isn't a pack's"
+		case !ok:
+			x.Problem = "afk.lock's source for it isn't git:<url>@<commit>"
+		}
+		out = append(out, x)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -367,8 +348,8 @@ func (m *Manager) PlanUpdate(ctx context.Context, name string) (*Plan, Installed
 	if !ok {
 		return nil, in, fmt.Errorf("no pack called %s is installed", name)
 	}
-	if in.URL == "" {
-		return nil, in, fmt.Errorf("afk.lock doesn't say where the pack %s came from", name)
+	if in.Problem != "" {
+		return nil, in, fmt.Errorf("%s: %s; afk pack remove %s, then add it again", name, in.Problem, name)
 	}
 	// Version is the --ref the pack was added with; "" is the default
 	// branch.
@@ -390,7 +371,7 @@ func (m *Manager) PlanUpdate(ctx context.Context, name string) (*Plan, Installed
 		p.Before = c
 	}
 	if in.Commit != "" && in.Commit != commit {
-		if stat, err := m.git(ctx, stage, "diff", "--stat", "--no-color", "--no-ext-diff", in.Commit, commit, "--"); err == nil {
+		if stat, err := m.git(ctx, stage, "diff", "--stat", "--no-color", "--no-ext-diff", "--no-textconv", "--end-of-options", in.Commit, commit, "--"); err == nil {
 			p.Stat = strings.TrimRight(stat, "\n")
 		}
 	}
@@ -398,7 +379,11 @@ func (m *Manager) PlanUpdate(ctx context.Context, name string) (*Plan, Installed
 }
 
 // Apply installs the plan: the pack's folder is replaced and afk.lock
-// records its commit and hash.
+// records its commit and hash. It all happens under afk.lock's lock, so
+// two afk commands can't leave one's folder with the other's line. The
+// fetched files are hashed again first: what is installed is what the
+// plan showed. An add is refused when the pack was installed meanwhile,
+// and an update when the pack moved on from the commit it started from.
 func (m *Manager) Apply(p *Plan) error {
 	if p == nil || p.stage == "" {
 		return errors.New("nothing to apply")
@@ -407,45 +392,68 @@ func (m *Manager) Apply(p *Plan) error {
 	if !config.PackNameRE.MatchString(name) {
 		return fmt.Errorf("%q is not a pack name", name)
 	}
-	if _, err := os.Stat(p.stage); err != nil {
-		return errors.New("the fetched pack is gone (a fetch is kept for an hour); fetch it again")
-	}
-	dest := filepath.Join(m.Dir, name)
-	old := ""
-	if _, err := os.Lstat(dest); err == nil {
-		old = filepath.Join(m.Dir, ".old-"+name+"-"+randHex())
-		if err := os.Rename(dest, old); err != nil {
-			return err
-		}
-	}
-	if err := os.Rename(p.stage, dest); err != nil {
-		if old != "" {
-			os.Rename(old, dest)
-		}
-		return err
-	}
-	p.stage = ""
 	now := time.Now
 	if m.Now != nil {
 		now = m.Now
 	}
-	err := config.EditLock(m.Lock, func(l *config.Lock) error {
+	return config.HoldLock(m.Lock, func() error {
+		if _, err := os.Stat(p.stage); err != nil {
+			return errors.New("the fetched pack is gone (a fetch is kept for an hour); fetch it again")
+		}
+		if got, _, err := Hash(p.stage); err != nil || got != p.Integrity {
+			return errors.New("the fetched files changed since they were shown; nothing was installed. Fetch the pack again")
+		}
+		l, err := config.ReadLock(m.Lock)
+		if err != nil {
+			return err
+		}
+		var cur *config.Install
+		for i := range l.Installs {
+			if l.Installs[i].Kind == "pack" && l.Installs[i].Name == name {
+				cur = &l.Installs[i]
+			}
+		}
+		switch {
+		case p.Old == "" && cur != nil:
+			return fmt.Errorf("a pack called %s was installed meanwhile; nothing was changed", name)
+		case p.Old != "" && cur == nil:
+			return fmt.Errorf("the pack %s was removed meanwhile; nothing was changed", name)
+		case p.Old != "":
+			if _, c, _ := ParseSource(cur.Source); c != p.Old {
+				return fmt.Errorf("the pack %s changed meanwhile; nothing was changed. Check for an update again", name)
+			}
+		}
+		dest := filepath.Join(m.Dir, name)
+		old := ""
+		if _, err := os.Lstat(dest); err == nil {
+			old = filepath.Join(m.Dir, ".old-"+name+"-"+randHex())
+			if err := os.Rename(dest, old); err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(p.stage, dest); err != nil {
+			if old != "" {
+				os.Rename(old, dest)
+			}
+			return err
+		}
+		p.stage = ""
 		l.Put(config.Install{Name: name, Kind: "pack", Version: p.Ref, Source: "git:" + p.URL + "@" + p.Commit,
 			Integrity: p.Integrity, InstalledAt: now().UTC().Truncate(time.Second)})
+		if err := config.WriteLockHeld(m.Lock, l); err != nil {
+			// Put the folder back as it was, so afk.lock and it agree.
+			// The lock is still held: dest is this install's.
+			os.RemoveAll(dest)
+			if old != "" {
+				os.Rename(old, dest)
+			}
+			return err
+		}
+		if old != "" {
+			os.RemoveAll(old)
+		}
 		return nil
 	})
-	if err != nil {
-		// Put the folder back as it was, so afk.lock and it agree.
-		os.RemoveAll(dest)
-		if old != "" {
-			os.Rename(old, dest)
-		}
-		return err
-	}
-	if old != "" {
-		os.RemoveAll(old)
-	}
-	return nil
 }
 
 // Remove takes a pack out: its line in afk.lock and its folder.
@@ -453,25 +461,31 @@ func (m *Manager) Remove(name string) error {
 	if !config.PackNameRE.MatchString(name) {
 		return fmt.Errorf("%q is not a pack name", name)
 	}
-	found := false
-	err := config.EditLock(m.Lock, func(l *config.Lock) error {
-		found = l.Remove("pack", name)
-		return nil
+	return config.HoldLock(m.Lock, func() error {
+		l, err := config.ReadLock(m.Lock)
+		if err != nil {
+			return err
+		}
+		found := l.Remove("pack", name)
+		dir := filepath.Join(m.Dir, name)
+		if _, err := os.Lstat(dir); !found && err != nil {
+			return fmt.Errorf("no pack called %s is installed", name)
+		}
+		if found {
+			if err := config.WriteLockHeld(m.Lock, l); err != nil {
+				return err
+			}
+		}
+		return os.RemoveAll(dir)
 	})
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(m.Dir, name)
-	_, statErr := os.Lstat(dir)
-	if !found && statErr != nil {
-		return fmt.Errorf("no pack called %s is installed", name)
-	}
-	return os.RemoveAll(dir)
 }
 
 // Verify reports whether an installed pack's files still hash to what
 // afk.lock recorded.
 func (m *Manager) Verify(in Installed) (bool, error) {
+	if in.Problem != "" {
+		return false, errors.New(in.Problem)
+	}
 	got, _, err := Hash(filepath.Join(m.Dir, in.Name))
 	if err != nil {
 		return false, err

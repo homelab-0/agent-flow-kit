@@ -54,11 +54,8 @@ func isPackCommand(argv []string) bool {
 	case "show", "remove":
 		return len(rest) == 1 && config.PackNameRE.MatchString(rest[0])
 	case "add":
-		if len(rest) == 0 || pack.CheckURL(rest[0]) != nil {
-			return false
-		}
-		_, err := parsePackFlags(rest[1:])
-		return err == nil
+		f, err := parsePackFlags(rest)
+		return err == nil && len(f.names) == 1 && pack.CheckURL(f.names[0]) == nil
 	case "update":
 		// One name at most, so "pack update the readme please" stays a
 		// prompt.
@@ -142,13 +139,13 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 		fmt.Fprintf(stdout, "pack %s removed\n", argv[1])
 		return 0
 	case "add":
-		f, err := parsePackFlags(argv[2:])
-		if err != nil || len(f.names) > 0 {
-			fmt.Fprintln(stderr, "afk pack add takes a git url, then --ref and -y")
+		f, err := parsePackFlags(argv[1:])
+		if err != nil || len(f.names) != 1 {
+			fmt.Fprintln(stderr, "afk pack add takes one git url, and --ref and -y")
 			return 2
 		}
-		fmt.Fprintf(stdout, "fetching %s…\n", argv[1])
-		p, err := m.PlanAdd(ctx, argv[1], f.ref)
+		fmt.Fprintf(stdout, "fetching %s…\n", f.names[0])
+		p, err := m.PlanAdd(ctx, f.names[0], f.ref)
 		if err != nil {
 			fmt.Fprintln(stderr, "afk pack:", err)
 			return 1
@@ -338,6 +335,8 @@ func packPlanText(p *pack.Plan, shadowed map[string]bool) string {
 	fmt.Fprintf(&b, "from     %s (%s), commit %s\n", p.URL, packRef(p.Ref), short(p.Commit))
 	fmt.Fprintf(&b, "brings   %s\n", packBrings(p.Contents))
 	b.WriteString(packContentsText(p.Contents, shadowed))
+	// File names are plain text (config.PackHash refuses any other), so
+	// none can move the cursor over what is printed above.
 	fmt.Fprintf(&b, "files    %s\n", strings.Join(p.Files, ", "))
 	b.WriteString(packSafety)
 	return b.String()
@@ -415,6 +414,9 @@ func packChanges(before, after config.PackContents) []string {
 // when its files no longer hash to afk.lock's, or why it can't be read.
 func packState(m *pack.Manager, in pack.Installed, loaded []config.Pack) (string, config.Pack) {
 	var lp config.Pack
+	if in.Problem != "" {
+		return "can't be used: " + in.Problem, lp
+	}
 	for _, p := range loaded {
 		if p.Name == in.Name {
 			lp = p
@@ -428,7 +430,7 @@ func packState(m *pack.Manager, in pack.Installed, loaded []config.Pack) (string
 	case err != nil:
 		return "can't be read: " + err.Error(), lp
 	case !ok:
-		return "changed on disk since it was installed (afk pack update " + in.Name + " puts it back)", lp
+		return "changed on disk since it was installed (afk pack update " + in.Name + " installs it again)", lp
 	}
 	return "ok", lp
 }

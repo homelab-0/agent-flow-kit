@@ -692,9 +692,13 @@ func (s *Settings) addPacks(paths Paths, e Env) {
 		return
 	}
 	s.Packs = packs
+	// Only a rule of yours in config.toml shadows a pack's: a project's
+	// rule of the same name must not switch a pack's rule off.
 	names := map[string]bool{}
 	for _, r := range s.Rules {
-		names[r.Name] = true
+		if !r.Project {
+			names[r.Name] = true
+		}
 	}
 	for _, p := range packs {
 		if p.Err != "" {

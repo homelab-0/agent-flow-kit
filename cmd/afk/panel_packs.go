@@ -53,7 +53,11 @@ func takePending(name, token string) (*pack.Plan, error) {
 	return p, nil
 }
 
-func packToken(p *pack.Plan) string { return p.Commit + " " + p.Integrity }
+// packToken names everything a yes is to: where the pack comes from, the
+// branch or tag it will follow, the commit and the files.
+func packToken(p *pack.Plan) string {
+	return strings.Join([]string{p.URL, p.Ref, p.Commit, p.Integrity}, "\n")
+}
 
 func (s panelSource) packManager() *pack.Manager {
 	return &pack.Manager{Dir: config.PacksDir(s.c.Home, s.getenv), Lock: config.PathsFor(s.c.Home, s.getenv).Lock}

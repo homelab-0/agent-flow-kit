@@ -19,7 +19,11 @@ func installPack(t *testing.T, f *fakeEnv, name string, files map[string]string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Put(Install{Name: name, Kind: "pack", Source: "git:https://example.com/" + name + "@abc", Integrity: "sha256-AAAA"})
+	sum, _, err := PackHash(dir)
+	if err != nil {
+		sum = "sha256-AAAA" // a pack whose files can't be hashed brings nothing anyway
+	}
+	l.Put(Install{Name: name, Kind: "pack", Source: "git:https://example.com/" + name + "@" + strings.Repeat("a", 40), Integrity: sum})
 	if err := WriteLock(f.paths().Lock, l); err != nil {
 		t.Fatal(err)
 	}
@@ -178,5 +182,67 @@ func TestPacksDir(t *testing.T) {
 	}
 	if got := PacksDir("/h", func(string) string { return "relative" }); got != "/h/.local/share/afk/packs" {
 		t.Error(got)
+	}
+}
+
+func TestAProjectRuleDoesNotSwitchOffAPacksRule(t *testing.T) {
+	f := newEnv(t)
+	f.config(t, "version = 1\n")
+	f.repoConfig(t, `{"route":{"rules":[{"name":"client code stays on paid plans","task":["review"]}]}}`)
+	installPack(t, f, "acme", map[string]string{PackFile: `name = "acme"`, "rules.toml": packRules})
+	s := resolve(t, f)
+	found := false
+	for _, r := range s.Rules {
+		found = found || (r.Pack == "acme" && r.Name == "client code stays on paid plans")
+	}
+	if !found {
+		t.Errorf("the project's rule of the same name dropped the pack's: %+v", s.Rules)
+	}
+}
+
+func TestPackTextIsPlain(t *testing.T) {
+	cases := map[string]map[string]string{
+		"bench name escape": {PackFile: `name = "acme"`, "bench.toml": "[bench.custom.x]\nurl = \"https://a.example/b.json\"\nname = \"\\u001b[1Aboard\"\n"},
+		"bidi rule name":    {PackFile: `name = "acme"`, "rules.toml": "[[route.rule]]\nname = \"a\\u202eb\"\nnever = [\"free\"]\n"},
+		"bidi description":  {PackFile: "name = \"acme\"\ndescription = \"a\\u2066b\"\n"},
+		"escape file name":  {PackFile: `name = "acme"`, "\x1b[2Kx": "hidden"},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newEnv(t)
+			installPack(t, f, "acme", files)
+			s := resolve(t, f)
+			if len(s.Packs) != 1 || s.Packs[0].Err == "" {
+				t.Errorf("accepted: %+v", s.Packs)
+			}
+		})
+	}
+}
+
+func TestAChangedPackBringsNothing(t *testing.T) {
+	f := newEnv(t)
+	dir := installPack(t, f, "acme", map[string]string{PackFile: `name = "acme"`, "rules.toml": packRules})
+	write(t, filepath.Join(dir, "rules.toml"), "[[route.rule]]\nname = \"x\"\nuse = [\"free\"]\n")
+	s := resolve(t, f)
+	if len(s.Packs) != 1 || !strings.Contains(s.Packs[0].Err, "changed since it was installed") {
+		t.Fatalf("%+v", s.Packs)
+	}
+	for _, r := range s.Rules {
+		if r.Pack != "" {
+			t.Errorf("a changed pack brought %+v", r)
+		}
+	}
+}
+
+func TestABadLockNameIsNotRead(t *testing.T) {
+	f := newEnv(t)
+	l, _ := ReadLock(f.paths().Lock)
+	l.Put(Install{Name: "../../etc", Kind: "pack", Source: "git:/x@" + strings.Repeat("a", 40), Integrity: "sha256-AAAA"})
+	if err := WriteLock(f.paths().Lock, l); err != nil {
+		t.Fatal(err)
+	}
+	s := resolve(t, f)
+	if len(s.Packs) != 1 || s.Packs[0].Dir != "" || s.Packs[0].Err == "" {
+		t.Errorf("%+v", s.Packs)
 	}
 }

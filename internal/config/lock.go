@@ -162,6 +162,21 @@ func EditLock(path string, fn func(*Lock) error) error {
 	})
 }
 
+// HoldLock runs fn while holding afk.lock's lock, for a change that
+// touches more than the file: fn reads it with ReadLock and writes it
+// with WriteLockHeld, never WriteLock or EditLock (the lock is not
+// re-entrant).
+func HoldLock(path string, fn func() error) error { return withLock(path, fn) }
+
+// WriteLockHeld writes afk.lock; the caller holds its lock (HoldLock).
+func WriteLockHeld(path string, l *Lock) error {
+	b, err := lockBytes(path, l)
+	if err != nil {
+		return err
+	}
+	return statefile.WriteFile(path, b)
+}
+
 func lockBytes(path string, l *Lock) ([]byte, error) {
 	l.Version = LockVersion
 	if err := l.Validate(path); err != nil {

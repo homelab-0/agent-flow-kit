@@ -52,10 +52,11 @@ Skills, MCP servers and CLI manifests in packs are planned. Anything in them tha
 
 ## Your own setup wins
 
-- A rule of yours in `config.toml` with the same name as a pack's rule is the one used. So is a leaderboard of yours with the same id.
+- A rule of yours in `config.toml` with the same name as a pack's rule is the one used. So is a leaderboard of yours with the same id. A project's `.afk/config.json` can't shadow a pack's rule: a project rule with the same name is just one more rule, and both apply.
 - When two packs have a rule or leaderboard with the same name, the pack that comes first by name wins.
 - A pack's rules come after yours and the project's. Rules only narrow routing, so a pack can keep work off some routes but can never send work somewhere your rules forbid.
 - `afk rules`, the route card and `--explain` name the pack a rule came from: `the acme-routing pack's rule "client code stays on paid plans" (4 routes)`.
+- "Only narrows" still lets a pack steer. A rule with `use = ["free"]` keeps the tasks it is for on free routes, and a leaderboard can rank the models its author likes. Read what a pack brings before you say yes. A leaderboard is on once the pack is installed, so the daily benchmark refresh fetches it from its author's server.
 - A pack's leaderboard is turned on and off like a built-in one: `afk bench source off acme-evals`, or the Benchmarks tab. That writes `bench.sources.acme-evals.enabled` in `config.toml`. `afk bench weight` sets its weight. To drop it for good, remove the pack.
 
 ## Pinned, and checked before an update
@@ -71,13 +72,15 @@ source = 'git:https://github.com/acme/afk-pack@594875b1fcd52582ed585a4b4702bbbf5
 integrity = 'sha256-EIo3ykKNtwRn1BfzgVkZKi1R2g1dtob4CkTCRP2F6Y0='
 ```
 
-`afk pack update` fetches the newest commit of the branch or tag the pack was added with. If anything changed, it shows git's summary of the changed files, and the rules and leaderboards that were added, changed or removed. Nothing is applied until you say yes. `afk pack list` says when a pack's files on disk no longer match the hash in `afk.lock`. `afk pack update` then puts them back.
+`afk pack update` fetches the newest commit of the branch or tag the pack was added with. If anything changed, it shows git's summary of the changed files, and the rules and leaderboards that were added, changed or removed. Nothing is applied until you say yes. AFK hashes a pack's files every time it loads them. When they no longer match `afk.lock` (edited by hand, say), the pack brings nothing, AFK warns, and `afk pack list` says so. `afk pack update` then installs its branch or tag again, at the newest commit, after showing you what that brings.
+
+An install or update is all or nothing, under `afk.lock`'s lock. The fetched files are hashed again just before they are put in place, so what is installed is what you were shown. An update is refused if the pack moved on (another afk updated it) since the update was fetched.
 
 To follow another branch or tag, remove the pack and add it again with `--ref`.
 
 ## Where packs come from
 
-`afk pack add` takes an `https://` or `ssh://` url, `user@host:path`, or an absolute path on this machine. It refuses `http://`, git's other transports (`ext::` and the rest), anything that starts with `-`, and an https url with a user name or token in it (`afk.lock` keeps the url, so the token would be kept too; git's own credential helper signs in). AFK runs git without a terminal prompt, without submodules and without hooks.
+`afk pack add` takes an `https://` or `ssh://` url, `user@host:path`, or an absolute path on this machine. It refuses `http://`, git's other transports (`ext::` and the rest), a network share, anything that starts with `-`, and a url with a token in it: an https user name, an ssh password, or a `?query` (`afk.lock` keeps the url, so the token would be kept too; git's own credential helper or your ssh key signs in). AFK runs git allowing only the https, ssh and file transports (a redirect to `http://` is refused as well), without a terminal prompt, submodules, hooks or Git LFS, and with line endings as committed, so a pack hashes the same on every machine. Your `GIT_SSH_COMMAND` and `GIT_SSL_CAINFO` still apply. File names and the text a pack shows (its description, rule names, leaderboard names) must be plain text: a control character or a text-direction mark makes the pack bring nothing, so nothing in it can redraw the summary you say yes to.
 
 Packs are kept in `~/.local/share/afk/packs/<name>` (`$XDG_DATA_HOME/afk/packs` when that is set), each a git checkout.
 

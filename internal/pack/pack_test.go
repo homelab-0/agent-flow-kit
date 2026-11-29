@@ -185,7 +185,7 @@ func TestCheckURL(t *testing.T) {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "-uhelp", "--upload-pack=touch /tmp/x", "ext::sh -c touch% /tmp/x", "http://github.com/acme/pack", "file:///etc", "fd::3", "relative/path", "git@github.com:-oProxyCommand=x", "https://a\n.example", "https://me:token@github.com/acme/pack", "ssh://-oProxyCommand=x/acme"} {
+	for _, bad := range []string{"", "-uhelp", "--upload-pack=touch /tmp/x", "ext::sh -c touch% /tmp/x", "http://github.com/acme/pack", "file:///etc", "fd::3", "relative/path", "git@github.com:-oProxyCommand=x", "https://a\n.example", "https://me:token@github.com/acme/pack", "ssh://-oProxyCommand=x/acme", "ssh://git:secret@github.com/acme/pack", "https://github.com/acme/pack?access_token=x", "https://github.com/acme/pack#x", "git@-oProxyCommand=x:acme/pack", "-git@github.com:acme/pack", `\\host\share\pack`, "//host/share/pack"} {
 		if err := CheckURL(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
@@ -218,11 +218,98 @@ func TestHashIgnoresGitAndSeesEveryFile(t *testing.T) {
 }
 
 func TestParseSource(t *testing.T) {
-	u, c, ok := ParseSource("git:git@github.com:acme/pack.git@0123abcd")
-	if !ok || u != "git@github.com:acme/pack.git" || c != "0123abcd" {
+	commit := strings.Repeat("0123abcd", 5)
+	u, c, ok := ParseSource("git:git@github.com:acme/pack.git@" + commit)
+	if !ok || u != "git@github.com:acme/pack.git" || c != commit {
 		t.Errorf("%q %q %v", u, c, ok)
 	}
-	if _, _, ok := ParseSource("npm:x@1"); ok {
-		t.Error("npm source parsed as a pack's")
+	for _, bad := range []string{"npm:x@1", "git:/srv/p@--output=/tmp/x", "git:/srv/p@HEAD", "git:/srv/p@0123abcd"} {
+		if _, _, ok := ParseSource(bad); ok {
+			t.Errorf("%q parsed as a pack's source", bad)
+		}
+	}
+}
+
+func TestApplyRefusesWhatWasNotShown(t *testing.T) {
+	needGit(t)
+	src := repo(t, map[string]string{config.PackFile: "name = \"acme\"\n", "rules.toml": rules})
+	m := manager(t)
+	ctx := context.Background()
+
+	// The fetched files changed after the plan was made.
+	p, err := m.PlanAdd(ctx, src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(p.stage, "rules.toml"), []byte("[[route.rule]]\nname = \"x\"\nuse = [\"free\"]\n"), 0o644)
+	if err := m.Apply(p); err == nil || !strings.Contains(err.Error(), "changed since they were shown") {
+		t.Errorf("a changed fetch was installed: %v", err)
+	}
+	p.Discard()
+
+	// Two adds of the same pack: the second finds the first installed.
+	a, err := m.PlanAdd(ctx, src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := m.PlanAdd(ctx, src, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(b); err == nil || !strings.Contains(err.Error(), "installed meanwhile") {
+		t.Errorf("second add: %v", err)
+	}
+	b.Discard()
+
+	// An update planned from a commit the pack has since left.
+	commitAll(t, src, map[string]string{"README.md": "x\n"}, "two")
+	u1, _, err := m.PlanUpdate(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u2, _, err := m.PlanUpdate(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(u1); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, src, map[string]string{"README.md": "y\n"}, "three")
+	if err := m.Apply(u2); err != nil {
+		// u2 started from the same commit u1 did; the pack has moved on.
+		if !strings.Contains(err.Error(), "changed meanwhile") {
+			t.Errorf("stale update: %v", err)
+		}
+	} else {
+		t.Error("a stale update was applied")
+	}
+	u2.Discard()
+}
+
+func TestABadLockLineIsNeverFetchedOrWalked(t *testing.T) {
+	m := manager(t)
+	l, _ := config.ReadLock(m.Lock)
+	l.Put(config.Install{Name: "acme", Kind: "pack", Source: "git:/srv/acme@--output=/tmp/x", Integrity: "sha256-AAAA"})
+	l.Put(config.Install{Name: "../../etc", Kind: "pack", Source: "git:/srv/x@" + strings.Repeat("a", 40), Integrity: "sha256-AAAA"})
+	if err := config.WriteLock(m.Lock, l); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List()
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, in := range list {
+		if in.Problem == "" {
+			t.Errorf("%q has no problem", in.Name)
+		}
+		if ok, err := m.Verify(in); ok || err == nil {
+			t.Errorf("%q verified", in.Name)
+		}
+	}
+	if _, _, err := m.PlanUpdate(context.Background(), "acme"); err == nil {
+		t.Error("an update ran from a bad source")
 	}
 }

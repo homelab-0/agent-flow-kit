@@ -2,8 +2,11 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -110,7 +113,7 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 	if !PackNameRE.MatchString(m.Name) {
 		return m, c, fmt.Errorf("%s: name is lower-case letters, digits and dashes, at most 32", PackFile)
 	}
-	if len(m.Description) > 300 || plain(m.Description) != m.Description {
+	if len(m.Description) > 300 || !packText(m.Description) {
 		return m, c, fmt.Errorf("%s: description is one line of at most 300 bytes", PackFile)
 	}
 	if b, err = readPackFile(dir, "rules.toml"); err != nil {
@@ -132,6 +135,12 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 			if field, msg := ru.problem(false); msg != "" {
 				return m, c, fmt.Errorf("rules.toml: the rule %q: %s: %s", plain(ru.Name), field, msg)
 			}
+			// What you couldn't write in a rule of your own, a pack can't
+			// bring either: a name that reorders the text around it could
+			// read as another rule.
+			for _, a := range ru.advice() {
+				return m, c, fmt.Errorf("rules.toml: the rule %q: %s: %s", plain(ru.Name), a.field, a.msg)
+			}
 			if seen[ru.Name] {
 				return m, c, fmt.Errorf("rules.toml: two rules are called %q", ru.Name)
 			}
@@ -152,6 +161,11 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 		}
 		for _, id := range sortedKeys(doc.Bench.Custom) {
 			s := doc.Bench.Custom[id]
+			for field, v := range map[string]string{"name": s.Name, "measures": s.Measures, "rows": s.Rows, "model": s.Model, "score": s.Score, "format": s.Format} {
+				if !packText(v) {
+					return m, c, fmt.Errorf("bench.toml: %s: %s is one line of plain text", id, field)
+				}
+			}
 			switch {
 			case s.Key != "" || s.KeyHeader != "":
 				return m, c, fmt.Errorf("bench.toml: %s: a pack's source can't send a key", id)
@@ -170,8 +184,73 @@ func ReadPack(dir string) (PackManifest, PackContents, error) {
 	return m, c, nil
 }
 
+// packText says whether s may be shown as it is: no control characters
+// and no text-direction marks, which could move the cursor or reorder
+// what AFK shows you about the pack.
+func packText(s string) bool {
+	return plain(s) == s && !strings.ContainsAny(s, bidiControls) && len(s) <= 300
+}
+
+// PackHash is the content hash of a pack: every file outside .git, by
+// path and content, and every symbolic link by where it points (AFK never
+// follows one in a pack). It returns the files too. A file whose name
+// holds a control character or a text-direction mark is an error, so a
+// name can't change what is printed around it.
+func PackHash(dir string) (string, []string, error) {
+	h := sha256.New()
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		if rel == ".git" {
+			return filepath.SkipDir
+		}
+		if !packText(rel) {
+			return fmt.Errorf("the pack has a file whose name isn't plain text: %q", rel)
+		}
+		switch t := d.Type(); {
+		case t.IsDir():
+			return nil
+		case t&fs.ModeSymlink != 0:
+			to, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "L %q %q\n", rel, filepath.ToSlash(to))
+		case t.IsRegular():
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			fh := sha256.New()
+			_, err = io.Copy(fh, f)
+			f.Close()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "F %q %x\n", rel, fh.Sum(nil))
+		default:
+			return nil
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	sort.Strings(files)
+	return "sha256-" + base64.StdEncoding.EncodeToString(h.Sum(nil)), files, nil
+}
+
 // LoadPacks reads the packs afk.lock lists, by name. A pack that can't be
-// read is listed with its Err and brings nothing.
+// read, or whose files no longer hash to what afk.lock pinned, is listed
+// with its Err and brings nothing.
 func LoadPacks(paths Paths, packsDir string) ([]Pack, error) {
 	l, err := ReadLock(paths.Lock)
 	if err != nil {
@@ -182,11 +261,21 @@ func LoadPacks(paths Paths, packsDir string) ([]Pack, error) {
 		if in.Kind != "pack" {
 			continue
 		}
+		if !PackNameRE.MatchString(in.Name) {
+			out = append(out, Pack{PackManifest: PackManifest{Name: plain(in.Name)}, Err: "afk.lock gives it a name that isn't a pack's"})
+			continue
+		}
 		p := Pack{PackManifest: PackManifest{Name: in.Name}, Dir: filepath.Join(packsDir, in.Name)}
 		m, c, err := ReadPack(p.Dir)
+		var sum string
+		if err == nil {
+			sum, _, err = PackHash(p.Dir)
+		}
 		switch {
 		case err != nil:
 			p.Err = err.Error()
+		case sum != in.Integrity:
+			p.Err = "its files changed since it was installed (afk pack update " + in.Name + " installs it again)"
 		case m.Name != in.Name:
 			p.Err = fmt.Sprintf("its %s now says name = %q", PackFile, m.Name)
 		default:
