@@ -35,7 +35,7 @@ Its changes wait on its branch. `afk runs diff <run>` shows them, `afk runs appl
 
 ## Plan limits
 
-Everything AFK runs unattended keeps to one set of limits for each plan. They are in `config.toml` under `[limits.plan]`, and on the Config tab under Background runs:
+Every background run, from `afk bg` or `afk queue`, keeps to one set of limits for each plan. They are in `config.toml` under `[limits.plan]`, and on the Config tab under Background runs:
 
 | Setting | Default | |
 |---|---|---|
@@ -52,7 +52,7 @@ r-1c05  queued   claude  write the release notes for v2
   waiting: no plan has room: claude has 1 background run running (limits.plan.concurrent is 1)
 ```
 
-A run pinned with `--harness` to a plan that has no room waits for that plan. A retry on another route keeps to the same limits.
+A run pinned with `--harness` and `--model` to a plan that has no room waits for that plan. Once a run starts it stays on the plan it was counted against: a retry after a failure may take another model on that plan, or a gateway or local model, but never another plan.
 
 The reserve is checked against the figure each plan's own CLI reported, the one the Usage tab shows. AFK never estimates one. When a plan's CLI reports no figure, AFK can't tell how full it is, so only the other two limits hold for it. A window that has reset since its figure was read doesn't count.
 
@@ -60,7 +60,7 @@ The reserve is checked against the figure each plan's own CLI reported, the one 
 
 `afk queue add "<prompt>"` queues a task as a background run, with `afk bg`'s options. It starts as soon as a plan has room for it.
 
-`afk queue add --when reset "<prompt>"` waits for a plan's window that is about to reset with quota unused, and runs there, so quota that would go to waste does some work. "About to reset" is `alerts.unused_within` before a reset the plan's CLI reported (6 hours by default, and never more than the last quarter of the window, so 75 minutes of a 5-hour window). The plan must still have room under the limits. A plan whose CLI doesn't report when its window resets is never taken to be about to reset.
+`afk queue add --when reset "<prompt>"` waits for a plan's window that is about to reset with quota unused, and runs there, so quota that would go to waste does some work. "About to reset" is `alerts.unused_within` before a reset the plan's CLI reported (6 hours by default; for a window the CLI names, never more than its last quarter, so 75 minutes of a 5-hour window). The plan must still have room under the limits. A plan whose CLI doesn't report when its window resets is never taken to be about to reset.
 
 `afk queue` (or `afk queue list [--json]`, schema `afk-queue/1`) lists the runs still waiting to start, and why each one waits. A queued task is a background run like any other: `afk bg show`, `stop` and `remove` work on it.
 

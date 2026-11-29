@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,7 +187,7 @@ func TestQueuedRunsOnOnePlanRunInTurn(t *testing.T) {
 		t.Errorf("waiting: %q", waiting)
 	}
 	for _, id := range ids {
-		if j, _ := bg.Load(bgDir(), id); j.Status != bg.Done || j.Pool != "anthropic-max" || j.Waiting != "" {
+		if j, _ := bg.Load(bgDir(), id); j.Status != bg.Done || j.Pool != "anthropic-max" || j.Waiting != "" || slices.Contains(j.AvoidPools, "anthropic-max") || !slices.Contains(j.AvoidPools, "openai-plus") {
 			t.Errorf("%s: %+v", id, j)
 		}
 	}
@@ -206,7 +207,7 @@ func TestARunQueuedForAResetWaitsForOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, why := admitBG(func() *core.Core { return r.rc.c })(context.Background(), j, []bg.Job{j}, nil)
-	if !strings.Contains(why, "waiting for a plan's window to come within 6h of its reset with quota unused") || got.Pool != "" {
+	if !strings.Contains(why, "no plan's window is within 6h of its reset with quota unused") || got.Pool != "" {
 		t.Errorf("%q %+v", why, got)
 	}
 	if j, err := parseBG([]string{"--when", "reset", "x"}, true); err != nil || j.When != "reset" {

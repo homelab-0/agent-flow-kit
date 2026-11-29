@@ -372,6 +372,16 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		if err != nil {
 			logf("can't read the jobs: %v", err)
 		}
+		// The running jobs first, so a stop is seen before any admission
+		// is asked about; then the queued ones oldest first, so a slot
+		// that frees goes to the job that has waited longest.
+		sort.SliceStable(jobs, func(a, b int) bool {
+			qa, qb := jobs[a].Status == Queued, jobs[b].Status == Queued
+			if qa != qb {
+				return qb
+			}
+			return qa && jobs[a].Created < jobs[b].Created
+		})
 		if freed.Swap(false) {
 			clear(asked)
 		}
@@ -410,6 +420,11 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 								logf("%s: %v", j.ID, err)
 							}
 						}
+						continue
+					}
+					if stopAsked(s.Dir, j.ID) {
+						// Asked to stop while it was being admitted: the
+						// next pass puts it away.
 						continue
 					}
 					j = admitted

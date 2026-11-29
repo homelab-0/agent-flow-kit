@@ -170,3 +170,43 @@ func TestAPanickingAdmitHoldsTheJob(t *testing.T) {
 	}
 	t.Error("the job didn't say why it waits")
 }
+
+// Queued jobs are admitted oldest first, and a job asked to stop while it
+// was being admitted never starts.
+func TestAdmissionIsOldestFirstAndHonoursAStop(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i, id := range []string{"r-1", "r-2", "r-3"} {
+		if err := Save(dir, Job{ID: id, Prompt: "p", Status: Queued, Created: Stamp(base.Add(time.Duration(i) * time.Minute))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	var order []string
+	s := &Supervisor{Dir: dir, Recheck: time.Hour,
+		Admit: func(_ context.Context, j Job, jobs []Job, _ []Start) (Job, string) {
+			if j.ID == "r-2" {
+				_ = RequestStop(dir, j.ID)
+			}
+			for _, o := range jobs {
+				if o.Status == Running {
+					return j, "one at a time"
+				}
+			}
+			return j, ""
+		},
+		Run: func(_ context.Context, j Job) Job {
+			mu.Lock()
+			order = append(order, j.ID)
+			mu.Unlock()
+			j.Status = Done
+			return j
+		}}
+	wait(t, serve(t, s))
+	if strings.Join(order, ",") != "r-1,r-3" {
+		t.Errorf("ran %v", order)
+	}
+	if j := mustLoad(t, dir, "r-2"); j.Status != Stopped {
+		t.Errorf("r-2: %+v", j)
+	}
+}

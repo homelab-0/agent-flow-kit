@@ -323,17 +323,7 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		rctx, cancel := context.WithTimeout(ctx, bgTimeout)
 		defer cancel()
 		started := time.Now()
-		// A retry on another route counts against that route's plan.
-		moved := func(r engine.Route) {
-			if r.EntitlementPool == "" || r.EntitlementPool == j.Pool {
-				return
-			}
-			j.Pool = r.EntitlementPool
-			if err := bg.Save(bgDir(), j); err != nil {
-				logf("%s: %v", j.ID, err)
-			}
-		}
-		res, err := c.Print(rctx, core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt, Started: moved}, func(line string) { logf("%s: %s", j.ID, line) })
+		res, err := c.Print(rctx, core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt}, func(line string) { logf("%s: %s", j.ID, line) })
 		ended := time.Now()
 		settle()
 		switch {

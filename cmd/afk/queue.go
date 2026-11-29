@@ -20,7 +20,7 @@ afk queue add takes afk bg's options (afk bg --help), and:
 A queued task is a background run like any other: afk bg show, stop and
 remove work on it, and it runs in a worktree of its own.
 
-Everything AFK runs unattended keeps to limits for each plan, set in
+Every background run (afk bg, afk queue) keeps to limits for each plan, set in
 config.toml or the Config tab (0 turns one off):
 
   limits.plan.concurrent  how many run on one plan at once (default 1)
@@ -32,7 +32,9 @@ A plan with no room is left out of a run's route; when every route is
 left out, the run waits and says why. The reserve is checked against the
 figure the plan's own CLI reported: a plan with no reported figure keeps
 only the other two limits. "About to reset" is alerts.unused_within before
-a reset the CLI reported (at most the last quarter of the window).
+a reset the CLI reported (for a named window, at most its last quarter).
+A run that has started stays on its plan: a retry never moves it to
+another plan.
 `
 
 func queueCmd(argv []string, stdout, stderr io.Writer) int {
