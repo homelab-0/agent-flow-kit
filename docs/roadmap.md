@@ -36,7 +36,9 @@ Also planned, from the earlier list: routing for every discovered CLI (arrives w
 
 ## Install paths
 
-An install script that verifies the release checksum, a Homebrew tap, an AUR package and a Scoop bucket, alongside npm and `go install`. `afk update` learns each one. The README opens with the promise at the top of this page, and its recordings are made from the shipped binary.
+A Homebrew tap, an AUR package and a Scoop bucket, alongside the install script, npm and `go install`. Each is published by the release workflow from the same archives and checksums, and `afk update` already knows a Homebrew or Scoop install when it sees one. The README's recordings are made again from the shipped binary, on a machine with signed-in CLIs.
+
+Shipped from this section: the [install script](getting-started/install.md#with-the-install-script), which checks the release's checksums and cosign signature, and `afk update` for it.
 
 ---
 

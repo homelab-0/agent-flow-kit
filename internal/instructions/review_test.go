@@ -292,6 +292,14 @@ func TestAdoptLeavesTheIncludeLineOut(t *testing.T) {
 	}
 }
 
+// oneFile reports whether two names in a project are one file, as two
+// spellings are on a file system that ignores case.
+func oneFile(root, a, b string) bool {
+	fa, err1 := os.Stat(filepath.Join(root, filepath.FromSlash(a)))
+	fb, err2 := os.Stat(filepath.Join(root, filepath.FromSlash(b)))
+	return err1 == nil && err2 == nil && os.SameFile(fa, fb)
+}
+
 // builtin is every CLI as its built-in manifest has it.
 func builtin(installed func(string) bool, claudeVersion string) []Reader {
 	var out []Reader
@@ -361,6 +369,9 @@ func TestBuiltinManifestsConverge(t *testing.T) {
 				what := fmt.Sprintf("claude %q, %s, %s", ver, set, n)
 				// A source and a hand-written file beside it.
 				root := project(t, map[string]string{"AGENTS.md": "# Rules\n", n: "# mine\n"})
+				if oneFile(root, Source, n) {
+					continue // a file system that ignores case: n is the source
+				}
 				sync(t, what+" beside AGENTS.md", root, rs)
 				if got := mustRead(t, filepath.Join(root, filepath.FromSlash(n))); got != "# mine\n" {
 					t.Errorf("%s: sync changed the hand-written file: %q", what, got)
@@ -448,8 +459,8 @@ func TestSyncSettlesFromAFKsOwnFiles(t *testing.T) {
 							files[other] = "# mine\n"
 						}
 						root := project(t, files)
-						if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(name))); err != nil || fi.Size() != int64(len(text)) {
-							continue // the two names are one file here
+						if oneFile(root, Source, name) || (other != "" && (oneFile(root, name, other) || oneFile(root, Source, other))) {
+							continue // two of the names are one file here
 						}
 						label := fmt.Sprintf("claude %q, %s as %s beside %q", ver, name, what, other)
 						for i := 0; ; i++ {
