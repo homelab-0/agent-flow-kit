@@ -296,3 +296,60 @@ func TestParseRace(t *testing.T) {
 		}
 	}
 }
+
+// A check that runs too long is stopped with everything it started, and
+// one that passes while leaving a child behind still passes.
+func TestRaceCheckStopsWhatItStarted(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	_, _, _ = runShell(ctx, dir, "sleep 30 & sleep 30")
+	if time.Since(start) > 15*time.Second {
+		t.Fatalf("the timed-out check took %s", time.Since(start))
+	}
+	out, exit, err := runShell(context.Background(), dir, "echo ok; sleep 30 &")
+	if err != nil || exit != 0 || !strings.Contains(string(out), "ok") {
+		t.Fatalf("a passing check with a child: %q %d %v", out, exit, err)
+	}
+	if _, exit, err := runShell(context.Background(), dir, "exit 3"); err != nil || exit != 3 {
+		t.Fatalf("exit 3: %d %v", exit, err)
+	}
+}
+
+// Two named CLIs that would run the same maker's models don't race.
+func TestNamedSidesMustBeTwoVendors(t *testing.T) {
+	r := newRaceRig(t)
+	if _, err := pickRace(t.Context(), r.rc.c, engine.RouteFlags{Repo: r.repo, Perm: "edits"}, "x", []string{"claude", "claude"}); err == nil {
+		t.Fatal("claude raced itself")
+	}
+}
+
+// A race already settled elsewhere can't be settled again at the prompt,
+// and a record that doesn't belong to a race is never acted on.
+func TestKeepRefusesASettledOrForeignRace(t *testing.T) {
+	r := newRaceRig(t)
+	r.edit = func(_, dir string) { writeIn(t, dir, "x.go", "package report\n") }
+	code, out, errs := r.race(t, raceOpts{Prompt: "add x"}, "")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errs)
+	}
+	id := raceID(t, out)
+	sides, err := raceSides(r.rc.runs, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := keep(t.Context(), r.rc.root, r.rc.runs, sides, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := keep(t.Context(), r.rc.root, r.rc.runs, sides, "none"); err == nil || !strings.Contains(err.Error(), "already settled") {
+		t.Fatalf("second keep: %v", err)
+	}
+	// A serve run's record is not a race.
+	if _, err := runrec.Write(r.rc.runs, runrec.Record{ID: "r-5e", Where: "serve", Race: &runrec.Race{ID: "r-5e", Side: "a", Other: "r-5e"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raceSides(r.rc.runs, "r-5e"); err == nil {
+		t.Fatal("a serve record was read as a race")
+	}
+}

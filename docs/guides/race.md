@@ -24,11 +24,11 @@ Both sides start from your checkout's last commit, so changes you haven't commit
 
 The sides run with `--mode edits` unless you give another mode. Each worktree is as trusted as your checkout: `afk trust` on the checkout covers it, for `yolo` and for the project settings a CLI only loads in a trusted folder. Neither side fails over to another route. A side that fails is shown as failed.
 
-ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later.
+ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later. Once both sides are done, ctrl+c at the question ends `afk race` straight away and leaves both worktrees for `afk race keep`.
 
 ## The check command
 
-`--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). Files the check itself writes, build output for example, become part of that side's changes, and AFK lists them.
+`--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). The check runs in a process group of its own, and whatever it started (the test binaries of `go test`, a watcher) is stopped with it, on a timeout and when it ends. Files the check itself writes, build output for example, become part of that side's changes, and AFK lists them.
 
 The check runs code the CLI just wrote, with your permissions. A worktree is not a sandbox.
 
@@ -38,7 +38,7 @@ For each side, `a` and `b`:
 
 - the CLI, model and effort it ran on
 - how long it took, and whether it finished or failed (with the exit code and the error)
-- the files it changed
+- the files it changed, or `unknown` when git couldn't say
 - the check's result, when you gave one
 - the first lines of its answer
 
@@ -57,7 +57,7 @@ Keeping a side brings its changes into your checkout as uncommitted changes, the
 
 A side that changed no files can still be kept. That records it as the better answer, with nothing to bring in.
 
-The race id is side a's run id. `afk worktrees` lists both sides while they wait, and `afk runs diff|apply|discard` works on each of them as on any run. A side you applied or discarded that way can't be kept through `afk race keep` afterwards, and AFK says so.
+The race id is side a's run id. When the two runs' records can't be saved, there is no race id and you choose before `afk race` ends (or with `afk runs` afterwards). `afk worktrees` lists both sides while they wait, and `afk runs diff|apply|discard` works on each of them as on any run. A side you applied or discarded that way can't be kept through `afk race keep` afterwards, and AFK says so. A race kept once can't be kept again, from the question or from `afk race keep`.
 
 ## What is recorded
 
@@ -68,7 +68,7 @@ Both sides get a [run record](runs.md) with `where` set to `race`, and a `race` 
 | `id` | the race id |
 | `side` | `a` or `b` |
 | `other` | the other side's run id |
-| `check` | the check command's exit status in this side's worktree; absent when no check was given or it couldn't start |
+| `check` | the check command's exit status in this side's worktree; absent when no check was given, or it couldn't start, ran past its timeout or was stopped |
 | `kept` | absent until you choose; then `true` on the side you kept and `false` on the other. Keeping neither sets `false` on both |
 
 Which side you kept is the head-to-head result that [your own leaderboard](../roadmap.md#your-own-leaderboard) will read when it ships.

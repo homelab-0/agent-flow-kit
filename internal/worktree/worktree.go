@@ -292,7 +292,7 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 		}
 	}
 	if _, err := git(ctx, top, nil, "rev-parse", "--verify", "--quiet", "refs/heads/afk"); err == nil {
-		return Tree{}, errors.New("this repository has a branch named afk, so git can't make afk/<run> branches beside it; rename it, or turn serve.worktrees off")
+		return Tree{}, errors.New("this repository has a branch named afk, so git can't make afk/<run> branches beside it; rename it (for afk serve, turning serve.worktrees off also works)")
 	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return Tree{}, err

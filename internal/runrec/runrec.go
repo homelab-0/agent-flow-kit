@@ -73,7 +73,8 @@ type Race struct {
 	Side  string `json:"side"`
 	Other string `json:"other,omitempty"`
 	// Check is the exit status of the race's check command in this side's
-	// worktree; absent when no check was given or it could not start.
+	// worktree; absent when no check was given, or it could not start,
+	// timed out or was stopped.
 	Check *int `json:"check,omitempty"`
 	// Kept is absent until you choose, then says whether this side's
 	// changes were the ones you kept. Keeping neither sets it false on
@@ -263,6 +264,9 @@ func Get(dir, id string) (Record, error) {
 	}
 	if r.Schema != Schema {
 		return Record{}, fmt.Errorf("run %s has schema %q", id, r.Schema)
+	}
+	if r.ID != id {
+		return Record{}, fmt.Errorf("run %s's record names run %q", id, r.ID)
 	}
 	return r, nil
 }
