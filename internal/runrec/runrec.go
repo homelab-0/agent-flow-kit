@@ -60,6 +60,26 @@ type Record struct {
 	// Key is the name of the AFK API key a served run was made with
 	// (Where is "serve").
 	Key string `json:"key,omitempty"`
+	// Race is set on each side of an afk race: which race, which side,
+	// the check command's result and, once you chose, whether this side
+	// was the one kept.
+	Race *Race `json:"race,omitempty"`
+}
+
+// Race is one side of a race between two routes on the same task.
+type Race struct {
+	ID string `json:"id"`
+	// Side is "a" or "b"; Other is the other side's run id.
+	Side  string `json:"side"`
+	Other string `json:"other,omitempty"`
+	// Check is the exit status of the race's check command in this side's
+	// worktree; absent when no check was given, or it could not start,
+	// timed out or was stopped.
+	Check *int `json:"check,omitempty"`
+	// Kept is absent until you choose, then says whether this side's
+	// changes were the ones you kept. Keeping neither sets it false on
+	// both sides.
+	Kept *bool `json:"kept,omitempty"`
 }
 
 // Dir is where run records live: $XDG_CONFIG_HOME/afk/state/runs, or
@@ -227,6 +247,28 @@ func Write(dir string, r Record) (string, error) {
 		d.Close()
 	}
 	return path, nil
+}
+
+// Get reads one record by its id.
+func Get(dir, id string) (Record, error) {
+	if !strings.HasPrefix(id, "r-") || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return Record{}, fmt.Errorf("%q is not a run id", id)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, id+".json"))
+	if err != nil {
+		return Record{}, err
+	}
+	var r Record
+	if err := json.Unmarshal(b, &r); err != nil {
+		return Record{}, fmt.Errorf("run %s: %v", id, err)
+	}
+	if r.Schema != Schema {
+		return Record{}, fmt.Errorf("run %s has schema %q", id, r.Schema)
+	}
+	if r.ID != id {
+		return Record{}, fmt.Errorf("run %s's record names run %q", id, r.ID)
+	}
+	return r, nil
 }
 
 // Stamp formats a time for the record.

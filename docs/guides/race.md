@@ -1,0 +1,78 @@
+# Racing two routes
+
+`afk race` gives the same task to two routes from different vendors at the same time. Each side works in a [worktree](worktrees.md) of its own. When both are done you see them side by side and keep one, or neither. Your working copy doesn't change until you choose.
+
+```sh
+afk race "add a --since flag to afk report"
+afk race --check "go test ./..." "fix the flaky retry test"
+afk race --harness claude --harness codex "port the parser to the new API"
+```
+
+## Which two routes
+
+AFK routes the task as usual and takes the best route it has. The other side is the best route from a different vendor: another model maker, on another plan. Claude Code and OpenCode running a Claude model are the same vendor, so they never race each other. The maker comes from the model the route runs (Anthropic, OpenAI, xAI, Google), or from the CLI's vendor when the model's name doesn't say.
+
+A race is between CLIs on their own sign-ins. Gateway and local-model routes don't take part. A CLI that bills an API key is not started for a race while `route.allow_metered` is off, the same as for a served call.
+
+`--harness <cli>` names one side's CLI, and AFK picks the other. Give it twice to name both. Two CLIs that draw on the same plan can't race, since a race runs one session on each of two plans.
+
+When only one vendor can take the task, `afk race` says so and runs nothing.
+
+## While it runs
+
+Both sides start from your checkout's last commit, so changes you haven't committed are not in either worktree. The worktrees are `~/.local/state/afk/worktrees/<run>`, on the branches `afk/<run>`. AFK makes both before either CLI starts, so a race never runs one side alone because the other had nowhere to work.
+
+The sides run with `--mode edits` unless you give another mode. Each worktree is as trusted as your checkout: `afk trust` on the checkout covers it, for `yolo` and for the project settings a CLI only loads in a trusted folder. Neither side fails over to another route. A side that fails is shown as failed.
+
+ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later. Once both sides are done, ctrl+c at the question ends `afk race` and leaves both worktrees for `afk race keep`. A ctrl+c in the diff pager, or while a side is being kept, is left to them and doesn't end `afk race`.
+
+## The check command
+
+`--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). The check runs in a session of its own with no terminal, so a prompt in it (a git password, say) fails at once instead of waiting for the timeout. On Linux and macOS whatever it started (the test binaries of `go test`, a watcher) is stopped with it, on a timeout and when it ends. On Windows a timeout stops the check and everything it started, but something it leaves running after it ends keeps running. Files the check itself writes, build output for example, become part of that side's changes, and AFK lists them.
+
+The check runs code the CLI just wrote, with your permissions. A worktree is not a sandbox.
+
+## What you see
+
+For each side, `a` and `b`:
+
+- the CLI, model and effort it ran on
+- how long it took, and whether it finished or failed (with the exit code and the error)
+- the files it changed, or `unknown` when git couldn't say
+- the check's result, when you gave one
+- the first lines of its answer
+
+Then AFK asks: `Keep a, b or none?`. `d a` or `d b` shows that side's full diff (through your pager). Enter, with nothing typed, decides later.
+
+`--keep a|b|none` chooses without being asked. `--json` prints one object with both sides, their patches included, and asks nothing. Without a terminal, AFK doesn't ask either: both sides wait, and the output names the command that chooses.
+
+## Keeping a side
+
+```sh
+afk race keep r-3a91 a       # bring in side a's changes
+afk race keep r-3a91 none    # keep neither
+```
+
+Keeping a side brings its changes into your checkout as uncommitted changes, then removes both worktrees and their branches. It is all or nothing, the same as [`afk runs apply`](worktrees.md#looking-at-the-changes-and-bringing-them-in): when a file doesn't apply to your checkout as it is now (you changed it meanwhile, say), AFK names the file and why, changes nothing, removes nothing and records nothing, so you can sort it out and choose again. Keeping neither removes both worktrees.
+
+A side that changed no files can still be kept. That records it as the better answer, with nothing to bring in.
+
+The race id is side a's run id. When the two runs' records can't be saved, there is no race id and you choose before `afk race` ends (or with `afk runs` afterwards). `afk worktrees` lists both sides while they wait, and `afk runs diff|apply|discard` works on each of them as on any run. A side you applied or discarded that way can't be kept through `afk race keep` afterwards, and AFK says so. A race kept once can't be kept again, from the question or from `afk race keep`.
+
+## What is recorded
+
+Both sides get a [run record](runs.md) with `where` set to `race`, and a `race` object:
+
+| Field | Meaning |
+|---|---|
+| `id` | the race id |
+| `side` | `a` or `b` |
+| `other` | the other side's run id |
+| `check` | the check command's exit status in this side's worktree; absent when no check was given, or it couldn't start, ran past its timeout or was stopped |
+| `kept` | absent until you choose; then `true` on the side you kept and `false` on the other. Keeping neither sets `false` on both |
+
+Which side you kept is the head-to-head result that [your own leaderboard](../roadmap.md#your-own-leaderboard) will read when it ships.
+
+## Not yet
+
+AFK doesn't yet suggest a race by itself (when the top two scores are close and a window is about to reset with quota left), and the TUI has no race view. See the [roadmap](../roadmap.md#second-opinion-and-race).

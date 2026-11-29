@@ -40,6 +40,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk serve [--listen host:port]     AFK as a model API for gateways
   afk worktrees                      runs whose changes wait in a worktree
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
+  afk race [--check cmd] prompt      the task on two vendors at once; keep one
   afk version                        the version of this build
   afk update [--check] [-y]          update afk itself, the way it was installed
 
@@ -78,7 +79,7 @@ y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "status", "keys", "serve",
-"worktrees", "runs" or "version" needs "--" before it, and so does the
+"worktrees", "runs", "race" or "version" needs "--" before it, and so does the
 prompt "update" on its own.
 `
 
