@@ -357,7 +357,7 @@ func TestAPackIsWrittenFromObjectsOnly(t *testing.T) {
 }
 
 func TestCheckPackPath(t *testing.T) {
-	for _, bad := range []string{"../x", "a/../../x", ".git/config", "a/.GIT/hooks/x", "/etc/x", `a\b`, "git~1/x", ".git./x", ""} {
+	for _, bad := range []string{"../x", "a/../../x", ".git/config", "a/.GIT/hooks/x", "/etc/x", `a\b`, "git~1/x", ".git./x", "", ".../x", ".. /x", "a/b.", "a /x", ".g\u200cit/config"} {
 		if checkPackPath(bad) == nil {
 			t.Errorf("%q was accepted", bad)
 		}
@@ -366,5 +366,50 @@ func TestCheckPackPath(t *testing.T) {
 		if err := checkPackPath(ok); err != nil {
 			t.Errorf("%q: %v", ok, err)
 		}
+	}
+}
+
+// A whole commit id is that commit, even when someone pushes a branch
+// named after it; an abbreviated one that is also a branch is refused.
+func TestAPinnedCommitCantBeMovedByABranch(t *testing.T) {
+	needGit(t)
+	src := repo(t, map[string]string{config.PackFile: "name = \"acme\"\n"})
+	first := strings.TrimSpace(gitIn(t, src, "rev-parse", "HEAD"))
+	second := commitAll(t, src, map[string]string{"rules.toml": rules}, "two")
+	gitIn(t, src, "branch", first, second)
+	gitIn(t, src, "branch", first[:12], second)
+	m := manager(t)
+	ctx := context.Background()
+	p, err := m.PlanAdd(ctx, src, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Commit != first {
+		t.Errorf("--ref %s installed %s", first, p.Commit)
+	}
+	p.Discard()
+	if _, err := m.PlanAdd(ctx, src, first[:12]); err == nil || !strings.Contains(err.Error(), "both") {
+		t.Errorf("an ambiguous short ref: %v", err)
+	}
+}
+
+func TestRemoveByAQuotedPackNameIsRefused(t *testing.T) {
+	m := manager(t)
+	if err := m.Remove(`"acme"`); err == nil || !strings.Contains(err.Error(), "without quotes") {
+		t.Errorf("remove \"acme\": %v", err)
+	}
+}
+
+// The ssh your git config names is the one AFK runs, without a prompt.
+func TestTheSSHFromGitConfigIsKept(t *testing.T) {
+	needGit(t)
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(cfg, []byte("[core]\n\tsshCommand = ssh -i ~/.ssh/work\n"), 0o644)
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	env := strings.Join(gitEnv(context.Background(), t.TempDir()), "\n")
+	if !strings.Contains(env, "GIT_SSH_COMMAND=ssh -i ~/.ssh/work -o BatchMode=yes") {
+		t.Errorf("env: %s", env)
 	}
 }

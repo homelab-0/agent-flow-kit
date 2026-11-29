@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -136,18 +137,36 @@ var gitConfig = []string{
 // RunGit runs git in dir, without a terminal prompt, without git's ext and
 // fd transports, and with none of the variables that point git elsewhere.
 func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
+	return runGit(ctx, dir, nil, args...)
+}
+
+// gitEnv is the environment of every git command AFK runs for a pack.
+func gitEnv(ctx context.Context, dir string) []string {
+	env := append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1")
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		// ssh asks for a passphrase on the terminal unless told not to;
+		// an agent or a key without one still works. GIT_SSH_COMMAND
+		// wins over core.sshCommand, so the ssh your git config names
+		// (a key, a wrapper, Windows' own ssh) is the one given the flag.
+		ssh := "ssh"
+		cmd := exec.CommandContext(ctx, "git", append(append([]string{}, gitConfig...), "config", "--get", "core.sshCommand")...)
+		cmd.Dir, cmd.Env = dir, env
+		if out, err := cmd.Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+			ssh = strings.TrimSpace(string(out))
+		}
+		env = append(env, "GIT_SSH_COMMAND="+ssh+" -o BatchMode=yes")
+	}
+	return env
+}
+
+func runGit(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	full := append(append([]string{}, gitConfig...), args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = dir
-	cmd.Env = append(cleanEnv(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "LC_ALL=C", "GIT_LFS_SKIP_SMUDGE=1")
-	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		// ssh asks for a passphrase on the terminal unless told not to;
-		// an agent or a key without one still works.
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-	}
-	cmd.Stdin = nil
+	cmd.Env = gitEnv(ctx, dir)
+	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -155,6 +174,9 @@ func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 			return "", errors.New("git isn't installed: AFK fetches packs with git")
 		}
 		msg := strings.TrimSpace(errb.String())
+		if strings.Contains(msg, "Host key verification failed") {
+			msg += " (AFK runs ssh without a prompt: connect once with ssh or git to accept the host's key)"
+		}
 		if len(msg) > 600 {
 			msg = msg[:600]
 		}
@@ -211,8 +233,18 @@ func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, e
 	}
 	commit := ""
 	for _, try := range refCandidates(ref) {
-		if out, err := m.git(ctx, stage, "rev-parse", "--verify", "--quiet", "--end-of-options", try+"^{commit}"); err == nil {
-			commit = strings.TrimSpace(out)
+		// No --end-of-options: CheckRef makes a ref start with a letter or
+		// digit, and rev-parse takes the flag only from git 2.30.
+		out, err := m.git(ctx, stage, "rev-parse", "--verify", "--quiet", try+"^{commit}")
+		if err != nil {
+			continue
+		}
+		if c := strings.TrimSpace(out); commit == "" {
+			commit = c
+		} else if c != commit && shortHexRE.MatchString(ref) {
+			return fail(fmt.Errorf("%q names both a branch or tag and another commit in %s; give the whole commit id or the branch's full name", ref, url))
+		}
+		if !shortHexRE.MatchString(ref) {
 			break
 		}
 	}
@@ -230,9 +262,19 @@ func (m *Manager) fetch(ctx context.Context, url, ref string) (string, string, e
 
 // refCandidates are what ref may name, in the order git would take them:
 // a branch of the remote, then a tag or a commit.
+//
+// A whole commit id is only ever that commit, as in git, so a branch
+// someone names after it can't move a pinned pack. A shorter hex ref that
+// is both a branch or tag and another commit is refused.
+// shortHexRE is a ref that could be an abbreviated commit id.
+var shortHexRE = regexp.MustCompile(`^[0-9a-f]{4,63}$`)
+
 func refCandidates(ref string) []string {
 	if ref == "" {
 		return []string{"HEAD"}
+	}
+	if commitRE.MatchString(ref) {
+		return []string{ref}
 	}
 	return []string{"refs/remotes/origin/" + ref, "refs/tags/" + ref, ref}
 }
@@ -246,7 +288,6 @@ func (m *Manager) materialize(ctx context.Context, dir, commit string) error {
 	if err != nil {
 		return err
 	}
-	type blob struct{ sha, path string }
 	var blobs []blob
 	var total int64
 	for _, rec := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
@@ -282,11 +323,12 @@ func (m *Manager) materialize(ctx context.Context, dir, commit string) error {
 			return fmt.Errorf("the pack has more than %d files outside .git", config.MaxPackFiles)
 		}
 	}
-	for _, b := range blobs {
-		body, err := m.git(ctx, dir, "cat-file", "blob", b.sha)
-		if err != nil {
-			return err
-		}
+	bodies, err := m.blobs(ctx, dir, blobs)
+	if err != nil {
+		return err
+	}
+	for i, b := range blobs {
+		body := bodies[i]
 		to := filepath.Join(dir, filepath.FromSlash(b.path))
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
@@ -308,14 +350,66 @@ func (m *Manager) materialize(ctx context.Context, dir, commit string) error {
 	return nil
 }
 
+type blob struct{ sha, path string }
+
+// blobs reads the blobs' contents, in order, with one git cat-file.
+func (m *Manager) blobs(ctx context.Context, dir string, blobs []blob) ([]string, error) {
+	if len(blobs) == 0 {
+		return nil, nil
+	}
+	if m.Git != nil {
+		var out []string
+		for _, b := range blobs {
+			body, err := m.git(ctx, dir, "cat-file", "blob", b.sha)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, body)
+		}
+		return out, nil
+	}
+	var in strings.Builder
+	for _, b := range blobs {
+		in.WriteString(b.sha + "\n")
+	}
+	raw, err := runGit(ctx, dir, strings.NewReader(in.String()), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(blobs))
+	for _, b := range blobs {
+		head, rest, ok := strings.Cut(raw, "\n")
+		f := strings.Fields(head)
+		if !ok || len(f) != 3 || f[0] != b.sha || f[1] != "blob" {
+			return nil, fmt.Errorf("git cat-file printed %q for %s", head, b.path)
+		}
+		n, err := strconv.Atoi(f[2])
+		if err != nil || n < 0 || n+1 > len(rest) || rest[n] != '\n' {
+			return nil, fmt.Errorf("git cat-file printed a short blob for %s", b.path)
+		}
+		out = append(out, rest[:n])
+		raw = rest[n+1:]
+	}
+	return out, nil
+}
+
+// hfsIgnorable are the code points HFS+ leaves out of a name, so that
+// ".g\u200cit" is ".git" there (git's is_hfs_dotgit).
+var hfsIgnorable = strings.NewReplacer(
+	"\u200c", "", "\u200d", "", "\u200e", "", "\u200f", "", "\u202a", "", "\u202b", "", "\u202c", "", "\u202d", "", "\u202e", "",
+	"\u206a", "", "\u206b", "", "\u206c", "", "\u206d", "", "\u206e", "", "\u206f", "", "\ufeff", "")
+
 // checkPackPath refuses a path in a pack's tree that could write outside
 // the pack or into its .git: git doesn't check a fetched tree's names
 // unless fsck is on.
 func checkPackPath(p string) error {
 	bad := p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") || !filepath.IsLocal(filepath.FromSlash(p))
 	for _, seg := range strings.Split(p, "/") {
-		low := strings.ToLower(strings.TrimRight(seg, ". "))
-		bad = bad || seg == "" || seg == "." || seg == ".." || low == ".git" || strings.HasPrefix(low, "git~")
+		// A name that ends in a dot or a space is another name on
+		// Windows, which drops them; one of only dots and spaces is
+		// refused with it.
+		low := strings.ToLower(hfsIgnorable.Replace(seg))
+		bad = bad || seg == "" || strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") || low == ".git" || strings.HasPrefix(low, "git~")
 	}
 	if bad || len(p) > 4096 {
 		return fmt.Errorf("the pack has a file AFK won't write: %q", p)
@@ -559,7 +653,10 @@ func (m *Manager) Apply(p *Plan) error {
 			if rerr := os.Rename(old, dest); rerr != nil {
 				keep := filepath.Join(m.Dir, ".keep-"+name+"-"+randHex())
 				if os.Rename(old, keep) != nil {
-					keep = old
+					// Still a .old- folder: the sweep removes it after an hour.
+					err := fmt.Errorf("%v; and the pack's earlier folder couldn't be put back (%v): it is at %s, which AFK removes after an hour; move it to keep it", cause, rerr, old)
+					old = ""
+					return err
 				}
 				old = ""
 				return fmt.Errorf("%v; and the pack's earlier folder couldn't be put back (%v): it is kept at %s", cause, rerr, keep)
@@ -605,6 +702,9 @@ func (m *Manager) Remove(name string) error {
 		raw, err := strconv.Unquote(name)
 		if err != nil {
 			return fmt.Errorf("%q is not a pack name", name)
+		}
+		if config.PackNameRE.MatchString(raw) {
+			return fmt.Errorf("remove the pack %s by its name, without quotes", raw)
 		}
 		return config.EditLock(m.Lock, func(l *config.Lock) error {
 			if !l.Remove("pack", raw) {
