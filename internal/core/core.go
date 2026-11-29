@@ -688,6 +688,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			// alone; the reason is said, since it may be why none serves it.
 			if ue, ok := err.(*UsageError); ok && len(served) == 0 {
 				ue.Msg += apiKeyHint(st.r, installed, st.settings.AllowMetered)
+				if !st.settings.AllowMetered {
+					ue.Msg += extraServeHint(st.r, f.Model, installed)
+				}
 			}
 			return nil, err
 		}
@@ -1126,6 +1129,29 @@ func modesFor(clis []string, mode string) map[string]engine.ModeInfo {
 // apiKeyHint says which of the given CLIs were left out because their
 // runs are billed to an API key: while pay-per-token routes are off, with
 // the two ways out, or because a failed run set the key aside.
+// extraServeHint names the CLIs that would serve a model but whose plan
+// is spent, so a run there draws on extra usage. Pinning one is yours to
+// do, and the hint says what it costs.
+func extraServeHint(r *router.Router, model string, installed []string) string {
+	if r == nil || r.Probe == nil {
+		return ""
+	}
+	var hs []string
+	for h, m := range r.ServedBy(model, installed, true) {
+		if r.OnAPIKey(h) != "" {
+			continue
+		}
+		if pool := r.PoolFor(h, m); router.PlanCLI(pool) == h && router.OnExtra(r.Probe.Pools[pool]) {
+			hs = append(hs, h)
+		}
+	}
+	if len(hs) == 0 {
+		return ""
+	}
+	sort.Strings(hs)
+	return fmt.Sprintf("; %s serves %s, but its plan is spent and a run would draw on its extra usage, billed beyond the plan, and pay-per-token routes are off (turn on route.allow_metered, or pin --harness %s to run there anyway, billed beyond the plan)", strings.Join(hs, " and "), model, hs[0])
+}
+
 func apiKeyHint(r *router.Router, list []string, allowed bool) string {
 	if r == nil {
 		return ""

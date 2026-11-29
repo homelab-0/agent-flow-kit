@@ -117,7 +117,7 @@ func TestExtraAmountsAreReadStrictly(t *testing.T) {
 			t.Errorf("%q read as a number", s)
 		}
 	}
-	for _, s := range []string{"0", "-3", "0.00"} {
+	for _, s := range []string{"0", "-3", "0.00", "$0.00", "0,00"} {
 		if ExtraUsable(&harness.Extra{Enabled: true, Balance: s}) {
 			t.Errorf("%q usable", s)
 		}

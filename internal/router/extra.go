@@ -37,8 +37,26 @@ func ExtraUsable(x *harness.Extra) bool {
 		if b, ok := amount(x.Balance); ok {
 			return b > 0
 		}
+		if noDigitButZero(x.Balance) {
+			// "$0.00", "0,00": nothing left, whatever the format.
+			return false
+		}
 	}
 	return true
+}
+
+// noDigitButZero reports whether a figure has digits and all are 0.
+func noDigitButZero(s string) bool {
+	digits := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			if r != '0' {
+				return false
+			}
+			digits++
+		}
+	}
+	return digits > 0
 }
 
 // amount reads a figure only when it is a plain decimal ("56656.97",

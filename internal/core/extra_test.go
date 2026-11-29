@@ -155,3 +155,17 @@ func TestANeverMeteredRuleStopsAPinOnExtraUsage(t *testing.T) {
 		t.Fatalf("ran %v, err %v", *ran, err)
 	}
 }
+
+// --model alone on a spent plan says why nothing serves it, and what a
+// pin would cost.
+func TestModelAloneOnASpentPlanSaysWhy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran := keyedCore(t, nil, "")
+	spentClaude(c)
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Model: "sonnet"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "claude serves sonnet, but its plan is spent and a run would draw on its extra usage") || len(*ran) != 0 {
+		t.Fatalf("ran %v, err %v", *ran, err)
+	}
+}
