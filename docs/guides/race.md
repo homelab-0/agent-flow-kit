@@ -24,11 +24,11 @@ Both sides start from your checkout's last commit, so changes you haven't commit
 
 The sides run with `--mode edits` unless you give another mode. Each worktree is as trusted as your checkout: `afk trust` on the checkout covers it, for `yolo` and for the project settings a CLI only loads in a trusted folder. Neither side fails over to another route. A side that fails is shown as failed.
 
-ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later. Once both sides are done, ctrl+c at the question ends `afk race` straight away and leaves both worktrees for `afk race keep`.
+ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later. Once both sides are done, ctrl+c at the question ends `afk race` and leaves both worktrees for `afk race keep`. A ctrl+c in the diff pager, or while a side is being kept, is left to them and doesn't end `afk race`.
 
 ## The check command
 
-`--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). The check runs in a process group of its own, and whatever it started (the test binaries of `go test`, a watcher) is stopped with it, on a timeout and when it ends. Files the check itself writes, build output for example, become part of that side's changes, and AFK lists them.
+`--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). The check runs in a session of its own with no terminal, so a prompt in it (a git password, say) fails at once instead of waiting for the timeout. On Linux and macOS whatever it started (the test binaries of `go test`, a watcher) is stopped with it, on a timeout and when it ends. On Windows a timeout stops the check and everything it started, but something it leaves running after it ends keeps running. Files the check itself writes, build output for example, become part of that side's changes, and AFK lists them.
 
 The check runs code the CLI just wrote, with your permissions. A worktree is not a sandbox.
 

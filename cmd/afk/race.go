@@ -293,8 +293,10 @@ type racer struct {
 	runs string // run records; "" keeps none
 	// note gets the lines said while the sides work.
 	note func(string)
-	// release, when set, gives ctrl+c back once the sides are done.
+	// release, when set, is called once the sides are done; from then on
+	// ctrl+c arrives on sigs (nil in tests).
 	release func()
+	sigs    chan os.Signal
 	// shell runs a check command (tests); nil runs it with sh -c.
 	shell func(ctx context.Context, dir, command string) ([]byte, int, error)
 }
@@ -310,36 +312,40 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 	rs := &race{}
 	// Both worktrees exist before either CLI starts, so a race never runs
 	// one side alone because the other had nowhere to work.
-	for i, r := range sides {
-		s := &raceSide{Side: string(rune('a' + i)), Route: r}
-		id := ""
-		if rc.runs != "" {
+	// A race is kept by its two records together: with only one, a choice
+	// made later would know one side. So both ids are reserved, or neither
+	// side keeps a record, before any worktree takes an id.
+	var ids [2]string
+	if rc.runs != "" {
+		for i := range ids {
 			if rid, err := runrec.Reserve(rc.runs); err == nil {
-				id, s.record = rid, true
+				ids[i] = rid
 			}
 		}
-		if id == "" {
-			id = worktree.NewID()
-		}
-		if i == 1 && rs.Sides[0].record != s.record {
-			// A race is kept by its two records together: with only one, a
-			// choice made later would know one side. Keep neither.
-			a := rs.Sides[0]
-			if a.record {
-				_ = os.Remove(filepath.Join(rc.runs, a.Run+".json"))
-				a.record = false
-			}
-			if s.record {
-				_ = os.Remove(filepath.Join(rc.runs, id+".json"))
-				s.record = false
-				id = worktree.NewID()
+		if ids[0] == "" || ids[1] == "" {
+			for i, id := range ids {
+				if id != "" {
+					_ = os.Remove(filepath.Join(rc.runs, id+".json"))
+					ids[i] = ""
+				}
 			}
 			rc.say("the runs' records couldn't be saved, so choose before afk race ends")
+		}
+	}
+	for i, r := range sides {
+		s := &raceSide{Side: string(rune('a' + i)), Route: r}
+		id := ids[i]
+		s.record = id != ""
+		if id == "" {
+			id = worktree.NewID()
 		}
 		t, err := worktree.Create(ctx, rc.root, rc.repo, id, "race")
 		if err != nil {
 			if s.record {
 				_ = os.Remove(filepath.Join(rc.runs, id+".json"))
+			}
+			if i == 0 && ids[1] != "" {
+				_ = os.Remove(filepath.Join(rc.runs, ids[1]+".json"))
 			}
 			rc.abandon(rs)
 			switch {
@@ -372,6 +378,16 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 	wg.Wait()
 	for _, s := range rs.Sides {
 		rc.save(rs, s)
+	}
+	if rs.ID != "" && (!rs.Sides[0].record || !rs.Sides[1].record) {
+		for _, s := range rs.Sides {
+			if s.record {
+				_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+				s.record = false
+			}
+		}
+		rs.ID = ""
+		rc.say("the runs' records couldn't be saved, so choose before afk race ends")
 	}
 	return rs, nil
 }
@@ -488,7 +504,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 // check runs the check command in the side's worktree, and says which
 // files it changed beyond what the CLI did.
 func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceCheck {
-	before, _ := worktree.Changes(ctx, *t)
+	before, berr := worktree.Changes(ctx, *t)
 	cctx, cancel := context.WithTimeout(ctx, o.CheckTimeout)
 	defer cancel()
 	shell := rc.shell
@@ -504,10 +520,16 @@ func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceC
 		ch.TimedOut, ch.Error = true, "the check ran past "+o.CheckTimeout.String()+" and was stopped"
 	case err != nil:
 		ch.Error = "the check couldn't start: " + err.Error()
+	case exit < 0:
+		ch.Error = "the check was killed by a signal"
 	default:
 		ch.Passed = exit == 0
 	}
-	after, _ := worktree.Changes(ctx, *t)
+	after, aerr := worktree.Changes(ctx, *t)
+	if berr != nil || aerr != nil {
+		// Which files the check wrote can't be told apart: say nothing.
+		return ch
+	}
 	had := map[string]bool{}
 	for _, f := range before {
 		had[f] = true
@@ -523,22 +545,30 @@ func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceC
 // runShell runs command with the platform's shell in dir, stdin closed.
 // err is set only when it could not be started.
 func runShell(ctx context.Context, dir, command string) ([]byte, int, error) {
+	// The output goes to a file, not a pipe, so a child the check leaves
+	// behind holding it doesn't keep afk waiting.
+	f, err := os.CreateTemp("", "afk-check-")
+	if err != nil {
+		return nil, -1, err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
 	cmd := shellCommand(ctx, command)
 	cmd.Dir = dir
-	cmd.WaitDelay = 5 * time.Second
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		return nil, -1, err
 	}
-	err := cmd.Wait()
+	err = cmd.Wait()
 	// What the check started and left behind (a watcher, the test
 	// binaries of a stopped go test) goes with it.
-	killTree(cmd)
-	if cmd.ProcessState != nil && (err == nil || errors.Is(err, exec.ErrWaitDelay) || errors.As(err, new(*exec.ExitError))) {
-		return out.Bytes(), cmd.ProcessState.ExitCode(), nil
+	afterCheck(cmd)
+	out, _ := os.ReadFile(f.Name())
+	if cmd.ProcessState != nil && (err == nil || errors.As(err, new(*exec.ExitError))) {
+		return out, cmd.ProcessState.ExitCode(), nil
 	}
-	return out.Bytes(), -1, err
+	return out, -1, err
 }
 
 func tail(s string, n int) string {
@@ -621,7 +651,9 @@ func keep(ctx context.Context, root, runs string, sides []*raceSide, choice stri
 		if err != nil {
 			return nil, nil, err
 		}
-		if t != nil {
+		// A side with no branch changed nothing: there is nothing to bring
+		// in, only a worktree whose removal failed to remove now.
+		if t != nil && chosen.Branch != "" {
 			applied, err = worktree.Apply(ctx, *t)
 			if err != nil {
 				return nil, nil, err
@@ -690,7 +722,11 @@ func raceCmd(argv []string, stdin *os.File, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ask := o.Keep == "" && !o.JSON && term.IsTerminal(stdin.Fd()) && isTerminal(stdout)
-	rc := &racer{c: c, repo: c.Cwd, root: worktreeRoot(), runs: runs, release: stop}
+	rc := &racer{c: c, repo: c.Cwd, root: worktreeRoot(), runs: runs, sigs: make(chan os.Signal, 1)}
+	rc.release = func() {
+		signal.Notify(rc.sigs, os.Interrupt, syscall.SIGTERM)
+		stop()
+	}
 	return rc.main(ctx, o, bufio.NewReader(stdin), ask, stdout, stderr)
 }
 
@@ -736,8 +772,9 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		return 1
 	}
 	interrupted := ctx.Err() != nil
-	// The sides are done: from here ctrl+c ends afk as usual, and both
-	// worktrees wait for afk race keep.
+	// The sides are done: from here ctrl+c at the question ends afk race,
+	// and both worktrees wait for afk race keep. In the pager, or while a
+	// side is kept, it is left to them.
 	if rc.release != nil {
 		rc.release()
 	}
@@ -765,7 +802,10 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 			return 1
 		}
 		if o.JSON {
-			return printJSON(stdout, stderr, rs)
+			if code := printJSON(stdout, stderr, rs); code != 0 {
+				return code
+			}
+			return raceExit(rs)
 		}
 		rc.show(stdout, rs)
 		keptLine(stdout, rs.Kept, applied, rc.repo)
@@ -789,10 +829,32 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		fmt.Fprintln(stdout, "\n"+later(rs))
 		return raceExit(rs)
 	}
+	type answer struct {
+		line string
+		err  error
+	}
+	answers := make(chan answer)
+	go func() {
+		for {
+			line, err := in.ReadString('\n')
+			answers <- answer{line, err}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	for {
+		// A ctrl+c in the pager, or while a side was kept, was for that.
+		drain(rc.sigs)
 		fmt.Fprint(stdout, "\nKeep a, b or none? (d a or d b shows a side's diff; enter decides later) ")
-		line, err := in.ReadString('\n')
-		line = strings.TrimSpace(line)
+		var a answer
+		select {
+		case a = <-answers:
+		case <-rc.sigs:
+			fmt.Fprintln(stdout, "\n"+later(rs))
+			return 130
+		}
+		line, err := strings.TrimSpace(a.line), a.err
 		if line == "" {
 			fmt.Fprintln(stdout, "\n"+later(rs))
 			return raceExit(rs)
@@ -825,6 +887,16 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		}
 		keptLine(stdout, line, applied, rc.repo)
 		return raceExit(rs)
+	}
+}
+
+func drain(c chan os.Signal) {
+	for {
+		select {
+		case <-c:
+		default:
+			return
+		}
 	}
 }
 

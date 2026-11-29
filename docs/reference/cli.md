@@ -174,7 +174,7 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 | `--task <kind>` | the kind of task, as for `afk --task` |
 | `--mode <mode>` | the permission mode for both sides (`edits` unless given) |
 | `--keep a\|b\|none` | choose now, without being asked |
-| `--json` | one object with both sides (route, time, exit, files, patch, check) and no question |
+| `--json` | one object with both sides (route, time, exit, files, patch, check) and no question; `files` is `null` when what a side changed couldn't be read |
 
 `afk race keep <race> a|b|none` chooses later. Exit status: 0 when at least one side finished, 5 when both failed, 1 when the race couldn't start or the kept side didn't apply, 2 a usage error (yolo outside a trusted folder too), 3 a CLI you named isn't installed, 4 no route AFK will start (as for `afk -p`), 130 when you stopped it before the sides were done.
 

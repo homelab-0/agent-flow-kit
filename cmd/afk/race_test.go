@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -308,9 +309,24 @@ func TestRaceCheckStopsWhatItStarted(t *testing.T) {
 	if time.Since(start) > 15*time.Second {
 		t.Fatalf("the timed-out check took %s", time.Since(start))
 	}
-	out, exit, err := runShell(context.Background(), dir, "echo ok; sleep 30 &")
+	start = time.Now()
+	out, exit, err := runShell(context.Background(), dir, "echo ok; sleep 30 & echo $! > child.pid")
 	if err != nil || exit != 0 || !strings.Contains(string(out), "ok") {
 		t.Fatalf("a passing check with a child: %q %d %v", out, exit, err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("a child holding the output kept afk waiting %s", time.Since(start))
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "child.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for exec.Command("kill", "-0", strings.TrimSpace(string(b))).Run() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the check's child is still running")
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if _, exit, err := runShell(context.Background(), dir, "exit 3"); err != nil || exit != 3 {
 		t.Fatalf("exit 3: %d %v", exit, err)
