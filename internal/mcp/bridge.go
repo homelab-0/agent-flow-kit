@@ -134,12 +134,19 @@ func (b *Bridge) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 			b.handle(ctx, m, raw)
 		}()
 	}
-	cancel()
+	// Stdin closed: let the calls in flight answer for a while. Stopped
+	// (ctx ended): cancel them now.
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
+	case <-ctx.Done():
 	case <-time.After(5 * time.Second):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
 	}
 	b.close()
 	select {
@@ -496,7 +503,9 @@ func (b *Bridge) relay(resp *http.Response, m message, isReq bool) {
 				ID     json.RawMessage `json:"id"`
 				Method string          `json:"method"`
 			}
-			if json.Unmarshal(raw, &r) == nil && r.Method == "" && bytes.Equal(bytes.TrimSpace(r.ID), bytes.TrimSpace(m.ID)) {
+			if json.Unmarshal(raw, &r) == nil && r.Method == "" && len(r.ID) > 0 {
+				// Any answer counts: a server may write the id another
+				// way (1.0 for 1), and the CLI must not get two.
 				answered = true
 			}
 		}
