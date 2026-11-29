@@ -57,6 +57,7 @@ JSON files keep every other key, in order; only the servers object changes. Code
 afk mcp [status] [--json]             each server in each CLI; changes nothing
 afk mcp sync [--dry-run] [--json]     write new and changed servers into the CLIs
 afk mcp test <server> [--json]        connect and list its tools (tools/list)
+afk mcp add <server> <where...>       add a server to mcp.toml (see below)
 afk mcp import [--all|<server>...]    list servers you added to a CLI yourself, or add them to mcp.toml
 afk mcp keep <server> <cli>           leave a CLI's edited entry as its own
 afk mcp restore <server> <cli>        write AFK's entry back over a CLI's edit
@@ -67,6 +68,29 @@ afk mcp path                          print where mcp.toml is
 ```
 
 `test` reads the token from its variable and sends it only to that server. Its result (up or down, how many tools) is kept for the MCP tab.
+
+`add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with the variable holding its token, a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
+
+```sh
+afk mcp add open-connector https://connector.example/mcp env:CONNECTOR_TOKEN
+afk mcp add playwright npx -y @playwright/mcp@latest
+afk mcp add tools via:work
+```
+
+The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. Then `afk mcp sync` writes the server into your CLIs. Type the variable's name, never the token: AFK refuses a token, but your shell has already saved the line in its history.
+
+### Loading the token
+
+Each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. With a password manager, read it just for that one process, for example in a small launcher script using 1Password's CLI:
+
+```sh
+#!/bin/sh
+CONNECTOR_TOKEN=$(op read "op://Private/connector/credential") || exit 1
+export CONNECTOR_TOKEN
+exec claude
+```
+
+`afk mcp test` needs the variable the same way. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`).
 
 ## Importing servers you already have
 

@@ -306,7 +306,7 @@ func (p *Panel) mcpLines(w int) ([]line, line) {
 			nst = t.Bold
 		}
 		hstate, htext := mcpHealth(r)
-		row := line{sg(nst, "  "+col(r.Name, nw)), sg(t.Dim, col(mcpHow(r), 18)), sg(t.Plain, col(tl, 6)), t.dot(hstate), sg(t.Dim, " "+col(htext, 11))}
+		row := line{sg(nst, "  "+col(r.Name, nw)), sg(t.Dim, col(mcpHow(r), 17)+" "), sg(t.Plain, col(tl, 6)), t.dot(hstate), sg(t.Dim, " "+col(htext, 11))}
 		for j, c := range v.Cols {
 			cell := r.Cells[c]
 			st := skillStyle(t, cell)

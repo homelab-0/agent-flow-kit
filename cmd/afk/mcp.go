@@ -27,6 +27,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp import [--all | <server>...] [--json]
        afk mcp keep|restore <server> <cli> [--project]
        afk mcp enable|disable <server> <cli> [--project]
+       afk mcp add <server> <url> [env:NAME] | <command>... | via:<gateway>
        afk mcp scope <server> project|global
        afk mcp edit|path
 
@@ -36,6 +37,8 @@ into every installed CLI's own MCP config, in that CLI's format.
   status    each server in each CLI; nothing is changed
   sync      write new and changed servers into the CLIs (--dry-run shows the plan)
   test      connect to a server and list its tools (tools/list)
+  add       add a server to mcp.toml: an address and the variable holding its
+            token, a command (everything after the name), or a gateway
   import    list the servers you added to a CLI yourself; with --all or
             names, add them to mcp.toml (the CLIs' files don't change)
   keep      leave a CLI's edited entry as its own; AFK stops managing it
@@ -150,6 +153,24 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 	sub := "status"
 	if len(argv) > 0 && !strings.HasPrefix(argv[0], "-") {
 		sub, argv = argv[0], argv[1:]
+	}
+	if sub == "add" {
+		// Everything after the name is the server's: a command's own
+		// flags (npx -y ...) are not afk's.
+		if len(argv) == 1 && (argv[0] == "-h" || argv[0] == "--help") {
+			fmt.Fprint(stdout, mcpHelp)
+			return 0
+		}
+		if len(argv) > 0 && argv[0] == "--" {
+			argv = argv[1:]
+		}
+		name, err := addMCPServerFields(d, argv)
+		if err != nil {
+			fmt.Fprintln(stderr, "afk mcp:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "%s is in %s. Run afk mcp sync to add it to your CLIs, and afk mcp test %s to try it.\n", name, tildePath(d.env.Config), name)
+		return 0
 	}
 	asJSON, dry, inProject, all := false, false, false, false
 	var args []string
@@ -563,7 +584,13 @@ const mcpTemplate = `# MCP servers AFK writes into each agent CLI (afk mcp sync)
 // before it is written; a line that doesn't make a valid server changes
 // nothing.
 func addMCPServer(d mcpDeps, spec string) (string, error) {
-	f := strings.Fields(spec)
+	return addMCPServerFields(d, strings.Fields(spec))
+}
+
+// addMCPServerFields is addMCPServer with the line already split, as
+// afk mcp add gets it from the shell (a command's argument may hold a
+// space).
+func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	if len(f) < 2 {
 		return "", errors.New("type a name, then an address, a command, or via:<gateway>")
 	}
