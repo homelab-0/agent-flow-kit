@@ -16,7 +16,7 @@ import (
 func TestMCPToolsRecordsTheCallAndHoldsIt(t *testing.T) {
 	dir := t.TempDir()
 	spec, calls := filepath.Join(dir, "tools.json"), filepath.Join(dir, "calls.jsonl")
-	b, _ := json.Marshal([]serve.Tool{{Name: "lookup", Description: "Look a word up", Schema: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}}}`)}})
+	b, _ := json.Marshal([]serve.Tool{{Name: "lookup", Description: "Look a word up", Schema: json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}}}`)}, {Name: "bare", Schema: json.RawMessage(`null`)}})
 	if err := os.WriteFile(spec, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestMCPToolsRecordsTheCallAndHoldsIt(t *testing.T) {
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	lines.Scan()
-	if l := lines.Text(); !strings.Contains(l, `"name":"lookup"`) || !strings.Contains(l, `"properties"`) {
+	if l := lines.Text(); !strings.Contains(l, `"name":"lookup"`) || !strings.Contains(l, `"properties"`) || strings.Contains(l, `"inputSchema":null`) {
 		t.Fatalf("tools/list: %s", l)
 	}
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup","arguments":{"q":"afk"}}}`)

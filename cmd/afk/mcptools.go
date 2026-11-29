@@ -51,9 +51,15 @@ func mcpToolsCmd(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Log: func(format string, a ...any) { fmt.Fprintf(stderr, "afk mcp tools: "+format+"\n", a...) }}
 	var mu sync.Mutex
 	for _, t := range tools {
+		// MCP wants an object schema; a tool sent with none, or null, gets
+		// the empty one.
 		schema := map[string]any{"type": "object"}
-		if len(t.Schema) > 0 {
-			_ = json.Unmarshal(t.Schema, &schema)
+		var given map[string]any
+		if json.Unmarshal(t.Schema, &given) == nil && given != nil {
+			schema = given
+			if _, ok := schema["type"]; !ok {
+				schema["type"] = "object"
+			}
 		}
 		name := t.Name
 		// Read-only to the CLI, which it is: the call runs nothing here.
