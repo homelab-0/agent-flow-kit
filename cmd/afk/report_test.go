@@ -1,0 +1,89 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
+)
+
+func TestReportMonth(t *testing.T) {
+	utc := time.UTC
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, utc)
+	from, to, err := monthBounds("2026-11", now, utc)
+	if err != nil || from.Day() != 1 || to.Month() != 12 {
+		t.Fatalf("%v %v %v", from, to, err)
+	}
+	rec := func(pool, ended string, secs int64, tok *runrec.Tokens) runrec.Record {
+		return runrec.Record{Route: engine.Route{Harness: strings.TrimSuffix(pool, "-plan"), EntitlementPool: pool}, EndedAt: ended, DurationS: secs, Tokens: tok}
+	}
+	recs := []runrec.Record{
+		rec("claude-plan", "2026-11-10T10:00:00Z", 600, &runrec.Tokens{Input: 12000, Output: 800}),
+		rec("claude-plan", "2026-11-11T10:00:00Z", 3000, nil),
+		rec("claude-plan", "2026-10-30T10:00:00Z", 999, nil), // last month
+		rec("codex-plan", "2026-11-12T10:00:00Z", 60, nil),
+	}
+	r := func(pool, window string, used float64, resets, at string) usagehist.Reading {
+		return usagehist.Reading{Pool: pool, Window: window, UsedPct: used, ResetsAt: resets, ObservedAt: at}
+	}
+	readings := []usagehist.Reading{
+		// Read two hours before its reset: known.
+		r("claude-plan", "weekly", 50, "2026-11-08T09:00:00Z", "2026-11-05T09:00:00Z"),
+		r("claude-plan", "weekly", 71, "2026-11-08T09:00:00Z", "2026-11-08T07:00:00Z"),
+		// Last read three days before: unknown.
+		r("claude-plan", "weekly", 20, "2026-11-15T09:00:00Z", "2026-11-12T09:00:00Z"),
+		// Not reset yet: left out.
+		r("claude-plan", "weekly", 30, "2026-12-06T09:00:00Z", "2026-11-29T11:00:00Z"),
+		r("claude-plan", "5h", 90, "2026-11-10T15:00:00Z", "2026-11-10T14:30:00Z"),
+		r("claude-plan", "5h", 10, "2026-11-11T15:00:00Z", "2026-11-11T14:50:00Z"),
+		r("claude-plan", "5h", 40, "2026-11-12T15:00:00Z", "2026-11-12T10:00:00Z"),
+		// A plan with readings and a barely used week.
+		r("grok-plan", "weekly", 8, "2026-11-20T00:00:00Z", "2026-11-19T20:00:00Z"),
+	}
+	rep := buildReport(recs, readings, from, to, now)
+	if len(rep.Plans) != 3 || rep.Plans[0].Pool != "claude-plan" {
+		t.Fatalf("%+v", rep.Plans)
+	}
+	c := rep.Plans[0]
+	if c.Runs != 2 || c.Seconds != 3600 || c.Tokens == nil || c.Tokens.Input != 12000 || c.TokenRun != 1 || len(c.Windows) != 5 {
+		t.Fatalf("claude %+v", c)
+	}
+	if w := c.Windows[0]; w.Window != "weekly" || w.UsedPct == nil || *w.UsedPct != 71 {
+		t.Errorf("first week %+v", w)
+	}
+	if w := c.Windows[1]; w.UsedPct != nil || w.BeforeResetS != 3*24*3600 {
+		t.Errorf("unread week %+v", w)
+	}
+	var b bytes.Buffer
+	printReport(&b, rep, utc)
+	s := b.String()
+	for _, want := range []string{"Your plans in November 2026", "claude-plan", "runs      2, 1h 0m", "Nov 8 09:00 71% used", "Nov 15 09:00 unknown (last reading 3d 0h before)",
+		"3 reset this month; 2 read within an hour of the reset: 50% used on average, 1 under 20%; 1 unknown", "12k in, 800 out, reported for 1 of 2 runs",
+		"codex-plan", "windows   unknown", "Barely touched", "grok-plan: its weekly windows were 8% used on average", "No price comparison"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "Dec 6") {
+		t.Errorf("a window that hasn't reset is in the report:\n%s", s)
+	}
+}
+
+func TestReportCommandWords(t *testing.T) {
+	for argv, want := range map[string]bool{"report": true, "report --json": true, "report --month 2026-11": true, "report --month=2026-11 --json": true,
+		"report the flaky test": false, "fix the report": false} {
+		if got := isReportCommand(strings.Fields(argv)); got != want {
+			t.Errorf("%q: %v", argv, got)
+		}
+	}
+	var out, errb bytes.Buffer
+	for _, args := range [][]string{{"--month", "nov"}, {"--month"}, {"--nope"}} {
+		if rc := reportCmd(args, &out, &errb); rc != 2 {
+			t.Errorf("%v: rc %d", args, rc)
+		}
+	}
+}

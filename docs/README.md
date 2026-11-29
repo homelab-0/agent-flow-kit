@@ -25,6 +25,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [One-shot answers (`-p`)](guides/print-mode.md): headless runs with failover
 - [Worktrees](guides/worktrees.md): runs nobody is watching edit a worktree of their own, and `afk runs apply` or `discard` decides what reaches your checkout
 - [Racing two routes](guides/race.md): `afk race` gives the task to two vendors at once, each in a worktree, and you keep one side or neither
+- [The plan report](guides/report.md): `afk report` looks back over a month on your plans: runs, how much of each window was used by its reset, tokens, and the plans you barely touched
 - [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
 - [Run records and receipts](guides/runs.md): what is saved after each session
 - [Scripting AFK](guides/scripting.md): `--explain --json` and `--launch-plan` for scripts and front ends

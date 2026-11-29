@@ -1,0 +1,60 @@
+package core
+
+import (
+	"sort"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
+)
+
+// UsageHistoryPath is where the usage readings are kept.
+func (c *Core) UsageHistoryPath() string {
+	return usagehist.Path(config.PathsFor(c.Home, c.getenv).State)
+}
+
+// Readings are the measured windows of a probe's pools: each window the
+// plan's CLI reported a figure and a reset for, with when it reported it.
+func Readings(p *router.Probe) []usagehist.Reading {
+	if p == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(p.Pools))
+	for id := range p.Pools {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var out []usagehist.Reading
+	for _, id := range ids {
+		pl := p.Pools[id]
+		if pl.ObservedAt == nil {
+			continue
+		}
+		add := func(window string, used *float64, resets *string) {
+			if used != nil && resets != nil {
+				out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: window, UsedPct: *used, ResetsAt: *resets, ObservedAt: *pl.ObservedAt})
+			}
+		}
+		add("5h", pl.FiveHourUsedPct, pl.FiveHourResetsAt)
+		add("weekly", pl.WeeklyUsedPct, pl.WeeklyResetsAt)
+		// A reading that names one window only (a run's rate-limit event)
+		// has its figure and reset on the pool itself.
+		if pl.FiveHourResetsAt == nil && pl.WeeklyResetsAt == nil && !pl.StandIn {
+			switch pl.Window {
+			case "5h", "weekly":
+				add(pl.Window, pl.UsedPct, pl.ResetsAt)
+			}
+		}
+	}
+	return out
+}
+
+// keepUsage adds a probe's readings to the usage history. It never fails
+// the probe: a history that can't be written only leaves a report with
+// less to say.
+func (c *Core) keepUsage(p *router.Probe) {
+	if c.Home == "" && c.getenv("XDG_STATE_HOME") == "" {
+		return
+	}
+	_ = usagehist.Add(c.UsageHistoryPath(), Readings(p))
+}

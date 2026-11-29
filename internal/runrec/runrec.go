@@ -83,6 +83,15 @@ type Record struct {
 	// session AFK handed the terminal to has none: it ends however you
 	// quit the CLI.
 	Headless bool `json:"headless,omitempty"`
+	// Tokens are the tokens the CLI reported for the run, when it reported
+	// them; absent when it didn't.
+	Tokens *Tokens `json:"tokens,omitempty"`
+}
+
+// Tokens is a run's token counts, as its CLI reported them.
+type Tokens struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
 }
 
 // Picks a run launched from the route card records.
