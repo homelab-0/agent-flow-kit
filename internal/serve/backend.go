@@ -311,7 +311,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 		}
 		sctx, scancel := context.WithTimeout(context.Background(), time.Minute)
 		defer scancel()
-		if kept, _, err := worktree.Settle(sctx, b.Worktrees, *wt); kept || err != nil {
+		if kept, _, err := worktree.Settle(sctx, b.Worktrees, wt); kept || err != nil {
 			branch = wt.Branch
 		}
 	}

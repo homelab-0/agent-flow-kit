@@ -75,9 +75,19 @@ func TestCreateApplyDiscard(t *testing.T) {
 	write(t, filepath.Join(tr.Path, "c.txt"), "c\n")
 	run(t, tr.Path, "add", "c.txt")
 	run(t, tr.Path, "commit", "-q", "-m", "run")
-	files, err := Changes(ctx, tr)
-	if err != nil {
-		t.Fatal(err)
+	// Still running: afk runs leaves it alone.
+	if _, err := Apply(ctx, tr); err != ErrBusy {
+		t.Fatalf("apply while running: %v", err)
+	}
+	if err := Discard(ctx, root, tr); err != ErrBusy {
+		t.Fatalf("discard while running: %v", err)
+	}
+	kept, files, err := Settle(ctx, root, &tr)
+	if err != nil || !kept {
+		t.Fatal(kept, err)
+	}
+	if l, _ := Load(root, "r-01"); l.Running {
+		t.Fatal("settled run still marked running")
 	}
 	if strings.Join(files, ",") != "c.txt,new.txt,sub/b.txt" {
 		t.Fatalf("changes = %v", files)
@@ -129,6 +139,9 @@ func TestApplyAllOrNothing(t *testing.T) {
 	write(t, filepath.Join(tr.Path, "a.txt"), "theirs\n")
 	// Your copy of a.txt moved on meanwhile: the patch can't apply.
 	write(t, filepath.Join(dir, "a.txt"), "mine\n")
+	if _, _, err := Settle(ctx, root, &tr); err != nil {
+		t.Fatal(err)
+	}
 	_, err = Apply(ctx, tr)
 	if err == nil || !strings.Contains(err.Error(), "a.txt") {
 		t.Fatalf("err = %v, want one naming a.txt", err)
@@ -149,7 +162,7 @@ func TestSettleRemovesEmpty(t *testing.T) {
 	if tr.Sub != "sub" || tr.Dir() != filepath.Join(tr.Path, "sub") {
 		t.Fatalf("sub = %q dir = %q", tr.Sub, tr.Dir())
 	}
-	kept, _, err := Settle(ctx, root, tr)
+	kept, _, err := Settle(ctx, root, &tr)
 	if err != nil || kept {
 		t.Fatalf("kept=%v err=%v", kept, err)
 	}
@@ -161,7 +174,7 @@ func TestSettleRemovesEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(tr2.Path, "x.bin"), "\x00\x01\x02")
-	kept, files, err := Settle(ctx, root, tr2)
+	kept, files, err := Settle(ctx, root, &tr2)
 	if err != nil || !kept || len(files) != 1 {
 		t.Fatalf("kept=%v files=%v err=%v", kept, files, err)
 	}
