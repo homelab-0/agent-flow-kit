@@ -13,6 +13,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/new` | start a fresh [conversation](#conversations) with the next task |
 | `/route` | route the next task again; it stays in the conversation only when the pick is the same CLI, launched the same way |
 | `/switch [--summary] <cli>` | carry the conversation on with another CLI, from a [handoff note](#moving-a-conversation-to-another-cli) you see first |
+| `/second [cli]` | a [second opinion](#a-second-opinion): the last answer, and what changed, reviewed read-only by a CLI from another vendor |
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
@@ -107,6 +108,16 @@ The two continue commands are taken from each CLI's own help and documentation. 
 - A CLI gets its prompt as one command-line argument, which Linux limits to 128 KiB, so the note is kept under 96 KB. Answers are cut at 6 KB each, prompts at 4 KB, the summary at 8 KB and the diff at 48 KB; when a long conversation is still too big, the oldest answers are left out first, then the oldest prompts, then the diff is cut. At most 300 changed files are listed. Each cut says so in the note. A note (with the task) over 120 KB, after your edits, is refused when it would be sent, and the task goes back in the input.
 
 While a turn runs, AFK shows the CLI's latest steps and the end of its answer. A very long turn keeps its first 100 steps and its latest 400 and counts the ones between.
+
+### A second opinion
+
+`/second` sends the last run here to a CLI from another vendor for review, and prints the review under it. It reviews the last run that started a CLI, including one that failed: when that run gave no answer and changed nothing, there is nothing to review, even if an earlier one gave an answer.
+
+- What is sent: the task (up to 8 KB), how the run ended when it failed or was stopped, the answer (up to 48 KB), and, when files changed in the repository since that task started, their list (up to 300) and the diff. The whole prompt is kept under 120 KB, since a CLI gets it as one command-line argument: the diff is cut first (or left out), then the answer, and each cut says so. When the task and the file list alone don't fit, AFK says so and sends nothing. Everything that changed since the task started is in it, including changes you made yourself or in a CLI session you opened afterwards, since AFK can't tell them apart.
+- Who reviews: the best route for a review task from another CLI, on its own plan, that can run read-only, whose model comes from a maker that wrote none of the answer. A run that failed over counts every route it tried as an author. The maker is told from the model the route runs, the same way as for a [race](race.md#which-two-routes). When it can't be told from the model (a model whose name doesn't say, on a CLI such as Pi or OpenCode that runs several makers' models), AFK doesn't guess: name the reviewer with `/second <cli>`. A CLI you name is refused when it worked on the run, runs one of the authors' makers' models, can't run read-only or isn't on its own plan. When no other vendor can review, AFK says so and runs nothing.
+- How: one run in `read-only` mode, in this folder, outside the conversation. It doesn't carry on any session, and your pins, the conversation and a waiting handoff note stay as they were. The flags you gave with `--pass` are not passed on, since they were for the CLI you started. It is an ordinary run on the reviewer's plan: a CLI on an API key isn't used while `route.allow_metered` is off, and a limit it hits is noted for routing like any run's. ctrl+c stops it, and it stops by itself after 10 minutes.
+- The review is advice. AFK changes nothing because of it.
+- It gets a [run record](runs.md) with `where` set to `second` and `reviews` naming the run it reviewed. A review you or the timeout stopped is recorded with exit 130. A CLI that couldn't be started leaves no record. The reviewer's effort is the route's own when it is low, medium or high; otherwise the model picks.
 
 ## Opening the CLI
 

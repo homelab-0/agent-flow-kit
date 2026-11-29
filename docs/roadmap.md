@@ -90,7 +90,7 @@ Shipped for served calls, described in [worktrees](guides/worktrees.md). A call 
 
 ## Second opinion and race
 
-`afk race` has shipped, described in [racing two routes](guides/race.md): two vendors at once in worktrees of their own, `--check`, keep one side or neither (now or with `afk race keep`), and the choice saved in both run records. Still planned: `/second`, the race suggestion, and a race view in the TUI.
+`afk race` has shipped, described in [racing two routes](guides/race.md): two vendors at once in worktrees of their own, `--check`, keep one side or neither (now or with `afk race keep`), and the choice saved in both run records. `/second` has shipped too, described in [a second opinion](guides/route-card.md#a-second-opinion): the last answer and the changes since its task go to another vendor's CLI, read-only, and the review is printed under the answer. Still planned: the race suggestion, and a race view in the TUI.
 
 **What you see.**
 
