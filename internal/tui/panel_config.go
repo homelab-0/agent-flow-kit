@@ -193,7 +193,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Project instructions", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

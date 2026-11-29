@@ -10,6 +10,8 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/` or `ctrl+p` | the command menu: every command with what it does, narrowed as you type. `↑` `↓` pick, `tab` completes, `↵` runs, `esc` closes it. Once a command that takes a value is complete (`/harness `, `/effort `), the menu lists its values |
 | `/harness <cli>`, `/model <id>`, `/effort <level>`, `/prefer balanced\|cheap\|best` | pin a choice (no argument unpins it); `/clear` unpins all |
 | `/mode read-only\|ask\|edits\|auto` | the [permission mode](permissions.md) for the rest of this AFK session (no argument: your configured default) |
+| `/new` | start a fresh [conversation](#conversations) with the next task |
+| `/route` | route the next task again; it stays in the conversation only when the same CLI is picked |
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
@@ -22,7 +24,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 
 ## Running a task here
 
-`↵` is the everyday way to work: AFK routes the task, runs the chosen CLI without its own screen, and prints the answer under your prompt, then the input is ready for the next task, which is routed again.
+`↵` is the everyday way to work: AFK routes the task, runs the chosen CLI without its own screen, and prints what it did and its answer under your prompt. Then the input is ready for the next prompt, which [carries on the conversation](#conversations) when the CLI can.
 
 ```text
 › what does internal/router/select.go do?
@@ -33,12 +35,41 @@ It scores every candidate route for a task and …
   ✓ codex exited 0 · 41s · pool 62% → 60% · 0 files changed
 ```
 
-- While it runs, a line says which route is working and for how long. `esc` or `ctrl+c` stops the turn. AFK stays open.
+- While it runs, a line says which route is working and for how long. With Claude Code and Codex you also see the last few steps as they happen (`Read cmd/afk/report.go`, `edit cmd/afk/report.go`, a command it runs, with `…` while a step is running and `(failed)` after one that failed) and the end of the answer as it is written. Up to twelve steps stay above the answer when the turn is done. Other CLIs print their answer in one piece. `esc` or `ctrl+c` stops the turn. AFK stays open.
 - It runs as [`afk -p`](print-mode.md) does: if the CLI can't start or hits a sign-in, quota or rate limit, the next best route answers, and a line says so. `route.failover` limits where a failed turn may go.
 - Every turn is saved as a [run](runs.md). `/rate` rates the last one.
 - A turn runs the CLI headless: it answers and exits, and nothing is left running or watched in the background. To see what it did, or to carry on in the CLI itself, type `/open`. AFK kept the session id the CLI reported (Codex's `thread_id`, Claude Code's `session_id`) and hands the terminal to `codex resume <id>`, `claude --resume <id>`, `grok --resume <id>` or `agy --resume <id>`. The CLI opens with its own defaults for permissions. When you exit it you are back in AFK. If the CLI reported no session id, `/open` says so; a gateway or local run can't be reopened yet.
 - A CLI running this way can't stop to ask you to approve an edit. It runs in your permission mode, and a CLI that can't honour that mode without asking runs in a stricter one and says so (Codex in `ask` runs read-only). Use `/mode edits` to let turns edit files, or `ctrl+o` to work in the CLI's own screen when you want to approve steps one by one.
-- Each turn is on its own for now: a follow-up doesn't yet carry the earlier turns along.
+
+## Conversations
+
+After an answer from Claude Code or Codex, the next prompt you type is a follow-up: it goes to the same CLI, model and effort and carries on the CLI's own session, so it remembers what came before.
+
+```text
+› add a --since flag to afk report
+▸ claude · sonnet · medium · ran here                    run r-51c2
+  Read cmd/afk/report.go
+  edit cmd/afk/report.go
+
+Added --since to afk report.
+
+  ✓ claude exited 0 · 38s · pool 62% → 61% · 1 file changed
+
+  ↳ claude / sonnet · medium · same conversation · turn 2
+› now add a test for it
+▸ claude · sonnet · medium · same conversation · turn 2   run r-51c3
+```
+
+- The line above the input says where the next prompt goes. `/new` starts a fresh conversation, so the next task is routed as the first one was. `/route` routes the next task again: if the router picks the same CLI the conversation carries on, and if it picks another, a new one starts there.
+- AFK runs the CLI once per turn and gives it the session id it reported on the turn before (`claude -p --resume <id>`, `codex exec … resume <id>`). Nothing stays running between turns, and AFK reads nothing from the CLI's own transcript files.
+- A follow-up is never moved to another route. The other CLI wouldn't have the conversation, so when the CLI fails or hits a limit, AFK says so, keeps the conversation open and puts your prompt back in the input. Send it again, or type `/new` to let the router place it.
+- A pin (`/harness`, `/model`, `/effort`) that names something else than the conversation's route wins: the next task starts a new conversation on what you pinned, and the line above the input says so.
+- Stopping a turn keeps the conversation. The next prompt carries on from where the CLI was stopped.
+- Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen.
+- Grok, Antigravity, OpenCode, Pi, gateways and local models can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
+- `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before.
+
+The two continue commands are taken from each CLI's own help and documentation. They have not yet been run against a signed-in Claude Code or Codex. If a CLI refuses a follow-up outright, AFK closes that conversation, tells you why, and puts the prompt back so you can send it as a new task.
 
 ## Opening the CLI
 

@@ -22,6 +22,7 @@ Schema `afk-run/1`:
 | `files_changed`, `commits` | in a git repository: files changed and commits made during the session |
 | `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |
 | `session` | the CLI's own id for the session, when it reported one (absent otherwise). `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
+| `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the run that began it, and which turn this is (the first is 1). Absent for a run on its own |
 
 Values AFK couldn't know are `null`, never zero.
 

@@ -202,6 +202,12 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | `custom.<id>` | table | | a [leaderboard of your own](benchmark-catalog.md#your-own-sources); `afk bench source add` writes it |
 | `override.<model>.<task>` | number | | reserved |
 
+### `[session]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `follow` | bool | `true` | a prompt typed after an answer [carries on the conversation](../guides/route-card.md#conversations) with the same CLI. `false` routes every prompt on its own. A project file can't set it |
+
 ### `[permissions]`
 
 | Key | Type | Default | Meaning |

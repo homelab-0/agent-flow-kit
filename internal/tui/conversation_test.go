@@ -237,3 +237,17 @@ func TestStepsAndAnswerTailAreSafeToPrint(t *testing.T) {
 }
 
 func teaSize(w, h int) tea.WindowSizeMsg { return tea.WindowSizeMsg{Width: w, Height: h} }
+
+// Every group a setting is filed under has a place in the Config tab's
+// order. One that hasn't would be sorted in with the first group.
+func TestEveryConfigGroupHasAPlace(t *testing.T) {
+	placed := map[string]bool{}
+	for _, g := range cfgGroups {
+		placed[g] = true
+	}
+	for key, m := range cfgKnown {
+		if !placed[m.group] {
+			t.Errorf("%s is in the group %q, which the Config tab's order doesn't list", key, m.group)
+		}
+	}
+}
