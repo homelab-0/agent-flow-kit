@@ -39,7 +39,7 @@ A model is only considered when all of these hold:
 - **The CLI can reach the model.** A plan model on another vendor's CLI (OpenCode or Pi with a Claude, ChatGPT or xAI plan, say) counts only when that CLI is signed in to the plan. Which CLIs you use with which logins is up to you; AFK doesn't police it.
 - **A plan never goes through a gateway.** This is credential safety: a gateway is someone else's server, so gateway routes run only on `claude`, with the gateway's own key and your plan login kept out (see [gateways](gateways.md)). A gateway model counts only while the gateway is up and lists it.
 - **Reviews never go to a free or local model**, unless a project opts in (`allow_free_reviewers`).
-- Pay-per-token routes are skipped unless allowed (`route.allow_metered`). That is API models, and any CLI that [runs on an API key](pools.md#a-cli-on-an-api-key) in place of its plan.
+- Pay-per-token routes are skipped unless allowed (`route.allow_metered`). That is API models, any CLI that [runs on an API key](pools.md#a-cli-on-an-api-key) in place of its plan, and a spent plan's [extra usage](pools.md#extra-usage), which is only ever a last resort.
 - Specialist security models are considered only when you are entitled to them (`security_models`).
 - With `--harness`, only that CLI.
 - **None of your [route rules](#route-rules) removes it.**

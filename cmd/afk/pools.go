@@ -440,6 +440,11 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 		if x := extraText(pl.Extra); x != "" {
 			basis += " · " + x
 		}
+		// A spent plan with extra usage left: billed beyond the plan,
+		// so routing uses it only as a last resort.
+		if router.OnExtra(pl) {
+			basis += " · used only as a last resort, with route.allow_metered on"
+		}
 		fmt.Fprintf(&b, "%-17s %-13s %s%s\n", id, pl.State, left, basis)
 		if t := router.PaceText(pl.Pacing, now, loc); t != "" {
 			adj := ""

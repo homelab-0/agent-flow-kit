@@ -107,6 +107,19 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 		}
 		held.PoolQuotaSource, held.PoolUsageNote = "", ""
 	}
+	// Extra usage is the plan's state now, not when the conversation began.
+	switch {
+	case !isKeyed && now.ExtraUsage:
+		held.ExtraUsage, held.CostClass, held.PoolUsageNote = true, now.CostClass, now.PoolUsageNote
+	case held.ExtraUsage && !now.ExtraUsage:
+		held.ExtraUsage, held.PoolUsageNote = false, ""
+		if !isKeyed {
+			held.CostClass = ""
+			if r.Catalog != nil {
+				held.CostClass = r.Catalog.Pools[held.EntitlementPool].CostClass
+			}
+		}
+	}
 	return held
 }
 
@@ -601,11 +614,15 @@ func (c *Core) notePlanUsage(r engine.Route, stdout []byte) {
 	_ = router.RecordPlanUsage(router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.UsagePath(), pool, u)
 }
 
-// KeyNote is the sentence said before a run that an API key pays for
+// KeyNote is the sentence said before a run that an API key or a plan's
+// extra usage pays for
 // ("claude runs on an API key, billed per token (ANTHROPIC_API_KEY is
 // set)"), or "" for any other route. Every way of starting a run says it:
 // it costs money the plan would not.
 func KeyNote(r engine.Route) string {
+	if r.ExtraUsage && r.PoolUsageNote != "" {
+		return r.PoolUsageNote
+	}
 	if r.PoolQuotaSource != router.SourceAPIKey {
 		return ""
 	}

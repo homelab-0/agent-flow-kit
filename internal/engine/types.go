@@ -33,6 +33,9 @@ type Route struct {
 	// PoolUsageNote says why the pool has no usage figure, when its CLI
 	// reports none ("Grok shows plan usage only inside grok (/usage)").
 	PoolUsageNote string `json:"pool_usage_note"`
+	// ExtraUsage: the plan is spent and the run draws on its extra usage
+	// (credits, overage), billed beyond the plan.
+	ExtraUsage bool `json:"extra_usage,omitempty"`
 
 	BenchmarkName     string   `json:"benchmark_name"`
 	BenchmarkScore    *float64 `json:"benchmark_score"`

@@ -686,6 +686,13 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Note += " · "
 			}
 			row.Note += x
+			if router.OnExtra(p) {
+				if settings.AllowMetered {
+					row.Note += " · plan spent: used as a last resort"
+				} else {
+					row.Note += " · plan spent: used only with route.allow_metered on"
+				}
+			}
 		}
 		if p.ResetsAt != nil && (p.Window == "5h" || p.Window == "weekly") {
 			if t, err := time.Parse(time.RFC3339, *p.ResetsAt); err == nil {
