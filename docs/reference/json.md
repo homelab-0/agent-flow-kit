@@ -105,7 +105,7 @@ A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`
 { "schema": "afk-harnesses/3", "os": "linux", "checked_at": "2026-11-26T08:35:58Z", "harnesses": [ ... ] }
 ```
 
-Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `binary`, `resolved_path`, `version`, `install_method`, `package`, `update_command` (a list of words, never a shell string), `auth` (`authenticated`, `signed_out`, `unknown`, `not_installed`), `auth_note`, `login`, `efforts` (always a list), `effort_flag`. Without `--all`, only installed CLIs are listed.
+Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `binary`, `resolved_path`, `version`, `install_method`, `package`, `update_command` (a list of words, never a shell string), `auth` (`authenticated`, `signed_out`, `unknown`, `not_installed`), `auth_note`, `login`, `api_key` (only in `afk harness --json`, for a CLI whose runs an API key pays for: how AFK knows, such as `ANTHROPIC_API_KEY is set`; never the key), `efforts` (always a list), `effort_flag`. Without `--all`, only installed CLIs are listed.
 
 ## Instructions (`afk-instructions/1`)
 

@@ -27,7 +27,9 @@ Nothing is changed; each CLI is only asked for its --version.
   --json   machine-readable output (schema ` + harness.Schema + `)
 
 The sign-in column reads what each CLI keeps on disk. "unknown" means AFK
-has no reliable way to tell for that CLI; it is never a guess.
+has no reliable way to tell for that CLI; it is never a guess. "API key"
+means the CLI's runs are billed per token to a key (a variable such as
+ANTHROPIC_API_KEY is set, or Codex is signed in with one), not to its plan.
 `
 
 // harnessCmd runs "afk harness ...". It needs no engine.
@@ -56,7 +58,9 @@ func harnessCmd(argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	r := harness.Discover(context.Background(), harness.HostEnv(), harness.Options{})
+	env := harness.HostEnv()
+	r := harness.Discover(context.Background(), env, harness.Options{})
+	harness.MarkAPIKeys(context.Background(), env, &r, true)
 	if asJSON {
 		if !all {
 			r.Harnesses = r.Installed()
@@ -120,7 +124,11 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		if !h.Installed {
 			ver, method, effort, update = "", "", "", ""
 		}
-		cells = append(cells, []string{h.Name, ver, string(h.Auth), method, effort, update})
+		signIn := string(h.Auth)
+		if h.APIKey != "" {
+			signIn = "API key"
+		}
+		cells = append(cells, []string{h.Name, ver, signIn, method, effort, update})
 	}
 	widths := make([]int, len(head))
 	for i, c := range head {
@@ -161,6 +169,8 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 				p = style(th.Dim, p)
 			case j == 1 && !h.Healthy && h.Installed:
 				p = style(th.Bad, p)
+			case j == 2 && h.APIKey != "":
+				p = style(th.Warn, p)
 			case j == 2:
 				switch h.Auth {
 				case harness.AuthOK:
@@ -178,6 +188,9 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		b.WriteString("  " + strings.TrimRight(strings.Join(out, "  "), " ") + "\n")
 		if h.Installed && !h.Healthy {
 			problems = append(problems, fmt.Sprintf("%s: %s", h.Name, h.Problem))
+		}
+		if h.APIKey != "" {
+			problems = append(problems, fmt.Sprintf("%s: runs on an API key, billed per token (%s)", h.Name, h.APIKey))
 		}
 		if h.Auth == harness.AuthSignedOut && h.Login != "" {
 			problems = append(problems, fmt.Sprintf("%s: not signed in; sign in with: %s", h.Name, h.Login))

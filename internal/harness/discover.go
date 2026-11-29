@@ -34,10 +34,15 @@ type Info struct {
 	// AuthChecked is how Auth was found: "status_command" (the CLI's own
 	// status command said so) or "login_file" (a login is, or isn't, on
 	// disk, which says nothing about whether it still works).
-	AuthChecked string   `json:"auth_checked,omitempty"`
-	Login       string   `json:"login,omitempty"`
-	Efforts     []string `json:"efforts"`
-	EffortFlag  string   `json:"effort_flag,omitempty"`
+	AuthChecked string `json:"auth_checked,omitempty"`
+	Login       string `json:"login,omitempty"`
+	// APIKey, when set, says why the CLI's runs are billed per token to
+	// an API key and not to its plan ("ANTHROPIC_API_KEY is set"). Auth
+	// still says whether the CLI itself is signed in. Filled by
+	// MarkAPIKeys, not by Inspect.
+	APIKey     string   `json:"api_key,omitempty"`
+	Efforts    []string `json:"efforts"`
+	EffortFlag string   `json:"effort_flag,omitempty"`
 }
 
 // How a sign-in state was found (Info.AuthChecked).
@@ -393,4 +398,24 @@ func nodePkg(p, fallback string) string {
 		return parts[0] + "/" + parts[1]
 	}
 	return parts[0]
+}
+
+// MarkAPIKeys fills APIKey for each installed CLI whose runs a key pays
+// for, by the same rules routing uses: a variable from the manifest's
+// auth.api_key_env is set (only whether it is set is looked at), or Codex
+// says it is signed in with an API key (`codex login status`, asked only
+// when Codex looks signed in and askCodex is true).
+func MarkAPIKeys(ctx context.Context, e Env, r *Report, askCodex bool) {
+	for i := range r.Harnesses {
+		h := &r.Harnesses[i]
+		if !h.Installed {
+			continue
+		}
+		if h.Name == "codex" && askCodex && h.Auth == AuthOK && CodexLoginMode(ctx, e) == "apikey" {
+			h.APIKey = "signed in with an API key"
+			continue
+		}
+		saved := h.Name == "grok" && GrokLoginSaved(e)
+		h.APIKey = APIKeyReason(h.Name, e.getenv, saved)
+	}
 }

@@ -208,6 +208,35 @@ func APIKeyVar(name string, getenv func(string) string, savedLogin bool) string 
 	return ""
 }
 
+// APIKeyReason says, in words for the person, why a run of the harness
+// is billed to an API key ("CODEX_API_KEY is set, which codex exec
+// reads"), or "" when no variable puts it on one. It is APIKeyVar with
+// the command that reads the key, when not every run does.
+func APIKeyReason(name string, getenv func(string) string, savedLogin bool) string {
+	v := APIKeyVar(name, getenv, savedLogin)
+	if v == "" {
+		return ""
+	}
+	why := v + " is set"
+	if runs := APIKeyRuns(name); runs != "" {
+		why += ", which " + runs + " reads"
+	}
+	return why
+}
+
+// GrokLoginSaved is whether Grok has a sign-in of its own saved
+// (AFK_GROK_AUTH_FILE, else ~/.grok/auth.json, bigger than an empty JSON
+// object). Grok's saved sign-in wins over XAI_API_KEY. The file is never
+// opened.
+func GrokLoginSaved(e Env) bool {
+	p := e.getenv("AFK_GROK_AUTH_FILE")
+	if p == "" {
+		p = e.home(".grok", "auth.json")
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize
+}
+
 // APIKeyRuns names the command of the harness that reads its API key
 // variable, when not every run of it does ("codex exec"), else "".
 func APIKeyRuns(name string) string {

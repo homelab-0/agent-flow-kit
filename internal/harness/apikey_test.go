@@ -128,3 +128,64 @@ func TestAnOverrideOfTheAPIKeyVariables(t *testing.T) {
 		}
 	}
 }
+
+// The plain `afk harness` table marks a CLI on an API key by the same
+// rules routing uses, and never keeps the key's value.
+func TestMarkAPIKeys(t *testing.T) {
+	home := t.TempDir()
+	bin := t.TempDir()
+	vars := map[string]string{"ANTHROPIC_API_KEY": "sk-secret-value", "XAI_API_KEY": "xai-secret-value"}
+	e := Env{Home: home, OS: "linux", BinDir: bin, Getenv: func(k string) string { return vars[k] }}
+	r := Report{Harnesses: []Info{
+		{Name: "claude", Installed: true, Auth: AuthOK},
+		{Name: "grok", Installed: true, Auth: AuthOK},
+		{Name: "codex", Installed: true, Auth: AuthOK},
+		{Name: "agy", Auth: AuthNotInstalled},
+	}}
+	MarkAPIKeys(t.Context(), e, &r, false)
+	want := map[string]string{"claude": "ANTHROPIC_API_KEY is set", "grok": "XAI_API_KEY is set", "codex": "", "agy": ""}
+	for _, h := range r.Harnesses {
+		if h.APIKey != want[h.Name] {
+			t.Errorf("%s: %q, want %q", h.Name, h.APIKey, want[h.Name])
+		}
+		if strings.Contains(h.APIKey, "secret") {
+			t.Errorf("%s: the key's value is shown: %q", h.Name, h.APIKey)
+		}
+	}
+
+	// A saved Grok sign-in wins over XAI_API_KEY.
+	if err := os.MkdirAll(filepath.Join(home, ".grok"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".grok", "auth.json"), []byte(`{"token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	MarkAPIKeys(t.Context(), e, &r, false)
+	if r.Harnesses[1].APIKey != "" {
+		t.Errorf("grok with a saved sign-in: %q", r.Harnesses[1].APIKey)
+	}
+
+	// CODEX_API_KEY names the command that reads it.
+	vars["CODEX_API_KEY"] = "k"
+	MarkAPIKeys(t.Context(), e, &r, false)
+	if got := r.Harnesses[2].APIKey; got != "CODEX_API_KEY is set, which codex exec reads" {
+		t.Errorf("codex with CODEX_API_KEY: %q", got)
+	}
+	delete(vars, "CODEX_API_KEY")
+
+	// Codex signed in with a key says so through `codex login status`.
+	stub := "#!/bin/sh\necho 'Logged in using an API key - sk-proj-***'\n"
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	MarkAPIKeys(t.Context(), e, &r, true)
+	if got := r.Harnesses[2].APIKey; got != "signed in with an API key" {
+		t.Errorf("codex signed in with a key: %q", got)
+	}
+	// Not asked when Codex doesn't look signed in.
+	r.Harnesses[2].Auth = AuthSignedOut
+	MarkAPIKeys(t.Context(), e, &r, true)
+	if got := r.Harnesses[2].APIKey; got != "" {
+		t.Errorf("codex signed out: %q", got)
+	}
+}

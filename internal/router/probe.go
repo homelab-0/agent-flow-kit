@@ -733,13 +733,10 @@ func apiKeys(e ProbeEnv, h map[string]HarnessState, codexMode string) map[string
 		case "codex":
 			saved = nonEmpty(codexAuthPath(e))
 		}
-		if v := harness.APIKeyVar(name, e.getenv, saved); v != "" {
-			out[name] = v + " is set"
-			// Said when only one way of running the CLI reads the key,
-			// which is the way AFK runs a task.
-			if runs := harness.APIKeyRuns(name); runs != "" {
-				out[name] += ", which " + runs + " reads"
-			}
+		// Says which command reads the key when only one way of running
+		// the CLI does, which is the way AFK runs a task.
+		if why := harness.APIKeyReason(name, e.getenv, saved); why != "" {
+			out[name] = why
 		}
 	}
 	return out
