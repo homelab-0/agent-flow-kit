@@ -55,14 +55,35 @@ func afkInfo(o Outcome) map[string]any {
 	return m
 }
 
+// openAICalls are the model's calls to the caller's tools, as the API
+// writes them. index is for a stream's deltas.
+func openAICalls(calls []ToolCall, index bool) []map[string]any {
+	out := make([]map[string]any, 0, len(calls))
+	for i, c := range calls {
+		m := map[string]any{"id": "call_" + c.ID, "type": "function",
+			"function": map[string]any{"name": c.Name, "arguments": string(c.Arguments)}}
+		if index {
+			m["index"] = i
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 func (openAI) answer(w http.ResponseWriter, req *request, o Outcome, id string, now time.Time) {
+	msg := map[string]any{"role": "assistant", "content": o.Text}
+	finish := "stop"
+	if len(o.ToolCalls) > 0 {
+		finish = "tool_calls"
+		msg["tool_calls"] = openAICalls(o.ToolCalls, false)
+		if o.Text == "" {
+			msg["content"] = nil
+		}
+	}
 	out := map[string]any{
 		"id": "chatcmpl-" + id, "object": "chat.completion", "created": now.Unix(), "model": req.Model,
-		"choices": []map[string]any{{
-			"index": 0, "finish_reason": "stop",
-			"message": map[string]any{"role": "assistant", "content": o.Text},
-		}},
-		"afk": afkInfo(o),
+		"choices": []map[string]any{{"index": 0, "finish_reason": finish, "message": msg}},
+		"afk":     afkInfo(o),
 	}
 	if u := openAIUsage(o.Usage); u != nil {
 		out["usage"] = u
@@ -104,7 +125,12 @@ func (st *openAIStream) done(o Outcome) {
 		st.s.raw("data: [DONE]")
 		return
 	}
-	st.chunk(map[string]any{}, "stop", map[string]any{"afk": afkInfo(o)})
+	finish := "stop"
+	if len(o.ToolCalls) > 0 {
+		finish = "tool_calls"
+		st.chunk(map[string]any{"tool_calls": openAICalls(o.ToolCalls, true)}, nil, nil)
+	}
+	st.chunk(map[string]any{}, finish, map[string]any{"afk": afkInfo(o)})
 	if st.req.IncludeUsage {
 		// The usage chunk has no choices. When the CLI reported no usage
 		// it carries null, not zeros.

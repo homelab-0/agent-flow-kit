@@ -184,9 +184,12 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	// this tells it the call came through afk serve, so it doesn't hand
 	// the caller your plans.
 	c.Environ = func() []string { return append(os.Environ(), mcpServedEnv+"=1") }
+	// A call with tools starts this binary as the MCP server that offers
+	// them; without its path, such a call is refused.
+	self, _ := os.Executable()
 	srv := &serve.Server{
 		Keys: store, Limiter: limiter, Version: version, Log: logLine,
-		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv)},
+		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv), Self: self},
 	}
 	// Runs end with the server: their context is the server's.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -52,7 +52,7 @@ func planError(msg string) (*engine.LaunchPlan, error) {
 // it, the next stricter mode it can do is used and the plan says so; a CLI
 // that can do nothing as strict is refused.
 func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt string) (*engine.LaunchPlan, error) {
-	return c.launchPlan(ctx, r, mode, perm, pass, prompt, "")
+	return c.launchPlan(ctx, r, mode, perm, pass, prompt, "", "")
 }
 
 // ContinuePlan is the print plan for a follow-up: the same run as
@@ -62,10 +62,13 @@ func (c *Core) ContinuePlan(ctx context.Context, r engine.Route, perm string, pa
 	if session == "" {
 		return nil, &UsageError{"a follow-up needs the session to carry on"}
 	}
-	return c.launchPlan(ctx, r, "print", perm, pass, prompt, session)
+	return c.launchPlan(ctx, r, "print", perm, pass, prompt, session, "")
 }
 
-func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt, session string) (*engine.LaunchPlan, error) {
+// tools, when set, is the MCP config file offering a caller's tools: the
+// run is in answer mode with the CLI's completion flags in place of the
+// mode's (harness.Completion).
+func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt, session, tools string) (*engine.LaunchPlan, error) {
 	h, m, e := r.Harness, r.Model, r.Effort
 	if mode != "interactive" && mode != "print" {
 		return nil, &UsageError{"--mode must be interactive or print"}
@@ -142,6 +145,16 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	}
 	if passNote != "" {
 		modeNote = passNote
+	}
+	if tools != "" {
+		if ran != "answer" {
+			return planError("a call with tools runs in answer mode")
+		}
+		f := man.CompletionFlags(tools)
+		if f == nil {
+			return planError(h + " can't take a caller's tools")
+		}
+		modeFlags, modeNote = f, ""
 	}
 	if ran == "answer" && man.Modes.AnswerOnly != "" {
 		if err := c.answerVersionOK(ctx, h, man.Modes.AnswerOnly); err != nil {

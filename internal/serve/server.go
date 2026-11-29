@@ -232,9 +232,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 		w.Header().Set("X-AFK-Ignored", strings.Join(req.Ignored, ", "))
 	}
 	id := newID()
-	c := Call{Key: k, Model: req.Model, Effort: req.Effort, Prompt: text}
+	c := Call{Key: k, Model: req.Model, Effort: req.Effort, Prompt: text, Tools: req.Tools}
 	if !req.Stream {
 		o := s.Backend.Run(r.Context(), c)
+		o = oneCall(req, o)
 		if !o.OK {
 			routeHeaders(w, o)
 			a.fail(w, o)
@@ -294,6 +295,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 			st.ping()
 		case o := <-result:
 			wg.Wait()
+			o = oneCall(req, o)
 			// Whatever text was still on its way comes first.
 			for more := true; more; {
 				select {
@@ -434,4 +436,14 @@ func (s *sse) event(name string, v any) {
 func (s *sse) raw(line string) {
 	_, _ = io.WriteString(s.w, line+"\n\n")
 	_ = s.rc.Flush()
+}
+
+// oneCall keeps the first of the model's calls for a caller that takes
+// one at a time. The model made the others in the same breath, so it will
+// make them again once it has the first one's result.
+func oneCall(req *request, o Outcome) Outcome {
+	if req.OneCall && len(o.ToolCalls) > 1 {
+		o.ToolCalls = o.ToolCalls[:1]
+	}
+	return o
 }

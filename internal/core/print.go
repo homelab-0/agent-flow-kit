@@ -40,6 +40,10 @@ type PrintRequest struct {
 	// Stop, when it returns true after a failed attempt, keeps the run
 	// from trying another route (see oneshot.Deps.Stop).
 	Stop func() bool
+	// Answered, when it returns true for a run that was stopped, says the
+	// stop was the answer: the model called a caller's tool, which ends
+	// the turn (afk serve). The run then counts as finished, not stopped.
+	Answered func() bool
 	// Events, when set, is given what happens in the turn as it happens:
 	// the answer's text, tool calls, file changes (package session). A
 	// CLI whose manifest names no stream format reports nothing here; its
@@ -285,6 +289,12 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
 	res.Continued = req.Continue != nil && ran
 	res.Launched = ran
+	if res.Interrupted && req.Answered != nil && req.Answered() {
+		res.OK, res.Interrupted, res.Exit, res.Error = true, false, 0, ""
+		if res.Route.Harness == "" {
+			res.Route = cur
+		}
+	}
 	// Every prompt that got a route ends with run.end, a route that
 	// couldn't be started too: hooks that saw route.chosen hear how it went.
 	last := res.Route
@@ -388,7 +398,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	if req.Continue != nil {
 		sess = req.Continue.Session
 	}
-	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess)
+	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess, req.Flags.Tools)
 	if err != nil {
 		reason := err.Error()
 		var pe *engine.PlanError

@@ -801,6 +801,21 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		}
 		installed = left
 	}
+	if f.Tools != "" {
+		var left []string
+		for _, h := range installed {
+			if m, ok := harness.ManifestFor(h); ok && m.CompletionFlags("x") != nil {
+				left = append(left, h)
+			}
+		}
+		if f.Harness != "" && !contains(left, f.Harness) {
+			return nil, &UsageError{f.Harness + " can't take a caller's tools yet: AFK knows how to offer them to " + strings.Join(ToolCLIs(), ", ") + " only"}
+		}
+		if len(left) == 0 {
+			return nil, &NotInstalledError{"none of the CLIs installed can take a caller's tools (" + strings.Join(ToolCLIs(), ", ") + " can)"}
+		}
+		installed = left
+	}
 	pinH, pinM := f.Harness, f.Model
 	if pinH != "" && !contains(installed, pinH) {
 		return nil, &NotInstalledError{fmt.Sprintf("%s is not installed here (found: %s)", pinH, strings.Join(installed, ","))}
@@ -1452,4 +1467,16 @@ func (c *Core) Router(ctx context.Context, repo string) (*router.Router, Setting
 		return nil, Settings{}, err
 	}
 	return st.r, st.settings, nil
+}
+
+// ToolCLIs are the CLIs afk serve can offer a caller's tools to: those
+// whose manifest says how (a completion block).
+func ToolCLIs() []string {
+	var out []string
+	for _, h := range Routable {
+		if m, ok := harness.ManifestFor(h); ok && m.CompletionFlags("x") != nil {
+			out = append(out, h)
+		}
+	}
+	return out
 }

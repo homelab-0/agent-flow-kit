@@ -41,10 +41,12 @@ type Manifest struct {
 	Auth      Auth      `toml:"auth"`
 	ModelList ModelList `toml:"model_list"`
 	Stream    Stream    `toml:"stream"`
-	Session   Session   `toml:"session"`
-	Modes     Modes     `toml:"modes"`
-	Skills    Skills    `toml:"skills"`
-	MCP       MCP       `toml:"mcp"`
+	// Completion is how afk serve offers a caller's own tools to the CLI.
+	Completion Completion `toml:"completion"`
+	Session    Session    `toml:"session"`
+	Modes      Modes      `toml:"modes"`
+	Skills     Skills     `toml:"skills"`
+	MCP        MCP        `toml:"mcp"`
 	// Instructions is which files in a repository the harness reads as
 	// the project's instructions.
 	Instructions Instructions `toml:"instructions"`
@@ -281,6 +283,36 @@ type ModelList struct {
 // Stream is how a one-shot run reports its answer while it is still being
 // written, for afk serve's streamed answers. A harness with no format is
 // answered in one piece when the run ends.
+// Completion is how a one-shot run takes a caller's tools, for afk
+// serve's tool calls: the CLI's own tools are switched off and the
+// caller's are offered through an MCP server AFK starts for the call. A
+// CLI without it answers text only, and a call with tools is refused.
+type Completion struct {
+	// Flags replace the permission mode's flags for such a run.
+	// {mcp_config} is the path of the MCP config file AFK writes, in the
+	// CLI's own format (Format).
+	Flags []string `toml:"flags"`
+	// Format is the MCP config file's format: claude-json is
+	// {"mcpServers": {name: {command, args}}}.
+	Format string `toml:"format"`
+	// Checked is the version the flags were read from or run on.
+	Checked string `toml:"checked"`
+}
+
+// CompletionFlags are the flags for a run offered the tools in the MCP
+// config file at path, or nil when the CLI can't take them.
+func (m Manifest) CompletionFlags(path string) []string {
+	// claude-json is the one format AFK writes.
+	if len(m.Completion.Flags) == 0 || m.Completion.Format != "claude-json" {
+		return nil
+	}
+	out := make([]string, len(m.Completion.Flags))
+	for i, f := range m.Completion.Flags {
+		out[i] = strings.ReplaceAll(f, "{mcp_config}", path)
+	}
+	return out
+}
+
 type Stream struct {
 	// Flags are added to a one-shot run that someone is listening to.
 	Flags []string `toml:"flags"`
