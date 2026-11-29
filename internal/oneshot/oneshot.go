@@ -17,6 +17,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/failsig"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // MaxAttempts is how many routes one run tries.
@@ -530,14 +531,10 @@ func SessionID(stdout []byte) string {
 			continue
 		}
 		for _, k := range sessionKeys {
-			if id, ok := m[k].(string); ok && sessionIDRE.MatchString(id) {
+			if id, ok := m[k].(string); ok && session.ValidID(id) {
 				return id
 			}
 		}
 	}
 	return ""
 }
-
-// sessionIDRE is what a session id may look like: it is passed to the CLI
-// as an argument later, so nothing that could read as an option or a path.
-var sessionIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{3,127}$`)

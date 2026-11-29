@@ -33,6 +33,7 @@ var cfgKnown = map[string]cfgMeta{
 	"alerts.unused":              {"Alerts", "Unused at reset", "Tell you when a window is about to reset with at least this share projected unused, so you can spend it. 0 or off turns it off."},
 	"alerts.unused_within":       {"Alerts", "How close to the reset", "How long before a reset the unused alert may be raised, such as 6h, 90m or 1d. The status line also shows the time to a reset this close."},
 	"alerts.desktop":             {"Alerts", "Desktop notifications", "Also send each alert as a desktop notification (notify-send on Linux, osascript on macOS). A status bar or a timer running afk pools check delivers them while AFK is closed."},
+	"session.follow":             {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},
 	"permissions.default":        {"Permissions", "Default mode", "What a CLI may do without asking: read-only, ask, edits or auto. /mode changes it for one session; yolo is always a deliberate y y on the route card."},
 	"trust.repos":                {"Permissions", "Trusted folders", "Folders where yolo may run. Separate them with commas."},
 	"gateway":                    {"Gateways", "In use", "The gateway AFK routes gateway models through: the default one, or the only one."},

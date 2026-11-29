@@ -20,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // PrintRequest is one afk -p run.
@@ -37,6 +38,30 @@ type PrintRequest struct {
 	// Stop, when it returns true after a failed attempt, keeps the run
 	// from trying another route (see oneshot.Deps.Stop).
 	Stop func() bool
+	// Events, when set, is given what happens in the turn as it happens:
+	// the answer's text, tool calls, file changes (package session). A
+	// CLI whose manifest names no stream format reports nothing here; its
+	// answer still comes when the run ends.
+	Events func(r engine.Route, ev session.Event)
+	// Continue, when set, makes the run a follow-up in a conversation:
+	// it goes to the conversation's CLI and carries on its session. A
+	// follow-up is never moved to another route, since the conversation
+	// is not there.
+	Continue *Conversation
+}
+
+// Conversation is a conversation AFK is holding with one CLI: the route
+// it is on and the CLI's own id for its session.
+type Conversation struct {
+	Route   engine.Route
+	Session string
+}
+
+// CanContinue reports whether a follow-up can go to a CLI: its manifest
+// says how a one-shot run carries on a session.
+func CanContinue(harnessName string) bool {
+	man, ok := harness.ManifestFor(harnessName)
+	return ok && len(man.Session.Continue) > 0
 }
 
 // Headless runs a command with no terminal and returns what it printed.
@@ -50,6 +75,21 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if req.Prompt == "" {
 		return oneshot.Result{}, &UsageError{"-p needs a prompt"}
 	}
+	if cv := req.Continue; cv != nil {
+		if cv.Route.Harness == "" || !session.ValidID(cv.Session) {
+			return oneshot.Result{}, &UsageError{"a follow-up needs a conversation to carry on"}
+		}
+		if !CanContinue(cv.Route.Harness) {
+			return oneshot.Result{}, &UsageError{cv.Route.Harness + " can't carry on a conversation from a one-shot run"}
+		}
+		// The conversation's CLI, and its model unless another is pinned.
+		// The decision still runs, so the mode, the rules and what is
+		// installed are checked as for any run.
+		req.Flags.Harness = cv.Route.Harness
+		if req.Flags.Model == "" {
+			req.Flags.Model = cv.Route.Model
+		}
+	}
 	d, err := c.decide(ctx, req.Flags, req.Prompt)
 	if err != nil {
 		return oneshot.Result{}, err
@@ -57,6 +97,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	first, err := toEngineRoute(d.choice)
 	if err != nil {
 		return oneshot.Result{}, err
+	}
+	if cv := req.Continue; cv != nil && first.Harness == cv.Route.Harness && first.Model == cv.Route.Model {
+		// The route as it was first chosen: its pool, and how it is
+		// launched (a gateway or local route stays one).
+		first = cv.Route
+		if req.Flags.Effort != "" {
+			first = first.WithEffort(req.Flags.Effort)
+		}
 	}
 	signals := router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.SignalsPath()
 	deps := oneshot.Deps{
@@ -97,7 +145,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if snap := gitstat.Take(c.cwd()); snap.OK() {
 		deps.Changed = func() *int { return snap.Since().Files }
 	}
-	pinned := req.Flags.Harness != "" || req.Flags.Model != ""
+	pinned := req.Flags.Harness != "" || req.Flags.Model != "" || req.Continue != nil
 	// The pinned route's JSON keeps entitlement_pool null; its failures
 	// are still recorded against the pool that serves it.
 	firstPool := ""
@@ -122,12 +170,16 @@ func toEngineRoute(v any) (engine.Route, error) {
 // runHeadless plans one print-mode launch and runs it with stdin closed.
 func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest) oneshot.Output {
 	pass := req.Pass
-	if req.Line != nil {
+	if req.Line != nil || req.Events != nil {
 		if man, ok := harness.ManifestFor(r.Harness); ok && len(man.Stream.Flags) > 0 {
 			pass = append(append([]string{}, pass...), man.Stream.Flags...)
 		}
 	}
-	plan, err := c.LaunchPlan(ctx, r, "print", mode, pass, req.Prompt)
+	sess := ""
+	if req.Continue != nil {
+		sess = req.Continue.Session
+	}
+	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess)
 	if err != nil {
 		reason := err.Error()
 		var pe *engine.PlanError
@@ -156,8 +208,25 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	}
 	launch.PrepareDirs(plan.EnvSet)
 	var line func([]byte)
+	if req.Events != nil {
+		format := ""
+		if man, ok := harness.ManifestFor(r.Harness); ok {
+			format = man.Stream.Format
+		}
+		dec := session.NewDecoder(format)
+		line = func(b []byte) {
+			if req.Line != nil {
+				req.Line(r, b)
+			}
+			for _, ev := range dec.Line(b) {
+				req.Events(r, ev)
+			}
+		}
+	}
 	if req.Line != nil {
-		line = func(b []byte) { req.Line(r, b) }
+		if line == nil {
+			line = func(b []byte) { req.Line(r, b) }
+		}
 		if man, ok := harness.ManifestFor(r.Harness); ok {
 			keys := make([]string, 0, len(man.Stream.Env))
 			for k := range man.Stream.Env {

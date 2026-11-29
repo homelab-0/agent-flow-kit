@@ -765,6 +765,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("alerts.unused_within", config.FormatSpan(al.UnusedWithin))
 	v.Edit["alerts.unused_within"] = tui.ConfigEdit{Value: config.FormatSpan(al.UnusedWithin), Hint: "how close to the reset, such as 6h, 90m or 1d"}
 	add("alerts.desktop", yes[al.Desktop])
+	add("session.follow", yes[st.SessionFollow])
+	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("permissions.default", st.Mode)
 	gw := "none"
 	if st.GatewayURL != "" {

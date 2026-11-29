@@ -51,6 +51,20 @@ func planError(msg string) (*engine.LaunchPlan, error) {
 // it, the next stricter mode it can do is used and the plan says so; a CLI
 // that can do nothing as strict is refused.
 func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt string) (*engine.LaunchPlan, error) {
+	return c.launchPlan(ctx, r, mode, perm, pass, prompt, "")
+}
+
+// ContinuePlan is the print plan for a follow-up: the same run as
+// LaunchPlan's, carrying on the CLI's own session id instead of starting
+// a new one. A CLI whose manifest has no session.continue is refused.
+func (c *Core) ContinuePlan(ctx context.Context, r engine.Route, perm string, pass []string, prompt, session string) (*engine.LaunchPlan, error) {
+	if session == "" {
+		return nil, &UsageError{"a follow-up needs the session to carry on"}
+	}
+	return c.launchPlan(ctx, r, "print", perm, pass, prompt, session)
+}
+
+func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm string, pass []string, prompt, session string) (*engine.LaunchPlan, error) {
 	h, m, e := r.Harness, r.Model, r.Effort
 	if mode != "interactive" && mode != "print" {
 		return nil, &UsageError{"--mode must be interactive or print"}
@@ -79,6 +93,12 @@ func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm
 	man, ok := harness.ManifestFor(h)
 	if !ok {
 		return planError("no launch for " + h + " here (is it installed?)")
+	}
+	var cont []string
+	if session != "" {
+		if cont = man.ContinueArgv(session); cont == nil {
+			return planError(h + " can't carry on a conversation from a one-shot run")
+		}
 	}
 	// The CLI's own skip-permissions flag given through --pass is yolo,
 	// so it gets the same trust check, and the plan says yolo.
@@ -147,7 +167,7 @@ func (c *Core) LaunchPlan(ctx context.Context, r engine.Route, mode string, perm
 		cxout = f.Name()
 		f.Close()
 	}
-	argv := c.launchArgv(h, m, e, mode, modeFlags, prompt, cxout, pass)
+	argv := c.launchArgv(h, m, e, mode, modeFlags, prompt, cxout, pass, cont)
 	if argv == nil {
 		if cxout != "" {
 			os.Remove(cxout)
@@ -359,7 +379,11 @@ func redactedURL(s string) string {
 // launchArgv is the command for a route. In print mode each CLI writes
 // JSON, so errors reported with exit 0 are still seen. Arguments passed
 // through go before the prompt, so a CLI never reads them as prompt text.
-func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, prompt, cxout string, pass []string) []string {
+// cont, for a print run only, is what the CLI's manifest adds to carry on
+// a session (session.continue). It goes after everything passed through
+// and before the prompt, so a manifest (or an override of one) can give
+// any CLI a continue command.
+func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, prompt, cxout string, pass []string, cont []string) []string {
 	a, ok := harness.Lookup(h)
 	if !ok {
 		return nil
@@ -390,6 +414,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 			add("-p", "--output-format", "stream-json", "--verbose")
 		}
 		add(pass...)
+		add(cont...)
 		if prompt != "" {
 			add("--", prompt)
 		}
@@ -405,6 +430,8 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 		}
 		add(modeFlags...)
 		add(pass...)
+		// codex exec resume <id>: the run's own flags come first.
+		add(cont...)
 		if prompt != "" {
 			add("--", prompt)
 		}
@@ -416,6 +443,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 			}
 			add(modeFlags...)
 			add(pass...)
+			add(cont...)
 			add("--", prompt)
 		} else {
 			if model != "" {
@@ -438,6 +466,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 		if print {
 			add("--output-format", "json")
 			add(pass...)
+			add(cont...)
 			add("--single=" + prompt)
 		} else {
 			add(pass...)
@@ -461,6 +490,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 		if print {
 			add("--output-format", "json")
 			add(pass...)
+			add(cont...)
 			add("-p", prompt)
 		} else {
 			add(pass...)
@@ -481,6 +511,7 @@ func (c *Core) launchArgv(h, model, effort, mode string, modeFlags []string, pro
 			add("-p", "--mode", "json")
 		}
 		add(pass...)
+		add(cont...)
 		if prompt != "" {
 			add("--", prompt)
 		}
