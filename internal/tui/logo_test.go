@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"image/png"
 	"io"
 	"strings"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/exp/teatest/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
@@ -185,7 +188,7 @@ func TestSetupLogos(t *testing.T) {
 
 func TestPixelMarks(t *testing.T) {
 	m := pixelMarks()
-	for _, n := range []string{"claude", "codex", "copilot", "vllm"} {
+	for _, n := range []string{"claude", "codex", "copilot-light", "copilot-dark", "vllm"} {
 		if _, ok := m[n]; !ok {
 			t.Errorf("no pixel mark for %s", n)
 		}
@@ -240,5 +243,41 @@ func TestQuadCell(t *testing.T) {
 		if got.ch != c.ch || (got.bg != nil) != c.bg {
 			t.Errorf("%v: %q bg=%v, want %q bg=%v", c.q, got.ch, got.bg != nil, c.ch, c.bg)
 		}
+	}
+}
+
+// The copilot CLI is GitHub's. Its row shows the GitHub Copilot mark, one
+// colour like the other line marks, light on a dark terminal and dark on a
+// light one. Microsoft Copilot's ribbon has several colours.
+func TestTheCopilotMarkIsGitHubs(t *testing.T) {
+	for dark, name := range map[bool]string{true: "copilot-light", false: "copilot-dark"} {
+		if got := NewTheme(dark).logoName(engine.Route{Harness: "copilot"}); got != name {
+			t.Errorf("dark %v: the logo is %q, want %q", dark, got, name)
+		}
+		b, err := logoFS.ReadFile("logos/" + name + ".png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := img.Bounds(); r.Dx() != 64 || r.Dy() != 64 {
+			t.Errorf("%s is %dx%d", name, r.Dx(), r.Dy())
+		}
+		colours := map[[3]uint32]int{}
+		for y := 0; y < 64; y++ {
+			for x := 0; x < 64; x++ {
+				if r, g, bl, a := img.At(x, y).RGBA(); a == 0xffff {
+					colours[[3]uint32{r >> 8, g >> 8, bl >> 8}]++
+				}
+			}
+		}
+		if len(colours) != 1 {
+			t.Errorf("%s has %d colours where it is opaque; a line mark has one", name, len(colours))
+		}
+	}
+	if _, err := logoFS.ReadFile("logos/copilot.png"); err == nil {
+		t.Error("the old copilot.png is still embedded")
 	}
 }

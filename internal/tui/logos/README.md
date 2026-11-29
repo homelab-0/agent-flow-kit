@@ -4,10 +4,11 @@ The 64×64 PNGs drawn in the route rows, the gateway row and the local engine ro
 
 Single-colour marks have a light copy (`-light`, for dark terminals) and a dark copy (`-dark`).
 
-- Agent CLIs: `claude`, `codex`, `grok-*`, `ollama-*`, `opencode-*`, `pi-*`, `cursor-*`, `kimi-*`, `vllm`, `copilot`, `agy`, `devin`, `kiro`, `qwen` and `gemini` (the Gemini CLI mark) are rendered from [lobe-icons](https://github.com/lobehub/lobe-icons) v1.106.0 (MIT).
+- Agent CLIs: `claude`, `codex`, `grok-*`, `ollama-*`, `opencode-*`, `pi-*`, `cursor-*`, `kimi-*`, `vllm`, `agy`, `devin`, `kiro`, `qwen` and `gemini` (the Gemini CLI mark) are rendered from [lobe-icons](https://github.com/lobehub/lobe-icons) v1.106.0 (MIT).
 - Gateways and engines from lobe-icons v1.106.0 (MIT): `openrouter-*`, `cloudflare`, `vercel-*`, `openai-*`, `anthropic-*`, `lmstudio-*` and `tgi` (the Hugging Face mark).
 - `xinference` is from lobe-icons v1.106.0 (MIT).
 - From [Simple Icons](https://github.com/simple-icons/simple-icons) 15.0.0 (CC0): `kong-*`, `envoy` (Envoy Proxy) and `docker` (Docker Model Runner), in their brand colours.
+- Also from Simple Icons 15.0.0 (CC0): `copilot-*`, the GitHub Copilot mark (`githubcopilot`), in the two colours of the other single-colour marks. The `copilot` CLI is GitHub's, so its row does not show Microsoft Copilot's ribbon.
 - From [selfh.st/icons](https://github.com/selfhst/icons) (CC BY 4.0): `litellm` and `llamacpp-*`.
 - From [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0): `localai`.
 - From the projects' own repositories: `sglang` (sgl-project/sglang `assets/logo.png`) and `mlx-*` (ml-explore/mlx `docs/src/_static/mlx_logo*.png`), trimmed and given a transparent background.
