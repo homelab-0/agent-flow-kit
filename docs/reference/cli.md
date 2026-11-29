@@ -38,6 +38,8 @@ afk worktrees [--json]             runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
 afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
+afk bg [options] prompt            send a task to the background
+afk bg list|show|stop|remove       the background runs
 afk --help
 ```
 
@@ -167,6 +169,10 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 | `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |
 | `afk runs apply <run> [--discard]` | bring them into the checkout the run started from, as uncommitted changes. All or nothing: when a file doesn't apply, nothing is written and the error names it. `--discard` then removes the worktree and its branch |
 | `afk runs discard <run>` | remove the run's worktree and its `afk/<run>` branch |
+
+## `afk bg`
+
+`afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. See [background runs](../guides/background.md).
 
 ## `afk race`
 

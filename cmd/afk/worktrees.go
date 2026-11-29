@@ -146,6 +146,10 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk runs %s: needs one run id (afk worktrees lists them)\n", sub)
 		return 2
 	}
+	if st, busy := bgBusy(ids[0]); busy {
+		fmt.Fprintf(stderr, "afk runs %s: %s is still %s in the background; afk bg stop %s first\n", sub, ids[0], st, ids[0])
+		return 1
+	}
 	root := worktreeRoot()
 	t, err := worktree.Load(root, ids[0])
 	if err != nil {

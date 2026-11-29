@@ -104,6 +104,8 @@ func run(argv []string) int {
 			return runsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "race":
 			return raceCmd(argv[1:], os.Stdin, os.Stdout, os.Stderr)
+		case "bg":
+			return bgCmd(argv[1:], os.Stdout, os.Stderr)
 		case "version", "--version":
 			return versionCmd(argv[1:], os.Stdout, os.Stderr)
 		}
