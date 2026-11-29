@@ -144,6 +144,10 @@ var markRE = regexp.MustCompile(`^<!-- afk:instructions (pointer to|copy of|note
 // carried a hash.
 const oldPointerMark = markPrefix + "pointer to " + Source + ". AFK wrote this file (afk instructions sync). Edit " + Source + ", not this file. -->"
 
+// oldPointers are the two lines those pointers held, one of them each.
+// Anything else under that first line is someone's own text.
+var oldPointers = []string{"@" + Source, "@[" + Source + "](" + Source + ")"}
+
 func marked(what, tail, body string) string {
 	return markPrefix + what + " " + Source + " sha256:" + hash([]byte(body)) + ". " + tail + " -->\n" + body
 }
@@ -219,6 +223,63 @@ func (k kind) carries(include, rel string) bool {
 	return k.same || k.current || (include != "" && includes(k.body, include, rel))
 }
 
+// fences follows a Markdown text line by line and says which lines are
+// inside a fenced code block. A block opens with three or more backticks
+// or tildes and closes only with the same character, at least as many of
+// them, and nothing after. Backticks with a backtick later on the line are
+// a code span, not a fence.
+type fences struct {
+	char byte // the character of the open fence, 0 outside one
+	n    int  // how many of them opened it
+}
+
+// in reports whether the line is part of a fenced block (its opening and
+// closing lines count). A fence may be indented, as it is in a list.
+func (f *fences) in(line string) bool {
+	t := strings.TrimSpace(line)
+	n := 0
+	for n < len(t) && (t[0] == '`' || t[0] == '~') && t[n] == t[0] {
+		n++
+	}
+	if f.char == 0 {
+		if n >= 3 && !(t[0] == '`' && strings.Contains(t[n:], "`")) {
+			f.char, f.n = t[0], n
+			return true
+		}
+		return false
+	}
+	if n >= f.n && t[0] == f.char && t[n:] == "" {
+		f.char, f.n = 0, 0
+	}
+	return true
+}
+
+// uncommented is a line without what is inside an HTML comment. open says
+// a comment was open when the line began, and is returned for the next
+// line. AFK can't tell that a CLI follows an include someone commented
+// out, so it takes it that the CLI doesn't.
+func uncommented(line string, open bool) (string, bool) {
+	var b strings.Builder
+	for {
+		if open {
+			i := strings.Index(line, "-->")
+			if i < 0 {
+				return b.String(), true
+			}
+			line, open = line[i+3:], false
+			// What stood on either side of the comment doesn't run together.
+			b.WriteByte(' ')
+		}
+		i := strings.Index(line, "<!--")
+		if i < 0 {
+			b.WriteString(line)
+			return b.String(), false
+		}
+		b.WriteString(line[:i])
+		line, open = line[i+4:], true
+	}
+}
+
 // includes reports whether the text of the file at rel pulls in the
 // source with this include form. A line inside a code fence is an
 // example, not an include.
@@ -228,14 +289,14 @@ func includes(text, include, rel string) bool {
 	}
 	p := sourcePath(rel)
 	wants := []string{includeWith(include, p), includeWith(include, "./"+p)}
-	fenced := false
+	var f fences
+	commented := false
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
+		if !commented && f.in(line) {
 			continue
 		}
-		if fenced {
+		if line, commented = uncommented(line, commented); line == "" {
 			continue
 		}
 		for _, w := range wants {
@@ -261,6 +322,7 @@ func includes(text, include, rel string) bool {
 // classify reads one file's text. src is the source's text (nil when
 // there is none).
 func classify(text string, src []byte) kind {
+	raw := text
 	text = lf(text)
 	if !strings.HasPrefix(text, markPrefix) {
 		if src != nil && text == lf(string(src)) {
@@ -269,17 +331,20 @@ func classify(text string, src []byte) kind {
 		return kind{by: "you", body: text}
 	}
 	first, body, _ := strings.Cut(text, "\n")
-	if first == oldPointerMark && !strings.Contains(strings.TrimRight(body, "\n"), "\n") && strings.HasSuffix(strings.TrimSpace(body), Source+")") || first == oldPointerMark && strings.TrimSpace(body) == "@"+Source {
+	if first == oldPointerMark && contains(oldPointers, strings.TrimRight(body, "\n")) {
 		return kind{by: "afk", what: whatPointer, body: body}
 	}
 	m := markRE.FindStringSubmatch(first)
-	if m == nil || hash([]byte(body)) != m[2] {
+	// A copy made before the hash was taken with "\n" line ends carries the
+	// hash of its bytes.
+	_, rawBody, _ := strings.Cut(raw, "\n")
+	if m == nil || (hash([]byte(body)) != m[2] && rawHash([]byte(rawBody)) != m[2]) {
 		// One of AFK's that was changed since: its editor's now.
 		return kind{by: "afk, edited", body: body}
 	}
 	k := kind{by: "afk", what: m[1], body: body}
 	if k.what == whatCopy {
-		k.current = src != nil && hash(src) == m[2]
+		k.current = src != nil && (hash(src) == m[2] || rawHash(src) == m[2])
 		k.stale = !k.current
 	}
 	return k
@@ -348,20 +413,67 @@ func Personal(name string) bool {
 	return strings.Contains(l, ".local.") || strings.Contains(l, ".override.")
 }
 
-// present is the files at root, among names, that exist, each once (two
-// spellings of one file on a file system that ignores case count once; a
-// symlink to another of them is a file of its own).
-func present(root string, names []string) []string {
+// tree is a project's files: the ones on disk and, over them, the text a
+// plan would leave (none for the project as it is). Scan and Plan read
+// through it, so AFK can say what else a plan leads to before anything is
+// written.
+type tree struct {
+	root string
+	over map[string]string
+}
+
+func (t tree) path(rel string) string { return filepath.Join(t.root, filepath.FromSlash(rel)) }
+
+// read is the text of the file at rel.
+func (t tree) read(rel string) (string, bool) {
+	if s, ok := t.over[rel]; ok {
+		return s, true
+	}
+	b, err := readRegular(t.path(rel))
+	return string(b), err == nil
+}
+
+// exists reports whether anything is at rel: a file, a link, a folder.
+func (t tree) exists(rel string) bool {
+	if _, ok := t.over[rel]; ok {
+		return true
+	}
+	_, err := os.Lstat(t.path(rel))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// source is the source's text (nil, nil when the project has none).
+func (t tree) source() ([]byte, error) {
+	if s, ok := t.over[Source]; ok {
+		return []byte(s), nil
+	}
+	return readSource(t.root)
+}
+
+// changeable reports whether the file at rel is one AFK changes when it
+// is asked to: a file in the project, not a link to one.
+func (t tree) changeable(rel string) bool {
+	p, err := inProject(t.root, rel)
+	return err == nil && !isLink(p)
+}
+
+// present is the files, among names, that exist, each once (two spellings
+// of one file on a file system that ignores case count once; a symlink to
+// another of them is a file of its own).
+func (t tree) present(names []string) []string {
 	var out []string
 	var infos []os.FileInfo
 	for _, n := range names {
-		fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(n)))
+		fi, err := os.Stat(t.path(n))
 		if err != nil || !fi.Mode().IsRegular() {
-			continue
+			if _, ok := t.over[n]; !ok {
+				continue
+			}
+			fi = nil
 		}
 		dup := false
 		for i, o := range infos {
-			dup = dup || (strings.EqualFold(out[i], n) && os.SameFile(o, fi))
+			dup = dup || out[i] == n || (fi != nil && o != nil && strings.EqualFold(out[i], n) && os.SameFile(o, fi))
 		}
 		if !dup {
 			out, infos = append(out, n), append(infos, fi)
@@ -370,8 +482,8 @@ func present(root string, names []string) []string {
 	return out
 }
 
-// reads is the files at root this install reads.
-func (r Reader) reads(root string) []string {
+// reads is the files in the project this install reads.
+func (r Reader) reads(t tree) []string {
 	var out []string
 	for _, g := range r.Groups {
 		var names []string
@@ -380,13 +492,13 @@ func (r Reader) reads(root string) []string {
 				names = append(names, n)
 			}
 		}
-		got := present(root, names)
+		got := t.present(names)
 		out = append(out, got...)
 		if len(got) > 0 && r.Pick == "first" {
 			break
 		}
 	}
-	return present(root, out)
+	return t.present(out)
 }
 
 // readRegular reads a file that is a regular file of at most MaxFile
@@ -423,11 +535,6 @@ func readRegular(p string) ([]byte, error) {
 	return b, nil
 }
 
-func readFile(root, rel string) (string, bool) {
-	b, err := readRegular(filepath.Join(root, filepath.FromSlash(rel)))
-	return string(b), err == nil
-}
-
 // readSource is the source's text (nil, nil when the project has none).
 func readSource(root string) ([]byte, error) {
 	b, err := readRegular(filepath.Join(root, Source))
@@ -444,10 +551,13 @@ func readSource(root string) ([]byte, error) {
 }
 
 // Scan works out each reader's state for the project at root.
-func Scan(root string, readers []Reader) Status {
+func Scan(root string, readers []Reader) Status { return scan(tree{root: root}, readers) }
+
+func scan(t tree, readers []Reader) Status {
+	root := t.root
 	st := Status{Root: root, Files: []File{}, Rows: []Row{}}
 	// A source AFK can't read (too large, not a file) is no source.
-	src, _ := readSource(root)
+	src, _ := t.source()
 	if src != nil {
 		st.Source = Source
 	}
@@ -462,14 +572,14 @@ func Scan(root string, readers []Reader) Status {
 		}
 	}
 	kinds := map[string]kind{}
-	for _, n := range present(root, all) {
+	for _, n := range t.present(all) {
 		if n == Source {
 			if src != nil {
 				st.Files = append(st.Files, File{Path: n, By: "you"})
 			}
 			continue
 		}
-		text, ok := readFile(root, n)
+		text, ok := t.read(n)
 		if !ok {
 			continue
 		}
@@ -483,13 +593,17 @@ func Scan(root string, readers []Reader) Status {
 	}
 	sort.SliceStable(st.Files, func(i, j int) bool { return st.Files[i].Path == Source && st.Files[j].Path != Source })
 	// What a project without a source still has: files someone wrote, and
-	// among them the ones that could be shared.
-	var own, share []string
+	// among them the ones meant for everyone. Of those, AFK can make a
+	// source from the ones that are files and not links.
+	var own, shared, share []string
 	for _, f := range st.Files {
 		if f.By != "afk" && f.Path != Source {
 			own = append(own, f.Path)
 			if !f.Personal {
-				share = append(share, f.Path)
+				shared = append(shared, f.Path)
+				if t.changeable(f.Path) {
+					share = append(share, f.Path)
+				}
 			}
 		}
 	}
@@ -503,15 +617,19 @@ func Scan(root string, readers []Reader) Status {
 			st.Rows = append(st.Rows, row)
 			continue
 		}
-		if got := r.reads(root); got != nil {
+		if got := r.reads(t); got != nil {
 			row.Reads = got
 		}
 		kindOf := func(n string) kind {
 			if k, ok := kinds[n]; ok {
 				return k
 			}
-			// The same file under another spelling.
-			text, _ := readFile(root, n)
+			// The same file under another spelling, or one AFK can't read:
+			// that one brings nothing to anyone.
+			text, ok := t.read(n)
+			if !ok {
+				return kind{by: "you"}
+			}
 			return classify(text, src)
 		}
 		switch {
@@ -529,19 +647,33 @@ func Scan(root string, readers []Reader) Status {
 			switch {
 			case got != "":
 				row.State, row.Note = OK, "reads "+got
-			case len(share) == 0:
+			case len(shared) == 0:
 				// Only personal files: nothing here is meant for it.
 				row.State, row.Note = None, "this project has only personal instructions ("+strings.Join(own, ", ")+")"
+			case len(share) == 0:
+				// Every one of them is a link: there is none AFK would
+				// make a source from.
+				row.State = Missing
+				row.Note = "reads none of this project's instructions (" + strings.Join(shared, ", ") + "); " + linksNote(shared)
 			default:
 				row.State, row.File, row.Fix = Missing, share[0], FixAdopt
-				row.Note = "reads none of this project's instructions (" + strings.Join(share, ", ") + ")"
+				row.Note = "reads none of this project's instructions (" + strings.Join(shared, ", ") + ")"
 			}
 		default:
-			row.State, row.Note, row.Via, row.File, row.Fix = r.withSource(root, row.Reads, kindOf)
+			row.State, row.Note, row.Via, row.File, row.Fix = r.withSource(t, row.Reads, kindOf)
 		}
 		st.Rows = append(st.Rows, row)
 	}
 	return st
+}
+
+// linksNote says that AFK leaves these files, which are links, as they
+// are.
+func linksNote(names []string) string {
+	if len(names) == 1 {
+		return names[0] + " is a link to another file, and AFK leaves links as they are"
+	}
+	return strings.Join(names, " and ") + " are links to other files, and AFK leaves links as they are"
 }
 
 func contains(list []string, s string) bool {
@@ -554,7 +686,7 @@ func contains(list []string, s string) bool {
 }
 
 // withSource is a reader's state in a project that has the source.
-func (r Reader) withSource(root string, reads []string, kindOf func(string) kind) (state, note, via, file, fix string) {
+func (r Reader) withSource(t tree, reads []string, kindOf func(string) kind) (state, note, via, file, fix string) {
 	for _, n := range reads {
 		if n == Source {
 			return OK, "reads " + Source, "", "", ""
@@ -586,7 +718,7 @@ func (r Reader) withSource(root string, reads []string, kindOf func(string) kind
 	// It reads nothing that carries the source. AFK writes its file when
 	// nothing is there yet; a file or a link someone made is theirs.
 	if r.Writes != "" {
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(r.Writes))); errors.Is(err, os.ErrNotExist) {
+		if !t.exists(r.Writes) {
 			if len(reads) == 0 {
 				return Missing, "doesn't read " + Source + sinceNote(r), "", r.Writes, FixSync
 			}
@@ -603,10 +735,16 @@ func (r Reader) withSource(root string, reads []string, kindOf func(string) kind
 		return Missing, note, "", "", ""
 	}
 	// A personal or override file is left out of the source on purpose:
-	// it is said, and no fix is offered for it.
+	// it is said, and no fix is offered for it. Nor for a link: the fix a
+	// row names is one that runs.
 	hand, fix := "", ""
+	var links []string
 	for _, n := range reads {
 		if Personal(n) {
+			continue
+		}
+		if !t.changeable(n) {
+			links = append(links, n)
 			continue
 		}
 		hand, fix = n, FixAdopt
@@ -615,7 +753,11 @@ func (r Reader) withSource(root string, reads []string, kindOf func(string) kind
 		}
 		break
 	}
-	return Shadowed, "reads " + strings.Join(reads, ", ") + ", which " + map[bool]string{true: "doesn't", false: "don't"}[len(reads) == 1] + " include " + Source, "", hand, fix
+	note = "reads " + strings.Join(reads, ", ") + ", which " + map[bool]string{true: "doesn't", false: "don't"}[len(reads) == 1] + " include " + Source
+	if hand == "" && len(links) > 0 {
+		note += "; " + linksNote(links)
+	}
+	return Shadowed, note, "", hand, fix
 }
 
 // sinceNote says when an old install, or one AFK couldn't ask, is why
@@ -637,8 +779,9 @@ func sinceNote(r Reader) string {
 type Action struct {
 	// Kind is "write" (a new file of AFK's), "refresh" (AFK's own file
 	// brought up to date), "source" (the source created or replaced),
-	// "point" (a hand-written file replaced by a pointer, a copy or a
-	// note, on request) or "link" (an include line added to a
+	// "keep" (the source as it is, when the plan counts on it staying
+	// so), "point" (a hand-written file replaced by a pointer, a copy or
+	// a note, on request) or "link" (an include line added to a
 	// hand-written file).
 	Kind string `json:"kind"`
 	Path string `json:"path"`
@@ -650,6 +793,35 @@ type Action struct {
 	// was is the SHA-256 of what was at Path when the plan was made (""
 	// when nothing was). Apply writes only when that is still so.
 	was string
+}
+
+// Says is the action in a sentence without its full stop, for a plan
+// shown before it is run: "GEMINI.md is written for gemini: a pointer to
+// AGENTS.md".
+func (a Action) Says() string {
+	who := ""
+	if len(a.For) > 0 {
+		who = " for " + strings.Join(a.For, ", ")
+	}
+	switch a.Kind {
+	case "source":
+		return a.Path + " is " + a.Note
+	case "write":
+		return a.Path + " is written" + who + ": " + a.Note
+	case "refresh":
+		return a.Path + " is written again" + who + ": " + a.Note
+	}
+	return a.Path + " " + a.Note
+}
+
+// Wrote is the action in a sentence once it is done ("Would write" before
+// it): "Wrote GEMINI.md for gemini: a pointer to AGENTS.md".
+func (a Action) Wrote(verb string) string {
+	who := ""
+	if len(a.For) > 0 {
+		who = " for " + strings.Join(a.For, ", ")
+	}
+	return verb + " " + a.Path + who + ": " + a.Note
 }
 
 // rawHash is a file's hash byte for byte, for "is it still what I read".
@@ -683,7 +855,8 @@ func (r Reader) needs(rel string) bool {
 	}
 	gr, gs := at(rel), at(Source)
 	switch {
-	case gr < 0:
+	case gr < 0 || !r.readsName(rel):
+		// It doesn't read rel at all, or this install is too old to.
 		return false
 	case gs < 0 || !r.readsName(Source):
 		return true
@@ -724,7 +897,7 @@ func fileFor(rel string, readers []Reader, src []byte) (content, note string, wh
 	}
 	switch {
 	case !any:
-		return noteOf(), "a note that its text is in " + Source, nil
+		return noteOf(), "a one-line note that its text is in " + Source + ", which every CLI AFK knows of that reads this file reads too", nil
 	case copyIt:
 		return copyOf(src), "a copy of " + Source, who
 	}
@@ -735,11 +908,15 @@ func fileFor(rel string, readers []Reader, src []byte) (content, note string, wh
 // project's instructions and whose own file isn't there, and every file
 // of AFK's that is out of date. Files someone wrote are never in it.
 func Plan(root string, readers []Reader) ([]Action, error) {
-	src, err := readSource(root)
+	return planFor(tree{root: root}, readers)
+}
+
+func planFor(t tree, readers []Reader) ([]Action, error) {
+	src, err := t.source()
 	if err != nil || src == nil {
 		return nil, err
 	}
-	st := Scan(root, readers)
+	st := scan(t, readers)
 	byPath := map[string]*Action{}
 	var order []string
 	add := func(rel, kind string) *Action {
@@ -750,7 +927,7 @@ func Plan(root string, readers []Reader) ([]Action, error) {
 		a.content, a.Note, _ = fileFor(rel, readers, src)
 		if kind == "refresh" {
 			a.Note = "AFK's file, brought up to date with " + Source
-			if b, err := readRegular(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			if b, err := readRegular(t.path(rel)); err == nil {
 				a.was = rawHash(b)
 			}
 		}
@@ -804,13 +981,36 @@ func inProject(root, rel string) (string, error) {
 		if err == nil {
 			tail, _ := filepath.Rel(d, dir)
 			realDir := filepath.Join(real, tail)
-			if realDir != realRoot && !strings.HasPrefix(realDir, realRoot+string(filepath.Separator)) {
+			in, rerr := filepath.Rel(realRoot, realDir)
+			if rerr != nil || in == ".." || strings.HasPrefix(in, ".."+string(filepath.Separator)) {
 				return "", fmt.Errorf("%s is reached through a link that leaves this project (%s); AFK writes only inside the project", rel, realDir)
+			}
+			// Every folder on the way that is there must be a folder. A
+			// Windows junction is none: it is not a symlink, so it was not
+			// followed above, and it can lead anywhere.
+			at := realRoot
+			for _, part := range strings.Split(in, string(filepath.Separator)) {
+				if part == "." || part == "" {
+					continue
+				}
+				at = filepath.Join(at, part)
+				fi, lerr := os.Lstat(at)
+				if errors.Is(lerr, os.ErrNotExist) {
+					break
+				}
+				if lerr != nil || !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+					return "", fmt.Errorf("%s: %s is not a plain folder of this project; AFK writes only inside the project", rel, part)
+				}
 			}
 			return filepath.Join(realDir, filepath.Base(p)), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(d) == d {
 			return "", fmt.Errorf("%s: %w", rel, err)
+		}
+		if _, lerr := os.Lstat(d); lerr == nil {
+			// Something is there and leads nowhere: a link whose target
+			// is gone.
+			return "", fmt.Errorf("%s: %s is a link that leads nowhere; AFK leaves links as they are", rel, filepath.Base(d))
 		}
 	}
 }
@@ -954,19 +1154,27 @@ func yours(root, rel string, readers []Reader) (name, p string, text []byte, err
 // source that says something else.
 var ErrDiffers = errors.New("the project already has a different " + Source)
 
-// handWritten is the text of one of AFK's files that was edited since,
-// without what AFK put there: its first line, and the lines that include
-// the source (the text is about to become the source).
+// handWritten is a file's text without the lines that include the source
+// (the text is about to become the source). For one of AFK's files that
+// was edited since, body is what follows its first line.
 func handWritten(body, rel string, readers []Reader) string {
 	var keep []string
+	var f fences
+	dropped := false
 	for _, line := range strings.Split(body, "\n") {
 		own := false
-		for _, r := range readers {
-			own = own || (r.Include != "" && strings.TrimSpace(strings.TrimRight(line, "\r")) == includeLine(r.Include, rel))
+		if !f.in(line) {
+			for _, r := range readers {
+				own = own || (r.Include != "" && strings.TrimSpace(line) == includeLine(r.Include, rel))
+			}
 		}
 		if !own {
 			keep = append(keep, line)
 		}
+		dropped = dropped || own
+	}
+	if !dropped {
+		return body
 	}
 	return strings.TrimLeft(strings.Join(keep, "\n"), "\r\n")
 }
@@ -998,9 +1206,18 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	case "afk":
 		return nil, fmt.Errorf("AFK wrote %s itself; there is nothing in it to adopt", rel)
 	case "afk, edited":
-		b = []byte(handWritten(k.body, rel, readers))
+		b = []byte(strings.TrimLeft(handWritten(k.body, rel, readers), "\r\n"))
 		if strings.TrimSpace(string(b)) == "" {
 			return nil, fmt.Errorf("%s has nothing of yours in it to adopt", rel)
+		}
+	default:
+		// A line that includes the source (afk instructions link put one
+		// there) is not for the source: it would include itself.
+		if own := handWritten(string(b), rel, readers); own != string(b) {
+			if strings.TrimSpace(own) == "" {
+				return nil, fmt.Errorf("%s only includes %s; there is nothing in it to adopt", rel, Source)
+			}
+			b = []byte(own)
 		}
 	}
 	srcPath, err := inProject(root, Source)
@@ -1018,7 +1235,11 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 		}
 		plan = append(plan, Action{Kind: "source", Path: Source, Note: "created from " + rel, content: string(b)})
 	case strings.TrimSpace(lf(string(src))) == strings.TrimSpace(lf(string(b))):
+		// The source already says it. The file is about to lose its text,
+		// so the plan holds the source to what it says now: when it
+		// changes or goes while AFK asks, nothing is written.
 		b = src
+		plan = append(plan, Action{Kind: "keep", Path: Source, Note: "already says the same, and stays as it is", content: string(src), was: rawHash(src)})
 	case !replace:
 		return nil, ErrDiffers
 	default:
@@ -1028,7 +1249,23 @@ func PlanAdopt(root, file string, readers []Reader, replace bool) ([]Action, err
 	var note string
 	a.content, note, a.For = fileFor(name, readers, b)
 	a.Note = "becomes " + strings.Replace(note, "a copy", "AFK's copy", 1)
-	return append(plan, a), nil
+	plan = append(plan, a)
+	// With that done, what would afk instructions sync write? It is part
+	// of the plan, so a yes is a yes to every file that gets written.
+	over := map[string]string{name: a.content}
+	for _, p := range plan {
+		over[p.Path] = p.content
+	}
+	more, err := planFor(tree{root: root, over: over}, readers)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range more {
+		if _, ok := over[m.Path]; !ok {
+			plan = append(plan, m)
+		}
+	}
+	return plan, nil
 }
 
 // PlanLink is what keeping a hand-written file beside the source would
@@ -1110,11 +1347,12 @@ func PlanLink(root, file string, readers []Reader) ([]Action, error) {
 // WrittenByAFK reports whether the file at root is one AFK wrote and
 // nobody changed since.
 func WrittenByAFK(root, rel string) bool {
-	text, ok := readFile(root, rel)
+	t := tree{root: root}
+	text, ok := t.read(rel)
 	if !ok {
 		return false
 	}
-	src, _ := readSource(root)
+	src, _ := t.source()
 	return classify(text, src).by == "afk"
 }
 

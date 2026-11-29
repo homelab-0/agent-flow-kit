@@ -249,3 +249,26 @@ func TestPrintWarnsBeforeTheCLIStarts(t *testing.T) {
 		t.Errorf("events: %q", events)
 	}
 }
+
+// A lookup that was cut short (the panel closed, Ctrl+C) is not kept as
+// "this CLI won't say": the next one asks again.
+func TestACancelledVersionLookupIsNotKept(t *testing.T) {
+	c, _ := instrCore(t, "2.1.332", map[string]string{"AGENTS.md": "# Rules\n"})
+	now := time.Unix(1764158400, 0)
+	c.Now = func() time.Time { return now }
+	old := askVersion
+	askVersion = func(ctx context.Context, _ string) string {
+		if ctx.Err() != nil {
+			return "" // what harness.VersionOf gives for a cancelled context
+		}
+		return "2.1.332"
+	}
+	t.Cleanup(func() { askVersion = old })
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = c.InstructionReaders(gone)
+	now = now.Add(time.Minute)
+	if r, _ := c.Instructions(context.Background(), "").Row("claude"); r.State != "ok" {
+		t.Errorf("a minute after a cancelled lookup: claude is %s (%s)", r.State, r.Note)
+	}
+}

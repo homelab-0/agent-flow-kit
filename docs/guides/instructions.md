@@ -103,6 +103,10 @@ afk instructions link CLAUDE.md
 
 Adds one line at the top of your file that includes `AGENTS.md`, in the form of each CLI that gets `AGENTS.md` only through that file. A CLI that reads `AGENTS.md` itself needs no line. The rest of the file stays as it is, with its own line endings. Use this when `CLAUDE.md` holds things that are only for Claude.
 
+`link` writes that one line and nothing else. When another CLI still needs a file of its own, AFK says so afterwards and `sync` writes it.
+
+An include counts when a CLI would follow it. AFK doesn't count a line inside a fenced code block or inside an HTML comment (`<!-- @AGENTS.md -->`): the first is an example, and AFK can't tell that a CLI follows the second, so it takes it that the CLI doesn't.
+
 ### adopt: make your file the source
 
 ```sh
@@ -113,39 +117,52 @@ The file's text becomes `AGENTS.md`. What is left in the file depends on who rea
 
 - a pointer, for the CLIs that get `AGENTS.md` only through that file
 - a copy, when one of those CLIs can't include a file
-- one line that says where the text went, when every CLI that reads the file reads `AGENTS.md` too. A second copy there would only say everything twice and go out of date.
+- one line that says where the text went, when every CLI AFK knows of that reads the file reads `AGENTS.md` too. A second copy there would only say everything twice and go out of date. A tool AFK doesn't know that reads only that file finds the one line and no rules, so the plan says this before you agree.
+
+With `AGENTS.md` in place, the CLIs that read another name need their file too, so `adopt` also writes what `sync` would write. Those files are part of what it shows you before it asks:
+
+```text
+AGENTS.md is created from CLAUDE.md.
+CLAUDE.md becomes a pointer to AGENTS.md.
+GEMINI.md is written for gemini: a pointer to AGENTS.md.
+Go ahead? [y/N]
+```
+
+A line that includes `AGENTS.md` (the one `link` adds) is left out of the text that becomes `AGENTS.md`, which would otherwise include itself.
 
 Use this for a project that only has a `CLAUDE.md`.
 
 When the project already has an `AGENTS.md` that says something else, `adopt` stops and tells you. `--replace` goes ahead and replaces `AGENTS.md` with the file's text; `link` keeps both. Only the command line takes `--replace`. The Config tab never replaces an `AGENTS.md`.
 
-`link` and `adopt` show what they will change and ask before they do it. `-y` answers yes, and without a terminal they need it. `--dry-run` shows the change and stops.
+`link` and `adopt` show every file they will write and ask before they do it. A yes writes those files and no others. `-y` answers yes, and without a terminal they need it. `--dry-run` shows the change and stops.
 
 ### What link and adopt refuse
 
-- **A file that changed while AFK was asking.** AFK remembers what each file held when it showed you the change. If one of them is different when you say yes, or a file has appeared where there was none, nothing is written. Run the command again and it works from the files as they are.
+- **A file that changed while AFK was asking.** AFK remembers what each file in the plan held when it showed you the change, and that includes `AGENTS.md` when the plan only counts on it staying as it is (your file says the same, and is about to become a pointer to it). If one of them is different or gone when you say yes, or a file has appeared where there was none, nothing is written. Run the command again and it works from the files as they are. AFK checks every file first and then writes them one after another, so a change made in the instant between the check and the write can still slip through.
 - **A personal file.** `CLAUDE.local.md` and `AGENTS.override.md` are kept out of the shared instructions on purpose, so AFK never offers them and refuses them when named.
-- **A link.** A `CLAUDE.md` that is a symlink to a file somewhere else stays a symlink. Change the file it points to, or put a real file in its place.
-- **Anything outside the project.** When a folder in the path is a link that leads out of the repository (a `.claude` linked to your dotfiles, say), AFK writes nothing through it.
+- **A link.** A `CLAUDE.md` that is a symlink to a file somewhere else stays a symlink. Change the file it points to, or put a real file in its place. `afk instructions` names no fix for a CLI whose only file is a link, and says why.
+- **Anything outside the project.** When a folder in the path is a link that leads out of the repository (a `.claude` linked to your dotfiles, say), AFK writes nothing through it. The same goes for a link that leads nowhere and for a Windows junction. The junction check follows how Go reports a junction and hasn't been run on Windows.
 - **A file that isn't small text.** AFK reads regular files of up to 1 MiB as instructions. A larger file, a pipe or a device is not read.
 
 ## What gets committed
 
 A file AFK writes with `sync` is listed in the repository's `.git/info/exclude`, so it stays out of your commits and out of `git status`. Your teammates run `afk instructions sync` themselves, or don't need the file.
 
-To commit AFK's files instead, turn `instructions.commit` on (`afk config set instructions.commit true`, or the Config tab). AFK then lists nothing and takes its earlier entries out.
+To commit AFK's files instead, turn `instructions.commit` on (`afk config set instructions.commit true`, or the Config tab). AFK then lists nothing, and the next `sync`, `link` or `adopt` takes its earlier entries out.
 
-AFK only ever removes its own lines: the ones under its heading in that file. A line with the same name that you put there yourself stays.
+AFK keeps its lines between two comment lines of its own, `# afk: files AFK wrote in this repository …` and `# afk: end`, and only ever removes a line from between them. A line you add anywhere else in the file stays, also when it names the same file. The only names AFK looks for there are the ones it writes files under (`CLAUDE.md` and `GEMINI.md` today), so a line for `CLAUDE.local.md` is never its business.
+
+One case is a guess. AFK 0.5.0 wrote its heading once and added every later line at the end of the file, so in a file from that version AFK can't tell its lines from yours by where they are. There it takes as its own the lines right under its old heading and any later line that is exactly the pattern it is adding or removing. The first change AFK makes puts the two comment lines in, and from then on nothing outside them is touched.
 
 A file you wrote is never listed. That includes the pointer `adopt` leaves in place of your `CLAUDE.md`: it replaced a file of yours, so it is yours to commit.
 
 ## In the TUI
 
-The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows exactly what will change and asks before doing it. If the project's files changed after the row was drawn, the yes does nothing and AFK says so. See [the control panel](control-panel.md#project-instructions).
+The Config tab has a **Project instructions** group for the project AFK is running in: the two settings, one line per installed CLI with its state, and a row for each fix that applies. `↵` on a fix row shows every file that will be written and asks before doing it. The yes is a yes to that question: if the project's files changed since it was asked, also when the tab has loaded again in the meantime, nothing is written and AFK says so. See [the control panel](control-panel.md#project-instructions).
 
 ## What AFK doesn't do
 
 - It doesn't look below the root. A CLI may also read an `AGENTS.md` in a subfolder; that is between you and the CLI.
 - It doesn't read your personal or override files for you. A `CLAUDE.local.md` or an `AGENTS.override.md` is yours alone: AFK tells you when one hides `AGENTS.md` from a CLI and offers no change to it. For Claude Code with only a `CLAUDE.local.md`, `sync` writes a `CLAUDE.md` pointer, which Claude reads alongside your personal file.
 - It doesn't merge two files that disagree. That is a decision about your project's rules, so it is yours.
-- It doesn't run a CLI to find out what it reads. A CLI's version is the only thing AFK asks it (`--version`), at most once a day per install, to know whether an older Claude Code reads `AGENTS.md`.
+- It doesn't run a CLI to find out what it reads. A CLI's version is the only thing AFK asks it (`--version`), to know whether an older Claude Code reads `AGENTS.md`. An answer is kept for a day, or until the executable changes. When the CLI doesn't answer, AFK asks again after ten minutes and until then takes it that the CLI doesn't read `AGENTS.md`.

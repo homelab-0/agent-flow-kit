@@ -161,13 +161,20 @@ func TestInstructionsLinkAndAdoptAskFirst(t *testing.T) {
 	if read(t, filepath.Join(repo, "AGENTS.md")) != "# Rules\n" {
 		t.Fatal("AGENTS.md changed")
 	}
-	// A yes links it, and Gemini gets its file in the same go.
+	// A yes links it: the one line it showed, and no other file. What
+	// sync would write is said, and left to sync.
 	rc, out, _ := runInstr(t, c, "y\n", true, "link", "CLAUDE.md")
-	if rc != 0 || !strings.Contains(out, "Wrote GEMINI.md for gemini") || !strings.Contains(out, "Done.") {
+	if rc != 0 || !strings.Contains(out, "Done.") || !strings.Contains(out, "afk instructions sync writes the file gemini needs.") {
 		t.Fatalf("rc %d %s", rc, out)
 	}
 	if got := read(t, claude); got != "@AGENTS.md\n\n# Claude only\n" {
 		t.Errorf("CLAUDE.md: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "GEMINI.md")); err == nil {
+		t.Error("link wrote GEMINI.md, which it never showed")
+	}
+	if rc, out, _ := runInstr(t, c, "", false, "sync"); rc != 0 || !strings.Contains(out, "Wrote GEMINI.md for gemini: a pointer to AGENTS.md.") {
+		t.Fatalf("sync: rc %d %s", rc, out)
 	}
 	// A file you wrote is never listed in the exclude file.
 	if ex := read(t, filepath.Join(repo, ".git", "info", "exclude")); strings.Contains(ex, "CLAUDE.md") {
@@ -200,7 +207,7 @@ func TestInstructionsAdopt(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("rc %d %s %s", rc, out, errOut)
 	}
-	for _, want := range []string{"AGENTS.md created from CLAUDE.md.", "CLAUDE.md becomes a pointer to AGENTS.md.", "Wrote GEMINI.md for gemini", "Done."} {
+	for _, want := range []string{"AGENTS.md is created from CLAUDE.md.", "CLAUDE.md becomes a pointer to AGENTS.md.", "GEMINI.md is written for gemini: a pointer to AGENTS.md.", "Done."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("adopt lacks %q:\n%s", want, out)
 		}
@@ -229,6 +236,7 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Rules\n", "CLAUDE.md": "# Claude only\n"})
 	s := newPanelSource(c, "")
 	ctx := context.Background()
+	token := map[string]string{}
 	view := func() (map[string]string, map[string]string) {
 		t.Helper()
 		v, err := s.Config(ctx)
@@ -239,7 +247,7 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 		for _, r := range v.Rows {
 			rows[r[0]] = r[1]
 			if e, ok := v.Edit[r[0]]; ok && e.Action != "" {
-				confirm[r[0]] = e.Confirm
+				confirm[r[0]], token[r[0]] = e.Confirm, e.Token
 			}
 		}
 		return rows, confirm
@@ -253,7 +261,7 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 	}
 	// Each thing AFK can do is a row that says what it will change.
 	link, adopt := instrLink+"CLAUDE.md)", instrAdopt+"CLAUDE.md)"
-	if !strings.Contains(confirm[instrSync], "GEMINI.md for gemini") || !strings.Contains(confirm[link], "You wrote CLAUDE.md") {
+	if !strings.Contains(confirm[instrSync], "GEMINI.md is written for gemini") || !strings.Contains(confirm[link], "You wrote CLAUDE.md") || token[link] == "" || token[instrSync] == "" {
 		t.Fatalf("confirmations: %v", confirm)
 	}
 	// AGENTS.md says something else, and the Config tab never replaces
@@ -264,11 +272,23 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 	if _, err := s.ConfigSet(ctx, adopt, "yes"); err == nil || read(t, filepath.Join(repo, "AGENTS.md")) != "# Rules\n" || read(t, filepath.Join(repo, "CLAUDE.md")) != "# Claude only\n" {
 		t.Fatalf("adopt from the Config tab: %v", err)
 	}
-	if msg, err := s.ConfigSet(ctx, link, "yes"); err != nil || !strings.Contains(msg, "CLAUDE.md") || !strings.Contains(msg, "GEMINI.md") {
+	// A bare yes names no question, and does nothing.
+	if _, err := s.ConfigSet(ctx, link, "yes"); err == nil {
+		t.Fatal("a yes that names no question ran")
+	}
+	if msg, err := s.ConfigSet(ctx, link, token[link]); err != nil || msg != "wrote CLAUDE.md" {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if read(t, filepath.Join(repo, "CLAUDE.md")) != "@AGENTS.md\n\n# Claude only\n" {
 		t.Error("CLAUDE.md wasn't linked")
+	}
+	// The link wrote what it showed. Gemini's file is the sync row's.
+	rows, confirm = view()
+	if _, ok := confirm[instrSync]; !ok || len(confirm) != 1 {
+		t.Fatalf("after the link: actions %v", confirm)
+	}
+	if msg, err := s.ConfigSet(ctx, instrSync, token[instrSync]); err != nil || msg != "wrote GEMINI.md" {
+		t.Fatalf("%q %v", msg, err)
 	}
 	rows, confirm = view()
 	if len(confirm) != 0 || rows[instrCLI+"claude"] != "reads CLAUDE.md, which includes AGENTS.md" {
@@ -361,14 +381,18 @@ func TestTheConfigTabDoesOnlyWhatItShowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(v.Edit[adopt].Confirm, "AGENTS.md is created from CLAUDE.md") {
-		t.Fatalf("confirm: %q", v.Edit[adopt].Confirm)
+	// The question names every file a yes writes.
+	asked := v.Edit[adopt]
+	for _, want := range []string{"AGENTS.md is created from CLAUDE.md", "CLAUDE.md becomes a pointer to AGENTS.md", "GEMINI.md is written for gemini"} {
+		if !strings.Contains(asked.Confirm, want) {
+			t.Fatalf("confirm lacks %q: %q", want, asked.Confirm)
+		}
 	}
 	// Meanwhile (a git pull, an editor, another agent) AGENTS.md appears.
 	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# pulled from the team\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if msg, err := s.ConfigSet(ctx, adopt, "yes"); err == nil {
+	if msg, err := s.ConfigSet(ctx, adopt, asked.Token); err == nil {
 		t.Errorf("adopt ran: %s", msg)
 	}
 	if got := read(t, filepath.Join(repo, "AGENTS.md")) + read(t, filepath.Join(repo, "CLAUDE.md")); got != "# pulled from the team\n# Claude only\n" {
@@ -378,24 +402,31 @@ func TestTheConfigTabDoesOnlyWhatItShowed(t *testing.T) {
 	if err := os.Remove(filepath.Join(repo, "AGENTS.md")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Config(ctx); err != nil {
+	if v, err = s.Config(ctx); err != nil {
 		t.Fatal(err)
 	}
+	asked = v.Edit[adopt]
 	if err := os.WriteFile(filepath.Join(repo, "CLAUDE.md"), []byte("# Claude only\nand more\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ConfigSet(ctx, adopt, "yes"); err == nil || !strings.Contains(err.Error(), "changed since this row was shown") {
+	// The tab loads again while the question is still on screen (r, or
+	// the reload after another setting was saved): the yes is still a yes
+	// to the question that was asked, not to what the row says now.
+	if v, err = s.Config(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v.Edit[adopt].Token == asked.Token {
+		t.Fatal("two different plans carry the same token")
+	}
+	if _, err := s.ConfigSet(ctx, adopt, asked.Token); err == nil || !strings.Contains(err.Error(), "changed since this row was shown") {
 		t.Errorf("adopt of a changed file: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(repo, "AGENTS.md")); err == nil {
 		t.Error("AGENTS.md was written")
 	}
-	// Shown again, it runs.
-	if _, err := s.Config(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ConfigSet(ctx, adopt, "yes"); err != nil {
-		t.Fatal(err)
+	// Asked again, it runs, and writes the files it named.
+	if msg, err := s.ConfigSet(ctx, adopt, v.Edit[adopt].Token); err != nil || msg != "wrote AGENTS.md, CLAUDE.md, GEMINI.md" {
+		t.Fatalf("%q %v", msg, err)
 	}
 	if got := read(t, filepath.Join(repo, "AGENTS.md")); got != "# Claude only\nand more\n" {
 		t.Errorf("AGENTS.md %q", got)
@@ -434,8 +465,24 @@ func TestTheExcludeFileKeepsYourLines(t *testing.T) {
 	if rc, _, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
 		t.Fatal(errOut)
 	}
-	if got := read(t, exclude); got != "# mine\n/GEMINI.md\n/notes.txt\n"+excludeMark+"\n/GEMINI.md\n" {
+	if got := read(t, exclude); got != "# mine\n/GEMINI.md\n/notes.txt\n"+excludeMark+"\n/GEMINI.md\n"+excludeEnd+"\n" {
 		t.Fatalf("exclude after sync:\n%s", got)
+	}
+	// A line someone adds at the end of the file, right under AFK's, is
+	// theirs: it is outside AFK's two lines, and no sync takes it out.
+	if err := os.WriteFile(exclude, []byte(read(t, exclude)+"/CLAUDE.local.md\n/CLAUDE.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CLAUDE.local.md", "CLAUDE.md"} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte("my own notes\n@AGENTS.md\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rc, _, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
+		t.Fatal(errOut)
+	}
+	if got := read(t, exclude); !strings.HasSuffix(got, excludeEnd+"\n/CLAUDE.local.md\n/CLAUDE.md\n") {
+		t.Fatalf("a line someone added is gone:\n%s", got)
 	}
 	if _, err := config.SetKey(config.PathsFor(c.Home, c.Getenv), "instructions.commit", "true", false); err != nil {
 		t.Fatal(err)
@@ -443,7 +490,7 @@ func TestTheExcludeFileKeepsYourLines(t *testing.T) {
 	if rc, _, errOut := runInstr(t, c, "", false, "sync"); rc != 0 {
 		t.Fatal(errOut)
 	}
-	if got := read(t, exclude); got != "# mine\n/GEMINI.md\n/notes.txt\n"+excludeMark+"\n" {
+	if got := read(t, exclude); got != "# mine\n/GEMINI.md\n/notes.txt\n/CLAUDE.local.md\n/CLAUDE.md\n" {
 		t.Errorf("exclude with instructions.commit on:\n%s", got)
 	}
 }
@@ -476,22 +523,38 @@ func TestAnEditedFileOfAFKsComesOffTheExcludeList(t *testing.T) {
 }
 
 func TestExcludeEdit(t *testing.T) {
+	block := func(lines ...string) string {
+		return excludeMark + "\n" + strings.Join(lines, "\n") + "\n" + excludeEnd + "\n"
+	}
 	for _, c := range []struct {
 		name, text string
 		add, drop  []string
-		want       string
+		want       string // "" for no change
 	}{
-		{"first line of AFK's", "", []string{"/a"}, nil, excludeMark + "\n/a\n"},
-		{"added under the mark, not at the end", excludeMark + "\n/a\n\n# mine\n/b\n", []string{"/c"}, nil, excludeMark + "\n/a\n/c\n\n# mine\n/b\n"},
-		{"only AFK's line goes", "/a\n" + excludeMark + "\n/a\n/b\n", nil, []string{"/a"}, "/a\n" + excludeMark + "\n/b\n"},
-		{"a line below a blank is theirs", excludeMark + "\n/a\n\n/b\n", nil, []string{"/b"}, ""},
+		{"first line of AFK's", "", []string{"/a"}, nil, block("/a")},
+		{"added inside the block, not at the end", block("/a") + "\n# mine\n/b\n", []string{"/c"}, nil, block("/a", "/c") + "\n# mine\n/b\n"},
+		{"only AFK's line goes", "/a\n" + block("/a", "/b"), nil, []string{"/a"}, "/a\n" + block("/b")},
+		{"a line after the end line is theirs", block("/a") + "/b\n", nil, []string{"/b"}, ""},
+		{"and is no reason not to add AFK's own", block("/a") + "/b\n", []string{"/b"}, nil, block("/a", "/b") + "/b\n"},
+		{"the last of AFK's lines takes the block with it", "# mine\n/x\n" + block("/a") + "/b\n", nil, []string{"/a"}, "# mine\n/x\n/b\n"},
 		{"no mark, nothing of AFK's", "/a\n", nil, []string{"/a"}, ""},
-		{"the old mark counts", oldExcludeMark + "\n/a\n", []string{"/b"}, []string{"/a"}, oldExcludeMark + "\n/b\n"},
-		{"already there", excludeMark + "\n/a\n", []string{"/a"}, nil, ""},
+		{"already there", block("/a"), []string{"/a"}, nil, ""},
+		{"a CRLF file keeps its line ends", strings.ReplaceAll(block("/a"), "\n", "\r\n"), []string{"/b"}, nil, strings.ReplaceAll(block("/a", "/b"), "\n", "\r\n")},
+		// A block from before the end line: AFK's lines run from the
+		// heading to the next blank line or comment, and the first change
+		// closes the block.
+		{"an open block is closed", excludeMark + "\n/a\n\n# mine\n/b\n", []string{"/c"}, nil, block("/a", "/c") + "\n# mine\n/b\n"},
+		{"a line below a blank is theirs", excludeMark + "\n/a\n\n/b\n", nil, []string{"/b"}, ""},
+		{"the old heading counts", oldExcludeMark + "\n/a\n", []string{"/b"}, []string{"/a"}, block("/b")},
+		// 0.5.0 put every new line at the end of the file, wherever its
+		// heading was: under the old heading such a line is AFK's.
+		{"a line 0.5.0 wrote below someone's comment", oldExcludeMark + "\n/s/a/\n# mine\n/scratch/\n/s/b/\n", nil, []string{"/s/b/"}, block("/s/a/") + "# mine\n/scratch/\n"},
+		{"and is not added a second time", oldExcludeMark + "\n/s/a/\n# mine\n/scratch/\n/s/b/\n", []string{"/s/b/"}, nil, ""},
+		{"and moves into the block with the next change", oldExcludeMark + "\n/s/a/\n# mine\n/scratch/\n/s/b/\n", []string{"/s/b/", "/s/c/"}, nil, block("/s/a/", "/s/b/", "/s/c/") + "# mine\n/scratch/\n"},
 	} {
 		got, changed := excludeEdit(c.text, c.add, c.drop)
 		if want := c.want; (want == "") == changed || (changed && got != want) {
-			t.Errorf("%s: changed %v\n%s", c.name, changed, got)
+			t.Errorf("%s: changed %v\n%q", c.name, changed, got)
 		}
 	}
 }
@@ -505,5 +568,87 @@ func TestStatusNamesPersonalAndOutOfDateFiles(t *testing.T) {
 	}
 	if rc, _, errOut := runInstr(t, c, "", false, "adopt", "CLAUDE.local.md", "-y", "--replace"); rc != 1 || !strings.Contains(errOut, "personal file") {
 		t.Errorf("adopt of a personal file: rc %d %q", rc, errOut)
+	}
+}
+
+// doWhileAsked runs a function when the question is read, then says yes.
+type doWhileAsked struct {
+	do   func()
+	done bool
+}
+
+func (e *doWhileAsked) Read(p []byte) (int, error) {
+	if !e.done {
+		e.done = true
+		e.do()
+		return copy(p, "y\n"), nil
+	}
+	return 0, io.EOF
+}
+
+// adopt of a file that says what AGENTS.md says: AGENTS.md changes or
+// goes (a git checkout, an editor) while "Go ahead?" waits. The yes
+// writes nothing, so the file's text is still in a file.
+func TestAdoptKeepsTheTextWhenTheSourceChangesWhileAsked(t *testing.T) {
+	for name, then := range map[string]func(agents string){
+		"rewritten": func(agents string) { _ = os.WriteFile(agents, []byte("# a branch with other rules\n"), 0o644) },
+		"deleted":   func(agents string) { _ = os.Remove(agents) },
+	} {
+		c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Rules\nrule one\n", "CLAUDE.md": "# Rules\nrule one\n"})
+		agents, claude := filepath.Join(repo, "AGENTS.md"), filepath.Join(repo, "CLAUDE.md")
+		var o, e bytes.Buffer
+		rc := instructionsRun(instrDeps{c: c, in: &doWhileAsked{do: func() { then(agents) }}, interactive: true}, []string{"adopt", "CLAUDE.md"}, &o, &e)
+		if !strings.Contains(o.String(), "AGENTS.md already says the same, and stays as it is.") {
+			t.Errorf("%s: the plan doesn't name AGENTS.md:\n%s", name, o.String())
+		}
+		if rc != 1 || !strings.Contains(e.String(), "nothing was written") {
+			t.Errorf("%s: rc %d, stderr %q", name, rc, e.String())
+		}
+		if got := read(t, claude); got != "# Rules\nrule one\n" {
+			t.Errorf("%s: CLAUDE.md is now %q", name, got)
+		}
+		if _, err := os.Stat(filepath.Join(repo, "GEMINI.md")); err == nil {
+			t.Errorf("%s: GEMINI.md was written", name)
+		}
+	}
+}
+
+// What "Go ahead?" was asked about is all a yes writes.
+func TestAYesWritesOnlyWhatWasShown(t *testing.T) {
+	for _, argv := range [][]string{{"adopt", "CLAUDE.md"}, {"link", "CLAUDE.md"}} {
+		files := map[string]string{"CLAUDE.md": "# Rules\n"}
+		if argv[0] == "link" {
+			files["AGENTS.md"] = "# Shared\n"
+		}
+		c, repo := instrCore(t, files)
+		var o, e bytes.Buffer
+		if rc := instructionsRun(instrDeps{c: c, in: strings.NewReader("y\n"), interactive: true}, argv, &o, &e); rc != 0 {
+			t.Fatal(e.String())
+		}
+		shown, _, _ := strings.Cut(o.String(), "Go ahead?")
+		for _, name := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
+			before, was := files[name]
+			now, err := os.ReadFile(filepath.Join(repo, name))
+			if changed := (err == nil) != was || string(now) != before; changed && !strings.Contains(shown, name+" ") {
+				t.Errorf("%v wrote %s; before the question AFK said only:\n%s", argv, name, shown)
+			}
+		}
+	}
+}
+
+// A CLI no command of AFK's fixes is named with the reason, also where no
+// table stands above the line.
+func TestSyncSaysWhyNothingIsWrittenForACLI(t *testing.T) {
+	c, repo := instrCore(t, map[string]string{"AGENTS.md": "# Rules\n", "docs.md": "# Claude only\n"})
+	if err := os.Symlink("docs.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Skip(err)
+	}
+	rc, out, errOut := runInstr(t, c, "", false, "sync")
+	if rc != 0 {
+		t.Fatal(errOut)
+	}
+	want := "claude reads CLAUDE.md, which doesn't include AGENTS.md; CLAUDE.md is a link to another file, and AFK leaves links as they are. There is nothing for AFK to write here.\n"
+	if !strings.Contains(out, want) || strings.Contains(out, "link CLAUDE.md") {
+		t.Errorf("sync:\n%s", out)
 	}
 }

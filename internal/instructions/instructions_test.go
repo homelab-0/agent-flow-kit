@@ -256,7 +256,9 @@ func TestAdopt(t *testing.T) {
 	// No source yet: the file becomes it, and a pointer takes its place.
 	root := project(t, map[string]string{"CLAUDE.md": "# Rules\n"})
 	plan, err := PlanAdopt(root, "CLAUDE.md", rs, false)
-	if err != nil || len(plan) != 2 || plan[0].Kind != "source" || plan[1].Kind != "point" {
+	// And with a source in place, the CLIs that read another name get
+	// their file in the same plan.
+	if err != nil || len(plan) != 4 || plan[0].Kind != "source" || plan[1].Kind != "point" || plan[2].Kind != "write" || plan[2].Path != "GEMINI.md" || plan[3].Path != "COPYCAT.md" {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	if _, err := Apply(root, plan); err != nil {
@@ -273,7 +275,7 @@ func TestAdopt(t *testing.T) {
 		t.Fatalf("want ErrDiffers, got %v", err)
 	}
 	plan, err = PlanAdopt(root, "CLAUDE.md", rs, true)
-	if err != nil || len(plan) != 2 {
+	if err != nil || len(plan) != 4 || plan[0].Kind != "source" || plan[0].was == "" {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	if _, err := Apply(root, plan); err != nil {
@@ -282,10 +284,15 @@ func TestAdopt(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(root, "AGENTS.md")); string(b) != "# New\n" {
 		t.Errorf("source %q", b)
 	}
-	// The same text: only the pointer.
+	// The same text: the source stays, and the plan holds it to that.
 	root = project(t, map[string]string{"AGENTS.md": "# Rules\n", "CLAUDE.md": "# Rules\n\n"})
-	if plan, err := PlanAdopt(root, "CLAUDE.md", rs, false); err != nil || len(plan) != 1 || plan[0].Kind != "point" {
+	plan, err = PlanAdopt(root, "CLAUDE.md", rs, false)
+	if err != nil || len(plan) != 4 || plan[0].Kind != "keep" || plan[0].Path != Source || plan[1].Kind != "point" {
 		t.Fatalf("%+v %v", plan, err)
+	}
+	done, err := Apply(root, plan)
+	if err != nil || len(done) != 3 || mustRead(t, filepath.Join(root, "AGENTS.md")) != "# Rules\n" {
+		t.Fatalf("%+v %v", done, err)
 	}
 	// What can't be adopted.
 	root = project(t, map[string]string{"AGENTS.md": "# Rules\n", "README.md": "hi\n", "GEMINI.md": pointer("GEMINI.md", "@{path}")})

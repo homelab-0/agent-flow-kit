@@ -176,11 +176,15 @@ func (p *projectSkills) exclude(done []skills.Action) error {
 	return gitExclude(p.root, add, drop)
 }
 
-// gitExclude adds patterns to the repository's .git/info/exclude, under
-// AFK's mark, and takes others out. Only AFK's own lines are ever taken
-// out: the ones under its mark, up to the next blank line or comment. A
-// line with the same text that someone put elsewhere in the file is
-// theirs. Nothing happens outside a git repository.
+// excludeEnd closes AFK's lines there. What is outside the two lines is
+// never AFK's.
+const excludeEnd = "# afk: end"
+
+// gitExclude adds patterns to the repository's .git/info/exclude, between
+// AFK's two lines, and takes others out. Only AFK's own lines are ever
+// taken out: the ones between its mark and its end line. A line with the
+// same text that someone put elsewhere in the file is theirs. Nothing
+// happens outside a git repository.
 func gitExclude(root string, add, drop []string) error {
 	if len(add) == 0 && len(drop) == 0 {
 		return nil
@@ -207,39 +211,77 @@ func gitExclude(root string, add, drop []string) error {
 	return statefile.WriteFile(file, []byte(text))
 }
 
-// excludeEdit is gitExclude's change to the file's text.
+// excludeEdit is gitExclude's change to the file's text. The file keeps
+// its line ends.
+//
+// A file from before the end line has AFK's lines right under the heading,
+// up to the next blank line or comment. AFK 0.5.0 (the old heading) also
+// wrote every later line of its own at the end of the file, wherever the
+// heading was, so under that heading a later line that is exactly a
+// pattern this call is about is AFK's too. The first change gives the
+// block its end line, and from then on only what is inside is AFK's.
 func excludeEdit(text string, add, drop []string) (string, bool) {
-	var lines []string
-	if strings.TrimRight(text, "\n") != "" {
-		lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+	nl := "\n"
+	if strings.Contains(text, "\r\n") {
+		nl = "\r\n"
 	}
-	// AFK's lines: from its mark to the next blank line or comment.
-	from, to := -1, -1
+	var lines []string
+	if body := strings.TrimRight(text, "\r\n"); body != "" {
+		for _, l := range strings.Split(body, "\n") {
+			lines = append(lines, strings.TrimRight(l, "\r"))
+		}
+	}
+	head, block, rest := lines, []string(nil), []string(nil)
+	closed, strays := false, false
 	for i, l := range lines {
-		if t := strings.TrimRight(l, "\r"); t == excludeMark || t == oldExcludeMark {
-			from, to = i+1, i+1
-			for to < len(lines) && strings.TrimSpace(lines[to]) != "" && !strings.HasPrefix(strings.TrimSpace(lines[to]), "#") {
-				to++
+		if l != excludeMark && l != oldExcludeMark {
+			continue
+		}
+		head, strays = lines[:i], l == oldExcludeMark
+		to := i + 1
+		for j := to; j < len(lines); j++ {
+			if lines[j] == excludeEnd {
+				to, closed = j, true
+				break
 			}
+		}
+		if closed {
+			block, rest = lines[i+1:to], lines[to+1:]
 			break
 		}
+		for to < len(lines) && strings.TrimSpace(lines[to]) != "" && !strings.HasPrefix(strings.TrimSpace(lines[to]), "#") {
+			to++
+		}
+		block, rest = lines[i+1:to], lines[to:]
+		break
 	}
-	gone := map[string]bool{}
+	gone, asked := map[string]bool{}, map[string]bool{}
 	for _, d := range drop {
-		gone[d] = true
+		gone[d], asked[d] = true, true
+	}
+	for _, a := range add {
+		asked[a] = true
 	}
 	has := map[string]bool{}
-	var own []string
+	var own, after []string
 	changed := false
-	if from >= 0 {
-		for _, l := range lines[from:to] {
-			if gone[strings.TrimRight(l, "\r")] {
-				changed = true
-				continue
-			}
-			own = append(own, l)
-			has[strings.TrimRight(l, "\r")] = true
+	take := func(l string) {
+		if gone[l] {
+			changed = true
+			return
 		}
+		own = append(own, l)
+		has[l] = true
+	}
+	for _, l := range block {
+		take(l)
+	}
+	for _, l := range rest {
+		if strays && !closed && asked[l] {
+			take(l)
+			continue
+		}
+		after = append(after, l)
 	}
 	for _, a := range add {
 		if !has[a] {
@@ -251,15 +293,15 @@ func excludeEdit(text string, add, drop []string) (string, bool) {
 	if !changed {
 		return text, false
 	}
-	var out []string
-	if from >= 0 {
-		out = append(out, lines[:from]...)
-		out = append(out, own...)
-		out = append(out, lines[to:]...)
-	} else {
-		out = append(append(append(out, lines...), excludeMark), own...)
+	out := append([]string{}, head...)
+	if len(own) > 0 {
+		out = append(append(append(out, excludeMark), own...), excludeEnd)
 	}
-	return strings.Join(out, "\n") + "\n", true
+	out = append(out, after...)
+	if len(out) == 0 {
+		return "", true
+	}
+	return strings.Join(out, nl) + nl, true
 }
 
 // noteUndecided says which project skills still wait for a scope.

@@ -233,6 +233,10 @@ type ConfigEdit struct {
 	// shows Confirm and asks, and a yes saves "yes" under the row's key.
 	// It is the verb for the key hint ("write it").
 	Action string
+	// Token, when set, is saved in place of "yes": it names what Confirm
+	// described, so the source can tell a yes to this question from a yes
+	// to what the row would say now.
+	Token string
 }
 
 type panelData struct {
@@ -290,19 +294,20 @@ type Panel struct {
 	cfgRemove                string // the section x was pressed on once
 	// A switch waiting for its yes: the key, and what is asked.
 	cfgAskKey, cfgAsk string
-	// cfgAskDo is the verb when the question is about an action row.
-	cfgAskDo string
-	ask      *panelAsk
-	pal      *palette // the command palette, when open
-	api      apiState // what is open over the API tab
-	id       int
-	gens     map[Tab]int // the latest load of each tab
-	loading  map[Tab]bool
-	notice   string
-	ctx      context.Context
-	stop     context.CancelFunc
-	now      func() time.Time
-	version  string
+	// cfgAskDo is the verb when the question is about an action row, and
+	// cfgAskYes what a yes to it saves.
+	cfgAskDo, cfgAskYes string
+	ask                 *panelAsk
+	pal                 *palette // the command palette, when open
+	api                 apiState // what is open over the API tab
+	id                  int
+	gens                map[Tab]int // the latest load of each tab
+	loading             map[Tab]bool
+	notice              string
+	ctx                 context.Context
+	stop                context.CancelFunc
+	now                 func() time.Time
+	version             string
 	// standalone: Route quits rather than going back to a composer.
 	standalone bool
 	quit       bool
@@ -501,11 +506,11 @@ func (p *Panel) key(k string) tea.Cmd {
 		return p.configTyping(k)
 	}
 	if p.cfgAskKey != "" {
-		key, do := p.cfgAskKey, p.cfgAskDo
-		p.cfgAskKey, p.cfgAsk, p.cfgAskDo = "", "", ""
+		key, do, yes := p.cfgAskKey, p.cfgAskDo, p.cfgAskYes
+		p.cfgAskKey, p.cfgAsk, p.cfgAskDo, p.cfgAskYes = "", "", "", ""
 		if do != "" {
 			if k == "enter" || k == "y" {
-				return p.configSave(key, "yes")
+				return p.configSave(key, yes)
 			}
 			p.notice = "nothing was changed"
 			return nil
@@ -1328,7 +1333,10 @@ func (p *Panel) configChange(step int) tea.Cmd {
 		return nil
 	}
 	if e.Action != "" {
-		p.cfgAskKey, p.cfgAsk, p.cfgAskDo = key, e.Confirm, e.Action
+		p.cfgAskKey, p.cfgAsk, p.cfgAskDo, p.cfgAskYes = key, e.Confirm, e.Action, "yes"
+		if e.Token != "" {
+			p.cfgAskYes = e.Token
+		}
 		return nil
 	}
 	if len(e.Choices) == 0 {

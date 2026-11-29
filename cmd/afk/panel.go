@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -42,47 +41,6 @@ type panelSource struct {
 	// repo is the project routing uses (--repo); "" is the current
 	// directory.
 	repo string
-	// shown is what each instructions row said it would do when the Config
-	// tab last drew it. A yes is a yes to that, and to nothing else.
-	shown *shownPlans
-}
-
-// shownPlans keeps the fingerprint of the plan behind each row.
-type shownPlans struct {
-	mu sync.Mutex
-	m  map[string]string
-}
-
-func (p *shownPlans) set(key string, plan []instructions.Action) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.m == nil {
-		p.m = map[string]string{}
-	}
-	p.m[key] = instructions.Fingerprint(plan)
-}
-
-func (p *shownPlans) clear() {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.m = nil
-}
-
-// same reports whether plan is the one the row showed.
-func (p *shownPlans) same(key string, plan []instructions.Action) bool {
-	if p == nil {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	fp, ok := p.m[key]
-	return ok && fp == instructions.Fingerprint(plan)
 }
 
 func (s panelSource) getenv(k string) string {
@@ -93,7 +51,7 @@ func (s panelSource) getenv(k string) string {
 }
 
 func newPanelSource(c *core.Core, repo string) panelSource {
-	return panelSource{c: c, repo: repo, shown: &shownPlans{}, discover: func(ctx context.Context) harness.Report {
+	return panelSource{c: c, repo: repo, discover: func(ctx context.Context) harness.Report {
 		return harness.Discover(ctx, c.Harness, harness.Options{})
 	}}
 }
@@ -929,7 +887,16 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 	root := s.instructionsRoot()
 	readers := s.c.InstructionReaders(ctx)
 	st := instructions.Scan(root, readers)
-	s.shown.clear()
+	// Each row's question carries the fingerprint of the plan it describes
+	// (Token). A yes brings it back, so it is a yes to that plan and to no
+	// other, however often the tab was loaded again in between.
+	says := func(plan []instructions.Action) string {
+		var what []string
+		for _, a := range plan {
+			what = append(what, a.Says())
+		}
+		return strings.Join(what, "; ")
+	}
 	switch {
 	case st.Source != "":
 		add(instrProject, st.Source+" in "+root)
@@ -946,13 +913,9 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 		add(instrCLI+r.Harness, mark+r.Note)
 	}
 	if plan, err := instructions.Plan(root, readers); err == nil && len(plan) > 0 {
-		var what []string
-		for _, a := range plan {
-			what = append(what, a.Path+" for "+strings.Join(a.For, ", ")+" ("+a.Note+")")
-		}
 		add(instrSync, "↵ writes "+plan[0].Path)
-		edit[instrSync] = tui.ConfigEdit{Action: "write", Confirm: "AFK writes " + strings.Join(what, "; ") + ". No file you wrote is changed."}
-		s.shown.set(instrSync, plan)
+		edit[instrSync] = tui.ConfigEdit{Action: "write", Token: instructions.Fingerprint(plan),
+			Confirm: says(plan) + ". No file you wrote is changed."}
 	}
 	seen := map[string]bool{}
 	for _, r := range st.Rows {
@@ -964,33 +927,26 @@ func (s panelSource) instructionRows(ctx context.Context, add func(k, v string),
 			if plan, err := instructions.PlanLink(root, r.File, readers); err == nil && len(plan) > 0 {
 				k := instrLink + r.File + ")"
 				add(k, "↵ adds a line that includes "+instructions.Source)
-				edit[k] = tui.ConfigEdit{Action: "add the line", Confirm: "You wrote " + r.File + ", so AFK asks first. " + r.File + " " + plan[0].Note + "; the rest of it stays as it is."}
-				s.shown.set(k, plan)
+				edit[k] = tui.ConfigEdit{Action: "add the line", Token: instructions.Fingerprint(plan),
+					Confirm: "You wrote " + r.File + ", so AFK asks first. " + says(plan) + "; the rest of it stays as it is."}
 			}
 		}
 		// The Config tab never replaces a source that says something else:
 		// that takes afk instructions adopt <file> --replace, typed out.
 		if plan, err := instructions.PlanAdopt(root, r.File, readers, false); err == nil && len(plan) > 0 {
-			var what []string
-			for _, a := range plan {
-				if a.Kind == "source" {
-					what = append(what, a.Path+" is "+a.Note)
-				} else {
-					what = append(what, a.Path+" "+a.Note)
-				}
-			}
 			k := instrAdopt + r.File + ")"
 			add(k, "↵ makes it the source")
-			edit[k] = tui.ConfigEdit{Action: "make it the source", Confirm: "You wrote " + r.File + ", so AFK asks first. " + strings.Join(what, ", and ") + "."}
-			s.shown.set(k, plan)
+			edit[k] = tui.ConfigEdit{Action: "make it the source", Token: instructions.Fingerprint(plan),
+				Confirm: "You wrote " + r.File + ", so AFK asks first. " + says(plan) + "."}
 		}
 	}
 }
 
 // instructionDo runs one of the instruction rows' actions: the plan the
-// row showed, and nothing else. When the project's files changed since
-// the row was drawn the plan is another one, and nothing is written.
-func (s panelSource) instructionDo(ctx context.Context, key string) (string, bool, error) {
+// question described, and nothing else. shown is that plan's fingerprint,
+// as the question carried it. When the project's files changed since, the
+// plan is another one, and nothing is written.
+func (s panelSource) instructionDo(ctx context.Context, key, shown string) (string, bool, error) {
 	root := s.instructionsRoot()
 	var plan []instructions.Action
 	var err error
@@ -1014,30 +970,22 @@ func (s panelSource) instructionDo(ctx context.Context, key string) (string, boo
 	if err != nil {
 		return "", true, err
 	}
-	if !s.shown.same(key, plan) {
+	if shown == "" || shown != instructions.Fingerprint(plan) {
 		return "", true, errors.New("this project's instruction files changed since this row was shown; nothing was changed. Open the Config tab again to see what it would do now")
 	}
 	done, err := instructions.Apply(root, plan)
-	if err != nil {
-		return "", true, err
-	}
-	wrote := done
-	// After a link or an adopt the other CLIs can have their file too.
-	if key != instrSync {
-		wrote = nil
-		if more, perr := instructions.Plan(root, readers); perr == nil {
-			if d, aerr := instructions.Apply(root, more); aerr == nil {
-				wrote, done = d, append(done, d...)
-			}
-		}
-	}
-	_ = instrExclude(s.c, root, readers, wrote)
-	if len(done) == 0 {
-		return "nothing to change", true, nil
-	}
+	_ = instrExclude(s.c, root, readers, done)
 	var names []string
 	for _, a := range done {
 		names = append(names, a.Path)
+	}
+	switch {
+	case err != nil && len(done) > 0:
+		return "", true, fmt.Errorf("%w (before that, AFK wrote %s)", err, strings.Join(names, ", "))
+	case err != nil:
+		return "", true, err
+	case len(done) == 0:
+		return "nothing to change", true, nil
 	}
 	return "wrote " + strings.Join(names, ", "), true, nil
 }
@@ -1126,7 +1074,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	if key == gatewayNew {
 		return s.addGateway(value)
 	}
-	if msg, ok, err := s.instructionDo(ctx, key); ok {
+	if msg, ok, err := s.instructionDo(ctx, key, value); ok {
 		return msg, err
 	}
 	if key == ruleNew {

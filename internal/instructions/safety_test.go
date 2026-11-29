@@ -439,7 +439,7 @@ func TestAnAdoptedFileIsNotASecondCopy(t *testing.T) {
 	rs := append(readers("2.1.332"), copilot)
 	root := project(t, map[string]string{".github/copilot-instructions.md": "# v1\n"})
 	plan, err := PlanAdopt(root, ".github/copilot-instructions.md", rs, false)
-	if err != nil || len(plan) != 2 || !strings.Contains(plan[1].Note, "a note that its text is in AGENTS.md") {
+	if err != nil || len(plan) != 4 || !strings.Contains(plan[1].Note, "a one-line note that its text is in AGENTS.md") {
 		t.Fatalf("%+v %v", plan, err)
 	}
 	apply(t, root, plan, nil)
@@ -451,7 +451,7 @@ func TestAnAdoptedFileIsNotASecondCopy(t *testing.T) {
 	st := Scan(root, rs)
 	wantStates(t, st, map[string]string{"copilot": OK})
 	for _, f := range st.Files {
-		if f.Stale {
+		if f.Stale && f.Path == ".github/copilot-instructions.md" {
 			t.Errorf("%s is called out of date", f.Path)
 		}
 	}

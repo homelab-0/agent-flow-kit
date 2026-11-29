@@ -84,7 +84,7 @@ This group is about the project AFK is running in. See [project instructions](in
 - **Warn before a CLI starts without them** and **Let AFK's files be committed** are switches (`instructions.warn`, `instructions.commit`).
 - **This project** shows whether the repository has an `AGENTS.md`.
 - One dim row per installed CLI says what it reads here. A row that starts with `!` is a CLI that would start without the project's instructions.
-- A row appears for each fix that applies: **Write what is missing** (`afk instructions sync`), **Keep `<file>` too** (`link`) and **Make `<file>` the source** (`adopt`). `↵` shows what will change and asks; `↵` again does it, `esc` cancels. **Make `<file>` the source** is only offered when it wouldn't replace an `AGENTS.md` that says something else, and a yes does nothing when the project's files changed after the row was drawn.
+- A row appears for each fix that applies: **Write what is missing** (`afk instructions sync`), **Keep `<file>` too** (`link`) and **Make `<file>` the source** (`adopt`). `↵` shows every file that will be written and asks; `↵` again does it, `esc` cancels. **Make `<file>` the source** is only offered when it wouldn't replace an `AGENTS.md` that says something else, and it also writes the files **Write what is missing** would write, all named in the question. A yes writes what the question named, or nothing: when the project's files changed since the question was asked, also when the tab loaded again while it was on screen, AFK says so and changes nothing. A fix is not offered for a file that is a link.
 
 ### Gateways
 

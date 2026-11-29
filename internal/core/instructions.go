@@ -73,6 +73,11 @@ func (c *Core) versionFor(ctx context.Context, name, bin string) string {
 		}
 	}
 	v := askVersion(ctx, bin)
+	if v == "" && ctx.Err() != nil {
+		// The question was cut short (the panel closed, Ctrl+C): that is
+		// not the CLI declining to say, and is not kept as that.
+		return ""
+	}
 	if stamp != "" {
 		kept[name] = cliVersion{Bin: bin, Stamp: stamp, Version: v, Asked: now.Unix()}
 		if b, err := json.Marshal(kept); err == nil {

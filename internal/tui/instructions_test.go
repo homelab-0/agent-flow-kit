@@ -72,6 +72,25 @@ func TestConfigActionRowAsksFirst(t *testing.T) {
 	if got := src.ran[len(src.ran)-1]; got[1] != key || got[2] != "yes" {
 		t.Fatalf("saved %v", got)
 	}
+	// A question that carries a token saves the token: the one the
+	// question was asked with, even when the tab loaded again while it
+	// was on screen and the row now carries another.
+	p.raw.config.Edit[key] = ConfigEdit{Action: "add the line", Confirm: "asked", Token: "plan-1"}
+	p.Update(enter)
+	p.raw.config = &ConfigView{Path: "c", Exists: true,
+		Rows: [][2]string{{key, "↵ adds a line that includes AGENTS.md"}},
+		Edit: map[string]ConfigEdit{key: {Action: "add the line", Confirm: "now", Token: "plan-2"}}}
+	p.data.config = p.raw.config
+	if s := panelText(p); !strings.Contains(s, "asked") {
+		t.Fatalf("the question on screen changed:\n%s", s)
+	}
+	if cmd = p.Update(enter); cmd == nil {
+		t.Fatal("the yes did nothing")
+	}
+	cmd()
+	if got := src.ran[len(src.ran)-1]; got[1] != key || got[2] != "plan-1" {
+		t.Fatalf("saved %v", got)
+	}
 }
 
 func TestInstructionRowsInTheConfigTab(t *testing.T) {

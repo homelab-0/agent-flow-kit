@@ -36,7 +36,8 @@ const instructionsUsage = `afk instructions — one set of project instructions 
   afk instructions adopt <file> [--replace] [-y] [--dry-run]
       make a file you wrote the source: its text becomes AGENTS.md and
       the file becomes a pointer to it (a copy where a CLI that needs it
-      can't include a file, a one-line note where no CLI needs it).
+      can't include a file, a one-line note where no CLI needs it). The
+      files sync would then write are written with it.
       --replace is needed when the project already has an AGENTS.md that
       says something else.
 
@@ -44,9 +45,9 @@ AGENTS.md at the root of the repository is the source. What each CLI
 reads comes from its own documentation, kept in its manifest; where the
 manifest doesn't say, AFK shows "unknown" and warns about nothing.
 
-link and adopt change a file you wrote, so they show what they will do
-and ask first (-y answers yes). Nothing is written when a file changed
-while AFK was asking. Personal files (CLAUDE.local.md,
+link and adopt change a file you wrote, so they show every file they
+will write and ask first (-y answers yes). Nothing is written when one of
+those files changed while AFK was asking. Personal files (CLAUDE.local.md,
 AGENTS.override.md) and links to other files are left as they are, and
 AFK writes only inside the project. Files AFK writes say so on their first
 line and are listed in .git/info/exclude, unless instructions.commit is
@@ -160,11 +161,13 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 		}
 		done := plan
 		if !f.dryRun {
-			if done, err = instructions.Apply(root, plan); err != nil {
-				return fail(err)
-			}
+			var applyErr error
+			done, applyErr = instructions.Apply(root, plan)
 			if err := instrExclude(d.c, root, readers, done); err != nil {
 				fmt.Fprintln(stderr, "afk: warning: couldn't update .git/info/exclude:", err)
+			}
+			if applyErr != nil {
+				return applyFailed(stderr, applyErr, done)
 			}
 		}
 		if done == nil {
@@ -175,8 +178,7 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 			return printJSON(stdout, stderr, map[string]any{"schema": "afk-instructions-sync/1", "root": root, "dry_run": f.dryRun, "done": done, "harnesses": st.Rows})
 		}
 		for _, a := range done {
-			verb := map[bool]string{true: "Would write", false: "Wrote"}[f.dryRun]
-			fmt.Fprintf(stdout, "%s %s for %s: %s.\n", verb, a.Path, strings.Join(a.For, ", "), a.Note)
+			fmt.Fprintf(stdout, "%s.\n", a.Wrote(map[bool]string{true: "Would write", false: "Wrote"}[f.dryRun]))
 		}
 		if len(done) == 0 {
 			switch {
@@ -212,8 +214,9 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%s already includes %s. Nothing to change.\n", f.args[0], instructions.Source)
 			return 0
 		}
+		// Every file a yes writes is in the plan, and so on this list.
 		for _, a := range plan {
-			fmt.Fprintf(stdout, "%s %s.\n", a.Path, a.Note)
+			fmt.Fprintf(stdout, "%s.\n", a.Says())
 		}
 		if f.dryRun {
 			fmt.Fprintln(stdout, "Nothing was changed (--dry-run).")
@@ -231,21 +234,12 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 		}
-		if _, err := instructions.Apply(root, plan); err != nil {
-			return fail(err)
-		}
-		// With a source in place, the CLIs that read another name can
-		// have their file too.
-		var wrote []instructions.Action
-		if more, err := instructions.Plan(root, readers); err == nil && len(more) > 0 {
-			if wrote, err = instructions.Apply(root, more); err == nil {
-				for _, a := range wrote {
-					fmt.Fprintf(stdout, "Wrote %s for %s: %s.\n", a.Path, strings.Join(a.For, ", "), a.Note)
-				}
-			}
-		}
-		if err := instrExclude(d.c, root, readers, wrote); err != nil {
+		done, applyErr := instructions.Apply(root, plan)
+		if err := instrExclude(d.c, root, readers, done); err != nil {
 			fmt.Fprintln(stderr, "afk: warning: couldn't update .git/info/exclude:", err)
+		}
+		if applyErr != nil {
+			return applyFailed(stderr, applyErr, done)
 		}
 		fmt.Fprintln(stdout, "Done.")
 		fmt.Fprint(stdout, instructionsNext(instructions.Scan(root, readers)))
@@ -255,22 +249,40 @@ func instructionsRun(d instrDeps, argv []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
+// applyFailed reports a plan that didn't run to its end: what went wrong
+// and, when it stopped part way, the files written before it did.
+func applyFailed(stderr io.Writer, err error, done []instructions.Action) int {
+	fmt.Fprintln(stderr, "afk instructions:", err)
+	if len(done) > 0 {
+		var names []string
+		for _, a := range done {
+			names = append(names, a.Path)
+		}
+		fmt.Fprintf(stderr, "afk instructions: before that, AFK wrote %s\n", strings.Join(names, ", "))
+	}
+	return 1
+}
+
 // instrExclude keeps .git/info/exclude in step with the files AFK wrote
 // for a CLI: each new one is listed there, unless git already tracks it.
 // A file that is no longer AFK's (someone edited it, or put their own in
 // its place) is taken off the list, and with instructions.commit on so is
 // every one of them. A file you wrote, or one that took the place of
-// yours (adopt), is never listed.
+// yours (adopt), is never listed. Only the names AFK itself writes files
+// under are ever looked at: a line about any other file isn't AFK's.
 func instrExclude(c *core.Core, root string, readers []instructions.Reader, wrote []instructions.Action) error {
 	commit := false
 	if s, err := c.LoadSettings(root); err == nil {
 		commit = s.InstructionsCommit
 	}
 	var add, drop []string
-	for _, n := range instructions.Names(readers) {
-		if n == instructions.Source {
+	seen := map[string]bool{}
+	for _, r := range readers {
+		n := r.Writes
+		if n == "" || n == instructions.Source || seen[n] {
 			continue
 		}
+		seen[n] = true
 		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(n))); err != nil {
 			continue
 		}
@@ -354,7 +366,8 @@ func instructionsText(st instructions.Status) string {
 // instructionsNext says what to run for the CLIs that would start
 // without the project's instructions ("" when there are none).
 func instructionsNext(st instructions.Status) string {
-	var sync, plain []string
+	var sync []string
+	var plain []instructions.Row
 	fixes := map[string][]string{} // "link CLAUDE.md" -> CLIs
 	var order []string
 	for _, r := range st.Rows {
@@ -363,7 +376,7 @@ func instructionsNext(st instructions.Status) string {
 		case r.Fix == instructions.FixSync:
 			sync = append(sync, r.Harness)
 		case r.Fix == "":
-			plain = append(plain, r.Harness)
+			plain = append(plain, r)
 		default:
 			k := r.Fix + " " + r.File
 			if fixes[k] == nil {
@@ -388,8 +401,8 @@ func instructionsNext(st instructions.Status) string {
 			fmt.Fprintf(&b, "afk instructions adopt %s makes %s the source (%s), for %s.\n", file, file, instructions.Source, who)
 		}
 	}
-	if len(plain) > 0 {
-		fmt.Fprintf(&b, "%s: AFK has no file to write for %s; see the note above.\n", strings.Join(plain, ", "), map[bool]string{true: "it", false: "them"}[len(plain) == 1])
+	for _, r := range plain {
+		fmt.Fprintf(&b, "%s %s. There is nothing for AFK to write here.\n", r.Harness, r.Note)
 	}
 	return b.String()
 }
