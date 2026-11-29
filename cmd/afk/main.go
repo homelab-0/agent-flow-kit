@@ -319,6 +319,9 @@ type ranHere struct {
 	// the run: what /second sends for review.
 	prompt, answer string
 	snap           gitstat.Snapshot
+	// tried is every route the run went to, as harness/model: changes may
+	// be any of theirs.
+	tried []string
 }
 
 func (r *ranHere) save(outcome string) error {
@@ -689,7 +692,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 		Handoff: notePath,
-	}, prompt: dec.Prompt, snap: snap}
+	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
 	}

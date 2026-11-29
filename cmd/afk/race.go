@@ -151,18 +151,26 @@ func parseRace(argv []string) (raceOpts, error) {
 // from different vendors: the model family the router knows, else what
 // the model's name says, else the CLI's vendor.
 func makerOf(r engine.Route) string {
+	m, _ := makerKnown(r)
+	return m
+}
+
+// makerKnown is makerOf, and whether the model itself said who made it.
+// When it didn't, the answer is the CLI's vendor, which is a guess for a
+// CLI that runs several makers' models (Copilot, Cursor, OpenCode).
+func makerKnown(r engine.Route) (string, bool) {
 	if f, _ := r.Raw["model_family"].(string); f != "" && !strings.HasPrefix(f, "local") {
-		return f
+		return f, true
 	}
 	for _, m := range []string{r.CanonicalModel, r.Model} {
 		if f := router.FamilyOf(m); f != "" {
-			return f
+			return f, true
 		}
 	}
 	if man, ok := harness.ManifestFor(r.Harness); ok && man.Vendor != "" {
-		return strings.ToLower(man.Vendor)
+		return strings.ToLower(man.Vendor), false
 	}
-	return r.Harness
+	return r.Harness, false
 }
 
 // onPlan says the route is a CLI on its own sign-in: a race is between

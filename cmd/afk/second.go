@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -40,70 +41,165 @@ func canSecond(ran *ranHere) string {
 	return ""
 }
 
+// authors are the makers whose models may have written the answer or its
+// changes: the route that answered and every route the run tried. sure
+// is false when one of them can't be told from its model.
+func authors(ran *ranHere) (makers map[string]bool, clis map[string]bool, sure bool) {
+	makers, clis, sure = map[string]bool{}, map[string]bool{}, true
+	add := func(r engine.Route) {
+		if r.Harness == "" {
+			return
+		}
+		m, known := makerKnown(r)
+		makers[m], clis[r.Harness] = true, true
+		sure = sure && known
+	}
+	add(ran.route)
+	for _, t := range ran.tried {
+		h, m, _ := strings.Cut(t, "/")
+		add(engine.Route{Harness: strings.TrimSpace(h), Model: strings.TrimSpace(m)})
+	}
+	return makers, clis, sure
+}
+
 // pickReviewer is the route a /second review goes to: the best route for
-// a review from a vendor other than the author's, on its own plan. A CLI
-// you name takes its best route, and is refused if it is the author's
-// vendor.
-func pickReviewer(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, author engine.Route, named string) (engine.Route, error) {
-	maker := makerOf(author)
+// a review from another CLI, on its own plan, that can run read-only and
+// whose model comes from a maker that wrote none of the answer. A CLI you
+// name takes its best route, and is refused if it is one of those makers.
+func pickReviewer(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, ran *ranHere, named string) (engine.Route, string, error) {
+	makers, clis, sure := authors(ran)
+	list := strings.Join(sortedKeys(makers), ", ")
+	usable := func(ex *engine.Explain, r engine.Route) string {
+		m, known := makerKnown(r)
+		switch {
+		case !onPlan(r):
+			return "its best route for a review is not on its own plan (" + routeName(r) + ")"
+		case clis[r.Harness]:
+			return "it wrote the answer"
+		case makers[m]:
+			return "it would run a " + m + " model, and " + m + " wrote the answer; /second goes to another vendor"
+		case ex.ModeByHarness[r.Harness].Mode == "":
+			return "it can't run read-only"
+		case !known && named == "":
+			return "AFK can't tell whose model " + routeName(r) + " runs"
+		}
+		return ""
+	}
 	if named != "" {
 		g := f
 		g.Harness = named
 		ex, err := c.Explain(ctx, g, prompt)
 		if err != nil {
-			return engine.Route{}, err
+			return engine.Route{}, "", err
 		}
-		r := ex.Choice
-		switch {
-		case !onPlan(r):
-			return engine.Route{}, fmt.Errorf("%s's best route for a review is not on its own plan (%s)", named, routeName(r))
-		case makerOf(r) == maker:
-			return engine.Route{}, fmt.Errorf("%s would run a %s model, and %s wrote the answer; /second goes to another vendor", named, maker, maker)
+		if why := usable(ex, ex.Choice); why != "" {
+			return engine.Route{}, "", fmt.Errorf("%s can't review this: %s", named, why)
 		}
-		return r, nil
+		note := ""
+		if !sure {
+			note = "AFK can't tell from its model whose model wrote the answer (" + tui.RouteLabel(ran.route) + "); " + named + " reviews it because you named it"
+		}
+		return ex.Choice, note, nil
+	}
+	if !sure {
+		return engine.Route{}, "", fmt.Errorf("AFK can't tell from its model whose model wrote the answer (%s), so it can't be sure a review goes to another vendor: name the reviewer, /second <cli>", tui.RouteLabel(ran.route))
 	}
 	ex, err := c.Explain(ctx, f, prompt)
 	if err != nil {
-		return engine.Route{}, err
+		return engine.Route{}, "", err
 	}
 	for _, r := range ex.ByHarness {
-		if onPlan(r) && makerOf(r) != maker && (author.EntitlementPool == "" || r.EntitlementPool != author.EntitlementPool) {
-			return r, nil
+		if usable(ex, r) == "" {
+			return r, "", nil
 		}
 	}
-	return engine.Route{}, fmt.Errorf("no CLI from another vendor than %s (%s) can review here", author.Harness, maker)
+	return engine.Route{}, "", fmt.Errorf("no CLI from a vendor other than %s can review here, read-only and on its own plan", list)
 }
 
-// reviewPrompt is what the reviewer is sent: the task, the answer, and
-// the changes made since the task started.
-func reviewPrompt(task, author, answer string, files []string, diff string, cut bool) string {
-	var b strings.Builder
-	b.WriteString("You are giving a second opinion on another assistant's work. Review it, read-only: change no files and run nothing that changes anything.\n\n")
-	b.WriteString("Say what is wrong or missing, anything risky, and whether you would accept it as it is. Point at files and lines where you can. Be brief and specific; if it is fine, say so.\n\n")
-	b.WriteString("## The task it was given\n\n" + strings.TrimSpace(task) + "\n\n")
-	b.WriteString("## Its answer (" + author + ")\n\n")
-	if strings.TrimSpace(answer) == "" {
-		b.WriteString("(it gave no answer in words)\n\n")
-	} else {
-		a := answer
-		if len(a) > maxReviewAnswer {
-			a = strings.ToValidUTF8(a[:maxReviewAnswer], "") + "\n(the rest of the answer is cut)"
-		}
-		b.WriteString(strings.TrimSpace(a) + "\n\n")
+func sortedKeys(m map[string]bool) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
 	}
-	if len(files) > 0 {
-		b.WriteString("## What changed in the repository since the task started\n\n")
-		for _, f := range files {
-			b.WriteString("- " + f + "\n")
+	sort.Strings(out)
+	return out
+}
+
+// Limits on what a review is sent. A CLI gets its prompt as one
+// command-line argument, which Linux caps at 128 KiB.
+const (
+	maxReviewTask  = 8 << 10
+	maxReviewFiles = 300
+)
+
+// reviewPrompt is what the reviewer is sent: the task, how the run ended,
+// the answer, and the changes made since the task started. It is kept
+// under handoff.MaxSend, cutting the diff first and then the answer, and
+// says what it cut; ok is false when even that doesn't fit.
+func reviewPrompt(task, author, ended, answer string, files []string, diff string, cut bool) (string, bool) {
+	clip := func(s string, n int, what string) string {
+		if len(s) <= n {
+			return s
 		}
-		if diff != "" {
-			b.WriteString("\n```diff\n" + strings.TrimRight(diff, "\n") + "\n```\n")
-		}
-		if cut {
-			b.WriteString("(the diff is cut; read the files themselves for the rest)\n")
-		}
+		return strings.ToValidUTF8(s[:n], "") + "\n(" + what + " is cut here)"
 	}
-	return b.String()
+	build := func(answer, diff string, cut bool) string {
+		var b strings.Builder
+		b.WriteString("You are giving a second opinion on another assistant's work. Review it, read-only: change no files and run nothing that changes anything.\n\n")
+		b.WriteString("Say what is wrong or missing, anything risky, and whether you would accept it as it is. Point at files and lines where you can. Be brief and specific; if it is fine, say so.\n\n")
+		b.WriteString("## The task it was given\n\n" + strings.TrimSpace(clip(task, maxReviewTask, "the task")) + "\n\n")
+		if ended != "" {
+			b.WriteString("## How its run ended\n\n" + ended + "\n\n")
+		}
+		b.WriteString("## Its answer (" + author + ")\n\n")
+		if strings.TrimSpace(answer) == "" {
+			b.WriteString("(it gave no answer in words)\n\n")
+		} else {
+			b.WriteString(strings.TrimSpace(answer) + "\n\n")
+		}
+		if len(files) > 0 {
+			b.WriteString("## What changed in the repository since the task started\n\n")
+			for i, f := range files {
+				if i == maxReviewFiles {
+					fmt.Fprintf(&b, "- and %d more\n", len(files)-maxReviewFiles)
+					break
+				}
+				b.WriteString("- " + f + "\n")
+			}
+			switch {
+			case diff != "":
+				// A fence longer than any run of backticks in the diff.
+				fence := "```"
+				for strings.Contains(diff, fence) {
+					fence += "`"
+				}
+				b.WriteString("\n" + fence + "diff\n" + strings.TrimRight(diff, "\n") + "\n" + fence + "\n")
+				if cut {
+					b.WriteString("(the diff is cut; read the files themselves for the rest)\n")
+				}
+			default:
+				b.WriteString("\n(no diff could be made; read the files themselves)\n")
+			}
+		}
+		return b.String()
+	}
+	answer = clip(answer, maxReviewAnswer, "the answer")
+	p := build(answer, diff, cut)
+	for len(p) > handoff.MaxSend && diff != "" {
+		n := len(diff) - (len(p) - handoff.MaxSend) - 64
+		if n < 1024 {
+			diff = ""
+		} else {
+			diff = strings.ToValidUTF8(diff[:n], "")
+		}
+		cut = true
+		p = build(answer, diff, cut)
+	}
+	for len(p) > handoff.MaxSend && len(answer) > 1024 {
+		answer = clip(answer, len(answer)-(len(p)-handoff.MaxSend)-64, "the answer")
+		p = build(answer, diff, cut)
+	}
+	return p, len(p) <= handoff.MaxSend
 }
 
 // second runs /second: the last answer, and the changes since its task
@@ -119,13 +215,24 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 	if known && len(changed) > 0 {
 		diff, cut = ran.snap.Diff(changed, handoff.MaxDiff)
 	}
-	prompt := reviewPrompt(ran.prompt, tui.RouteLabel(ran.route), ran.answer, changed, diff, cut)
-	flags := engine.RouteFlags{Repo: dec.Flags.Repo, Perm: "read-only", Task: "review", Effort: dec.Flags.Effort, NotYourPin: true}
+	how := ""
+	switch {
+	case ran.rec.Exit == 130:
+		how = "It was stopped before it finished, so its changes may be half done."
+	case ran.rec.Exit != 0:
+		how = fmt.Sprintf("It failed (exit %d), so its changes may be half done.", ran.rec.Exit)
+	}
+	prompt, fits := reviewPrompt(ran.prompt, tui.RouteLabel(ran.route), how, ran.answer, changed, diff, cut)
+	if !fits {
+		lipgloss.Println(theme.WarnText(fmt.Sprintf("no second opinion: the task and the changed files' list alone come to more than the %d KB a CLI can be sent", handoff.MaxSend>>10)))
+		return "the answer stands as it was"
+	}
+	flags := engine.RouteFlags{Repo: dec.Flags.Repo, Perm: "read-only", Task: "review", NotYourPin: true}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	rev, err := pickReviewer(pctx, h.c, flags, prompt, ran.route, dec.SecondTo)
+	rev, note, err := pickReviewer(pctx, h.c, flags, prompt, ran, dec.SecondTo)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -133,6 +240,9 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 		}
 		lipgloss.Println(theme.WarnText("no second opinion: " + strings.TrimSpace(err.Error())))
 		return "the answer stands as it was"
+	}
+	if note != "" {
+		lipgloss.Println(theme.NoteText(note))
 	}
 	flags.Harness, flags.Model, flags.Effort = rev.Harness, rev.Model, rev.Effort
 	what := "the answer"
@@ -151,7 +261,9 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 	}
 	rctx, rcancel := context.WithTimeout(ctx, secondTimeout)
 	started := time.Now()
-	res, err := h.c.Print(rctx, core.PrintRequest{Flags: flags, Prompt: prompt, Pass: h.pass}, func(line string) {
+	// Nothing from --pass: those flags were for the CLI you started, and
+	// one can be another CLI's way past read-only.
+	res, err := h.c.Print(rctx, core.PrintRequest{Flags: flags, Prompt: prompt}, func(line string) {
 		lipgloss.Println(theme.NoteText(strings.TrimPrefix(line, "afk: ")))
 	})
 	ended := time.Now()
@@ -182,6 +294,11 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 		fmt.Println()
 		fmt.Println(strings.TrimRight(tui.CleanOutput(res.Output), "\n"))
 		fmt.Println()
+	}
+	if dir != "" && res.Route.Harness == "" && !res.Interrupted && res.Exit == 127 {
+		// The CLI never started: no run to record.
+		unreserve()
+		dir = ""
 	}
 	if dir != "" {
 		route := res.Route

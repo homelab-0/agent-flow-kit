@@ -68,12 +68,12 @@ func TestSecondRefusesTheAuthorsVendor(t *testing.T) {
 	n := len(stubs.ran)
 	var notice string
 	_, out := printed(t, func() { notice = h.second(tui.Decision{Second: true, SecondTo: "claude"}, ran) })
-	if len(stubs.ran) != n || !strings.Contains(out, "/second goes to another vendor") || notice != "the answer stands as it was" {
+	if len(stubs.ran) != n || !strings.Contains(out, "claude can't review this: it wrote the answer") || notice != "the answer stands as it was" {
 		t.Fatalf("ran %d, %q %q", len(stubs.ran)-n, out, notice)
 	}
 	stubs.installed = map[string]bool{"claude": true}
 	_, out = printed(t, func() { h.second(tui.Decision{Second: true}, ran) })
-	if len(stubs.ran) != n || !strings.Contains(out, "no CLI from another vendor") {
+	if len(stubs.ran) != n || !strings.Contains(out, "no CLI from a vendor other than anthropic") {
 		t.Fatalf("ran %d, %q", len(stubs.ran)-n, out)
 	}
 }
@@ -84,5 +84,54 @@ func TestCanSecond(t *testing.T) {
 	}
 	if canSecond(&ranHere{}) == "" {
 		t.Error("a run with no answer was reviewable")
+	}
+}
+
+// The flags you pass to the CLI you started never reach the reviewer:
+// one can be its way past read-only.
+func TestSecondDropsPassFlags(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	h.pass = []string{"--yolo"}
+	ran, _, _, _ := h.send(t, "add a total", engine.RouteFlags{Harness: "claude"}, nil)
+	printed(t, func() { h.second(tui.Decision{Second: true}, ran) })
+	argv := stubs.last()
+	if filepath.Base(argv[0]) != "codex" || slices.Contains(argv, "--yolo") || !slices.Contains(argv, "read-only") {
+		t.Fatalf("reviewer ran %q", argv)
+	}
+}
+
+// An answer whose model's maker can't be told is not sent to a reviewer
+// AFK picks, since it might be the same vendor.
+func TestSecondNeedsAKnownAuthor(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	ran, _, _, _ := h.send(t, "add a total", engine.RouteFlags{Harness: "claude"}, nil)
+	ran.route = engine.Route{Harness: "copilot", Model: "auto"}
+	ran.tried = nil
+	n := len(stubs.ran)
+	_, out := printed(t, func() { h.second(tui.Decision{Second: true}, ran) })
+	if len(stubs.ran) != n || !strings.Contains(out, "name the reviewer") {
+		t.Fatalf("ran %d: %q", len(stubs.ran)-n, out)
+	}
+}
+
+// The review prompt stays under what a CLI can be sent in one argument,
+// cutting the diff and saying so.
+func TestReviewPromptFits(t *testing.T) {
+	var files []string
+	for i := 0; i < 2000; i++ {
+		files = append(files, "gen/file"+strings.Repeat("x", 20)+string(rune('a'+i%26))+".go")
+	}
+	p, ok := reviewPrompt(strings.Repeat("t", 40<<10), "claude / opus", "It failed (exit 1), so its changes may be half done.", strings.Repeat("a", 60<<10), files, strings.Repeat("+x\n", 30<<10), false)
+	if !ok || len(p) > 120<<10 {
+		t.Fatalf("prompt %d bytes, ok %v", len(p), ok)
+	}
+	for _, want := range []string{"and 1700 more", "(the task is cut here)", "It failed (exit 1)", "the diff is cut"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	p, _ = reviewPrompt("t", "a", "", "x", []string{"f"}, "```\n+a\n", false)
+	if !strings.Contains(p, "````diff") {
+		t.Errorf("a diff with a fence in it isn't fenced longer:\n%s", p)
 	}
 }
