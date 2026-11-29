@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -133,5 +134,66 @@ func TestConfigGroupsAndExplains(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "route.prefer,route.learn,trust.repos,permissions.default" {
 		t.Errorf("order %v", got)
+	}
+}
+
+// installPanel is fakePanel with a second CLI that isn't installed, one
+// AFK has no way to install here.
+type installPanel struct{ *fakePanel }
+
+func (s installPanel) Harnesses(ctx context.Context) (*HarnessesView, error) {
+	v, err := s.fakePanel.Harnesses(ctx)
+	v.Rows = append(v.Rows, HarnessRow{Name: "kiro"})
+	return v, err
+}
+
+// i on a CLI that isn't installed hands the terminal to afk harness add,
+// which shows the command and asks. The row says how its vendor installs
+// it, and a CLI AFK has no way for here says so and runs nothing.
+func TestInstallFromTheHarnessesTab(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), installPanel{src}, NewTheme(true), TabHarnesses, "0.2.0", nil)
+	p.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	if cmd := p.Init(); cmd != nil {
+		p.Update(cmd())
+	}
+	press := func(k string) tea.Cmd { return p.Update(tea.KeyPressMsg{Code: rune(k[0]), Text: k}) }
+	// On an installed CLI nothing runs, and the key isn't offered.
+	if cmd := press("i"); cmd != nil || len(src.cmds) != 0 || !strings.Contains(p.notice, "claude is already installed") {
+		t.Fatalf("i on claude: ran %v, notice %q", src.cmds, p.notice)
+	}
+	if s := panelText(p); strings.Contains(s, "i install") || !strings.Contains(s, "d doctor") {
+		t.Errorf("the keys for an installed CLI:\n%s", s)
+	}
+	for range 4 {
+		p.Update(key("down"))
+	}
+	s := panelText(p)
+	for _, w := range []string{"Not installed on this machine.", "npm install -g @mariozechner/pi-coding-agent", "i shows the command and asks before it runs", "i install"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the pi row lacks %q:\n%s", w, s)
+		}
+	}
+	if strings.Contains(s, "l sign in") {
+		t.Errorf("a CLI that isn't here is offered a sign-in:\n%s", s)
+	}
+	if cmd := press("i"); cmd == nil || len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "harness add pi" {
+		t.Fatalf("i on pi ran %v", src.cmds)
+	}
+	p.Update(key("down"))
+	src.cmds = nil
+	if cmd := press("i"); cmd != nil || len(src.cmds) != 0 || !strings.Contains(p.notice, "AFK has no way to install kiro on this machine") {
+		t.Fatalf("i on kiro: ran %v, notice %q", src.cmds, p.notice)
+	}
+	if s := panelText(p); strings.Contains(s, "shows the command and asks") || strings.Contains(s, "i install") || !strings.Contains(s, "U update all") {
+		t.Errorf("kiro offers an install:\n%s", s)
+	}
+	// The palette offers it for pi only.
+	p.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+	for _, r := range "install" {
+		p.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	if s := panelText(p); !strings.Contains(s, "Install pi") || strings.Contains(s, "Install kiro") || strings.Contains(s, "Install claude") {
+		t.Errorf("the palette:\n%s", s)
 	}
 }

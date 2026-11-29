@@ -8,3 +8,25 @@ effort_flag = "--model <id>-<level>"
 
 [auth]
 login = ["devin", "auth", "login"]
+
+# How Cognition says to install it, in its order (docs.devin.ai/cli).
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://cli.devin.ai/install.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin"]
+package = "devin-cli"
+cask = true
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://static.devin.ai/cli/setup.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"

@@ -200,6 +200,13 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 			row.SignIn = "API key"
 			row.Note = joinNotes(apiKeyNote(r, h.Name, why, settings.AllowMetered), row.Note)
 		}
+		if a, ok := harness.Lookup(h.Name); ok && !h.Installed {
+			env := s.c.Harness
+			if env.OS == "" {
+				env = harness.HostEnv()
+			}
+			row.Install = installHint(hops{env: env, look: lookOn(env)}, a)
+		}
 		if settings.Disabled[h.Name] {
 			row.Routes = "off"
 		} else {

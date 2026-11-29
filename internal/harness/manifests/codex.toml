@@ -99,3 +99,29 @@ project_file = ".codex/config.toml"
 reads = [["AGENTS.override.md"], ["AGENTS.md"]]
 pick = "first"
 checked = "docs 2026-11-28"
+
+# How OpenAI says to install it, in its order (the README of
+# github.com/openai/codex).
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://chatgpt.com/codex/install.sh"
+shell = "sh"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://chatgpt.com/codex/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+package = "codex"
+cask = true
+checked = "docs 2026-11-29"

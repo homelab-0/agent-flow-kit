@@ -26,6 +26,8 @@ Every agent CLI AFK supports, in two groups: installed and not installed. Each i
 
 On a screen 96 columns or wider the selected CLI's details sit beside the list, otherwise under it: its version, how it was installed and where, its sign-in, what it can be routed to (`plan`, `gw` for the model gateway, `local` for a [local engine](local-models.md)), how much of its plan is left as the CLI reports it (`not reported` when it doesn't), the models it runs and the command that updates it.
 
+A CLI that isn't installed shows how its vendor installs it on this machine, and `i` installs it: AFK shows the command (and a vendor's install script, to read) and asks before anything runs ([how a CLI is installed](harnesses.md#how-a-cli-is-installed)). Where no way of the vendor's works here, the row offers none.
+
 `D` runs a discovery now (`afk harness scan`): AFK looks for every CLI again and asks each for its sign-in, plan, models and usage. The line above the list says whether auto discovery is on, and `A` turns it on or off (the `discovery.auto` setting, also on the Config tab). With it on, AFK asks a CLI again when its last answer is five minutes old; with it off, the last answer stays until the next `D`.
 
 `u` updates the selected CLI (`afk harness update`), `U` updates every installed CLI that has something newer (`afk harness update --all`), `l` signs in (`afk harness login`), `d` runs `afk harness doctor`.

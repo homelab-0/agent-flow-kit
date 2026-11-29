@@ -63,7 +63,7 @@ Options that take a value also accept `--option=value`.
 | `--all`, `-a` | also list supported CLIs that are not installed |
 | `--json` | machine-readable output, schema `afk-harnesses/3` |
 
-`afk harness doctor`, `login`, `add`, `update` and `remove` are described in [agent CLIs](../guides/harnesses.md#installing-and-updating-clis-from-afk). Their options: `--json`, `-y`/`--yes` (don't ask), `--dry-run` (show, run nothing), `--version <v>` (`add`), `--device` (`login`).
+`afk harness doctor`, `login`, `add`, `update` and `remove` are described in [agent CLIs](../guides/harnesses.md#installing-and-updating-clis-from-afk). Their options: `--json`, `-y`/`--yes` (don't ask), `--dry-run` (show, run nothing), `--method <script|npm|brew|winget>` and `--version <v>` (`add`), `--method script` (`update`, with `-y`, for a CLI whose update is its vendor's install script), `--device` (`login`). With `--json`, an `add` plan carries `method`, `other_methods` (the other ways this machine could use), for a vendor's script `script` (`url`, `final_url` when the download was redirected, `path`, `bytes`, `sha256`), and `missing` when the install finished and AFK can't find the CLI.
 
 ## `afk update`
 

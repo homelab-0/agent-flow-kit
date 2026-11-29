@@ -114,10 +114,13 @@ type HarnessRow struct {
 	SignIn                 string // "Claude Ultra", "signed out", "unknown"
 	Routes                 string // plan, pay-per-token, gateway, plan+gw, local, —
 	Update                 string // the command that updates it ("" none)
-	Path, Method           string
-	Models                 []string
-	Usage                  string // "5h 71% left · week 64% left"
-	Note                   string // the sign-in note, a problem
+	// Install is how a CLI that isn't here would be installed on this
+	// machine, as its vendor says to ("" when AFK has no way here).
+	Install      string
+	Path, Method string
+	Models       []string
+	Usage        string // "5h 71% left · week 64% left"
+	Note         string // the sign-in note, a problem
 }
 
 // BenchView is the Benchmarks tab for one task kind.
@@ -497,6 +500,11 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			p.notice = msg.err.Error()
 		}
+		// A palette command can install or remove a CLI from any tab,
+		// so the Harnesses tab is read again too.
+		if p.tab != TabHarnesses {
+			return tea.Batch(p.load(p.tab), p.load(TabHarnesses))
+		}
 		return p.load(p.tab)
 	case tea.KeyPressMsg:
 		return p.key(msg.String())
@@ -652,6 +660,18 @@ func (p *Panel) key(k string) tea.Cmd {
 			return p.run("harness", "scan")
 		case "A":
 			return p.configSave("discovery.auto", map[bool]string{true: "off", false: "on"}[p.data.harn.AutoDiscover])
+		case "i":
+			switch {
+			case h.Installed:
+				p.notice = h.Name + " is already installed"
+				return nil
+			case h.Install == "":
+				p.notice = "AFK has no way to install " + h.Name + " on this machine; see its vendor's documentation"
+				return nil
+			}
+			// afk harness add shows the command, and a vendor's script
+			// for reading, and asks before anything runs.
+			return p.run("harness", "add", h.Name)
 		case "u":
 			if h.Update == "" {
 				p.notice = h.Name + " has no update command AFK knows"
@@ -1043,6 +1063,15 @@ func (p *Panel) harnessLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.harn
 	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  ")}
+	// A CLI that isn't here can be installed, and nothing else; one AFK
+	// has no way to install here isn't offered the key.
+	if n := len(v.Rows); n > 0 && !v.Rows[min(p.sel[TabHarnesses], n-1)].Installed {
+		hint = line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  ")}
+		if v.Rows[min(p.sel[TabHarnesses], n-1)].Install != "" {
+			hint = append(hint, sg(t.Key, "i"), sg(t.Dim, " install  "))
+		}
+		hint = append(hint, sg(t.Key, "U"), sg(t.Dim, " update all  "))
+	}
 	if len(v.Rows) == 0 {
 		return []line{{sg(t.Dim, " No agent CLI found on this machine. Install claude, codex, grok, opencode, agy or pi, then press "), sg(t.Key, "D"), sg(t.Dim, ".")}}, hint
 	}
@@ -1149,6 +1178,10 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 	}
 	if !h.Installed {
 		out = append(out, line{sg(t.Dim, "Not installed on this machine.")})
+		if h.Install != "" {
+			out = append(out, t.wrapField("Install", h.Install, w)...)
+			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)), sg(t.Key, "i"), sg(t.Dim, " shows the command and asks before it runs")})
+		}
 		if h.Note != "" {
 			for _, l := range wrap(h.Note, max(w, 20)) {
 				out = append(out, line{sg(t.Dim, l)})

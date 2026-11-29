@@ -335,6 +335,13 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 		// A mise shim does not say which tool backs it, and a bare
 		// "mise upgrade" would upgrade every tool, so no command is given.
 		return "mise", "", nil
+	case strings.Contains(r, "/Cellar/"):
+		// A Homebrew keg. A formula for a Node CLI keeps the package in
+		// the keg's own libexec/lib/node_modules, so this is checked
+		// before the Node package managers: brew put it there, and
+		// brew upgrades it.
+		p := after(r, "/Cellar/")
+		return "homebrew", p, []string{"brew", "upgrade", p}
 	case has("/.bun/"):
 		p := nodePkg(r, npmPkg)
 		return "bun", p, []string{"bun", "add", "-g", p + "@latest"}
@@ -344,9 +351,10 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 	case has("/node_modules/"):
 		p := nodePkg(r, npmPkg)
 		return "npm", p, []string{"npm", "install", "-g", p + "@latest"}
-	// Homebrew is checked after the Node package managers: npm, bun and
-	// pnpm can install under the /opt/homebrew prefix too, and the
-	// package layout says who manages the CLI better than the prefix does.
+	// The Homebrew prefix is checked after the Node package managers:
+	// npm, bun and pnpm can install under /opt/homebrew too (in the
+	// prefix's lib/node_modules, never in a keg), and the package layout
+	// says who manages the CLI better than the prefix does.
 	case has("/Cellar/") || has("/Caskroom/") || has("/opt/homebrew/") || has("/home/linuxbrew/.linuxbrew/"):
 		p := after(r, "/Cellar/")
 		if p == "" {
@@ -364,6 +372,15 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 		return "pipx", p, []string{"pipx", "upgrade", p}
 	case has("/.cargo/bin/"):
 		return "cargo", a.Bins[0], []string{"cargo", "install", a.Bins[0]}
+	case strings.Contains(strings.ToLower(paths[0]), "/microsoft/winget/") || strings.Contains(strings.ToLower(paths[1]), "/microsoft/winget/"):
+		// WinGet's links and packages folders. The package id is the one
+		// the manifest's winget way names; without one, no command.
+		for _, w := range a.Manifest.Install {
+			if w.Method == "winget" && w.Package != "" {
+				return "winget", w.Package, []string{"winget", "upgrade", "--id", w.Package, "--exact"}
+			}
+		}
+		return "winget", "", nil
 	}
 	if a.SelfUpdate != "" {
 		return "self-managed", "", []string{bin, a.SelfUpdate}

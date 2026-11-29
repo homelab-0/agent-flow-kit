@@ -5,3 +5,23 @@ vendor = "Moonshot AI"
 bins = ["kimi"]
 npm_package = "@moonshot-ai/kimi-code"
 login_note = "kimi"
+
+# How Moonshot says to install it, in its order (kimi.com/code/docs,
+# "Getting started"). The script is the one it recommends.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://code.kimi.com/kimi-code/install.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://code.kimi.com/kimi-code/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
