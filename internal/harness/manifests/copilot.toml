@@ -25,3 +25,29 @@ format = "copilot-json"
 # From Copilot CLI's documentation: all of these are combined.
 reads = [["AGENTS.md", ".github/copilot-instructions.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"]]
 checked = "docs 2026-11-28"
+
+# How GitHub says to install it, in its order (docs.github.com, "Install
+# Copilot CLI").
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "winget"
+os = ["windows"]
+package = "GitHub.Copilot"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "copilot-cli"
+cask = true
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://gh.io/copilot-install"
+shell = "bash"
+checked = "docs 2026-11-29"

@@ -24,6 +24,7 @@ auto = ["--permission-mode", "auto"]
 | `display`, `vendor` | what people call it, and who makes it |
 | `bins` | executable names to look for, in order |
 | `npm_package` | the npm package, when it's installed that way |
+| `[[install]]` | the vendor's ways to install the CLI, in the vendor's order ([how a CLI is installed](../guides/harnesses.md#how-a-cli-is-installed)). Each has a `method`: `script` (with an https `url`, the `shell` it is run with, `bash`, `sh` or `powershell`, and `args`, plain words such as `stable`), or `npm`, `brew` or `winget` (with `package`, which for npm defaults to `npm_package`, and `cask = true` for a Homebrew cask). `os` limits a way to `linux`, `darwin` or `windows`, `note` is said beside the plan, and `checked` says what the entry was checked against. With no entries and an `npm_package`, npm is the one way. An override that lists any replaces the whole list |
 | `efforts`, `effort_flag` | the effort levels it takes, weakest first, and how they're passed (for display) |
 | `self_update` | the argument that makes a self-managed install update itself |
 | `login_note` | shown instead of a login command when signing in has no single command |

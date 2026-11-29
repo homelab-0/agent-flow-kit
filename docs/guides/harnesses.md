@@ -59,14 +59,44 @@ The check only looks at whether the login file is there. AFK never opens it, so 
 |---|---|
 | `afk harness doctor [name] [--json]` | checks each installed CLI: its version, its sign-in through the CLI's own status command (only the exit code counts; `claude auth status`, `codex login status`), whether its `--help` still lists the flags its [permission modes](permissions.md) use, and whether its version differs from the one those flags were checked on. Exits 1 when something needs attention |
 | `afk harness login <name> [--device]` | runs the CLI's own sign-in in this terminal (`--device` for the sign-in that works without a local browser, where the CLI has one), then checks it with the status command. The prompts are the CLI's; AFK sees nothing you type |
-| `afk harness add <name> [--version V]` | installs a CLI from its vendor's npm package, at an exact version (`latest` is looked up once and pinned), and records it in [`afk.lock`](../reference/configuration.md#afklock) with npm's integrity hash |
-| `afk harness update <name>` | updates it the way it was installed: npm, pinned to the new latest, for one AFK installed or one installed with npm; otherwise the CLI's own updater (`claude update`, `brew upgrade …`) |
+| `afk harness add <name> [--method M] [--version V]` | installs a CLI [the way its vendor says to](#how-a-cli-is-installed): the first of the vendor's ways this machine can run. `--method script`, `npm`, `brew` or `winget` picks one, and `--version V` pins an npm install |
+| `afk harness update <name>` | updates it the way it was installed: npm, pinned to the new latest, for one installed with npm; otherwise the CLI's own updater or its package manager's (`claude update`, `brew upgrade …`) |
 | `afk harness update --all` | updates every installed CLI that has something newer, each the way it was installed. The plan for all of them is shown first and asked once; a CLI already on npm's newest, or one AFK can't update, is listed with why and left alone. One failing doesn't stop the rest. `/update` in the composer, `U` on the Harnesses tab and the command palette run it too |
-| `afk harness remove <name>` | uninstalls a CLI that AFK installed (it is in afk.lock); one you installed yourself is left alone, with how to remove it |
+| `afk harness remove <name>` | uninstalls a CLI that AFK installed from npm (it is in afk.lock); one you installed yourself is left alone, with how to remove it. No vendor gives a command that undoes its install script, so for one installed that way AFK says how to remove it and, once it is gone, drops its record |
 
-`add`, `update` and `remove` show the exact command first, including the install scripts an npm package runs, and ask once; `-y` skips the question, and without a terminal they need `-y`. `--dry-run` shows the plan and runs nothing; `--json` prints it. A CLI that isn't on npm (Grok, Antigravity, Cursor, Kiro, Devin) isn't installed by AFK: install it as its vendor describes and AFK finds it.
+`add`, `update` and `remove` show the exact command first, including the install scripts an npm package runs, and ask once; `-y` skips the question, and without a terminal they need `-y`. `--dry-run` shows the plan and runs nothing; `--json` prints it. On the Harnesses tab, `i` on a CLI that isn't installed runs `afk harness add` for it.
 
-Three things keep an install from pulling in something you didn't mean to:
+### How a CLI is installed
+
+Not everyone installs with the same tool, and each vendor has its own way. Each CLI's [manifest](../reference/harness-manifests.md) lists the ways its vendor documents, in the vendor's order, and `afk harness add` takes the first one this machine can run:
+
+| CLI | The vendor's ways, in its order |
+|---|---|
+| Claude Code | install script, Homebrew cask, WinGet, npm |
+| Codex | install script, npm, Homebrew cask |
+| Grok | install script |
+| OpenCode | install script, npm, Homebrew (the vendor's tap, then Homebrew's own formula) |
+| Gemini CLI | npm, Homebrew |
+| GitHub Copilot | npm, WinGet, Homebrew cask, install script |
+| Cursor Agent, Antigravity | install script |
+| Devin | install script, Homebrew cask (macOS) |
+| Kimi Code | install script, npm |
+| Qwen Code | install script, npm, Homebrew |
+| Pi | npm |
+| Kiro CLI | none AFK can run: its installation page gives no command for a first install |
+
+A way is skipped when the machine lacks what it needs (no `brew`, no `npm`, a way for another system), and the plan names the other ways that would work here, so `--method` can pick one. When none works, AFK lists each way and what it lacks.
+
+- **A vendor's install script is never piped into a shell.** AFK downloads it over https, keeps it in its state folder (`~/.local/state/agent-flow-kit/install/`), and shows where it came from (and where a redirect ended), its size, its SHA-256 and the path to read it at. Only after you say yes does it run that file, in your terminal, and not if the file changed while it waited for your answer. `--dry-run` downloads and shows it without running it.
+- **`-y` alone doesn't run a script.** It agrees to a command, not to a program nobody has looked at. `afk harness add claude -y` is refused with the script's address; `-y --method script` runs it, and `-y --method npm` installs the pinned package.
+- **A script installs what the vendor serves when it runs.** AFK can't pin a version or check a hash of that. `afk.lock` records the script's address and its hash, and the version the CLI reports once it is there. `--method npm` is the way with a pinned version, a wait for new releases and a hash.
+- **`brew` and `winget` run as the vendor gives the command**, in your terminal, since they may ask for a password. They give AFK no hash, so `afk.lock` doesn't list what they install; they update and remove it.
+- **On Windows many vendors' way is a PowerShell script.** AFK doesn't run those yet. It says so and gives the vendor's command (`irm … | iex`) for you to run. WinGet and npm work there.
+- After an install AFK looks for the CLI again. When the installer put it in a folder that isn't on `PATH` yet, AFK says so: open a new terminal and run `afk harness scan`.
+
+The ways are from each vendor's documentation as read on 2026-11-29 (`checked` in the manifest). A file of your own in `~/.config/afk/harnesses/` can list other ways for a CLI, and replaces the built-in list.
+
+Three things keep an npm install from pulling in something you didn't mean to:
 
 - **npm runs in a directory of AFK's own**, not the project you're in. npm reads a `.npmrc` from the directory it runs in, and a repository's `.npmrc` can point at another registry. Your own `~/.npmrc` still applies.
 - **A new release waits 3 days.** When `latest` was published less than 3 days ago, `add` and `update` plan the newest release that is older than that, and say so. A bad or hijacked release is usually pulled within days. `--version V` installs any version now, and `AFK_RELEASE_COOLDOWN_DAYS` changes the wait (`0` turns it off). `update` never goes below the version you have: it says nothing newer is ready yet.

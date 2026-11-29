@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,10 @@ type fakeOps struct {
 	releases selfupdate.Source
 	home     string
 	found    map[string]bool
+	// scripts are what a URL serves (with where it ended up, when that
+	// is another address), and fetched the URLs asked for.
+	scripts map[string][2]string
+	fetched []string
 }
 
 func newFake(t *testing.T, installed map[string]string) *fakeOps {
@@ -37,7 +42,8 @@ func newFake(t *testing.T, installed map[string]string) *fakeOps {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell stubs")
 	}
-	f := &fakeOps{t: t, bin: t.TempDir(), answer: map[string]func([]string) ([]byte, int){}, tty: true}
+	// npm is on the machine unless a test says what is.
+	f := &fakeOps{t: t, bin: t.TempDir(), answer: map[string]func([]string) ([]byte, int){}, tty: true, found: map[string]bool{"npm": true}}
 	for name, help := range installed {
 		body := "#!/bin/sh\ncase \"$1\" in --version) echo \"" + name + " 2.1.332\";; --help) echo '" + help + "';; esac\n"
 		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(body), 0o755); err != nil {
@@ -69,8 +75,21 @@ func (f *fakeOps) ops() hops {
 		},
 		tty: func(argv []string) (int, error) {
 			f.ran = append(f.ran, append([]string{"(tty)"}, argv...))
+			if a, ok := f.answer["(tty) "+argv[0]]; ok {
+				_, code := a(argv)
+				return code, nil
+			}
 			return 0, nil
 		},
+		fetch: func(_ context.Context, url string) ([]byte, string, error) {
+			f.fetched = append(f.fetched, url)
+			s, ok := f.scripts[url]
+			if !ok {
+				return nil, "", errors.New("404 Not Found")
+			}
+			return []byte(s[0]), s[1], nil
+		},
+		scripts:  filepath.Join(home, "state", "install"),
 		confirm:  func(string) bool { return f.yes },
 		isTTY:    f.tty,
 		lock:     filepath.Join(home, "afk.lock"),
@@ -139,8 +158,9 @@ func TestHarnessAddPinsAndRecords(t *testing.T) {
 	if in.Name != "gemini" || in.Kind != "harness" || in.Version != "0.71.1" || in.Source != "npm:@google/gemini-cli@0.71.1" || in.Integrity != "sha512-AAAA" || in.Harnesses[0] != "gemini" {
 		t.Fatalf("recorded %+v", in)
 	}
-	// A CLI that isn't on npm, or is installed, is refused.
-	if code, _, errs := hrun(t, o, "add", "grok", "-y"); code != 1 || !strings.Contains(errs, "isn't installed from npm") {
+	// A CLI none of whose ways works here is refused, with each way
+	// and what it lacks.
+	if code, _, errs := hrun(t, o, "add", "grok", "-y"); code != 1 || !strings.Contains(errs, "none of the ways to install grok works here") || !strings.Contains(errs, "bash isn't on this machine") {
 		t.Fatalf("grok: %d %s", code, errs)
 	}
 }
