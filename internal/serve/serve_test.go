@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
@@ -33,6 +34,8 @@ type rig struct {
 	dirs   []string
 	envs   [][]string
 	answer func(argv []string) ([]byte, []byte, int)
+	// backend is the server's, so a test can give it local engines.
+	backend *CoreBackend
 }
 
 func newRig(t *testing.T, planRuns bool) *rig {
@@ -90,8 +93,10 @@ func newRig(t *testing.T, planRuns bool) *rig {
 		},
 	}
 	r.store = &apikey.Store{Path: filepath.Join(home, "keys.json")}
-	srv := &Server{Keys: r.store, Limiter: &apikey.Limiter{}, Version: "test", Ping: time.Hour,
-		Backend: &CoreBackend{Core: c, RunsDir: r.runs, TempDir: t.TempDir()}}
+	r.backend = &CoreBackend{Core: c, RunsDir: r.runs, TempDir: t.TempDir()}
+	// No engine is found unless a test puts one there.
+	r.backend.LocalEngines = func(context.Context) ([]router.LocalEngine, error) { return nil, nil }
+	srv := &Server{Keys: r.store, Limiter: &apikey.Limiter{}, Version: "test", Ping: time.Hour, Backend: r.backend}
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	r.url = ts.URL
