@@ -158,7 +158,7 @@ func Remove(dir, id string) error {
 	if err != nil {
 		return err
 	}
-	if !j.Status.Ended() {
+	if j = Shown(dir, j); !j.Status.Ended() {
 		return fmt.Errorf("%s is still %s; afk bg stop %s first", id, j.Status, id)
 	}
 	_ = os.Remove(stopPath(dir, id))
@@ -168,13 +168,18 @@ func Remove(dir, id string) error {
 // Shown is the job as it is now: a job left running by a supervisor that
 // is gone is shown as failed (and marked so the next time a supervisor
 // looks).
-func Shown(j Job) Job {
-	if (j.Status == Running || j.Status == Queued) && j.PID > 0 && !alive(j.PID) {
-		j.Status = Failed
-		j.Error = "AFK's background supervisor stopped while this ran"
+func Shown(dir string, j Job) Job {
+	if j.Status != Running {
+		return j
+	}
+	if pid, ok := SupervisorPID(dir); !ok || pid != j.PID {
+		j.Status, j.Error = Failed, lostError
 	}
 	return j
 }
+
+// lostError is a run whose supervisor ended before it did.
+const lostError = "AFK's background supervisor stopped while this ran"
 
 // Stamp is the time format of a job's times.
 func Stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -183,76 +188,74 @@ func Stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 const supervisorName = "supervisor"
 
-// supervisorFile records the supervisor that holds the jobs.
-type supervisorFile struct {
-	PID     int    `json:"pid"`
-	Started string `json:"started"`
-}
+func lockPath(dir string) string { return filepath.Join(dir, supervisorName+".lock") }
 
-func supervisorPath(dir string) string { return filepath.Join(dir, supervisorName+".json") }
-
-// SupervisorPID reports the supervisor's pid, when one is alive.
+// SupervisorPID reports the supervisor's pid, when one holds the folder.
+// The folder is held by a lock the system drops when the supervisor's
+// process ends, so a pid left by a dead one, or reused by another
+// process, never counts.
 func SupervisorPID(dir string) (int, bool) {
-	b, err := os.ReadFile(supervisorPath(dir))
+	f, err := os.OpenFile(lockPath(dir), os.O_RDWR, 0)
 	if err != nil {
 		return 0, false
 	}
-	var s supervisorFile
-	if json.Unmarshal(b, &s) != nil || s.PID <= 0 || !alive(s.PID) {
+	defer f.Close()
+	if tryLock(f) {
+		unlock(f)
 		return 0, false
 	}
-	return s.PID, true
+	b := make([]byte, 32)
+	n, _ := f.ReadAt(b, 0)
+	var pid int
+	_, _ = fmt.Sscan(strings.TrimSpace(string(b[:n])), &pid)
+	return pid, true
 }
 
-// claim makes this process the supervisor. It fails when another live one
-// is: two would start each job twice.
-func claim(dir string) (bool, error) {
+// claim makes this process the supervisor, holding the folder's lock
+// until release. It returns nil when another supervisor holds it: two
+// would start each job twice.
+func claim(dir string) (*os.File, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, err
+		return nil, err
 	}
-	for range 3 {
-		f, err := os.OpenFile(supervisorPath(dir), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			b, _ := json.Marshal(supervisorFile{PID: os.Getpid(), Started: Stamp(time.Now())})
-			_, werr := f.Write(b)
-			cerr := f.Close()
-			if werr != nil || cerr != nil {
-				_ = os.Remove(supervisorPath(dir))
-				return false, errors.Join(werr, cerr)
-			}
-			return true, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return false, err
-		}
-		if _, ok := SupervisorPID(dir); ok {
-			return false, nil
-		}
-		// A supervisor that died left its file: take its place.
-		_ = os.Remove(supervisorPath(dir))
+	f, err := os.OpenFile(lockPath(dir), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
 	}
-	return false, nil
+	if !tryLock(f) {
+		f.Close()
+		return nil, nil
+	}
+	// The pid is for people and afk bg's messages; the lock is what
+	// counts.
+	_ = f.Truncate(0)
+	_, _ = f.WriteAt([]byte(fmt.Sprintf("%d\n", os.Getpid())), 0)
+	return f, nil
 }
 
-func release(dir string) {
-	b, err := os.ReadFile(supervisorPath(dir))
-	if err != nil {
+func release(f *os.File) {
+	if f == nil {
 		return
 	}
-	var s supervisorFile
-	if json.Unmarshal(b, &s) == nil && s.PID == os.Getpid() {
-		_ = os.Remove(supervisorPath(dir))
-	}
+	unlock(f)
+	f.Close()
 }
 
 // Runner runs one job and returns it as it ended. It is given the job
 // marked running; ctx ends when the job is asked to stop.
 type Runner func(ctx context.Context, j Job) Job
 
+// Abandoner puts away what a job that didn't run to its end left: it is
+// given the job as it ended (stopped before it started, lost with a
+// supervisor, or failed in AFK itself) and returns it with anything it
+// found, such as changes its worktree kept.
+type Abandoner func(j Job) Job
+
 // Supervisor runs the jobs in a folder.
 type Supervisor struct {
-	Dir string
-	Run Runner
+	Dir     string
+	Run     Runner
+	Abandon Abandoner
 	// Poll is how often the jobs are looked at (default 500ms), and Idle
 	// how long the supervisor stays once there is nothing to do (default
 	// 2s).
@@ -265,8 +268,8 @@ type Supervisor struct {
 // ends (which stops the running ones). It returns false at once when
 // another supervisor holds the folder.
 func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
-	ok, err := claim(s.Dir)
-	if err != nil || !ok {
+	held, err := claim(s.Dir)
+	if err != nil || held == nil {
 		return false, err
 	}
 	poll, idle := s.Poll, s.Idle
@@ -294,7 +297,7 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		}
 		mu.Unlock()
 		wg.Wait()
-		release(s.Dir)
+		release(held)
 	}()
 	quiet := time.Time{}
 	tick := time.NewTicker(poll)
@@ -319,6 +322,7 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 				busy = true
 				if stopAsked(s.Dir, j.ID) {
 					j.Status, j.Ended, j.Error = Stopped, Stamp(now()), "stopped before it started"
+					j = s.abandon(j)
 					if err := Save(s.Dir, j); err != nil {
 						logf("%s: %v", j.ID, err)
 					}
@@ -339,7 +343,16 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 					defer cancel()
 					out := s.run(jctx, j)
 					out.Ended = Stamp(now())
-					if err := Save(s.Dir, out); err != nil {
+					// A reader holding the file open can make a replace fail
+					// for a moment (Windows); the result is worth a retry.
+					var err error
+					for try := 0; try < 5; try++ {
+						if err = Save(s.Dir, out); err == nil {
+							break
+						}
+						time.Sleep(200 * time.Millisecond)
+					}
+					if err != nil {
 						logf("%s: how it ended couldn't be saved: %v", j.ID, err)
 					}
 					_ = os.Remove(stopPath(s.Dir, j.ID))
@@ -350,7 +363,8 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 			case j.Status == Running && j.PID != os.Getpid():
 				// Left by a supervisor that is gone: claim() made sure no
 				// other one is alive.
-				j.Status, j.Ended, j.Error = Failed, Stamp(now()), "AFK's background supervisor stopped while this ran"
+				j.Status, j.Ended, j.Error = Failed, Stamp(now()), lostError
+				j = s.abandon(j)
 				if err := Save(s.Dir, j); err != nil {
 					logf("%s: %v", j.ID, err)
 				}
@@ -363,11 +377,12 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 		} else if now().Sub(quiet) >= idle {
 			// Let go, then look once more: a job queued while this was
 			// letting go saw a supervisor and started none.
-			release(s.Dir)
+			release(held)
+			held = nil
 			if more, _ := List(s.Dir); !queued(more) {
 				return true, nil
 			}
-			if ok, err := claim(s.Dir); err != nil || !ok {
+			if held, err = claim(s.Dir); err != nil || held == nil {
 				return true, err
 			}
 			quiet = time.Time{}
@@ -386,9 +401,22 @@ func (s *Supervisor) run(ctx context.Context, j Job) (out Job) {
 		if r := recover(); r != nil {
 			out = j
 			out.Status, out.Error = Failed, fmt.Sprintf("AFK failed running it: %v", r)
+			out = s.abandon(out)
 		}
 	}()
 	return s.Run(ctx, j)
+}
+
+func (s *Supervisor) abandon(j Job) (out Job) {
+	if s.Abandon == nil {
+		return j
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			out = j
+		}
+	}()
+	return s.Abandon(j)
 }
 
 func queued(jobs []Job) bool {

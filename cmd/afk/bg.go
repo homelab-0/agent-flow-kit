@@ -45,7 +45,9 @@ removes them.
 
 The runs are kept by a small supervisor process that afk bg starts when
 none is running and that ends when there is nothing left to do. Closing
-AFK, or the terminal, doesn't stop them. A run may go on for two hours.
+AFK, or the terminal, doesn't stop them. They start at once, all of them,
+with the environment of the afk bg that started the supervisor. A run may
+go on for two hours.
 Each one fires the run.start and run.end hooks.
 
 The prompt and the answer are kept in a private file under
@@ -107,7 +109,7 @@ func bgCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk bg: %s is queued, but the supervisor that runs it didn't start: %v\n", j.ID, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "%s is running in the background, in its own worktree on afk/%s.\n", j.ID, j.ID)
+	fmt.Fprintf(stdout, "%s is in the background, in its own worktree on afk/%s.\n", j.ID, j.ID)
 	fmt.Fprintf(stdout, "afk bg show %s shows how it's going; afk bg list shows them all.\n", j.ID)
 	return 0
 }
@@ -222,7 +224,17 @@ func ensureSupervisor() error {
 	if err != nil {
 		return err
 	}
-	logf, err := os.OpenFile(filepath.Join(dir, "supervisor.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	logPath := filepath.Join(dir, "supervisor.log")
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 1<<20 {
+		// It is AFK's own notes, not the runs' output; a fresh start is
+		// enough once it grows.
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	logf, err := os.OpenFile(logPath, flags, 0o600)
 	if err != nil {
 		return err
 	}
@@ -246,7 +258,7 @@ func bgSuperviseCmd(stderr io.Writer) int {
 	logf := func(format string, a ...any) {
 		fmt.Fprintln(stderr, time.Now().Format(time.RFC3339), fmt.Sprintf(format, a...))
 	}
-	s := &bg.Supervisor{Dir: bgDir(), Run: runBGJob(core.New, logf), Log: logf}
+	s := &bg.Supervisor{Dir: bgDir(), Run: runBGJob(core.New, logf), Abandon: abandonBG(logf), Log: logf}
 	if _, err := s.Serve(ctx); err != nil {
 		logf("afk bg: %v", err)
 		return 1
@@ -261,6 +273,7 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		t, err := worktree.Load(root, j.ID)
 		if err != nil {
 			j.Status, j.Error = bg.Failed, "its worktree is gone: "+err.Error()
+			unreserveBG(j.ID)
 			return j
 		}
 		if err := worktree.Adopt(root, &t); err != nil {
@@ -341,8 +354,10 @@ func bgListCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk bg list:", err)
 		return 1
 	}
+	dir := bgDir()
+	wakeSupervisor(dir, jobs, stderr)
 	for i := range jobs {
-		jobs[i] = bg.Shown(jobs[i])
+		jobs[i] = bg.Shown(dir, jobs[i])
 		if asJSON {
 			// The list is a summary: afk bg show has the answer.
 			jobs[i].Answer = ""
@@ -411,12 +426,14 @@ func bgShowCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk bg show: needs one run id (afk bg list shows them)")
 		return 2
 	}
-	j, err := bg.Load(bgDir(), ids[0])
+	dir := bgDir()
+	j, err := bg.Load(dir, ids[0])
 	if err != nil {
 		fmt.Fprintln(stderr, "afk bg show:", err)
 		return 1
 	}
-	j = bg.Shown(j)
+	wakeSupervisor(dir, []bg.Job{j}, stderr)
+	j = bg.Shown(dir, j)
 	if asJSON {
 		return printJSON(stdout, stderr, map[string]any{"schema": "afk-bg-run/1", "run": j})
 	}
@@ -449,7 +466,7 @@ func bgOneCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk bg %s: %v\n", sub, err)
 		return 1
 	}
-	j = bg.Shown(j)
+	j = bg.Shown(dir, j)
 	if sub == "remove" {
 		if err := bg.Remove(dir, id); err != nil {
 			fmt.Fprintln(stderr, "afk bg remove:", err)
@@ -479,4 +496,68 @@ func bgOneCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Stopping %s. afk bg show %s says when it has.\n", id, id)
 	return 0
+}
+
+// wakeSupervisor starts the supervisor when a job is queued and none is
+// running to pick it up (its start failed, or it was killed first).
+func wakeSupervisor(dir string, jobs []bg.Job, stderr io.Writer) {
+	for _, j := range jobs {
+		if j.Status != bg.Queued {
+			continue
+		}
+		if _, ok := bg.SupervisorPID(dir); ok {
+			return
+		}
+		if err := ensureSupervisor(); err != nil {
+			fmt.Fprintln(stderr, "afk bg: a run is queued, but the supervisor that runs it didn't start:", err)
+		}
+		return
+	}
+}
+
+// unreserveBG removes the run record reserved for a job that never ran:
+// the empty file Reserve made, and never a record a run wrote.
+func unreserveBG(id string) {
+	runs, err := runrec.Dir()
+	if err != nil {
+		return
+	}
+	p := filepath.Join(runs, id+".json")
+	if fi, err := os.Stat(p); err == nil && fi.Size() == 0 {
+		_ = os.Remove(p)
+	}
+}
+
+// abandonBG puts away a job that didn't run to its end: its worktree is
+// settled (kept when it holds changes) and its unused record removed.
+func abandonBG(logf func(string, ...any)) bg.Abandoner {
+	return func(j bg.Job) bg.Job {
+		root := worktreeRoot()
+		if t, err := worktree.Load(root, j.ID); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			kept, files, err := worktree.Settle(ctx, root, &t)
+			cancel()
+			if kept {
+				j.Branch, j.Files = t.Branch, files
+			}
+			if err != nil {
+				logf("%s: %v", j.ID, err)
+			}
+		}
+		unreserveBG(j.ID)
+		return j
+	}
+}
+
+// bgBusy says a run's worktree belongs to a background run that hasn't
+// ended, which afk runs must leave alone: queued, its worktree's own
+// process mark is the short-lived afk bg's.
+func bgBusy(id string) (bg.Status, bool) {
+	dir := bgDir()
+	j, err := bg.Load(dir, id)
+	if err != nil {
+		return "", false
+	}
+	j = bg.Shown(dir, j)
+	return j.Status, !j.Status.Ended()
 }

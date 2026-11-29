@@ -128,25 +128,59 @@ func TestOneSupervisorAtATime(t *testing.T) {
 
 func TestARunLeftByADeadSupervisorIsFailed(t *testing.T) {
 	dir := t.TempDir()
-	// A pid that is no process: this test's own children are long gone,
-	// and the highest pids are never handed out.
-	dead := 1 << 30
-	if err := Save(dir, Job{ID: "r-1", Status: Running, PID: dead, Created: Stamp(time.Now())}); err != nil {
+	// Its supervisor is gone: no process holds the folder's lock, whatever
+	// pid the files name (this one's own, even).
+	if err := Save(dir, Job{ID: "r-1", Status: Running, PID: os.Getpid(), Created: Stamp(time.Now())}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(supervisorPath(dir), []byte(`{"pid":1073741824}`), 0o600); err != nil {
+	if err := os.WriteFile(lockPath(dir), []byte("1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if j := Shown(mustLoad(t, dir, "r-1")); j.Status != Failed {
+	if _, ok := SupervisorPID(dir); ok {
+		t.Error("a pid in an unlocked file counted as a supervisor")
+	}
+	if j := Shown(dir, mustLoad(t, dir, "r-1")); j.Status != Failed {
 		t.Errorf("shown as %s", j.Status)
 	}
-	s := &Supervisor{Dir: dir, Run: func(_ context.Context, j Job) Job { t.Error("it ran again"); return j }}
+	// It can be forgotten before any supervisor has looked again.
+	if err := Remove(dir, "r-1"); err != nil {
+		t.Errorf("a lost run can't be removed: %v", err)
+	}
+	if err := Save(dir, Job{ID: "r-2", Status: Running, PID: 1, Created: Stamp(time.Now())}); err != nil {
+		t.Fatal(err)
+	}
+	abandoned := ""
+	s := &Supervisor{Dir: dir, Run: func(_ context.Context, j Job) Job { t.Error("it ran again"); return j },
+		Abandon: func(j Job) Job { abandoned = j.ID; j.Branch = "afk/" + j.ID; return j }}
 	if !wait(t, serve(t, s)) {
 		t.Fatal("a dead supervisor's file kept the folder")
 	}
-	if j := mustLoad(t, dir, "r-1"); j.Status != Failed || j.Error == "" {
+	if j := mustLoad(t, dir, "r-2"); j.Status != Failed || j.Error == "" || j.Branch != "afk/r-2" || abandoned != "r-2" {
 		t.Errorf("%+v", j)
 	}
+}
+
+func TestSupervisorPIDWhileServing(t *testing.T) {
+	dir := t.TempDir()
+	queue(t, dir, "r-1")
+	release := make(chan struct{})
+	seen := make(chan int, 1)
+	s := &Supervisor{Dir: dir, Run: func(_ context.Context, j Job) Job {
+		pid, _ := SupervisorPID(dir)
+		seen <- pid
+		if got := Shown(dir, j); got.Status != Running {
+			t.Errorf("a live run shown as %s", got.Status)
+		}
+		<-release
+		j.Status = Done
+		return j
+	}}
+	done := serve(t, s)
+	if pid := <-seen; pid != os.Getpid() {
+		t.Errorf("pid %d", pid)
+	}
+	close(release)
+	wait(t, done)
 }
 
 func TestAPanickingRunFailsItsJobOnly(t *testing.T) {

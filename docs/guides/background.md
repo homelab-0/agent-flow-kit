@@ -35,11 +35,15 @@ Its changes wait on its branch. `afk runs diff <run>` shows them, `afk runs appl
 
 ## How it works
 
-`afk bg` makes the run's worktree and writes the job to `~/.local/state/afk/bg/<run>.json`, then starts the supervisor when none is running. The supervisor is a small `afk` process, detached from your terminal, that runs each job and writes how it went. Closing AFK or the terminal doesn't stop it. When it has nothing left to do it ends, and the next `afk bg` starts it again. Its own log is `~/.local/state/afk/bg/supervisor.log`.
+`afk bg` makes the run's worktree and writes the job to `~/.local/state/afk/bg/<run>.json`, then starts the supervisor when none is running. The supervisor is a small `afk` process, detached from your terminal, that runs each job and writes how it went. Closing AFK or the terminal doesn't stop it. When it has nothing left to do it ends, and the next `afk bg` starts it again. Only one runs at a time: it holds a lock the system lets go of when it ends, however it ends. Its own log, of AFK's notes and never the runs' output, is `~/.local/state/afk/bg/supervisor.log`.
+
+- Runs start as soon as the supervisor sees them, all at once. Holding them until a plan has room comes with the queue (below).
+- The supervisor runs with the environment of the `afk bg` that started it: its `PATH`, and any API key or `AFK_*` setting set there. A run queued from another shell while it is running gets that same environment, not the new shell's.
+- While a run is queued or running, `afk runs apply` and `discard` leave its worktree alone.
 
 - Each run is recorded like any other ([run records](runs.md)), with `where: "bg"`, and fires the `run.start` and `run.end` [hooks](hooks.md).
 - A run may go on for two hours. One that passes it is stopped and shown as failed.
-- If the supervisor itself is killed, its runs are shown as failed: AFK doesn't guess how far they got.
+- If the supervisor itself is killed, its runs are shown as failed: AFK doesn't guess how far they got. The next supervisor puts their worktrees away, keeping any changes on their branches. A run stopped before it started leaves no worktree and no record.
 - The job file holds your prompt and the run's answer, so you can read them later. It is private to you (mode 0600) and stays until you `afk bg remove` the run.
 
 A worktree keeps changes out of your working copy. It is not a sandbox: the CLI in it can still read and write anything you can.

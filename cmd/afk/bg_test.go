@@ -102,3 +102,37 @@ func TestBackgroundRunsNeedAGitCheckout(t *testing.T) {
 		t.Errorf("a reserved record was left: %+v", recs)
 	}
 }
+
+// A run stopped before it started leaves no worktree and no record, and
+// afk runs leaves a queued run's worktree alone.
+func TestAStoppedQueuedRunLeavesNothing(t *testing.T) {
+	r := newRaceRig(t)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	j, err := queueBG(r.repo, bg.Job{Prompt: "write the release notes for v1", Mode: "edits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := runsCmd([]string{"discard", j.ID}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "still queued") {
+		t.Errorf("discard of a queued run: %d %s", code, errb.String())
+	}
+	if err := bg.RequestStop(bgDir(), j.ID); err != nil {
+		t.Fatal(err)
+	}
+	logf := func(string, ...any) {}
+	s := &bg.Supervisor{Dir: bgDir(), Poll: 10 * time.Millisecond, Idle: 50 * time.Millisecond,
+		Run: runBGJob(func() *core.Core { return r.rc.c }, logf), Abandon: abandonBG(logf)}
+	if ok, err := s.Serve(context.Background()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if got, _ := bg.Load(bgDir(), j.ID); got.Status != bg.Stopped {
+		t.Errorf("%+v", got)
+	}
+	if _, err := worktree.Load(worktreeRoot(), j.ID); err == nil {
+		t.Error("its worktree is still there")
+	}
+	runs, _ := runrec.Dir()
+	if _, err := os.Stat(filepath.Join(runs, j.ID+".json")); err == nil {
+		t.Error("its reserved record is still there")
+	}
+}
