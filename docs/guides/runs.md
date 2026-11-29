@@ -15,7 +15,7 @@ Schema `afk-run/1`:
 | `schema` | `afk-run/1` |
 | `id` | the run id |
 | `started_at`, `ended_at`, `duration_s` | when it ran |
-| `where` | where it ran: `here`, `serve` for a call answered by [`afk serve`](serve.md), or `race` for a side of an [`afk race`](race.md) |
+| `where` | where it ran: `here`, `serve` for a call answered by [`afk serve`](serve.md), `race` for a side of an [`afk race`](race.md), or `second` for a [`/second`](route-card.md#a-second-opinion) review |
 | `key` | for a served call, the name of the API key it came in with |
 | `route` | the full route that was launched; a gateway address keeps its host but loses any user info |
 | `exit` | the CLI's exit code; 130 for a turn you stopped inside AFK, which is saved when it is part of a conversation |
@@ -26,6 +26,7 @@ Schema `afk-run/1`:
 | `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the first run saved for it, and this run's number among the ones saved (the first is 1). A turn whose record could not be written leaves no gap. Absent for a run on its own, and for every run while `session.follow` is off |
 | `worktree` | for a run that worked in a [worktree](worktrees.md) of its own and changed something: the branch its changes wait on (`afk/<id>`). It stays in the record after you apply or discard them. Absent otherwise |
 | `race` | for a side of an [`afk race`](race.md): the race id, which side (`a` or `b`), the other side's run id, the check command's exit status, and once you chose, `kept` (`true` on the side you kept). Absent otherwise |
+| `reviews` | for a `/second` review: the id of the run whose answer it reviewed. Absent otherwise |
 | `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.

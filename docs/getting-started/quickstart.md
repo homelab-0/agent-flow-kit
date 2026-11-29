@@ -39,7 +39,7 @@ Nothing starts. See [how routing works](../guides/routing.md) for what the numbe
 afk
 ```
 
-The composer opens. Type a task and press `↵`: AFK routes it, runs the pick here and prints what it did and its answer. The next prompt carries on the same conversation when the CLI can (Claude Code and Codex today). `/new` starts a fresh one, `/route` routes the next task again, `/switch <cli>` carries it on with another CLI, and `/open` reopens the last run in the CLI's own screen. See [the composer](../guides/route-card.md).
+The composer opens. Type a task and press `↵`: AFK routes it, runs the pick here and prints what it did and its answer. The next prompt carries on the same conversation when the CLI can (Claude Code and Codex today). `/new` starts a fresh one, `/route` routes the next task again, `/switch <cli>` carries it on with another CLI, `/open` reopens the last run in the CLI's own screen, and `/second` has another vendor's CLI review the last answer. See [the composer](../guides/route-card.md).
 
 To choose before anything runs, give the task on the command line (or press `ctrl+o` in the composer):
 

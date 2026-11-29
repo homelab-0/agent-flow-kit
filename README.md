@@ -92,7 +92,7 @@ Added --since to afk report.
 › now add a test for it
 ```
 
-`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. See [the composer and conversations](docs/guides/route-card.md).
+`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen, and `/second` has a CLI from another vendor review the last answer and its changes, read-only. See [the composer and conversations](docs/guides/route-card.md).
 
 Give the task on the command line and AFK shows the route card first. `↵` opens the pick in its own screen:
 
@@ -308,7 +308,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Worktrees: a served call that edits a git checkout works on its own branch, and `afk runs apply` or `discard` decides what reaches your working copy
 - [ ] The rest of real sessions: approvals answered in AFK
 - [x] Races: `afk race` gives a task to two vendors at once, each in its own worktree, with an optional check command, and you keep one side or neither
-- [ ] Second opinion (`/second`), your own leaderboard, a monthly plan report
+- [x] Second opinion: `/second` has a CLI from another vendor review the last answer and its changes, read-only
+- [ ] Your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 

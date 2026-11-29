@@ -67,6 +67,9 @@ type Options struct {
 	// CanOpen says whether the last run here left a session its CLI can
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
 	CanOpen func() string
+	// CanSecond says whether there is an answer here that /second can
+	// send for review ("" when there is; otherwise why not).
+	CanSecond func() string
 	// Conversation, when set, is the conversation the next task run here
 	// carries on.
 	Conversation *Conversation
@@ -140,6 +143,11 @@ type Decision struct {
 	// first.
 	Switch        string
 	SwitchSummary bool
+	// Second: /second was asked. The last answer, and its changes, go to a
+	// CLI from another vendor for a read-only review; SecondTo is the CLI
+	// named ("" lets AFK pick).
+	Second   bool
+	SecondTo string
 	// DropHandoff: a waiting handoff note was dropped (/switch back to
 	// the conversation's own CLI).
 	DropHandoff bool
@@ -198,6 +206,9 @@ type (
 type Model struct {
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
+	// second is set by /second, with the CLI named, if any.
+	second   bool
+	secondTo string
 	// switchTo is set by /switch: the composer ends with Decision.Switch.
 	switchTo      string
 	switchSummary bool

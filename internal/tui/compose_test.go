@@ -509,3 +509,27 @@ func TestYesNeverUsesUpAnAlert(t *testing.T) {
 		t.Errorf("reported %d times, %d left", shown, len(m2.unshown))
 	}
 }
+
+// /second ends the composer with Decision.Second, and the CLI named, only
+// when there is an answer to review.
+func TestComposerAsksForASecondOpinion(t *testing.T) {
+	m, _ := composeModel(t, 80, false)
+	m.opt.RunHere = true
+	typeText(m, "/second")
+	m.Update(key("enter"))
+	if m.st != sCompose || m.Decision().Second || !strings.Contains(ansi.Strip(m.Render()), "there is none yet") {
+		t.Errorf("no answer yet: stays in the composer, got %+v", m.Decision())
+	}
+	m.opt.CanSecond = func() string { return "the last run gave no answer to review" }
+	typeText(m, "/second")
+	m.Update(key("enter"))
+	if m.Decision().Second || !strings.Contains(ansi.Strip(m.Render()), "no answer to review") {
+		t.Error("a run with no answer says why")
+	}
+	m.opt.CanSecond = func() string { return "" }
+	typeText(m, "/second codex")
+	m.Update(key("enter"))
+	if d := m.Decision(); !d.Second || d.SecondTo != "codex" || d.RunHere || d.Launch {
+		t.Errorf("decision = %+v, want Second to codex", d)
+	}
+}

@@ -183,9 +183,9 @@ func FamilyOf(model string) string {
 		m = m[i+1:]
 	}
 	switch {
-	case strings.HasPrefix(m, "claude"):
+	case strings.HasPrefix(m, "claude"), strings.HasPrefix(m, "sonnet"), strings.HasPrefix(m, "opus"), strings.HasPrefix(m, "haiku"):
 		return "anthropic"
-	case strings.HasPrefix(m, "gpt"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"):
+	case strings.HasPrefix(m, "gpt"), strings.HasPrefix(m, "o1"), strings.HasPrefix(m, "o3"), strings.HasPrefix(m, "o4"), strings.HasPrefix(m, "codex"):
 		return "openai"
 	case strings.HasPrefix(m, "gemini"):
 		return "google"

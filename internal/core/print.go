@@ -256,6 +256,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	}
 	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
 	res.Continued = req.Continue != nil && ran
+	res.Launched = ran
 	return res, nil
 }
 
