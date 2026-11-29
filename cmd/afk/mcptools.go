@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -54,8 +55,12 @@ func mcpToolsCmd(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// MCP wants an object schema; a tool sent with none, or null, gets
 		// the empty one.
 		schema := map[string]any{"type": "object"}
+		// UseNumber keeps the caller's numbers as written: a float64
+		// would round a large integer in a const or an enum.
 		var given map[string]any
-		if json.Unmarshal(t.Schema, &given) == nil && given != nil {
+		dec := json.NewDecoder(bytes.NewReader(t.Schema))
+		dec.UseNumber()
+		if dec.Decode(&given) == nil && given != nil {
 			schema = given
 			if _, ok := schema["type"]; !ok {
 				schema["type"] = "object"
