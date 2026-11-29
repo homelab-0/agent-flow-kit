@@ -57,8 +57,10 @@ Options:
                          (default: the current directory)
   --explain, --dry-run   show the decision and do not start anything
   --json                 machine-readable output for --explain and -p
-  --yolo                 let the CLI act without asking (each CLI's own
-                         skip-permissions flag); off by default
+  --mode <mode>          permission mode: read-only, ask (default), edits,
+                         auto or yolo, in each CLI's own flags
+  --yolo                 the same as --mode yolo: the CLI acts without
+                         asking; only in a trusted git repository
   --pass <arg>           pass one argument to the CLI unchanged (repeatable)
   -y, --yes              start the router's choice without the route card
   --                     everything after it is the prompt (it may start
@@ -73,8 +75,9 @@ On the route card: ↵ launch · ↑↓/jk pick · tab effort · e edit the prom
 y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
-"rules", "instructions", "skills", "mcp", "status" or "version" needs "--"
-before it.
+"rules", "instructions", "skills", "mcp", "status", "keys", "serve" or
+"version" needs "--" before it, and so does the prompt "update" on its
+own.
 `
 
 // runGo is afk on the Go engine.
