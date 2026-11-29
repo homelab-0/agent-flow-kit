@@ -97,7 +97,9 @@ func selfInstall(exe, resolved, home string) (method string, command func(v stri
 		// npm with a Node that mise manages: the npm on PATH may be
 		// another Node's, so the install names this one's prefix.
 		prefix := nodePrefix(resolved)
-		return "npm", func(v string) []string { return []string{"npm", "install", "-g", "--prefix", prefix, afkPackage + "@" + v} }, ""
+		return "npm", func(v string) []string {
+			return []string{"npm", "install", "-g", "--prefix", prefix, afkPackage + "@" + v}
+		}, ""
 	case has("/node_modules/"):
 		return "npm", func(v string) []string { return []string{"npm", "install", "-g", afkPackage + "@" + v} }, ""
 	case has("/Cellar/") || has("/Caskroom/"):
