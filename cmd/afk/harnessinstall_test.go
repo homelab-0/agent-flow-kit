@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -146,7 +147,7 @@ func TestYesAloneDoesNotRunAScript(t *testing.T) {
 	f := scriptFake(t)
 	o := f.ops()
 	code, _, errs := hrun(t, o, "add", "claude", "-y")
-	if code != 1 || len(ranInstall(f)) != 0 || len(f.fetched) != 0 {
+	if code != 2 || len(ranInstall(f)) != 0 || len(f.fetched) != 0 {
 		t.Fatalf("-y: %d, ran %v, fetched %v", code, ranInstall(f), f.fetched)
 	}
 	for _, want := range []string{claudeURL, "add --method script", "--method npm"} {
@@ -184,7 +185,12 @@ func TestAddByMethod(t *testing.T) {
 		"claude --method winget --json": "it is for windows",
 	} {
 		code, _, errs := hrun(t, o, "add", strings.Fields(args)...)
-		if code != 1 || !strings.Contains(errs, want) {
+		// A command used the wrong way exits 2, as update's do.
+		wantCode := 1
+		if strings.Contains(args, "curl") || strings.Contains(args, "--version") {
+			wantCode = 2
+		}
+		if code != wantCode || !strings.Contains(errs, want) {
 			t.Errorf("add %s: %d %q, want %q", args, code, errs, want)
 		}
 	}
@@ -454,6 +460,9 @@ func TestAScriptGetsItsWords(t *testing.T) {
 // The Harnesses tab's row for a CLI that isn't installed says how it
 // would be installed on this machine, from what is on its PATH.
 func TestTheTabSaysHowACLIWouldBeInstalled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("checks Unix run bits and the Unix install ways")
+	}
 	c := panelCore(t)
 	s := newPanelSource(c, "")
 	s.discover = func(context.Context) harness.Report {

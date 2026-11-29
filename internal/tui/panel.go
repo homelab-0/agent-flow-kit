@@ -500,6 +500,11 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			p.notice = msg.err.Error()
 		}
+		// A palette command can install or remove a CLI from any tab,
+		// so the Harnesses tab is read again too.
+		if p.tab != TabHarnesses {
+			return tea.Batch(p.load(p.tab), p.load(TabHarnesses))
+		}
 		return p.load(p.tab)
 	case tea.KeyPressMsg:
 		return p.key(msg.String())

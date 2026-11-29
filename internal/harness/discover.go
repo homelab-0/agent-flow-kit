@@ -366,6 +366,15 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 		return "pipx", p, []string{"pipx", "upgrade", p}
 	case has("/.cargo/bin/"):
 		return "cargo", a.Bins[0], []string{"cargo", "install", a.Bins[0]}
+	case has("/Microsoft/WinGet/"):
+		// WinGet's links and packages folders. The package id is the one
+		// the manifest's winget way names; without one, no command.
+		for _, w := range a.Manifest.Install {
+			if w.Method == "winget" && w.Package != "" {
+				return "winget", w.Package, []string{"winget", "upgrade", "--id", w.Package, "--exact"}
+			}
+		}
+		return "winget", "", nil
 	}
 	if a.SelfUpdate != "" {
 		return "self-managed", "", []string{bin, a.SelfUpdate}

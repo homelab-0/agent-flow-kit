@@ -206,3 +206,21 @@ func TestAHomebrewKegOfANodeCLIIsHomebrews(t *testing.T) {
 		t.Errorf("npm under the prefix: %s %s %v", m, pkg, up)
 	}
 }
+
+// A CLI WinGet installed is updated and removed with WinGet, by the id
+// the manifest's winget way names.
+func TestClassifyWinGet(t *testing.T) {
+	for n, id := range map[string]string{"claude": "Anthropic.ClaudeCode", "copilot": "GitHub.Copilot"} {
+		a, _ := Lookup(n)
+		m, p, u := classify(a, `C:/Users/u/AppData/Local/Microsoft/WinGet/Links/`+n+`.exe`,
+			`C:/Users/u/AppData/Local/Microsoft/WinGet/Packages/X_Microsoft.Winget.Source_8wekyb3d8bbwe/`+n+`.exe`)
+		if m != "winget" || p != id || strings.Join(u, " ") != "winget upgrade --id "+id+" --exact" {
+			t.Errorf("%s: %q %q %v", n, m, p, u)
+		}
+	}
+	// No winget way in the manifest: WinGet, with no command to guess.
+	a, _ := Lookup("grok")
+	if m, p, u := classify(a, `C:/Users/u/AppData/Local/Microsoft/WinGet/Links/grok.exe`, ""); m != "winget" || p != "" || u != nil {
+		t.Errorf("grok: %q %q %v", m, p, u)
+	}
+}

@@ -200,7 +200,10 @@ func scriptPlan(ctx context.Context, o hops, a harness.Adapter, w harness.Instal
 		return nil, err
 	}
 	path := filepath.Join(o.scripts, a.Name+"-"+hexsum[:12]+".sh")
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+	// Written to a file of its own and renamed into place, so another
+	// run writing the same script never leaves this one an empty or
+	// half-written file between the check and the run.
+	if err := writeScript(path, body); err != nil {
 		return nil, err
 	}
 	si := &scriptInfo{URL: w.URL, Path: path, Bytes: len(body), SHA256: hexsum}
@@ -290,4 +293,29 @@ func lookOn(e harness.Env) func(string) (string, error) {
 		}
 		return "", os.ErrNotExist
 	}
+}
+
+// writeScript writes body to path through a temporary file in the same
+// folder and a rename, with mode 0600.
+func writeScript(path string, body []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".script-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write(body)
+	cerr := f.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp, 0o600)
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+	}
+	return werr
 }

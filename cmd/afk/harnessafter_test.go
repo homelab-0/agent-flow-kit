@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -358,6 +359,9 @@ func TestWhereInstallScriptsAreKept(t *testing.T) {
 
 // A program is found on the PATH given, as a file that can be run.
 func TestLookOn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("checks Unix run bits and the Unix install ways")
+	}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "adir"), 0o755); err != nil {
 		t.Fatal(err)

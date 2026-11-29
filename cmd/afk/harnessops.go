@@ -221,12 +221,22 @@ func harnessOp(o hops, verb string, argv []string, stdout, stderr io.Writer) int
 			p, err = planRemove(o, a, in)
 		}
 		if err != nil {
+			var ue usageError
+			if errors.As(err, &ue) {
+				return fail(2, "%v", err)
+			}
 			return fail(1, "%v", err)
 		}
 		return carryOut(ctx, o, p, f, stdout, stderr)
 	}
 	return fail(2, "unknown command (see afk harness --help)")
 }
+
+// usageError is a command used the wrong way (exit code 2), not a
+// failure to carry it out.
+type usageError struct{ error }
+
+func (e usageError) Unwrap() error { return e.error }
 
 // plan is a change to the machine, shown before it is made.
 type plan struct {
@@ -423,7 +433,7 @@ func planAdd(ctx context.Context, o hops, a harness.Adapter, in harness.Info, f 
 		return nil, fmt.Errorf("%s is already installed (%s); use afk harness update %s", a.Name, in.ResolvedPath, a.Name)
 	}
 	if f.method != "" && !slices.Contains(harness.InstallMethods, f.method) {
-		return nil, fmt.Errorf("--method takes one of %s", strings.Join(harness.InstallMethods, ", "))
+		return nil, usageError{fmt.Errorf("--method takes one of %s", strings.Join(harness.InstallMethods, ", "))}
 	}
 	w, others, err := chooseInstall(o, a, f.method)
 	if err != nil {
@@ -434,7 +444,7 @@ func planAdd(ctx context.Context, o hops, a harness.Adapter, in harness.Info, f 
 		if slices.Contains(others, "npm") {
 			hint = "; add --method npm"
 		}
-		return nil, fmt.Errorf("--version pins an npm install, and %s would be installed with %s%s", a.Name, wayText(w), hint)
+		return nil, usageError{fmt.Errorf("--version pins an npm install, and %s would be installed with %s%s", a.Name, wayText(w), hint)}
 	}
 	// A script that was not asked for by name is never run unasked: -y
 	// agrees to a command, not to a program nobody has looked at.
@@ -443,7 +453,7 @@ func planAdd(ctx context.Context, o hops, a harness.Adapter, in harness.Info, f 
 		if len(others) > 0 {
 			hint = ", or --method " + strings.Join(others, " or --method ") + " for another way"
 		}
-		return nil, fmt.Errorf("%s's vendor installs it with a script (%s), and -y doesn't run a downloaded script unless you name it: add --method script%s", a.Name, w.URL, hint)
+		return nil, usageError{fmt.Errorf("%s's vendor installs it with a script (%s), and -y doesn't run a downloaded script unless you name it: add --method script%s", a.Name, w.URL, hint)}
 	}
 	var p *plan
 	switch w.Method {
@@ -535,6 +545,9 @@ func npmPlan(ctx context.Context, o hops, verb string, a harness.Adapter, pkg, w
 	}
 	if integ == "" {
 		p.Notes = append(p.Notes, "npm gave no integrity hash, so it can't be recorded in afk.lock")
+		// An older record (a script install) would have update and
+		// remove act on the wrong way.
+		p.forget = true
 	} else {
 		p.record = &lockRecord{Version: ver, Source: src, Integrity: integ}
 	}
@@ -652,7 +665,7 @@ func removeHint(in harness.Info) string {
 	cmd := map[string]string{
 		"npm": "npm uninstall -g ", "bun": "bun remove -g ", "pnpm": "pnpm remove -g ",
 		"mise": "mise uninstall ", "homebrew": "brew uninstall ", "uv": "uv tool uninstall ",
-		"pipx": "pipx uninstall ", "cargo": "cargo uninstall ",
+		"pipx": "pipx uninstall ", "cargo": "cargo uninstall ", "winget": "winget uninstall --exact --id ",
 	}[in.InstallMethod]
 	where := in.ResolvedPath
 	if where == "" {
@@ -711,7 +724,11 @@ func carryOut(ctx context.Context, o hops, p *plan, f hflags, stdout, stderr io.
 	}
 	if !f.yes {
 		if !o.isTTY {
-			fmt.Fprintln(stderr, "afk harness: nobody to ask here; run it again with -y to go ahead")
+			hint := "-y"
+			if p.Method == "script" {
+				hint = "-y --method script"
+			}
+			fmt.Fprintln(stderr, "afk harness: nobody to ask here; run it again with "+hint+" to go ahead")
 			return 2
 		}
 		if !o.confirm("Go ahead?") {
