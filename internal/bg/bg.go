@@ -350,7 +350,10 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 	// seen as they ended, so a plan they held has room again.
 	unsaved := map[string]Job{}
 	var wg sync.WaitGroup
+	// An admission ends with Serve, however Serve ends.
+	actx, endAdmit := context.WithCancel(ctx)
 	defer func() {
+		endAdmit()
 		mu.Lock()
 		for _, c := range running {
 			c()
@@ -408,11 +411,16 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 			}
 		}
 		mu.Unlock()
+		// A finished admission. admitting stays set until its job has
+		// started or been put away, so no other admission is asked about
+		// with that job still shown as queued.
 		var decided *verdict
-		select {
-		case v := <-verdicts:
-			admitting, decided = false, &v
-		default:
+		if err == nil {
+			select {
+			case v := <-verdicts:
+				decided = &v
+			default:
+			}
 		}
 		// The running jobs first, so a stop is seen before any admission
 		// is asked about; then the queued ones oldest first, so a slot
@@ -459,13 +467,13 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 						wg.Add(1)
 						go func(j Job) {
 							defer wg.Done()
-							out, wait := s.admit(ctx, j, seen, st)
+							out, wait := s.admit(actx, j, seen, st)
 							verdicts <- verdict{out, wait}
 						}(j)
 						continue
 					}
 					v := *decided
-					decided = nil
+					decided, admitting = nil, false
 					if v.wait != "" {
 						if j.Waiting != v.wait {
 							j.Waiting = v.wait
@@ -531,6 +539,11 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 					logf("%s: %v", j.ID, err)
 				}
 			}
+		}
+		if decided != nil {
+			// Its job is gone or no longer queued: ask about it no more.
+			delete(asked, decided.j.ID)
+			admitting = false
 		}
 		if busy {
 			quiet = time.Time{}

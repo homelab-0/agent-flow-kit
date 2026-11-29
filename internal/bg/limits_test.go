@@ -262,3 +262,59 @@ func TestASlowAdmissionDoesNotHoldUpAStop(t *testing.T) {
 		t.Errorf("r-2: %+v", j)
 	}
 }
+
+// An older job asked about again while a newer one's admission lands
+// never starts beside it on a plan that takes one run at a time.
+func TestAdmissionsInFlightKeepTheLimit(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	for i, id := range []string{"r-1", "r-2"} {
+		if err := Save(dir, Job{ID: id, Prompt: "p", Status: Queued, Created: Stamp(base.Add(time.Duration(i) * time.Minute))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	running, most, firstAsk := 0, 0, true
+	s := &Supervisor{Dir: dir, Recheck: 20 * time.Millisecond,
+		Admit: func(_ context.Context, j Job, jobs []Job, _ []Start) (Job, string) {
+			mu.Lock()
+			first := firstAsk && j.ID == "r-1"
+			if first {
+				firstAsk = false
+			}
+			mu.Unlock()
+			if first {
+				return j, "not yet"
+			}
+			if j.ID == "r-2" {
+				time.Sleep(150 * time.Millisecond)
+			}
+			for _, o := range jobs {
+				if o.Status == Running {
+					return j, "one at a time"
+				}
+			}
+			return j, ""
+		},
+		Run: func(_ context.Context, j Job) Job {
+			mu.Lock()
+			running++
+			most = max(most, running)
+			mu.Unlock()
+			time.Sleep(100 * time.Millisecond)
+			mu.Lock()
+			running--
+			mu.Unlock()
+			j.Status = Done
+			return j
+		}}
+	wait(t, serve(t, s))
+	if most != 1 {
+		t.Errorf("%d ran at once", most)
+	}
+	for _, id := range []string{"r-1", "r-2"} {
+		if j := mustLoad(t, dir, id); j.Status != Done {
+			t.Errorf("%s: %+v", id, j)
+		}
+	}
+}
