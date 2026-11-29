@@ -3,20 +3,27 @@
 ## Layout
 
 ```text
-cmd/afk/            the afk command: arguments, the Go engine paths, afk harness, afk bench
+cmd/afk/            the afk command and every subcommand (harness, bench, config, pools, rules, keys, serve, ...)
 internal/cli/       command-line parsing
-internal/harness/   the agent CLI registry: discovery, versions, sign-in, install methods
-internal/router/    route selection, the benchmark catalog, pool probes
-internal/core/      the Go engine: explain, launch plans, pools, -p
+internal/harness/   the agent CLI registry: manifests, discovery, versions, sign-in, install methods
+internal/router/    route selection, the benchmark catalog, pool probes, route rules
+internal/core/      the Go engine: explain, launch plans, pools, -p, conversations
 internal/oneshot/   -p: reading each CLI's answer, classifying failures, failover
+internal/session/   one event stream from each CLI's output: text, steps, file changes
+internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
 internal/bench/     the benchmark sync and its daily refresh
 internal/config/    config.toml (schema, precedence, comment-keeping edits), afk.lock, project settings
 internal/statefile/ the lock and atomic write for the small state files
-internal/tui/       the route card, Why panel, receipt and rating (Bubble Tea)
+internal/tui/       the composer, route card, Why panel, control panel, receipt and rating (Bubble Tea)
 internal/launch/    starting a plan as a foreground child
 internal/apikey/    AFK's own API keys (hashes only) and their rate limits
 internal/serve/     afk serve: chat requests to a headless CLI run and back, in both API formats
 internal/runrec/    run records
+internal/alerts/    limit alerts and the status line
+internal/instructions/  which instruction files reach which CLI
+internal/skills/    one copy of every skill, synced into each CLI
+internal/mcp/       one list of MCP servers, written into each CLI's config
+internal/selfupdate/    fetch and check a release for an afk the install script installed
 internal/gitstat/   files changed and commits for the receipt
 internal/engine/    route, explain, launch-plan and pool types (the JSON contract)
 ```

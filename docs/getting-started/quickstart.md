@@ -33,13 +33,21 @@ best per installed CLI:
 
 Nothing starts. See [how routing works](../guides/routing.md) for what the numbers mean.
 
-## 3. Start a session
+## 3. Work from AFK
+
+```sh
+afk
+```
+
+The composer opens. Type a task and press `↵`: AFK routes it, runs the pick here and prints what it did and its answer. The next prompt carries on the same conversation when the CLI can (Claude Code and Codex today). `/new` starts a fresh one, `/route` routes the next task again, `/switch <cli>` carries it on with another CLI, and `/open` reopens the last run in the CLI's own screen. See [the composer](../guides/route-card.md).
+
+To choose before anything runs, give the task on the command line (or press `ctrl+o` in the composer):
 
 ```sh
 afk "fix the flaky retry test"
 ```
 
-The [route card](../guides/route-card.md) opens. Press `↵` to start the pick, `↑`/`↓` to choose another CLI, `tab` to change the effort, `?` for the reasoning, or `esc` to cancel. The chosen CLI then owns the terminal; when it exits, AFK prints a receipt and asks how it went.
+The [route card](../guides/route-card.md#opening-the-cli) opens. Press `↵` to start the pick, `↑`/`↓` to choose another CLI, `tab` to change the effort, `?` for the reasoning, or `esc` to cancel. The chosen CLI then owns the terminal; when it exits, AFK prints a receipt and asks how it went.
 
 ## 4. Steer it when you need to
 

@@ -85,6 +85,44 @@ func followFlags(f engine.RouteFlags, cv *Conversation) (engine.RouteFlags, *eng
 	return f, nil
 }
 
+// heldRoute is the route a follow-up runs on: the conversation's, with
+// what pays for it as it is now. now is this turn's pin of the same CLI
+// and model, which says whether the CLI runs on an API key today. A
+// conversation that began on the plan and is on a key now says so, and
+// one that began on a key and is on the plan now stops saying it.
+func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
+	wasKeyed, isKeyed := held.PoolQuotaSource == router.SourceAPIKey, now.PoolQuotaSource == router.SourceAPIKey
+	switch {
+	case isKeyed:
+		held.EntitlementPool, held.CostClass = now.EntitlementPool, now.CostClass
+		held.PoolQuotaSource, held.PoolUsageNote = now.PoolQuotaSource, now.PoolUsageNote
+		if !wasKeyed {
+			// The plan's figures are not the key's.
+			held.PoolState, held.PoolHeadroomPct, held.PoolUsedPct = "available", nil, nil
+		}
+	case wasKeyed:
+		held.EntitlementPool, held.CostClass = r.PoolFor(held.Harness, held.Model), ""
+		if r.Catalog != nil {
+			held.CostClass = r.Catalog.Pools[held.EntitlementPool].CostClass
+		}
+		held.PoolQuotaSource, held.PoolUsageNote = "", ""
+	}
+	// Extra usage is the plan's state now, not when the conversation began.
+	switch {
+	case !isKeyed && now.ExtraUsage:
+		held.ExtraUsage, held.CostClass, held.PoolUsageNote = true, now.CostClass, now.PoolUsageNote
+	case held.ExtraUsage && !now.ExtraUsage:
+		held.ExtraUsage, held.PoolUsageNote = false, ""
+		if !isKeyed {
+			held.CostClass = ""
+			if r.Catalog != nil {
+				held.CostClass = r.Catalog.Pools[held.EntitlementPool].CostClass
+			}
+		}
+	}
+	return held
+}
+
 // CanContinue reports whether a follow-up can go to a CLI: its manifest
 // says how a one-shot run carries on a session.
 func CanContinue(harnessName string) bool {
@@ -145,7 +183,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// A route the router picked afresh for this turn (/route) is
 		// already this turn's.
 		if first.Pinned {
-			first = cv.Route
+			first = heldRoute(cv.Route, first, d.st.r)
 		}
 		// The task is this turn's, which need not be the one the
 		// conversation began with: a run is rated under its own. A route
@@ -162,8 +200,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	// ran is whether any CLI was started: a route that can't be launched
 	// counts as an attempt and runs nothing.
 	ran := false
+	// cur is the route being run, which a failure is recorded against.
+	var cur engine.Route
 	deps := oneshot.Deps{
 		Run: func(ctx context.Context, r engine.Route, mode string) oneshot.Output {
+			cur = r
 			if req.Started != nil {
 				req.Started(r)
 			}
@@ -190,6 +231,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 			case oneshot.KindModel:
 				_ = router.MarkModelUnavailable(signals, model, reason, c.now())
 			case oneshot.KindPool:
+				// A failure on a CLI's API key is that key's, not every
+				// pay-per-token route's.
+				if pool == router.MeteredPool && cur.PoolQuotaSource == router.SourceAPIKey {
+					pool = router.KeyedPool(cur.Harness)
+				}
 				_ = router.MarkPoolDegraded(signals, pool, reason, c.now())
 			}
 		},
@@ -272,7 +318,10 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	launch.PrepareDirs(plan.EnvSet)
 	modeNote, configNote, instrNote := plan.ModeNote, plan.ConfigNote, plan.InstructionsNote
 	if note != nil {
-		for _, n := range []string{modeNote, configNote} {
+		// A run that an API key pays for says so before it starts, each
+		// time: it costs money the plan would not.
+		keyNote := KeyNote(r)
+		for _, n := range []string{keyNote, modeNote, configNote} {
 			if n != "" {
 				note("afk: " + n)
 			}
@@ -563,4 +612,22 @@ func (c *Core) notePlanUsage(r engine.Route, stdout []byte) {
 		return
 	}
 	_ = router.RecordPlanUsage(router.ProbeEnv{Home: c.Home, Getenv: c.getenv}.UsagePath(), pool, u)
+}
+
+// KeyNote is the sentence said before a run that an API key or a plan's
+// extra usage pays for
+// ("claude runs on an API key, billed per token (ANTHROPIC_API_KEY is
+// set)"), or "" for any other route. Every way of starting a run says it:
+// it costs money the plan would not.
+func KeyNote(r engine.Route) string {
+	if r.ExtraUsage && r.PoolUsageNote != "" {
+		return r.PoolUsageNote
+	}
+	if r.PoolQuotaSource != router.SourceAPIKey {
+		return ""
+	}
+	if r.PoolUsageNote != "" {
+		return r.PoolUsageNote
+	}
+	return router.APIKeyNote(r.Harness, "")
 }

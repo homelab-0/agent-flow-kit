@@ -93,6 +93,18 @@ func TestReasonTextForAnUnknownPool(t *testing.T) {
 	}
 }
 
+// A route on a CLI's API key says that. It has no plan usage to report.
+func TestReasonTextForARouteOnAnAPIKey(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	rows := []engine.Route{
+		route(t, `{"harness":"claude","effective_score":90,"benchmark_basis":"measured","cost_class":"api-metered","entitlement_pool":"api-metered","pool_quota_source":"api_key"}`),
+	}
+	got := reasonText(rows, 0, "coding", now)
+	if !strings.Contains(got, "claude runs on an API key, billed per token.") || strings.Contains(got, "plan usage") || strings.Contains(got, "headroom") {
+		t.Errorf("a route on an API key: %q", got)
+	}
+}
+
 func TestReasonText(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	rows := []engine.Route{
@@ -113,10 +125,32 @@ func TestPoolLeft(t *testing.T) {
 		`{"pool_headroom_pct":62,"pool_quota_source":"codex_rate_limits"}`: "62% left",
 		`{"pool_quota_source":"unknown"}`:                                  "usage unknown",
 		`{"pool_quota_source":"unauthenticated"}`:                          "not signed in",
-		`{}`: "usage unknown",
+		`{"pool_quota_source":"api_key"}`:                                  "on an API key",
+		`{}`:                                                               "usage unknown",
 	} {
 		if got := poolLeft(route(t, in)); got != want {
 			t.Errorf("%s: %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A route on a CLI that runs on an API key reads as what it is: its cost
+// is pay-per-token, and where a plan's usage would be it says whose key
+// pays, as AFK knows it.
+func TestARouteOnAnAPIKeyReadsAsPayPerToken(t *testing.T) {
+	r := route(t, `{"harness":"claude","cost_class":"api-metered","entitlement_pool":"api-metered","pool_quota_source":"api_key","pool_usage_note":"claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)"}`)
+	if got := costText(r.CostClass); got != "pay-per-token" {
+		t.Errorf("cost: %q", got)
+	}
+	if got := poolWhy(r); got != "claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)" {
+		t.Errorf("why: %q", got)
+	}
+	if got := r.PoolBasis(); got != "billed to an API key" {
+		t.Errorf("basis: %q", got)
+	}
+	// With no note the route still says it is on a key.
+	r.PoolUsageNote = ""
+	if got := poolWhy(r); !strings.Contains(got, "on an API key") {
+		t.Errorf("why with no note: %q", got)
 	}
 }

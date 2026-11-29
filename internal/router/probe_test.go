@@ -212,13 +212,13 @@ func TestCredentialFilesAreNeverOpened(t *testing.T) {
 			t.Errorf("%s changed when the credential files became unreadable: %+v -> %+v", id, b, a)
 		}
 	}
-	got := accountBindings(ProbeEnv{Home: home, Getenv: func(k string) string { return env[k] }}, map[string]HarnessState{}, "chatgpt", nil)
+	got := accountBindings(ProbeEnv{Home: home, Getenv: func(k string) string { return env[k] }}, map[string]HarnessState{}, "chatgpt", nil, nil)
 	for pool, h := range map[string]string{"anthropic-max": "claude", "openai-plus": "codex", "xai-grok": "grok", "opencode-free": "opencode"} {
 		if !contains(got[pool], h) {
 			t.Errorf("%s not bound to %s with an unreadable login file: %v", h, pool, got)
 		}
 	}
-	if b := accountBindings(ProbeEnv{Home: home}, map[string]HarnessState{}, "apikey", nil); !contains(b["api-metered"], "codex") || contains(b["openai-plus"], "codex") {
+	if b := accountBindings(ProbeEnv{Home: home}, map[string]HarnessState{}, "apikey", nil, apiKeys(ProbeEnv{Home: home}, nil, "apikey")); !contains(b["api-metered"], "codex") || contains(b["openai-plus"], "codex") {
 		t.Errorf("an API-key Codex is metered: %v", b)
 	}
 }

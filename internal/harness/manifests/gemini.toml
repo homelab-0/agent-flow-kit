@@ -28,3 +28,16 @@ reads = [["GEMINI.md"]]
 include = "@{path}"
 writes = "GEMINI.md"
 checked = "docs 2026-11-28"
+
+# How Google says to install it, in its order (the installation page in
+# github.com/google-gemini/gemini-cli). MacPorts and Anaconda are left
+# to you.
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "gemini-cli"
+checked = "docs 2026-11-29"

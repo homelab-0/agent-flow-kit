@@ -117,8 +117,12 @@ type Route struct {
 	// CLI reported (codex_rate_limits, claude_rate_limit_event), a failure
 	// signal (runtime_signal:<kind>), the gateway probe, unauthenticated,
 	// or unknown. Only a reading carries figures.
-	PoolQuotaSource   string  `json:"pool_quota_source,omitempty"`
-	PoolUsageNote     string  `json:"pool_usage_note,omitempty"`
+	PoolQuotaSource string `json:"pool_quota_source,omitempty"`
+	PoolUsageNote   string `json:"pool_usage_note,omitempty"`
+	// ExtraUsage: the plan is spent and the route draws on its extra
+	// usage (credits, overage), billed beyond the plan. Such a route is
+	// pay-per-token and a last resort.
+	ExtraUsage        bool    `json:"extra_usage,omitempty"`
 	BenchmarkName     string  `json:"benchmark_name"`
 	BenchmarkScore    float64 `json:"benchmark_score"`
 	BenchmarkBasis    string  `json:"benchmark_basis"`
@@ -180,6 +184,18 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 		if r.Probe != nil && !r.Probe.signedIn(c.Harness, c.EntitlementPool) {
 			continue
 		}
+		// A model asked for by name alone is still AFK's pick of a CLI,
+		// and AFK doesn't pick one that bills an API key while
+		// pay-per-token routes are off, or one whose key is set aside.
+		if keyedNative(c, r.Probe) {
+			if _, aside := r.KeySetAside(c.Harness); aside || !allowMetered {
+				continue
+			}
+		} else if r.Probe != nil && !allowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(r.Probe.Pools[c.EntitlementPool]) {
+			// Nor one whose plan is spent, where the run would draw on
+			// its extra usage.
+			continue
+		}
 		if (c.Model == model || c.CanonicalModel == model) && contains(installed, c.Harness) {
 			if _, seen := out[c.Harness]; !seen {
 				out[c.Harness] = c.Model
@@ -193,6 +209,11 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 // catalog ("" when the catalog doesn't list it). A pinned route carries no
 // pool of its own; this is the pool its failures are recorded against.
 func (r *Router) PoolFor(harness, model string) string {
+	// Whatever model a CLI on an API key runs on its own sign-in, the
+	// key pays for it.
+	if planPool[harness] != "" && planHome[planPool[harness]] == harness && onAPIKey(r.Probe, harness) {
+		return MeteredPool
+	}
 	var cands []Candidate
 	if r.Catalog != nil {
 		cands = r.Catalog.Candidates
@@ -209,6 +230,58 @@ func (r *Router) PoolFor(harness, model string) string {
 		}
 	}
 	return ""
+}
+
+// MeteredPool is the pool, and the cost class, of a route billed per
+// token: an API model, or a CLI's own models when the CLI runs on an API
+// key.
+const MeteredPool = "api-metered"
+
+// keyedNative reports whether the candidate is one of a CLI's own plan
+// models, run on that CLI's own sign-in, while the CLI is on an API key.
+func keyedNative(c Candidate, probe *Probe) bool {
+	return native(c) && planHome[c.EntitlementPool] == c.Harness && onAPIKey(probe, c.Harness)
+}
+
+// KeyedPool is the name a CLI's API key goes by where failed runs are
+// recorded (afk pools clear takes it). Each CLI's key has its own, since
+// one key failing says nothing about another's.
+func KeyedPool(harness string) string { return "api-key-" + harness }
+
+// KeySetAside is what a failed run left on a CLI's API key, while it
+// still holds: routing leaves the CLI's own models out until then.
+func (r *Router) KeySetAside(harness string) (Pool, bool) {
+	if r.Probe == nil {
+		return Pool{}, false
+	}
+	p, ok := r.Probe.KeySetAside[harness]
+	return p, ok && (p.State == "exhausted" || p.State == "auth_required")
+}
+
+// Keyed reports whether the candidate is one of a CLI's own models that
+// an API key pays for now.
+func (r *Router) Keyed(c Candidate) bool { return keyedNative(c, r.Probe) }
+
+// OnAPIKey says how AFK knows the CLI's runs are billed to an API key and
+// not to its plan ("ANTHROPIC_API_KEY is set"), "" when they are not, or
+// AFK can't tell.
+func (r *Router) OnAPIKey(harness string) string {
+	if !onAPIKey(r.Probe, harness) {
+		return ""
+	}
+	if why := r.Probe.APIKey[harness]; why != "" {
+		return why
+	}
+	return "it is signed in with an API key"
+}
+
+// APIKeyNote is the sentence shown in place of a plan's usage for a CLI
+// that runs on an API key.
+func APIKeyNote(harness, why string) string {
+	if why == "" {
+		return harness + " runs on an API key, billed per token"
+	}
+	return harness + " runs on an API key, billed per token (" + why + ")"
 }
 
 // launchable reports whether AFK can launch the candidate at all. Which
@@ -231,6 +304,16 @@ func (r *Router) launchable(c Candidate) bool {
 // planHome is the CLI whose own login each plan pool is.
 var planHome = map[string]string{
 	"anthropic-max": "claude", "openai-plus": "codex", "xai-grok": "grok", "antigravity-pool": "agy",
+}
+
+// PlanCLIs are the CLIs whose own login is a plan pool, sorted.
+func PlanCLIs() []string {
+	out := make([]string, 0, len(planHome))
+	for _, h := range planHome {
+		out = append(out, h)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // PlanCLI is the CLI whose own login a plan pool is ("" for a pool that
@@ -518,14 +601,34 @@ func (r *Router) Select(in Input) Route {
 
 	cands := withReported(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), probe)
 	tally := newRuleTally(in.Rules)
-	var routes []Route
+	var routes, lastResort []Route
 	for _, c := range cands {
 		if !probe.Harnesses[c.Harness].Installed {
 			continue
 		}
+		// A CLI whose runs are billed to an API key runs its plan's
+		// models per token. The plan is not what such a route draws on,
+		// so it is a pay-per-token route: picked only when those are
+		// allowed, and never shown with the plan's headroom.
+		// ownPool is the pool of the sign-in the route runs on, which is
+		// still the CLI's own: a route kept off a CLI's sign-in
+		// (ExcludePools) is kept off it with a key set too.
+		keyed, ownPool := keyedNative(c, probe), c.EntitlementPool
+		if keyed {
+			c.EntitlementPool, c.CostClass = MeteredPool, MeteredPool
+		}
 		pool, ok := probe.Pools[c.EntitlementPool]
 		if !ok {
 			pool = defaultPool(c.CostClass)
+		}
+		// A failed run on the key set the key aside, not the plan and
+		// not another CLI's key. The shared api-metered pool's state is
+		// an API model's, which says nothing about this key.
+		if keyed {
+			pool = defaultPool(MeteredPool)
+			if kp, aside := probe.KeySetAside[c.Harness]; aside {
+				pool = kp
+			}
 		}
 		cclass := c.CostClass
 		if cclass == "" {
@@ -603,7 +706,13 @@ func (r *Router) Select(in Input) Route {
 		if !probe.signedIn(c.Harness, c.EntitlementPool) {
 			continue
 		}
-		if pool.State == "exhausted" || pool.State == "offline" || pool.State == "auth_required" {
+		// A spent plan whose extra usage can still be drawn on is a
+		// last resort, kept apart and used only when nothing else is left.
+		extra := !keyed && pool.State == "exhausted" && in.AllowMetered && planHome[c.EntitlementPool] == c.Harness && OnExtra(pool)
+		if extra {
+			c.CostClass, cclass = MeteredPool, MeteredPool
+		}
+		if !extra && (pool.State == "exhausted" || pool.State == "offline" || pool.State == "auth_required") {
 			continue
 		}
 		if len(only) > 0 && !only[c.Harness] {
@@ -612,7 +721,7 @@ func (r *Router) Select(in Input) Route {
 		if in.OnlyPool != "" && c.EntitlementPool != in.OnlyPool {
 			continue
 		}
-		if contains(in.ExcludePools, c.EntitlementPool) {
+		if contains(in.ExcludePools, c.EntitlementPool) || contains(in.ExcludePools, ownPool) {
 			continue
 		}
 		if in.OnlyEngineURL != "" && c.engineURL != in.OnlyEngineURL {
@@ -740,6 +849,13 @@ func (r *Router) Select(in Input) Route {
 			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
 		}
+		if keyed {
+			route.PoolQuotaSource, route.PoolUsageNote = SourceAPIKey, APIKeyNote(c.Harness, probe.APIKey[c.Harness])
+		}
+		if extra {
+			route.ExtraUsage, route.IsFree = true, false
+			route.PoolUsageNote = ExtraNote(c.Harness, pool.Extra)
+		}
 		if engURL != nil {
 			le, _ := probe.localEngineAt(*engURL)
 			route.EngineURL, route.Engine, route.EngineHost, route.EngineGPU, route.EngineState = engURL, le.Engine, "this PC", probe.LocalGPU, le.State
@@ -752,7 +868,14 @@ func (r *Router) Select(in Input) Route {
 		if paceAdj != nil {
 			route.Reason += fmt.Sprintf(" (pacing: %s; %+.1f)", PaceText(pool.Pacing, probe.now(), time.Local), *paceAdj)
 		}
+		if extra {
+			lastResort = append(lastResort, route)
+			continue
+		}
 		routes = append(routes, route)
+	}
+	if len(routes) == 0 {
+		routes = lastResort
 	}
 	sortRoutes(routes)
 	if len(routes) > 0 {

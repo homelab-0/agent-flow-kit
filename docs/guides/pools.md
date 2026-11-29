@@ -46,7 +46,58 @@ Each CLI is asked through [its own module](harnesses.md#what-afk-asks-each-cli),
 
 A [failure signal](#failure-signals) from a real run sets a pool aside for a while. That is a state, not a figure: the pool shows as set aside, with no percentage made up for it.
 
-Which plan Codex uses (ChatGPT or an API key) comes from `codex login status`; when it can't answer, Codex is bound to neither rather than guessed. Claude's and Codex's folders follow `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set. Which vendor plans OpenCode or Pi are signed in to is written only inside their credential files, so AFK doesn't count them against those plans: OpenCode draws on its own free pool. If Claude's or Codex's own status command says it is signed out, or Grok or Antigravity (which have no status command) is installed with no login on disk, that plan's pool is offline, shows `not signed in`, and AFK says which sign-in command to run. Being installed is not being signed in.
+Which plan Codex uses (ChatGPT or an API key) comes from `codex login status`; when it can't answer, Codex is bound to neither rather than guessed. A CLI that runs on an API key draws on no plan at all: see [a CLI on an API key](#a-cli-on-an-api-key). Claude's and Codex's folders follow `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when they are set. Which vendor plans OpenCode or Pi are signed in to is written only inside their credential files, so AFK doesn't count them against those plans: OpenCode draws on its own free pool. If Claude's or Codex's own status command says it is signed out, or Grok or Antigravity (which have no status command) is installed with no login on disk, that plan's pool is offline, shows `not signed in`, and AFK says which sign-in command to run. Being installed is not being signed in.
+
+## A CLI on an API key
+
+A CLI signed in to a plan can still be run on an API key, and then every run is billed per token to the key's account and the plan isn't touched. AFK counts such a CLI as pay-per-token, whichever CLI it is:
+
+| CLI | AFK counts it as on an API key when | From |
+|---|---|---|
+| Claude Code | `ANTHROPIC_API_KEY` is set | its documentation: the key is used in place of the subscription even when signed in, and always with `-p`, which is how AFK runs it |
+| Codex | `codex login status` says "API key", or `CODEX_API_KEY` is set | the CLI's own answer; and its documentation, for the variable `codex exec` reads |
+| Grok | `XAI_API_KEY` is set and there is no saved sign-in | its documentation: a saved sign-in wins over the variable |
+
+AFK looks only at whether the variable is set. It never reads, keeps or prints the value.
+
+What follows from it:
+
+- **Routing leaves the CLI's own models out** while `route.allow_metered` is off, which is the default. AFK is for running on what you already pay for, and it doesn't spend on a key without being told to. That holds wherever AFK picks the CLI: for a task it routes, for `--harness` alone, for `--model` alone, and when a failed run moves on to another route. When that leaves no route at all, the message says which variable it saw and the two ways on: turn `route.allow_metered` on, or take the variable out of the shell AFK starts from. When another CLI takes the task, nothing is said. A gateway or local route that runs on the same CLI is not on the key, and is routed to as before.
+- **With `route.allow_metered` on** the CLI is routed to as a pay-per-token route. Its cost shows as `pay-per-token`, it has no headroom figure, and the plan's usage neither helps nor hurts it.
+- **A route you pin still runs** (`--harness` with `--model`, or `/harness` and `/model`). The pin is your choice, and the route card says it is billed to the key.
+- **A conversation follows what the CLI is on now.** A follow-up in a conversation that began on the plan, on a CLI that has a key by then, is refused while `route.allow_metered` is off, with the reason. With it on, the follow-up runs, says first that the key pays for it, and is recorded as pay-per-token. A conversation that began on a key and whose key is gone carries on as a plan run.
+- **A failed run sets the key aside, not the plan.** A quota, rate-limit or sign-in failure on a key is recorded against that CLI's key (`api-key-claude`, `api-key-codex`, `api-key-grok`), so the next run doesn't walk into it again, another CLI's key is not touched, and the plan is still there once the key is gone. A quota failure holds for an hour. A refused key from a variable holds for an hour too, and Codex signed in with a key until it is signed in again or a day has passed. `afk pools clear api-key-claude` takes it back sooner.
+- **Every run a key pays for says so before it starts**, in AFK, with `-p` and when AFK hands you the CLI's own screen: `afk: claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)`.
+- **[Rules](routing.md#rules) see it as `metered`**, not `plan`.
+- **`afk serve` doesn't send a served call there while `route.allow_metered` is off**, even with `serve.plan_runs` on and even on a harness key that names the CLI and a model. The caller isn't you, so their choice of route is not a pin you made. With `route.allow_metered` on, the call runs as a pay-per-token route. Without `serve.plan_runs` it doesn't reach the CLI at all, key or no key.
+- `afk pools` shows the plan as `on an API key, pay-per-token` when the plan has no figure of its own, and names the key beside a figure the plan still reports. The Harnesses and Usage tabs, the plain `afk harness` table and `afk harness scan` say `API key` where they would say `signed in`. The Benchmarks tab lists the CLI's models only while routing would pick from them.
+
+What AFK can't see:
+
+- A key set inside the CLI's own settings, such as a per-model `api_key` or `env_key` in Grok's `config.toml`.
+- Other ways Claude Code is billed outside a subscription (`ANTHROPIC_AUTH_TOKEN`, Bedrock, Vertex). Its documentation doesn't say how those rank against a sign-in, so AFK doesn't guess.
+- Whether you declined the key when Claude Code asked in an interactive session. AFK's own runs use `-p`, where the key is always used.
+- Codex reads `CODEX_API_KEY` in `codex exec`, which is how AFK runs a task, and AFK says so beside the variable. A Codex session you open in its own screen is plain `codex`, which its documentation doesn't say reads the variable. AFK still counts the CLI as on the key there, so with `route.allow_metered` off the route card offers no Codex route while the variable is set.
+
+These come from each vendor's documentation as read on 2026-11-29 and have not been checked against a signed-in install. The variables are in the [manifests](../reference/harness-manifests.md) as `auth.api_key_env`, and a manifest of your own can change them: another variable, none at all (`api_key_env = []`), or when a saved sign-in wins.
+
+## Extra usage
+
+Some plans let their CLI keep going once the plan's windows run out: Codex's credits, Claude's extra usage, a Grok prepaid balance. That usage is billed beyond the plan, so AFK counts it as pay-per-token. AFK knows of it only when the plan's CLI reports it (Codex's account report, or the [vendor usage lookup](#the-vendor-usage-lookup) for Claude and Grok), and shows it beside the plan as `extra usage`.
+
+- **While `route.allow_metered` is off** (the default), a spent plan is not used, extra usage or not. When that leaves no route, the message says the extra usage is there and how to allow it.
+- **With `route.allow_metered` on**, a plan spent by a reading of its own usage, whose extra usage is on and not known to be used up, is a last resort. AFK picks it only when no other route is left, any plan, free, local or pay-per-token one included. The route card shows it as `pay-per-token` with `plan spent, extra usage`, and the run says so before it starts:
+
+  ```text
+  afk: codex's plan is spent, so this run draws on its extra usage, billed beyond the plan (credits 56656.97)
+  ```
+
+- Extra usage that is off, a balance of 0 or a cap that is used up is not a route. A balance or cap AFK can't read as a number counts as usable, and the CLI's own answer decides.
+- A plan a failed run set aside is not drawn on: a run that failed on the plan had the extra usage too. The mark lasts as long as any [failure signal](#failure-signals) does (an hour for a quota failure), or until `afk pools clear` takes it back.
+- What you didn't name by hand doesn't draw on extra usage while `route.allow_metered` is off: not `--model` alone, not a served call from `afk serve`, and not a follow-up in a conversation that began on the plan. A pin you type (`--harness` and `--model`) runs there, as any pin does, and says it draws on the extra usage first. A follow-up after the plan refills is back on the plan, and the note goes away.
+- [Rules](routing.md#route-rules) see such a route as `metered`, not `plan`, a pin included. The rule tally in `afk rules` may count a last-resort route a rule removed even when another route ran; that is known and harmless.
+- AFK never spends extra usage on a plan that still has room by routing there. A run on a plan close to its limit can still cross into its extra usage, as it would in the CLI itself; that is the plan's setting, made in the vendor's account page.
+- `afk pools` and the Usage tab say, beside a spent plan's extra usage, that it is used only as a last resort with `route.allow_metered` on.
 
 ## Pool states
 
@@ -54,7 +105,7 @@ Which plan Codex uses (ChatGPT or an API key) comes from `codex login status`; w
 |---|---|---|
 | `available` | under 75%, or unknown | normal |
 | `warning` | 75–90% | −15 on low and medium-risk work, so other plans take it |
-| `exhausted` | 90% or more, or set aside by a failed run | not used |
+| `exhausted` | 90% or more, or set aside by a failed run | not used, except a plan whose [extra usage](#extra-usage) is left, as a last resort with `route.allow_metered` on |
 | `auth_required` | a sign-in failure was recorded | not used; AFK prints the sign-in command |
 | `offline` | the gateway is down, OpenCode isn't installed, or the plan's CLI isn't signed in | not used |
 

@@ -1,6 +1,6 @@
 # Run records and receipts
 
-Every session started from the route card is recorded, so you can see later what ran, where, and how it went.
+Every task run inside AFK, every session started from the route card, and every call [`afk serve`](serve.md) runs is recorded, so you can see later what ran, where, and how it went.
 
 ## Where
 
@@ -12,6 +12,7 @@ Schema `afk-run/1`:
 
 | Field | Meaning |
 |---|---|
+| `schema` | `afk-run/1` |
 | `id` | the run id |
 | `started_at`, `ended_at`, `duration_s` | when it ran |
 | `where` | where it ran: `here`, or `serve` for a call answered by [`afk serve`](serve.md) |
@@ -23,6 +24,7 @@ Schema `afk-run/1`:
 | `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |
 | `session` | the CLI's own id for the session, when it reported one (absent otherwise). A follow-up you stopped before the CLI reported its id keeps the id of the conversation it was sent into. `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
 | `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the first run saved for it, and this run's number among the ones saved (the first is 1). A turn whose record could not be written leaves no gap. Absent for a run on its own, and for every run while `session.follow` is off |
+| `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.
 

@@ -80,16 +80,7 @@ Shipped from this section: the [install script](getting-started/install.md#with-
 
 ## The conversation that survives a limit
 
-**What you see.** When a plan hits its limit mid-conversation, AFK offers to carry on with another plan. You can also move a conversation yourself with `/switch <cli>`.
-
-**How it works.** AFK writes a handoff note from what it already has: your prompts, the answers it showed you, the files changed since the conversation began and the diff. No model is asked to write it, so it works when the plan is already out. The note is shown before it is sent and you can edit it. The next CLI starts a new conversation from the note in the same folder.
-
-- The note lives in `~/.local/state/afk/handoff/` and is linked from the run record.
-- AFK reads nothing from a CLI's own transcript files; the note is built only from what passed through AFK.
-- `route.failover` decides where a conversation may go, as it does for one-shot runs.
-- With `/switch --summary` the outgoing CLI is asked for a summary first. That costs a turn, so it is never the default.
-
-**Done when.** A conversation that starts on one CLI and is switched continues on another with the files and decisions intact, in tests with stub CLIs; the note is always shown first; a limit error in turn three offers the switch instead of ending the conversation.
+Shipped: `/switch` with a handoff note, described in [moving a conversation to another CLI](guides/route-card.md#moving-a-conversation-to-another-cli). Not yet: AFK asking, on a limit, whether to switch there and then (today, with `route.failover = "any"`, it names the CLIs `/switch` can take the conversation to, and the prompt goes back in the input), and a check with real CLIs. Notes are kept in `~/.config/afk/state/handoff/`, beside the run records, not in `~/.local/state` as first planned.
 
 ---
 

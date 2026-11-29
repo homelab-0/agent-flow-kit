@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,10 +35,15 @@ type Info struct {
 	// AuthChecked is how Auth was found: "status_command" (the CLI's own
 	// status command said so) or "login_file" (a login is, or isn't, on
 	// disk, which says nothing about whether it still works).
-	AuthChecked string   `json:"auth_checked,omitempty"`
-	Login       string   `json:"login,omitempty"`
-	Efforts     []string `json:"efforts"`
-	EffortFlag  string   `json:"effort_flag,omitempty"`
+	AuthChecked string `json:"auth_checked,omitempty"`
+	Login       string `json:"login,omitempty"`
+	// APIKey, when set, says why the CLI's runs are billed per token to
+	// an API key and not to its plan ("ANTHROPIC_API_KEY is set"). Auth
+	// still says whether the CLI itself is signed in. Filled by
+	// MarkAPIKeys, not by Inspect.
+	APIKey     string   `json:"api_key,omitempty"`
+	Efforts    []string `json:"efforts"`
+	EffortFlag string   `json:"effort_flag,omitempty"`
 }
 
 // How a sign-in state was found (Info.AuthChecked).
@@ -329,6 +335,13 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 		// A mise shim does not say which tool backs it, and a bare
 		// "mise upgrade" would upgrade every tool, so no command is given.
 		return "mise", "", nil
+	case strings.Contains(r, "/Cellar/"):
+		// A Homebrew keg. A formula for a Node CLI keeps the package in
+		// the keg's own libexec/lib/node_modules, so this is checked
+		// before the Node package managers: brew put it there, and
+		// brew upgrades it.
+		p := after(r, "/Cellar/")
+		return "homebrew", p, []string{"brew", "upgrade", p}
 	case has("/.bun/"):
 		p := nodePkg(r, npmPkg)
 		return "bun", p, []string{"bun", "add", "-g", p + "@latest"}
@@ -338,9 +351,10 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 	case has("/node_modules/"):
 		p := nodePkg(r, npmPkg)
 		return "npm", p, []string{"npm", "install", "-g", p + "@latest"}
-	// Homebrew is checked after the Node package managers: npm, bun and
-	// pnpm can install under the /opt/homebrew prefix too, and the
-	// package layout says who manages the CLI better than the prefix does.
+	// The Homebrew prefix is checked after the Node package managers:
+	// npm, bun and pnpm can install under /opt/homebrew too (in the
+	// prefix's lib/node_modules, never in a keg), and the package layout
+	// says who manages the CLI better than the prefix does.
 	case has("/Cellar/") || has("/Caskroom/") || has("/opt/homebrew/") || has("/home/linuxbrew/.linuxbrew/"):
 		p := after(r, "/Cellar/")
 		if p == "" {
@@ -358,6 +372,15 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 		return "pipx", p, []string{"pipx", "upgrade", p}
 	case has("/.cargo/bin/"):
 		return "cargo", a.Bins[0], []string{"cargo", "install", a.Bins[0]}
+	case strings.Contains(strings.ToLower(paths[0]), "/microsoft/winget/") || strings.Contains(strings.ToLower(paths[1]), "/microsoft/winget/"):
+		// WinGet's links and packages folders. The package id is the one
+		// the manifest's winget way names; without one, no command.
+		for _, w := range a.Manifest.Install {
+			if w.Method == "winget" && w.Package != "" {
+				return "winget", w.Package, []string{"winget", "upgrade", "--id", w.Package, "--exact"}
+			}
+		}
+		return "winget", "", nil
 	}
 	if a.SelfUpdate != "" {
 		return "self-managed", "", []string{bin, a.SelfUpdate}
@@ -393,4 +416,26 @@ func nodePkg(p, fallback string) string {
 		return parts[0] + "/" + parts[1]
 	}
 	return parts[0]
+}
+
+// MarkAPIKeys fills APIKey for each installed CLI in only whose runs a
+// key pays for, by the same rules routing uses: a variable from the
+// manifest's auth.api_key_env is set (only whether it is set is looked
+// at), or Codex says it is signed in with an API key. codexMode answers
+// that (`codex login status`, or a kept answer); it is asked only when
+// Codex looks signed in, and nil asks nothing.
+func MarkAPIKeys(ctx context.Context, e Env, r *Report, only []string, codexMode func(context.Context) string) {
+	for i := range r.Harnesses {
+		h := &r.Harnesses[i]
+		h.APIKey = ""
+		if !h.Installed || !slices.Contains(only, h.Name) {
+			continue
+		}
+		if h.Name == "codex" && codexMode != nil && h.Auth == AuthOK && codexMode(ctx) == "apikey" {
+			h.APIKey = "signed in with an API key"
+			continue
+		}
+		saved := h.Name == "grok" && GrokLoginSaved(e)
+		h.APIKey = APIKeyReason(h.Name, e.getenv, saved)
+	}
 }

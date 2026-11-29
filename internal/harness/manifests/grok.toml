@@ -9,6 +9,11 @@ self_update = "update"
 
 [auth]
 login = ["grok", "login"]
+# From Grok's documentation: XAI_API_KEY is used when no session token is
+# active; a saved sign-in takes precedence over it.
+api_key_env = ["XAI_API_KEY"]
+api_key_when = "signed-out"
+api_key_checked = "docs 2026-11-29"
 
 [session]
 resume = ["grok", "--resume", "{id}"]
@@ -34,3 +39,19 @@ mode_flags = ["--permission-mode"]
 # reads any of these in a folder.
 reads = [["AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Claude.md", "CLAUDE.local.md"]]
 checked = "docs 2026-11-28"
+
+# How xAI says to install it (docs.x.ai/build/overview). It names no
+# other way.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://x.ai/cli/install.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://x.ai/cli/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"

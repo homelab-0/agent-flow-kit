@@ -26,7 +26,7 @@ func (fakePanel) Harnesses(context.Context) (*HarnessesView, error) {
 		{Name: "codex", Version: "0.172.0", Installed: true, SignIn: "signed in", Routes: "plan", Update: "npm i -g @openai/codex"},
 		{Name: "grok", Version: "0.9.4", Installed: true, SignIn: "signed in", Routes: "plan"},
 		{Name: "opencode", Version: "1.4.0", Installed: true, SignIn: "signed out", Routes: "gw"},
-		{Name: "pi", Installed: false},
+		{Name: "pi", Installed: false, Install: "npm install -g @mariozechner/pi-coding-agent"},
 	}}, nil
 }
 

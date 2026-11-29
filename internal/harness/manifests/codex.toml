@@ -13,6 +13,12 @@ login = ["codex", "login"]
 device_login = ["codex", "login", "--device-auth"]
 status = ["codex", "login", "status"]
 errors = ["refresh token", "not logged in", "401 unauthorized"]
+# From Codex's documentation: CODEX_API_KEY gives codex exec an API key
+# for the run, billed at API rates. (How Codex is signed in, a ChatGPT
+# plan or an API key, comes from `codex login status`.)
+api_key_env = ["CODEX_API_KEY"]
+api_key_runs = "codex exec"
+api_key_checked = "docs 2026-11-29"
 
 # Reopens a session, including one `codex exec` started.
 [session]
@@ -93,3 +99,29 @@ project_file = ".codex/config.toml"
 reads = [["AGENTS.override.md"], ["AGENTS.md"]]
 pick = "first"
 checked = "docs 2026-11-28"
+
+# How OpenAI says to install it, in its order (the README of
+# github.com/openai/codex).
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://chatgpt.com/codex/install.sh"
+shell = "sh"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://chatgpt.com/codex/install.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+package = "codex"
+cask = true
+checked = "docs 2026-11-29"

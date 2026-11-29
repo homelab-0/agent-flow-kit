@@ -79,6 +79,43 @@ func planLabel(pid, reported string) string {
 	return name + " · " + reported
 }
 
+// apiKeyNote says, for a CLI whose runs are billed to an API key, what
+// that means for routing and what to do about it.
+func apiKeyNote(r *router.Router, name, why string, allowed bool) string {
+	s := router.APIKeyNote(name, why)
+	switch p, aside := r.KeySetAside(name); {
+	case !allowed:
+		return s + ". AFK doesn't route to its own models while pay-per-token models are off (Config), and a route you pin there still runs"
+	case aside:
+		s += ". A failed run set the key aside"
+		if p.DegradedReason != nil && *p.DegradedReason != "" {
+			s += " (" + cutNote(*p.DegradedReason, 80) + ")"
+		}
+		return s + ", so AFK doesn't route there for now; afk pools clear " + router.KeyedPool(name) + " takes that back"
+	}
+	return s + ". AFK routes to it as a pay-per-token route, and its plan's usage is not what its runs draw on"
+}
+
+// cutNote is s cut to n characters for a note.
+func cutNote(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// joinNotes is the notes that say something, in order.
+func joinNotes(notes ...string) string {
+	var out []string
+	for _, n := range notes {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return strings.Join(out, " · ")
+}
+
 // signInText is a CLI's sign-in state in words. "signed in" is kept for
 // the CLI's own status command saying so; a login file that is merely
 // there is "login on disk".
@@ -157,6 +194,19 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
 			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
 		}
+		// A CLI whose runs an API key pays for says so, in place of
+		// anything about a plan.
+		if why := r.OnAPIKey(h.Name); why != "" {
+			row.SignIn = "API key"
+			row.Note = joinNotes(apiKeyNote(r, h.Name, why, settings.AllowMetered), row.Note)
+		}
+		if a, ok := harness.Lookup(h.Name); ok && !h.Installed {
+			env := s.c.Harness
+			if env.OS == "" {
+				env = harness.HostEnv()
+			}
+			row.Install = installHint(hops{env: env, look: lookOn(env)}, a)
+		}
 		if settings.Disabled[h.Name] {
 			row.Routes = "off"
 		} else {
@@ -198,7 +248,12 @@ func harnessRoutes(r *router.Router, h string) (string, []string) {
 			models = append(models, c.Model)
 		}
 	}
-	if len(models) > 0 {
+	switch {
+	case len(models) == 0:
+	case r.OnAPIKey(h) != "":
+		// The CLI's own models, billed to an API key.
+		kinds = append(kinds, "pay-per-token")
+	default:
 		kinds = append(kinds, "plan")
 	}
 	if gw > 0 {
@@ -239,6 +294,8 @@ func usageText(p router.Pool) string {
 		parts = append(parts, fmt.Sprintf("%s %.0f%% left", w, *p.HeadroomPct))
 	case p.QuotaSource == router.SourceSignedOut:
 		return "not signed in"
+	case p.QuotaSource == router.SourceAPIKey:
+		return "on an API key, pay-per-token"
 	case p.QuotaSource == router.SourceUnknown:
 		return "usage unknown"
 	}
@@ -282,8 +339,14 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 			continue
 		}
 		// The same pools routing skips: a spent or signed-out plan is
-		// no route today.
-		if p, ok := r.Probe.Pools[c.EntitlementPool]; ok && (p.State == "exhausted" || p.State == "offline" || p.State == "auth_required") {
+		// no route today. A CLI on an API key is a pay-per-token route,
+		// whatever its plan has left: listed when those are on and the
+		// key isn't set aside.
+		if r.Keyed(c) {
+			if _, aside := r.KeySetAside(c.Harness); aside || !settings.AllowMetered {
+				continue
+			}
+		} else if p, ok := r.Probe.Pools[c.EntitlementPool]; ok && (p.State == "exhausted" || p.State == "offline" || p.State == "auth_required") {
 			continue
 		}
 		bm, ok := c.Benchmarks[tc]
@@ -612,11 +675,24 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Note = p.UsageNote + ", so AFK shows none"
 			}
 		}
+		// A CLI on an API key says so first. A figure its plan still
+		// reports is the plan's, and stays.
+		if why := r.OnAPIKey(h); why != "" {
+			row.SignIn = "API key"
+			row.Note = joinNotes(apiKeyNote(r, h, why, settings.AllowMetered), row.Note)
+		}
 		if x := extraText(p.Extra); x != "" {
 			if row.Note != "" {
 				row.Note += " · "
 			}
 			row.Note += x
+			if router.OnExtra(p) {
+				if settings.AllowMetered {
+					row.Note += " · plan spent: used as a last resort"
+				} else {
+					row.Note += " · plan spent: used only with route.allow_metered on"
+				}
+			}
 		}
 		if p.ResetsAt != nil && (p.Window == "5h" || p.Window == "weekly") {
 			if t, err := time.Parse(time.RFC3339, *p.ResetsAt); err == nil {

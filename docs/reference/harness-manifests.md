@@ -23,7 +23,8 @@ auto = ["--permission-mode", "auto"]
 | `name` | AFK's id for the CLI |
 | `display`, `vendor` | what people call it, and who makes it |
 | `bins` | executable names to look for, in order |
-| `npm_package` | the npm package, when it's installed that way |
+| `npm_package` | the npm package, when it's installed that way. It must be a package name |
+| `[[install]]` | the vendor's ways to install the CLI, in the vendor's order ([how a CLI is installed](../guides/harnesses.md#how-a-cli-is-installed)). Each has a `method`: `script` (with an https `url`, the `shell` it is run with, `bash`, `sh` or `powershell`, and `args`, plain words such as `stable`), or `npm`, `brew` or `winget` (with `package`, which for npm defaults to `npm_package`, and `cask = true` for a Homebrew cask). `os` limits a way to `linux`, `darwin` or `windows`, `note` is said beside the plan (one line, no control characters), and `checked` says what the entry was checked against. With no entries and an `npm_package`, npm is the one way. An override that lists any replaces the whole list |
 | `efforts`, `effort_flag` | the effort levels it takes, weakest first, and how they're passed (for display) |
 | `self_update` | the argument that makes a self-managed install update itself |
 | `login_note` | shown instead of a login command when signing in has no single command |
@@ -32,6 +33,7 @@ auto = ["--permission-mode", "auto"]
 | `auth.status` | a command that exits 0 when signed in; only the exit code counts |
 | `auth.expiry` | a command that reports when the login expires, if the CLI has one |
 | `auth.errors` | words in a failed run's output that mean the login is gone |
+| `auth.api_key_env`, `auth.api_key_when`, `auth.api_key_runs`, `auth.api_key_checked` | the variables that put a run of the CLI on an API key in place of its plan (an empty list in a manifest of your own: none), when they do (left out or `"always"`: whenever one is set; `"signed-out"`: only when the CLI has no saved sign-in, because the saved one wins), the command that reads the variable when not every run of the CLI does (`"codex exec"`), and what that was checked against. AFK looks only at whether a variable is set, and then counts the CLI as [pay-per-token](../guides/pools.md#a-cli-on-an-api-key) |
 | `session.resume`, `session.verified` | the command that reopens one of the CLI's sessions in its own screen, with `{id}` where the session id goes, and the CLI version it was checked against |
 | `session.continue`, `session.continue_verified` | the arguments that make a one-shot run carry on one of the CLI's sessions, with `{id}` where the session id goes (`["--resume", "{id}"]` for Claude Code), and the CLI version a continued run was made on. With these and a `stream.format` that reports the session id, a prompt typed after an answer is a [follow-up](../guides/route-card.md#conversations). Without `continue_verified`, AFK closes a conversation whose follow-up the CLI refuses outright |
 | `model_list.command`, `model_list.format`, `model_list.verified` | the command that prints the models this account can use, how to read its output (`codex-json`, `grok-text`, `tsv` for `id<TAB>name` lines, or `lines` for one name per line), and the CLI version it was checked against. AFK then [routes only to those models](../guides/harnesses.md#what-afk-asks-each-cli) |

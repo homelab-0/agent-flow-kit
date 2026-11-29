@@ -32,7 +32,7 @@ For each setting, the first of these that sets it wins:
 | learn from your ratings | | `AFK_ROUTER_LEARN` | never | `route.learn` | `true` |
 | plan pacing | | `AFK_ROUTER_PACING` | never | `route.pacing` | `true` |
 | free first for low-risk work | `--prefer cheap` | `AFK_ROUTER_PREFER_FREE` | `route.prefer_free`, `router.prefer_free_for_low_risk` | `route.prefer_free` | `false` |
-| metered API models | | `AFK_ROUTER_ALLOW_METERED_API` | never | `route.allow_metered` | `false` |
+| pay-per-token routes | | `AFK_ROUTER_ALLOW_METERED_API` | never | `route.allow_metered` | `false` |
 | free reviewers | | `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | never | `route.allow_free_reviewers` | `false` |
 | security models | | `AFK_SECURITY_MODELS` | never | `route.security_models` | none |
 | gateway | | `AFK_LITELLM_BASE_URL` | never | `[gateway.<name>]` | none |
@@ -49,7 +49,7 @@ version = 1
 [route]
 prefer = "balanced"        # balanced | cheap | best
 prefer_free = false        # free and local models first for low-risk work
-allow_metered = false      # allow pay-per-token API models
+allow_metered = false      # allow pay-per-token routes
 allow_free_reviewers = false
 security_models = ["mythos"]
 
@@ -96,7 +96,7 @@ tasks = ["coding_complex", "coding_review"]
 |---|---|---|---|
 | `prefer` | string | `balanced` | `balanced`, `cheap` (free and local first) or `best` (strongest model for the kind); `--prefer` wins |
 | `prefer_free` | bool | `false` | prefer free and local models for low-risk work |
-| `allow_metered` | bool | `false` | allow pay-per-token API models |
+| `allow_metered` | bool | `false` | allow pay-per-token routes: API models, a CLI that [runs on an API key](../guides/pools.md#a-cli-on-an-api-key) in place of its plan, and a spent plan's [extra usage](../guides/pools.md#extra-usage) as a last resort |
 | `allow_free_reviewers` | bool | `false` | let free and local models take reviews |
 | `failover` | string | `any` | where a failed [one-shot run](../guides/print-mode.md#failover) may go next: `any` (the next best route), `same-pool` (another model on the same CLI and plan) or `none` (report the failure). A project file can't set it |
 | `learn` | bool | `true` | let your [ratings](../guides/routing.md#your-ratings) of past sessions move route scores. A project file can't set it |
@@ -295,9 +295,9 @@ From the older `router` block only `prefer_free_for_low_risk` is still read, as 
 | `afk config get [key] [--json]` | a key's value and whether it came from config.toml or the default; with no key, the whole file. Secret references are shown as references |
 | `afk config set <key> <value> [--dry-run] [--json]` | sets one key and prints the diff. Lists take commas (`afk config set trust.repos ~/a,~/b`). The new file is validated before it is written; comments, key order and spacing are kept. `--dry-run` shows the diff and writes nothing |
 | `afk config edit` | opens a copy in `$VISUAL` or `$EDITOR` and saves it only if it validates and nobody changed the file meanwhile |
+| `afk config migrate [--dry-run] [--json]` | writes config.toml from the older settings (below) and shows the diff; `--dry-run` writes nothing |
 
 While `router.json` holds your settings and config.toml doesn't exist yet, `set` and `edit` refuse to create config.toml (it would silently stop router.json from being read): run `afk config migrate` first.
-| `afk config migrate [--dry-run] [--json]` | writes config.toml from the older settings (below) and shows the diff; `--dry-run` writes nothing |
 
 Every write replaces the file atomically (a temporary file renamed into place). The whole read, change and write happens while holding a short lock, so two `afk config set` calls never lose each other's change, and `migrate` and `edit` refuse to write over a file that changed after they read it.
 
@@ -317,7 +317,7 @@ It writes what AFK uses today: when `AFK_LITELLM_BASE_URL` is set, that address 
 
 ## afk.lock
 
-`afk.lock` records everything AFK installs, so a setup can be reproduced on another machine and an install undone exactly. `afk harness add` and `update` write it today (kind `harness`); skills, MCP servers and tools will follow.
+`afk.lock` records what AFK installs and has a hash for, so a setup can be reproduced on another machine and an npm install undone exactly. `afk harness add` and `update` write it today (kind `harness`): `npm:<package>@<version>` with npm's hash, which pins that install, or `script:<url>` with the hash of the vendor's install script that was run. A script installs whatever its vendor serves that day, so that record says what ran and pins nothing, and no command undoes it. What `brew` or `winget` installed isn't recorded: they give no hash. Skills, MCP servers and tools will follow.
 
 ```toml
 version = 1
@@ -350,10 +350,10 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_GATEWAY_KEY` | the gateway's key |
 | `AFK_GATEWAY_KEY_ENV` | the name of another variable that holds the gateway key |
 | `AFK_KEEP_SECRETS` | `1`/`true`: leave the gateway key variables in the environment of the CLIs AFK starts (they are removed by default) |
-| `AFK_ROUTER_PREFER_FREE` | `1`/`true`: as `prefer_free_for_low_risk` |
-| `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | `1`/`true`: as `allow_free_reviewers` |
-| `AFK_ROUTER_ALLOW_METERED_API` | `1`/`true`: as `allow_metered_api` |
-| `AFK_SECURITY_MODELS` | comma-separated, as `security_models` |
+| `AFK_ROUTER_PREFER_FREE` | `1`/`true`: as `route.prefer_free` |
+| `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | `1`/`true`: as `route.allow_free_reviewers` |
+| `AFK_ROUTER_ALLOW_METERED_API` | `1`/`true`: as `route.allow_metered` |
+| `AFK_SECURITY_MODELS` | comma-separated, as `route.security_models` |
 | `AFK_ROUTER_FAILOVER` | `any`, `same-pool` or `none`: as `route.failover` |
 | `AFK_ROUTER_LEARN` | `0`/`false` or `1`/`true`: as `route.learn` |
 | `AFK_ROUTER_PACING` | `0`/`false` or `1`/`true`: as `route.pacing` |
@@ -368,8 +368,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_ROUTER_BIN_CACHE_SEC` | how long a CLI's `--version` answer is remembered (default 300; `0` checks every time) |
 | `AFK_ROUTER_BIN_FAIL_CACHE_SEC` | how long a failed answer is remembered (default 30) |
 | `AFK_ROUTER_BIN_CACHE_FILE` | where those answers are kept |
-| `AFK_ROUTER_SIGNALS_FILE` | where failure signals are kept |
-| `AFK_CLAUDE_CREDS_FILE`, `AFK_CODEX_AUTH_FILE`, `AFK_GROK_AUTH_FILE`, `AFK_OPENCODE_AUTH_FILE`, `AFK_PI_AUTH_FILE` | check for a CLI's login file here instead of its default place (only that it exists and is larger than 4 bytes; it is never opened). Codex's defaults to `$CODEX_HOME/auth.json` when `CODEX_HOME` is set |
+| `AFK_CLAUDE_CREDS_FILE`, `AFK_CODEX_AUTH_FILE`, `AFK_GROK_AUTH_FILE`, `AFK_OPENCODE_AUTH_FILE` | check for a CLI's login file here instead of its default place (only that it exists and is larger than 4 bytes; it is never opened). Codex's defaults to `$CODEX_HOME/auth.json` when `CODEX_HOME` is set |
 | `AFK_CODEX_SESSIONS_DIR` | read Codex's rate limits from here |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | honoured as the CLIs themselves honour them |
 | `AFK_LOCAL_ENGINES` | `off` looks for no [local engines](../guides/local-models.md) |

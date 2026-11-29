@@ -10,3 +10,29 @@ login_note = "qwen"
 # From Qwen Code's documentation (its memory page): it loads all of them.
 reads = [["QWEN.md", ".qwen/QWEN.local.md", "AGENTS.md"]]
 checked = "docs 2026-11-28"
+
+# How Qwen says to install it, in its order (qwenlm.github.io
+# /qwen-code-docs, "Quickstart"). The script is the one it recommends.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh"
+shell = "bash"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "script"
+os = ["windows"]
+url = "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1"
+shell = "powershell"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "npm"
+checked = "docs 2026-11-29"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "qwen-code"
+checked = "docs 2026-11-29"
