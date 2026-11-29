@@ -1,6 +1,6 @@
 # Run records and receipts
 
-Every session started from the route card is recorded, so you can see later what ran, where, and how it went.
+Every task run inside AFK, every session started from the route card, and every call [`afk serve`](serve.md) runs is recorded, so you can see later what ran, where, and how it went.
 
 ## Where
 
@@ -12,6 +12,7 @@ Schema `afk-run/1`:
 
 | Field | Meaning |
 |---|---|
+| `schema` | `afk-run/1` |
 | `id` | the run id |
 | `started_at`, `ended_at`, `duration_s` | when it ran |
 | `where` | where it ran: `here`, or `serve` for a call answered by [`afk serve`](serve.md) |

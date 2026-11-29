@@ -46,13 +46,13 @@ On your `PATH` first, then the usual install folders (`~/.local/bin`, `~/.bun/bi
 
 | State | Means |
 |---|---|
-| `authenticated` | the CLI's own login file exists and is larger than 4 bytes |
-| `signed_out` | the login file is missing, or 4 bytes or less (an empty `{}` left by signing out); AFK shows the command to sign in |
-| `unknown` | AFK can't tell: the CLI has no reliable on-disk check, the file can't be checked, or the login is in the macOS Keychain |
+| `authenticated` | the CLI's own status command says it is signed in; for a CLI without one, its login file exists and is larger than 4 bytes (`login on disk`) |
+| `signed_out` | the status command says it isn't, or the login file is missing, or 4 bytes or less (an empty `{}` left by signing out); AFK shows the command to sign in |
+| `unknown` | AFK can't tell: the CLI has no status command and no reliable on-disk check, the file can't be checked, or, for a CLI with no status command, the login is in the macOS Keychain |
 | `not_installed` | the CLI isn't here |
 | `API key` | the CLI's runs are billed per token to an API key, not to its plan: a variable it takes a key from is set (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, or `XAI_API_KEY` with no saved Grok sign-in), or `codex login status` says Codex is signed in with one. The line under the table says which. See [a CLI on an API key](pools.md#a-cli-on-an-api-key) |
 
-The check only looks at whether the login file is there. AFK never opens it, so it never reads, prints or stores a token, and it can't prove the login still works; only a real request proves that. Claude's login is read from `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`; Codex's from `CODEX_HOME` when set.
+Without a status command, the check only looks at whether the login file is there. AFK never opens it, so it never reads, prints or stores a token, and it can't prove the login still works; only a real request proves that. Claude's login is read from `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`; Codex's from `CODEX_HOME` when set.
 
 ## Installing and updating CLIs from AFK
 

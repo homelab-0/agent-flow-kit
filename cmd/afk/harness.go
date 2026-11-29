@@ -29,7 +29,8 @@ sign-in status command (and Codex whether that sign-in is an API key).
   --all    also list the CLIs AFK supports that are not installed
   --json   machine-readable output (schema ` + harness.Schema + `)
 
-The sign-in column reads what each CLI keeps on disk. "unknown" means AFK
+The sign-in column is the CLI's own status command's answer, or, for a CLI
+without one, whether its login is on disk. "unknown" means AFK
 has no reliable way to tell for that CLI; it is never a guess. "API key"
 means the CLI's runs are billed per token to a key (a variable such as
 ANTHROPIC_API_KEY is set, or Codex is signed in with one), not to its plan.
