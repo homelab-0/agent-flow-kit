@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
@@ -40,6 +41,14 @@ type Call struct {
 	// Avoid is a CLI the call never runs on (the CLI that asked, for
 	// afk mcp serve).
 	Avoid string
+	// Started, when set, is told the route of each attempt as it starts.
+	Started func(engine.Route)
+	// Events, when set, is given the tool calls and file changes of the
+	// turn as they happen (the answer's text goes to Delta).
+	Events func(engine.Route, session.Event)
+	// Continue, when set, makes the call a follow-up in a conversation
+	// (see core.PrintRequest.Continue).
+	Continue *core.Conversation
 }
 
 // Outcome is how a call ended.
@@ -61,6 +70,13 @@ type Outcome struct {
 	// Launched says a CLI was started for the call, whether or not it
 	// answered.
 	Launched bool
+	// Session is the CLI's own id for the conversation, when it named
+	// one, and Continued says the call carried on Call.Continue's.
+	Session   string
+	Continued bool
+	// Stopped says the run was stopped before it ended (the caller went
+	// away, or it ran past the timeout).
+	Stopped bool
 
 	// A failure: the HTTP status, the kind of error and what to say.
 	Status     int
@@ -282,6 +298,9 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		if b.where() == "mcp" {
 			return failure(500, KindUpstream, "the folder afk mcp serve runs in (%s) is not there any more; register it again with --dir", dir)
 		}
+		if b.where() == "acp" {
+			return failure(500, KindUpstream, "the session's folder (%s) is not there any more; start a new session", dir)
+		}
 		return failure(500, KindUpstream, "this key's folder is not there any more; set it again in AFK")
 	}
 
@@ -368,7 +387,18 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	var decFor string
 	var usage *Usage
 	streamed := false
-	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt}
+	req := core.PrintRequest{Where: b.where(), Flags: flags, Prompt: call.Prompt, Started: call.Started, Continue: call.Continue}
+	var named string // the session the running attempt named, from its events
+	req.Events = func(r engine.Route, ev session.Event) {
+		if ev.Kind == session.Started {
+			mu.Lock()
+			named = ev.Session
+			mu.Unlock()
+		}
+		if call.Events != nil && ev.Kind != session.Text {
+			call.Events(r, ev)
+		}
+	}
 	req.Line = func(r engine.Route, line []byte) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -408,7 +438,11 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		return out
 	}
 	mu.Lock()
-	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id, Branch: branch, Launched: res.Launched}
+	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id, Branch: branch, Launched: res.Launched,
+		Session: res.Session, Continued: res.Continued, Stopped: res.Interrupted}
+	if !session.ValidID(out.Session) {
+		out.Session = named
+	}
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit

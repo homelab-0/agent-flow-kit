@@ -88,6 +88,8 @@ func run(argv []string) int {
 			return instructionsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "mcp":
 			return mcpCmd(argv[1:], os.Stdout, os.Stderr)
+		case "acp":
+			return acpCmd(argv[1:], os.Stdout, os.Stderr)
 		case "skills":
 			return skillsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "status":

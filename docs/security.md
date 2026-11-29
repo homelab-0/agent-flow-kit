@@ -61,6 +61,8 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 
 [`afk mcp serve`](guides/mcp-serve.md) runs only when a CLI of yours starts it, and talks only to that CLI, over stdin and stdout. Its runs use your CLIs' own sign-ins, read-only in its folder unless you registered it with another `--mode`, and within the rate limits on its command line. A run it starts never goes back to the CLI that asked, and another `afk mcp serve` inside that run hands nothing on. A call that came through `afk serve` gets nothing from it, so a caller of `afk serve` can't reach your plans that way. AFK tells both cases from the environment it gives each run, and from the processes above it, since some CLIs (Codex) drop most of the environment. When it can't read those processes, runs are refused. On Windows that includes being inside any `afk`.
 
+[`afk acp`](guides/acp.md) runs only when an editor of yours starts it, and talks only to that editor, over stdin and stdout. Its turns use your CLIs' own sign-ins, in the session's folder, in the session's mode (at most the `--mode` it was registered with, `edits` by default), and within the rate limits on its command line. It refuses a session at the root of the disk, and runs nothing for a call through `afk serve` or from inside a run `afk mcp serve` started, found the same way.
+
 ## What AFK reads
 
 | What | Why | How much |
