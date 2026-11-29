@@ -52,6 +52,9 @@ func (e Env) written(s Server) (Server, error) {
 	}
 	w := Server{Name: s.Name, Kind: "stdio", Via: "stdio", Command: e.Bridge[0], All: s.All, Harnesses: s.Harnesses}
 	w.Args = append(append([]string{}, e.Bridge[1:]...), s.Name)
+	// Codex starts a server with a short list of variables (HOME, PATH,
+	// ...); op reaches the 1Password app through the desktop session's.
+	w.PassEnv = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY", "DISPLAY"}
 	return w, nil
 }
 

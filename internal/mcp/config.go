@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -79,6 +80,9 @@ type Server struct {
 	BearerRef string        `json:"bearer_ref,omitempty"`
 	OPAccount string        `json:"op_account,omitempty"`
 	TokenIdle time.Duration `json:"token_idle,omitempty"`
+	// PassEnv names variables a CLI that trims an MCP server's
+	// environment (Codex) should still pass: set on the bridge's entry.
+	PassEnv []string `json:"-"`
 	// All is true for harnesses = "all"; else Harnesses lists them.
 	All       bool     `json:"all"`
 	Harnesses []string `json:"harnesses,omitempty"`
@@ -97,11 +101,14 @@ func (s Server) For(harness string) bool {
 	return false
 }
 
+const opSeg = `[^/\s"'?#]+( [^/\s"'?#]+)*`
+
 var (
 	reName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
-	// reOPRef is op://vault/item/field, optionally /section/field: no
-	// spaces or quotes, so it never needs escaping on a command line.
-	reOPRef = regexp.MustCompile(`^op://[^/\s"'?#]+/[^/\s"'?#]+(/[^/\s"'?#]+){1,2}$`)
+	// reOPRef is op://vault/item/field, optionally /section/field. A name
+	// may hold single spaces ("My Item"); it is passed to op as one
+	// argument, never through a shell. No quotes, ? or #.
+	reOPRef = regexp.MustCompile(`^op://` + opSeg + `/` + opSeg + `(/` + opSeg + `){1,2}$`)
 	reOPAcc = regexp.MustCompile(`^[A-Za-z0-9.@_-]{1,128}$`)
 	reVar   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
@@ -217,6 +224,9 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 			if !ValidOPRef(c.Bearer) {
 				return s, errors.New(`bearer = "op://vault/item/field" is not a 1Password reference AFK can read`)
 			}
+			if pu, _ := url.Parse(s.URL); pu == nil || (pu.Scheme != "https" && !loopback(pu.Hostname())) {
+				return s, errors.New(`a bearer = "op://..." token goes only to an https:// url (or one on this machine)`)
+			}
 			s.BearerRef = c.Bearer
 		} else {
 			name, ok := strings.CutPrefix(c.Bearer, "env:")
@@ -265,4 +275,12 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New(`harnesses must be "all" or a list of CLI names`)
 	}
 	return s, nil
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

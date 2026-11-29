@@ -346,7 +346,8 @@ token_idle = "90m"
 	}
 	for _, bad := range []string{
 		`bearer = "op://Private"`,
-		`bearer = "op://Pri vate/x/y"`,
+		`bearer = "op://Pri  vate/x/y"`,
+		`bearer = "op://Private/x/y "`,
 		`bearer = "env:X"` + "\n" + `token_idle = "4h"`,
 		`bearer = "op://a/b/c"` + "\n" + `token_idle = "10s"`,
 	} {
@@ -355,6 +356,20 @@ token_idle = "90m"
 		}
 		if _, err := Load(cfg, nil); err == nil {
 			t.Errorf("%s was accepted", bad)
+		}
+	}
+	// A name with a space is fine; plain http is not, unless it's local.
+	for body, ok := range map[string]bool{
+		"url = \"https://c.example/mcp\"\nbearer = \"op://Private/My Item/credential\"": true,
+		"url = \"http://c.example/mcp\"\nbearer = \"op://Private/x/y\"":                 false,
+		"url = \"http://127.0.0.1:8080/mcp\"\nbearer = \"op://Private/x/y\"":            true,
+		"url = \"http://localhost/mcp\"\nbearer = \"op://Private/x/y\"":                 true,
+	} {
+		if err := os.WriteFile(cfg, []byte("[[server]]\nname = \"c\"\n"+body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(cfg, nil); (err == nil) != ok {
+			t.Errorf("%s: err %v, want ok=%v", body, err, ok)
 		}
 	}
 }
@@ -394,5 +409,93 @@ func TestTokensEdges(t *testing.T) {
 	fresh := &Tokens{Read: func(context.Context, string, string) (string, error) { return "ok", nil }, LockDir: dir, Cooldown: time.Minute}
 	if v, err := fresh.Get(context.Background(), s, false); err != nil || v != "ok" {
 		t.Errorf("a future note blocked the read: %q %v", v, err)
+	}
+}
+
+// A request the server answers with something that isn't JSON still gets
+// an answer, so the CLI isn't left waiting.
+func TestBridgeAnswersWhenTheServerDoesnt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		if m["method"] == "initialize" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": m["id"], "result": map[string]any{"protocolVersion": ProtocolVersion}})
+			return
+		}
+		if _, ok := m["id"]; !ok {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if m["method"] == "tools/list" {
+			// A stream that ends before the answer.
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, "<html>oops</html>")
+	}))
+	defer srv.Close()
+	_, w, out, _ := bridgeFor(t, srv.URL, func(context.Context, string, string) (string, error) { return "t", nil })
+	say(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	out.wait(t, `"id":1`)
+	say(t, w, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x"}}`)
+	if l := out.wait(t, `"id":2`); !strings.Contains(l, `"error"`) {
+		t.Fatalf("non-JSON answer: %s", l)
+	}
+	say(t, w, `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`)
+	out.wait(t, "notifications/progress")
+	if l := out.wait(t, `"id":3`); !strings.Contains(l, `"error"`) {
+		t.Fatalf("cut stream: %s", l)
+	}
+}
+
+// A bridge the CLI stops (SIGTERM) returns even though stdin stays open,
+// and a 1Password read in flight is cancelled, letting go of the lock.
+func TestBridgeStopsWithItsContext(t *testing.T) {
+	var tok atomic.Value
+	tok.Store("t")
+	srv := upstream(t, &tok)
+	defer srv.Close()
+	cancelled := make(chan struct{})
+	s := Server{Name: "conn", Kind: "http", URL: srv.URL, BearerRef: "op://Private/conn/credential", TokenIdle: time.Hour}
+	b := &Bridge{Server: s, Tokens: &Tokens{Read: func(ctx context.Context, _, _ string) (string, error) {
+		<-ctx.Done()
+		close(cancelled)
+		return "", ctx.Err()
+	}, LockDir: t.TempDir(), Cooldown: time.Minute}, StartWait: 50 * time.Millisecond, CallWait: time.Minute}
+	in, w := io.Pipe()
+	defer w.Close()
+	out := newSyncBuf()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- b.Run(ctx, in, out) }()
+	say(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	out.wait(t, `"id":1`)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run didn't return after its context ended")
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the 1Password read in flight wasn't cancelled")
+	}
+}
+
+func TestCodexEntryPassesTheDesktopSession(t *testing.T) {
+	w, err := Env{Bridge: []string{"/bin/afk", "mcp", "bridge"}}.written(Server{Name: "c", Kind: "http", URL: "https://x/mcp", BearerRef: "op://a/b/c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _ := codexFormat{}.entry(w)
+	got := fmt.Sprint(e["env_vars"])
+	for _, v := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"} {
+		if !strings.Contains(got, v) {
+			t.Errorf("codex entry env_vars %s lacks %s", got, v)
+		}
 	}
 }

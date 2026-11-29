@@ -47,6 +47,8 @@ type Bridge struct {
 	proto    string
 	inflight chan struct{} // closed when the connect in flight ends
 	lastErr  error
+
+	base context.Context // ends when the bridge does; work in flight stops with it
 }
 
 type message struct {
@@ -57,12 +59,21 @@ type message struct {
 
 const unlockTool = "unlock"
 
-// Run serves the CLI until stdin closes.
+// Run serves the CLI until stdin closes or ctx ends (the CLI stopped the
+// bridge). Either way the work in flight is cancelled, so a 1Password read
+// still waiting ends with it and its lock is let go.
 func (b *Bridge) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	b.w = out
 	if b.Client == nil {
 		b.Client = &http.Client{}
 	}
+	if b.Client.CheckRedirect == nil {
+		// Never carry the token to wherever a redirect points.
+		b.Client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b.base = ctx
 	if b.StartWait == 0 {
 		b.StartWait = 20 * time.Second
 	}
@@ -75,15 +86,38 @@ func (b *Bridge) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 	if b.Log == nil {
 		b.Log = func(string, ...any) {}
 	}
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64<<10), 64<<20)
+	lines := make(chan []byte)
+	var scanErr error
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 64<<10), 64<<20)
+		for sc.Scan() {
+			line := bytes.TrimSpace(sc.Bytes())
+			if len(line) == 0 {
+				continue
+			}
+			select {
+			case lines <- append([]byte(nil), line...):
+			case <-ctx.Done():
+				return
+			}
+		}
+		scanErr = sc.Err()
+	}()
 	var wg sync.WaitGroup
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
+	eof := false
+	for !eof {
+		var raw []byte
+		select {
+		case raw, eof = <-lines:
+			eof = !eof
+		case <-ctx.Done():
+			eof = true
+		}
+		if raw == nil {
 			continue
 		}
-		raw := append([]byte(nil), line...)
 		var m message
 		if err := json.Unmarshal(raw, &m); err != nil {
 			// A batch or something else: pass it on as it is.
@@ -100,9 +134,22 @@ func (b *Bridge) Run(ctx context.Context, in io.Reader, out io.Writer) error {
 			b.handle(ctx, m, raw)
 		}()
 	}
-	wg.Wait()
+	cancel()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
 	b.close()
-	return sc.Err()
+	select {
+	case _, open := <-lines:
+		if !open {
+			return scanErr // set before lines closed
+		}
+	default:
+	}
+	return nil
 }
 
 func (b *Bridge) send(v any) {
@@ -155,8 +202,10 @@ func (b *Bridge) initialize(ctx context.Context, m message, raw []byte) {
 	}
 	// Answer for the server meanwhile; a read still in flight (a prompt
 	// on screen) carries on, and its tools are announced when it ends.
+	// mu is held until the answer is out, so that announcement can't
+	// reach the CLI before it.
 	b.waiting = true
-	b.mu.Unlock()
+	defer b.mu.Unlock()
 	b.Log("%s: %v; offering unlock until the token comes", b.Server.Name, err)
 	proto := ProtocolVersion
 	var p struct {
@@ -196,8 +245,11 @@ func (b *Bridge) handle(ctx context.Context, m message, raw []byte) {
 		return
 	}
 	if !up {
-		retry := m.Method == "tools/call" && toolName(m.Params) == unlockTool
-		if m.Method == "tools/list" && !retry {
+		unlock := m.Method == "tools/call" && toolName(m.Params) == unlockTool
+		// Only unlock asks 1Password again within the cooldown: an agent
+		// calling tools that aren't there yet mustn't bring the prompt back.
+		retry := unlock
+		if m.Method == "tools/list" {
 			// Don't hold the list for a prompt: show unlock now.
 			if _, ok := b.Tokens.Cached(b.Server); !ok {
 				b.reply(m.ID, map[string]any{"tools": []any{b.unlockDef()}})
@@ -209,7 +261,7 @@ func (b *Bridge) handle(ctx context.Context, m message, raw []byte) {
 		cancel()
 		if err != nil {
 			if isReq {
-				if retry {
+				if unlock {
 					b.reply(m.ID, map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": err.Error()}}})
 				} else {
 					b.fail(m.ID, -32000, b.Server.Name+": "+err.Error())
@@ -218,7 +270,7 @@ func (b *Bridge) handle(ctx context.Context, m message, raw []byte) {
 			return
 		}
 		b.toolsChanged()
-		if retry {
+		if unlock {
 			b.reply(m.ID, map[string]any{"content": []any{map[string]any{"type": "text",
 				"text": b.Server.Name + " is connected. Its tools are listed now; call them directly."}}})
 			return
@@ -260,7 +312,7 @@ func (b *Bridge) connect(ctx context.Context, retry bool) (json.RawMessage, erro
 		b.inflight = ch
 		req := b.initReq
 		go func() {
-			dctx, cancel := context.WithTimeout(context.Background(), b.CallWait)
+			dctx, cancel := context.WithTimeout(b.baseCtx(), b.CallWait)
 			_, err := b.dial(dctx, req, retry)
 			cancel()
 			b.mu.Lock()
@@ -284,7 +336,18 @@ func (b *Bridge) connect(ctx context.Context, retry bool) (json.RawMessage, erro
 	if b.up {
 		return b.initRes, nil
 	}
+	if b.lastErr == nil {
+		// Connected, then lost the session again before this caller looked.
+		return nil, errors.New("the server's session ended; call again")
+	}
 	return nil, b.lastErr
+}
+
+func (b *Bridge) baseCtx() context.Context {
+	if b.base == nil {
+		return context.Background()
+	}
+	return b.base
 }
 
 func (b *Bridge) dial(ctx context.Context, clientInit map[string]any, retry bool) (json.RawMessage, error) {
@@ -372,7 +435,10 @@ func (b *Bridge) post(ctx context.Context, body []byte, tok, session, proto stri
 func (b *Bridge) forward(ctx context.Context, m message, raw []byte, isReq bool) {
 	for attempt := 0; attempt < 2; attempt++ {
 		tctx, cancel := context.WithTimeout(ctx, b.CallWait)
-		tok, err := b.Tokens.Get(tctx, b.Server, attempt > 0)
+		// Once connected, a tool call whose token has expired asks
+		// 1Password again rather than repeat a failure from the last few
+		// seconds: the error told the user to unlock and call again.
+		tok, err := b.Tokens.Get(tctx, b.Server, attempt > 0 || m.Method == "tools/call")
 		cancel()
 		if err != nil {
 			if isReq {
@@ -399,7 +465,11 @@ func (b *Bridge) forward(ctx context.Context, m message, raw []byte, isReq bool)
 			// The server ended the session: start a new one, then again.
 			resp.Body.Close()
 			b.mu.Lock()
-			b.up = false
+			if b.session == session {
+				// Only the session that ended: another call may have
+				// made a new one already.
+				b.up = false
+			}
 			b.mu.Unlock()
 			if _, err := b.connect(ctx, false); err != nil {
 				if isReq {
@@ -419,8 +489,29 @@ func (b *Bridge) forward(ctx context.Context, m message, raw []byte, isReq bool)
 
 func (b *Bridge) relay(resp *http.Response, m message, isReq bool) {
 	defer resp.Body.Close()
+	answered := false
+	sendMsg := func(raw []byte) {
+		if isReq && !answered {
+			var r struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(raw, &r) == nil && r.Method == "" && bytes.Equal(bytes.TrimSpace(r.ID), bytes.TrimSpace(m.ID)) {
+				answered = true
+			}
+		}
+		b.send(raw)
+	}
+	defer func() {
+		// The CLI waits on every request: one the server never answered
+		// (a cut stream, a body that wasn't JSON, too big) gets an error.
+		if isReq && !answered {
+			b.fail(m.ID, -32603, b.Server.Name+": the server's answer was cut short or wasn't JSON")
+		}
+	}()
 	if resp.StatusCode/100 != 2 {
 		if isReq {
+			answered = true
 			b.fail(m.ID, -32603, fmt.Sprintf("%s answered HTTP %d", b.Server.Name, resp.StatusCode))
 		}
 		return
@@ -433,7 +524,7 @@ func (b *Bridge) relay(resp *http.Response, m message, isReq bool) {
 		if err == nil && len(bytes.TrimSpace(body)) > 0 {
 			var c bytes.Buffer
 			if json.Compact(&c, body) == nil {
-				b.send(c.Bytes())
+				sendMsg(c.Bytes())
 			}
 		}
 		return
@@ -447,7 +538,7 @@ func (b *Bridge) relay(resp *http.Response, m message, isReq bool) {
 		if data.Len() > 0 {
 			var c bytes.Buffer
 			if json.Compact(&c, data.Bytes()) == nil {
-				b.send(c.Bytes())
+				sendMsg(c.Bytes())
 			}
 		}
 		data.Reset()

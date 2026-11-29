@@ -3,6 +3,8 @@
 package mcp
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -31,4 +33,25 @@ func TestKeyring(t *testing.T) {
 	if _, ok := c.Get(k, time.Minute); ok {
 		t.Fatal("still there after Forget")
 	}
+}
+
+// The read lock is an flock: a second taker waits, and closing the file
+// (as the kernel does when a process dies) lets it in.
+func TestReadLockIsLetGoOnClose(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "k.lock")
+	release, err := readLock(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := readLock(ctx, p); err == nil {
+		t.Fatal("a second taker got the lock while it was held")
+	}
+	release()
+	r2, err := readLock(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2()
 }

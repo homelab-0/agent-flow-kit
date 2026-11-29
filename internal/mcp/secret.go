@@ -121,7 +121,7 @@ type Cache interface {
 // NewTokens is the Tokens AFK runs with: op on PATH, the kernel keyring
 // where there is one, and the lock in the user's runtime directory.
 func NewTokens() *Tokens {
-	dir := os.Getenv("XDG_RUNTIME_DIR")
+	dir := runtimeDir()
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "afk-"+strconv.Itoa(os.Getuid()))
 	}
@@ -212,13 +212,11 @@ func (t *Tokens) Get(ctx context.Context, s Server, retry bool) (string, error) 
 			return "", &TokenError{"failed", err.Error()}
 		}
 		start := t.now()
-		dl, _ := ctx.Deadline()
-		wait := time.Until(dl)
-		l, err := statefile.Acquire(filepath.Join(t.LockDir, k+".lock"), wait, 5*time.Minute)
+		release, err := readLock(ctx, filepath.Join(t.LockDir, k+".lock"))
 		if err != nil {
 			return "", &TokenError{"locked", "another AFK bridge is still waiting on the 1Password prompt"}
 		}
-		defer l.Release()
+		defer release()
 		// Another bridge may have read it while this one waited, or
 		// tried and failed: then that prompt was the one for this try.
 		if v, ok := t.Cached(s); ok {
@@ -272,7 +270,7 @@ func opRead(ctx context.Context, ref, account string) (string, error) {
 		}
 		env = append(env, kv)
 	}
-	cmd.Env = append(env, "OP_BIOMETRIC_UNLOCK_ENABLED=true")
+	cmd.Env = append(opSessionEnv(env), "OP_BIOMETRIC_UNLOCK_ENABLED=true")
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
 	if err := cmd.Run(); err != nil {
@@ -341,4 +339,28 @@ func privateDir(dir string) error {
 		return os.Chmod(dir, 0o700)
 	}
 	return nil
+}
+
+// opSessionEnv fills in the desktop session variables op needs to reach
+// the 1Password app when the CLI that started the bridge left them out
+// (Codex passes an MCP server only a short list).
+func opSessionEnv(env []string) []string {
+	has := map[string]bool{}
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		has[name] = true
+	}
+	dir := runtimeDir()
+	if dir == "" {
+		return env
+	}
+	if !has["XDG_RUNTIME_DIR"] {
+		env = append(env, "XDG_RUNTIME_DIR="+dir)
+	}
+	if bus := filepath.Join(dir, "bus"); !has["DBUS_SESSION_BUS_ADDRESS"] {
+		if _, err := os.Stat(bus); err == nil {
+			env = append(env, "DBUS_SESSION_BUS_ADDRESS=unix:path="+bus)
+		}
+	}
+	return env
 }
