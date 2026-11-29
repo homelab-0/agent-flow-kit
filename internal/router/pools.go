@@ -186,6 +186,10 @@ type Probe struct {
 	// not to the plan it has, how AFK knows: "ANTHROPIC_API_KEY is set",
 	// "signed in with an API key". Such a CLI is bound to api-metered.
 	APIKey map[string]string `json:"api_key,omitempty"`
+	// KeySetAside is, for a CLI on an API key, what a failed run on the
+	// key left: the key is set aside as a plan is, under its own name
+	// (KeyedPool), so that one CLI's key doesn't stand for another's.
+	KeySetAside map[string]Pool `json:"key_set_aside,omitempty"`
 	// Local are the inference engines found on this machine, and LocalGPU
 	// its GPU ("" when it can't tell).
 	Local    []LocalEngine `json:"local,omitempty"`

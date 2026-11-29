@@ -18,17 +18,24 @@ import (
 // variables set and the given config.toml.
 func keyedCore(t *testing.T, env map[string]string, toml string) (*Core, *[][]string) {
 	t.Helper()
-	c, ran, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+	return keyedCoreWith(t, &env, toml, func([]string) ([]byte, []byte, int) {
 		return []byte(`{"type":"result","is_error":false,"result":"done"}` + "\n"), nil, 0
-	})
+	}, "claude")
+}
+
+// keyedCoreWith is keyedCore with what the CLIs answer, which CLIs are
+// installed, and variables a test can change between runs.
+func keyedCoreWith(t *testing.T, env *map[string]string, toml string, answer func([]string) ([]byte, []byte, int), installed ...string) (*Core, *[][]string) {
+	t.Helper()
+	c, ran, _ := printCore(t, answer)
 	base := c.Getenv
 	c.Getenv = func(k string) string {
-		if v, ok := env[k]; ok {
+		if v, ok := (*env)[k]; ok {
 			return v
 		}
 		return base(k)
 	}
-	c.Installed = func(h string) bool { return h == "claude" }
+	c.Installed = func(h string) bool { return contains(installed, h) }
 	if err := os.MkdirAll(filepath.Join(c.Home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +167,189 @@ func TestTheAPIKeyHintIsOnlyForPayPerTokenOff(t *testing.T) {
 	}
 	if got := apiKeyHint(nil, list, false); got != "" {
 		t.Errorf("with no router: %q", got)
+	}
+}
+
+// A model named with no CLI is still AFK's pick of a CLI. It doesn't pick
+// one that bills an API key while pay-per-token routes are off, and it
+// says why nothing serves the model.
+func TestAModelNamedAloneDoesNotPickACLIOnAnAPIKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	model := engine.RouteFlags{Model: "sonnet"}
+	c, ran := keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "")
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: model}, nil)
+	var ue *UsageError
+	if !errors.As(err, &ue) || len(*ran) != 0 {
+		t.Fatalf("--model alone on a keyed CLI: %v (ran %d)", err, len(*ran))
+	}
+	for _, want := range []string{"no installed CLI is known to serve sonnet", "claude runs on an API key (ANTHROPIC_API_KEY is set)", "route.allow_metered"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error doesn't say %q:\n%v", want, err)
+		}
+	}
+	// With pay-per-token routes on it is picked, as what it is.
+	c, ran = keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "[route]\nallow_metered = true\n")
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: model}, nil)
+	if err != nil || len(*ran) != 1 || res.Route.Harness != "claude" || res.Route.CostClass != router.MeteredPool {
+		t.Errorf("with them on: %+v, %v", res.Route, err)
+	}
+	// On the plan, a model alone is served as before.
+	c, ran = keyedCore(t, nil, "")
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: model}, nil)
+	if err != nil || len(*ran) != 1 || res.Route.Harness != "claude" || res.Route.PoolQuotaSource == router.SourceAPIKey {
+		t.Errorf("on the plan: %+v, %v", res.Route, err)
+	}
+}
+
+// A run on a CLI's API key that fails on its quota sets that key aside,
+// as a plan is set aside: the next run doesn't walk into it again. The
+// plan and the other pay-per-token routes are left alone, and the error
+// says how to take it back.
+func TestAFailedRunOnAKeySetsTheKeyAside(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	fail := func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":true,"result":"429 rate limit exceeded"}`), nil, 1
+	}
+	for name, flags := range map[string]engine.RouteFlags{"routed": {}, "by a model alone": {Model: "sonnet"}} {
+		env := map[string]string{"ANTHROPIC_API_KEY": "k"}
+		c, ran := keyedCoreWith(t, &env, "[route]\nallow_metered = true\n", fail, "claude")
+		if _, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test", Flags: flags}, nil); err != nil {
+			t.Fatalf("%s: the first run: %v", name, err)
+		}
+		_, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test", Flags: flags}, nil)
+		if len(*ran) != 1 || err == nil {
+			t.Fatalf("%s: started %d times, want 1 (the key is set aside): %v", name, len(*ran), err)
+		}
+		for _, want := range []string{"claude's API key (ANTHROPIC_API_KEY is set) is set aside", "429 rate limit exceeded", "afk pools clear api-key-claude"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the error doesn't say %q:\n%v", name, want, err)
+			}
+		}
+		st, err := c.load(context.Background(), c.Cwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, aside := st.r.KeySetAside("claude"); !aside || p.State != "exhausted" || p.CostClass != router.MeteredPool {
+			t.Errorf("%s: the key's state: %+v %v", name, p, aside)
+		}
+		if p := st.r.Probe.Pools["anthropic-max"]; p.SetAside || p.State != "available" {
+			t.Errorf("%s: the plan was set aside too: %+v", name, p)
+		}
+		b, _ := os.ReadFile(c.Getenv("AFK_ROUTER_SIGNALS_FILE"))
+		if !strings.Contains(string(b), `"api-key-claude"`) || strings.Contains(string(b), `"api-metered"`) || strings.Contains(string(b), `"anthropic-max"`) {
+			t.Errorf("%s: recorded: %s", name, b)
+		}
+		// Once the key is gone the plan runs: it was never set aside.
+		delete(env, "ANTHROPIC_API_KEY")
+		if _, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test", Flags: flags}, nil); len(*ran) != 2 {
+			t.Errorf("%s: on the plan again: started %d times, %v", name, len(*ran), err)
+		}
+	}
+	// A route pinned by hand is recorded against the key as well.
+	env := map[string]string{"ANTHROPIC_API_KEY": "k"}
+	c, _ := keyedCoreWith(t, &env, "", fail, "claude")
+	_, _ = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet"}}, nil)
+	if b, _ := os.ReadFile(c.Getenv("AFK_ROUTER_SIGNALS_FILE")); !strings.Contains(string(b), `"api-key-claude"`) || strings.Contains(string(b), `"api-metered"`) {
+		t.Errorf("a pinned run: recorded %s", b)
+	}
+}
+
+// A conversation that began on the plan, on a CLI that has an API key by
+// the next turn. With pay-per-token routes off the follow-up is refused
+// and nothing runs. With them on it runs, says so first, and the route
+// it reports is the key's and carries none of the plan's figures.
+func TestAFollowUpWhenTheCLIIsOnAKeyNow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	env := map[string]string{}
+	c, ran := keyedCoreWith(t, &env, "", talks, "claude")
+	cv := first(t, c, "claude")
+	if cv.Route.PoolQuotaSource == router.SourceAPIKey {
+		t.Fatalf("the first turn: %+v", cv.Route)
+	}
+	env["ANTHROPIC_API_KEY"] = "k"
+	_, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv}, nil)
+	var nr *NoRouteError
+	if !errors.As(err, &nr) || len(*ran) != 1 {
+		t.Fatalf("pay-per-token off: %v (ran %d)", err, len(*ran))
+	}
+	for _, want := range []string{"this conversation is on claude", "now runs on an API key (ANTHROPIC_API_KEY is set)", "route.allow_metered"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error doesn't say %q:\n%v", want, err)
+		}
+	}
+
+	env = map[string]string{}
+	c, ran = keyedCoreWith(t, &env, "[route]\nallow_metered = true\n", talks, "claude")
+	res, err := c.Print(context.Background(), PrintRequest{Prompt: "fix the failing test"}, nil)
+	if err != nil || res.Route.EntitlementPool != "anthropic-max" {
+		t.Fatalf("the first turn: %+v, %v", res.Route, err)
+	}
+	cv = &Conversation{Route: res.Route, Session: res.Session}
+	used := 40.0
+	cv.Route.PoolUsedPct, cv.Route.PoolHeadroomPct = &used, &used
+	env["ANTHROPIC_API_KEY"] = "k"
+	var notes []string
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv}, func(s string) { notes = append(notes, s) })
+	if err != nil || !res.Continued || len(*ran) != 2 {
+		t.Fatalf("pay-per-token on: %+v, %v (ran %d)", res, err, len(*ran))
+	}
+	if len(notes) == 0 || notes[0] != "afk: claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)" {
+		t.Errorf("the notes: %q", notes)
+	}
+	if r := res.Route; r.CostClass != router.MeteredPool || r.EntitlementPool != router.MeteredPool || r.PoolQuotaSource != router.SourceAPIKey || r.PoolHeadroomPct != nil || r.PoolUsedPct != nil {
+		t.Errorf("the route: %+v", r)
+	}
+
+	// A conversation that began on the key, by a pin with pay-per-token
+	// routes off, carries on there: that was the person's choice.
+	kenv := map[string]string{"ANTHROPIC_API_KEY": "k"}
+	kc, kran := keyedCoreWith(t, &kenv, "", talks, "claude")
+	kres, err := kc.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet"}}, nil)
+	if err != nil || kres.Route.PoolQuotaSource != router.SourceAPIKey {
+		t.Fatalf("the pinned first turn: %+v, %v", kres.Route, err)
+	}
+	kres, err = kc.Print(context.Background(), PrintRequest{Prompt: "next", Continue: &Conversation{Route: kres.Route, Session: kres.Session}}, nil)
+	if err != nil || !kres.Continued || len(*kran) != 2 || kres.Route.PoolQuotaSource != router.SourceAPIKey {
+		t.Errorf("a follow-up in a conversation pinned to the key: %+v, %v (ran %d)", kres.Route, err, len(*kran))
+	}
+
+	// The other way round: it began on a key, and the key is gone. The
+	// follow-up is a plan run and says nothing of a key.
+	delete(env, "ANTHROPIC_API_KEY")
+	cv = &Conversation{Route: res.Route, Session: res.Session}
+	notes = nil
+	res, err = c.Print(context.Background(), PrintRequest{Prompt: "and again", Continue: cv}, func(s string) { notes = append(notes, s) })
+	if err != nil || !res.Continued || len(*ran) != 3 {
+		t.Fatalf("the key gone: %+v, %v", res, err)
+	}
+	if r := res.Route; r.PoolQuotaSource != "" || r.PoolUsageNote != "" || r.EntitlementPool != "anthropic-max" || r.CostClass != "subscription" {
+		t.Errorf("the route with the key gone: %+v", r)
+	}
+	if strings.Contains(strings.Join(notes, "\n"), "API key") {
+		t.Errorf("the key gone, and the notes say: %q", notes)
+	}
+}
+
+// A key set aside is said only when that is what stops the route.
+func TestTheHintForAKeySetAside(t *testing.T) {
+	why := "429 rate limit exceeded"
+	r := &router.Router{Probe: &router.Probe{
+		Bindings:    map[string][]string{router.MeteredPool: {"claude", "codex"}},
+		APIKey:      map[string]string{"claude": "ANTHROPIC_API_KEY is set", "codex": "signed in with an API key"},
+		KeySetAside: map[string]router.Pool{"claude": {State: "exhausted", DegradedReason: &why}, "codex": {State: "warning"}},
+	}}
+	got := apiKeyHint(r, []string{"claude", "codex"}, true)
+	if !strings.Contains(got, `claude's API key (ANTHROPIC_API_KEY is set) is set aside: a run failed with "429 rate limit exceeded"; if that was wrong, run: afk pools clear api-key-claude`) || strings.Contains(got, "codex") {
+		t.Errorf("with pay-per-token on: %q", got)
+	}
+	// With them off, that is the reason, for both.
+	if got := apiKeyHint(r, []string{"claude", "codex"}, false); strings.Contains(got, "set aside") || !strings.Contains(got, "claude runs on an API key") || !strings.Contains(got, "codex runs on an API key") {
+		t.Errorf("with pay-per-token off: %q", got)
 	}
 }

@@ -371,6 +371,8 @@ func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 		}
 	case r.CostClass == "free":
 		b.WriteString(", and free.")
+	case r.PoolQuotaSource == "api_key":
+		b.WriteString("; " + r.Harness + " runs on an API key, billed per token.")
 	case r.PoolHeadroomPct == nil:
 		b.WriteString("; " + r.Harness + " hasn't reported its plan usage.")
 	case hasMost && len(rows) > 1 && (best == i):

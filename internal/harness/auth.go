@@ -208,6 +208,13 @@ func APIKeyVar(name string, getenv func(string) string, savedLogin bool) string 
 	return ""
 }
 
+// APIKeyRuns names the command of the harness that reads its API key
+// variable, when not every run of it does ("codex exec"), else "".
+func APIKeyRuns(name string) string {
+	man, _ := ManifestFor(name)
+	return man.Auth.APIKeyRuns
+}
+
 // CodexLoginMode asks Codex how it is signed in (`codex login status`):
 // "chatgpt" for the ChatGPT plan, "apikey" for an API key, "" when it can't
 // tell. Only those words are looked for; the rest of the answer is dropped

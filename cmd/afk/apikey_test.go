@@ -54,7 +54,7 @@ func TestACLIOnAnAPIKeyOnTheTabs(t *testing.T) {
 	for _, tc := range []struct {
 		toml, note, routes string
 	}{
-		{"", "AFK doesn't route to it while pay-per-token models are off", "pay-per-token"},
+		{"", "AFK doesn't route to its own models while pay-per-token models are off", "pay-per-token"},
 		{"[route]\nallow_metered = true\n", "AFK routes to it as a pay-per-token route", "pay-per-token"},
 	} {
 		s := newPanelSource(keyedPanelCore(t, true, tc.toml), "")
@@ -193,5 +193,75 @@ func TestAPlanFigureStaysBesideTheAPIKey(t *testing.T) {
 	line.Reset()
 	if rc := poolsList(keyedPanelCore(t, false, ""), []string{"--line"}, &line, &errb); rc != 0 || line.String() != "claude ?\n" {
 		t.Errorf("the status line with no key: %q (%d, %s)", line.String(), rc, errb.String())
+	}
+}
+
+// The Benchmarks tab lists what routing would pick from. A CLI on an API
+// key is in it only while pay-per-token routes are on, and not while its
+// key is set aside.
+func TestBenchmarksFollowRoutingForACLIOnAnAPIKey(t *testing.T) {
+	ctx := context.Background()
+	native := func(c *core.Core) int {
+		t.Helper()
+		s := newPanelSource(c, "")
+		s.discover = signedInClaude
+		b, err := s.Benchmarks(ctx, "coding")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range b.Rows {
+			for _, v := range r.Via {
+				if v.Harness == "claude" && !v.IsGateway() && !v.IsLocal() {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if n := native(keyedPanelCore(t, false, "")); n == 0 {
+		t.Fatal("on the plan, no model is listed through claude")
+	}
+	if n := native(keyedPanelCore(t, true, "")); n != 0 {
+		t.Errorf("pay-per-token off: %d models listed through claude on its key", n)
+	}
+	c := keyedPanelCore(t, true, "[route]\nallow_metered = true\n")
+	if n := native(c); n == 0 {
+		t.Error("pay-per-token on: no model listed through claude on its key")
+	}
+	signals := router.ProbeEnv{Home: c.Home, Getenv: c.Getenv}.SignalsPath()
+	if err := router.MarkPoolDegraded(signals, router.KeyedPool("claude"), "429 rate limit exceeded", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := native(c); n != 0 {
+		t.Errorf("the key set aside: %d models listed through claude", n)
+	}
+	// The tabs and afk pools say the key is set aside, and how to take
+	// that back. The plan's own row is not set aside.
+	s := newPanelSource(c, "")
+	s.discover = signedInClaude
+	h, err := s.Harnesses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A failed run set the key aside (429 rate limit exceeded)", "afk pools clear api-key-claude"} {
+		if !strings.Contains(h.Rows[0].Note, want) {
+			t.Errorf("the Harnesses note doesn't say %q: %q", want, h.Rows[0].Note)
+		}
+	}
+	r, _, err := c.Router(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := poolsText(r.Probe, time.Now(), time.UTC, true)
+	if !strings.Contains(out, "the key is set aside by a failed run (afk pools clear api-key-claude)") || strings.Contains(out, secretKey) {
+		t.Errorf("afk pools:\n%s", out)
+	}
+	// Cleared by that name, it is routed to again.
+	if _, err := router.ClearSignals(signals, []string{"api-key-claude"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := native(c); n == 0 {
+		t.Error("after afk pools clear api-key-claude, no model is listed through claude")
 	}
 }

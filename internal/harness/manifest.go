@@ -211,11 +211,14 @@ type Auth struct {
 	Errors []string `toml:"errors"`
 	// APIKeyEnv are the variables that put a run of the harness on an
 	// API key, billed per token, in place of the plan it is signed in
-	// to. APIKeyWhen says when: "" whenever one is set, "signed-out"
-	// only when the harness has no saved sign-in (the saved one wins).
+	// to. APIKeyWhen says when: "" or "always" whenever one is set,
+	// "signed-out" only when the harness has no saved sign-in (the saved
+	// one wins). APIKeyRuns names the command that reads the key when
+	// not every run of the harness does ("codex exec").
 	// APIKeyChecked says what that was checked against.
 	APIKeyEnv     []string `toml:"api_key_env"`
 	APIKeyWhen    string   `toml:"api_key_when"`
+	APIKeyRuns    string   `toml:"api_key_runs"`
 	APIKeyChecked string   `toml:"api_key_checked"`
 }
 
@@ -515,6 +518,17 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: an auth command needs a program", path)
 		}
 	}
+	if w := m.Auth.APIKeyWhen; w != "" && w != "always" && w != "signed-out" {
+		return fmt.Errorf("%s: auth.api_key_when is always or signed-out", path)
+	}
+	for _, v := range m.Auth.APIKeyEnv {
+		if !envNameRE.MatchString(v) {
+			return fmt.Errorf("%s: auth.api_key_env takes names of variables, such as ANTHROPIC_API_KEY", path)
+		}
+	}
+	if strings.ContainsAny(m.Auth.APIKeyRuns, "\n\r") {
+		return fmt.Errorf("%s: auth.api_key_runs is one line", path)
+	}
 	if r := m.Session.Resume; len(r) > 0 {
 		if strings.TrimSpace(r[0]) == "" || !strings.Contains(strings.Join(r[1:], " "), "{id}") {
 			return fmt.Errorf("%s: session.resume needs a program and {id}", path)
@@ -665,6 +679,12 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Auth.Status, over.Auth.Status)
 	list(&base.Auth.Expiry, over.Auth.Expiry)
 	list(&base.Auth.Errors, over.Auth.Errors)
+	// An empty list is a list: api_key_env = [] says no variable puts
+	// this CLI on a key.
+	list(&base.Auth.APIKeyEnv, over.Auth.APIKeyEnv)
+	set(&base.Auth.APIKeyWhen, over.Auth.APIKeyWhen)
+	set(&base.Auth.APIKeyRuns, over.Auth.APIKeyRuns)
+	set(&base.Auth.APIKeyChecked, over.Auth.APIKeyChecked)
 	list(&base.Session.Resume, over.Session.Resume)
 	set(&base.Session.Verified, over.Session.Verified)
 	list(&base.Session.Continue, over.Session.Continue)

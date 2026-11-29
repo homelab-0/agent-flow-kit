@@ -93,6 +93,18 @@ func TestReasonTextForAnUnknownPool(t *testing.T) {
 	}
 }
 
+// A route on a CLI's API key says that. It has no plan usage to report.
+func TestReasonTextForARouteOnAnAPIKey(t *testing.T) {
+	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	rows := []engine.Route{
+		route(t, `{"harness":"claude","effective_score":90,"benchmark_basis":"measured","cost_class":"api-metered","entitlement_pool":"api-metered","pool_quota_source":"api_key"}`),
+	}
+	got := reasonText(rows, 0, "coding", now)
+	if !strings.Contains(got, "claude runs on an API key, billed per token.") || strings.Contains(got, "plan usage") || strings.Contains(got, "headroom") {
+		t.Errorf("a route on an API key: %q", got)
+	}
+}
+
 func TestReasonText(t *testing.T) {
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	rows := []engine.Route{

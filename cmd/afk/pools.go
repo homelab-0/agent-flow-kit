@@ -422,6 +422,12 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 		if cli := router.PlanCLI(id); pl.QuotaSource != router.SourceAPIKey && p.APIKey[cli] != "" {
 			basis += " · " + cli + " itself runs on an API key (" + p.APIKey[cli] + ")"
 		}
+		// A failed run on the key set the key aside, not the plan.
+		if cli := router.PlanCLI(id); p.APIKey[cli] != "" {
+			if kp, ok := p.KeySetAside[cli]; ok && kp.SetAside {
+				basis += " · the key is set aside by a failed run (afk pools clear " + router.KeyedPool(cli) + ")"
+			}
+		}
 		if pl.Plan != "" {
 			basis += " · plan " + pl.Plan
 		}

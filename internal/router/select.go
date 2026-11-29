@@ -180,6 +180,14 @@ func (r *Router) ServedBy(model string, installed []string, allowMetered bool) m
 		if r.Probe != nil && !r.Probe.signedIn(c.Harness, c.EntitlementPool) {
 			continue
 		}
+		// A model asked for by name alone is still AFK's pick of a CLI,
+		// and AFK doesn't pick one that bills an API key while
+		// pay-per-token routes are off, or one whose key is set aside.
+		if keyedNative(c, r.Probe) {
+			if _, aside := r.KeySetAside(c.Harness); aside || !allowMetered {
+				continue
+			}
+		}
 		if (c.Model == model || c.CanonicalModel == model) && contains(installed, c.Harness) {
 			if _, seen := out[c.Harness]; !seen {
 				out[c.Harness] = c.Model
@@ -226,6 +234,25 @@ const MeteredPool = "api-metered"
 func keyedNative(c Candidate, probe *Probe) bool {
 	return native(c) && planHome[c.EntitlementPool] == c.Harness && onAPIKey(probe, c.Harness)
 }
+
+// KeyedPool is the name a CLI's API key goes by where failed runs are
+// recorded (afk pools clear takes it). Each CLI's key has its own, since
+// one key failing says nothing about another's.
+func KeyedPool(harness string) string { return "api-key-" + harness }
+
+// KeySetAside is what a failed run left on a CLI's API key, while it
+// still holds: routing leaves the CLI's own models out until then.
+func (r *Router) KeySetAside(harness string) (Pool, bool) {
+	if r.Probe == nil {
+		return Pool{}, false
+	}
+	p, ok := r.Probe.KeySetAside[harness]
+	return p, ok && (p.State == "exhausted" || p.State == "auth_required")
+}
+
+// Keyed reports whether the candidate is one of a CLI's own models that
+// an API key pays for now.
+func (r *Router) Keyed(c Candidate) bool { return keyedNative(c, r.Probe) }
 
 // OnAPIKey says how AFK knows the CLI's runs are billed to an API key and
 // not to its plan ("ANTHROPIC_API_KEY is set"), "" when they are not, or
@@ -575,6 +602,11 @@ func (r *Router) Select(in Input) Route {
 		pool, ok := probe.Pools[c.EntitlementPool]
 		if !ok {
 			pool = defaultPool(c.CostClass)
+		}
+		// A failed run on the key set the key aside, not the plan and
+		// not another CLI's key.
+		if kp, aside := probe.KeySetAside[c.Harness]; keyed && aside {
+			pool = kp
 		}
 		cclass := c.CostClass
 		if cclass == "" {

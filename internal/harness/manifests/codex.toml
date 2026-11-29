@@ -17,6 +17,7 @@ errors = ["refresh token", "not logged in", "401 unauthorized"]
 # for the run, billed at API rates. (How Codex is signed in, a ChatGPT
 # plan or an API key, comes from `codex login status`.)
 api_key_env = ["CODEX_API_KEY"]
+api_key_runs = "codex exec"
 api_key_checked = "docs 2026-11-29"
 
 # Reopens a session, including one `codex exec` started.

@@ -208,6 +208,20 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		pools[id] = p
 	}
 
+	// What a failed run left on a CLI's API key. Codex signed in with a
+	// key has a login file whose renewal clears a sign-in failure; a key
+	// from a variable has none.
+	keyAside := map[string]Pool{}
+	for h, why := range keyed {
+		var mt int64
+		if h == "codex" && codexMode == "apikey" {
+			mt = openaiMt
+		}
+		if p, ok := pc.keyedCalc(h, why, mt); ok {
+			keyAside[h] = p
+		}
+	}
+
 	alerts := []any{}
 	ids := make([]string, 0, len(pools))
 	for id := range pools {
@@ -253,7 +267,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			unavailable[m] = v
 		}
 	}
-	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, Local: local, LocalNoAPI: localNoAPI, LocalGPU: gpu, at: e.Now}
+	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalGPU: gpu, at: e.Now}
 }
 
 func reauth(h string) string {
@@ -307,8 +321,8 @@ type poolSignal struct {
 	UpdatedEpoch   *int64   `json:"updated_epoch"`
 	TTL            *int64   `json:"ttl_sec"`
 	// until is when the signal stops applying (unix seconds), 0 when it
-	// holds until cleared.
-	until int64
+	// holds until cleared, and since when it was recorded.
+	until, since int64
 }
 
 type modelSignal struct {
@@ -408,7 +422,7 @@ func activeSignal(s signals, pid string, authMtime, now int64) (*poolSignal, str
 	if now-*up >= ttl {
 		return nil, "", false
 	}
-	sg.until = *up + ttl
+	sg.until, sg.since = *up+ttl, *up
 	return &sg, kind, true
 }
 
@@ -579,6 +593,52 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	return p
 }
 
+// keyTTL is how long a sign-in failure keeps a key from a variable set
+// aside. A plan's is held until its login file is renewed; a variable
+// has no file to watch, so the key is tried again after an hour.
+const keyTTL = 3600
+
+// keyedCalc is what a failed run left on a CLI's API key: nothing (false)
+// unless a run on the key failed in a way that sets a pool aside and
+// that still holds. It carries no usage figure; a key has none.
+func (pc *poolCalc) keyedCalc(h, why string, authMtime int64) (Pool, bool) {
+	sg, kind, active := activeSignal(pc.sig, KeyedPool(h), authMtime, pc.now)
+	if !active || !(kind == "auth" || sg.UsedPct != nil) {
+		return Pool{}, false
+	}
+	if kind == "auth" && authMtime == 0 && sg.until > sg.since+keyTTL {
+		if sg.until = sg.since + keyTTL; sg.until <= pc.now {
+			return Pool{}, false
+		}
+	}
+	state := "available"
+	switch {
+	case kind == "auth":
+		state = "auth_required"
+	case sg.UsedPct == nil || *sg.UsedPct >= 90:
+		state = "exhausted"
+	case *sg.UsedPct >= 75:
+		state = "warning"
+	}
+	k := kind
+	if k == "" {
+		k = "manual"
+	}
+	p := Pool{PoolID: KeyedPool(h), Provider: h, CostClass: MeteredPool, State: state,
+		QuotaSource: "runtime_signal:" + k, UsageNote: APIKeyNote(h, why), DegradedReason: sg.DegradedReason}
+	if kind != "" {
+		p.DegradedKind = &kind
+	}
+	if state != "available" {
+		p.SetAside = true
+		if sg.until > 0 {
+			u := time.Unix(sg.until, 0).UTC().Format(time.RFC3339)
+			p.SetAsideUntil = &u
+		}
+	}
+	return p, true
+}
+
 func mtime(p string) int64 {
 	fi, err := os.Stat(p)
 	if err != nil {
@@ -662,10 +722,24 @@ func apiKeys(e ProbeEnv, h map[string]HarnessState, codexMode string) map[string
 		if out[name] != "" || !h[name].Installed {
 			continue
 		}
-		// Grok is the one CLI here whose saved sign-in wins over a key.
-		saved := name == "grok" && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+		// Whether the CLI has a sign-in of its own saved, for a CLI
+		// whose saved sign-in wins over a key (Grok, as shipped).
+		saved := false
+		switch name {
+		case "grok":
+			saved = nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+		case "claude":
+			saved = exists(claudeCredsPath(e))
+		case "codex":
+			saved = nonEmpty(codexAuthPath(e))
+		}
 		if v := harness.APIKeyVar(name, e.getenv, saved); v != "" {
 			out[name] = v + " is set"
+			// Said when only one way of running the CLI reads the key,
+			// which is the way AFK runs a task.
+			if runs := harness.APIKeyRuns(name); runs != "" {
+				out[name] += ", which " + runs + " reads"
+			}
 		}
 	}
 	return out

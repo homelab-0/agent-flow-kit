@@ -62,21 +62,24 @@ AFK looks only at whether the variable is set. It never reads, keeps or prints t
 
 What follows from it:
 
-- **Routing leaves the CLI out** while `route.allow_metered` is off, which is the default. AFK is for running on what you already pay for, and it doesn't spend on a key without being told to. The message says which variable it saw and the two ways on: turn `route.allow_metered` on, or take the variable out of the shell AFK starts from.
+- **Routing leaves the CLI's own models out** while `route.allow_metered` is off, which is the default. AFK is for running on what you already pay for, and it doesn't spend on a key without being told to. That holds wherever AFK picks the CLI: for a task it routes, for `--harness` alone, for `--model` alone, and when a failed run moves on to another route. When that leaves no route at all, the message says which variable it saw and the two ways on: turn `route.allow_metered` on, or take the variable out of the shell AFK starts from. When another CLI takes the task, nothing is said. A gateway or local route that runs on the same CLI is not on the key, and is routed to as before.
 - **With `route.allow_metered` on** the CLI is routed to as a pay-per-token route. Its cost shows as `pay-per-token`, it has no headroom figure, and the plan's usage neither helps nor hurts it.
 - **A route you pin still runs** (`--harness` with `--model`, or `/harness` and `/model`). The pin is your choice, and the route card says it is billed to the key.
+- **A conversation follows what the CLI is on now.** A follow-up in a conversation that began on the plan, on a CLI that has a key by then, is refused while `route.allow_metered` is off, with the reason. With it on, the follow-up runs, says first that the key pays for it, and is recorded as pay-per-token. A conversation that began on a key and whose key is gone carries on as a plan run.
+- **A failed run sets the key aside, not the plan.** A quota, rate-limit or sign-in failure on a key is recorded against that CLI's key (`api-key-claude`, `api-key-codex`, `api-key-grok`), so the next run doesn't walk into it again, another CLI's key is not touched, and the plan is still there once the key is gone. A quota failure holds for an hour. A refused key from a variable holds for an hour too, and Codex signed in with a key until it is signed in again or a day has passed. `afk pools clear api-key-claude` takes it back sooner.
 - **Every run a key pays for says so before it starts**: `afk: claude runs on an API key, billed per token (ANTHROPIC_API_KEY is set)`.
 - **[Rules](routing.md#rules) see it as `metered`**, not `plan`.
 - **`afk serve` treats it as the CLI's own sign-in.** A served call reaches it only with `serve.plan_runs` on, as for a CLI on its plan. A variable is all AFK knows the key by, and that is not enough to send someone else's call there unasked.
-- `afk pools` shows the plan as `on an API key, pay-per-token`, and the Harnesses and Usage tabs and `afk harness scan` say `API key` where they would say `signed in`.
+- `afk pools` shows the plan as `on an API key, pay-per-token` when the plan has no figure of its own, and names the key beside a figure the plan still reports. The Harnesses and Usage tabs and `afk harness scan` say `API key` where they would say `signed in`. The Benchmarks tab lists the CLI's models only while routing would pick from them.
 
 What AFK can't see:
 
 - A key set inside the CLI's own settings, such as a per-model `api_key` or `env_key` in Grok's `config.toml`.
 - Other ways Claude Code is billed outside a subscription (`ANTHROPIC_AUTH_TOKEN`, Bedrock, Vertex). Its documentation doesn't say how those rank against a sign-in, so AFK doesn't guess.
 - Whether you declined the key when Claude Code asked in an interactive session. AFK's own runs use `-p`, where the key is always used.
+- Codex reads `CODEX_API_KEY` in `codex exec`, which is how AFK runs a task, and AFK says so beside the variable. A Codex session you open in its own screen is plain `codex`, which its documentation doesn't say reads the variable. AFK still counts the CLI as on the key there, so with `route.allow_metered` off the route card offers no Codex route while the variable is set.
 
-These come from each vendor's documentation as read on 2026-11-29 and have not been checked against a signed-in install. The variables are in the [manifests](../reference/harness-manifests.md) as `auth.api_key_env`.
+These come from each vendor's documentation as read on 2026-11-29 and have not been checked against a signed-in install. The variables are in the [manifests](../reference/harness-manifests.md) as `auth.api_key_env`, and a manifest of your own can change them: another variable, none at all (`api_key_env = []`), or when a saved sign-in wins.
 
 ## Pool states
 
