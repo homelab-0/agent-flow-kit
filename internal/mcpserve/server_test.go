@@ -18,7 +18,9 @@ func start(t *testing.T, tools ...Tool) (*io.PipeWriter, *bufio.Scanner) {
 	s := &Server{Name: "t", Version: "1", Tools: tools}
 	done := make(chan struct{})
 	go func() { s.Run(context.Background(), inR, outW); outW.Close(); close(done) }()
-	t.Cleanup(func() { inW.Close(); <-done })
+	// Closing the reading end too means a call still writing an answer
+	// fails at once, rather than holding Run for its drain.
+	t.Cleanup(func() { inW.Close(); outR.Close(); <-done })
 	sc := bufio.NewScanner(outR)
 	return inW, sc
 }
@@ -149,5 +151,72 @@ func TestADuplicateIDIsRefused(t *testing.T) {
 	close(release)
 	if read(t, sc); !strings.Contains(sc.Text(), `"first"`) {
 		t.Errorf("the first call: %s", sc.Text())
+	}
+}
+
+// A cancelled call gets no answer, even one that finished well.
+func TestACancelledCallNeverAnswers(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	returned := make(chan struct{})
+	slow := Tool{Name: "slow", Schema: map[string]any{"type": "object"}, Call: func(ctx context.Context, _ CallInfo, _ json.RawMessage) (string, bool) {
+		defer close(returned)
+		close(started)
+		<-finish
+		return "fine", false
+	}}
+	fast := Tool{Name: "fast", Schema: map[string]any{"type": "object"}, Call: func(context.Context, CallInfo, json.RawMessage) (string, bool) {
+		return "done", false
+	}}
+	w, sc := start(t, slow, fast)
+	// The id is spelled two ways: the cancel must still find the call.
+	send(t, w, `{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"slow"}}`)
+	<-started
+	send(t, w, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a"}}`)
+	// A ping answered means the cancel was read before the call returns.
+	send(t, w, `{"jsonrpc":"2.0","id":9,"method":"ping"}`)
+	if m := read(t, sc); m["id"] != float64(9) {
+		t.Fatalf("ping: %v", m)
+	}
+	close(finish)
+	<-returned
+	send(t, w, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fast"}}`)
+	if m := read(t, sc); m["id"] != float64(2) {
+		t.Errorf("the cancelled call answered: %v", m)
+	}
+}
+
+func TestItRefusesWhatIsNotARequest(t *testing.T) {
+	w, sc := start(t)
+	for _, c := range []struct {
+		line string
+		code float64
+	}{
+		{`not json`, codeParse},
+		{`[{"jsonrpc":"2.0","id":1,"method":"ping"}]`, codeInvalidRequest},
+		{`"ping"`, codeInvalidRequest},
+		{`{"jsonrpc":"2.0","id":4}`, codeInvalidRequest},
+	} {
+		send(t, w, c.line)
+		m := read(t, sc)
+		e, _ := m["error"].(map[string]any)
+		if e == nil || e["code"] != c.code {
+			t.Errorf("%s: %v", c.line, m)
+		}
+	}
+	// A response is ignored, and the server still answers after it.
+	send(t, w, `{"jsonrpc":"2.0","id":5,"result":{}}`)
+	send(t, w, `{"jsonrpc":"2.0","id":6,"method":"tools/list"}`)
+	m := read(t, sc)
+	if m["id"] != float64(6) || !strings.Contains(sc.Text(), `"tools":[]`) {
+		t.Errorf("tools/list with no tools: %s", sc.Text())
+	}
+}
+
+func TestIDKeys(t *testing.T) {
+	if idKey(json.RawMessage(`"a"`)) != idKey(json.RawMessage(`"a"`)) {
+		t.Error("one string id spelled two ways")
+	}
+	if idKey(json.RawMessage(`"1"`)) == idKey(json.RawMessage(`1`)) {
+		t.Error("the string 1 and the number 1 are different ids")
 	}
 }

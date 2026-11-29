@@ -15,7 +15,9 @@ import (
 
 // Versions are the MCP protocol versions the server speaks, newest first.
 // A client asking for one of them gets it; any other gets the newest.
-var Versions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
+// 2025-03-26 is left out: it requires JSON-RPC batches, which the server
+// doesn't take.
+var Versions = []string{"2025-06-18", "2024-11-05"}
 
 // Tool is one tool the server offers.
 type Tool struct {
@@ -66,6 +68,23 @@ type request struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method"`
 	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+}
+
+// idKey is a request id as a map key: a string id by its decoded value
+// (so "\u0061" and "a" match), a number by its text, each tagged so the
+// string "1" and the number 1 stay different ids, as JSON-RPC has them.
+func idKey(id json.RawMessage) string {
+	var str string
+	if json.Unmarshal(id, &str) == nil {
+		return "s:" + str
+	}
+	var n json.Number
+	if json.Unmarshal(id, &n) == nil {
+		return "n:" + n.String()
+	}
+	return "r:" + string(id)
 }
 
 // JSON-RPC error codes.
@@ -118,15 +137,22 @@ loop:
 			}
 			var m request
 			if err := json.Unmarshal(raw, &m); err != nil {
-				if bytes.HasPrefix(raw, []byte("[")) {
-					s.fail(nil, codeInvalidRequest, "batches are not supported")
-				} else {
+				switch {
+				case !json.Valid(raw):
 					s.fail(nil, codeParse, "not JSON")
+				case bytes.HasPrefix(raw, []byte("[")):
+					s.fail(nil, codeInvalidRequest, "batches are not supported")
+				default:
+					s.fail(nil, codeInvalidRequest, "a request is a JSON object")
 				}
 				continue
 			}
 			if m.Method == "" {
-				// A response to something the server never asks: ignore.
+				if len(m.ID) > 0 && len(m.Result) == 0 && len(m.Error) == 0 {
+					s.fail(m.ID, codeInvalidRequest, "a request needs a method")
+				}
+				// Otherwise a response to something the server never
+				// asks: ignore it.
 				continue
 			}
 			if m.Method == "initialize" || len(m.ID) == 0 {
@@ -138,7 +164,7 @@ loop:
 			// The call's cancel is in place before the next message is
 			// read, so a cancel right behind it finds it.
 			cctx, ccancel := context.WithCancel(ctx)
-			key := string(m.ID)
+			key := idKey(m.ID)
 			s.mu.Lock()
 			_, busy := s.calls[key]
 			call := &inflight{key: key, cancel: ccancel}
@@ -190,6 +216,8 @@ loop:
 type inflight struct {
 	key    string
 	cancel context.CancelFunc
+	// cancelled says the client cancelled it, so it gets no answer.
+	cancelled bool
 }
 
 type callKey struct{}
@@ -275,7 +303,8 @@ func (s *Server) handle(ctx context.Context, m request) {
 		}
 		if json.Unmarshal(m.Params, &p) == nil {
 			s.mu.Lock()
-			if c := s.calls[string(p.RequestID)]; c != nil {
+			if c := s.calls[idKey(p.RequestID)]; c != nil {
+				c.cancelled = true
 				c.cancel()
 			}
 			s.mu.Unlock()
@@ -288,7 +317,7 @@ func (s *Server) handle(ctx context.Context, m request) {
 		if notification {
 			return
 		}
-		var list []map[string]any
+		list := []map[string]any{}
 		for _, t := range s.Tools {
 			d := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema}
 			if t.Title != "" {
@@ -347,12 +376,12 @@ func (s *Server) call(ctx context.Context, m request) {
 		var mu sync.Mutex
 		n := 0
 		info.Progress = func(msg string) {
+			// Held across the send, so the counts go out in order.
 			mu.Lock()
+			defer mu.Unlock()
 			n++
-			at := n
-			mu.Unlock()
 			s.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/progress",
-				"params": map[string]any{"progressToken": tok, "progress": at, "message": msg}})
+				"params": map[string]any{"progressToken": tok, "progress": n, "message": msg}})
 		}
 	}
 	if ctx.Err() != nil {
@@ -360,15 +389,23 @@ func (s *Server) call(ctx context.Context, m request) {
 		return
 	}
 	text, isErr := tool.Call(ctx, info, p.Arguments)
-	if ctx.Err() != nil && isErr {
-		// Cancelled: the client said it no longer wants an answer.
-		return
-	}
-	// The id is free again before the answer goes out, so a client that
-	// sends its next request with it the moment it reads this isn't
-	// turned away.
 	if c, ok := ctx.Value(callKey{}).(*inflight); ok {
+		s.mu.Lock()
+		cancelled := c.cancelled
+		s.mu.Unlock()
+		if cancelled {
+			// The client said it no longer wants an answer, so it gets
+			// none, whatever the tool returned.
+			return
+		}
+		// The id is free again before the answer goes out, so a client
+		// that sends its next request with it the moment it reads this
+		// isn't turned away.
 		s.forget(c)
+	}
+	if ctx.Err() != nil && isErr {
+		// Stopped because the server is shutting down: nobody is waiting.
+		return
 	}
 	s.reply(m.ID, map[string]any{"content": []map[string]any{{"type": "text", "text": text}}, "isError": isErr})
 }

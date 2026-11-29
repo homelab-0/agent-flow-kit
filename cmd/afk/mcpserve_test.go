@@ -24,6 +24,11 @@ import (
 // rigAncestors is what the rig's server sees above it (a test may set it).
 var rigAncestors = func() ([]afkAncestor, error) { return nil, nil }
 
+// rigEnv is the environment the rig's server checks for AFK's markers
+// (a test may set it); the test's own is left out, so a test run from
+// inside an afk mcp serve run still gets a server that hands work on.
+var rigEnv = map[string]string{}
+
 type mcpRig struct {
 	t    *testing.T
 	home string
@@ -89,7 +94,7 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 	if f.mode == "" {
 		f.mode, f.dir = "read-only", t.TempDir()
 	}
-	s := newMCPServer(c, f, r.runs, "", nestedRun(os.Getenv, rigAncestors))
+	s := newMCPServer(c, f, r.runs, "", nestedRun(func(k string) string { return rigEnv[k] }, rigAncestors))
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	r.in = inW
@@ -97,7 +102,7 @@ func newMCPRig(t *testing.T, client string, f mcpServeFlags) *mcpRig {
 	r.out.Buffer(make([]byte, 1<<20), 16<<20)
 	done := make(chan struct{})
 	go func() { s.server().Run(context.Background(), inR, outW); outW.Close(); close(done) }()
-	t.Cleanup(func() { inW.Close(); <-done })
+	t.Cleanup(func() { inW.Close(); outR.Close(); <-done })
 	r.call("initialize", map[string]any{"protocolVersion": "2025-06-18", "clientInfo": map[string]any{"name": client, "version": "1"}, "capabilities": map[string]any{}})
 	return r
 }
@@ -232,7 +237,8 @@ func TestMCPServeLimits(t *testing.T) {
 }
 
 func TestMCPServeInsideARunHandsNothingOn(t *testing.T) {
-	t.Setenv(mcpNestedEnv, "1")
+	rigEnv = map[string]string{mcpNestedEnv: "1"}
+	defer func() { rigEnv = map[string]string{} }()
 	r := newMCPRig(t, "claude-code", mcpServeFlags{})
 	text, isErr := r.tool("run", map[string]any{"prompt": "x"})
 	if !isErr || !strings.Contains(text, "loop") || len(r.clisRun()) != 0 {
@@ -268,6 +274,13 @@ func TestAskerOf(t *testing.T) {
 
 func TestParseMCPServe(t *testing.T) {
 	dir := t.TempDir()
+	if _, err := parseMCPServe([]string{"--help"}); !errors.Is(err, errMCPServeHelp) {
+		t.Errorf("--help: %v", err)
+	}
+	// help as a value is a folder's name, not a request for help.
+	if _, err := parseMCPServe([]string{"--dir", "help"}); errors.Is(err, errMCPServeHelp) {
+		t.Error("--dir help asked for help")
+	}
 	f, err := parseMCPServe([]string{"--mode", "edits", "--dir", dir, "--per-minute=3", "--from", "codex"})
 	if err != nil || f.mode != "edits" || f.dir != dir || f.limits.PerMinute != 3 || f.from != "codex" || f.limits.PerDay == 0 {
 		t.Errorf("%+v %v", f, err)

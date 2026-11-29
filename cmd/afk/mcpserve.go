@@ -45,8 +45,10 @@ Its tools:
   second_opinion  a read-only review of an answer or plan, by a model from
                   another vendor
 
-A task never goes back to the CLI that asked (AFK reads its name when it
-connects; --from names it when it doesn't say), an afk mcp serve inside
+A task never goes back to the CLI that asked, when AFK knows which CLI
+that is (it reads the name the CLI gives when it connects; --from names
+it when that name is one AFK doesn't know; without either, run and route
+may pick it, and second_opinion refuses). An afk mcp serve inside
 a run it started hands nothing on, and a call that came through afk
 serve gets nothing from it.
 
@@ -113,6 +115,10 @@ func knownCLI(name string) bool {
 	return ok
 }
 
+// errMCPServeHelp is parseMCPServe asking for the help text: only as an
+// option, so --dir help is still a folder called help.
+var errMCPServeHelp = errors.New("help")
+
 func parseMCPServe(argv []string) (mcpServeFlags, error) {
 	f := mcpServeFlags{mode: "read-only", limits: apikey.DefaultLimits(apikey.KindRouter)}
 	for i := 0; i < len(argv); i++ {
@@ -130,6 +136,8 @@ func parseMCPServe(argv []string) (mcpServeFlags, error) {
 		}
 		var err error
 		switch name {
+		case "-h", "--help", "help":
+			return f, errMCPServeHelp
 		case "--mode":
 			f.mode, err = next()
 		case "--dir":
@@ -208,13 +216,11 @@ type mcpServer struct {
 }
 
 func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
-	for _, a := range argv {
-		if a == "-h" || a == "--help" || a == "help" {
-			fmt.Fprint(stdout, mcpServeUsage)
-			return 0
-		}
-	}
 	f, err := parseMCPServe(argv)
+	if errors.Is(err, errMCPServeHelp) {
+		fmt.Fprint(stdout, mcpServeUsage)
+		return 0
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "afk mcp serve:", err)
 		return 2
@@ -274,6 +280,13 @@ func (s *mcpServer) server() *mcpserve.Server {
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	tasks := map[string]any{"type": "string", "enum": router.Tasks,
 		"description": "the kind of task, when you know it; AFK guesses it from the prompt otherwise"}
+	// The tools are listed before AFK can know the CLI's name, so unless
+	// --from names it, the promise says what it depends on.
+	never, backNote := "never the CLI you are in", ""
+	if s.from == "" {
+		never = "never the CLI you are in, when AFK knows which CLI that is"
+		backNote = ", when AFK knows which CLI that is (route and run say when it doesn't)"
+	}
 	where := "in " + s.key.Dir + ", " + s.runMode()
 	if s.key.Dir == "" {
 		where = "with no folder and no tools (answer mode)"
@@ -282,14 +295,17 @@ func (s *mcpServer) server() *mcpserve.Server {
 		Name: "afk", Version: version,
 		Instructions: "AFK routes a task to the best CLI and model on your other plans (Claude Code, Codex, Gemini and others, each on its own sign-in). " +
 			"Use run to hand a task to another model, second_opinion to have another vendor's model check an answer or plan, route to see what AFK would pick, and usage to see how much of each plan is left. " +
-			"A run never comes back to the CLI you are in. Runs work " + where + ".",
+			"A run never comes back to the CLI you are in" + backNote + ". Runs work " + where + ".",
 		Tools: []mcpserve.Tool{
 			{Name: "route", Title: "What AFK would pick", ReadOnly: true,
 				Description: "Which CLI and model AFK would route a task to, and why, without running anything.",
 				Schema:      map[string]any{"type": "object", "properties": map[string]any{"prompt": str("the task"), "task": tasks}, "required": []string{"prompt"}},
 				Call:        s.route},
-			{Name: "run", Title: "Run on another model", ReadOnly: s.runMode() == "read-only" || s.runMode() == "answer",
-				Description: "Run a task on the CLI and model AFK picks (never the CLI you are in) and return its answer. Runs " + where + ". Give the whole task: the model that runs it sees none of this conversation.",
+			// run and second_opinion aren't marked read-only even when
+			// their runs are: each starts a CLI and spends a plan, which a
+			// client shouldn't take as safe to call without asking.
+			{Name: "run", Title: "Run on another model",
+				Description: "Run a task on the CLI and model AFK picks (" + never + ") and return its answer. Runs " + where + ". Give the whole task: the model that runs it sees none of this conversation.",
 				Schema: map[string]any{"type": "object", "properties": map[string]any{
 					"prompt": str("the whole task, with what it needs to know"), "task": tasks,
 					"cli":   str("run on this CLI instead of the one AFK picks"),
@@ -300,7 +316,7 @@ func (s *mcpServer) server() *mcpserve.Server {
 				Description: "How much of each plan is used and left, as each CLI reports it (unknown when a CLI doesn't say).",
 				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
 				Call:        s.usage},
-			{Name: "second_opinion", Title: "Second opinion", ReadOnly: true,
+			{Name: "second_opinion", Title: "Second opinion",
 				Description: "Have a model from another vendor review an answer, plan or change, read-only, and return its review. Give the question and the answer to check.",
 				Schema: map[string]any{"type": "object", "properties": map[string]any{
 					"question": str("what was asked"), "answer": str("the answer, plan or change to review"),
