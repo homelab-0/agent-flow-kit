@@ -322,3 +322,21 @@ func TestCodexOlderVersionKeepsOldFlags(t *testing.T) {
 		t.Error("VersionLess")
 	}
 }
+
+// An override that sets Codex's mode flags keeps them on an older Codex,
+// and a built-in note goes with the flags it described.
+func TestOverrideOverOlderTablesAndNotes(t *testing.T) {
+	codex, _ := ManifestFor("codex")
+	ro := []string{"--sandbox", "read-only"}
+	over := Manifest{Modes: Modes{Print: &ModeFlags{Ask: &ro, Notes: map[string]string{"yolo": "mine"}}}}
+	m := merge(codex, over)
+	if f, _, note, _ := m.ForVersion("0.100.0").ModeFlags("ask", true); !reflect.DeepEqual(f, ro) || note != "" {
+		t.Errorf("override on an older codex: %q %q", f, note)
+	}
+	if _, _, note, _ := m.ModeFlags("auto", true); !strings.Contains(note, "reviewer") {
+		t.Errorf("built-in auto note lost: %q", note)
+	}
+	if _, _, note, _ := m.ModeFlags("yolo", true); note != "codex: mine" {
+		t.Errorf("override note: %q", note)
+	}
+}

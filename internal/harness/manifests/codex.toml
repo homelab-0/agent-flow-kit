@@ -93,6 +93,7 @@ yolo = ["--dangerously-bypass-approvals-and-sandbox"]
 
 [modes.print.notes]
 ask = "files stay read-only; MCP tool calls go to Codex's own reviewer, not you"
+auto = "MCP tool calls go to Codex's own reviewer, not you"
 
 # Before 0.172.0 AFK passed these. A Codex that doesn't know the granular
 # policy or approvals_reviewer refuses to start with them, so an older

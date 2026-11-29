@@ -985,7 +985,26 @@ func merge(base, over Manifest) Manifest {
 				*p.dst = *p.src
 			}
 		}
+		// A built-in note describes the built-in flags: a mode the
+		// override redefines loses it, and the override's own notes win.
+		notes := map[string]string{}
+		for k, v := range t.Notes {
+			if _, redefined := o.Print.get(k); !redefined {
+				notes[k] = v
+			}
+		}
+		for k, v := range o.Print.Notes {
+			notes[k] = v
+		}
+		t.Notes = notes
 		base.Modes.Print = &t
+	}
+	// The older tables stand in for the built-in ones only: once an
+	// override sets mode flags of its own, they apply whatever the
+	// version, unless it names older tables too.
+	if o.OlderBefore == "" && o.Older == nil && o.OlderPrint == nil &&
+		(o.Print != nil || o.Answer != nil || o.ReadOnly != nil || o.Ask != nil || o.Edits != nil || o.Auto != nil || o.Yolo != nil) {
+		base.Modes.OlderBefore, base.Modes.Older, base.Modes.OlderPrint = "", nil, nil
 	}
 	return base
 }
