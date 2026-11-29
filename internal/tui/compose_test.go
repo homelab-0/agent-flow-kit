@@ -484,11 +484,23 @@ func TestYesNeverUsesUpAnAlert(t *testing.T) {
 			return []string{"codex: 96% of the weekly window used, resets in 30h"}, func() { shown++ }
 		}})
 	m2.Init()
-	if _, cmd := m2.Update(m2.poolsCmd()()); m2.st == sRouting && cmd != nil {
+	shown = 0
+	// update is Update without the acknowledgement, which is looked at
+	// on its own here.
+	m2.update(m2.poolsCmd()())
+	if m2.st == sRouting && m2.ackAlerts() != nil {
 		t.Error("reported as shown while the routing line is all that is drawn")
 	}
-	m2.Update(explainMsg{ex: f.ex})
-	if m2.st != sCard || len(m2.unshown) != 0 {
+	m2.update(explainMsg{ex: f.ex})
+	if m2.st != sCard || len(m2.unshown) != 1 {
 		t.Fatalf("state %v, %d unreported", m2.st, len(m2.unshown))
+	}
+	ack := m2.ackAlerts()
+	if ack == nil {
+		t.Fatal("the route card draws the alert, and nothing reports it")
+	}
+	ack()
+	if shown != 1 || len(m2.unshown) != 0 || m2.ackAlerts() != nil {
+		t.Errorf("reported %d times, %d left", shown, len(m2.unshown))
 	}
 }

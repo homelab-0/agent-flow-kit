@@ -219,7 +219,7 @@ func TestUnusedIsForTheLastQuarterOfAWindow(t *testing.T) {
 	}
 }
 
-// A plan that has just refused a run for its limit is said once, is
+// A plan set aside after a rate-limit or quota error is said once, is
 // critical in a status bar, and is said again the next time it happens.
 func TestASpentPlan(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alerts.json")
@@ -230,7 +230,7 @@ func TestASpentPlan(t *testing.T) {
 	}
 	res := Evaluate([]Reading{spent}, defaults, t0, time.UTC)
 	if len(res.Active) != 1 || res.Active[0].ID != "anthropic-max/limit/spent" || res.Active[0].Level != LevelCritical ||
-		res.Active[0].Text != "claude: a run was refused for the plan's limit; set aside for 58m" {
+		res.Active[0].Text != "claude: a run failed with a rate-limit or quota error; set aside for 58m" {
 		t.Fatalf("alerts %+v", res.Active)
 	}
 	if w := ForWaybar([]Reading{spent}, res, defaults, "", t0); w.Class != LevelCritical || w.Percentage != nil || w.Text != "claude set aside" {
@@ -388,11 +388,21 @@ func TestDesktopRunsTheNotifier(t *testing.T) {
 		t.Errorf("a failing notifier: %v", err)
 	}
 	path := filepath.Join(dir, "alerts.json")
-	if !SayNotifierFailed(path) || SayNotifierFailed(path) {
+	if !NoteNotifier(path, NotifierBroken, "exit status 1") || NoteNotifier(path, NotifierBroken, "exit status 1") {
 		t.Error("a failure is said once")
 	}
+	if got, why := NotifierUntold(path); got != NotifierBroken || why != "exit status 1" {
+		t.Errorf("the TUI has %q (%q) to say", got, why)
+	}
+	NotifierTold(path, NotifierBroken)
+	if got, _ := NotifierUntold(path); got != "" {
+		t.Errorf("said twice in the TUI: %q", got)
+	}
 	NotifierWorks(path)
-	if !SayNotifierFailed(path) {
+	if !NoteNotifier(path, NotifierBroken, "exit status 1") {
 		t.Error("a failure after it worked again is not said")
+	}
+	if got, _ := NotifierUntold(path); got != NotifierBroken {
+		t.Error("a failure after it worked again is not said in the TUI")
 	}
 }

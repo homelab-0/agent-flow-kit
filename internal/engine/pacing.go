@@ -52,6 +52,11 @@ func PaceText(pc *Pacing, now time.Time, loc *time.Location) string {
 			return fmt.Sprintf("%s window runs out %s at this rate, before it %s", pc.Window, when, in)
 		}
 	}
+	if pc.Adjustment < 0 {
+		// Projected to run out, from a reading old enough that the time
+		// has passed: no time is named.
+		return fmt.Sprintf("%s window was heading to run out before it %s (by a reading too old to say when)", pc.Window, in)
+	}
 	if pc.ElapsedPct < PaceMinElapsed*100 {
 		return fmt.Sprintf("%s window %s (too early to project)", pc.Window, in)
 	}

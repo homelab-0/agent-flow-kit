@@ -1,7 +1,7 @@
 // Package alerts works out when to tell someone about a plan's limits:
 // a window has crossed a share they set, it is heading to run out before
 // it resets, it is about to reset with a lot unused, or the plan has just
-// refused a run for its limit.
+// failed a run with a rate-limit or quota error.
 //
 // Every figure here is one the plan's own CLI reported. A plan without a
 // reported figure raises nothing, and nothing is estimated to fill the
@@ -23,7 +23,7 @@ const (
 	KindUsed   = "used"   // a window crossed a threshold
 	KindPace   = "pace"   // a window runs out before its reset at this rate
 	KindUnused = "unused" // a window resets soon with a lot unused
-	KindSpent  = "spent"  // the plan refused a run for its limit
+	KindSpent  = "spent"  // a run failed with a rate-limit or quota error
 )
 
 // The levels, from least to most pressing.
@@ -56,8 +56,9 @@ type Reading struct {
 	Pacing *engine.Pacing
 	// SignedOut says the plan's CLI is installed but not signed in.
 	// SetAside says a failed run, not a usage figure, is why the plan
-	// isn't used now. Spent says that run was refused for the plan's
-	// limit, and SetAsideUntil is when the plan is used again (zero: when
+	// isn't used now. Spent says that run failed with a rate-limit or
+	// quota error (the error doesn't say which: an HTTP 429 is either),
+	// and SetAsideUntil is when the plan is used again (zero: when
 	// someone clears it).
 	SignedOut, SetAside, Spent bool
 	SetAsideUntil              time.Time
@@ -179,12 +180,21 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 		}
 		return t.UTC().Format(time.RFC3339)
 	}
-	over := func(t time.Time) bool { return !t.IsZero() && !t.After(now) }
 	for _, r := range rs {
-		// A plan that refused a run is the last threshold there is, so it
+		// over reports whether a window's figure is of a window that has
+		// ended since: its reset has passed, or, with no reset given, the
+		// figure was read a whole window's length ago.
+		over := func(window string, resets time.Time) bool {
+			if !resets.IsZero() {
+				return !resets.After(now)
+			}
+			l := engine.WindowLength(window)
+			return l > 0 && !r.Observed.IsZero() && !r.Observed.Add(l).After(now)
+		}
+		// A plan set aside for a limit is the last threshold there is, so it
 		// goes with alerts.at: off turns it off too.
 		if r.Spent && len(at) > 0 {
-			text := r.Name + ": a run was refused for the plan's limit; set aside "
+			text := r.Name + ": a run failed with a rate-limit or quota error; set aside "
 			if until := stamp(r.SetAsideUntil); until != "" {
 				text += "for " + engine.Span(r.SetAsideUntil.Sub(now))
 			} else {
@@ -208,13 +218,13 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 		// Each window's own figure goes under its own name, with its own
 		// reset. A figure whose window has reset says nothing about the
 		// window that began since.
-		if r.Window != "5h" && r.FiveHourPct != nil && !over(r.FiveHourResets) {
+		if r.Window != "5h" && r.FiveHourPct != nil && !over("5h", r.FiveHourResets) {
 			figs = append(figs, fig{"5h", *r.FiveHourPct, r.FiveHourResets})
 		}
-		if r.Window != "weekly" && r.WeeklyPct != nil && !over(r.WeeklyResets) {
+		if r.Window != "weekly" && r.WeeklyPct != nil && !over("weekly", r.WeeklyResets) {
 			figs = append(figs, fig{"weekly", *r.WeeklyPct, r.WeeklyResets})
 		}
-		if !over(r.Resets) {
+		if !over(r.Window, r.Resets) {
 			main := fig{r.Window, *r.UsedPct, r.Resets}
 			said := false
 			if r.Window == "" {
@@ -228,6 +238,13 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 			if !said {
 				figs = append([]fig{main}, figs...)
 			}
+		}
+		// The main figure is the fullest window's. When it is a named
+		// window's, any limit the CLI didn't name is no fuller: that is
+		// what is known of it now, and it is enough to tell that a limit
+		// alerted on before has turned over.
+		if r.Window != "" && !over(r.Window, r.Resets) {
+			res.seen[r.Pool+"/"+windowKey("")] = *r.UsedPct
 		}
 		for _, f := range figs {
 			res.seen[r.Pool+"/"+windowKey(f.window)] = f.used

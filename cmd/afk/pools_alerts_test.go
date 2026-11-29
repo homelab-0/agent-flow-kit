@@ -144,9 +144,22 @@ func TestAFailingNotifierIsSaidOnce(t *testing.T) {
 	if calls == 0 {
 		t.Error("the notifier was never tried")
 	}
+	// A status bar's stderr is read by nobody, so the TUI says it once
+	// too, and only once it has drawn it.
+	lines, shown := tuiAlerts(context.Background(), c, nil)
+	if !strings.Contains(strings.Join(lines, "\n"), "the desktop notifier failed (exit status 1)") || shown == nil {
+		t.Fatalf("the TUI after a status bar's notifier failed: %q", lines)
+	}
+	if again, _ := tuiAlerts(context.Background(), c, nil); !strings.Contains(strings.Join(again, "\n"), "the desktop notifier failed") {
+		t.Error("a line no frame drew was used up")
+	}
+	shown()
+	if again, _ := tuiAlerts(context.Background(), c, nil); strings.Contains(strings.Join(again, "\n"), "the desktop notifier failed") {
+		t.Errorf("said twice in the TUI: %q", again)
+	}
 }
 
-// The plan has just refused a run. The failed run sets the pool aside
+// A run on the plan has just failed with a rate-limit or quota error. The failed run sets the pool aside
 // for an hour, which hides the reported 100%: the alert says what
 // happened, and Waybar's class is critical.
 func TestAPlanThatRefusedARunIsCritical(t *testing.T) {
@@ -165,8 +178,8 @@ func TestAPlanThatRefusedARunIsCritical(t *testing.T) {
 	poolsList(c, []string{"--waybar"}, &out, &errb)
 	wb := out.String()
 	got := check(t, c)
-	if !strings.Contains(wb, `"class":"critical"`) || !strings.HasPrefix(got, "claude: a run was refused for the plan's limit; set aside for 59m") {
-		t.Errorf("a plan that just refused a run for its limit:\nwaybar %.80s\ncheck %q", wb, got)
+	if !strings.Contains(wb, `"class":"critical"`) || !strings.HasPrefix(got, "claude: a run failed with a rate-limit or quota error; set aside for 59m") {
+		t.Errorf("a plan whose run just failed on a limit:\nwaybar %.80s\ncheck %q", wb, got)
 	}
 	// An hour and a minute later the set-aside has lapsed, and the
 	// figure the CLI reported counts again.

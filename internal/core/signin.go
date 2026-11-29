@@ -15,15 +15,32 @@ import (
 // that is run over and over.
 const signInTTL = 5 * time.Minute
 
-// signInEntry is one kept answer and the binary it came from: whether a
-// CLI's status command said it is signed in, or (for Codex) which kind
-// of sign-in it reported. Nothing of the login itself is in it.
+// signInSchema is the version of signin.json.
+const signInSchema = "afk-signin/1"
+
+// signInEntry is one kept answer and what it was an answer about:
+// whether a CLI's status command said it is signed in, or (for Codex)
+// which kind of sign-in it reported, with the binary that said so and a
+// mark of the login it was looking at. Nothing of the login itself is in
+// it.
 type signInEntry struct {
 	In    bool   `json:"signed_in,omitempty"`
 	Mode  string `json:"mode,omitempty"`
 	At    int64  `json:"at"`
 	Bin   string `json:"bin"`
 	Mtime string `json:"mtime"`
+	// Login is harness.LoginMark when the CLI was asked.
+	Login string `json:"login,omitempty"`
+}
+
+// signIns is signin.json.
+type signIns struct {
+	Schema string `json:"schema"`
+	// Cleared counts how often the answers were dropped (a scan, a
+	// sign-in AFK ran). An answer a CLI was asked for before the last
+	// time is not kept.
+	Cleared int64                  `json:"cleared"`
+	Answers map[string]signInEntry `json:"answers"`
 }
 
 // signInPath is where sign-in answers are kept between runs:
@@ -37,15 +54,40 @@ func signInPath(home string, getenv func(string) string) string {
 	return filepath.Join(home, ".config", "afk", "state", "signin.json")
 }
 
-func (c *Core) readSignIns() map[string]signInEntry {
-	m := map[string]signInEntry{}
-	if b, err := os.ReadFile(signInPath(c.Home, c.Getenv)); err == nil {
-		_ = json.Unmarshal(b, &m)
+func readSignIns(path string) signIns {
+	var doc signIns
+	if b, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(b, &doc) != nil || doc.Schema != signInSchema {
+			doc = signIns{}
+		}
 	}
-	if m == nil {
-		m = map[string]signInEntry{}
+	doc.Schema = signInSchema
+	if doc.Answers == nil {
+		doc.Answers = map[string]signInEntry{}
 	}
-	return m
+	return doc
+}
+
+// updateSignIns changes signin.json under its lock, so two AFK processes
+// never write over each other.
+func updateSignIns(path string, fn func(doc *signIns) bool) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lk, err := statefile.Acquire(path+".lock", 2*time.Second, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
+	doc := readSignIns(path)
+	if !fn(&doc) {
+		return nil
+	}
+	b, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return statefile.WriteJSON(path, b)
 }
 
 // binOf is a CLI's binary and when it last changed.
@@ -60,15 +102,28 @@ func (c *Core) binOf(a harness.Adapter) (bin, mtime string) {
 	return bin, mtime
 }
 
+// signInAsk is what was so just before a CLI was asked about its
+// sign-in. Its answer is kept only if all of it still is afterwards.
+type signInAsk struct {
+	cleared int64
+	login   string
+}
+
+// beforeSignIn notes what is so now, before the CLI is asked.
+func (c *Core) beforeSignIn(a harness.Adapter) signInAsk {
+	return signInAsk{cleared: readSignIns(signInPath(c.Home, c.Getenv)).Cleared, login: harness.LoginMark(c.Harness, a)}
+}
+
 // keptSignIn is the answer kept under key, when this run may use it: the
-// CLI's binary is the one that gave it, and either discovery.auto is off
-// (the last answer stands until the next scan) or this run reuses
-// answers and it is under five minutes old.
+// CLI's binary is the one that gave it, the login it looks at is the one
+// it was asked about (the same file, unchanged), and either
+// discovery.auto is off (the last answer stands until the next scan) or
+// this run reuses answers and it is under five minutes old.
 func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry, bool) {
 	if auto && !c.ReuseSignIn {
 		return signInEntry{}, false
 	}
-	e, ok := c.readSignIns()[key]
+	e, ok := readSignIns(signInPath(c.Home, c.Getenv)).Answers[key]
 	if !ok || e.At <= 0 {
 		return signInEntry{}, false
 	}
@@ -77,39 +132,44 @@ func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry
 	if bin == "" || e.Bin != bin || e.Mtime != mt || now < e.At {
 		return signInEntry{}, false
 	}
+	if e.Login != harness.LoginMark(c.Harness, a) {
+		return signInEntry{}, false
+	}
 	if auto && now-e.At >= int64(signInTTL/time.Second) {
 		return signInEntry{}, false
 	}
 	return e, true
 }
 
-// keepSignIn writes an answer down for later runs.
-func (c *Core) keepSignIn(key string, a harness.Adapter, e signInEntry) {
+// keepSignIn writes an answer down for later runs. An answer the CLI was
+// asked for before the answers were last dropped, or while its login
+// file changed, is about a sign-in that may be gone: it isn't kept.
+func (c *Core) keepSignIn(key string, a harness.Adapter, e signInEntry, asked signInAsk) {
 	e.Bin, e.Mtime = c.binOf(a)
 	if e.Bin == "" {
 		return
 	}
 	e.At = c.now().Unix()
-	c.signMu.Lock()
-	defer c.signMu.Unlock()
-	m := c.readSignIns()
-	m[key] = e
-	b, err := json.Marshal(m)
-	if err != nil {
+	e.Login = harness.LoginMark(c.Harness, a)
+	if e.Login != asked.login {
 		return
 	}
-	p := signInPath(c.Home, c.Getenv)
-	if os.MkdirAll(filepath.Dir(p), 0o700) == nil {
-		_ = statefile.WriteJSON(p, b)
-	}
+	_ = updateSignIns(signInPath(c.Home, c.Getenv), func(doc *signIns) bool {
+		if doc.Cleared != asked.cleared {
+			return false
+		}
+		doc.Answers[key] = e
+		return true
+	})
 }
 
 // ForgetSignIns drops every kept sign-in answer, so each CLI is asked
-// again: after a scan, and after a sign-in AFK ran.
+// again: after a scan, and after a sign-in AFK ran. An answer a CLI is
+// being asked for right now is not kept either.
 func ForgetSignIns(home string, getenv func(string) string) error {
-	err := os.Remove(signInPath(home, getenv))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
+	return updateSignIns(signInPath(home, getenv), func(doc *signIns) bool {
+		doc.Cleared++
+		doc.Answers = map[string]signInEntry{}
+		return true
+	})
 }

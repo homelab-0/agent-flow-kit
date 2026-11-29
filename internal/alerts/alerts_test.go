@@ -321,11 +321,22 @@ func TestNotifyCommand(t *testing.T) {
 
 func TestNoNotifierIsSaidOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "alerts.json")
-	if !SayNoNotifier(path) {
+	if !NoteNotifier(path, NotifierMissing, "") {
 		t.Fatal("not said the first time")
 	}
-	if SayNoNotifier(path) {
+	if NoteNotifier(path, NotifierMissing, "") {
 		t.Error("said twice")
+	}
+	// The TUI says it once of its own, when it has drawn it.
+	if got, _ := NotifierUntold(path); got != NotifierMissing {
+		t.Fatalf("the TUI has %q to say", got)
+	}
+	if got, _ := NotifierUntold(path); got != NotifierMissing {
+		t.Error("looking used it up")
+	}
+	NotifierTold(path, NotifierMissing)
+	if got, _ := NotifierUntold(path); got != "" {
+		t.Errorf("said again in the TUI: %q", got)
 	}
 }
 

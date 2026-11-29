@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,11 +34,7 @@ const (
 func claudeAuth(e Env) (AuthState, string) {
 	// Claude Code reads its login from CLAUDE_CONFIG_DIR when that is set,
 	// and from ~/.claude otherwise. Only the selected directory counts.
-	path := e.home(".claude", ".credentials.json")
-	if dir := e.getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-		path = filepath.Join(dir, ".credentials.json")
-	}
-	st, why := fileState(path, "Claude ")
+	st, why := fileState(claudeLoginFile(e), "Claude ")
 	if st == AuthSignedOut && e.OS == "darwin" {
 		// On macOS Claude Code keeps its login in the Keychain, which
 		// AFK does not read.
@@ -47,11 +44,50 @@ func claudeAuth(e Env) (AuthState, string) {
 }
 
 func codexAuth(e Env) (AuthState, string) {
+	return fileState(codexLoginFile(e), "Codex ")
+}
+
+// claudeLoginFile and codexLoginFile are where the two CLIs keep their
+// login. AFK looks at the file's size and time, never inside it.
+func claudeLoginFile(e Env) string {
+	if dir := e.getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return filepath.Join(dir, ".credentials.json")
+	}
+	return e.home(".claude", ".credentials.json")
+}
+
+func codexLoginFile(e Env) string {
 	home := e.getenv("CODEX_HOME")
 	if home == "" {
 		home = e.home(".codex")
 	}
-	return fileState(filepath.Join(home, "auth.json"), "Codex ")
+	return filepath.Join(home, "auth.json")
+}
+
+// LoginMark says which login a CLI is looking at, as far as that shows
+// without opening anything: for Claude Code and Codex the login file's
+// path, size and time; for another CLI what its login check finds. Two
+// marks that differ mean an answer about the one sign-in says nothing
+// about the other: another config directory, or a login written since.
+func LoginMark(e Env, a Adapter) string {
+	var path string
+	switch a.Manifest.Name {
+	case "claude":
+		path = claudeLoginFile(e)
+	case "codex":
+		path = codexLoginFile(e)
+	default:
+		if a.auth == nil {
+			return ""
+		}
+		st, _ := a.auth(e)
+		return string(st)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return path + "|none"
+	}
+	return path + "|" + strconv.FormatInt(fi.Size(), 10) + "|" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
 }
 
 // fileState: signed in when the login file exists and is bigger than an

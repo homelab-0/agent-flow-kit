@@ -16,7 +16,8 @@ import (
 //
 // A plan projected to run out before its reset is marked "!", one that
 // resets within alerts.unused_within (and in the last quarter of its
-// window) shows "↻" and the time left, a figure read a while ago shows
+// window; never for a window the CLI didn't name) shows "↻" and the time
+// left, a figure read a while ago shows
 // its age, and a plan with no reported figure shows "?". Nothing here is
 // estimated: a figure is a CLI's own report or it isn't shown.
 func Line(rs []Reading, s config.AlertSettings, now time.Time) string {
@@ -45,7 +46,10 @@ func status(r Reading, s config.AlertSettings, now time.Time) string {
 			out += " !"
 		}
 	}
-	if d := r.Resets.Sub(now); !r.Resets.IsZero() && d > 0 && d <= UnusedSpan(s, r.Window) {
+	// Only for a window AFK knows the length of: "about to reset" is the
+	// last quarter of it, and for a window the CLI didn't name that can't
+	// be told from one that has just begun.
+	if d := r.Resets.Sub(now); engine.WindowLength(r.Window) > 0 && !r.Resets.IsZero() && d > 0 && d <= UnusedSpan(s, r.Window) {
 		out += " ↻" + engine.Span(d)
 	}
 	// An old figure says so: it is what the CLI last reported, not what
@@ -82,7 +86,7 @@ func ForWaybar(rs []Reading, res Result, s config.AlertSettings, tooltip string,
 	rank := map[string]int{"unknown": 0, "ok": 1, LevelWarning: 2, LevelCritical: 3}
 	for _, r := range rs {
 		if r.UsedPct == nil {
-			// A plan that just refused a run for its limit has no figure
+			// A plan set aside after a rate-limit or quota error has no figure
 			// while it is set aside, and is as pressing as one at 100%.
 			if r.Spent && rank[LevelCritical] > rank[w.Class] {
 				w.Class = LevelCritical

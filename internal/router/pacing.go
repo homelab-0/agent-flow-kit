@@ -90,18 +90,18 @@ func pace(p Pool, now time.Time) *Pacing {
 	case projected > 100:
 		rate := used / elapsed // percent of the window per window
 		dry := now.Add(time.Duration((100 - used) / rate * float64(length)))
-		if !dry.After(probed) {
-			// The reading is old enough that the time it projects is
-			// already past. Whether the plan ran dry since isn't known,
-			// so nothing is projected from it.
-			return nil
-		}
 		if dry.Before(reset) {
-			s := dry.UTC().Format(time.RFC3339)
-			out.RunsOutAt = &s
 			// Lean away, more the longer the plan would sit empty.
 			short := float64(reset.Sub(dry)) / float64(length)
 			out.Adjustment = -PaceMaxAdjustment * math.Min(1, short*2)
+			// The time is given only while it is ahead. From a reading
+			// old enough that it has passed, whether the plan ran dry
+			// since isn't known: routing still leans away, and no time
+			// is named.
+			if dry.After(probed) {
+				s := dry.UTC().Format(time.RFC3339)
+				out.RunsOutAt = &s
+			}
 		}
 	}
 	out.Adjustment = math.Round(out.Adjustment*10) / 10

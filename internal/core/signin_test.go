@@ -114,15 +114,37 @@ func TestAPolledCommandReusesSignInAnswers(t *testing.T) {
 	}
 }
 
-// A CLI that didn't answer in time is asked again the next time: no
-// answer is not an answer to keep.
+// A CLI whose status command gave no answer (it was killed, or didn't
+// answer in time) is asked again the next time: no answer is not an
+// answer to keep.
 func TestNoAnswerAboutASignInIsNotKept(t *testing.T) {
-	home := t.TempDir()
-	c := &Core{Home: home, Live: true, ReuseSignIn: true, Harness: harness.Env{Home: home, BinDir: t.TempDir()}}
-	if in, known := c.signedIn(true)(context.Background(), "claude"); in || known {
-		t.Errorf("a CLI that isn't there: in %v known %v", in, known)
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
 	}
-	if _, err := os.Stat(filepath.Join(home, ".config", "afk", "state", "signin.json")); err == nil {
-		t.Error("kept an answer nobody gave")
+	home, bin := t.TempDir(), t.TempDir()
+	log := filepath.Join(bin, "calls")
+	// The status command dies without an exit code of its own.
+	stub := "#!/bin/sh\necho \"$*\" >> \"" + log + "\"\nkill -9 $$\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	mk := func() *Core {
+		return &Core{Home: home, Live: true, ReuseSignIn: true, Now: func() time.Time { return now }, Harness: harness.Env{Home: home, BinDir: bin}}
+	}
+	calls := func() int {
+		b, _ := os.ReadFile(log)
+		return strings.Count(string(b), "auth status")
+	}
+	if in, known := mk().signedIn(true)(context.Background(), "claude"); in || known || calls() != 1 {
+		t.Fatalf("a CLI that gave no answer: in %v known %v, %d calls", in, known, calls())
+	}
+	if b, err := os.ReadFile(filepath.Join(home, ".config", "afk", "state", "signin.json")); err == nil && strings.Contains(string(b), `"claude"`) {
+		t.Errorf("kept an answer nobody gave: %s", b)
+	}
+	// The next run, a moment later, asks again.
+	now = now.Add(time.Minute)
+	if mk().signedIn(true)(context.Background(), "claude"); calls() != 2 {
+		t.Errorf("the next run made %d calls in all, want 2", calls())
 	}
 }

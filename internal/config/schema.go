@@ -235,6 +235,15 @@ type AlertSettings struct {
 	Desktop      bool
 }
 
+// WholeMinutes checks a span someone is setting for alerts.unused_within:
+// whole minutes, from one minute to MaxAlertSpan.
+func WholeMinutes(span string) error {
+	if d, err := ParseSpan(span); err != nil || d < time.Minute || d%time.Minute != 0 || d > MaxAlertSpan {
+		return fmt.Errorf("alerts.unused_within is a span of whole minutes from 1m up to 7d, such as 6h, 90m or 1d")
+	}
+	return nil
+}
+
 // MaxAlertSpan is the longest alerts.unused_within: a weekly window.
 const MaxAlertSpan = 7 * 24 * time.Hour
 
@@ -305,7 +314,9 @@ func (a Alerts) settings() AlertSettings {
 		s.Unused = *a.Unused
 	}
 	if d, err := ParseSpan(a.UnusedWithin); a.UnusedWithin != "" && err == nil && d > 0 && d <= MaxAlertSpan {
-		s.UnusedWithin = d
+		// Whole minutes: a shorter span would be shown as nothing, and
+		// no status bar asks more often than that.
+		s.UnusedWithin = (d + time.Minute - 1) / time.Minute * time.Minute
 	}
 	s.Desktop = a.Desktop != nil && *a.Desktop
 	return s
@@ -529,10 +540,12 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		bad("alerts.unused", "a percent from 0 to 100 (0 turns it off)")
 	}
 	if w := c.Alerts.UnusedWithin; w != "" {
-		// Whole minutes: a shorter span would be shown as nothing, and
-		// no status bar asks more often than that.
-		if d, err := ParseSpan(w); err != nil || d < time.Minute || d%time.Minute != 0 || d > MaxAlertSpan {
-			bad("alerts.unused_within", "a span of whole minutes from 1m up to 7d, such as 6h, 90m or 1d")
+		// A span that isn't whole minutes is read as the next whole
+		// minute (AlertSettings), so a file that held "90s" before whole
+		// minutes were asked for still loads. afk config set takes only
+		// whole minutes (WholeMinutes).
+		if d, err := ParseSpan(w); err != nil || d <= 0 || d > MaxAlertSpan {
+			bad("alerts.unused_within", "a span of time from 1m up to 7d, such as 6h, 90m or 1d")
 		}
 	}
 	for _, n := range sortedKeys(c.Telemetry) {

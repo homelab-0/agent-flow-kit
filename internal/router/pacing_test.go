@@ -137,17 +137,26 @@ func TestPaceSkipsAWindowTheReadingDidNotName(t *testing.T) {
 	}
 }
 
-// A reading old enough that the time it projects has passed projects
-// nothing: whether the plan ran dry since isn't known.
-func TestPaceDropsAProjectionAlreadyPast(t *testing.T) {
+// A reading old enough that the time it projects has passed names no
+// time: whether the plan ran dry since isn't known. Routing goes on
+// leaning away from the plan as before, since it has most likely run out.
+func TestPaceNamesNoTimeAlreadyPast(t *testing.T) {
 	taken := time.Unix(1795000000, 0)
 	p := measured(70, "5h", 3*time.Hour, taken) // 2 h in, 70% used: dry in about 51 minutes
 	p.observed = taken
-	if pc := pace(p, taken.Add(30*time.Minute)); pc == nil || pc.RunsOutAt == nil {
-		t.Fatalf("half an hour on: %+v", pc)
+	fresh := pace(p, taken.Add(30*time.Minute))
+	if fresh == nil || fresh.RunsOutAt == nil || fresh.Adjustment >= 0 {
+		t.Fatalf("half an hour on: %+v", fresh)
 	}
-	if pc := pace(p, taken.Add(2*time.Hour)); pc != nil {
-		t.Errorf("two hours on, the projection names a time already past: %+v", pc)
+	old := pace(p, taken.Add(2*time.Hour))
+	if old == nil || old.RunsOutAt != nil {
+		t.Fatalf("two hours on, the projection names a time already past: %+v", old)
+	}
+	if old.Adjustment != fresh.Adjustment {
+		t.Errorf("the lean changed from %.1f to %.1f once the run-out time passed", fresh.Adjustment, old.Adjustment)
+	}
+	if got := PaceText(old, taken.Add(2*time.Hour), time.UTC); !strings.Contains(got, "was heading to run out") || strings.Contains(got, "on pace") {
+		t.Errorf("the line for it: %q", got)
 	}
 }
 

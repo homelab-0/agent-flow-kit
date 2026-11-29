@@ -56,11 +56,16 @@ type fired struct {
 type state struct {
 	Schema string                      `json:"schema"`
 	Fired  map[string]map[string]fired `json:"fired"`
-	// NoNotifierSaid records that the person was told this system has no
-	// desktop notifier, so it is said once. NotifierFailed is the same
-	// for a notifier that is there and fails.
-	NoNotifierSaid bool `json:"no_notifier_said,omitempty"`
-	NotifierFailed bool `json:"notifier_failed_said,omitempty"`
+	// NoNotifierSaid records that a command said this system has no
+	// desktop notifier, so it is said once there. NotifierFailed is the
+	// same for a notifier that is there and fails, with its error. The
+	// TUI says each once of its own (NoNotifierTUI, NotifierFailedTUI):
+	// the command that found out may have been a status bar's.
+	NoNotifierSaid    bool   `json:"no_notifier_said,omitempty"`
+	NoNotifierTUI     bool   `json:"no_notifier_said_tui,omitempty"`
+	NotifierFailed    bool   `json:"notifier_failed_said,omitempty"`
+	NotifierFailedTUI bool   `json:"notifier_failed_said_tui,omitempty"`
+	NotifierError     string `json:"notifier_error,omitempty"`
 }
 
 func readState(path string) state {
@@ -197,11 +202,28 @@ func record(st *state, channel string, shown []Alert, now time.Time) {
 			st.Fired[channel] = ch
 		}
 		f := fired{At: now.UTC().Format(time.RFC3339), Resets: a.Resets, Threshold: a.Threshold}
-		if was, ok := ch[a.key()]; ok && was.covers(a) && was.Threshold > f.Threshold {
-			f.Threshold = was.Threshold
+		if was, ok := ch[a.key()]; ok {
+			switch {
+			case was.covers(a):
+				if was.Threshold > f.Threshold {
+					f.Threshold = was.Threshold
+				}
+			case laterReset(was.Resets, a.Resets):
+				// The record is of a later window than the alert, which
+				// was asked for a while ago and only shown now. The
+				// newer window's record stays.
+				continue
+			}
 		}
 		ch[a.key()] = f
 	}
+}
+
+// laterReset reports whether reset time a is after b, both known.
+func laterReset(a, b string) bool {
+	ta, err1 := time.Parse(time.RFC3339, a)
+	tb, err2 := time.Parse(time.RFC3339, b)
+	return err1 == nil && err2 == nil && ta.After(tb)
 }
 
 // covers reports whether a record was made in the window an alert is
@@ -298,33 +320,65 @@ func prune(st *state, res Result, now time.Time) bool {
 	return changed
 }
 
-// SayNoNotifier reports whether to tell the person now that this system
-// has no desktop notifier: true the first time, false after.
-func SayNoNotifier(path string) bool {
-	say := false
+// The two things that can be wrong with desktop notifications.
+const (
+	NotifierMissing = "missing" // this system has no notifier program
+	NotifierBroken  = "failed"  // the program is there and failed
+)
+
+// NoteNotifier writes down that a desktop notification could not be
+// sent, and why (detail is the notifier's error, for a failure). It
+// reports whether this is the first time, which is when a command says
+// so on stderr.
+func NoteNotifier(path, trouble, detail string) (first bool) {
 	_ = update(path, func(st *state) bool {
-		if st.NoNotifierSaid {
+		switch trouble {
+		case NotifierMissing:
+			if st.NoNotifierSaid {
+				return false
+			}
+			st.NoNotifierSaid, first = true, true
+		case NotifierBroken:
+			if st.NotifierFailed {
+				return false
+			}
+			st.NotifierFailed, st.NotifierError, first = true, detail, true
+		default:
 			return false
 		}
-		st.NoNotifierSaid, say = true, true
 		return true
 	})
-	return say
+	return first
 }
 
-// SayNotifierFailed reports whether to tell the person now that the
-// desktop notifier failed: true the first time, false until one works
-// again (NotifierWorks).
-func SayNotifierFailed(path string) bool {
-	say := false
+// NotifierUntold is what is wrong with desktop notifications that the
+// TUI hasn't said yet: the trouble and its detail, or "" for nothing. A
+// status bar's stderr is read by nobody, so what a status bar ran into is
+// said once more where someone will see it.
+func NotifierUntold(path string) (trouble, detail string) {
+	st := readState(path)
+	switch {
+	case st.NotifierFailed && !st.NotifierFailedTUI:
+		return NotifierBroken, st.NotifierError
+	case st.NoNotifierSaid && !st.NoNotifierTUI:
+		return NotifierMissing, ""
+	}
+	return "", ""
+}
+
+// NotifierTold records that the TUI showed what NotifierUntold gave.
+func NotifierTold(path, trouble string) {
 	_ = update(path, func(st *state) bool {
-		if st.NotifierFailed {
+		switch {
+		case trouble == NotifierBroken && st.NotifierFailed && !st.NotifierFailedTUI:
+			st.NotifierFailedTUI = true
+		case trouble == NotifierMissing && st.NoNotifierSaid && !st.NoNotifierTUI:
+			st.NoNotifierTUI = true
+		default:
 			return false
 		}
-		st.NotifierFailed, say = true, true
 		return true
 	})
-	return say
 }
 
 // NotifierWorks forgets that the notifier failed, so the next failure is
@@ -337,7 +391,7 @@ func NotifierWorks(path string) {
 		if !st.NotifierFailed {
 			return false
 		}
-		st.NotifierFailed = false
+		st.NotifierFailed, st.NotifierFailedTUI, st.NotifierError = false, false, ""
 		return true
 	})
 }

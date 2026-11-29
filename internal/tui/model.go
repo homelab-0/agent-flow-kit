@@ -345,6 +345,11 @@ func (m *Model) ackAlerts() tea.Cmd {
 	if len(m.unshown) == 0 || m.panel != nil || (m.st != sCompose && m.st != sCard) {
 		return nil
 	}
+	// The composer leaves the alert lines out while its shortcuts or the
+	// command menu are open.
+	if m.st == sCompose && (m.help || len(m.menuItems()) > 0) {
+		return nil
+	}
 	fns := m.unshown
 	m.unshown = nil
 	return func() tea.Msg {

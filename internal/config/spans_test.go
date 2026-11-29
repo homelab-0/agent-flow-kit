@@ -6,18 +6,30 @@ import (
 )
 
 // A span under a minute would be shown as nothing in the Config tab, so
-// it is not taken.
+// it can't be set, and one already in a file counts as the next minute.
 func TestUnusedWithinIsWholeMinutes(t *testing.T) {
-	for span, ok := range map[string]bool{"20s": false, "90s": false, "0m": false, "8d": false, "1m": true, "90m": true, "6h": true, "1d12h": true, "7d": true} {
-		_, err := Parse("config.toml", []byte("version = 1\n[alerts]\nunused_within = \""+span+"\"\n"))
-		if (err == nil) != ok {
-			t.Errorf("%s: %v", span, err)
-		}
-		if d, perr := ParseSpan(span); ok && (perr != nil || FormatSpan(d) == "") {
-			t.Errorf("%s is shown as %q", span, FormatSpan(d))
+	// Setting it takes whole minutes only.
+	for span, ok := range map[string]bool{"20s": false, "90s": false, "0m": false, "8d": false, "soon": false, "1m": true, "90m": true, "6h": true, "1d12h": true, "7d": true} {
+		if err := WholeMinutes(span); (err == nil) != ok {
+			t.Errorf("setting %s: %v", span, err)
 		}
 	}
-	if got := FormatSpan(90 * time.Minute); got != "90m" {
-		t.Errorf("90m is shown as %q", got)
+	// A file that already holds a shorter span still loads, and the span
+	// is read as the next whole minute, which is what is shown.
+	for span, want := range map[string]string{"20s": "1m", "90s": "2m", "1m": "1m", "90m": "90m", "6h": "6h", "1d12h": "1d12h", "7d": "7d"} {
+		f, err := Parse("config.toml", []byte("version = 1\n[alerts]\nunused_within = \""+span+"\"\n"))
+		if err != nil {
+			t.Errorf("a file with %s doesn't load: %v", span, err)
+			continue
+		}
+		got := f.Config.Alerts.settings().UnusedWithin
+		if got%time.Minute != 0 || FormatSpan(got) != want {
+			t.Errorf("%s is read as %v and shown as %q, want %q", span, got, FormatSpan(got), want)
+		}
+	}
+	for _, span := range []string{"0m", "8d", "soon", "-1h"} {
+		if _, err := Parse("config.toml", []byte("version = 1\n[alerts]\nunused_within = \""+span+"\"\n")); err == nil {
+			t.Errorf("a file with %s loads", span)
+		}
 	}
 }

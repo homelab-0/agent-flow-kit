@@ -101,7 +101,7 @@ func (st *HarnessState) account(a harness.Account) {
 // with it.
 func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 	q := quota{Source: source, FetchedEpochRaw: st.AskedAt}
-	fullest := -1.0
+	fullest, fullestFive, fullestWeek := -1.0, -1.0, -1.0
 	for _, w := range st.Windows {
 		kind := "other"
 		switch w.Minutes {
@@ -121,11 +121,15 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		// figure; another length still counts for the pool's main figure.
 		// A plan split into groups (Antigravity) has one of each per group:
 		// the fullest is the figure.
-		if w.Minutes == 300 && (q.FiveHourPct == nil || used > *q.FiveHourPct) {
-			q.FiveHourPct, q.FiveHourResetsEpoch = f64(used), epochOf(w.ResetsAt)
+		// The fullest is picked on the figure as reported, as the main
+		// figure is below: picked on the rounded one, two groups a point
+		// apart could give the pool one group's figure and another's
+		// reset.
+		if w.Minutes == 300 && (q.FiveHourPct == nil || w.UsedPct > fullestFive) {
+			q.FiveHourPct, q.FiveHourResetsEpoch, fullestFive = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
-		if w.Minutes == 10080 && (q.SevenDayPct == nil || used > *q.SevenDayPct) {
-			q.SevenDayPct, q.SevenDayResetsEpoch = f64(used), epochOf(w.ResetsAt)
+		if w.Minutes == 10080 && (q.SevenDayPct == nil || w.UsedPct > fullestWeek) {
+			q.SevenDayPct, q.SevenDayResetsEpoch, fullestWeek = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
 		if w.UsedPct <= fullest {
 			continue
