@@ -13,10 +13,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -50,6 +52,12 @@ type PrintRequest struct {
 	// conversation's CLI doesn't serve, is no follow-up: it starts a
 	// session of its own where it was pinned.
 	Continue *Conversation
+	// Where is the kind of run, for hooks: here, print, serve, race,
+	// second or switch.
+	Where string
+
+	// hooks runs the hooks for this run (set by Print).
+	hooks func(hooks.Event)
 }
 
 // Conversation is a conversation AFK is holding with one CLI: the route
@@ -163,12 +171,20 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	}
 	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held)
 	if err != nil {
+		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) {
+			c.fire(s, hooks.Event{Event: "needs.you", Where: req.Where, Text: "AFK can't run the prompt: " + cutText(err.Error(), 300), Error: cutText(err.Error(), 600)})
+		}
 		return oneshot.Result{}, err
 	}
 	first, err := toEngineRoute(d.choice)
 	if err != nil {
 		return oneshot.Result{}, err
 	}
+	fire := func(e hooks.Event) {
+		e.Where, e.Mode = req.Where, d.mode
+		c.fire(d.st.settings, e)
+	}
+	req.hooks = fire
 	if cv := req.Continue; cv != nil && !first.SameLaunch(cv.Route) {
 		// The pick is another CLI, or the conversation's CLI launched
 		// another way (on its own sign-in when the conversation went
@@ -254,10 +270,84 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if first.EntitlementPool == "" {
 		firstPool = d.st.r.PoolFor(first.Harness, first.Model)
 	}
+	ev := RouteEvent("route.chosen", first)
+	if ev.Pool == "" {
+		ev.Pool = firstPool
+	}
+	ev.Text = "AFK picked " + routeText(first)
+	fire(ev)
+	began := c.now()
 	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
 	res.Continued = req.Continue != nil && ran
 	res.Launched = ran
+	if ran {
+		last := res.Route
+		if !res.OK {
+			last = cur
+		}
+		fireEnd(fire, last, res, c.now().Sub(began), attended(req.Where))
+	}
 	return res, nil
+}
+
+// attended says whether someone is there for a run of this kind: a run
+// in AFK or afk -p, not a served call, a race side or a second opinion.
+func attended(where string) bool { return where == "here" || where == "print" || where == "switch" }
+
+func routeText(r engine.Route) string {
+	if r.Model == "" {
+		return r.Harness
+	}
+	return r.Harness + " / " + r.Model
+}
+
+// fireEnd fires run.end for a run that ended, and run.failed (and
+// needs.you, when someone is there for it) for one that failed.
+func fireEnd(fire func(hooks.Event), r engine.Route, res oneshot.Result, took time.Duration, attended bool) {
+	secs := int64(took.Round(time.Second) / time.Second)
+	exit := res.Exit
+	e := RouteEvent("run.end", r)
+	e.Exit, e.DurationS, e.Tried = &exit, &secs, res.Tried
+	switch {
+	case res.OK:
+		e.Outcome = "ok"
+		e.Text = routeText(r) + " finished in " + hooks.Duration(secs)
+	case res.Interrupted:
+		e.Outcome = "stopped"
+		e.Text = routeText(r) + " was stopped after " + hooks.Duration(secs)
+	default:
+		e.Outcome = "failed"
+		e.Error = cutText(res.Error, 600)
+		e.Text = fmt.Sprintf("%s failed after %s (exit %d)", routeText(r), hooks.Duration(secs), exit)
+		if res.Error != "" {
+			e.Text += ": " + cutText(res.Error, 200)
+		}
+	}
+	fire(e)
+	if e.Outcome != "failed" {
+		return
+	}
+	e.Event = "run.failed"
+	fire(e)
+	if attended {
+		e.Event = "needs.you"
+		if res.NoOther || len(res.Tried) > 1 {
+			e.Text += "; no other route could take it"
+		}
+		fire(e)
+	}
+}
+
+// cutText is s on one line, at most n bytes, cut at a whole character.
+func cutText(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 func toEngineRoute(v any) (engine.Route, error) {
@@ -363,6 +453,11 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 				env = append(env, k+"="+man.Stream.Env[k]) // the last value of a name wins
 			}
 		}
+	}
+	if req.hooks != nil {
+		e := RouteEvent("run.start", r)
+		e.Text = routeText(r) + " started"
+		req.hooks(e)
 	}
 	var stdout, stderr []byte
 	var exit int

@@ -858,6 +858,16 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		v.Edit[sec+".never"] = tui.ConfigEdit{Value: strings.Join(ru.Never, ", "), Hint: "these may not take the task: CLIs, pools, or plan, free, local, gateway, metered", Remove: sec}
 	}
 	add(ruleNew, "↵ to add one")
+	// Hooks: each by its number, its event and what it runs.
+	for i, h := range st.Hooks {
+		sec := fmt.Sprintf("%s%d", hookKey, i+1)
+		add(sec+".on", h.On)
+		v.Edit[sec+".on"] = tui.ConfigEdit{Choices: config.HookEvents, Remove: sec}
+		add(sec+".run", config.JoinArgs(h.Run))
+		v.Edit[sec+".run"] = tui.ConfigEdit{Value: config.JoinArgs(h.Run), Hint: "the program and its arguments, such as notify-send AFK \"{text}\"", Remove: sec}
+	}
+	add(hookNew, "↵ to add one")
+	v.Edit[hookNew] = tui.ConfigEdit{Hint: "the event, then the program and its arguments: run.end notify-send AFK \"{text}\""}
 	v.Edit[ruleNew] = tui.ConfigEdit{Hint: "a name for the rule, for example: client code stays on paid plans"}
 	// Project instructions: the two settings, this project's state for
 	// each installed CLI, and a row for each thing AFK can do about it.
@@ -1126,6 +1136,40 @@ const (
 	ruleNew     = "route rule (add)"
 )
 
+// The Config tab's keys for hooks: hook.<n>.on and hook.<n>.run, and
+// the row that adds one.
+const (
+	hookKey = "hook."
+	hookNew = "hook (add)"
+)
+
+// hookRow splits a hook row's key into the hook's number and the field.
+func hookRow(key string) (n int, field string, ok bool) {
+	rest, found := strings.CutPrefix(key, hookKey)
+	num, field, cut := strings.Cut(rest, ".")
+	n, err := strconv.Atoi(num)
+	if !found || !cut || err != nil || n < 1 {
+		return 0, "", false
+	}
+	return n, field, true
+}
+
+// addHook adds the hook typed on the add row: the event, then what to run.
+func (s panelSource) addHook(value string) (string, error) {
+	args, err := config.SplitArgs(value)
+	if err != nil {
+		return "", err
+	}
+	if len(args) < 2 {
+		return "", errors.New("type the event, then the program and its arguments: run.end notify-send AFK \"{text}\"")
+	}
+	h := config.Hook{On: args[0], Run: args[1:]}
+	if err := config.AddHook(config.PathsFor(s.c.Home, s.getenv), h); err != nil {
+		return "", err
+	}
+	return "hook added: on " + h.On + " · afk hooks test " + h.On + " tries it", nil
+}
+
 // ruleRow splits a rule row's key into the rule's name and the field. A
 // name can hold dots; the field is what follows the last one.
 func ruleRow(key string) (name, field string, ok bool) {
@@ -1181,6 +1225,20 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 		}
 		return "rule \"" + name + "\" removed from config.toml", nil
 	}
+	if num, ok := strings.CutPrefix(section, hookKey); ok {
+		n, err := strconv.Atoi(num)
+		if err != nil {
+			return "", fmt.Errorf("%s can't be removed here", section)
+		}
+		removed, err := config.RemoveHook(config.PathsFor(s.c.Home, s.getenv), n)
+		if err != nil {
+			return "", err
+		}
+		if !removed {
+			return fmt.Sprintf("config.toml has no hook %d", n), nil
+		}
+		return fmt.Sprintf("hook %d removed from config.toml", n), nil
+	}
 	if !strings.HasPrefix(section, "gateway.") || strings.Count(section, ".") != 1 {
 		return "", fmt.Errorf("%s can't be removed here", section)
 	}
@@ -1210,6 +1268,15 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 			return "", err
 		}
 		return "rule \"" + name + "\" added · it does nothing until you set who it uses or never uses", nil
+	}
+	if key == hookNew {
+		return s.addHook(value)
+	}
+	if n, field, ok := hookRow(key); ok {
+		if err := config.SetHook(config.PathsFor(s.c.Home, s.getenv), n, field, value); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("hook %d: %s saved", n, field), nil
 	}
 	if name, field, ok := ruleRow(key); ok {
 		if err := config.SetRuleField(config.PathsFor(s.c.Home, s.getenv), name, field, value); err != nil {

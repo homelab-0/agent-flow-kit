@@ -269,7 +269,7 @@ func (h *here) second(dec tui.Decision, ran *ranHere) string {
 	started := time.Now()
 	// Nothing from --pass: those flags were for the CLI you started, and
 	// one can be another CLI's way past read-only.
-	res, err := h.c.Print(rctx, core.PrintRequest{Flags: flags, Prompt: prompt}, func(line string) {
+	res, err := h.c.Print(rctx, core.PrintRequest{Where: "second", Flags: flags, Prompt: prompt}, func(line string) {
 		lipgloss.Println(theme.NoteText(strings.TrimPrefix(line, "afk: ")))
 	})
 	ended := time.Now()

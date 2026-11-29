@@ -474,3 +474,39 @@ func TestAlertSettingsFromTheTab(t *testing.T) {
 		}
 	}
 }
+
+// Hooks are added, changed and removed from the Config tab.
+func TestHooksFromTheConfigTab(t *testing.T) {
+	c := panelCore(t)
+	s := newPanelSource(c, "")
+	ctx := context.Background()
+	if _, err := s.ConfigSet(ctx, hookNew, `run.end notify-send AFK "{text}"`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, hookNew, "run.end"); err == nil {
+		t.Error("a hook without a program was added")
+	}
+	v, err := s.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, r := range v.Rows {
+		rows[r[0]] = r[1]
+	}
+	if rows["hook.1.on"] != "run.end" || rows["hook.1.run"] != `notify-send AFK {text}` || v.Edit["hook.1.on"].Remove != "hook.1" {
+		t.Fatalf("%q %q %+v", rows["hook.1.on"], rows["hook.1.run"], v.Edit["hook.1.on"])
+	}
+	if _, err := s.ConfigSet(ctx, "hook.1.on", "run.failed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, "hook.1.run", "{cli} x"); err == nil {
+		t.Error("a placeholder was taken as the program")
+	}
+	if msg, err := s.ConfigRemove(ctx, "hook.1"); err != nil || !strings.Contains(msg, "removed") {
+		t.Fatalf("%q %v", msg, err)
+	}
+	if st, _ := c.LoadSettings(""); len(st.Hooks) != 0 {
+		t.Fatalf("%+v", st.Hooks)
+	}
+}

@@ -178,6 +178,7 @@ afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens
+afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk update [--check] [-y]               update afk itself
 afk version
 ```
@@ -313,7 +314,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Second opinion: `/second` has a CLI from another vendor review the last answer and its changes, read-only
 - [x] Your own leaderboard: `afk bench mine` and the Your runs view, from your ratings, races, checks, exit status and route-card picks
 - [x] A monthly plan report: `afk report`, from a history of the usage readings each CLI reported
-- [ ] Hooks, packs, `afk mcp serve` and an ACP agent
+- [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
+- [ ] Packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 
 ## Project layout

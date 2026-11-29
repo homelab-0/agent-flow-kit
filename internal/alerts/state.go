@@ -26,6 +26,7 @@ const (
 	ChannelCheck   = "check"   // afk pools check's output
 	ChannelTUI     = "tui"     // the line in the TUI
 	ChannelDesktop = "desktop" // a desktop notification
+	ChannelHook    = "hook"    // a limit.alert hook
 )
 
 // sameWindow is how far apart two reset times can be and still be the

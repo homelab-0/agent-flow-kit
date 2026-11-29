@@ -27,6 +27,7 @@ var cfgKnown = map[string]cfgMeta{
 	"instructions.commit":        {"Project instructions", "Let AFK's files be committed", "Off, the files AFK writes for a CLI (a pointer to AGENTS.md, or a copy) are listed in .git/info/exclude, so they stay out of commits. On, they are left for you to commit."},
 	"project instructions":       {"Project instructions", "This project", "The instructions file of the project AFK is running in. AGENTS.md at the root of the repository is the source every CLI should end up reading."},
 	"instructions (sync)":        {"Project instructions", "Write what is missing", "Write the small file a CLI needs when it reads another name than AGENTS.md: a pointer to AGENTS.md, or a copy where the CLI can't include a file. A file you wrote is never changed."},
+	"hook (add)":                 {"Hooks", "Add a hook", "A command of yours AFK runs when something happens. Type the event, then the program and its arguments, such as: run.end notify-send AFK \"{text}\". Events: route.chosen, run.start, run.end, run.failed, needs.you, limit.alert, conversation.switch. An argument may hold {text} {cli} {model} {pool} {task} {mode} {where} {exit} {outcome} {duration} {dir} {event}. No shell runs it; it has 10 seconds, never fails a run, and what it prints goes to hooks.log."},
 	"route rule (add)":           {"Route rules", "Add a rule", "A rule routing can't break. Give it a name, then set who it uses or never uses, and which tasks and folders it is for."},
 	"alerts.at":                  {"Alerts", "Alert at", "Tell you when a plan's window is this full, by the figure its own CLI reports. Several shares are separated by commas (80, 95); off turns these alerts off, and the one for a plan set aside after a rate-limit or quota error. Each is raised once per window."},
 	"alerts.pace":                {"Alerts", "Running out early", "Tell you when a window is heading to run out before it resets, at the rate so far. Only for a window with a reported figure."},
@@ -61,6 +62,16 @@ func cfgInfo(key string) cfgMeta {
 	case strings.HasPrefix(key, "instructions (adopt "):
 		f := strings.TrimSuffix(strings.TrimPrefix(key, "instructions (adopt "), ")")
 		return cfgMeta{"Project instructions", "Make " + f + " the source", "Make " + f + " the one source: its text becomes AGENTS.md, and " + f + " becomes a pointer to it. It asks first, because you wrote that file."}
+	case strings.HasPrefix(key, "hook."):
+		rest := strings.TrimPrefix(key, "hook.")
+		if i := strings.IndexByte(rest, '.'); i > 0 {
+			switch rest[i+1:] {
+			case "on":
+				return cfgMeta{"Hooks", "hook " + rest[:i], "The event this hook runs on. ←/→ changes it and x x removes the hook. The event reaches the hook as JSON on its stdin."}
+			case "run":
+				return cfgMeta{"Hooks", "  runs", "The program and its arguments, separated by spaces; quote an argument that holds spaces. No shell runs it, so nothing is expanded. An argument may hold {text} {cli} {model} {pool} {task} {mode} {where} {exit} {outcome} {duration} {dir} {event}; the program can't. afk hooks test <event> tries it."}
+			}
+		}
 	case strings.HasPrefix(key, "project rule."):
 		return cfgMeta{"Route rules", strings.TrimPrefix(key, "project rule."), "A rule this project adds in its .afk/config.json. It can only narrow routing, and it is the project's to change."}
 	case strings.HasPrefix(key, "route.rule."):
@@ -193,7 +204,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Hooks", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

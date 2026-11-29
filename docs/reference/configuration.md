@@ -183,6 +183,15 @@ When AFK tells you about a plan's limits. See [limit alerts](../guides/pools.md#
 | `unused_within` | string | `6h` | how close to the reset the unused alert may be raised: a span of whole minutes such as `6h`, `90m` or `1d`, from `1m` up to `7d`. `afk config set` and the Config tab take nothing else; a shorter or uneven span already in the file (`90s`) still loads and counts as the next whole minute. Never more than the last quarter of the window, so a 5-hour window counts as about to reset in its last 75 minutes at most. The [status line](../guides/pools.md#in-your-status-bar) shows the time to a reset this close |
 | `desktop` | bool | `false` | also send each alert as a desktop notification (`notify-send` on Linux, `osascript` on macOS) |
 
+### `[[hook]]`
+
+A command of yours that AFK runs when something happens. See [hooks](../guides/hooks.md). Only `config.toml` can hold hooks, never a repository; at most 32.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `on` | string | the event: `route.chosen`, `run.start`, `run.end`, `run.failed`, `needs.you`, `limit.alert` or `conversation.switch` |
+| `run` | list of strings | the program and its arguments, run without a shell. An argument may hold `{event}` `{text}` `{cli}` `{model}` `{pool}` `{task}` `{mode}` `{where}` `{exit}` `{outcome}` `{duration}` `{dir}`; the program can't. Any other `{name}` is an error |
+
 ### `[instructions]`
 
 How AFK looks after a project's [instructions](../guides/instructions.md). Only `config.toml` can set these, never a repository.
@@ -416,6 +425,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |
 | `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md). Moved to `usage-history.ndjson.1` past 8 MB. Deleting it forgets the history |
+| `~/.local/state/afk/hooks.log` | what each [hook](../guides/hooks.md) printed and how it ended. Moved to `hooks.log.1` past 1 MB |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.
