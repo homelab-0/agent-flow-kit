@@ -158,7 +158,7 @@ func TestASecondSwitchHandsOverEverything(t *testing.T) {
 	hd, _, _ := h.switchNow(t, "codex", conv)
 	h.handoff = hd
 	_, next, _, out := h.send(t, "finish it", engine.RouteFlags{}, conv)
-	if next == nil || next.route.Harness != "codex" || len(next.log) != 2 {
+	if next == nil || next.route.Harness != "codex" || len(next.log) != 1 || !strings.Contains(next.earlier, "add a flag") {
 		t.Fatalf("handoff turn: %+v\n%s", next, out)
 	}
 	_, next2, _, out := h.send(t, "and the tests", engine.RouteFlags{}, next)
@@ -265,5 +265,23 @@ func TestAHandoffNoteTooLongToSendIsRefused(t *testing.T) {
 	ran, _, draft, out := h.send(t, "finish it", engine.RouteFlags{}, conv)
 	if ran != nil || len(stubs.ran) != n || draft != "finish it" || !strings.Contains(out, "over the 120 KB") {
 		t.Errorf("ran %v, draft %q\n%s", ran, draft, out)
+	}
+}
+
+// The note a conversation began with is carried as it was sent: your edit
+// to it is in the next note, and what you removed doesn't come back.
+func TestASecondNoteBuildsOnTheFirstAsSent(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.installed["grok"] = true
+	conv := h.began(t, "claude")
+	hd, _, _ := h.switchNow(t, "codex", conv)
+	if err := os.WriteFile(hd.Path, []byte("# my own short note\n\nKeep the API stable.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.handoff = hd
+	_, next, _, _ := h.send(t, "finish it", engine.RouteFlags{}, conv)
+	_, _, out := h.switchNow(t, "grok", next)
+	if !strings.Contains(out, "Keep the API stable.") || strings.Contains(out, "add a flag") || !strings.Contains(out, "finish it") {
+		t.Errorf("second note:\n%s", out)
 	}
 }

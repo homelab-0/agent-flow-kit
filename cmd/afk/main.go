@@ -182,11 +182,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		if dec.Fresh {
 			conv, pend = nil, nil
 		}
-		if dec.DropHandoff && pend != nil {
-			// Back to the conversation's own CLI: the pins are as they
-			// were before /switch moved them.
-			dec.Flags.Harness, dec.Flags.Model = pend.PinHarness, pend.PinModel
-			pend = nil
+		if dec.DropHandoff {
+			pend = nil // the composer put the pins back
 		}
 		if dec.Switch != "" && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
@@ -331,6 +328,9 @@ type conversation struct {
 	// was when it began: what a handoff note is built from.
 	log  []handoff.Turn
 	base gitstat.Snapshot
+	// earlier is the handoff note it began with, as it was sent (your
+	// edits and any summary in it), for a conversation /switch started.
+	earlier string
 	// saved is how many of its turns have a record. A record is numbered
 	// after the ones written before it, so a record that could not be
 	// written leaves no gap, and no later record names a first run that
@@ -429,7 +429,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// A /switch note goes ahead of the task, to its CLI, in a new
 	// conversation. It is read now, so an edit made after it was shown is
 	// what is sent.
-	prompt, flags, notePath := dec.Prompt, dec.Flags, ""
+	prompt, flags, notePath, sentNote := dec.Prompt, dec.Flags, "", ""
 	if h.handoff != nil {
 		text, err := handoff.Read(h.handoff.Path)
 		if err != nil {
@@ -450,7 +450,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			flags.Harness, flags.Model = h.handoff.To, ""
 		}
 		// conv stays: a turn that fails leaves it as it was.
-		prompt, notePath, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, nil
+		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
 	}
 	var res oneshot.Result
 	var runErr error
@@ -562,8 +562,13 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		// a note started carries on the one the note was from, so a
 		// second /switch hands over all of it.
 		next.base, next.log = snap, nil
-		if notePath != "" && conv != nil {
-			next.base, next.log = conv.base, slices.Clone(conv.log)
+		if notePath != "" {
+			// Built on the note as sent, edits and all, not on what it
+			// was made from.
+			next.earlier = sentNote
+			if conv != nil {
+				next.base = conv.base
+			}
 		}
 	}
 	switch {

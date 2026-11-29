@@ -74,3 +74,15 @@ func TestClipKeepsCharactersWhole(t *testing.T) {
 		t.Errorf("invalid UTF-8 at the end: % x", got[len(got)-20:])
 	}
 }
+
+// Long paths don't take the file list past the note's limit.
+func TestLongPathsStayUnderTheLimit(t *testing.T) {
+	var files []string
+	for i := 0; i < 300; i++ {
+		files = append(files, strings.Repeat("d", 240)+"/"+strings.Repeat("e", 240)+"/f.go")
+	}
+	s := Note{From: "claude", Files: files, FilesKnown: true}.Text()
+	if len(s) > MaxNote || !strings.Contains(s, "more (git status lists them)") {
+		t.Errorf("%d bytes", len(s))
+	}
+}

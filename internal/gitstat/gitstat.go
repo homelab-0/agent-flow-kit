@@ -46,6 +46,43 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// gitUpTo is git with its output kept to at most max bytes: over reports
+// that there was more, and git is stopped then, so a huge diff is never
+// held in memory.
+func gitUpTo(ctx context.Context, dir string, max int, args ...string) (string, bool, error) {
+	if max < 0 {
+		max = 0
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append(append([]string{"-C", dir, "--no-optional-locks"}, quiet...), args...)...)
+	w := &capped{max: max, stop: cancel}
+	cmd.Stdout = w
+	err := cmd.Run()
+	return w.buf.String(), w.over, err
+}
+
+// capped keeps the first max bytes written to it, and calls stop once
+// more come.
+type capped struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+	stop func()
+}
+
+func (w *capped) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room < len(p) {
+		w.buf.Write(p[:max(room, 0)])
+		if !w.over {
+			w.over = true
+			w.stop()
+		}
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
 func ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
 }
@@ -136,19 +173,44 @@ func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
 		b.WriteString(text)
 		return true
 	}
+	// Files in the commit the snapshot was taken on; any other tracked
+	// file is new since, staged or committed.
+	old := map[string]bool{}
+	if s.Head != "" {
+		for _, part := range chunks(files, 200) {
+			out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", s.Head, "--"}, part...)...)
+			if err != nil {
+				return "", false
+			}
+			for _, p := range splitZ(out) {
+				old[p] = true
+			}
+		}
+	}
 	var tracked []string
 	for _, f := range files {
-		if !untracked[f] {
+		switch {
+		case untracked[f]:
+		case !old[f] && MaySecret(f):
+			// New since the snapshot, and its name says it may hold a
+			// secret: named, its content left out.
+			if !add("new file " + f + ": not shown, its name says it may hold secrets\n") {
+				return b.String(), true
+			}
+		default:
 			tracked = append(tracked, f)
 		}
 	}
 	if s.Head != "" {
 		for _, part := range chunks(tracked, 200) {
-			out, err := git(c, s.Dir, append([]string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", s.Head, "--"}, part...)...)
-			if err != nil {
+			out, over, err := gitUpTo(c, s.Dir, max-b.Len(), append([]string{"--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", s.Head, "--"}, part...)...)
+			if err != nil && !over {
 				return "", false
 			}
-			if !add(out) {
+			if over {
+				out = cutAt(out, len(out)-1)
+			}
+			if !add(out) || over {
 				return b.String(), true
 			}
 		}
@@ -166,11 +228,14 @@ func (s Snapshot) Diff(files []string, max int) (diff string, cut bool) {
 			continue
 		}
 		// git diff --no-index exits 1 when the files differ.
-		out, _ := git(c, s.Dir, "diff", "--no-color", "--no-ext-diff", "--no-index", "--", os.DevNull, f)
+		out, over, _ := gitUpTo(c, s.Dir, max-b.Len(), "diff", "--no-color", "--no-ext-diff", "--no-index", "--", os.DevNull, f)
 		if c.Err() != nil {
 			return b.String(), true // git ran out of time: what is here is not all of it
 		}
-		if !add(out) {
+		if over {
+			out = cutAt(out, len(out)-1)
+		}
+		if !add(out) || over {
 			return b.String(), true
 		}
 	}

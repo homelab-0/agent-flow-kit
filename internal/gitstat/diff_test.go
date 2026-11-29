@@ -104,3 +104,31 @@ func TestDiffLeavesOutNewFilesThatMayHoldSecrets(t *testing.T) {
 		t.Errorf("%q", d)
 	}
 }
+
+// A secret-looking file that is new since the snapshot is left out when it
+// was staged too.
+func TestDiffLeavesOutAStagedNewSecret(t *testing.T) {
+	dir := reviewRepo(t, true, "a.go")
+	s := Take(dir)
+	_ = os.WriteFile(filepath.Join(dir, "credentials.json"), []byte(`{"key":"sk-live-9"}`+"\n"), 0o644)
+	if out, err := exec.Command("git", "-C", dir, "add", "credentials.json").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	files, _ := s.ChangedFiles()
+	d, _ := s.Diff(files, 1<<20)
+	if strings.Contains(d, "sk-live-9") || !strings.Contains(d, "new file credentials.json: not shown") {
+		t.Errorf("%q", d)
+	}
+}
+
+// A huge diff is cut at the limit, on a line.
+func TestDiffOfAHugeFileIsCut(t *testing.T) {
+	dir := reviewRepo(t, true, "big.txt")
+	s := Take(dir)
+	_ = os.WriteFile(filepath.Join(dir, "big.txt"), []byte(strings.Repeat("a line of text\n", 200000)), 0o644)
+	files, _ := s.ChangedFiles()
+	d, cut := s.Diff(files, 4096)
+	if !cut || len(d) > 4096 || !strings.HasSuffix(d, "\n") {
+		t.Errorf("cut %v, %d bytes", cut, len(d))
+	}
+}

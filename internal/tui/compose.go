@@ -254,6 +254,12 @@ func (m *Model) submit(here bool) tea.Cmd {
 		// next task goes now.
 		return m.previewCmd()
 	}
+	if m.opt.Handoff != nil && (!here || text == "") {
+		// The route card opens a CLI without the note: the note goes
+		// only with a task run here.
+		m.notice = "a handoff note to " + m.opt.Handoff.To + " waits: type the task and press ↵ to send it with the note, or /new to drop it"
+		return nil
+	}
 	if k := taskKinds[m.taskIdx]; k != "auto" {
 		m.opt.Flags.Task = k
 	}
@@ -263,6 +269,15 @@ func (m *Model) submit(here bool) tea.Cmd {
 		return m.finish(Decision{RunHere: true})
 	}
 	return m.reroute()
+}
+
+// dropNote drops the waiting handoff note and puts back the pins /switch
+// moved, so a pin typed after this is the one that holds.
+func (m *Model) dropNote() {
+	if h := m.opt.Handoff; h != nil {
+		m.opt.Flags.Harness, m.opt.Flags.Model = h.PinHarness, h.PinModel
+	}
+	m.opt.Handoff = nil
 }
 
 // switchCmd is /switch [--summary] <cli>: move the open conversation to
@@ -292,7 +307,8 @@ func (m *Model) switchCmd(arg string) string {
 	case cli == "":
 		return "switch to which CLI? /switch <cli>, with --summary to ask " + cv.Harness + " for a summary first"
 	case cli == cv.Harness && m.opt.Handoff != nil:
-		m.opt.Handoff, m.dropHandoff = nil, true
+		m.dropHandoff = true
+		m.dropNote()
 		return "handoff dropped: the conversation stays with " + cli
 	case cli == cv.Harness:
 		return "the conversation is already with " + cli
@@ -361,7 +377,8 @@ func (m *Model) command(text string) string {
 	case "new":
 		if m.opt.Handoff != nil {
 			to := m.opt.Handoff.To
-			m.opt.Handoff, m.opt.Conversation, m.fresh = nil, nil, true
+			m.dropNote()
+			m.opt.Conversation, m.fresh = nil, true
 			return "handoff to " + to + " dropped: the next task is routed afresh"
 		}
 		if m.opt.Conversation == nil {

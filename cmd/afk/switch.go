@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/signal"
@@ -13,6 +15,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/failsig"
+	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -35,7 +38,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	if installed := h.c.InstalledRoutable(); !slices.Contains(installed, to) {
 		return nil, fmt.Sprintf("%s is not installed here (found: %s); the conversation stays with %s", to, strings.Join(installed, ","), conv.route.Harness)
 	}
-	note := handoff.Note{From: tui.RouteLabel(conv.route), To: to, Turns: conv.log}
+	note := handoff.Note{From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier}
 	note.Dir, _ = os.Getwd()
 	if dec.SwitchSummary {
 		note.Summary = h.summary(dec, conv)
@@ -53,7 +56,9 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 		return nil, "the conversation stays with " + conv.route.Harness
 	}
 	dir := handoff.Dir(home, os.Getenv)
-	id := time.Now().UTC().Format("20060102T150405Z") + "-" + conv.route.Harness + "-to-" + to
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	id := time.Now().UTC().Format("20060102T150405Z") + "-" + conv.route.Harness + "-to-" + to + "-" + hex.EncodeToString(rnd[:])
 	path, err := handoff.Write(dir, id, text)
 	if err != nil {
 		lipgloss.Println(theme.WarnText("the handoff note was not written: " + err.Error()))
@@ -137,7 +142,7 @@ func repoOr(repo, cwd string) string {
 func cutLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
-		return s[:n] + "…"
+		return gitstat.TrimPartialRune(s[:n]) + "…"
 	}
 	return s
 }

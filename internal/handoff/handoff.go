@@ -39,18 +39,23 @@ type Note struct {
 	DiffCut bool
 	// Summary is the outgoing CLI's own summary (/switch --summary).
 	Summary string
+	// Earlier is the handoff note the conversation itself began with, as
+	// it was sent, when an earlier /switch started it.
+	Earlier string
 }
 
 // Limits on what goes in a note. A CLI is sent its prompt as one
 // command-line argument, and Linux allows one of at most 128 KiB, so the
 // whole note is kept under MaxNote, with room left for the task.
 const (
-	MaxNote    = 96 << 10
-	MaxDiff    = 48 << 10
-	maxAnswer  = 6 << 10
-	maxPrompt  = 4 << 10
-	maxSummary = 8 << 10
-	maxFiles   = 300
+	MaxNote      = 96 << 10
+	MaxDiff      = 48 << 10
+	maxAnswer    = 6 << 10
+	maxPrompt    = 4 << 10
+	maxSummary   = 8 << 10
+	maxEarlier   = 32 << 10
+	maxFiles     = 300
+	maxFileBytes = 16 << 10
 	// MaxSend is the most a note and its task may be when sent, after any edit
 	// of yours: under Linux's 128 KiB for one argument.
 	MaxSend = 120 << 10
@@ -90,6 +95,11 @@ func (n Note) text() string {
 	if s := strings.TrimSpace(n.Summary); s != "" {
 		fmt.Fprintf(&b, "## Summary from %s\n\n%s\n\n", firstWord(n.From), clip(s, maxSummary))
 	}
+	if e := strings.TrimSpace(n.Earlier); e != "" {
+		b.WriteString("## The handoff this conversation began with\n\n")
+		b.WriteString("Before the turns below, the conversation moved here from another CLI with this note:\n\n")
+		b.WriteString(fenced("markdown", clip(e, maxEarlier)))
+	}
 	b.WriteString("## Conversation so far\n\n")
 	if len(n.Turns) == 0 {
 		b.WriteString("(no turn was answered)\n\n")
@@ -116,11 +126,13 @@ func (n Note) text() string {
 	case len(n.Files) == 0:
 		b.WriteString("None.\n\n")
 	default:
+		listed := 0
 		for i, f := range n.Files {
-			if i == maxFiles {
-				fmt.Fprintf(&b, "- and %d more (git status lists them)\n", len(n.Files)-maxFiles)
+			if i == maxFiles || listed+len(f)+3 > maxFileBytes {
+				fmt.Fprintf(&b, "- and %d more (git status lists them)\n", len(n.Files)-i)
 				break
 			}
+			listed += len(f) + 3
 			fmt.Fprintf(&b, "- %s\n", f)
 		}
 		b.WriteString("\n")
@@ -130,13 +142,18 @@ func (n Note) text() string {
 		if n.DiffCut {
 			b.WriteString("(cut short; run git diff for the rest)\n\n")
 		}
-		fence := "```"
-		for strings.Contains(d, fence) {
-			fence += "`"
-		}
-		fmt.Fprintf(&b, "%sdiff\n%s\n%s\n\n", fence, d, fence)
+		b.WriteString(fenced("diff", d))
 	}
 	return b.String()
+}
+
+// fenced is text in a code fence longer than any run of backticks in it.
+func fenced(lang, text string) string {
+	fence := "```"
+	for strings.Contains(text, fence) {
+		fence += "`"
+	}
+	return fence + lang + "\n" + strings.TrimRight(text, "\n") + "\n" + fence + "\n\n"
 }
 
 // Prompt is what the next CLI is sent: the note, then the task.
