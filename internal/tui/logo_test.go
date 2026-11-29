@@ -250,9 +250,15 @@ func TestQuadCell(t *testing.T) {
 // colour like the other line marks, light on a dark terminal and dark on a
 // light one. Microsoft Copilot's ribbon has several colours.
 func TestTheCopilotMarkIsGitHubs(t *testing.T) {
+	shapes := map[string][64 * 64]bool{}
 	for dark, name := range map[bool]string{true: "copilot-light", false: "copilot-dark"} {
 		if got := NewTheme(dark).logoName(engine.Route{Harness: "copilot"}); got != name {
 			t.Errorf("dark %v: the logo is %q, want %q", dark, got, name)
+		}
+		// The light copy is the one for a dark terminal.
+		want := [3]uint32{236, 236, 241}
+		if !dark {
+			want = [3]uint32{43, 43, 49}
 		}
 		b, err := logoFS.ReadFile("logos/" + name + ".png")
 		if err != nil {
@@ -266,16 +272,36 @@ func TestTheCopilotMarkIsGitHubs(t *testing.T) {
 			t.Errorf("%s is %dx%d", name, r.Dx(), r.Dy())
 		}
 		colours := map[[3]uint32]int{}
+		var shape [64 * 64]bool
 		for y := 0; y < 64; y++ {
 			for x := 0; x < 64; x++ {
-				if r, g, bl, a := img.At(x, y).RGBA(); a == 0xffff {
+				r, g, bl, a := img.At(x, y).RGBA()
+				shape[y*64+x] = a != 0
+				if a == 0xffff {
 					colours[[3]uint32{r >> 8, g >> 8, bl >> 8}]++
 				}
 			}
 		}
-		if len(colours) != 1 {
-			t.Errorf("%s has %d colours where it is opaque; a line mark has one", name, len(colours))
+		if len(colours) != 1 || colours[want] == 0 {
+			t.Errorf("%s is %v where it is opaque; a line mark has one colour, and this one is %v", name, colours, want)
 		}
+		// The head with its goggles, from githubcopilot.svg at 64 to its
+		// 24: the crown and the two eyes are drawn, and both lenses, the
+		// face and the corner are not.
+		for _, p := range [][2]int{{32, 8}, {25, 46}, {38, 46}} {
+			if !shape[p[1]*64+p[0]] {
+				t.Errorf("%s: nothing is drawn at %v", name, p)
+			}
+		}
+		for _, p := range [][2]int{{44, 24}, {20, 24}, {32, 36}, {0, 0}} {
+			if shape[p[1]*64+p[0]] {
+				t.Errorf("%s: something is drawn at %v", name, p)
+			}
+		}
+		shapes[name] = shape
+	}
+	if shapes["copilot-light"] != shapes["copilot-dark"] {
+		t.Error("the two copies are not the same drawing")
 	}
 	if _, err := logoFS.ReadFile("logos/copilot.png"); err == nil {
 		t.Error("the old copilot.png is still embedded")
