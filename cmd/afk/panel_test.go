@@ -398,7 +398,7 @@ func TestBenchSources(t *testing.T) {
 	if s := by["LMArena"]; !s.On || !strings.Contains(s.Status, "agent read, webdev offline, text never synced") {
 		t.Errorf("lmarena %+v", s)
 	}
-	if by["models.dev"].On || !by["Your ratings"].On {
+	if by["models.dev"].On || !by["Your runs"].On {
 		t.Errorf("sources %+v", src)
 	}
 	if s := by["SWE-bench Verified"]; !s.On || s.Key != "bench.sources.swebench.enabled" || s.Weight != "1" || s.UsedFor != "complex, standard, review" {

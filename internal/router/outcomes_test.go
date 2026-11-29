@@ -1,6 +1,9 @@
 package router
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestOutcomeAdjustment(t *testing.T) {
 	for _, tc := range []struct {
@@ -38,7 +41,7 @@ func TestRatingsMoveTheScore(t *testing.T) {
 		t.Fatalf("without ratings: %+v", before)
 	}
 	k := OutcomeKeyFor(before.Harness, before.CanonicalModel, before.Model, before.TaskClass)
-	r.Outcomes = map[OutcomeKey]OutcomeStats{k: {Wrong: 20}}
+	r.Outcomes = map[OutcomeKey]OutcomeStats{k: {Seen: 20, Wrong: 20}}
 	after := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{before.Harness}})
 	if after.CandidateID == before.CandidateID {
 		if after.OutcomeAdjustment == nil || *after.OutcomeAdjustment >= 0 || after.EffectiveScore >= before.EffectiveScore {
@@ -51,5 +54,87 @@ func TestRatingsMoveTheScore(t *testing.T) {
 	// The pick itself moves off the route you keep marking wrong.
 	if got := r.Select(in); got.CandidateID == before.CandidateID {
 		t.Errorf("still picks %s after 20 wrong picks (score %v)", got.CandidateID, got.EffectiveScore)
+	}
+}
+
+// Each signal moves the score its own way, and only once it has enough
+// runs.
+func TestEachSignalMovesTheScore(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		good, bad OutcomeStats
+		few       OutcomeStats
+	}{
+		{"ratings", OutcomeStats{Solved: 6}, OutcomeStats{Wrong: 6}, OutcomeStats{Solved: 1}},
+		{"races", OutcomeStats{Kept: 6}, OutcomeStats{NotKept: 6}, OutcomeStats{Kept: 1}},
+		{"checks", OutcomeStats{CheckPass: 6}, OutcomeStats{CheckFail: 6}, OutcomeStats{CheckPass: 1}},
+		{"exit", OutcomeStats{ExitOK: 20}, OutcomeStats{ExitOK: 10, ExitFailed: 10}, OutcomeStats{ExitFailed: 4}},
+		{"picks", OutcomeStats{Taken: 6}, OutcomeStats{PassedOver: 6}, OutcomeStats{PassedOver: 2}},
+		{"asked again", OutcomeStats{Asked: 6}, OutcomeStats{Asked: 6, AskedAgain: 6}, OutcomeStats{Asked: 2, AskedAgain: 2}},
+	} {
+		up, down := tc.good.Adjustment(), tc.bad.Adjustment()
+		if up <= 0 || down >= 0 {
+			t.Errorf("%s: good %+v moved %v, bad %+v moved %v", tc.name, tc.good, up, tc.bad, down)
+		}
+		if tc.few.Moves() || tc.few.Adjustment() != 0 {
+			t.Errorf("%s: %+v has too few runs, yet moved %v", tc.name, tc.few, tc.few.Adjustment())
+		}
+		sigs := tc.bad.Signals()
+		if len(sigs) != 1 || sigs[0].Name != tc.name || !sigs[0].Counted() {
+			t.Errorf("%s: signals %+v", tc.name, sigs)
+		}
+	}
+}
+
+// Ratings are the strongest signal: as many runs move the score more.
+func TestRatingsCountTheMost(t *testing.T) {
+	rated := OutcomeStats{Wrong: 6}.Adjustment()
+	for _, st := range []OutcomeStats{{NotKept: 6}, {CheckFail: 6}, {ExitFailed: 6}, {PassedOver: 6}, {Asked: 6, AskedAgain: 6}} {
+		if a := st.Adjustment(); a <= rated {
+			t.Errorf("%+v moved %v, more than 6 wrong picks (%v)", st, a, rated)
+		}
+	}
+}
+
+func TestSignalsTogetherAreCapped(t *testing.T) {
+	bad := OutcomeStats{Wrong: 30, NotKept: 30, CheckFail: 30, ExitFailed: 30, PassedOver: 30, Asked: 30, AskedAgain: 30}
+	if a := bad.Adjustment(); a != -outcomeMaxDown {
+		t.Errorf("all bad moved %v, want the cap %v", a, -outcomeMaxDown)
+	}
+	good := OutcomeStats{Solved: 30, Kept: 30, CheckPass: 30, ExitOK: 30, Taken: 30, Asked: 30}
+	if a := good.Adjustment(); a != outcomeMaxUp {
+		t.Errorf("all good moved %v, want the cap %v", a, outcomeMaxUp)
+	}
+}
+
+// The Why panel lists each signal as a part of the score, and the parts
+// add up to the adjustment.
+func TestSignalsAreScoreParts(t *testing.T) {
+	probe := &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}, "codex": {Installed: true}}, Pools: map[string]Pool{}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	in := Input{Stage: "build", Risk: "medium"}
+	before := r.Select(in)
+	k := OutcomeKeyFor(before.Harness, before.CanonicalModel, before.Model, before.TaskClass)
+	r.Outcomes = map[OutcomeKey]OutcomeStats{k: {Seen: 12, Solved: 5, Wrong: 1, Taken: 5, PassedOver: 1, Asked: 6, AskedAgain: 1, ExitOK: 9, ExitFailed: 3}}
+	after := r.Select(Input{Stage: "build", Risk: "medium", OnlyHarnesses: []string{before.Harness}})
+	if after.CandidateID != before.CandidateID {
+		t.Skipf("picked %s", after.CandidateID)
+	}
+	want := map[string]bool{}
+	for _, sig := range r.Outcomes[k].Signals() {
+		want[sig.Label] = true
+	}
+	sum := 0.0
+	for _, pt := range after.ScoreParts {
+		if want[pt.Label] {
+			delete(want, pt.Label)
+			sum += pt.Points
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("signals missing from the score parts: %v in %+v", want, after.ScoreParts)
+	}
+	if after.OutcomeAdjustment == nil || math.Abs(sum-*after.OutcomeAdjustment) > 0.011 || *after.OutcomeRuns != 12 {
+		t.Errorf("parts add to %v, adjustment %v, runs %v", sum, after.OutcomeAdjustment, after.OutcomeRuns)
 	}
 }

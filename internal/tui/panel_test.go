@@ -50,6 +50,15 @@ func (fakePanel) Benchmarks(_ context.Context, task string) (*BenchView, error) 
 		{Key: "bench.sources.lmarena.enabled", Name: "LMArena", Measures: "rank on human-vote boards", UsedFor: "complex, review, webdev", On: true, Read: true, Status: "agent live, webdev live", About: "LMArena's leaderboards."},
 		{ID: "swebench", Key: "bench.sources.swebench.enabled", Name: "SWE-bench Verified", Measures: "% of real issues solved", UsedFor: "complex, standard", On: true, Read: true, Weight: "1", Status: "80 models, 0 matched", About: "Real GitHub issues."},
 		{ID: "my-evals", Key: "bench.custom.my-evals.enabled", Name: "my-evals", Own: true, Where: "https://example.com/board.json", Measures: "", UsedFor: "review", On: true, Read: true, Weight: "review 2", About: "Your own source."},
+	}, Learn: true, Mine: []MineRow{
+		{Harness: "claude", Model: "claude-fable-5-2", Runs: 9, Effect: "+2.1", Signals: []MineSignal{
+			{Head: "rated well", Cell: "83% of 6", Label: "your ratings: 4 solved, 2 partly", Counted: true, Points: 2.1, Min: 2},
+			{Head: "kept", Cell: "too few runs", Label: "kept in 1 of 1 races", Min: 2},
+		}},
+		{Harness: "codex", Model: "gpt-6.1-sol", Runs: 2, Effect: "0", Signals: []MineSignal{
+			{Head: "rated well", Cell: "—", Label: "no run gave this signal yet"},
+			{Head: "kept", Cell: "too few runs", Label: "kept in 0 of 1 races", Min: 2},
+		}},
 	}}, nil
 }
 
@@ -957,6 +966,30 @@ func TestUsagePlanCardShowsLongTier(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("missing %q in\n%s", want, text)
 		}
+	}
+}
+
+// The Benchmarks tab's Your runs view shows your own runs, and every
+// signal of the selected row.
+func TestBenchYourRunsView(t *testing.T) {
+	p := panelAt(t, TabBench)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	for range 3 {
+		p.Update(key("]"))
+	}
+	if p.viewOf(TabBench) != benchMine {
+		t.Fatalf("view %d", p.viewOf(TabBench))
+	}
+	s := panelText(p)
+	for _, want := range []string{"Your runs", "route", "rated well", "kept", "claude-fable-5-2", "83% of 6", "too few runs", "2.1",
+		"claude · claude-fable-5-2 on your coding runs", "your ratings: 4 solved, 2 partly", "+2.1", "needs 2 runs to count"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in\n%s", want, s)
+		}
+	}
+	p.Update(key("down"))
+	if s := panelText(p); !strings.Contains(s, "codex · gpt-6.1-sol on your coding runs") {
+		t.Errorf("down didn't select the next row:\n%s", s)
 	}
 }
 

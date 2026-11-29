@@ -428,7 +428,35 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 		v.Routes = ex.ByHarness
 	}
 	v.Sources = benchSources(r.Catalog, settings)
+	v.Learn = settings.Learn
+	v.Mine = mineView(outcomes, tc, settings.Learn)
 	return v, nil
+}
+
+// mineView is the Your runs view's rows for one task class: the same
+// rows and cells as afk bench mine, with every signal as a column.
+func mineView(stats map[router.OutcomeKey]router.OutcomeStats, tc string, learn bool) []tui.MineRow {
+	var out []tui.MineRow
+	for _, r := range mineRows(stats, "") {
+		if r.TaskClass != tc {
+			continue
+		}
+		row := tui.MineRow{Harness: r.Harness, Model: r.Model, Runs: r.Runs, Effect: effectText(r, learn)}
+		have := map[string]router.Signal{}
+		for _, sig := range r.Stats.Signals() {
+			have[sig.Name] = sig
+		}
+		for _, c := range mineColumns {
+			sig, ok := have[c.name]
+			ms := tui.MineSignal{Head: c.head, Cell: "—", Label: "no run gave this signal yet"}
+			if ok {
+				ms = tui.MineSignal{Head: c.head, Cell: mineCell(sig), Label: sig.Label, Counted: sig.Counted(), Points: sig.Points, Min: sig.Min}
+			}
+			row.Signals = append(row.Signals, ms)
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 // benchSources are the places scores come from, with what each measures,
@@ -463,9 +491,9 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context window sizes", UsedFor: "fitting tasks to windows",
 			On: on("modelsdev"), Read: true, Status: feed("models_dev") + when,
 			About: "Each model's context window, so AFK doesn't route a large task to a model that can't hold it. It gives no score."},
-		{Key: "route.learn", Name: "Your ratings", Measures: "your 1/2/3 after runs", UsedFor: "every task, after a few rated runs",
+		{Key: "route.learn", Name: "Your runs", Measures: "ratings, races, exits, picks", UsedFor: "every task, after a few runs",
 			On: st.Learn, Read: true,
-			About: "When you rate a run solved, partly or wrong pick, that model's routes for that kind of task move up or down. It counts once a model has at least two rated runs."},
+			About: "What your run records say moves that model's routes for that kind of task up or down: your ratings after runs (the strongest), the side of a race you kept and its check, the exit status, whether you launched AFK's pick from the route card or another row, and the same task sent again elsewhere. Each counts once it has a few runs; Your runs ( ] ) shows them all."},
 		{Name: "Built-in estimates", Measures: "AFK's own catalog figures", UsedFor: "tasks nothing else scores",
 			On: true, Read: true,
 			About: "A figure shipped with AFK for a model and kind of task that no leaderboard covers. It is always marked estimate, never measured."},

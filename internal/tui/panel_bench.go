@@ -16,9 +16,10 @@ const (
 	benchBoard = iota
 	benchSources
 	benchWhy
+	benchMine
 )
 
-var benchViews = []string{"Leaderboard", "Sources", "Why AFK picks"}
+var benchViews = []string{"Leaderboard", "Sources", "Why AFK picks", "Your runs"}
 
 // BenchSource is one place scores come from.
 type BenchSource struct {
@@ -142,6 +143,8 @@ func (p *Panel) benchLines(w int) ([]line, line) {
 		body, hint = p.benchSourceLines(w)
 	case benchWhy:
 		body, hint = p.benchWhyLines(w)
+	case benchMine:
+		body, hint = p.benchMineLines(w)
 	default:
 		body, hint = p.benchBoardLines(w)
 	}
@@ -481,6 +484,85 @@ func (p *Panel) benchWhyLines(w int) ([]line, line) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, line{sg(t.Key, "←→"), sg(t.Dim, " task  ")}
+}
+
+// benchMineLines is the Your runs view: what your own run records say
+// about each CLI and model on this kind of task, and every signal of the
+// selected row.
+func (p *Panel) benchMineLines(w int) ([]line, line) {
+	t := p.theme
+	v := p.data.bench
+	cur := benchTasks[p.taskIdx%len(benchTasks)]
+	out := []line{p.benchTaskLine(), nil}
+	hint := line{sg(t.Key, "←→"), sg(t.Dim, " task  ")}
+	if len(v.Mine) == 0 {
+		out = append(out, line{sg(t.Dim, "   no runs of "+cur+" in your run records yet")})
+		for _, l := range wrap("Run a few tasks, rate them after (1 solved, 2 partly, 3 wrong pick), or race two CLIs with afk race. afk bench mine shows every kind of task at once.", max(w-4, 20)) {
+			out = append(out, line{sg(t.Dim, "   "+l)})
+		}
+		return out, hint
+	}
+	heads := []string{}
+	for _, s := range v.Mine[0].Signals {
+		heads = append(heads, s.Head)
+	}
+	cw := 14
+	head := "   " + col("route", 30) + col("runs", 6)
+	shown := 2
+	if w >= 110 {
+		shown = 4
+	}
+	for i := 0; i < shown && i < len(heads); i++ {
+		head += col(heads[i], cw)
+	}
+	out = append(out, line{sg(t.Dim, head+"score")})
+	for i, r := range v.Mine {
+		row := line{sg(t.Plain, "   "), t.logo(engine.Route{Harness: r.Harness}), sg(t.Plain, " "+col(r.Model, 27)), sg(t.Plain, col(itoaN(r.Runs), 6))}
+		for j := 0; j < shown && j < len(r.Signals); j++ {
+			st := t.Plain
+			if r.Signals[j].Cell == "too few runs" || r.Signals[j].Cell == "—" {
+				st = t.Dim
+			}
+			row = append(row, sg(st, col(r.Signals[j].Cell, cw)))
+		}
+		est := t.Bold
+		if r.Effect == "off" || r.Effect == "0" {
+			est = t.Dim
+		}
+		row = append(row, sg(est, r.Effect))
+		out = append(out, p.selRow(row, i, w))
+	}
+	r := v.Mine[min(p.sel[TabBench], len(v.Mine)-1)]
+	bx := boxW(w)
+	var body []line
+	for _, s := range r.Signals {
+		pts := sg(t.Dim, "  needs "+itoaN(s.Min)+" runs to count")
+		switch {
+		case !v.Learn:
+			pts = sg(t.Dim, "  route.learn is off")
+		case s.Counted:
+			st := t.OK
+			if s.Points < 0 {
+				st = t.Warn
+			}
+			pts = sg(st, fmt.Sprintf("  %+.1f", s.Points))
+		}
+		body = append(body, line{sg(t.Dim, col(s.Head, 17)), sg(t.Plain, col(s.Cell, 14)), pts})
+		for _, l := range wrap(s.Label, bx-24) {
+			body = append(body, line{sg(t.Dim, strings.Repeat(" ", 17)+l)})
+		}
+	}
+	body = append(body, line{sg(t.Border, strings.Repeat("─", min(bx-6, 60)))},
+		line{sg(t.Dim, col("score", 17)), sg(t.Bold, r.Effect), sg(t.Dim, "  added to the benchmark score for "+cur)})
+	out = append(out, nil, t.top(r.Harness+" · "+r.Model+" on your "+cur+" runs", bx, t.Border))
+	for _, l := range body {
+		out = append(out, t.boxLine(bx, t.Border, l))
+	}
+	out = append(out, t.bottom(bx, t.Border), nil)
+	for _, l := range wrap("Counted from your run records of the last 180 days, the same ones routing reads. A share needs 5 runs; fewer say too few runs. Ratings count the most. route.learn (Config) turns all of these off.", max(w-2, 20)) {
+		out = append(out, line{sg(t.Dim, " "+l)})
+	}
+	return out, hint
 }
 
 func trimFloat(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }

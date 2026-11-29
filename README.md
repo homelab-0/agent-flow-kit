@@ -176,6 +176,7 @@ afk race [--check cmd] prompt           the task on two vendors at once; keep on
 afk config get|set|edit|path|migrate    your settings
 afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
+afk bench mine [--json]                 how each CLI and model did on your own runs
 afk update [--check] [-y]               update afk itself
 afk version
 ```
@@ -309,7 +310,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] The rest of real sessions: approvals answered in AFK
 - [x] Races: `afk race` gives a task to two vendors at once, each in its own worktree, with an optional check command, and you keep one side or neither
 - [x] Second opinion: `/second` has a CLI from another vendor review the last answer and its changes, read-only
-- [ ] Your own leaderboard, a monthly plan report
+- [x] Your own leaderboard: `afk bench mine` and the Your runs view, from your ratings, races, checks, exit status and route-card picks
+- [ ] A monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report
 

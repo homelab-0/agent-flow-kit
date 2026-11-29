@@ -131,6 +131,29 @@ type BenchView struct {
 	Routes   []engine.Route // the best route on each CLI, for "Effective today"
 	Problems string
 	Sources  []BenchSource
+	// Mine is what your own run records say about each CLI and model on
+	// this kind of task (the Your runs view); Learn is route.learn.
+	Mine  []MineRow
+	Learn bool
+}
+
+// MineRow is one CLI and model on your own runs of one kind of task.
+type MineRow struct {
+	Harness, Model string
+	Runs           int
+	// Effect is what the signals add to the route's score ("+2.3", "0"
+	// when none has enough runs, "off" with route.learn off).
+	Effect  string
+	Signals []MineSignal
+}
+
+// MineSignal is one signal as a cell: its column, the cell ("72% of 9",
+// "too few runs" or "—"), what was counted, and its points.
+type MineSignal struct {
+	Head, Cell, Label string
+	Counted           bool
+	Points            float64
+	Min               int
 }
 
 // BenchRow is one model.
@@ -829,6 +852,8 @@ func (p *Panel) rowsOf(t Tab) int {
 				return len(v.Sources)
 			case benchWhy:
 				return len(v.Routes)
+			case benchMine:
+				return len(v.Mine)
 			}
 			return len(v.Rows)
 		}
