@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -30,6 +31,10 @@ type request struct {
 	// Ignored are the fields the caller sent that a CLI run can't honour,
 	// reported back in the X-AFK-Ignored header.
 	Ignored []string
+	// Tools are the caller's own tools, offered to the model; OneCall
+	// says the caller takes at most one call per answer.
+	Tools   []Tool
+	OneCall bool
 }
 
 // badRequest is a request AFK can't run, with the field at fault.
@@ -49,8 +54,8 @@ func bad(param, format string, a ...any) error {
 var (
 	openAIIgnored = []string{"temperature", "top_p", "max_tokens", "max_completion_tokens", "stop", "seed",
 		"presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs", "response_format",
-		"tools", "functions", "parallel_tool_calls", "user", "metadata", "store", "service_tier", "modalities", "prediction"}
-	anthropicIgnored = []string{"temperature", "top_p", "top_k", "max_tokens", "stop_sequences", "tools", "metadata",
+		"user", "metadata", "store", "service_tier", "modalities", "prediction"}
+	anthropicIgnored = []string{"temperature", "top_p", "top_k", "max_tokens", "stop_sequences", "metadata",
 		"service_tier", "thinking"}
 )
 
@@ -78,10 +83,24 @@ func parseOpenAI(body []byte) (*request, error) {
 		StreamOptions *struct {
 			IncludeUsage bool `json:"include_usage"`
 		} `json:"stream_options"`
-		N               *int            `json:"n"`
-		ToolChoice      json.RawMessage `json:"tool_choice"`
-		FunctionCall    json.RawMessage `json:"function_call"`
-		ReasoningEffort string          `json:"reasoning_effort"`
+		N     *int `json:"n"`
+		Tools []struct {
+			Type     string `json:"type"`
+			Function struct {
+				Name        string          `json:"name"`
+				Description string          `json:"description"`
+				Parameters  json.RawMessage `json:"parameters"`
+			} `json:"function"`
+		} `json:"tools"`
+		Functions []struct {
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			Parameters  json.RawMessage `json:"parameters"`
+		} `json:"functions"`
+		ToolChoice        json.RawMessage `json:"tool_choice"`
+		FunctionCall      json.RawMessage `json:"function_call"`
+		ParallelToolCalls *bool           `json:"parallel_tool_calls"`
+		ReasoningEffort   string          `json:"reasoning_effort"`
 	}
 	if err := json.Unmarshal(body, &in); err != nil {
 		return nil, bad("", "the request doesn't have the shape of a chat completion: %v", err)
@@ -89,16 +108,36 @@ func parseOpenAI(body []byte) (*request, error) {
 	if in.N != nil && *in.N != 1 {
 		return nil, bad("n", "AFK gives one answer per request (n must be 1)")
 	}
-	// The caller's own tools can't be handed to a CLI. Left to choose, the
-	// model simply answers in text; told it must call one, it can't.
-	if forcesTool(in.ToolChoice) || forcesTool(in.FunctionCall) {
-		return nil, bad("tool_choice", "AFK can't make the model call your tools: a call is answered by an agent CLI, which has only its own. Send the request without a forced tool_choice")
+	// The caller's tools are offered to the model, which calls one or
+	// answers as it sees fit. A CLI has no way to be made to call one.
+	if forcesTool(in.ToolChoice) {
+		return nil, bad("tool_choice", errForced)
+	}
+	if forcesTool(in.FunctionCall) {
+		return nil, bad("function_call", errForced)
 	}
 	if len(in.Messages) == 0 {
 		return nil, bad("messages", "messages is empty")
 	}
 	req := &request{Model: in.Model, Stream: in.Stream, Effort: effort(in.ReasoningEffort), Ignored: ignored(raw, openAIIgnored)}
 	req.IncludeUsage = in.StreamOptions != nil && in.StreamOptions.IncludeUsage
+	req.OneCall = in.ParallelToolCalls != nil && !*in.ParallelToolCalls
+	for i, t := range in.Tools {
+		param := fmt.Sprintf("tools[%d]", i)
+		if t.Type != "function" {
+			return nil, bad(param+".type", "AFK offers function tools only, not %q", t.Type)
+		}
+		req.Tools = append(req.Tools, Tool{Name: t.Function.Name, Description: t.Function.Description, Schema: t.Function.Parameters})
+	}
+	for _, f := range in.Functions {
+		req.Tools = append(req.Tools, Tool{Name: f.Name, Description: f.Description, Schema: f.Parameters})
+	}
+	if offersNone(in.ToolChoice) || offersNone(in.FunctionCall) {
+		req.Tools = nil
+	}
+	if err := checkTools(req.Tools, "tools"); err != nil {
+		return nil, err
+	}
 	for i, m := range in.Messages {
 		t, err := m.turn(i)
 		if err != nil {
@@ -107,6 +146,46 @@ func parseOpenAI(body []byte) (*request, error) {
 		req.Turns = append(req.Turns, t)
 	}
 	return req, nil
+}
+
+const errForced = "AFK offers your tools to the model, which calls one or answers as it sees fit: an agent CLI can't be made to call one. Send tool_choice auto, or leave it out"
+
+// toolName is the names a tool may have: what both APIs take.
+var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// checkTools refuses a tool AFK can't offer: one with no usable name, a
+// name given twice, or a schema that isn't an object.
+func checkTools(tools []Tool, param string) error {
+	seen := map[string]bool{}
+	for i, t := range tools {
+		p := fmt.Sprintf("%s[%d]", param, i)
+		if !toolName.MatchString(t.Name) {
+			return bad(p+".name", "%q is not a tool name: use 1 to 64 letters, digits, _ or -", t.Name)
+		}
+		if seen[t.Name] {
+			return bad(p+".name", "the tool %q is given twice", t.Name)
+		}
+		seen[t.Name] = true
+		if s := strings.TrimSpace(string(t.Schema)); s != "" && s != "null" {
+			var obj map[string]any
+			if json.Unmarshal(t.Schema, &obj) != nil {
+				return bad(p, "the tool %q has a schema that is not a JSON object", t.Name)
+			}
+		}
+	}
+	return nil
+}
+
+// offersNone reports whether a tool_choice turns the tools off.
+func offersNone(v json.RawMessage) bool {
+	s := strings.TrimSpace(string(v))
+	if s == `"none"` {
+		return true
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(v, &obj) == nil && obj.Type == "none"
 }
 
 // forcesTool reports whether a tool_choice demands a tool call: anything
@@ -146,6 +225,7 @@ type oaMessage struct {
 	Name       string          `json:"name"`
 	ToolCallID string          `json:"tool_call_id"`
 	ToolCalls  []struct {
+		ID       string `json:"id"`
 		Function struct {
 			Name      string `json:"name"`
 			Arguments string `json:"arguments"`
@@ -175,9 +255,13 @@ func (m oaMessage) turn(i int) (turn, error) {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "(called the tool %s with %s)", c.Function.Name, c.Function.Arguments)
+		fmt.Fprintf(&b, "(called the tool %s with %s%s)", c.Function.Name, c.Function.Arguments, callID(c.ID))
 	}
-	return turn{role: role, text: b.String()}, nil
+	text = b.String()
+	if role == "tool" && m.ToolCallID != "" {
+		text = "(result of call " + m.ToolCallID + ") " + text
+	}
+	return turn{role: role, text: text}, nil
 }
 
 // contentText reads a message's content: a string, or a list of parts.
@@ -196,12 +280,15 @@ func contentText(raw json.RawMessage, param string) (string, error) {
 		return out, nil
 	}
 	var parts []struct {
-		Type    string          `json:"type"`
-		Text    string          `json:"text"`
-		Refusal string          `json:"refusal"`
-		Name    string          `json:"name"`
-		Input   json.RawMessage `json:"input"`
-		Content json.RawMessage `json:"content"`
+		Type      string          `json:"type"`
+		Text      string          `json:"text"`
+		Refusal   string          `json:"refusal"`
+		Name      string          `json:"name"`
+		ID        string          `json:"id"`
+		ToolUseID string          `json:"tool_use_id"`
+		IsError   bool            `json:"is_error"`
+		Input     json.RawMessage `json:"input"`
+		Content   json.RawMessage `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
 		return "", bad(param, "the content is neither a string nor a list of parts")
@@ -216,18 +303,34 @@ func contentText(raw json.RawMessage, param string) (string, error) {
 		case "thinking", "redacted_thinking":
 			// The model's earlier reasoning is not part of what was said.
 		case "tool_use":
-			out = append(out, fmt.Sprintf("(called the tool %s with %s)", p.Name, string(p.Input)))
+			out = append(out, fmt.Sprintf("(called the tool %s with %s%s)", p.Name, string(p.Input), callID(p.ID)))
 		case "tool_result":
 			inner, err := contentText(p.Content, fmt.Sprintf("%s[%d].content", param, j))
 			if err != nil {
 				return "", err
 			}
-			out = append(out, "(tool result) "+inner)
+			head := "(tool result"
+			if p.ToolUseID != "" {
+				head += " of call " + p.ToolUseID
+			}
+			if p.IsError {
+				head += ", an error"
+			}
+			out = append(out, head+") "+inner)
 		default:
 			return "", bad(fmt.Sprintf("%s[%d].type", param, j), "AFK takes text only: a %q part can't be passed to an agent CLI", p.Type)
 		}
 	}
 	return strings.Join(out, "\n"), nil
+}
+
+// callID names a call in the conversation, so its result can be matched
+// to it.
+func callID(id string) string {
+	if id == "" {
+		return ""
+	}
+	return ", call " + id
 }
 
 // parseAnthropic reads a /v1/messages body.
@@ -243,7 +346,13 @@ func parseAnthropic(body []byte) (*request, error) {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
-		Stream       bool            `json:"stream"`
+		Stream bool `json:"stream"`
+		Tools  []struct {
+			Type        string          `json:"type"`
+			Name        string          `json:"name"`
+			Description string          `json:"description"`
+			InputSchema json.RawMessage `json:"input_schema"`
+		} `json:"tools"`
 		ToolChoice   json.RawMessage `json:"tool_choice"`
 		OutputConfig *struct {
 			Effort string `json:"effort"`
@@ -253,12 +362,31 @@ func parseAnthropic(body []byte) (*request, error) {
 		return nil, bad("", "the request doesn't have the shape of a messages request: %v", err)
 	}
 	if forcesTool(in.ToolChoice) {
-		return nil, bad("tool_choice", "AFK can't make the model call your tools: a call is answered by an agent CLI, which has only its own. Send the request without a forced tool_choice")
+		return nil, bad("tool_choice", errForced)
 	}
 	if len(in.Messages) == 0 {
 		return nil, bad("messages", "messages is empty")
 	}
 	req := &request{Model: in.Model, Stream: in.Stream, Ignored: ignored(raw, anthropicIgnored)}
+	for i, t := range in.Tools {
+		if t.Type != "" && t.Type != "custom" {
+			// A server tool (web search, code execution...) runs at
+			// Anthropic; a CLI has nothing to run it with.
+			return nil, bad(fmt.Sprintf("tools[%d].type", i), "AFK offers your own tools only; %q is a tool Anthropic's API runs, which an agent CLI can't", t.Type)
+		}
+		req.Tools = append(req.Tools, Tool{Name: t.Name, Description: t.Description, Schema: t.InputSchema})
+	}
+	var choice struct {
+		DisableParallel bool `json:"disable_parallel_tool_use"`
+	}
+	_ = json.Unmarshal(in.ToolChoice, &choice)
+	req.OneCall = choice.DisableParallel
+	if offersNone(in.ToolChoice) {
+		req.Tools = nil
+	}
+	if err := checkTools(req.Tools, "tools"); err != nil {
+		return nil, err
+	}
 	if in.OutputConfig != nil {
 		req.Effort = effort(in.OutputConfig.Effort)
 	}

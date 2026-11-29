@@ -388,7 +388,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	if req.Continue != nil {
 		sess = req.Continue.Session
 	}
-	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess)
+	plan, err := c.launchPlan(ctx, r, "print", mode, pass, req.Prompt, sess, req.Flags.Tools)
 	if err != nil {
 		reason := err.Error()
 		var pe *engine.PlanError

@@ -54,6 +54,10 @@ type Server struct {
 	// Drain is how long Run waits, once it has cancelled the calls still
 	// running, for them to finish (0: three minutes).
 	Drain time.Duration
+	// NoGrace cancels the calls still running as soon as stdin closes,
+	// rather than giving them a few seconds to answer: for calls that
+	// never answer, which the client is gone for.
+	NoGrace bool
 
 	out    sync.Mutex
 	w      io.Writer
@@ -223,10 +227,14 @@ loop:
 	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
+	grace := 5 * time.Second
+	if s.NoGrace {
+		grace = 0
+	}
 	select {
 	case <-done:
 	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(grace):
 	}
 	cancel()
 	// A cancelled run still stops its CLI and puts its worktree away,

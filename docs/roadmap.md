@@ -178,6 +178,8 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 
 **Done when.** An OpenAI client and an Anthropic client can each run a two-step tool call through Claude Code and Codex in tests with recorded output; a CLI without a `completion` block returns 400 for a tool request; the conformance checks in `afk keys test` cover all of it.
 
+**Shipped so far.** Tool calling, through Claude Code: the caller's tools are offered through `afk mcp tools`, a call comes back as OpenAI `tool_calls` or Anthropic `tool_use`, whole or streamed, and a CLI without a `completion` block gets 400. See [Tool calling](guides/serve.md#tool-calling). Not yet: a `completion` block for Codex, JSON answers, `/v1/responses`, and the conformance checks in `afk keys test`.
+
 ## Background runs
 
 **What you see.** Send a task to the background and keep working. A list shows what is running, what is done and what needs you.

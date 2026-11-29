@@ -36,6 +36,15 @@ format = "claude-events"
 # waiting on afk serve needs the refusal sooner, to try somewhere else.
 env = { CLAUDE_CODE_MAX_RETRIES = "2" }
 
+# afk serve's tool calls: the built-in tools off, only the MCP server AFK
+# starts for the call (named afk-tools), its tools allowed without asking,
+# and no settings files, skills or commands. Flags read from 2.1.332
+# --help; --allowedTools mcp__afk-tools allows every tool of that server.
+[completion]
+flags = ["--permission-mode", "default", "--tools", "", "--strict-mcp-config", "--mcp-config", "{mcp_config}", "--allowedTools", "mcp__afk-tools", "--disable-slash-commands", "--setting-sources", ""]
+format = "claude-json"
+checked = "2.1.332 --help"
+
 [modes]
 verified = "2.1.332"
 # answer: no built-in tools (no file reads, shell or web fetch), no MCP

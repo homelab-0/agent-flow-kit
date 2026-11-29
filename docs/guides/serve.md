@@ -11,7 +11,7 @@ So a gateway can treat AFK as one smart provider, or take each of your subscript
 
 ## What this is for, and what it can't do
 
-An agent CLI does one thing: it takes a prompt and writes back text. So a subscription reached through AFK can answer chat-style calls and nothing else. That covers a gateway's chat models, summarising, classifying, extraction, review, and agents that send a conversation and read the reply.
+An agent CLI does one thing: it takes a prompt and writes back text. So a subscription reached through AFK can answer chat-style calls, and, through Claude Code, call the tools a request offers ([Tool calling](#tool-calling)). That covers a gateway's chat models, summarising, classifying, extraction, review, and agents that send a conversation and read the reply or run the tools the model asks for.
 
 It does not cover:
 
@@ -91,7 +91,7 @@ A gateway sends a list of chat messages. An agent CLI takes one prompt. AFK's tr
 Some things a chat API offers have no equivalent in a CLI run, and AFK is explicit about each:
 
 - **Text only.** A message with an image, audio or a file is refused with 400. It is not dropped and answered as if it had been seen.
-- **Your tools are not passed on.** The CLI is an agent with tools of its own. A request that lists `tools` is answered in plain text; one that forces a tool call (`tool_choice` other than `auto` or `none`) is refused with 400.
+- **Your tools are offered to the model** (see [Tool calling](#tool-calling)). One that forces a tool call (`tool_choice` other than `auto` or `none`) is refused with 400: a CLI can't be made to call one.
 - **Sampling settings are ignored**: `temperature`, `top_p`, `max_tokens`, `stop` and the like. The response's `X-AFK-Ignored` header names the ones the request carried.
 - **Token usage is the CLI's own count or nothing.** Claude Code and Codex report tokens, and AFK passes them on (the CLI's own figure, its system prompt included; Claude Code's leaves out what its subagents spent). For a CLI that reports none, an OpenAI response has no `usage`; an Anthropic response, where the field is required, carries zeros and the header `X-AFK-Usage: not-reported`. AFK never estimates.
 - **A prompt is at most 120 KiB.** It reaches the CLI as one command argument, and that is what the operating system allows. A longer conversation gets 413.
@@ -113,6 +113,26 @@ The stream opens with the first text or the first keep-alive, not before. A call
 If a run fails after part of its answer was already streamed, the stream ends with an error event. AFK does not fail over at that point, because the caller has already read text from the first route.
 
 Every response says which CLI and model answered: the `X-AFK-Route` and `X-AFK-Run` headers, and an `afk` object beside the standard fields (`{"harness": "claude", "model": "sonnet", "run": "r-1c04"}`).
+
+### Tool calling
+
+A request that lists `tools` has them offered to the model, the way a model API would. The model answers in text, or calls one or more of them, and a call comes back in the caller's own format: `tool_calls` with `finish_reason: "tool_calls"` (OpenAI), or `tool_use` blocks with `stop_reason: "tool_use"` (Anthropic), streamed or whole. Any words the model said before the call come with it. The caller runs the tool and sends the result in its next request, with the conversation so far, as it would to any model.
+
+How it works, for each request with tools:
+
+1. AFK writes the tools to a new temporary folder, with an MCP config that starts `afk mcp tools`: a small MCP server that offers only those tools.
+2. The CLI runs in a new empty folder, with its own tools, MCP servers, skills and settings switched off, and that one server allowed. It can answer or call your tools, and nothing else. A key with a folder runs this way too, since the CLI must not use its own tools in place of yours.
+3. When the model calls a tool, the server writes the call down and holds it. AFK waits a moment for any calls the model makes at the same time, stops the CLI, and answers with the calls. The run's record says it was stopped.
+4. The next request carries the result in the conversation, with the call's id, and starts a new run, as every call does.
+
+The model sees each tool as the CLI names MCP tools (`mcp__afk-tools__lookup` in Claude Code), and the call comes back to you under your own name.
+
+Which CLIs take tools is in each CLI's manifest (its [`completion` block](../reference/harness-manifests.md#fields)). Today that is Claude Code. A router key with a tool request routes only to those CLIs; a harness key for another CLI gets 400, as does a request that reaches none.
+
+- `tool_choice: "none"` (or Anthropic's `{"type": "none"}`) sends the request without its tools.
+- `parallel_tool_calls: false` (or Anthropic's `disable_parallel_tool_use`) returns only the first call when the model made several.
+- OpenAI's older `functions` field works too.
+- Only your own function tools: a `custom` OpenAI tool or one of Anthropic's server tools (web search, code execution) gets 400, since a CLI has nothing to run it with. A tool name is 1 to 64 letters, digits, `_` or `-`.
 
 ## What a call may do
 
@@ -248,7 +268,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 
 | Status | When |
 |---|---|
-| 400 | the request can't be run: no text, an image, a forced tool call, an unknown role |
+| 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role |
 | 401 | no key, or one that is revoked, rotated or mistyped |
 | 403 | the call needs a CLI's own sign-in and `serve.plan_runs` is off; a key with no folder names a CLI that can't run with its tools off; a harness key makes an embeddings call |
 | 404 | a model the key can't ask for, or one the CLI refused |
@@ -263,7 +283,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 - The OpenAI Responses API (`/v1/responses`).
 - Passing an embeddings call on to a gateway. Local engines take them (see [Embeddings](#embeddings)), and a subscription never can.
 - Strict JSON output.
-- Passing the caller's tools through to the model.
+- Tool calling through Codex and the other CLIs (Claude Code takes tools today).
 - Prompts above 120 KiB.
 - TLS in `afk serve` itself (`serve.tls` is reserved).
 - A key that reaches one provider across several CLIs.

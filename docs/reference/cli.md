@@ -277,6 +277,8 @@ See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `impo
 
 `afk mcp serve` is an MCP server on stdin and stdout, for a CLI to start: `claude mcp add afk -- afk mcp serve`. Its tools are `route`, `run`, `usage` and `second_opinion`. `--mode` (`read-only` by default, or `answer`, `edits`, `auto`, `yolo`), `--dir` (default: the folder it starts in), `--from <cli>` and `--per-minute`, `--per-day`, `--concurrent` set what its runs may do. See [AFK inside your CLI](../guides/mcp-serve.md).
 
+`afk mcp tools --spec <file> --calls <file>` is the MCP server [`afk serve`](../guides/serve.md#tool-calling) starts for a call with tools. It offers the tools in the spec, writes each call the model makes to the calls file and never answers it. It isn't for running by hand.
+
 ## `afk acp`
 
 `afk acp` is an Agent Client Protocol agent on stdin and stdout, for an editor to start. Each prompt is routed and run on the CLI AFK picks, in the session's folder; a follow-up carries on the conversation. `--mode` (`edits` by default, or `read-only`, `auto`, `yolo`) is the mode sessions start in and the most they can be moved to, and `--per-minute`, `--per-day`, `--concurrent` limit its turns. See [AFK in your editor](../guides/acp.md).
