@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.6.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.5.0...v0.6.0) (2026-11-29)
+
+
+### Features
+
+* /switch moves a conversation to another CLI with a handoff note ([#238](https://github.com/homelab-0/agent-flow-kit/issues/238)) ([08933f5](https://github.com/homelab-0/agent-flow-kit/commit/08933f5663ef3b6ce7cf69ce77fdcd32227cd3d9))
+* a CLI that runs on an API key is a pay-per-token route ([#232](https://github.com/homelab-0/agent-flow-kit/issues/232)) ([076e508](https://github.com/homelab-0/agent-flow-kit/commit/076e508bcf247025cb10876c2e9b94c11d75b2d7))
+* a spent plan's extra usage is a last-resort route ([#236](https://github.com/homelab-0/agent-flow-kit/issues/236)) ([c958f41](https://github.com/homelab-0/agent-flow-kit/commit/c958f41a7ad98c92ab7adbe10afab0ec512c3660))
+* afk harness add installs a CLI the way its vendor says to ([#233](https://github.com/homelab-0/agent-flow-kit/issues/233)) ([a79225b](https://github.com/homelab-0/agent-flow-kit/commit/a79225bc1822fc028e324be0e6a152bfa7abb10d))
+* conversations in AFK, with follow-ups on the same CLI session ([#230](https://github.com/homelab-0/agent-flow-kit/issues/230)) ([4136db3](https://github.com/homelab-0/agent-flow-kit/commit/4136db35ad4de85b913de105c4d320b1a54b1220))
+* install script, and afk update for it ([#226](https://github.com/homelab-0/agent-flow-kit/issues/226)) ([df731b5](https://github.com/homelab-0/agent-flow-kit/commit/df731b575243707e77fd99440d314249b7e6834a))
+* limit alerts and a status line for your plans ([#222](https://github.com/homelab-0/agent-flow-kit/issues/222)) ([8b55537](https://github.com/homelab-0/agent-flow-kit/commit/8b5553729244a5f61824d1d2b5142f3cf48cb354))
+* one set of project instructions ([#225](https://github.com/homelab-0/agent-flow-kit/issues/225)) ([84c8906](https://github.com/homelab-0/agent-flow-kit/commit/84c8906bb4c49ff444e3784752fc72ebc3b98807))
+* route rules ([#224](https://github.com/homelab-0/agent-flow-kit/issues/224)) ([00a6feb](https://github.com/homelab-0/agent-flow-kit/commit/00a6feb642aca8f18c98f08d869853ad9daec02e))
+* **serve:** embeddings, passed on to a local engine ([#235](https://github.com/homelab-0/agent-flow-kit/issues/235)) ([9bfa11b](https://github.com/homelab-0/agent-flow-kit/commit/9bfa11be0985be40dad82f3c71eac5ec8079adbb))
+
+
+### Fixes
+
+* **alerts:** no guessed windows, stale figures or lost alerts ([#229](https://github.com/homelab-0/agent-flow-kit/issues/229)) ([42c5e1f](https://github.com/homelab-0/agent-flow-kit/commit/42c5e1f68dcb8fa8641bd96c0abef050133ad9a7))
+* **instructions:** keep writes inside the project and never lose an edit ([#228](https://github.com/homelab-0/agent-flow-kit/issues/228)) ([03fbbad](https://github.com/homelab-0/agent-flow-kit/commit/03fbbad3b201f1949b132761fa69ba8d6cd7201f))
+* route rules hold for pins, symlinks, subfolders and --repo ([#227](https://github.com/homelab-0/agent-flow-kit/issues/227)) ([6db7b75](https://github.com/homelab-0/agent-flow-kit/commit/6db7b75d0c905a3a746f4f948170798881cab854))
+* **serve:** calls with no folder can't read your files ([#234](https://github.com/homelab-0/agent-flow-kit/issues/234)) ([7498b48](https://github.com/homelab-0/agent-flow-kit/commit/7498b485db614bddb8fbc0b1eadb2fa6dea99146))
+* **tui:** the copilot row shows the GitHub Copilot mark ([#231](https://github.com/homelab-0/agent-flow-kit/issues/231)) ([0340d64](https://github.com/homelab-0/agent-flow-kit/commit/0340d64c87e012c26deb8fc5211d9b8877e73ca8))
+
 ## [0.5.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.4.0...v0.5.0) (2026-11-28)
 
 
