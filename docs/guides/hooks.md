@@ -20,9 +20,9 @@ You can add, change and remove hooks in the **Config** tab, under Hooks. The add
 |---|---|
 | `route.chosen` | AFK has the route a prompt will run on: the card's pick, a follow-up's CLI, or the route `afk -p` chose |
 | `run.start` | a CLI starts. A run that fails over to another route starts again, so this can fire more than once for one prompt |
-| `run.end` | a run ended, however it ended: `outcome` is `ok`, `failed` or `stopped` |
+| `run.end` | a run ended, however it ended: `outcome` is `ok`, `failed` or `stopped`. A route that couldn't be started ends this way too, as `failed` |
 | `run.failed` | a run failed, after any failover. It fires with `run.end`, not in place of it |
-| `needs.you` | AFK stopped and is waiting on you: a run you started in AFK or with `afk -p` failed with no route left to try, or AFK couldn't pick a route for the prompt at all. Served calls, race sides and second opinions don't raise it |
+| `needs.you` | AFK stopped and is waiting on you: a run you started in AFK or with `afk -p` failed with no route left to try, or AFK couldn't pick a route for the prompt at all. Served calls, race sides, second opinions and `/switch`'s summary don't raise it, and neither do a mistyped command or a Ctrl+C |
 | `limit.alert` | a [limit alert](pools.md#limit-alerts) went off. Each alert reaches the hooks once, whether the TUI, a status bar or `afk pools check` saw it first |
 | `conversation.switch` | `/switch` moved the conversation to another CLI |
 
@@ -40,17 +40,18 @@ The event is one line of JSON on the hook's stdin, schema `afk-hook-event/1`. On
  "tried":["claude/claude-opus-4-5"]}
 ```
 
-A failed run adds `error` (at most 600 bytes). A `limit.alert` has `alert` (`id`, `pool`, `kind`, `window`, `level`, `threshold`, `resets_at`), and a `conversation.switch` has `from` (`cli`, `model`) with `cli` the CLI it moved to. The prompt you typed is never in it.
+A failed run adds `error` (at most 600 bytes). A `limit.alert` has `alert` (`id`, `pool`, `kind`, `window`, `level`, `threshold`, `resets_at`), and a `conversation.switch` has `from` (`cli`, `model`) with `cli` the CLI it moved to. AFK never puts the prompt you typed in it. `text` and `error` can still quote what a CLI printed, and a failed run's error can include part of the model's answer, which may repeat your prompt or text from files the model read.
 
 An argument of `run` may hold placeholders, which AFK fills in from the event: `{event}` `{text}` `{cli}` `{model}` `{pool}` `{task}` `{mode}` `{where}` `{exit}` `{outcome}` `{duration}` `{dir}`. One the event has no value for becomes empty. `{text}` is the line AFK would show you, so `["notify-send", "AFK", "{text}"]` makes sense for every event. A value never spans lines.
 
 ## How a hook runs
 
 - `run` is an argument list. No shell runs it, so nothing in it is expanded: a pipe or `$VAR` is passed as it is. For a shell, say so: `["sh", "-c", "jq -r .text >> ~/afk-runs.log"]`.
+- Never put a placeholder inside a shell script. `["sh", "-c", "echo {text} >> log"]` hands the shell text a CLI or a model wrote, and it would run what is in it. Read the event from stdin, as above, or pass the value as an argument of its own: `["sh", "-c", "echo \"$1\" >> log", "sh", "{text}"]`.
 - The program, the first item, can't hold a placeholder: a value AFK got from a CLI never decides what runs.
-- It starts in your home folder with AFK's environment, in a process group of its own, so the Ctrl+C you press in AFK doesn't reach it.
-- It has 10 seconds. Then it is stopped, with what it started.
-- It never fails a run and never holds one up: AFK goes on while it runs. When AFK is about to exit, it waits for the hooks still running, up to their 10 seconds.
+- It starts in your home folder with AFK's environment (your API and gateway keys included, if AFK has them), in a process group of its own, so the Ctrl+C you press in AFK doesn't reach it.
+- It has 10 seconds. Then it is stopped, with what it started. Whatever it leaves running in the background is stopped when it ends, too; to start something that outlives the hook, use `setsid`.
+- It never fails a run and never holds one up: AFK goes on while it runs. When AFK is about to exit, it waits for the hooks still running, up to their 10 seconds. That includes `afk pools --line`, so a slow `limit.alert` hook holds a status bar's call that long, once per alert.
 - What it prints, and how it ended, goes to `~/.local/state/afk/hooks.log` (first 4 KB of output per run). The log moves to `hooks.log.1` past 1 MB.
 
 ## Trying a hook
@@ -59,4 +60,4 @@ An argument of `run` may hold placeholders, which AFK fills in from the event: `
 
 ## Only your own config
 
-Hooks live only in `config.toml`. A project's `.afk/config.json` can't add one, and AFK ignores it if it tries, so cloning a repository never gives it a way to run a command through AFK. A hook config.toml can't read (a wrong event, a placeholder AFK doesn't know, a placeholder in the program) is an error naming its line, like any other setting.
+Hooks live only in `config.toml`. A project's `.afk/config.json` can't add one, and AFK ignores it if it tries, so cloning a repository never gives it a way to run a command through AFK. A hook AFK can't run (an event it doesn't know, a placeholder it doesn't fill in, a placeholder in the program) is left out, with a warning naming its line; the rest of config.toml still loads, and `afk hooks remove` can take it out. The Config tab and `afk hooks add` refuse to write one.

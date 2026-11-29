@@ -169,6 +169,10 @@ type Runner struct {
 // for them before it exits.
 var running sync.WaitGroup
 
+// ExitWait is how long AFK waits at exit for the hooks still running:
+// past a hook's own Timeout and the second its output is given.
+const ExitWait = Timeout + 3*time.Second
+
 // Wait waits for the hooks still running, at most d.
 func Wait(d time.Duration) {
 	done := make(chan struct{})
@@ -261,50 +265,38 @@ func (r *Runner) run(argv []string, stdin []byte) ([]byte, error) {
 	if r.Start != nil {
 		return r.Start(ctx, argv, stdin)
 	}
+	// Output goes to a file, not a pipe: a child the hook leaves running
+	// would hold a pipe open, and the wait with it.
+	out, err := os.CreateTemp("", "afk-hook-*")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { out.Close(); os.Remove(out.Name()) }()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = bytes.NewReader(stdin)
-	var out capped
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Env = r.Env
 	if home, err := os.UserHomeDir(); err == nil {
 		cmd.Dir = home
 	}
 	detach(cmd)
 	cmd.WaitDelay = time.Second
-	err := cmd.Run()
-	if ctx.Err() == context.DeadlineExceeded {
-		err = fmt.Errorf("stopped after %s", timeout)
+	err = cmd.Start()
+	if err == nil {
+		err = cmd.Wait()
+		late := ctx.Err() == context.DeadlineExceeded
+		// What it left running in the background goes with it.
+		reap(cmd)
+		if late {
+			err = fmt.Errorf("stopped after %s", timeout)
+		}
 	}
-	return out.Bytes(), err
-}
-
-// capped keeps the first maxOutput bytes written to it.
-type capped struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-	cut bool
-}
-
-func (c *capped) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if room := maxOutput - c.buf.Len(); room > 0 {
-		c.buf.Write(p[:min(room, len(p))])
+	b := make([]byte, maxOutput+1)
+	n, _ := out.ReadAt(b, 0)
+	if n > maxOutput {
+		return append(b[:maxOutput], "\n[cut]"...), err
 	}
-	if c.buf.Len() >= maxOutput && len(p) > 0 {
-		c.cut = true
-	}
-	return len(p), nil
-}
-
-func (c *capped) Bytes() []byte {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	b := append([]byte(nil), c.buf.Bytes()...)
-	if c.cut {
-		b = append(b, "\n[cut]"...)
-	}
-	return b
+	return b[:n], err
 }
 
 var logMu sync.Mutex

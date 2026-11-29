@@ -4,6 +4,10 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/alerts"
+	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 )
 
 func TestHooksCommandWords(t *testing.T) {
@@ -12,6 +16,7 @@ func TestHooksCommandWords(t *testing.T) {
 		"hooks --json":                true,
 		"hooks test run.end":          true,
 		"hooks remove 2":              true,
+		"hooks remove everything":     false,
 		"hooks add run.end -- echo x": true,
 		"hooks are broken in my app":  false,
 		"hooks test everything":       false,
@@ -47,5 +52,32 @@ func TestHooksAddListRemove(t *testing.T) {
 	hooksCmd(nil, &out, &errb)
 	if !strings.Contains(out.String(), "No hooks") {
 		t.Fatalf("%q", out.String())
+	}
+}
+
+type alertHookLog struct{ evs []hooks.Event }
+
+func (l *alertHookLog) Fire(e hooks.Event) { l.evs = append(l.evs, e) }
+
+// A limit.alert hook gets each alert once, however often usage is read.
+func TestLimitAlertHooksFireOnce(t *testing.T) {
+	c := panelCore(t)
+	log := &alertHookLog{}
+	c.Hooks = log
+	st, err := c.LoadSettings("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	used := 91.0
+	rs := []alerts.Reading{{Pool: "anthropic-max", Name: "claude", Window: "5h", UsedPct: &used, Resets: now.Add(2 * time.Hour), Observed: now}}
+	res := alerts.Evaluate(rs, st.Alerts, now, time.Local)
+	if len(res.Active) == 0 {
+		t.Fatal("no alert to fire")
+	}
+	fireAlerts(c, st, res, now)
+	fireAlerts(c, st, res, now.Add(time.Minute))
+	if len(log.evs) != len(res.Active) || log.evs[0].Event != "limit.alert" || log.evs[0].Alert == nil || log.evs[0].Text == "" {
+		t.Fatalf("%d alerts, %+v", len(res.Active), log.evs)
 	}
 }

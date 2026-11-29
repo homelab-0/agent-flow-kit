@@ -484,11 +484,6 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	if len(c.Hooks) > MaxHooks {
 		bad("hook", "at most %d hooks", MaxHooks)
 	}
-	for i, h := range c.Hooks {
-		if msg := h.Problem(); msg != "" {
-			out = append(out, Problem{File: file, Line: hookLine(lines, i), Key: "hook", Msg: fmt.Sprintf("hook %d: %s", i+1, msg)})
-		}
-	}
 	oneOf("permissions.default", c.Permissions.Default, Modes)
 	for _, t := range sortedKeys(c.Permissions.Task) {
 		oneOf("permissions.task."+t, c.Permissions.Task[t], Modes)

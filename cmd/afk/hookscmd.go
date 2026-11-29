@@ -50,7 +50,8 @@ func isHooksCommand(argv []string) bool {
 	case "test":
 		return len(argv) == 3 && slices.Contains(config.HookEvents, argv[2])
 	case "remove":
-		return len(argv) == 3
+		n, err := strconv.Atoi(argv[len(argv)-1])
+		return len(argv) == 3 && err == nil && n > 0
 	case "add":
 		return len(argv) >= 5 && slices.Contains(config.HookEvents, argv[2]) && argv[3] == "--"
 	}

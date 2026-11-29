@@ -171,7 +171,8 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	}
 	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held)
 	if err != nil {
-		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) {
+		var usage *UsageError
+		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {
 			c.fire(s, hooks.Event{Event: "needs.you", Where: req.Where, Text: "AFK can't run the prompt: " + cutText(err.Error(), 300), Error: cutText(err.Error(), 600)})
 		}
 		return oneshot.Result{}, err
@@ -182,6 +183,10 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	}
 	fire := func(e hooks.Event) {
 		e.Where, e.Mode = req.Where, d.mode
+		if e.Pool == "" && e.CLI != "" {
+			// A pinned route (a follow-up's, say) keeps its pool empty.
+			e.Pool = d.st.r.PoolFor(e.CLI, e.Model)
+		}
 		c.fire(d.st.settings, e)
 	}
 	req.hooks = fire
@@ -280,19 +285,23 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	res := oneshot.Do(ctx, oneshot.Request{First: first, Pinned: pinned, Harnesses: d.list, Effort: req.Flags.Effort, FirstPool: firstPool, Mode: d.mode, Failover: d.st.settings.Failover}, deps)
 	res.Continued = req.Continue != nil && ran
 	res.Launched = ran
-	if ran {
-		last := res.Route
-		if !res.OK {
-			last = cur
-		}
-		fireEnd(fire, last, res, c.now().Sub(began), attended(req.Where))
+	// Every prompt that got a route ends with run.end, a route that
+	// couldn't be started too: hooks that saw route.chosen hear how it went.
+	last := res.Route
+	if !res.OK {
+		last = cur
 	}
+	if last.Harness == "" {
+		last = first
+	}
+	fireEnd(fire, last, res, c.now().Sub(began), attended(req.Where))
 	return res, nil
 }
 
-// attended says whether someone is there for a run of this kind: a run
-// in AFK or afk -p, not a served call, a race side or a second opinion.
-func attended(where string) bool { return where == "here" || where == "print" || where == "switch" }
+// attended says whether someone is waiting on a run of this kind: a run
+// in AFK or afk -p, not a served call, a race side, a second opinion or
+// /switch's summary (the switch goes on without one).
+func attended(where string) bool { return where == "here" || where == "print" }
 
 func routeText(r engine.Route) string {
 	if r.Model == "" {
@@ -331,7 +340,7 @@ func fireEnd(fire func(hooks.Event), r engine.Route, res oneshot.Result, took ti
 	fire(e)
 	if attended {
 		e.Event = "needs.you"
-		if res.NoOther || len(res.Tried) > 1 {
+		if res.NoOther {
 			e.Text += "; no other route could take it"
 		}
 		fire(e)

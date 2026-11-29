@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -78,4 +80,31 @@ func TestAMissingProgramIsLoggedNotFatal(t *testing.T) {
 	if !strings.Contains(string(log), "limit.alert afk-no-such-program-here") {
 		t.Errorf("log:\n%s", log)
 	}
+}
+
+func TestWhatAHookLeavesRunningIsStopped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	r := &Runner{Hooks: []config.Hook{{On: "run.end", Run: []string{"sh", "-c", `sleep 7777 & echo $! > "$1"; echo bye`, "sh", pidFile}}}}
+	start := time.Now()
+	res := r.Test(Event{Event: "run.end"})
+	if len(res) != 1 || res[0].Err != "" || strings.TrimSpace(res[0].Output) != "bye" || time.Since(start) > 3*time.Second {
+		t.Fatalf("%+v after %s", res, time.Since(start))
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if p, err := os.FindProcess(pid); err != nil || p.Signal(syscall.Signal(0)) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("the background child %d is still running", pid)
 }

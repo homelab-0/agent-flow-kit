@@ -190,7 +190,7 @@ A command of yours that AFK runs when something happens. See [hooks](../guides/h
 | Key | Type | Meaning |
 |---|---|---|
 | `on` | string | the event: `route.chosen`, `run.start`, `run.end`, `run.failed`, `needs.you`, `limit.alert` or `conversation.switch` |
-| `run` | list of strings | the program and its arguments, run without a shell. An argument may hold `{event}` `{text}` `{cli}` `{model}` `{pool}` `{task}` `{mode}` `{where}` `{exit}` `{outcome}` `{duration}` `{dir}`; the program can't. Any other `{name}` is an error |
+| `run` | list of strings | the program and its arguments, run without a shell. An argument may hold `{event}` `{text}` `{cli}` `{model}` `{pool}` `{task}` `{mode}` `{where}` `{exit}` `{outcome}` `{duration}` `{dir}`; the program can't. A hook with any other `{name}`, or an event AFK doesn't know, is ignored with a warning |
 
 ### `[instructions]`
 

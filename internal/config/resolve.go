@@ -508,7 +508,11 @@ func Resolve(e Env) (Settings, error) {
 	s.ServePlanRuns = c.Serve.PlanRuns != nil && *c.Serve.PlanRuns
 	s.ServeWorktrees = c.Serve.Worktrees == nil || *c.Serve.Worktrees
 	s.Alerts = c.Alerts.settings()
-	s.Hooks = c.Hooks
+	for _, h := range c.Hooks {
+		if h.Problem() == "" {
+			s.Hooks = append(s.Hooks, h)
+		}
+	}
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})
 	}

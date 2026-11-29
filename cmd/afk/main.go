@@ -39,7 +39,7 @@ import (
 func main() {
 	code := run(os.Args[1:])
 	// A hook still running gets the rest of its time before AFK exits.
-	hooks.Wait(hooks.Timeout)
+	hooks.Wait(hooks.ExitWait)
 	os.Exit(code)
 }
 
@@ -972,6 +972,7 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	if runErr != nil {
 		unreserve()
 		fmt.Fprintln(os.Stderr, "afk:", runErr)
+		fireOpenEnd(hc, chosen, launch.Result{ExitCode: 127})
 		return 127
 	}
 	after()

@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -89,10 +90,34 @@ func TestEditHooks(t *testing.T) {
 	}
 }
 
-func TestABadHookIsAnErrorWithItsLine(t *testing.T) {
-	_, err := Parse("config.toml", []byte("version = 1\n\n[[hook]]\non = \"run.end\"\nrun = [\"x\"]\n\n[[hook]]\non = \"bogus\"\nrun = [\"x\"]\n"))
-	if err == nil || !strings.Contains(err.Error(), "hook 2") || !strings.Contains(err.Error(), ":7") {
-		t.Fatalf("%v", err)
+func TestABadHookIsIgnoredWithAWarningAndCanBeRemoved(t *testing.T) {
+	paths := PathsFor(t.TempDir(), nil)
+	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	doc := "version = 1\n\n[[hook]]\non = \"run.end\"\nrun = [\"x\"]\n\n[[hook]]\non = \"from.the.future\"\nrun = [\"x\"]\n"
+	if err := os.WriteFile(paths.Config, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(paths.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, w := range f.Warnings {
+		if w.Line == 7 && strings.Contains(w.Msg, "hook 2") && strings.Contains(w.Msg, "ignored") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("%+v", f.Warnings)
+	}
+	s, err := Resolve(Env{Home: filepath.Dir(filepath.Dir(paths.Dir)), Getenv: func(string) string { return "" }})
+	if err == nil && len(s.Hooks) > 1 {
+		t.Fatalf("the bad hook is in effect: %+v", s.Hooks)
+	}
+	if ok, err := RemoveHook(paths, 2); !ok || err != nil {
+		t.Fatal(ok, err)
 	}
 }
 
