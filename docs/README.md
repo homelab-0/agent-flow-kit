@@ -23,6 +23,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Model gateways](guides/gateways.md): routing to a LiteLLM-style gateway without exposing a plan login
 - [Permission modes](guides/permissions.md): read-only, ask, edits, auto and yolo, per CLI, and `afk trust`
 - [One-shot answers (`-p`)](guides/print-mode.md): headless runs with failover
+- [Worktrees](guides/worktrees.md): runs nobody is watching edit a worktree of their own, and `afk runs apply` or `discard` decides what reaches your checkout
 - [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
 - [Run records and receipts](guides/runs.md): what is saved after each session
 - [Scripting AFK](guides/scripting.md): `--explain --json` and `--launch-plan` for scripts and front ends

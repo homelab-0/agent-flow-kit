@@ -372,6 +372,9 @@ func (p *Panel) runLines(w int) ([]line, line) {
 		}
 		body = append(body, t.field("changed", sg(t.Plain, strings.Join(parts, ", "))))
 	}
+	if r.Worktree != "" {
+		body = append(body, t.field("worktree", sg(t.Plain, r.Worktree), sg(t.Dim, "  changes wait here, out of your working copy")))
+	}
 	rate, rtst := runRating(t, r)
 	body = append(body, t.field("rating", sg(rtst, rate), sg(t.Dim, "  (/rate in the composer rates the last run)")))
 	out = append(out, nil, t.top(r.ID, bw, t.Border))
@@ -379,7 +382,21 @@ func (p *Panel) runLines(w int) ([]line, line) {
 		out = append(out, t.boxLine(bw, t.Border, l))
 	}
 	out = append(out, t.bottom(bw, t.Border))
+	if r.Worktree != "" {
+		return out, line{sg(t.Key, "d"), sg(t.Dim, " diff  "), sg(t.Key, "a"), sg(t.Dim, " apply  "), sg(t.Key, "x"), sg(t.Dim, " discard  ")}
+	}
 	return out, nil
+}
+
+// runWithWorktree is the selected run on the Usage tab's runs view, when
+// its changes wait in a worktree.
+func (p *Panel) runWithWorktree() (RunRow, bool) {
+	v := p.data.status
+	if v == nil || p.viewOf(TabRuns) != usageRuns || len(v.Runs) == 0 {
+		return RunRow{}, false
+	}
+	r := v.Runs[min(p.sel[TabRuns], len(v.Runs)-1)]
+	return r, r.Worktree != ""
 }
 
 func runResult(t Theme, r RunRow) (string, lipgloss.Style) {

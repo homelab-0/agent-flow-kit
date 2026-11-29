@@ -208,6 +208,9 @@ type RunRow struct {
 	// the repository; nil when not recorded.
 	PoolBefore, PoolAfter *int
 	Files, Commits        *int
+	// Worktree is the branch the run's changes wait on, when it ran in a
+	// worktree of its own and they haven't been applied or discarded.
+	Worktree string
 }
 
 // ConfigView is the Config tab: the effective settings and where they
@@ -729,6 +732,21 @@ func (p *Panel) key(k string) tea.Cmd {
 	case TabAPI:
 		return p.apiKey(k)
 	case TabRuns:
+		if r, ok := p.runWithWorktree(); ok {
+			switch k {
+			case "d":
+				return p.run("runs", "diff", r.ID)
+			case "a":
+				return p.run("runs", "apply", r.ID, "--discard")
+			case "x":
+				if armed == "run:"+r.ID {
+					return p.run("runs", "discard", r.ID)
+				}
+				p.cfgRemove = "run:" + r.ID
+				p.notice = "press x again to discard " + r.ID + "'s changes and remove " + r.Worktree
+				return nil
+			}
+		}
 		if k == "c" && p.anySetAside() {
 			src, ctx := p.src, p.ctx
 			return func() tea.Msg {

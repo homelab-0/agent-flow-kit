@@ -303,6 +303,9 @@ type Settings struct {
 	// call through an AFK key may run a CLI on its own sign-in.
 	ServeListen   string
 	ServePlanRuns bool
+	// ServeWorktrees is serve.worktrees: a served call that may edit
+	// works in a worktree of its own (default true).
+	ServeWorktrees bool
 	// Rules are the route rules in effect: config.toml's, then the
 	// project's. Each only narrows routing; a project can add rules but
 	// never loosen yours.
@@ -500,6 +503,7 @@ func Resolve(e Env) (Settings, error) {
 		s.ServeListen = DefaultServeListen
 	}
 	s.ServePlanRuns = c.Serve.PlanRuns != nil && *c.Serve.PlanRuns
+	s.ServeWorktrees = c.Serve.Worktrees == nil || *c.Serve.Worktrees
 	s.Alerts = c.Alerts.settings()
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})

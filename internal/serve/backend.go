@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 // Model is one model name a key can ask for.
@@ -51,6 +52,9 @@ type Outcome struct {
 	// Usage is what the CLI reported, nil when it reported none.
 	Usage *Usage
 	Run   string // the run record's id
+	// Branch is where the call's changes wait, when it ran in a worktree
+	// of its own and changed something.
+	Branch string
 
 	// A failure: the HTTP status, the kind of error and what to say.
 	Status     int
@@ -93,6 +97,9 @@ type CoreBackend struct {
 	// TempDir is where the throwaway folders are made ("" is the
 	// system's).
 	TempDir string
+	// Worktrees is where a call that may edit files in a key's git
+	// checkout gets a worktree of its own ("" runs it in the folder).
+	Worktrees string
 	// Timeout ends a run that takes longer (0: DefaultTimeout).
 	Timeout time.Duration
 	// LocalEngines, when set, lists the engines on this machine in place
@@ -227,7 +234,15 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 }
 
 // Run answers one call.
-func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
+func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
+	// A call that failed after changing files says where its changes
+	// wait, in the error itself: a failure has no afk object, and a
+	// stream's headers are long gone by then.
+	defer func() {
+		if !o.OK && o.Branch != "" {
+			o.Error = strings.TrimRight(o.Error, ". ") + ". What it changed so far waits on " + o.Branch + " (afk runs diff " + strings.TrimPrefix(o.Branch, worktree.BranchPrefix) + ")"
+		}
+	}()
 	k := call.Key
 	task, model, fail := b.resolve(ctx, k, call.Model)
 	if fail != nil {
@@ -255,14 +270,6 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 		return failure(500, KindUpstream, "this key's folder is not there any more; set it again in AFK")
 	}
 
-	c := b.Core.In(dir)
-	c.NoTerminal = true
-	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns}
-	if k.Kind == apikey.KindHarness {
-		flags.Harness, flags.Model = k.Harness, model
-		flags.NotYourPin = true
-	}
-
 	timeout := b.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -281,6 +288,57 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 			_ = os.Remove(filepath.Join(b.RunsDir, id+".json"))
 			id = ""
 		}
+	}
+
+	// A call that may edit a key's git checkout works in a worktree of
+	// its own, on the branch afk/<run>: nobody is watching it, and its
+	// changes wait there until you apply or discard them.
+	trustDir := ""
+	var wt *worktree.Tree
+	if k.Dir != "" && mode != "read-only" && mode != "answer" && settings.ServeWorktrees && b.Worktrees != "" {
+		wid := id
+		if wid == "" {
+			wid = worktree.NewID()
+		}
+		t, err := worktree.Create(ctx, b.Worktrees, dir, wid, "serve")
+		switch {
+		case err == nil:
+			wt, trustDir, dir = &t, dir, t.Dir()
+		case errors.Is(err, worktree.ErrNotRepo), errors.Is(err, worktree.ErrNoCommit):
+			// No commit to start a worktree from: the call runs in the
+			// folder itself, as it did before worktrees.
+		case errors.Is(err, worktree.ErrNotCommitted):
+			unreserve()
+			return failure(409, KindInvalid, "this key's folder isn't in its repository's last commit, so a worktree of it wouldn't have the folder. Commit it, or turn serve.worktrees off in AFK")
+		default:
+			unreserve()
+			return failure(500, KindUpstream, "no worktree for the run: %v", err)
+		}
+	}
+	branch := ""
+	settled := false
+	settle := func() {
+		if wt == nil || settled {
+			return
+		}
+		settled = true
+		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer scancel()
+		if kept, _, err := worktree.Settle(sctx, b.Worktrees, wt); kept || err != nil {
+			branch = wt.Branch
+		}
+	}
+
+	// Whatever happens to the run, even a panic, its worktree is settled.
+	defer settle()
+
+	c := b.Core.In(dir)
+	c.NoTerminal = true
+	c.TrustDir = trustDir
+	flags := engine.RouteFlags{Repo: dir, Perm: mode, Effort: call.Effort, Task: task, NoPlan: !settings.ServePlanRuns}
+	if k.Kind == apikey.KindHarness {
+		flags.Harness, flags.Model = k.Harness, model
+		flags.NotYourPin = true
 	}
 
 	// The answer as it is written, from whichever attempt is running. A
@@ -318,17 +376,25 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) Outcome {
 	started := time.Now()
 	res, err := c.Print(ctx, req, nil)
 	ended := time.Now()
+	settle()
 	if err != nil {
-		unreserve()
-		return printError(err)
+		out := printError(err)
+		if branch != "" {
+			// The record's id names the worktree; keeping it reserved
+			// keeps the id from being handed out again.
+			out.Branch, out.Run = branch, id
+		} else {
+			unreserve()
+		}
+		return out
 	}
 	mu.Lock()
-	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id}
+	out := Outcome{Route: res.Route, Usage: usage, Streamed: streamed, Run: id, Branch: branch}
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit
 		rec := runrec.Record{
-			ID: id, Where: "serve", Key: k.Name, Route: res.Route.Redacted(), Exit: exit, Session: res.Session,
+			ID: id, Where: "serve", Key: k.Name, Route: res.Route.Redacted(), Exit: exit, Session: res.Session, Worktree: branch,
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}

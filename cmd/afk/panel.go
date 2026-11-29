@@ -29,6 +29,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/skills"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 // panelSource feeds the control panel's tabs from the engine, harness
@@ -744,6 +745,13 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		if t, err := time.Parse(time.RFC3339, rec.StartedAt); err == nil {
 			row.Started = t
 		}
+		// A run's changes still wait while its worktree is there; once
+		// applied with --discard, or discarded, the row says nothing.
+		if rec.Worktree != "" {
+			if wt, err := worktree.Load(worktreeRoot(), rec.ID); err == nil {
+				row.Worktree = wt.Branch
+			}
+		}
 		v.Runs = append(v.Runs, row)
 		if len(v.Runs) >= 50 {
 			break
@@ -930,6 +938,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["serve.listen"] = tui.ConfigEdit{Value: st.ServeListen, Hint: "where afk serve listens: 127.0.0.1:8484 is this PC only, 0.0.0.0:8484 every network"}
 	add("serve.plan_runs", yes[st.ServePlanRuns])
 	v.Edit["serve.plan_runs"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Confirm: strings.Join(serve.PlanRunsWarning(), " ")}
+	add("serve.worktrees", yes[st.ServeWorktrees])
+	v.Edit["serve.worktrees"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("discovery.auto", yes[st.AutoDiscover])
 	add("trust.repos", fmt.Sprintf("%d trusted", len(st.TrustedDirs)))
 	add("bench.autosync", yes[st.BenchAutosync])

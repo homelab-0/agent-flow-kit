@@ -48,7 +48,11 @@ func openAIUsage(u *Usage) any {
 
 // afkInfo says which CLI and model answered, beside the standard fields.
 func afkInfo(o Outcome) map[string]any {
-	return map[string]any{"harness": o.Route.Harness, "model": o.Route.Model, "run": o.Run}
+	m := map[string]any{"harness": o.Route.Harness, "model": o.Route.Model, "run": o.Run}
+	if o.Branch != "" {
+		m["worktree"] = o.Branch
+	}
+	return m
 }
 
 func (openAI) answer(w http.ResponseWriter, req *request, o Outcome, id string, now time.Time) {
