@@ -52,7 +52,7 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 [`afk serve`](guides/serve.md) is off until you run it, and listens on this machine only until you set `serve.listen`.
 
 - Every call needs an AFK key. AFK stores a SHA-256 hash of each key (in `~/.local/state/afk/keys.json`, mode 600) and shows the key once; a key is 256 random bits and is compared in constant time.
-- By default a call can only answer: its run is read-only, in an empty folder that is deleted afterwards, and loads no project settings. A key reaches a folder of yours only if you give it one with `--dir`.
+- By default a call can only answer: the CLI runs in an empty folder that is deleted afterwards, with its tools, MCP servers, skills and hooks switched off, so it can't read your files by any path. The CLI's own global instructions (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) may still be part of its prompt. Only CLIs AFK can run that way (Claude Code and Codex) take such a call. A key reaches a folder of yours only if you give it one with `--dir`, and a call there can read whatever its mode allows.
 - A CLI's own sign-in answers calls only while `serve.plan_runs` is on. AFK still never reads or forwards that sign-in: it starts the CLI, and the CLI uses its own login as it always does.
 - Every key has rate limits from the start. They are a guard against accidents, yours to change.
 - The API is plain HTTP. Beyond this machine, use a private network or a TLS proxy; `afk serve` warns when it starts on such an address.

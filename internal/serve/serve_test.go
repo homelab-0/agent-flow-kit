@@ -46,7 +46,12 @@ func newRig(t *testing.T, planRuns bool) *rig {
 		t.Fatal(err)
 	}
 	for _, h := range []string{"claude", "codex", "grok"} {
-		if err := os.WriteFile(filepath.Join(bin, h), []byte("#!/bin/sh\necho 1.0.0\n"), 0o755); err != nil {
+		// Codex's answer mode holds for the version it was checked on.
+		v := "1.0.0"
+		if man, _ := harness.ManifestFor(h); man.Modes.AnswerOnly != "" {
+			v = man.Modes.AnswerOnly
+		}
+		if err := os.WriteFile(filepath.Join(bin, h), []byte("#!/bin/sh\necho "+v+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -219,7 +224,7 @@ func TestRouterKeyAnswersReadOnlyInAThrowawayFolder(t *testing.T) {
 func TestPlanRunsOffKeepsSignInsOut(t *testing.T) {
 	r := newRig(t, false)
 	router := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
-	grok := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok"})
+	grok := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Dir: t.TempDir()})
 	for name, c := range map[string][2]string{"router": {router, hi}, "harness": {grok, `{"model":"grok/grok-5","messages":[{"role":"user","content":"hi"}]}`}} {
 		resp, body := r.post("/v1/chat/completions", c[0], c[1])
 		if resp.StatusCode != 403 || !strings.Contains(body, "serve.plan_runs") {
@@ -233,7 +238,7 @@ func TestPlanRunsOffKeepsSignInsOut(t *testing.T) {
 
 func TestHarnessKeyRunsTheNamedModel(t *testing.T) {
 	r := newRig(t, true)
-	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Limits: &apikey.Limits{}})
+	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Limits: &apikey.Limits{}, Dir: t.TempDir()})
 	ask := func(model string) (*http.Response, string) {
 		return r.post("/v1/chat/completions", token, `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`)
 	}
@@ -276,7 +281,7 @@ func TestHarnessKeyRunsTheNamedModel(t *testing.T) {
 	}
 
 	// A key limited to some models reaches only those.
-	lim := r.key(apikey.New{Name: "one", Kind: apikey.KindHarness, Harness: "grok", Models: []string{"grok-code"}})
+	lim := r.key(apikey.New{Name: "one", Kind: apikey.KindHarness, Harness: "grok", Models: []string{"grok-code"}, Dir: t.TempDir()})
 	if resp, body := r.post("/v1/chat/completions", lim, `{"model":"grok/grok-5","messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 404 {
 		t.Errorf("outside the key's models: %d %s", resp.StatusCode, body)
 	}
@@ -317,7 +322,7 @@ func TestLimitsAnswer429(t *testing.T) {
 
 func TestACLIsOwnLimitIsA429(t *testing.T) {
 	r := newRig(t, true)
-	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok"})
+	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Dir: t.TempDir()})
 	r.answer = func([]string) ([]byte, []byte, int) {
 		return []byte(`{"type":"error","message":"429 rate limit exceeded"}`), nil, 1
 	}
@@ -442,7 +447,7 @@ func TestStreamsOpenAI(t *testing.T) {
 
 func TestStreamsAnthropicInOnePieceWhenTheCLICannotStream(t *testing.T) {
 	r := newRig(t, true)
-	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok"})
+	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Dir: t.TempDir()})
 	ev := events(t, r, "/v1/messages", token, `{"model":"grok/grok-5","max_tokens":100,"stream":true,"system":"Be brief.","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}`)
 	var types []string
 	text := ""
@@ -530,7 +535,7 @@ func TestKeyWithAFolderWorksThere(t *testing.T) {
 
 func TestAStreamThatFailsBeforeAnyTextKeepsItsStatus(t *testing.T) {
 	r := newRig(t, true)
-	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok"})
+	token := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok", Dir: t.TempDir()})
 	r.answer = func([]string) ([]byte, []byte, int) {
 		return []byte(`{"type":"error","message":"429 rate limit exceeded"}`), nil, 1
 	}
@@ -540,5 +545,90 @@ func TestAStreamThatFailsBeforeAnyTextKeepsItsStatus(t *testing.T) {
 	}
 	if resp, _ := r.post("/v1/chat/completions", token, `{"model":"grok/nope","stream":true,"messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 404 {
 		t.Errorf("unknown model, streamed: %d", resp.StatusCode)
+	}
+}
+
+// A key with no folder runs its CLI with every tool, MCP server and skill
+// off, so a call can read none of your files. A CLI that can't be run
+// that way is refused before it starts.
+func TestAKeyWithNoFolderRunsWithItsToolsOff(t *testing.T) {
+	r := newRig(t, true)
+	claude := r.key(apikey.New{Name: "claude", Kind: apikey.KindHarness, Harness: "claude", Models: []string{"sonnet"}})
+	resp, body := r.post("/v1/chat/completions", claude, `{"model":"claude/sonnet","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 200 {
+		t.Fatalf("claude: %d %s", resp.StatusCode, body)
+	}
+	r.mu.Lock()
+	argv := strings.Join(r.ran[0], "\x00")
+	r.mu.Unlock()
+	for _, want := range []string{"--tools\x00\x00", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources\x00\x00"} {
+		if !strings.Contains(argv, want) {
+			t.Errorf("claude ran without %q: %q", strings.ReplaceAll(want, "\x00", " "), strings.ReplaceAll(argv, "\x00", " "))
+		}
+	}
+	if strings.Contains(argv, "--setting-sources\x00user") {
+		t.Errorf("claude loaded the user's settings: %q", strings.ReplaceAll(argv, "\x00", " "))
+	}
+
+	grok := r.key(apikey.New{Name: "grok", Kind: apikey.KindHarness, Harness: "grok"})
+	before := r.runCount()
+	resp, body = r.post("/v1/chat/completions", grok, `{"model":"grok/grok-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 403 || !strings.Contains(body, "tools switched off") {
+		t.Errorf("grok with no folder: %d %s", resp.StatusCode, body)
+	}
+	if r.runCount() != before {
+		t.Error("grok ran for a key with no folder")
+	}
+
+	// A router key with no folder only reaches a CLI that can answer that way.
+	router := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{}})
+	for i := 0; i < 3; i++ {
+		before = r.runCount()
+		resp, body = r.post("/v1/chat/completions", router, hi)
+		if resp.StatusCode != 200 {
+			t.Fatalf("router: %d %s", resp.StatusCode, body)
+		}
+		r.mu.Lock()
+		for _, a := range r.ran[before:] {
+			if filepath.Base(a[0]) == "grok" {
+				t.Errorf("the router sent a call with no folder to grok: %q", a)
+			}
+		}
+		r.mu.Unlock()
+	}
+}
+
+// Codex runs with its user config and every tool that runs or reads
+// something off, and only on the version that was checked.
+func TestCodexWithNoFolderRunsWithItsToolsOff(t *testing.T) {
+	r := newRig(t, true)
+	r.answer = func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"hello there"}}` + "\n"), nil, 0
+	}
+	codex := r.key(apikey.New{Name: "codex", Kind: apikey.KindHarness, Harness: "codex", Models: []string{"gpt-5"}})
+	resp, body := r.post("/v1/chat/completions", codex, `{"model":"codex/gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, "hello there") {
+		t.Fatalf("codex: %d %s", resp.StatusCode, body)
+	}
+	argv, _ := r.lastRun()
+	joined := strings.Join(argv, " ")
+	for _, want := range []string{"--ignore-user-config", "--disable shell_tool", "--disable unified_exec", "--disable code_mode_host", "--sandbox read-only"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("codex ran without %q: %s", want, joined)
+		}
+	}
+
+	// Another version of Codex is refused before it starts.
+	if err := os.WriteFile(filepath.Join(r.home, "bin", "codex"), []byte("#!/bin/sh\necho codex-cli 9.0.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(r.home, ".local", "state", "afk", "cli-versions.json"))
+	before := r.runCount()
+	resp, body = r.post("/v1/chat/completions", codex, `{"model":"codex/gpt-5","messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != 403 || !strings.Contains(body, "9.0.0") {
+		t.Errorf("codex 9.0.0: %d %s", resp.StatusCode, body)
+	}
+	if r.runCount() != before {
+		t.Error("an unchecked codex ran for a key with no folder")
 	}
 }

@@ -116,7 +116,22 @@ Every response says which CLI and model answered: the `X-AFK-Route` and `X-AFK-R
 
 ## What a call may do
 
-By default a call can only answer. Its run is in [read-only mode](permissions.md), in a new empty folder that is deleted when the run ends, and outside a trusted repository, so the CLI loads none of a project's hooks or settings. It cannot see or change your files.
+By default a call can only answer. The CLI runs in a new empty folder that is deleted when the run ends, with its tools switched off: no file reads, no shell, no web fetch, no MCP servers, no skills and no hooks. It cannot see or change your files, wherever they are.
+
+Read-only mode alone would not do this. A read-only CLI can still read any file you can, by its full path, and send it back to the caller.
+
+Only some CLIs can be run with their tools off:
+
+| CLI | How AFK switches its tools off |
+|---|---|
+| Claude Code | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""` |
+| Codex | `--ignore-user-config`, and every feature that runs or reads something disabled (`shell_tool`, `unified_exec`, `code_mode_host`, `view_image`, and others) |
+
+Codex's flags switch named tools off, so a newer Codex could bring a tool they don't name. Answer mode is therefore refused on any Codex version but the one it was checked on (`modes.answer_only` in its manifest), until AFK is updated for the new one. Until then a key with no folder reaches Claude Code only. If you have checked a newer Codex yourself, an override in `~/.config/afk/harnesses/codex.toml` can set `modes.answer_only` to it.
+
+The CLI may still read its own global instruction file into the prompt (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`) and list your skills' names. A caller could ask for that text back. Keep secrets out of those files.
+
+A key with no folder can't reach any other CLI. A harness key for one gets a 403 that says so, and a router key never picks one. Grok, for example, reads files and loads MCP servers and skills from other CLIs' settings, even with `--tools` set. To use such a CLI through a key, give the key a folder.
 
 If you want a key whose calls do real agent work, give that key one folder and a mode:
 
