@@ -32,6 +32,10 @@ func (c *Core) Fire(e hooks.Event) {
 	c.fire(s, e)
 }
 
+// FireWith runs the hooks for an event with these settings, already
+// loaded.
+func (c *Core) FireWith(s Settings, e hooks.Event) { c.fire(s, e) }
+
 func (c *Core) fire(s Settings, e hooks.Event) {
 	r := c.hooksFor(s)
 	if r == nil {

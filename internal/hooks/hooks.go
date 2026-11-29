@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -129,8 +130,12 @@ func Args(run []string, e Event) []string {
 			continue
 		}
 		out[i] = placeholder.ReplaceAllStringFunc(a, func(m string) string {
-			if v, ok := f[m[1:len(m)-1]]; ok {
+			name := m[1 : len(m)-1]
+			if v, ok := f[name]; ok {
 				return oneLine(v)
+			}
+			if slices.Contains(config.HookFields, name) {
+				return "" // a field this event has no value for
 			}
 			return m
 		})

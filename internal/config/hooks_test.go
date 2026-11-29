@@ -31,6 +31,10 @@ func TestHookProblems(t *testing.T) {
 func TestSplitAndJoinArgs(t *testing.T) {
 	got, err := SplitArgs(`notify-send  AFK "{cli} finished" 'say "hi"' ""`)
 	want := []string{"notify-send", "AFK", "{cli} finished", `say "hi"`, ""}
+	both := []string{`a'"b`, `"it's"`, `'`}
+	if back, err := SplitArgs(JoinArgs(both)); err != nil || !slices.Equal(back, both) {
+		t.Errorf("both quotes: %q -> %q %v", JoinArgs(both), back, err)
+	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("%q %v", got, err)
 	}

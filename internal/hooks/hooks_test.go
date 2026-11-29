@@ -1,7 +1,9 @@
 package hooks
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,6 +24,9 @@ func TestArgsFillsThePlaceholders(t *testing.T) {
 	want := []string{"{cli}", "claude / opus", "0 in 2m 5s", "line one line two", "{unknown}", ""}
 	if !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
+	}
+	if got := Args([]string{"x", "[{exit}|{duration}]"}, Event{Event: "run.start"}); got[1] != "[|]" {
+		t.Errorf("fields the event lacks: %q", got[1])
 	}
 }
 
@@ -103,6 +108,13 @@ func TestWhatAHookLeavesRunningIsStopped(t *testing.T) {
 	for time.Now().Before(deadline) {
 		if p, err := os.FindProcess(pid); err != nil || p.Signal(syscall.Signal(0)) != nil {
 			return
+		}
+		// Killed but not yet reaped (a container's init may never reap
+		// it) is stopped too.
+		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
+			if f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:])); len(f) > 0 && f[0] == "Z" {
+				return
+			}
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

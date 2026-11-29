@@ -112,6 +112,19 @@ func JoinArgs(args []string) string {
 	out := make([]string, len(args))
 	for i, a := range args {
 		switch {
+		case strings.ContainsRune(a, '"') && strings.ContainsRune(a, '\''):
+			// No escapes: quoted pieces side by side make one argument,
+			// each double quote in single quotes, the rest in double.
+			var b strings.Builder
+			for j, part := range strings.Split(a, `"`) {
+				if j > 0 {
+					b.WriteString(`'"'`)
+				}
+				if part != "" {
+					b.WriteString(`"` + part + `"`)
+				}
+			}
+			out[i] = b.String()
 		case a == "" || strings.ContainsFunc(a, unicode.IsSpace) || strings.ContainsRune(a, '\''):
 			if strings.ContainsRune(a, '"') {
 				out[i] = "'" + a + "'"

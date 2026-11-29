@@ -317,7 +317,7 @@ func alertsPath(c *core.Core) string {
 // run for. Like the desktop, a hook gets an alert once, whichever of the
 // TUI, a status bar or afk pools check saw it first.
 func fireAlerts(c *core.Core, st core.Settings, res alerts.Result, now time.Time) {
-	if !slices.ContainsFunc(st.Hooks, func(h config.Hook) bool { return h.On == "limit.alert" }) && c.Hooks == nil {
+	if !slices.ContainsFunc(st.Hooks, func(h config.Hook) bool { return h.On == "limit.alert" && h.Problem() == "" }) && c.Hooks == nil {
 		return
 	}
 	fresh, err := alerts.Fresh(alertsPath(c), alerts.ChannelHook, res, now)
@@ -325,7 +325,7 @@ func fireAlerts(c *core.Core, st core.Settings, res alerts.Result, now time.Time
 		return
 	}
 	for _, a := range fresh {
-		c.Fire(hooks.Event{Event: "limit.alert", Pool: a.Pool, Text: a.Text,
+		c.FireWith(st, hooks.Event{Event: "limit.alert", Pool: a.Pool, Text: a.Text,
 			Alert: &hooks.Alert{ID: a.ID, Pool: a.Pool, Kind: a.Kind, Window: a.Window, Level: a.Level, Threshold: a.Threshold, ResetsAt: a.Resets}})
 	}
 }
