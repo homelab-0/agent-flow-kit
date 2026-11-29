@@ -212,19 +212,30 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	}
 	standIn := false
 	if u.ResetsAt != 0 && u.ResetsAt <= now.Unix() {
-		standIn = true
-		// The fullest window is over. The other one's figure still
-		// stands when its own reset is known and ahead.
-		switch {
-		case u.Window == "5h" && u.SevenDayPct != nil && u.SevenDayResetsAt != 0:
-			u.UsedPct, u.Window, u.ResetsAt = *u.SevenDayPct, "weekly", u.SevenDayResetsAt
-			u.FiveHourPct, u.FiveHourResetsAt = nil, 0
-		case u.Window == "weekly" && u.FiveHourPct != nil && u.FiveHourResetsAt != 0:
-			u.UsedPct, u.Window, u.ResetsAt = *u.FiveHourPct, "5h", u.FiveHourResetsAt
-			u.SevenDayPct, u.SevenDayResetsAt = nil, 0
-		default:
+		// The fullest window is over. A named window's own figure still
+		// stands when its reset is known and ahead: the fuller of those
+		// takes the main figure's place, and is marked as standing in.
+		// That holds whichever window was the fullest, a limit the CLI
+		// didn't name included.
+		was := u.Window
+		found := false
+		if was != "5h" && u.FiveHourPct != nil && u.FiveHourResetsAt != 0 {
+			u.UsedPct, u.Window, u.ResetsAt, found = *u.FiveHourPct, "5h", u.FiveHourResetsAt, true
+		}
+		if was != "weekly" && u.SevenDayPct != nil && u.SevenDayResetsAt != 0 && (!found || *u.SevenDayPct > u.UsedPct) {
+			u.UsedPct, u.Window, u.ResetsAt, found = *u.SevenDayPct, "weekly", u.SevenDayResetsAt, true
+		}
+		if !found {
 			return quota{}, false
 		}
+		// The window that reset has no figure any more.
+		switch was {
+		case "5h":
+			u.FiveHourPct, u.FiveHourResetsAt = nil, 0
+		case "weekly":
+			u.SevenDayPct, u.SevenDayResetsAt = nil, 0
+		}
+		standIn = true
 	}
 	q := quota{OK: true, Source: u.Source, UsedPct: u.UsedPct, FiveHourPct: u.FiveHourPct, SevenDayPct: u.SevenDayPct, Window: u.Window, FetchedEpochRaw: u.Observed}
 	q.FiveHourResetsEpoch, q.SevenDayResetsEpoch = epochOf(u.FiveHourResetsAt), epochOf(u.SevenDayResetsAt)

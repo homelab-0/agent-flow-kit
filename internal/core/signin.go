@@ -105,13 +105,16 @@ func (c *Core) binOf(a harness.Adapter) (bin, mtime string) {
 // signInAsk is what was so just before a CLI was asked about its
 // sign-in. Its answer is kept only if all of it still is afterwards.
 type signInAsk struct {
-	cleared int64
-	login   string
+	cleared    int64
+	login      string
+	bin, mtime string
 }
 
 // beforeSignIn notes what is so now, before the CLI is asked.
 func (c *Core) beforeSignIn(a harness.Adapter) signInAsk {
-	return signInAsk{cleared: readSignIns(signInPath(c.Home, c.Getenv)).Cleared, login: harness.LoginMark(c.Harness, a)}
+	ask := signInAsk{cleared: readSignIns(signInPath(c.Home, c.Getenv)).Cleared, login: harness.LoginMark(c.Harness, a)}
+	ask.bin, ask.mtime = c.binOf(a)
+	return ask
 }
 
 // keptSignIn is the answer kept under key, when this run may use it: the
@@ -143,10 +146,12 @@ func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry
 
 // keepSignIn writes an answer down for later runs. An answer the CLI was
 // asked for before the answers were last dropped, or while its login
-// file changed, is about a sign-in that may be gone: it isn't kept.
+// file changed, is about a sign-in that may be gone: it isn't kept. Nor
+// is one given while the CLI itself was replaced (an update): it is the
+// old program's answer, and would be kept as the new one's.
 func (c *Core) keepSignIn(key string, a harness.Adapter, e signInEntry, asked signInAsk) {
 	e.Bin, e.Mtime = c.binOf(a)
-	if e.Bin == "" {
+	if e.Bin == "" || e.Bin != asked.bin || e.Mtime != asked.mtime {
 		return
 	}
 	e.At = c.now().Unix()

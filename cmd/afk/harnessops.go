@@ -639,8 +639,11 @@ func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
 		return 127
 	}
 	// Whatever AFK had written down about who is signed in is out of
-	// date now.
-	_ = core.ForgetSignIns(o.env.Home, o.env.Getenv)
+	// date now. When that can't be dropped, say so: a kept "signed out"
+	// would go on being given.
+	if err := core.ForgetSignIns(o.env.Home, o.env.Getenv); err != nil {
+		fmt.Fprintf(stderr, "afk harness login: could not drop the sign-in answers AFK had kept (%v); run afk harness scan so the CLIs are asked again\n", err)
+	}
 	checked, ok := statusOf(context.Background(), o, a)
 	switch {
 	case checked && ok:

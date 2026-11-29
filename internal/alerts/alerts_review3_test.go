@@ -197,3 +197,48 @@ func TestAMarkAfterTheWindowEndedWritesNothing(t *testing.T) {
 		t.Errorf("a mark made after the window ended left a record: %+v", st.Fired)
 	}
 }
+
+// The limit the CLI doesn't name was at 95% and is now at 20%, the same
+// as the weekly window. No alert is made of the 20% (the weekly one would
+// say it), and it is still what is known of that limit: its window has
+// turned over, so 85% of the next one is told.
+func TestAnUnnamedFigureThatMatchesANamedOneStillCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alerts.json")
+	at := func(h int, used, weekly float64) string {
+		now := t0.Add(time.Duration(h) * time.Hour)
+		return lookAt(t, path, ChannelCheck, now, Reading{Pool: "p", Name: "claude", UsedPct: f(used), WeeklyPct: f(weekly), WeeklyResets: t0.Add(100 * time.Hour), Observed: now})
+	}
+	if got := at(0, 95, 20); got != "p/limit/used:95" {
+		t.Fatalf("first: %q", got)
+	}
+	if got := at(1, 20, 20); got != "" {
+		t.Fatalf("at 20%%: %q", got)
+	}
+	if got := at(2, 85, 20); got != "p/limit/used:80" {
+		t.Errorf("85%% after the limit was seen at 20%%: raised %q, want p/limit/used:80", got)
+	}
+}
+
+// One TUI asked for an alert whose window resets at 18:00 and draws it
+// late. By then a second TUI has recorded the next window's alert, from
+// a figure with no reset time. The late mark leaves that record alone.
+func TestALateMarkLeavesANewerRecordWithoutAReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alerts.json")
+	reset := t0.Add(6 * time.Hour) // 18:00
+	first := Evaluate([]Reading{{Pool: "p", Name: "codex", Window: "5h", UsedPct: f(85), Resets: reset, Observed: t0}}, defaults, t0, time.UTC)
+	pend, err := Pending(path, ChannelTUI, first, t0)
+	if err != nil || len(pend) != 1 {
+		t.Fatalf("pending %v %v", pend, err)
+	}
+	next := t0.Add(7 * time.Hour) // 19:00, the next window, no reset given
+	later := Reading{Pool: "p", Name: "codex", Window: "5h", UsedPct: f(88), Observed: next}
+	if got := lookAt(t, path, ChannelTUI, next, later); got != "p/5h/used:80" {
+		t.Fatalf("the next window: %q", got)
+	}
+	if err := Mark(path, ChannelTUI, pend, next.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := lookAt(t, path, ChannelTUI, next.Add(2*time.Minute), later); got != "" {
+		t.Errorf("the next window's alert came back after a late mark: %q", got)
+	}
+}

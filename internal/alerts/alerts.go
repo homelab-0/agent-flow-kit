@@ -246,14 +246,16 @@ func Evaluate(rs []Reading, s config.AlertSettings, now time.Time, loc *time.Loc
 				figs = append([]fig{main}, figs...)
 			}
 		}
-		// The main figure is the fullest window's. When it is a named
-		// window's, any limit the CLI didn't name is no fuller: that is
-		// what is known of it now, and it is enough to tell that a limit
-		// alerted on before has turned over. Not so for a figure that
-		// stands in: the fullest window has reset since the reading, the
-		// other named window's figure took its place, and a limit the
-		// CLI didn't name may well be fuller than that.
-		if r.Window != "" && !r.StandIn && !over(r.Window, r.Resets) {
+		// The main figure is the fullest window's, so a limit the CLI
+		// didn't name is no fuller than it: the figure itself when the
+		// reading names no window (also when no alert is made of it,
+		// because a named window's says the same), and an upper bound
+		// when it is a named window's. That is enough to tell that a
+		// limit alerted on before has turned over. Not so for a figure
+		// that stands in: the fullest window has reset since the
+		// reading, the other named window's figure took its place, and a
+		// limit the CLI didn't name may well be fuller than that.
+		if !r.StandIn && !over(r.Window, r.Resets) {
 			res.seen[r.Pool+"/"+windowKey("")] = *r.UsedPct
 		}
 		for _, f := range figs {

@@ -108,12 +108,13 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 	q := quota{Source: source, FetchedEpochRaw: st.AskedAt}
 	fullest, fullestFive, fullestWeek := -1.0, -1.0, -1.0
 	for _, w := range st.Windows {
-		kind := "other"
-		switch w.Minutes {
-		case 300:
-			kind = "5h"
-		case 10080:
-			kind = "weekly"
+		// The same rule as for the figures a Codex run reports: a
+		// length a few minutes off is still that window. No length at
+		// all is a limit of another kind.
+		named := codexWindow(float64(w.Minutes))
+		kind := named
+		if kind == "" {
+			kind = "other"
 		}
 		if !contains(q.Limits, kind) {
 			q.Limits = append(q.Limits, kind)
@@ -122,7 +123,7 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 			continue
 		}
 		used := math.Max(0, math.Min(100, math.Round(w.UsedPct)))
-		// Only a window of that exact length is the 5-hour or the weekly
+		// Only a window of that length is the 5-hour or the weekly
 		// figure; another length still counts for the pool's main figure.
 		// A plan split into groups (Antigravity) has one of each per group:
 		// the fullest is the figure.
@@ -130,10 +131,10 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		// figure is below: picked on the rounded one, two groups a point
 		// apart could give the pool one group's figure and another's
 		// reset.
-		if w.Minutes == 300 && (q.FiveHourPct == nil || w.UsedPct > fullestFive) {
+		if kind == "5h" && (q.FiveHourPct == nil || w.UsedPct > fullestFive) {
 			q.FiveHourPct, q.FiveHourResetsEpoch, fullestFive = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
-		if w.Minutes == 10080 && (q.SevenDayPct == nil || w.UsedPct > fullestWeek) {
+		if kind == "weekly" && (q.SevenDayPct == nil || w.UsedPct > fullestWeek) {
 			q.SevenDayPct, q.SevenDayResetsEpoch, fullestWeek = f64(used), epochOf(w.ResetsAt), w.UsedPct
 		}
 		if w.UsedPct <= fullest {
@@ -144,16 +145,7 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		if w.ResetsAt != 0 {
 			q.ResetsAtEpoch = f64(float64(w.ResetsAt))
 		}
-		switch {
-		case w.Minutes == 300:
-			q.Window = "5h"
-		case w.Minutes == 10080:
-			q.Window = "weekly"
-		case w.Minutes > 0:
-			q.Window = "other"
-		default:
-			q.Window = ""
-		}
+		q.Window = named
 	}
 	if q.OK && st.Plan != "" {
 		p := st.Plan

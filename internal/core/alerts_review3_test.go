@@ -262,3 +262,26 @@ func TestOnlyAnAnswerAboutCodexsLoginIsKept(t *testing.T) {
 		t.Errorf("a look that was called off was kept: %+v", got)
 	}
 }
+
+// The CLI was replaced while it was being asked (an update finished).
+// The answer is the old program's and isn't kept as the new one's.
+func TestAnAnswerFromAReplacedCLIIsNotKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	home, bin := t.TempDir(), t.TempDir()
+	self := filepath.Join(bin, "claude")
+	// The stub sets its own time forward while it answers.
+	stub := "#!/bin/sh\nif [ \"$1 $2\" = \"auth status\" ]; then touch -t 203001010000 \"" + self + "\"; exit 1; fi\n"
+	if err := os.WriteFile(self, []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	c := &Core{Home: home, Live: true, Now: func() time.Time { return now }, Harness: harness.Env{Home: home, BinDir: bin}}
+	if in, known := c.signedIn(false)(context.Background(), "claude"); in || !known {
+		t.Fatalf("signed in %v, known %v", in, known)
+	}
+	if got := readSignIns(signInPath(home, nil)).Answers; len(got) != 0 {
+		t.Errorf("an answer given while the CLI was replaced was kept: %+v", got)
+	}
+}

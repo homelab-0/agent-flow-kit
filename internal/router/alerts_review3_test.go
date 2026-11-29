@@ -119,3 +119,57 @@ func TestTheWeeklyFigureAndItsResetAreOneGroups(t *testing.T) {
 		}
 	}
 }
+
+// The fullest limit is one Claude doesn't name, and it has reset. The
+// 5-hour and weekly figures of the same reading still stand: the fuller
+// takes its place, marked as standing in.
+func TestAnUnnamedLimitThatResetLeavesTheNamedFigures(t *testing.T) {
+	obs := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "plan-usage.json")
+	five, week := 30.0, 51.0
+	u := PlanUsage{UsedPct: 90, Window: "", FiveHourPct: &five, SevenDayPct: &week, Observed: obs.Unix(), Source: "claude_rate_limit_event",
+		ResetsAt: obs.Add(time.Hour).Unix(), FiveHourResetsAt: obs.Add(3 * time.Hour).Unix(), SevenDayResetsAt: obs.Add(100 * time.Hour).Unix()}
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok := readPlanUsage(path, "anthropic-max", obs.Add(2*time.Hour))
+	if !ok {
+		t.Fatal("the reading is gone, with a 5-hour and a weekly figure still in their windows")
+	}
+	if !q.StandIn || q.Window != "weekly" || q.UsedPct != 51 || q.FiveHourPct == nil || *q.FiveHourPct != 30 {
+		t.Errorf("after the unnamed limit reset: %+v", q)
+	}
+	// With the 5-hour window over too, the weekly figure is what is left.
+	q, ok = readPlanUsage(path, "anthropic-max", obs.Add(4*time.Hour))
+	if !ok || !q.StandIn || q.Window != "weekly" || q.FiveHourPct != nil {
+		t.Errorf("after the 5-hour window reset as well: %v %+v", ok, q)
+	}
+	// A reading with nothing else in it is gone with its window.
+	if err := RecordPlanUsage(path, "anthropic-max", PlanUsage{UsedPct: 90, Observed: obs.Unix(), Source: "claude_rate_limit_event", ResetsAt: obs.Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if q, ok := readPlanUsage(path, "anthropic-max", obs.Add(2*time.Hour)); ok {
+		t.Errorf("a reading whose only window reset still gives %+v", q)
+	}
+}
+
+// An account report names a window by its length with the same leeway as
+// the figures a run reports: 299 minutes is the 5-hour window in both.
+func TestAnAccountReportNamesWindowsAsARunDoes(t *testing.T) {
+	for mins, want := range map[int]string{0: "", 60: "other", 295: "5h", 299: "5h", 300: "5h", 305: "5h", 306: "other", 10079: "weekly", 10080: "weekly", 43200: "other"} {
+		q, ok := accountQuota(HarnessState{Windows: []harness.Window{{Minutes: mins, UsedPct: 40, ResetsAt: 900}}}, "codex_app_server", 100)
+		if !ok || q.Window != want || q.Window != codexWindow(float64(mins)) {
+			t.Errorf("%d minutes: window %q, want %q (a run's figure: %q)", mins, q.Window, want, codexWindow(float64(mins)))
+		}
+		if (q.FiveHourPct != nil) != (want == "5h") || (q.SevenDayPct != nil) != (want == "weekly") {
+			t.Errorf("%d minutes: 5-hour figure %v, weekly figure %v", mins, q.FiveHourPct != nil, q.SevenDayPct != nil)
+		}
+		kind := want
+		if kind == "" {
+			kind = "other"
+		}
+		if len(q.Limits) != 1 || q.Limits[0] != kind {
+			t.Errorf("%d minutes: limits %v, want [%s]", mins, q.Limits, kind)
+		}
+	}
+}

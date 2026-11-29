@@ -97,7 +97,7 @@ Each installed CLI with a plan of its own is listed, in the order `claude`, `cod
 
 | You see | It means |
 |---|---|
-| `38% left` | what the plan's CLI reported for its fullest window |
+| `38% left` | what the plan's CLI reported for its fullest window. When that window has reset since the figure was read, the fuller of the 5-hour and weekly figures from the same reading that are still in their windows is shown in its place (`stand_in` in the JSON), until the CLI reports again |
 | `!` | at the rate so far, the window runs out before it resets |
 | `↻4h` | the window resets in 4 hours. Shown when the reset is within `alerts.unused_within` (6 hours unless you change it) and the window is in its last quarter, so a 5-hour window shows it in its last 75 minutes. A window the CLI didn't name never shows it, because AFK doesn't know how long it is |
 | `(3h ago)` | the CLI reported the figure three hours ago. Shown once a figure is 15 minutes old, so an old figure is never taken for the plan's state now |

@@ -145,3 +145,30 @@ func TestAnUnnamedLimitIsRaisedOnceInItsWindow(t *testing.T) {
 		t.Errorf("the unnamed limit stayed at 90%% in one window and was raised %d times: %q", len(limit), limit)
 	}
 }
+
+// afk harness login couldn't drop the sign-in answers AFK had kept
+// (another AFK holds the file). It says so, and how to have the CLIs
+// asked again: a kept "signed out" would otherwise go on being given.
+func TestLoginSaysWhenKeptAnswersCouldNotBeDropped(t *testing.T) {
+	f := newFake(t, map[string]string{"codex": ""})
+	f.home = t.TempDir()
+	f.answer["codex login"] = func([]string) ([]byte, int) { return []byte("Logged in using ChatGPT"), 0 }
+	held := filepath.Join(f.home, ".config", "afk", "state", "signin.json.lock")
+	if err := os.MkdirAll(held, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := hrun(t, f.ops(), "login", "codex")
+	if code != 0 || !strings.Contains(out, "codex is signed in") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if !strings.Contains(errs, "could not drop the sign-in answers") || !strings.Contains(errs, "afk harness scan") {
+		t.Errorf("stderr doesn't say the kept answers stand: %q", errs)
+	}
+	// With the file free, nothing is said.
+	if err := os.Remove(held); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, errs := hrun(t, f.ops(), "login", "codex"); errs != "" {
+		t.Errorf("stderr after a clean login: %q", errs)
+	}
+}
