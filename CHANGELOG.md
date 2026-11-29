@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.6.0...v0.7.0) (2026-11-29)
+
+
+### Features
+
+* **mcp:** op:// tokens through an MCP bridge, and afk mcp add ([#240](https://github.com/homelab-0/agent-flow-kit/issues/240)) ([81f1ea3](https://github.com/homelab-0/agent-flow-kit/commit/81f1ea3444835801f84495db4f92d67e61be020a))
+* served calls that edit work in a worktree of their own ([#239](https://github.com/homelab-0/agent-flow-kit/issues/239)) ([e5a1cc7](https://github.com/homelab-0/agent-flow-kit/commit/e5a1cc792c445a23b7136cc70d1cb19762fb5f6b))
+
+
+### Fixes
+
+* afk update runs the mise upgrade itself ([#241](https://github.com/homelab-0/agent-flow-kit/issues/241)) ([ef37a1e](https://github.com/homelab-0/agent-flow-kit/commit/ef37a1e1ecbd7df633e0bd476a6fc9b81ecba602))
+
 ## [0.6.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.5.0...v0.6.0) (2026-11-29)
 
 
