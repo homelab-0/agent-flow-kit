@@ -1053,9 +1053,14 @@ func (p *Panel) harnessLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.harn
 	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  ")}
-	// A CLI that isn't here can be installed, and nothing else.
+	// A CLI that isn't here can be installed, and nothing else; one AFK
+	// has no way to install here isn't offered the key.
 	if n := len(v.Rows); n > 0 && !v.Rows[min(p.sel[TabHarnesses], n-1)].Installed {
-		hint = line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "i"), sg(t.Dim, " install  "), sg(t.Key, "U"), sg(t.Dim, " update all  ")}
+		hint = line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  ")}
+		if v.Rows[min(p.sel[TabHarnesses], n-1)].Install != "" {
+			hint = append(hint, sg(t.Key, "i"), sg(t.Dim, " install  "))
+		}
+		hint = append(hint, sg(t.Key, "U"), sg(t.Dim, " update all  "))
 	}
 	if len(v.Rows) == 0 {
 		return []line{{sg(t.Dim, " No agent CLI found on this machine. Install claude, codex, grok, opencode, agy or pi, then press "), sg(t.Key, "D"), sg(t.Dim, ".")}}, hint

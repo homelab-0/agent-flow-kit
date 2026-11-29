@@ -317,7 +317,7 @@ It writes what AFK uses today: when `AFK_LITELLM_BASE_URL` is set, that address 
 
 ## afk.lock
 
-`afk.lock` records everything AFK installs, so a setup can be reproduced on another machine and an install undone exactly. `afk harness add` and `update` write it today (kind `harness`: `npm:<package>@<version>` with npm's hash, or `script:<url>` with the hash of the vendor's install script that was run); skills, MCP servers and tools will follow.
+`afk.lock` records what AFK installs and has a hash for, so a setup can be reproduced on another machine and an npm install undone exactly. `afk harness add` and `update` write it today (kind `harness`): `npm:<package>@<version>` with npm's hash, which pins that install, or `script:<url>` with the hash of the vendor's install script that was run. A script installs whatever its vendor serves that day, so that record says what ran and pins nothing, and no command undoes it. What `brew` or `winget` installed isn't recorded: they give no hash. Skills, MCP servers and tools will follow.
 
 ```toml
 version = 1

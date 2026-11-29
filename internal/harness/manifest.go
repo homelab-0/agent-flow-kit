@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	toml "github.com/pelletier/go-toml/v2"
 
@@ -97,7 +98,12 @@ func (m Manifest) Installs() []Install {
 	out := make([]Install, 0, len(m.Install)+1)
 	for _, i := range m.Install {
 		if i.Method == "npm" && i.Package == "" {
-			i.Package = m.NPMPackage
+			// A file of your own may list the npm way without the
+			// package: it is the manifest's npm_package. With none
+			// there is nothing to install.
+			if i.Package = m.NPMPackage; i.Package == "" {
+				continue
+			}
 		}
 		out = append(out, i)
 	}
@@ -113,6 +119,11 @@ var (
 )
 
 func (m Manifest) validateInstall(path string) error {
+	// npm_package ends up on npm's command line, so it is a package
+	// name and never an option.
+	if m.NPMPackage != "" && !installPkgRE.MatchString(m.NPMPackage) {
+		return fmt.Errorf("%s: npm_package must be a package name", path)
+	}
 	for n, i := range m.Install {
 		at := fmt.Sprintf("%s: install %d", path, n+1)
 		if !slices.Contains(InstallMethods, i.Method) {
@@ -126,7 +137,9 @@ func (m Manifest) validateInstall(path string) error {
 		switch i.Method {
 		case "script":
 			u, err := url.Parse(i.URL)
-			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			// The prefix is checked as the download checks it, so an
+			// address taken here is one the download takes.
+			if err != nil || !strings.HasPrefix(i.URL, "https://") || u.Host == "" || u.User != nil {
 				return fmt.Errorf("%s: a script needs an https url", at)
 			}
 			if !slices.Contains([]string{"bash", "sh", "powershell"}, i.Shell) {
@@ -143,11 +156,9 @@ func (m Manifest) validateInstall(path string) error {
 				return fmt.Errorf("%s: a script has no package", at)
 			}
 		default:
-			pkg := i.Package
-			if i.Method == "npm" && pkg == "" {
-				pkg = m.NPMPackage
-			}
-			if !installPkgRE.MatchString(pkg) {
+			// The npm way may leave the package out: it is npm_package,
+			// which a file of your own gets from the built-in manifest.
+			if !(i.Method == "npm" && i.Package == "") && !installPkgRE.MatchString(i.Package) {
 				return fmt.Errorf("%s: %s needs a package name", at, i.Method)
 			}
 			if i.URL != "" || i.Shell != "" || len(i.Args) > 0 {
@@ -158,8 +169,10 @@ func (m Manifest) validateInstall(path string) error {
 			}
 		}
 		for _, w := range append([]string{i.Note, i.Checked}, i.Args...) {
-			if strings.ContainsAny(w, "\n\r\x00") {
-				return fmt.Errorf("%s: a value has a newline", at)
+			// These are printed beside the plan, so nothing in them
+			// may move the cursor or start a new line.
+			if strings.ContainsFunc(w, unicode.IsControl) {
+				return fmt.Errorf("%s: a value has a newline or a control character", at)
 			}
 		}
 	}

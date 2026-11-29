@@ -3,7 +3,7 @@ name = "opencode"
 display = "OpenCode"
 vendor = "SST"
 bins = ["opencode"]
-npm_package = "opencode-ai"
+npm_package = "@opencode/cli"
 efforts = ["low", "medium", "high"]
 effort_flag = "--variant <level>"
 self_update = "upgrade"
@@ -59,7 +59,6 @@ checked = "docs 2026-11-29"
 
 [[install]]
 method = "npm"
-package = "@opencode/cli"
 checked = "docs 2026-11-29"
 
 [[install]]

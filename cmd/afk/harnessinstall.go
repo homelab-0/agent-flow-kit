@@ -163,6 +163,14 @@ func chooseInstall(o hops, a harness.Adapter, method string) (pick harness.Insta
 		}
 		return pick, nil, fmt.Errorf("%s isn't one of the ways %s's vendor gives to install it (%s)", method, a.Name, strings.Join(names, ", "))
 	}
+	if method != "" {
+		// The way asked for can't be used; the others may.
+		hint := ""
+		if len(others) > 0 {
+			hint = "\n  ways that work here: --method " + strings.Join(others, ", --method ")
+		}
+		return pick, nil, fmt.Errorf("%s can't be installed with %s here:\n  %s%s", a.Name, method, strings.Join(why, "\n  "), hint)
+	}
 	return pick, nil, fmt.Errorf("none of the ways to install %s works here:\n  %s", a.Name, strings.Join(why, "\n  "))
 }
 

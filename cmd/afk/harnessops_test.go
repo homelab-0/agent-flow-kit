@@ -183,7 +183,7 @@ func TestHarnessUpdateAndRemove(t *testing.T) {
 	if code, out, errs := hrun(t, o, "update", "claude", "-y"); code != 0 || !strings.HasSuffix(strings.Join(f.ran[len(f.ran)-1], " "), "claude update") {
 		t.Fatalf("update: %d %s %s %v", code, out, errs, f.ran)
 	}
-	if code, _, errs := hrun(t, o, "remove", "claude", "-y"); code != 1 || !strings.Contains(errs, "AFK didn't install claude") || !strings.Contains(errs, "remove it with") {
+	if code, _, errs := hrun(t, o, "remove", "claude", "-y"); code != 1 || !strings.Contains(errs, "afk.lock has no record of claude, so AFK won't remove it") || !strings.Contains(errs, "remove it with") {
 		t.Fatalf("remove: %d %s", code, errs)
 	}
 	// Recorded in afk.lock: updated with npm, pinned, and removable.

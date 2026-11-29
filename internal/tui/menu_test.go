@@ -185,8 +185,8 @@ func TestInstallFromTheHarnessesTab(t *testing.T) {
 	if cmd := press("i"); cmd != nil || len(src.cmds) != 0 || !strings.Contains(p.notice, "AFK has no way to install kiro on this machine") {
 		t.Fatalf("i on kiro: ran %v, notice %q", src.cmds, p.notice)
 	}
-	if strings.Contains(panelText(p), "shows the command and asks") {
-		t.Errorf("kiro offers an install:\n%s", panelText(p))
+	if s := panelText(p); strings.Contains(s, "shows the command and asks") || strings.Contains(s, "i install") || !strings.Contains(s, "U update all") {
+		t.Errorf("kiro offers an install:\n%s", s)
 	}
 	// The palette offers it for pi only.
 	p.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
