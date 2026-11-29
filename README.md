@@ -92,7 +92,7 @@ Added --since to afk report.
 › now add a test for it
 ```
 
-`/new` starts a fresh conversation, `/route` routes the next task again, and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. See [the composer and conversations](docs/guides/route-card.md).
+`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. See [the composer and conversations](docs/guides/route-card.md).
 
 Give the task on the command line and AFK shows the route card first. `↵` opens the pick in its own screen:
 
@@ -301,7 +301,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] The control panel: Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs (`afk status`), with settings changed on the Config tab
 - [x] Local engines on this machine (Ollama, LM Studio, llama.cpp, vLLM and others), found and routed to
 - [x] Conversations inside AFK: a follow-up carries on the same CLI session, with the steps shown as they happen (Claude Code and Codex)
-- [ ] The rest of real sessions: approvals answered in AFK, and switching CLIs mid-conversation with a handoff note
+- [x] Switching CLIs mid-conversation (`/switch`), from a handoff note AFK writes itself and shows you first
+- [ ] The rest of real sessions: approvals answered in AFK
 - [ ] Second opinion and race across vendors, your own leaderboard, a monthly plan report
 - [ ] Hooks, packs, `afk mcp serve` and an ACP agent
 - [ ] Tool calling in `afk serve`, background runs, an account safety report

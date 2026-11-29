@@ -70,6 +70,9 @@ type Options struct {
 	// Conversation, when set, is the conversation the next task run here
 	// carries on.
 	Conversation *Conversation
+	// Handoff, when set, is a handoff note waiting for the next task: it
+	// goes to the CLI named, in a new conversation, after the note.
+	Handoff *Handoff
 	// Follows, when set, is asked when the composer comes back from the
 	// tabs whether a task run here still carries a conversation on:
 	// session.follow can be switched there.
@@ -102,6 +105,16 @@ type Conversation struct {
 	Reroute bool
 }
 
+// Handoff is a handoff note written by /switch and not yet sent.
+type Handoff struct {
+	// To is the CLI it goes to; Path is the note, which you can edit
+	// until the next task sends it.
+	To, Path string
+	// PinHarness and PinModel are the pins as they were before /switch
+	// moved them, put back when the note is dropped.
+	PinHarness, PinModel string
+}
+
 // Decision is how the card ended.
 type Decision struct {
 	Launch    bool
@@ -122,6 +135,14 @@ type Decision struct {
 	// Reroute: /route was asked, so the next task is routed again and
 	// stays in the conversation only if its CLI is picked.
 	Reroute bool
+	// Switch: /switch was asked. The conversation moves to this CLI with
+	// a handoff note; SwitchSummary asks the outgoing CLI for a summary
+	// first.
+	Switch        string
+	SwitchSummary bool
+	// DropHandoff: a waiting handoff note was dropped (/switch back to
+	// the conversation's own CLI).
+	DropHandoff bool
 	// Exit is set with Cancelled when the person asked to leave AFK (from
 	// the composer or a tab), not just to drop one prompt's card.
 	Exit bool
@@ -177,6 +198,10 @@ type (
 type Model struct {
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
+	// switchTo is set by /switch: the composer ends with Decision.Switch.
+	switchTo      string
+	switchSummary bool
+	dropHandoff   bool
 	// fresh is set by /new: the conversation the composer opened with is
 	// over.
 	fresh  bool
@@ -377,6 +402,10 @@ func (m *Model) finish(d Decision) tea.Cmd {
 	d.Prompt = m.card.Prompt
 	d.Flags = m.opt.Flags
 	d.Fresh = m.fresh
+	if d.Switch == "" {
+		d.Switch, d.SwitchSummary = m.switchTo, m.switchSummary
+	}
+	d.DropHandoff = m.dropHandoff
 	d.Reroute = m.opt.Conversation != nil && m.opt.Conversation.Reroute
 	m.dec = d
 	m.st = sDone
