@@ -176,7 +176,7 @@ func TestExecHeadlessHandsOverLinesAsTheyArePrinted(t *testing.T) {
 		t.Skip("shell")
 	}
 	var lines []string
-	stdout, _, exit := execHeadless(context.Background(), []string{"/bin/sh", "-c", `printf 'one\ntwo\n\nlast'`}, nil, "", func(b []byte) {
+	stdout, _, exit, _ := execHeadless(context.Background(), []string{"/bin/sh", "-c", `printf 'one\ntwo\n\nlast'`}, nil, "", func(b []byte) {
 		lines = append(lines, string(b))
 	})
 	if exit != 0 || string(stdout) != "one\ntwo\n\nlast" || strings.Join(lines, "|") != "one|two|last" {
@@ -213,5 +213,44 @@ func TestNoPlanKeepsARunOffEverySignIn(t *testing.T) {
 	c.ReuseSignIn = true
 	if in := c.In(dir); !in.ReuseSignIn {
 		t.Error("In dropped ReuseSignIn, so the same run would start every status command again")
+	}
+}
+
+// A CLI whose process never began has not been run: not for a binary that
+// can't be started, and not for a run cancelled before it started.
+func TestExecHeadlessSaysWhetherTheCLIStarted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell")
+	}
+	if _, _, exit, started := execHeadless(context.Background(), []string{"/bin/sh", "-c", "exit 3"}, nil, "", nil); exit != 3 || !started {
+		t.Errorf("a CLI that ran and failed: exit %d, started %v", exit, started)
+	}
+	if _, _, exit, started := execHeadless(context.Background(), []string{filepath.Join(t.TempDir(), "no-such-cli")}, nil, "", nil); exit != 127 || started {
+		t.Errorf("a binary that isn't there: exit %d, started %v", exit, started)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, exit, started := execHeadless(ctx, []string{"/bin/sh", "-c", "exit 0"}, nil, "", nil); exit != 127 || started {
+		t.Errorf("a run cancelled before it began: exit %d, started %v", exit, started)
+	}
+}
+
+// A follow-up whose CLI could not be started carried nothing on: the
+// conversation is as it was.
+func TestAFollowUpWhoseCLINeverStartedCarriedNothingOn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	cv := &Conversation{Route: engine.Route{Harness: "claude", Model: "sonnet"}, Session: claudeSession}
+	for script, ran := range map[string]bool{"#!/no/such/interpreter\n": false, "#!/bin/sh\nexit 3\n": true} {
+		c, _, _ := printCore(t, talks)
+		c.Headless = nil
+		if err := os.WriteFile(filepath.Join(c.Harness.BinDir, "claude"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv}, nil)
+		if err != nil || res.OK || res.Continued != ran {
+			t.Errorf("%q: continued %v, want %v (%+v, %v)", script, res.Continued, ran, res, err)
+		}
 	}
 }

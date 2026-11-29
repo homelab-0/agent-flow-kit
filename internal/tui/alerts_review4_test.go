@@ -22,7 +22,7 @@ func TestComposerAlertRowsFitANarrowTerminal(t *testing.T) {
 			Alerts: func(p *engine.Pools) ([]string, func([]string)) { return []string{narrowAlert}, func([]string) {} }})
 		m.Init()
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 30})
-		m.Update(previewMsg{f.ex})
+		m.Update(previewMsg{f.ex, m.previewFlags(), m.previewGen})
 		m.Update(m.poolsCmd()())
 		out := ansi.Strip(m.Render())
 		if !strings.Contains(out, "▲") {

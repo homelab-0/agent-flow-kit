@@ -17,6 +17,10 @@ errors = ["refresh token", "not logged in", "401 unauthorized"]
 # Reopens a session, including one `codex exec` started.
 [session]
 resume = ["codex", "resume", "{id}"]
+# A one-shot run carries on a session with codex exec resume <id>, after
+# the run's own flags (Codex's documentation: the sandbox and -C go before
+# "resume"). From the documentation; not yet checked on an install.
+continue = ["resume", "{id}"]
 
 # The models this account can use, refreshed by Codex itself.
 [model_list]

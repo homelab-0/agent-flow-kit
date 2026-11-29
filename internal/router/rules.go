@@ -318,6 +318,24 @@ func (r *Router) RuledOut(harness, model string, rules []Rule) (name string, uns
 	return "", false
 }
 
+// HeldRuledOut names the rule that stops a route AFK already holds ("" when
+// none does): the route of a conversation, which is launched again as it
+// was first chosen and so doesn't go through Select. The route is
+// described by its own launch class, pool and cost class, so a gateway
+// route is a gateway route to a rule and a local one is local.
+func (r *Router) HeldRuledOut(harness, launchClass, pool, costClass string, rules []Rule) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	s := r.subjectFor(Candidate{Harness: harness, LaunchClass: launchClass, EntitlementPool: pool, CostClass: costClass}, r.Probe)
+	for _, ru := range rules {
+		if !ru.allows(s) {
+			return ru.Name
+		}
+	}
+	return ""
+}
+
 // RulesText names the rules that removed routes, for the no-route
 // message: `the rule "client code stays on paid plans" (4 routes)`.
 func RulesText(effects []RuleEffect) string {

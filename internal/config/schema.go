@@ -39,8 +39,17 @@ type Config struct {
 	Serve        Serve                `toml:"serve"`
 	Alerts       Alerts               `toml:"alerts"`
 	Instructions Instructions         `toml:"instructions"`
+	Session      Session              `toml:"session"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
+}
+
+// Session is how prompts typed into AFK make a conversation.
+type Session struct {
+	// Follow false makes every prompt a new conversation, routed afresh.
+	// On (the default), a prompt after an answer carries on the
+	// conversation with the CLI that gave it.
+	Follow *bool `toml:"follow,omitempty"`
 }
 
 // Instructions is how AFK looks after a project's instruction files

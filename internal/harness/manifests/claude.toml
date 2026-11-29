@@ -16,6 +16,11 @@ errors = ["authentication_failed", "invalid api key", "please run /login"]
 [session]
 resume = ["claude", "--resume", "{id}"]
 verified = "2.1.332"
+# A one-shot run carries on a session with the same flag: claude -p
+# --resume <id>. The flag is in 2.1.332 --help (-r, --resume [value]); a
+# continued run has not yet been made on a signed-in install, so there is
+# no continue_verified.
+continue = ["--resume", "{id}"]
 
 # With this flag a stream-json run also prints each piece of the answer as
 # it is written (stream_event lines).

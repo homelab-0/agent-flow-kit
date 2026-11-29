@@ -67,6 +67,13 @@ type Options struct {
 	// CanOpen says whether the last run here left a session its CLI can
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
 	CanOpen func() string
+	// Conversation, when set, is the conversation the next task run here
+	// carries on.
+	Conversation *Conversation
+	// Follows, when set, is asked when the composer comes back from the
+	// tabs whether a task run here still carries a conversation on:
+	// session.follow can be switched there.
+	Follows func() bool
 	// Alerts, when set, is asked for the limit alerts to show each time
 	// pool usage is read: the ones not shown here before. shown, when
 	// not nil, is called with the lines that were on a screen that draws
@@ -79,6 +86,20 @@ type Options struct {
 	Panel PanelSource
 	// Version is shown at the right of the tab bar.
 	Version string
+}
+
+// Conversation is a conversation AFK is holding with one CLI, as the
+// composer shows it.
+type Conversation struct {
+	// Harness is the CLI it is with; Label is its route in a few words.
+	Harness, Label string
+	// Route is the route it is on: a task carries it on only on a route
+	// launched the same way.
+	Route engine.Route
+	// Turn is the number the next turn gets: 2 after the first answer.
+	Turn int
+	// Reroute: /route was asked and no task has run since.
+	Reroute bool
 }
 
 // Decision is how the card ended.
@@ -95,6 +116,12 @@ type Decision struct {
 	// Open: reopen the last run's session in its CLI's own screen, and
 	// come back.
 	Open bool
+	// Fresh: /new was asked, so the conversation is over and the next
+	// task starts another.
+	Fresh bool
+	// Reroute: /route was asked, so the next task is routed again and
+	// stays in the conversation only if its CLI is picked.
+	Reroute bool
 	// Exit is set with Cancelled when the person asked to leave AFK (from
 	// the composer or a tab), not just to drop one prompt's card.
 	Exit bool
@@ -150,11 +177,14 @@ type (
 type Model struct {
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
-	opt      Options
-	be       Backend
-	theme    Theme
-	width    int
-	height   int
+	// fresh is set by /new: the conversation the composer opened with is
+	// over.
+	fresh  bool
+	opt    Options
+	be     Backend
+	theme  Theme
+	width  int
+	height int
 	// panel is the open control panel (nil: the card or composer).
 	panel *Panel
 	st    state
@@ -190,10 +220,24 @@ type Model struct {
 	introStart time.Time
 	taskIdx    int
 	help       bool
-	menuSel    int             // the selected row of the command menu
-	menuOff    bool            // esc closed the menu until the input changes
-	exitArmed  bool            // ctrl+c was pressed once on an empty input
-	preview    *engine.Explain // an empty task routed for the status line
+	menuSel    int  // the selected row of the command menu
+	menuOff    bool // esc closed the menu until the input changes
+	exitArmed  bool // ctrl+c was pressed once on an empty input
+	// preview is an empty task routed for the status line and the
+	// menus: every CLI's route and what is left of its plan. It is the
+	// last one routed with no CLI or model pinned, since a pinned one
+	// has the pinned route only.
+	preview *engine.Explain
+	// pinned is the preview for the pins in hand (nil when it failed or
+	// isn't back yet) and previewFor the pins it was routed with: where
+	// the next task goes. previewGen numbers the previews asked for, so
+	// one that comes back late is told from the one now wanted.
+	pinned     *engine.Explain
+	previewFor engine.RouteFlags
+	previewGen int
+	// followOff: session.follow was switched off on the Config tab of
+	// this composer.
+	followOff bool
 
 	// The live routing screen.
 	prog    routingProgress
@@ -332,6 +376,8 @@ func (m *Model) finish(d Decision) tea.Cmd {
 	d.Pools = m.card.Pools
 	d.Prompt = m.card.Prompt
 	d.Flags = m.opt.Flags
+	d.Fresh = m.fresh
+	d.Reroute = m.opt.Conversation != nil && m.opt.Conversation.Reroute
 	m.dec = d
 	m.st = sDone
 	m.cancel()
@@ -486,6 +532,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case m.panel.back:
 				m.panel.Close()
 				m.panel = nil
+				if was := m.followOff; m.opt.Follows != nil && m.opt.Conversation != nil {
+					// The tabs can switch conversations off or on.
+					if m.followOff = !m.opt.Follows(); m.followOff != was {
+						return m, tea.Batch(m.cin.Focus(), m.previewCmd())
+					}
+				}
 				return m, m.cin.Focus()
 			}
 			return m, cmd
@@ -537,7 +589,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.prog.add(msg.p)
 		return m, listenProgress(msg.ch, msg.gen)
 	case previewMsg:
-		m.preview = msg.ex
+		// A preview asked for before the one now wanted is out of date:
+		// every change of the pins asks for a new one.
+		if msg.gen != m.previewGen {
+			return m, nil
+		}
+		m.pinned, m.previewFor = msg.ex, msg.f
+		// The status line and the menus keep the routes of every CLI:
+		// a preview that failed (a mistyped model) or has the pinned
+		// route only doesn't take them away.
+		if msg.ex != nil && (m.preview == nil || (msg.f.Harness == "" && msg.f.Model == "")) {
+			m.preview = msg.ex
+		}
 		return m, nil
 	case updateDoneMsg:
 		m.notice = "back from the update"
