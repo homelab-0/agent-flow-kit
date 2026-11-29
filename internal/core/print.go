@@ -68,6 +68,14 @@ func CanContinue(harnessName string) bool {
 	return ok && len(man.Session.Continue) > 0
 }
 
+// ContinueChecked reports whether the way AFK carries on a conversation
+// with a CLI has been run against an install of it (session.
+// continue_verified), rather than only read from its help or documentation.
+func ContinueChecked(harnessName string) bool {
+	man, ok := harness.ManifestFor(harnessName)
+	return ok && len(man.Session.Continue) > 0 && man.Session.ContinueVerified != ""
+}
+
 // Headless runs a command with no terminal and returns what it printed.
 type Headless func(ctx context.Context, argv, env []string, dir string) (stdout, stderr []byte, exit int)
 
