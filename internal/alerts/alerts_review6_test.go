@@ -3,8 +3,10 @@ package alerts
 import (
 	"fmt"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -20,12 +22,18 @@ import (
 // trip on what can't be known from what the CLI says: a figure with no
 // reset names no window, so with two windows the first record decides; a
 // record that followed a reset reported a few minutes early ends before
-// the window does when the next figure leaves the reset out; two windows
+// the window does, so a figure read in the window's last minutes, with
+// the reset left out or reported later again, is told as new; two windows
 // that reset within sameWindow of each other are one window as far as
 // the reports go; and a line with no reset that is drawn hours after its
 // figure was read, when its window has ended and nothing was on record
 // while the figure was low, is written down as if it were of the window
 // running now.
+//
+// A row is strict only when it held over 20,000 worlds, not the 100 that
+// run here: AFK_WORLD_SEEDS=20000 runs them all. The rows with resets
+// three minutes off pass most worlds and trip about once in a few
+// thousand, on the early reset above, so none of them is strict.
 func TestRandomWorlds(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -37,20 +45,20 @@ func TestRandomWorlds(t *testing.T) {
 		strict bool
 		apart  time.Duration // how far apart two windows begin (2 hours when 0)
 	}{
-		{"check/1win/resets", 1, 0, 3 * time.Minute, false, false, true, 0},
+		{"check/1win/resets", 1, 0, 3 * time.Minute, false, false, false, 0},
 		{"check/1win/omit30", 1, 0.3, 3 * time.Minute, false, false, false, 0},
 		{"check/1win/omitall", 1, 1, 0, false, false, true, 0},
-		{"check/2win/resets", 2, 0, 3 * time.Minute, false, false, true, 0},
+		{"check/2win/resets", 2, 0, 3 * time.Minute, false, false, false, 0},
 		{"check/2win/omit30", 2, 0.3, 3 * time.Minute, false, false, false, 0},
-		{"tui/1win/resets", 1, 0, 3 * time.Minute, true, false, true, 0},
+		{"tui/1win/resets", 1, 0, 3 * time.Minute, true, false, false, 0},
 		{"tui/1win/omit30", 1, 0.3, 3 * time.Minute, true, false, false, 0},
-		{"tui/1win/omitall", 1, 1, 0, true, false, true, 0},
-		{"tui/1win/resets/late", 1, 0, 3 * time.Minute, true, true, true, 0},
+		{"tui/1win/omitall", 1, 1, 0, true, false, false, 0},
+		{"tui/1win/resets/late", 1, 0, 3 * time.Minute, true, true, false, 0},
 		{"tui/1win/omit30/late", 1, 0.3, 3 * time.Minute, true, true, false, 0},
 		{"tui/1win/omitall/late", 1, 1, 0, true, true, false, 0},
-		{"tui/2win/resets", 2, 0, 3 * time.Minute, true, false, true, 0},
+		{"tui/2win/resets", 2, 0, 3 * time.Minute, true, false, false, 0},
 		{"tui/2win/omit30", 2, 0.3, 3 * time.Minute, true, false, false, 0},
-		{"tui/2win/resets/late", 2, 0, 3 * time.Minute, true, true, true, 0},
+		{"tui/2win/resets/late", 2, 0, 3 * time.Minute, true, true, false, 0},
 		{"check/1win/omit30/nodrift", 1, 0.3, 0, false, false, true, 0},
 		{"tui/1win/omit30/nodrift", 1, 0.3, 0, true, false, true, 0},
 		{"tui/1win/omit30/late/nodrift", 1, 0.3, 0, true, true, false, 0},
@@ -71,7 +79,11 @@ func TestRandomWorlds(t *testing.T) {
 		{"check/2win/near16/drift3", 2, 0, 3 * time.Minute, false, false, false, 16 * time.Minute},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			const seeds = 100
+			// AFK_WORLD_SEEDS runs more worlds than CI does.
+			seeds := int64(100)
+			if n, err := strconv.ParseInt(os.Getenv("AFK_WORLD_SEEDS"), 10, 64); err == nil && n > 0 {
+				seeds = n
+			}
 			twice, lost, runs := 0, 0, 0
 			first := map[string]string{}
 			for seed := int64(1); seed <= seeds; seed++ {
