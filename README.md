@@ -140,7 +140,7 @@ AFK is also where you manage your agent CLIs. These full-screen tabs are from th
 afk [options] [prompt]
 afk harness [--all] [--json]
 afk bench sync [--json]
-afk mcp add <server> <url> [env:NAME]
+afk mcp add <server> <url> [env:NAME | op://vault/item/field]
 afk mcp sync
 ```
 

@@ -35,6 +35,24 @@ type Env struct {
 	Project string
 	// Ask holds each server back until it is given a scope (SetScope).
 	Ask bool
+	// Bridge runs AFK's bridge: the afk program and "mcp", "bridge". A
+	// server whose token is an op:// reference is written as this
+	// command and its name, so the CLIs never see the token.
+	Bridge []string
+}
+
+// written is the server as the CLIs get it: one with an op:// token
+// becomes a stdio server running AFK's bridge.
+func (e Env) written(s Server) (Server, error) {
+	if s.BearerRef == "" {
+		return s, nil
+	}
+	if len(e.Bridge) == 0 {
+		return s, errors.New("AFK can't tell its own path to run the bridge")
+	}
+	w := Server{Name: s.Name, Kind: "stdio", Via: "stdio", Command: e.Bridge[0], All: s.All, Harnesses: s.Harnesses}
+	w.Args = append(append([]string{}, e.Bridge[1:]...), s.Name)
+	return w, nil
 }
 
 func (e Env) now() time.Time {
@@ -300,7 +318,11 @@ func (e Env) cell(st state, s *Status, t Target, f fileState, sv Server, listed 
 	var desired map[string]any
 	var why string
 	if wanted {
-		d, err := fm.entry(sv)
+		w, err := e.written(sv)
+		var d map[string]any
+		if err == nil {
+			d, err = fm.entry(w)
+		}
 		if err != nil {
 			wanted, why = false, err.Error()
 		}
@@ -605,7 +627,11 @@ func (e Env) Restore(targets []Target, server, h string) (*Result, error) {
 			continue
 		}
 		fm, _ := formatFor(t.Format)
-		ent, err := fm.entry(sv)
+		w, err := e.written(sv)
+		if err != nil {
+			return nil, err
+		}
+		ent, err := fm.entry(w)
 		if err != nil {
 			return nil, err
 		}
