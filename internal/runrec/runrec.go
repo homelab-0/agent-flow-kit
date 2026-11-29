@@ -53,6 +53,10 @@ type Record struct {
 	// Handoff is the path of the /switch note this run was sent after,
 	// for the first turn of a conversation moved from another CLI.
 	Handoff string `json:"handoff,omitempty"`
+	// Worktree is the branch (afk/<run>) a run that edited files in a
+	// worktree of its own left its changes on, until they are applied or
+	// discarded with afk runs.
+	Worktree string `json:"worktree,omitempty"`
 	// Key is the name of the AFK API key a served run was made with
 	// (Where is "serve").
 	Key string `json:"key,omitempty"`

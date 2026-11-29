@@ -212,7 +212,7 @@ func (c *Core) projectConfig(man harness.Manifest) (flags []string, note string)
 	root, ok := "", false
 	s, err := c.LoadSettings(c.cwd())
 	if err == nil {
-		root, ok = config.Trusted(s, c.Home, c.cwd())
+		root, ok = config.Trusted(s, c.Home, c.trustDir())
 	}
 	if ok {
 		return nil, ""

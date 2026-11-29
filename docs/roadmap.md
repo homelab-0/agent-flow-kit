@@ -24,7 +24,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 |---|---|---|
 | 1 | [Install paths](#install-paths) | in progress |
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
-| 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | planned |
+| 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | in progress |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | planned |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
 
@@ -86,7 +86,7 @@ Shipped: `/switch` with a handoff note, described in [moving a conversation to a
 
 ## Worktrees
 
-Runs that edit files without you watching get their own git worktree and branch (`afk/<run>`), under `~/.local/state/afk/worktrees/`. `afk worktrees` lists them, `afk runs apply <run>` brings a run's changes into your working copy, and `afk runs discard <run>` removes them. A worktree keeps changes out of your working copy. It is not a sandbox, and the docs say so wherever it is mentioned.
+Shipped for served calls, described in [worktrees](guides/worktrees.md). A call through a key whose folder is in a git checkout, and whose mode edits, works on `afk/<run>` under `~/.local/state/afk/worktrees/`. `afk worktrees` lists the runs with changes waiting, and `afk runs diff`, `apply` and `discard` act on them, as do `d`, `a` and `x` on the Usage tab's run history. `serve.worktrees` switches it off. Not yet: races and background runs, which will use the same worktrees when they ship.
 
 ## Second opinion and race
 

@@ -1,0 +1,43 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// A run whose changes wait in a worktree shows the branch, and d, a and x
+// hand the terminal to afk runs diff, apply and discard; x asks twice.
+func TestRunHistoryWorktreeKeys(t *testing.T) {
+	src := &fakePanel{}
+	now := func() time.Time { return time.Date(2026, 11, 27, 3, 31, 0, 0, time.UTC) }
+	p := NewPanel(context.Background(), src, NewTheme(true), TabRuns, "", now)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	p.Update(p.Init()())
+	p.view[TabRuns] = usageRuns
+	key := func(r rune) tea.Cmd { return p.Update(tea.KeyPressMsg{Code: r, Text: string(r)}) }
+	if key('a') != nil || len(src.cmds) != 0 {
+		t.Fatalf("a ran %v for a run with no worktree", src.cmds)
+	}
+	p.data.status.Runs[0].Worktree = "afk/r-7f3c"
+	s := panelText(p)
+	if !strings.Contains(s, "afk/r-7f3c") || !strings.Contains(s, "d diff") || !strings.Contains(s, "x discard") {
+		t.Fatalf("no worktree line or keys:\n%s", s)
+	}
+	key('d')
+	key('a')
+	if len(src.cmds) != 2 || strings.Join(src.cmds[0], " ") != "runs diff r-7f3c" || strings.Join(src.cmds[1], " ") != "runs apply r-7f3c --discard" {
+		t.Fatalf("cmds = %v", src.cmds)
+	}
+	key('x')
+	if len(src.cmds) != 2 || !strings.Contains(p.notice, "press x again") {
+		t.Fatalf("the first x discarded: %v %q", src.cmds, p.notice)
+	}
+	key('x')
+	if len(src.cmds) != 3 || strings.Join(src.cmds[2], " ") != "runs discard r-7f3c" {
+		t.Fatalf("cmds = %v", src.cmds)
+	}
+}

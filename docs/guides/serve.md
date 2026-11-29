@@ -139,7 +139,9 @@ If you want a key whose calls do real agent work, give that key one folder and a
 afk keys add builder --harness codex --dir ~/work/app --mode auto
 ```
 
-Calls through `builder` then run in `~/work/app` in `auto`. The modes are `read-only`, `edits`, `auto` and `yolo`; `ask` is left out because nobody is there to answer, and `yolo` needs the folder to be [trusted](permissions.md#yolo-stays-deliberate) as it does everywhere else. Anyone who holds that key can change that folder, so treat it accordingly.
+Calls through `builder` then work on `~/work/app` in `auto`. The modes are `read-only`, `edits`, `auto` and `yolo`; `ask` is left out because nobody is there to answer, and `yolo` needs the folder to be [trusted](permissions.md#yolo-stays-deliberate) as it does everywhere else. Anyone who holds that key can change that folder, so treat it accordingly.
+
+When the folder is in a git checkout and the mode edits, each call works in a [worktree](worktrees.md) of its own, on the branch `afk/<run>`, started from your last commit. Its changes wait there until you bring them in with `afk runs apply <run>` or throw them away with `afk runs discard <run>`. The response names the branch in `X-AFK-Worktree` and as `worktree` in the `afk` object. A call that changed nothing leaves no worktree. `afk config set serve.worktrees false` makes calls edit the folder directly instead.
 
 ## Using your subscriptions
 

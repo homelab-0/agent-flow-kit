@@ -236,6 +236,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 	if !req.Stream {
 		o := s.Backend.Run(r.Context(), c)
 		if !o.OK {
+			routeHeaders(w, o)
 			a.fail(w, o)
 		} else {
 			routeHeaders(w, o)
@@ -304,6 +305,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 				}
 			}
 			if st == nil && !o.OK {
+				routeHeaders(w, o)
 				a.fail(w, o)
 				s.log(k.Name, req.Model, o, started)
 				return
@@ -321,7 +323,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 			o := <-result
 			wg.Wait()
 			if o.OK || o.Status == 0 {
-				o = Outcome{Status: 499, Kind: KindUpstream, Error: "the caller went away", Route: o.Route, Run: o.Run}
+				o = Outcome{Status: 499, Kind: KindUpstream, Error: "the caller went away", Route: o.Route, Run: o.Run, Branch: o.Branch}
 			}
 			s.log(k.Name, req.Model, o, started)
 			return
@@ -335,6 +337,9 @@ func routeHeaders(w http.ResponseWriter, o Outcome) {
 	}
 	if o.Run != "" {
 		w.Header().Set("X-AFK-Run", o.Run)
+	}
+	if o.Branch != "" {
+		w.Header().Set("X-AFK-Worktree", o.Branch)
 	}
 }
 
@@ -356,6 +361,9 @@ func (s *Server) log(key, model string, o Outcome, started time.Time) {
 	line := fmt.Sprintf("key=%s model=%s route=%s status=%d time=%s", key, clean(model), clean(route), status, s.now().Sub(started).Round(100*time.Millisecond))
 	if o.Run != "" {
 		line += " run=" + o.Run
+	}
+	if o.Branch != "" {
+		line += " worktree=" + o.Branch
 	}
 	if !o.OK && o.Kind != "" {
 		line += " error=" + o.Kind

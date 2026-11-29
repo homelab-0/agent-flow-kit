@@ -24,6 +24,7 @@ Schema `afk-run/1`:
 | `outcome` | your answer: `solved`, `partly`, `wrong-pick`, or `null` when skipped. Ratings feed back into routing: see [your ratings](routing.md#your-ratings) |
 | `session` | the CLI's own id for the session, when it reported one (absent otherwise). A follow-up you stopped before the CLI reported its id keeps the id of the conversation it was sent into. `/open` in AFK reopens it, and so does the CLI itself, for example `codex resume <id>` |
 | `conversation`, `turn` | for a run that is part of a [conversation](route-card.md#conversations): the id of the first run saved for it, and this run's number among the ones saved (the first is 1). A turn whose record could not be written leaves no gap. Absent for a run on its own, and for every run while `session.follow` is off |
+| `worktree` | for a run that worked in a [worktree](worktrees.md) of its own and changed something: the branch its changes wait on (`afk/<id>`). It stays in the record after you apply or discard them. Absent otherwise |
 | `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.
@@ -32,6 +33,6 @@ One-shot runs (`-p`) are not recorded.
 
 ## Planned
 
-- `afk runs` to list and show records.
+- `afk runs` to list and show records. Today `afk runs` only handles a run's [worktree](worktrees.md): `diff`, `apply` and `discard`.
 - `afk ps` and `afk watch` to see sessions that are running now and follow what the CLI is doing, read from its own transcript.
 - `afk attach` to open a running session from another terminal, and background runs.
