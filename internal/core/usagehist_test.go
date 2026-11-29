@@ -14,6 +14,8 @@ func TestReadingsAreMeasuredWindowsOnly(t *testing.T) {
 		"codex-plan":  {ObservedAt: s("2026-11-07T10:00:00Z"), Window: "5h", UsedPct: f(80), ResetsAt: s("2026-11-07T11:00:00Z")},
 		"grok-plan":   {UsedPct: f(50), ResetsAt: s("2026-11-07T11:00:00Z"), Window: "5h"}, // no observation time
 		"agy-plan":    {ObservedAt: s("2026-11-07T10:00:00Z"), WeeklyUsedPct: f(10)},       // no reset
+		// Antigravity's figures are its fullest model group's.
+		"antigravity-pool": {ObservedAt: s("2026-11-07T10:00:00Z"), WeeklyUsedPct: f(10), WeeklyResetsAt: s("2026-11-08T09:00:00Z")},
 	}}
 	got := Readings(p)
 	if len(got) != 3 {

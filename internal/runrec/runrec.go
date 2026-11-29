@@ -171,7 +171,13 @@ const MaxLoad = 5000
 // Load reads the run records in dir that ended at or after since, newest
 // first (by when the session ended). Placeholders, records of another schema and files
 // that don't decode are skipped. A missing dir is no records.
-func Load(dir string, since time.Time) []Record {
+func Load(dir string, since time.Time) []Record { return load(dir, since, MaxLoad) }
+
+// LoadAll is Load without the MaxLoad cap, for a look back over a period
+// that newer records must not crowd out.
+func LoadAll(dir string, since time.Time) []Record { return load(dir, since, 0) }
+
+func load(dir string, since time.Time, max int) []Record {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -193,8 +199,8 @@ func Load(dir string, since time.Time) []Record {
 		files = append(files, file{n, info.ModTime()})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	if len(files) > MaxLoad {
-		files = files[:MaxLoad]
+	if max > 0 && len(files) > max {
+		files = files[:max]
 	}
 	type rec struct {
 		r   Record

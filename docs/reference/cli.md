@@ -230,9 +230,9 @@ A month on your plans: runs and time per plan, how much of each window that rese
 | Option | |
 |---|---|
 | `--month YYYY-MM` | which month, in local time; this one unless you give another |
-| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
+| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
 
-Exit status: 0, 1 when the run records or the usage history can't be read, 2 a usage error.
+Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
 
 ## `afk skills`
 

@@ -15,7 +15,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 // Schema is the version of each line.
@@ -44,7 +47,11 @@ type Reading struct {
 	ObservedAt string  `json:"observed_at"`
 }
 
-func (r Reading) key() string { return r.Pool + "\x00" + r.Window }
+// id is one observation of one window: the same id twice is the same
+// reading.
+func (r Reading) id() string {
+	return r.Pool + "\x00" + r.Window + "\x00" + r.ResetsAt + "\x00" + r.ObservedAt + "\x00" + strconv.FormatFloat(r.UsedPct, 'f', -1, 64)
+}
 
 // Path is the history's path in the state directory.
 func Path(stateDir string) string { return filepath.Join(stateDir, File) }
@@ -68,13 +75,29 @@ func Add(path string, rs []Reading) error {
 	if len(fresh) == 0 {
 		return nil
 	}
-	last := lastOf(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	// Several afk processes may read usage at once: one at a time checks
+	// what is there, rolls the file over and appends. A lock that can't be
+	// had soon leaves the readings out rather than holding up the probe.
+	lock, err := statefile.Acquire(path+".lock", 2*time.Second, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	seen, endsLine := kept(path)
 	var buf bytes.Buffer
+	if !endsLine {
+		// A line cut short (a crash mid-write) must not swallow the next.
+		buf.WriteByte('\n')
+	}
 	for _, r := range fresh {
-		if l, ok := last[r.key()]; ok && l.ObservedAt == r.ObservedAt && l.UsedPct == r.UsedPct && l.ResetsAt == r.ResetsAt {
+		id := r.id()
+		if seen[id] {
 			continue
 		}
-		last[r.key()] = r
+		seen[id] = true
 		b, err := json.Marshal(r)
 		if err != nil {
 			return err
@@ -82,15 +105,15 @@ func Add(path string, rs []Reading) error {
 		buf.Write(b)
 		buf.WriteByte('\n')
 	}
-	if buf.Len() == 0 {
+	if buf.Len() == 0 || (buf.Len() == 1 && !endsLine) {
 		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
 	}
 	if info, err := os.Stat(path); err == nil && info.Size()+int64(buf.Len()) > MaxSize {
 		if err := os.Rename(path, path+".1"); err != nil {
 			return err
+		}
+		if !endsLine {
+			buf.Next(1) // the new file starts clean
 		}
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -104,31 +127,35 @@ func Add(path string, rs []Reading) error {
 	return f.Close()
 }
 
-// lastOf is the newest reading kept for each pool and window, from the
-// end of the history.
-func lastOf(path string) map[string]Reading {
-	out := map[string]Reading{}
+// kept is the readings in the last part of the history, by id, and
+// whether the file ends with a whole line (true for no file).
+func kept(path string) (map[string]bool, bool) {
+	out := map[string]bool{}
 	f, err := os.Open(path)
 	if err != nil {
-		return out
+		return out, true
 	}
 	defer f.Close()
-	var r io.Reader = f
-	if info, err := f.Stat(); err == nil && info.Size() > tail {
-		b := make([]byte, tail)
-		if _, err := f.ReadAt(b, info.Size()-tail); err != nil {
-			return out
-		}
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return out, true
+	}
+	n := min(info.Size(), tail)
+	b := make([]byte, n)
+	if _, err := f.ReadAt(b, info.Size()-n); err != nil {
+		return out, true
+	}
+	ends := b[len(b)-1] == '\n'
+	if n < info.Size() {
 		// Drop the line the window starts in the middle of.
 		if i := bytes.IndexByte(b, '\n'); i >= 0 {
 			b = b[i+1:]
 		}
-		r = bytes.NewReader(b)
 	}
-	for _, rd := range scan(r) {
-		out[rd.key()] = rd
+	for _, rd := range scan(bytes.NewReader(b)) {
+		out[rd.id()] = true
 	}
-	return out
+	return out, ends
 }
 
 func scan(r io.Reader) []Reading {

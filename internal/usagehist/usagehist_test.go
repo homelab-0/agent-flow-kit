@@ -1,6 +1,7 @@
 package usagehist
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,5 +78,34 @@ func TestAddFindsTheLastReadingInALongHistory(t *testing.T) {
 	}
 	if after, _ := os.Stat(p); after.Size() != info.Size() {
 		t.Error("the newest reading was added a second time")
+	}
+}
+
+// A line cut short by a crash doesn't swallow the next reading, and the
+// history rolls over to .1 when it grows past MaxSize.
+func TestAddAfterACutLineAndRollOver(t *testing.T) {
+	p := filepath.Join(t.TempDir(), File)
+	if err := os.WriteFile(p, []byte(`{"schema":"afk-usage-reading/1","pool":"x"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := rd("anthropic-max", "5h", 30, "2026-11-02T05:00:00Z", "2026-11-02T04:00:00Z")
+	if err := Add(p, []Reading{a}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := Load(p, time.Time{}, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
+	if len(got) != 1 || got[0].UsedPct != 30 {
+		t.Fatalf("after a cut line: %+v", got)
+	}
+	if err := os.WriteFile(p, append(bytes.Repeat([]byte("x"), MaxSize), '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Add(p, []Reading{a}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(p + ".1"); err != nil || info.Size() <= MaxSize {
+		t.Fatalf("not rolled over: %v", err)
+	}
+	if got, _ := Load(p, time.Time{}, time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)); len(got) != 1 {
+		t.Errorf("after rolling over: %+v", got)
 	}
 }

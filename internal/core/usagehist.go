@@ -27,7 +27,10 @@ func Readings(p *router.Probe) []usagehist.Reading {
 	var out []usagehist.Reading
 	for _, id := range ids {
 		pl := p.Pools[id]
-		if pl.ObservedAt == nil {
+		// Antigravity's figures are its fullest model group's, and which
+		// group that is can change between readings: they aren't one
+		// window's history.
+		if pl.ObservedAt == nil || id == "antigravity-pool" {
 			continue
 		}
 		add := func(window string, used *float64, resets *string) {

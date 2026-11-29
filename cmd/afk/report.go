@@ -59,7 +59,8 @@ type reportPlan struct {
 	Tokens   *runrec.Tokens `json:"tokens"`
 	TokenRun int            `json:"token_runs"`
 	// Barely is set when the plan's weekly windows read near their reset
-	// averaged under barelyUsed percent, or it had readings but no runs.
+	// averaged under barelyUsed percent, or when it has windows this month
+	// but no recorded runs and no weekly figure.
 	Barely string `json:"barely_touched,omitempty"`
 }
 
@@ -69,6 +70,12 @@ type report struct {
 	From   string       `json:"from"`
 	To     string       `json:"to"`
 	Plans  []reportPlan `json:"plans"`
+	// Outside is the runs that weren't on a plan: a CLI on an API key,
+	// extra usage, a gateway or a local model.
+	Outside struct {
+		Runs    int   `json:"runs"`
+		Seconds int64 `json:"seconds"`
+	} `json:"outside_plans"`
 	// Prices is why there is no price comparison, while the catalog has
 	// no list prices.
 	Prices string `json:"prices"`
@@ -90,11 +97,40 @@ func monthBounds(month string, now time.Time, loc *time.Location) (time.Time, ti
 	return from, from.AddDate(0, 1, 0), nil
 }
 
-func poolOf(r runrec.Record) string {
-	if r.Route.EntitlementPool != "" {
-		return r.Route.EntitlementPool
+// subscriptionPool is the subscription pool a run drew on, or "" for a run that
+// wasn't on a plan: a CLI on an API key, extra usage past the plan's
+// windows, a gateway or a local model.
+func subscriptionPool(r runrec.Record) string {
+	if r.Route.CostClass != "subscription" || r.Route.ExtraUsage {
+		return ""
 	}
-	return r.Route.Harness
+	return r.Route.EntitlementPool
+}
+
+// windowSlack is how far apart two readings' reset times may be and still
+// be the same window: two sources of one CLI can round its reset
+// differently.
+var windowSlack = map[string]time.Duration{"5h": 5 * time.Minute, "weekly": time.Hour}
+
+type timedReading struct {
+	usagehist.Reading
+	reset, at time.Time
+}
+
+// windowsOf groups one pool's readings of one kind of window into the
+// windows they are of, by reset time, oldest first. Each group's reset is
+// the latest any of its readings gave.
+func windowsOf(rs []timedReading, slack time.Duration) [][]timedReading {
+	sort.Slice(rs, func(i, j int) bool { return rs[i].reset.Before(rs[j].reset) })
+	var out [][]timedReading
+	for _, r := range rs {
+		if n := len(out); n > 0 && r.reset.Sub(out[n-1][len(out[n-1])-1].reset) <= slack {
+			out[n-1] = append(out[n-1], r)
+			continue
+		}
+		out = append(out, []timedReading{r})
+	}
+	return out
 }
 
 // buildReport is the month [from, to) from run records and usage
@@ -116,7 +152,13 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		if err != nil || end.Before(from) || !end.Before(to) || r.Route.Harness == "" {
 			continue
 		}
-		p := get(poolOf(r))
+		pool := subscriptionPool(r)
+		if pool == "" {
+			rep.Outside.Runs++
+			rep.Outside.Seconds += r.DurationS
+			continue
+		}
+		p := get(pool)
 		p.Runs++
 		p.Seconds += r.DurationS
 		if t := r.Tokens; t != nil {
@@ -128,35 +170,43 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 			p.TokenRun++
 		}
 	}
-	// The last reading before each window's reset.
-	type wk struct{ pool, window, resets string }
-	last := map[wk]usagehist.Reading{}
+	type pw struct{ pool, window string }
+	byKind := map[pw][]timedReading{}
 	for _, rd := range readings {
 		reset, err1 := time.Parse(time.RFC3339, rd.ResetsAt)
 		at, err2 := time.Parse(time.RFC3339, rd.ObservedAt)
-		if err1 != nil || err2 != nil || at.After(reset) || reset.After(now) || reset.Before(from) || !reset.Before(to) {
+		if err1 != nil || err2 != nil || at.After(reset) {
 			continue
 		}
-		k := wk{rd.Pool, rd.Window, reset.UTC().Format(time.RFC3339)}
-		if l, ok := last[k]; !ok || l.ObservedAt <= rd.ObservedAt {
-			last[k] = rd
-		}
-		if rd.Plan != "" {
-			get(rd.Pool).Plan = rd.Plan
-		} else {
-			get(rd.Pool)
+		k := pw{rd.Pool, rd.Window}
+		byKind[k] = append(byKind[k], timedReading{rd, reset, at})
+		if rd.Plan != "" && plans[rd.Pool] != nil {
+			plans[rd.Pool].Plan = rd.Plan
 		}
 	}
-	for k, rd := range last {
-		reset, _ := time.Parse(time.RFC3339, k.resets)
-		at, _ := time.Parse(time.RFC3339, rd.ObservedAt)
-		w := reportWindow{Window: k.window, ResetsAt: k.resets, LastReading: rd.ObservedAt, BeforeResetS: int64(reset.Sub(at) / time.Second)}
-		if near, ok := nearReset[k.window]; ok && reset.Sub(at) <= near {
-			u := rd.UsedPct
-			w.UsedPct = &u
+	for k, rs := range byKind {
+		for _, group := range windowsOf(rs, windowSlack[k.window]) {
+			reset := group[len(group)-1].reset
+			if reset.After(now) || reset.Before(from) || !reset.Before(to) {
+				continue
+			}
+			last := group[0]
+			for _, r := range group[1:] {
+				if !r.at.Before(last.at) {
+					last = r
+				}
+			}
+			w := reportWindow{Window: k.window, ResetsAt: runrec.Stamp(reset), LastReading: last.ObservedAt, BeforeResetS: int64(reset.Sub(last.at) / time.Second)}
+			if near, ok := nearReset[k.window]; ok && reset.Sub(last.at) <= near {
+				u := last.UsedPct
+				w.UsedPct = &u
+			}
+			p := get(k.pool)
+			if last.Plan != "" {
+				p.Plan = last.Plan
+			}
+			p.Windows = append(p.Windows, w)
 		}
-		p := get(k.pool)
-		p.Windows = append(p.Windows, w)
 	}
 	for _, p := range plans {
 		sort.Slice(p.Windows, func(i, j int) bool {
@@ -174,9 +224,9 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		}
 		switch {
 		case n > 0 && sum/float64(n) < barelyUsed:
-			p.Barely = fmt.Sprintf("its weekly windows were %.0f%% used on average at their reset", sum/float64(n))
-		case p.Runs == 0 && len(p.Windows) > 0:
-			p.Barely = "no runs through AFK this month"
+			p.Barely = fmt.Sprintf("its weekly windows were %.0f%% used on average at the last reading before their reset", sum/float64(n))
+		case p.Runs == 0 && n == 0 && len(p.Windows) > 0:
+			p.Barely = "no recorded runs this month, and no weekly figure to say otherwise"
 		}
 		rep.Plans = append(rep.Plans, *p)
 	}
@@ -219,7 +269,7 @@ func tokText(n int) string {
 func printReport(w io.Writer, rep report, loc *time.Location) {
 	from, _ := time.Parse(time.RFC3339, rep.From)
 	fmt.Fprintf(w, "Your plans in %s\n", from.In(loc).Format("January 2006"))
-	if len(rep.Plans) == 0 {
+	if len(rep.Plans) == 0 && rep.Outside.Runs == 0 {
 		fmt.Fprintln(w, "\nNo runs and no usage readings this month.")
 		return
 	}
@@ -254,14 +304,14 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 			}
 		}
 		for i, s := range weekly {
-			lab := "          "
+			lab := "            "
 			if i == 0 {
-				lab = "  weekly  "
+				lab = "  weekly    "
 			}
 			fmt.Fprintf(w, "%s%s\n", lab, s)
 		}
 		if five > 0 {
-			line := fmt.Sprintf("%d reset this month", five)
+			line := fmt.Sprintf("%d seen to reset this month", five)
 			if fiveKnown > 0 {
 				line += fmt.Sprintf("; %d read within an hour of the reset: %.0f%% used on average, %d under 20%%", fiveKnown, fiveSum/float64(fiveKnown), fiveLow)
 			}
@@ -278,6 +328,9 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		} else if p.Runs > 0 {
 			fmt.Fprintln(w, "  tokens    not reported")
 		}
+	}
+	if rep.Outside.Runs > 0 {
+		fmt.Fprintf(w, "\nNot on a plan (API key, extra usage, gateway or local model)\n  runs      %d, %s\n", rep.Outside.Runs, durText(rep.Outside.Seconds))
 	}
 	var barely []string
 	for _, p := range rep.Plans {
@@ -355,7 +408,7 @@ func reportCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk report: usage history:", err)
 		return 1
 	}
-	rep := buildReport(runrec.Load(dir, from), readings, from, to, now)
+	rep := buildReport(runrec.LoadAll(dir, from), readings, from, to, now)
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
