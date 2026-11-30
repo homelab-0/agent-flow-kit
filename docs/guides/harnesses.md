@@ -34,7 +34,7 @@ For each installed CLI it shows:
 - **Sign-in**: `signed in` or `signed out` when the CLI's own status command says so (`claude auth status`, `codex login status`; only the exit code counts). A CLI with no status command shows `login on disk` when a login file is there, which AFK can't confirm still works, `signed out` when none is, or `unknown`. The same state is in `afk harness --json` as `auth` and `auth_checked` (`status_command` or `login_file`).
 - **Installed with**: mise, npm, bun, pnpm, Homebrew, uv, pipx, cargo or self-managed, and the package name.
 - **Effort**: the effort levels it accepts.
-- **Update with**: the command that updates it. For a CLI mise installed, that is `mise upgrade <tool>` with the tool's name as mise knows it (`http:kiro-cli`, not the folder name `http-kiro-cli`). When mise can't say which tool backs a shim, AFK says "via mise" instead of suggesting a bare `mise upgrade`, which would upgrade everything.
+- **Update with**: the command that updates it. For a CLI mise installed, that is `mise upgrade <tool>` with the tool's name as mise knows it (`http:kiro-cli`, not the folder name `http-kiro-cli`). A CLI npm installed under mise's node updates with npm, since upgrading node would leave it behind. When mise can't say which tool backs a shim, AFK says "via mise" instead of suggesting a bare `mise upgrade`, which would upgrade everything.
 
 It changes nothing: `afk harness` only reads.
 
