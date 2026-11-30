@@ -121,6 +121,9 @@ type HarnessRow struct {
 	Models       []string
 	Usage        string // "5h 71% left · week 64% left"
 	Note         string // the sign-in note, a problem
+	// Login is the command that signs in to it ("" when it has none AFK
+	// can run); LoginNote says how to sign in otherwise.
+	Login, LoginNote string
 }
 
 // BenchView is the Benchmarks tab for one task kind.
@@ -295,6 +298,7 @@ type panelMsg struct {
 
 type panelExecMsg struct {
 	panel int
+	cmd   string // "afk harness login claude"
 	err   error
 }
 
@@ -525,6 +529,9 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		}
 		if msg.err != nil {
 			p.notice = msg.err.Error()
+			if msg.cmd != "" {
+				p.notice = msg.cmd + " failed (" + p.notice + ")"
+			}
 		}
 		// A palette command can install or remove a CLI from any tab,
 		// so the Harnesses tab is read again too.
@@ -715,6 +722,15 @@ func (p *Panel) key(k string) tea.Cmd {
 		case "U":
 			return p.run("harness", "update", "--all")
 		case "l":
+			if h.Login == "" {
+				// Nothing to hand the terminal to.
+				note := h.LoginNote
+				if note == "" {
+					note = "see its own documentation"
+				}
+				p.notice = h.Name + " has no sign-in command AFK can run; " + note
+				return nil
+			}
 			return p.run("harness", "login", h.Name)
 		case "d":
 			return p.run("harness", "doctor", h.Name)
@@ -803,7 +819,8 @@ func (p *Panel) run(args ...string) tea.Cmd {
 	}
 	id := p.id
 	editor := len(args) > 1 && args[1] == "edit" // config, mcp or skills edit: the editor was the point
-	return execPaused(argv, editor, func(err error) tea.Msg { return panelExecMsg{panel: id, err: err} })
+	cmd := "afk " + strings.Join(args, " ")
+	return execPaused(argv, editor, func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
 }
 
 func (p *Panel) switchTo(t Tab) tea.Cmd {

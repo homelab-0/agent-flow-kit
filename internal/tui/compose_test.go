@@ -533,3 +533,15 @@ func TestComposerAsksForASecondOpinion(t *testing.T) {
 		t.Errorf("decision = %+v, want Second to codex", d)
 	}
 }
+
+// Every composer line fits a narrow terminal, the key hints included.
+func TestComposerFitsANarrowTerminal(t *testing.T) {
+	m, _ := composeModel(t, 60, false)
+	m.opt.RunHere, m.opt.Panel = true, &fakePanel{}
+	m.width = 60
+	for i, l := range m.composeLines() {
+		if l.width() > 60 {
+			t.Errorf("line %d is %d wide", i, l.width())
+		}
+	}
+}

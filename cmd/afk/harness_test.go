@@ -69,3 +69,13 @@ func TestRenderHarnessesAPIKey(t *testing.T) {
 		t.Errorf("a CLI on an API key is shown as authenticated:\n%s", out)
 	}
 }
+
+// Each harness subcommand takes --help.
+func TestHarnessSubcommandHelp(t *testing.T) {
+	for _, v := range []string{"update", "login", "add", "remove", "doctor"} {
+		var out, errs strings.Builder
+		if code := harnessCmd([]string{v, "--help"}, &out, &errs); code != 0 || !strings.Contains(out.String(), "afk harness") {
+			t.Errorf("%s --help: %d %s %s", v, code, out.String(), errs.String())
+		}
+	}
+}

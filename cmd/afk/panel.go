@@ -188,6 +188,9 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 			Name: h.Name, Display: h.Display, Version: h.Version, Installed: h.Installed,
 			Path: h.Binary, Method: h.InstallMethod, Update: strings.Join(h.UpdateCommand, " "), Note: h.AuthNote,
 		}
+		if a, ok := harness.Lookup(h.Name); ok {
+			row.Login, row.LoginNote = strings.Join(a.Manifest.Auth.Login, " "), a.Manifest.LoginNote
+		}
 		if h.Problem != "" {
 			row.Note = h.Problem
 		}
