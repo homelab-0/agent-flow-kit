@@ -630,10 +630,18 @@ func (p *Panel) key(k string) tea.Cmd {
 		return nil
 	case "1", "2", "3", "4", "5", "6", "7", "8":
 		return p.switchTo(Tab(k[0] - '1'))
-	case "tab":
-		return p.switchTo(Tab((int(p.tab) + 1) % len(tabNames)))
-	case "shift+tab":
-		return p.switchTo(Tab((int(p.tab) + len(tabNames) - 1) % len(tabNames)))
+	case "tab", "shift+tab":
+		step := 1
+		if k == "shift+tab" {
+			step = len(tabNames) - 1
+		}
+		next := Tab((int(p.tab) + step) % len(tabNames))
+		// On its own (afk status) Route quits: cycling through the tabs
+		// steps over it, and only 1, esc or q leaves.
+		if next == TabRoute && p.standalone {
+			next = Tab((int(next) + step) % len(tabNames))
+		}
+		return p.switchTo(next)
 	case "k":
 		if p.tab == TabSkills {
 			return p.skillsKey(k) // k keeps a CLI's copy there
