@@ -88,9 +88,9 @@ A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
 "worktrees", "runs", "race", "bg", "queue" or "version" needs "--" before
 it, and so do the prompts "update" and "report" on their own (or with only
-their options). "hooks" and "pack" are the command when what follows reads
-as one: "afk hooks add run.end ..." or "afk pack add <url>" is never sent
-to a CLI as a prompt, even when it is mistyped.
+their options). "afk hooks add <event> ..." is always the command, and so
+is "afk pack add" followed by a url, a path or a flag: a mistake in one is
+an error, not a prompt (afk -- pack add ... sends it as a prompt).
 `
 
 // runGo is afk on the Go engine.

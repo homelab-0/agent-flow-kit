@@ -86,7 +86,8 @@ func isPackCommand(argv []string) bool {
 // looksLikeCommandArg says whether a word is a url or a flag: something a
 // command was given, not a word of a prompt.
 func looksLikeCommandArg(a string) bool {
-	return strings.Contains(a, "://") || strings.HasPrefix(a, "git@") || strings.HasPrefix(a, "-") || strings.Contains(a, "::")
+	return strings.Contains(a, "://") || strings.HasPrefix(a, "-") || strings.Contains(a, "::") ||
+		pack.CheckURL(a) == nil || strings.HasPrefix(a, "./") || strings.HasPrefix(a, "~/")
 }
 
 type packFlags struct {
@@ -157,11 +158,11 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 	case "add":
 		f, err := parsePackFlags(argv[1:])
 		if err != nil || len(f.names) != 1 {
-			fmt.Fprintln(stderr, "afk pack add takes one git url, and --ref and -y")
+			fmt.Fprintln(stderr, "afk pack add takes one git url, and --ref and -y (to send it to a CLI as a prompt: afk -- pack add ...)")
 			return 2
 		}
 		if err := pack.CheckURL(f.names[0]); err != nil {
-			fmt.Fprintln(stderr, "afk pack:", err)
+			fmt.Fprintln(stderr, "afk pack:", err, "(to send it to a CLI as a prompt: afk -- pack add ...)")
 			return 2
 		}
 		fmt.Fprintf(stdout, "fetching %s…\n", f.names[0])

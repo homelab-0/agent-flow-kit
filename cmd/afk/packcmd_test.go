@@ -211,6 +211,9 @@ func TestAMistypedPackAddIsNotAPrompt(t *testing.T) {
 		{"pack", "add", "file:///tmp/pack", "-y"},
 		{"pack", "add", "https://example.com/p", "--bogus"},
 		{"pack", "add", "git@host:p", "extra"},
+		{"pack", "add", "me@host:p.git", "extra"},
+		{"pack", "add", "/srv/packs/team", "extra"},
+		{"pack", "add", "./mypack"},
 	} {
 		if !isPackCommand(argv) {
 			t.Errorf("%q should be the pack command", argv)

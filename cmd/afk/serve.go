@@ -188,7 +188,7 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	// them; without its path, such a call is refused.
 	self, _ := os.Executable()
 	srv := &serve.Server{
-		Keys: store, Limiter: limiter, Version: version, Log: logLine,
+		Keys: store, Limiter: limiter, Version: afkVersion(), Log: logLine,
 		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv), Self: self},
 	}
 	// Runs end with the server: their context is the server's.
@@ -201,7 +201,7 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 
-	state := serveState{PID: os.Getpid(), Listen: addr, Started: time.Now().Format(time.RFC3339), Version: version}
+	state := serveState{PID: os.Getpid(), Listen: addr, Started: time.Now().Format(time.RFC3339), Version: afkVersion()}
 	if b, err := json.Marshal(state); err == nil {
 		_ = statefile.WriteFile(serveStatePath(paths), b)
 	}
