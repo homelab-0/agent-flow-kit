@@ -352,6 +352,12 @@ func classify(a Adapter, bin, resolved string) (method, pkg string, update []str
 	}
 	r := filepath.ToSlash(resolved)
 	switch {
+	// A CLI npm installed under mise's node lives in that node's
+	// node_modules: npm updates it, and upgrading node would leave it
+	// behind.
+	case has("/mise/installs/") && has("/node_modules/") && runtimes[after(r, "/mise/installs/")]:
+		p := nodePkg(r, npmPkg)
+		return "npm", p, []string{"npm", "install", "-g", p + "@latest"}
 	case has("/mise/installs/"):
 		tool := after(r, "/mise/installs/")
 		if tool == "" {

@@ -264,7 +264,8 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 	}
 	mi, ok := provider(e.OS, tools, name, slash, res, shim)
 	miseCache.mu.Lock()
-	if miseCache.found != nil {
+	// Only into the answer this was worked out from.
+	if miseCache.found != nil && miseCache.key == e.Home+"\x00"+e.Path {
 		miseCache.found[slash] = mi
 	}
 	miseCache.mu.Unlock()
@@ -291,7 +292,13 @@ func provider(goos string, tools []miseTool, name, slash, res string, shim bool)
 				continue
 			}
 			if real := findExe(goos, t.InstallPath, name, deep); real != "" {
-				return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: real}, true
+				// A CLI npm put under mise's node is not node: node's
+				// version is not the CLI's.
+				v := t.Version
+				if runtimes[t.Tool] {
+					v = ""
+				}
+				return MiseInfo{Tool: t.Tool, Version: v, Bin: real}, true
 			}
 		}
 	}
@@ -306,7 +313,7 @@ func namesCLI(tool, name string) bool {
 		t = t[i+1:]
 	}
 	n := strings.ToLower(name)
-	return t == n || strings.HasPrefix(t, n+"-") || strings.HasPrefix(n, t+"-") || strings.HasPrefix(n, t)
+	return t == n || strings.HasPrefix(t, n+"-") || strings.HasPrefix(n, t+"-")
 }
 
 // runtimes are mise tools that host other CLIs (npm -g under mise's

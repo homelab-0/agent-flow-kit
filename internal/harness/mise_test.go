@@ -262,3 +262,32 @@ func TestPlainBinaryNotAttributedByName(t *testing.T) {
 		t.Error("a standalone file was attributed to mise's qwen")
 	}
 }
+
+// A CLI npm installed under mise's node is the CLI, not node: through its
+// shim it gets no version from node, and found directly it updates with
+// npm, never "mise upgrade node".
+func TestMiseNodeHostedCLI(t *testing.T) {
+	data, sd := fakeMise(t, "claude")
+	installs := filepath.Join(data, "installs")
+	stubMiseList(t, `{"node": [{"version": "22.11.0", "install_path": "`+installs+`/node/22.11.0", "installed": true}]}`, nil)
+	pkg := filepath.Join(installs, "node/22.11.0/lib/node_modules/@anthropic-ai/claude-code/cli.js")
+	writeExe(t, pkg, "echo 2.0.1")
+	bin := filepath.Join(installs, "node/22.11.0/bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pkg, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	cl, _ := Lookup("claude")
+
+	in := Inspect(context.Background(), Env{Home: t.TempDir(), Path: sd, OS: runtime.GOOS}, cl, Options{SkipVersion: true})
+	if !in.Installed || in.Version == "22.11.0" || strings.Contains(strings.Join(in.UpdateCommand, " "), "node") {
+		t.Errorf("through the shim: %+v", in)
+	}
+
+	in = Inspect(context.Background(), Env{Home: t.TempDir(), Path: bin, OS: runtime.GOOS}, cl, Options{VersionTimeout: 5 * time.Second})
+	if !in.Installed || in.Version != "2.0.1" || in.InstallMethod != "npm" || in.Package != "@anthropic-ai/claude-code" {
+		t.Errorf("directly: version %q method %q package %q update %v", in.Version, in.InstallMethod, in.Package, in.UpdateCommand)
+	}
+}
