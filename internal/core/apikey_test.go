@@ -366,7 +366,7 @@ func TestAServedPinDoesNotStartACLIOnAKey(t *testing.T) {
 	c, ran := keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "")
 	_, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: served}, nil)
 	var nr *NoRouteError
-	if !errors.As(err, &nr) || !strings.Contains(err.Error(), "a served call doesn't go there") || !strings.Contains(err.Error(), "route.allow_metered") || len(*ran) != 0 {
+	if !errors.As(err, &nr) || !strings.Contains(err.Error(), "afk serve or afk acp doesn't go there") || !strings.Contains(err.Error(), "route.allow_metered") || len(*ran) != 0 {
 		t.Fatalf("a served pin on a key: %v (ran %v)", err, *ran)
 	}
 	c, ran = keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "[route]\nallow_metered = true\n")

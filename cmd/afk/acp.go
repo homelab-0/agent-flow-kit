@@ -144,6 +144,9 @@ func acpCmd(argv []string, stdout, stderr io.Writer) int {
 	c := core.New()
 	c.NoTerminal = true
 	a := newACPAgent(c, f, runrec.DirFor(home, os.Getenv), acpGuard(nestedRun(os.Getenv, afkAncestors)))
+	// The route list is read while the editor starts up, so the first
+	// session doesn't wait for every CLI to be asked.
+	go a.routeChoices(context.Background())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }()
@@ -189,6 +192,9 @@ type acpAgent struct {
 	// routes are the route choices, as they were last read, and when.
 	routes   []acp.ChoiceGroup
 	routesAt time.Time
+	// reading is open while the CLIs are being asked, so only one asks
+	// at a time and the rest wait for its answer.
+	reading chan struct{}
 }
 
 // acpAuto is the route that lets AFK pick, a session's first.
@@ -261,48 +267,91 @@ func (a *acpAgent) SetMode(id, mode string) error {
 // model".
 func (a *acpAgent) routeChoices(ctx context.Context) []acp.ChoiceGroup {
 	a.mu.Lock()
-	if a.routes != nil && time.Since(a.routesAt) < acpRoutesFor {
+	if a.routes != nil {
+		// A list that has aged is read again in the background; the
+		// editor gets the one there is now, without waiting.
 		r := a.routes
+		if time.Since(a.routesAt) >= acpRoutesFor && a.reading == nil {
+			a.reading = make(chan struct{})
+			go a.readRoutes(a.reading)
+		}
 		a.mu.Unlock()
 		return r
 	}
+	wait := a.reading
+	if wait == nil {
+		wait = make(chan struct{})
+		a.reading = wait
+		go a.readRoutes(wait)
+	}
 	a.mu.Unlock()
+	select {
+	case <-wait:
+	case <-ctx.Done():
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.routes != nil {
+		return a.routes
+	}
+	return []acp.ChoiceGroup{acpAFKRoutes()}
+}
+
+// acpAFKRoutes are AFK's own routes, which need no CLI to be asked.
+func acpAFKRoutes() acp.ChoiceGroup {
 	afk := acp.ChoiceGroup{Group: "afk", Name: "AFK", Options: []acp.Choice{
 		{Value: acpAuto, Name: "AFK picks", Description: "AFK routes each prompt to the CLI and model that fit it"}}}
 	for _, t := range router.Tasks {
 		afk.Options = append(afk.Options, acp.Choice{Value: "afk/" + t, Name: "AFK picks, for " + t, Description: "AFK routes each prompt as a " + t + " task"})
 	}
-	groups := []acp.ChoiceGroup{afk}
-	p, err := a.c.Probe(ctx)
-	if err == nil {
-		for _, ad := range harness.All() {
-			if !p.Harnesses[ad.Name].Installed {
-				continue
-			}
-			g := acp.ChoiceGroup{Group: ad.Name, Name: ad.Display, Options: []acp.Choice{
-				{Value: ad.Name, Name: ad.Display + ", AFK picks the model", Description: "Every prompt runs on " + ad.Display + "; AFK picks the model"}}}
-			models, _ := a.b.Models(ctx, apikey.Key{Kind: apikey.KindHarness, Harness: ad.Name})
-			for _, m := range models {
-				name := strings.TrimPrefix(m.ID, ad.Name+"/")
-				c := acp.Choice{Value: m.ID, Name: ad.Display + " / " + name}
-				if name == "default" {
-					c.Name = ad.Display + ", its default model"
-					if d := p.Harnesses[ad.Name].DefaultModel; d != "" {
-						c.Name += " (" + d + ")"
-					}
-				}
-				g.Options = append(g.Options, c)
-			}
-			groups = append(groups, g)
-		}
-	}
+	return afk
+}
+
+// readRoutes asks the CLIs, once, for the route list, and closes done.
+// A probe that fails isn't kept: the next session asks again.
+func (a *acpAgent) readRoutes(done chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	groups, err := a.buildRoutes(ctx)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if err == nil {
-		// A probe that failed isn't kept: the next session asks again.
 		a.routes, a.routesAt = groups, time.Now()
 	}
-	return groups
+	a.reading = nil
+	a.mu.Unlock()
+	close(done)
+}
+
+// buildRoutes is AFK's routes, then one group for each installed CLI with
+// the models it reports for this account. Never a catalog's guess: a CLI
+// that reports no models has only "AFK picks the model".
+func (a *acpAgent) buildRoutes(ctx context.Context) ([]acp.ChoiceGroup, error) {
+	p, err := a.c.Probe(ctx)
+	if err != nil {
+		return nil, err
+	}
+	groups := []acp.ChoiceGroup{acpAFKRoutes()}
+	for _, ad := range harness.All() {
+		st := p.Harnesses[ad.Name]
+		if !st.Installed {
+			continue
+		}
+		g := acp.ChoiceGroup{Group: ad.Name, Name: ad.Display, Options: []acp.Choice{
+			{Value: ad.Name, Name: ad.Display + ", AFK picks the model", Description: "Every prompt runs on " + ad.Display + "; AFK picks the model"}}}
+		for _, m := range serve.HarnessModels(apikey.Key{Kind: apikey.KindHarness, Harness: ad.Name}, st) {
+			name := strings.TrimPrefix(m.ID, ad.Name+"/")
+			c := acp.Choice{Value: m.ID, Name: ad.Display + " / " + name}
+			if name == "default" {
+				c.Name = ad.Display + ", its default model"
+				if st.DefaultModel != "" {
+					c.Name += " (" + st.DefaultModel + ")"
+				}
+			}
+			g.Options = append(g.Options, c)
+		}
+		groups = append(groups, g)
+	}
+	return groups, nil
 }
 
 func acpHasRoute(groups []acp.ChoiceGroup, v string) bool {
@@ -339,6 +388,12 @@ func (a *acpAgent) ConfigOptions(ctx context.Context, id string) ([]acp.ConfigOp
 func (a *acpAgent) SetConfigOption(ctx context.Context, id, configID, value string) ([]acp.ConfigOption, error) {
 	if configID != "route" {
 		return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: "afk acp has no option " + configID}
+	}
+	a.mu.Lock()
+	known := a.sessions[id] != nil
+	a.mu.Unlock()
+	if !known {
+		return nil, &acp.Error{Code: acp.CodeNoSession, Message: "no session " + id}
 	}
 	groups := a.routeChoices(ctx)
 	if !acpHasRoute(groups, value) {
@@ -433,10 +488,14 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 		o.Route = at
 	}
 	a.mu.Lock()
-	// A turn that left the conversation for another CLI and failed there
-	// keeps it, for when the route is set back.
-	if cur := a.sessions[id]; cur != nil && follow && (call.Continue != nil || o.OK || o.Stopped) {
-		cur.conv = acpNext(call.Continue, o)
+	if cur := a.sessions[id]; cur != nil && follow {
+		next := acpNext(call.Continue, o)
+		// A turn that left the conversation for another CLI, and failed
+		// or was stopped there before it had one of its own, keeps the
+		// old one, for when the route is set back.
+		if next != nil || o.OK || call.Continue != nil {
+			cur.conv = next
+		}
 	}
 	a.mu.Unlock()
 	if ctx.Err() != nil {

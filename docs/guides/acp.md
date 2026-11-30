@@ -26,7 +26,7 @@ The editor's model picker lists AFK's routes, grouped:
 - **AFK**: `AFK picks` (where a session starts), or AFK's pick for one kind of task, such as `coding` or `review`, the way [`afk serve`](serve.md) offers `afk/coding`.
 - **One group for each CLI installed here**: the CLI with AFK picking its model, its default model when it names one, and each model it reports for your account. A CLI that doesn't report its models offers only the first. AFK never lists a model from its catalog that your plan might not have.
 
-A route set to a CLI holds every prompt to that CLI, and AFK says `On claude / opus` instead of `AFK picked …`. Set to a CLI other than the one the conversation is on, the next prompt starts a new conversation there, since one CLI can't carry on another's. The list is read from your CLIs when a session opens, and again after five minutes.
+A route set to a CLI holds every prompt to that CLI, and AFK says `On claude / opus` instead of `AFK picked …`. Set to a CLI other than the one the conversation is on, the next prompt starts a new conversation there, since one CLI can't carry on another's. AFK reads the list from your CLIs when `afk acp` starts, and reads it again in the background once it is five minutes old. If your CLIs can't be read, the picker offers AFK's own routes until a later session can read them. A CLI that runs on a key billed per token isn't started for a route you pick here while `route.allow_metered` is off, the same as for `afk serve`.
 
 When the CLI reports how many tokens a turn used, the turn's answer carries them, and an editor that shows usage shows them. A CLI that reports none gives no figure, rather than a guess.
 
