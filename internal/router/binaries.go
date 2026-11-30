@@ -71,6 +71,7 @@ func VerifyBinaries(ctx context.Context, he harness.Env, getenv func(string) str
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(cctx, bin, "--version")
+		cmd.Env = harness.QuietEnv()
 		cmd.WaitDelay = time.Second
 		answered := cmd.Run() == nil
 		// A check cut short because the caller gave up says nothing

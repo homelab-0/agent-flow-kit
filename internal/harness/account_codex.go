@@ -44,6 +44,7 @@ const codexAppServerLimit = 5 * time.Second
 func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 	var rep Account
 	cmd := exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://")
+	cmd.Env = QuietEnv()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return rep, false
