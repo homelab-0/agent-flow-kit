@@ -22,7 +22,7 @@ func TestHooksCommandWords(t *testing.T) {
 		"hooks add run.end -- echo x": true,
 		"hooks are broken in my app":  false,
 		"hooks test everything":       false,
-		"hooks add run.end echo x":    false,
+		"hooks add run.end echo x":    true, // the command, which asks for --
 	} {
 		if got := isHooksCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v", argv, got)
@@ -117,5 +117,18 @@ func TestHooksNumbersCountIgnoredHooks(t *testing.T) {
 	b, _ = os.ReadFile(path)
 	if strings.Contains(string(b), "third") || !strings.Contains(string(b), "{nope}") {
 		t.Fatalf("the wrong hook went:\n%s", b)
+	}
+}
+
+func TestHooksAddWithoutDashesIsAnError(t *testing.T) {
+	if !isHooksCommand([]string{"hooks", "add", "run.end", "notify-send", "hi"}) {
+		t.Fatal("hooks add <event> without -- should be the command")
+	}
+	if isHooksCommand([]string{"hooks", "add", "a", "retry", "loop"}) {
+		t.Error("hooks add with no event name should stay a prompt")
+	}
+	var out, errb strings.Builder
+	if code := hooksCmd([]string{"add", "run.end", "notify-send", "hi"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "then --") {
+		t.Errorf("code %d, stderr %q", code, errb.String())
 	}
 }

@@ -47,6 +47,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk queue add prompt               hold a task until a plan has room (--when reset)
   afk report [--month YYYY-MM]       a month on your plans: runs, windows used
   afk hooks [add|remove|test]        your own commands on AFK's events
+  afk pack [add|show|update|remove]  someone else's route rules and leaderboards
   afk version                        the version of this build
   afk update [--check] [-y]          update afk itself, the way it was installed
 
@@ -85,8 +86,11 @@ y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
-"worktrees", "runs", "race" or "version" needs "--" before it, and so do the
-prompts "update" and "report" on their own (or with only their options).
+"worktrees", "runs", "race", "bg", "queue" or "version" needs "--" before
+it, and so do the prompts "update" and "report" on their own (or with only
+their options). "hooks" and "pack" are the command when what follows reads
+as one: "afk hooks add run.end ..." or "afk pack add <url>" is never sent
+to a CLI as a prompt, even when it is mistyped.
 `
 
 // runGo is afk on the Go engine.
