@@ -1,6 +1,8 @@
 package statedir
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -320,5 +322,24 @@ func TestOldWithAFKStateDirAndXDG(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("old folders %s: no %s", got, want)
 		}
+	}
+}
+
+// The no-replace rename never replaces a file that is there.
+func TestRenameNoReplace(t *testing.T) {
+	d := t.TempDir()
+	a, b := filepath.Join(d, "a"), filepath.Join(d, "b")
+	write(t, a, "new")
+	write(t, b, "kept")
+	err := renameNoReplace(a, b)
+	if errors.Is(err, errNoNoReplace) {
+		t.Skip("no no-replace rename here")
+	}
+	if !errors.Is(err, fs.ErrExist) || read(t, b) != "kept" || read(t, a) != "new" {
+		t.Fatalf("over a file: %v", err)
+	}
+	c := filepath.Join(d, "c")
+	if err := renameNoReplace(a, c); err != nil || read(t, c) != "new" {
+		t.Fatalf("to a free name: %v", err)
 	}
 }

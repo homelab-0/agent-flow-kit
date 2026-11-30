@@ -132,6 +132,9 @@ const (
 	maxOld = 20
 )
 
+// errNoNoReplace says the system has no rename that refuses to replace.
+var errNoNoReplace = errors.New("no no-replace rename here")
+
 // farFuture is a cutoff no file is newer than.
 var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -462,10 +465,17 @@ func place(src, dst string, si fs.FileInfo) error {
 		if errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		// No hard links here at all: copy into a file that is created
-		// only if dst doesn't exist, so nothing made meanwhile is replaced.
-		if err := copyExclusive(tmp, dst, si); err != nil {
-			return err
+		// No hard links here at all: publish the whole, synced copy with
+		// a rename that refuses to replace anything. Only where the system
+		// has no such rename is it copied into a file created only if dst
+		// doesn't exist.
+		if err := renameNoReplace(tmp, dst); err != nil {
+			if !errors.Is(err, errNoNoReplace) {
+				return err
+			}
+			if err := copyExclusive(tmp, dst, si); err != nil {
+				return err
+			}
 		}
 	}
 	return os.Remove(src)
