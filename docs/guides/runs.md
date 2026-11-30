@@ -4,7 +4,7 @@ Every task run inside AFK, every session started from the route card, and every 
 
 ## Where
 
-`~/.local/state/afk/runs/<id>.json` (or `$XDG_STATE_HOME/afk/runs/`). The id is reserved when the session starts and shown on the launch line.
+`~/.local/state/afk/runs/<id>.json` (or `$XDG_STATE_HOME/afk/runs/`, or `runs/` in `AFK_STATE_DIR`). The id is reserved when the session starts and shown on the launch line.
 
 ## What's in a record
 

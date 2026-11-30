@@ -3,6 +3,7 @@ package statedir
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -286,5 +287,38 @@ func TestMigrateMovesWhatIsSettled(t *testing.T) {
 	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("old folder still there: %v", err)
+	}
+}
+
+// Records of your decisions move at once, even when just written: AFK
+// reads them only from the state folder.
+func TestMigrateMovesRecordsAtOnce(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".config", "afk", "state")
+	dst := filepath.Join(home, ".local", "state", "afk")
+	write(t, filepath.Join(old, "mcp.json"), "mcp")
+	write(t, filepath.Join(old, "mcp-projects", "abc.json"), "scopes")
+	write(t, filepath.Join(old, "runs", "r.json"), "run")
+	m := Migrate(home, nil)
+	if len(m) != 1 || !m[0].Postponed {
+		t.Fatalf("moved %+v", m)
+	}
+	if read(t, filepath.Join(dst, "mcp.json")) != "mcp" || read(t, filepath.Join(dst, "mcp-projects", "abc.json")) != "scopes" {
+		t.Fatal("a record waited")
+	}
+	if read(t, filepath.Join(old, "runs", "r.json")) != "run" {
+		t.Fatal("the fresh run moved")
+	}
+}
+
+// With AFK_STATE_DIR and XDG_STATE_HOME both set, both default places
+// are old folders.
+func TestOldWithAFKStateDirAndXDG(t *testing.T) {
+	e := env(map[string]string{"AFK_STATE_DIR": "/s", "XDG_STATE_HOME": "/x"})
+	got := strings.Join(Old("/home/u", e), " ")
+	for _, want := range []string{filepath.FromSlash("/x/afk"), filepath.FromSlash("/home/u/.local/state/afk")} {
+		if !strings.Contains(got, want) {
+			t.Errorf("old folders %s: no %s", got, want)
+		}
 	}
 }

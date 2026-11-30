@@ -13,5 +13,7 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		os.Unsetenv(k)
 	}
+	// A state folder you set for yourself is never written by a test.
+	os.Unsetenv("AFK_STATE_DIR")
 	os.Exit(m.Run())
 }

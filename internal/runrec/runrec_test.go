@@ -14,6 +14,7 @@ import (
 
 func TestWriteRecord(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AFK_STATE_DIR", "")
 	dir, err := Dir()
 	if err != nil {
 		t.Fatal(err)

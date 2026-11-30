@@ -25,8 +25,8 @@ func migrateState(home string, getenv func(string) string, stderr io.Writer) {
 		if len(m.Kept) > 0 {
 			fmt.Fprintf(stderr, "afk: %s already had %s, so the older copies are kept beside them: %s\n", dst, plural1(len(m.Kept), "that file", "those files"), strings.Join(m.Kept, ", "))
 		}
-		if m.Postponed && m.Entries > 0 {
-			fmt.Fprintf(stderr, "afk: a few files in %s were written moments ago, so they stay there for now and move on a later start\n", m.From)
+		if m.Postponed {
+			fmt.Fprintf(stderr, "afk: some of %s was written moments ago (an older afk may still be running), so it stays there for now and moves on a later start\n", m.From)
 		}
 		if m.Err != nil {
 			fmt.Fprintf(stderr, "afk: warning: some of %s couldn't be moved and is still there (AFK tries again next time): %v\n", m.From, m.Err)

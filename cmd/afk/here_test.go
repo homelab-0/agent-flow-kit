@@ -111,6 +111,7 @@ func hereWith(t *testing.T, config string) (*here, *stubCLIs, string) {
 	t.Chdir(repo)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("AFK_STATE_DIR", "")
 	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "signals.json"), "AFK_SKIP_BENCHMARK_AUTOSYNC": "1", "AFK_LOCAL_ENGINES": "off"}
 	stubs := &stubCLIs{answer: func(name string, _ []string) (string, int) { return said(name, "from "+name), 0 }}
 	stubs.installed = map[string]bool{"claude": true, "codex": true}

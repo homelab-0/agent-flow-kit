@@ -82,6 +82,10 @@ func Old(home string, getenv func(string) string) []string {
 	add(filepath.Join(xs, "agent-flow-kit"))
 	add(filepath.Join(home, ".local", "state", "agent-flow-kit"))
 	add(xdgDir(home, getenv))
+	if s := getenv("AFK_STATE_DIR"); s != "" && filepath.IsAbs(s) {
+		// The default, when AFK_STATE_DIR moves the state folder away.
+		add(filepath.Join(home, ".local", "state", "afk"))
+	}
 	dst := filepath.Clean(Dir(home, getenv))
 	sep := string(filepath.Separator)
 	kept := out[:0]
@@ -127,6 +131,16 @@ const (
 	// maxOld is how many older copies of one file are kept beside it.
 	maxOld = 20
 )
+
+// farFuture is a cutoff no file is newer than.
+var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// records are the top-level entries that hold your decisions (which MCP
+// servers and skills AFK manages, and account answers). Only short
+// commands write them, so they never wait for a busy folder.
+var records = map[string]bool{
+	"mcp.json": true, "mcp-projects": true, "skills.json": true, "skills-projects": true, "accounts.json": true,
+}
 
 // Migrate moves every old state folder into the state folder. A file is
 // never replaced: when the state folder already has a different one by
@@ -300,6 +314,19 @@ func merge(src, dst string, top bool, m *Moved) error {
 		if top && name == "install" && !e.IsDir() {
 			continue
 		}
+		if top && records[name] {
+			// A record of your decisions moves now, written lately or not:
+			// AFK reads it only from the state folder, and one left behind
+			// would be shadowed by a new one.
+			keep := m.cutoff
+			m.cutoff = farFuture
+			err := move(filepath.Join(src, name), filepath.Join(dst, name), m)
+			m.cutoff = keep
+			if err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
 		to := name
 		if top && name == "install" && e.IsDir() {
 			to = "install-scripts"
@@ -435,11 +462,9 @@ func place(src, dst string, si fs.FileInfo) error {
 		if errors.Is(err, fs.ErrExist) {
 			return err
 		}
-		// No hard links here at all: rename, after one more look.
-		if _, serr := os.Lstat(dst); serr == nil {
-			return fs.ErrExist
-		}
-		if err := os.Rename(tmp, dst); err != nil {
+		// No hard links here at all: copy into a file that is created
+		// only if dst doesn't exist, so nothing made meanwhile is replaced.
+		if err := copyExclusive(tmp, dst, si); err != nil {
 			return err
 		}
 	}
@@ -520,4 +545,31 @@ func sameContent(a string, ai fs.FileInfo, b string, bi fs.FileInfo) (bool, erro
 		return false, err
 	}
 	return bytes.Equal(x, y), nil
+}
+
+// copyExclusive copies src to dst, which it creates and which must not
+// exist yet (fs.ErrExist then), with src's mode and time, synced. A copy
+// that fails part way is removed.
+func copyExclusive(src, dst string, si fs.FileInfo) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, si.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return os.Chtimes(dst, si.ModTime(), si.ModTime())
 }
