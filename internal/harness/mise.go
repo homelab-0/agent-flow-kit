@@ -246,7 +246,12 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 			return MiseInfo{Bin: slash}, true
 		}
 		tools = installsOnDisk(filepath.Join(filepath.Dir(filepath.Dir(bin)), "installs"))
-		return provider(e.OS, tools, name, "", "")
+		// Which of several downloaded versions the shim would run
+		// depends on config this can't read, so the version stays
+		// unknown.
+		mi, ok := provider(e.OS, tools, name, "", "", true)
+		mi.Version = ""
+		return mi, ok
 	}
 	miseCache.mu.Lock()
 	hit, seen := miseCache.found[slash]
@@ -254,7 +259,7 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 	if seen {
 		return hit, hit.Tool != ""
 	}
-	mi, ok := provider(e.OS, tools, name, slash, res)
+	mi, ok := provider(e.OS, tools, name, slash, res, shim)
 	miseCache.mu.Lock()
 	if miseCache.found != nil {
 		miseCache.found[slash] = mi
@@ -264,13 +269,18 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 }
 
 // provider finds the installed tool that provides name: the one whose
-// install folder holds slash or res, else one whose name matches the
-// CLI's (searched deeply), else any tool with it in a usual bin folder.
-func provider(goos string, tools []miseTool, name, slash, res string) (MiseInfo, bool) {
+// install folder holds slash or res, else, for a shim or wrapper only,
+// one whose name matches the CLI's (searched deeply), else any tool with
+// it in a usual bin folder. An ordinary file is mise's only when it is
+// inside an install folder.
+func provider(goos string, tools []miseTool, name, slash, res string, shim bool) (MiseInfo, bool) {
 	for _, t := range tools {
 		if t.Installed && t.InstallPath != "" && (inside(goos, slash, t.InstallPath) || inside(goos, res, t.InstallPath)) {
 			return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: slash}, true
 		}
+	}
+	if !shim {
+		return MiseInfo{}, false
 	}
 	for _, deep := range []bool{true, false} {
 		for _, t := range tools {
@@ -338,7 +348,7 @@ func findExe(goos, root, name string, deep bool) string {
 		}
 		depth := strings.Count(filepath.ToSlash(p), "/") - base
 		if d.IsDir() {
-			if p != root && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") || depth >= 3) {
+			if p != root && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") || depth > 3) {
 				return fs.SkipDir
 			}
 			return nil

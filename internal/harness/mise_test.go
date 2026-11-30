@@ -228,3 +228,33 @@ func TestMiseAskedOnceForMixedLookups(t *testing.T) {
 		t.Errorf("mise ls ran %d times, want 1", *calls)
 	}
 }
+
+// findExe looks three folders down, the third one's files included.
+func TestFindExeThreeFoldersDown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub")
+	}
+	root := t.TempDir()
+	writeExe(t, filepath.Join(root, "a/b/c/pi"), "exit 0")
+	if got := findExe(runtime.GOOS, root, "pi", true); got == "" {
+		t.Error("not found three folders down")
+	}
+	writeExe(t, filepath.Join(root, "x/y/z/w/kimi"), "exit 0")
+	if got := findExe(runtime.GOOS, root, "kimi", true); got != "" {
+		t.Errorf("found four folders down: %q", got)
+	}
+}
+
+// A plain executable that only has "mise" in its path is not taken for
+// another tool mise installed under the same name.
+func TestPlainBinaryNotAttributedByName(t *testing.T) {
+	data, _ := fakeMise(t)
+	installs := filepath.Join(data, "installs")
+	stubMiseList(t, miseJSON(installs), nil)
+	writeExe(t, filepath.Join(installs, "qwen/0.29.1/node_modules/.bin/qwen"), "exit 7")
+	own := filepath.Join(t.TempDir(), "src", "mise", "bin")
+	writeExe(t, filepath.Join(own, "qwen"), "echo 9.9.9")
+	if _, ok := MiseProvider(Env{Home: t.TempDir(), Path: own, OS: runtime.GOOS}, filepath.Join(own, "qwen")); ok {
+		t.Error("a standalone file was attributed to mise's qwen")
+	}
+}

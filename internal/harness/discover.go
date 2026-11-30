@@ -153,11 +153,13 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 		}
 	}
 
-	// A mise shim or command wrapper is not run for its version when
-	// mise has said it: with auto_update on, mise may upgrade the tool
-	// before running it. (Every probe also runs with QuietEnv.)
-	if fromMise && isMiseShim(bin) && mi.Version != "" {
-		in.Version = mi.Version
+	// A mise shim or command wrapper is never run for its version: with
+	// auto_update on, mise may upgrade the tool before running it. mise's
+	// own answer is used, or the version stays unknown.
+	if isMiseShim(bin) {
+		if fromMise {
+			in.Version = mi.Version
+		}
 	} else if !o.SkipVersion {
 		t := o.VersionTimeout
 		if t <= 0 {
