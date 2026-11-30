@@ -238,3 +238,19 @@ func TestMigrateLeavesWorktreesWhereTheyAre(t *testing.T) {
 		t.Fatal("the run did not move")
 	}
 }
+
+// The install receipt stays where afk update reads it, even when
+// AFK_STATE_DIR moves the state folder.
+func TestMigrateLeavesTheInstallReceipt(t *testing.T) {
+	home := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "state")
+	receipt := filepath.Join(home, ".local", "state", "afk", "install")
+	write(t, receipt, "receipt")
+	migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}), later())
+	if read(t, receipt) != "receipt" {
+		t.Fatal("the receipt moved")
+	}
+	if _, err := os.Stat(filepath.Join(dst, "install")); !os.IsNotExist(err) {
+		t.Fatalf("a receipt in the state folder: %v", err)
+	}
+}

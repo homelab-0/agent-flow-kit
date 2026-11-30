@@ -141,8 +141,8 @@ type Race struct {
 	Kept *bool `json:"kept,omitempty"`
 }
 
-// Dir is where run records live: $XDG_CONFIG_HOME/afk/state/runs, or
-// ~/.local/state/afk/runs.
+// Dir is where run records live: runs in the state folder (AFK_STATE_DIR,
+// else $XDG_STATE_HOME/afk, else ~/.local/state/afk).
 func Dir() (string, error) {
 	home, err := os.UserHomeDir()
 	d := DirFor(home, os.Getenv)

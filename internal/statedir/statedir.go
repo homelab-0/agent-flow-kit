@@ -214,7 +214,8 @@ func related(a, b string) bool {
 }
 
 // writtenSince reports whether anything in dir changed after t. It looks
-// at no more than a few thousand entries.
+// at no more than a few thousand entries, and a folder with more counts
+// as changed.
 func writtenSince(dir string, t time.Time) bool {
 	n, found := 0, false
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -225,6 +226,9 @@ func writtenSince(dir string, t time.Time) bool {
 			return filepath.SkipDir
 		}
 		if n++; n > 5000 {
+			// Too much to look through: count it as in use, so it
+			// waits rather than moving under a running afk.
+			found = true
 			return filepath.SkipAll
 		}
 		// The old folder's own time changes when its worktrees folder
@@ -292,6 +296,11 @@ func merge(src, dst string, top bool, m *Moved) error {
 	for _, e := range ents {
 		name := e.Name()
 		if (top && (name == lockName || name == worktrees)) || strings.Contains(name, tmpMark) {
+			continue
+		}
+		// The install script's receipt stays where afk update reads it
+		// (~/.local/state/afk, whatever AFK_STATE_DIR says).
+		if top && name == "install" && !e.IsDir() {
 			continue
 		}
 		to := name
