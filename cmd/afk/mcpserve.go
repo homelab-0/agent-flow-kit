@@ -292,7 +292,7 @@ func (s *mcpServer) server() *mcpserve.Server {
 		where = "with no folder and no tools (answer mode)"
 	}
 	return &mcpserve.Server{
-		Name: "afk", Version: version,
+		Name: "afk", Version: afkVersion(),
 		Instructions: "AFK routes a task to the best CLI and model on your other plans (Claude Code, Codex, Gemini and others, each on its own sign-in). " +
 			"Use run to hand a task to another model, second_opinion to have another vendor's model check an answer or plan, route to see what AFK would pick, and usage to see how much of each plan is left. " +
 			"A run never comes back to the CLI you are in" + backNote + ". Runs work " + where + ".",

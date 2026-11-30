@@ -32,7 +32,7 @@ func TestPackCommandWords(t *testing.T) {
 		"pack update the readme please":            false,
 		"pack update readme":                       true,
 		"pack update The README":                   false,
-		"pack add http://insecure.example/p":       false,
+		"pack add http://insecure.example/p":       true, // the command, which refuses http
 	} {
 		if got := isPackCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v, want %v", argv, got, want)
@@ -201,5 +201,30 @@ func TestTheTabsYesNamesTheRef(t *testing.T) {
 	}
 	if _, err := s.ConfigSet(ctx, packInstall+"acme)", shown); err == nil {
 		t.Error("the yes to the first fetch installed the second")
+	}
+}
+
+// A pack add AFK can't take is still the command, so its mistake is
+// reported: as a prompt, -y would start a CLI without a route card.
+func TestAMistypedPackAddIsNotAPrompt(t *testing.T) {
+	for _, argv := range [][]string{
+		{"pack", "add", "file:///tmp/pack", "-y"},
+		{"pack", "add", "https://example.com/p", "--bogus"},
+		{"pack", "add", "git@host:p", "extra"},
+		{"pack", "add", "me@host:p.git", "extra"},
+		{"pack", "add", "/srv/packs/team", "extra"},
+		{"pack", "add", "./mypack"},
+	} {
+		if !isPackCommand(argv) {
+			t.Errorf("%q should be the pack command", argv)
+		}
+	}
+	for _, argv := range [][]string{
+		{"pack", "my", "bags", "for", "the", "trip"},
+		{"pack", "add", "more", "tests", "to", "the", "parser"},
+	} {
+		if isPackCommand(argv) {
+			t.Errorf("%q should stay a prompt", argv)
+		}
 	}
 }
