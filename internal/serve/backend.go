@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -278,6 +279,13 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 	}
 	if !modelNameRE.MatchString(n) {
 		return no(failure(400, KindInvalid, "%q is not a model name", name))
+	}
+	// A model named for AFK's router or another CLI ("claude/opus" on a
+	// codex key) is a call meant for somewhere else. Passed on, the CLI
+	// would be started with a model it can't have, or the call would
+	// look answered by a model that never ran.
+	if other, _, ok := strings.Cut(n, "/"); ok && other != k.Harness && (other == "afk" || slices.Contains(harness.Names(), other)) {
+		return no(failure(404, KindNotFound, "this key reaches %s only, not %s (GET /v1/models lists what it has)", k.Harness, other))
 	}
 	if len(k.Models) > 0 && !contains(k.Models, n) {
 		return no(failure(404, KindNotFound, "this key is limited to %s on %s", strings.Join(k.Models, ", "), k.Harness))

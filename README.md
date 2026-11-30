@@ -300,7 +300,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Install script that checks the release's checksums and signature, and `afk update` for it
 - [ ] Homebrew tap, AUR package, Scoop bucket
 - [ ] Routing for every discovered CLI
-- [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, keys scoped to one harness (keys scoped to a provider across CLIs are still to come), and embeddings passed on to a local engine
+- [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, keys scoped to one harness, which never run a model named for another CLI (keys scoped to a provider across CLIs are still to come), and embeddings passed on to a local engine
 - [x] A CLI that runs on an API key in place of its plan counts as pay-per-token: shown as such everywhere, and not routed to or served unless `route.allow_metered` is on
 - [x] Extra usage (credits beyond a plan) counts as pay-per-token: a spent plan's extra usage is a last-resort route with `route.allow_metered` on
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
