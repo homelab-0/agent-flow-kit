@@ -41,6 +41,7 @@ type Config struct {
 	Alerts       Alerts               `toml:"alerts"`
 	Instructions Instructions         `toml:"instructions"`
 	Session      Session              `toml:"session"`
+	Terminal     Terminal             `toml:"terminal"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
 	// Hooks are your own commands run when something happens: [[hook]].
@@ -53,6 +54,15 @@ type Session struct {
 	// On (the default), a prompt after an answer carries on the
 	// conversation with the CLI that gave it.
 	Follow *bool `toml:"follow,omitempty"`
+}
+
+// Terminal is what AFK tells the terminal it runs in.
+type Terminal struct {
+	// Status is whether AFK reports its state (idle, working, done,
+	// error) to the terminal with the Program Status Protocol (OSC 7501):
+	// auto (the default) in a terminal known to read it, such as Orca; on
+	// in any terminal; off never.
+	Status string `toml:"status,omitempty"`
 }
 
 // Instructions is how AFK looks after a project's instruction files
@@ -422,15 +432,17 @@ type Source struct {
 
 // Allowed values.
 var (
-	Prefers    = []string{"balanced", "cheap", "best"}
-	Failovers  = []string{"any", "same-pool", "none"}
-	Modes      = []string{"read-only", "ask", "edits", "auto", "yolo"}
-	Gateways   = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
-	Costs      = []string{"metered", "free"}
-	LocalModes = []string{"auto", "off"}
-	Engines    = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
-	Formats    = []string{"openai-chat", "openai-responses", "anthropic-messages"}
-	BenchSrcs  = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
+	Prefers   = []string{"balanced", "cheap", "best"}
+	Failovers = []string{"any", "same-pool", "none"}
+	// TerminalStatuses are terminal.status's values.
+	TerminalStatuses = []string{"auto", "on", "off"}
+	Modes            = []string{"read-only", "ask", "edits", "auto", "yolo"}
+	Gateways         = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
+	Costs            = []string{"metered", "free"}
+	LocalModes       = []string{"auto", "off"}
+	Engines          = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
+	Formats          = []string{"openai-chat", "openai-responses", "anthropic-messages"}
+	BenchSrcs        = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
 	// BenchTasks are the task kinds a benchmark source can score.
 	BenchTasks   = []string{"coding_complex", "coding_standard", "coding_review", "architecture", "security", "webdev", "research", "frontier_synthesis"}
 	BenchFormats = []string{"json", "yaml", "csv"}
@@ -513,6 +525,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	oneOf("route.prefer", c.Route.Prefer, Prefers)
 	oneOf("route.failover", c.Route.Failover, Failovers)
+	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
 	if len(c.Route.Rules) > MaxRules {
 		bad("route.rule", "at most %d rules", MaxRules)
 	}

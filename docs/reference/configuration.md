@@ -232,6 +232,12 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 |---|---|---|---|
 | `follow` | bool | `true` | a prompt typed after an answer [carries on the conversation](../guides/route-card.md#conversations) with the same CLI. `false` routes every prompt on its own. A project file can't set it |
 
+### `[terminal]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `status` | string | `auto` | whether AFK [reports its state to the terminal](../guides/terminal-status.md) (idle, working, done, error) with OSC 7501: `auto` in a terminal known to read it (Orca), `on` in any terminal, `off` never. A project file can't set it |
+
 ### `[permissions]`
 
 | Key | Type | Default | Meaning |

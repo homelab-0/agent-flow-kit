@@ -30,6 +30,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
+	"github.com/homelab-0/agent-flow-kit/internal/progstat"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
@@ -165,13 +166,19 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere
+	// AFK's state, for a terminal that shows it on AFK's tab (Orca reads
+	// it): idle at the prompt, working on a task, done or error after it.
+	// A CLI handed the tab reports for itself, so AFK clears its own.
+	status := progstat.New(progstat.Enabled(terminalStatus(c, isCore, args.Flags.Repo), os.Getenv, term.IsTerminal(os.Stdout.Fd())), os.Stdout)
+	defer status.Report(progstat.Clear, "")
+	status.Report(progstat.Idle, "")
 	// The conversation a task run here carries on, and whether /route was
 	// asked for the next one.
 	var conv *conversation
 	reroute := false
 	// A handoff note /switch wrote, waiting for the next task.
 	var pend *tui.Handoff
-	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width}
+	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
 			return "nothing to rate yet"
@@ -258,14 +265,18 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			opt.Header = nil
 		}
 		if dec.Open && ran != nil {
+			status.Report(progstat.Clear, "")
 			code := openSession(eng, c.Harness, ran, tui.NewTheme(dark).WithLogos(logos))
+			status.Report(progstat.Idle, "")
 			sessions++
 			opt.Header = hdr
 			next = resumeNote(ran.route, code)
 		}
 		if dec.Launch {
 			opt.Header = hdr
+			status.Report(progstat.Clear, "")
 			last = openCLI(eng, dec, opt, dark, motion, width, logos)
+			status.Report(progstat.Idle, "")
 			sessions++
 			if args.Yes {
 				return last
@@ -398,6 +409,22 @@ func follows(c *core.Core, repo string) bool {
 	return err != nil || s.SessionFollow
 }
 
+// terminalStatus is terminal.status: whether AFK tells the terminal what
+// it is doing. Settings that can't be read leave it at auto, its default.
+func terminalStatus(c *core.Core, isCore bool, repo string) string {
+	if !isCore {
+		return progstat.ModeAuto
+	}
+	if repo == "" {
+		repo = c.Cwd
+	}
+	s, err := c.LoadSettings(repo)
+	if err != nil {
+		return progstat.ModeAuto
+	}
+	return s.TerminalStatus
+}
+
 // stepsShown is the most steps of a finished turn the transcript lists.
 const stepsShown = 12
 
@@ -420,6 +447,8 @@ type here struct {
 	// last is the last turn that started a CLI, what /second reviews. It
 	// is set even for a turn that failed and left no record.
 	last *ranHere
+	// status tells the terminal what AFK is doing (nil: nothing).
+	status *progstat.Reporter
 }
 
 // once prints a note the first time it is asked to under key.
@@ -499,6 +528,12 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	var res oneshot.Result
 	var runErr error
+	// The terminal hears the turn's end once its transcript is printed:
+	// done with the route that answered, error with no answer, idle when
+	// the person stopped it.
+	h.status.Report(progstat.Working, "routing")
+	endState, endMsg := progstat.Error, "no answer"
+	defer func() { h.status.Report(endState, endMsg) }()
 	// What the attempt now running has done, and its route: a turn that is
 	// stopped has no result to read them from.
 	var log session.Log
@@ -521,6 +556,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		res, runErr = c.Print(ctx, req, func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
 	})
+	rm.Status = func(label string) string { return h.status.Seq(progstat.Working, label) }
 	play := h.play
 	if play == nil {
 		play = func(rm *tui.RunModel) error {
@@ -568,6 +604,12 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
+	switch {
+	case stopped:
+		endState, endMsg = progstat.Idle, ""
+	case res.OK:
+		endState, endMsg = progstat.Done, tui.RouteLabel(res.Route)
+	}
 	route := res.Route
 	if route.Harness == "" {
 		route = at
