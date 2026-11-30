@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -177,9 +176,7 @@ func runIn(ctx context.Context, bin string, in []byte, args ...string) ([]byte, 
 // runEnv is runIn with more environment variables ("K=V") for the CLI.
 func runEnv(ctx context.Context, bin string, in []byte, env []string, args ...string) ([]byte, bool) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = append(QuietEnv(), env...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, nil
 	if in != nil {

@@ -30,17 +30,21 @@ afk harness --json    # machine-readable (schema afk-harnesses/3)
 
 For each installed CLI it shows:
 
-- **Version**, from `<cli> --version`. All CLIs are asked at once, five seconds each at most, so one that hangs can't stall the rest. A CLI that fails or hangs is reported as unhealthy with the first line of its error.
+- **Version**, from `<cli> --version` (for a mise shim, from mise's own list instead; see below). All CLIs are asked at once, five seconds each at most, so one that hangs can't stall the rest. A CLI that fails or hangs is reported as unhealthy with the first line of its error.
 - **Sign-in**: `signed in` or `signed out` when the CLI's own status command says so (`claude auth status`, `codex login status`; only the exit code counts). A CLI with no status command shows `login on disk` when a login file is there, which AFK can't confirm still works, `signed out` when none is, or `unknown`. The same state is in `afk harness --json` as `auth` and `auth_checked` (`status_command` or `login_file`).
 - **Installed with**: mise, npm, bun, pnpm, Homebrew, uv, pipx, cargo or self-managed, and the package name.
 - **Effort**: the effort levels it accepts.
-- **Update with**: the command that updates it. For a mise shim, which doesn't say which tool backs it, AFK says "via mise" instead of suggesting `mise upgrade`, which would upgrade everything.
+- **Update with**: the command that updates it. For a CLI mise installed, that is `mise upgrade <tool>` with the tool's name as mise knows it (`http:kiro-cli`, not the folder name `http-kiro-cli`). A CLI npm installed under mise's node updates with npm, since upgrading node would leave it behind. When mise can't say which tool backs a shim, AFK says "via mise" instead of suggesting a bare `mise upgrade`, which would upgrade everything.
 
 It changes nothing: `afk harness` only reads.
 
 ### Where AFK looks
 
 On your `PATH` first, then the usual install folders (`~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin`, the mise shims, and the Grok and OpenCode installers' own folders), then `/opt/homebrew/bin`, `/usr/local/bin` and Linuxbrew. A relative `PATH` entry (`.` or an empty one) is skipped, so a file named `claude` in a project you opened is never taken for the CLI. Set `AFK_HARNESS_BIN_DIR` to make one folder the only place AFK looks; that is useful in containers and tests.
+
+#### mise shims
+
+mise puts a shim on your `PATH` for every tool its config asks for, including "lazy" tools it hasn't downloaded yet: the first run of the shim downloads the tool, and with `auto_update` a run can upgrade it. A mise command wrapper (a link to mise under the CLI's name, from a `[wrappers]` entry) works the same way. Some Linux setups (Omarchy, for one) ship a system-wide mise config that asks for dozens of agent CLIs this way, so a shim alone doesn't mean the CLI is there. AFK never runs a shim to find out. It reads `mise ls --current --json` from your home folder, which changes nothing, and counts a shim or wrapper as installed only when a tool mise reports as installed holds an executable of that name. A lazy CLI that was never downloaded, or one whose download never finished, shows as not installed, and checking doesn't download it. The version comes from the same list. Because `mise ls` runs from your home folder, your global config and the system config count, but a project's own `mise.toml` doesn't. If mise didn't say, the version shows as unknown. A shim of an installed CLI can still run for its sign-in status command or a usage lookup. Every command AFK runs only to ask a CLI something runs with `MISE_OFFLINE=1` and mise's auto-install switches off, so mise has no way to download or upgrade the tool for it. If mise doesn't answer, AFK looks in the `installs` folder next to the shims instead.
 
 ### Sign-in states
 
