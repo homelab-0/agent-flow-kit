@@ -224,6 +224,16 @@ func TestHarnessLogin(t *testing.T) {
 	if code, _, _ := hrun(t, o, "login", "codex", "--device"); code != 0 || strings.Join(f.ran[len(f.ran)-2], " ") != "(tty) codex login --device-auth" {
 		t.Fatalf("device login: %v", f.ran)
 	}
+	// ctrl+c in the CLI's sign-in is not a failure.
+	f.answer["(tty) codex"] = func([]string) ([]byte, int) { return nil, 130 }
+	if code, out, _ := hrun(t, o, "login", "codex"); code != 0 || !strings.Contains(out, "cancelled") {
+		t.Fatalf("cancelled: %d %s", code, out)
+	}
+	f.answer["(tty) codex"] = func([]string) ([]byte, int) { return nil, 0xC000013A }
+	if code, out, _ := hrun(t, o, "login", "codex"); code != 0 || !strings.Contains(out, "cancelled") {
+		t.Fatalf("cancelled on Windows: %d %s", code, out)
+	}
+	delete(f.answer, "(tty) codex")
 	status = 1
 	if code, out, _ := hrun(t, o, "login", "codex"); code != 1 || !strings.Contains(out, "still reports") {
 		t.Fatalf("still signed out: %d %s", code, out)

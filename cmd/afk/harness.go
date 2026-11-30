@@ -41,6 +41,12 @@ func harnessCmd(argv []string, stdout, stderr io.Writer) int {
 	if len(argv) > 0 {
 		switch argv[0] {
 		case "doctor", "login", "add", "update", "remove":
+			for _, x := range argv[1:] {
+				if x == "-h" || x == "--help" {
+					fmt.Fprint(stdout, harnessHelp+harnessOpsHelp)
+					return 0
+				}
+			}
 			return harnessOp(hostOps(), argv[0], argv[1:], stdout, stderr)
 		case "scan":
 			return scanCmd(argv[1:], stdout, stderr)

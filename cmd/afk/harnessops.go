@@ -893,10 +893,16 @@ func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
 		return 127
 	}
 	// Whatever AFK had written down about who is signed in is out of
-	// date now. When that can't be dropped, say so: a kept "signed out"
+	// date now, even after a cancel (the login may have been saved just
+	// before it). When that can't be dropped, say so: a kept "signed out"
 	// would go on being given.
 	if err := core.ForgetSignIns(o.env.Home, o.env.Getenv); err != nil {
 		fmt.Fprintf(stderr, "afk harness login: could not drop the sign-in answers AFK had kept (%v); run afk harness scan so the CLIs are asked again\n", err)
+	}
+	if interrupted(code) {
+		// ctrl+c: you stopped it, which is not a failure.
+		fmt.Fprintf(stdout, "Sign-in cancelled.\n")
+		return 0
 	}
 	checked, ok := statusOf(context.Background(), o, a)
 	switch {
@@ -1037,4 +1043,12 @@ func globalMise(argv []string) bool {
 		return false
 	}
 	return argv[1] == "current" || len(argv) > 2 && argv[1] == "use" && argv[2] == "-g"
+}
+
+// interrupted reports whether a CLI's exit code means ctrl+c stopped it:
+// 130 (128 + SIGINT, or a CLI that exits so on its own), or on Windows
+// STATUS_CONTROL_C_EXIT.
+func interrupted(code int) bool {
+	c := int64(code)
+	return c == 130 || c == 0xC000013A || c == -1073741510
 }

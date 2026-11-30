@@ -23,9 +23,9 @@ func (fakePanel) Harnesses(context.Context) (*HarnessesView, error) {
 	return &HarnessesView{Rows: []HarnessRow{
 		{Name: "claude", Version: "2.1.332", Installed: true, SignIn: "signed in", Routes: "plan+gw", Update: "claude update",
 			Path: "/usr/local/bin/claude", Method: "native installer", Models: []string{"claude-fable-5-2", "sonnet", "+2 via gateway"}, Usage: "5h 71% left · week 64% left"},
-		{Name: "codex", Version: "0.172.0", Installed: true, SignIn: "signed in", Routes: "plan", Update: "npm i -g @openai/codex"},
+		{Name: "codex", Version: "0.172.0", Installed: true, SignIn: "signed in", Routes: "plan", Update: "npm i -g @openai/codex", Login: "codex login"},
 		{Name: "grok", Version: "0.9.4", Installed: true, SignIn: "signed in", Routes: "plan"},
-		{Name: "opencode", Version: "1.4.0", Installed: true, SignIn: "signed out", Routes: "gw"},
+		{Name: "opencode", Version: "1.4.0", Installed: true, SignIn: "signed out", Routes: "gw", LoginNote: "run /connect inside opencode"},
 		{Name: "pi", Installed: false, Install: "npm install -g @mariozechner/pi-coding-agent"},
 	}}, nil
 }
@@ -1246,5 +1246,43 @@ func TestUsageHeadFits(t *testing.T) {
 				t.Errorf("width %d: full row expected: %q", w, s)
 			}
 		}
+	}
+}
+
+// l hands the terminal only to a CLI with a sign-in command; for one
+// without, it says how to sign in and the screen stays as it is.
+func TestPanelSignInNeedsACommand(t *testing.T) {
+	p := panelAt(t, TabHarnesses)
+	p.Update(key("down")) // codex
+	if cmd := p.Update(key("l")); cmd == nil {
+		t.Fatal("codex: nothing ran")
+	}
+	p.Update(key("down"))
+	p.Update(key("down")) // opencode
+	if cmd := p.Update(key("l")); cmd != nil {
+		t.Fatal("opencode: something ran")
+	}
+	if !strings.Contains(p.notice, "no sign-in command") || !strings.Contains(p.notice, "/connect") {
+		t.Fatalf("notice %q", p.notice)
+	}
+}
+
+// The palette offers a sign-in only for a CLI that has one, and a tab
+// command that fails is named in the message.
+func TestPaletteSignInAndFailedCommand(t *testing.T) {
+	p := panelAt(t, TabHarnesses)
+	p.pal = &palette{}
+	var labels []string
+	for _, it := range p.palItems() {
+		labels = append(labels, it.label)
+	}
+	all := strings.Join(labels, "|")
+	p.pal = nil
+	if !strings.Contains(all, "Sign in to codex") || strings.Contains(all, "Sign in to opencode") {
+		t.Fatalf("palette: %s", all)
+	}
+	p.Update(panelExecMsg{panel: p.id, cmd: "afk harness login codex", err: errors.New("exit status 2")})
+	if p.notice != "afk harness login codex failed (exit status 2)" {
+		t.Fatalf("notice %q", p.notice)
 	}
 }

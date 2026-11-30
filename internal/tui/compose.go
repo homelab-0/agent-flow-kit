@@ -473,7 +473,7 @@ func (m *Model) composeLines() []line {
 		hint = append(hint, sg(t.Key, "2-8"), sg(t.Dim, " tabs · "))
 	}
 	hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
-	out = append(out, hint)
+	out = append(out, fitLine(hint, w))
 	rows, _ := m.alertLines(composeAlertIndent)
 	out = append(out, rows...)
 	if m.notice != "" {

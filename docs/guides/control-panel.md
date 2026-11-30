@@ -30,7 +30,7 @@ A CLI that isn't installed shows how its vendor installs it on this machine, and
 
 `D` runs a discovery now (`afk harness scan`): AFK looks for every CLI again and asks each for its sign-in, plan, models and usage. The line above the list says whether auto discovery is on, and `A` turns it on or off (the `discovery.auto` setting, also on the Config tab). With it on, AFK asks a CLI again when its last answer is five minutes old; with it off, the last answer stays until the next `D`.
 
-`u` updates the selected CLI (`afk harness update`), `U` updates every installed CLI that has something newer (`afk harness update --all`), `l` signs in (`afk harness login`), `d` runs `afk harness doctor`.
+`u` updates the selected CLI (`afk harness update`), `U` updates every installed CLI that has something newer (`afk harness update --all`), `l` signs in (`afk harness login`; for a CLI with no sign-in command AFK can run, such as Pi, it says how to sign in instead, and pressing ctrl+c in a sign-in just cancels it; the command palette offers a sign-in only for CLIs that have one), `d` runs `afk harness doctor`. A command started from a tab that fails is named in the message, with its exit status.
 
 ## Benchmarks
 
