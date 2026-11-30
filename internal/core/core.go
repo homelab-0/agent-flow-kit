@@ -75,6 +75,16 @@ type Core struct {
 	// of the one the CLI runs in: a run in AFK's worktree of a trusted
 	// checkout is as trusted as the checkout.
 	TrustDir string
+	// OwnWorktree says the run is in a throwaway worktree of its own (afk
+	// race, afk bg and afk queue), where nothing it writes reaches your
+	// checkout until you merge its branch. There a CLI with no edits mode
+	// steps up to auto rather than down to a read-only one, which could
+	// change nothing (harness.Manifest.EditsStepUp).
+	OwnWorktree bool
+	// repoCap is the repository's permissions.default, read once for an
+	// OwnWorktree run (repoAllows).
+	repoCapOnce sync.Once
+	repoCap     string
 	// Headless runs a print-mode CLI (tests; nil runs it for real).
 	Headless Headless
 }

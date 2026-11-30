@@ -694,6 +694,23 @@ func VersionLess(a, b string) bool {
 	return apre && !bpre
 }
 
+// EditsStepUp is the mode a run asked for edits takes when it runs in a
+// throwaway worktree of its own and the CLI has no edits mode: auto, when
+// the CLI has it. Elsewhere edits falls back to a stricter mode, which for
+// a CLI such as Codex is a read-only sandbox that can change nothing; in
+// the run's own worktree what auto writes stays on the run's branch until
+// you merge it. yolo is never a step up.
+func (m Manifest) EditsStepUp(print bool) (string, bool) {
+	t := m.Modes.table(print)
+	if _, has := t.get("edits"); has {
+		return "", false
+	}
+	if _, has := t.get("auto"); has {
+		return "auto", true
+	}
+	return "", false
+}
+
 // ModeFlags works out the flags for a requested mode. When the CLI can't
 // do it, the next stricter mode it can do is used (never a looser one):
 // mode is what runs and note says why it differs. ok is false when the CLI

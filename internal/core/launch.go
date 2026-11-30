@@ -136,7 +136,19 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 			return nil, &UsageError{"yolo checks trust for the directory afk runs in, so it can't take " + h + "'s " + d + " in --pass; run afk from that directory instead"}
 		}
 	}
+	stepNote := ""
+	if c.OwnWorktree && perm == "edits" && c.repoAllows("auto") {
+		if up, ok := man.EditsStepUp(mode == "print"); ok {
+			perm, stepNote = up, h+": no edits mode, so it runs in "+up+" inside this run's own worktree"
+		}
+	}
 	modeFlags, ran, modeNote, ok := man.ModeFlags(perm, mode == "print")
+	if ok && stepNote != "" {
+		if modeNote != "" {
+			stepNote += " (" + strings.TrimPrefix(modeNote, h+": ") + ")"
+		}
+		modeNote = stepNote
+	}
 	if !ok {
 		if modeNote == "" {
 			modeNote = perm + " is not a permission mode (read-only, ask, edits, auto or yolo)"
@@ -591,3 +603,23 @@ func versionIs(text, want string) bool {
 }
 
 func isVersionChar(b byte) bool { return b == '.' || (b >= '0' && b <= '9') }
+
+// repoAllows reports whether the repository's own permissions.default
+// lets a run go as far as mode: a project may only make runs stricter,
+// so a step up never passes it. It is read once, before the run's first
+// attempt, so a CLI that edits the file can't lift it for a later one.
+// Settings that can't be read, or a mode that isn't one, allow nothing.
+func (c *Core) repoAllows(mode string) bool {
+	c.repoCapOnce.Do(func() {
+		s, err := c.LoadSettings(c.cwd())
+		switch {
+		case err != nil:
+			c.repoCap = "read-only"
+		case s.RepoMode != "" && harness.ModeRank(s.RepoMode) < 0:
+			c.repoCap = "read-only"
+		default:
+			c.repoCap = s.RepoMode
+		}
+	})
+	return c.repoCap == "" || harness.ModeRank(c.repoCap) >= harness.ModeRank(mode)
+}
