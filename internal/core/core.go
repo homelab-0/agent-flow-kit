@@ -862,7 +862,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	if f.PermIsDefault && modeSource == "flag" {
 		modeSource = "default"
-		if r := settings.RepoMode; r != "" && harness.ModeRank(r) >= 0 && harness.ModeRank(r) < harness.ModeRank(mode) {
+		if r := c.repoMode(settings); r != "" && harness.ModeRank(r) < harness.ModeRank(mode) {
 			mode, modeSource = r, "project"
 		}
 	}

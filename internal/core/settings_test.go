@@ -191,3 +191,37 @@ func TestTheProjectTightensACommandsDefaultMode(t *testing.T) {
 		t.Fatalf("a looser project mode leaves the default: %+v", ex)
 	}
 }
+
+// A race side or background run works in a worktree made from the last
+// commit. A .afk/config.json not committed yet is only in the checkout,
+// and its stricter mode still caps the run's default, with a note; Codex
+// then doesn't step up either.
+func TestTheCheckoutsUncommittedModeCapsAWorktreeRun(t *testing.T) {
+	c, ran, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n"), nil, 0
+	})
+	checkout := filepath.Join(c.Home, "checkout")
+	tree := filepath.Join(c.Home, "tree")
+	for _, d := range []string{filepath.Join(checkout, ".git"), filepath.Join(checkout, ".afk"), filepath.Join(tree, ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(checkout, ".afk", "config.json"), []byte(`{"permissions":{"default":"ask"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := c.In(tree)
+	w.Getenv, w.Installed, w.Now, w.Headless = c.Getenv, c.Installed, c.Now, c.Headless
+	w.TrustDir, w.OwnWorktree, w.NoTerminal = checkout, true, true
+	var notes []string
+	res, err := w.Print(context.Background(), PrintRequest{Where: "bg", Prompt: "hi", Flags: engine.RouteFlags{Repo: tree, Harness: "codex", Perm: "edits", PermIsDefault: true}}, func(s string) { notes = append(notes, s) })
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(*ran) != 1 || !strings.Contains(strings.Join((*ran)[0], " "), "--sandbox read-only") {
+		t.Fatalf("argv %v", *ran)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "permissions.default is ask, so the run is in ask, not edits") {
+		t.Fatalf("notes %q", notes)
+	}
+}

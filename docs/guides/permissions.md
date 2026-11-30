@@ -66,7 +66,7 @@ The first of these wins:
 3. `permissions.default` in your config.toml.
 4. `ask`.
 
-A project's `.afk/config.json` can set `permissions.default` too, but only to make the mode **stricter** than steps 2 to 4 give: a cloned repository can tighten your mode, never loosen it. `--mode` still wins over it. A command's own default mode is not one you gave, so the project tightens it too: `afk race`, `afk bg` and `afk queue` run in `edits` unless you pass `--mode`, and in a repository whose `permissions.default` is stricter they run in that mode instead and say so when the run starts.
+A project's `.afk/config.json` can set `permissions.default` too, but only to make the mode **stricter** than steps 2 to 4 give: a cloned repository can tighten your mode, never loosen it. `--mode` still wins over it. A command's own default mode is not one you gave, so the project tightens it too: `afk race`, `afk bg` and `afk queue` run in `edits` unless you pass `--mode`, and in a repository whose `permissions.default` is stricter they run in that mode instead and say so when the run starts (for `afk bg` and `afk queue`, in the supervisor's log). The checkout's `.afk/config.json` counts even before you commit it, though the run's worktree is made from the last commit. A background run's `mode` in `afk bg show --json` is the mode it was asked for.
 
 ```toml
 [permissions]

@@ -229,3 +229,11 @@ func TestBGCoreRunsInItsOwnWorktree(t *testing.T) {
 		t.Fatalf("bgCore: OwnWorktree=%v NoTerminal=%v", c.OwnWorktree, c.NoTerminal)
 	}
 }
+
+// A job an older afk queued has no mode_given. Its edits was afk bg's
+// default; any other mode was given with --mode and stays as given.
+func TestAnOlderJobsModeIsADefaultOnlyWhenEdits(t *testing.T) {
+	if !bgModeIsDefault(bg.Job{Mode: "edits"}) || bgModeIsDefault(bg.Job{Mode: "auto"}) || bgModeIsDefault(bg.Job{Mode: "edits", ModeGiven: true}) {
+		t.Fatal("bgModeIsDefault")
+	}
+}

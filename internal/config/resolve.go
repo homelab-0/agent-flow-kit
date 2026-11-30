@@ -495,7 +495,7 @@ func Resolve(e Env) (Settings, error) {
 	s.TrustedDirs = c.Trust.Repos
 	s.Mode = s.ModeFor("")
 	if repo.Mode != "" && ModeRank(repo.Mode) > ModeRank(s.Mode) {
-		s.Warnings = append(s.Warnings, Problem{File: repo.ModeFile, Key: "permissions.default", Msg: "a repository can only make the mode stricter than yours (" + s.Mode + "); ignored"})
+		s.Warnings = append(s.Warnings, Problem{File: repo.ModeFile, Key: "permissions.default", Msg: "a repository can only make a mode stricter: this is looser than yours (" + s.Mode + "), so it doesn't loosen it"})
 	}
 
 	for _, n := range sortedKeys(c.Harness) {
