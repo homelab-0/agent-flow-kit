@@ -122,6 +122,16 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	in.Installed, in.Healthy, in.Binary, in.Login = true, true, bin, a.Login
 	in.ResolvedPath = resolve(bin)
 	in.InstallMethod, in.Package, in.UpdateCommand = classify(a, bin, in.ResolvedPath)
+	// mise knows which of its tools the CLI came from and its version,
+	// without running anything that could download or upgrade it.
+	mi, fromMise := MiseProvider(e, bin)
+	if fromMise {
+		in.InstallMethod, in.Package = "mise", mi.Tool
+		in.UpdateCommand = []string{"mise", "upgrade", mi.Tool}
+		if mi.Bin != bin {
+			in.ResolvedPath = resolve(mi.Bin)
+		}
+	}
 
 	if a.auth != nil {
 		in.Auth, in.AuthNote = a.auth(e)
@@ -141,7 +151,12 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 		}
 	}
 
-	if !o.SkipVersion {
+	// A mise shim is never run for its version: with auto_update on,
+	// mise upgrades the tool before the shim runs it. mise's own answer
+	// is used instead.
+	if fromMise && isMiseShim(bin) {
+		in.Version = mi.Version
+	} else if !o.SkipVersion {
 		t := o.VersionTimeout
 		if t <= 0 {
 			t = 5 * time.Second
@@ -193,6 +208,13 @@ func Locate(e Env, a Adapter) string {
 			for _, cand := range exeNames(e.OS, name) {
 				p := filepath.Join(d, cand)
 				if isExecutable(e.OS, p) {
+					// A mise shim for a tool mise hasn't downloaded is
+					// not the CLI: running it would install it.
+					if isMiseShim(p) {
+						if _, ok := MiseProvider(e, p); !ok {
+							continue
+						}
+					}
 					// An absolute path keeps a relative override such as
 					// AFK_HARNESS_BIN_DIR=. pointing at this file when the
 					// version check runs it, instead of a new PATH lookup.
