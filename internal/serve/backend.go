@@ -66,6 +66,10 @@ type Call struct {
 	// Continue, when set, makes the call a follow-up in a conversation
 	// (see core.PrintRequest.Continue).
 	Continue *core.Conversation
+	// PickModel, on a harness key, lets AFK pick the model on the key's
+	// CLI, as it does for a task pinned to a CLI and no model; Model is
+	// then not read. afk acp sets it; nothing served over HTTP does.
+	PickModel bool
 	// Tools are the caller's tools. The CLI runs with its own tools off
 	// and these offered; a call to one ends the run, and comes back in
 	// Outcome.ToolCalls for the caller to answer.
@@ -193,6 +197,12 @@ func (b *CoreBackend) Models(ctx context.Context, k apikey.Key) ([]Model, error)
 	if err != nil {
 		return nil, err
 	}
+	return HarnessModels(k, st), nil
+}
+
+// HarnessModels are the models a harness key reaches on a CLI in state
+// st, as Models lists them, for a caller that already has the probe.
+func HarnessModels(k apikey.Key, st router.HarnessState) []Model {
 	names := st.Models
 	if len(k.Models) > 0 {
 		names = allowed(k.Models, st)
@@ -208,7 +218,7 @@ func (b *CoreBackend) Models(ctx context.Context, k apikey.Key) ([]Model, error)
 			out = append(out, Model{ID: k.Harness + "/" + m, Owner: k.Harness})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // allowed are the key's models, less any the CLI's own list says this
@@ -273,7 +283,7 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 	if n == "" || n == "default" || n == k.Harness {
 		d, ok := defaultModel(k, st)
 		if !ok {
-			return no(failure(400, KindInvalid, "%s doesn't say which model is its default; name one (GET /v1/models lists them)", k.Harness))
+			return no(failure(400, KindInvalid, "%s doesn't say which model is its default; name one %s", k.Harness, b.listHint()))
 		}
 		return "", d, nil
 	}
@@ -288,15 +298,30 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 	// (opencode's providers can share a CLI's name), so it isn't refused.
 	listed := contains(k.Models, n) || (st.ModelsKnown && contains(st.Models, n))
 	if other, _, ok := strings.Cut(strings.ToLower(n), "/"); ok && !listed && other != k.Harness && (other == "afk" || slices.Contains(harness.Names(), other)) {
-		return no(failure(404, KindNotFound, "this key reaches %s only, not %s (GET /v1/models lists what it has)", k.Harness, other))
+		return no(failure(404, KindNotFound, "this key reaches %s only, not %s %s", k.Harness, other, b.listHint()))
 	}
 	if len(k.Models) > 0 && !contains(k.Models, n) {
 		return no(failure(404, KindNotFound, "this key is limited to %s on %s", strings.Join(k.Models, ", "), k.Harness))
 	}
 	if st.ModelsKnown && !contains(st.Models, n) {
-		return no(failure(404, KindNotFound, "%s doesn't list %s for this account (GET /v1/models lists what it has)", k.Harness, n))
+		return no(failure(404, KindNotFound, "%s doesn't list %s for this account %s", k.Harness, n, b.listHint()))
 	}
 	return "", n, nil
+}
+
+// resolveCLI is resolve for a call that leaves the model to AFK: the
+// CLI only has to be there.
+func (b *CoreBackend) resolveCLI(ctx context.Context, k apikey.Key) (task, model string, fail *Outcome) {
+	st, err := b.harnessState(ctx, k.Harness)
+	if err != nil {
+		o := failure(500, KindUpstream, "%v", err)
+		return "", "", &o
+	}
+	if !st.Installed {
+		o := failure(503, KindOverloaded, "%s is not installed on this machine", k.Harness)
+		return "", "", &o
+	}
+	return "", "", nil
 }
 
 // Run answers one call.
@@ -310,7 +335,13 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		}
 	}()
 	k := call.Key
-	task, model, fail := b.resolve(ctx, k, call.Model)
+	var task, model string
+	var fail *Outcome
+	if call.PickModel && k.Kind == apikey.KindHarness {
+		task, model, fail = b.resolveCLI(ctx, k)
+	} else {
+		task, model, fail = b.resolve(ctx, k, call.Model)
+	}
 	if fail != nil {
 		return *fail
 	}
@@ -606,6 +637,14 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		out.Error = fmt.Sprintf("no answer from %s: %s", tried, cutText(why, 400))
 	}
 	return out
+}
+
+// listHint says where the caller sees the models a key reaches.
+func (b *CoreBackend) listHint() string {
+	if b.where() == "acp" {
+		return "(the editor's model picker lists what it has)"
+	}
+	return "(GET /v1/models lists what it has)"
 }
 
 func (b *CoreBackend) where() string {

@@ -935,7 +935,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// that bills a key is not started for it with pay-per-token
 		// routes off.
 		if why := st.r.OnAPIKey(pinH); why != "" && f.NotYourPin && !st.settings.AllowMetered {
-			return nil, &NoRouteError{fmt.Sprintf("%s runs on an API key (%s), which is billed per token, and pay-per-token routes are off, so a served call doesn't go there (turn on route.allow_metered to allow it, or take the key away from afk serve's environment to run on the plan)", pinH, why)}
+			return nil, &NoRouteError{fmt.Sprintf("%s runs on an API key (%s), which is billed per token, and pay-per-token routes are off, so a route named through afk serve or afk acp doesn't go there (turn on route.allow_metered to allow it, or take the key away from the environment AFK runs in, to run on the plan)", pinH, why)}
 		}
 		// A rule holds for a route pinned by hand too.
 		if name, unsure := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); unsure {

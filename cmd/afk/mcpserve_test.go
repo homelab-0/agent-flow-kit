@@ -124,6 +124,9 @@ func newStubCore(t *testing.T) (*mcpRig, *core.Core) {
 				out += `{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"go.mod"}}]}}` + "\n" +
 					`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1"}]}}` + "\n"
 			}
+			if strings.Contains(strings.Join(argv, " "), "USAGE") {
+				return []byte(out + `{"type":"result","is_error":false,"result":"hello there","usage":{"input_tokens":12,"output_tokens":3}}` + "\n"), nil, 0
+			}
 			return []byte(out + `{"type":"result","is_error":false,"result":"hello there"}` + "\n"), nil, 0
 		},
 	}

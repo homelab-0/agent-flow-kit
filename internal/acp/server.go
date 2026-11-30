@@ -42,9 +42,64 @@ type Agent interface {
 	// SetMode moves a session to one of its modes.
 	SetMode(id, mode string) error
 	// Prompt runs one turn. send streams the turn's updates. It returns
-	// the stop reason (end_turn, refusal, and so on); a turn whose ctx
-	// was cancelled by the client is answered cancelled whatever it says.
-	Prompt(ctx context.Context, id, prompt string, send func(Update)) (stopReason string, err error)
+	// how the turn ended: its stop reason (end_turn, refusal, and so on)
+	// and the tokens it used; a turn whose ctx was cancelled by the
+	// client is answered cancelled whatever it says.
+	Prompt(ctx context.Context, id, prompt string, send func(Update)) (Turn, error)
+}
+
+// Turn is how a prompt ended.
+type Turn struct {
+	StopReason string
+	// Usage is the tokens the turn used, as the CLI reported them; nil
+	// when it reported none, and then the answer says nothing of usage.
+	Usage *Usage
+}
+
+// Usage is a turn's token counts (ACP's Usage).
+type Usage struct {
+	Input, Output int
+}
+
+// Configurer is an Agent whose sessions have options the editor can set,
+// such as which model answers (ACP's session config options). An Agent
+// that is one has its options sent with each new session.
+type Configurer interface {
+	// ConfigOptions are the session's options, each with its current
+	// value.
+	ConfigOptions(ctx context.Context, id string) ([]ConfigOption, error)
+	// SetConfigOption sets one of them, and returns them all as they now
+	// are.
+	SetConfigOption(ctx context.Context, id, configID, value string) ([]ConfigOption, error)
+}
+
+// ConfigOption is one option of a session, a select: the editor shows its
+// choices, flat or in groups, and sets one.
+type ConfigOption struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Category is what the option is for ("model", "mode",
+	// "thought_level"), so an editor can put it where it belongs.
+	Category     string `json:"category,omitempty"`
+	Type         string `json:"type"` // always "select"
+	CurrentValue string `json:"currentValue"`
+	// Options are the choices: []Choice, or []ChoiceGroup.
+	Options any `json:"options"`
+}
+
+// Choice is one value a ConfigOption can take.
+type Choice struct {
+	Value       string `json:"value"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// ChoiceGroup is a named group of choices.
+type ChoiceGroup struct {
+	Group   string   `json:"group"`
+	Name    string   `json:"name"`
+	Options []Choice `json:"options"`
 }
 
 // Error is an error with its JSON-RPC code, for an Agent to return.
@@ -329,7 +384,46 @@ func (s *Server) handle(ctx context.Context, m message) {
 		if len(modes) > 0 {
 			res["modes"] = map[string]any{"currentModeId": current, "availableModes": modes}
 		}
+		if c, ok := s.Agent.(Configurer); ok {
+			opts, err := c.ConfigOptions(ctx, id)
+			if err != nil {
+				// The session works without them: the editor just has no
+				// picker.
+				s.Log("session %s has no options: %v", id, err)
+			} else if len(opts) > 0 {
+				res["configOptions"] = opts
+			}
+		}
 		s.reply(m.ID, res)
+	case "session/set_config_option":
+		if notification {
+			return
+		}
+		c, ok := s.Agent.(Configurer)
+		if !ok {
+			s.fail(m.ID, CodeNoMethod, "AFK's ACP agent has no method "+m.Method)
+			return
+		}
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     any    `json:"value"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.SessionID == "" || p.ConfigID == "" {
+			s.fail(m.ID, CodeInvalidParams, "session/set_config_option needs sessionId, configId and value")
+			return
+		}
+		v, ok := p.Value.(string)
+		if !ok || v == "" {
+			s.fail(m.ID, CodeInvalidParams, "the value of a select option is one of its choices")
+			return
+		}
+		opts, err := c.SetConfigOption(ctx, p.SessionID, p.ConfigID, v)
+		if err != nil {
+			s.failErr(m.ID, err)
+			return
+		}
+		s.reply(m.ID, map[string]any{"configOptions": opts})
 	case "session/set_mode":
 		if notification {
 			return
@@ -415,7 +509,7 @@ func (s *Server) runTurn(t *turn, id, prompt string, reqID json.RawMessage) {
 	send := func(u Update) {
 		s.send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": id, "update": u}})
 	}
-	stop, err := s.Agent.Prompt(t.ctx, id, prompt, send)
+	end, err := s.Agent.Prompt(t.ctx, id, prompt, send)
 	s.mu.Lock()
 	cancelled := t.cancelled
 	// The session is free again before the answer goes out, so the next
@@ -431,10 +525,15 @@ func (s *Server) runTurn(t *turn, id, prompt string, reqID json.RawMessage) {
 	case err != nil:
 		s.failErr(reqID, err)
 	default:
+		stop := end.StopReason
 		if stop == "" {
 			stop = "end_turn"
 		}
-		s.reply(reqID, map[string]any{"stopReason": stop})
+		res := map[string]any{"stopReason": stop}
+		if u := end.Usage; u != nil {
+			res["usage"] = map[string]any{"inputTokens": u.Input, "outputTokens": u.Output, "totalTokens": u.Input + u.Output}
+		}
+		s.reply(reqID, res)
 	}
 }
 

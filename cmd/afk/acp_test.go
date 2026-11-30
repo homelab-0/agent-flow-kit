@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/acp"
+	"github.com/homelab-0/agent-flow-kit/internal/apikey"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -308,5 +309,181 @@ func TestACPAStoppedFirstTurnKeepsItsConversation(t *testing.T) {
 	}
 	if c := acpNext(held, serve.Outcome{OK: true, Route: engine.Route{Harness: "grok"}}); c != nil {
 		t.Errorf("answered where AFK can't carry on: %+v", c)
+	}
+}
+
+// routeOption is the route option a session/new or set answer carries.
+func routeOption(t *testing.T, res map[string]any) (current string, values []string) {
+	t.Helper()
+	opts, _ := res["configOptions"].([]any)
+	if len(opts) != 1 {
+		t.Fatalf("configOptions: %v", res)
+	}
+	o := opts[0].(map[string]any)
+	if o["id"] != "route" || o["category"] != "model" || o["type"] != "select" {
+		t.Fatalf("option: %v", o)
+	}
+	for _, g := range o["options"].([]any) {
+		for _, c := range g.(map[string]any)["options"].([]any) {
+			values = append(values, c.(map[string]any)["value"].(string))
+		}
+	}
+	return o["currentValue"].(string), values
+}
+
+func TestACPRoutesAreModels(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	r.call("initialize", map[string]any{"protocolVersion": 1})
+	m := r.call("session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	res := m["result"].(map[string]any)
+	id := res["sessionId"].(string)
+	cur, values := routeOption(t, res)
+	all := "," + strings.Join(values, ",") + ","
+	if cur != "afk/auto" {
+		t.Errorf("a session starts on %q", cur)
+	}
+	// Grok reports its models; claude and codex report none, so they
+	// offer only AFK's pick of model, never a catalog's guess.
+	for _, want := range []string{"afk/auto", "afk/coding", "claude", "codex", "grok", "grok/default", "grok/grok-5"} {
+		if !strings.Contains(all, ","+want+",") {
+			t.Errorf("no %s in %v", want, values)
+		}
+	}
+	if strings.Contains(all, ",claude/") || strings.Contains(all, ",codex/") {
+		t.Errorf("a model no CLI reported: %v", values)
+	}
+	if m := r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "claude/opus"}); m["error"] == nil {
+		t.Errorf("a route not offered was taken: %v", m)
+	}
+	if m := r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "effort", "value": "high"}); m["error"] == nil {
+		t.Errorf("an option afk acp lacks was taken: %v", m)
+	}
+	m = r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "grok/grok-5"})
+	if cur, _ := routeOption(t, m["result"].(map[string]any)); cur != "grok/grok-5" {
+		t.Fatalf("set: %v", m)
+	}
+	if m := r.prompt(id, "hi"); m["result"] == nil {
+		t.Fatalf("pinned turn: %v", m)
+	}
+	r.mu.Lock()
+	last := strings.Join(r.ran[len(r.ran)-1], " ")
+	r.mu.Unlock()
+	if !strings.Contains(last, "grok") || !strings.Contains(last, "grok-5") {
+		t.Errorf("the pinned route ran %s", last)
+	}
+	if _, text := r.updates(); !strings.Contains(text, "hello there") {
+		t.Errorf("text %q", text)
+	}
+}
+
+func TestACPARouteOnAnotherCLIStartsANewConversation(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	id := r.session(t.TempDir())
+	r.prompt(id, "USE-TOOL say hello") // routed to claude, which names its session
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "codex"})
+	if m := r.prompt(id, "and again"); m["result"] == nil {
+		t.Fatalf("%v", m)
+	}
+	r.mu.Lock()
+	last := strings.Join(r.ran[len(r.ran)-1], " ")
+	r.mu.Unlock()
+	if !strings.Contains(last, "codex") || strings.Contains(last, "stub-session-") {
+		t.Errorf("the codex turn ran %s", last)
+	}
+}
+
+func TestACPTurnReportsTheCLIsUsage(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	id := r.session(t.TempDir())
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "claude"})
+	res := r.prompt(id, "USAGE please")["result"].(map[string]any)
+	u, _ := res["usage"].(map[string]any)
+	if u["inputTokens"] != float64(12) || u["outputTokens"] != float64(3) || u["totalTokens"] != float64(15) {
+		t.Errorf("usage %v", res)
+	}
+	// A CLI that reports none: no usage, rather than a guess.
+	res = r.prompt(id, "plain")["result"].(map[string]any)
+	if res["usage"] != nil {
+		t.Errorf("usage with none reported: %v", res)
+	}
+}
+
+func (r *acpRig) lastRun() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.ran[len(r.ran)-1], " ")
+}
+
+func TestACPAFailedTurnOnAnotherCLIKeepsTheConversation(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	id := r.session(t.TempDir())
+	r.prompt(id, "USE-TOOL say hello") // claude, which names its session
+	// Pinned to the same CLI, the conversation carries on.
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "claude"})
+	r.prompt(id, "go on")
+	if last := r.lastRun(); !strings.Contains(last, "--resume stub-session-") {
+		t.Errorf("pinned to the same CLI: %s", last)
+	}
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "codex"})
+	if m := r.prompt(id, "PLEASE-FAIL there"); m["error"] == nil {
+		t.Fatalf("%v", m)
+	}
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "claude"})
+	r.prompt(id, "back again")
+	if last := r.lastRun(); !strings.Contains(last, "claude") || !strings.Contains(last, "--resume stub-session-") {
+		t.Errorf("back on claude after a failed codex turn: %s", last)
+	}
+}
+
+func TestACPATaskRoute(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	id := r.session(t.TempDir())
+	r.call("session/set_config_option", map[string]any{"sessionId": id, "configId": "route", "value": "afk/review"})
+	if m := r.prompt(id, "look this over"); m["result"] == nil {
+		t.Fatalf("%v", m)
+	}
+	if m := r.call("session/set_config_option", map[string]any{"sessionId": "nope", "configId": "route", "value": "afk/auto"}); m["error"].(map[string]any)["code"] != float64(acp.CodeNoSession) {
+		t.Errorf("an unknown session: %v", m)
+	}
+}
+
+func TestACPPin(t *testing.T) {
+	base := apikey.Key{Name: acpKey, Kind: apikey.KindRouter}
+	for _, c := range []struct {
+		route, kind, harness, model, pinned string
+		pick                                bool
+	}{
+		{"afk/auto", apikey.KindRouter, "", "", "", false},
+		{"afk/review", apikey.KindRouter, "", "afk/review", "", false},
+		{"codex", apikey.KindHarness, "codex", "", "codex", true},
+		{"grok/grok-5", apikey.KindHarness, "grok", "grok/grok-5", "grok", false},
+	} {
+		var call serve.Call
+		k, pinned := acpPin(base, c.route, &call)
+		if k.Kind != c.kind || k.Harness != c.harness || call.Model != c.model || pinned != c.pinned || call.PickModel != c.pick || k.Name != acpKey {
+			t.Errorf("%s: key %+v call %+v pinned %q", c.route, k, call, pinned)
+		}
+	}
+}
+
+func TestACPAFailedRouteReadIsNotKept(t *testing.T) {
+	r := newACPRig(t, acpFlags{limits: acpFlagsDefault().limits}, runGuard{})
+	cfg := filepath.Join(r.home, ".config", "afk", "config.toml")
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	os.WriteFile(cfg, []byte("this is [not toml"), 0o644)
+	r.call("initialize", map[string]any{"protocolVersion": 1})
+	m := r.call("session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	_, values := routeOption(t, m["result"].(map[string]any))
+	if strings.Contains(","+strings.Join(values, ",")+",", ",claude,") {
+		t.Fatalf("CLIs listed with the probe failing: %v", values)
+	}
+	if values[0] != "afk/auto" {
+		t.Errorf("AFK's own routes are missing: %v", values)
+	}
+	os.Remove(cfg)
+	m = r.call("session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	_, values = routeOption(t, m["result"].(map[string]any))
+	if !strings.Contains(","+strings.Join(values, ",")+",", ",claude,") {
+		t.Errorf("the failed read was kept: %v", values)
 	}
 }

@@ -27,7 +27,7 @@ func (f *fake) SetMode(id, mode string) error {
 	return nil
 }
 
-func (f *fake) Prompt(ctx context.Context, id, prompt string, send func(Update)) (string, error) {
+func (f *fake) Prompt(ctx context.Context, id, prompt string, send func(Update)) (Turn, error) {
 	if f.prompts != nil {
 		f.prompts <- prompt
 	}
@@ -36,13 +36,16 @@ func (f *fake) Prompt(ctx context.Context, id, prompt string, send func(Update))
 		select {
 		case <-f.block:
 		case <-ctx.Done():
-			return "", errors.New("stopped")
+			return Turn{}, errors.New("stopped")
 		}
 	}
 	if prompt == "fail" {
-		return "", errors.New("it broke")
+		return Turn{}, errors.New("it broke")
 	}
-	return "end_turn", nil
+	if prompt == "count" {
+		return Turn{StopReason: "end_turn", Usage: &Usage{Input: 10, Output: 5}}, nil
+	}
+	return Turn{StopReason: "end_turn"}, nil
 }
 
 func start(t *testing.T, a Agent) (io.Writer, *bufio.Scanner) {
@@ -172,5 +175,72 @@ func TestBadMessages(t *testing.T) {
 		if !sc.Scan() || !strings.Contains(sc.Text(), `"error"`) {
 			t.Errorf("%d %s: %s", i, line, sc.Text())
 		}
+	}
+}
+
+// configurable is a fake whose sessions have a route option.
+type configurable struct {
+	fake
+	route string
+}
+
+func (c *configurable) opts() []ConfigOption {
+	return []ConfigOption{{ID: "route", Name: "Route", Category: "model", Type: "select", CurrentValue: c.route,
+		Options: []ChoiceGroup{{Group: "afk", Name: "AFK", Options: []Choice{{Value: "afk/auto", Name: "AFK picks"}, {Value: "claude", Name: "Claude"}}}}}}
+}
+
+func (c *configurable) ConfigOptions(context.Context, string) ([]ConfigOption, error) {
+	return c.opts(), nil
+}
+
+func (c *configurable) SetConfigOption(_ context.Context, id, configID, value string) ([]ConfigOption, error) {
+	if configID != "route" || (value != "afk/auto" && value != "claude") {
+		return nil, &Error{Code: CodeInvalidParams, Message: "no such choice"}
+	}
+	c.route = value
+	return c.opts(), nil
+}
+
+func TestConfigOptions(t *testing.T) {
+	w, sc := start(t, &configurable{route: "afk/auto"})
+	send(t, w, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}`)
+	answer(t, sc, 1)
+	send(t, w, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`)
+	res := answer(t, sc, 2)["result"].(map[string]any)
+	opts, _ := res["configOptions"].([]any)
+	if len(opts) != 1 || opts[0].(map[string]any)["category"] != "model" || opts[0].(map[string]any)["currentValue"] != "afk/auto" {
+		t.Fatalf("configOptions: %v", res)
+	}
+	send(t, w, `{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"route","value":"claude"}}`)
+	m := answer(t, sc, 3)
+	opts, _ = m["result"].(map[string]any)["configOptions"].([]any)
+	if len(opts) != 1 || opts[0].(map[string]any)["currentValue"] != "claude" {
+		t.Errorf("set: %v", m)
+	}
+	send(t, w, `{"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"route","value":"nope"}}`)
+	if m := answer(t, sc, 4); m["error"] == nil {
+		t.Errorf("a choice that isn't one: %v", m)
+	}
+	send(t, w, `{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"route","value":true}}`)
+	if m := answer(t, sc, 5); m["error"] == nil {
+		t.Errorf("a value that isn't a string: %v", m)
+	}
+	send(t, w, `{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"count"}]}}`)
+	u, _ := answer(t, sc, 6)["result"].(map[string]any)["usage"].(map[string]any)
+	if u["inputTokens"] != float64(10) || u["outputTokens"] != float64(5) || u["totalTokens"] != float64(15) {
+		t.Errorf("usage: %v", u)
+	}
+}
+
+func TestNoOptionsWithoutAConfigurer(t *testing.T) {
+	w, sc := start(t, &fake{})
+	ready(t, w, sc)
+	send(t, w, `{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"route","value":"x"}}`)
+	if m := answer(t, sc, 3); m["error"].(map[string]any)["code"] != float64(CodeNoMethod) {
+		t.Errorf("%v", m)
+	}
+	send(t, w, `{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"x"}]}}`)
+	if m := answer(t, sc, 4); m["result"].(map[string]any)["usage"] != nil {
+		t.Errorf("usage with none reported: %v", m)
 	}
 }
