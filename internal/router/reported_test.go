@@ -229,3 +229,25 @@ func TestOnlyTheirOwnLengthsAreTheFiveHourAndWeeklyFigures(t *testing.T) {
 		t.Errorf("quota = %+v", q)
 	}
 }
+
+// AllCandidates feeds the Harnesses tab's model list and the Benchmarks
+// leaderboard: a catalog model the CLI didn't list must not show there
+// either, or the panel offers what the plan lacks.
+func TestAllCandidatesLeavesOutModelsACLIDidNotList(t *testing.T) {
+	p := reportedProbe(t, map[string]harness.Account{
+		"agy": {ModelsKnown: true, Models: []string{"gemini-4-hydrogen-high", "claude-sonnet-4-6"}},
+	})
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	var agy []string
+	for _, c := range r.AllCandidates(false) {
+		if c.Harness == "agy" && native(c) {
+			agy = append(agy, c.Model)
+		}
+	}
+	if contains(agy, "gemini-4-carbon") {
+		t.Errorf("AllCandidates offers gemini-4-carbon, which agy didn't list: %v", agy)
+	}
+	if !contains(agy, "gemini-4-hydrogen") {
+		t.Errorf("AllCandidates lost a model agy listed: %v", agy)
+	}
+}
