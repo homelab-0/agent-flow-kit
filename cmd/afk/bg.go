@@ -32,7 +32,9 @@ const bgUsage = `afk bg — send a task to the background and keep working
   afk bg remove <run>               forget one that has ended
 
 Options:
-  --mode <mode>     the permission mode (default edits)
+  --mode <mode>     the permission mode (default edits; a CLI with no
+                    edits mode, such as codex, runs in auto inside the
+                    run's worktree)
   --task <kind>     the kind of task, as for afk --task
   --harness <cli>   run it on this CLI
   --model <model>   and this model

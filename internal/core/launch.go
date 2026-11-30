@@ -136,7 +136,19 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 			return nil, &UsageError{"yolo checks trust for the directory afk runs in, so it can't take " + h + "'s " + d + " in --pass; run afk from that directory instead"}
 		}
 	}
+	stepNote := ""
+	if c.OwnWorktree && perm == "edits" {
+		if up, ok := man.EditsStepUp(mode == "print"); ok {
+			perm, stepNote = up, h+": no edits mode, so it runs in "+up+" inside this run's own worktree"
+		}
+	}
 	modeFlags, ran, modeNote, ok := man.ModeFlags(perm, mode == "print")
+	if ok && stepNote != "" {
+		if modeNote != "" {
+			stepNote += " (" + strings.TrimPrefix(modeNote, h+": ") + ")"
+		}
+		modeNote = stepNote
+	}
 	if !ok {
 		if modeNote == "" {
 			modeNote = perm + " is not a permission mode (read-only, ask, edits, auto or yolo)"
