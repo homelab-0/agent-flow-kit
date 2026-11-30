@@ -169,7 +169,10 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	// AFK's state, for a terminal that shows it on AFK's tab (Orca reads
 	// it): idle at the prompt, working on a task, done or error after it.
 	// A CLI handed the tab reports for itself, so AFK clears its own.
-	status := progstat.New(progstat.Enabled(terminalStatus(c, isCore, args.Flags.Repo), os.Getenv, term.IsTerminal(os.Stdout.Fd())), os.Stdout)
+	statusOn := func() bool {
+		return progstat.Enabled(terminalStatus(c, isCore, args.Flags.Repo), os.Getenv, term.IsTerminal(os.Stdout.Fd()))
+	}
+	status := progstat.New(statusOn(), os.Stdout)
 	defer status.Report(progstat.Clear, "")
 	status.Report(progstat.Idle, "")
 	// The conversation a task run here carries on, and whether /route was
@@ -206,6 +209,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			fmt.Fprintln(os.Stderr, "afk:", err)
 			return 1
 		}
+		// terminal.status may have been changed on the Config tab.
+		status.SetOn(statusOn())
 		dec := model.Decision()
 		draft := ""
 		next, done, code := afterCard(dec, opt.Compose, sessions, last)
@@ -233,7 +238,9 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			if pend != nil {
 				base.Harness, base.Model = pend.PinHarness, pend.PinModel
 			}
+			status.Report(progstat.Working, "writing a handoff note")
 			h, note := runner.switchTo(dec, conv)
+			status.Report(progstat.Done, "handoff note")
 			if h != nil {
 				dec.Flags = base
 				h.PinHarness, h.PinModel = dec.Flags.Harness, dec.Flags.Model
@@ -245,7 +252,9 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 		}
 		if dec.Second && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			status.Report(progstat.Working, "second opinion")
 			next = runner.second(dec, runner.last)
+			status.Report(progstat.Done, "second opinion")
 			opt.Header = nil
 		}
 		reroute = conv != nil && dec.Reroute
@@ -640,6 +649,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		(!res.OK || (strings.TrimSpace(res.Output) == "" && !session.ValidID(res.Session)))
 	if unchecked {
 		next = nil
+		endState, endMsg = progstat.Error, "no answer"
 	}
 	if notePath != "" && (res.OK || (next != nil && next != conv)) {
 		h.handoff = nil // the note was taken; a turn that failed keeps it for the next try

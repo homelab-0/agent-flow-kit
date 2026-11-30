@@ -12,7 +12,11 @@ Some terminals show what the agent in each tab is doing: working, waiting for yo
 | The CLI answered | done | the route that answered |
 | No CLI answered | error | `no answer` |
 | You stopped the turn | idle | |
+| `/second` or `/switch` is at work | working | `second opinion`, `writing a handoff note` |
+| It is ready | done | `second opinion`, `handoff note` |
 | You hand the tab to a CLI (ctrl+o on the route card, `/open`), and when AFK exits | cleared | |
+
+Back at the composer after a task, the tab keeps showing done or error until you send the next one, so you can see at a glance which tab has something for you.
 
 After you hand the tab to a CLI, AFK clears its own report. Claude Code, Codex, Grok and pi then report for themselves, because the tab is theirs until you come back.
 
@@ -25,6 +29,8 @@ AFK reports with the Program Status Protocol (OSC 7501), as `app=afk`. It never 
 - `auto` (the default) reports only in a terminal known to read it. Today that is Orca, which AFK recognizes by the `ORCA_PANE_KEY` variable Orca sets in each tab.
 - `on` reports in any terminal. A terminal that doesn't read OSC 7501 ignores it.
 - `off` never reports.
+
+A change made on the Config tab applies as soon as you leave the tabs. Switching it off clears what AFK reported. A terminal narrower than 40 columns, or `TERM=dumb`, gets AFK's plain-text mode, which reports nothing.
 
 ```toml
 [terminal]

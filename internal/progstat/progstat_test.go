@@ -132,3 +132,31 @@ func TestScrubPane(t *testing.T) {
 		t.Fatal("ScrubPane changed its input")
 	}
 }
+
+func TestSetOn(t *testing.T) {
+	var out bytes.Buffer
+	r := New(true, &out)
+	r.Report(Done, "claude")
+	r.SetOn(false)
+	if got := out.String(); !strings.HasSuffix(got, Seq(Clear, "")) {
+		t.Fatalf("switching off didn't clear: %q", got)
+	}
+	n := out.Len()
+	r.Report(Working, "x")
+	if out.Len() != n {
+		t.Fatal("an off reporter sent a report")
+	}
+	r.SetOn(true)
+	r.Report(Done, "claude")
+	if !strings.HasSuffix(out.String(), Seq(Done, "claude")) {
+		t.Fatalf("switched back on, the same state wasn't sent again: %q", out.String()[n:])
+	}
+	var quiet bytes.Buffer
+	q := New(true, &quiet)
+	q.SetOn(false) // nothing reported yet: nothing to clear
+	var nilR *Reporter
+	nilR.SetOn(true)
+	if quiet.Len() != 0 {
+		t.Fatalf("cleared with nothing reported: %q", quiet.String())
+	}
+}

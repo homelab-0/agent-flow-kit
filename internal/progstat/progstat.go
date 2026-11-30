@@ -46,9 +46,6 @@ const (
 	ModeOff  = "off"
 )
 
-// Modes are terminal.status's values.
-var Modes = []string{ModeAuto, ModeOn, ModeOff}
-
 // Seq is one report as the bytes to write to the terminal.
 func Seq(state State, msg string) string {
 	var b strings.Builder
@@ -122,6 +119,25 @@ type Reporter struct {
 
 // New is a Reporter writing to w, sending only when on.
 func New(on bool, w io.Writer) *Reporter { return &Reporter{on: on, w: w} }
+
+// SetOn switches the Reporter on or off, for a setting changed while AFK
+// runs. Switched off, it clears what it reported, so the terminal isn't
+// left showing a state that will never change. Call it only while nothing
+// else is drawing on the terminal.
+func (r *Reporter) SetOn(on bool) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.on == on {
+		return
+	}
+	if r.on && r.last != "" {
+		_, _ = io.WriteString(r.w, Seq(Clear, ""))
+	}
+	r.on, r.last = on, ""
+}
 
 // On says whether the Reporter sends anything.
 func (r *Reporter) On() bool { return r != nil && r.on }
