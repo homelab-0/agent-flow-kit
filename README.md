@@ -277,7 +277,7 @@ A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gatew
 
 ## Documentation
 
-The [docs](docs/README.md) cover installing, the route card, how routing works, harnesses, pools, gateways, permissions, scripting, configuration, the JSON formats and security.
+The [docs](docs/README.md) cover installing, the route card, how routing works, harnesses, pools, gateways, permissions, scripting, configuration, the JSON formats and security. Running AFK in a terminal that shows each agent's state, such as Orca, is covered in [AFK's state on your terminal tab](docs/guides/terminal-status.md).
 
 ## Roadmap
 
@@ -323,6 +323,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations
+- [x] AFK's state on its terminal tab: idle, working, done or error, reported with OSC 7501 to a terminal that shows it, such as Orca (`terminal.status`). CLIs AFK runs headless don't get the tab's pane identity, so their hooks can't report into AFK's tab
+- [ ] AFK as an agent in Orca's Chat view, through `afk acp`, once Orca lets you add your own ACP agent
 - [ ] Packs with skills, MCP servers and CLI manifests
 - [x] Tool calling in `afk serve`: a caller's own tools offered to Claude Code, and its calls returned in the caller's format
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`

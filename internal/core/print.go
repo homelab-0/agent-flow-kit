@@ -21,6 +21,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
+	"github.com/homelab-0/agent-flow-kit/internal/progstat"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
@@ -442,7 +443,9 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			_ = os.Remove(answerFile)
 		}
 	}()
-	env, err := launch.BuildEnv(c.environ(), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
+	// A headless CLI's hooks must not report into the terminal tab AFK
+	// runs in as if the tab were that CLI's (progstat.ScrubPane).
+	env, err := launch.BuildEnv(progstat.ScrubPane(c.environ()), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
 	if err != nil {
 		// The error names the variable, never its value.
 		return oneshot.Output{Exit: 126, Stderr: []byte("the gateway key variable is empty or not allowed: " + err.Error())}, false

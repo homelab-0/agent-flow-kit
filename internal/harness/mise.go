@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/progstat"
 )
 
 // mise puts a shim on PATH for every tool its config asks for, including
@@ -59,8 +61,10 @@ var quietMiseEnv = []string{
 }
 
 // QuietEnv is the environment for a command that only asks a CLI
-// something: this process's own, with quietMiseEnv on top.
-func QuietEnv() []string { return append(os.Environ(), quietMiseEnv...) }
+// something: this process's own, with quietMiseEnv on top, and without a
+// terminal's pane identity, so the CLI's hooks (Claude Code runs its
+// SessionStart hooks even to list models) don't report into AFK's tab.
+func QuietEnv() []string { return append(progstat.ScrubPane(os.Environ()), quietMiseEnv...) }
 
 const miseCacheFor = 30 * time.Second
 

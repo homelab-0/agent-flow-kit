@@ -45,6 +45,11 @@ type RunModel struct {
 	done  bool
 	// Stopped: the person stopped the turn.
 	Stopped bool
+	// Status, when set, is what to write to the terminal when the turn
+	// moves to a route ("" for nothing): AFK's state for a terminal that
+	// shows it (progstat). It goes out through the program, which owns
+	// the screen while the turn runs.
+	Status func(label string) string
 }
 
 // RunEvent is news from a running turn: a note for the person, the route
@@ -171,14 +176,23 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if n := strings.TrimSpace(msg.ev.Note); n != "" {
 			m.notes = append(m.notes, n)
 		}
+		var raw tea.Cmd
 		if msg.ev.Label != "" {
 			m.label = msg.ev.Label
+			if m.Status != nil {
+				if seq := m.Status(msg.ev.Label); seq != "" {
+					raw = tea.Raw(seq)
+				}
+			}
 		}
 		if msg.ev.Reset {
 			m.log.Reset()
 		}
 		if msg.ev.Event != nil {
 			m.log.Add(*msg.ev.Event)
+		}
+		if raw != nil {
+			return m, tea.Batch(m.listen(), raw)
 		}
 		return m, m.listen()
 	case runDoneMsg:
