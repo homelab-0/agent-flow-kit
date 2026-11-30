@@ -48,7 +48,7 @@ func mcpToolsCmd(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	// Its calls never answer, so once the CLI is gone nothing waits on
 	// them.
-	srv := &mcpserve.Server{Name: "afk-tools", Version: version, NoGrace: true,
+	srv := &mcpserve.Server{Name: "afk-tools", Version: afkVersion(), NoGrace: true,
 		Log: func(format string, a ...any) { fmt.Fprintf(stderr, "afk mcp tools: "+format+"\n", a...) }}
 	var mu sync.Mutex
 	for _, t := range tools {

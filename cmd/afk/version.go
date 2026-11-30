@@ -45,6 +45,14 @@ func buildVersion(info *debug.BuildInfo, ok bool) (v, c, d string) {
 	return v, c, d
 }
 
+// afkVersion is this build's version, as afk version prints it: what
+// afk mcp serve and afk acp tell the program that started them.
+func afkVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	v, _, _ := buildVersion(info, ok)
+	return v
+}
+
 func versionLine() string {
 	info, ok := debug.ReadBuildInfo()
 	v, c, d := buildVersion(info, ok)

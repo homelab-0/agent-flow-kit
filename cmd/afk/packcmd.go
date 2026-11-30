@@ -60,7 +60,12 @@ func isPackCommand(argv []string) bool {
 		return len(rest) == 1 && (config.PackNameRE.MatchString(rest[0]) || strings.HasPrefix(rest[0], `"`))
 	case "add":
 		f, err := parsePackFlags(rest)
-		return err == nil && len(f.names) == 1 && pack.CheckURL(f.names[0]) == nil
+		if err == nil && len(f.names) == 1 && pack.CheckURL(f.names[0]) == nil {
+			return true
+		}
+		// Words no prompt has (a url, a flag): a mistyped pack add, said
+		// as one. Taken for a prompt, -y would even start it unasked.
+		return slices.ContainsFunc(rest, looksLikeCommandArg)
 	case "update":
 		// One name at most, so "pack update the readme please" stays a
 		// prompt.
@@ -76,6 +81,13 @@ func isPackCommand(argv []string) bool {
 		return true
 	}
 	return false
+}
+
+// looksLikeCommandArg says whether a word is a url or a flag: something a
+// command was given, not a word of a prompt.
+func looksLikeCommandArg(a string) bool {
+	return strings.Contains(a, "://") || strings.HasPrefix(a, "-") || strings.Contains(a, "::") ||
+		pack.CheckURL(a) == nil || strings.HasPrefix(a, "./") || strings.HasPrefix(a, "~/")
 }
 
 type packFlags struct {
@@ -146,7 +158,11 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 	case "add":
 		f, err := parsePackFlags(argv[1:])
 		if err != nil || len(f.names) != 1 {
-			fmt.Fprintln(stderr, "afk pack add takes one git url, and --ref and -y")
+			fmt.Fprintln(stderr, "afk pack add takes one git url, and --ref and -y (to send it to a CLI as a prompt: afk -- pack add ...)")
+			return 2
+		}
+		if err := pack.CheckURL(f.names[0]); err != nil {
+			fmt.Fprintln(stderr, "afk pack:", err, "(to send it to a CLI as a prompt: afk -- pack add ...)")
 			return 2
 		}
 		fmt.Fprintf(stdout, "fetching %s…\n", f.names[0])

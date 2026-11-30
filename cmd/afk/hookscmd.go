@@ -53,7 +53,9 @@ func isHooksCommand(argv []string) bool {
 		n, err := strconv.Atoi(argv[len(argv)-1])
 		return len(argv) == 3 && err == nil && n > 0
 	case "add":
-		return len(argv) >= 5 && slices.Contains(config.HookEvents, argv[2]) && argv[3] == "--"
+		// An event's name is no word of a prompt: "afk hooks add run.end
+		// notify-send" without its "--" is a mistyped command, said as one.
+		return len(argv) >= 3 && slices.Contains(config.HookEvents, argv[2])
 	}
 	return false
 }
@@ -70,6 +72,10 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, hooksHelp)
 		return 0
 	case "add":
+		if len(argv) < 4 || argv[2] != "--" {
+			fmt.Fprintln(stderr, "afk hooks: add takes the event, then -- and the program: afk hooks add "+argv[1]+" -- notify-send AFK {text}")
+			return 2
+		}
 		h := config.Hook{On: argv[1], Run: argv[3:]}
 		if err := config.AddHook(paths, h); err != nil {
 			fmt.Fprintln(stderr, "afk hooks:", err)

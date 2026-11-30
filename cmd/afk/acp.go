@@ -140,10 +140,7 @@ func acpCmd(argv []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }()
-	v := version
-	if v == "" {
-		v = "dev" // ACP requires a version
-	}
+	v := afkVersion() // never empty: ACP requires a version
 	srv := &acp.Server{Name: "afk", Title: "AFK", Version: v, Agent: a,
 		Log: func(format string, args ...any) { fmt.Fprintf(stderr, "afk acp: "+format+"\n", args...) }}
 	if err := srv.Run(ctx, os.Stdin, stdout); err != nil {
