@@ -2,7 +2,7 @@
 
 The control panel is AFK's full-screen management view. The tabs run across the top with their number keys (`1 Route  2 Harnesses  3 Benchmarks  4 Skills  5 MCP  6 Usage  7 Config  8 API`), the open one underlined; under them a line says what the tab is for, and the bottom row shows the tab's keys and the panel's own.
 
-Open it from the composer (plain `afk`): on an empty input press `2` to `8`, or type `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` or `/api`. `1` or `esc` takes you back to the composer. `afk status` opens it on its own, on the Usage tab (`afk status --tab bench` picks another), and there `1`, `esc` or `q` quits.
+Open it from the composer (plain `afk`): on an empty input press `2` to `8`, or type `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` or `/api`. `1` or `esc` takes you back to the composer. `afk status` opens it on its own, on the Usage tab (`afk status --tab bench` picks another), and there `1`, `esc` or `q` quits (`tab` and `shift+tab` step over Route, so cycling through the tabs never closes it).
 
 | Key | Does |
 |---|---|
@@ -119,7 +119,7 @@ Every server in `mcp.toml` in every CLI, with its tools and health from the last
 
 AFK's own API keys and the server that answers them, for a gateway or an app that calls AFK ([AFK as an API](serve.md)). Everything `afk keys` and `afk serve` do can be done here.
 
-The top two lines are the server (running and where, or stopped and where it will listen) and whether your CLIs' own sign-ins may answer calls. Under them is one row per key: what it reaches, its three limits, how many of its calls ran in the last 24 hours (from the run records), and what a call may do. The selected key's address and the model name to ask for are shown below the list.
+The top two lines are the server (running and where, or stopped and where it will listen; a server running somewhere other than `serve.listen`, because it was started with `--listen` or the setting changed since, says so and where the next start will listen) and whether your CLIs' own sign-ins may answer calls. Under them is one row per key: what it reaches, its three limits, how many of its calls ran in the last 24 hours (from the run records), and what a call may do. The selected key's address and the model name to ask for are shown below the list.
 
 | Key | Does |
 |---|---|

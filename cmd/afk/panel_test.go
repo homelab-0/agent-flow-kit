@@ -20,6 +20,16 @@ import (
 
 func panelCore(t *testing.T) *core.Core {
 	t.Helper()
+	// Packs fetched from the Config tab wait in one table for the whole
+	// process; a test's leftovers would show on the next test's tab.
+	t.Cleanup(func() {
+		pendingPacks.Lock()
+		defer pendingPacks.Unlock()
+		for n, p := range pendingPacks.plans {
+			p.Discard()
+			delete(pendingPacks.plans, n)
+		}
+	})
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {

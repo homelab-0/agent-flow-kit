@@ -140,7 +140,7 @@ After a session you can rate the pick (`1` solved, `2` partly, `3` wrong pick). 
 
 ### The control panel
 
-AFK is also where you manage your agent CLIs. In AFK, press `2` to `8` on an empty input, or run `afk status`: Harnesses, Benchmarks, Skills, MCP, Usage, Config and API. Settings are changed on the Config tab, so you don't have to edit a file by hand. The pictures below are from the design. What each tab does today is in [the control panel](docs/guides/control-panel.md).
+AFK is also where you manage your agent CLIs. In AFK, press `2` to `8` on an empty input, or run `afk status` (`tab` cycles through the tabs; `esc` or `q` closes it): Harnesses, Benchmarks, Skills, MCP, Usage, Config and API. Settings are changed on the Config tab, so you don't have to edit a file by hand. The pictures below are from the design. What each tab does today is in [the control panel](docs/guides/control-panel.md).
 
 <table>
   <tr>
