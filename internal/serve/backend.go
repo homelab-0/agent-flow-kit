@@ -66,6 +66,10 @@ type Call struct {
 	// Continue, when set, makes the call a follow-up in a conversation
 	// (see core.PrintRequest.Continue).
 	Continue *core.Conversation
+	// PickModel, on a harness key, lets AFK pick the model on the key's
+	// CLI, as it does for a task pinned to a CLI and no model; Model is
+	// then not read. afk acp sets it; nothing served over HTTP does.
+	PickModel bool
 	// Tools are the caller's tools. The CLI runs with its own tools off
 	// and these offered; a call to one ends the run, and comes back in
 	// Outcome.ToolCalls for the caller to answer.
@@ -299,6 +303,21 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 	return "", n, nil
 }
 
+// resolveCLI is resolve for a call that leaves the model to AFK: the
+// CLI only has to be there.
+func (b *CoreBackend) resolveCLI(ctx context.Context, k apikey.Key) (task, model string, fail *Outcome) {
+	st, err := b.harnessState(ctx, k.Harness)
+	if err != nil {
+		o := failure(500, KindUpstream, "%v", err)
+		return "", "", &o
+	}
+	if !st.Installed {
+		o := failure(503, KindOverloaded, "%s is not installed on this machine", k.Harness)
+		return "", "", &o
+	}
+	return "", "", nil
+}
+
 // Run answers one call.
 func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	// A call that failed after changing files says where its changes
@@ -310,7 +329,13 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		}
 	}()
 	k := call.Key
-	task, model, fail := b.resolve(ctx, k, call.Model)
+	var task, model string
+	var fail *Outcome
+	if call.PickModel && k.Kind == apikey.KindHarness {
+		task, model, fail = b.resolveCLI(ctx, k)
+	} else {
+		task, model, fail = b.resolve(ctx, k, call.Model)
+	}
 	if fail != nil {
 		return *fail
 	}

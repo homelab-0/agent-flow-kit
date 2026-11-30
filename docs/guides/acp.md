@@ -19,6 +19,17 @@ Register it as a custom agent, with the command `afk acp`. In Zed, that goes und
 - Stopping a turn from the editor stops the CLI. The turn ends as cancelled, and the conversation can go on.
 - A turn that fails shows the error the CLI gave. Once a turn has shown an answer, a tool call or a file change, it isn't moved to another route when its CLI fails: the next CLI would start from changes you were shown as someone else's.
 
+## Picking the route
+
+The editor's model picker lists AFK's routes, grouped:
+
+- **AFK**: `AFK picks` (where a session starts), or AFK's pick for one kind of task, such as `coding` or `review`, the way [`afk serve`](serve.md) offers `afk/coding`.
+- **One group for each CLI installed here**: the CLI with AFK picking its model, its default model when it names one, and each model it reports for your account. A CLI that doesn't report its models offers only the first. AFK never lists a model from its catalog that your plan might not have.
+
+A route set to a CLI holds every prompt to that CLI, and AFK says `On claude / opus` instead of `AFK picked …`. Set to a CLI other than the one the conversation is on, the next prompt starts a new conversation there, since one CLI can't carry on another's. The list is read from your CLIs when a session opens, and again after five minutes.
+
+When the CLI reports how many tokens a turn used, the turn's answer carries them, and an editor that shows usage shows them. A CLI that reports none gives no figure, rather than a guess.
+
 A prompt can take text, files you link (passed to the CLI by their path, as `@/path/to/file`) and files the editor embeds (passed with their text). Images and audio aren't taken yet.
 
 ## Modes
@@ -52,4 +63,4 @@ Turns run in the session's folder itself, not in a worktree, since the editor sh
 
 ## Protocol
 
-`afk acp` speaks ACP version 1 over stdio, one JSON-RPC message per line, and answers a client asking for a newer version with version 1. It offers `initialize`, `authenticate` (there is nothing to sign in to: each CLI has its own sign-in), `session/new`, `session/set_mode`, `session/prompt` and `session/cancel`. It doesn't load old sessions (`loadSession` is off), connect the MCP servers an editor passes, or take batches.
+`afk acp` speaks ACP version 1 over stdio, one JSON-RPC message per line, and answers a client asking for a newer version with version 1. It offers `initialize`, `authenticate` (there is nothing to sign in to: each CLI has its own sign-in), `session/new` (with the route as a `model` config option), `session/set_mode`, `session/set_config_option`, `session/prompt` (with `usage` when the CLI reports it) and `session/cancel`. It doesn't load old sessions (`loadSession` is off), connect the MCP servers an editor passes, or take batches.

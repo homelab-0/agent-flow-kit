@@ -15,7 +15,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [The control panel](guides/control-panel.md): the Harnesses, Benchmarks, Skills, MCP, Usage, Config and API tabs, and `afk status`
 - [Skills](guides/skills.md): one copy of every skill, synced into each CLI, with drift you decide on
 - [MCP servers](guides/mcp.md): one list of MCP servers, written into each CLI in its own format, with a tools/list test
-- [AFK in your editor](guides/acp.md): `afk acp`, so an editor that speaks the Agent Client Protocol gets AFK's routing, streaming and conversations
+- [AFK in your editor](guides/acp.md): `afk acp`, so an editor that speaks the Agent Client Protocol gets AFK's routing, streaming and conversations, with its routes in the model picker
 - [AFK's state on your terminal tab](guides/terminal-status.md): idle, working, done or error shown on AFK's tab in a terminal that reads it, such as Orca
 - [AFK inside your CLI](guides/mcp-serve.md): `afk mcp serve`, so the CLI you are in can hand a task to your other plans or ask another vendor for a second opinion
 - [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it

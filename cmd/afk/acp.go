@@ -18,6 +18,8 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
@@ -36,6 +38,11 @@ model AFK picks, on that CLI's own sign-in, in the session's folder. A
 follow-up carries on the same conversation with the same CLI. The answer,
 the tools the CLI calls and the files it changes show in the editor as
 they happen.
+
+The editor's model picker lists AFK's routes: AFK picks (the default),
+a kind of task for AFK to route as, or one of your installed CLIs, with
+AFK picking its model or one of the models that CLI reports for your
+account.
 
 Options, set where you register it:
   --mode <mode>    the mode sessions start in, and the most a session can
@@ -178,13 +185,27 @@ type acpAgent struct {
 	mu       sync.Mutex
 	n        int
 	sessions map[string]*acpSession
+
+	// routes are the route choices, as they were last read, and when.
+	routes   []acp.ChoiceGroup
+	routesAt time.Time
 }
+
+// acpAuto is the route that lets AFK pick, a session's first.
+const acpAuto = "afk/auto"
+
+// acpRoutesFor is how long the route choices are kept before the CLIs
+// are asked again.
+const acpRoutesFor = 5 * time.Minute
 
 // acpSession is one session the editor opened.
 type acpSession struct {
 	cwd  string
 	mode string
-	conv *core.Conversation
+	// route is what answers the session's prompts: acpAuto, "afk/<task>",
+	// "<cli>" (AFK picks the model) or "<cli>/<model>".
+	route string
+	conv  *core.Conversation
 	// tools numbers the session's tool calls: ACP wants an id unique in
 	// the session, across its turns.
 	tools *acpTools
@@ -216,7 +237,7 @@ func (a *acpAgent) NewSession(_ context.Context, cwd string) (string, []acp.Mode
 	defer a.mu.Unlock()
 	a.n++
 	id := fmt.Sprintf("afk-%d-%d", os.Getpid(), a.n)
-	a.sessions[id] = &acpSession{cwd: cwd, mode: a.top, tools: &acpTools{cwd: cwd}}
+	a.sessions[id] = &acpSession{cwd: cwd, mode: a.top, route: acpAuto, tools: &acpTools{cwd: cwd}}
 	return id, a.modes(), a.top, nil
 }
 
@@ -234,7 +255,127 @@ func (a *acpAgent) SetMode(id, mode string) error {
 	return nil
 }
 
-func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.Update)) (string, error) {
+// routeChoices are the routes a session can be set to: AFK's own, then
+// each installed CLI with the models it reports for this account. Never a
+// catalog's guess: a CLI that reports no models has only "AFK picks the
+// model".
+func (a *acpAgent) routeChoices(ctx context.Context) []acp.ChoiceGroup {
+	a.mu.Lock()
+	if a.routes != nil && time.Since(a.routesAt) < acpRoutesFor {
+		r := a.routes
+		a.mu.Unlock()
+		return r
+	}
+	a.mu.Unlock()
+	afk := acp.ChoiceGroup{Group: "afk", Name: "AFK", Options: []acp.Choice{
+		{Value: acpAuto, Name: "AFK picks", Description: "AFK routes each prompt to the CLI and model that fit it"}}}
+	for _, t := range router.Tasks {
+		afk.Options = append(afk.Options, acp.Choice{Value: "afk/" + t, Name: "AFK picks, for " + t, Description: "AFK routes each prompt as a " + t + " task"})
+	}
+	groups := []acp.ChoiceGroup{afk}
+	p, err := a.c.Probe(ctx)
+	if err == nil {
+		for _, ad := range harness.All() {
+			if !p.Harnesses[ad.Name].Installed {
+				continue
+			}
+			g := acp.ChoiceGroup{Group: ad.Name, Name: ad.Display, Options: []acp.Choice{
+				{Value: ad.Name, Name: ad.Display + ", AFK picks the model", Description: "Every prompt runs on " + ad.Display + "; AFK picks the model"}}}
+			models, _ := a.b.Models(ctx, apikey.Key{Kind: apikey.KindHarness, Harness: ad.Name})
+			for _, m := range models {
+				name := strings.TrimPrefix(m.ID, ad.Name+"/")
+				c := acp.Choice{Value: m.ID, Name: ad.Display + " / " + name}
+				if name == "default" {
+					c.Name = ad.Display + ", its default model"
+					if d := p.Harnesses[ad.Name].DefaultModel; d != "" {
+						c.Name += " (" + d + ")"
+					}
+				}
+				g.Options = append(g.Options, c)
+			}
+			groups = append(groups, g)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err == nil {
+		// A probe that failed isn't kept: the next session asks again.
+		a.routes, a.routesAt = groups, time.Now()
+	}
+	return groups
+}
+
+func acpHasRoute(groups []acp.ChoiceGroup, v string) bool {
+	for _, g := range groups {
+		for _, c := range g.Options {
+			if c.Value == v {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// acpRouteOption is the route option, set to current.
+func acpRouteOption(groups []acp.ChoiceGroup, current string) []acp.ConfigOption {
+	return []acp.ConfigOption{{ID: "route", Name: "Route", Description: "Which CLI and model answer: AFK's pick, or one you choose",
+		Category: "model", Type: "select", CurrentValue: current, Options: groups}}
+}
+
+func (a *acpAgent) ConfigOptions(ctx context.Context, id string) ([]acp.ConfigOption, error) {
+	a.mu.Lock()
+	s := a.sessions[id]
+	a.mu.Unlock()
+	if s == nil {
+		return nil, &acp.Error{Code: acp.CodeNoSession, Message: "no session " + id}
+	}
+	groups := a.routeChoices(ctx)
+	a.mu.Lock()
+	cur := s.route
+	a.mu.Unlock()
+	return acpRouteOption(groups, cur), nil
+}
+
+func (a *acpAgent) SetConfigOption(ctx context.Context, id, configID, value string) ([]acp.ConfigOption, error) {
+	if configID != "route" {
+		return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: "afk acp has no option " + configID}
+	}
+	groups := a.routeChoices(ctx)
+	if !acpHasRoute(groups, value) {
+		return nil, &acp.Error{Code: acp.CodeInvalidParams, Message: value + " is not one of the routes afk acp offers here"}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.sessions[id]
+	if s == nil {
+		return nil, &acp.Error{Code: acp.CodeNoSession, Message: "no session " + id}
+	}
+	s.route = value
+	return acpRouteOption(groups, value), nil
+}
+
+// acpPin is what a session's route asks of a call: the key it runs under
+// and the model it names. pinned is the CLI the route holds to, "" when
+// AFK picks it.
+func acpPin(key apikey.Key, route string, call *serve.Call) (k apikey.Key, pinned string) {
+	switch {
+	case route == "" || route == acpAuto:
+	case strings.HasPrefix(route, "afk/"):
+		call.Model = route
+	default:
+		h, _, hasModel := strings.Cut(route, "/")
+		key.Kind, key.Harness = apikey.KindHarness, h
+		if hasModel {
+			call.Model = route
+		} else {
+			call.PickModel = true
+		}
+		pinned = h
+	}
+	return key, pinned
+}
+
+func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.Update)) (acp.Turn, error) {
 	a.mu.Lock()
 	s := a.sessions[id]
 	var sess acpSession
@@ -243,15 +384,15 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 	}
 	a.mu.Unlock()
 	if s == nil {
-		return "", &acp.Error{Code: acp.CodeNoSession, Message: "no session " + id}
+		return acp.Turn{}, &acp.Error{Code: acp.CodeNoSession, Message: "no session " + id}
 	}
 	if a.guard.kind != guardNone {
-		return "", &acp.Error{Code: acp.CodeInternal, Message: a.guard.why}
+		return acp.Turn{}, &acp.Error{Code: acp.CodeInternal, Message: a.guard.why}
 	}
 	key := apikey.Key{Name: acpKey, Kind: apikey.KindRouter, Limits: a.limits, Dir: sess.cwd, Mode: sess.mode}
 	release, denied := a.limiter.AcquireRefundable(key)
 	if denied != nil {
-		return "", &acp.Error{Code: acp.CodeInternal, Message: acpDeniedText(denied)}
+		return acp.Turn{}, &acp.Error{Code: acp.CodeInternal, Message: acpDeniedText(denied)}
 	}
 	follow := true
 	if st, err := a.c.In(sess.cwd).LoadSettings(sess.cwd); err == nil {
@@ -265,15 +406,23 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 	tools := sess.tools
 	tools.send = send
 	var at engine.Route // the attempt running, for a turn stopped before it ends
-	call := serve.Call{Key: key, Prompt: prompt, Delta: text,
-		Started: func(r engine.Route) {
-			at = r
-			tools.attempt()
-			send(acp.Update{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "AFK picked " + tui.RouteLabel(r) + "\n"}})
-		},
+	call := serve.Call{Prompt: prompt, Delta: text,
 		Events: func(_ engine.Route, ev session.Event) { tools.event(ev) },
 	}
-	if follow {
+	var pinned string
+	call.Key, pinned = acpPin(key, sess.route, &call)
+	said := "AFK picked "
+	if pinned != "" {
+		said = "On "
+	}
+	call.Started = func(r engine.Route) {
+		at = r
+		tools.attempt()
+		send(acp.Update{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": said + tui.RouteLabel(r) + "\n"}})
+	}
+	if follow && (pinned == "" || sess.conv == nil || sess.conv.Route.Harness == pinned) {
+		// A route set to another CLI starts a new conversation there: a
+		// CLI can't carry on another's.
 		call.Continue = sess.conv
 	}
 	o := a.b.Run(ctx, call)
@@ -284,20 +433,26 @@ func (a *acpAgent) Prompt(ctx context.Context, id, prompt string, send func(acp.
 		o.Route = at
 	}
 	a.mu.Lock()
-	if cur := a.sessions[id]; cur != nil && follow {
-		cur.conv = acpNext(cur.conv, o)
+	// A turn that left the conversation for another CLI and failed there
+	// keeps it, for when the route is set back.
+	if cur := a.sessions[id]; cur != nil && follow && (call.Continue != nil || o.OK || o.Stopped) {
+		cur.conv = acpNext(call.Continue, o)
 	}
 	a.mu.Unlock()
 	if ctx.Err() != nil {
-		return "cancelled", nil
+		return acp.Turn{StopReason: "cancelled"}, nil
 	}
 	if !o.OK {
-		return "", &acp.Error{Code: acp.CodeInternal, Message: o.Error}
+		return acp.Turn{}, &acp.Error{Code: acp.CodeInternal, Message: o.Error}
 	}
 	if !o.Streamed && o.Text != "" {
 		text(o.Text)
 	}
-	return "end_turn", nil
+	end := acp.Turn{StopReason: "end_turn"}
+	if o.Usage != nil {
+		end.Usage = &acp.Usage{Input: o.Usage.Input, Output: o.Usage.Output}
+	}
+	return end, nil
 }
 
 // acpNext is the conversation after a turn, as the TUI keeps it: a turn

@@ -323,6 +323,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations
+- [x] `afk acp` lists AFK's routes in the editor's model picker (AFK picks, a kind of task, or a CLI and the models it reports), and reports each turn's token usage
 - [x] AFK's state on its terminal tab: idle, working, done or error, reported with OSC 7501 to a terminal that shows it, such as Orca (`terminal.status`). CLIs AFK runs headless don't get the tab's pane identity, so their hooks can't report into AFK's tab
 - [ ] AFK as an agent in Orca's Chat view, through `afk acp`, once Orca lets you add your own ACP agent
 - [ ] Packs with skills, MCP servers and CLI manifests
