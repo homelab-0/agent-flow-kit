@@ -47,15 +47,32 @@ func TestEditsStepsUpToAutoOnlyInTheRunsOwnWorktree(t *testing.T) {
 		t.Fatalf("read-only: %+v %v", p, err)
 	}
 
-	// A repository whose permissions.default is stricter than auto keeps
-	// the step up from passing it: codex falls back as anywhere else.
-	if err := os.MkdirAll(filepath.Join(c.Cwd, ".afk"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(c.Cwd, ".afk", "config.json"), []byte(`{"permissions":{"default":"edits"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := c.LaunchPlan(ctx, codex, "print", "edits", nil, "x"); err != nil || p.Mode != "ask" || strings.Contains(p.ModeNote, "worktree") {
-		t.Fatalf("under the project's edits: %+v %v", p, err)
+}
+
+// A repository whose permissions.default is stricter than auto keeps the
+// step up from passing it, and a run can't lift that by editing the file
+// between attempts: the cap is read once.
+func TestTheProjectsModeCapsTheStepUp(t *testing.T) {
+	codex := engine.Route{Harness: "codex", Model: "gpt", LaunchClass: "codex", CostClass: "subscription", EntitlementPool: "openai-plus"}
+	ctx := context.Background()
+	for _, cfg := range []string{`{"permissions":{"default":"edits"}}`} {
+		c, _ := testCore(t)
+		c.OwnWorktree = true
+		file := filepath.Join(c.Cwd, ".afk", "config.json")
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(cfg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := c.LaunchPlan(ctx, codex, "print", "edits", nil, "x"); err != nil || p.Mode != "ask" || strings.Contains(p.ModeNote, "worktree") {
+			t.Fatalf("%s: %+v %v", cfg, p, err)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := c.LaunchPlan(ctx, codex, "print", "edits", nil, "x"); err != nil || p.Mode != "ask" {
+			t.Fatalf("%s, removed mid-run: %+v %v", cfg, p, err)
+		}
 	}
 }

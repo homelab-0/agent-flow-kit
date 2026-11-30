@@ -40,7 +40,7 @@ The event is one line of JSON on the hook's stdin, schema `afk-hook-event/1`. On
  "tried":["claude/claude-opus-4-5"]}
 ```
 
-`mode` is the permission mode the run ran in once it started (`run.start`, `run.end`, `run.failed`), which can differ from the one asked for: a CLI that can't run a mode runs a stricter one, and Codex asked for `edits` in a race or background run's worktree runs `auto` ([permissions](permissions.md#edits-in-a-runs-own-worktree)). Before a run starts (`route.chosen`) it is the mode asked for.
+For a run AFK starts headless (`afk -p`, a turn in AFK's own screen, a race side, a background run, a served call), `mode` is the permission mode the run ran in once it started (`run.start`, `run.end`, `run.failed`, and the `needs.you` after a failed run), which can differ from the one asked for: a CLI that can't run a mode runs a stricter one, and Codex asked for `edits` in a race or background run's worktree runs `auto` ([permissions](permissions.md#edits-in-a-runs-own-worktree)). Before a run starts (`route.chosen`), or when the route that failed never started, it is the mode asked for. A CLI AFK opens for you to work in has no `mode`.
 
 A failed run adds `error` (at most 600 bytes). A `limit.alert` has `alert` (`id`, `pool`, `kind`, `window`, `level`, `threshold`, `resets_at`), and a `conversation.switch` has `from` (`cli`, `model`) with `cli` the CLI it moved to. AFK never puts the prompt you typed in it. `text` and `error` can still quote what a CLI printed, and a failed run's error can include part of the model's answer, which may repeat your prompt or text from files the model read.
 

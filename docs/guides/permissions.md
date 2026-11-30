@@ -38,7 +38,7 @@ Codex has no `edits` mode, so `edits` normally runs as the stricter `ask`, a rea
 afk: codex: no edits mode, so it runs in auto inside this run's own worktree (MCP tool calls go to Codex's own reviewer, not you)
 ```
 
-The step up is only ever to `auto`, never to `yolo`, and only from `edits`: a run you start in `read-only` or `ask` stays there. A repository whose own `permissions.default` (in `.afk/config.json`) is stricter than `auto` turns the step up off, since a project may only make runs stricter. A CLI with no `auto` either (OpenCode) still runs the stricter mode. Everywhere else, including a one-shot run in your own working copy and a served call, `edits` still falls back to a stricter mode. A worktree keeps changes apart but is not a sandbox; Codex's `workspace-write` sandbox is what keeps its commands to the worktree.
+The step up is only ever to `auto`, never to `yolo`, and only from `edits`: a run you start in `read-only` or `ask` stays there. A repository whose own `permissions.default` (in `.afk/config.json`) is stricter than `auto` turns the step up off. AFK reads it once, when the run starts, so a run that changes the file can't lift it for a later attempt. A CLI with no `auto` either (OpenCode) still runs the stricter mode. Everywhere else, including a one-shot run in your own working copy and a served call, `edits` still falls back to a stricter mode. A worktree keeps changes apart but is not a sandbox; Codex's `workspace-write` sandbox is what keeps its commands to the worktree.
 
 ## MCP tool calls in Codex
 

@@ -81,6 +81,10 @@ type Core struct {
 	// steps up to auto rather than down to a read-only one, which could
 	// change nothing (harness.Manifest.EditsStepUp).
 	OwnWorktree bool
+	// repoCap is the repository's permissions.default, read once for an
+	// OwnWorktree run (repoAllows).
+	repoCapOnce sync.Once
+	repoCap     string
 	// Headless runs a print-mode CLI (tests; nil runs it for real).
 	Headless Headless
 }

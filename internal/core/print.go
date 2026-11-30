@@ -62,6 +62,9 @@ type PrintRequest struct {
 
 	// hooks runs the hooks for this run (set by Print).
 	hooks func(hooks.Event)
+	// ranMode is the mode the attempt now running started in, "" until
+	// it starts (set by Print, cleared by each attempt).
+	ranMode *string
 }
 
 // Conversation is a conversation AFK is holding with one CLI: the route
@@ -205,7 +208,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		}
 		c.fire(d.st.settings, e)
 	}
-	req.hooks = fire
+	req.hooks, req.ranMode = fire, &ranMode
 	if cv := req.Continue; cv != nil && !first.SameLaunch(cv.Route) {
 		// The pick is another CLI, or the conversation's CLI launched
 		// another way (on its own sign-in when the conversation went
@@ -400,6 +403,10 @@ func toEngineRoute(v any) (engine.Route, error) {
 // done its work. started is whether the CLI was run at all: false when
 // AFK would not, or could not, launch the route.
 func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req PrintRequest, note func(string)) (out oneshot.Output, started bool) {
+	if req.ranMode != nil {
+		// A route that never starts didn't run in the last one's mode.
+		*req.ranMode = ""
+	}
 	pass := req.Pass
 	if req.Line != nil || req.Events != nil {
 		if man, ok := harness.ManifestFor(r.Harness); ok && len(man.Stream.Flags) > 0 {

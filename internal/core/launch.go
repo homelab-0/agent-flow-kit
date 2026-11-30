@@ -606,12 +606,20 @@ func isVersionChar(b byte) bool { return b == '.' || (b >= '0' && b <= '9') }
 
 // repoAllows reports whether the repository's own permissions.default
 // lets a run go as far as mode: a project may only make runs stricter,
-// so a step up never passes it. Settings that can't be read allow
-// nothing.
+// so a step up never passes it. It is read once, before the run's first
+// attempt, so a CLI that edits the file can't lift it for a later one.
+// Settings that can't be read, or a mode that isn't one, allow nothing.
 func (c *Core) repoAllows(mode string) bool {
-	s, err := c.LoadSettings(c.cwd())
-	if err != nil {
-		return false
-	}
-	return s.RepoMode == "" || harness.ModeRank(s.RepoMode) < 0 || harness.ModeRank(s.RepoMode) >= harness.ModeRank(mode)
+	c.repoCapOnce.Do(func() {
+		s, err := c.LoadSettings(c.cwd())
+		switch {
+		case err != nil:
+			c.repoCap = "read-only"
+		case s.RepoMode != "" && harness.ModeRank(s.RepoMode) < 0:
+			c.repoCap = "read-only"
+		default:
+			c.repoCap = s.RepoMode
+		}
+	})
+	return c.repoCap == "" || harness.ModeRank(c.repoCap) >= harness.ModeRank(mode)
 }
