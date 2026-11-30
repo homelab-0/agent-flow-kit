@@ -171,6 +171,7 @@ func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (s
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd.Env = QuietEnv()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	// Node CLIs can leave children holding the pipe; don't wait on them.
 	cmd.WaitDelay = time.Second
@@ -268,6 +269,7 @@ func CodexLogin(ctx context.Context, e Env) (mode string, answered bool) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "login", "status")
+	cmd.Env = QuietEnv()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second

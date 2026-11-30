@@ -125,10 +125,12 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	// mise knows which of its tools the CLI came from and its version,
 	// without running anything that could download or upgrade it.
 	mi, fromMise := MiseProvider(e, bin)
-	if fromMise {
+	// A CLI that npm put under mise's node is not node, and upgrading
+	// node is not how it updates: classify's answer stays.
+	if fromMise && mi.Tool != "" && !(runtimes[mi.Tool] && !namesCLI(mi.Tool, filepath.Base(bin))) {
 		in.InstallMethod, in.Package = "mise", mi.Tool
 		in.UpdateCommand = []string{"mise", "upgrade", mi.Tool}
-		if mi.Bin != bin {
+		if mi.Bin != filepath.ToSlash(bin) && mi.Bin != bin {
 			in.ResolvedPath = resolve(mi.Bin)
 		}
 	}
@@ -151,10 +153,10 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 		}
 	}
 
-	// A mise shim is never run for its version: with auto_update on,
-	// mise upgrades the tool before the shim runs it. mise's own answer
-	// is used instead.
-	if fromMise && isMiseShim(bin) {
+	// A mise shim or command wrapper is not run for its version when
+	// mise has said it: with auto_update on, mise may upgrade the tool
+	// before running it. (Every probe also runs with QuietEnv.)
+	if fromMise && isMiseShim(bin) && mi.Version != "" {
 		in.Version = mi.Version
 	} else if !o.SkipVersion {
 		t := o.VersionTimeout
@@ -269,6 +271,7 @@ func version(ctx context.Context, bin string, limit time.Duration) (string, stri
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
+	cmd.Env = QuietEnv()
 	out := &capWriter{max: maxVersionOutput}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.Stdin = nil

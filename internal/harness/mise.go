@@ -43,37 +43,62 @@ type MiseInfo struct {
 var miseList = func(ctx context.Context, miseBin, dir string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, miseBin, "ls", "--current", "--json")
 	cmd.Dir = dir
-	// ls never installs; these keep it that way if a mise version
-	// thinks otherwise.
-	cmd.Env = append(os.Environ(), "MISE_AUTO_INSTALL=0", "MISE_EXEC_AUTO_INSTALL=0", "MISE_NOT_FOUND_AUTO_INSTALL=0", "MISE_YES=0")
+	cmd.Env = append(os.Environ(), quietMiseEnv...)
 	cmd.Stdin = nil
 	cmd.WaitDelay = time.Second
 	return cmd.Output()
 }
 
-const miseCacheFor = 30 * time.Second
-
-var miseCache struct {
-	mu   sync.Mutex
-	key  string
-	at   time.Time
-	list []miseTool
+// quietMiseEnv keeps mise from installing, upgrading or going online
+// while AFK only asks a CLI something (its version, its sign-in): a
+// mise shim or command wrapper would otherwise download a lazy tool or
+// run its auto_update first. It means nothing to a CLI mise doesn't run.
+var quietMiseEnv = []string{
+	"MISE_OFFLINE=1", "MISE_AUTO_INSTALL=0", "MISE_EXEC_AUTO_INSTALL=0",
+	"MISE_NOT_FOUND_AUTO_INSTALL=0", "MISE_TASK_RUN_AUTO_INSTALL=0",
 }
 
-// miseTools is mise's list of current tools, asked at most once every
-// 30 seconds. With no mise to ask, or no answer, it reads the installs
-// folder next to shimDir instead (when given): each version folder there
-// is a tool mise downloaded.
-func miseTools(e Env, shimDir string) []miseTool {
-	bin := miseBinary(e, shimDir)
-	key := bin + "\x00" + e.Home + "\x00" + shimDir
+// QuietEnv is the environment for a command that only asks a CLI
+// something: this process's own, with quietMiseEnv on top.
+func QuietEnv() []string { return append(os.Environ(), quietMiseEnv...) }
+
+const miseCacheFor = 30 * time.Second
+
+// miseCache holds mise's last answer for one machine (mise and home), and
+// which tool provides each executable name, for 30 seconds.
+var miseCache struct {
+	mu    sync.Mutex
+	key   string
+	at    time.Time
+	list  []miseTool
+	asked bool // mise answered (list may still be empty)
+	found map[string]MiseInfo
+}
+
+// miseTools is mise's list of current tools, asked at most once every 30
+// seconds. hint is a mise to use when none is on PATH (what a shim
+// links to). ok is false when there is no mise to ask or it didn't answer.
+// It runs from the home folder, so the global and system configs count
+// and a project's mise.toml (which may not be trusted) doesn't.
+func miseTools(e Env, hint string) ([]miseTool, bool) {
+	key := e.Home + "\x00" + e.Path
 	miseCache.mu.Lock()
 	defer miseCache.mu.Unlock()
 	if miseCache.key == key && time.Since(miseCache.at) < miseCacheFor {
-		return miseCache.list
+		return miseCache.list, miseCache.asked
 	}
 	var list []miseTool
-	if bin != "" {
+	asked := false
+	bin := miseBinary(e)
+	if bin == "" {
+		bin = hint
+	}
+	if bin == "" {
+		// Nothing to ask; a later lookup through a shim may know
+		// where mise is, so this isn't kept.
+		return nil, false
+	}
+	{
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		dir := e.Home
 		if dir == "" {
@@ -83,19 +108,18 @@ func miseTools(e Env, shimDir string) []miseTool {
 		cancel()
 		if err == nil {
 			list = parseMiseList(out)
+			asked = list != nil
 		}
 	}
-	if list == nil && shimDir != "" {
-		list = installsOnDisk(filepath.Join(filepath.Dir(shimDir), "installs"))
-	}
-	miseCache.key, miseCache.at, miseCache.list = key, time.Now(), list
-	return list
+	miseCache.key, miseCache.at, miseCache.list, miseCache.asked = key, time.Now(), list, asked
+	miseCache.found = map[string]MiseInfo{}
+	return list, asked
 }
 
 // resetMiseCache forgets mise's last answer (tests).
 func resetMiseCache() {
 	miseCache.mu.Lock()
-	miseCache.key, miseCache.list = "", nil
+	miseCache.key, miseCache.list, miseCache.asked, miseCache.found = "", nil, false, nil
 	miseCache.mu.Unlock()
 }
 
@@ -149,19 +173,8 @@ func installsOnDisk(dir string) []miseTool {
 	return list
 }
 
-// miseBinary finds mise itself: what a shim in shimDir points at, else
-// mise on PATH or in the usual places.
-func miseBinary(e Env, shimDir string) string {
-	if shimDir != "" {
-		if ents, err := os.ReadDir(shimDir); err == nil {
-			for _, ent := range ents {
-				r := resolve(filepath.Join(shimDir, ent.Name()))
-				if isMiseExe(r) && isExecutable(e.OS, r) {
-					return r
-				}
-			}
-		}
-	}
+// miseBinary finds mise itself: on PATH, else in the usual places.
+func miseBinary(e Env) string {
 	dirs := []string{}
 	for _, d := range filepath.SplitList(e.Path) {
 		if filepath.IsAbs(d) {
@@ -172,7 +185,7 @@ func miseBinary(e Env, shimDir string) string {
 	for _, d := range dirs {
 		for _, n := range exeNames(e.OS, "mise") {
 			p := filepath.Join(d, n)
-			if isExecutable(e.OS, p) {
+			if isExecutable(e.OS, p) && isMiseExe(resolve(p)) {
 				return p
 			}
 		}
@@ -185,18 +198,19 @@ func isMiseExe(p string) bool {
 	return b == "mise"
 }
 
-// isMiseShim says whether p is a mise shim: a file in a folder named
-// shims that is mise itself (a link to it, a copy, or a script that runs
-// it).
+// isMiseShim says whether p is mise standing in for a CLI: a shim (a
+// file in mise's shims folder, linked to mise or a copy of it) or a
+// command wrapper (any link to mise under another name). Running one can
+// install or upgrade the tool behind it before it runs.
 func isMiseShim(p string) bool {
-	dir := filepath.Dir(p)
-	if filepath.Base(dir) != "shims" {
+	if isMiseExe(p) {
 		return false
 	}
 	if isMiseExe(resolve(p)) {
 		return true
 	}
-	return strings.Contains(filepath.ToSlash(dir), "/mise/")
+	dir := filepath.Dir(p)
+	return filepath.Base(dir) == "shims" && strings.Contains(filepath.ToSlash(dir), "/mise/")
 }
 
 // MiseProvider says which tool mise installed bin from, when mise
@@ -208,38 +222,94 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 	slash := filepath.ToSlash(bin)
 	res := filepath.ToSlash(resolve(bin))
 	shim := isMiseShim(bin)
-	if !shim && !strings.Contains(slash, "/mise/") && !strings.Contains(res, "/mise/") && !isMiseExe(res) {
+	if !shim && !strings.Contains(slash, "/mise/") && !strings.Contains(res, "/mise/") {
 		return MiseInfo{}, false
-	}
-	shimDir := ""
-	if shim {
-		shimDir = filepath.Dir(bin)
 	}
 	name := filepath.Base(bin)
 	if e.OS == "windows" {
-		name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd"), ".bat")
+		name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(name), ".exe"), ".cmd"), ".bat")
 	}
-	tools := miseTools(e, shimDir)
-	// A path inside an install folder names its tool outright.
+	hint := ""
+	if r := resolve(bin); isMiseExe(r) {
+		hint = r
+	}
+	tools, asked := miseTools(e, hint)
+	if !asked {
+		// No answer from mise: for a shim, the installs folder next to
+		// the shims folder says what was downloaded.
+		if !shim {
+			return MiseInfo{}, false
+		}
+		if filepath.Base(filepath.Dir(bin)) != "shims" {
+			// A command wrapper, with nothing to check it against:
+			// it stays, as it was before AFK asked mise.
+			return MiseInfo{Bin: slash}, true
+		}
+		tools = installsOnDisk(filepath.Join(filepath.Dir(filepath.Dir(bin)), "installs"))
+		return provider(e.OS, tools, name, "", "")
+	}
+	miseCache.mu.Lock()
+	hit, seen := miseCache.found[slash]
+	miseCache.mu.Unlock()
+	if seen {
+		return hit, hit.Tool != ""
+	}
+	mi, ok := provider(e.OS, tools, name, slash, res)
+	miseCache.mu.Lock()
+	if miseCache.found != nil {
+		miseCache.found[slash] = mi
+	}
+	miseCache.mu.Unlock()
+	return mi, ok
+}
+
+// provider finds the installed tool that provides name: the one whose
+// install folder holds slash or res, else one whose name matches the
+// CLI's (searched deeply), else any tool with it in a usual bin folder.
+func provider(goos string, tools []miseTool, name, slash, res string) (MiseInfo, bool) {
 	for _, t := range tools {
-		if t.Installed && t.InstallPath != "" && (inside(slash, t.InstallPath) || inside(res, t.InstallPath)) {
-			return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: bin}, true
+		if t.Installed && t.InstallPath != "" && (inside(goos, slash, t.InstallPath) || inside(goos, res, t.InstallPath)) {
+			return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: slash}, true
 		}
 	}
-	for _, t := range tools {
-		if !t.Installed || t.InstallPath == "" {
-			continue
-		}
-		if real := findExe(e.OS, t.InstallPath, name); real != "" {
-			return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: real}, true
+	for _, deep := range []bool{true, false} {
+		for _, t := range tools {
+			if !t.Installed || t.InstallPath == "" || deep != namesCLI(t.Tool, name) {
+				continue
+			}
+			if real := findExe(goos, t.InstallPath, name, deep); real != "" {
+				return MiseInfo{Tool: t.Tool, Version: t.Version, Bin: real}, true
+			}
 		}
 	}
 	return MiseInfo{}, false
 }
 
-func inside(p, dir string) bool {
+// namesCLI says whether a mise tool's name is about the CLI called name:
+// "qwen" for qwen, "http:kiro-cli" for kiro-cli, "cursor-agent".
+func namesCLI(tool, name string) bool {
+	t := strings.ToLower(tool)
+	if i := strings.LastIndexAny(t, ":/"); i >= 0 {
+		t = t[i+1:]
+	}
+	n := strings.ToLower(name)
+	return t == n || strings.HasPrefix(t, n+"-") || strings.HasPrefix(n, t+"-") || strings.HasPrefix(n, t)
+}
+
+// runtimes are mise tools that host other CLIs (npm -g under mise's
+// node): a CLI found in one is not the runtime, and upgrading the
+// runtime is not how the CLI updates.
+var runtimes = map[string]bool{"node": true, "bun": true, "deno": true, "python": true, "go": true, "ruby": true, "java": true, "rust": true}
+
+func inside(goos, p, dir string) bool {
 	dir = strings.TrimSuffix(filepath.ToSlash(dir), "/")
-	return dir != "" && strings.HasPrefix(p, dir+"/")
+	if dir == "" || p == "" {
+		return false
+	}
+	if goos == "windows" {
+		return len(p) > len(dir) && strings.EqualFold(p[:len(dir)+1], dir+"/")
+	}
+	return strings.HasPrefix(p, dir+"/")
 }
 
 // binDirs are where mise tools keep their executables, relative to the
@@ -247,15 +317,18 @@ func inside(p, dir string) bool {
 var binDirs = []string{"", "bin", ".mise-bins", "node_modules/.bin"}
 
 // findExe looks for an executable named name in a tool's install folder:
-// the usual places first, then up to three folders down (node_modules
-// skipped, it is huge and its .bin was already looked at).
-func findExe(goos, root, name string) string {
+// the usual places first, then, when deep, up to three folders down
+// (node_modules skipped: it is huge and its .bin was already looked at).
+func findExe(goos, root, name string, deep bool) string {
 	for _, d := range binDirs {
 		for _, n := range exeNames(goos, name) {
 			if p := filepath.Join(root, d, n); isExecutable(goos, p) {
 				return p
 			}
 		}
+	}
+	if !deep {
+		return ""
 	}
 	found := ""
 	base := strings.Count(filepath.ToSlash(filepath.Clean(root)), "/")

@@ -163,3 +163,68 @@ func TestNonMiseBinaryNeverAsksMise(t *testing.T) {
 		t.Errorf("mise ls ran %d times", *calls)
 	}
 }
+
+// A mise command wrapper (a link to mise under the CLI's name, in any
+// folder) is mise standing in for the CLI, like a shim: it counts only
+// when mise downloaded the tool, and it isn't run for its version.
+func TestMiseCommandWrapper(t *testing.T) {
+	data, _ := fakeMise(t)
+	installs := filepath.Join(data, "installs")
+	stubMiseList(t, miseJSON(installs), nil)
+	wrappers := filepath.Join(data, "command-wrappers", "bin")
+	shimTarget := filepath.Join(t.TempDir(), "mise")
+	writeExe(t, shimTarget, "echo mise-was-run >&2\nexit 9")
+	if err := os.MkdirAll(wrappers, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"cursor-agent", "qwen"} {
+		if err := os.Symlink(shimTarget, filepath.Join(wrappers, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeExe(t, filepath.Join(installs, "qwen/0.29.1/node_modules/.bin/qwen"), "exit 7")
+
+	e := Env{Home: t.TempDir(), Path: wrappers, OS: runtime.GOOS}
+	cur, _ := Lookup("cursor")
+	if got := Locate(e, cur); got != "" {
+		t.Errorf("a wrapper for a lazy tool counted: %q", got)
+	}
+	qw, _ := Lookup("qwen")
+	in := Inspect(context.Background(), e, qw, Options{VersionTimeout: time.Second})
+	if !in.Installed || !in.Healthy || in.Version != "0.29.1" || in.Package != "qwen" {
+		t.Errorf("%+v", in)
+	}
+}
+
+// An install mise started and never finished (an empty version folder,
+// or one without the CLI in it) is not the CLI, even if mise calls it
+// installed.
+func TestMiseEmptyInstallIsNotInstalled(t *testing.T) {
+	data, sd := fakeMise(t, "qwen")
+	installs := filepath.Join(data, "installs")
+	stubMiseList(t, miseJSON(installs), nil)
+	if err := os.MkdirAll(filepath.Join(installs, "qwen/0.29.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	qw, _ := Lookup("qwen")
+	if got := Locate(Env{Home: t.TempDir(), Path: sd, OS: runtime.GOOS}, qw); got != "" {
+		t.Errorf("an empty install counted: %q", got)
+	}
+}
+
+// Lookups through shims, wrappers and install folders share one answer
+// from mise.
+func TestMiseAskedOnceForMixedLookups(t *testing.T) {
+	data, sd := fakeMise(t, "qwen", "cursor-agent")
+	installs := filepath.Join(data, "installs")
+	calls := stubMiseList(t, miseJSON(installs), nil)
+	kiroDir := filepath.Join(installs, "http-kiro-cli/3.7.1/bin")
+	writeExe(t, filepath.Join(kiroDir, "kiro-cli"), "echo kiro-cli 3.7.1")
+	writeExe(t, filepath.Join(installs, "qwen/0.29.1/node_modules/.bin/qwen"), "exit 7")
+	e := Env{Home: t.TempDir(), Path: kiroDir + string(os.PathListSeparator) + sd, OS: runtime.GOOS}
+	Discover(context.Background(), e, Options{VersionTimeout: 5 * time.Second})
+	Discover(context.Background(), e, Options{VersionTimeout: 5 * time.Second})
+	if *calls != 1 {
+		t.Errorf("mise ls ran %d times, want 1", *calls)
+	}
+}
