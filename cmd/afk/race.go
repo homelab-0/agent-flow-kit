@@ -40,8 +40,9 @@ Options:
   --harness <cli>       race this CLI; give it twice to name both sides
   --task <kind>         the kind of task, as for afk --task
   --mode <mode>         the permission mode for both sides (default edits;
-                        a CLI with no edits mode, such as codex, runs in
-                        auto inside its side's worktree)
+                        in edits, a CLI that has no edits mode but has
+                        auto, such as codex, runs in auto inside its
+                        side's worktree)
   --keep a|b|none       choose now, without being asked
   --json                one JSON object with both sides, and no question
 

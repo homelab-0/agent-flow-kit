@@ -2,7 +2,7 @@
 
 A run that edits files while nobody is watching works in a git worktree of its own. Its changes wait on a branch until you look at them and decide. Your working copy doesn't change in the meantime.
 
-That means a call through an [`afk serve`](serve.md) key that has a folder and a mode that edits (`edits`, `auto` or `yolo`), each side of an [`afk race`](race.md), and every [background run](background.md) (`afk bg`, `afk queue`). In a race or a background run, a CLI with no `edits` mode (Codex) runs in `auto` inside the worktree rather than read-only ([why](permissions.md#edits-in-a-runs-own-worktree)).
+That means a call through an [`afk serve`](serve.md) key that has a folder and a mode that edits (`edits`, `auto` or `yolo`), each side of an [`afk race`](race.md), and every [background run](background.md) (`afk bg`, `afk queue`). In a race or a background run, a run in `edits` on a CLI that has no `edits` mode but has `auto` (Codex) runs in `auto` inside the worktree rather than read-only; OpenCode, with neither, still runs `ask` ([why](permissions.md#edits-in-a-runs-own-worktree)).
 
 A worktree keeps changes out of your working copy. It is not a sandbox. The CLI in it can still read and write anything your user account can, outside the worktree too, and run what its mode allows.
 
