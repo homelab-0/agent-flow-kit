@@ -85,3 +85,28 @@ func TestPrintFiresFailedAndNeedsYou(t *testing.T) {
 		t.Fatalf("served events %q", got)
 	}
 }
+
+// A hook hears the mode the run ran in: codex asked for edits in its own
+// worktree runs auto, and run.start and run.end say so; route.chosen,
+// before anything ran, has the mode asked for.
+func TestRunHooksNameTheModeThatRan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, _, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n"), nil, 0
+	})
+	c.OwnWorktree = true
+	log := &hookLog{}
+	c.Hooks = log
+	if _, err := c.Print(context.Background(), PrintRequest{Where: "bg", Prompt: "hi", Flags: engine.RouteFlags{Harness: "codex", Perm: "edits"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	modes := map[string]string{}
+	for _, e := range log.evs {
+		modes[e.Event] = e.Mode
+	}
+	if modes["route.chosen"] != "edits" || modes["run.start"] != "auto" || modes["run.end"] != "auto" {
+		t.Fatalf("modes %v (events %s)", modes, log.names())
+	}
+}

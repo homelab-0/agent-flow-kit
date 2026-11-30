@@ -15,7 +15,7 @@ afk runs apply r-1c04
 
 | Option | |
 |---|---|
-| `--mode <mode>` | the [permission mode](permissions.md) (default `edits`) |
+| `--mode <mode>` | the [permission mode](permissions.md) (default `edits`; in `edits`, a CLI that has no `edits` mode but has `auto`, such as Codex, runs in `auto` inside the run's worktree, [why](permissions.md#edits-in-a-runs-own-worktree); other modes never step up) |
 | `--task <kind>` | the kind of task, as for `afk --task` |
 | `--harness <cli>`, `--model <model>` | run it on this CLI, and this model |
 | `--effort <level>` | `low`, `medium` or `high` |

@@ -20,7 +20,7 @@ Each flag was checked against the CLI's own `--help`; the version is in its [man
 |---|---|---|---|---|---|---|
 | `read-only` | `--permission-mode plan` | `--sandbox read-only --ask-for-approval never` | `--permission-mode plan` | `--mode plan` | can't | `--tools read,grep,find,ls` |
 | `ask` | `--permission-mode manual` | `--sandbox read-only --ask-for-approval on-request` | `--permission-mode default` | none | none | can't: runs `read-only` |
-| `edits` | `--permission-mode acceptEdits` | can't: runs `ask` | `--permission-mode acceptEdits` | `--mode accept-edits` | can't: runs `ask` | `--tools read,grep,find,ls,edit,write` |
+| `edits` | `--permission-mode acceptEdits` | can't: runs `ask` (`auto` in a race or background run's own worktree, [below](#edits-in-a-runs-own-worktree)) | `--permission-mode acceptEdits` | `--mode accept-edits` | can't: runs `ask` | `--tools read,grep,find,ls,edit,write` |
 | `auto` | `--permission-mode auto` | `--sandbox workspace-write`, MCP calls to Codex's reviewer (below) | `--permission-mode auto` | `--mode auto` | can't: runs `ask` | can't: runs `edits` |
 | `yolo` | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--always-approve` | `--dangerously-skip-permissions` | one-shot runs only: `--auto` | none (all tools) |
 
@@ -29,6 +29,16 @@ One-shot runs (`-p`, and every turn run inside AFK's own screen) use the same ta
 - `read-only` is `--sandbox read-only`. Nothing is put to anyone: only MCP tools their server marks read-only run.
 - `ask` keeps the read-only sandbox, and an MCP tool call goes to Codex's own automatic reviewer in your place (see below).
 - `auto` is `--sandbox workspace-write`, with MCP tool calls going to the reviewer the same way.
+
+### `edits` in a run's own worktree
+
+Codex has no `edits` mode, so `edits` normally runs as the stricter `ask`, a read-only sandbox in which Codex can change nothing. That would make an edit task pointless in `afk race`, `afk bg` and `afk queue`, whose runs each work in a [worktree](worktrees.md) of their own. There, a CLI with no `edits` mode steps up to `auto` instead, because whatever it writes stays on the run's `afk/<run>` branch until you apply or keep it. AFK says so when the run starts (in a race, among the side's lines; for `afk bg` and `afk queue`, in the supervisor's log, `supervisor.log` in the `bg` folder of AFK's state folder), and [hooks](hooks.md) get `auto` as the run's mode:
+
+```
+afk: codex: no edits mode, so it runs in auto inside this run's own worktree (MCP tool calls go to Codex's own reviewer, not you)
+```
+
+The step up is only ever to `auto`, never to `yolo`, and only from `edits`: a run you start in `read-only` or `ask` stays there. A repository whose own `permissions.default` (in `.afk/config.json`) is stricter than `auto` turns the step up off. AFK reads it once, when the run starts, so a run that changes the file can't lift it for a later attempt. A CLI with no `auto` either (OpenCode) still runs the stricter mode. Everywhere else, including a one-shot run in your own working copy and a served call, `edits` still falls back to a stricter mode. A worktree keeps changes apart but is not a sandbox; Codex's `workspace-write` sandbox is what keeps its commands to the worktree.
 
 ## MCP tool calls in Codex
 

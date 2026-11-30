@@ -340,3 +340,27 @@ func TestOverrideOverOlderTablesAndNotes(t *testing.T) {
 		t.Errorf("override note: %q", note)
 	}
 }
+
+func TestEditsStepUp(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		print bool
+		want  string
+		ok    bool
+	}{
+		{"codex", true, "auto", true},
+		{"codex", false, "auto", true},
+		{"claude", true, "", false},
+		{"pi", true, "", false},
+		// OpenCode has no auto, and yolo is never a step up.
+		{"opencode", true, "", false},
+	} {
+		m, ok := ManifestFor(tc.name)
+		if !ok {
+			t.Fatalf("no manifest for %s", tc.name)
+		}
+		if got, ok := m.EditsStepUp(tc.print); got != tc.want || ok != tc.ok {
+			t.Errorf("%s print=%v: %q %v", tc.name, tc.print, got, ok)
+		}
+	}
+}

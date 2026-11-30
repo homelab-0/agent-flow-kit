@@ -20,6 +20,7 @@ func bgCore(newCore func() *core.Core, j bg.Job) *core.Core {
 	c := newCore().In(j.Dir)
 	c.NoTerminal = true
 	c.TrustDir = j.Repo
+	c.OwnWorktree = true
 	return c
 }
 

@@ -39,7 +39,10 @@ Options:
   --check-timeout <d>   how long the check may take (default 10m)
   --harness <cli>       race this CLI; give it twice to name both sides
   --task <kind>         the kind of task, as for afk --task
-  --mode <mode>         the permission mode for both sides (default edits)
+  --mode <mode>         the permission mode for both sides (default edits;
+                        in edits, a CLI that has no edits mode but has
+                        auto, such as codex, runs in auto inside its
+                        side's worktree)
   --keep a|b|none       choose now, without being asked
   --json                one JSON object with both sides, and no question
 
@@ -451,6 +454,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	c.NoTerminal = true
 	// The worktree is as trusted as the checkout it was made from.
 	c.TrustDir = rc.repo
+	c.OwnWorktree = true
 	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: pinnable(s.Route.Effort), NotYourPin: true}
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt}
 	label := s.Side + " " + s.Route.Harness

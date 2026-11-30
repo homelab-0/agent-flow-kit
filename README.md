@@ -326,7 +326,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Packs with skills, MCP servers and CLI manifests
 - [x] Tool calling in `afk serve`: a caller's own tools offered to Claude Code, and its calls returned in the caller's format
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
-- [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`)
+- [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`). In a race or background run in `edits`, a CLI that has no `edits` mode but has `auto` (Codex) works in `auto` inside the run's worktree instead of a read-only sandbox
 - [ ] The run queue and per-plan limits for unattended runs, and the Runs view in the TUI
 - [ ] An account safety report
 

@@ -220,3 +220,12 @@ func TestARunQueuedForAResetWaitsForOne(t *testing.T) {
 		t.Error("--when later")
 	}
 }
+
+// A background run is in its own worktree, so a CLI with no edits mode
+// steps up to auto there rather than running read-only.
+func TestBGCoreRunsInItsOwnWorktree(t *testing.T) {
+	c := bgCore(func() *core.Core { return &core.Core{} }, bg.Job{Dir: t.TempDir(), Repo: t.TempDir()})
+	if !c.OwnWorktree || !c.NoTerminal {
+		t.Fatalf("bgCore: OwnWorktree=%v NoTerminal=%v", c.OwnWorktree, c.NoTerminal)
+	}
+}

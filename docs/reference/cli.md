@@ -174,7 +174,7 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 
 ## `afk bg`
 
-`afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. A run starts when a plan has room for it under `limits.plan.*`; until then it is queued, and its `waiting` field says why. See [background runs](../guides/background.md).
+`afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`; in `edits`, a CLI that has no `edits` mode but has `auto`, such as Codex, runs in `auto` inside the run's worktree; other modes never step up), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. A run starts when a plan has room for it under `limits.plan.*`; until then it is queued, and its `waiting` field says why. See [background runs](../guides/background.md).
 
 ## `afk queue`
 
