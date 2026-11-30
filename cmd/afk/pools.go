@@ -392,6 +392,22 @@ loop:
 	return say(first, detail)
 }
 
+// planOnlyFor is the CLI a plan pool belongs to when no installed CLI
+// can draw on it (its own CLI isn't installed, and no installed CLI is
+// signed in to it), or "" when the pool is reachable or isn't a plan.
+func planOnlyFor(p *router.Probe, id string) string {
+	cli := router.PlanCLI(id)
+	if hs, known := p.Harnesses[cli]; cli == "" || !known || hs.Installed {
+		return ""
+	}
+	for _, h := range p.Bindings[id] {
+		if p.Harnesses[h].Installed {
+			return ""
+		}
+	}
+	return cli
+}
+
 // poolsText is the pools report for people.
 // pacing says whether route.pacing is on, so the routing effect is shown
 // only when it applies.
@@ -404,6 +420,12 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 	var b strings.Builder
 	for _, id := range ids {
 		pl := p.Pools[id]
+		// A plan no installed CLI can reach isn't a route: "available"
+		// beside it would read as if it were.
+		if cli := planOnlyFor(p, id); cli != "" {
+			fmt.Fprintf(&b, "%-17s %-13s %s\n", id, "-", cli+" isn't installed")
+			continue
+		}
 		left := "usage unknown"
 		switch pl.QuotaSource {
 		case router.SourceSignedOut:

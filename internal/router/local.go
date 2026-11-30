@@ -458,12 +458,14 @@ var taskClasses = []string{"frontier_synthesis", "architecture", "coding_complex
 
 // AllCandidates is every model the router can choose from with this
 // probe: the catalog, the models CLIs reported, and the local engines'.
+// A catalog model a CLI didn't list for this account is left out, as
+// routing leaves it out, so no view offers a model the plan lacks.
 func (r *Router) AllCandidates(allowMetered bool) []Candidate {
 	probe := r.Probe
 	if probe == nil {
 		probe = &Probe{}
 	}
-	return append(r.candidates(allowMetered), r.localCandidates(probe)...)
+	return withReported(append(r.candidates(allowMetered), r.localCandidates(probe)...), probe)
 }
 
 // EngineURL is the local engine a local candidate runs on.

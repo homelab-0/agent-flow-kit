@@ -228,6 +228,9 @@ func explainText(ex *engine.Explain) string {
 		pool = "-"
 	}
 	head := "(usage unknown, " + r.PoolState + ")"
+	if r.PoolState == "" {
+		head = "(usage unknown)" // a model you named: no pool was looked up
+	}
 	if r.PoolHeadroomPct != nil {
 		head = fmt.Sprintf("(%s%% left, %s)", num(r.PoolHeadroomPct), r.PoolState)
 		if b := r.PoolBasis(); b != "" {
