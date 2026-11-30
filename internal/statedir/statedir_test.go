@@ -19,6 +19,10 @@ func write(t *testing.T, p, s string) {
 	}
 }
 
+// later is a clock past the busy window, so files the test just wrote
+// count as settled.
+func later() time.Time { return time.Now().Add(time.Hour) }
+
 func read(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p)
@@ -61,7 +65,7 @@ func TestMigrateMergesTheOldFolders(t *testing.T) {
 	write(t, filepath.Join(dst, "signin.json"), "new signin")
 	write(t, filepath.Join(dst, "bg", "r-3.json"), "bg")
 
-	moved := Migrate(home, e)
+	moved := migrate(home, e, later())
 	if len(moved) != 2 {
 		t.Fatalf("moved %+v", moved)
 	}
@@ -82,13 +86,13 @@ func TestMigrateMergesTheOldFolders(t *testing.T) {
 		t.Errorf("the lock was left: %v", err)
 	}
 	// Nothing old left: nothing to do.
-	if m := Migrate(home, e); m != nil {
+	if m := migrate(home, e, later()); m != nil {
 		t.Fatalf("second run %+v", m)
 	}
 	// An older afk that wrote to the old folder again is merged on the
 	// next start, and a second conflict gets the next free name.
 	write(t, filepath.Join(cfgState, "signin.json"), "older again")
-	Migrate(home, e)
+	migrate(home, e, later())
 	if got := read(t, filepath.Join(dst, "signin.json.old-2")); got != "older again" {
 		t.Fatalf("second old copy: %q", got)
 	}
@@ -100,6 +104,12 @@ func TestMigrateRespectsAFreshLock(t *testing.T) {
 	home := t.TempDir()
 	old := filepath.Join(home, ".config", "afk", "state", "accounts.json")
 	write(t, old, "a")
+	settled := time.Now().Add(-time.Hour)
+	for _, p := range []string{old, filepath.Dir(old)} {
+		if err := os.Chtimes(p, settled, settled); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lockPath := filepath.Join(home, ".local", "state", "afk", lockName)
 	write(t, lockPath, "")
 	if m := Migrate(home, nil); m != nil {
@@ -117,6 +127,76 @@ func TestMigrateRespectsAFreshLock(t *testing.T) {
 	}
 }
 
+// A folder written in the last two minutes may belong to an older afk
+// that is running now, so it waits for the next start.
+func TestMigratePostponesABusyFolder(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".config", "afk", "state", "runs", "r.json")
+	write(t, old, "a")
+	m := Migrate(home, nil)
+	if len(m) != 1 || !m[0].Postponed {
+		t.Fatalf("busy folder: %+v", m)
+	}
+	if read(t, old) != "a" {
+		t.Fatal("busy folder was moved")
+	}
+}
+
+// Identical files are not kept twice, and the old install scripts
+// folder goes to install-scripts, not over the install receipt.
+func TestMigrateDropsCopiesAndKeepsTheReceipt(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".local", "state", "agent-flow-kit")
+	dst := filepath.Join(home, ".local", "state", "afk")
+	write(t, filepath.Join(old, "accounts.json"), "same")
+	write(t, filepath.Join(dst, "accounts.json"), "same")
+	write(t, filepath.Join(old, "install", "codex", "run.sh"), "script")
+	write(t, filepath.Join(dst, "install"), "receipt")
+	if m := migrate(home, nil, later()); len(m) != 1 || m[0].Err != nil {
+		t.Fatalf("moved %+v", m)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "accounts.json.old")); !os.IsNotExist(err) {
+		t.Errorf("an identical copy was kept: %v", err)
+	}
+	if read(t, filepath.Join(dst, "install")) != "receipt" {
+		t.Error("the receipt changed")
+	}
+	if read(t, filepath.Join(dst, "install-scripts", "codex", "run.sh")) != "script" {
+		t.Error("the scripts did not move")
+	}
+}
+
+// An old folder that is the state folder under another name (a
+// symlink) is left alone, so nothing is moved onto itself.
+func TestMigrateSkipsTheStateFolderUnderAnotherName(t *testing.T) {
+	home := t.TempDir()
+	dst := filepath.Join(home, ".local", "state", "afk")
+	write(t, filepath.Join(dst, "runs", "r.json"), "keep")
+	cfg := filepath.Join(home, ".config", "afk")
+	if err := os.MkdirAll(cfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dst, filepath.Join(cfg, "state")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	migrate(home, nil, later())
+	if read(t, filepath.Join(dst, "runs", "r.json")) != "keep" {
+		t.Fatal("run history changed")
+	}
+}
+
+// With AFK_STATE_DIR set, the default ~/.local/state/afk is an old
+// folder too, so its runs follow.
+func TestMigrateFollowsAFKStateDir(t *testing.T) {
+	home := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "state")
+	write(t, filepath.Join(home, ".local", "state", "afk", "runs", "r.json"), "run")
+	migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}), later())
+	if read(t, filepath.Join(dst, "runs", "r.json")) != "run" {
+		t.Fatal("the run did not follow")
+	}
+}
+
 // The state folder itself is never an old folder, even when
 // AFK_STATE_DIR names one of the old places.
 func TestOldLeavesOutTheStateFolder(t *testing.T) {
@@ -129,5 +209,32 @@ func TestOldLeavesOutTheStateFolder(t *testing.T) {
 	}
 	if got := Old(home, nil); len(got) != 2 {
 		t.Fatalf("default old folders %v", got)
+	}
+}
+
+// Worktrees are found by git at their full path, so they never move,
+// and a busy worktree doesn't hold the rest back.
+func TestMigrateLeavesWorktreesWhereTheyAre(t *testing.T) {
+	home := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "state")
+	old := filepath.Join(home, ".local", "state", "afk")
+	write(t, filepath.Join(old, "runs", "r.json"), "run")
+	settled := time.Now().Add(-time.Hour)
+	for _, p := range []string{filepath.Join(old, "runs", "r.json"), filepath.Join(old, "runs"), old} {
+		if err := os.Chtimes(p, settled, settled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wt := filepath.Join(old, "worktrees", "r-1", "file")
+	write(t, wt, "busy")
+	m := Migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}))
+	if len(m) != 1 || m[0].Postponed || m[0].Err != nil {
+		t.Fatalf("moved %+v", m)
+	}
+	if read(t, wt) != "busy" {
+		t.Fatal("the worktree moved")
+	}
+	if read(t, filepath.Join(dst, "runs", "r.json")) != "run" {
+		t.Fatal("the run did not move")
 	}
 }

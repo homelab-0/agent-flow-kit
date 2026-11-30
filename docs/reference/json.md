@@ -67,7 +67,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `outcome_runs`, `outcome_adjustment` | when a signal from [your runs](../guides/routing.md#your-runs) counts for this route: how many runs gave one, and the points all of them added or took away (absent otherwise). `score_parts` has each signal on its own |
 | `pacing`, `pacing_adjustment` | where the route's measured plan window is heading (below), and the points [plan pacing](../guides/routing.md#plan-pacing) moved the score (absent when pacing is off or moved nothing) |
 | `window_tokens` | the model's context window |
-| `router_source` | `afk-benchmarks`, `afk-benchmarks+gateway` for a gateway model (`afk-benchmarks+litellm` before 0.9), or `afk-benchmarks+local` |
+| `router_source` | `afk-benchmarks`, `afk-benchmarks+gateway` for a gateway model (`afk-benchmarks+litellm` in older versions), or `afk-benchmarks+local` |
 | `gateway_url` | the gateway, for a gateway route. `litellm_base_url`, its older name, carries the same value until the release after next |
 | `auth_alerts` | pools waiting for a sign-in, with the command to run |
 | `gateway_name`, `gateway_kind`, `engine`, `engine_host` | for a gateway route: the gateway as config names it, its `kind`, and the `engine` and `host` labels from its config |

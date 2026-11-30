@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMigrateStateSaysWhatItMoved(t *testing.T) {
@@ -17,6 +18,13 @@ func TestMigrateStateSaysWhatItMoved(t *testing.T) {
 	}
 	if err := os.WriteFile(old, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Written an hour ago: a folder written in the last two minutes waits.
+	settled := time.Now().Add(-time.Hour)
+	for _, p := range []string{old, filepath.Dir(old)} {
+		if err := os.Chtimes(p, settled, settled); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var b bytes.Buffer
 	migrateState(home, env, &b)

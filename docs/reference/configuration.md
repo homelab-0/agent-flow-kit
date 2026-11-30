@@ -413,7 +413,7 @@ installed_at = 2026-11-26T12:00:00Z
 
 | Variable | Meaning |
 |---|---|
-| `AFK_STATE_DIR` | AFK's one state folder: run records, background runs, worktrees, sign-in and account answers, the separate Claude config for gateway routes, and the empty directory npm is run from (default `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`) |
+| `AFK_STATE_DIR` | AFK's one state folder, as a full path (a relative one is ignored): run records, background runs, handoff notes, sign-in and account answers, the separate Claude config for gateway routes, vendor install scripts, and the empty directory npm is run from (default `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`). Worktrees stay in `$XDG_STATE_HOME/afk/worktrees` (else `~/.local/state/afk/worktrees`) whatever it is set to, because git finds a worktree by its full path |
 | `AFK_RELEASE_COOLDOWN_DAYS` | how many days a new release waits before `afk harness add` and `update` install it as latest (default 3, `0` for no wait) |
 | `NO_COLOR`, `TERM=dumb`, `AFK_MOTION=off` | no animation (and no colour for `NO_COLOR`) |
 | `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` | route logos as text tags, as two-cell pixel marks (the default where no images work), as images through the kitty graphics protocol (the default in kitty and Ghostty), as iTerm2 inline images (the default in iTerm2 and WezTerm), or as Sixel (the default where the terminal says it draws Sixel) |
@@ -423,7 +423,7 @@ installed_at = 2026-11-26T12:00:00Z
 
 ## Files AFK keeps
 
-AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`, or `AFK_STATE_DIR`). Versions before 0.9 spread it over `~/.config/afk/state/`, `~/.local/state/agent-flow-kit/` and `~/.local/state/afk/`. The first afk command after an upgrade moves the first two into the one folder and says so. A file the state folder already has is never replaced: the older copy is kept beside it as `<name>.old`. Folders in both are merged, and an old folder is removed once it is empty. Anything that can't be moved stays where it was, and the next command tries again, so no run history is lost.
+AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`, or `AFK_STATE_DIR`). Older versions spread it over `~/.config/afk/state/`, `~/.local/state/agent-flow-kit/` and `~/.local/state/afk/`. The first afk command after an upgrade moves the first two into the one folder and says so (and `~/.local/state/afk/` too, when `AFK_STATE_DIR` puts the state folder somewhere else). A folder something wrote to in the last two minutes, perhaps an older afk still running, waits for a later command. Worktrees are never moved, and the old vendor install scripts folder becomes `install-scripts/`, since `install` is the install script's receipt. A file the state folder already has is never replaced: the older copy is kept beside it as `<name>.old`. Folders in both are merged, and an old folder is removed once it is empty. Anything that can't be moved stays where it was, and the next command tries again, so no run history is lost.
 
 | File | What |
 |---|---|

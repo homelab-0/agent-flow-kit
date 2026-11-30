@@ -144,14 +144,17 @@ type Race struct {
 // Dir is where run records live: $XDG_CONFIG_HOME/afk/state/runs, or
 // ~/.local/state/afk/runs.
 func Dir() (string, error) {
-	if os.Getenv("XDG_CONFIG_HOME") != "" {
-		return DirFor("", os.Getenv), nil
-	}
 	home, err := os.UserHomeDir()
-	if err != nil {
+	d := DirFor(home, os.Getenv)
+	if !filepath.IsAbs(d) {
+		// Never a folder relative to here: runs would land in the
+		// repository.
+		if err == nil {
+			err = errors.New("runrec: no state folder (set AFK_STATE_DIR or XDG_STATE_HOME to an absolute path)")
+		}
 		return "", err
 	}
-	return DirFor(home, os.Getenv), nil
+	return d, nil
 }
 
 // DirFor is Dir for a given home directory and environment.

@@ -331,7 +331,8 @@ func TestWhereInstallScriptsAreKept(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AFK_STATE_DIR", "")
-	if o := hostOps(); o.scripts != filepath.Join(home, ".local", "state", "afk", "install") {
+	t.Setenv("XDG_STATE_HOME", "")
+	if o := hostOps(); o.scripts != filepath.Join(home, ".local", "state", "afk", "install-scripts") {
 		t.Errorf("scripts: %s", o.scripts)
 	}
 	// A state folder that can't be made doesn't send them elsewhere.
@@ -340,7 +341,7 @@ func TestWhereInstallScriptsAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("AFK_STATE_DIR", filepath.Join(blocker, "state"))
-	if o := hostOps(); o.scripts != filepath.Join(blocker, "state", "install") {
+	if o := hostOps(); o.scripts != filepath.Join(blocker, "state", "install-scripts") {
 		t.Errorf("scripts with a state folder that can't be made: %s", o.scripts)
 	}
 	f := scriptFake(t)
@@ -351,7 +352,7 @@ func TestWhereInstallScriptsAreKept(t *testing.T) {
 	if st, err := os.Stat(o.scripts); err != nil || st.Mode().Perm() != 0o700 {
 		t.Errorf("the scripts folder: %v %v", st.Mode().Perm(), err)
 	}
-	o.scripts = filepath.Join(blocker, "state", "install")
+	o.scripts = filepath.Join(blocker, "state", "install-scripts")
 	if code, _, errs := hrun(t, o, "add", "claude", "--dry-run"); code != 1 || errs == "" {
 		t.Errorf("a folder that can't be made: %d %q", code, errs)
 	}

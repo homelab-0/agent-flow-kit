@@ -129,7 +129,7 @@ func hostOps() hops {
 		now:     time.Now,
 		look:    exec.LookPath,
 		fetch:   fetchScript,
-		scripts: filepath.Join(stateDir(home), "install"),
+		scripts: filepath.Join(stateDir(home), "install-scripts"),
 	}
 }
 
