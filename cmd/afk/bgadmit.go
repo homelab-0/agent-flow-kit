@@ -25,7 +25,7 @@ func bgCore(newCore func() *core.Core, j bg.Job) *core.Core {
 }
 
 func bgFlags(j bg.Job) engine.RouteFlags {
-	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
+	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, PermIsDefault: !j.ModeGiven, Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
 }
 
 // admitBG checks a queued job against limits.plan before it starts. The

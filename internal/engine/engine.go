@@ -22,6 +22,11 @@ type RouteFlags struct {
 	// Perm is the permission mode from --mode or --yolo ("" when not
 	// given).
 	Perm string
+	// PermIsDefault says Perm is a command's own default (afk race and
+	// afk bg run in edits unless told otherwise), not a mode the person
+	// gave: the repository's permissions.default still makes it stricter,
+	// as it does for any mode the person didn't choose.
+	PermIsDefault bool
 	// NoPlan keeps the route off every CLI's own sign-in: only a gateway,
 	// a local engine or a free pool may answer. afk serve sets it while
 	// serve.plan_runs is off.

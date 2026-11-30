@@ -19,10 +19,10 @@ import (
 
 func TestParseBG(t *testing.T) {
 	j, err := parseBG([]string{"--mode", "auto", "--harness=codex", "--model", "gpt-5", "--effort", "high", "fix", "the", "--", "--flaky", "test"}, false)
-	if err != nil || j.Mode != "auto" || j.Harness != "codex" || j.Model != "gpt-5" || j.Effort != "high" || j.Prompt != "fix the --flaky test" {
+	if err != nil || j.Mode != "auto" || !j.ModeGiven || j.Harness != "codex" || j.Model != "gpt-5" || j.Effort != "high" || j.Prompt != "fix the --flaky test" {
 		t.Errorf("%+v %v", j, err)
 	}
-	if j, _ := parseBG([]string{"hi"}, false); j.Mode != "edits" {
+	if j, _ := parseBG([]string{"hi"}, false); j.Mode != "edits" || j.ModeGiven || !bgFlags(j).PermIsDefault {
 		t.Errorf("default mode %q", j.Mode)
 	}
 	for _, bad := range [][]string{{"--mode", "wild", "x"}, {"--model", "m", "x"}, {"--effort", "max", "x"}, {"--nope", "x"}, {"--task"}} {

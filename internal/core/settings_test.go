@@ -164,3 +164,30 @@ func TestOldDiscoveredModelsAreIgnored(t *testing.T) {
 		t.Fatalf("an old file: %v %q", c.discovered(), c.DiscoveredWarning())
 	}
 }
+
+// afk race and afk bg run in edits unless told otherwise. That default
+// is not a mode the person gave, so the repository's permissions.default
+// still tightens it; a --mode they did give is kept as for any run.
+func TestTheProjectTightensACommandsDefaultMode(t *testing.T) {
+	c, _ := testCore(t)
+	file := filepath.Join(c.Cwd, ".afk", "config.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"permissions":{"default":"read-only"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits", PermIsDefault: true}, "fix it")
+	if err != nil || ex.Mode != "read-only" || ex.ModeSource != "project" {
+		t.Fatalf("default under the project's read-only: %+v %v", ex, err)
+	}
+	if ex, _ := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits"}, "fix it"); ex.Mode != "edits" || ex.ModeSource != "flag" {
+		t.Fatalf("--mode edits: %+v", ex)
+	}
+	if err := os.WriteFile(file, []byte(`{"permissions":{"default":"auto"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ex, _ := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits", PermIsDefault: true}, "fix it"); ex.Mode != "edits" || ex.ModeSource != "default" {
+		t.Fatalf("a looser project mode leaves the default: %+v", ex)
+	}
+}

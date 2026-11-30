@@ -39,7 +39,8 @@ Options:
   --check-timeout <d>   how long the check may take (default 10m)
   --harness <cli>       race this CLI; give it twice to name both sides
   --task <kind>         the kind of task, as for afk --task
-  --mode <mode>         the permission mode for both sides (default edits;
+  --mode <mode>         the permission mode for both sides (default edits,
+                        or the repo's own permissions.default when stricter;
                         in edits, a CLI that has no edits mode but has
                         auto, such as codex, runs in auto inside its
                         side's worktree)
@@ -69,8 +70,11 @@ type raceOpts struct {
 	CheckTimeout time.Duration
 	Harnesses    []string
 	Task, Mode   string
-	Keep         string
-	JSON         bool
+	// ModeGiven is whether --mode was given; without it Mode is the
+	// default, which the repository's permissions.default can tighten.
+	ModeGiven bool
+	Keep      string
+	JSON      bool
 }
 
 func parseRace(argv []string) (raceOpts, error) {
@@ -131,7 +135,7 @@ func parseRace(argv []string) (raceOpts, error) {
 			if harness.ModeRank(v) < 0 {
 				return o, fmt.Errorf("--mode %q is not a permission mode (read-only, ask, edits, auto or yolo)", v)
 			}
-			o.Mode = v
+			o.Mode, o.ModeGiven = v, true
 		case "--keep":
 			switch v {
 			case "a", "b", "none":
@@ -455,7 +459,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	// The worktree is as trusted as the checkout it was made from.
 	c.TrustDir = rc.repo
 	c.OwnWorktree = true
-	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: pinnable(s.Route.Effort), NotYourPin: true}
+	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, PermIsDefault: !o.ModeGiven, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: pinnable(s.Route.Effort), NotYourPin: true}
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt}
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()
@@ -756,7 +760,7 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		defer mu.Unlock()
 		fmt.Fprintln(stderr, line)
 	}
-	f := engine.RouteFlags{Repo: rc.repo, Perm: o.Mode, Task: o.Task, NotYourPin: true}
+	f := engine.RouteFlags{Repo: rc.repo, Perm: o.Mode, PermIsDefault: !o.ModeGiven, Task: o.Task, NotYourPin: true}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	sides, err := pickRace(pctx, rc.c, f, o.Prompt, o.Harnesses)
 	cancel()

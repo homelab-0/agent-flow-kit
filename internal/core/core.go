@@ -860,6 +860,12 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if err != nil {
 		return nil, err
 	}
+	if f.PermIsDefault && modeSource == "flag" {
+		modeSource = "default"
+		if r := settings.RepoMode; r != "" && harness.ModeRank(r) >= 0 && harness.ModeRank(r) < harness.ModeRank(mode) {
+			mode, modeSource = r, "project"
+		}
+	}
 	d := &decision{
 		st: st, repo: repo, task: task, prefer: prefer, guessed: guessed, installed: installed,
 		pinH: pinH, pinM: pinM, list: installed, effort: f.Effort, mode: mode, modeSource: modeSource,

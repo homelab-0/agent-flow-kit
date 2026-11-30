@@ -32,7 +32,8 @@ const bgUsage = `afk bg — send a task to the background and keep working
   afk bg remove <run>               forget one that has ended
 
 Options:
-  --mode <mode>     the permission mode (default edits; in edits, a CLI
+  --mode <mode>     the permission mode (default edits, or the repo's own
+                    permissions.default when stricter; in edits, a CLI
                     that has no edits mode but has auto, such as codex,
                     runs in auto inside the run's worktree)
   --task <kind>     the kind of task, as for afk --task
@@ -162,7 +163,7 @@ func parseBG(argv []string, when bool) (bg.Job, error) {
 			if harness.ModeRank(v) < 0 {
 				return j, fmt.Errorf("--mode %q is not a permission mode (read-only, ask, edits, auto or yolo)", v)
 			}
-			j.Mode = v
+			j.Mode, j.ModeGiven = v, true
 		case "--task":
 			j.Task = v
 		case "--harness":
