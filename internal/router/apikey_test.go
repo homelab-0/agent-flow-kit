@@ -279,7 +279,7 @@ func TestAKeyLeavesGatewayAndLocalRoutesAlone(t *testing.T) {
 			gwModel = c.Model
 		}
 	}
-	p.Harnesses["litellm_gateway"] = HarnessState{Installed: true, Online: true, Models: []string{gwModel}}
+	p.Harnesses["gateway"] = HarnessState{Installed: true, Online: true, Models: []string{gwModel}}
 	gw := p.Pools["litellm-local"]
 	gw.State = "available"
 	p.Pools["litellm-local"] = gw

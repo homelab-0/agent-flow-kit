@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,14 +45,14 @@ type signIns struct {
 }
 
 // signInPath is where sign-in answers are kept between runs:
-// AFK_SIGNIN_FILE, else ~/.config/afk/state/signin.json.
+// AFK_SIGNIN_FILE, else signin.json in AFK's state folder (package statedir).
 func signInPath(home string, getenv func(string) string) string {
 	if getenv != nil {
 		if p := getenv("AFK_SIGNIN_FILE"); p != "" {
 			return p
 		}
 	}
-	return filepath.Join(home, ".config", "afk", "state", "signin.json")
+	return filepath.Join(statedir.Dir(home, getenv), "signin.json")
 }
 
 func readSignIns(path string) signIns {

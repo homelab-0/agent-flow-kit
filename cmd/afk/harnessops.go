@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"os"
 	"os/exec"
@@ -293,10 +294,7 @@ func npmDir(home string) string {
 // stateDir is AFK's state folder for what it installs: AFK_STATE_DIR, or
 // one under your home. It is not made here.
 func stateDir(home string) string {
-	if state := os.Getenv("AFK_STATE_DIR"); state != "" {
-		return state
-	}
-	return filepath.Join(home, ".local", "state", "agent-flow-kit")
+	return statedir.Dir(home, os.Getenv)
 }
 
 // npmInfo is what npm says about one version of a package.

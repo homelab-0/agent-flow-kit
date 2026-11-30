@@ -130,7 +130,7 @@ func TestPrintKeepsClaudesReportedUsage(t *testing.T) {
 	if got := strings.Join((*ran)[0], " "); !strings.Contains(got, "--output-format stream-json --verbose") {
 		t.Errorf("argv %s", got)
 	}
-	b, err := os.ReadFile(filepath.Join(c.Home, ".config", "afk", "state", "plan-usage.json"))
+	b, err := os.ReadFile(filepath.Join(c.Home, ".local", "state", "afk", "plan-usage.json"))
 	if err != nil || !strings.Contains(string(b), `"anthropic-max"`) || !strings.Contains(string(b), `"used_pct": 17`) {
 		t.Fatalf("plan usage %s %v", b, err)
 	}

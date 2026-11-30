@@ -7,7 +7,7 @@ A model gateway serves models through one API: a proxy such as LiteLLM in front 
 Point AFK at a gateway that speaks the Anthropic Messages API, and give it the gateway's key:
 
 ```sh
-export AFK_LITELLM_BASE_URL="http://gateway.local:4000"
+export AFK_GATEWAY_URL="http://gateway.local:4000"
 export AFK_GATEWAY_KEY="..."              # the key, in the default variable
 ```
 
@@ -39,10 +39,10 @@ Gateway routes run on `claude` only, so that AFK can keep your Claude plan login
 
 - `ANTHROPIC_BASE_URL` is set to the gateway.
 - `ANTHROPIC_AUTH_TOKEN` is copied, at launch, from the gateway key variable. The key is never printed or written to a launch plan; the plan only names the variable.
-- `CLAUDE_CONFIG_DIR` points at a separate directory (`~/.local/state/agent-flow-kit/gateway-claude`), so your plan login isn't loaded.
+- `CLAUDE_CONFIG_DIR` points at a separate directory (`~/.local/state/afk/gateway-claude`), so your plan login isn't loaded.
 - Every other Claude and Anthropic variable in your environment is unset for that process.
 
-The key goes only to an address you configured: a `[gateway.<name>]` `url`, or the one from `AFK_LITELLM_BASE_URL` (or the older `router.json`). A route that names any other address, such as a route saved before you changed the gateway, is refused with the addresses you do have, whichever variable holds the key, `AFK_GATEWAY_KEY_ENV` included. Route again and it launches.
+The key goes only to an address you configured: a `[gateway.<name>]` `url`, or the one from `AFK_GATEWAY_URL` (or `AFK_LITELLM_BASE_URL`, its older name, or the older `router.json`). A route that names any other address, such as a route saved before you changed the gateway, is refused with the addresses you do have, whichever variable holds the key, `AFK_GATEWAY_KEY_ENV` included. Route again and it launches.
 
 A gateway on plain `http://` to what looks like a public host gets a warning each time AFK loads your settings, because the key and your prompts cross the network unencrypted. It still launches. Loopback and private addresses (10.x, 172.16-31.x, 192.168.x, 100.64.x), single-label names, and names under `.local`, `.lan`, `.home`, `.internal`, `.home.arpa`, `.ts.net`, `.svc`, `.cluster.local`, `.localhost` or `.test` don't warn.
 
@@ -62,4 +62,4 @@ AFK is meant to work with whichever gateway you use. The plan:
 - **More CLIs**: a gateway model runs on any CLI that speaks the gateway's API (Claude Code for Anthropic-style gateways, Codex and OpenCode for OpenAI-compatible ones, and others where their CLI allows a custom endpoint), each launch with its own config and the gateway's key only.
 - **One pool per gateway**, with its own health check.
 
-`AFK_LITELLM_BASE_URL` and `AFK_GATEWAY_KEY` will keep working as a gateway named `default`.
+`AFK_GATEWAY_URL` and `AFK_GATEWAY_KEY` will keep working as a gateway named `default`. `AFK_LITELLM_BASE_URL`, the older name of `AFK_GATEWAY_URL`, is read too until the release after next, with a warning.

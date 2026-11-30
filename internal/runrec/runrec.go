@@ -1,5 +1,5 @@
 // Package runrec writes the afk-run/1 record of each session to
-// ~/.config/afk/state/runs/<id>.json.
+// ~/.local/state/afk/runs/<id>.json.
 package runrec
 
 import (
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"sort"
@@ -141,7 +142,7 @@ type Race struct {
 }
 
 // Dir is where run records live: $XDG_CONFIG_HOME/afk/state/runs, or
-// ~/.config/afk/state/runs.
+// ~/.local/state/afk/runs.
 func Dir() (string, error) {
 	if os.Getenv("XDG_CONFIG_HOME") != "" {
 		return DirFor("", os.Getenv), nil
@@ -155,14 +156,7 @@ func Dir() (string, error) {
 
 // DirFor is Dir for a given home directory and environment.
 func DirFor(home string, getenv func(string) string) string {
-	base := ""
-	if getenv != nil {
-		base = getenv("XDG_CONFIG_HOME")
-	}
-	if base == "" {
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "afk", "state", "runs")
+	return filepath.Join(statedir.Dir(home, getenv), "runs")
 }
 
 // MaxLoad is how many of the newest run records Load reads at most.

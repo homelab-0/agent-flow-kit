@@ -153,7 +153,7 @@ func TestLoginSaysWhenKeptAnswersCouldNotBeDropped(t *testing.T) {
 	f := newFake(t, map[string]string{"codex": ""})
 	f.home = t.TempDir()
 	f.answer["codex login"] = func([]string) ([]byte, int) { return []byte("Logged in using ChatGPT"), 0 }
-	held := filepath.Join(f.home, ".config", "afk", "state", "signin.json.lock")
+	held := filepath.Join(f.home, ".local", "state", "afk", "signin.json.lock")
 	if err := os.MkdirAll(held, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -43,7 +43,7 @@ afk skills edit <name>                open a central skill's SKILL.md in your ed
 - It **never overwrites an edit made inside a CLI** (drift, `↻`). Look at it with `diff`, then either `keep` that copy (it becomes central, and the next sync gives it to the other CLIs) or `restore` central over it.
 - It refuses skill folders that contain symbolic links, and skills over 20 MB.
 
-AFK knows which copies it wrote from `~/.config/afk/state/skills.json`, which records each copy's content hash. Every change is made under a lock. A file or folder is first backed up under `~/.config/afk/state/backups/skills/<time>/`, the new copy is written beside the old one and moved into place, and its hash is checked. If any step fails, every change made so far is put back. The last 20 backups are kept.
+AFK knows which copies it wrote from `~/.local/state/afk/skills.json`, which records each copy's content hash. Every change is made under a lock. A file or folder is first backed up under `~/.local/state/afk/backups/skills/<time>/`, the new copy is written beside the old one and moved into place, and its hash is checked. If any step fails, every change made so far is put back. The last 20 backups are kept.
 
 ## A project's own skills
 

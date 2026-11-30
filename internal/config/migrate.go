@@ -95,11 +95,11 @@ func PlanMigration(e Env) (*Migration, error) {
 
 	// What AFK uses today: the environment wins over router.json, so that
 	// is what is written.
-	gw, gwFrom := e.getenv("AFK_LITELLM_BASE_URL"), "AFK_LITELLM_BASE_URL"
+	gw, gwFrom := GatewayEnv(e.getenv), GatewayEnvName(e.getenv)
 	if gw == "" {
 		gw, gwFrom = u.GatewayURL, legacy+" litellm_base_url"
 	} else if u.GatewayURL != "" && u.GatewayURL != gw {
-		m.Skipped = append(m.Skipped, "router.json's litellm_base_url: AFK_LITELLM_BASE_URL is set and is what AFK uses today, so config.toml gets that address instead")
+		m.Skipped = append(m.Skipped, "router.json's litellm_base_url: "+gwFrom+" is set and is what AFK uses today, so config.toml gets that address instead")
 	}
 	if gw != "" {
 		_, existing := have["gateway"]

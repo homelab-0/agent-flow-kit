@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	toml "github.com/pelletier/go-toml/v2"
 )
 
@@ -17,7 +18,7 @@ type Paths struct {
 	Dir    string // the config directory: $XDG_CONFIG_HOME/afk or ~/.config/afk
 	Config string // config.toml
 	Lock   string // afk.lock
-	State  string // runtime state: $XDG_STATE_HOME/afk or ~/.local/state/afk
+	State  string // runtime state: AFK_STATE_DIR, $XDG_STATE_HOME/afk or ~/.local/state/afk (package statedir)
 	// Legacy is ~/.config/afk/router.json, read while config.toml is absent.
 	Legacy string
 }
@@ -31,10 +32,6 @@ func PathsFor(home string, getenv func(string) string) Paths {
 	if cfg == "" || !filepath.IsAbs(cfg) {
 		cfg = filepath.Join(home, ".config")
 	}
-	state := getenv("XDG_STATE_HOME")
-	if state == "" || !filepath.IsAbs(state) {
-		state = filepath.Join(home, ".local", "state")
-	}
 	dir := filepath.Join(cfg, "afk")
 	if p := getenv("AFK_CONFIG"); p != "" {
 		dir = filepath.Dir(p)
@@ -45,7 +42,7 @@ func PathsFor(home string, getenv func(string) string) Paths {
 	}
 	return Paths{
 		Dir: dir, Config: conf, Lock: filepath.Join(dir, "afk.lock"),
-		State: filepath.Join(state, "afk"),
+		State: statedir.Dir(home, getenv),
 		// The caches and router.json have always lived under ~/.config/afk,
 		// whatever XDG_CONFIG_HOME says.
 		Legacy: filepath.Join(home, ".config", "afk", "router.json"),

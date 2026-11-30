@@ -28,7 +28,7 @@ type Target struct {
 type Env struct {
 	Config   string            // mcp.toml
 	Gateways map[string]string // gateway id → its MCP endpoint, from config.toml
-	State    string            // ~/.config/afk/state/mcp.json
+	State    string            // ~/.local/state/afk/mcp.json
 	Now      func() time.Time
 	// Project, when set, is a repository's .mcp.json: its servers are
 	// synced instead of mcp.toml's, into the CLIs' project files.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,13 +51,13 @@ the Skills tab shows ? until you choose.
 AFK only touches the copies it wrote. A skill you made yourself with the
 same name is shown as a conflict and left alone, and an edit inside a CLI
 is never overwritten without "restore". Every change is backed up under
-~/.config/afk/state/backups/skills first and rolled back if it fails.
+~/.local/state/afk/backups/skills first and rolled back if it fails.
 `
 
 // skillsEnvFor is where the central skills and the state file live.
 func skillsEnvFor(home string, getenv func(string) string) skills.Env {
 	dir := config.PathsFor(home, getenv).Dir
-	return skills.Env{Central: filepath.Join(dir, "skills"), State: filepath.Join(dir, "state", "skills.json")}
+	return skills.Env{Central: filepath.Join(dir, "skills"), State: filepath.Join(statedir.Dir(home, getenv), "skills.json")}
 }
 
 // skillTargets is every installed CLI with a skills folder, and the

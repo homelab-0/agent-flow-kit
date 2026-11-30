@@ -640,14 +640,14 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 // labelGateway names the gateway a gateway route goes through, and the
 // engine and host behind it, from your config.
 func (st *state) labelGateway(r *router.Route) {
-	if !strings.HasSuffix(r.LaunchClass, "-gateway") || r.LitellmBaseURL == nil {
+	if !strings.HasSuffix(r.LaunchClass, "-gateway") || r.GatewayURL == nil {
 		return
 	}
-	if name, g, ok := st.settings.GatewayFor(*r.LitellmBaseURL); ok {
+	if name, g, ok := st.settings.GatewayFor(*r.GatewayURL); ok {
 		r.GatewayName, r.GatewayKind, r.Engine, r.EngineHost = name, g.Kind, g.Engine, g.Host
 		return
 	}
-	if *r.LitellmBaseURL == st.settings.GatewayURL {
+	if *r.GatewayURL == st.settings.GatewayURL {
 		r.GatewayName = st.settings.GatewayName
 	}
 }
@@ -1045,7 +1045,7 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 			rows = append(rows, row{h, router.Input{OnlyHarnesses: []string{h}, ExcludePools: offPlan}})
 		}
 		var extra []string
-		if d.st.r.Probe != nil && d.st.r.Probe.Harnesses["litellm_gateway"].Online && contains(d.installed, "claude") {
+		if d.st.r.Probe != nil && d.st.r.Probe.Harnesses[router.GatewayKey].Online && contains(d.installed, "claude") {
 			rows = append(rows, row{"gateway", router.Input{OnlyHarnesses: []string{"claude"}, OnlyPool: gatewayPool}})
 			extra = append(extra, "gateway")
 		}

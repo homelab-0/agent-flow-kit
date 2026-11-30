@@ -12,13 +12,13 @@ func TestLabelGateway(t *testing.T) {
 	st := &state{settings: Settings{GatewayURL: u, GatewayName: "default", Gateways: map[string]config.Gateway{
 		"agentgateway": {Kind: "agentgateway", URL: u + "/", Engine: "vllm", Host: "factory"},
 	}}}
-	r := router.Route{LaunchClass: "claude-gateway", LitellmBaseURL: &u}
+	r := router.Route{LaunchClass: "claude-gateway", GatewayURL: &u}
 	st.labelGateway(&r)
 	if r.GatewayName != "agentgateway" || r.GatewayKind != "agentgateway" || r.Engine != "vllm" || r.EngineHost != "factory" {
 		t.Errorf("config gateway: %+v", r)
 	}
 	st.settings.Gateways = nil
-	r = router.Route{LaunchClass: "claude-gateway", LitellmBaseURL: &u}
+	r = router.Route{LaunchClass: "claude-gateway", GatewayURL: &u}
 	st.labelGateway(&r)
 	if r.GatewayName != "default" || r.Engine != "" {
 		t.Errorf("environment gateway: %+v", r)

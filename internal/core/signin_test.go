@@ -108,7 +108,7 @@ func TestAPolledCommandReusesSignInAnswers(t *testing.T) {
 		t.Errorf("codex, an ordinary run: %d calls (want 2)", calls("login status"))
 	}
 	// Nothing of a login is in the file: an answer, a time and the binary.
-	b, err := os.ReadFile(filepath.Join(home, ".config", "afk", "state", "signin.json"))
+	b, err := os.ReadFile(filepath.Join(home, ".local", "state", "afk", "signin.json"))
 	if err != nil || strings.Contains(string(b), "ChatGPT") {
 		t.Errorf("signin.json: %v %s", err, b)
 	}
@@ -139,7 +139,7 @@ func TestNoAnswerAboutASignInIsNotKept(t *testing.T) {
 	if in, known := mk().signedIn(true)(context.Background(), "claude"); in || known || calls() != 1 {
 		t.Fatalf("a CLI that gave no answer: in %v known %v, %d calls", in, known, calls())
 	}
-	if b, err := os.ReadFile(filepath.Join(home, ".config", "afk", "state", "signin.json")); err == nil && strings.Contains(string(b), `"claude"`) {
+	if b, err := os.ReadFile(filepath.Join(home, ".local", "state", "afk", "signin.json")); err == nil && strings.Contains(string(b), `"claude"`) {
 		t.Errorf("kept an answer nobody gave: %s", b)
 	}
 	// The next run, a moment later, asks again.

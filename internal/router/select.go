@@ -133,7 +133,10 @@ type Route struct {
 	EffectiveScore    float64 `json:"effective_score"`
 	CrossFamilyReview *bool   `json:"cross_family_review,omitempty"`
 	RouterSource      string  `json:"router_source"`
-	LitellmBaseURL    *string `json:"litellm_base_url"`
+	GatewayURL        *string `json:"gateway_url"`
+	// LegacyGatewayURL is GatewayURL under its older name, written until
+	// the release after next for readers that still look for it.
+	LegacyGatewayURL *string `json:"litellm_base_url"`
 	// The gateway a gateway route goes through, as config names it, and
 	// the engine and host behind it (labels from config).
 	GatewayName string `json:"gateway_name,omitempty"`
@@ -849,7 +852,7 @@ func (r *Router) Select(in Input) Route {
 			engURL = &u
 		}
 		if c.RequiresGateway {
-			source = "afk-benchmarks+litellm"
+			source = "afk-benchmarks+gateway"
 			if in.GatewayURL != "" {
 				u := in.GatewayURL
 				gwURL = &u
@@ -872,7 +875,7 @@ func (r *Router) Select(in Input) Route {
 			BenchmarkName: bname, BenchmarkScore: baseScore, BenchmarkBasis: basis,
 			BenchmarkLive:     basis == "measured" && bm.Live,
 			BenchmarkSyncedAt: bm.SyncedAt, EffectiveScore: eff, CrossFamilyReview: &cross,
-			RouterSource: source, LitellmBaseURL: gwURL, AuthAlerts: alerts,
+			RouterSource: source, GatewayURL: gwURL, LegacyGatewayURL: gwURL, AuthAlerts: alerts,
 			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
 		}
@@ -930,7 +933,7 @@ func (r *Router) fallback(in Input, tc string, considered int, alerts []any, pro
 		}
 	}
 	for h, s := range probe.Harnesses {
-		if h != "litellm_gateway" && s.Installed && !contains(probeOrder, h) {
+		if h != GatewayKey && h != legacyGatewayKey && s.Installed && !contains(probeOrder, h) {
 			others = append(others, h)
 		}
 	}
@@ -954,7 +957,7 @@ func (r *Router) fallback(in Input, tc string, considered int, alerts []any, pro
 		// No pool figure and no score: nothing was measured or picked.
 		BenchmarkName: "Fallback Default", BenchmarkBasis: "estimate",
 		RouterSource: "fallback-default", NoEligibleCandidate: true, CandidatesConsidered: &considered,
-		InstalledHarnesses: &installed, PoolStates: states, LitellmBaseURL: gw, AuthAlerts: alerts,
+		InstalledHarnesses: &installed, PoolStates: states, GatewayURL: gw, LegacyGatewayURL: gw, AuthAlerts: alerts,
 		Reason: "Fallback route (no eligible candidate matched)",
 	}
 }

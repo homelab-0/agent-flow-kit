@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"net/url"
 	"os"
@@ -57,7 +58,7 @@ into every installed CLI's own MCP config, in that CLI's format.
 AFK only changes entries it wrote. A server you added to a CLI yourself is
 shown as a conflict and left alone, and an edit made in a CLI is never
 overwritten without "restore". Each file is backed up under
-~/.config/afk/state/backups/mcp first, and every file is put back if any
+~/.local/state/afk/backups/mcp first, and every file is put back if any
 write fails. Tokens never pass through AFK: mcp.toml names the variable
 (bearer = "env:NAME"), and each CLI is told to read that variable.
 
@@ -127,7 +128,7 @@ func mcpGateways(s config.Settings) map[string]string {
 
 func mcpEnvFor(home string, getenv func(string) string, s config.Settings) mcp.Env {
 	dir := config.PathsFor(home, getenv).Dir
-	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(dir, "state", "mcp.json"), Gateways: mcpGateways(s)}
+	return mcp.Env{Config: filepath.Join(dir, "mcp.toml"), State: filepath.Join(statedir.Dir(home, getenv), "mcp.json"), Gateways: mcpGateways(s)}
 }
 
 func hostMCP() (mcpDeps, error) {

@@ -37,6 +37,9 @@ import (
 )
 
 func main() {
+	if home, err := os.UserHomeDir(); err == nil {
+		migrateState(home, os.Getenv, os.Stderr)
+	}
 	code := run(os.Args[1:])
 	// A hook still running gets the rest of its time before AFK exits.
 	hooks.Wait(hooks.ExitWait)

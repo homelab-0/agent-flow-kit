@@ -53,7 +53,7 @@ func configDir(env []string) string {
 	return ""
 }
 
-var throughGateway = engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", LitellmBaseURL: "http://gw:4000"}
+var throughGateway = engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "http://gw:4000"}
 
 // A conversation on a gateway route keeps its session in the folder a
 // gateway launch has of its own. A follow-up stays there; a model pinned

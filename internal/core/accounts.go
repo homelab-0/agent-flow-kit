@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,14 +32,14 @@ type accountEntry struct {
 }
 
 // accountsPath is where account reports are kept between runs:
-// AFK_ACCOUNTS_FILE, else ~/.config/afk/state/accounts.json. It holds
+// AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds
 // plan names, model names and usage figures; never a login, also when
 // the figures came from a vendor usage lookup.
 func (c *Core) accountsPath() string {
 	if p := c.getenv("AFK_ACCOUNTS_FILE"); p != "" {
 		return p
 	}
-	return filepath.Join(c.Home, ".config", "afk", "state", "accounts.json")
+	return filepath.Join(statedir.Dir(c.Home, c.getenv), "accounts.json")
 }
 
 // account is how the pool probe asks an installed CLI what this account

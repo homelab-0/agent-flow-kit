@@ -14,6 +14,7 @@ import (
 func mineRecords(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	dir, err := runrec.Dir()
 	if err != nil {

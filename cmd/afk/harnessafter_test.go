@@ -331,7 +331,7 @@ func TestWhereInstallScriptsAreKept(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("AFK_STATE_DIR", "")
-	if o := hostOps(); o.scripts != filepath.Join(home, ".local", "state", "agent-flow-kit", "install") {
+	if o := hostOps(); o.scripts != filepath.Join(home, ".local", "state", "afk", "install") {
 		t.Errorf("scripts: %s", o.scripts)
 	}
 	// A state folder that can't be made doesn't send them elsewhere.

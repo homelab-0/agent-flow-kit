@@ -3,8 +3,10 @@ package router
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -42,7 +44,10 @@ type PlanUsage struct {
 
 // UsagePath is where readings are kept.
 func (e ProbeEnv) UsagePath() string {
-	return e.path("AFK_PLAN_USAGE_FILE", ".config/afk/state/plan-usage.json")
+	if p := e.getenv("AFK_PLAN_USAGE_FILE"); p != "" {
+		return p
+	}
+	return filepath.Join(statedir.Dir(e.Home, e.getenv), "plan-usage.json")
 }
 
 type claudeWindow struct {
