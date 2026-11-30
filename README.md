@@ -208,7 +208,7 @@ The full reference is in the [command line reference](docs/reference/cli.md); ev
 
 ## How routing works
 
-For each installed CLI, AFK considers every model that CLI can run and scores it on. When a CLI lists the models your account has, only those count, here and in every view of the control panel: a model the plan lacks is never offered.
+For each installed CLI, AFK considers every model that CLI can run (when the CLI lists the models your account has, only those; a model the plan lacks is never offered, by routing or anywhere in the control panel) and scores it on:
 
 1. **Fit for the task.** Public benchmark results for that kind of work (coding, review, architecture, and so on).
 2. **Pool headroom.** How much is left in that subscription's window, as each plan's own CLI reported it: Codex's rate limits, the usage Claude Code prints in a one-shot run, and Antigravity's own usage figures. A plan nothing has reported shows `usage unknown` and counts neither for nor against a route; AFK never estimates usage and never sends a prompt to read it. It asks a provider with a CLI's saved login only if you turn that on for that CLI (off by default). A pool that just hit a quota or sign-in error is marked down for a while.
