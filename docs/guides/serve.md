@@ -76,7 +76,7 @@ The API is plain HTTP. On a network you don't control, keep it on a private netw
 | harness | `<cli>/<model>`, or just `<model>` | that model on the key's CLI |
 | harness | `<cli>/default` | the CLI's own default model, when it reports one |
 
-`GET /v1/models` lists what the key can ask for. For a harness key that is the list the CLI itself reported for your account, never a catalog's guess. When a CLI reports a list, a model outside it is refused with 404; when it reports none, the name is passed to the CLI as given.
+`GET /v1/models` lists what the key can ask for. For a harness key that is the list the CLI itself reported for your account, never a catalog's guess. When a CLI reports a list, a model outside it is refused with 404; when it reports none, the name is passed to the CLI as given. Either way a model named for AFK's router or for another CLI (`afk/auto` or `claude/opus` on a codex key) is refused with 404, since it was meant for somewhere else.
 
 `reasoning_effort` (OpenAI) and `output_config.effort` (Anthropic) set the CLI's effort: `low`, `medium` or `high`.
 
@@ -271,7 +271,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 | 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role |
 | 401 | no key, or one that is revoked, rotated or mistyped |
 | 403 | the call needs a CLI's own sign-in and `serve.plan_runs` is off; a key with no folder names a CLI that can't run with its tools off; a harness key makes an embeddings call |
-| 404 | a model the key can't ask for, or one the CLI refused |
+| 404 | a model the key can't ask for (outside its list, or named for another CLI), or one the CLI refused |
 | 413 | the request or its prompt is too large |
 | 429 | a limit of the key, or of the plan behind it |
 | 502 | the CLI ran and failed; the message carries the start of its error |

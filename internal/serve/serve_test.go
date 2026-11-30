@@ -662,3 +662,31 @@ func TestAHarnessKeyDoesNotRunACLIOnAnAPIKey(t *testing.T) {
 		t.Error("grok ran on its API key for a served call")
 	}
 }
+
+// A harness key whose CLI didn't list its models still refuses a model
+// named for the router or another CLI: codex must never be started with
+// -m claude/opus.
+func TestHarnessKeyRefusesAnotherCLIsModel(t *testing.T) {
+	r := newRig(t, true)
+	token := r.key(apikey.New{Name: "cx", Kind: apikey.KindHarness, Harness: "codex", Limits: &apikey.Limits{}, Dir: t.TempDir()})
+	n := r.runCount()
+	for _, model := range []string{"claude/opus", "Claude/opus", "grok/grok-5", "afk/auto", "codex/claude/opus"} {
+		resp, body := r.post("/v1/chat/completions", token, `{"model":"`+model+`","messages":[{"role":"user","content":"hi"}]}`)
+		if resp.StatusCode != 404 {
+			t.Errorf("%s: %d %s", model, resp.StatusCode, body)
+		}
+	}
+	if r.runCount() != n {
+		t.Error("a model meant for another CLI was run on codex")
+	}
+}
+
+// A model the key lists by a name that starts like another CLI's is the
+// key's own, and /v1/models and the call agree on it.
+func TestHarnessKeyKeepsAListedModelThatLooksLikeAnotherCLI(t *testing.T) {
+	r := newRig(t, true)
+	token := r.key(apikey.New{Name: "cx", Kind: apikey.KindHarness, Harness: "codex", Models: []string{"qwen/qwen3-coder"}, Limits: &apikey.Limits{}, Dir: t.TempDir()})
+	if resp, body := r.post("/v1/chat/completions", token, `{"model":"codex/qwen/qwen3-coder","messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 200 {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
