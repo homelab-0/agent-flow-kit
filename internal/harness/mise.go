@@ -249,8 +249,11 @@ func MiseProvider(e Env, bin string) (MiseInfo, bool) {
 		// Which of several downloaded versions the shim would run
 		// depends on config this can't read, so the version stays
 		// unknown.
+		// The folder's name isn't mise's name for the tool either
+		// ("http-kiro-cli" for "http:kiro-cli"), so no update command
+		// is made from it.
 		mi, ok := provider(e.OS, tools, name, "", "", true)
-		mi.Version = ""
+		mi.Version, mi.Tool = "", ""
 		return mi, ok
 	}
 	miseCache.mu.Lock()

@@ -140,6 +140,10 @@ func TestMiseShimFallsBackToInstallsFolder(t *testing.T) {
 	if got := Locate(e, pi); got != filepath.Join(sd, "pi") {
 		t.Errorf("pi: %q", got)
 	}
+	in := Inspect(context.Background(), e, pi, Options{VersionTimeout: time.Second})
+	if !in.Installed || in.Version != "" || len(in.UpdateCommand) != 0 {
+		t.Errorf("fallback guessed: version %q update %v", in.Version, in.UpdateCommand)
+	}
 	cur, _ := Lookup("cursor")
 	if got := Locate(e, cur); got != "" {
 		t.Errorf("cursor: %q", got)
