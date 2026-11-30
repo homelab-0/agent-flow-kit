@@ -10,9 +10,10 @@ import (
 
 // miseApproveOption is the option on a mise npm tool that approves that
 // one package for aube's reputation checks: a new package name, few
-// weekly downloads, or a name like a popular one. The thresholds stay as
-// they are, its dependencies are still checked, and aube's malicious
-// package advisory check still runs.
+// weekly downloads, or a name like a popular one. Those checks look only
+// at the names you add, never at dependencies. The thresholds stay as
+// they are for every other package, and aube's malicious-package
+// advisory check still runs for afk.
 const miseApproveOption = "allow_low_downloads"
 
 // miseApproveCommand is mise use -g for a version with the approval set.
@@ -25,25 +26,27 @@ func miseApproveCommand(version string) []string {
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
 // miseRefusal says whether what mise printed is its npm installer
-// (aube) refusing to add afk and pointing at the approval, and why it
-// refused ("" when mise didn't say).
+// (aube) refusing to add afk itself for a reputation check that the
+// approval covers, and why it refused ("" when it didn't say). The
+// refusal has to name afk, and mise's help has to point at the approval
+// (allow_low_downloads from embedded aube, --allow-low-downloads from an
+// aube CLI): mise also prints the word in warnings of its own, and a
+// refusal for any other reason is passed on as it is.
 func miseRefusal(out []byte) (why string, ok bool) {
 	s := ansiEscape.ReplaceAllString(string(out), "")
-	if !strings.Contains(s, miseApproveOption) {
+	refusal := "refusing to add " + afkPackage + ":"
+	i := strings.LastIndex(s, refusal)
+	if i < 0 || !strings.Contains(s, miseApproveOption) && !strings.Contains(s, "allow-low-downloads") {
 		return "", false
 	}
-	if !strings.Contains(s, "refusing to add") {
-		return "", true
-	}
 	// The reason is the rest of the refusal's line, up to mise's help.
-	line := s[strings.LastIndex(s, "refusing to add"):]
-	if i := strings.IndexAny(line, "\r\n"); i >= 0 {
-		line = line[:i]
+	line := s[i+len(refusal):]
+	if j := strings.IndexAny(line, "\r\n"); j >= 0 {
+		line = line[:j]
 	}
-	if i := strings.Index(line, "help:"); i >= 0 {
-		line = line[:i]
+	if j := strings.Index(line, "help:"); j >= 0 {
+		line = line[:j]
 	}
-	line = strings.TrimPrefix(line, "refusing to add "+afkPackage+":")
 	return strings.TrimSuffix(strings.TrimSpace(line), "."), true
 }
 
@@ -77,9 +80,13 @@ func miseRefused(ctx context.Context, o hops, why, newest string, yes bool, stdo
 	}
 	fmt.Fprintln(stderr, ". Nothing was changed.")
 	fmt.Fprintf(stdout, "To approve %s alone, run:\n  %s\n", afkPackage, shellLine(cmd))
-	fmt.Fprintf(stdout, "That sets %s = true on afk's entry in your global mise config. Your thresholds stay as they are for every other package, and mise still checks afk's dependencies and its malicious-package advisories. Later afk updates keep the approval.\n", miseApproveOption)
-	if yes || !o.isTTY {
+	fmt.Fprintf(stdout, "That sets %s = true on afk's entry in your global mise config. The approval covers afk's own name only: your thresholds stay as they are for every other package, and aube's malicious-package advisory check still runs for afk. Later afk updates keep the approval.\n", miseApproveOption)
+	if !o.isTTY {
 		fmt.Fprintln(stdout, "Run it yourself, or run afk update again in a terminal to be asked.")
+		return 1
+	}
+	if yes {
+		fmt.Fprintln(stdout, "Run it yourself, or run afk update again without -y to be asked.")
 		return 1
 	}
 	if !o.confirm("Approve " + afkPackage + " in mise and install it?") {
@@ -94,20 +101,41 @@ func miseRefused(ctx context.Context, o hops, why, newest string, yes bool, stdo
 	return miseAfter(ctx, o, out, newest, stdout)
 }
 
-// failed reports a package manager command that failed, with the end of
-// what it printed, one line per line: the end is where it says why.
+// failed reports a package manager command that failed, with what it
+// printed, one line per line and without terminal escapes. npm says why
+// at the top (npm error code EACCES) and mise at the bottom, so a long
+// output keeps its first and last lines.
 func failed(stderr io.Writer, cmd []string, out []byte, code int, err error) {
 	fmt.Fprintf(stderr, "afk update: %s failed (exit %d)", shellLine(cmd), code)
 	if err != nil {
 		fmt.Fprintf(stderr, ": %v", err)
 	}
-	said := lastLines([]byte(ansiEscape.ReplaceAllString(string(out), "")), 6, 1024)
-	if said == "" {
+	said := headTail(ansiEscape.ReplaceAllString(string(out), ""), 4, 4)
+	if len(said) == 0 {
 		fmt.Fprintln(stderr, ".")
 		return
 	}
 	fmt.Fprintln(stderr, ". It said:")
-	for _, l := range strings.Split(said, "\n") {
+	for _, l := range said {
 		fmt.Fprintln(stderr, "  "+l)
 	}
+}
+
+// headTail is the lines of s that have something on them: all of them
+// when there are no more than head+tail, else the first head and the
+// last tail with "..." between. Each line is cut at 300 bytes.
+func headTail(s string, head, tail int) []string {
+	var lines []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r\n", "\n"), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			if len(l) > 300 {
+				l = strings.ToValidUTF8(l[:300], "") + "..."
+			}
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) <= head+tail {
+		return lines
+	}
+	return append(append(lines[:head:head], "..."), lines[len(lines)-tail:]...)
 }

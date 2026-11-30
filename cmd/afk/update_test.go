@@ -438,12 +438,19 @@ func TestMiseRefusalReadsWhy(t *testing.T) {
 	if !ok || why != "the package name was first published at 2026-11-27T01:19:37.141Z, within the configured `minimumPackageAge` of 43200 minutes" {
 		t.Errorf("%v %q", ok, why)
 	}
-	if _, ok := miseRefusal([]byte("mise ERROR network unreachable\n")); ok {
-		t.Error("another failure read as a refusal")
+	for name, out := range map[string]string{
+		"another failure":                      "mise ERROR network unreachable\n",
+		"mise's own warning naming the option": "mise WARN install_env is ignored by embedded aube; use allow_low_downloads\nmise ERROR network unreachable\n",
+		"a refusal of another package":         "refusing to add left-pad: only 3 weekly downloads\nhelp: set `allow_low_downloads = true` on `npm:left-pad`\n",
+		"a refusal the approval can't lift":    "refusing to add @homelab0/afk: it has a malicious-package advisory\n",
+	} {
+		if _, ok := miseRefusal([]byte(out)); ok {
+			t.Errorf("%s read as a refusal", name)
+		}
 	}
-	// mise's help alone, worded some other way, still counts.
-	if why, ok := miseRefusal([]byte("set allow_low_downloads = true to approve it")); !ok || why != "" {
-		t.Errorf("help alone: %v %q", ok, why)
+	// An aube CLI names the flag rather than the option.
+	if why, ok := miseRefusal([]byte("refusing to add @homelab0/afk: only 12 weekly downloads (threshold: 1000)\nhelp: pass --allow-low-downloads to approve it\n")); !ok || why != "only 12 weekly downloads (threshold: 1000)" {
+		t.Errorf("aube CLI: %v %q", ok, why)
 	}
 }
 
@@ -483,7 +490,7 @@ func TestUpdateOffersToApproveAfkInMise(t *testing.T) {
 	f = setup(true, true)
 	o.Reset()
 	e.Reset()
-	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), []string{"-y"}, &o, &e); code != 1 || len(installs(f)) != 1 || !strings.Contains(o.String(), shown) || !strings.Contains(o.String(), "Run it yourself") {
+	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), []string{"-y"}, &o, &e); code != 1 || len(installs(f)) != 1 || !strings.Contains(o.String(), shown) || !strings.Contains(o.String(), "without -y") {
 		t.Errorf("-y: %d %q %v", code, o.String(), installs(f))
 	}
 	// Any other mise failure is passed on, a line at a time, without
@@ -494,6 +501,48 @@ func TestUpdateOffersToApproveAfkInMise(t *testing.T) {
 	e.Reset()
 	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), nil, &o, &e); code != 1 || len(installs(f)) != 1 || !strings.Contains(e.String(), "It said:\n  mise ERROR network unreachable\n") || strings.Contains(o.String(), "allow_low_downloads") {
 		t.Errorf("other failure: %d %q %q", code, o.String(), e.String())
+	}
+}
+
+func TestUpdateMiseApprovalDeclinedOrRefusedAgain(t *testing.T) {
+	const miseExe = "/home/me/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk"
+	f := newFake(t, nil)
+	f.answer["npm view"] = npmView("0.5.0")
+	f.answer["mise use"] = func([]string) ([]byte, int) { return []byte(miseAgeRefusal), 1 }
+	// Yes to the update, no to the approval: only the first mise use ran.
+	asked := 0
+	o := f.ops()
+	o.confirm = func(string) bool { asked++; return asked == 1 }
+	var out, errb bytes.Buffer
+	if code := selfUpdate(o, "0.4.0", miseExe, miseExe, t.TempDir(), nil, &out, &errb); code != 1 || asked != 2 || len(installs(f)) != 1 || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Errorf("declined: %d %d %q %v", code, asked, out.String(), installs(f))
+	}
+	// Refused again with the approval: that failure is passed on.
+	f = newFake(t, nil)
+	f.yes = true
+	f.answer["npm view"] = npmView("0.5.0")
+	f.answer["mise use"] = func([]string) ([]byte, int) { return []byte(miseAgeRefusal), 1 }
+	out.Reset()
+	errb.Reset()
+	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), nil, &out, &errb); code != 1 || len(installs(f)) != 2 || !strings.Contains(errb.String(), "[allow_low_downloads=true]@0.5.0' failed (exit 1). It said:") || strings.Contains(out.String(), "Updated to") {
+		t.Errorf("refused again: %d %q %q %v", code, out.String(), errb.String(), installs(f))
+	}
+	// The approval runs from AFK's own folder, like every global mise use.
+	if !globalMise(miseApproveCommand("0.5.0")) {
+		t.Error("the approval would run in the current folder")
+	}
+}
+
+func TestUpdateFailureKeepsNpmsReason(t *testing.T) {
+	eacces := "npm error code EACCES\nnpm error syscall mkdir\nnpm error path /usr/lib/node_modules/@homelab0\nnpm error errno -13\nnpm error Error: EACCES: permission denied, mkdir '/usr/lib/node_modules/@homelab0'\nnpm error\nnpm error The operation was rejected by your operating system.\nnpm error It is likely you do not have the permissions to access this file as the current user\nnpm error\nnpm error If you believe this might be a permissions issue, please double-check the\nnpm error permissions of the file and its containing directories, or try running\nnpm error the command again as root/Administrator.\nnpm error A complete log of this run can be found in: /home/me/.npm/_logs/x.log\n"
+	f := newFake(t, nil)
+	f.yes = true
+	f.answer["npm view"] = npmView("0.5.0")
+	f.answer["npm install"] = func([]string) ([]byte, int) { return []byte(eacces), 243 }
+	var out, errb bytes.Buffer
+	const npmExe = "/usr/lib/node_modules/@homelab0/afk/node_modules/@homelab0/afk-linux-x64/bin/afk"
+	if code := selfUpdate(f.ops(), "0.4.0", npmExe, npmExe, t.TempDir(), nil, &out, &errb); code != 1 || !strings.Contains(errb.String(), "  npm error code EACCES\n") || !strings.Contains(errb.String(), "  ...\n") || !strings.Contains(errb.String(), "A complete log") {
+		t.Errorf("npm EACCES: %d %q", code, errb.String())
 	}
 }
 
