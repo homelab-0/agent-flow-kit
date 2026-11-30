@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.8.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.7.0...v0.8.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **mcp:** bearer = "op://..." in mcp.toml is no longer supported. Export the token, use bearer = "env:NAME" and run afk mcp sync.
+
+### Features
+
+* /second, a read-only review from another vendor ([#246](https://github.com/homelab-0/agent-flow-kit/issues/246)) ([0114437](https://github.com/homelab-0/agent-flow-kit/commit/01144376c0363b06cc82c993ef8e6f37347eb4e0))
+* afk acp, AFK as an agent for editors that speak ACP ([#252](https://github.com/homelab-0/agent-flow-kit/issues/252)) ([382ad4c](https://github.com/homelab-0/agent-flow-kit/commit/382ad4c7a587eb468fc9878318459e809991a0e0))
+* afk mcp serve, AFK as an MCP server for the CLI you are in ([#251](https://github.com/homelab-0/agent-flow-kit/issues/251)) ([219bec9](https://github.com/homelab-0/agent-flow-kit/commit/219bec9f21d4237345cd1dd1411a9cf872ac75e5))
+* afk race, the same task on two vendors at once ([#243](https://github.com/homelab-0/agent-flow-kit/issues/243)) ([2fc9f70](https://github.com/homelab-0/agent-flow-kit/commit/2fc9f708d20211913e6f0786d81434f70620bf43))
+* afk report, a month on your plans ([#248](https://github.com/homelab-0/agent-flow-kit/issues/248)) ([46f1910](https://github.com/homelab-0/agent-flow-kit/commit/46f191040334320efd12a3768cf901948eaebbcc))
+* **bg:** afk queue and per-plan limits on unattended runs ([#256](https://github.com/homelab-0/agent-flow-kit/issues/256)) ([87be844](https://github.com/homelab-0/agent-flow-kit/commit/87be844882afc61095326fd57ca7321ff4fe3b00))
+* **bg:** background runs with afk bg ([#254](https://github.com/homelab-0/agent-flow-kit/issues/254)) ([94c1568](https://github.com/homelab-0/agent-flow-kit/commit/94c15681d8bb7e4664f04488796be9b91011a187))
+* hooks, your own commands on AFK's events ([#249](https://github.com/homelab-0/agent-flow-kit/issues/249)) ([243e565](https://github.com/homelab-0/agent-flow-kit/commit/243e5650cc1e6607b604fb181e0f0663fac40e54))
+* packs, someone else's route rules and leaderboards from git ([#250](https://github.com/homelab-0/agent-flow-kit/issues/250)) ([4ece1a5](https://github.com/homelab-0/agent-flow-kit/commit/4ece1a53034e40a34bba8fa43297b2e65670b1bb))
+* **serve:** tool calling through afk serve ([#253](https://github.com/homelab-0/agent-flow-kit/issues/253)) ([0e704c1](https://github.com/homelab-0/agent-flow-kit/commit/0e704c12630afae4e714d05d5b640287c446124c))
+* your own leaderboard (afk bench mine) ([#247](https://github.com/homelab-0/agent-flow-kit/issues/247)) ([5195ef3](https://github.com/homelab-0/agent-flow-kit/commit/5195ef317526a07dec50fe2402d116081f4bcbd7))
+
+
+### Fixes
+
+* **cli:** a mistyped pack add or hooks add is an error, never a prompt ([#259](https://github.com/homelab-0/agent-flow-kit/issues/259)) ([a166421](https://github.com/homelab-0/agent-flow-kit/commit/a1664219e253c456be06c081dfbb0d148846d7aa))
+* **codex:** MCP tool calls work in ask and auto; long steps wrap ([#244](https://github.com/homelab-0/agent-flow-kit/issues/244)) ([c4cc8a5](https://github.com/homelab-0/agent-flow-kit/commit/c4cc8a5cd0acba56a7b5e77be62e75b8b2ba7de7))
+* **harness:** count a mise shim only when mise downloaded its tool ([#261](https://github.com/homelab-0/agent-flow-kit/issues/261)) ([aed7697](https://github.com/homelab-0/agent-flow-kit/commit/aed7697829fe165919fb84762e6ac9a391599621))
+* **mcp:** remove the 1Password MCP bridge ([#255](https://github.com/homelab-0/agent-flow-kit/issues/255)) ([ac0e837](https://github.com/homelab-0/agent-flow-kit/commit/ac0e83711bdb325df9f145c395cc1e7a465ce9cc))
+* **permissions:** a repo's stricter permissions.default caps afk race and afk bg's default mode ([#263](https://github.com/homelab-0/agent-flow-kit/issues/263)) ([f745f86](https://github.com/homelab-0/agent-flow-kit/commit/f745f86b03d91c490e8729ca8cb5b6872ed05a0f))
+* **serve:** a harness key refuses a model named for another CLI ([#258](https://github.com/homelab-0/agent-flow-kit/issues/258)) ([5bb025d](https://github.com/homelab-0/agent-flow-kit/commit/5bb025dcdb13671c7916e30e2bfc958d59d90c16))
+* show only models and plans this machine can use ([#257](https://github.com/homelab-0/agent-flow-kit/issues/257)) ([8903eec](https://github.com/homelab-0/agent-flow-kit/commit/8903eece46f0585271fa925cc0baf7d59570443a))
+* **tui:** tab never closes afk status; clearer server address note; isolate pending packs in tests ([#260](https://github.com/homelab-0/agent-flow-kit/issues/260)) ([107118f](https://github.com/homelab-0/agent-flow-kit/commit/107118fe05712d111699eb4cfbf1fe6ae827391f))
+* **worktree:** a CLI with no edits mode runs in auto inside a race or bg run's own worktree ([#262](https://github.com/homelab-0/agent-flow-kit/issues/262)) ([7d8d20c](https://github.com/homelab-0/agent-flow-kit/commit/7d8d20c161ac9985737018cf020de621c5b46eb7))
+
 ## [0.7.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.6.0...v0.7.0) (2026-11-29)
 
 
