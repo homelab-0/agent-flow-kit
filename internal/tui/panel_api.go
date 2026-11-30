@@ -404,7 +404,7 @@ func (p *Panel) apiLines(w int) ([]line, line) {
 		}
 		out = append(out, fitLine(l, w))
 		if s.Listen != "" && s.Listen != s.Addr {
-			out = append(out, fitLine(line{sg(t.Warn, "           The setting is now "+s.Listen+". Stop and start the server to move it there.")}, w))
+			out = append(out, fitLine(line{sg(t.Warn, "           Not the setting's "+s.Listen+" (started with --listen, or the setting changed since). A start without --listen uses "+s.Listen+".")}, w))
 		}
 	} else {
 		out = append(out, fitLine(line{sg(t.Dim, " Server    "), sg(t.Dim, "○ stopped"), sg(t.Dim, "  nothing can call AFK until it runs · will listen on "), sg(t.Plain, s.Listen)}, w))
