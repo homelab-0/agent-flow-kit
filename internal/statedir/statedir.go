@@ -102,9 +102,11 @@ type Moved struct {
 	// Kept are old files left beside the new ones under a new name,
 	// because the state folder already had a different file by that name.
 	Kept []string
-	// Postponed says the folder was left for a later start: something
-	// wrote to it moments ago (an older afk still running).
+	// Postponed says some of it was left for a later start: those files
+	// were written moments ago (an older afk may still be using them).
 	Postponed bool
+	// cutoff is when a file must have last changed by to be moved now.
+	cutoff time.Time
 	// Err is why some of it couldn't be moved; what could stays moved and
 	// the rest stays where it was, so nothing is lost.
 	Err error
@@ -131,8 +133,8 @@ const (
 // that name, the old one is kept beside it as <name>.old (or .old-2, ...),
 // and an old file identical to the one there (or to a kept copy) is
 // dropped. Folders in both are merged. An old folder left empty is
-// removed. One that was written to in the last two minutes is left for a
-// later start. It does nothing when no old folder exists, so it is cheap
+// removed. A file written to in the last two minutes is left for a later
+// start, and so is the folder holding it. It does nothing when no old folder exists, so it is cheap
 // to call on every start.
 func Migrate(home string, getenv func(string) string) []Moved {
 	return migrate(home, getenv, time.Now())
@@ -162,17 +164,12 @@ func migrate(home string, getenv func(string) string, now time.Time) []Moved {
 	defer unlock()
 	var out []Moved
 	for _, o := range olds {
-		m := Moved{From: o}
-		if writtenSince(o, now.Add(-busy)) {
-			m.Postponed = true
-			out = append(out, m)
-			continue
-		}
+		m := Moved{From: o, cutoff: now.Add(-busy)}
 		m.Err = merge(o, dst, true, &m)
 		if m.Err == nil {
 			removeIfEmpty(o)
 		}
-		if m.Entries > 0 || m.Err != nil || len(m.Kept) > 0 {
+		if m.Entries > 0 || m.Err != nil || len(m.Kept) > 0 || m.Postponed {
 			out = append(out, m)
 		}
 	}
@@ -329,6 +326,12 @@ func move(src, dst string, m *Moved) error {
 	if si.IsDir() {
 		return moveDir(src, dst, si, m)
 	}
+	if si.ModTime().After(m.cutoff) {
+		// Written moments ago: perhaps by an older afk still running. It
+		// moves on a later start.
+		m.Postponed = true
+		return nil
+	}
 	for tries := 0; tries < 3; tries++ {
 		di, err := os.Lstat(dst)
 		if err == nil {
@@ -371,7 +374,9 @@ func moveDir(src, dst string, si fs.FileInfo, m *Moved) error {
 	di, err := os.Lstat(dst)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		if os.Rename(src, dst) == nil {
+		// A folder with nothing written in it lately moves whole; one in
+		// use is merged file by file, so what is in use stays behind.
+		if !writtenSince(src, m.cutoff) && os.Rename(src, dst) == nil {
 			m.Entries++
 			return nil
 		}
@@ -392,7 +397,7 @@ func moveDir(src, dst string, si fs.FileInfo, m *Moved) error {
 	if err := merge(src, dst, false, m); err != nil {
 		return err
 	}
-	_ = os.Remove(src)
+	_ = os.Remove(src) // only once empty
 	return nil
 }
 

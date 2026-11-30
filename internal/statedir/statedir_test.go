@@ -254,3 +254,37 @@ func TestMigrateLeavesTheInstallReceipt(t *testing.T) {
 		t.Fatalf("a receipt in the state folder: %v", err)
 	}
 }
+
+// Only what was written moments ago waits: the rest of the folder,
+// such as AFK's record of the MCP servers it manages, moves now.
+func TestMigrateMovesWhatIsSettled(t *testing.T) {
+	home := t.TempDir()
+	old := filepath.Join(home, ".config", "afk", "state")
+	dst := filepath.Join(home, ".local", "state", "afk")
+	settledFile := filepath.Join(old, "mcp.json")
+	write(t, settledFile, "mcp")
+	settled := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(settledFile, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(old, "runs", "r-new.json")
+	write(t, fresh, "run")
+	m := Migrate(home, nil)
+	if len(m) != 1 || !m[0].Postponed || m[0].Entries != 1 {
+		t.Fatalf("moved %+v", m)
+	}
+	if read(t, filepath.Join(dst, "mcp.json")) != "mcp" {
+		t.Fatal("the settled file did not move")
+	}
+	if read(t, fresh) != "run" {
+		t.Fatal("the fresh file moved")
+	}
+	// Later, the rest follows and the old folder goes.
+	migrate(home, nil, later())
+	if read(t, filepath.Join(dst, "runs", "r-new.json")) != "run" {
+		t.Fatal("the run did not follow")
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("old folder still there: %v", err)
+	}
+}
