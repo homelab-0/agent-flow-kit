@@ -185,8 +185,20 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if err != nil {
 		return oneshot.Result{}, err
 	}
+	// A hook hears the mode a run ran in once it started (a CLI that
+	// can't run the mode asked for runs another, and says so), and the
+	// mode asked for before then.
+	ranMode := ""
 	fire := func(e hooks.Event) {
-		e.Where, e.Mode = req.Where, d.mode
+		switch {
+		case e.Mode != "":
+			ranMode = e.Mode
+		case ranMode != "":
+			e.Mode = ranMode
+		default:
+			e.Mode = d.mode
+		}
+		e.Where = req.Where
 		if e.Pool == "" && e.CLI != "" {
 			// A pinned route (a follow-up's, say) keeps its pool empty.
 			e.Pool = d.st.r.PoolFor(e.CLI, e.Model)
@@ -476,6 +488,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	if req.hooks != nil {
 		e := RouteEvent("run.start", r)
 		e.Text = routeText(r) + " started"
+		e.Mode = plan.Mode
 		req.hooks(e)
 	}
 	var stdout, stderr []byte

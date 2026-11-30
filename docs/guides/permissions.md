@@ -32,13 +32,13 @@ One-shot runs (`-p`, and every turn run inside AFK's own screen) use the same ta
 
 ### `edits` in a run's own worktree
 
-Codex has no `edits` mode, so `edits` normally runs as the stricter `ask`, a read-only sandbox in which Codex can change nothing. That would make an edit task pointless in `afk race`, `afk bg` and `afk queue`, whose runs each work in a [worktree](worktrees.md) of their own. There, a CLI with no `edits` mode steps up to `auto` instead, because whatever it writes stays on the run's `afk/<run>` branch until you apply or keep it. AFK says so on the line printed when the run starts:
+Codex has no `edits` mode, so `edits` normally runs as the stricter `ask`, a read-only sandbox in which Codex can change nothing. That would make an edit task pointless in `afk race`, `afk bg` and `afk queue`, whose runs each work in a [worktree](worktrees.md) of their own. There, a CLI with no `edits` mode steps up to `auto` instead, because whatever it writes stays on the run's `afk/<run>` branch until you apply or keep it. AFK says so when the run starts (in a race, among the side's lines; for `afk bg` and `afk queue`, in the supervisor's log, `supervisor.log` in the `bg` folder of AFK's state folder), and [hooks](hooks.md) get `auto` as the run's mode:
 
 ```
 afk: codex: no edits mode, so it runs in auto inside this run's own worktree (MCP tool calls go to Codex's own reviewer, not you)
 ```
 
-The step up is only ever to `auto`, never to `yolo`, and only from `edits`: a run you start in `read-only` or `ask` stays there. A CLI with no `auto` either (OpenCode) still runs the stricter mode. Everywhere else, including a one-shot run in your own working copy and a served call, `edits` still falls back to a stricter mode. A worktree keeps changes apart but is not a sandbox; Codex's `workspace-write` sandbox is what keeps its commands to the worktree.
+The step up is only ever to `auto`, never to `yolo`, and only from `edits`: a run you start in `read-only` or `ask` stays there. A repository whose own `permissions.default` (in `.afk/config.json`) is stricter than `auto` turns the step up off, since a project may only make runs stricter. A CLI with no `auto` either (OpenCode) still runs the stricter mode. Everywhere else, including a one-shot run in your own working copy and a served call, `edits` still falls back to a stricter mode. A worktree keeps changes apart but is not a sandbox; Codex's `workspace-write` sandbox is what keeps its commands to the worktree.
 
 ## MCP tool calls in Codex
 

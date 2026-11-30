@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -43,5 +45,17 @@ func TestEditsStepsUpToAutoOnlyInTheRunsOwnWorktree(t *testing.T) {
 	}
 	if p, err := c.LaunchPlan(ctx, codex, "print", "read-only", nil, "x"); err != nil || p.Mode != "read-only" {
 		t.Fatalf("read-only: %+v %v", p, err)
+	}
+
+	// A repository whose permissions.default is stricter than auto keeps
+	// the step up from passing it: codex falls back as anywhere else.
+	if err := os.MkdirAll(filepath.Join(c.Cwd, ".afk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Cwd, ".afk", "config.json"), []byte(`{"permissions":{"default":"edits"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := c.LaunchPlan(ctx, codex, "print", "edits", nil, "x"); err != nil || p.Mode != "ask" || strings.Contains(p.ModeNote, "worktree") {
+		t.Fatalf("under the project's edits: %+v %v", p, err)
 	}
 }

@@ -137,7 +137,7 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		}
 	}
 	stepNote := ""
-	if c.OwnWorktree && perm == "edits" {
+	if c.OwnWorktree && perm == "edits" && c.repoAllows("auto") {
 		if up, ok := man.EditsStepUp(mode == "print"); ok {
 			perm, stepNote = up, h+": no edits mode, so it runs in "+up+" inside this run's own worktree"
 		}
@@ -603,3 +603,15 @@ func versionIs(text, want string) bool {
 }
 
 func isVersionChar(b byte) bool { return b == '.' || (b >= '0' && b <= '9') }
+
+// repoAllows reports whether the repository's own permissions.default
+// lets a run go as far as mode: a project may only make runs stricter,
+// so a step up never passes it. Settings that can't be read allow
+// nothing.
+func (c *Core) repoAllows(mode string) bool {
+	s, err := c.LoadSettings(c.cwd())
+	if err != nil {
+		return false
+	}
+	return s.RepoMode == "" || harness.ModeRank(s.RepoMode) < 0 || harness.ModeRank(s.RepoMode) >= harness.ModeRank(mode)
+}
