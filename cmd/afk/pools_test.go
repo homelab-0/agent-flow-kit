@@ -280,3 +280,26 @@ func TestNoDesktopNotifierIsSaidOnce(t *testing.T) {
 		t.Errorf("said again: %q", errb.String())
 	}
 }
+
+// A plan whose CLI the probe found missing is not listed as available.
+func TestPoolsTextSaysAPlansCLIIsNotInstalled(t *testing.T) {
+	p := &router.Probe{
+		Harnesses: map[string]router.HarnessState{"grok": {Installed: false}, "claude": {Installed: true}},
+		Pools: map[string]router.Pool{
+			"xai-grok":      {State: "available", QuotaSource: router.SourceUnknown},
+			"anthropic-max": {State: "available", QuotaSource: router.SourceUnknown},
+		},
+	}
+	out := poolsText(p, time.Now(), time.UTC, true)
+	if !strings.Contains(out, "grok isn't installed") || strings.Contains(out, "xai-grok          available") {
+		t.Errorf("grok's plan should say its CLI isn't installed:\n%s", out)
+	}
+	if !strings.Contains(out, "anthropic-max     available") {
+		t.Errorf("claude's plan should still be listed:\n%s", out)
+	}
+	// Signed in from another installed CLI, the plan is still a route.
+	p.Bindings = map[string][]string{"xai-grok": {"claude"}}
+	if out := poolsText(p, time.Now(), time.UTC, true); strings.Contains(out, "isn't installed") {
+		t.Errorf("a plan an installed CLI is signed in to is reachable:\n%s", out)
+	}
+}

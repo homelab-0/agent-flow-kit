@@ -13,6 +13,8 @@ A pool is one source of model usage: a plan login, a free tier, or a gateway. AF
 
 AFK doesn't know which tier of a plan you pay for, and doesn't guess. The Usage tab names a plan in general ("Claude plan", "Grok plan") and adds the tier only when the CLI itself reported it, as Codex does ("ChatGPT plan · pro").
 
+`afk pools` lists every pool AFK knows. A plan whose CLI isn't installed, and that no installed CLI is signed in to, shows `-` and says so (`xai-grok  -  grok isn't installed`) instead of a state, since nothing on this machine can use it. `afk pools --json` keeps the full probe.
+
 A reported figure is as old as the last time the CLI reported it. When that is more than 15 minutes ago AFK says so beside it (`read 3h ago` on the route card, a line under the plan on the Usage tab, and in `afk pools`), so an old reading is not taken for the plan's state right now.
 
 ## How usage is measured
