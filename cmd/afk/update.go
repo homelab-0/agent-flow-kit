@@ -230,11 +230,10 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	}
 	out, code, err := o.run(ctx, cmd)
 	if err != nil || code != 0 {
-		said := strings.TrimSpace(firstLines(out, 6))
-		if err != nil {
-			said = strings.TrimSpace(said + " " + err.Error())
+		if why, ok := miseRefusal(out); method == "mise" && err == nil && ok {
+			return miseRefused(ctx, o, why, newest, yes, stdout, stderr)
 		}
-		fmt.Fprintf(stderr, "afk update: %s failed (exit %d): %s\n", strings.Join(cmd, " "), code, said)
+		failed(stderr, cmd, out, code, err)
 		return 1
 	}
 	if !pinsVersion(method) {

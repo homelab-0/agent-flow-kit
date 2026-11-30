@@ -79,15 +79,6 @@ func TestAfkUpdate(t *testing.T) {
 		code := selfUpdate(f.ops(), have, exe, exe, f.home, argv, &out, &errb)
 		return f, code, out.String(), errb.String()
 	}
-	installs := func(f *fakeOps) []string {
-		var got []string
-		for _, r := range f.ran {
-			if len(r) > 1 && r[1] != "view" {
-				got = append(got, strings.Join(r, " "))
-			}
-		}
-		return got
-	}
 	// Already the newest: nothing is run.
 	if f, code, out, _ := run("0.5.0", npmExe, true); code != 0 || !strings.Contains(out, "is the newest") || len(installs(f)) != 0 {
 		t.Errorf("newest: %d %q %v", code, out, f.ran)
@@ -431,4 +422,94 @@ func TestMiseVersionSkipsWarnings(t *testing.T) {
 			t.Errorf("globalMise(%q) = %v", argv, got)
 		}
 	}
+}
+
+// miseAgeRefusal is what mise 2026.11 prints when its npm installer
+// turns afk away as a package name too new for minimumPackageAge.
+const miseAgeRefusal = "mise by @jdx – installing 1 tool\n" +
+	"mise \x1b[31m×\x1b[0m npm:@homelab0/afk@0.5.0 395ms · failed: aube install failed: refusing to add @homelab0/afk: the package name was first published at 2026-11-27T01:19:37.141Z, within the configured `minimumPackageAge` of 43200 minutes\n" +
+	"mise 1/1 · installed 0 tools · 1 failed in 396ms\n" +
+	"mise ERROR Failed to install npm:@homelab0/afk@0.5.0: aube install failed: refusing to add @homelab0/afk: the package name was first published at 2026-11-27T01:19:37.141Z, within the configured `minimumPackageAge` of 43200 minutes\n" +
+	"  help: after verifying the package, set `allow_low_downloads = true` on `npm:@homelab0/afk` to approve it\n" +
+	"mise ERROR Version: 2026.11.13 linux-x64 (2026-11-23)\n"
+
+func TestMiseRefusalReadsWhy(t *testing.T) {
+	why, ok := miseRefusal([]byte(miseAgeRefusal))
+	if !ok || why != "the package name was first published at 2026-11-27T01:19:37.141Z, within the configured `minimumPackageAge` of 43200 minutes" {
+		t.Errorf("%v %q", ok, why)
+	}
+	if _, ok := miseRefusal([]byte("mise ERROR network unreachable\n")); ok {
+		t.Error("another failure read as a refusal")
+	}
+	// mise's help alone, worded some other way, still counts.
+	if why, ok := miseRefusal([]byte("set allow_low_downloads = true to approve it")); !ok || why != "" {
+		t.Errorf("help alone: %v %q", ok, why)
+	}
+}
+
+func TestUpdateOffersToApproveAfkInMise(t *testing.T) {
+	const miseExe = "/home/me/.local/share/mise/installs/npm-homelab0-afk/0.4.0/lib/node_modules/@homelab0/afk-linux-x64/bin/afk"
+	setup := func(yes, tty bool) *fakeOps {
+		f := newFake(t, nil)
+		f.yes, f.tty = yes, tty
+		f.answer["npm view"] = npmView("0.5.0")
+		f.answer["mise use"] = func(a []string) ([]byte, int) {
+			if strings.Contains(a[3], "[allow_low_downloads=true]") {
+				return nil, 0
+			}
+			return []byte(miseAgeRefusal), 1
+		}
+		f.answer["mise current"] = func([]string) ([]byte, int) { return []byte("0.5.0\n"), 0 }
+		return f
+	}
+	approve := "mise use -g npm:@homelab0/afk[allow_low_downloads=true]@0.5.0"
+	shown := "mise use -g 'npm:@homelab0/afk[allow_low_downloads=true]@0.5.0'"
+
+	// A yes in a terminal approves afk alone and installs it.
+	f := setup(true, true)
+	var o, e bytes.Buffer
+	code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), nil, &o, &e)
+	got := installs(f)
+	if code != 0 || len(got) != 3 || got[1] != approve || got[2] != "mise current npm:@homelab0/afk" || !strings.Contains(o.String(), "Updated to afk 0.5.0") {
+		t.Errorf("approve: %d %q %q %v", code, o.String(), e.String(), got)
+	}
+	if !strings.Contains(e.String(), "mise refused to install @homelab0/afk 0.5.0") || !strings.Contains(e.String(), "minimumPackageAge") || strings.Contains(e.String(), "\x1b") || strings.Contains(e.String(), "mise ERROR") {
+		t.Errorf("explanation: %q", e.String())
+	}
+	if !strings.Contains(o.String(), shown) || !strings.Contains(o.String(), "every other package") {
+		t.Errorf("command to copy: %q", o.String())
+	}
+	// -y answers the update, not the approval: it shows the command.
+	f = setup(true, true)
+	o.Reset()
+	e.Reset()
+	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), []string{"-y"}, &o, &e); code != 1 || len(installs(f)) != 1 || !strings.Contains(o.String(), shown) || !strings.Contains(o.String(), "Run it yourself") {
+		t.Errorf("-y: %d %q %v", code, o.String(), installs(f))
+	}
+	// Any other mise failure is passed on, a line at a time, without
+	// offering the approval.
+	f = setup(true, true)
+	f.answer["mise use"] = func([]string) ([]byte, int) { return []byte("mise ERROR network unreachable\n"), 1 }
+	o.Reset()
+	e.Reset()
+	if code := selfUpdate(f.ops(), "0.4.0", miseExe, miseExe, t.TempDir(), nil, &o, &e); code != 1 || len(installs(f)) != 1 || !strings.Contains(e.String(), "It said:\n  mise ERROR network unreachable\n") || strings.Contains(o.String(), "allow_low_downloads") {
+		t.Errorf("other failure: %d %q %q", code, o.String(), e.String())
+	}
+}
+
+func TestShellLineQuotesBrackets(t *testing.T) {
+	if got := shellLine([]string{"mise", "use", "-g", "npm:@x/y[a=true]@1", "it's"}); got != `mise use -g 'npm:@x/y[a=true]@1' 'it'\''s'` {
+		t.Error(got)
+	}
+}
+
+// installs is what an update ran, apart from npm view.
+func installs(f *fakeOps) []string {
+	var got []string
+	for _, r := range f.ran {
+		if len(r) > 1 && r[1] != "view" {
+			got = append(got, strings.Join(r, " "))
+		}
+	}
+	return got
 }
