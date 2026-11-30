@@ -25,7 +25,7 @@ func bgCore(newCore func() *core.Core, j bg.Job) *core.Core {
 }
 
 func bgFlags(j bg.Job) engine.RouteFlags {
-	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
+	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, PermIsDefault: bgModeIsDefault(j), Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
 }
 
 // admitBG checks a queued job against limits.plan before it starts. The
@@ -115,3 +115,8 @@ func sortedPools(m map[string]string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// bgModeIsDefault says the job's mode is afk bg's default, not one given
+// with --mode. A job queued by an older afk has no mode_given; afk bg's
+// default was always edits, so any other mode there was given.
+func bgModeIsDefault(j bg.Job) bool { return !j.ModeGiven && j.Mode == "edits" }

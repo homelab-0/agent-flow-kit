@@ -188,6 +188,9 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	if err != nil {
 		return oneshot.Result{}, err
 	}
+	if req.Flags.PermIsDefault && d.modeSource == "project" && note != nil {
+		note("afk: this repository's permissions.default is " + d.mode + ", so the run is in " + d.mode + ", not " + req.Flags.Perm + " (--mode sets it)")
+	}
 	// A hook hears the mode a run ran in once it started (a CLI that
 	// can't run the mode asked for runs another, and says so), and the
 	// mode asked for before then.

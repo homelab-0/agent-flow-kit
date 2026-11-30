@@ -19,10 +19,10 @@ import (
 
 func TestParseBG(t *testing.T) {
 	j, err := parseBG([]string{"--mode", "auto", "--harness=codex", "--model", "gpt-5", "--effort", "high", "fix", "the", "--", "--flaky", "test"}, false)
-	if err != nil || j.Mode != "auto" || j.Harness != "codex" || j.Model != "gpt-5" || j.Effort != "high" || j.Prompt != "fix the --flaky test" {
+	if err != nil || j.Mode != "auto" || !j.ModeGiven || j.Harness != "codex" || j.Model != "gpt-5" || j.Effort != "high" || j.Prompt != "fix the --flaky test" {
 		t.Errorf("%+v %v", j, err)
 	}
-	if j, _ := parseBG([]string{"hi"}, false); j.Mode != "edits" {
+	if j, _ := parseBG([]string{"hi"}, false); j.Mode != "edits" || j.ModeGiven || !bgFlags(j).PermIsDefault {
 		t.Errorf("default mode %q", j.Mode)
 	}
 	for _, bad := range [][]string{{"--mode", "wild", "x"}, {"--model", "m", "x"}, {"--effort", "max", "x"}, {"--nope", "x"}, {"--task"}} {
@@ -227,5 +227,13 @@ func TestBGCoreRunsInItsOwnWorktree(t *testing.T) {
 	c := bgCore(func() *core.Core { return &core.Core{} }, bg.Job{Dir: t.TempDir(), Repo: t.TempDir()})
 	if !c.OwnWorktree || !c.NoTerminal {
 		t.Fatalf("bgCore: OwnWorktree=%v NoTerminal=%v", c.OwnWorktree, c.NoTerminal)
+	}
+}
+
+// A job an older afk queued has no mode_given. Its edits was afk bg's
+// default; any other mode was given with --mode and stays as given.
+func TestAnOlderJobsModeIsADefaultOnlyWhenEdits(t *testing.T) {
+	if !bgModeIsDefault(bg.Job{Mode: "edits"}) || bgModeIsDefault(bg.Job{Mode: "auto"}) || bgModeIsDefault(bg.Job{Mode: "edits", ModeGiven: true}) {
+		t.Fatal("bgModeIsDefault")
 	}
 }

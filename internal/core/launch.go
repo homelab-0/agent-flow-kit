@@ -612,14 +612,39 @@ func isVersionChar(b byte) bool { return b == '.' || (b >= '0' && b <= '9') }
 func (c *Core) repoAllows(mode string) bool {
 	c.repoCapOnce.Do(func() {
 		s, err := c.LoadSettings(c.cwd())
-		switch {
-		case err != nil:
+		if err != nil {
 			c.repoCap = "read-only"
-		case s.RepoMode != "" && harness.ModeRank(s.RepoMode) < 0:
-			c.repoCap = "read-only"
-		default:
-			c.repoCap = s.RepoMode
+			return
 		}
+		c.repoCap = c.repoMode(s)
 	})
 	return c.repoCap == "" || harness.ModeRank(c.repoCap) >= harness.ModeRank(mode)
+}
+
+// repoMode is the strictest permissions.default of the repository a run
+// is in, s being the settings for its folder. A run in AFK's worktree of
+// a checkout (TrustDir) also takes the checkout's: the worktree is made
+// from the last commit, so a .afk/config.json not committed yet is only
+// there. "" is none; "read-only" when the checkout's can't be read or a
+// mode isn't one.
+func (c *Core) repoMode(s Settings) string {
+	modes := []string{s.RepoMode}
+	if c.TrustDir != "" && filepath.Clean(c.TrustDir) != filepath.Clean(c.cwd()) {
+		t, err := c.LoadSettings(c.TrustDir)
+		if err != nil {
+			return "read-only"
+		}
+		modes = append(modes, t.RepoMode)
+	}
+	out := ""
+	for _, m := range modes {
+		switch {
+		case m == "":
+		case harness.ModeRank(m) < 0:
+			return "read-only"
+		case out == "" || harness.ModeRank(m) < harness.ModeRank(out):
+			out = m
+		}
+	}
+	return out
 }

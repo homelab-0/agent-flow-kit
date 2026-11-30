@@ -280,8 +280,11 @@ func TestMakerOf(t *testing.T) {
 
 func TestParseRace(t *testing.T) {
 	o, err := parseRace([]string{"--check", "go test ./...", "--harness=claude", "--harness", "codex", "--keep", "a", "fix", "the", "bug"})
-	if err != nil || o.Prompt != "fix the bug" || o.Check != "go test ./..." || len(o.Harnesses) != 2 || o.Keep != "a" || o.Mode != "edits" {
+	if err != nil || o.Prompt != "fix the bug" || o.Check != "go test ./..." || len(o.Harnesses) != 2 || o.Keep != "a" || o.Mode != "edits" || o.ModeGiven {
 		t.Fatalf("%+v %v", o, err)
+	}
+	if o, _ := parseRace([]string{"--mode", "auto", "x"}); o.Mode != "auto" || !o.ModeGiven {
+		t.Fatalf("--mode: %+v", o)
 	}
 	o, err = parseRace([]string{"--", "--weird prompt"})
 	if err != nil || o.Prompt != "--weird prompt" {

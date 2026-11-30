@@ -164,3 +164,64 @@ func TestOldDiscoveredModelsAreIgnored(t *testing.T) {
 		t.Fatalf("an old file: %v %q", c.discovered(), c.DiscoveredWarning())
 	}
 }
+
+// afk race and afk bg run in edits unless told otherwise. That default
+// is not a mode the person gave, so the repository's permissions.default
+// still tightens it; a --mode they did give is kept as for any run.
+func TestTheProjectTightensACommandsDefaultMode(t *testing.T) {
+	c, _ := testCore(t)
+	file := filepath.Join(c.Cwd, ".afk", "config.json")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(`{"permissions":{"default":"read-only"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits", PermIsDefault: true}, "fix it")
+	if err != nil || ex.Mode != "read-only" || ex.ModeSource != "project" {
+		t.Fatalf("default under the project's read-only: %+v %v", ex, err)
+	}
+	if ex, _ := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits"}, "fix it"); ex.Mode != "edits" || ex.ModeSource != "flag" {
+		t.Fatalf("--mode edits: %+v", ex)
+	}
+	if err := os.WriteFile(file, []byte(`{"permissions":{"default":"auto"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ex, _ := c.Explain(context.Background(), engine.RouteFlags{Perm: "edits", PermIsDefault: true}, "fix it"); ex.Mode != "edits" || ex.ModeSource != "default" {
+		t.Fatalf("a looser project mode leaves the default: %+v", ex)
+	}
+}
+
+// A race side or background run works in a worktree made from the last
+// commit. A .afk/config.json not committed yet is only in the checkout,
+// and its stricter mode still caps the run's default, with a note; Codex
+// then doesn't step up either.
+func TestTheCheckoutsUncommittedModeCapsAWorktreeRun(t *testing.T) {
+	c, ran, _ := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"done"}}` + "\n"), nil, 0
+	})
+	checkout := filepath.Join(c.Home, "checkout")
+	tree := filepath.Join(c.Home, "tree")
+	for _, d := range []string{filepath.Join(checkout, ".git"), filepath.Join(checkout, ".afk"), filepath.Join(tree, ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(checkout, ".afk", "config.json"), []byte(`{"permissions":{"default":"ask"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w := c.In(tree)
+	w.Getenv, w.Installed, w.Now, w.Headless = c.Getenv, c.Installed, c.Now, c.Headless
+	w.TrustDir, w.OwnWorktree, w.NoTerminal = checkout, true, true
+	var notes []string
+	res, err := w.Print(context.Background(), PrintRequest{Where: "bg", Prompt: "hi", Flags: engine.RouteFlags{Repo: tree, Harness: "codex", Perm: "edits", PermIsDefault: true}}, func(s string) { notes = append(notes, s) })
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if len(*ran) != 1 || !strings.Contains(strings.Join((*ran)[0], " "), "--sandbox read-only") {
+		t.Fatalf("argv %v", *ran)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "permissions.default is ask, so the run is in ask, not edits") {
+		t.Fatalf("notes %q", notes)
+	}
+}

@@ -50,12 +50,15 @@ type Job struct {
 	// in its worktree.
 	Repo string `json:"repo"`
 	Dir  string `json:"dir"`
-	// What afk bg was asked for.
-	Mode    string `json:"mode"`
-	Task    string `json:"task,omitempty"`
-	Harness string `json:"harness,omitempty"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	// What afk bg was asked for. ModeGiven is whether --mode was given:
+	// without it Mode is afk bg's default, which the repository's
+	// permissions.default can tighten.
+	Mode      string `json:"mode"`
+	ModeGiven bool   `json:"mode_given,omitempty"`
+	Task      string `json:"task,omitempty"`
+	Harness   string `json:"harness,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 	// When is "reset" for a run queued to wait for a plan's window that
 	// is about to reset with quota unused (afk queue add --when reset),
 	// and "" for one that starts as soon as a plan has room.
