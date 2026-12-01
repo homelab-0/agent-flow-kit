@@ -45,6 +45,21 @@ func TestAssistStatus(t *testing.T) {
 	}
 }
 
+func TestAssistStatusSaysWhenNoEngineHasTheModel(t *testing.T) {
+	var out, errb strings.Builder
+	d := testAssist(t, config.AssistSettings{Fast: "off", Reasoning: "local", ReasoningModel: "m"}, "")
+	runAssist(d, nil, &out, &errb)
+	if strings.Contains(out.String(), "!") {
+		t.Errorf("model m is listed, yet: %s", out.String())
+	}
+	out.Reset()
+	d = testAssist(t, config.AssistSettings{Fast: "off", Reasoning: "local", ReasoningModel: "qwen3:8b"}, "")
+	runAssist(d, nil, &out, &errb)
+	if !strings.Contains(out.String(), "! no engine on this machine lists the model qwen3:8b") {
+		t.Errorf("%s", out.String())
+	}
+}
+
 func TestAssistShorten(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "AGENTS.md")

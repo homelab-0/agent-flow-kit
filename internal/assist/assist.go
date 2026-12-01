@@ -276,6 +276,12 @@ func containsStr(l []string, s string) bool {
 	return false
 }
 
+// LocalEngine is the engine on this machine that lists the model, or
+// why there is none (for a status to say before a call finds out).
+func (d Deps) LocalEngine(ctx context.Context, model string) (string, error) {
+	return d.localWith(ctx, model)
+}
+
 // localWith is the first engine on this machine that lists the model.
 func (d Deps) localWith(ctx context.Context, model string) (string, error) {
 	if len(d.LocalURLs) == 0 {

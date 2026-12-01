@@ -33,7 +33,7 @@ Only your own `config.toml` sets `[assist]`; a project's `.afk/config.json` can'
 | `gateway:<name>` | whatever the gateway's upstream charges | the [gateway](gateways.md) and whatever it sends your text on to. AFK speaks the OpenAI chat format to it (`/v1/chat/completions`), sending the key from the gateway's `key = "env:NAME"` |
 | `plan:<cli>` | none extra; it draws on that plan | the CLI on its own sign-in, as an ordinary AFK run |
 
-`afk assist` (or `afk assist status`) shows each slot, its model and where its text goes. `--json` prints [`afk-assist/1`](../reference/json.md#assist-afk-assist1).
+`afk assist` (or `afk assist status`) shows each slot, its model and where its text goes. For a `local` slot it asks the engines on this machine, so it says when none lists the model (not pulled, or the engine isn't running) before a job finds out. `--json` prints [`afk-assist/1`](../reference/json.md#assist-afk-assist1).
 
 ### A gateway that may cost money
 

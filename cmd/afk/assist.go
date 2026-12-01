@@ -222,6 +222,13 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 			s.Source, s.Model, s.Where = src.String(), src.Model, src.Where(d.Gateways)
 			if (src.Kind == "local" || src.Kind == "gateway") && src.Model == "" {
 				s.Problem = "assist." + slot + "_model isn't set"
+			} else if src.Kind == "local" {
+				// Asked now, so status says what a call would find.
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				if _, err := d.LocalEngine(ctx, src.Model); err != nil {
+					s.Problem = err.Error()
+				}
+				cancel()
 			}
 		}
 		r.Slots = append(r.Slots, s)
