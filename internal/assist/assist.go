@@ -335,7 +335,12 @@ func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt 
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := c.Do(req)
+	// A redirect isn't followed: the first request already reached the
+	// gateway (so a later dial failure mustn't read as nothing sent),
+	// and the key isn't handed on to another address.
+	nc := *c
+	nc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := nc.Do(req)
 	if err != nil {
 		// A connection that never opened sent nothing; anything later
 		// (a timeout while waiting) may have been charged.

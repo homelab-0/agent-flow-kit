@@ -387,3 +387,20 @@ func TestALongDiffStillShowsEverything(t *testing.T) {
 		t.Errorf("%.200s", d)
 	}
 }
+
+func TestARedirectedMeteredCallStaysCounted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// On to an address nothing listens on: following it would fail
+		// to dial, after this request already went out.
+		http.Redirect(w, r, "http://127.0.0.1:1/v1/chat/completions", http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+	d := deps(t, config.AssistSettings{Fast: "off", Reasoning: "gateway:paid", ReasoningModel: "m", AllowMetered: true, MonthlyTokens: 1000})
+	d.Gateways = map[string]config.Gateway{"paid": {URL: srv.URL}}
+	if _, err := Ask(context.Background(), d, Request{Slot: Reasoning, Prompt: "hi"}); err == nil {
+		t.Fatal("a redirect was taken as an answer")
+	}
+	if m := ReadMeter(d.State, d.Now()); m.Unreported != 1 {
+		t.Errorf("the call that went out isn't counted: %+v", m)
+	}
+}
