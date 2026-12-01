@@ -186,7 +186,8 @@ func TestALateListingDoesntReopenTheFilesView(t *testing.T) {
 		t.Error("a listing that arrived after esc opened the view again")
 	}
 	first := p.Update(key("f"))
-	p.Update(key("3")) // another tab before it arrived
+	p.Update(key("3")) // another tab and back before it arrived
+	p.Update(key("2"))
 	p.Update(first())
 	if p.files != nil {
 		t.Error("a listing that arrived on another tab opened the view")

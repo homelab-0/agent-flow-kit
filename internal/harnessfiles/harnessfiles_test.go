@@ -507,3 +507,15 @@ func TestSetTOMLSeesAQuotedTableHeader(t *testing.T) {
 		t.Errorf("got:\n%s", got)
 	}
 }
+
+func TestSetTOMLStopsAtAnArrayOfTables(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	write(t, tg.Files.Settings, "notify = [\n  [\"x\"],\n]\n[[profiles.a]]\nmodel = \"b\"\n")
+	if _, err := testEnv(t).Set(tg, "model", "gpt-5", false); err != nil {
+		t.Fatal(err)
+	}
+	want := "notify = [\n  [\"x\"],\n]\nmodel = \"gpt-5\"\n[[profiles.a]]\nmodel = \"b\"\n"
+	if got := read(t, tg.Files.Settings); got != want {
+		t.Errorf("got:\n%s", got)
+	}
+}

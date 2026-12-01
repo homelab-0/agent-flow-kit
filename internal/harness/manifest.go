@@ -886,6 +886,9 @@ func loadEmbedded() map[string]Manifest {
 			panic("harness manifest missing: " + n)
 		}
 		m, err := parseManifest("manifests/"+n+".toml", b, true)
+		if err == nil {
+			err = m.Files.validate("manifests/" + n + ".toml")
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -913,15 +916,10 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 		}
 		return m, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := m.validate(path); err != nil {
-		return m, err
-	}
-	// An override's files section is checked once it is laid over the
-	// default: it may add only a setting to the default's file.
-	if !strict {
-		return m, m.Files.validate(path)
-	}
-	return m, nil
+	// The files section isn't checked here: an override's is checked once
+	// it is laid over the default (it may add only a setting to the
+	// default's file), a built-in module's as it loads.
+	return m, m.validate(path)
 }
 
 func (m Manifest) validate(path string) error {

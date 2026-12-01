@@ -485,7 +485,7 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		return p.load(TabMCP) // the test updated its tool count and status
 	case filesMsg:
 		if msg.panel != p.id || msg.gen != p.filesGen || p.files == nil && p.tab != TabHarnesses {
-			return nil // closed meanwhile, or the tab was left before it opened
+			return nil // closed meanwhile, or the tab was left before it opened (and maybe come back to)
 		}
 		if msg.err != nil {
 			p.notice = msg.err.Error()
@@ -892,6 +892,9 @@ func (p *Panel) switchTo(t Tab) tea.Cmd {
 			p.back = true
 		}
 		return nil
+	}
+	if t != p.tab {
+		p.filesGen++ // a files listing on its way was for the tab left
 	}
 	p.tab = t
 	if p.loaded(t) {

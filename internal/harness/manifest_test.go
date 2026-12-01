@@ -407,3 +407,15 @@ func TestFilesTakeTheAlternativeThatExists(t *testing.T) {
 		t.Errorf("CODEX_HOME: %q", f.Settings)
 	}
 }
+
+func TestABuiltInFilesSectionIsChecked(t *testing.T) {
+	for n, m := range manifests {
+		if err := m.Files.validate(n); err != nil {
+			t.Error(err)
+		}
+	}
+	m, err := parseManifest("x.toml", []byte("name = \"x\"\n[files]\nsettings = \"~/x\"\nsettings_format = \"yaml\"\n"), true)
+	if err != nil || m.Files.validate("x.toml") == nil {
+		t.Errorf("a bad format got through: %v", err)
+	}
+}
