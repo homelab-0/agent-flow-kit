@@ -88,12 +88,12 @@ func (c LogoCheck) Summary() []string {
 		switch {
 		case c.Proto == ProtoITerm:
 			how = "images, as iTerm2 inline images drawn over the tags"
+		case !c.Asked && !c.Forced:
+			how = "images, if the terminal answers that it draws Sixel"
+		case (c.Replies.Sixel || c.Forced) && c.sixelCell() == 0:
+			how = "text tags: Sixel, but neither the terminal nor the system says how big a cell is"
 		case c.Forced:
 			how = "images, as Sixel (AFK_LOGOS=sixel)"
-		case !c.Asked:
-			how = "images, if the terminal answers that it draws Sixel"
-		case c.Replies.Sixel && c.sixelCell() == 0:
-			how = "text tags: the terminal lists Sixel but doesn't say how big a cell is"
 		case c.Replies.Sixel:
 			how = "images, as Sixel drawn over the tags"
 		default:
@@ -153,11 +153,8 @@ func (c LogoCheck) Sample(cli string) string {
 	case c.Mode == LogosImage && c.Proto == ProtoITerm:
 		img = "\x1b7" + itermImage(pngData) + "\x1b8  "
 	case c.Mode == LogosImage && (c.Replies.Sixel || c.Forced):
-		w, h := c.Replies.CellW, c.Replies.CellH
-		if w == 0 {
-			w, h = cellSize() // as the TUI does when CSI 16 t goes unanswered
-		}
-		if im, err := png.Decode(bytes.NewReader(pngData)); err == nil && w > 0 && h >= 6 {
+		w, h := c.sixelSize()
+		if im, err := png.Decode(bytes.NewReader(pngData)); err == nil && w > 0 {
 			var bg color.Color = color.White
 			if c.Dark {
 				bg = color.Black
@@ -175,11 +172,19 @@ func (c LogoCheck) Sample(cli string) string {
 // Sixel: the terminal's answer, else the window size the system reports;
 // 0 when neither says.
 func (c LogoCheck) sixelCell() int {
+	w, _ := c.sixelSize()
+	return w
+}
+
+// sixelSize is a cell's size in pixels for Sixel: the terminal's answer,
+// else the window size the system reports; 0, 0 when neither is usable.
+// Summary and Sample both go by it.
+func (c LogoCheck) sixelSize() (w, h int) {
 	if c.Replies.CellW > 0 && c.Replies.CellH >= 6 {
-		return c.Replies.CellW
+		return c.Replies.CellW, c.Replies.CellH
 	}
 	if w, h := cellSize(); w > 0 && h >= 6 {
-		return w
+		return w, h
 	}
-	return 0
+	return 0, 0
 }

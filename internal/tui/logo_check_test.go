@@ -45,3 +45,29 @@ func TestLogoCheck(t *testing.T) {
 		t.Errorf("no tmux-wrapped kitty image in %q", s[:min(len(s), 60)])
 	}
 }
+
+// Summary and Sample agree on whether Sixel can be drawn: both use the
+// terminal's cell size, else the system's.
+func TestLogoCheckSixelSize(t *testing.T) {
+	old := cellSize
+	defer func() { cellSize = old }()
+	for _, c := range []struct {
+		name   string
+		check  LogoCheck
+		system [2]int
+		images bool
+	}{
+		{"forced, no size anywhere", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Forced: true}, [2]int{0, 0}, false},
+		{"forced, system size", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Forced: true}, [2]int{8, 17}, true},
+		{"terminal height too small, system size", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{DA1: true, Sixel: true, CellW: 8, CellH: 3}}, [2]int{9, 18}, true},
+		{"listed, no size anywhere", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{DA1: true, Sixel: true}}, [2]int{0, 0}, false},
+	} {
+		cellSize = func() (int, int) { return c.system[0], c.system[1] }
+		sum := strings.Join(c.check.Summary(), "\n")
+		drew := strings.Contains(c.check.Sample("claude"), "\x1bP0;1;0q")
+		said := strings.Contains(sum, "logos       images")
+		if drew != c.images || said != c.images {
+			t.Errorf("%s: drew %v, summary says images %v, want %v\n%s", c.name, drew, said, c.images, sum)
+		}
+	}
+}

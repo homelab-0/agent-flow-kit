@@ -401,10 +401,15 @@ func (o *Overlay) frame(v tea.View) string {
 		if img == "" {
 			continue
 		}
-		// Blank the two cells first, so no part of the mark shows through
-		// the image's transparent pixels.
 		pos := ansi.CursorPosition(p.col+1, row)
-		b.WriteString("\x1b7\x1b[m" + pos + "  " + pos)
+		b.WriteString("\x1b7\x1b[m" + pos)
+		if o.proto == ProtoITerm && o.bg == nil {
+			// The image has transparent pixels the tag would show
+			// through: blank the cells first. With the background
+			// known, the image is laid on it instead (as Sixel always
+			// is), so a terminal that draws nothing still shows the tag.
+			b.WriteString("  " + pos)
+		}
 		b.WriteString(img)
 		b.WriteString("\x1b8")
 	}
@@ -423,6 +428,9 @@ func (o *Overlay) image(name string) string {
 	var s string
 	switch o.proto {
 	case ProtoITerm:
+		if o.bg != nil {
+			b = opaquePNG(b, o.bg)
+		}
 		s = itermImage(b)
 	case ProtoSixel:
 		img, err := png.Decode(bytes.NewReader(b))
@@ -538,4 +546,30 @@ func sixelRLE(row []byte) string {
 		i = j
 	}
 	return b.String()
+}
+
+// opaquePNG is a logo laid on the terminal's background, so it covers the
+// tag under it completely; the logo itself on any error.
+func opaquePNG(b []byte, bg color.Color) []byte {
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		return b
+	}
+	r := img.Bounds()
+	out := image.NewNRGBA(r)
+	br, bgg, bb, _ := bg.RGBA()
+	back := color.NRGBA{uint8(br >> 8), uint8(bgg >> 8), uint8(bb >> 8), 255}
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			a := int(c.A)
+			mix := func(f, k uint8) uint8 { return uint8((int(f)*a + int(k)*(255-a) + 127) / 255) }
+			out.SetNRGBA(x, y, color.NRGBA{mix(c.R, back.R), mix(c.G, back.G), mix(c.B, back.B), 255})
+		}
+	}
+	var w bytes.Buffer
+	if png.Encode(&w, out) != nil {
+		return b
+	}
+	return w.Bytes()
 }
