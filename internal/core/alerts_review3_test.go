@@ -110,7 +110,7 @@ func TestAKeptAnswerEndsWhenTheLoginFileChanges(t *testing.T) {
 		return in
 	}
 	signOut(true)
-	if ask() || ask() || calls() != 1 {
+	if first, second := ask(), ask(); first || second || calls() != 1 {
 		t.Fatalf("signed out, asked twice: the CLI was started %d times, want 1", calls())
 	}
 	// The person signs in with the CLI itself: its login file appears.

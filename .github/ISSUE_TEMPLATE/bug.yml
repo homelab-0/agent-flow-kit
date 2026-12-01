@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in AFK doesn't work as the docs say
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      placeholder: |
+        1. afk ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: AFK version
+      description: The output of `afk --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and terminal
+      placeholder: Linux (Arch), Alacritty
+  - type: textarea
+    id: clis
+    attributes:
+      label: Agent CLIs involved
+      description: The output of `afk harness` helps. Read it before you paste it: a CLI's own error can end up in it, so remove any token, key, path or other detail you don't want public.
+      render: text
+  - type: markdown
+    attributes:
+      value: Please don't paste tokens, keys, hostnames or other private details. A security problem goes through private reporting (see SECURITY.md), not an issue.

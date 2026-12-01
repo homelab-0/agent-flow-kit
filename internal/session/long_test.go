@@ -149,13 +149,13 @@ func TestAStepKeepsNoControlOrDirectionCharacters(t *testing.T) {
 	bad := "\x1b\x00\n\r\u009b" + "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 	for format, lines := range map[string][]string{
 		"claude-events": {
-			`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Ba\u001b]0;x\u0007sh‮","input":{"command":"cat notes‮gpj.sh ⁦x⁩ ‏؜"}}]}}`,
+			`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Ba\u001b]0;x\u0007sh\u202e","input":{"command":"cat notes\u202egpj.sh \u2066x\u2069 \u200f\u061c"}}]}}`,
 		},
 		"codex-items": {
-			`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cat notes‮gpj.sh ⁦x⁩","exit_code":0}}`,
-			`{"type":"item.completed","item":{"id":"i2","type":"mcp_tool_call","server":"s‮","tool":"t⁧\u001b[2J"}}`,
-			`{"type":"item.completed","item":{"id":"i3","type":"web_search","query":"q‭"}}`,
-			`{"type":"item.completed","item":{"id":"i4","type":"file_change","changes":[{"path":"a‮b","kind":"add"}]}}`,
+			`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cat notes\u202egpj.sh \u2066x\u2069","exit_code":0}}`,
+			`{"type":"item.completed","item":{"id":"i2","type":"mcp_tool_call","server":"s\u202e","tool":"t\u2067\u001b[2J"}}`,
+			`{"type":"item.completed","item":{"id":"i3","type":"web_search","query":"q\u202d"}}`,
+			`{"type":"item.completed","item":{"id":"i4","type":"file_change","changes":[{"path":"a\u202eb","kind":"add"}]}}`,
 		},
 	} {
 		d, n := NewDecoder(format), 0

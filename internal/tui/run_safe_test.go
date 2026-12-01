@@ -20,7 +20,7 @@ import (
 func TestStepLinesKeepNoDirectionCharacters(t *testing.T) {
 	d := session.NewDecoder("codex-items")
 	var log session.Log
-	for _, ev := range d.Line([]byte(`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cat notes‮gpj.sh ⁦x⁩","exit_code":0}}`)) {
+	for _, ev := range d.Line([]byte(`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"cat notes\u202egpj.sh \u2066x\u2069","exit_code":0}}`)) {
 		log.Add(ev)
 	}
 	// A step that was not made by AFK's own decoder.

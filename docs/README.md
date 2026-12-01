@@ -44,6 +44,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [JSON formats](reference/json.md): explain, route, launch plan, harnesses, pools and run records
 - [Harness manifests](reference/harness-manifests.md): how each CLI is described, and overriding one
 - [Benchmark catalog](reference/benchmark-catalog.md): the format the router scores from, and `afk bench sync`
+- [Compatibility and deprecation](reference/deprecation.md): how renamed settings, fields and files keep working, and for how long
 
 ## More
 

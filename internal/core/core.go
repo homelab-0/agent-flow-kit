@@ -591,15 +591,6 @@ func (c *Core) DiscoveredWarning() string {
 	return c.discoveredPath() + " is more than 7 days old and nothing updates it any more, so it is ignored; delete it to drop this note"
 }
 
-// route asks the router for one task, limited to the given CLIs. When no
-// route qualifies, ok is false: the router's fallback carries made-up
-// numbers (score 85, full headroom), so it is never launched or shown as
-// a pick. A pool limits it further to routes that pool serves; "" allows
-// any.
-func (st *state) route(task, prefer string, only []string, pool string) (router.Route, bool, error) {
-	return st.routeIn(task, prefer, router.Input{OnlyHarnesses: only, OnlyPool: pool})
-}
-
 // A task is routed as its first round, on code.
 const routeRound = 1
 

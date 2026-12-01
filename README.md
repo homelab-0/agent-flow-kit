@@ -6,6 +6,12 @@
 
 **Use every AI plan you pay for, from one place, without putting the accounts at risk.**
 
+[![CI](https://github.com/homelab-0/agent-flow-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/homelab-0/agent-flow-kit/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/homelab-0/agent-flow-kit)](https://github.com/homelab-0/agent-flow-kit/releases)
+[![npm](https://img.shields.io/npm/v/@homelab0/afk)](https://www.npmjs.com/package/@homelab0/afk)
+[![Go Report Card](https://goreportcard.com/badge/github.com/homelab-0/agent-flow-kit)](https://goreportcard.com/report/github.com/homelab-0/agent-flow-kit)
+[![License](https://img.shields.io/github/license/homelab-0/agent-flow-kit)](LICENSE)
+
 AFK finds the agent CLIs you have installed (Claude Code, Codex, OpenCode, Grok, Gemini, Copilot and more), picks the best one for the task in front of you, and starts it with the right model and effort. Each CLI runs on its own sign-in: AFK never copies, forwards or imitates a login.
 
 [Install](#install) · [Quick start](#quick-start) · [How routing works](#how-routing-works) · [Supported CLIs](#supported-clis) · [Roadmap](#roadmap) · [Contributing](#contributing)
@@ -377,13 +383,13 @@ Tests run offline and never start a real agent CLI.
 
 ## Contributing
 
-Issues and pull requests are welcome. Before opening a pull request:
+Issues and pull requests are welcome; [CONTRIBUTING.md](CONTRIBUTING.md) has the details. In short:
 
-- keep each change to one concern, with tests;
+- keep each change to one concern, with tests, and update the docs with it;
 - run `go vet ./...` and `go test ./...`;
 - never commit secrets, and never make a test depend on a real login or network call.
 
-For anything larger than a bug fix, open an issue first so we can agree on the approach.
+For anything larger than a bug fix, open an issue first so we can agree on the approach. Report a security problem privately, as [SECURITY.md](SECURITY.md) describes. Renamed settings and fields keep working for a while; the [deprecation policy](docs/reference/deprecation.md) says how long.
 
 ## License
 

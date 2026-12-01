@@ -647,13 +647,6 @@ func mtime(p string) int64 {
 	return fi.ModTime().Unix()
 }
 
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
-}
-
 // --- account bindings -------------------------------------------------------
 
 // accountBindings maps each pool to the CLIs signed in to it. Every check

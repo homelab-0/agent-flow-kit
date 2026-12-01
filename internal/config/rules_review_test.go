@@ -94,23 +94,23 @@ func TestAnExistingRuleAFKWouldNotWriteStillLoads(t *testing.T) {
 
 func TestAnExistingNameWithATextDirectionMarkStillHolds(t *testing.T) {
 	home := t.TempDir()
-	paths := writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"‏no free\"\nnever = [\"free\"]\n")
+	paths := writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"\u200fno free\"\nnever = [\"free\"]\n")
 	s, err := Resolve(Env{Home: home})
 	if err != nil || len(s.Rules) != 1 || len(s.Warnings) != 1 || !strings.Contains(s.Warnings[0].Msg, "the rule still holds") {
 		t.Errorf("config.toml: %+v %v %v", s.Rules, s.Warnings, err)
 	}
 	// It can be renamed to a plain name, and not to another marked one.
-	if err := SetRuleField(paths, "‏no free", "name", "‎still marked"); err == nil {
+	if err := SetRuleField(paths, "\u200fno free", "name", "\u200estill marked"); err == nil {
 		t.Error("renamed to a name with a mark")
 	}
-	if err := SetRuleField(paths, "‏no free", "name", "no free"); err != nil {
+	if err := SetRuleField(paths, "\u200fno free", "name", "no free"); err != nil {
 		t.Errorf("rename: %v", err)
 	}
 	// A project's rule that was in force stays in force.
 	base := t.TempDir()
 	repo := filepath.Join(base, "repo")
 	mkdirs(t, filepath.Join(repo, ".afk"), filepath.Join(repo, ".git"))
-	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte("{\"route\":{\"rules\":[{\"name\":\"‏no codex\",\"never\":[\"codex\"]}]}}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".afk", "config.json"), []byte("{\"route\":{\"rules\":[{\"name\":\"\u200fno codex\",\"never\":[\"codex\"]}]}}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	s, err = Resolve(Env{Home: base, Repo: repo})
@@ -393,15 +393,15 @@ func TestAHomeDirectoryIsNotReadAsAPattern(t *testing.T) {
 // pattern AFK can't read: each field being set is checked.
 func TestSetRefusesAnUnreadablePatternWhateverElseIsWrongWithTheRule(t *testing.T) {
 	home := t.TempDir()
-	paths := writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"‏no free\"\nnever = [\"free\"]\n")
-	err := SetRuleField(paths, "‏no free", "repo", "~/work/[other")
+	paths := writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"\u200fno free\"\nnever = [\"free\"]\n")
+	err := SetRuleField(paths, "\u200fno free", "repo", "~/work/[other")
 	if err == nil {
 		b, _ := os.ReadFile(paths.Config)
 		t.Errorf("AFK wrote a pattern it can't read:\n%s", b)
 	}
 	// The same in one call that also leaves the name alone.
-	paths = writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"‏no free\"\nnever = [\"free\"]\n")
-	if err := SetRuleFields(paths, "‏no free", []RuleField{{"never", "free,local"}, {"repo", "/srv/[x"}}); err == nil {
+	paths = writeRulesConfig(t, home, "version = 1\n\n[[route.rule]]\nname = \"\u200fno free\"\nnever = [\"free\"]\n")
+	if err := SetRuleFields(paths, "\u200fno free", []RuleField{{"never", "free,local"}, {"repo", "/srv/[x"}}); err == nil {
 		t.Error("AFK wrote a pattern it can't read (several fields)")
 	}
 }

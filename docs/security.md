@@ -111,4 +111,4 @@ Nothing else leaves your machine: no telemetry, no analytics.
 
 ## Reporting a security issue
 
-Please don't open a public issue for a vulnerability. Use GitHub's private vulnerability reporting on this repository.
+Please don't open a public issue for a vulnerability. Use GitHub's private vulnerability reporting on this repository; [SECURITY.md](../SECURITY.md) has the details.
