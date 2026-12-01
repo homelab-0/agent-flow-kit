@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -138,6 +139,8 @@ func TestOverlayInline(t *testing.T) {
 	if seq := o.frame(v); seq != "" {
 		t.Errorf("drew on the last row: %q", seq[:min(len(seq), 40)])
 	}
+	defer func(d time.Duration) { anchorSettle = d }(anchorSettle)
+	anchorSettle = 0
 	// After a resize the inline frame's place is unknown: tags only,
 	// until the terminal says where it is again.
 	m := &overlayModel{inner: inlineModel{"title\n  " + mark + " claude"}, o: o}
@@ -176,11 +179,22 @@ func TestOverlayInline(t *testing.T) {
 func TestOverlayAnchorUnanswered(t *testing.T) {
 	o := NewOverlay(envOf("TERM_PROGRAM", "WarpTerminal"))
 	o.holding, o.rows, o.cols, o.sized = false, 24, 80, true
+	defer func(d time.Duration) { anchorSettle = d }(anchorSettle)
+	anchorSettle = 0
 	m := &overlayModel{inner: inlineModel{"x\n" + markSeg(tagMarks()["grok-light"]).s}, o: o}
 	for range 3 * anchorTries {
 		m.Update(overlayTick{gen: o.gen})
 		if o.asked {
-			m.Update(anchorTimeout{o.anchorN})
+			// A timeout left from an earlier question changes nothing.
+			m.Update(anchorTimeout{o.anchorQ - 1})
+			if !o.asked {
+				t.Fatal("a stale timeout ended the question")
+			}
+			// While the question is out, F3 is its answer, not a key.
+			if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyF3}); cmd != nil {
+				t.Error("F3 went on while a question was out")
+			}
+			m.Update(anchorTimeout{o.anchorQ})
 		}
 	}
 	if o.anchorN != anchorTries || o.anchoring || m.View().Cursor != nil {

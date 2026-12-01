@@ -22,6 +22,9 @@ func TestWithKittyLogos(t *testing.T) {
 	if _, ok := WithKittyLogos(altModel{}, PixelLogos()).(altModel); !ok {
 		t.Error("wrapped a program without kitty images")
 	}
+	if _, ok := WithKittyLogos(altModel{}, BlockLogos()).(altModel); !ok {
+		t.Error("wrapped a program drawing pixel marks (AFK_LOGOS=pixel)")
+	}
 	m := WithKittyLogos(altModel{}, Logos{"claude": logoBase}).(*kittyAltModel)
 	m.Update(tea.KeyPressMsg{Code: 'm', Text: "m"})
 	if m.queue {

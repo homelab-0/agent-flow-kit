@@ -86,6 +86,7 @@ func logosCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if o := tui.NewOverlay(os.Getenv); o != nil {
 		c.Proto = o.Proto()
+		c.Forced = c.Proto == tui.ProtoSixel && strings.EqualFold(os.Getenv("AFK_LOGOS"), "sixel")
 	}
 	if ask && tty {
 		c.Replies, c.Asked = askTerminal(), true
@@ -155,7 +156,20 @@ func askTerminal() tui.TermReplies {
 			}
 			all = append(all, b...)
 		case <-deadline:
-			return tui.ParseTermReplies(all)
+			// A slow answer still coming would land at the shell's
+			// prompt: give it a moment more, still in raw mode.
+			drain := time.After(300 * time.Millisecond)
+			for {
+				select {
+				case b, ok := <-got:
+					if !ok {
+						return tui.ParseTermReplies(all)
+					}
+					all = append(all, b...)
+				case <-drain:
+					return tui.ParseTermReplies(all)
+				}
+			}
 		}
 	}
 	return tui.ParseTermReplies(all)

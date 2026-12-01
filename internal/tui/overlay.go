@@ -60,14 +60,20 @@ type Overlay struct {
 	// with the cursor at its top left, and the terminal is asked where
 	// the cursor is.
 	anchoring bool
-	asked     bool // a question is out
-	anchorH   int  // the frame's height when it was asked
-	anchorN   int  // questions asked
+	asked     bool      // a question is out
+	anchorH   int       // the frame's height when it was asked
+	anchorN   int       // questions asked since the frame was lost
+	anchorQ   int       // questions asked in all, so a late timeout can't end a newer one
+	shownAt   time.Time // when the frame with the cursor at its top left was due
 }
 
 // anchorTries is how often the overlay asks where an inline frame is
 // before it leaves the logos as their tags.
 const anchorTries = 3
+
+// anchorSettle is how long the cursor is at the frame's top left before
+// the terminal is asked: more than two frames at the slowest frame rate.
+var anchorSettle = 250 * time.Millisecond
 
 // NewOverlay is the overlay for this terminal, or nil when it draws no
 // images this way: kitty-placeholder terminals, tmux, NO_COLOR and
@@ -121,8 +127,8 @@ func (o *Overlay) Proto() ImageProto { return o.proto }
 type (
 	overlayTick    struct{ gen int }
 	overlayRelease struct{}
-	// anchorTimeout ends question n about the cursor unanswered.
-	anchorTimeout struct{ n int }
+	// anchorTimeout ends question q about the cursor unanswered.
+	anchorTimeout struct{ q int }
 )
 
 // WithOverlay wraps a program's model so its frames get logo images. A nil
@@ -164,6 +170,12 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	held := o.holding
 	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		// A cursor on the top row is answered as CSI 1;1R, which is also
+		// F3: while a question is out, that F3 is the answer.
+		if (o.asked || o.holding) && msg.Code == tea.KeyF3 && msg.Mod == 0 {
+			return m, nil
+		}
 	case alertsDrawnMsg:
 		if o.holding {
 			m.acks = append(m.acks, msg)
@@ -190,7 +202,7 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case overlayRelease:
 		o.holding = false
 	case anchorTimeout:
-		if o.asked && o.anchorN == msg.n {
+		if o.asked && o.anchorQ == msg.q {
 			o.asked = false
 			return m, m.schedule()
 		}
@@ -230,15 +242,23 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if o.needsAnchor(v) {
 			if !o.anchoring {
 				// Show the frame with the cursor at its top left first.
-				o.anchoring = true
+				o.anchoring, o.shownAt = true, time.Now()
 				return m, m.schedule()
 			}
 			if !o.asked {
+				// The question goes out ahead of the next frame, so it
+				// waits until a frame (10 a second over SSH) has drawn
+				// the cursor where it should be.
+				if wait := anchorSettle - time.Since(o.shownAt); wait > 0 {
+					gen := o.gen
+					return m, tea.Tick(wait, func(time.Time) tea.Msg { return overlayTick{gen} })
+				}
 				o.asked, o.anchorH = true, frameHeight(v)
 				o.anchorN++
-				n := o.anchorN
+				o.anchorQ++
+				q := o.anchorQ
 				return m, tea.Batch(tea.RequestCursorPosition,
-					tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return anchorTimeout{n} }))
+					tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return anchorTimeout{q} }))
 			}
 			return m, nil
 		}

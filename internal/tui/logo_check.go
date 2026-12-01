@@ -65,6 +65,7 @@ var LogoCLIs = []string{"claude", "codex", "grok", "gemini", "agy", "cursor", "k
 type LogoCheck struct {
 	Mode    LogoMode
 	Proto   ImageProto // with LogosImage: how the images are drawn
+	Forced  bool       // AFK_LOGOS=sixel: Sixel whatever the terminal says
 	Replies TermReplies
 	Asked   bool // the terminal was asked (it is a terminal)
 	Dark    bool
@@ -82,11 +83,13 @@ func (c LogoCheck) Summary() []string {
 	case LogosKitty:
 		how = "images, through kitty's Unicode placeholders"
 	case LogosKittyTmux:
-		how = "images through tmux, if tmux passes them on (allow-passthrough)"
+		how = "images through tmux, if tmux passes them on (allow-passthrough); the samples below are tags"
 	case LogosImage:
 		switch {
 		case c.Proto == ProtoITerm:
 			how = "images, as iTerm2 inline images drawn over the tags"
+		case c.Forced:
+			how = "images, as Sixel (AFK_LOGOS=sixel)"
 		case !c.Asked:
 			how = "images, if the terminal answers that it draws Sixel"
 		case c.Replies.Sixel:
@@ -137,13 +140,17 @@ func (c LogoCheck) Sample(cli string) string {
 		}
 	case c.Mode == LogosImage && c.Proto == ProtoITerm:
 		img = "\x1b7" + itermImage(pngData) + "\x1b8  "
-	case c.Mode == LogosImage && c.Replies.Sixel && c.Replies.CellW > 0 && c.Replies.CellH >= 6:
-		if im, err := png.Decode(bytes.NewReader(pngData)); err == nil {
+	case c.Mode == LogosImage && (c.Replies.Sixel || c.Forced):
+		w, h := c.Replies.CellW, c.Replies.CellH
+		if w == 0 {
+			w, h = cellSize() // as the TUI does when CSI 16 t goes unanswered
+		}
+		if im, err := png.Decode(bytes.NewReader(pngData)); err == nil && w > 0 && h >= 6 {
 			var bg color.Color = color.White
 			if c.Dark {
 				bg = color.Black
 			}
-			img = "\x1b7" + sixelImage(im, 2*c.Replies.CellW, c.Replies.CellH/6*6, bg) + "\x1b8  "
+			img = "\x1b7" + sixelImage(im, 2*w, h/6*6, bg) + "\x1b8  "
 		}
 	}
 	if img == "" {
