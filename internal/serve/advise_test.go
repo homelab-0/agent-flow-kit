@@ -2,6 +2,8 @@ package serve
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -63,12 +65,55 @@ func TestAdviseRefusals(t *testing.T) {
 	}
 }
 
-func TestAdviseDoesntSpendTheKeysRuns(t *testing.T) {
+func TestAdviseCountsAsARequestButTakesNoRun(t *testing.T) {
 	r := newRig(t, false)
-	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{PerMinute: 1}})
-	for i := 0; i < 3; i++ {
-		if resp, body := r.post("/v1/afk/advise", rk, `{"cli":"claude","task":"quick"}`); resp.StatusCode != 200 {
-			t.Fatalf("advice %d: %d %s", i, resp.StatusCode, body)
-		}
+	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter, Limits: &apikey.Limits{PerMinute: 2, Concurrent: 1}})
+	k, _ := r.store.Verify(rk)
+	// A run is going on the key: advice still answers.
+	release, denied := r.srv.Limiter.Acquire(k)
+	if denied != nil {
+		t.Fatal(denied)
+	}
+	defer release()
+	if resp, body := r.post("/v1/afk/advise", rk, `{"cli":"claude","task":"quick"}`); resp.StatusCode != 200 {
+		t.Fatalf("advice during a run: %d %s", resp.StatusCode, body)
+	}
+	// The run and the advice are the two requests this minute allows.
+	if resp, body := r.post("/v1/afk/advise", rk, `{"cli":"claude","task":"quick"}`); resp.StatusCode != 429 || !strings.Contains(body, "a minute") {
+		t.Errorf("third request: %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestAdviseRefusesTrailingData(t *testing.T) {
+	r := newRig(t, false)
+	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	if resp, body := r.post("/v1/afk/advise", rk, `{"cli":"claude","task":"quick"} {"cli":"codex"}`); resp.StatusCode != 400 {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+func TestOwnAlertsKeepsOnlyTheKeysCLI(t *testing.T) {
+	in := []any{
+		map[string]any{"harnesses": []string{"claude"}, "reason": "signed out"},
+		map[string]any{"harnesses": []string{"grok"}, "reason": "not signed in"},
+		map[string]any{"harnesses": []string{"claude", "codex"}, "reason": "shared pool"},
+	}
+	if got := ownAlerts(in, "claude"); len(got) != 1 {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestAdviseForAKeyWithNoFolderIgnoresWhereServeRuns(t *testing.T) {
+	r := newRig(t, false)
+	// afk serve was started in a project that prefers cheap routes.
+	p := filepath.Join(r.home, ".afk", "config.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(p, []byte(`{"route":{"prefer":"cheap"}}`), 0o644)
+	rk := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	resp, body := r.post("/v1/afk/advise", rk, `{"cli":"claude","task":"quick"}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"prefer":"balanced"`) {
+		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }

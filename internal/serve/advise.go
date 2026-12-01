@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -41,8 +42,27 @@ const adviseTimeout = time.Minute
 // Advise answers from AFK's engine, the way afk advise does, with the
 // key's folder as the project whose route rules apply.
 func (b *CoreBackend) Advise(ctx context.Context, k apikey.Key, req AdviseRequest) (*engine.Advice, *Outcome) {
-	a, err := b.Core.Advise(ctx, engine.RouteFlags{Harness: req.CLI, Task: req.Task, Prefer: req.Prefer, Repo: k.Dir}, req.Prompt)
+	// Like a run: the key's folder is the project, and a key with none
+	// is in an empty folder, so only your global settings apply (never
+	// those of wherever afk serve was started).
+	dir := k.Dir
+	if dir == "" {
+		d, err := os.MkdirTemp(b.TempDir, "afk-advise-")
+		if err != nil {
+			o := failure(500, KindUpstream, "no folder to advise in: %v", err)
+			return nil, &o
+		}
+		defer os.RemoveAll(d)
+		dir = d
+	} else if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		o := failure(500, KindUpstream, "this key's folder is not there any more (%s); set another with afk keys set %s --dir", dir, k.Name)
+		return nil, &o
+	}
+	a, err := b.Core.In(dir).Advise(ctx, engine.RouteFlags{Harness: req.CLI, Task: req.Task, Prefer: req.Prefer, Repo: dir}, req.Prompt)
 	if err == nil {
+		if k.Kind != apikey.KindRouter {
+			a.Route.AuthAlerts = ownAlerts(a.Route.AuthAlerts, k.Harness)
+		}
 		return a, nil
 	}
 	o := failure(500, KindUpstream, "%v", err)
@@ -52,6 +72,9 @@ func (b *CoreBackend) Advise(ctx context.Context, k apikey.Key, req AdviseReques
 	case 3, 4:
 		// The CLI isn't installed, or nothing on it can be scored now.
 		o = failure(503, KindOverloaded, "%v", err)
+	}
+	if errors.Is(err, context.Canceled) {
+		o = failure(499, KindUpstream, "the caller hung up")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		o = failure(504, KindUpstream, "the advice took longer than %s", adviseTimeout)
@@ -87,7 +110,11 @@ func (s *Server) advise(w http.ResponseWriter, r *http.Request) {
 	var req AdviseRequest
 	dec := json.NewDecoder(strings.NewReader(string(body)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	err = dec.Decode(&req)
+	if err == nil && dec.More() {
+		err = errors.New("more than one JSON value")
+	}
+	if err != nil {
 		fail(failure(400, KindInvalid, "the body is not an advice request: a JSON object with cli, task, prefer and prompt (%v)", err), "")
 		return
 	}
@@ -118,15 +145,14 @@ func (s *Server) advise(w http.ResponseWriter, r *http.Request) {
 		fail(failure(404, KindNotFound, "this AFK can't advise"), req.CLI)
 		return
 	}
-	// Advice starts no CLI and spends no plan, so it doesn't count
-	// against the key's runs; it still waits its turn among them.
-	release, denied := s.Limiter.AcquireRefundable(k)
-	if denied != nil {
+	// Advice counts as a request against the key's requests a minute and
+	// a day, but starts no CLI, so it takes none of the key's runs at
+	// once: a CLI can ask while a run on the same key is going.
+	if denied := s.Limiter.Hit(k); denied != nil {
 		fail(Outcome{Status: 429, Kind: KindRateLimit, RetryAfter: denied.RetryAfter,
 			Error: denied.Error() + ". The limit is set on the key in AFK and can be raised or turned off there"}, req.CLI)
 		return
 	}
-	defer release(true)
 	ctx, cancel := context.WithTimeout(r.Context(), adviseTimeout)
 	defer cancel()
 	adv, o := ab.Advise(ctx, k, req)
@@ -139,4 +165,20 @@ func (s *Server) advise(w http.ResponseWriter, r *http.Request) {
 	done.Route.Harness, done.Route.Model = adv.CLI, adv.Model
 	writeJSON(w, 200, adv)
 	s.log(k.Name, "advise:"+req.CLI, done, started)
+}
+
+// ownAlerts keeps the sign-in alerts about the key's own CLI: a harness
+// key reaches one CLI and learns nothing about the others.
+func ownAlerts(alerts []any, cli string) []any {
+	out := []any{}
+	for _, a := range alerts {
+		m, ok := a.(map[string]any)
+		if !ok {
+			continue
+		}
+		if hs, ok := m["harnesses"].([]string); ok && len(hs) == 1 && hs[0] == cli {
+			out = append(out, a)
+		}
+	}
+	return out
 }

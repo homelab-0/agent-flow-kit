@@ -227,8 +227,9 @@ curl http://127.0.0.1:8484/v1/afk/advise \
 The body takes `cli`, `task`, `prefer` (`balanced`, `cheap` or `best`) and `prompt`. Any other field is refused. Without `task`, the kind of work is guessed from `prompt`, so give at least one of the two.
 
 - A router key may ask about any CLI AFK routes to. A harness key asks about its own CLI, and may leave `cli` out; naming another CLI gets a 403.
-- The key's folder (`--dir`) is the project whose route rules and settings apply. A key with no folder uses your global settings.
-- Advice doesn't count against the key's requests a minute or a day, since it starts nothing. It does wait its turn among the key's runs at once.
+- The key's folder (`--dir`) is the project whose route rules and settings apply. A key with no folder uses only your global settings, never those of the folder `afk serve` was started in.
+- Advice counts as a request against the key's requests a minute and a day. It starts no CLI, so it doesn't take one of the key's runs at once: a CLI can ask while a run on the same key is going.
+- A harness key's answer carries sign-in alerts about its own CLI only.
 - A CLI that isn't installed, or that has nothing AFK can score right now, gets a 503.
 
 ## Limits
@@ -285,7 +286,7 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 
 | Status | When |
 |---|---|
-| 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role; an advice request with no CLI, nothing to go on, or a CLI or task AFK doesn't know |
+| 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role; an advice request with no CLI, nothing to go on, or a CLI or task AFK doesn't know, doesn't route to yet, or has turned off |
 | 401 | no key, or one that is revoked, rotated or mistyped |
 | 403 | the call needs a CLI's own sign-in and `serve.plan_runs` is off; a key with no folder names a CLI that can't run with its tools off; a harness key makes an embeddings call, or asks advice about another CLI |
 | 404 | a model the key can't ask for (outside its list, or named for another CLI), or one the CLI refused |
