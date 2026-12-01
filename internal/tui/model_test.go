@@ -451,3 +451,23 @@ func TestLaunchPickSkipsPinsAndEfforts(t *testing.T) {
 		t.Fatalf("passing over a pinned row: %q %+v", d.Pick, d.PassedOver)
 	}
 }
+
+// A notice under the card, such as why yolo can't be turned on, keeps to
+// the card's width on a wide terminal and is wrapped, not cut.
+func TestCardNoticeKeepsToTheCard(t *testing.T) {
+	m := cardModel(t, fixtures(t), 160, false)
+	m.notice = strings.Repeat("yolo needs a trusted git repository; run afk trust here first. ", 3)
+	out := ansi.Strip(m.Render())
+	var seen int
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "yolo needs") || strings.Contains(l, "afk trust") {
+			seen++
+		}
+		if ansi.StringWidth(l) > boxWidth {
+			t.Errorf("%d wide: %q", ansi.StringWidth(l), l)
+		}
+	}
+	if seen < 2 {
+		t.Fatalf("the notice wasn't wrapped:\n%s", out)
+	}
+}
