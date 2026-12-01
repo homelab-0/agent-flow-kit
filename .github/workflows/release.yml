@@ -99,7 +99,8 @@ jobs:
           tag=latest
           case "$version" in *-*) tag=next ;; esac
           # Platform packages first, so the wrapper never points at a
-          # missing one. A version that is already published is skipped,
+          # missing one. The ./ keeps npm from reading out/afk-* as a GitHub
+          # user/repo. A version that is already published is skipped,
           # so a re-run picks up where a failed run stopped.
           publish() {
             name=$(node -p "require('./$1/package.json').name")
@@ -107,7 +108,7 @@ jobs:
               echo "$name@$version is already published"
               return
             fi
-            npm publish "$1" --provenance --access public --tag "$tag"
+            npm publish "./$1" --provenance --access public --tag "$tag"
           }
           for dir in out/afk-*; do publish "$dir"; done
           # npm can list a version minutes before its tarball downloads.
