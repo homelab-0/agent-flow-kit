@@ -111,7 +111,7 @@ func TestRunChecksLookOnlyAtTheirDays(t *testing.T) {
 		run("quick", "claude", "opus", "xhigh", 2*day),
 		run("quick", "claude", "opus", "max", 3*day),
 		run("quick", "claude", "opus", "max", 40*day), // too old
-		run("quick", "codex", "gpt", "max", day),       // under min_runs
+		run("quick", "codex", "gpt", "max", day),      // under min_runs
 		run("coding", "claude", "opus", "max", day),
 	}
 	in := Inputs{Now: now, Runs: runs}
