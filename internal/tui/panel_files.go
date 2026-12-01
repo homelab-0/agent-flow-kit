@@ -374,7 +374,11 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 		if on {
 			detail := x.Path
 			if x.Run != "" {
+				// The file too: the same command can be in two of them.
 				detail = "runs " + x.Run
+				if x.Path != "" {
+					detail += " · " + x.Path
+				}
 			}
 			if detail != "" {
 				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clip(detail, w-4))})

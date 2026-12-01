@@ -111,8 +111,13 @@ type parkedExt struct {
 	Event   string          `json:"event,omitempty"`
 	Matcher string          `json:"matcher,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
-	Run     string          `json:"run,omitempty"`
-	At      string          `json:"at"`
+	// Group, Pos and Alone are where a hook or array element was, so
+	// it goes back there (see entry).
+	Group *int   `json:"group,omitempty"`
+	Pos   *int   `json:"pos,omitempty"`
+	Alone bool   `json:"alone,omitempty"`
+	Run   string `json:"run,omitempty"`
+	At    string `json:"at"`
 }
 
 type parkedState struct {
@@ -240,8 +245,10 @@ func dirPlaces(k harness.Extension, repo string) []place {
 
 func filePlaces(k harness.Extension, repo string) []place {
 	var out []place
-	if k.File != "" {
-		out = append(out, place{ScopeUser, k.File})
+	for _, f := range strings.Split(k.File, "|") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, place{ScopeUser, f})
+		}
 	}
 	if repo != "" {
 		for _, f := range k.ProjectFiles {
@@ -272,10 +279,10 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				problems = append(problems, err.Error())
 			}
 			for n, p := range names {
-				if seen[pl.scope+"\x00"+n] {
+				if seen[p] {
 					continue
 				}
-				seen[pl.scope+"\x00"+n] = true
+				seen[p] = true
 				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: n, On: true, Path: p}
 				if k.Format == "files" {
 					x.Switch = SwitchMove
@@ -403,6 +410,11 @@ type entry struct {
 	name, run      string
 	event, matcher string
 	value          any
+	// group is a hook's group in its event, pos its place in the group
+	// (or an array element's place in the array); -1 when not known.
+	// alone is a hook that is its group's only one.
+	group, pos int
+	alone      bool
 }
 
 func shortHash(v any) string {
@@ -446,30 +458,36 @@ func entries(k harness.Extension, doc map[string]any) []entry {
 		sort.Strings(names)
 		for _, ev := range names {
 			groups, _ := events[ev].([]any)
-			for _, g := range groups {
+			for gi, g := range groups {
 				gm, _ := g.(map[string]any)
 				matcher, _ := gm["matcher"].(string)
 				hs, _ := gm["hooks"].([]any)
-				for _, h := range hs {
+				for hi, h := range hs {
 					name := ev
 					if matcher != "" {
 						name += "[" + matcher + "]"
 					}
-					out = append(out, entry{name: name + "#" + shortHash(h), run: runOf(h), event: ev, matcher: matcher, value: h})
+					out = append(out, entry{name: name + "#" + shortHash(h), run: runOf(h), event: ev, matcher: matcher, value: h, group: gi, pos: hi, alone: len(hs) == 1})
 				}
 			}
 		}
 	case "json-key", "toml-key":
 		path := strings.Split(k.Key, ".")
 		if v, ok := lookup(doc, path); ok {
-			out = append(out, entry{name: path[len(path)-1], run: runOf(v), value: v})
+			out = append(out, entry{name: path[len(path)-1], run: runOf(v), value: v, group: -1, pos: -1})
 		}
 	case "json-array":
 		if v, ok := lookup(doc, strings.Split(k.Key, ".")); ok {
 			arr, _ := v.([]any)
-			for _, e := range arr {
-				if s, ok := e.(string); ok {
-					out = append(out, entry{name: s, value: s})
+			for i, e := range arr {
+				// A string, or a [name, options] pair (OpenCode takes
+				// both); the whole element is what is parked.
+				name, _ := e.(string)
+				if t, ok := e.([]any); ok && len(t) > 0 {
+					name, _ = t[0].(string)
+				}
+				if name != "" {
+					out = append(out, entry{name: name, value: e, group: -1, pos: i})
 				}
 			}
 		}
@@ -639,7 +657,13 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		if err != nil {
 			return err
 		}
-		p.Key, p.Event, p.Matcher, p.Value = k.Key, en.event, en.matcher, v
+		p.Key, p.Event, p.Matcher, p.Value, p.Alone = k.Key, en.event, en.matcher, v, en.alone
+		if en.group >= 0 {
+			p.Group = &en.group
+		}
+		if en.pos >= 0 {
+			p.Pos = &en.pos
+		}
 		removeEntry(k, doc, en)
 		return nil
 	}, ch, func() error {
@@ -697,7 +721,14 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		if _, ok := findEntry(k, doc, p.Name); ok {
 			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
 		}
-		return addEntry(k, doc, entry{event: p.Event, matcher: p.Matcher, value: v})
+		en := entry{event: p.Event, matcher: p.Matcher, value: v, group: -1, pos: -1, alone: p.Alone}
+		if p.Group != nil {
+			en.group = *p.Group
+		}
+		if p.Pos != nil {
+			en.pos = *p.Pos
+		}
+		return addEntry(k, doc, en)
 	}, ch, func() error {
 		ps.Parked = rest
 		return e.saveParked(ps)
@@ -721,17 +752,12 @@ func removeEntry(k harness.Extension, doc map[string]any, en entry) {
 		events, _ := doc["hooks"].(map[string]any)
 		groups, _ := events[en.event].([]any)
 		var keep []any
-		done := false
-		for _, g := range groups {
-			gm, _ := g.(map[string]any)
-			matcher, _ := gm["matcher"].(string)
-			hs, _ := gm["hooks"].([]any)
-			if !done && matcher == en.matcher {
-				if i := slices.IndexFunc(hs, func(h any) bool {
-					return shortHash(h) == shortHash(en.value) && sameDoc(map[string]any{"v": h}, map[string]any{"v": en.value})
-				}); i >= 0 {
-					hs = slices.Delete(slices.Clone(hs), i, i+1)
-					done = true
+		for gi, g := range groups {
+			if gi == en.group {
+				gm, _ := g.(map[string]any)
+				hs, _ := gm["hooks"].([]any)
+				if en.pos >= 0 && en.pos < len(hs) {
+					hs = slices.Delete(slices.Clone(hs), en.pos, en.pos+1)
 					if len(hs) == 0 {
 						continue
 					}
@@ -754,9 +780,8 @@ func removeEntry(k harness.Extension, doc map[string]any, en entry) {
 		path := strings.Split(k.Key, ".")
 		v, _ := lookup(doc, path)
 		arr, _ := v.([]any)
-		i := slices.IndexFunc(arr, func(e any) bool { return e == en.value })
-		if i >= 0 {
-			arr = slices.Delete(slices.Clone(arr), i, i+1)
+		if en.pos >= 0 && en.pos < len(arr) {
+			arr = slices.Delete(slices.Clone(arr), en.pos, en.pos+1)
 		}
 		if len(arr) == 0 {
 			put(doc, path, nil, true)
@@ -766,9 +791,10 @@ func removeEntry(k harness.Extension, doc map[string]any, en entry) {
 	}
 }
 
-// addEntry puts en back into doc: a hook into the group with its
-// matcher (a new group when there is none), an array element at the
-// end, a key where it was.
+// addEntry puts en back into doc where it was: a hook into its group
+// (its own group again when it was the only one; else the first group
+// with its matcher, or a new one, when its group has changed), an
+// array element at its place, a key where it was.
 func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 	switch k.Format {
 	case "claude-hooks":
@@ -781,29 +807,79 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 			doc["hooks"] = events
 		}
 		groups, _ := events[en.event].([]any)
+		newGroup := func(at int) {
+			g := map[string]any{"hooks": []any{en.value}}
+			if en.matcher != "" {
+				g["matcher"] = en.matcher
+			}
+			events[en.event] = slices.Insert(slices.Clone(groups), min(max(at, 0), len(groups)), any(g))
+		}
+		if en.alone && en.group >= 0 {
+			newGroup(en.group)
+			return nil
+		}
+		into := func(gm map[string]any, at int) {
+			hs, _ := gm["hooks"].([]any)
+			if at < 0 || at > len(hs) {
+				at = len(hs)
+			}
+			gm["hooks"] = slices.Insert(slices.Clone(hs), at, en.value)
+		}
+		if en.group >= 0 && en.group < len(groups) {
+			if gm, ok := groups[en.group].(map[string]any); ok {
+				if matcher, _ := gm["matcher"].(string); matcher == en.matcher {
+					into(gm, en.pos)
+					return nil
+				}
+			}
+		}
 		for _, g := range groups {
 			gm, _ := g.(map[string]any)
 			if matcher, _ := gm["matcher"].(string); gm != nil && matcher == en.matcher {
-				hs, _ := gm["hooks"].([]any)
-				gm["hooks"] = append(hs, en.value)
+				into(gm, -1)
 				return nil
 			}
 		}
-		g := map[string]any{"hooks": []any{en.value}}
-		if en.matcher != "" {
-			g["matcher"] = en.matcher
-		}
-		events[en.event] = append(groups, g)
+		newGroup(len(groups))
 	case "json-key", "toml-key":
-		put(doc, strings.Split(k.Key, "."), en.value, false)
+		path := strings.Split(k.Key, ".")
+		if err := parentsAreObjects(doc, path); err != nil {
+			return err
+		}
+		put(doc, path, en.value, false)
 	case "json-array":
 		path := strings.Split(k.Key, ".")
+		if err := parentsAreObjects(doc, path); err != nil {
+			return err
+		}
 		v, _ := lookup(doc, path)
 		arr, ok := v.([]any)
 		if v != nil && !ok {
 			return fmt.Errorf("%s in the settings isn't a list", k.Key)
 		}
-		put(doc, path, append(arr, en.value), false)
+		at := en.pos
+		if at < 0 || at > len(arr) {
+			at = len(arr)
+		}
+		put(doc, path, slices.Insert(slices.Clone(arr), at, en.value), false)
+	}
+	return nil
+}
+
+// parentsAreObjects says each key above the last of path is an object
+// or not there, so putting a value at path overwrites nothing else.
+func parentsAreObjects(doc map[string]any, path []string) error {
+	m := doc
+	for i, p := range path[:len(path)-1] {
+		v, there := m[p]
+		if !there || v == nil {
+			return nil
+		}
+		next, ok := v.(map[string]any)
+		if !ok {
+			return fmt.Errorf("%s in the settings isn't an object, so AFK can't put %s back without overwriting it", strings.Join(path[:i+1], "."), strings.Join(path, "."))
+		}
+		m = next
 	}
 	return nil
 }

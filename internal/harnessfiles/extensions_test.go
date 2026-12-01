@@ -6,7 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -251,7 +251,7 @@ func TestOpenCodePluginArray(t *testing.T) {
 	home := t.TempDir()
 	e := testEnv(t)
 	cfg := filepath.Join(home, ".config", "opencode", "opencode.json")
-	write(t, cfg, `{"model": "x/y", "plugin": ["a-plugin", "b-plugin"]}`)
+	write(t, cfg, `{"model": "x/y", "plugin": ["a-plugin", "b-plugin", ["c-plugin", {"enabled": true}]]}`)
 	write(t, filepath.Join(home, ".config", "opencode", "plugin", "local.ts"), "export default {}")
 	tg := extTarget(t, "opencode", home)
 	h := list(t, e, tg, "", nil)
@@ -267,10 +267,134 @@ func TestOpenCodePluginArray(t *testing.T) {
 	if _, err := e.SwitchExt(context.Background(), tg, a, true, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	var doc struct{ Plugin []string }
+	var doc struct{ Plugin []any }
 	json.Unmarshal([]byte(read(t, cfg)), &doc)
-	if !slices.Equal(doc.Plugin, []string{"b-plugin", "a-plugin"}) {
-		t.Errorf("%v", doc.Plugin)
+	if len(doc.Plugin) != 3 || doc.Plugin[0] != "a-plugin" || doc.Plugin[1] != "b-plugin" {
+		t.Errorf("not in its place: %v", doc.Plugin)
+	}
+	// A plugin with options is listed by its name and parked whole.
+	c := find(t, list(t, e, tg, "", nil), "plugin", "c-plugin", "")
+	if _, err := e.SwitchExt(context.Background(), tg, c, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, cfg), "c-plugin") {
+		t.Fatal(read(t, cfg))
+	}
+	c = find(t, list(t, e, tg, "", nil), "plugin", "c-plugin", "")
+	if _, err := e.SwitchExt(context.Background(), tg, c, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, cfg), `["c-plugin",{"enabled":true}]`) && !strings.Contains(read(t, cfg), `"enabled": true`) {
+		t.Errorf("options lost: %s", read(t, cfg))
+	}
+}
+
+func TestOpenCodeReadsEverySettingsFileAndBothFolderNames(t *testing.T) {
+	home := t.TempDir()
+	xdg := t.TempDir()
+	e := testEnv(t)
+	write(t, filepath.Join(xdg, "opencode", "opencode.json"), `{"model": "x/y"}`)
+	write(t, filepath.Join(xdg, "opencode", "opencode.jsonc"), `{"plugin": ["j-plugin"]}`)
+	write(t, filepath.Join(xdg, "opencode", "command", "old.md"), "x")
+	write(t, filepath.Join(xdg, "opencode", "commands", "new.md"), "x")
+	write(t, filepath.Join(home, ".config", "opencode", "commands", "home.md"), "x")
+	m, _ := harness.ManifestFor("opencode")
+	he := harness.Env{Home: home, Getenv: func(k string) string {
+		if k == "XDG_CONFIG_HOME" {
+			return xdg
+		}
+		return ""
+	}}
+	tg := ExtTarget{Harness: "opencode", Display: m.Display, Kinds: m.ExtensionsIn(he)}
+	h := list(t, e, tg, "", nil)
+	find(t, h, "plugin", "j-plugin", "")
+	find(t, h, "command", "old", "")
+	find(t, h, "command", "new", "")
+	for _, x := range h.Items {
+		if x.Name == "home" {
+			t.Errorf("read the home folder although XDG_CONFIG_HOME is set: %+v", x)
+		}
+	}
+}
+
+func TestSameNamedFilesInTwoFoldersAreBothListed(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	write(t, filepath.Join(home, ".config", "opencode", "command", "review.md"), "a")
+	write(t, filepath.Join(home, ".config", "opencode", "commands", "review.md"), "b")
+	tg := extTarget(t, "opencode", home)
+	h := list(t, e, tg, "", nil)
+	n := 0
+	for _, x := range h.Items {
+		if x.Kind == "command" && x.Name == "review" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d in %+v", n, h.Items)
+	}
+	if _, err := FindExt(h, "command", "review", "", "", false); err == nil || !strings.Contains(err.Error(), "--path") {
+		t.Errorf("%v", err)
+	}
+	p := filepath.Join(home, ".config", "opencode", "command", "review.md")
+	if x, err := FindExt(h, "command", "review", "", p, false); err != nil || x.Path != p {
+		t.Errorf("%v %+v", err, x)
+	}
+}
+
+func TestAHookComesBackToItsOwnGroup(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	body := `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"one"}]},{"matcher":"Bash","hooks":[{"type":"command","command":"two"},{"type":"command","command":"three"}]}]}}`
+	write(t, cfg, body)
+	tg := extTarget(t, "claude", home)
+	for _, cmd := range []string{"one", "three"} {
+		var x Ext
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == cmd {
+				x = it
+			}
+		}
+		if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		off, err := FindExt(list(t, e, tg, "", nil), "hook", x.Name, "", "", true)
+		if err != nil || off.On {
+			t.Fatal(err, off)
+		}
+		if _, err := e.SwitchExt(context.Background(), tg, off, true, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		var got, want any
+		json.Unmarshal([]byte(read(t, cfg)), &got)
+		json.Unmarshal([]byte(body), &want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: groups changed:\n%s", cmd, read(t, cfg))
+		}
+	}
+}
+
+func TestADottedKeyIsntPutBackOverAValue(t *testing.T) {
+	dir := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(dir, "settings.json")
+	write(t, cfg, `{"ui":{"statusLine":"x"}}`)
+	tg := ExtTarget{Harness: "x", Display: "X", Kinds: []harness.Extension{{Kind: "status-line", Format: "json-key", File: cfg, Key: "ui.statusLine"}}}
+	x := find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	write(t, cfg, `{"ui":"compact"}`)
+	x = find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err == nil || !strings.Contains(err.Error(), "isn't an object") {
+		t.Errorf("%v", err)
+	}
+	if read(t, cfg) != `{"ui":"compact"}` {
+		t.Errorf("overwritten: %s", read(t, cfg))
+	}
+	if find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "").On {
+		t.Error("parked record dropped")
 	}
 }
 

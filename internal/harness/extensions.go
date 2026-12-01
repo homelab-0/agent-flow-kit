@@ -31,13 +31,14 @@ type Extension struct {
 	Kind   string `toml:"kind" json:"kind"`
 	Format string `toml:"format" json:"format"`
 	// Dir is the user folder of a files or folders kind ("a|b": every
-	// alternative that exists is read); ProjectDir the repository's.
+	// alternative that exists is read, and when one names a variable
+	// that is set, only those that do); ProjectDir the repository's.
 	Dir        string   `toml:"dir" json:"dir,omitempty"`
 	ProjectDir string   `toml:"project_dir" json:"project_dir,omitempty"`
 	Ext        []string `toml:"ext" json:"ext,omitempty"`
 	Marker     string   `toml:"marker" json:"marker,omitempty"`
-	// File is the user file of a key kind; ProjectFiles the repository's
-	// (each one read).
+	// File is the user file of a key kind, its alternatives read as
+	// Dir's; ProjectFiles the repository's (each one read).
 	File         string   `toml:"file" json:"file,omitempty"`
 	ProjectFiles []string `toml:"project_files" json:"project_files,omitempty"`
 	Key          string   `toml:"key" json:"key,omitempty"`
@@ -122,14 +123,14 @@ func validateExtensions(xs []Extension, path string) error {
 }
 
 // ExtensionsIn is the module's extension kinds with the user paths
-// resolved for this machine: File to the alternative in use, Dir to
-// every alternative that exists joined by "|" (or the first that applies
-// when none does). Project paths stay relative.
+// resolved for this machine: File and Dir to every alternative that
+// exists, joined by "|" (or the first that applies when none does).
+// Project paths stay relative.
 func (m Manifest) ExtensionsIn(e Env) []Extension {
 	out := make([]Extension, 0, len(m.Extensions))
 	for _, x := range m.Extensions {
-		x.File = e.existingPath(x.File)
-		x.Dir = e.existingDirs(x.Dir)
+		x.File = e.existingAlts(x.File, false)
+		x.Dir = e.existingAlts(x.Dir, true)
 		x.Ext = slices.Clone(x.Ext)
 		x.ProjectFiles = slices.Clone(x.ProjectFiles)
 		out = append(out, x)
@@ -137,29 +138,42 @@ func (m Manifest) ExtensionsIn(e Env) []Extension {
 	return out
 }
 
-// existingDirs is every alternative of "a|b" that is a folder here,
-// joined by "|", else expandPath's pick. A "$NAME/..." alternative whose
-// variable is set wins alone, as in existingPath.
-func (e Env) existingDirs(spec string) string {
+// existingAlts is every alternative of "a|b" that is there (a folder
+// when dirs, else a file), joined by "|", else expandPath's pick. When
+// a "$NAME/..." alternative's variable is set, only the alternatives
+// whose variable is set count: the CLI reads its folder from the
+// variable then, not from the home folder.
+func (e Env) existingAlts(spec string, dirs bool) string {
 	if spec == "" {
 		return ""
 	}
-	var found []string
+	var fromVar, plain []string
 	for _, alt := range strings.Split(spec, "|") {
 		alt = strings.TrimSpace(alt)
 		p := e.expandPath(alt)
-		if p == "" {
-			continue
+		switch {
+		case p == "":
+		case strings.HasPrefix(alt, "$"):
+			fromVar = append(fromVar, p)
+		default:
+			plain = append(plain, p)
 		}
-		if strings.HasPrefix(alt, "$") {
-			return p
-		}
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() && !slices.Contains(found, p) {
+	}
+	alts := plain
+	if len(fromVar) > 0 {
+		alts = fromVar
+	}
+	var found []string
+	for _, p := range alts {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() == dirs && !slices.Contains(found, p) {
 			found = append(found, p)
 		}
 	}
-	if len(found) == 0 {
-		return e.expandPath(spec)
+	switch {
+	case len(found) > 0:
+		return strings.Join(found, "|")
+	case len(alts) > 0:
+		return alts[0]
 	}
-	return strings.Join(found, "|")
+	return ""
 }

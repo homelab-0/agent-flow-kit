@@ -111,7 +111,7 @@ An override's paths replace the built-in ones when it sets them, and its `[[file
 
 ### Extensions
 
-Each `[[extensions]]` declares one kind of thing the CLI loads besides MCP servers and skills, for [`afk harness extensions`](../guides/extensions.md). User paths take the `[files]` rules, except that `dir` reads every `|` alternative that exists (OpenCode reads `commands/` and `command/` both). Project paths are inside the repository.
+Each `[[extensions]]` declares one kind of thing the CLI loads besides MCP servers and skills, for [`afk harness extensions`](../guides/extensions.md). User paths take the `[files]` rules, except that `dir` and `file` read every `|` alternative that exists (OpenCode reads `commands/` and `command/` both, and `opencode.json` and `opencode.jsonc` both). When a `$NAME/rest` alternative's variable is set, only the alternatives whose variable is set count, even when none of them exists yet: the CLI reads its folder from the variable then, so `~/.claude/commands` isn't read while `CLAUDE_CONFIG_DIR` is set. Project paths are inside the repository. In a `json-array`, an element is a string or a `[name, options]` pair (OpenCode takes both); it is listed by its name, and a parked one goes back whole and in its place.
 
 | Field | Meaning |
 |---|---|

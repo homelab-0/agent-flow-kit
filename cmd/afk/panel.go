@@ -1989,18 +1989,21 @@ func (s panelSource) HarnessFiles(ctx context.Context, name string) (*tui.FilesV
 		return nil, err
 	}
 	v := filesView(r.Harnesses[0])
-	addExtensions(ctx, v, hostExtensions(), name)
+	addExtensions(ctx, v, hostExtensions(), name, s.repo)
 	return v, nil
 }
 
-// addExtensions puts a CLI's extensions (those of the folder AFK was
-// started in too) under its files.
-func addExtensions(ctx context.Context, v *tui.FilesView, d extDeps, name string) {
+// addExtensions puts a CLI's extensions (those of the panel's project
+// too: repoFlag, else the folder AFK was started in) under its files.
+func addExtensions(ctx context.Context, v *tui.FilesView, d extDeps, name, repoFlag string) {
 	t, ok := findExtTarget(d.targets, name)
 	if !ok {
 		return
 	}
-	repo, _ := d.repoFor("")
+	repo, err := d.repoFor(repoFlag)
+	if err != nil {
+		v.Problems = append(v.Problems, err.Error())
+	}
 	r, err := d.env.Extensions(ctx, []harnessfiles.ExtTarget{t}, nil, repo, d.run)
 	if err != nil {
 		v.Problems = append(v.Problems, err.Error())
@@ -2033,7 +2036,9 @@ func filesView(h harnessfiles.Harness) *tui.FilesView {
 // set <cli> <setting> <value>, unset <cli> <setting>, adopt <cli>,
 // forget <cli> <kind> [name].
 func (s panelSource) HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error) {
-	return harnessFilesDo(hostHarnessFiles(), op, args...)
+	d := hostHarnessFiles()
+	d.repo = s.repo
+	return harnessFilesDo(d, op, args...)
 }
 
 func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, error) {
@@ -2105,6 +2110,9 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 		argv := []string{state, args[0], args[1], args[3], "--scope", args[2]}
 		if args[4] != "" {
 			argv = append(argv, "--path", args[4])
+		}
+		if d.repo != "" {
+			argv = append(argv, "--repo", d.repo)
 		}
 		if runHarnessExtensions(hostExtensions(), argv, &out, &errb) != 0 {
 			return "", errors.New(strings.TrimPrefix(strings.TrimSpace(errb.String()), "afk harness extensions: "))
