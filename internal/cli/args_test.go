@@ -105,6 +105,7 @@ func TestParseOneWord(t *testing.T) {
 		{[]string{"fix", "it"}, false},
 		{[]string{"fix it"}, false},
 		{[]string{}, false},
+		{[]string{""}, false}, // afk "$EMPTY" opens the composer as before
 	} {
 		if got := Parse(c.argv).OneWord; got != c.want {
 			t.Errorf("Parse(%q).OneWord = %v, want %v", c.argv, got, c.want)

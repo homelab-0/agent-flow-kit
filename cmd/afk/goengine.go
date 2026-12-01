@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -57,7 +58,8 @@ const usage = `afk — run the best agent CLI on this machine for the task
 Options:
   -p, --print            one-shot: run headless and print the answer
   --prompt <text>        the prompt (same as the words after --)
-                         A one-word prompt runs only with -p, -- or --prompt.
+                         A one-word prompt runs only with -p, -- or --prompt
+                         (--explain shows its route).
   --task <kind>          coding (default), quick, complex, review,
                          architecture, webdev, research, security.
                          Without it the kind is guessed from the prompt.
@@ -116,8 +118,8 @@ func runGo(args cli.Args) int {
 		fmt.Fprintf(os.Stderr, "afk: --mode %q is not a permission mode (read-only, ask, edits, auto or yolo); interactive and print go with --launch-plan\n", v)
 		return 2
 	}
-	if args.OneWord && !args.Print && !args.Explain && !args.LaunchPlan && args.Route == "" {
-		fmt.Fprintf(os.Stderr, "afk: %q is not an afk command (see afk --help). To send it as a prompt: afk -p %s, or afk -- %s\n", args.Prompt, args.Prompt, args.Prompt)
+	if msg := oneWordRefused(args); msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
 		return 2
 	}
 	c := core.New()
@@ -447,4 +449,17 @@ func strPtr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// oneWordRefused is the error for a prompt of one bare word run without
+// -p (afk gateway): most likely a mistyped command. "" lets it through.
+func oneWordRefused(args cli.Args) string {
+	if !args.OneWord || args.Print || args.Explain || args.LaunchPlan || args.Route != "" {
+		return ""
+	}
+	w := args.Prompt
+	if !regexp.MustCompile(`^[A-Za-z0-9._/:@+=,-]+$`).MatchString(w) {
+		w = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+	}
+	return fmt.Sprintf("afk: %q is not an afk command (see afk --help). To send it as a prompt: afk -p %s, or afk -- %s", args.Prompt, w, w)
 }

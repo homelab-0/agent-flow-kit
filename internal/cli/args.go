@@ -138,7 +138,7 @@ func Parse(argv []string) Args {
 		}
 	}
 	a.Prompt = strings.Join(words, " ")
-	a.OneWord = len(words) == 1 && !dashed && promptOpt == "" && !strings.ContainsAny(words[0], " \t\n")
+	a.OneWord = len(words) == 1 && !dashed && promptOpt == "" && strings.TrimSpace(words[0]) != "" && !strings.ContainsAny(words[0], " \t\n")
 	if promptOpt != "" {
 		if a.Prompt != "" {
 			a.Prompt += " "
