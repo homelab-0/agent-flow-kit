@@ -92,10 +92,7 @@ func TestWalk(t *testing.T) {
 				inst = append(inst, r.Harness)
 			}
 		}
-		var names []string
-		for _, n := range Names(rs) {
-			names = append(names, n)
-		}
+		names := append([]string(nil), Names(rs)...)
 		sort.Strings(names)
 		root := t.TempDir()
 		if oneFile(root, ".", ".") && func() bool {
@@ -220,6 +217,10 @@ func TestWalk(t *testing.T) {
 					continue
 				}
 				more, err := Plan(root, rs)
+				if err != nil {
+					report("adoptplan", "SYNC CAN'T PLAN AFTER ADOPT: %v\n%s", err, ctx())
+					continue
+				}
 				if len(more) != 0 {
 					report("adoptmore", "SYNC HAS WORK AFTER ADOPT THAT THE PLAN DID NOT SHOW: %s\nbefore: %s\n\nafter: %s", more[0].Says(), before, ctx())
 					if _, err := Apply(root, more); err != nil {

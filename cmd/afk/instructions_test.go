@@ -283,7 +283,7 @@ func TestInstructionsOnTheConfigTab(t *testing.T) {
 		t.Error("CLAUDE.md wasn't linked")
 	}
 	// The link wrote what it showed. Gemini's file is the sync row's.
-	rows, confirm = view()
+	_, confirm = view()
 	if _, ok := confirm[instrSync]; !ok || len(confirm) != 1 {
 		t.Fatalf("after the link: actions %v", confirm)
 	}

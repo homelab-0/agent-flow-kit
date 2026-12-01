@@ -1000,13 +1000,6 @@ func num(v *float64) string {
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
 
-func strPtr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 func contains(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {

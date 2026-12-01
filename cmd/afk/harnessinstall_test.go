@@ -387,8 +387,7 @@ func TestFetchScript(t *testing.T) {
 	loops := 0
 	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("#!/bin/sh\n")) }))
 	defer plain.Close()
-	var srv *httptest.Server
-	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		agent, cookie, auth = r.Header.Get("User-Agent"), r.Header.Get("Cookie"), r.Header.Get("Authorization")
 		switch r.URL.Path {
 		case "/install.sh":
