@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1035,11 +1036,11 @@ func TestCodexHooksAndPluginsAreListedWithTheirState(t *testing.T) {
 	write(t, hooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"guard.sh","timeout":5}]}],"SessionStart":[{"hooks":[{"type":"command","command":"hello.sh"}]}]}}`)
 	write(t, filepath.Join(home, ".codex", "config.toml"), `model = "gpt-5"
 
-[hooks.state.'`+hooks+`:pre_tool_use:0:0']
+[hooks.state.`+strconv.Quote(hooks+":pre_tool_use:0:0")+`]
 enabled = false
 trusted_hash = "x"
 
-[hooks.state.'`+hooks+`:session_start:0:0']
+[hooks.state.`+strconv.Quote(hooks+":session_start:0:0")+`]
 enabled = true
 
 [plugins."app-tools@openai-bundled"]
