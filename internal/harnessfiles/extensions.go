@@ -858,7 +858,9 @@ func followGroups(ps []parkedExt, harnessName, source, format, event string, bef
 		out := followed{}
 		g0 := op.group
 		if !still {
-			out.token = goneGroup + shortHash([]any{source, event, op.group, op.pos, time.Now().UnixNano()})
+			b, _ := json.Marshal([]any{source, event, op.group, op.pos, time.Now().UnixNano()})
+			h := sha256.Sum256(b)
+			out.token = goneGroup + hex.EncodeToString(h[:12])
 			for _, r := range recs {
 				if _, ok := tracks(r); !ok && *r.Group == g0 {
 					out.groupRank = max(out.groupRank, r.GroupRank+1)
