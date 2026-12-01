@@ -213,6 +213,9 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 	r := assistReport{Schema: AssistSchema, AllowMetered: d.Settings.AllowMetered, MonthlyTokens: d.Settings.MonthlyTokens}
 	m := assist.ReadMeter(d.State, d.Now())
 	r.MeteredTokens, r.Unreported, r.MeterUnreadable = m.Tokens, m.Unreported, m.Unreadable
+	// One deadline for every engine check, so status waits 3s at most.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	for _, slot := range []string{assist.Fast, assist.Reasoning} {
 		s := assistSlot{Slot: slot}
 		src, err := assist.SourceFor(d.Settings, slot)
@@ -224,11 +227,9 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 				s.Problem = "assist." + slot + "_model isn't set"
 			} else if src.Kind == "local" {
 				// Asked now, so status says what a call would find.
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				if _, err := d.LocalEngine(ctx, src.Model); err != nil {
 					s.Problem = err.Error()
 				}
-				cancel()
 			}
 		}
 		r.Slots = append(r.Slots, s)
