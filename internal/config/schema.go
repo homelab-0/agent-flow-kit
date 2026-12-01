@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 )
 
 // Version is the config.toml schema version this AFK reads and writes.
@@ -758,6 +760,12 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		} else if kind, name, _ := strings.Cut(sl.v, ":"); kind == "gateway" {
 			if _, ok := c.Gateway[name]; !ok {
 				bad(sl.key, "there is no [gateway.%s]", plain(name))
+			}
+		} else if kind == "plan" {
+			if m, ok := harness.ManifestFor(name); !ok {
+				bad(sl.key, "%q is not a CLI AFK knows", plain(name))
+			} else if !m.CanAnswer(true) {
+				bad(sl.key, "%s has no answer mode (no tools, no files), so AFK doesn't send it assist jobs", name)
 			}
 		}
 	}

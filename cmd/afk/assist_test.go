@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func testAssist(t *testing.T, a config.AssistSettings, reply string) assistDeps {
@@ -91,12 +92,33 @@ func TestAssistIsACommandOnlyWithItsOwnWords(t *testing.T) {
 		"assist shorten CLAUDE.md":  true,
 		"assist shorten a.md -y":    true,
 		"assist me with the parser": false,
-		"assist shorten":            false,
-		"assist shorten the readme": false,
+		"assist shorten":            true,
+		"assist shorten -y":         true,
+		"assist shorten the readme": true,
 		"assist --bogus":            false,
 	} {
 		if got := isAssistCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v", argv, got)
 		}
+	}
+}
+
+func TestPlanRouteMustBeThePlan(t *testing.T) {
+	if why := planRouteProblem(engine.Route{Harness: "claude", CostClass: "api-metered"}); !strings.Contains(why, "API key") {
+		t.Error(why)
+	}
+	if why := planRouteProblem(engine.Route{Harness: "claude", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "http://gw"}); !strings.Contains(why, "gateway") {
+		t.Error(why)
+	}
+	if why := planRouteProblem(engine.Route{Harness: "claude", CostClass: "subscription", LaunchClass: "claude-native"}); why != "" {
+		t.Error(why)
+	}
+}
+
+func TestAssistShortenWithoutAFileIsAUsageError(t *testing.T) {
+	d := testAssist(t, config.AssistSettings{Fast: "off", Reasoning: "off"}, "")
+	var out, errb strings.Builder
+	if code := runAssist(d, []string{"shorten"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "one file") {
+		t.Errorf("%d %s", code, errb.String())
 	}
 }

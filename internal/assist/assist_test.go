@@ -251,11 +251,94 @@ func TestDiffShowsContext(t *testing.T) {
 	a := "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
 	b := "1\n2\n3\n4\nfive\n6\n7\n8\n9\n"
 	d := Diff(a, b)
-	want := "  3\n  4\n- 5\n+ five\n  6\n  7\n"
+	want := "  ...\n  3\n  4\n- 5\n+ five\n  6\n  7\n"
 	if d != want {
 		t.Errorf("%q", d)
 	}
 	if d := Diff("a\nb\nc\nd\ne\nf\ng\nh\n", "X\nb\nc\nd\ne\nf\ng\nY\n"); !strings.Contains(d, "  ...\n") {
 		t.Errorf("%q", d)
+	}
+}
+
+func TestDiffOfTheLastLine(t *testing.T) {
+	if d := Diff("a\nb\n", "a\nc\n"); d != "  a\n- b\n+ c\n" {
+		t.Errorf("%q", d)
+	}
+}
+
+func TestAMeteredAnswerWithoutUsageIsCounted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"choices":[]}`))
+	}))
+	t.Cleanup(srv.Close)
+	d := deps(t, config.AssistSettings{Fast: "off", Reasoning: "gateway:paid", ReasoningModel: "m", AllowMetered: true, MonthlyTokens: 1000})
+	d.Gateways = map[string]config.Gateway{"paid": {URL: srv.URL}}
+	if _, err := Ask(context.Background(), d, Request{Slot: Reasoning, Prompt: "hi"}); err == nil {
+		t.Fatal("a bad answer was taken")
+	}
+	if m := ReadMeter(d.State, d.Now()); m.Unreported != 1 {
+		t.Errorf("%+v", m)
+	}
+	// A gateway that can't be reached sent nothing and charged nothing.
+	d2 := deps(t, d.Settings)
+	d2.Gateways = map[string]config.Gateway{"paid": {URL: "http://127.0.0.1:1"}}
+	Ask(context.Background(), d2, Request{Slot: Reasoning, Prompt: "hi"})
+	if m := ReadMeter(d2.State, d2.Now()); m.Unreported != 0 || m.Tokens != 0 {
+		t.Errorf("counted a call that never went out: %+v", m)
+	}
+}
+
+func TestAMeterAFKCantReadStopsMeteredAssist(t *testing.T) {
+	state := t.TempDir()
+	os.MkdirAll(filepath.Dir(MeterFile(state)), 0o700)
+	os.WriteFile(MeterFile(state), []byte("{garbage"), 0o600)
+	if m := ReadMeter(state, time.Now()); m.Unreported == 0 {
+		t.Errorf("%+v", m)
+	}
+}
+
+func TestShortenKeepsWindowsLineEnds(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "AGENTS.md")
+	old := "# Rules\r\n\r\nAlways run every one of the tests before you commit anything.\r\nUse gofmt.\r\n"
+	os.WriteFile(p, []byte(old), 0o644)
+	e := &engine{models: []string{"m"}, reply: "# Rules\n\nRun the tests before committing.\nUse gofmt.\n"}
+	d := deps(t, config.AssistSettings{Fast: "off", Reasoning: "local", ReasoningModel: "m"})
+	d.LocalURLs = []string{e.server(t).URL}
+	pr, err := Shorten(context.Background(), d, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pr.Text(), "commit\r\n") && !strings.Contains(pr.Text(), "committing.\r\n") {
+		t.Errorf("%q", pr.Text())
+	}
+	if strings.Contains(pr.Diff, "- Use gofmt.") {
+		t.Errorf("an unchanged line shows as changed:\n%s", pr.Diff)
+	}
+}
+
+func TestApplyWritesThroughALink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.md")
+	link := filepath.Join(dir, "CLAUDE.md")
+	old := "# Rules\n\nAlways run every one of the tests before you commit anything.\n"
+	os.WriteFile(real, []byte(old), 0o644)
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	e := &engine{models: []string{"m"}, reply: "# Rules\n\nRun the tests before committing.\n"}
+	d := deps(t, config.AssistSettings{Fast: "off", Reasoning: "local", ReasoningModel: "m"})
+	d.LocalURLs = []string{e.server(t).URL}
+	pr, err := Shorten(context.Background(), d, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Apply(pr, t.TempDir(), d.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced by a file")
+	}
+	if b, _ := os.ReadFile(real); string(b) != pr.Text() {
+		t.Errorf("%q", b)
 	}
 }

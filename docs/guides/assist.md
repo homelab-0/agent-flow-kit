@@ -42,11 +42,11 @@ A gateway whose `cost` isn't `"free"` (a pay-per-token provider, or a gateway th
 - `assist.allow_metered` is on (the Config tab shows a warning first), and
 - `assist.monthly_tokens` is more than 0. AFK counts the tokens the gateway reports for each answer against it, and stops for the rest of the calendar month once they reach it.
 
-If a metered answer comes back without its usage, AFK can't keep the cap, so metered assist stops for the rest of the month. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
+If a metered call went out and no usage came back (an answer without it, one AFK can't read, or no answer in time), AFK can't keep the cap, so metered assist stops for the rest of the month. A count file AFK can't read stops it too, rather than starting again from 0. Two metered calls never run at once, so both can't slip under the cap. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
 
 ### A plan
 
-`plan:<cli>` can only be the reasoning slot, and only jobs you start yourself use it: never anything automatic, in the background or in the routing path. Each job is an ordinary AFK run on that CLI, in answer mode (no tools, no MCP servers, in an empty folder of its own), so routing's pacing applies and it shows in [`afk runs`](runs.md) with `where` set to `assist`. A CLI that has no answer mode (Grok) can't be one.
+`plan:<cli>` can only be the reasoning slot, and only jobs you start yourself use it: never anything automatic, in the background or in the routing path. Each job is an ordinary AFK run on that CLI, in answer mode (no tools, no MCP servers, in an empty folder of its own), so routing's pacing applies and it shows in [`afk runs`](runs.md) with `where` set to `assist`. AFK checks the route before it starts: a CLI signed in with an API key (which bills per token) or one that would run through a gateway or a local engine is refused, and the run is never moved to another CLI. A CLI that has no answer mode (Grok) can't be set as one, and neither can a name AFK doesn't know.
 
 Be clear about what this is. The run is the real CLI on your own sign-in, so AFK impersonates nothing. But it is AFK, not you, deciding to spend that plan on its own feature, and it competes for the same 5-hour and weekly windows AFK rations. No vendor's terms rule on this case either way, so AFK doesn't call it safe; it keeps it to jobs you start by hand.
 
@@ -71,7 +71,7 @@ Suggested by qwen3:32b on this machine. AFK hasn't checked that it keeps every r
 Write it? A backup is kept first. [y/N]
 ```
 
-AFK refuses a proposal that is empty, isn't shorter, or keeps less than a fifth of the file (more likely lost rules than a shorter file). On a yes it copies the file to `~/.local/state/afk/backups/assist/` first, writes the new one only if the file hasn't changed since it was read, and puts the old one back if it doesn't read back as written. A file that is a link is written through the link.
+AFK refuses a proposal that is empty, isn't shorter, or keeps less than a fifth of the file (more likely lost rules than a shorter file). On a yes it copies the file to `~/.local/state/afk/backups/assist/` first, writes the new one only if the file hasn't changed since it was read, and puts the old one back if it doesn't read back as written. A file that is a link is written through the link, and a file with Windows line ends keeps them.
 
 `-y` writes without asking. `--json` alone shows the proposal and writes nothing; with `-y` it writes too. Both print [`afk-assist-shorten/1`](../reference/json.md#assist-shorten-afk-assist-shorten1). Files over 256 KB aren't sent.
 

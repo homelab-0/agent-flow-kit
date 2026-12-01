@@ -78,6 +78,17 @@ func assistCmd(argv []string, stdout, stderr io.Writer) int {
 	return runAssist(d, argv, stdout, stderr)
 }
 
+// planRouteProblem says why a route is not the CLI on its plan.
+func planRouteProblem(r engine.Route) string {
+	switch {
+	case r.CostClass == "api-metered":
+		return r.Harness + " is signed in with an API key here, which bills per token; assist uses a plan only on its own sign-in (a metered source is a gateway, behind assist.allow_metered and assist.monthly_tokens)"
+	case r.GatewayURL != "" || strings.HasSuffix(r.LaunchClass, "-gateway") || strings.HasSuffix(r.LaunchClass, "-local"):
+		return r.Harness + " would run through a gateway or a local engine, not its plan; use assist." + "reasoning = local or gateway:<name> for that"
+	}
+	return ""
+}
+
 // planAssist runs an assist prompt on a CLI on its own sign-in: an
 // ordinary AFK run in answer mode (no tools, no MCP servers, in an empty
 // folder of its own), routing's pacing and limits applying, recorded in
@@ -89,11 +100,22 @@ func planAssist(c *core.Core) assist.PlanFunc {
 			return "", "", "", err
 		}
 		defer os.RemoveAll(dir)
+		// The plan, and only the plan: never an API key the CLI is signed
+		// in with (that would bill outside assist's switch and cap), nor
+		// a gateway or local engine behind it.
+		flags := engine.RouteFlags{Harness: cli, Model: model, Repo: dir, Perm: "answer", Task: "coding", NotYourPin: true}
+		ex, err := c.In(dir).Explain(ctx, flags, "")
+		if err != nil {
+			return "", "", "", err
+		}
+		if why := planRouteProblem(ex.Choice); why != "" {
+			return "", "", "", errors.New(why)
+		}
 		runs := runrec.DirFor(c.Home, c.Getenv)
 		id, _ := runrec.Reserve(runs)
 		began := time.Now()
-		res, err := c.In(dir).Print(ctx, core.PrintRequest{Where: "assist", Prompt: prompt,
-			Flags: engine.RouteFlags{Harness: cli, Model: model, Repo: dir, Perm: "answer", Task: "coding"}}, func(string) {})
+		res, err := c.In(dir).Print(ctx, core.PrintRequest{Where: "assist", Prompt: prompt, Flags: flags,
+			Stop: func() bool { return true }}, func(string) {})
 		if id != "" {
 			rec := runrec.Record{ID: id, Where: "assist", Route: res.Route.Redacted(), Exit: res.Exit,
 				StartedAt: runrec.Stamp(began), EndedAt: runrec.Stamp(time.Now()), DurationS: int64(time.Since(began).Round(time.Second) / time.Second)}
@@ -206,7 +228,7 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	for _, s := range r.Slots {
 		model := s.Model
-		if model == "" && s.Source != "off" {
+		if model == "" && strings.HasPrefix(s.Source, "plan:") {
 			model = "(its default)"
 		}
 		fmt.Fprintf(stdout, "%-10s %s %s\n", s.Slot, s.Source, model)
@@ -311,23 +333,31 @@ func isAssistCommand(argv []string) bool {
 		return false
 	}
 	var pos []string
+	flagsOK := true
 	for _, a := range argv[1:] {
 		switch a {
 		case "--json", "-y", "--yes", "-h", "--help":
 		default:
 			if strings.HasPrefix(a, "-") {
-				return false
+				flagsOK = false
+				continue
 			}
 			pos = append(pos, a)
 		}
+	}
+	// shorten is always the command, so a missing file or a flag it
+	// doesn't know is a usage error, never a prompt sent to a CLI.
+	if len(pos) > 0 && pos[0] == "shorten" {
+		return true
+	}
+	if !flagsOK {
+		return false
 	}
 	switch {
 	case len(pos) == 0:
 		return true
 	case len(pos) == 1:
 		return pos[0] == "status" || pos[0] == "help"
-	case len(pos) == 2:
-		return pos[0] == "shorten"
 	}
 	return false
 }

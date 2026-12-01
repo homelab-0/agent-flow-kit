@@ -79,6 +79,10 @@ func Shorten(ctx context.Context, d Deps, path string) (Proposal, error) {
 	if strings.HasSuffix(old, "\n") && !strings.HasSuffix(nw, "\n") {
 		nw += "\n"
 	}
+	// A file with Windows line ends keeps them.
+	if strings.Contains(old, "\r\n") {
+		nw = strings.ReplaceAll(strings.ReplaceAll(nw, "\r\n", "\n"), "\n", "\r\n")
+	}
 	p := Proposal{Path: path, By: a.By, Run: a.Run, Tokens: a.Tokens, Before: sizeOf(old), After: sizeOf(nw), old: old, new: nw, hash: hashOf(b)}
 	switch {
 	case strings.TrimSpace(nw) == "":

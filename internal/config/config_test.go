@@ -733,11 +733,13 @@ func TestAssistValidation(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	for doc, want := range map[string]string{
-		"version = 1\n[assist]\nfast = \"plan:claude\"\n":  "reasoning slot",
-		"version = 1\n[assist]\nreasoning = \"cloud\"\n":   "not off, local",
-		"version = 1\n[assist]\nfast = \"gateway:nope\"\n": "no [gateway.nope]",
-		"version = 1\n[assist]\nmonthly_tokens = -1\n":     "0 or more",
-		"version = 1\n[assist]\nfast_model = \"a b\"\n":    "without spaces",
+		"version = 1\n[assist]\nfast = \"plan:claude\"\n":      "reasoning slot",
+		"version = 1\n[assist]\nreasoning = \"cloud\"\n":       "not off, local",
+		"version = 1\n[assist]\nfast = \"gateway:nope\"\n":     "no [gateway.nope]",
+		"version = 1\n[assist]\nmonthly_tokens = -1\n":         "0 or more",
+		"version = 1\n[assist]\nreasoning = \"plan:nosuch\"\n": "not a CLI AFK knows",
+		"version = 1\n[assist]\nreasoning = \"plan:grok\"\n":   "no answer mode",
+		"version = 1\n[assist]\nfast_model = \"a b\"\n":        "without spaces",
 	} {
 		if _, err := Parse("c.toml", []byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", doc, err)

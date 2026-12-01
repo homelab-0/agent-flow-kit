@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -188,7 +189,11 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 		if used != "" {
 			by += " " + used
 		}
-		return Answer{Text: text, By: by + " on your plan (run " + run + ")", Run: run}, nil
+		by += " on your plan"
+		if run != "" {
+			by += " (run " + run + ")"
+		}
+		return Answer{Text: text, By: by, Run: run}, nil
 	}
 	if src.Model == "" {
 		return Answer{}, fmt.Errorf("assist.%s_model isn't set: name the model %s should ask", req.Slot, src)
@@ -226,7 +231,7 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 	}
 	var m *meter
 	if metered {
-		if m, err = d.openMeter(); err != nil {
+		if m, err = d.openMeter(ctx); err != nil {
 			return Answer{}, err
 		}
 		defer m.close()
@@ -234,8 +239,10 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 			return Answer{}, err
 		}
 	}
-	text, tok, err := chat(ctx, d.client(), base, key, src.Model, req.System, req.Prompt)
-	if m != nil && (err == nil || tok != nil) {
+	text, tok, sent, err := chat(ctx, d.client(), base, key, src.Model, req.System, req.Prompt)
+	// Once the call went out, the gateway may have charged for it: an
+	// answer without its usage (a bad body, a timeout) counts as one.
+	if m != nil && sent {
 		if merr := m.add(tok); merr != nil && err == nil {
 			err = merr
 		}
@@ -296,8 +303,9 @@ func (d Deps) localWith(ctx context.Context, model string) (string, error) {
 	return "", fmt.Errorf("no engine on this machine lists the model %s (is it running and pulled?)", model)
 }
 
-// chat is one OpenAI-format chat completion.
-func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt string) (string, *Tokens, error) {
+// chat is one OpenAI-format chat completion. sent says the request
+// went out, so the gateway may have charged for it.
+func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt string) (text string, tok *Tokens, sent bool, err error) {
 	type msg struct {
 		Role    string `json:"role"`
 		Content string `json:"content"`
@@ -314,7 +322,7 @@ func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt 
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/v1/chat/completions", bytes.NewReader(b))
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
@@ -322,10 +330,14 @@ func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt 
 	}
 	resp, err := c.Do(req)
 	if err != nil {
+		// A connection that never opened sent nothing; anything later
+		// (a timeout while waiting) may have been charged.
+		var op *net.OpError
+		sent := !(errors.As(err, &op) && op.Op == "dial")
 		if ctx.Err() != nil {
-			return "", nil, errors.New("no answer in time")
+			return "", nil, sent, errors.New("no answer in time")
 		}
-		return "", nil, err
+		return "", nil, sent, err
 	}
 	defer resp.Body.Close()
 	var out struct {
@@ -342,20 +354,19 @@ func chat(ctx context.Context, c *http.Client, base, key, model, system, prompt 
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return "", nil, err
+		return "", nil, true, err
 	}
 	derr := json.Unmarshal(raw, &out)
-	var tok *Tokens
 	if derr == nil && out.Usage != nil && out.Usage.Prompt != nil && out.Usage.Completion != nil {
 		tok = &Tokens{Input: *out.Usage.Prompt, Output: *out.Usage.Completion}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", tok, fmt.Errorf("the model answered %s", resp.Status)
+		return "", tok, true, fmt.Errorf("the model answered %s", resp.Status)
 	}
 	if derr != nil || len(out.Choices) == 0 {
-		return "", tok, errors.New("the answer isn't an OpenAI chat completion")
+		return "", tok, true, errors.New("the answer isn't an OpenAI chat completion")
 	}
-	return out.Choices[0].Message.Content, tok, nil
+	return out.Choices[0].Message.Content, tok, true, nil
 }
 
 // meter is the metered month: the tokens a metered gateway reported,
@@ -378,7 +389,7 @@ type meterState struct {
 // MeterFile is where the metered month is kept, in AFK's state.
 func MeterFile(state string) string { return filepath.Join(state, "assist", "metered.json") }
 
-func (d Deps) openMeter() (*meter, error) {
+func (d Deps) openMeter(ctx context.Context) (*meter, error) {
 	if d.State == "" {
 		return nil, errors.New("no state folder to count metered tokens in")
 	}
@@ -386,7 +397,16 @@ func (d Deps) openMeter() (*meter, error) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return nil, err
 	}
-	l, err := statefile.Acquire(p+".lock", 10*time.Second, 5*time.Minute)
+	// Held across the call, so two calls can't both pass the cap; a
+	// second one waits no longer than its own deadline.
+	wait := 10 * time.Second
+	if dl, ok := ctx.Deadline(); ok {
+		wait = min(wait, time.Until(dl))
+	}
+	l, err := statefile.Acquire(p+".lock", max(wait, 0), 5*time.Minute)
+	if errors.Is(err, statefile.ErrBusy) {
+		return nil, errors.New("another assist call is using the metered gateway; try again when it is done")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +420,10 @@ func ReadMeter(state string, now time.Time) meterState {
 	month := now.UTC().Format("2006-01")
 	var st meterState
 	if b, err := os.ReadFile(MeterFile(state)); err == nil {
-		_ = json.Unmarshal(b, &st)
+		if json.Unmarshal(b, &st) != nil {
+			// A count AFK can't read is no reason to start again from 0.
+			return meterState{Month: month, Unreported: 1}
+		}
 	}
 	if st.Month != month {
 		st = meterState{Month: month}
@@ -442,10 +465,19 @@ func nextMonth(month string) string {
 	return t.AddDate(0, 1, 0).Format("January 2006")
 }
 
+// lines splits s into lines, without the empty one after a final
+// newline.
+func lines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+}
+
 // Diff marks the lines that differ between a and b ("- " and "+ "),
 // with the lines around each change for context.
 func Diff(a, b string) string {
-	x, y := strings.Split(a, "\n"), strings.Split(b, "\n")
+	x, y := lines(a), lines(b)
 	n, m := len(x), len(y)
 	if n*m > 4_000_000 {
 		return fmt.Sprintf("(%d and %d lines; too long to compare line by line)\n", n, m)
@@ -498,7 +530,7 @@ func Diff(a, b string) string {
 		if !keep[k] {
 			continue
 		}
-		if last >= 0 && k > last+1 {
+		if k > last+1 {
 			out.WriteString("  ...\n")
 		}
 		out.WriteString(string(o.mark) + " " + o.line + "\n")
