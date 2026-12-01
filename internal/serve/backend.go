@@ -202,7 +202,11 @@ func (b *CoreBackend) Models(ctx context.Context, k apikey.Key) ([]Model, error)
 				for _, m := range e.Embedding {
 					if id := LocalPrefix + m; !seen[id] {
 						seen[id] = true
-						out = append(out, Model{ID: id, Owner: e.Engine})
+						owner := e.Engine
+						if owner == "" {
+							owner = "local"
+						}
+						out = append(out, Model{ID: id, Owner: owner})
 					}
 				}
 			}
@@ -285,6 +289,9 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 		}
 		if contains(router.Tasks, n) {
 			return n, "", nil
+		}
+		if strings.HasPrefix(name, LocalPrefix) {
+			return no(failure(404, KindNotFound, "%s is for POST /v1/embeddings; chat on this key routes by task: the model is one of %s", name, strings.Join(RouterModels(), ", ")))
 		}
 		return no(failure(404, KindNotFound, "this key routes by task: the model is one of %s (not %q)", strings.Join(RouterModels(), ", "), name))
 	}

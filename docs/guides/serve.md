@@ -189,7 +189,7 @@ Making a harness key prints the same warning.
 
 `POST /v1/embeddings` takes OpenAI's embeddings format and passes the call on, unchanged but for the model name, to a local engine on this machine that has the model: Ollama, LM Studio, llama.cpp, vLLM and the other engines AFK finds. No CLI runs and no subscription is used.
 
-Name the model `local/<model>`, as the engine lists it (a router key's `GET /v1/models` lists them). A chat model is refused with a 404 that says so and names the embedding models there:
+Name the model `local/<model>`, as the engine lists it (a router key's `GET /v1/models` lists them). A chat model AFK knows the engine has is refused with a 404 that says so and names the embedding models there, and a `local/` name sent to `/v1/chat/completions` gets a 404 that points to `/v1/embeddings`:
 
 ```sh
 curl http://127.0.0.1:8484/v1/embeddings \

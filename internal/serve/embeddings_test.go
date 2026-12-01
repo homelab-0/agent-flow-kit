@@ -218,6 +218,9 @@ func TestEmbeddingsFindTheEngineOnThisMachine(t *testing.T) {
 func TestRouterKeyListsLocalEmbeddingModels(t *testing.T) {
 	r, _ := embedRig(t)
 	token := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	if resp, body := r.post("/v1/chat/completions", token, `{"model":"local/nomic-embed-text:latest","messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 404 || !strings.Contains(body, "/v1/embeddings") {
+		t.Errorf("chat with an embedding model: %d %s", resp.StatusCode, body)
+	}
 	resp, body := r.get("/v1/models", token)
 	if resp.StatusCode != 200 || !strings.Contains(body, `"local/nomic-embed-text:latest"`) || !strings.Contains(body, `"afk/auto"`) || strings.Contains(body, "qwen3") {
 		t.Errorf("%d %s", resp.StatusCode, body)
