@@ -27,11 +27,11 @@ Each CLI's [harness module](../reference/harness-manifests.md#extensions) declar
 | CLI | Kinds | Where | Checked against |
 |---|---|---|---|
 | Claude Code | plugins | `claude plugin list --json`, `enable` and `disable` | 2.1.333 `--help` |
-| | hooks, status line | `hooks` and `statusLine` in `~/.claude/settings.json`, and in a repository's `.claude/settings.json` and `.claude/settings.local.json` | its documentation, 1 December 2026 |
+| | hooks, status line | `hooks` and `statusLine` in `~/.claude/settings.json` (under `$CLAUDE_CONFIG_DIR` when it is set), and in a repository's `.claude/settings.json` and `.claude/settings.local.json` | its documentation, 1 December 2026 |
 | | commands, output styles | `~/.claude/commands`, `~/.claude/output-styles`, and the repository's `.claude/...` folders | its documentation |
-| Codex | hook | `notify` in `~/.codex/config.toml`, run when a turn ends | its documentation |
+| Codex | hook | `notify` in `~/.codex/config.toml` (under `$CODEX_HOME` when it is set), run when a turn ends | its documentation |
 | | commands | custom prompts in `~/.codex/prompts` | its documentation |
-| OpenCode | plugins | `~/.config/opencode/plugins` (and `plugin`), `.opencode/plugins`, and the `plugin` list in `opencode.json` | its documentation |
+| OpenCode | plugins | `~/.config/opencode/plugins` (and `plugin`; under `$XDG_CONFIG_HOME` when it is set), `.opencode/plugins`, and the `plugin` list in `opencode.json` | its documentation |
 | | commands | `~/.config/opencode/commands` (and `command`), `.opencode/commands` | its documentation |
 | Gemini CLI | extensions | `~/.gemini/extensions`, listed only | its documentation |
 | | commands | `~/.gemini/commands`, `.gemini/commands` | its documentation |
@@ -52,11 +52,11 @@ afk harness extensions off claude plugin tidy@market
 How AFK switches one depends on the kind:
 
 - Where the CLI has its own command for it, AFK runs that command and writes nothing itself. Claude Code's plugins are turned off with `claude plugin disable <id> --scope <scope>`.
-- Anything else is moved out of the CLI's files into AFK's state (`~/.local/state/afk/parked`). A command or output style file is moved there whole. A hook, a status line, Codex's `notify` or an OpenCode plugin entry is taken out of its settings file. The settings file is backed up first under `~/.local/state/afk/backups/files`, keeps its other keys in their order (a TOML file keeps its other lines and comments), and is read back. A JSON file with comments is left alone, with a message to change it in the CLI.
-- `on` puts it back where it was, as it was: a hook goes back into the group with its matcher. If one by that name was made there since, AFK leaves both alone and says where its copy is.
+- Anything else is moved out of the CLI's files into AFK's state (`~/.local/state/afk/parked`). A command or output style file is moved there whole. A hook, a status line, Codex's `notify` or an OpenCode plugin entry is taken out of its settings file. The settings file is backed up first under `~/.local/state/afk/backups/extensions`, and is read back. In a JSON file the other top-level keys keep their order and nothing is lost, but the file is written with two-space indentation, and the key AFK changed (all of `hooks`, for a hook) is written back with its own keys in alphabetical order. A TOML file keeps its other lines and comments. A JSON file with comments is left alone, with a message to change it in the CLI.
+- `on` puts it back where it was, as it was: a hook goes back into the group with its matcher. If one by that name was made there since, AFK leaves both alone and says where its copy is. If AFK's copy of a file is gone (its state was cleared), it says so and stops listing it.
 - A kind AFK only lists (Gemini CLI's extensions) is switched in the CLI: `gemini extensions disable <name>`.
 
-`--scope user` or `--scope project` picks between two of the same name. The CLI picks a change up when it next starts. Turning a repository's file off moves it out of the repository, so git shows it as deleted until you turn it on again.
+`off` looks only at the ones that are on and `on` at the ones that are off, so a parked one and one made since by the same name don't get in each other's way. Between two that are both on (the same status line in a repository's `.claude/settings.json` and `.claude/settings.local.json`), `--scope` (`user`, `project`, or a plugin's own scope such as `local`) and `--path <file>` pick one. Two identical hooks in one file are switched one at a time. The CLI picks a change up when it next starts. Turning a repository's file off moves it out of the repository, so git shows it as deleted until you turn it on again.
 
 Claude Code also has `disableAllHooks` in its settings, which turns every hook off at once. A plugin can add its own commands, agents, skills, hooks and MCP servers; `claude plugin details <name>` lists them.
 

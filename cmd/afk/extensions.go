@@ -18,8 +18,8 @@ import (
 )
 
 const harnessExtensionsHelp = `Usage: afk harness extensions [<cli>] [--repo <dir>] [--json]
-       afk harness extensions off <cli> <kind> <name> [--scope user|project] [--repo <dir>]
-       afk harness extensions on  <cli> <kind> <name> [--scope user|project] [--repo <dir>]
+       afk harness extensions off <cli> <kind> <name> [--scope <scope>] [--path <file>] [--repo <dir>]
+       afk harness extensions on  <cli> <kind> <name> [--scope <scope>] [--path <file>] [--repo <dir>]
 
 Lists what each agent CLI loads besides MCP servers and skills: hooks,
 plugins, commands, output styles, status lines and extensions, from your
@@ -38,8 +38,9 @@ and nothing changes, except that Claude Code is asked for its plugin list
         leaves both alone and says where its copy is
 
 A kind AFK only lists (Gemini CLI's extensions) is switched in the CLI.
-The CLI picks the change up when it next starts. --scope picks between a
-user and a project one of the same name.
+The CLI picks the change up when it next starts. When two have the same
+name, --scope (user, project, or a plugin's own scope such as local) and
+--path (the file it is in, as listed with --json) pick one.
 `
 
 type extDeps struct {
@@ -119,8 +120,11 @@ func (d extDeps) repoFor(flag string) (string, error) {
 		}
 		return "", nil
 	}
-	if d.home != "" && filepath.Clean(abs) == filepath.Clean(d.home) {
+	if d.home != "" && samePath(abs, d.home) {
 		return "", nil
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
 	}
 	return abs, nil
 }
@@ -131,7 +135,7 @@ func runHarnessExtensions(d extDeps, argv []string, stdout, stderr io.Writer) in
 		return 1
 	}
 	var args []string
-	asJSON, repoFlag, scope := false, "", ""
+	asJSON, repoFlag, scope, path := false, "", "", ""
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		switch {
@@ -140,17 +144,22 @@ func runHarnessExtensions(d extDeps, argv []string, stdout, stderr io.Writer) in
 		case a == "-h" || a == "--help" || a == "help" && i == 0:
 			fmt.Fprint(stdout, harnessExtensionsHelp)
 			return 0
-		case a == "--repo" || a == "--scope":
+		case a == "--repo" || a == "--scope" || a == "--path":
 			if i+1 >= len(argv) {
 				fmt.Fprintf(stderr, "afk harness extensions: %s needs a value\n", a)
 				return 2
 			}
-			if a == "--repo" {
+			switch a {
+			case "--repo":
 				repoFlag = argv[i+1]
-			} else {
+			case "--scope":
 				scope = argv[i+1]
+			default:
+				path = argv[i+1]
 			}
 			i++
+		case strings.HasPrefix(a, "--path="):
+			path = strings.TrimPrefix(a, "--path=")
 		case strings.HasPrefix(a, "--repo="):
 			repoFlag = strings.TrimPrefix(a, "--repo=")
 		case strings.HasPrefix(a, "--scope="):
@@ -162,8 +171,8 @@ func runHarnessExtensions(d extDeps, argv []string, stdout, stderr io.Writer) in
 			args = append(args, a)
 		}
 	}
-	if scope != "" && scope != harnessfiles.ScopeUser && scope != harnessfiles.ScopeProject {
-		fmt.Fprintln(stderr, "afk harness extensions: --scope is user or project")
+	if scope != "" && scope != harnessfiles.ScopeUser && scope != harnessfiles.ScopeProject && scope != "local" {
+		fmt.Fprintln(stderr, "afk harness extensions: --scope is user, project or local")
 		return 2
 	}
 	repo, err := d.repoFor(repoFlag)
@@ -185,7 +194,7 @@ func runHarnessExtensions(d extDeps, argv []string, stdout, stderr io.Writer) in
 		if err != nil {
 			return fail(err)
 		}
-		x, err := harnessfiles.FindExt(r.Harnesses[0], args[2], args[3], scope)
+		x, err := harnessfiles.FindExt(r.Harnesses[0], args[2], args[3], scope, path, on)
 		if err != nil {
 			return fail(err)
 		}
@@ -315,4 +324,14 @@ func renderExtensions(r *harnessfiles.ExtReport) string {
 		fmt.Fprintf(&b, "\nAFK doesn't know the extensions of: %s\n", strings.Join(r.Unsupported, ", "))
 	}
 	return b.String()
+}
+
+// samePath says two paths are the same folder, through symlinks too.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
 }

@@ -228,12 +228,12 @@ func TestFilesViewTurnsExtensionsOnAndOff(t *testing.T) {
 		}
 	}
 	run("enter")
-	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-off claude hook user Stop#a1b2c3" {
+	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-off claude hook user Stop#a1b2c3 ~/.claude/settings.json" {
 		t.Errorf("off: %v", src.ran)
 	}
 	run("down")
 	run("enter")
-	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-on claude plugin project tidy@market" {
+	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-on claude plugin project tidy@market " {
 		t.Errorf("on: %v", src.ran)
 	}
 	run("down")

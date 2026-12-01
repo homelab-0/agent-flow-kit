@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -100,8 +100,10 @@ type parkedExt struct {
 	Format  string `json:"format"`
 	Scope   string `json:"scope"`
 	Name    string `json:"name"`
-	// Source is the file it was in (or was, for a files kind).
+	// Source is the file it was in (or was, for a files kind); Repo the
+	// repository of a project one.
 	Source string `json:"source"`
+	Repo   string `json:"repo,omitempty"`
 	// Stored is the copy in AFK's state, for a files kind.
 	Stored string `json:"stored,omitempty"`
 	// Key, Event, Matcher and Value are a key kind's place and value.
@@ -204,12 +206,7 @@ func parkedHere(p parkedExt, t ExtTarget, repo string) bool {
 	if p.Scope == ScopeUser {
 		return true
 	}
-	return repo != "" && within(repo, p.Source)
-}
-
-func within(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	return repo != "" && p.Repo == repo
 }
 
 // places is every file or folder of a kind, with its scope: the user
@@ -495,24 +492,39 @@ type ExtChange struct {
 	Ran     string `json:"ran,omitempty"`
 }
 
-// FindExt picks the extension of a kind by name in a listing. scope "" takes
-// either, and is an error when both scopes have one by that name.
-func FindExt(h ExtHarness, kind, name, scope string) (Ext, error) {
-	var hits []Ext
+// FindExt picks the extension to turn on (or off) by kind and name in
+// a listing. Only those not already that way count, so a parked one and
+// one made since by the same name are told apart. scope and path ("" for
+// any) pick between the rest; copies that are the same hook in the same
+// file are one.
+func FindExt(h ExtHarness, kind, name, scope, path string, on bool) (Ext, error) {
+	var named, hits []Ext
 	for _, x := range h.Items {
-		if x.Kind == kind && x.Name == name && (scope == "" || x.Scope == scope) {
+		if x.Kind != kind || x.Name != name || scope != "" && x.Scope != scope || path != "" && x.Path != path {
+			continue
+		}
+		named = append(named, x)
+		if x.On != on {
 			hits = append(hits, x)
 		}
 	}
+	if len(hits) == 0 && len(named) > 0 {
+		// Already that way: SwitchExt says so.
+		hits = named
+	}
 	switch {
-	case len(hits) == 1:
+	case len(hits) == 0:
+		return Ext{}, fmt.Errorf("%s has no %s called %s", h.Harness, kind, name)
+	case len(hits) > 1 && !slices.ContainsFunc(hits[1:], func(x Ext) bool { return x.Path != hits[0].Path || x.Scope != hits[0].Scope || x.On != hits[0].On }):
 		return hits[0], nil
 	case len(hits) > 1:
-		// The same plugin on and off in two scopes, or a project and a
-		// user one by the same name.
-		return Ext{}, fmt.Errorf("%s has more than one %s called %s; say which with --scope user or --scope project", h.Harness, kind, name)
+		var where []string
+		for _, x := range hits {
+			where = append(where, x.Scope+" "+x.Path)
+		}
+		return Ext{}, fmt.Errorf("%s has more than one %s called %s (%s); say which with --scope or --path", h.Harness, kind, name, strings.Join(where, ", "))
 	}
-	return Ext{}, fmt.Errorf("%s has no %s called %s", h.Harness, kind, name)
+	return hits[0], nil
 }
 
 // SwitchExt turns one listed extension on or off, the way its kind
@@ -552,7 +564,7 @@ func (e Env) SwitchExt(ctx context.Context, t ExtTarget, x Ext, on bool, run Run
 		if on {
 			return ch, e.unpark(t, k, x, ch)
 		}
-		return ch, e.park(t, k, x, ch)
+		return ch, e.park(t, k, x, repo, ch)
 	}
 	return nil, fmt.Errorf("AFK can't turn %s's %s %s on or off; %s", t.Harness, x.Kind, x.Name, orNote(k.Note, "do it in "+t.Display))
 }
@@ -586,13 +598,16 @@ func kindOf(t ExtTarget, x Ext) (harness.Extension, bool) {
 }
 
 // park takes an extension out of the CLI's files into AFK's state.
-func (e Env) park(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) error {
+func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtChange) error {
 	ps, err := e.loadParked()
 	if err != nil {
 		return err
 	}
 	now := e.now().UTC().Format(time.RFC3339)
 	p := parkedExt{Harness: t.Harness, Kind: x.Kind, Format: k.Format, Scope: x.Scope, Name: x.Name, Source: x.Path, Run: x.Run, At: now}
+	if x.Scope == ScopeProject {
+		p.Repo = repo
+	}
 	if k.Format == "files" {
 		stored := filepath.Join(e.parkedDir(), "files", t.Harness, time.Now().UTC().Format("20060102T150405.000000000Z"), filepath.Base(x.Path))
 		if err := moveFile(x.Path, stored); err != nil {
@@ -614,6 +629,11 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) error 
 		en, ok := findEntry(k, doc, x.Name)
 		if !ok {
 			return fmt.Errorf("%s is no longer in %s", x.Name, x.Path)
+		}
+		if k.Format == "toml-key" {
+			if _, err := tomlValue(en.value); err != nil {
+				return fmt.Errorf("AFK couldn't put %s back as it is (%v), so it was left on", x.Name, err)
+			}
 		}
 		v, err := json.Marshal(en.value)
 		if err != nil {
@@ -643,6 +663,15 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 	p := ps.Parked[i]
 	rest := slices.Delete(slices.Clone(ps.Parked), i, i+1)
 	if p.Format == "files" {
+		if !exists(p.Stored) {
+			// Its copy is gone (state cleared): nothing to put back, so
+			// the record goes too.
+			ps.Parked = rest
+			if err := e.saveParked(ps); err != nil {
+				return err
+			}
+			return fmt.Errorf("AFK's copy of %s (%s) is gone, so there is nothing to put back; AFK no longer lists it", x.Name, p.Stored)
+		}
 		if exists(p.Source) {
 			return fmt.Errorf("%s is there again (made in %s since); AFK's copy is in %s", p.Source, t.Display, p.Stored)
 		}
@@ -658,9 +687,12 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		return nil
 	}
 	var v any
-	if err := json.Unmarshal(p.Value, &v); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(p.Value))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return fmt.Errorf("AFK's copy of %s: %w", x.Name, err)
 	}
+	v = numbers(v, p.Format == "toml-key")
 	return e.editEntry(t, k, p.Source, func(doc map[string]any) error {
 		if _, ok := findEntry(k, doc, p.Name); ok {
 			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
@@ -823,12 +855,13 @@ func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change fun
 	if err != nil || !sameDoc(want, check) {
 		return fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; change it in %s", file, ch.Name, t.Display)
 	}
-	backup, err := e.rewrite(t.Harness, file, format, before, existed, out, want, func([]byte) error { return then() })
+	backup, err := e.rewrite(filepath.Join(filepath.Dir(e.State), "backups", "extensions"), t.Harness, file, format, before, existed, out, want, func([]byte) error { return then() })
 	ch.Backup = backup
 	return err
 }
 
-// moveFile moves a file, across file systems too.
+// moveFile moves a file, across file systems too. A symlink moves as a
+// symlink.
 func moveFile(from, to string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return err
@@ -836,24 +869,59 @@ func moveFile(from, to string) error {
 	if exists(to) {
 		return fmt.Errorf("%s is already there", to)
 	}
-	if err := os.Rename(from, to); err == nil {
-		return nil
+	err := os.Rename(from, to)
+	if err == nil || !errors.Is(err, syscall.EXDEV) {
+		return err
 	}
-	in, err := os.Open(from)
+	fi, err := os.Lstat(from)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	fi, err := in.Stat()
-	if err != nil {
+	if fi.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(from)
+		if err != nil {
+			return err
+		}
+		if err := os.Symlink(target, to); err != nil {
+			return err
+		}
+	} else {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(to, b, fi.Mode().Perm()); err != nil {
+			_ = os.Remove(to)
+			return err
+		}
+	}
+	if err := os.Remove(from); err != nil {
+		_ = os.Remove(to)
 		return err
 	}
-	var buf bytes.Buffer
-	if _, err := io.Copy(&buf, in); err != nil {
-		return err
+	return nil
+}
+
+// numbers turns the json.Numbers of a parked value back into what the
+// file had: whole numbers as int64 for TOML, float64 otherwise.
+func numbers(v any, toml bool) any {
+	switch x := v.(type) {
+	case json.Number:
+		if toml {
+			if i, err := x.Int64(); err == nil {
+				return i
+			}
+		}
+		f, _ := x.Float64()
+		return f
+	case []any:
+		for i := range x {
+			x[i] = numbers(x[i], toml)
+		}
+	case map[string]any:
+		for k := range x {
+			x[k] = numbers(x[k], toml)
+		}
 	}
-	if err := os.WriteFile(to, buf.Bytes(), fi.Mode().Perm()); err != nil {
-		return err
-	}
-	return os.Remove(from)
+	return v
 }

@@ -90,7 +90,7 @@ func TestHarnessExtensionsRefusals(t *testing.T) {
 		{[]string{"nosuch"}, 1, "isn't an installed CLI"},
 		{[]string{"off", "claude", "hook"}, 2, "needs <cli> <kind> <name>"},
 		{[]string{"off", "claude", "hook", "nope"}, 1, "no hook called nope"},
-		{[]string{"--scope", "everywhere"}, 2, "user or project"},
+		{[]string{"--scope", "everywhere"}, 2, "user, project or local"},
 		{[]string{"--repo", "/does/not/exist"}, 1, "not a folder"},
 		{[]string{"--bogus"}, 2, "unknown option"},
 	} {

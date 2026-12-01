@@ -209,7 +209,7 @@ func (p *Panel) filesKey(k string) tea.Cmd {
 			if !x.On {
 				op = "ext-on"
 			}
-			return p.filesDo(name, op, x.Kind, x.Scope, x.Name)
+			return p.filesDo(name, op, x.Kind, x.Scope, x.Name, x.Path)
 		}
 		if r, ok := f.file(); ok {
 			return p.run(append([]string{"harness", "files", "edit", name}, fileArgs(r)...)...)

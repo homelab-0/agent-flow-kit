@@ -2096,13 +2096,17 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 		}
 		return "AFK no longer notes " + p + ".", nil
 	case "ext-on", "ext-off":
-		// <cli> <kind> <scope> <name>
-		if len(args) != 4 {
-			return "", fmt.Errorf("%s takes a kind, a scope and a name", op)
+		// <cli> <kind> <scope> <name> <path>
+		if len(args) != 5 {
+			return "", fmt.Errorf("%s takes a kind, a scope, a name and a path", op)
 		}
 		var out, errb strings.Builder
 		state := strings.TrimPrefix(op, "ext-")
-		if runHarnessExtensions(hostExtensions(), []string{state, args[0], args[1], args[3], "--scope", args[2]}, &out, &errb) != 0 {
+		argv := []string{state, args[0], args[1], args[3], "--scope", args[2]}
+		if args[4] != "" {
+			argv = append(argv, "--path", args[4])
+		}
+		if runHarnessExtensions(hostExtensions(), argv, &out, &errb) != 0 {
 			return "", errors.New(strings.TrimPrefix(strings.TrimSpace(errb.String()), "afk harness extensions: "))
 		}
 		return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", " "), nil

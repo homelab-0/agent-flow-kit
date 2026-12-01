@@ -38,11 +38,16 @@ func list(t *testing.T, e Env, tg ExtTarget, repo string, run Runner) ExtHarness
 
 func find(t *testing.T, h ExtHarness, kind, name, scope string) Ext {
 	t.Helper()
-	x, err := FindExt(h, kind, name, scope)
-	if err != nil {
-		t.Fatalf("%v in %+v", err, h.Items)
+	var hits []Ext
+	for _, x := range h.Items {
+		if x.Kind == kind && x.Name == name && (scope == "" || x.Scope == scope) {
+			hits = append(hits, x)
+		}
 	}
-	return x
+	if len(hits) != 1 {
+		t.Fatalf("%d %s %s in %+v", len(hits), kind, name, h.Items)
+	}
+	return hits[0]
 }
 
 const claudeSettings = `{
@@ -171,10 +176,10 @@ func TestStatusLineAndCommandFiles(t *testing.T) {
 	}
 	find(t, h, "command", "git/pr", "")
 	find(t, h, "output-style", "terse", "")
-	if _, err := FindExt(h, "command", "notes", ""); err == nil {
+	if _, err := FindExt(h, "command", "notes", "", "", false); err == nil {
 		t.Error("a .txt file was taken for a command")
 	}
-	if _, err := FindExt(h, "command", "review", ""); err == nil || !strings.Contains(err.Error(), "--scope") {
+	if _, err := FindExt(h, "command", "review", "", "", false); err == nil || !strings.Contains(err.Error(), "--scope") {
 		t.Errorf("both scopes: %v", err)
 	}
 	proj := find(t, h, "command", "review", ScopeProject)
@@ -192,7 +197,7 @@ func TestStatusLineAndCommandFiles(t *testing.T) {
 		t.Errorf("%+v", off)
 	}
 	// Another repository doesn't see it.
-	if _, err := FindExt(list(t, e, tg, t.TempDir(), nil), "command", "review", ScopeProject); err == nil {
+	if _, err := FindExt(list(t, e, tg, t.TempDir(), nil), "command", "review", ScopeProject, "", true); err == nil {
 		t.Error("a parked project command showed in another repository")
 	}
 	if _, err := e.SwitchExt(context.Background(), tg, off, true, nil, repo); err != nil {
@@ -344,7 +349,7 @@ func TestGeminiExtensionsAreListedOnly(t *testing.T) {
 	if x.Switch != "" {
 		t.Errorf("%+v", x)
 	}
-	if _, err := FindExt(h, "extension", "empty", ""); err == nil {
+	if _, err := FindExt(h, "extension", "empty", "", "", false); err == nil {
 		t.Error("a folder without the marker was listed")
 	}
 	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err == nil || !strings.Contains(err.Error(), "gemini extensions") {
@@ -370,5 +375,162 @@ func TestExtensionManifestsValidate(t *testing.T) {
 		if len(m.Extensions) == 0 {
 			t.Errorf("%s declares no extensions", cli)
 		}
+	}
+}
+
+func TestAParkedOneAndOneMadeSinceAreToldApart(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cmd := filepath.Join(home, ".claude", "commands", "a.md")
+	write(t, cmd, "old")
+	tg := extTarget(t, "claude", home)
+	x, err := FindExt(list(t, e, tg, "", nil), "command", "a", "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	write(t, cmd, "new")
+	h := list(t, e, tg, "", nil)
+	// off finds the new one, on the parked one.
+	if x, err := FindExt(h, "command", "a", "", "", false); err != nil || !x.On {
+		t.Fatalf("off: %+v %v", x, err)
+	}
+	parked, err := FindExt(h, "command", "a", "", "", true)
+	if err != nil || parked.On {
+		t.Fatalf("on: %+v %v", parked, err)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, parked, true, nil, ""); err == nil || !strings.Contains(err.Error(), "there again") {
+		t.Errorf("%v", err)
+	}
+	if read(t, cmd) != "new" {
+		t.Error("the new one was overwritten")
+	}
+}
+
+func TestTheSameKeyInBothProjectFilesIsPickedByPath(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	e := testEnv(t)
+	shared := filepath.Join(repo, ".claude", "settings.json")
+	local := filepath.Join(repo, ".claude", "settings.local.json")
+	write(t, shared, `{"statusLine": {"type": "command", "command": "a"}}`)
+	write(t, local, `{"statusLine": {"type": "command", "command": "b"}}`)
+	tg := extTarget(t, "claude", home)
+	h := list(t, e, tg, repo, nil)
+	if _, err := FindExt(h, "status-line", "statusLine", ScopeProject, "", false); err == nil || !strings.Contains(err.Error(), "--path") {
+		t.Errorf("%v", err)
+	}
+	x, err := FindExt(h, "status-line", "statusLine", ScopeProject, local, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, repo); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, local), "statusLine") || !strings.Contains(read(t, shared), "statusLine") {
+		t.Error("the wrong file changed")
+	}
+}
+
+func TestTwoIdenticalHooksSwitchOneAtATime(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	write(t, settings, `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}, {"type": "command", "command": "x"}]}]}}`)
+	tg := extTarget(t, "claude", home)
+	h := list(t, e, tg, "", nil)
+	x, err := FindExt(h, "hook", h.Items[0].Name, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(read(t, settings), `"x"`); n != 1 {
+		t.Errorf("%d left", n)
+	}
+}
+
+func TestAParkedFileWhoseCopyIsGoneIsDropped(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	write(t, filepath.Join(home, ".claude", "commands", "a.md"), "a")
+	tg := extTarget(t, "claude", home)
+	x := find(t, list(t, e, tg, "", nil), "command", "a", "")
+	ch, err := e.SwitchExt(context.Background(), tg, x, false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(ch.Stored)
+	x = find(t, list(t, e, tg, "", nil), "command", "a", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err == nil || !strings.Contains(err.Error(), "gone") {
+		t.Errorf("%v", err)
+	}
+	if h := list(t, e, tg, "", nil); len(h.Items) != 0 {
+		t.Errorf("still listed: %+v", h.Items)
+	}
+}
+
+func TestASymlinkedCommandComesBackAsALink(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	target := filepath.Join(t.TempDir(), "dotfiles", "review.md")
+	write(t, target, "review")
+	link := filepath.Join(home, ".claude", "commands", "review.md")
+	os.MkdirAll(filepath.Dir(link), 0o755)
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("no symlinks here")
+	}
+	tg := extTarget(t, "claude", home)
+	x := find(t, list(t, e, tg, "", nil), "command", "review", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	x = find(t, list(t, e, tg, "", nil), "command", "review", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("not a link any more: %v", err)
+	}
+	if read(t, target) != "review" {
+		t.Error("the dotfile changed")
+	}
+}
+
+func TestATOMLNumberComesBackAsANumber(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, "c.toml")
+	write(t, cfg, "n = 5\nf = 1.5\n")
+	for _, key := range []string{"n", "f"} {
+		tg := ExtTarget{Harness: "x", Display: "X", Kinds: []harness.Extension{{Kind: "hook", Format: "toml-key", File: cfg, Key: key}}}
+		x := find(t, list(t, e, tg, "", nil), "hook", key, "")
+		if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		x = find(t, list(t, e, tg, "", nil), "hook", key, "")
+		if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+			t.Fatal(key, err)
+		}
+	}
+	if s := read(t, cfg); !strings.Contains(s, "n = 5\n") || !strings.Contains(s, "f = 1.5\n") {
+		t.Errorf("%q", s)
+	}
+}
+
+func TestParkedProjectOnesStayWithTheirRepository(t *testing.T) {
+	home, parent := t.TempDir(), t.TempDir()
+	repo := filepath.Join(parent, "repo")
+	e := testEnv(t)
+	write(t, filepath.Join(repo, ".claude", "commands", "a.md"), "a")
+	tg := extTarget(t, "claude", home)
+	x := find(t, list(t, e, tg, repo, nil), "command", "a", ScopeProject)
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, repo); err != nil {
+		t.Fatal(err)
+	}
+	if h := list(t, e, tg, parent, nil); len(h.Items) != 0 {
+		t.Errorf("listed from the parent folder: %+v", h.Items)
 	}
 }

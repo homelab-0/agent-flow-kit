@@ -335,7 +335,7 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	if err != nil || !sameDoc(want, got) {
 		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
 	}
-	backup, err := e.rewrite(t.Harness, file, t.Files.SettingsFormat, before, existed, out, want, func(after []byte) error {
+	backup, err := e.rewrite(e.backupDir(), t.Harness, file, t.Files.SettingsFormat, before, existed, out, want, func(after []byte) error {
 		st.Managed[file] = managed{Hash: fileHash(t, file, after), At: e.now().UTC().Format(time.RFC3339)}
 		return e.save(st)
 	})
@@ -350,11 +350,11 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 // nothing, when !existed), and checks that it reads back as want. The
 // old file is backed up first, and put back when the read back or then
 // fails. It returns the backup folder ("" for a new file).
-func (e Env) rewrite(harnessName, file, format string, before []byte, existed bool, out []byte, want map[string]any, then func(after []byte) error) (string, error) {
+func (e Env) rewrite(backups, harnessName, file, format string, before []byte, existed bool, out []byte, want map[string]any, then func(after []byte) error) (string, error) {
 	path := realPath(file)
 	backup := ""
 	if existed {
-		dir := e.newBackup()
+		dir := e.newBackupIn(backups)
 		bp := filepath.Join(dir, harnessName, filepath.Base(path))
 		if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
 			return "", err
@@ -391,7 +391,7 @@ func (e Env) rewrite(harnessName, file, format string, before []byte, existed bo
 			return putBack(err)
 		}
 	}
-	e.pruneBackups(20)
+	e.pruneBackupsIn(backups, 20)
 	return backup, nil
 }
 
@@ -719,6 +719,12 @@ func tomlValue(v any) (string, error) {
 		return strconv.Itoa(x), nil
 	case int64:
 		return strconv.FormatInt(x, 10), nil
+	case float64:
+		f := strconv.FormatFloat(x, 'g', -1, 64)
+		if !strings.ContainsAny(f, ".eEnN") {
+			f += ".0"
+		}
+		return f, nil
 	case []any:
 		parts := make([]string, 0, len(x))
 		for _, e := range x {

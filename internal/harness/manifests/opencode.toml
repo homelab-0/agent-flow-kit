@@ -67,7 +67,7 @@ checked = "docs 2026-11-28"
 [[extensions]]
 kind = "plugin"
 format = "files"
-dir = "~/.config/opencode/plugins|~/.config/opencode/plugin"
+dir = "$XDG_CONFIG_HOME/opencode/plugins|~/.config/opencode/plugins|~/.config/opencode/plugin"
 project_dir = ".opencode/plugins|.opencode/plugin"
 ext = [".js", ".ts", ".mjs"]
 checked = "docs 2026-12-01"
@@ -75,7 +75,7 @@ checked = "docs 2026-12-01"
 [[extensions]]
 kind = "plugin"
 format = "json-array"
-file = "~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
+file = "$XDG_CONFIG_HOME/opencode/opencode.json|~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
 project_files = ["opencode.json"]
 key = "plugin"
 note = "npm packages OpenCode installs and loads"
@@ -84,7 +84,7 @@ checked = "docs 2026-12-01"
 [[extensions]]
 kind = "command"
 format = "files"
-dir = "~/.config/opencode/commands|~/.config/opencode/command"
+dir = "$XDG_CONFIG_HOME/opencode/commands|~/.config/opencode/commands|~/.config/opencode/command"
 project_dir = ".opencode/commands|.opencode/command"
 ext = [".md"]
 checked = "docs 2026-12-01"
