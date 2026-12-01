@@ -192,6 +192,7 @@ afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens
 afk insights [checks|usage]             your setup against best practices, and runs by kind of task and model
+afk assist [shorten <file>]             the optional assist model: where its text goes, a shorter instruction file as a diff
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
 afk update [--check] [-y]               update afk itself
@@ -337,6 +338,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
 - [x] Best practices and usage insights: `afk insights` checks instruction sizes, project instructions, sub-agent models, skill descriptions, MCP servers, loosened permissions, quick work at high effort and billed runs, each with its evidence and source, and sums runs by kind of task and model
 - [ ] Best practices from packs, fixes AFK applies and then measures, and insights from CLIs used outside AFK (opt-in per CLI)
+- [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff
+- [ ] More assist jobs: merging two instruction files, choosing between skill copies, a second opinion on the kind of task and on why a run failed
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations

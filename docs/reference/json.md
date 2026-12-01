@@ -149,6 +149,31 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `problems` | what AFK couldn't read |
 | `saw_clis` | whether AFK found any installed CLI to check; with `false` and no findings, nothing was checked |
 
+## Assist (`afk-assist/1`)
+
+`afk assist --json`: the [assist model](../guides/assist.md)'s slots.
+
+| Field | Meaning |
+|---|---|
+| `slots` | `slot` (`fast` or `reasoning`), `source` (`off`, `local`, `gateway:<name>`, `plan:<cli>`), `model`, `where` (where its text goes), `problem` (why it can't be used as set) |
+| `allow_metered`, `monthly_tokens` | the metered switch and cap |
+| `metered_tokens` | the tokens metered gateways reported for assist this calendar month |
+| `unreported` | metered answers this month that came back without their usage (metered assist then stops for the month) |
+
+## Assist shorten (`afk-assist-shorten/1`)
+
+`afk assist shorten <file> --json`: the proposal, and with `-y` whether it was written.
+
+| Field | Meaning |
+|---|---|
+| `path` | the file |
+| `by` | the model that proposed it and where it ran |
+| `before`, `after` | `bytes` and `lines`, counted by AFK |
+| `diff` | the changed lines (`- ` and `+ `) with two lines around each |
+| `run` | the AFK run, when a plan answered |
+| `tokens` | `input` and `output` as the engine or gateway reported them; null when it reported none |
+| `written`, `backup` | whether the file was written, and where the old one is |
+
 ## Adopt (`afk-adopt/1`)
 
 `afk harness adopt --json`: what the CLIs have that AFK doesn't manage yet.

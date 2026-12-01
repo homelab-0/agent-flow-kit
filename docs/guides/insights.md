@@ -18,7 +18,7 @@ Runs in the last 30 days, by kind of task
   quick   codex   gpt-5  22    unknown            not rated  0
 ```
 
-Each finding shows what it found, the files or figures it rests on, what to do about it, why it matters, and the source it comes from with the date it was last checked. `afk insights checks` shows only the findings, and `afk insights usage` only the table. `--days <n>` changes how far back the run checks and the table look (30 days by default), `--repo <dir>` picks the project (default: the folder you are in), and `--json` prints [`afk-insights/1`](../reference/json.md#insights-afk-insights1). It is also in the control panel's command palette.
+Each finding shows what it found, the files or figures it rests on, what to do about it, why it matters, and the source it comes from with the date it was last checked. `afk insights checks` shows only the findings, and `afk insights usage` only the table. `--days <n>` changes how far back the run checks and the table look (30 days by default), `--repo <dir>` picks the project (default: the folder you are in), and `--json` prints [`afk-insights/1`](../reference/json.md#insights-afk-insights1). It is also in the control panel's command palette. With the [assist model](assist.md)'s reasoning slot on, the finding about long instruction files also names `afk assist shorten` for the largest file, which proposes a shorter one as a diff.
 
 ## The practices
 

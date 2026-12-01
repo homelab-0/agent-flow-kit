@@ -8,6 +8,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -44,8 +45,51 @@ type Config struct {
 	Terminal     Terminal             `toml:"terminal"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
+	Assist       Assist               `toml:"assist"`
 	// Hooks are your own commands run when something happens: [[hook]].
 	Hooks []Hook `toml:"hook,omitempty"`
+}
+
+// Assist is the optional model that helps AFK's own code ([assist]):
+// it advises, AFK's code decides. Off unless a slot names a source.
+type Assist struct {
+	// Fast is the slot for jobs in the routing path, which must answer
+	// in well under a second: off (the default), local or
+	// gateway:<name>.
+	Fast string `toml:"fast,omitempty"`
+	// Reasoning is the slot for jobs you start and wait on (afk assist
+	// shorten): off, local, gateway:<name> or plan:<cli>, a CLI on its
+	// own sign-in, run as an ordinary AFK run.
+	Reasoning string `toml:"reasoning,omitempty"`
+	// FastModel and ReasoningModel are the models each slot asks (for
+	// plan:<cli>, "" is the CLI's own default).
+	FastModel      string `toml:"fast_model,omitempty"`
+	ReasoningModel string `toml:"reasoning_model,omitempty"`
+	// AllowMetered lets a slot use a gateway whose cost is metered (or
+	// not said), within MonthlyTokens a calendar month, counted from the
+	// usage the gateway reports.
+	AllowMetered  *bool `toml:"allow_metered,omitempty"`
+	MonthlyTokens int   `toml:"monthly_tokens,omitempty"`
+}
+
+// AssistSource checks one assist slot's value: off, local,
+// gateway:<name> or (when plan is true) plan:<cli>.
+func AssistSource(v string, plan bool) error {
+	kind, name, _ := strings.Cut(v, ":")
+	switch {
+	case v == "" || v == "off" || v == "local":
+		return nil
+	case kind == "gateway" && name != "":
+		return nil
+	case kind == "plan" && name != "" && plan:
+		return nil
+	case kind == "plan" && !plan:
+		return errors.New("a plan can only be the reasoning slot: the fast slot is in the routing path, and a CLI run takes seconds and draws on the plan AFK is rationing")
+	}
+	if plan {
+		return fmt.Errorf("%q is not off, local, gateway:<name> or plan:<cli>", plain(v))
+	}
+	return fmt.Errorf("%q is not off, local or gateway:<name>", plain(v))
 }
 
 // Session is how prompts typed into AFK make a conversation.
@@ -704,6 +748,26 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 				bad("bench.weights."+kind+"."+src, "a weight is a number of 0 or more")
 			}
 		}
+	}
+	for _, sl := range []struct {
+		key, v string
+		plan   bool
+	}{{"assist.fast", c.Assist.Fast, false}, {"assist.reasoning", c.Assist.Reasoning, true}} {
+		if err := AssistSource(sl.v, sl.plan); err != nil {
+			bad(sl.key, "%s", err)
+		} else if kind, name, _ := strings.Cut(sl.v, ":"); kind == "gateway" {
+			if _, ok := c.Gateway[name]; !ok {
+				bad(sl.key, "there is no [gateway.%s]", plain(name))
+			}
+		}
+	}
+	for _, k := range []struct{ key, v string }{{"assist.fast_model", c.Assist.FastModel}, {"assist.reasoning_model", c.Assist.ReasoningModel}} {
+		if len(k.v) > 200 || plain(k.v) != k.v || strings.ContainsAny(k.v, " \t") {
+			bad(k.key, "a model name, without spaces or control characters")
+		}
+	}
+	if c.Assist.MonthlyTokens < 0 {
+		bad("assist.monthly_tokens", "a number of tokens, 0 or more")
 	}
 	// A relative trust entry would resolve against wherever afk runs.
 	for _, t := range c.Trust.Repos {

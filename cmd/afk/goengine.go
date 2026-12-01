@@ -47,6 +47,8 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk bg prompt                      send a task to the background, in its own worktree
   afk queue add prompt               hold a task until a plan has room (--when reset)
   afk report [--month YYYY-MM]       a month on your plans: runs, windows used
+  afk insights [checks|usage]        your setup against best practices, runs by task and model
+  afk assist [shorten <file>]        the optional assist model: its slots, a shorter instruction file
   afk hooks [add|remove|test]        your own commands on AFK's events
   afk pack [add|show|update|remove]  someone else's route rules and leaderboards
   afk version                        the version of this build
@@ -89,7 +91,8 @@ A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
 "worktrees", "runs", "race", "bg", "queue" or "version" needs "--" before
 it, and so do the prompts "update", "report" and "insights" on their own
-(or with only their options). "afk hooks add <event> ..." is always the command, and so
+(or with only their options), and "assist" alone, with "status", or with
+"shorten" and one file. "afk hooks add <event> ..." is always the command, and so
 is "afk pack add" followed by a url, a path or a flag: a mistake in one is
 an error, not a prompt (afk -- pack add ... sends it as a prompt).
 `

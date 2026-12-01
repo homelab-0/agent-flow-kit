@@ -719,3 +719,28 @@ func TestPlanLimits(t *testing.T) {
 		t.Errorf("get %v %v %v", v, set, err)
 	}
 }
+
+func TestAssistValidation(t *testing.T) {
+	ok := "version = 1\n[gateway.home]\nurl = \"http://gw.example\"\n[assist]\nfast = \"gateway:home\"\nfast_model = \"qwen3\"\nreasoning = \"plan:claude\"\nallow_metered = true\nmonthly_tokens = 5000\n"
+	f, err := Parse("c.toml", []byte(ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f.Assist.settings(); s.Fast != "gateway:home" || !s.AllowMetered || s.MonthlyTokens != 5000 {
+		t.Errorf("%+v", s)
+	}
+	if s := (Assist{}).settings(); s.Fast != "off" || s.Reasoning != "off" {
+		t.Errorf("%+v", s)
+	}
+	for doc, want := range map[string]string{
+		"version = 1\n[assist]\nfast = \"plan:claude\"\n":  "reasoning slot",
+		"version = 1\n[assist]\nreasoning = \"cloud\"\n":   "not off, local",
+		"version = 1\n[assist]\nfast = \"gateway:nope\"\n": "no [gateway.nope]",
+		"version = 1\n[assist]\nmonthly_tokens = -1\n":     "0 or more",
+		"version = 1\n[assist]\nfast_model = \"a b\"\n":    "without spaces",
+	} {
+		if _, err := Parse("c.toml", []byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", doc, err)
+		}
+	}
+}

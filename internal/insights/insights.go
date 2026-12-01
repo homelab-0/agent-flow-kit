@@ -131,6 +131,9 @@ type Inputs struct {
 	Project []ProjectRow
 	Skills  []Skill
 	Runs    []runrec.Record
+	// Assist is whether the assist model's reasoning slot is on, so a
+	// fix can offer afk assist.
+	Assist bool
 }
 
 // Finding is one place a practice isn't followed.
@@ -181,7 +184,17 @@ func checkInstructionsSize(p Practice, in Inputs) []Finding {
 			ev = append(ev, fmt.Sprintf("%s: %d bytes, %d lines", f.Path, f.Bytes, f.Lines))
 		}
 		if b > maxBytes || l > maxLines {
-			out = append(out, finding(p, c.Harness, fmt.Sprintf("%s loads %d bytes and %d lines of instructions in every session (AFK's budget: %d bytes or %d lines)", c.Display, b, l, maxBytes, maxLines), ev...))
+			f := finding(p, c.Harness, fmt.Sprintf("%s loads %d bytes and %d lines of instructions in every session (AFK's budget: %d bytes or %d lines)", c.Display, b, l, maxBytes, maxLines), ev...)
+			if in.Assist && len(c.Instructions) > 0 {
+				big := c.Instructions[0]
+				for _, x := range c.Instructions[1:] {
+					if x.Bytes > big.Bytes {
+						big = x
+					}
+				}
+				f.Fix += "; or have the assist model propose a shorter one, shown as a diff: afk assist shorten " + big.Path
+			}
+			out = append(out, f)
 		}
 	}
 	return out

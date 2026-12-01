@@ -71,6 +71,9 @@ func run(argv []string) int {
 	if isInsightsCommand(argv) {
 		return insightsCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isAssistCommand(argv) {
+		return assistCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if isHooksCommand(argv) {
 		return hooksCmd(argv[1:], os.Stdout, os.Stderr)
 	}
