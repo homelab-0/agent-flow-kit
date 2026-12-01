@@ -104,3 +104,11 @@ func TestEngineFailureExitCodes(t *testing.T) {
 		t.Errorf("other error: exit %d, want 4", code)
 	}
 }
+
+func TestOneUnknownWordIsNotRun(t *testing.T) {
+	for _, argv := range [][]string{{"gateway"}, {"--harness", "claude", "gateway"}} {
+		if code := runGo(cli.Parse(argv)); code != 2 {
+			t.Errorf("%v: exit %d, want 2", argv, code)
+		}
+	}
+}

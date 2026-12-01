@@ -57,6 +57,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
 Options:
   -p, --print            one-shot: run headless and print the answer
   --prompt <text>        the prompt (same as the words after --)
+                         A one-word prompt runs only with -p, -- or --prompt.
   --task <kind>          coding (default), quick, complex, review,
                          architecture, webdev, research, security.
                          Without it the kind is guessed from the prompt.
@@ -113,6 +114,10 @@ func runGo(args cli.Args) int {
 			v = args.Mode
 		}
 		fmt.Fprintf(os.Stderr, "afk: --mode %q is not a permission mode (read-only, ask, edits, auto or yolo); interactive and print go with --launch-plan\n", v)
+		return 2
+	}
+	if args.OneWord && !args.Print && !args.Explain && !args.LaunchPlan && args.Route == "" {
+		fmt.Fprintf(os.Stderr, "afk: %q is not an afk command (see afk --help). To send it as a prompt: afk -p %s, or afk -- %s\n", args.Prompt, args.Prompt, args.Prompt)
 		return 2
 	}
 	c := core.New()
