@@ -1,0 +1,82 @@
+# AFK's best practices: each one a deterministic check on what AFK can
+# already see (each CLI's files, the project's instruction files, skills,
+# MCP servers and AFK's own run records). AFK never reads a conversation
+# for these. Budgets are AFK's own defaults, not a vendor's number; the
+# source is what the practice rests on, summarised in AFK's words.
+
+[[practice]]
+id = "instructions-size"
+check = "instructions-size"
+title = "Instruction files every session loads"
+why = "A CLI reads its global and project instruction files into every session, so each line costs tokens on every turn and long files are followed less reliably."
+fix = "trim the file, or move parts into skills or sub-agents that load only when needed"
+params = { bytes = 20000, lines = 300 }
+source = "https://code.claude.com/docs/en/memory"
+checked = "2026-12-01"
+
+[[practice]]
+id = "project-instructions"
+check = "project-instructions"
+title = "The project's instructions reach every CLI"
+why = "A CLI that reads none of the project's instruction files, or one that leaves the shared one out, works without the project's rules."
+fix = "afk instructions status shows what to run"
+source = "https://agents.md"
+checked = "2026-12-01"
+
+[[practice]]
+id = "agent-model"
+check = "agent-model"
+title = "Sub-agents with a model of their own"
+why = "A sub-agent with no model runs on the main session's model, often the strongest and most expensive one, even for searching or summarising."
+fix = "set model: in the agent's file; afk advise --cli <cli> says which"
+source = "https://code.claude.com/docs/en/sub-agents"
+checked = "2026-12-01"
+
+[[practice]]
+id = "skill-description"
+check = "skill-description"
+title = "Short skill descriptions"
+why = "A skill's description is loaded into every session so the model can decide when to use it; the body loads only when it is used."
+fix = "keep the description to when to use the skill, and move the rest into SKILL.md's body"
+params = { chars = 500 }
+source = "https://code.claude.com/docs/en/skills"
+checked = "2026-12-01"
+
+[[practice]]
+id = "mcp-servers"
+check = "mcp-servers"
+title = "MCP servers each CLI loads"
+why = "Each MCP server a CLI is given adds its tools to that CLI's sessions, used or not, unless the CLI defers them until they are searched for."
+fix = "give a server only to the CLIs that need it (afk mcp, the MCP tab)"
+params = { servers = 10 }
+source = "https://code.claude.com/docs/en/mcp"
+checked = "2026-12-01"
+
+[[practice]]
+id = "loosened-permissions"
+check = "loosened-permissions"
+title = "Permissions loosened for every session"
+why = "A global setting such as Claude Code's bypassPermissions (or Codex's approval_policy = never, from its config documentation) lets the CLI act without asking in every project, not only the one you meant."
+fix = "set it back with afk harness settings, and loosen one run with --mode instead"
+source = "https://code.claude.com/docs/en/settings"
+checked = "2026-12-01"
+
+[[practice]]
+id = "quick-on-high-effort"
+check = "quick-on-high-effort"
+title = "Quick work at high effort"
+why = "AFK's own rule: quick tasks rarely need the highest reasoning effort, and it uses the plan faster. The source is how AFK picks an effort."
+fix = "lower the effort for quick work in your route rules, or check what raised it in afk runs"
+params = { min_runs = 3, days = 30 }
+source = "https://github.com/homelab-0/agent-flow-kit/blob/master/docs/guides/routing.md#5-the-effort"
+checked = "2026-12-01"
+
+[[practice]]
+id = "billed-runs"
+check = "billed-runs"
+title = "Runs billed beyond the plan"
+why = "A run on an API key or on extra usage is paid per token, on top of the subscription."
+fix = "check route.allow_metered and the CLI's sign-in (afk harness)"
+params = { days = 30 }
+source = "https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan"
+checked = "2026-12-01"

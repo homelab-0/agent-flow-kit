@@ -191,6 +191,7 @@ afk trust add|list|remove [dir]         where yolo may run
 afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens
+afk insights [checks|usage]             your setup against best practices, and runs by kind of task and model
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
 afk update [--check] [-y]               update afk itself
@@ -334,6 +335,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
+- [x] Best practices and usage insights: `afk insights` checks instruction sizes, project instructions, sub-agent models, skill descriptions, MCP servers, loosened permissions, quick work at high effort and billed runs, each with its evidence and source, and sums runs by kind of task and model
+- [ ] Best practices from packs, fixes AFK applies and then measures, and insights from CLIs used outside AFK (opt-in per CLI)
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations

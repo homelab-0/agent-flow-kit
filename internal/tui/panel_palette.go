@@ -50,6 +50,7 @@ func (p *Panel) palItems() []palItem {
 	out = append(out,
 		palItem{label: "Update AFK", desc: "the newest release, the way AFK was installed", tab: noTab, argv: []string{"update"}},
 		palItem{label: "Adopt what your CLIs already have", desc: "MCP servers, skills and files AFK doesn't manage yet; lists them and asks", tab: noTab, argv: []string{"harness", "adopt"}},
+		palItem{label: "Insights: best practices and usage", desc: "how your CLIs are set up and used, checked against AFK's best practices", tab: noTab, argv: []string{"insights"}},
 		palItem{label: "Sync benchmarks", desc: "fetch the latest scores", tab: noTab, argv: []string{"bench", "sync"}},
 		palItem{label: "Edit config.toml", desc: "in your editor", tab: noTab, argv: []string{"config", "edit"}},
 		palItem{label: "Quit AFK", tab: noTab, quit: true},

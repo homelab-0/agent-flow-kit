@@ -21,6 +21,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [AFK inside your CLI](guides/mcp-serve.md): `afk mcp serve`, so the CLI you are in can hand a task to your other plans or ask another vendor for a second opinion
 - [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it
 - [How routing works](guides/routing.md): task kinds, scoring, the rules no route can break, your own route rules (`afk rules`), effort
+- [Best practices and usage](guides/insights.md): `afk insights` checks your CLIs' setup against AFK's best practices, with the evidence and source for each, and sums your runs by kind of task and model
 - [A CLI's own files and settings](guides/harness-files.md): each CLI's global instructions, sub-agents and settings, shown and edited where the CLI keeps them, and adopting what your CLIs already have
 - [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports, what `afk harness` shows, and installing one the way its vendor says to
 - [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left, and a CLI that runs on an API key in place of its plan
