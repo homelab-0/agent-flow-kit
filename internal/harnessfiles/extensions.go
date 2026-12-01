@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,6 +186,7 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 			}
 			h.Items = append(h.Items, items...)
 		}
+		h.Items = dropLoadedBySettings(h.Items)
 		for _, p := range ps.Parked {
 			if p.Harness != t.Harness || !parkedHere(p, t, repo) {
 				continue
@@ -205,6 +207,31 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 		r.Harnesses = append(r.Harnesses, h)
 	}
 	return r, nil
+}
+
+// dropLoadedBySettings leaves out a plugin file that a settings file
+// loads by its file:// URL: it is listed once, as that settings entry,
+// so turning it off changes the setting and not the file it points at.
+func dropLoadedBySettings(items []Ext) []Ext {
+	loaded := map[string]bool{}
+	for _, x := range items {
+		if x.Format == "json-array" && strings.HasPrefix(x.Name, "file://") {
+			if u, err := url.Parse(x.Name); err == nil && u.Path != "" {
+				loaded[filepath.Clean(filepath.FromSlash(u.Path))] = true
+			}
+		}
+	}
+	if len(loaded) == 0 {
+		return items
+	}
+	out := items[:0]
+	for _, x := range items {
+		if x.Format == "files" && loaded[filepath.Clean(x.Path)] {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // parkedHere says a parked extension belongs in this listing: a user
@@ -315,8 +342,42 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
 				continue
 			}
+			state := hookState(k)
 			for _, en := range entries(k, doc) {
-				out = append(out, Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: en.name, On: true, Switch: SwitchMove, Run: en.run, Path: pl.path})
+				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: en.name, On: true, Switch: SwitchMove, Run: en.run, Path: pl.path}
+				if k.ListOnly {
+					x.Switch = ""
+				}
+				if on, ok := state[fmt.Sprintf("%s:%s:%d:%d", pl.path, snake(en.event), en.group, en.pos)]; ok {
+					x.On = on
+				}
+				out = append(out, x)
+			}
+		}
+	case "toml-tables":
+		for _, pl := range filePlaces(k, repo) {
+			b, err := os.ReadFile(pl.path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
+			doc, _, err := decode("toml", b)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
+				continue
+			}
+			v, _ := lookup(doc, strings.Split(k.Key, "."))
+			tables, _ := v.(map[string]any)
+			for name, t := range tables {
+				tm, _ := t.(map[string]any)
+				on := true
+				if en, ok := tm["enabled"].(bool); ok {
+					on = en
+				}
+				out = append(out, Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: name, On: on, Path: pl.path})
 			}
 		}
 	case "claude-plugins":
@@ -355,6 +416,50 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 		return out, errors.New(strings.Join(problems, "; "))
 	}
 	return out, nil
+}
+
+// hookState is which hooks the CLI's state table says it runs, by the
+// table's key ("<file>:<event>:<group>:<hook>"): true unless its
+// enabled is false. Empty when the kind has no state table.
+func hookState(k harness.Extension) map[string]bool {
+	out := map[string]bool{}
+	if k.StateFile == "" || k.StateTable == "" {
+		return out
+	}
+	b, err := os.ReadFile(k.StateFile)
+	if err != nil {
+		return out
+	}
+	doc, _, err := decode("toml", b)
+	if err != nil {
+		return out
+	}
+	v, _ := lookup(doc, strings.Split(k.StateTable, "."))
+	tables, _ := v.(map[string]any)
+	for key, t := range tables {
+		tm, _ := t.(map[string]any)
+		on := true
+		if en, ok := tm["enabled"].(bool); ok {
+			on = en
+		}
+		out[key] = on
+	}
+	return out
+}
+
+// snake is an event name as Codex keys it: PreToolUse, pre_tool_use.
+func snake(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				b.WriteByte('_')
+			}
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func docFormat(k harness.Extension) string {

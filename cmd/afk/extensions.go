@@ -313,6 +313,9 @@ func renderExtensions(r *harnessfiles.ExtReport) string {
 			if x.Switch == "" {
 				state += " (switch in the CLI)"
 			}
+			// A hook can be a whole script on one line: the listing shows
+			// its start, --json all of it.
+			what = clipCommand(what, 80)
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", x.Kind, x.Name, x.Scope, state, what)
 		}
 		_ = tw.Flush()
@@ -324,6 +327,15 @@ func renderExtensions(r *harnessfiles.ExtReport) string {
 		fmt.Fprintf(&b, "\nAFK doesn't know the extensions of: %s\n", strings.Join(r.Unsupported, ", "))
 	}
 	return b.String()
+}
+
+// clipCommand is s on one line, cut to max runes with "…" when longer.
+func clipCommand(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "…"
+	}
+	return s
 }
 
 // samePath says two paths are the same folder, through symlinks too.

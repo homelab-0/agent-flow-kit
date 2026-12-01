@@ -959,3 +959,129 @@ func TestHooksSwitchedInAnyOrderComeBackAsTheyWere(t *testing.T) {
 		}
 	}
 }
+
+func TestAHookSwitchedOffAndOnLeavesTheFileAsItWas(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	// Events not in alphabetical order, and each hook's type before its
+	// command, as Claude Code writes them.
+	body := `{
+  "model": "sonnet",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "stop.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a.sh"
+          },
+          {
+            "type": "command",
+            "command": "b.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "env": {}
+}
+`
+	write(t, cfg, body)
+	tg := extTarget(t, "claude", home)
+	var x Ext
+	for _, it := range list(t, e, tg, "", nil).Items {
+		if it.Run == "b.sh" {
+			x = it
+		}
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range list(t, e, tg, "", nil).Items {
+		if it.Run == "b.sh" {
+			x = it
+		}
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, cfg); got != body {
+		t.Errorf("not as it was:\n%s", got)
+	}
+}
+
+func TestCodexHooksAndPluginsAreListedWithTheirState(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	hooks := filepath.Join(home, ".codex", "hooks.json")
+	write(t, hooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"guard.sh","timeout":5}]}],"SessionStart":[{"hooks":[{"type":"command","command":"hello.sh"}]}]}}`)
+	write(t, filepath.Join(home, ".codex", "config.toml"), `model = "gpt-5"
+
+[hooks.state."`+hooks+`:pre_tool_use:0:0"]
+enabled = false
+trusted_hash = "x"
+
+[hooks.state."`+hooks+`:session_start:0:0"]
+enabled = true
+
+[plugins."app-tools@openai-bundled"]
+enabled = true
+
+[plugins."other@openai-bundled"]
+enabled = false
+`)
+	tg := extTarget(t, "codex", home)
+	h := list(t, e, tg, "", nil)
+	on := map[string]bool{}
+	for _, x := range h.Items {
+		if x.Switch != "" && (x.Kind == "plugin" || x.Format == "claude-hooks") {
+			t.Errorf("%s %s is switchable", x.Kind, x.Name)
+		}
+		key := x.Run
+		if x.Kind == "plugin" {
+			key = x.Name
+		}
+		on[key] = x.On
+	}
+	want := map[string]bool{"guard.sh": false, "hello.sh": true, "app-tools@openai-bundled": true, "other@openai-bundled": false}
+	for k, v := range want {
+		if got, ok := on[k]; !ok || got != v {
+			t.Errorf("%s: %v %v (%v)", k, got, ok, on)
+		}
+	}
+	if len(h.Problems) > 0 {
+		t.Errorf("%v", h.Problems)
+	}
+}
+
+func TestAnOpenCodePluginLoadedByTuiJSONIsListedOnce(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	js := filepath.Join(home, ".config", "opencode", "plugins", "status-tui", "tui.js")
+	write(t, js, "export default {}")
+	write(t, filepath.Join(home, ".config", "opencode", "plugins", "status.js"), "export default {}")
+	write(t, filepath.Join(home, ".config", "opencode", "tui.json"), `{"plugin":["file://`+filepath.ToSlash(js)+`"]}`)
+	tg := extTarget(t, "opencode", home)
+	h := list(t, e, tg, "", nil)
+	var names []string
+	for _, x := range h.Items {
+		names = append(names, x.Format+":"+x.Name)
+	}
+	got := strings.Join(names, " ")
+	if strings.Contains(got, "files:status-tui/tui") || !strings.Contains(got, "json-array:file://") || !strings.Contains(got, "files:status") {
+		t.Errorf("%s", got)
+	}
+}

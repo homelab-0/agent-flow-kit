@@ -100,3 +100,12 @@ func TestHarnessExtensionsRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestClipCommand(t *testing.T) {
+	if got := clipCommand("a\n  b", 80); got != "a b" {
+		t.Errorf("%q", got)
+	}
+	if got := clipCommand(strings.Repeat("x", 100), 10); got != strings.Repeat("x", 9)+"…" {
+		t.Errorf("%q", got)
+	}
+}

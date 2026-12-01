@@ -554,13 +554,12 @@ func setObj(b []byte, path []string, val []byte, unset bool) ([]byte, error) {
 func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
 	var vb []byte
 	if !unset {
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(val); err != nil {
+		// Objects keep the key order the file had at the same place, so
+		// a value put back reads as it did; keys new there go last.
+		var err error
+		if vb, err = orderedJSON(val, strings.Join(path, "\x00"), keyOrders(b)); err != nil {
 			return nil, err
 		}
-		vb = bytes.TrimSpace(buf.Bytes())
 	}
 	out, err := setObj(b, path, vb, unset)
 	if err != nil {
@@ -572,6 +571,119 @@ func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
 	}
 	pretty.WriteByte('\n')
 	return pretty.Bytes(), nil
+}
+
+// keyOrders is, for each place in a JSON document (keys from the top,
+// "*" for any array element, joined by NUL), the order its objects'
+// keys first appear in.
+func keyOrders(b []byte) map[string][]string {
+	out := map[string][]string{}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var walk func(at string) error
+	walk = func(at string) error {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch t {
+		case json.Delim('{'):
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				k, _ := kt.(string)
+				if !slices.Contains(out[at], k) {
+					out[at] = append(out[at], k)
+				}
+				if err := walk(at + "\x00" + k); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		case json.Delim('['):
+			for dec.More() {
+				if err := walk(at + "\x00*"); err != nil {
+					return err
+				}
+			}
+			_, err = dec.Token()
+			return err
+		}
+		return nil
+	}
+	// The top object's keys sit at "": a value's place is its keys
+	// joined after that.
+	if err := walk(""); err != nil {
+		return out
+	}
+	return out
+}
+
+// orderedJSON is v as compact JSON, each object's keys in the order
+// orders has for its place (at), then any others sorted.
+func orderedJSON(v any, at string, orders map[string][]string) ([]byte, error) {
+	switch x := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for _, k := range orders["\x00"+at] {
+			if _, ok := x[k]; ok {
+				keys = append(keys, k)
+			}
+		}
+		var rest []string
+		for k := range x {
+			if !slices.Contains(keys, k) {
+				rest = append(rest, k)
+			}
+		}
+		sort.Strings(rest)
+		keys = append(keys, rest...)
+		var buf bytes.Buffer
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			kb, err := orderedJSON(k, "", nil)
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(kb)
+			buf.WriteByte(':')
+			vb, err := orderedJSON(x[k], at+"\x00"+k, orders)
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(vb)
+		}
+		buf.WriteByte('}')
+		return buf.Bytes(), nil
+	case []any:
+		var buf bytes.Buffer
+		buf.WriteByte('[')
+		for i, e := range x {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			eb, err := orderedJSON(e, at+"\x00*", orders)
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(eb)
+		}
+		buf.WriteByte(']')
+		return buf.Bytes(), nil
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(buf.Bytes()), nil
 }
 
 // --- TOML: change only the key's own line ---------------------------------

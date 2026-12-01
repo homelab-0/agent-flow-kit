@@ -15,8 +15,12 @@ Claude Code
   status-line   statusLine               user     on   ~/.claude/status.sh
 
 Codex
-  hook          notify                   user     on   python3 ~/notify.py
+  hook          notify                   user     on                       python3 ~/notify.py
+  hook          PreToolUse#5d21e0        user     off (switch in the CLI)  ~/bin/guard.sh
+  plugin        app-tools@openai-bundled user     on (switch in the CLI)   ~/.codex/config.toml
 ```
+
+A long hook command is cut to its first 80 characters in this listing; `--json` has all of it.
 
 The repository's own ones are listed too, from the folder you are in or `--repo <dir>` (the control panel uses the project it was started for) (your home folder doesn't count as one, since its `.claude` folder is your user one). `--json` prints [`afk-harness-extensions/1`](../reference/json.md#harness-extensions-afk-harness-extensions1).
 
@@ -30,14 +34,16 @@ Each CLI's [harness module](../reference/harness-manifests.md#extensions) declar
 | | hooks, status line | `hooks` and `statusLine` in `~/.claude/settings.json` (under `$CLAUDE_CONFIG_DIR` when it is set), and in a repository's `.claude/settings.json` and `.claude/settings.local.json` | its documentation, 1 December 2026 |
 | | commands, output styles | `~/.claude/commands`, `~/.claude/output-styles`, and the repository's `.claude/...` folders | its documentation |
 | Codex | hook | `notify` in `~/.codex/config.toml` (under `$CODEX_HOME` when it is set), run when a turn ends | its documentation |
+| | hooks | `~/.codex/hooks.json`, on or off as its `[hooks.state]` table in `config.toml` says; listed only | codex-cli 0.172.0 install |
+| | plugins | the `[plugins."<name>"]` tables in `config.toml`, on or off by their `enabled`; listed only | codex-cli 0.172.0 install |
 | | commands | custom prompts in `~/.codex/prompts` | its documentation |
-| OpenCode | plugins | `~/.config/opencode/plugins` (and `plugin`; under `$XDG_CONFIG_HOME` when it is set), `.opencode/plugins`, and the `plugin` list in `opencode.json` | its documentation |
+| OpenCode | plugins | `~/.config/opencode/plugins` (and `plugin`; under `$XDG_CONFIG_HOME` when it is set), `.opencode/plugins`, and the `plugin` list in `opencode.json` and `tui.json`. A plugin file that a list loads by its `file://` URL is listed once, as that list entry | its documentation; `tui.json` on opencode 2.4.3 |
 | | commands | `~/.config/opencode/commands` (and `command`), `.opencode/commands` | its documentation |
 | Gemini CLI | extensions | `~/.gemini/extensions`, listed only | its documentation |
 | | commands | `~/.gemini/commands`, `.gemini/commands` | its documentation |
 | Pi and the others | not known yet | | |
 
-Only Claude Code's plugin commands have been run on an install so far.
+Claude Code's hooks and plugins, Codex's hooks and plugins, and OpenCode's plugin folders and `tui.json` have been checked on an install (1 December 2026). Codex has no command to switch one hook or plugin, so AFK lists them and says where to switch them.
 
 A hook's name is its event, its matcher in brackets, and a short hash of what it runs, so the same hook keeps its name. A command's name is its path in the folder without the extension (`git/pr`).
 
@@ -52,7 +58,7 @@ afk harness extensions off claude plugin tidy@market
 How AFK switches one depends on the kind:
 
 - Where the CLI has its own command for it, AFK runs that command and writes nothing itself. Claude Code's plugins are turned off with `claude plugin disable <id> --scope <scope>`.
-- Anything else is moved out of the CLI's files into AFK's state (`~/.local/state/afk/parked`). A command or output style file is moved there whole. A hook, a status line, Codex's `notify` or an OpenCode plugin entry is taken out of its settings file. The settings file is backed up first under `~/.local/state/afk/backups/extensions`, and is read back. In a JSON file the other top-level keys keep their order and nothing is lost, but the file is written with two-space indentation, and the key AFK changed (all of `hooks`, for a hook) is written back with its own keys in alphabetical order. A TOML file keeps its other lines and comments. A JSON file with comments is left alone, with a message to change it in the CLI.
+- Anything else is moved out of the CLI's files into AFK's state (`~/.local/state/afk/parked`). A command or output style file is moved there whole. A hook, a status line, Codex's `notify` or an OpenCode plugin entry is taken out of its settings file. The settings file is backed up first under `~/.local/state/afk/backups/extensions`, and is read back. In a JSON file nothing is lost and keys keep the order the file had (a key new to its place goes last), but the file is written with two-space indentation, so a file written that way already comes back byte for byte. A TOML file keeps its other lines and comments. A JSON file with comments is left alone, with a message to change it in the CLI.
 - `on` puts it back where it was, as it was: a hook goes back into its own group at its place (a group of its own again if it was alone in one; AFK keeps track of its group and its order through its own changes, so hooks switched off and on in any order come back as they were, even when two groups look the same; if the group was changed by hand since, it gets a group of its own there instead, which runs it the same way), and an OpenCode plugin goes back to its place in the list, options and all. A TOML number comes back as the kind it was, so `1.0` stays a float. A key under another (`ui.statusLine`) isn't put back over a value that is no longer an object (a `null` included); AFK says so and keeps its copy. If one by that name was made there since, AFK leaves both alone and says where its copy is. If AFK's copy of a file is gone (its state was cleared), it says so and stops listing it.
 - A kind AFK only lists (Gemini CLI's extensions) is switched in the CLI: `gemini extensions disable <name>`.
 

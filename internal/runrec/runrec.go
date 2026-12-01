@@ -190,6 +190,12 @@ func load(dir string, since time.Time, max int) []Record {
 			continue
 		}
 		info, err := e.Info()
+		if err == nil && info.Mode().IsRegular() && info.Size() == 0 && time.Since(info.ModTime()) > StalePlaceholder {
+			// The id a run reserved and never wrote: AFK was killed
+			// before it could (a closed pipe, say). Nothing to keep.
+			_ = os.Remove(filepath.Join(dir, n))
+			continue
+		}
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.ModTime().Before(since) {
 			continue
 		}
@@ -234,6 +240,10 @@ func load(dir string, since time.Time, max int) []Record {
 	}
 	return out
 }
+
+// StalePlaceholder is how old an empty reserved record must be before
+// load clears it: older than any run, so a live run's id is kept.
+const StalePlaceholder = 48 * time.Hour
 
 // Reserve picks a run id like r-7f3c and claims it in dir at once (an
 // empty <id>.json created with O_EXCL), so two sessions starting together
