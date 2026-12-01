@@ -68,6 +68,9 @@ func run(argv []string) int {
 	if isReportCommand(argv) {
 		return reportCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isInsightsCommand(argv) {
+		return insightsCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if isHooksCommand(argv) {
 		return hooksCmd(argv[1:], os.Stdout, os.Stderr)
 	}
