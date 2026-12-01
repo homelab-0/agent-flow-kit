@@ -59,6 +59,9 @@ type Manifest struct {
 	// instructions, sub-agent definitions, a persona and its settings
 	// file), which AFK shows and edits where they are.
 	Files Files `toml:"files"`
+	// Extensions are its hooks, plugins, commands and the like, and
+	// where it keeps them (package harnessfiles lists and switches them).
+	Extensions []Extension `toml:"extensions"`
 	// Install are the vendor's own ways to install the harness, in the
 	// order the vendor's documentation gives them.
 	Install []Install `toml:"install"`
@@ -893,6 +896,9 @@ func loadEmbedded() map[string]Manifest {
 		if err == nil {
 			err = m.Files.validate("manifests/" + n + ".toml")
 		}
+		if err == nil {
+			err = validateExtensions(m.Extensions, "manifests/"+n+".toml")
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -1168,6 +1174,10 @@ func merge(base, over Manifest) Manifest {
 		base.Files.Setting = over.Files.Setting
 	}
 	set(&base.Files.Checked, over.Files.Checked)
+	if over.Extensions != nil {
+		// An override's extension kinds replace the built-in ones.
+		base.Extensions = over.Extensions
+	}
 	set(&base.Instructions.Pick, over.Instructions.Pick)
 	set(&base.Instructions.Include, over.Instructions.Include)
 	set(&base.Instructions.Writes, over.Instructions.Writes)
@@ -1275,6 +1285,9 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 		}
 		merged := merge(base, over)
 		if err := merged.Files.validate(path); err != nil {
+			return nil, err
+		}
+		if err := validateExtensions(merged.Extensions, path); err != nil {
 			return nil, err
 		}
 		next[over.Name] = merged

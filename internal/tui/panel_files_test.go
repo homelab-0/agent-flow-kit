@@ -214,3 +214,32 @@ func TestHarnessesTabAdoptRunsInTheTerminal(t *testing.T) {
 		t.Errorf("cmds: %v", src.cmds)
 	}
 }
+
+func TestFilesViewTurnsExtensionsOnAndOff(t *testing.T) {
+	p, src, run := filesPanel(t)
+	run("f")
+	for i := 0; i < 5; i++ { // two files, three settings
+		run("down")
+	}
+	s := panelText(p)
+	for _, want := range []string{"EXTENSIONS", "hook Stop#a1b2c3", "runs notify-send done", "plugin tidy@market", "this project", "1.2.0", "switch it in claude", "disableAllHooks", "↵ on · off"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	run("enter")
+	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-off claude hook user Stop#a1b2c3 ~/.claude/settings.json" {
+		t.Errorf("off: %v", src.ran)
+	}
+	run("down")
+	run("enter")
+	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files ext-on claude plugin project tidy@market " {
+		t.Errorf("on: %v", src.ran)
+	}
+	run("down")
+	n := len(src.ran)
+	run("enter")
+	if len(src.ran) != n || !strings.Contains(p.notice, "only lists") {
+		t.Errorf("a listed-only kind was switched: %v %q", src.ran[n:], p.notice)
+	}
+}
