@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.3](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.2...v0.9.3) (2026-12-01)
+
+
+### Fixes
+
+* **tui:** image logos for every CLI, tags instead of blobs, and afk logos ([#291](https://github.com/homelab-0/agent-flow-kit/issues/291)) ([a2ca052](https://github.com/homelab-0/agent-flow-kit/commit/a2ca0524f2a2d6b938139a02ad70aff68524315e))
+* **tui:** keep the tag readable under iTerm2 images; afk logos sizes Sixel like the TUI ([#293](https://github.com/homelab-0/agent-flow-kit/issues/293)) ([79e9446](https://github.com/homelab-0/agent-flow-kit/commit/79e9446a5713a27d89c8fb8569d99819a89ef42e))
+
 ## [0.9.2](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.1...v0.9.2) (2026-12-01)
 
 
