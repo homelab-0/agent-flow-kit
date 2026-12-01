@@ -191,7 +191,6 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 			}
 			h.Items = append(h.Items, items...)
 		}
-		h.Items = dropLoadedBySettings(h.Items)
 		for _, p := range ps.Parked {
 			if p.Harness != t.Harness || !parkedHere(p, t, repo) {
 				continue
@@ -199,6 +198,9 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 			h.Items = append(h.Items, Ext{Harness: p.Harness, Kind: p.Kind, Format: p.Format, Scope: p.Scope, Name: p.Name,
 				Switch: SwitchMove, Run: p.Run, Path: p.Source, Off: p.At})
 		}
+		// After the parked ones: a file a settings entry loads stays
+		// hidden while that entry is off too.
+		h.Items = dropLoadedBySettings(h.Items)
 		sort.SliceStable(h.Items, func(i, j int) bool {
 			a, b := h.Items[i], h.Items[j]
 			if a.Kind != b.Kind {
@@ -231,7 +233,7 @@ func dropLoadedBySettings(items []Ext) []Ext {
 	}
 	out := items[:0]
 	for _, x := range items {
-		if x.Format == "files" && loaded[filepath.Clean(x.Path)] {
+		if x.Format == "files" && x.Off == "" && loaded[filepath.Clean(x.Path)] {
 			continue
 		}
 		out = append(out, x)

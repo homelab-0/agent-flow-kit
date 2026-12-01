@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1089,6 +1090,22 @@ func TestAnOpenCodePluginLoadedByTuiJSONIsListedOnce(t *testing.T) {
 	got := strings.Join(names, " ")
 	if strings.Contains(got, "files:status-tui/tui") || !strings.Contains(got, "json-array:file://") || !strings.Contains(got, "files:status") {
 		t.Errorf("%s", got)
+	}
+	// Switched off, the entry is parked; the file it loads stays hidden.
+	for _, x := range h.Items {
+		if x.Format == "json-array" {
+			if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	names = nil
+	for _, x := range list(t, e, tg, "", nil).Items {
+		names = append(names, fmt.Sprintf("%s:%s:%v", x.Format, x.Name, x.On))
+	}
+	got = strings.Join(names, " ")
+	if strings.Contains(got, "files:status-tui/tui") || !strings.Contains(got, "json-array:file://") {
+		t.Errorf("off: %s", got)
 	}
 }
 
