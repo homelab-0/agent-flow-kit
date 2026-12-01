@@ -121,3 +121,18 @@ func TestHashPrompt(t *testing.T) {
 		t.Error("another task, or none, got the same hash")
 	}
 }
+
+func TestAStalePlaceholderIsCleared(t *testing.T) {
+	dir := t.TempDir()
+	old, _ := Reserve(dir)
+	fresh, _ := Reserve(dir)
+	then := time.Now().Add(-StalePlaceholder - time.Hour)
+	os.Chtimes(filepath.Join(dir, old+".json"), then, then)
+	Load(dir, time.Time{})
+	if _, err := os.Stat(filepath.Join(dir, old+".json")); !os.IsNotExist(err) {
+		t.Error("a stale placeholder was kept")
+	}
+	if _, err := os.Stat(filepath.Join(dir, fresh+".json")); err != nil {
+		t.Error("a live run's id was cleared")
+	}
+}

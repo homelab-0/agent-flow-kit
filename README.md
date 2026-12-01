@@ -337,7 +337,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
-- [x] Each CLI's hooks, plugins, commands, output styles and status line, with the command each hook runs, turned off and on in place (`afk harness extensions`, `f` on the Harnesses tab)
+- [x] Each CLI's hooks, plugins, commands, output styles and status line, with the command each hook runs, turned off and on in place (`afk harness extensions`, `f` on the Harnesses tab); Codex's own hooks and plugins listed with their on/off state, checked on an install
 - [ ] Hooks and plugins from packs, and one hook written for several CLIs
 - [x] Best practices and usage insights: `afk insights` checks instruction sizes, project instructions, sub-agent models, skill descriptions, MCP servers, loosened permissions, quick work at high effort and billed runs, each with its evidence and source, and sums runs by kind of task and model
 - [ ] Best practices from packs, fixes AFK applies and then measures, and insights from CLIs used outside AFK (opt-in per CLI)

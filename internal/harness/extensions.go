@@ -22,7 +22,9 @@ var ExtensionKinds = []string{"hook", "plugin", "command", "output-style", "stat
 //	json-array     each string of an array at Key in a JSON file
 //	toml-key       one top-level key of a TOML file
 //	claude-plugins the JSON of List (claude plugin list --json)
-var ExtensionFormats = []string{"files", "folders", "claude-hooks", "json-key", "json-array", "toml-key", "claude-plugins"}
+//	toml-tables    each table under Key in a TOML file, on when its
+//	               enabled key isn't false (Codex's [plugins."<id>"])
+var ExtensionFormats = []string{"files", "folders", "claude-hooks", "json-key", "json-array", "toml-key", "claude-plugins", "toml-tables"}
 
 // Extension is one kind of extension a harness has, and where it keeps
 // them. Paths follow the Files rules; ProjectDir and ProjectFiles are
@@ -48,8 +50,15 @@ type Extension struct {
 	List    []string `toml:"list" json:"list,omitempty"`
 	Enable  []string `toml:"enable" json:"enable,omitempty"`
 	Disable []string `toml:"disable" json:"disable,omitempty"`
-	Note    string   `toml:"note" json:"note,omitempty"`
-	Checked string   `toml:"checked" json:"checked,omitempty"`
+	// ListOnly kinds are shown but not switched: the CLI has no way to
+	// turn one off that AFK has checked.
+	ListOnly bool `toml:"list_only" json:"list_only,omitempty"`
+	// State is a TOML file and table that say which hooks the CLI runs
+	// (Codex: config.toml, hooks.state, keyed "<file>:<event>:<group>:<hook>").
+	StateFile  string `toml:"state_file" json:"state_file,omitempty"`
+	StateTable string `toml:"state_table" json:"state_table,omitempty"`
+	Note       string `toml:"note" json:"note,omitempty"`
+	Checked    string `toml:"checked" json:"checked,omitempty"`
 }
 
 // validate checks one declared extension kind.
@@ -85,6 +94,10 @@ func (x Extension) validate(path string) error {
 		}
 		if x.Format == "toml-key" && strings.Contains(x.Key, ".") {
 			return fmt.Errorf("%s: AFK takes only top-level keys out of a TOML file", where)
+		}
+	case "toml-tables":
+		if x.File == "" || x.Key == "" || !x.ListOnly {
+			return fmt.Errorf("%s: toml-tables needs file and key, and is list_only", where)
 		}
 	case "claude-plugins":
 		if len(x.List) == 0 {
@@ -131,6 +144,7 @@ func (m Manifest) ExtensionsIn(e Env) []Extension {
 	for _, x := range m.Extensions {
 		x.File = e.existingAlts(x.File, false)
 		x.Dir = e.existingAlts(x.Dir, true)
+		x.StateFile, _, _ = strings.Cut(e.existingAlts(x.StateFile, false), "|")
 		x.Ext = slices.Clone(x.Ext)
 		x.ProjectFiles = slices.Clone(x.ProjectFiles)
 		out = append(out, x)

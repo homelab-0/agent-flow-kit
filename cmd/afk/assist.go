@@ -232,7 +232,7 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 	for _, s := range r.Slots {
 		model := s.Model
 		if model == "" && strings.HasPrefix(s.Source, "plan:") {
-			model = "(its default)"
+			model = "(AFK picks one for the job)"
 		}
 		fmt.Fprintf(stdout, "%-10s %s %s\n", s.Slot, s.Source, model)
 		if s.Source != "off" {
@@ -271,6 +271,9 @@ func assistShorten(d assistDeps, deps assist.Deps, path string, yes, asJSON bool
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "afk assist:", err)
 		return 1
+	}
+	if src, err := assist.SourceFor(deps.Settings, assist.Reasoning); err == nil && src.Kind == "off" {
+		return fail(errors.New("assist.reasoning is off, so nothing can propose a shorter file. Set it in the Config tab or with afk config set assist.reasoning local; afk insights still says which files are over budget"))
 	}
 	if asJSON && !yes {
 		// --json alone proposes and writes nothing.

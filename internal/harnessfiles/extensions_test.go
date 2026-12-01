@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -956,6 +958,165 @@ func TestHooksSwitchedInAnyOrderComeBackAsTheyWere(t *testing.T) {
 				b, _ := json.Marshal(got)
 				t.Errorf("%v: %s", log, b)
 			}
+		}
+	}
+}
+
+func TestAHookSwitchedOffAndOnLeavesTheFileAsItWas(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	// Events not in alphabetical order, and each hook's type before its
+	// command, as Claude Code writes them.
+	body := `{
+  "model": "sonnet",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "stop.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a.sh"
+          },
+          {
+            "type": "command",
+            "command": "b.sh"
+          }
+        ]
+      }
+    ]
+  },
+  "env": {}
+}
+`
+	write(t, cfg, body)
+	tg := extTarget(t, "claude", home)
+	// b.sh has a sibling to copy the key order from; stop.sh is alone,
+	// so its event goes away and only AFK's copy knows the order.
+	for _, run := range []string{"b.sh", "stop.sh"} {
+		var x Ext
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && it.On {
+				x = it
+			}
+		}
+		if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && !it.On {
+				x = it
+			}
+		}
+		if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, cfg); got != body {
+			t.Errorf("%s: not as it was:\n%s", run, got)
+		}
+	}
+}
+
+func TestCodexHooksAndPluginsAreListedWithTheirState(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	hooks := filepath.Join(home, ".codex", "hooks.json")
+	write(t, hooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"guard.sh","timeout":5}]}],"SessionStart":[{"hooks":[{"type":"command","command":"hello.sh"}]}]}}`)
+	write(t, filepath.Join(home, ".codex", "config.toml"), `model = "gpt-5"
+
+[hooks.state.`+strconv.Quote(hooks+":pre_tool_use:0:0")+`]
+enabled = false
+trusted_hash = "x"
+
+[hooks.state.`+strconv.Quote(hooks+":session_start:0:0")+`]
+enabled = true
+
+[plugins."app-tools@openai-bundled"]
+enabled = true
+
+[plugins."other@openai-bundled"]
+enabled = false
+`)
+	tg := extTarget(t, "codex", home)
+	h := list(t, e, tg, "", nil)
+	on := map[string]bool{}
+	for _, x := range h.Items {
+		if x.Switch != "" && (x.Kind == "plugin" || x.Format == "claude-hooks") {
+			t.Errorf("%s %s is switchable", x.Kind, x.Name)
+		}
+		key := x.Run
+		if x.Kind == "plugin" {
+			key = x.Name
+		}
+		on[key] = x.On
+	}
+	want := map[string]bool{"guard.sh": false, "hello.sh": true, "app-tools@openai-bundled": true, "other@openai-bundled": false}
+	for k, v := range want {
+		if got, ok := on[k]; !ok || got != v {
+			t.Errorf("%s: %v %v (%v)", k, got, ok, on)
+		}
+	}
+	if len(h.Problems) > 0 {
+		t.Errorf("%v", h.Problems)
+	}
+}
+
+func TestAnOpenCodePluginLoadedByTuiJSONIsListedOnce(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	js := filepath.Join(home, ".config", "opencode", "plugins", "status-tui", "tui.js")
+	write(t, js, "export default {}")
+	write(t, filepath.Join(home, ".config", "opencode", "plugins", "status.js"), "export default {}")
+	write(t, filepath.Join(home, ".config", "opencode", "tui.json"), `{"plugin":["file://`+filepath.ToSlash(js)+`"]}`)
+	tg := extTarget(t, "opencode", home)
+	h := list(t, e, tg, "", nil)
+	var names []string
+	for _, x := range h.Items {
+		names = append(names, x.Format+":"+x.Name)
+	}
+	got := strings.Join(names, " ")
+	if strings.Contains(got, "files:status-tui/tui") || !strings.Contains(got, "json-array:file://") || !strings.Contains(got, "files:status") {
+		t.Errorf("%s", got)
+	}
+}
+
+func TestMergeOrder(t *testing.T) {
+	for _, c := range []struct{ have, hint, want []string }{
+		{[]string{"PreToolUse"}, []string{"Stop", "PreToolUse"}, []string{"Stop", "PreToolUse"}},
+		{[]string{"a", "c"}, []string{"a", "b", "c"}, []string{"a", "b", "c"}},
+		{nil, []string{"type", "command"}, []string{"type", "command"}},
+		{[]string{"x", "y"}, nil, []string{"x", "y"}},
+	} {
+		if got := mergeOrder(c.have, c.hint); !slices.Equal(got, c.want) {
+			t.Errorf("mergeOrder(%q, %q) = %q, want %q", c.have, c.hint, got, c.want)
+		}
+	}
+}
+
+func TestFileURLPath(t *testing.T) {
+	for _, c := range []struct{ raw, goos, want string }{
+		{"file:///home/me/p.js", "linux", "/home/me/p.js"},
+		{"file:///C:/x/p.js", "linux", "/C:/x/p.js"},
+		{"file:///C:/x/p.js", "windows", "C:/x/p.js"},
+		{"file://localhost/home/me/p.js", "linux", "/home/me/p.js"},
+		{"file://server/share/p.js", "windows", "//server/share/p.js"},
+		{"file://server/share/p.js", "linux", ""},
+		{"file:./p.js", "linux", ""},
+	} {
+		if got := fileURLPath(c.raw, c.goos); got != c.want {
+			t.Errorf("fileURLPath(%q, %s) = %q, want %q", c.raw, c.goos, got, c.want)
 		}
 	}
 }

@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -125,9 +127,13 @@ type parkedExt struct {
 	Rank int `json:"rank,omitempty"`
 	// GroupRank orders the groups of their own (Alone, or a group AFK
 	// emptied) that go back at the same place: lower first.
-	GroupRank int    `json:"group_rank,omitempty"`
-	Run       string `json:"run,omitempty"`
-	At        string `json:"at"`
+	GroupRank int `json:"group_rank,omitempty"`
+	// Orders is the key order of the JSON objects at its place as the
+	// file had them, so it goes back as it was written even when
+	// nothing like it is left there to copy the order from.
+	Orders map[string][]string `json:"orders,omitempty"`
+	Run    string              `json:"run,omitempty"`
+	At     string              `json:"at"`
 }
 
 type parkedState struct {
@@ -185,6 +191,7 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 			}
 			h.Items = append(h.Items, items...)
 		}
+		h.Items = dropLoadedBySettings(h.Items)
 		for _, p := range ps.Parked {
 			if p.Harness != t.Harness || !parkedHere(p, t, repo) {
 				continue
@@ -205,6 +212,31 @@ func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []
 		r.Harnesses = append(r.Harnesses, h)
 	}
 	return r, nil
+}
+
+// dropLoadedBySettings leaves out a plugin file that a settings file
+// loads by its file:// URL: it is listed once, as that settings entry,
+// so turning it off changes the setting and not the file it points at.
+func dropLoadedBySettings(items []Ext) []Ext {
+	loaded := map[string]bool{}
+	for _, x := range items {
+		if x.Format == "json-array" && strings.HasPrefix(x.Name, "file://") {
+			if p := fileURLPath(x.Name, runtime.GOOS); p != "" {
+				loaded[filepath.Clean(filepath.FromSlash(p))] = true
+			}
+		}
+	}
+	if len(loaded) == 0 {
+		return items
+	}
+	out := items[:0]
+	for _, x := range items {
+		if x.Format == "files" && loaded[filepath.Clean(x.Path)] {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 // parkedHere says a parked extension belongs in this listing: a user
@@ -294,7 +326,7 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				}
 				seen[p] = true
 				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: n, On: true, Path: p}
-				if k.Format == "files" {
+				if k.Format == "files" && !k.ListOnly {
 					x.Switch = SwitchMove
 				}
 				out = append(out, x)
@@ -315,8 +347,42 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
 				continue
 			}
+			state := hookState(k)
 			for _, en := range entries(k, doc) {
-				out = append(out, Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: en.name, On: true, Switch: SwitchMove, Run: en.run, Path: pl.path})
+				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: en.name, On: true, Switch: SwitchMove, Run: en.run, Path: pl.path}
+				if k.ListOnly {
+					x.Switch = ""
+				}
+				if on, ok := state[fmt.Sprintf("%s:%s:%d:%d", pl.path, snake(en.event), en.group, en.pos)]; ok {
+					x.On = on
+				}
+				out = append(out, x)
+			}
+		}
+	case "toml-tables":
+		for _, pl := range filePlaces(k, repo) {
+			b, err := os.ReadFile(pl.path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
+			doc, _, err := decode("toml", b)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
+				continue
+			}
+			v, _ := lookup(doc, strings.Split(k.Key, "."))
+			tables, _ := v.(map[string]any)
+			for name, t := range tables {
+				tm, _ := t.(map[string]any)
+				on := true
+				if en, ok := tm["enabled"].(bool); ok {
+					on = en
+				}
+				out = append(out, Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: name, On: on, Path: pl.path})
 			}
 		}
 	case "claude-plugins":
@@ -355,6 +421,50 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 		return out, errors.New(strings.Join(problems, "; "))
 	}
 	return out, nil
+}
+
+// hookState is which hooks the CLI's state table says it runs, by the
+// table's key ("<file>:<event>:<group>:<hook>"): true unless its
+// enabled is false. Empty when the kind has no state table.
+func hookState(k harness.Extension) map[string]bool {
+	out := map[string]bool{}
+	if k.StateFile == "" || k.StateTable == "" {
+		return out
+	}
+	b, err := os.ReadFile(k.StateFile)
+	if err != nil {
+		return out
+	}
+	doc, _, err := decode("toml", b)
+	if err != nil {
+		return out
+	}
+	v, _ := lookup(doc, strings.Split(k.StateTable, "."))
+	tables, _ := v.(map[string]any)
+	for key, t := range tables {
+		tm, _ := t.(map[string]any)
+		on := true
+		if en, ok := tm["enabled"].(bool); ok {
+			on = en
+		}
+		out[key] = on
+	}
+	return out
+}
+
+// snake is an event name as Codex keys it: PreToolUse, pre_tool_use.
+func snake(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				b.WriteByte('_')
+			}
+			r += 'a' - 'A'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func docFormat(k harness.Extension) string {
@@ -656,7 +766,7 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		}
 		return nil
 	}
-	return e.editEntry(t, k, x.Path, func(doc map[string]any) error {
+	return e.editEntry(t, k, x.Path, nil, func(doc map[string]any, orders map[string][]string) error {
 		en, ok := findEntry(k, doc, x.Name)
 		if !ok {
 			return fmt.Errorf("%s is no longer in %s", x.Name, x.Path)
@@ -675,6 +785,7 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 			return err
 		}
 		p.Key, p.Event, p.Matcher, p.Value, p.Alone, p.Siblings = k.Key, en.event, en.matcher, v, en.alone, en.siblings
+		p.Orders = ordersUnder(orders, entryPlace(k, en.event))
 		if en.group >= 0 {
 			p.Group = &en.group
 		}
@@ -740,7 +851,7 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		return fmt.Errorf("AFK's copy of %s: %w", x.Name, err)
 	}
 	v = numbers(v, p.Format == "toml-key")
-	return e.editEntry(t, k, p.Source, func(doc map[string]any) error {
+	return e.editEntry(t, k, p.Source, p.Orders, func(doc map[string]any, _ map[string][]string) error {
 		if _, ok := findEntry(k, doc, p.Name); ok {
 			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
 		}
@@ -1129,7 +1240,10 @@ func parentsAreObjects(doc map[string]any, path []string) error {
 // lines). The result must read back as the old document with only that
 // change; then runs before AFK lets go of the file, and the file is put
 // back if it fails.
-func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change func(doc map[string]any) error, ch *ExtChange, then func() error) error {
+// editEntry changes one entry of a key kind's file. change gets the
+// file's key orders (JSON only); hints are key orders to use where the
+// file has none, such as a parked entry's own.
+func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, hints map[string][]string, change func(doc map[string]any, orders map[string][]string) error, ch *ExtChange, then func() error) error {
 	format := docFormat(k)
 	fl, err := statefile.FileLock(filepath.Dir(e.State), file)
 	if err != nil {
@@ -1149,7 +1263,11 @@ func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change fun
 	if commented {
 		return fmt.Errorf("%s has comments, which AFK would lose by rewriting it; change it in %s", file, t.Display)
 	}
-	if err := change(want); err != nil {
+	var orders map[string][]string
+	if format != "toml" {
+		orders = keyOrders(before)
+	}
+	if err := change(want, orders); err != nil {
 		return err
 	}
 	top := strings.Split(k.Key, ".")[:1]
@@ -1161,7 +1279,7 @@ func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change fun
 	if format == "toml" {
 		out, err = setTOML(before, top[0], val, !has)
 	} else {
-		out, err = setJSON(before, top, val, !has)
+		out, err = setJSON(before, top, val, !has, hints)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
@@ -1268,4 +1386,51 @@ func numbers(v any, toml bool) any {
 		}
 	}
 	return v
+}
+
+// entryPlace is the path, as keyOrders keys it, of the objects an entry
+// of k lives in: a hook's event, else the key.
+func entryPlace(k harness.Extension, event string) string {
+	if k.Format == "claude-hooks" {
+		return "\x00hooks\x00" + event
+	}
+	return "\x00" + strings.ReplaceAll(k.Key, ".", "\x00")
+}
+
+// ordersUnder is the part of orders at place or inside it, and the
+// order of the object place is in (where an emptied event was).
+func ordersUnder(orders map[string][]string, place string) map[string][]string {
+	parent := place[:strings.LastIndex(place, "\x00")]
+	var out map[string][]string
+	for at, keys := range orders {
+		if at == place || at == parent || strings.HasPrefix(at, place+"\x00") {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[at] = keys
+		}
+	}
+	return out
+}
+
+// fileURLPath is the path a file:// URL names on goos, with slashes,
+// or "" for one that names no file here (relative, or on another
+// host outside Windows). On Windows file:///C:/x is C:/x and
+// file://server/share/x the UNC path //server/share/x.
+func fileURLPath(raw, goos string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Path == "" {
+		return ""
+	}
+	p := u.Path
+	switch {
+	case u.Host != "" && u.Host != "localhost":
+		if goos != "windows" {
+			return ""
+		}
+		return "//" + u.Host + p
+	case goos == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':':
+		return p[1:]
+	}
+	return p
 }

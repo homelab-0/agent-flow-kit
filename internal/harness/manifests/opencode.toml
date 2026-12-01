@@ -75,10 +75,10 @@ checked = "docs 2026-12-01"
 [[extensions]]
 kind = "plugin"
 format = "json-array"
-file = "$XDG_CONFIG_HOME/opencode/opencode.json|$XDG_CONFIG_HOME/opencode/opencode.jsonc|~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
+file = "$XDG_CONFIG_HOME/opencode/opencode.json|$XDG_CONFIG_HOME/opencode/opencode.jsonc|~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc|$XDG_CONFIG_HOME/opencode/tui.json|~/.config/opencode/tui.json"
 project_files = ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"]
 key = "plugin"
-note = "npm packages OpenCode installs and loads"
+note = "npm packages or file:// URLs OpenCode loads (tui.json's for its terminal UI)"
 checked = "docs 2026-12-01"
 
 [[extensions]]

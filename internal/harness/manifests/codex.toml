@@ -147,6 +147,33 @@ key = "notify"
 note = "run when a turn ends, with the event as JSON in its last argument"
 checked = "docs 2026-12-01"
 
+# Codex's hooks: hooks.json holds them in Claude Code's shape, and
+# config.toml's [hooks.state."<file>:<event>:<group>:<hook>"] tables
+# say which Codex runs (enabled). Checked on an install (codex-cli
+# 0.172.0). Listed only: AFK hasn't checked how Codex treats a hook
+# switched off by hand, so it doesn't switch them.
+[[extensions]]
+kind = "hook"
+format = "claude-hooks"
+file = "$CODEX_HOME/hooks.json|~/.codex/hooks.json"
+state_file = "$CODEX_HOME/config.toml|~/.codex/config.toml"
+state_table = "hooks.state"
+list_only = true
+note = "switch one in Codex (enabled in its [hooks.state] table in config.toml)"
+checked = "install codex-cli 0.172.0, 2026-12-01"
+
+# Codex's plugins: [plugins."<name>@<marketplace>"] tables in
+# config.toml, each with enabled. Listed only: codex plugin has add,
+# list and remove, but nothing to switch one off.
+[[extensions]]
+kind = "plugin"
+format = "toml-tables"
+file = "$CODEX_HOME/config.toml|~/.codex/config.toml"
+key = "plugins"
+list_only = true
+note = "switch one in Codex (enabled in its [plugins] table in config.toml), or codex plugin remove"
+checked = "install codex-cli 0.172.0, 2026-12-01"
+
 [[extensions]]
 kind = "command"
 format = "files"
