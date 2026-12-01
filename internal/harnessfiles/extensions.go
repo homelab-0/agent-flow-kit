@@ -120,8 +120,14 @@ type parkedExt struct {
 	Pos      *int   `json:"pos,omitempty"`
 	Alone    bool   `json:"alone,omitempty"`
 	Siblings string `json:"siblings,omitempty"`
-	Run      string `json:"run,omitempty"`
-	At       string `json:"at"`
+	// Rank orders the parked hooks that go back at the same place in
+	// the same group: lower first, as they were.
+	Rank int `json:"rank,omitempty"`
+	// GroupRank orders the groups of their own (Alone, or a group AFK
+	// emptied) that go back at the same place: lower first.
+	GroupRank int    `json:"group_rank,omitempty"`
+	Run       string `json:"run,omitempty"`
+	At        string `json:"at"`
 }
 
 type parkedState struct {
@@ -677,7 +683,11 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		}
 		before := hookGroups(k, doc, en.event)
 		removeEntry(k, doc, en)
-		followGroups(ps.Parked, t.Harness, x.Path, k.Format, en.event, before, hookGroups(k, doc, en.event), en.group, en.pos, -1)
+		f := followGroups(ps.Parked, t.Harness, x.Path, k.Format, en.event, before, hookGroups(k, doc, en.event), hookOp{group: en.group, pos: en.pos})
+		p.Rank, p.GroupRank = f.rank, f.groupRank
+		if f.token != "" {
+			p.Siblings = f.token
+		}
 		return nil
 	}, ch, func() error {
 		ps.Parked = append(ps.Parked, p)
@@ -746,7 +756,7 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		if err != nil {
 			return err
 		}
-		followGroups(rest, t.Harness, p.Source, k.Format, en.event, before, hookGroups(k, doc, en.event), at.group, -1, at.pos)
+		followGroups(rest, t.Harness, p.Source, k.Format, en.event, before, hookGroups(k, doc, en.event), hookOp{add: true, group: at.group, pos: at.pos, oldPos: en.pos, rank: p.Rank, groupRank: p.GroupRank, siblings: p.Siblings})
 		return nil
 	}, ch, func() error {
 		ps.Parked = rest
@@ -766,93 +776,199 @@ func findEntry(k harness.Extension, doc map[string]any, name string) (entry, boo
 // hookPlace is where addEntry put a hook: its group and its place in it.
 type hookPlace struct{ group, pos int }
 
-// hookGroups is the groups of an event's hooks, for followGroups.
-func hookGroups(k harness.Extension, doc map[string]any, event string) []any {
+// groupSnap is one hook group as it stood at a moment: which group it
+// is (its map), its matcher and a hash of its hooks then.
+type groupSnap struct {
+	id      uintptr
+	matcher string
+	hooks   string
+}
+
+// hookGroups is the groups of an event's hooks as they are now, for
+// followGroups. The hashes are taken now, since AFK changes a group's
+// hooks in place.
+func hookGroups(k harness.Extension, doc map[string]any, event string) []groupSnap {
 	if k.Format != "claude-hooks" {
 		return nil
 	}
 	events, _ := doc["hooks"].(map[string]any)
 	groups, _ := events[event].([]any)
-	return slices.Clone(groups)
+	out := make([]groupSnap, len(groups))
+	for i, g := range groups {
+		gm, ok := g.(map[string]any)
+		if !ok || gm == nil {
+			continue
+		}
+		matcher, _ := gm["matcher"].(string)
+		hs, _ := gm["hooks"].([]any)
+		out[i] = groupSnap{id: reflect.ValueOf(gm).Pointer(), matcher: matcher, hooks: shortHash(hs)}
+	}
+	return out
 }
 
+// goneGroup marks the parked hooks of a group AFK emptied: the first of
+// them put back makes the group again, and the rest join it.
+const goneGroup = "gone:"
+
 // followGroups keeps the places of the other hooks AFK has taken out of
-// an event's groups in step with a change AFK just made there (one hook
-// taken out at group/removed, or put in at group/added), so each still
-// names its own group, not one that only looks like it. A group is
-// followed by identity (the same map before and after). A hook whose
-// group is gone goes back as a group of its own, where that group was.
-func followGroups(ps []parkedExt, harnessName, source, format, event string, before, after []any, group, removed, added int) {
-	if format != "claude-hooks" {
-		return
-	}
-	id := func(g any) uintptr {
-		if m, ok := g.(map[string]any); ok && m != nil {
-			return reflect.ValueOf(m).Pointer()
-		}
-		return 0
+// an event's groups in step with a change AFK just made there, so each
+// still names its own group, not one that only looks like it. A group
+// is followed by identity (the same map before and after). op is the
+// change: the hook taken out of group at pos (add false), or put in at
+// group and pos (add true) with the rank and siblings of its record.
+// Hooks that go back at the same place keep their order by rank. It
+// returns the rank and siblings for the record of a hook taken out.
+func followGroups(ps []parkedExt, harnessName, source, format, event string, before, after []groupSnap, op hookOp) followed {
+	if format != "claude-hooks" || op.group < 0 {
+		return followed{}
 	}
 	index := map[uintptr]int{}
 	for i, g := range after {
-		if p := id(g); p != 0 {
-			index[p] = i
+		if g.id != 0 {
+			index[g.id] = i
 		}
 	}
-	// where is the place in after for a slot before index i: just after
-	// the nearest group before it that is still there.
-	where := func(i int) int {
-		for j := min(i, len(before)) - 1; j >= 0; j-- {
-			if n, ok := index[id(before[j])]; ok {
-				return n + 1
-			}
+	// tracks is the index in before of the group r is still in step
+	// with, if any. The others (a group of their own to make, or one
+	// changed by hand) hold a slot: the place among the groups where
+	// theirs goes.
+	tracks := func(r *parkedExt) (int, bool) {
+		g := *r.Group
+		if r.Alone || strings.HasPrefix(r.Siblings, goneGroup) || g < 0 || g >= len(before) {
+			return 0, false
 		}
-		return 0
+		b := before[g]
+		return g, b.id != 0 && b.matcher == r.Matcher && b.hooks == r.Siblings
 	}
-	changed := uintptr(0)
-	if group >= 0 && group < len(before) {
-		changed = id(before[group])
-	}
-	if added >= 0 && group >= 0 && group < len(after) {
-		changed = id(after[group])
-	}
+	var recs []*parkedExt
 	for i := range ps {
 		r := &ps[i]
-		if r.Harness != harnessName || r.Source != source || r.Format != format || r.Event != event || r.Group == nil {
-			continue
-		}
-		g := *r.Group
-		if r.Alone || g >= len(before) {
-			n := where(g)
-			r.Group = &n
-			continue
-		}
-		gm, _ := before[g].(map[string]any)
-		matcher, _ := gm["matcher"].(string)
-		hs, _ := gm["hooks"].([]any)
-		if gm == nil || matcher != r.Matcher || shortHash(hs) != r.Siblings {
-			// Not its group any more (changed by hand): nothing to follow.
-			continue
-		}
-		n, ok := index[id(gm)]
-		if !ok {
-			n = where(g)
-			r.Group, r.Alone, r.Siblings = &n, true, ""
-			continue
-		}
-		r.Group = &n
-		now, _ := after[n].(map[string]any)["hooks"].([]any)
-		r.Siblings = shortHash(now)
-		if id(gm) == changed && r.Pos != nil {
-			pos := *r.Pos
-			switch {
-			case removed >= 0 && pos > removed:
-				pos--
-			case added >= 0 && pos > added:
-				pos++
-			}
-			r.Pos = &pos
+		if r.Harness == harnessName && r.Source == source && r.Format == format && r.Event == event && r.Group != nil && r.Pos != nil {
+			recs = append(recs, r)
 		}
 	}
+	set := func(r *parkedExt, group, pos int) { r.Group, r.Pos = &group, &pos }
+
+	if !op.add {
+		if op.group >= len(before) {
+			return followed{}
+		}
+		changed := before[op.group].id
+		_, still := index[changed]
+		out := followed{}
+		g0 := op.group
+		if !still {
+			out.token = goneGroup + shortHash([]any{source, event, op.group, op.pos, time.Now().UnixNano()})
+			for _, r := range recs {
+				if _, ok := tracks(r); !ok && *r.Group == g0 {
+					out.groupRank = max(out.groupRank, r.GroupRank+1)
+				}
+			}
+		}
+		for _, r := range recs {
+			if _, ok := tracks(r); ok && before[*r.Group].id == changed && *r.Pos == op.pos {
+				out.rank = max(out.rank, r.Rank+1)
+			}
+		}
+		for _, r := range recs {
+			g, ok := tracks(r)
+			if !ok {
+				s := *r.Group
+				if !still {
+					switch {
+					case s == g0+1:
+						s = g0
+						r.GroupRank += out.groupRank + 1
+					case s > g0+1:
+						s--
+					}
+				}
+				set(r, s, *r.Pos)
+				continue
+			}
+			pos := *r.Pos
+			if before[g].id == changed {
+				switch {
+				case pos == op.pos+1:
+					// It was just after the one taken out: now at its
+					// place, after it.
+					pos--
+					r.Rank += out.rank + 1
+				case pos > op.pos:
+					pos--
+				}
+			}
+			n, ok := index[before[g].id]
+			if !ok {
+				set(r, g0, pos)
+				r.Siblings, r.GroupRank = out.token, out.groupRank
+				continue
+			}
+			set(r, n, pos)
+			r.Siblings = after[n].hooks
+		}
+		return out
+	}
+
+	if op.group >= len(after) {
+		return followed{}
+	}
+	n := op.group
+	created := true
+	for _, b := range before {
+		if b.id == after[n].id {
+			created = false
+		}
+	}
+	for _, r := range recs {
+		if created && strings.HasPrefix(op.siblings, goneGroup) && r.Siblings == op.siblings {
+			// One of the made-again group's: it joins it, before or
+			// after the one put back as it was.
+			pos := 0
+			if *r.Pos > op.oldPos || *r.Pos == op.oldPos && r.Rank > op.rank {
+				pos = 1
+			}
+			r.Rank = *r.Pos*1_000_000 + r.Rank
+			r.Alone, r.GroupRank = false, 0
+			set(r, n, pos)
+			r.Siblings = after[n].hooks
+			continue
+		}
+		g, ok := tracks(r)
+		if !ok {
+			s := *r.Group
+			if created && (s > n || s == n && r.GroupRank > op.groupRank) {
+				s++
+			}
+			set(r, s, *r.Pos)
+			continue
+		}
+		at := index[before[g].id]
+		pos := *r.Pos
+		if !created && at == n && (pos > op.pos || pos == op.pos && r.Rank > op.rank) {
+			pos++
+		}
+		set(r, at, pos)
+		r.Siblings = after[at].hooks
+	}
+	return followed{}
+}
+
+// followed is what followGroups gives the record of a hook taken out:
+// its rank among those at its place, and, when its group is gone, the
+// mark it shares with the others from that group and the group's rank.
+type followed struct {
+	rank, groupRank int
+	token           string
+}
+
+// hookOp is the change followGroups follows.
+type hookOp struct {
+	add        bool
+	group, pos int
+	// For a hook put back: its record's place, rank and siblings.
+	oldPos, rank, groupRank int
+	siblings                string
 }
 
 // removeEntry takes en out of doc, and the event, group, array or key
@@ -929,7 +1045,7 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) (hookPlace, err
 			events[en.event] = slices.Insert(slices.Clone(groups), i, any(g))
 			placed = hookPlace{group: i, pos: 0}
 		}
-		if en.alone && en.group >= 0 {
+		if (en.alone || strings.HasPrefix(en.siblings, goneGroup)) && en.group >= 0 {
 			newGroup(en.group)
 			return placed, nil
 		}

@@ -847,3 +847,115 @@ func TestAHookWhoseGroupIsGoneGetsOneOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestHooksTakenFromOneGroupAllGoBack(t *testing.T) {
+	g := func(cmds ...string) string {
+		var hs []string
+		for _, c := range cmds {
+			hs = append(hs, `{"type":"command","command":"`+c+`"}`)
+		}
+		return `{"matcher":"Bash","hooks":[` + strings.Join(hs, ",") + `]}`
+	}
+	body := `{"hooks":{"PreToolUse":[` + g("x") + `,` + g("a", "b", "c") + `]}}`
+	for _, order := range [][2][]string{
+		{{"a", "b"}, {"a", "b"}},
+		{{"a", "b"}, {"b", "a"}},
+		{{"a", "b", "c"}, {"a", "b", "c"}},
+		{{"c", "a", "b"}, {"b", "c", "a"}},
+	} {
+		home := t.TempDir()
+		e := testEnv(t)
+		cfg := filepath.Join(home, ".claude", "settings.json")
+		write(t, cfg, body)
+		tg := extTarget(t, "claude", home)
+		byRun := func(run string, on bool) Ext {
+			for _, it := range list(t, e, tg, "", nil).Items {
+				if it.Run == run && it.On == on {
+					return it
+				}
+			}
+			t.Fatalf("no %s", run)
+			return Ext{}
+		}
+		for _, r := range order[0] {
+			if _, err := e.SwitchExt(context.Background(), tg, byRun(r, true), false, nil, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, r := range order[1] {
+			if _, err := e.SwitchExt(context.Background(), tg, byRun(r, false), true, nil, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var got, want any
+		json.Unmarshal([]byte(read(t, cfg)), &got)
+		json.Unmarshal([]byte(body), &want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%v: %s", order, read(t, cfg))
+		}
+	}
+}
+
+// Switching hooks off and on in any order, then all back on, gives the
+// file it started as.
+func TestHooksSwitchedInAnyOrderComeBackAsTheyWere(t *testing.T) {
+	g := func(m string, cmds ...string) string {
+		var hs []string
+		for _, c := range cmds {
+			hs = append(hs, `{"type":"command","command":"`+c+`"}`)
+		}
+		return `{"matcher":"` + m + `","hooks":[` + strings.Join(hs, ",") + `]}`
+	}
+	body := `{"hooks":{"PreToolUse":[` + g("Bash", "x") + `,` + g("Bash", "a", "b", "c") + `,` + g("Bash", "y") + `,` + g("Edit", "d", "e") + `]}}`
+	all := []string{"x", "a", "b", "c", "y", "d", "e"}
+	seed := uint64(12345)
+	rnd := func(n int) int {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return int((seed >> 33) % uint64(n))
+	}
+	fails := 0
+	for run := 0; run < 60; run++ {
+		home := t.TempDir()
+		e := testEnv(t)
+		cfg := filepath.Join(home, ".claude", "settings.json")
+		write(t, cfg, body)
+		tg := extTarget(t, "claude", home)
+		off := map[string]bool{}
+		byRun := func(run string, on bool) Ext {
+			for _, it := range list(t, e, tg, "", nil).Items {
+				if it.Run == run && it.On == on {
+					return it
+				}
+			}
+			t.Fatalf("no %s", run)
+			return Ext{}
+		}
+		var log []string
+		for step := 0; step < 14; step++ {
+			r := all[rnd(len(all))]
+			if _, err := e.SwitchExt(context.Background(), tg, byRun(r, !off[r]), off[r], nil, ""); err != nil {
+				t.Fatal(err)
+			}
+			off[r] = !off[r]
+			log = append(log, r)
+		}
+		for _, r := range all {
+			if off[r] {
+				if _, err := e.SwitchExt(context.Background(), tg, byRun(r, false), true, nil, ""); err != nil {
+					t.Fatal(err)
+				}
+				log = append(log, "+"+r)
+			}
+		}
+		var got, want any
+		json.Unmarshal([]byte(read(t, cfg)), &got)
+		json.Unmarshal([]byte(body), &want)
+		if !reflect.DeepEqual(got, want) {
+			fails++
+			if fails < 4 {
+				b, _ := json.Marshal(got)
+				t.Errorf("%v: %s", log, b)
+			}
+		}
+	}
+}
