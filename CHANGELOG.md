@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.4](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.3...v0.9.4) (2026-12-01)
+
+
+### Fixes
+
+* **gateway:** add a gateway with its key, and route to gateways that need one ([#294](https://github.com/homelab-0/agent-flow-kit/issues/294)) ([93d30c6](https://github.com/homelab-0/agent-flow-kit/commit/93d30c6b9e41fb1de00b756d72e4f47016f83d26))
+
 ## [0.9.3](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.2...v0.9.3) (2026-12-01)
 
 
