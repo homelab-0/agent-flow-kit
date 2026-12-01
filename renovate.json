@@ -5,8 +5,14 @@
   "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
+      "matchManagers": ["gomod"],
       "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
-      "groupName": "minor and patch updates"
+      "groupName": "go minor and patch updates"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin"],
+      "groupName": "github actions minor and patch updates"
     },
     {
       "matchManagers": ["github-actions"],

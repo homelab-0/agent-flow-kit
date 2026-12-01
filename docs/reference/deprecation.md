@@ -25,7 +25,7 @@ Every such change is in the [changelog](../../CHANGELOG.md), under the release t
 
 ## JSON schemas
 
-Each machine-readable output carries a `schema` field such as `afk-harnesses/3`. Adding a field is not a breaking change, so readers should ignore fields they don't know. Removing or renaming a field, or changing what a value means, gets a new schema version. The old field stays alongside the new one for the period above whenever the two can be written together. [JSON output](json.md) lists the schemas.
+Each machine-readable output carries a `schema` field such as `afk-harnesses/3`. The one exception is the one-line answer of `afk -p --json`, which keeps its shape the same way but has no `schema` field. Adding a field is not a breaking change, so readers should ignore fields they don't know. Removing or renaming a field, or changing what a value means, gets a new schema version. The old field stays alongside the new one for the period above whenever the two can be written together. [JSON output](json.md) lists the schemas.
 
 ## After 1.0
 

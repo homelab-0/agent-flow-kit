@@ -32,7 +32,7 @@ body:
     id: clis
     attributes:
       label: Agent CLIs involved
-      description: The output of `afk harness` helps. Remove anything you don't want to share; it never includes tokens.
+      description: The output of `afk harness` helps. Read it before you paste it: a CLI's own error can end up in it, so remove any token, key, path or other detail you don't want public.
       render: text
   - type: markdown
     attributes:

@@ -16,7 +16,7 @@ go test ./...
 CGO_ENABLED=0 go build -o /tmp/afk ./cmd/afk
 ```
 
-CI also runs `gofmt`, [staticcheck](https://staticcheck.dev) (its settings are in `staticcheck.conf`) and `govulncheck`, so running them locally saves a round trip. Tests run offline: agent CLIs are stand-in scripts in temporary folders and network calls go to `httptest` servers. A test must never depend on a real sign-in, a real CLI or the network, and must never write outside its temporary folders. [Development](docs/development.md) has the layout of the code and the parity fixtures.
+CI also runs `go mod tidy -diff`, `gofmt`, [staticcheck](https://staticcheck.dev) (its settings are in `staticcheck.conf`) and `govulncheck`, so running them locally saves a round trip. Tests run offline: agent CLIs are stand-in scripts in temporary folders and network calls go to `httptest` servers. A test must never depend on a real sign-in, a real CLI or the network, and must never write outside its temporary folders. [Development](docs/development.md) has the layout of the code and the parity fixtures.
 
 ## Pull requests
 
