@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,6 +77,8 @@ type hops struct {
 	// is kept in.
 	fetch   func(ctx context.Context, url string) (body []byte, final string, err error)
 	scripts string
+	// head asks for a URL's status without its body (nil: don't ask).
+	head func(ctx context.Context, url string) (status int, err error)
 }
 
 // errNoLockChange ends an EditLock that has nothing to write.
@@ -130,6 +133,7 @@ func hostOps() hops {
 		look:    exec.LookPath,
 		fetch:   fetchScript,
 		scripts: filepath.Join(stateDir(home), "install-scripts"),
+		head:    headStatus,
 	}
 }
 
@@ -1049,4 +1053,20 @@ func globalMise(argv []string) bool {
 func interrupted(code int) bool {
 	c := int64(code)
 	return c == 130 || c == 0xC000013A || c == -1073741510
+}
+
+// headStatus is a URL's HTTP status from a HEAD request, after redirects.
+func headStatus(ctx context.Context, url string) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }

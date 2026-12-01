@@ -26,9 +26,12 @@ function binaryPath() {
   try {
     return path.join(path.dirname(require.resolve(`${pkg}/package.json`)), "bin", exe);
   } catch {
+    const version = require("../package.json").version;
     throw new Error(
-      `afk: ${pkg} is not installed. It is an optional dependency of @homelab0/afk; ` +
-        `reinstall without --no-optional / --omit=optional.`,
+      `afk: ${pkg} is not installed. It is an optional dependency of @homelab0/afk, ` +
+        `so install afk again: npm install -g @homelab0/afk@${version} ` +
+        `(with mise: mise install -f npm:@homelab0/afk@${version}), without --no-optional / --omit=optional. ` +
+        `Right after a release npm can take a few minutes to serve it; if it is still missing, wait and try again.`,
     );
   }
 }

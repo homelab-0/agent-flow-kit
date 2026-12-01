@@ -89,7 +89,7 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
    - While AFK is below 1.0, a breaking change (`feat!:` or a `BREAKING CHANGE:` footer) bumps the minor version too.
    - `docs:`, `chore:`, `ci:`, `test:`, `refactor:` and `build:` don't open a release on their own and stay out of the changelog.
 2. Merging the release PR is the release. release-please tags the merge commit `vX.Y.Z` and creates the GitHub release with the changelog as its notes.
-3. The tag starts `release.yml`. It tests, builds the archives with GoReleaser, signs the checksums with cosign, adds them to the release, and publishes `@homelab0/afk` to npm.
+3. The tag starts `release.yml`. It tests, builds the archives with GoReleaser, signs the checksums with cosign, adds them to the release, and publishes `@homelab0/afk` to npm. Publishing to npm is a second job: it publishes the six platform packages, waits (up to 15 minutes) until npm serves every one of their files, then publishes the `@homelab0/afk` wrapper. If it fails, "Re-run failed jobs" runs only that job, with the packages the first job built, and skips whatever is already published.
 
 release-please runs as the Lb0Bot0 GitHub App, so the release PR, tag and release show as Lb0Bot0 and CI runs on the release PR. It needs `LB0BOT0_CLIENT_ID` (an Actions secret or variable) and the `LB0BOT0_PRIVATE_KEY` secret; without them it falls back to `github-actions[bot]` and starts `release.yml` itself.
 

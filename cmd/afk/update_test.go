@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -561,4 +562,76 @@ func installs(f *fakeOps) []string {
 		}
 	}
 	return got
+}
+
+// npm can list a version before it serves the platform package's files.
+// afk update then waits instead of installing a wrapper with no binary.
+func TestUpdateWaitsForThePlatformPackage(t *testing.T) {
+	const npmExe = "/usr/local/lib/node_modules/@homelab0/afk-linux-x64/bin/afk"
+	plat, ok := npmPlatformPackage(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Skip("no npm package for this platform")
+	}
+	try := func(view func([]string) ([]byte, int), status int, argv ...string) (*fakeOps, int, string) {
+		f := newFake(t, nil)
+		f.yes = true
+		f.answer["npm view"] = func(a []string) ([]byte, int) {
+			if strings.HasPrefix(a[2], plat+"@") {
+				return view(a)
+			}
+			return npmView("0.5.0")(a)
+		}
+		o := f.ops()
+		var asked []string
+		o.head = func(_ context.Context, url string) (int, error) {
+			asked = append(asked, url)
+			return status, nil
+		}
+		var out, errb bytes.Buffer
+		code := selfUpdate(o, "0.4.0", npmExe, npmExe, t.TempDir(), argv, &out, &errb)
+		if status != 0 && len(asked) != 1 {
+			t.Errorf("asked for %v, want the tarball once", asked)
+		}
+		return f, code, out.String()
+	}
+	tarball := func([]string) ([]byte, int) {
+		return []byte(`"https://registry.example/` + plat + `-0.5.0.tgz"` + "\n"), 0
+	}
+	notYet := "isn't serving " + plat + "@0.5.0 yet"
+	if f, code, out := try(tarball, 404); code != 1 || !strings.Contains(out, notYet) || len(installs(f)) != 0 {
+		t.Errorf("tarball 404: %d %q %v", code, out, f.ran)
+	}
+	if f, code, out := try(tarball, 404, "--check"); code != 0 || !strings.Contains(out, notYet) || len(installs(f)) != 0 {
+		t.Errorf("--check: %d %q %v", code, out, f.ran)
+	}
+	// --dry-run still shows the plan, and runs nothing.
+	if f, code, out := try(tarball, 404, "--dry-run"); code != 0 || !strings.Contains(out, notYet) || !strings.Contains(out, "dry run") || len(installs(f)) != 0 {
+		t.Errorf("--dry-run: %d %q %v", code, out, f.ran)
+	}
+	e404 := func([]string) ([]byte, int) {
+		return []byte("npm error code E404\nnpm error 404 No match found for version 0.5.0\n"), 1
+	}
+	if f, code, out := try(e404, 0); code != 1 || !strings.Contains(out, notYet) || len(installs(f)) != 0 {
+		t.Errorf("npm E404: %d %q %v", code, out, f.ran)
+	}
+	// Served, or anything AFK can't tell (a registry wanting a sign-in),
+	// goes ahead.
+	for _, status := range []int{200, 401} {
+		if f, code, out := try(tarball, status); code != 0 || !strings.Contains(out, "Updated to afk 0.5.0") || len(installs(f)) != 1 {
+			t.Errorf("status %d: %d %q %v", status, code, out, f.ran)
+		}
+	}
+}
+
+func TestNpmPlatformPackage(t *testing.T) {
+	for _, c := range []struct{ goos, goarch, want string }{
+		{"linux", "amd64", "@homelab0/afk-linux-x64"},
+		{"darwin", "arm64", "@homelab0/afk-darwin-arm64"},
+		{"windows", "amd64", "@homelab0/afk-win32-x64"},
+		{"freebsd", "amd64", ""},
+	} {
+		if got, _ := npmPlatformPackage(c.goos, c.goarch); got != c.want {
+			t.Errorf("%s/%s: %q", c.goos, c.goarch, got)
+		}
+	}
 }

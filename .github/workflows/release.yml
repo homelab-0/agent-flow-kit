@@ -52,28 +52,80 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
       - name: Build npm packages
-        run: node npm/build.mjs "${GITHUB_REF_NAME#v}" dist npm/out
+        run: |
+          node npm/build.mjs "${GITHUB_REF_NAME#v}" dist npm/out
+          # A tar keeps the binaries' executable bit, which an artifact's
+          # zip would drop.
+          tar -C npm -cf npm-packages.tar out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-packages
+          path: npm-packages.tar
+          retention-days: 7
+
+  # npm publishing is its own job, so when it fails (npm slow to serve a
+  # platform package, say) "Re-run failed jobs" runs only this, with the
+  # packages built above, and doesn't upload the GitHub release again.
+  npm:
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write   # npm provenance
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - name: Skip npm
+        if: env.NPM_TOKEN == ''
+        run: echo "::warning::NPM_TOKEN is not set, so nothing was published to npm"
+      - uses: actions/download-artifact@v4
+        if: env.NPM_TOKEN != ''
+        with:
+          name: npm-packages
+      - uses: actions/setup-node@v5
+        if: env.NPM_TOKEN != ''
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
       - name: Publish to npm
         if: env.NPM_TOKEN != ''
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          tar -xf npm-packages.tar
           version="${GITHUB_REF_NAME#v}"
           tag=latest
           case "$version" in *-*) tag=next ;; esac
           # Platform packages first, so the wrapper never points at a
           # missing one. A version that is already published is skipped,
           # so a re-run picks up where a failed run stopped.
-          for dir in npm/out/afk-* npm/out/afk; do
-            name=$(node -p "require('./$dir/package.json').name")
-            if npm view "$name@$version" version >/dev/null 2>&1; then
+          publish() {
+            name=$(node -p "require('./$1/package.json').name")
+            if timeout 60 npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already published"
-              continue
+              return
             fi
-            npm publish "$dir" --provenance --access public --tag "$tag"
+            npm publish "$1" --provenance --access public --tag "$tag"
+          }
+          for dir in out/afk-*; do publish "$dir"; done
+          # npm can list a version minutes before its tarball downloads.
+          # The wrapper waits until every platform tarball does, so an
+          # install of the wrapper never finds its platform package
+          # missing (afk 0.9.0 on linux-x64 did, for about ten minutes).
+          # Each check is bounded, and so is the whole wait.
+          deadline=$((SECONDS + 900))
+          for dir in out/afk-*; do
+            name=$(node -p "require('./$dir/package.json').name")
+            until url=$(timeout 30 npm view "$name@$version" dist.tarball 2>/dev/null) &&
+              [ -n "$url" ] && curl -fsSIL --max-time 30 -o /dev/null "$url"; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::$name@$version still doesn't download after 15 minutes; the wrapper wasn't published. Re-run failed jobs to finish."
+                exit 1
+              fi
+              sleep 10
+            done
+            echo "$name@$version downloads"
           done
-      - name: Skip npm
-        if: env.NPM_TOKEN == ''
-        run: echo "::warning::NPM_TOKEN is not set, so nothing was published to npm"
+          publish out/afk

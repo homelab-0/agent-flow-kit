@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -207,6 +210,21 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	if okL && okC && !versionLess(cur, latest) {
 		fmt.Fprintf(stdout, "afk %s is the newest.\n", strings.TrimPrefix(have, "v"))
 		return 0
+	}
+	if viaNpm(method) && command != nil && !script {
+		if plat, ok := npmPlatformPackage(runtime.GOOS, runtime.GOARCH); ok && !npmServes(ctx, o, plat, newest) {
+			// npm lists a version before every mirror serves its files.
+			// The wrapper alone would install, and afk would then find
+			// its platform package missing.
+			fmt.Fprintf(stdout, "afk %s is out, but npm isn't serving %s@%s yet. Try again in a few minutes.\n", newest, plat, newest)
+			if check {
+				return 0
+			}
+			if !dry {
+				fmt.Fprintln(stdout, "Nothing was changed.")
+				return 1
+			}
+		}
 	}
 	fmt.Fprintf(stdout, "afk %s is out; this is %s.\n", newest, strings.TrimPrefix(have, "v"))
 	if check {
@@ -440,4 +458,38 @@ func miseVersion(out []byte) string {
 		}
 	}
 	return ""
+}
+
+// npmPlatformPackage is the npm package that holds afk's binary for this
+// OS and architecture.
+func npmPlatformPackage(goos, goarch string) (string, bool) {
+	osName := map[string]string{"linux": "linux", "darwin": "darwin", "windows": "win32"}[goos]
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[goarch]
+	if osName == "" || arch == "" {
+		return "", false
+	}
+	return afkPackage + "-" + osName + "-" + arch, true
+}
+
+// npmServes says whether npm hands out pkg@version's files yet. Only a
+// clear no (npm doesn't know the version, or its tarball is a 404) is
+// false: anything AFK can't tell, such as a registry that wants a
+// sign-in for a HEAD request, leaves the update to go ahead.
+func npmServes(ctx context.Context, o hops, pkg, version string) bool {
+	out, code, err := o.run(ctx, []string{"npm", "view", pkg + "@" + version, "dist.tarball", "--json"})
+	if err != nil {
+		return true
+	}
+	if code != 0 {
+		return !bytes.Contains(out, []byte("E404"))
+	}
+	var url string
+	if i := bytes.IndexByte(out, '"'); i >= 0 {
+		out = out[i:]
+	}
+	if json.Unmarshal(bytes.TrimSpace(out), &url) != nil || url == "" || o.head == nil {
+		return true
+	}
+	status, err := o.head(ctx, url)
+	return err != nil || status != http.StatusNotFound
 }
