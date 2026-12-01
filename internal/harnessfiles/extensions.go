@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -674,7 +675,9 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		if en.pos >= 0 {
 			p.Pos = &en.pos
 		}
+		before := hookGroups(k, doc, en.event)
 		removeEntry(k, doc, en)
+		followGroups(ps.Parked, t.Harness, x.Path, k.Format, en.event, before, hookGroups(k, doc, en.event), en.group, en.pos, -1)
 		return nil
 	}, ch, func() error {
 		ps.Parked = append(ps.Parked, p)
@@ -738,7 +741,13 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		if p.Pos != nil {
 			en.pos = *p.Pos
 		}
-		return addEntry(k, doc, en)
+		before := hookGroups(k, doc, en.event)
+		at, err := addEntry(k, doc, en)
+		if err != nil {
+			return err
+		}
+		followGroups(rest, t.Harness, p.Source, k.Format, en.event, before, hookGroups(k, doc, en.event), at.group, -1, at.pos)
+		return nil
 	}, ch, func() error {
 		ps.Parked = rest
 		return e.saveParked(ps)
@@ -752,6 +761,98 @@ func findEntry(k harness.Extension, doc map[string]any, name string) (entry, boo
 		}
 	}
 	return entry{}, false
+}
+
+// hookPlace is where addEntry put a hook: its group and its place in it.
+type hookPlace struct{ group, pos int }
+
+// hookGroups is the groups of an event's hooks, for followGroups.
+func hookGroups(k harness.Extension, doc map[string]any, event string) []any {
+	if k.Format != "claude-hooks" {
+		return nil
+	}
+	events, _ := doc["hooks"].(map[string]any)
+	groups, _ := events[event].([]any)
+	return slices.Clone(groups)
+}
+
+// followGroups keeps the places of the other hooks AFK has taken out of
+// an event's groups in step with a change AFK just made there (one hook
+// taken out at group/removed, or put in at group/added), so each still
+// names its own group, not one that only looks like it. A group is
+// followed by identity (the same map before and after). A hook whose
+// group is gone goes back as a group of its own, where that group was.
+func followGroups(ps []parkedExt, harnessName, source, format, event string, before, after []any, group, removed, added int) {
+	if format != "claude-hooks" {
+		return
+	}
+	id := func(g any) uintptr {
+		if m, ok := g.(map[string]any); ok && m != nil {
+			return reflect.ValueOf(m).Pointer()
+		}
+		return 0
+	}
+	index := map[uintptr]int{}
+	for i, g := range after {
+		if p := id(g); p != 0 {
+			index[p] = i
+		}
+	}
+	// where is the place in after for a slot before index i: just after
+	// the nearest group before it that is still there.
+	where := func(i int) int {
+		for j := min(i, len(before)) - 1; j >= 0; j-- {
+			if n, ok := index[id(before[j])]; ok {
+				return n + 1
+			}
+		}
+		return 0
+	}
+	changed := uintptr(0)
+	if group >= 0 && group < len(before) {
+		changed = id(before[group])
+	}
+	if added >= 0 && group >= 0 && group < len(after) {
+		changed = id(after[group])
+	}
+	for i := range ps {
+		r := &ps[i]
+		if r.Harness != harnessName || r.Source != source || r.Format != format || r.Event != event || r.Group == nil {
+			continue
+		}
+		g := *r.Group
+		if r.Alone || g >= len(before) {
+			n := where(g)
+			r.Group = &n
+			continue
+		}
+		gm, _ := before[g].(map[string]any)
+		matcher, _ := gm["matcher"].(string)
+		hs, _ := gm["hooks"].([]any)
+		if gm == nil || matcher != r.Matcher || shortHash(hs) != r.Siblings {
+			// Not its group any more (changed by hand): nothing to follow.
+			continue
+		}
+		n, ok := index[id(gm)]
+		if !ok {
+			n = where(g)
+			r.Group, r.Alone, r.Siblings = &n, true, ""
+			continue
+		}
+		r.Group = &n
+		now, _ := after[n].(map[string]any)["hooks"].([]any)
+		r.Siblings = shortHash(now)
+		if id(gm) == changed && r.Pos != nil {
+			pos := *r.Pos
+			switch {
+			case removed >= 0 && pos > removed:
+				pos--
+			case added >= 0 && pos > added:
+				pos++
+			}
+			r.Pos = &pos
+		}
+	}
 }
 
 // removeEntry takes en out of doc, and the event, group, array or key
@@ -805,82 +906,76 @@ func removeEntry(k harness.Extension, doc map[string]any, en entry) {
 // (its own group again when it was the only one; else the first group
 // with its matcher, or a new one, when its group has changed), an
 // array element at its place, a key where it was.
-func addEntry(k harness.Extension, doc map[string]any, en entry) error {
+func addEntry(k harness.Extension, doc map[string]any, en entry) (hookPlace, error) {
+	none := hookPlace{group: -1, pos: -1}
 	switch k.Format {
 	case "claude-hooks":
 		events, ok := doc["hooks"].(map[string]any)
 		if !ok {
 			if _, there := doc["hooks"]; there {
-				return errors.New("hooks in the settings isn't an object")
+				return none, errors.New("hooks in the settings isn't an object")
 			}
 			events = map[string]any{}
 			doc["hooks"] = events
 		}
 		groups, _ := events[en.event].([]any)
+		var placed hookPlace
 		newGroup := func(at int) {
 			g := map[string]any{"hooks": []any{en.value}}
 			if en.matcher != "" {
 				g["matcher"] = en.matcher
 			}
-			events[en.event] = slices.Insert(slices.Clone(groups), min(max(at, 0), len(groups)), any(g))
+			i := min(max(at, 0), len(groups))
+			events[en.event] = slices.Insert(slices.Clone(groups), i, any(g))
+			placed = hookPlace{group: i, pos: 0}
 		}
 		if en.alone && en.group >= 0 {
 			newGroup(en.group)
-			return nil
+			return placed, nil
 		}
-		into := func(gm map[string]any, at int) {
+		into := func(gi int, gm map[string]any, at int) {
 			hs, _ := gm["hooks"].([]any)
 			if at < 0 || at > len(hs) {
 				at = len(hs)
 			}
 			gm["hooks"] = slices.Insert(slices.Clone(hs), at, en.value)
+			placed = hookPlace{group: gi, pos: at}
 		}
-		// Its group is the one with its matcher whose hooks are still
-		// the ones it was taken from. When none is, a group of its own
-		// runs it the same way.
-		ours := func(g any) (map[string]any, bool) {
-			gm, ok := g.(map[string]any)
-			if !ok {
-				return nil, false
-			}
+		// Its group is the one at its place with its matcher and the
+		// hooks it was taken from. AFK keeps that place in step with its
+		// own changes (followGroups); when the group there isn't that one
+		// (changed by hand since), a group of its own just after runs it
+		// the same way, rather than a guess at which alike group it was.
+		if en.group >= 0 && en.group < len(groups) {
+			gm, _ := groups[en.group].(map[string]any)
 			matcher, _ := gm["matcher"].(string)
 			hs, _ := gm["hooks"].([]any)
-			return gm, matcher == en.matcher && en.siblings != "" && shortHash(hs) == en.siblings
-		}
-		// Only a group that is the one match is surely its own: two
-		// alike groups can't be told apart, so it gets one of its own.
-		var match map[string]any
-		n := 0
-		for _, g := range groups {
-			if gm, ok := ours(g); ok {
-				match = gm
-				n++
+			if gm != nil && matcher == en.matcher && en.siblings != "" && shortHash(hs) == en.siblings {
+				into(en.group, gm, en.pos)
+				return placed, nil
 			}
-		}
-		if n == 1 {
-			into(match, en.pos)
-			return nil
 		}
 		if en.group >= 0 {
 			newGroup(en.group + 1)
-			return nil
+			return placed, nil
 		}
 		newGroup(len(groups))
+		return placed, nil
 	case "json-key", "toml-key":
 		path := strings.Split(k.Key, ".")
 		if err := parentsAreObjects(doc, path); err != nil {
-			return err
+			return none, err
 		}
 		put(doc, path, en.value, false)
 	case "json-array":
 		path := strings.Split(k.Key, ".")
 		if err := parentsAreObjects(doc, path); err != nil {
-			return err
+			return none, err
 		}
 		v, _ := lookup(doc, path)
 		arr, ok := v.([]any)
 		if v != nil && !ok {
-			return fmt.Errorf("%s in the settings isn't a list", k.Key)
+			return none, fmt.Errorf("%s in the settings isn't a list", k.Key)
 		}
 		at := en.pos
 		if at < 0 || at > len(arr) {
@@ -888,7 +983,7 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 		}
 		put(doc, path, slices.Insert(slices.Clone(arr), at, en.value), false)
 	}
-	return nil
+	return none, nil
 }
 
 // parentsAreObjects says each key above the last of path is an object

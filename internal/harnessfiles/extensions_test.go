@@ -744,9 +744,8 @@ func TestAHookDoesntGuessBetweenAlikeGroups(t *testing.T) {
 		t.Fatalf("no %s", run)
 		return Ext{}
 	}
-	// With one gone, the two [two] groups look the same, so three
-	// can't tell which was its own: it goes in a group of its own
-	// rather than into the third group by its old place.
+	// With one gone, the two [two] groups look the same; AFK follows its
+	// own changes, so three still goes back to its own group.
 	for _, r := range []string{"three", "one"} {
 		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, true), false, nil, ""); err != nil {
 			t.Fatal(err)
@@ -779,7 +778,7 @@ func TestAHookDoesntGuessBetweenAlikeGroups(t *testing.T) {
 		}
 		shape = append(shape, strings.Join(cs, "+"))
 	}
-	if got := strings.Join(shape, " | "); got != "one | two | two | three" {
+	if got := strings.Join(shape, " | "); got != "one | two+three | two" {
 		t.Errorf("groups: %s", got)
 	}
 }
@@ -802,5 +801,49 @@ func TestAWholeTOMLFloatComesBackAFloat(t *testing.T) {
 	}
 	if s := read(t, cfg); !strings.Contains(s, "f = 1.0\n") || !strings.Contains(s, "l = [2.0, 3]\n") {
 		t.Errorf("%q", s)
+	}
+}
+
+func TestAHookWhoseGroupIsGoneGetsOneOfItsOwn(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	write(t, cfg, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"two"},{"type":"command","command":"three"}]},{"matcher":"Bash","hooks":[{"type":"command","command":"two"}]}]}}`)
+	tg := extTarget(t, "claude", home)
+	byRun := func(run string, on bool) Ext {
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && it.On == on {
+				return it
+			}
+		}
+		t.Fatalf("no %s", run)
+		return Ext{}
+	}
+	// Park three, then the two left with it: its group is gone, and the
+	// [two] still there isn't it, so three comes back on its own.
+	for _, r := range []string{"three", "two"} {
+		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, true), false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, byRun("three", false), true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Hooks []struct{ Command string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(read(t, cfg)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, gr := range doc.Hooks.PreToolUse {
+		for _, h := range gr.Hooks {
+			if h.Command == "three" && len(gr.Hooks) != 1 {
+				t.Errorf("three went into another group: %s", read(t, cfg))
+			}
+		}
 	}
 }
