@@ -1297,9 +1297,14 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		return "", "", errors.New("the address must start with http:// or https://")
 	}
 	if u.User != nil {
-		return "", "", errors.New("leave the password out of the address; give where the key is after it instead (env:NAME, op://..., ...)")
+		return "", "", fmt.Errorf("leave the password out of the address; give where the key is after it instead (env:NAME, op://..., ...)%w", hidden)
 	}
-	key := strings.Join(f[at+1:], " ")
+	// The reference is kept as typed after the address, so spaces in a
+	// path or a command's arguments stay as they are.
+	key := ""
+	if i := strings.Index(value, addr); i >= 0 {
+		key = strings.TrimSpace(value[i+len(addr):])
+	}
 	if key != "" {
 		if _, err := config.ParseSecretRef(key); err != nil {
 			if errors.Is(err, config.ErrNotReference) {

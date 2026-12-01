@@ -63,7 +63,9 @@ func TestGatewayAddPasteAndKeyRow(t *testing.T) {
 	if strings.Contains(p.cfgText, "sk-live") {
 		t.Fatalf("the key came back: %q", p.cfgText)
 	}
-	// Saved without a key: once the tab reloads, the key row is open.
+	// Saved without a key: once the tab reloads, the key row is open,
+	// even when a filter would hide it.
+	p.filter[TabConfig] = "add"
 	src.err, src.next = nil, "gateway.litellm.key"
 	p.cfgText = "https://litellm.example:4000"
 	p.Update(p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})())

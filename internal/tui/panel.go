@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -528,7 +529,9 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		p.notice = msg.text
 		if msg.err != nil {
 			p.notice = "not saved: " + msg.err.Error()
-			if msg.key != "" && p.tab == TabConfig && p.cfgKey == "" {
+			// Only while that row is still the selected one, so the input
+			// and the row it belongs to are shown together.
+			if k, _, _, _ := p.configRow(); msg.key != "" && k == msg.key && p.tab == TabConfig && p.cfgKey == "" {
 				p.cfgKey, p.cfgText, p.cfgHint = msg.key, msg.value, "not saved: "+msg.err.Error()
 			}
 		}
@@ -1702,10 +1705,15 @@ func (m PanelModel) View() tea.View { return m.P.View() }
 func (p *Panel) openNext() {
 	key := p.cfgNext
 	p.cfgNext = ""
-	v := p.data.config
-	if v == nil || p.tab != TabConfig || p.cfgKey != "" {
+	if p.data.config == nil || p.tab != TabConfig || p.cfgKey != "" {
 		return
 	}
+	// A filter that hides the row is cleared, so the row is in sight.
+	if !slices.ContainsFunc(p.data.config.Rows, func(r [2]string) bool { return r[0] == key }) && p.filter[TabConfig] != "" {
+		p.filter[TabConfig] = ""
+		p.refilter(TabConfig)
+	}
+	v := p.data.config
 	for i, r := range v.Rows {
 		if r[0] == key {
 			p.sel[TabConfig] = i

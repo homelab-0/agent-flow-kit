@@ -313,13 +313,17 @@ func TestGatewayAddWithKey(t *testing.T) {
 		}
 		return f.Config.Gateway
 	}
-	for in, want := range map[string]config.Gateway{
-		"https://litellm.example.org env:LITELLM_KEY":                  {URL: "https://litellm.example.org", Key: "env:LITELLM_KEY"},
-		"work https://gw.example:4000 op://Private/gateway/credential": {URL: "https://gw.example:4000", Key: "op://Private/gateway/credential"},
-		"https://litellm.example.org:4000 file:~/.config/gw-key":       {URL: "https://litellm.example.org:4000", Key: "file:~/.config/gw-key"},
-		"http://192.168.1.20:4000 cmd:pass show gateway":               {URL: "http://192.168.1.20:4000", Key: "cmd:pass show gateway"},
-		"https://open.example keychain:afk-gateway":                    {URL: "https://open.example", Key: "keychain:afk-gateway"},
+	for _, tc := range []struct {
+		in   string
+		want config.Gateway
+	}{
+		{"https://litellm.example.org env:LITELLM_KEY", config.Gateway{URL: "https://litellm.example.org", Key: "env:LITELLM_KEY"}},
+		{"work https://gw.example:4000 op://Private/gateway/credential", config.Gateway{URL: "https://gw.example:4000", Key: "op://Private/gateway/credential"}},
+		{"https://litellm.example.org:4000 file:~/.config/gw  key", config.Gateway{URL: "https://litellm.example.org:4000", Key: "file:~/.config/gw  key"}},
+		{"http://192.168.1.20:4000 cmd:pass show gateway", config.Gateway{URL: "http://192.168.1.20:4000", Key: "cmd:pass show gateway"}},
+		{"https://open.example keychain:afk-gateway", config.Gateway{URL: "https://open.example", Key: "keychain:afk-gateway"}},
 	} {
+		in, want := tc.in, tc.want
 		msg, next, err := s.ConfigSetNext(ctx, gatewayNew, in)
 		if err != nil || next != "" || !strings.Contains(msg, "with its key from "+want.Key) {
 			t.Errorf("%q: %q %q %v", in, msg, next, err)
@@ -347,7 +351,7 @@ func TestGatewayAddWithKey(t *testing.T) {
 	}
 	// A key itself: refused without repeating it, and nothing written.
 	before, _ := os.ReadFile(path)
-	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item", "sk-0123abcd https://new.example", "a1b2c3d4e5f6a7b8c9d0e1 https://new.example"} {
+	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item", "https://u:pw@new.example env:GW_KEY", "sk-0123abcd https://new.example", "a1b2c3d4e5f6a7b8c9d0e1 https://new.example"} {
 		_, _, err := s.ConfigSetNext(ctx, gatewayNew, bad)
 		if err == nil || strings.Contains(err.Error(), "sk-") || strings.Contains(err.Error(), "a1b2") {
 			t.Errorf("%q: %v", bad, err)
