@@ -35,11 +35,11 @@ servers and skills to your other CLIs when you run them.
 
   --dry-run    list what would be adopted, change nothing
   --json       the list (and what was done) as afk-adopt/1
-  -y, --yes    don't ask
+  -y, --yes    don't ask (also needed with --json)
   --only       only these kinds
   --pick s=c   when the CLIs' copies of skill s differ, keep c's. In a
-               terminal AFK asks; without one, a skill whose copies differ
-               is skipped unless picked
+               terminal AFK asks; with -y, or without a terminal, a skill
+               whose copies differ is skipped unless picked
 `
 
 type adoptDeps struct {
@@ -77,6 +77,7 @@ type adoptDone struct {
 	Skills  []string `json:"skills"`
 	Files   []string `json:"files"`
 	Skipped []string `json:"skipped"`
+	Failed  []string `json:"failed"`
 }
 
 func harnessAdoptCmd(argv []string, stdout, stderr io.Writer) int {
@@ -155,6 +156,11 @@ func runAdopt(d adoptDeps, argv []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	p.picks = picks
+	if kinds["skills"] {
+		if err := p.checkPicks(); err != nil {
+			return usage(err.Error())
+		}
+	}
 	if p.empty() {
 		if asJSON {
 			return printJSON(stdout, stderr, p)
@@ -172,28 +178,33 @@ func runAdopt(d adoptDeps, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "(dry run: nothing changed)")
 		return 0
 	}
-	if !yes {
-		if !d.interactive || asJSON {
-			return usage("adopting changes AFK's lists; run it in a terminal, or add -y (--dry-run shows the list)")
-		}
+	switch {
+	case !yes && asJSON:
+		return usage("--json needs -y, or --dry-run to only list")
+	case !yes && !d.interactive:
+		return usage("adopting changes AFK's lists; run it in a terminal, or add -y (--dry-run shows the list)")
 	}
 	rd := bufio.NewReader(d.in)
-	// A skill whose copies differ needs a pick before anything is asked.
+	// A skill whose copies differ needs a pick before the yes. With -y
+	// nothing is asked: such a skill is skipped unless --pick names one.
 	for _, s := range p.Skills {
-		if !s.Differs || p.picks[s.Name] != "" {
+		if yes || !s.Differs || s.Why != "" || p.picks[s.Name] != "" {
 			continue
 		}
-		if !d.interactive {
-			continue
+		var usable []skills.Copy
+		for _, c := range s.Copies {
+			if c.Why == "" {
+				usable = append(usable, c)
+			}
 		}
 		fmt.Fprintf(stdout, "\nThe copies of %s differ. Keep which one?\n", s.Name)
-		for i, c := range s.Copies {
+		for i, c := range usable {
 			fmt.Fprintf(stdout, "  %d  %s  %s\n", i+1, c.Harness, c.Path)
 		}
 		fmt.Fprint(stdout, "Number, or Enter to skip it: ")
 		line, _ := rd.ReadString('\n')
-		if n, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && n >= 1 && n <= len(s.Copies) {
-			p.picks[s.Name] = s.Copies[n-1].Harness
+		if n, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && n >= 1 && n <= len(usable) {
+			p.picks[s.Name] = usable[n-1].Harness
 		}
 	}
 	if !yes {
@@ -216,7 +227,34 @@ func runAdopt(d adoptDeps, argv []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	if done != nil && len(done.Failed) > 0 {
+		return 1
+	}
 	return 0
+}
+
+// checkPicks says a --pick names a skill to adopt and a CLI with a copy
+// of it AFK can take.
+func (p *adoptPlan) checkPicks() error {
+	for name, cli := range p.picks {
+		var s *skills.FoundSkill
+		for i := range p.Skills {
+			if p.Skills[i].Name == name {
+				s = &p.Skills[i]
+			}
+		}
+		if s == nil {
+			return fmt.Errorf("--pick %s=%s: no CLI has a skill called %s for AFK to adopt", name, cli, name)
+		}
+		ok := false
+		for _, c := range s.Copies {
+			ok = ok || c.Harness == cli && c.Why == ""
+		}
+		if !ok {
+			return fmt.Errorf("--pick %s=%s: %s has no copy of %s AFK can take", name, cli, cli, name)
+		}
+	}
+	return nil
 }
 
 // plan lists what the CLIs have that AFK doesn't manage yet.
@@ -283,6 +321,8 @@ func adoptText(p *adoptPlan) string {
 			}
 			fmt.Fprintf(&b, "  %-20s in %s", s.Name, strings.Join(in, ", "))
 			switch {
+			case s.Why != "":
+				fmt.Fprintf(&b, "  (can't be taken: %s)", s.Why)
 			case p.picks[s.Name] != "":
 				fmt.Fprintf(&b, "  (keeping %s's copy)", p.picks[s.Name])
 			case s.Differs:
@@ -303,39 +343,47 @@ func adoptText(p *adoptPlan) string {
 			if it.Kind == harnessfiles.KindAgent {
 				label = "agent " + it.Name
 			}
-			fmt.Fprintf(&b, "  %-9s %-20s %s\n", it.Harness, label, it.Path)
+			fmt.Fprintf(&b, "  %-9s %-20s %s", it.Harness, label, it.Path)
+			if it.Changed {
+				b.WriteString("  (changed outside AFK since it was noted)")
+			}
+			b.WriteByte('\n')
 		}
 	}
 	return b.String()
 }
 
-// apply adopts everything in the plan it can. A failure stops the rest;
-// what was already done stays done and is reported.
+// apply adopts everything in the plan it can. One thing failing doesn't
+// stop the rest; what failed is listed, and the command exits 1.
 func (d adoptDeps) apply(p *adoptPlan) (*adoptDone, error) {
-	done := &adoptDone{MCP: []string{}, Skills: []string{}, Files: []string{}, Skipped: []string{}}
-	var names []string
+	done := &adoptDone{MCP: []string{}, Skills: []string{}, Files: []string{}, Skipped: []string{}, Failed: []string{}}
 	for _, f := range p.MCP {
 		if f.Why != "" {
 			done.Skipped = append(done.Skipped, "MCP server "+f.Name+": "+f.Why)
 			continue
 		}
-		names = append(names, f.Name)
-	}
-	if len(names) > 0 {
-		added, err := d.mcp.env.Import(d.mcp.targets, names)
-		done.MCP = append(done.MCP, added...)
-		if err != nil {
-			return done, fmt.Errorf("MCP servers: %w", err)
+		added, err := d.mcp.env.Import(d.mcp.targets, []string{f.Name})
+		switch {
+		case len(added) > 0:
+			done.MCP = append(done.MCP, added...)
+		case err != nil && d.mcp.listed(f.Name):
+			done.Skipped = append(done.Skipped, "MCP server "+f.Name+": it is in mcp.toml already")
+		case err != nil:
+			done.Failed = append(done.Failed, "MCP server "+f.Name+": "+err.Error())
 		}
 	}
 	for _, s := range p.Skills {
 		from := p.picks[s.Name]
-		if s.Differs && from == "" {
+		switch {
+		case s.Why != "":
+			done.Skipped = append(done.Skipped, "skill "+s.Name+": "+s.Why)
+			continue
+		case s.Differs && from == "":
 			done.Skipped = append(done.Skipped, "skill "+s.Name+": its copies differ and none was picked")
 			continue
 		}
 		if err := d.skills.env.Import(d.skills.targets, s.Name, from); err != nil {
-			done.Skipped = append(done.Skipped, "skill "+s.Name+": "+err.Error())
+			done.Failed = append(done.Failed, "skill "+s.Name+": "+err.Error())
 			continue
 		}
 		done.Skills = append(done.Skills, s.Name)
@@ -346,12 +394,27 @@ func (d adoptDeps) apply(p *adoptPlan) (*adoptDone, error) {
 	}
 	if len(paths) > 0 {
 		if err := d.files.env.Record(d.files.targets, paths...); err != nil {
-			return done, fmt.Errorf("files: %w", err)
+			done.Failed = append(done.Failed, "files: "+err.Error())
+		} else {
+			done.Files = paths
 		}
-		done.Files = paths
 	}
 	sort.Strings(done.Skipped)
 	return done, nil
+}
+
+// listed says mcp.toml has a server of that name now.
+func (d mcpDeps) listed(name string) bool {
+	s, err := d.env.Scan(d.targets)
+	if err != nil {
+		return false
+	}
+	for _, x := range s.Servers {
+		if x.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 func doneText(d *adoptDone) string {
@@ -369,7 +432,10 @@ func doneText(d *adoptDone) string {
 	for _, s := range d.Skipped {
 		fmt.Fprintf(&b, "Skipped %s\n", s)
 	}
-	if len(d.MCP)+len(d.Skills)+len(d.Files) == 0 && len(d.Skipped) == 0 {
+	for _, s := range d.Failed {
+		fmt.Fprintf(&b, "Failed %s\n", s)
+	}
+	if len(d.MCP)+len(d.Skills)+len(d.Files)+len(d.Skipped)+len(d.Failed) == 0 {
 		b.WriteString("Nothing changed.\n")
 	}
 	return b.String()

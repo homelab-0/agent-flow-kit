@@ -91,3 +91,43 @@ func TestImportThenSyncAdoptsDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestFoundNeverCopiesOrShowsSecretArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"-y", "pg-mcp", "postgresql://u:s3cret@db/x"},
+		{"--api-key", "sk-live-123"},
+		{"--token=abc"},
+		{"run", "-e", "GITHUB_TOKEN=ghp_x", "img"},
+		{"https://h.example/mcp?key=abc"},
+	} {
+		raw := map[string]any{"command": "npx"}
+		var a []any
+		for _, x := range args {
+			a = append(a, x)
+		}
+		raw["args"] = a
+		if _, _, err := fromEntry("claude-json", "pg", raw); err == nil {
+			t.Errorf("%v was taken", args)
+		}
+		shown := Found{Server: Server{Command: "npx", Args: hideArgs(args)}}.Where()
+		for _, s := range []string{"s3cret", "sk-live", "abc", "ghp_x"} {
+			if strings.Contains(shown, s) {
+				t.Errorf("%v shown as %q", args, shown)
+			}
+		}
+	}
+	for _, args := range [][]string{{"-y", "@modelcontextprotocol/server-github"}, {"--port", "8080"}, {"https://h.example/mcp"}} {
+		raw := map[string]any{"command": "npx"}
+		var a []any
+		for _, x := range args {
+			a = append(a, x)
+		}
+		raw["args"] = a
+		if _, _, err := fromEntry("claude-json", "x", raw); err != nil {
+			t.Errorf("%v refused: %v", args, err)
+		}
+	}
+	if got := hideURL("https://u:p@h.example/mcp?k=1"); strings.Contains(got, "p@") || strings.Contains(got, "k=1") {
+		t.Errorf("%q", got)
+	}
+}

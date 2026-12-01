@@ -95,7 +95,7 @@ A CLI asks before calling most MCP tools, and a turn AFK runs in its own screen 
 
 ## Importing servers you already have
 
-`afk mcp import` lists the servers in your CLIs' own MCP configs that `mcp.toml` doesn't have yet: ones you added to Claude Code, Codex, OpenCode or another CLI by hand. `--all` adds every one it can to `mcp.toml`, and naming servers adds just those. Only `mcp.toml` changes, and your CLIs' files stay as they are.
+`afk mcp import` lists the servers in your CLIs' own MCP configs that `mcp.toml` doesn't have yet: ones you added to Claude Code, Codex, OpenCode or another CLI by hand. `--all` adds every one it can to `mcp.toml`, and naming servers adds just those. Only `mcp.toml` changes, and your CLIs' files stay as they are. A server whose command line looks like it holds a secret (a URL with a password, the value after a `--*key*` or `--*token*` flag, `NAME=value` with such a name) isn't imported, and the secret is hidden in the list.
 
 AFK copies names, never values. A token passed as a variable (`Bearer ${GH_TOKEN}`, `bearer_token_env_var = "GH_TOKEN"`, `{env:GH_TOKEN}`) becomes `bearer = "env:GH_TOKEN"`. An env variable written into the file with its value is imported by name only, and the listing says so; export it in your shell for the CLIs AFK writes it to. AFK doesn't import an SSE server, a URL with a query string (it may hold a key) or a header other than a bearer token, and the listing says why.
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,8 @@ type FoundSkill struct {
 	Copies []Copy `json:"copies"`
 	// Differs says the copies aren't all the same; one has to be picked.
 	Differs bool `json:"differs"`
+	// Why says why none of it can be imported ("" when it can).
+	Why string `json:"why,omitempty"`
 }
 
 // Found lists the skills in the CLIs' folders that AFK doesn't manage
@@ -54,21 +57,39 @@ func (e Env) Found(targets []Target) ([]FoundSkill, error) {
 		}
 		for _, d := range ents {
 			n := d.Name()
-			if !d.IsDir() || !ValidName(n) || isCentral[n] {
+			if isCentral[n] || strings.HasPrefix(n, ".") {
 				continue
 			}
 			if _, ok := st.Managed[key(t.Harness, n)]; ok {
 				continue
 			}
 			p := filepath.Join(t.Dir, n)
-			if fi, err := os.Lstat(filepath.Join(p, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
-				continue
-			}
 			c := Copy{Harness: t.Harness, Path: p}
-			if h, err := Hash(p); err != nil {
-				c.Why = err.Error()
-			} else {
-				c.Hash = h
+			switch {
+			case d.Type()&fs.ModeSymlink != 0:
+				// A skill linked in from elsewhere (dotfiles): shown, not followed.
+				if fi, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil || !fi.Mode().IsRegular() {
+					continue
+				}
+				c.Why = "it is a symlink; AFK copies only plain folders"
+			case !d.IsDir():
+				continue
+			default:
+				if fi, err := os.Lstat(filepath.Join(p, "SKILL.md")); err != nil {
+					continue
+				} else if !fi.Mode().IsRegular() {
+					c.Why = "its SKILL.md is a symlink"
+				}
+			}
+			if c.Why == "" && !ValidName(n) {
+				c.Why = "AFK takes skill names of lowercase letters, digits, . _ and -"
+			}
+			if c.Why == "" {
+				if h, err := Hash(p); err != nil {
+					c.Why = err.Error()
+				} else {
+					c.Hash = h
+				}
 			}
 			f := by[n]
 			if f == nil {
@@ -87,6 +108,9 @@ func (e Env) Found(targets []Target) ([]FoundSkill, error) {
 			}
 		}
 		f.Differs = len(hashes) > 1
+		if exists(filepath.Join(e.Central, f.Name)) {
+			f.Why = e.Central + " already has a folder called " + f.Name
+		}
 		out = append(out, *f)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -123,6 +147,8 @@ func (e Env) Import(targets []Target, name, from string) error {
 		}
 	}
 	switch {
+	case f.Why != "":
+		return fmt.Errorf("%s can't be imported: %s", name, f.Why)
 	case src == nil && from != "":
 		return fmt.Errorf("%s has no copy of %s", from, name)
 	case src == nil:
@@ -170,8 +196,13 @@ func (e Env) Import(targets []Target, name, from string) error {
 	}
 	now := e.now().UTC().Format(time.RFC3339)
 	for _, c := range f.Copies {
-		if c.Why == "" && c.Hash == src.Hash {
-			st.Managed[key(c.Harness, name)] = managed{Hash: c.Hash, SyncedAt: now}
+		if c.Why != "" || c.Hash != src.Hash {
+			continue
+		}
+		// Hashed again under the lock: a copy edited since it was listed
+		// stays yours.
+		if h, err := Hash(c.Path); err == nil && h == src.Hash {
+			st.Managed[key(c.Harness, name)] = managed{Hash: h, SyncedAt: now}
 		}
 	}
 	if err := e.save(st); err != nil {

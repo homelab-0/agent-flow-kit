@@ -143,9 +143,9 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | Field | Meaning |
 |---|---|
 | `mcp` | servers, as in `afk-mcp-found/1`: `name`, `in`, `files`, `server`, `why` (why it can't be taken), `left` (what isn't copied), `differs` |
-| `skills` | `name`, `differs`, and `copies`: `harness`, `path`, `hash`, `why` |
+| `skills` | `name`, `differs`, `why` (why none of it can be taken), and `copies`: `harness`, `path`, `hash`, `why` |
 | `files` | the files to note, as the `items` of [harness files](#harness-files-afk-harness-files1) |
-| `done` | after a run without `--dry-run`: the `mcp`, `skills` and `files` adopted, and what was `skipped` with why |
+| `done` | after a run without `--dry-run`: the `mcp`, `skills` and `files` adopted, what was `skipped` (by choice, or it can't be taken) and what `failed`, each with why |
 
 ## Advice (`afk-advice/1`)
 

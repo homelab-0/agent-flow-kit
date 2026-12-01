@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,5 +172,75 @@ func TestAdoptUsage(t *testing.T) {
 		if _, _, code := adoptRun(d, args...); code != 2 {
 			t.Errorf("%v: %d", args, code)
 		}
+	}
+}
+
+func TestAdoptYesNeverAsksAndJSONStaysClean(t *testing.T) {
+	d, _ := testAdopt(t)
+	d.interactive = true
+	out, errs, code := adoptRun(d, "-y", "--json")
+	if code != 0 || !strings.HasPrefix(strings.TrimSpace(out), "{") || strings.Contains(out, "Keep which one") {
+		t.Fatalf("%d %q %q", code, out, errs)
+	}
+	var v map[string]any
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		t.Errorf("not JSON: %v", err)
+	}
+	d2, _ := testAdopt(t)
+	d2.interactive = true
+	if _, errs, code := adoptRun(d2, "--json"); code != 2 || !strings.Contains(errs, "--json needs -y") {
+		t.Errorf("%d %q", code, errs)
+	}
+}
+
+func TestAdoptRefusesAPickWithNoCopy(t *testing.T) {
+	d, _ := testAdopt(t)
+	for _, pick := range []string{"deploy=gemini", "nope=claude"} {
+		if _, errs, code := adoptRun(d, "--dry-run", "--pick", pick); code != 2 || !strings.Contains(errs, "--pick") {
+			t.Errorf("%s: %d %q", pick, code, errs)
+		}
+	}
+}
+
+func TestAdoptReportsAFailureAndCarriesOn(t *testing.T) {
+	d, home := testAdopt(t)
+	// A folder in the way of the central copy: the plan says so, nothing fails.
+	if err := os.MkdirAll(filepath.Join(home, ".config", "afk", "skills", "review"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, code := adoptRun(d, "-y")
+	if code != 0 || !strings.Contains(out, "already has a folder called review") || !strings.Contains(out, "Noted 1 file") {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
+func TestAdoptCountsAServerAddedMeanwhileAsThere(t *testing.T) {
+	d, _ := testAdopt(t)
+	p, err := d.plan(map[string]bool{"mcp": true})
+	if err != nil || len(p.MCP) != 1 {
+		t.Fatal(p, err)
+	}
+	if _, err := d.mcp.env.Import(d.mcp.targets, []string{"github"}); err != nil {
+		t.Fatal(err)
+	}
+	done, _ := d.apply(p)
+	if len(done.Failed) != 0 || len(done.Skipped) != 1 || !strings.Contains(done.Skipped[0], "already") {
+		t.Errorf("%+v", done)
+	}
+}
+
+func TestAdoptListsASymlinkedSkill(t *testing.T) {
+	d, home := testAdopt(t)
+	real := filepath.Join(home, "dotfiles", "lint")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(real, "SKILL.md"), []byte("x"), 0o644)
+	if err := os.Symlink(real, filepath.Join(home, ".claude", "skills", "lint")); err != nil {
+		t.Skip(err)
+	}
+	out, _, _ := adoptRun(d, "--dry-run", "--only", "skills")
+	if !strings.Contains(out, "lint") || !strings.Contains(out, "symlink") {
+		t.Errorf("%s", out)
 	}
 }
