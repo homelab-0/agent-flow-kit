@@ -104,3 +104,27 @@ func TestEngineFailureExitCodes(t *testing.T) {
 		t.Errorf("other error: exit %d, want 4", code)
 	}
 }
+
+func TestOneUnknownWordIsNotRun(t *testing.T) {
+	// The check alone: runGo past it could start a real CLI.
+	for _, c := range []struct {
+		argv []string
+		want string // in the message; "" for let through
+	}{
+		{[]string{"gateway"}, "afk -p gateway, or afk -- gateway"},
+		{[]string{"--harness", "claude", "gateway"}, "afk -p gateway"},
+		{[]string{"-y", "gateway"}, "afk -p gateway"},
+		{[]string{"it's"}, `afk -p 'it'\''s'`},
+		{[]string{"a;b"}, "afk -p 'a;b'"},
+		{[]string{"-p", "gateway"}, ""},
+		{[]string{"--explain", "gateway"}, ""},
+		{[]string{"--", "gateway"}, ""},
+		{[]string{"fix", "it"}, ""},
+		{[]string{""}, ""},
+	} {
+		got := oneWordRefused(cli.Parse(c.argv))
+		if c.want == "" && got != "" || c.want != "" && !strings.Contains(got, c.want) {
+			t.Errorf("%q: %q, want it to contain %q", c.argv, got, c.want)
+		}
+	}
+}

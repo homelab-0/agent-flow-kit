@@ -91,3 +91,24 @@ func TestPermissionModeFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestParseOneWord(t *testing.T) {
+	for _, c := range []struct {
+		argv []string
+		want bool
+	}{
+		{[]string{"gateway"}, true},
+		{[]string{"--harness", "claude", "gateway"}, true},
+		{[]string{"-p", "gateway"}, true}, // -p makes runGo send it anyway
+		{[]string{"--", "gateway"}, false},
+		{[]string{"--prompt", "gateway"}, false},
+		{[]string{"fix", "it"}, false},
+		{[]string{"fix it"}, false},
+		{[]string{}, false},
+		{[]string{""}, false}, // afk "$EMPTY" opens the composer as before
+	} {
+		if got := Parse(c.argv).OneWord; got != c.want {
+			t.Errorf("Parse(%q).OneWord = %v, want %v", c.argv, got, c.want)
+		}
+	}
+}

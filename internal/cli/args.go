@@ -27,6 +27,10 @@ type Args struct {
 	BadMode string
 	// Unknown is the first option this command line does not know.
 	Unknown string
+	// OneWord says the prompt is a single bare word, not after "--" and
+	// not from --prompt: most likely a mistyped command (afk gateway),
+	// so it runs only with -p.
+	OneWord bool
 
 	unknown bool // an unknown option came before any -h
 	badMode bool // --mode had a value that is no mode (even an empty one)
@@ -43,6 +47,7 @@ func Parse(argv []string) Args {
 	var a Args
 	var words []string
 	promptOpt := ""
+	dashed := false
 	set := func(name, v string) {
 		switch name {
 		case "--prompt":
@@ -83,6 +88,7 @@ func Parse(argv []string) Args {
 		x := argv[i]
 		switch {
 		case x == "--":
+			dashed = true
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
 			continue
@@ -132,6 +138,7 @@ func Parse(argv []string) Args {
 		}
 	}
 	a.Prompt = strings.Join(words, " ")
+	a.OneWord = len(words) == 1 && !dashed && promptOpt == "" && strings.TrimSpace(words[0]) != "" && !strings.ContainsAny(words[0], " \t\n")
 	if promptOpt != "" {
 		if a.Prompt != "" {
 			a.Prompt += " "

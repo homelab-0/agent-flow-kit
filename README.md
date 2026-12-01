@@ -214,7 +214,7 @@ afk version
 | `--yolo` | the same as `--mode yolo`; only in a trusted git repository (`afk trust add <dir>`) |
 | `--pass <arg>` | pass one argument through to the CLI unchanged (repeatable) |
 | `-y`, `--yes` | skip the route card |
-| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI ([details](docs/reference/cli.md)) |
+| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it. So does a prompt of one word, which otherwise gets "not an afk command" (`afk gateway`); `-p` sends one too; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI ([details](docs/reference/cli.md)) |
 
 The full reference is in the [command line reference](docs/reference/cli.md); everything else is in the [documentation](docs/README.md).
 
