@@ -104,6 +104,7 @@ func TestEmbeddingsRefusals(t *testing.T) {
 		{"a harness key", harnessKey, `{"model":"local/nomic-embed-text","input":"hi"}`, 403, "router key"},
 		{"not a local model", rk, `{"model":"text-embedding-3-small","input":"hi"}`, 404, "name the model local/"},
 		{"a model no engine has", rk, `{"model":"local/bge-m3","input":"hi"}`, 404, "local/nomic-embed-text:latest"},
+		{"a chat model", rk, `{"model":"local/qwen3:8b","input":"hi"}`, 404, "qwen3:8b on ollama is a chat model"},
 		{"a tag the engine lacks", rk, `{"model":"local/nomic-embed-text:v1.5","input":"hi"}`, 404, "no local engine here has"},
 		{"no input", rk, `{"model":"local/nomic-embed-text"}`, 400, "model and input"},
 		{"not JSON", rk, `hello`, 400, "JSON object"},
@@ -211,5 +212,17 @@ func TestEmbeddingsFindTheEngineOnThisMachine(t *testing.T) {
 	}
 	if r.runCount() != 0 {
 		t.Error("finding the engine ran a CLI")
+	}
+}
+
+func TestRouterKeyListsLocalEmbeddingModels(t *testing.T) {
+	r, _ := embedRig(t)
+	token := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	if resp, body := r.post("/v1/chat/completions", token, `{"model":"local/nomic-embed-text:latest","messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 404 || !strings.Contains(body, "/v1/embeddings") {
+		t.Errorf("chat with an embedding model: %d %s", resp.StatusCode, body)
+	}
+	resp, body := r.get("/v1/models", token)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"local/nomic-embed-text:latest"`) || !strings.Contains(body, `"afk/auto"`) || strings.Contains(body, "qwen3") {
+		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }

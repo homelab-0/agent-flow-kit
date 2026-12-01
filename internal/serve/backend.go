@@ -191,6 +191,26 @@ func (b *CoreBackend) Models(ctx context.Context, k apikey.Key) ([]Model, error)
 		for _, id := range RouterModels() {
 			out = append(out, Model{ID: id, Owner: "afk"})
 		}
+		// And the embedding models /v1/embeddings takes, so a client
+		// can find them; none when no engine answers.
+		if engines, err := b.localEngines(ctx); err == nil {
+			seen := map[string]bool{}
+			for _, e := range engines {
+				if !router.IsLoopbackURL(e.URL) {
+					continue
+				}
+				for _, m := range e.Embedding {
+					if id := LocalPrefix + m; !seen[id] {
+						seen[id] = true
+						owner := e.Engine
+						if owner == "" {
+							owner = "local"
+						}
+						out = append(out, Model{ID: id, Owner: owner})
+					}
+				}
+			}
+		}
 		return out, nil
 	}
 	st, err := b.harnessState(ctx, k.Harness)
@@ -269,6 +289,9 @@ func (b *CoreBackend) resolve(ctx context.Context, k apikey.Key, name string) (t
 		}
 		if contains(router.Tasks, n) {
 			return n, "", nil
+		}
+		if strings.HasPrefix(name, LocalPrefix) {
+			return no(failure(404, KindNotFound, "%s is for POST /v1/embeddings; chat on this key routes by task: the model is one of %s", name, strings.Join(RouterModels(), ", ")))
 		}
 		return no(failure(404, KindNotFound, "this key routes by task: the model is one of %s (not %q)", strings.Join(RouterModels(), ", "), name))
 	}
