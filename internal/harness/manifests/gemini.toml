@@ -32,6 +32,26 @@ checked = "docs 2026-11-28"
 # How Google says to install it, in its order (the installation page in
 # github.com/google-gemini/gemini-cli). MacPorts and Anaconda are left
 # to you.
+
+# Gemini CLI's extensions, from its documentation, not yet checked on an
+# install. Extensions are listed only: gemini extensions enable and
+# disable switch them, and AFK hasn't checked those commands yet.
+[[extensions]]
+kind = "extension"
+format = "folders"
+dir = "~/.gemini/extensions"
+marker = "gemini-extension.json"
+note = "switch one with gemini extensions enable or disable"
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "command"
+format = "files"
+dir = "~/.gemini/commands"
+project_dir = ".gemini/commands"
+ext = [".toml"]
+checked = "docs 2026-12-01"
+
 [[install]]
 method = "npm"
 checked = "docs 2026-11-29"

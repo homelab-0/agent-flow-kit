@@ -79,4 +79,4 @@ Project instructions are adopted per repository with [`afk instructions adopt`](
 
 ## On the Harnesses tab
 
-`f` on an installed CLI opens its files and settings. `↵` on a file edits it in your editor. On a setting, `↵` steps a switch or a list of values and lets you type anything else. A value that loosens the CLI's permissions, stepped to or typed, asks for a second press. `x` unsets a setting (press it twice), or forgets a noted file. `a` adopts every file, and `esc` goes back to the CLIs.
+`f` on an installed CLI opens its files and settings, and below them its [hooks, plugins and commands](extensions.md). `↵` on a file edits it in your editor. On a setting, `↵` steps a switch or a list of values and lets you type anything else. A value that loosens the CLI's permissions, stepped to or typed, asks for a second press. `x` unsets a setting (press it twice), or forgets a noted file. `a` adopts every file, and `esc` goes back to the CLIs.

@@ -17,8 +17,20 @@ type FilesView struct {
 	SettingsFile     string
 	Settings         []SettingRow
 	// Other are the settings file's other keys, by name only.
-	Other    []string
-	Problems []string
+	Other []string
+	// Extensions are its hooks, plugins, commands and the like; ExtNotes
+	// what its module says about some kinds.
+	Extensions []ExtRow
+	ExtNotes   []string
+	Problems   []string
+}
+
+// ExtRow is one extension of a CLI (afk harness extensions).
+type ExtRow struct {
+	Kind, Name, Scope string
+	On                bool
+	// Switch is how AFK turns it on and off: command, move, or "".
+	Switch, Run, Path, Version string
 }
 
 // FileRow is one file of a CLI.
@@ -88,8 +100,17 @@ func (p *Panel) filesDo(name, op string, args ...string) tea.Cmd {
 	}
 }
 
-// filesRows is how many rows the view has: files, then settings.
-func (f *filesView) rows() int { return len(f.v.Items) + len(f.v.Settings) }
+// rows is how many rows the view has: files, settings, then
+// extensions.
+func (f *filesView) rows() int { return len(f.v.Items) + len(f.v.Settings) + len(f.v.Extensions) }
+
+func (f *filesView) ext() (ExtRow, bool) {
+	i := f.sel - len(f.v.Items) - len(f.v.Settings)
+	if i < 0 || i >= len(f.v.Extensions) {
+		return ExtRow{}, false
+	}
+	return f.v.Extensions[i], true
+}
 
 func (f *filesView) setting() (SettingRow, bool) {
 	i := f.sel - len(f.v.Items)
@@ -179,6 +200,17 @@ func (p *Panel) filesKey(k string) tea.Cmd {
 	case "a":
 		return p.filesDo(name, "adopt")
 	case "enter", "space", "right", "l", "e":
+		if x, ok := f.ext(); ok {
+			if x.Switch == "" {
+				p.notice = fmt.Sprintf("AFK only lists %s's %s; switch it in %s", name, x.Kind, name)
+				return nil
+			}
+			op := "ext-off"
+			if !x.On {
+				op = "ext-on"
+			}
+			return p.filesDo(name, op, x.Kind, x.Scope, x.Name, x.Path)
+		}
 		if r, ok := f.file(); ok {
 			return p.run(append([]string{"harness", "files", "edit", name}, fileArgs(r)...)...)
 		}
@@ -227,7 +259,11 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 	t := p.theme
 	f := p.files
 	v := f.v
-	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "↵"), sg(t.Dim, " edit  "), sg(t.Key, "x"), sg(t.Dim, " unset · forget  "), sg(t.Key, "a"), sg(t.Dim, " adopt all  "), sg(t.Key, "esc"), sg(t.Dim, " back  ")}
+	edit := " edit  "
+	if _, ok := f.ext(); ok {
+		edit = " on · off  "
+	}
+	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "↵"), sg(t.Dim, edit), sg(t.Key, "x"), sg(t.Dim, " unset · forget  "), sg(t.Key, "a"), sg(t.Dim, " adopt all  "), sg(t.Key, "esc"), sg(t.Dim, " back  ")}
 	if f.typing != "" {
 		hint = line{sg(t.Key, "↵"), sg(t.Dim, " save  "), sg(t.Key, "esc"), sg(t.Dim, " cancel  "), sg(t.Key, "ctrl+u"), sg(t.Dim, " clear  ")}
 	}
@@ -235,7 +271,7 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 	if name == "" {
 		name = v.Harness
 	}
-	out := []line{{sg(t.Bold, " "+name), sg(t.Dim, " · its own files, edited where "+v.Harness+" keeps them")}, nil}
+	out := []line{{sg(t.Bold, " "+name), sg(t.Dim, " · its own files and extensions, changed where "+v.Harness+" keeps them")}, nil}
 	row := 0
 	mark := func() (seg, bool) {
 		on := row == f.sel
@@ -310,6 +346,46 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 			out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clip(note, w-4))})
 		}
 	}
+	if len(v.Extensions) > 0 {
+		out = append(out, nil, line{sg(t.Dim, " EXTENSIONS"), sg(t.Dim, " · hooks, plugins, commands; ↵ turns one on or off")})
+	}
+	for _, x := range v.Extensions {
+		m, on := mark()
+		label := col(x.Kind+" "+x.Name, 2*lw)
+		lab := sg(t.Plain, label)
+		if on {
+			lab = sg(t.Bold, label)
+		}
+		st := sg(t.Accent, "on")
+		if !x.On {
+			st = sg(t.Dim, "off")
+		}
+		l := line{m, sg(t.Plain, " "), lab, st}
+		if x.Scope == "project" {
+			l = append(l, sg(t.Dim, " · this project"))
+		}
+		if x.Version != "" {
+			l = append(l, sg(t.Dim, " · "+x.Version))
+		}
+		if x.Switch == "" {
+			l = append(l, sg(t.Dim, " · switch it in "+v.Harness))
+		}
+		out = append(out, l)
+		if on {
+			detail := x.Path
+			if x.Run != "" {
+				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clip("runs "+x.Run, w-4))})
+			}
+			// The file on its own line, its end kept: the same command can
+			// be in two of them.
+			if detail != "" {
+				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clipLeft(detail, w-4))})
+			}
+		}
+	}
+	for _, n := range v.ExtNotes {
+		out = append(out, line{sg(t.Dim, clip(" "+n, w))})
+	}
 	if len(v.Other) > 0 {
 		out = append(out, nil, line{sg(t.Dim, clip(" Other settings, to change in "+v.Harness+": "+strings.Join(v.Other, ", "), w))})
 	}
@@ -332,6 +408,19 @@ func clip(s string, w int) string {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "…"
+}
+
+// clipLeft cuts s to w cells from the left, keeping its end (a path's
+// file name).
+func clipLeft(s string, w int) string {
+	if w <= 1 || lenCells(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && lenCells(string(r)) > w-1 {
+		r = r[1:]
+	}
+	return "…" + string(r)
 }
 
 // closeFiles leaves the files view. A listing still on its way is

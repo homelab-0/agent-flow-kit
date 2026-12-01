@@ -59,6 +59,36 @@ checked = "docs 2026-11-28"
 # How OpenCode's README says to install it, in its order
 # (github.com/anomalyco/opencode). The README names the npm package
 # @opencode/cli. Its pacman, AUR, mise and Nix ways are left to you.
+
+# OpenCode's extensions, from its documentation (opencode.ai/docs:
+# plugins and commands), not yet checked on an install. It reads both
+# the plural and the singular folder, and every settings file it has. Turning one off moves it into
+# AFK's state; on puts it back.
+[[extensions]]
+kind = "plugin"
+format = "files"
+dir = "$XDG_CONFIG_HOME/opencode/plugins|$XDG_CONFIG_HOME/opencode/plugin|~/.config/opencode/plugins|~/.config/opencode/plugin"
+project_dir = ".opencode/plugins|.opencode/plugin"
+ext = [".js", ".ts", ".mjs"]
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "plugin"
+format = "json-array"
+file = "$XDG_CONFIG_HOME/opencode/opencode.json|$XDG_CONFIG_HOME/opencode/opencode.jsonc|~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
+project_files = ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"]
+key = "plugin"
+note = "npm packages OpenCode installs and loads"
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "command"
+format = "files"
+dir = "$XDG_CONFIG_HOME/opencode/commands|$XDG_CONFIG_HOME/opencode/command|~/.config/opencode/commands|~/.config/opencode/command"
+project_dir = ".opencode/commands|.opencode/command"
+ext = [".md"]
+checked = "docs 2026-12-01"
+
 [[install]]
 method = "script"
 os = ["linux", "darwin"]

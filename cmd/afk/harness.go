@@ -21,6 +21,7 @@ import (
 const harnessHelp = `Usage: afk harness [list] [--all] [--json]
        afk harness doctor|login|add|update|remove ...
        afk harness files|settings ...   each CLI's own files and settings, in place
+       afk harness extensions ...       each CLI's hooks, plugins and commands, on and off in place
        afk harness adopt [--dry-run]    take on the MCP servers, skills and files your CLIs already have
 
 Shows the agent CLIs AFK found on this machine: version, how each was
@@ -58,6 +59,8 @@ func harnessCmd(argv []string, stdout, stderr io.Writer) int {
 			return harnessAdoptCmd(argv[1:], stdout, stderr)
 		case "settings":
 			return harnessSettingsCmd(argv[1:], stdout, stderr)
+		case "extensions", "ext":
+			return harnessExtensionsCmd(argv[1:], stdout, stderr)
 		}
 	}
 	asJSON, all := false, false

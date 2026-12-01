@@ -59,6 +59,9 @@ type harnessFilesDeps struct {
 	unsupported []string
 	// edit runs the editor on a path (tests replace it).
 	edit func(path string) error
+	// repo is the project the control panel was started for ("" for
+	// the folder AFK runs in).
+	repo string
 }
 
 func hostHarnessFiles() harnessFilesDeps {

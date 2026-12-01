@@ -174,6 +174,7 @@ afk rules [add|set|remove|test]         rules routing can't break
 afk advise --cli <cli> task             which of that CLI's own models a sub-agent should use
 afk harness files|settings              each CLI's own instructions, sub-agents and settings, in place
 afk harness adopt                       take on the MCP servers, skills and files your CLIs already have
+afk harness extensions [on|off]         each CLI's hooks, plugins and commands, switched in place
 afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
 afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
@@ -336,6 +337,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
+- [x] Each CLI's hooks, plugins, commands, output styles and status line, with the command each hook runs, turned off and on in place (`afk harness extensions`, `f` on the Harnesses tab)
+- [ ] Hooks and plugins from packs, and one hook written for several CLIs
 - [x] Best practices and usage insights: `afk insights` checks instruction sizes, project instructions, sub-agent models, skill descriptions, MCP servers, loosened permissions, quick work at high effort and billed runs, each with its evidence and source, and sums runs by kind of task and model
 - [ ] Best practices from packs, fixes AFK applies and then measures, and insights from CLIs used outside AFK (opt-in per CLI)
 - [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff

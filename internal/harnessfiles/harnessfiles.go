@@ -509,11 +509,13 @@ func (e Env) Forget(paths ...string) error {
 	return e.save(st)
 }
 
-func (e Env) newBackup() string {
+func (e Env) newBackup() string { return e.newBackupIn(e.backupDir()) }
+
+func (e Env) newBackupIn(dir string) string {
 	stamp := e.now().UTC().Format("20060102T150405Z")
-	p := filepath.Join(e.backupDir(), stamp)
+	p := filepath.Join(dir, stamp)
 	for i := 2; exists(p); i++ {
-		p = filepath.Join(e.backupDir(), fmt.Sprintf("%s-%03d", stamp, i))
+		p = filepath.Join(dir, fmt.Sprintf("%s-%03d", stamp, i))
 	}
 	return p
 }
@@ -523,8 +525,10 @@ func exists(p string) bool {
 	return err == nil
 }
 
-func (e Env) pruneBackups(n int) {
-	ents, err := os.ReadDir(e.backupDir())
+func (e Env) pruneBackups(n int) { e.pruneBackupsIn(e.backupDir(), n) }
+
+func (e Env) pruneBackupsIn(dir string, n int) {
+	ents, err := os.ReadDir(dir)
 	if err != nil || len(ents) <= n {
 		return
 	}
@@ -538,7 +542,7 @@ func (e Env) pruneBackups(n int) {
 	// The oldest backup is the file as it was before AFK first changed
 	// it: it stays, and the newest n-1 with it.
 	for _, old := range names[1:max(1, len(names)-n+1)] {
-		_ = os.RemoveAll(filepath.Join(e.backupDir(), old))
+		_ = os.RemoveAll(filepath.Join(dir, old))
 	}
 }
 

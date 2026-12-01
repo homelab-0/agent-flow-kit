@@ -22,6 +22,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it
 - [How routing works](guides/routing.md): task kinds, scoring, the rules no route can break, your own route rules (`afk rules`), effort
 - [The assist model](guides/assist.md): `afk assist`, an optional local, gateway or plan model that proposes (a shorter instruction file, as a diff) while AFK's code decides
+- [Hooks, plugins and commands in each CLI](guides/extensions.md): every CLI's hooks, plugins, commands, output styles and status line, with what each hook runs, turned off and on in place
 - [Best practices and usage](guides/insights.md): `afk insights` checks your CLIs' setup against AFK's best practices, with the evidence and source for each, and sums your runs by kind of task and model
 - [A CLI's own files and settings](guides/harness-files.md): each CLI's global instructions, sub-agents and settings, shown and edited where the CLI keeps them, and adopting what your CLIs already have
 - [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports, what `afk harness` shows, and installing one the way its vendor says to

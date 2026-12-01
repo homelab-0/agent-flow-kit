@@ -2047,7 +2047,37 @@ func (s panelSource) HarnessFiles(ctx context.Context, name string) (*tui.FilesV
 	if err != nil {
 		return nil, err
 	}
-	return filesView(r.Harnesses[0]), nil
+	v := filesView(r.Harnesses[0])
+	addExtensions(ctx, v, hostExtensions(), name, s.repo)
+	return v, nil
+}
+
+// addExtensions puts a CLI's extensions (those of the panel's project
+// too: repoFlag, else the folder AFK was started in) under its files.
+func addExtensions(ctx context.Context, v *tui.FilesView, d extDeps, name, repoFlag string) {
+	t, ok := findExtTarget(d.targets, name)
+	if !ok {
+		return
+	}
+	repo, err := d.repoFor(repoFlag)
+	if err != nil {
+		v.Problems = append(v.Problems, err.Error())
+	}
+	r, err := d.env.Extensions(ctx, []harnessfiles.ExtTarget{t}, nil, repo, d.run)
+	if err != nil {
+		v.Problems = append(v.Problems, err.Error())
+		return
+	}
+	h := r.Harnesses[0]
+	for _, x := range h.Items {
+		v.Extensions = append(v.Extensions, tui.ExtRow{Kind: x.Kind, Name: x.Name, Scope: x.Scope, On: x.On, Switch: x.Switch, Run: x.Run, Path: x.Path, Version: x.Version})
+	}
+	for _, k := range h.Kinds {
+		if k.Note != "" && !slices.Contains(v.ExtNotes, k.Kind+": "+k.Note) {
+			v.ExtNotes = append(v.ExtNotes, k.Kind+": "+k.Note)
+		}
+	}
+	v.Problems = append(v.Problems, h.Problems...)
 }
 
 func filesView(h harnessfiles.Harness) *tui.FilesView {
@@ -2065,7 +2095,9 @@ func filesView(h harnessfiles.Harness) *tui.FilesView {
 // set <cli> <setting> <value>, unset <cli> <setting>, adopt <cli>,
 // forget <cli> <kind> [name].
 func (s panelSource) HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error) {
-	return harnessFilesDo(hostHarnessFiles(), op, args...)
+	d := hostHarnessFiles()
+	d.repo = s.repo
+	return harnessFilesDo(d, op, args...)
 }
 
 func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, error) {
@@ -2127,6 +2159,24 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 			return "", err
 		}
 		return "AFK no longer notes " + p + ".", nil
+	case "ext-on", "ext-off":
+		// <cli> <kind> <scope> <name> <path>
+		if len(args) != 5 {
+			return "", fmt.Errorf("%s takes a kind, a scope, a name and a path", op)
+		}
+		var out, errb strings.Builder
+		state := strings.TrimPrefix(op, "ext-")
+		argv := []string{state, args[0], args[1], args[3], "--scope", args[2]}
+		if args[4] != "" {
+			argv = append(argv, "--path", args[4])
+		}
+		if d.repo != "" {
+			argv = append(argv, "--repo", d.repo)
+		}
+		if runHarnessExtensions(hostExtensions(), argv, &out, &errb) != 0 {
+			return "", errors.New(strings.TrimPrefix(strings.TrimSpace(errb.String()), "afk harness extensions: "))
+		}
+		return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", " "), nil
 	}
 	return "", fmt.Errorf("unknown files action %q", op)
 }
