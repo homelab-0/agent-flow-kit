@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.0...v0.9.1) (2026-12-01)
+
+
+### Fixes
+
+* **release:** publish the npm wrapper only once every platform package downloads ([#286](https://github.com/homelab-0/agent-flow-kit/issues/286)) ([2763e40](https://github.com/homelab-0/agent-flow-kit/commit/2763e400fc048add4585754d20c32aa8acf06a8e))
+* **tui:** logo images in Warp, VS Code and JetBrains; tags where no images show ([#288](https://github.com/homelab-0/agent-flow-kit/issues/288)) ([2cd1e1f](https://github.com/homelab-0/agent-flow-kit/commit/2cd1e1fa1a7bc077debb5dbed6b9a1935a2c08bb))
+
 ## [0.9.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.8.0...v0.9.0) (2026-12-01)
 
 
