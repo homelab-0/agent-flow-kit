@@ -294,7 +294,7 @@ func (s *mcpServer) server() *mcpserve.Server {
 	return &mcpserve.Server{
 		Name: "afk", Version: afkVersion(),
 		Instructions: "AFK routes a task to the best CLI and model on your other plans (Claude Code, Codex, Gemini and others, each on its own sign-in). " +
-			"Before you start a sub-agent, pick_model says which of your own models it should run on. " +
+			"Before you start a sub-agent, pick_model says which of your own models it should run on (for the CLIs AFK routes to). " +
 			"Use run to hand a task to another model, second_opinion to have another vendor's model check an answer or plan, route to see what AFK would pick, and usage to see how much of each plan is left. " +
 			"A run never comes back to the CLI you are in" + backNote + ". Runs work " + where + ".",
 		Tools: []mcpserve.Tool{
@@ -408,6 +408,12 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 		return "pick_model needs what the sub-agent will do as prompt", true
 	}
 	cli := askerOf(s.from, ci.Client)
+	// Claude Desktop and claude.ai are Claude too, but they aren't
+	// Claude Code and have no Agent tool: only a client that says it is
+	// Claude Code is answered for claude's sub-agents unasked.
+	if cli == "claude" && !strings.Contains(strings.ToLower(ci.Client), "claude-code") {
+		cli = s.from
+	}
 	if cli == "" {
 		cli = a.CLI
 	} else if a.CLI != "" && a.CLI != cli {

@@ -253,6 +253,24 @@ func TestMCPServePickModelAnswersForTheAskersOwnModels(t *testing.T) {
 	if text, isErr := u.tool("pick_model", map[string]any{"prompt": "x", "cli": "codex"}); isErr || !strings.HasPrefix(text, "codex sub-agent: ") {
 		t.Errorf("unknown client naming codex: %v %s", isErr, text)
 	}
+	// Claude Desktop is Claude, but not Claude Code: it isn't answered
+	// for Claude Code's Agent tool unasked, and may name a CLI.
+	d := newMCPRig(t, "claude-ai", mcpServeFlags{})
+	if text, isErr := d.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "pass cli") {
+		t.Errorf("claude-ai: %v %s", isErr, text)
+	}
+	if text, isErr := d.tool("pick_model", map[string]any{"prompt": "x", "cli": "codex"}); isErr || !strings.HasPrefix(text, "codex sub-agent: ") {
+		t.Errorf("claude-ai naming codex: %v %s", isErr, text)
+	}
+}
+
+func TestMCPServePickModelIsRefusedForAServedCall(t *testing.T) {
+	rigEnv = map[string]string{mcpServedEnv: "1"}
+	defer func() { rigEnv = map[string]string{} }()
+	r := newMCPRig(t, "claude-code", mcpServeFlags{})
+	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || text != mcpServedWhy {
+		t.Errorf("served call: %v %s", isErr, text)
+	}
 }
 
 func TestMCPServeSecondOpinionIsAnotherVendor(t *testing.T) {

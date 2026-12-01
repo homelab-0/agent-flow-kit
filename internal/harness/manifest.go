@@ -245,21 +245,46 @@ type Subagents struct {
 func (s Subagents) Known() bool { return len(s.Ways) > 0 }
 
 // NameFor is the name a sub-agent of this harness takes for a model AFK
-// routes to: the first pattern in Names that matches, else the model's
-// own name. Patterns are tried in sorted order, so the answer doesn't
-// depend on map order.
+// routes to: the most specific pattern in Names that matches (the
+// longest; equal lengths in sorted order), else the model's own name.
 func (s Subagents) NameFor(model string) string {
 	keys := make([]string, 0, len(s.Names))
 	for k := range s.Names {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
 	for _, k := range keys {
 		if ok, err := pathpkg.Match(k, model); err == nil && ok {
 			return s.Names[k]
 		}
 	}
 	return model
+}
+
+// Name is the name a sub-agent takes for a route's model: the model's
+// own, or else its canonical name's, whichever maps to a name the
+// harness accepts. ok is false when the harness takes a fixed set and
+// neither does. With no fixed set every model is taken, as NameFor
+// gives it.
+func (s Subagents) Name(model, canonical string) (string, bool) {
+	n := s.NameFor(model)
+	if len(s.Accepts) == 0 {
+		return n, true
+	}
+	if slices.Contains(s.Accepts, n) {
+		return n, true
+	}
+	if canonical != "" {
+		if c := s.NameFor(canonical); slices.Contains(s.Accepts, c) {
+			return c, true
+		}
+	}
+	return n, false
 }
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the

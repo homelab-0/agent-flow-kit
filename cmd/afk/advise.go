@@ -9,6 +9,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
 const adviseUsage = `afk advise — which of a CLI's own models a sub-agent should use
@@ -38,19 +39,32 @@ type adviseFlags struct {
 	rest                    []string
 }
 
+// adviseFlagNames are the options that make "advise" the command and
+// not the first word of a prompt: afk advise's own, and the routing
+// options someone asking for advice is likely to type instead of --cli.
+// A mistyped advice is then a usage error, never a run that starts a CLI
+// and spends a plan.
+var adviseFlagNames = []string{"--cli", "--task", "--prefer", "--repo", "--json", "--harness", "--model", "-p", "--print"}
+
 // isAdviseCommand says argv is afk advise rather than a prompt that
-// starts with the word "advise": it is only when --cli or --help is
-// given, which a prompt never needs.
+// starts with the word "advise": it is when -h or --help comes right
+// after it, or one of adviseFlagNames comes before any "--".
 func isAdviseCommand(argv []string) bool {
-	if len(argv) == 0 || argv[0] != "advise" {
+	if len(argv) < 2 || argv[0] != "advise" {
 		return false
+	}
+	if argv[1] == "-h" || argv[1] == "--help" {
+		return true
 	}
 	for _, a := range argv[1:] {
 		if a == "--" {
 			return false
 		}
-		if a == "--cli" || strings.HasPrefix(a, "--cli=") || a == "-h" || a == "--help" {
-			return true
+		name, _, _ := strings.Cut(a, "=")
+		for _, f := range adviseFlagNames {
+			if name == f {
+				return true
+			}
 		}
 	}
 	return false
@@ -85,6 +99,8 @@ func parseAdvise(argv []string) (adviseFlags, error) {
 			f.prefer, err = value()
 		case "--repo":
 			f.repo, err = value()
+		case "--harness", "--model", "-p", "--print":
+			return f, fmt.Errorf("%s is not an afk advise option: name the CLI with --cli (afk advise --cli claude \"...\"); afk advise never runs anything", name)
 		case "--":
 			f.rest = append(f.rest, argv[i+1:]...)
 			return f, nil
@@ -162,6 +178,15 @@ func adviceText(a *engine.Advice) string {
 			state = "state unknown"
 		}
 		fmt.Fprintf(&b, "plan: %s, %s, %s\n", r.EntitlementPool, left, state)
+	}
+	// A sub-agent on this route is billed beyond the plan: say so
+	// plainly, not only as a cost class inside the reason.
+	if r.ExtraUsage || r.PoolQuotaSource == router.SourceAPIKey || r.CostClass == router.MeteredPool {
+		note := r.PoolUsageNote
+		if note == "" {
+			note = "this route is billed per token, beyond the plan"
+		}
+		fmt.Fprintf(&b, "billed: %s\n", note)
 	}
 	for _, alt := range a.Alternatives {
 		fmt.Fprintf(&b, "with --prefer %s: %s\n", alt.Prefer, alt.SubagentModel)

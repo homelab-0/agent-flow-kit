@@ -12,6 +12,11 @@ func TestIsAdviseCommand(t *testing.T) {
 		"advise --cli claude review it": true,
 		"advise --cli=codex x":          true,
 		"advise --help":                 true,
+		"advise -h":                     true,
+		"advise --task quick grep it":   true,
+		"advise --harness claude grep":  true,
+		"advise --prefer=cheap grep":    true,
+		"advise me how ls -h works":     false,
 		"advise me on the database":     false,
 		"advise -- --cli claude":        false,
 		"route --cli claude":            false,
@@ -34,6 +39,14 @@ func TestParseAdvise(t *testing.T) {
 	if _, err := parseAdvise([]string{"--nope"}); err == nil {
 		t.Error("an unknown option was taken")
 	}
+	// A routing option typed in place of --cli is an error, never a run.
+	if _, err := parseAdvise(strings.Fields("--harness claude grep it")); err == nil || !strings.Contains(err.Error(), "--cli") {
+		t.Errorf("--harness: %v", err)
+	}
+	var out, errb strings.Builder
+	if code := adviseCmd(strings.Fields("--task quick grep the repo"), &out, &errb); code != 2 || !strings.Contains(errb.String(), "--cli") {
+		t.Errorf("no --cli: %d %q", code, errb.String())
+	}
 }
 
 func TestAdviceText(t *testing.T) {
@@ -51,7 +64,12 @@ func TestAdviceText(t *testing.T) {
 		}
 	}
 	a.Route.PoolHeadroomPct = nil
-	if !strings.Contains(adviceText(a), "usage unknown") {
+	if !strings.Contains(adviceText(a), "usage unknown") || strings.Contains(adviceText(a), "billed:") {
 		t.Error("an unreported plan isn't said to be unknown")
+	}
+	// A route billed beyond the plan says so in words.
+	a.Route.ExtraUsage, a.Route.PoolUsageNote = true, "claude's plan is spent, so this run draws on its extra usage"
+	if !strings.Contains(adviceText(a), "billed: claude's plan is spent") {
+		t.Errorf("extra usage not said:\n%s", adviceText(a))
 	}
 }
