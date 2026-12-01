@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1301,19 +1300,6 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 		out = append(out, t.wrapField("Updates", h.Update, w)...)
 	}
 	return out
-}
-
-// scoreBar is a score out of 100 as a 10-cell bar with eighth blocks.
-func scoreBar(score float64) string {
-	// 10 cells hold 84.4 points, as the design's bars do, so the top of
-	// the board fills most of the bar.
-	eighths := int(math.Round(math.Max(0, math.Min(84.4, score)) * 80 / 84.4))
-	full, part := eighths/8, eighths%8
-	s := strings.Repeat("█", full)
-	if part > 0 {
-		s += string([]rune("▏▎▍▌▋▊▉")[part-1])
-	}
-	return s
 }
 
 // marksClearedMsg is what clearing the failed-run marks said.

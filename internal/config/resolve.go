@@ -624,30 +624,6 @@ func (c Config) DefaultGateway() (string, Gateway, bool) {
 	return "", Gateway{}, false
 }
 
-// trusts reports whether a project directory is listed (compared after
-// resolving symlinks).
-func trusts(list []string, repo string) bool {
-	if repo == "" {
-		return false
-	}
-	real := func(p string) string {
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return filepath.Clean(p)
-	}
-	want := real(repo)
-	for _, t := range list {
-		if t != "" && real(t) == want {
-			return true
-		}
-	}
-	return false
-}
-
 // PlainHTTP reports a gateway address that is http:// to a host that
 // doesn't look local: not loopback, a private or tailnet address, a bare
 // name, or a name under a local-only suffix.

@@ -258,10 +258,13 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 		}
 		return Tree{}, fmt.Errorf("git rev-parse: %v", err)
 	}
+	// git prints C:/like/this on Windows; Load only trusts a clean,
+	// native path, so store it the way filepath would write it.
 	top = strings.TrimSpace(top)
 	if top == "" {
 		return Tree{}, ErrNotRepo
 	}
+	top = filepath.Clean(top)
 	base, err := git(ctx, top, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		if exitCode(err) == 1 {
@@ -317,7 +320,7 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 	// Read the git folder now, before anything has run in the worktree.
 	gd, err := git(ctx, t.Path, nil, "rev-parse", "--absolute-git-dir")
 	if err == nil {
-		t.GitDir = strings.TrimSpace(gd)
+		t.GitDir = filepath.Clean(strings.TrimSpace(gd))
 		err = checkGitDir(ctx, t)
 	}
 	if err == nil {
@@ -340,7 +343,7 @@ func checkGitDir(ctx context.Context, t Tree) error {
 	if err != nil {
 		return fmt.Errorf("git rev-parse --git-common-dir: %v", err)
 	}
-	want := filepath.Join(strings.TrimSpace(common), "worktrees")
+	want := filepath.Join(filepath.Clean(strings.TrimSpace(common)), "worktrees")
 	if filepath.Dir(t.GitDir) != want && !sameDir(filepath.Dir(t.GitDir), want) {
 		return fmt.Errorf("%s is not one of %s's worktrees", t.GitDir, t.Repo)
 	}

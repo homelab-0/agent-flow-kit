@@ -375,7 +375,7 @@ func TestAfkUpdateAfterTheInstallScript(t *testing.T) {
 	}
 
 	// Another afk on the same machine isn't the script's to replace.
-	f, exe = setup(selfupdatetest.Release{})
+	f, _ = setup(selfupdatetest.Release{})
 	other := filepath.Join(t.TempDir(), "afk")
 	if err := os.WriteFile(other, []byte("built by hand"), 0o755); err != nil {
 		t.Fatal(err)

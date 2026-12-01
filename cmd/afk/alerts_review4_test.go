@@ -59,10 +59,9 @@ func TestRandomClaudeRunsThroughPoolsCheck(t *testing.T) {
 		c.Now = func() time.Time { return now }
 		usage := c.Getenv("AFK_PLAN_USAGE_FILE")
 		type last struct {
-			k    int
-			pct  float64
-			end  time.Time
-			main bool
+			k   int
+			pct float64
+			end time.Time
 		}
 		var read [3]last
 		haveRead := false
