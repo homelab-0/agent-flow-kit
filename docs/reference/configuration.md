@@ -256,6 +256,19 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | `worktrees` | bool | `true` | a call through a key whose folder is in a git checkout, and whose mode edits, works in a [worktree](../guides/worktrees.md) of its own; its changes wait on `afk/<run>` until you apply or discard them. `false` lets it edit the folder directly |
 | `tls` | bool | | reserved |
 
+### `[assist]`
+
+The optional [assist model](../guides/assist.md). Only `config.toml` sets it, never a repository.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `fast` | string | `off` | the slot for jobs in the routing path: `off`, `local` or `gateway:<name>` (a `[gateway.<name>]` you have) |
+| `fast_model` | string | | the model the fast slot asks, as the engine or gateway lists it |
+| `reasoning` | string | `off` | the slot for jobs you start: `off`, `local`, `gateway:<name>` or `plan:<cli>` (that CLI on its own sign-in, as an AFK run) |
+| `reasoning_model` | string | | the model the reasoning slot asks; for `plan:<cli>`, empty is the CLI's own default |
+| `allow_metered` | bool | `false` | lets a slot use a gateway whose `cost` isn't `"free"` |
+| `monthly_tokens` | int | `0` | the metered tokens after which assist starts no new call for the rest of the calendar month, counted from the usage the gateway reports; the call that crosses it can go over; 0 uses none |
+
 ### Reserved sections
 
 These are validated so a file written now keeps working, but AFK doesn't act on them yet:
@@ -451,6 +464,8 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md). Moved to `usage-history.ndjson.1` past 8 MB. Deleting it forgets the history |
 | `~/.local/share/afk/packs/<name>` | each installed [pack](../guides/packs.md), a git checkout (`$XDG_DATA_HOME/afk/packs` when that is set). Removing one by hand makes it bring nothing; `afk pack remove` also takes its line out of `afk.lock` |
 | `~/.local/state/afk/hooks.log` | what each [hook](../guides/hooks.md) printed and how it ended. Moved to `hooks.log.1` past 1 MB |
+| `~/.local/state/afk/assist/metered.json` | the tokens a metered gateway reported for the [assist model](../guides/assist.md) this month, and how many answers came without their usage |
+| `~/.local/state/afk/backups/assist/` | each file `afk assist shorten` replaced, as it was |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.

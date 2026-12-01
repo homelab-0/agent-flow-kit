@@ -322,6 +322,9 @@ type Settings struct {
 	// PlanLimits are the limits on each plan's unattended runs
 	// ([limits.plan]). Only config.toml sets them, never a repository.
 	PlanLimits PlanLimitSettings
+	// Assist is [assist]. Only config.toml sets it, never a repository:
+	// it decides where your text goes and what it may spend.
+	Assist AssistSettings
 	// Hooks are config.toml's [[hook]]s, in the file's order, those AFK
 	// can't run too (Hook.Problem; they never fire), so a hook's number is
 	// its place in the file. Only config.toml has them: a repository can't
@@ -335,6 +338,27 @@ type Settings struct {
 	// FromTOML says whether config.toml was found (else router.json, if
 	// any, was used).
 	FromTOML bool
+}
+
+// AssistSettings is [assist] in effect: each slot's source ("off" when
+// unset) and model, and the metered switch and cap.
+type AssistSettings struct {
+	Fast, FastModel           string
+	Reasoning, ReasoningModel string
+	AllowMetered              bool
+	MonthlyTokens             int
+}
+
+func (a Assist) settings() AssistSettings {
+	s := AssistSettings{Fast: a.Fast, FastModel: a.FastModel, Reasoning: a.Reasoning, ReasoningModel: a.ReasoningModel,
+		AllowMetered: a.AllowMetered != nil && *a.AllowMetered, MonthlyTokens: a.MonthlyTokens}
+	if s.Fast == "" {
+		s.Fast = "off"
+	}
+	if s.Reasoning == "" {
+		s.Reasoning = "off"
+	}
+	return s
 }
 
 // Env is what Resolve reads.
@@ -526,6 +550,7 @@ func Resolve(e Env) (Settings, error) {
 	s.ServeWorktrees = c.Serve.Worktrees == nil || *c.Serve.Worktrees
 	s.Alerts = c.Alerts.settings()
 	s.PlanLimits = c.Limits.Plan.settings()
+	s.Assist = c.Assist.settings()
 	s.Hooks = c.Hooks
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})

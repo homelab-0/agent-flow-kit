@@ -11,6 +11,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -131,6 +132,9 @@ type Inputs struct {
 	Project []ProjectRow
 	Skills  []Skill
 	Runs    []runrec.Record
+	// Assist is whether the assist model's reasoning slot is on, so a
+	// fix can offer afk assist.
+	Assist bool
 }
 
 // Finding is one place a practice isn't followed.
@@ -181,7 +185,17 @@ func checkInstructionsSize(p Practice, in Inputs) []Finding {
 			ev = append(ev, fmt.Sprintf("%s: %d bytes, %d lines", f.Path, f.Bytes, f.Lines))
 		}
 		if b > maxBytes || l > maxLines {
-			out = append(out, finding(p, c.Harness, fmt.Sprintf("%s loads %d bytes and %d lines of instructions in every session (AFK's budget: %d bytes or %d lines)", c.Display, b, l, maxBytes, maxLines), ev...))
+			f := finding(p, c.Harness, fmt.Sprintf("%s loads %d bytes and %d lines of instructions in every session (AFK's budget: %d bytes or %d lines)", c.Display, b, l, maxBytes, maxLines), ev...)
+			if in.Assist && len(c.Instructions) > 0 {
+				big := c.Instructions[0]
+				for _, x := range c.Instructions[1:] {
+					if x.Bytes > big.Bytes {
+						big = x
+					}
+				}
+				f.Fix += "; or have the assist model propose a shorter one, shown as a diff: afk assist shorten " + shellArg(big.Path)
+			}
+			out = append(out, f)
 		}
 	}
 	return out
@@ -420,4 +434,31 @@ func plural(n int, s string) string {
 		return "1 " + s
 	}
 	return fmt.Sprintf("%d %ss", n, s)
+}
+
+// shellArg is path as one shell argument: as it is when that is safe,
+// else quoted (double quotes on Windows, single quotes elsewhere).
+func shellArg(path string) string {
+	return shellArgFor(runtime.GOOS, path)
+}
+
+func shellArgFor(goos, path string) string {
+	extra := "/._+:,@="
+	if goos == "windows" {
+		extra += `\`
+	}
+	safe := path != "" && !strings.HasPrefix(path, "-") && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "=")
+	for _, r := range path {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '~' || strings.ContainsRune(extra, r)) {
+			safe = false
+			break
+		}
+	}
+	switch {
+	case safe:
+		return path
+	case goos == "windows":
+		return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

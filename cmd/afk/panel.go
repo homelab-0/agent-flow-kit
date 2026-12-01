@@ -19,6 +19,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/homelab-0/agent-flow-kit/internal/assist"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -1008,6 +1009,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["serve.plan_runs"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Confirm: strings.Join(serve.PlanRunsWarning(), " ")}
 	add("serve.worktrees", yes[st.ServeWorktrees])
 	v.Edit["serve.worktrees"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	s.assistRows(st, add, v.Edit)
 	add("discovery.auto", yes[st.AutoDiscover])
 	add("trust.repos", fmt.Sprintf("%d trusted", len(st.TrustedDirs)))
 	add("bench.autosync", yes[st.BenchAutosync])
@@ -1015,6 +1017,63 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		v.Warnings = append(v.Warnings, w.String())
 	}
 	return v, nil
+}
+
+// assistRows are [assist] on the Config tab: each slot's source and
+// model, where its text goes, and the metered switch and cap.
+func (s panelSource) assistRows(st config.Settings, add func(k, v string), edit map[string]tui.ConfigEdit) {
+	a := st.Assist
+	srcs := []string{"off", "local"}
+	for _, n := range sortedNames(st.Gateways) {
+		srcs = append(srcs, "gateway:"+n)
+	}
+	plans := slices.Clone(srcs)
+	for _, n := range harness.Names() {
+		if m, ok := harness.ManifestFor(n); ok && m.CanAnswer(true) {
+			plans = append(plans, "plan:"+n)
+		}
+	}
+	for _, sl := range []struct {
+		slot, v, model string
+		choices        []string
+		hint           string
+	}{
+		{assist.Fast, a.Fast, a.FastModel, srcs, "the model the fast slot asks (as the engine or gateway lists it)"},
+		{assist.Reasoning, a.Reasoning, a.ReasoningModel, plans, "the model the reasoning slot asks (for plan:<cli>, empty is the CLI's default)"},
+	} {
+		k := "assist." + sl.slot
+		choices := sl.choices
+		if !slices.Contains(choices, sl.v) {
+			choices = append(slices.Clone(choices), sl.v)
+		}
+		add(k, sl.v)
+		edit[k] = tui.ConfigEdit{Choices: choices}
+		add(k+"_model", orNone(sl.model))
+		edit[k+"_model"] = tui.ConfigEdit{Value: sl.model, Hint: sl.hint}
+		if src, err := assist.SourceFor(a, sl.slot); err == nil && src.Kind != "off" {
+			add(k+" (text goes to)", src.Where(st.Gateways))
+		}
+	}
+	add("assist.allow_metered", map[bool]string{true: "on", false: "off"}[a.AllowMetered])
+	edit["assist.allow_metered"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Confirm: "On lets assist use a gateway whose cost isn't \"free\", until the tokens the gateway reports reach assist.monthly_tokens for the month (the call that crosses it can go over). That can cost money. If an answer comes back without its usage, AFK stops metered assist for the rest of the month, since it never estimates."}
+	add("assist.monthly_tokens", fmt.Sprintf("%d", a.MonthlyTokens))
+	edit["assist.monthly_tokens"] = tui.ConfigEdit{Value: fmt.Sprintf("%d", a.MonthlyTokens), Hint: "assist starts no new metered call once the month's reported tokens reach this (the last call can go over); 0 uses none"}
+}
+
+func sortedNames[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
 }
 
 // vendorUsageWarning is what the Config tab says before the vendor usage

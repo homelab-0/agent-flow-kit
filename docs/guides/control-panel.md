@@ -9,7 +9,7 @@ Open it from the composer (plain `afk`): on an empty input press `2` to `8`, or 
 | `1`–`8`, `tab` / `shift+tab` | switch tabs (`1` is Route) |
 | `↑` `↓` or `j` `k` | pick a row |
 | `/` | filter the tab's rows by name: type, then `↵` to keep the filter or `esc` to clear it. Each tab keeps its own filter, and `esc` clears it before it leaves the panel. |
-| `ctrl+p` or `:` | the command palette: go to a tab, update every CLI or one, sign in to one, update AFK, sync benchmarks, edit `config.toml`, see [insights](insights.md). Type to narrow it, `↑` `↓` to pick, `↵` to run, `esc` to close |
+| `ctrl+p` or `:` | the command palette: go to a tab, update every CLI or one, sign in to one, update AFK, sync benchmarks, edit `config.toml`, see [insights](insights.md) or [the assist model](assist.md). Type to narrow it, `↑` `↓` to pick, `↵` to run, `esc` to close |
 | `r` | load the tab again |
 | `q` | quit |
 
@@ -67,6 +67,9 @@ The settings in effect and the path of `config.toml`, in groups (Routing, Route 
 | `instructions.warn`, `instructions.commit` and the rows under them | see [project instructions](#project-instructions) below |
 | `gateway.<name>.*`, `gateway (add)` | see [gateways](#gateways) below |
 | `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels |
+| `assist.fast`, `assist.reasoning` | steps through `off`, `local`, `gateway:<name>` for each gateway and (reasoning only) `plan:<cli>` for each CLI with an answer mode, and saves it. A row under each says where its text goes. See [the assist model](assist.md) |
+| `assist.fast_model`, `assist.reasoning_model`, `assist.monthly_tokens` | opens an input with the current value; `↵` saves, `esc` cancels |
+| `assist.allow_metered` | switches it on or off; on shows the warning first |
 
 AFK writes `config.toml` itself (creating it the first time) and keeps the file's comments and order, exactly as `afk config set` does. A value the file can't take is refused and nothing is written. The row then shows the setting in effect; when an `AFK_*` variable or the project's `.afk/config.json` still decides it, the save says so.
 

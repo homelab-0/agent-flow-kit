@@ -196,6 +196,9 @@ func renderInsights(r insights.Report, what string) string {
 func gatherInsights(repo string) (insights.Inputs, []string) {
 	var in insights.Inputs
 	var problems []string
+	if st, err := core.New().LoadSettings(repo); err == nil {
+		in.Assist = st.Assist.Reasoning != "off"
+	}
 	he := harness.HostEnv()
 	fd := hostHarnessFiles()
 	files, err := fd.env.Scan(fd.targets, fd.unsupported)
