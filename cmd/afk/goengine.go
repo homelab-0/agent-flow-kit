@@ -33,6 +33,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk trust add|list|remove [dir]    where yolo may run
   afk pools clear [pool...]          forget recorded pool failures
   afk rules [add|set|remove|test]    rules routing can't break
+  afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
   afk instructions [sync|link|adopt] one set of project instructions for every CLI
   afk skills [status|sync|diff ...]  one copy of every skill, in every CLI
   afk mcp [status|sync|test ...]     one list of MCP servers, in every CLI

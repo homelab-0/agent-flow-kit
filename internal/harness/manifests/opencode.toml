@@ -32,6 +32,15 @@ dir = "~/.config/opencode/skills"
 project_dir = ".agents/skills"
 format = "skill-md"
 
+# An agent in OpenCode takes a "provider/model" for its own model, in
+# its agent definition (opencode.json "agent", or a Markdown agent file
+# with model: in its front matter). From OpenCode's documentation, not
+# checked against an install.
+[subagents]
+ways = ["agent-file", "config"]
+note = "give it as model in the agent's definition"
+checked = "docs 2026-11-30"
+
 [mcp]
 # The "mcp" object in opencode.json. From OpenCode's documentation, not
 # checked against an install.

@@ -26,6 +26,7 @@ afk update [--check] [-y] [--dry-run]   update afk itself, the way it was instal
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
 afk rules [add|set|remove|test]    rules routing can't break
+afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
 afk pools --line | --waybar        every plan on one line, for a status bar
@@ -105,6 +106,12 @@ What it does depends on how AFK was installed: an afk from the [install script](
 `--task`, `--use` and `--never` take lists separated by commas. `<who>` is a CLI, a pool id or one of `plan`, `free`, `local`, `gateway`, `metered`. A name AFK doesn't know here is saved with a note on stderr, because it matches no route.
 
 `add`, `set` and `remove` change only config.toml, keeping its comments and order. A rule written as an inline list (`rule = [{ ... }]`) is listed, and `set` and `remove` say to change it with `afk config edit`. A project's rules live in its `.afk/config.json` and are the project's to change. Exit status: 0 done, 1 the rule couldn't be saved or isn't there, 2 a usage error; `test` exits 4 when the rules leave no route, and names the rule.
+
+## `afk advise`
+
+| Command | What it does |
+|---|---|
+| `afk advise --cli <cli> [--task <kind>] [--prefer <mode>] [--repo <dir>] [--json] <text>` | which of that CLI's own models a sub-agent should run on for the task, on its own sign-in, kept to the models its sub-agents take. It starts nothing. `--json` prints [`afk-advice/1`](json.md#advice-afk-advice1). Taken as this command with `-h`/`--help` right after `advise`, or with `--cli`, `--task`, `--prefer`, `--repo`, `--json`, a run option (`--harness`, `--model`, `-p`, `--effort`, `--yolo` and the rest) anywhere before `--`, so a forgotten `--cli` is a usage error, never a run (for a prompt that starts with "advise", put the options first: `afk -p advise ...`); see [the guide](../guides/advise.md) |
 
 ## `afk instructions`
 

@@ -626,6 +626,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
+		KeepModel:  lim.KeepModel,
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
@@ -975,7 +976,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		d.choice = choice
 		return d, nil
 	}
-	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only})
+	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)})
 	if err != nil {
 		return nil, err
 	}

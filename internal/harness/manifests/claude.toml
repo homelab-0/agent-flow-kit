@@ -92,6 +92,18 @@ include = "@{path}"
 writes = "CLAUDE.md"
 checked = "docs 2026-11-28"
 
+# How a sub-agent is put on a model, from Claude Code's documentation
+# (code.claude.com/docs/en/sub-agents), not yet checked on an install:
+# the Agent tool takes a model for the sub-agent it starts, and an agent
+# file in ~/.claude/agents or .claude/agents takes a model: line. Both
+# take the aliases sonnet, opus and haiku (or inherit).
+[subagents]
+ways = ["tool", "agent-file"]
+accepts = ["sonnet", "opus", "haiku"]
+names = { "claude-opus-*" = "opus", "claude-sonnet-*" = "sonnet", "claude-haiku-*" = "haiku" }
+note = "give it as model on the Agent tool call, or as model: in the agent's file"
+checked = "docs 2026-11-30"
+
 # How Anthropic says to install it, in its order
 # (code.claude.com/docs/en/setup). The script is the one it recommends
 # and the only install that updates itself. Its apt, dnf and apk

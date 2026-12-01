@@ -294,6 +294,7 @@ func (s *mcpServer) server() *mcpserve.Server {
 	return &mcpserve.Server{
 		Name: "afk", Version: afkVersion(),
 		Instructions: "AFK routes a task to the best CLI and model on your other plans (Claude Code, Codex, Gemini and others, each on its own sign-in). " +
+			"Before you start a sub-agent, pick_model says which of your own models it should run on (for the CLIs AFK routes to). " +
 			"Use run to hand a task to another model, second_opinion to have another vendor's model check an answer or plan, route to see what AFK would pick, and usage to see how much of each plan is left. " +
 			"A run never comes back to the CLI you are in" + backNote + ". Runs work " + where + ".",
 		Tools: []mcpserve.Tool{
@@ -301,6 +302,14 @@ func (s *mcpServer) server() *mcpserve.Server {
 				Description: "Which CLI and model AFK would route a task to, and why, without running anything.",
 				Schema:      map[string]any{"type": "object", "properties": map[string]any{"prompt": str("the task"), "task": tasks}, "required": []string{"prompt"}},
 				Call:        s.route},
+			{Name: "pick_model", Title: "Model for a sub-agent", ReadOnly: true,
+				Description: "Which of your own CLI's models a sub-agent should run on for a task, from AFK's benchmarks and your plan's usage, without running anything. Answers with the model name to give the sub-agent, and what cheap or best would pick.",
+				Schema: map[string]any{"type": "object", "properties": map[string]any{
+					"prompt": str("what the sub-agent will do"), "task": tasks,
+					"prefer": map[string]any{"type": "string", "enum": router.Prefers, "description": "balanced (default), cheap to save the plan, best for the strongest model"},
+					"cli":    str("the CLI the sub-agent runs in, when AFK can't tell which CLI is asking"),
+				}, "required": []string{"prompt"}},
+				Call: s.pickModel},
 			// run and second_opinion aren't marked read-only even when
 			// their runs are: each starts a CLI and spends a plan, which a
 			// client shouldn't take as safe to call without asking.
@@ -335,6 +344,7 @@ type toolArgs struct {
 	Question string `json:"question"`
 	Answer   string `json:"answer"`
 	Focus    string `json:"focus"`
+	Prefer   string `json:"prefer"`
 }
 
 func readArgs(raw json.RawMessage) (toolArgs, string) {
@@ -344,6 +354,9 @@ func readArgs(raw json.RawMessage) (toolArgs, string) {
 	}
 	if a.Task != "" && !slices.Contains(router.Tasks, a.Task) {
 		return a, "task is one of " + strings.Join(router.Tasks, ", ")
+	}
+	if a.Prefer != "" && !slices.Contains(router.Prefers, a.Prefer) {
+		return a, "prefer is one of " + strings.Join(router.Prefers, ", ")
 	}
 	return a, ""
 }
@@ -379,6 +392,42 @@ func (s *mcpServer) route(ctx context.Context, ci mcpserve.CallInfo, raw json.Ra
 		text += askerUnknown(ci.Client)
 	}
 	return text, false
+}
+
+// pickModel is afk advise for the CLI that asks: which of its own
+// models a sub-agent should run on.
+func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
+	if s.servedRun() {
+		return s.guard.why, true
+	}
+	a, bad := readArgs(raw)
+	if bad != "" {
+		return bad, true
+	}
+	if strings.TrimSpace(a.Prompt) == "" {
+		return "pick_model needs what the sub-agent will do as prompt", true
+	}
+	cli := askerOf(s.from, ci.Client)
+	// Claude Desktop and claude.ai are Claude too, but they aren't
+	// Claude Code and have no Agent tool: only a client that says it is
+	// Claude Code is answered for claude's sub-agents unasked, and --from
+	// doesn't stand in for it: the caller names the CLI.
+	if cli == "claude" && !strings.Contains(strings.ToLower(ci.Client), "claude-code") {
+		cli = ""
+	}
+	if cli == "" {
+		cli = a.CLI
+	} else if a.CLI != "" && a.CLI != cli {
+		return fmt.Sprintf("you are %s, so pick_model answers for %s's own models; use route for another CLI", cli, cli), true
+	}
+	if cli == "" {
+		return fmt.Sprintf("AFK can't tell which CLI is asking (it says it is %q): pass cli, or register the server with --from <cli>", ci.Client), true
+	}
+	adv, err := s.c.In(s.dirOrHome()).Advise(ctx, engine.RouteFlags{Harness: cli, Task: a.Task, Prefer: a.Prefer, Repo: s.key.Dir}, a.Prompt)
+	if err != nil {
+		return err.Error(), true
+	}
+	return adviceText(adv), false
 }
 
 func askerUnknown(client string) string {

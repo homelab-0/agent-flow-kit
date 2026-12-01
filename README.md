@@ -165,6 +165,7 @@ afk harness scan                        ask every CLI again for its plan and mod
 afk harness add|update|remove|login|doctor <name>
 afk pools [--line|--waybar|check|clear] how much of each plan is left
 afk rules [add|set|remove|test]         rules routing can't break
+afk advise --cli <cli> task             which of that CLI's own models a sub-agent should use
 afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
 afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
@@ -322,6 +323,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
+- [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage
+- [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations
 - [x] `afk acp` lists AFK's routes in the editor's model picker (AFK picks, a kind of task, or a CLI and the models it reports), and reports each turn's token usage
 - [x] AFK's state on its terminal tab: idle, working, done or error, reported with OSC 7501 to a terminal that shows it, such as Orca (`terminal.status`). CLIs AFK runs headless don't get the tab's pane identity, so their hooks can't report into AFK's tab

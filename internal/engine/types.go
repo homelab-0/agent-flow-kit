@@ -290,6 +290,42 @@ type Explain struct {
 	Instructions *InstructionsInfo `json:"instructions,omitempty"`
 }
 
+// Advice is afk advise's answer: which of one CLI's own models a
+// sub-agent should run on for a task, and the name the CLI takes for it.
+type Advice struct {
+	Schema      string `json:"schema"`
+	CLI         string `json:"cli"`
+	Task        string `json:"task"`
+	TaskGuessed bool   `json:"task_guessed"`
+	Prefer      string `json:"prefer"`
+	// Model is the model as AFK routes it; SubagentModel is the name the
+	// CLI's sub-agents take for it ("opus" for Claude Code's Agent tool).
+	Model         string `json:"model"`
+	SubagentModel string `json:"subagent_model"`
+	Effort        string `json:"effort"`
+	// Route is the whole route, with its score, pool and headroom.
+	Route Route `json:"route"`
+	// Ways are how the CLI is told a sub-agent's model (tool,
+	// agent-file, config); empty when AFK doesn't know. Note says where
+	// the name goes, Checked what that was checked against.
+	Ways    []string `json:"ways"`
+	Note    string   `json:"note,omitempty"`
+	Checked string   `json:"checked,omitempty"`
+	// Alternatives are the picks for the other preferences, when they
+	// differ.
+	Alternatives []AdviceAlt `json:"alternatives,omitempty"`
+}
+
+// AdviceAlt is the pick for another preference (cheap or best).
+type AdviceAlt struct {
+	Prefer        string   `json:"prefer"`
+	Model         string   `json:"model"`
+	SubagentModel string   `json:"subagent_model"`
+	Effort        string   `json:"effort"`
+	Score         *float64 `json:"score"`
+	Reason        string   `json:"reason"`
+}
+
 // InstructionsInfo is the project's instruction files and each installed
 // CLI's state for them.
 type InstructionsInfo struct {

@@ -1,0 +1,214 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+)
+
+func TestAdviseStaysOnTheAskersOwnModels(t *testing.T) {
+	c, _ := testCore(t)
+	man, _ := harness.ManifestFor("claude")
+	for _, task := range []string{"quick", "coding", "complex", "review", "architecture"} {
+		for _, prefer := range []string{"cheap", "balanced", "best"} {
+			a, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "claude", Task: task, Prefer: prefer}, "look over the auth module")
+			if err != nil {
+				t.Fatalf("%s/%s: %v", task, prefer, err)
+			}
+			if a.Schema != engine.SchemaAdvice || a.CLI != "claude" || a.Route.Harness != "claude" {
+				t.Fatalf("%s/%s: %+v", task, prefer, a)
+			}
+			// Never a gateway or a local engine: a sub-agent can't be
+			// pointed at one.
+			if a.Route.IsGateway() || a.Route.IsLocal() {
+				t.Errorf("%s/%s: a sub-agent was sent off the plan: %+v", task, prefer, a.Route)
+			}
+			// Only names Claude Code's sub-agents take.
+			if !slices.Contains(man.Subagents.Accepts, a.SubagentModel) {
+				t.Errorf("%s/%s: %q is not a model the Agent tool takes", task, prefer, a.SubagentModel)
+			}
+			for _, alt := range a.Alternatives {
+				if alt.Prefer == a.Prefer || alt.Model == a.Model || !slices.Contains(man.Subagents.Accepts, alt.SubagentModel) {
+					t.Errorf("%s/%s: alternative %+v", task, prefer, alt)
+				}
+			}
+			if a.Note == "" || len(a.Ways) == 0 {
+				t.Errorf("%s/%s: no word on where the name goes: %+v", task, prefer, a)
+			}
+		}
+	}
+}
+
+func TestAdviseNeedsACLIItKnows(t *testing.T) {
+	c, _ := testCore(t)
+	var ue *UsageError
+	if _, err := c.Advise(context.Background(), engine.RouteFlags{}, "x"); !errors.As(err, &ue) {
+		t.Errorf("no CLI: %v", err)
+	}
+	if _, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "nosuch"}, "x"); !errors.As(err, &ue) {
+		t.Errorf("unknown CLI: %v", err)
+	}
+}
+
+func TestAdviseSaysWhenItDoesntKnowHowTheCLIPicks(t *testing.T) {
+	c, _ := testCore(t)
+	a, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "codex", Task: "coding"}, "write the parser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Route.Harness != "codex" || a.SubagentModel != a.Model || len(a.Ways) != 0 || a.Note == "" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestSubagentNames(t *testing.T) {
+	man, _ := harness.ManifestFor("claude")
+	for in, want := range map[string]string{"opus": "opus", "claude-opus-5-5": "opus", "claude-sonnet-5-5": "sonnet", "claude-haiku-5-5": "haiku", "claude-fable-5-2": "claude-fable-5-2"} {
+		if got := man.Subagents.NameFor(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	keep := subagentFilter("claude")
+	if keep == nil || !keep("sonnet", "") || keep("claude-fable-5-2", "") || !keep("claude-opus-5-5", "") {
+		t.Error("the filter doesn't keep to the Agent tool's names")
+	}
+	if subagentFilter("codex") != nil || subagentFilter("") != nil {
+		t.Error("a CLI with no fixed set should keep every model")
+	}
+}
+
+func writeConfig(t *testing.T, c *Core, body string) {
+	t.Helper()
+	cfg := config.PathsFor(c.Home, c.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n"+body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A model that outscores every one the Agent tool takes, but that it
+// has no name for, is never the advice.
+func TestAdviseNeverNamesAModelTheSubagentCantTake(t *testing.T) {
+	c, _ := testCore(t)
+	writeConfig(t, c, "[route]\nsecurity_models = [\"all\"]\n")
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Task: "security", Prefer: "best"}, "threat model the login flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.Choice.Model == "opus" || ex.Choice.Model == "sonnet" {
+		t.Skipf("the catalog no longer has a stronger claude model the Agent tool can't take (%s)", ex.Choice.Model)
+	}
+	a, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "claude", Task: "security", Prefer: "best"}, "threat model the login flow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Model == ex.Choice.Model || (a.SubagentModel != "opus" && a.SubagentModel != "sonnet" && a.SubagentModel != "haiku") {
+		t.Errorf("routing picks %s; advice gave %s (%s)", ex.Choice.Model, a.Model, a.SubagentModel)
+	}
+}
+
+// With a local engine up and a CLI whose sub-agents take any model, the
+// advice still stays on the CLI's own sign-in.
+func TestAdviseNeverSendsASubagentOffThePlan(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.15.0"}`)
+		case "/api/tags", "/api/ps":
+			io.WriteString(w, `{"models":[{"name":"qwen3.6:27b"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["completion","tools"]}`)
+		case "/v1/messages":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	c.Getenv = func(string) string { return "" }
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\nurls = [\""+srv.URL+"\"]\n\n[route]\nprefer_free = true\n")
+	// The local engine is a route on claude here, and wins it for cheap work.
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Task: "quick", Prefer: "cheap"}, "rename a variable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := false
+	for _, r := range ex.ByHarness {
+		local = local || r.IsLocal()
+	}
+	if !local {
+		t.Fatal("the local engine wasn't offered at all; the test proves nothing")
+	}
+	for _, p := range []string{"cheap", "balanced"} {
+		a, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "claude", Task: "quick", Prefer: p}, "rename a variable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Route.IsLocal() || a.Route.IsGateway() {
+			t.Errorf("%s: advice sent a sub-agent off the plan: %+v", p, a.Route)
+		}
+	}
+	// The pools are kept out on their own, not only by Claude Code's
+	// fixed set of names: an override with no fixed set must not let a
+	// gateway or local route through.
+	f := adviceFlags(engine.RouteFlags{Harness: "claude", Model: "x", Avoid: "claude", Perm: "yolo", Pools: &engine.PoolLimits{Avoid: []string{"p"}}})
+	if f.Pools == nil || !slices.Contains(f.Pools.Avoid, gatewayPool) || !slices.Contains(f.Pools.Avoid, router.LocalPool) || !slices.Contains(f.Pools.Avoid, "p") {
+		t.Errorf("pools: %+v", f.Pools)
+	}
+	if f.Model != "" || f.Avoid != "" || f.Perm != "read-only" || f.SubagentsOf != "claude" {
+		t.Errorf("flags: %+v", f)
+	}
+}
+
+func TestAdviseRefusesWhatItCantScore(t *testing.T) {
+	c, bin := testCore(t)
+	os.WriteFile(filepath.Join(bin, "gemini"), []byte("#!/bin/sh\necho 1.0.0\n"), 0o755)
+	var ue *UsageError
+	if _, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "gemini"}, "x"); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "doesn't route") {
+		t.Errorf("gemini: %v", err)
+	}
+	writeConfig(t, c, "[harness.claude]\nenabled = false\n")
+	if _, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "claude"}, "x"); !errors.As(err, &ue) || !strings.Contains(ue.Msg, "turned off") {
+		t.Errorf("claude turned off: %v", err)
+	}
+}
+
+// Advice runs nothing, so a yolo default doesn't stop it outside a
+// trusted repository.
+func TestAdviseIgnoresAYoloDefault(t *testing.T) {
+	c, _ := testCore(t)
+	writeConfig(t, c, "[permissions]\ndefault = \"yolo\"\n")
+	if _, err := c.Advise(context.Background(), engine.RouteFlags{Harness: "claude", Task: "review"}, "x"); err != nil {
+		t.Errorf("yolo default: %v", err)
+	}
+}
+
+func TestSubagentNamesPreferTheMostSpecificPattern(t *testing.T) {
+	s := harness.Subagents{Accepts: []string{"opus", "sonnet"}, Names: map[string]string{"claude-*": "sonnet", "claude-opus-*": "opus"}}
+	if got := s.NameFor("claude-opus-5-5"); got != "opus" {
+		t.Errorf("claude-opus-5-5: %s", got)
+	}
+	if n, ok := s.Name("weird", "claude-opus-5-5"); !ok || n != "opus" {
+		t.Errorf("by canonical: %s %v", n, ok)
+	}
+	if _, ok := s.Name("weird", ""); ok {
+		t.Error("a name outside the set was taken")
+	}
+}

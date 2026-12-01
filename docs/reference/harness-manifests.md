@@ -66,6 +66,20 @@ Which files at a repository's root the CLI reads as the project's instructions. 
 
 An override that sets `instructions.reads` replaces the built-in list, and `reads = []` marks the CLI as unknown. The other fields change only when the override sets them.
 
+### Subagents
+
+How the CLI puts a sub-agent on a model of its own, for [`afk advise`](../guides/advise.md).
+
+| Field | Meaning |
+|---|---|
+| `subagents.ways` | how the model is given: `tool` (on the call that starts the sub-agent), `agent-file` (a model line in an agent definition), `config` (a setting). Leave it out when you don't know; the advice then says so |
+| `subagents.accepts` | the only names a sub-agent takes, when the CLI takes a fixed set: `["sonnet", "opus", "haiku"]`. Left out: any model the CLI lists |
+| `subagents.names` | a model AFK routes to, by glob pattern, and the name a sub-agent takes for it: `{ "claude-opus-*" = "opus" }`. A model no pattern matches keeps its name |
+| `subagents.note` | said with the advice: where the name goes |
+| `subagents.checked` | what this was checked against: a CLI version, or `docs <date>` |
+
+An override's `ways`, `accepts` and `names` replace the built-in ones when it sets them.
+
 ### Skills
 
 | Field | Meaning |

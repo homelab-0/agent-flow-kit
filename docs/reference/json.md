@@ -120,6 +120,22 @@ A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`
 
 Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `binary`, `resolved_path`, `version`, `install_method`, `package`, `update_command` (a list of words, never a shell string), `auth` (`authenticated`, `signed_out`, `unknown`, `not_installed`), `auth_note`, `auth_checked` (how `auth` was found: `status_command`, the CLI's own status command, or `login_file`, a login file on disk, which says nothing about whether it still works), `login`, `api_key` (only in `afk harness --json`, for a CLI whose runs an API key pays for: how AFK knows, such as `ANTHROPIC_API_KEY is set`; never the key), `efforts` (always a list), `effort_flag`. Without `--all`, only installed CLIs are listed.
 
+## Advice (`afk-advice/1`)
+
+`afk advise --json`. Which of one CLI's own models a sub-agent should run on.
+
+| Field | Meaning |
+|---|---|
+| `cli` | the CLI the sub-agent runs in |
+| `task`, `task_guessed`, `prefer` | as in [explain](#explain-afk-route-explain2) |
+| `model` | the model as AFK routes it |
+| `subagent_model` | the name the CLI's sub-agents take for it (`opus` for Claude Code's Agent tool); the model itself when the CLI has no names of its own |
+| `effort` | the effort AFK would run it at |
+| `route` | the whole [route](#route), with its score, pool and headroom |
+| `ways` | how the CLI is told a sub-agent's model: `tool`, `agent-file`, `config`; `[]` when AFK doesn't know |
+| `note`, `checked` | where the name goes, and what that was checked against |
+| `alternatives` | the picks for the other preferences when they differ: `prefer`, `model`, `subagent_model`, `effort`, `score`, `reason` |
+
 ## Instructions (`afk-instructions/1`)
 
 `afk instructions --json`:
