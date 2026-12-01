@@ -604,6 +604,10 @@ func TestUpdateWaitsForThePlatformPackage(t *testing.T) {
 	if f, code, out := try(tarball, 404, "--check"); code != 0 || !strings.Contains(out, notYet) || len(installs(f)) != 0 {
 		t.Errorf("--check: %d %q %v", code, out, f.ran)
 	}
+	// --dry-run still shows the plan, and runs nothing.
+	if f, code, out := try(tarball, 404, "--dry-run"); code != 0 || !strings.Contains(out, notYet) || !strings.Contains(out, "dry run") || len(installs(f)) != 0 {
+		t.Errorf("--dry-run: %d %q %v", code, out, f.ran)
+	}
 	e404 := func([]string) ([]byte, int) {
 		return []byte("npm error code E404\nnpm error 404 No match found for version 0.5.0\n"), 1
 	}

@@ -211,16 +211,19 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 		fmt.Fprintf(stdout, "afk %s is the newest.\n", strings.TrimPrefix(have, "v"))
 		return 0
 	}
-	if viaNpm(method) && method != "npx" {
+	if viaNpm(method) && command != nil && !script {
 		if plat, ok := npmPlatformPackage(runtime.GOOS, runtime.GOARCH); ok && !npmServes(ctx, o, plat, newest) {
 			// npm lists a version before every mirror serves its files.
 			// The wrapper alone would install, and afk would then find
 			// its platform package missing.
-			fmt.Fprintf(stdout, "afk %s is out, but npm isn't serving %s@%s yet. Try again in a few minutes. Nothing was changed.\n", newest, plat, newest)
+			fmt.Fprintf(stdout, "afk %s is out, but npm isn't serving %s@%s yet. Try again in a few minutes.\n", newest, plat, newest)
 			if check {
 				return 0
 			}
-			return 1
+			if !dry {
+				fmt.Fprintln(stdout, "Nothing was changed.")
+				return 1
+			}
 		}
 	}
 	fmt.Fprintf(stdout, "afk %s is out; this is %s.\n", newest, strings.TrimPrefix(have, "v"))
