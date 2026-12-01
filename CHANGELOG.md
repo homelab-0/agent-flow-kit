@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.1...v0.9.2) (2026-12-01)
+
+
+### Fixes
+
+* **release:** publish npm packages by local path, not GitHub shorthand ([#289](https://github.com/homelab-0/agent-flow-kit/issues/289)) ([668adf3](https://github.com/homelab-0/agent-flow-kit/commit/668adf3eaec5152f1114fdda8cf20d4e236ba56e))
+
 ## [0.9.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.0...v0.9.1) (2026-12-01)
 
 
