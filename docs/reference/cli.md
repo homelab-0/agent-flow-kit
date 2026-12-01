@@ -163,7 +163,7 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 
 ## `afk serve`
 
-`afk serve` runs [AFK's model API](../guides/serve.md) in the foreground until ctrl+c or `afk serve stop`: `POST /v1/chat/completions` (OpenAI format), `POST /v1/messages` (Anthropic format), `POST /v1/embeddings` (passed on to a local engine), `GET /v1/models` and `GET /healthz`. It listens on `serve.listen` (default `127.0.0.1:8484`) unless `--listen host:port` says otherwise. One `afk serve` runs at a time per user.
+`afk serve` runs [AFK's model API](../guides/serve.md) in the foreground until ctrl+c or `afk serve stop`: `POST /v1/chat/completions` (OpenAI format), `POST /v1/messages` (Anthropic format), `POST /v1/embeddings` (passed on to a local engine), `POST /v1/afk/advise` (sub-agent advice, as `afk advise`), `GET /v1/models` and `GET /healthz`. It listens on `serve.listen` (default `127.0.0.1:8484`) unless `--listen host:port` says otherwise. One `afk serve` runs at a time per user.
 
 `afk serve start` runs it in the background instead and returns once it is listening; its output goes to `~/.local/state/afk/serve.log`.
 

@@ -122,7 +122,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 ## Advice (`afk-advice/1`)
 
-`afk advise --json`. Which of one CLI's own models a sub-agent should run on.
+`afk advise --json`, the `pick_model` tool of `afk mcp serve`, and `POST /v1/afk/advise` in `afk serve`. Which of one CLI's own models a sub-agent should run on.
 
 | Field | Meaning |
 |---|---|

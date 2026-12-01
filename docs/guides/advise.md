@@ -68,3 +68,7 @@ None of this has been checked against a signed-in install yet.
 - It doesn't change the model of a sub-agent for you. The CLI's model, or you, decides; AFK answers.
 - It never suggests a gateway or a local engine: a sub-agent runs inside the CLI's own session, which can't be pointed at one.
 - It doesn't hand the work to another plan. For that, use `run` in [`afk mcp serve`](mcp-serve.md), or `afk -p`.
+
+## Over HTTP
+
+[`afk serve`](serve.md#sub-agent-advice) answers the same question at `POST /v1/afk/advise`, for a gateway or a script that wants advice without a terminal. It takes an AFK key like the rest of the API.
