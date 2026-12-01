@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.9.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.8.0...v0.9.0) (2026-12-01)
+
+
+### Features
+
+* **acp:** AFK's routes in the editor's model picker, and turn usage ([#269](https://github.com/homelab-0/agent-flow-kit/issues/269)) ([1d7fffa](https://github.com/homelab-0/agent-flow-kit/commit/1d7fffa3129d2189c1ad49d55b9b9455e97a46ef))
+* **advise:** which of your CLI's own models a sub-agent should use ([#270](https://github.com/homelab-0/agent-flow-kit/issues/270)) ([3bd6152](https://github.com/homelab-0/agent-flow-kit/commit/3bd6152f9b91e4fe911f51bb772ddc14468788bf))
+* **assist:** optional assist model with fast and reasoning slots, and afk assist shorten ([#279](https://github.com/homelab-0/agent-flow-kit/issues/279)) ([542705d](https://github.com/homelab-0/agent-flow-kit/commit/542705d45559c6c1f36123445c045c6441a34eca))
+* **harness:** adopt the MCP servers, skills and files your CLIs already have ([#276](https://github.com/homelab-0/agent-flow-kit/issues/276)) ([83c7327](https://github.com/homelab-0/agent-flow-kit/commit/83c73270833438a0272d219f63d5b52047c48617))
+* **harness:** each CLI's own files and settings, edited where the CLI keeps them ([#274](https://github.com/homelab-0/agent-flow-kit/issues/274)) ([4fe410d](https://github.com/homelab-0/agent-flow-kit/commit/4fe410d18b32d3418aa1c5fb282f553f027186a2))
+* **harness:** list each CLI's hooks, plugins and commands, and switch them in place ([#277](https://github.com/homelab-0/agent-flow-kit/issues/277)) ([6e91488](https://github.com/homelab-0/agent-flow-kit/commit/6e9148881aaf1e13698b0ec50927bd38e665ced7))
+* **insights:** check your CLIs against best practices and sum runs by kind of task ([#278](https://github.com/homelab-0/agent-flow-kit/issues/278)) ([73e4b6c](https://github.com/homelab-0/agent-flow-kit/commit/73e4b6c3c3e94e8a2ca5ae4c2fc788c042e321a8))
+* one state folder and neutral gateway names ([#264](https://github.com/homelab-0/agent-flow-kit/issues/264)) ([3b60b52](https://github.com/homelab-0/agent-flow-kit/commit/3b60b527a89fe9597b37d6358a3ee490c22c169b))
+* **serve:** POST /v1/afk/advise answers which model a sub-agent should use ([#275](https://github.com/homelab-0/agent-flow-kit/issues/275)) ([20be3bd](https://github.com/homelab-0/agent-flow-kit/commit/20be3bdd0ad3e21a292b9f437b9b41f76cc289c6))
+* **tui:** report AFK's state to the terminal tab, keep the tab's identity from headless CLIs ([#268](https://github.com/homelab-0/agent-flow-kit/issues/268)) ([80ebf06](https://github.com/homelab-0/agent-flow-kit/commit/80ebf064e3fe36f31efc00f00395c3e0459f8cba))
+
+
+### Fixes
+
+* **assist:** read a gateway key from any secret reference ([#285](https://github.com/homelab-0/agent-flow-kit/issues/285)) ([65c9b45](https://github.com/homelab-0/agent-flow-kit/commit/65c9b4559e7c65148918499313b575f631dc682d))
+* **assist:** status says when no local engine has the model ([#283](https://github.com/homelab-0/agent-flow-kit/issues/283)) ([3cb11e6](https://github.com/homelab-0/agent-flow-kit/commit/3cb11e6334d1e69dafc41e12a57ad4f9d2dd24b2))
+* **cli:** don't run a single unknown word as a prompt ([#281](https://github.com/homelab-0/agent-flow-kit/issues/281)) ([29d1f12](https://github.com/homelab-0/agent-flow-kit/commit/29d1f127c5817ece0970aa22ecd62818144c7838))
+* **extensions:** keep a file hidden while the entry that loads it is off ([#282](https://github.com/homelab-0/agent-flow-kit/issues/282)) ([56b9fc1](https://github.com/homelab-0/agent-flow-kit/commit/56b9fc1c3cede6441c76464966c46946fbe68bb6))
+* **harness:** list Codex hooks and plugins, read OpenCode tui.json, keep JSON key order ([#280](https://github.com/homelab-0/agent-flow-kit/issues/280)) ([bc39528](https://github.com/homelab-0/agent-flow-kit/commit/bc3952825cbc8a5575acfefe4e40f35691972e93))
+* **serve:** list local embedding models, say when a model is a chat model ([#284](https://github.com/homelab-0/agent-flow-kit/issues/284)) ([59f5134](https://github.com/homelab-0/agent-flow-kit/commit/59f513491a249bc8df806a211c782ab2709efad0))
+* **tui:** long card notice wraps to the card; update --all says when newer is unknown ([#273](https://github.com/homelab-0/agent-flow-kit/issues/273)) ([d3d2f41](https://github.com/homelab-0/agent-flow-kit/commit/d3d2f416dd4976465bdc123f3dbe32f9da284177))
+* **tui:** sign-in on a CLI without one, hint width, cancelled sign-in, harness --help ([#265](https://github.com/homelab-0/agent-flow-kit/issues/265)) ([05e4735](https://github.com/homelab-0/agent-flow-kit/commit/05e47351e544df8081966f5013c7009abd8ebbea))
+* **update:** explain mise's new-package refusal and offer to approve afk alone ([#267](https://github.com/homelab-0/agent-flow-kit/issues/267)) ([1ae2abe](https://github.com/homelab-0/agent-flow-kit/commit/1ae2abe4126a126f0c77958516fa103839f166a9))
+
 ## [0.8.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.7.0...v0.8.0) (2026-11-30)
 
 
