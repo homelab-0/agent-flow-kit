@@ -234,3 +234,21 @@ func TestAnAgentMayBeCalledHelp(t *testing.T) {
 		t.Errorf("help: %d %q", code, out.String())
 	}
 }
+
+func TestAnEditThatCantBeNotedStillSaysItWasWritten(t *testing.T) {
+	d, tg := testFilesDeps(t)
+	_ = os.WriteFile(tg.Files.Instructions, []byte("old\n"), 0o644)
+	if err := os.MkdirAll(filepath.Dir(d.env.State), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(d.env.State, []byte("{not json"), 0o644)
+	d.edit = func(p string) error { return os.WriteFile(p, []byte("new\n"), 0o600) }
+	var out, errb strings.Builder
+	code := runHarnessFiles(d, []string{"edit", "claude", "instructions"}, &out, &errb)
+	if code == 0 || !strings.Contains(out.String(), "Wrote") || !strings.Contains(out.String(), "The old one is in") {
+		t.Errorf("%d %q %q", code, out.String(), errb.String())
+	}
+	if b, _ := os.ReadFile(tg.Files.Instructions); string(b) != "new\n" {
+		t.Errorf("file: %q", b)
+	}
+}

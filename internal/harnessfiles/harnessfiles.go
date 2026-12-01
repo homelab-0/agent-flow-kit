@@ -239,12 +239,18 @@ func (e Env) scanOne(st state, t Target) Harness {
 		add(KindPersona, KindPersona, f.Persona)
 	}
 	if f.Agents != "" {
-		names, err := agentFiles(f.Agents)
-		if err != nil {
-			h.Problems = append(h.Problems, err.Error())
-		}
-		for _, n := range names {
-			add(KindAgent, strings.TrimSuffix(n, ".md"), filepath.Join(f.Agents, n))
+		seen := map[string]bool{}
+		for _, dir := range append([]string{f.Agents}, f.AgentsAlso...) {
+			names, err := agentFiles(dir)
+			if err != nil {
+				h.Problems = append(h.Problems, err.Error())
+			}
+			for _, n := range names {
+				if name := strings.TrimSuffix(n, ".md"); !seen[name] {
+					seen[name] = true
+					add(KindAgent, name, filepath.Join(dir, n))
+				}
+			}
 		}
 	}
 	if f.Settings != "" && f.SettingsFormat != "" {
@@ -371,6 +377,14 @@ func Path(t Target, kind, name string) (string, error) {
 		}
 		if !ValidAgentName(name) {
 			return "", fmt.Errorf("%q isn't an agent name (letters, digits, . _ -)", name)
+		}
+		// An agent already in another folder the CLI reads is edited
+		// there; a new one goes in the first.
+		for _, dir := range append([]string{f.Agents}, f.AgentsAlso...) {
+			p := filepath.Join(dir, name+".md")
+			if _, err := os.Lstat(p); err == nil {
+				return p, nil
+			}
 		}
 		return filepath.Join(f.Agents, name+".md"), nil
 	}

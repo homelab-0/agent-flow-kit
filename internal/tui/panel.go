@@ -876,7 +876,8 @@ func (p *Panel) run(args ...string) tea.Cmd {
 		return nil
 	}
 	id := p.id
-	editor := len(args) > 1 && args[1] == "edit" // config, mcp or skills edit: the editor was the point
+	// config, mcp, skills or harness files edit: the editor was the point
+	editor := len(args) > 1 && args[1] == "edit" || len(args) > 2 && args[1] == "files" && args[2] == "edit"
 	cmd := "afk " + strings.Join(args, " ")
 	return execPaused(argv, editor, func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
 }

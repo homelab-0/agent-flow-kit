@@ -188,7 +188,12 @@ func runHarnessFiles(d harnessFilesDeps, argv []string, stdout, stderr io.Writer
 		changed, backup, err := d.editFile(t, kind, p, args)
 		if err != nil {
 			if changed {
-				fmt.Fprintln(stdout, "Wrote "+p+".")
+				// The file was written; only noting it failed.
+				fmt.Fprintf(stdout, "Wrote %s.", p)
+				if backup != "" {
+					fmt.Fprintf(stdout, " The old one is in %s.", backup)
+				}
+				fmt.Fprintln(stdout)
 			}
 			return fail(err)
 		}

@@ -395,6 +395,12 @@ func TestFilesTakeTheAlternativeThatExists(t *testing.T) {
 	if f := m.FilesIn(env); f.Settings != filepath.Join(home, ".config/opencode/opencode.jsonc") || f.Agents != filepath.Join(home, ".config/opencode/agent") {
 		t.Errorf("the old names there: %+v", f)
 	}
+	if err := os.MkdirAll(filepath.Join(home, ".config/opencode/agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if f := m.FilesIn(env); f.Agents != filepath.Join(home, ".config/opencode/agents") || len(f.AgentsAlso) != 1 || f.AgentsAlso[0] != filepath.Join(home, ".config/opencode/agent") {
+		t.Errorf("both agent folders: %+v", f)
+	}
 	// A variable the CLI was given wins over a file in the default place.
 	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
 		t.Fatal(err)

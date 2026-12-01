@@ -519,3 +519,29 @@ func TestSetTOMLStopsAtAnArrayOfTables(t *testing.T) {
 		t.Errorf("got:\n%s", got)
 	}
 }
+
+func TestAgentsInBothFoldersAreListedAndEditedWhereTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	old := filepath.Join(dir, "agent")
+	tg.Files.AgentsAlso = []string{old}
+	write(t, filepath.Join(tg.Files.Agents, "a.md"), "new a\n")
+	write(t, filepath.Join(old, "a.md"), "old a\n")
+	write(t, filepath.Join(old, "b.md"), "b\n")
+	r, _ := testEnv(t).Scan([]Target{tg}, nil)
+	var got []string
+	for _, it := range r.Harnesses[0].Items {
+		if it.Kind == KindAgent {
+			got = append(got, it.Name+"@"+filepath.Base(filepath.Dir(it.Path)))
+		}
+	}
+	if strings.Join(got, ",") != "a@agents,b@agent" {
+		t.Errorf("agents: %v", got)
+	}
+	if p, _ := Path(tg, KindAgent, "b"); p != filepath.Join(old, "b.md") {
+		t.Errorf("b: %s", p)
+	}
+	if p, _ := Path(tg, KindAgent, "c"); p != filepath.Join(tg.Files.Agents, "c.md") {
+		t.Errorf("new: %s", p)
+	}
+}

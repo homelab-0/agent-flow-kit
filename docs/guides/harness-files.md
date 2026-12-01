@@ -35,7 +35,7 @@ afk harness settings <cli> unset <setting>
 
 An agent is named by its file: `agent reviewer` is `reviewer.md`. When the `name:` in its front matter says something else, the list shows that name beside it. An agent file linked in from your dotfiles is listed too, and edited through the link.
 
-Where a CLI reads either of two names (OpenCode's `agents/` or `agent/`, `opencode.json` or `opencode.jsonc`), AFK uses the one you have.
+Where a CLI reads either of two names, AFK uses the one you have: `opencode.json` or `opencode.jsonc`. OpenCode reads agents from both `agents/` and `agent/`, so AFK lists both, edits an agent in the folder it is in, and puts a new one in `agents/`.
 
 `adopt` notes each file as it is now. Nothing in the files changes. From then on, an edit made inside the CLI (or by hand) shows as `changed outside AFK`, and AFK never undoes it. For a settings file only the declared settings count: a key AFK doesn't manage there, such as an MCP server that `afk mcp sync` wrote into Codex's `config.toml`, isn't a change. `forget` stops noting a file and leaves it as it is. A file AFK writes or edits is noted the same way.
 

@@ -310,6 +310,10 @@ type Files struct {
 	// Markdown file each; ProjectAgents is a repository's own folder.
 	Agents        string `toml:"agents"`
 	ProjectAgents string `toml:"project_agents"`
+	// AgentsAlso are the other agent folders of an "a|b" Agents that
+	// exist here too (OpenCode reads agents/ and agent/ both). Set by
+	// FilesIn, never by a manifest.
+	AgentsAlso []string `toml:"-" json:"-"`
 	// Persona is a file that sets the agent's character (Hermes' SOUL.md).
 	Persona string `toml:"persona"`
 	// Settings is the harness's global settings file, in SettingsFormat.
@@ -1373,7 +1377,22 @@ func (f Files) validate(path string) error {
 func (m Manifest) FilesIn(e Env) Files {
 	f := m.Files
 	f.Instructions = e.existingPath(f.Instructions)
-	f.Agents = e.existingPath(f.Agents)
+	spec := f.Agents
+	f.Agents = e.existingPath(spec)
+	f.AgentsAlso = nil
+	if strings.Contains(spec, "|") {
+		for _, alt := range strings.Split(spec, "|") {
+			alt = strings.TrimSpace(alt)
+			if strings.HasPrefix(alt, "$") {
+				continue
+			}
+			if p := e.expandPath(alt); p != "" && p != f.Agents {
+				if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+					f.AgentsAlso = append(f.AgentsAlso, p)
+				}
+			}
+		}
+	}
 	f.Persona = e.existingPath(f.Persona)
 	f.Settings = e.existingPath(f.Settings)
 	return f
