@@ -16,6 +16,9 @@ func TestIsAdviseCommand(t *testing.T) {
 		"advise --task quick grep it":   true,
 		"advise --harness claude grep":  true,
 		"advise --prefer=cheap grep":    true,
+		"advise --effort low grep it":   true,
+		"advise --yolo fix it":          true,
+		"advise --mode=yolo fix it":     true,
 		"advise me how ls -h works":     false,
 		"advise me on the database":     false,
 		"advise -- --cli claude":        false,
@@ -42,6 +45,10 @@ func TestParseAdvise(t *testing.T) {
 	// A routing option typed in place of --cli is an error, never a run.
 	if _, err := parseAdvise(strings.Fields("--harness claude grep it")); err == nil || !strings.Contains(err.Error(), "--cli") {
 		t.Errorf("--harness: %v", err)
+	}
+	// The hint says how to run a prompt that starts with "advise".
+	if _, err := parseAdvise(strings.Fields("--yolo fix it")); err == nil || !strings.Contains(err.Error(), "afk -p advise") {
+		t.Errorf("--yolo: %v", err)
 	}
 	var out, errb strings.Builder
 	if code := adviseCmd(strings.Fields("--task quick grep the repo"), &out, &errb); code != 2 || !strings.Contains(errb.String(), "--cli") {

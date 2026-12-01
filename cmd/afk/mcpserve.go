@@ -410,9 +410,10 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 	cli := askerOf(s.from, ci.Client)
 	// Claude Desktop and claude.ai are Claude too, but they aren't
 	// Claude Code and have no Agent tool: only a client that says it is
-	// Claude Code is answered for claude's sub-agents unasked.
+	// Claude Code is answered for claude's sub-agents unasked, and --from
+	// doesn't stand in for it: the caller names the CLI.
 	if cli == "claude" && !strings.Contains(strings.ToLower(ci.Client), "claude-code") {
-		cli = s.from
+		cli = ""
 	}
 	if cli == "" {
 		cli = a.CLI

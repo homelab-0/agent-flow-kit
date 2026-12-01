@@ -44,7 +44,9 @@ type adviseFlags struct {
 // options someone asking for advice is likely to type instead of --cli.
 // A mistyped advice is then a usage error, never a run that starts a CLI
 // and spends a plan.
-var adviseFlagNames = []string{"--cli", "--task", "--prefer", "--repo", "--json", "--harness", "--model", "-p", "--print"}
+var adviseFlagNames = []string{"--cli", "--task", "--prefer", "--repo", "--json",
+	"--harness", "--model", "-p", "--print", "--effort", "--mode", "--yolo", "-y", "--pass",
+	"--prompt", "--explain", "--dry-run", "--launch-plan"}
 
 // isAdviseCommand says argv is afk advise rather than a prompt that
 // starts with the word "advise": it is when -h or --help comes right
@@ -99,8 +101,9 @@ func parseAdvise(argv []string) (adviseFlags, error) {
 			f.prefer, err = value()
 		case "--repo":
 			f.repo, err = value()
-		case "--harness", "--model", "-p", "--print":
-			return f, fmt.Errorf("%s is not an afk advise option: name the CLI with --cli (afk advise --cli claude \"...\"); afk advise never runs anything", name)
+		case "--harness", "--model", "-p", "--print", "--effort", "--mode", "--yolo", "-y", "--pass",
+			"--prompt", "--explain", "--dry-run", "--launch-plan":
+			return f, fmt.Errorf("%s is not an afk advise option: name the CLI with --cli (afk advise --cli claude \"...\"); afk advise never runs anything. For a prompt that starts with \"advise\", put the options first: afk -p advise ...", name)
 		case "--":
 			f.rest = append(f.rest, argv[i+1:]...)
 			return f, nil

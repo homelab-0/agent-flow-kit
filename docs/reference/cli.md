@@ -111,7 +111,7 @@ What it does depends on how AFK was installed: an afk from the [install script](
 
 | Command | What it does |
 |---|---|
-| `afk advise --cli <cli> [--task <kind>] [--prefer <mode>] [--repo <dir>] [--json] <text>` | which of that CLI's own models a sub-agent should run on for the task, on its own sign-in, kept to the models its sub-agents take. It starts nothing. `--json` prints [`afk-advice/1`](json.md#advice-afk-advice1). Taken as this command with `-h`/`--help` right after `advise`, or with `--cli`, `--task`, `--prefer`, `--repo`, `--json`, `--harness`, `--model` or `-p` anywhere before `--`, so a forgotten `--cli` is a usage error, never a run; see [the guide](../guides/advise.md) |
+| `afk advise --cli <cli> [--task <kind>] [--prefer <mode>] [--repo <dir>] [--json] <text>` | which of that CLI's own models a sub-agent should run on for the task, on its own sign-in, kept to the models its sub-agents take. It starts nothing. `--json` prints [`afk-advice/1`](json.md#advice-afk-advice1). Taken as this command with `-h`/`--help` right after `advise`, or with `--cli`, `--task`, `--prefer`, `--repo`, `--json`, a run option (`--harness`, `--model`, `-p`, `--effort`, `--yolo` and the rest) anywhere before `--`, so a forgotten `--cli` is a usage error, never a run (for a prompt that starts with "advise", put the options first: `afk -p advise ...`); see [the guide](../guides/advise.md) |
 
 ## `afk instructions`
 

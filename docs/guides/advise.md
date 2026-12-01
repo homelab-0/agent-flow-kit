@@ -24,7 +24,7 @@ The first line is the answer: the name to give the sub-agent, in the form that C
 | `--repo <dir>` | the project whose route rules and settings apply (default: the folder you are in) |
 | `--json` | [`afk-advice/1`](../reference/json.md#advice-afk-advice1) |
 
-`afk advise` is taken as this command when `-h` or `--help` comes right after it, or when one of `--cli`, `--task`, `--prefer`, `--repo`, `--json`, `--harness`, `--model` or `-p` follows (before any `--`). So `afk advise --task quick "grep it"`, with `--cli` forgotten, is a usage error and never a run that starts a CLI. Without any of them, `afk advise me on the schema` is a prompt like any other.
+`afk advise` is taken as this command when `-h` or `--help` comes right after it, or when one of `--cli`, `--task`, `--prefer`, `--repo`, `--json`, or one of the run options `--harness`, `--model`, `-p`, `--print`, `--effort`, `--mode`, `--yolo`, `-y`, `--pass`, `--prompt`, `--explain`, `--dry-run` or `--launch-plan` follows (before any `--`). So `afk advise --task quick "grep it"`, with `--cli` forgotten, or `afk advise --yolo ...`, is a usage error and never a run that starts a CLI. Without any of them, `afk advise me on the schema` is a prompt like any other. To run a prompt that starts with "advise" with run options, put the options first: `afk -p advise me on the schema`.
 
 ## From inside the CLI: `pick_model`
 
