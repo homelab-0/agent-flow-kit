@@ -168,6 +168,26 @@ func (p *fakePanel) MCPTools(_ context.Context, server string) ([]MCPTool, error
 	return []MCPTool{{"create_issue", "Create an issue\nin a repository."}, {"list_pulls", "List pull requests."}, {"search_code", ""}}, nil
 }
 
+func (p *fakePanel) HarnessFiles(_ context.Context, name string) (*FilesView, error) {
+	p.ran = append(p.ran, []string{"files", name})
+	return &FilesView{Harness: name, Display: "Claude Code", SettingsFile: "~/.claude/settings.json",
+		Items: []FileRow{
+			{Kind: "instructions", Name: "instructions", Path: "~/.claude/CLAUDE.md", Exists: true, Bytes: 120, Lines: 4, Managed: true, Changed: true},
+			{Kind: "agent", Name: "reviewer", Title: "Code Reviewer", Path: "~/.claude/agents/reviewer.md", Exists: true, Bytes: 80, Lines: 6, Model: "sonnet"},
+		},
+		Settings: []SettingRow{
+			{Name: "model", Value: "opus", Kind: "string", Set: true, Note: "the model it starts on"},
+			{Name: "updates", Value: "stable", Kind: "enum", Set: true, Values: []string{"stable", "latest"}},
+			{Name: "permissions", Kind: "enum", Values: []string{"default", "bypassPermissions"}, Loosens: []string{"bypassPermissions"}},
+		},
+		Other: []string{"env", "hooks"}}, nil
+}
+
+func (p *fakePanel) HarnessFilesDo(_ context.Context, op string, args ...string) (string, error) {
+	p.ran = append(p.ran, append([]string{"files", op}, args...))
+	return "did " + op, nil
+}
+
 func (p *fakePanel) Command(args ...string) []string {
 	p.cmds = append(p.cmds, args)
 	return append([]string{"afk"}, args...)

@@ -364,3 +364,64 @@ func TestEditsStepUp(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOverrideMayAddOnlyASetting(t *testing.T) {
+	defer func() { manifests = loadEmbedded(); rebuild() }()
+	dir := t.TempDir()
+	body := "name = \"claude\"\n[[files.setting]]\nname = \"theme\"\nkey = \"theme\"\nkind = \"string\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "claude.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOverrides(dir); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := ManifestFor("claude"); m.Files.Settings == "" || len(m.Files.Setting) != 1 || m.Files.Setting[0].Name != "theme" {
+		t.Errorf("%+v", m.Files)
+	}
+}
+
+func TestFilesTakeTheAlternativeThatExists(t *testing.T) {
+	home := t.TempDir()
+	env := Env{Home: home, Getenv: func(string) string { return "" }}
+	m, _ := ManifestFor("opencode")
+	if f := m.FilesIn(env); f.Settings != filepath.Join(home, ".config/opencode/opencode.json") || f.Agents != filepath.Join(home, ".config/opencode/agents") {
+		t.Errorf("none there: %+v", f)
+	}
+	for _, p := range []string{".config/opencode/opencode.jsonc", ".config/opencode/agent"} {
+		if err := os.MkdirAll(filepath.Join(home, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f := m.FilesIn(env); f.Settings != filepath.Join(home, ".config/opencode/opencode.jsonc") || f.Agents != filepath.Join(home, ".config/opencode/agent") {
+		t.Errorf("the old names there: %+v", f)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config/opencode/agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if f := m.FilesIn(env); f.Agents != filepath.Join(home, ".config/opencode/agents") || len(f.AgentsAlso) != 1 || f.AgentsAlso[0] != filepath.Join(home, ".config/opencode/agent") {
+		t.Errorf("both agent folders: %+v", f)
+	}
+	// A variable the CLI was given wins over a file in the default place.
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), nil, 0o644)
+	other := filepath.Join(home, "elsewhere")
+	env.Getenv = func(k string) string { return map[string]string{"CODEX_HOME": other}[k] }
+	c, _ := ManifestFor("codex")
+	if f := c.FilesIn(env); f.Settings != filepath.Join(other, "config.toml") {
+		t.Errorf("CODEX_HOME: %q", f.Settings)
+	}
+}
+
+func TestABuiltInFilesSectionIsChecked(t *testing.T) {
+	for n, m := range manifests {
+		if err := m.Files.validate(n); err != nil {
+			t.Error(err)
+		}
+	}
+	m, err := parseManifest("x.toml", []byte("name = \"x\"\n[files]\nsettings = \"~/x\"\nsettings_format = \"yaml\"\n"), true)
+	if err != nil || m.Files.validate("x.toml") == nil {
+		t.Errorf("a bad format got through: %v", err)
+	}
+}

@@ -41,3 +41,30 @@ method = "brew"
 os = ["darwin", "linux"]
 package = "gemini-cli"
 checked = "docs 2026-11-29"
+
+# Gemini CLI's own files outside a repository, from its documentation
+# (GEMINI.md context files and settings.json). Not yet checked on an
+# install.
+[files]
+instructions = "~/.gemini/GEMINI.md"
+settings = "~/.gemini/settings.json"
+settings_format = "json"
+checked = "docs 2026-12-01"
+
+[[files.setting]]
+name = "model"
+key = "model.name"
+kind = "string"
+note = "the model Gemini CLI starts on"
+
+[[files.setting]]
+name = "no-auto-update"
+key = "general.disableAutoUpdate"
+kind = "bool"
+note = "true turns its automatic updates off"
+
+[[files.setting]]
+name = "usage-statistics"
+key = "privacy.usageStatisticsEnabled"
+kind = "bool"
+note = "whether it sends usage statistics to Google"

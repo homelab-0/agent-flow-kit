@@ -8,6 +8,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-launch-plan/1` | `afk --launch-plan` |
 | `afk-harnesses/3` | `afk harness --json` |
 | `afk-harness-scan/1` | `afk harness scan --json` |
+| `afk-harness-files/1` | `afk harness files --json` ([below](#harness-files-afk-harness-files1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
 | `afk-benchmark-catalog/3` | the [benchmark catalog](benchmark-catalog.md) |
@@ -119,6 +120,20 @@ A refused plan is `{"schema":"afk-launch-plan/1","ok":false,"error":"<reason>"}`
 ```
 
 Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `binary`, `resolved_path`, `version`, `install_method`, `package`, `update_command` (a list of words, never a shell string), `auth` (`authenticated`, `signed_out`, `unknown`, `not_installed`), `auth_note`, `auth_checked` (how `auth` was found: `status_command`, the CLI's own status command, or `login_file`, a login file on disk, which says nothing about whether it still works), `login`, `api_key` (only in `afk harness --json`, for a CLI whose runs an API key pays for: how AFK knows, such as `ANTHROPIC_API_KEY is set`; never the key), `efforts` (always a list), `effort_flag`. Without `--all`, only installed CLIs are listed.
+
+## Harness files (`afk-harness-files/1`)
+
+`afk harness files --json`. Each installed CLI's own files, under `harnesses`; `unsupported` lists the installed CLIs whose module names none.
+
+| Field | Meaning |
+|---|---|
+| `harness`, `display` | the CLI |
+| `items` | its files: `kind` (`instructions`, `agent`, `persona`, `settings`), `name` (an agent's name, else the kind), `path`, `exists`, `bytes`, `lines`, `model` and `description` (an agent's front matter, as written), `managed` (AFK wrote or adopted it), `changed` (it differs from what AFK last noted) |
+| `settings_file`, `settings_format` | the settings file and `json` or `toml` |
+| `settings` | the declared settings: `name`, `key`, `kind`, `values`, `loosens`, `note`, and `value` and `set` from the file |
+| `other` | the names of the settings file's other top-level keys. Never their values |
+| `checked` | what the module's paths were checked against |
+| `problems` | files AFK couldn't read |
 
 ## Advice (`afk-advice/1`)
 
