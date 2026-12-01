@@ -100,8 +100,8 @@ Each installed [pack](packs.md) has a row with what it brings, the branch or tag
 
 Each `[gateway.<name>]` in `config.toml` has its rows here, and the `gateway (add)` row makes a new one:
 
-1. On `gateway (add)` press `↵` and type a name and the address, for example `work https://gw.example:4000`.
-2. On `gateway.work.key` press `↵` and type where its key is: `env:NAME`, `file:/path`, `op://vault/item`, `keychain:NAME` or `cmd:...`. AFK stores the reference, never the key, and refuses anything that isn't a reference.
+1. On `gateway (add)` press `↵` and type or paste the address, then where its key is: `https://gw.example:4000 env:GW_KEY`. A name first is optional (`work https://gw.example:4000 env:GW_KEY`); without one the gateway is named after its host. The address and the key are saved together.
+2. Without a key, the gateway is saved and `gateway.<name>.key` opens next: type where its key is (`env:NAME`, `file:/path`, `op://vault/item`, `keychain:NAME` or `cmd:...`), or press esc if the gateway needs none. AFK stores the reference, never the key, and refuses anything that isn't a reference without writing it.
 3. `gateway.work.default` picks the gateway AFK routes to when there are several. `kind`, `engine` and `host` are labels for the route card.
 
 `x` on any of a gateway's rows removes that gateway from the file (press it twice). The `gateway` row above them is the one in effect, which can also come from `AFK_LITELLM_BASE_URL`.

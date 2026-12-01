@@ -142,7 +142,7 @@ A model gateway; see [gateways](../guides/gateways.md). The one with `default = 
 | Key | Type | Meaning |
 |---|---|---|
 | `url` | string | required; `http` or `https`, with no user info in it |
-| `key` | string | a [secret reference](#secrets) to the gateway key; launching takes only `env:NAME` today, while assist takes any kind. It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
+| `key` | string | a [secret reference](#secrets) to the gateway key, any kind. It is sent with the gateway's model list and given to a gateway launch as `ANTHROPIC_AUTH_TOKEN` (an `env:` key is copied from its variable, any other is read when the CLI starts). It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
 | `kind` | string | `litellm`, `openrouter`, `portkey`, `agentgateway`, `envoy`, `kong`, `cloudflare`, `vercel`, `openai`, `anthropic`, `ollama`, `lmstudio`, `vllm`, `llamacpp` or `localai` (validated; not used for routing yet; `agentgateway` shows its logo on the route card) |
 | `formats` | list | `openai-chat`, `openai-responses`, `anthropic-messages` (validated; [assist](../guides/assist.md) refuses a gateway whose list leaves out `openai-chat`; not used for routing yet) |
 | `cost` | string | `metered` or `free` (validated; [assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it; not used for routing yet) |

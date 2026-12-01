@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -341,18 +342,40 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 	if !e.Live {
 		return gw
 	}
+	key := ""
+	if e.GatewayKey != nil {
+		k, err := e.GatewayKey(ctx)
+		if err != nil {
+			gw.UsageNote = "its key can't be read: " + err.Error()
+			return gw
+		}
+		key = k
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(e.GatewayURL, "/")+"/v1/models", nil)
 	if err != nil {
 		return gw
 	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := e.HTTP.Do(req)
 	if err != nil {
+		gw.UsageNote = "no answer"
 		return gw
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		if key == "" {
+			gw.UsageNote = "it wants a key; set the gateway's key row"
+		} else {
+			gw.UsageNote = fmt.Sprintf("it refused the key (%d)", resp.StatusCode)
+		}
+		return gw
+	case resp.StatusCode/100 != 2:
+		gw.UsageNote = fmt.Sprintf("its model list answered %d", resp.StatusCode)
 		return gw
 	}
 	var body struct {

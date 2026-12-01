@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
@@ -189,7 +190,7 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		}
 	}
 
-	set, from, unset, err := c.launchEnv(r)
+	set, from, refs, unset, err := c.launchEnv(r)
 	if err != nil {
 		return planError(err.Error())
 	}
@@ -230,7 +231,7 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	}
 	return &engine.LaunchPlan{
 		Schema: engine.SchemaLaunchPlan, OK: true, Argv: argv,
-		EnvSet: set, EnvFrom: from, EnvUnset: unset, Cwd: cwd, Answer: answer,
+		EnvSet: set, EnvFrom: from, EnvRef: refs, EnvUnset: unset, Cwd: cwd, Answer: answer,
 		Mode: ran, ModeNote: modeNote, ConfigNote: configNote,
 		InstructionsNote: c.instructionsNote(ctx, h),
 	}, nil
@@ -268,19 +269,20 @@ func (c *Core) projectConfig(man harness.Manifest) (flags []string, note string)
 // of its own, with every Claude/Anthropic variable unset, so the plan login
 // is never sent to the gateway. env_from names the variable a secret is
 // copied from at spawn time; no secret value is ever in the plan.
-func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []string, err error) {
+func (c *Core) launchEnv(r engine.Route) (set, from, refs map[string]string, unset []string, err error) {
 	set, from, unset = map[string]string{}, map[string]string{}, []string{}
 	if r.IsLocal() {
-		return c.localEnv(r)
+		set, from, unset, err = c.localEnv(r)
+		return set, from, nil, unset, err
 	}
 	if !strings.HasSuffix(r.LaunchClass, "-gateway") {
-		return set, from, unset, nil
+		return set, from, nil, unset, nil
 	}
 	if r.GatewayURL == "" {
-		return nil, nil, nil, &UsageError{"this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"}
+		return nil, nil, nil, nil, &UsageError{"this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"}
 	}
 	if r.Harness != "claude" {
-		return nil, nil, nil, &UsageError{r.Harness + " cannot use the gateway without exposing its own plan login"}
+		return nil, nil, nil, nil, &UsageError{r.Harness + " cannot use the gateway without exposing its own plan login"}
 	}
 	// The key goes only to an address you configured: a config.toml
 	// gateway's url, or the one from AFK_GATEWAY_URL (or an older
@@ -289,7 +291,7 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 	// refused rather than given a key, whichever variable would supply it.
 	s, err := c.LoadSettings("")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	name, g, found := s.GatewayFor(r.GatewayURL)
 	yours := s.GatewayURL != "" && strings.TrimRight(r.GatewayURL, "/") == strings.TrimRight(s.GatewayURL, "/")
@@ -305,36 +307,47 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 		if len(urls) > 0 {
 			known = strings.Join(urls, ", ")
 		}
-		return nil, nil, nil, &UsageError{"the route's gateway " + redactedURL(r.GatewayURL) + " is not one you configured (" + known + "); route again so the gateway's own key is used"}
+		return nil, nil, nil, nil, &UsageError{"the route's gateway " + redactedURL(r.GatewayURL) + " is not one you configured (" + known + "); route again so the gateway's own key is used"}
 	}
-	// The key's variable: AFK_GATEWAY_KEY_ENV is the explicit override,
-	// then the key = "env:NAME" of the config.toml gateway whose url this
-	// is, then AFK_GATEWAY_KEY. Only the variable's name is in the plan;
-	// the value is copied at spawn time.
-	keyVar := c.getenv("AFK_GATEWAY_KEY_ENV")
-	if keyVar == "" {
-		keyVar = "AFK_GATEWAY_KEY"
-		if found && g.Key != "" {
-			ref, err := config.ParseSecretRef(g.Key)
-			if err != nil {
-				return nil, nil, nil, &UsageError{"gateway " + name + ": " + err.Error()}
-			}
-			if ref.Kind != "env" {
-				return nil, nil, nil, &UsageError{"gateway " + name + ": a key from " + ref.Kind + ": can't be used to launch yet; use key = \"env:NAME\""}
-			}
-			keyVar = ref.Arg
-		}
-	}
-	if !gatewayKeyVarOK(keyVar) {
-		return nil, nil, nil, &UsageError{"AFK_GATEWAY_KEY_ENV must name a plain variable that is not a vendor credential (not CLAUDE_*, ANTHROPIC_*, OPENAI_*, ...)"}
-	}
-	if c.getenv(keyVar) == "" {
-		return nil, nil, nil, &UsageError{"the gateway needs its key in $" + keyVar + " (export it, or name another variable in AFK_GATEWAY_KEY_ENV)"}
+	ref, err := c.gatewayKeyRef(name, g, found)
+	if err != nil {
+		return nil, nil, nil, nil, &UsageError{err.Error()}
 	}
 	set["ANTHROPIC_BASE_URL"] = r.GatewayURL
 	set["CLAUDE_CONFIG_DIR"] = filepath.Join(c.stateDir(), "gateway-claude")
-	from["ANTHROPIC_AUTH_TOKEN"] = keyVar
-	return set, from, c.vendorUnset(set, from), nil
+	if ref.Kind == "env" {
+		if c.getenv(ref.Arg) == "" {
+			return nil, nil, nil, nil, &UsageError{"the gateway needs its key in $" + ref.Arg + " (export it, or name another variable in AFK_GATEWAY_KEY_ENV)"}
+		}
+		from["ANTHROPIC_AUTH_TOKEN"] = ref.Arg
+		return set, from, nil, c.vendorUnset(set, from), nil
+	}
+	// A key from a file, a command, 1Password or the keychain is read
+	// when the CLI starts (launch.ResolveRefs); the plan names only where
+	// it is.
+	refs = map[string]string{"ANTHROPIC_AUTH_TOKEN": ref.String()}
+	return set, from, refs, c.vendorUnset(set, from, refs), nil
+}
+
+// gatewayKeyRef is where the key of a gateway is: AFK_GATEWAY_KEY_ENV
+// when set (the explicit override), else the key of the config.toml
+// gateway (any reference form), else $AFK_GATEWAY_KEY. A variable may
+// never be a vendor's own (CLAUDE_*, ANTHROPIC_*, OPENAI_*, ...).
+func (c *Core) gatewayKeyRef(name string, g config.Gateway, found bool) (config.SecretRef, error) {
+	ref := config.SecretRef{Kind: "env", Arg: "AFK_GATEWAY_KEY"}
+	if v := c.getenv("AFK_GATEWAY_KEY_ENV"); v != "" {
+		ref.Arg = v
+	} else if found && g.Key != "" {
+		r, err := config.ParseSecretRef(g.Key)
+		if err != nil {
+			return config.SecretRef{}, errors.New("gateway " + name + ": " + err.Error())
+		}
+		ref = r
+	}
+	if ref.Kind == "env" && !gatewayKeyVarOK(ref.Arg) {
+		return config.SecretRef{}, errors.New("AFK_GATEWAY_KEY_ENV must name a plain variable that is not a vendor credential (not CLAUDE_*, ANTHROPIC_*, OPENAI_*, ...)")
+	}
+	return ref, nil
 }
 
 func (c *Core) stateDir() string {
@@ -343,7 +356,7 @@ func (c *Core) stateDir() string {
 
 // vendorUnset is every Claude/Anthropic variable, known or in the
 // environment, except the ones the launch sets itself.
-func (c *Core) vendorUnset(set, from map[string]string) []string {
+func (c *Core) vendorUnset(set map[string]string, from ...map[string]string) []string {
 	names := map[string]bool{}
 	for _, n := range knownVendorVars {
 		names[n] = true
@@ -363,7 +376,7 @@ func (c *Core) vendorUnset(set, from map[string]string) []string {
 		if _, ok := set[n]; ok {
 			continue
 		}
-		if _, ok := from[n]; ok {
+		if slices.ContainsFunc(from, func(m map[string]string) bool { _, ok := m[n]; return ok }) {
 			continue
 		}
 		unset = append(unset, n)

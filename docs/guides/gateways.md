@@ -18,7 +18,17 @@ export MY_GATEWAY_KEY="..."
 export AFK_GATEWAY_KEY_ENV="MY_GATEWAY_KEY"
 ```
 
-The gateway can also be added without leaving AFK: the Config tab has a `gateway (add)` row and a row for each field (see [the control panel](control-panel.md#gateways)). That writes a `[gateway.<name>]` to your `~/.config/afk/config.toml`, which you can also do by hand: a `[gateway.<name>]` with `url` and `key = "env:NAME"` (or, while config.toml doesn't exist, in `~/.config/afk/router.json` as `litellm_base_url`). A project's `.afk/config.json` can never set it: the gateway receives your gateway key, so a repository you clone can't choose where it goes. See [configuration](../reference/configuration.md#gatewayname).
+The gateway can also be added without leaving AFK. On the Config tab, **Add a gateway** takes one line: the address, then where its key is, for example `https://litellm.example:4000 op://Private/litellm/credential`. A name first is optional (`work https://...`); without one AFK names it after the host (`litellm` here). Typing and pasting both work. Given without a key, the gateway is saved and its key row opens next; press esc there if the gateway needs no key. A key typed or pasted itself is refused and nothing is written: AFK keeps only where the key is. Each field then has a row of its own (see [the control panel](control-panel.md#gateways)).
+
+That writes a `[gateway.<name>]` to your `~/.config/afk/config.toml`, which you can also do by hand: a `[gateway.<name>]` with `url` and a `key` reference (or, while config.toml doesn't exist, in `~/.config/afk/router.json` as `litellm_base_url`). The key can be in any of these, read only when it is used:
+
+| `key =` | where the key is |
+|---|---|
+| `"env:NAME"` | the variable `NAME` |
+| `"file:/path"` or `"file:~/path"` | a file only you can read (`chmod 600`) |
+| `"op://vault/item/field"` | 1Password, through `op read` |
+| `"keychain:NAME"` | the OS keychain (`security` on macOS, `secret-tool` on Linux) |
+| `"cmd:program args"` | what a command prints, such as `cmd:pass show litellm` | A project's `.afk/config.json` can never set it: the gateway receives your gateway key, so a repository you clone can't choose where it goes. See [configuration](../reference/configuration.md#gatewayname).
 
 On the route card a gateway route is named after its `[gateway.<name>]` (an environment gateway is just "gateway"), and the headroom column says what serves it and where when the gateway sets `engine` and `host`, for example `[vLLM] vLLM · factory`:
 
@@ -31,14 +41,14 @@ engine = "vllm"
 host = "factory"
 ```
 
-AFK asks the gateway for its model list (`GET /v1/models`) when routing. A gateway model is a candidate only while the gateway answers and lists it; the built-in catalog includes one local coding model (`qwen36-27b`) as an example. Gateway models count as free and get a bonus on low-risk coding and research.
+AFK asks the gateway for its model list (`GET /v1/models`, with the gateway's key as a bearer token) when routing. A gateway that wants a key, such as LiteLLM with a master key, needs its key set for its models to be offered: on the Usage tab, a gateway that is down says why ("it wants a key", "it refused the key (401)", "its key can't be read: ..."). A key from 1Password, the keychain or a command is kept in memory for four hours for this, so a panel that refreshes doesn't ask 1Password each time. A gateway model is a candidate only while the gateway answers and lists it; the built-in catalog includes one local coding model (`qwen36-27b`) as an example. Gateway models count as free and get a bonus on low-risk coding and research.
 
 ### How a gateway route is launched
 
 Gateway routes run on `claude` only, so that AFK can keep your Claude plan login out of the request:
 
 - `ANTHROPIC_BASE_URL` is set to the gateway.
-- `ANTHROPIC_AUTH_TOKEN` is copied, at launch, from the gateway key variable. The key is never printed or written to a launch plan; the plan only names the variable.
+- `ANTHROPIC_AUTH_TOKEN` is set, at launch, from the gateway's key: copied from its variable (`env_from` in the launch plan), or read from the file, 1Password, the keychain or the command its `key` names (`env_ref`). The key is never printed or written to a launch plan; the plan only names where it is.
 - `CLAUDE_CONFIG_DIR` points at a separate directory (`~/.local/state/afk/gateway-claude`), so your plan login isn't loaded.
 - Every other Claude and Anthropic variable in your environment is unset for that process.
 

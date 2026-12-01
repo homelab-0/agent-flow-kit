@@ -2,12 +2,14 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -175,6 +177,35 @@ func TestGatewayProbe(t *testing.T) {
 	}
 	if gw := probeGateway(context.Background(), ProbeEnv{GatewayURL: "http://127.0.0.1:1", Live: true, HTTP: srv.Client()}); gw.Online {
 		t.Fatal("an unreachable gateway is online")
+	}
+}
+
+// A gateway that wants a key (LiteLLM with a master key) gets it on its
+// model list; without it, or with the wrong one, it is down and says why.
+func TestGatewayProbeSendsTheKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sk-gw-test" {
+			w.WriteHeader(401)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"id":"gpt-oss"}]}`)
+	}))
+	defer srv.Close()
+	probe := func(key func(context.Context) (string, error)) HarnessState {
+		return probeGateway(context.Background(), ProbeEnv{GatewayURL: srv.URL, Live: true, HTTP: srv.Client(), GatewayKey: key})
+	}
+	if gw := probe(nil); gw.Online || !strings.Contains(gw.UsageNote, "wants a key") {
+		t.Errorf("no key: %+v", gw)
+	}
+	if gw := probe(func(context.Context) (string, error) { return "wrong", nil }); gw.Online || !strings.Contains(gw.UsageNote, "refused the key (401)") {
+		t.Errorf("wrong key: %+v", gw)
+	}
+	if gw := probe(func(context.Context) (string, error) { return "", errors.New("$GW_KEY isn't set") }); gw.Online || !strings.Contains(gw.UsageNote, "$GW_KEY isn't set") {
+		t.Errorf("unreadable key: %+v", gw)
+	}
+	gw := probe(func(context.Context) (string, error) { return "sk-gw-test", nil })
+	if !gw.Online || len(gw.Models) != 1 || strings.Contains(gw.UsageNote, "sk-gw") {
+		t.Errorf("right key: %+v", gw)
 	}
 }
 

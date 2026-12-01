@@ -3,11 +3,14 @@
 package launch
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 var (
@@ -108,4 +111,50 @@ func PrepareDirs(set map[string]string) {
 		_ = os.MkdirAll(d, 0o700)
 		_ = os.Chmod(d, 0o700)
 	}
+}
+
+// ResolveRefs sets each env_ref target in env from the secret its
+// reference points at (file:, cmd:, op://, keychain:; env: is env_from's
+// job). It runs right before the CLI starts, so the value is only ever in
+// the child's environment. Errors name the reference, never a value.
+func ResolveRefs(ctx context.Context, env []string, refs map[string]string, home string) ([]string, error) {
+	if len(refs) == 0 {
+		return env, nil
+	}
+	lookup := func(k string) string {
+		for i := len(env) - 1; i >= 0; i-- {
+			if n, v, ok := strings.Cut(env[i], "="); ok && n == k {
+				return v
+			}
+		}
+		return ""
+	}
+	set := map[string]string{}
+	for _, k := range sortedKeys(refs) {
+		if !envName.MatchString(k) {
+			return nil, &EnvError{fmt.Sprintf("the launch plan sets %q, which is not a variable name", k)}
+		}
+		ref, err := config.ParseSecretRef(refs[k])
+		if err != nil {
+			return nil, &EnvError{"the gateway key " + err.Error()}
+		}
+		if ref.Kind == "env" {
+			return nil, &EnvError{"the launch plan reads $" + ref.Arg + " through env_ref; that is env_from's job"}
+		}
+		v, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: home, Getenv: lookup})
+		if err != nil {
+			return nil, &EnvError{"the gateway key can't be read: " + err.Error()}
+		}
+		set[k] = v
+	}
+	out := make([]string, 0, len(env)+len(set))
+	for _, kv := range env {
+		if n, _, _ := strings.Cut(kv, "="); set[n] == "" {
+			out = append(out, kv)
+		}
+	}
+	for _, k := range sortedKeys(set) {
+		out = append(out, k+"="+set[k])
+	}
+	return out, nil
 }

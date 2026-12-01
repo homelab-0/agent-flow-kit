@@ -287,6 +287,8 @@ Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|
 
 A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gateway and a separate config directory, so your Claude plan login is never loaded. AFK never prints the gateway key.
 
+To add a gateway from the Config tab, type or paste its address and where its key is on the **Add a gateway** row: `https://litellm.example:4000 op://Private/litellm/credential`. The key can be in a variable (`env:`), a file (`file:`), 1Password (`op://`), the OS keychain (`keychain:`) or a command (`cmd:`). AFK sends it with the gateway's model list and gives it to gateway launches, so a gateway that wants a key, such as LiteLLM, routes. See [gateways](docs/guides/gateways.md).
+
 ## Documentation
 
 Route logos show as real images in kitty, Ghostty, iTerm2, WezTerm, Warp, VS Code (with `terminal.integrated.enableImages` on), JetBrains IDEs and terminals that draw Sixel (foot, Windows Terminal, Konsole and others), and as brand-coloured tags in terminals that draw no images. `afk logos` shows what your terminal gets ([details](docs/guides/route-card.md#logos)).

@@ -295,6 +295,80 @@ func TestVendorUsageSwitchInTheConfigTab(t *testing.T) {
 	}
 }
 
+// Josh's report: adding a gateway only took an address, and a gateway
+// such as LiteLLM needs a key to route. The add row takes the address and
+// where its key is in one line (any reference form, a name optional), and
+// writes both together; a key itself is refused and nothing is written.
+func TestGatewayAddWithKey(t *testing.T) {
+	c := panelCore(t)
+	s := newPanelSource(c, "")
+	ctx := context.Background()
+	path := config.PathsFor(c.Home, c.Getenv).Config
+	load := func() map[string]config.Gateway {
+		t.Helper()
+		f, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.Config.Gateway
+	}
+	for in, want := range map[string]config.Gateway{
+		"https://litellm.example.org env:LITELLM_KEY":                  {URL: "https://litellm.example.org", Key: "env:LITELLM_KEY"},
+		"work https://gw.example:4000 op://Private/gateway/credential": {URL: "https://gw.example:4000", Key: "op://Private/gateway/credential"},
+		"https://litellm.example.org:4000 file:~/.config/gw-key":       {URL: "https://litellm.example.org:4000", Key: "file:~/.config/gw-key"},
+		"http://192.168.1.20:4000 cmd:pass show gateway":               {URL: "http://192.168.1.20:4000", Key: "cmd:pass show gateway"},
+		"https://open.example keychain:afk-gateway":                    {URL: "https://open.example", Key: "keychain:afk-gateway"},
+	} {
+		msg, next, err := s.ConfigSetNext(ctx, gatewayNew, in)
+		if err != nil || next != "" || !strings.Contains(msg, "with its key from "+want.Key) {
+			t.Errorf("%q: %q %q %v", in, msg, next, err)
+		}
+		found := false
+		for _, g := range load() {
+			if g.URL == want.URL && g.Key == want.Key {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%q not saved: %v", in, load())
+		}
+	}
+	gws := load()
+	for _, n := range []string{"litellm", "litellm-2", "work", "gateway", "open"} {
+		if _, ok := gws[n]; !ok {
+			t.Errorf("no gateway %s: %v", n, gws)
+		}
+	}
+	// Without a key: saved, and the key row is next.
+	msg, next, err := s.ConfigSetNext(ctx, gatewayNew, "https://plain.example")
+	if err != nil || next != "gateway.plain.key" || !strings.Contains(msg, "env:PLAIN_KEY") {
+		t.Errorf("no key: %q %q %v", msg, next, err)
+	}
+	// A key itself: refused without repeating it, and nothing written.
+	before, _ := os.ReadFile(path)
+	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item"} {
+		_, _, err := s.ConfigSetNext(ctx, gatewayNew, bad)
+		if err == nil || strings.Contains(err.Error(), "sk-live") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("a refused add reached the file")
+	}
+	// The rows show what was saved after a reload.
+	v, err := s.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{}
+	for _, r := range v.Rows {
+		rows[r[0]] = r[1]
+	}
+	if rows["gateway.work.key"] != "op://Private/gateway/credential" || rows["gateway.litellm.url"] != "litellm.example.org" {
+		t.Errorf("rows: %v", rows)
+	}
+}
+
 // A gateway is added, filled in and removed from the Config tab; the key
 // row takes a reference and refuses a key itself.
 func TestGatewayFromTheConfigTab(t *testing.T) {
@@ -322,7 +396,7 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 		}
 	}
 	msg, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000")
-	if err != nil || !strings.Contains(msg, "gateway.work.key") || !strings.Contains(msg, "env:WORK_KEY") {
+	if err != nil || !strings.Contains(msg, "where its key is") || !strings.Contains(msg, "env:WORK_KEY") {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://other.example"); err == nil {

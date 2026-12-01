@@ -472,12 +472,15 @@ func (e *Explain) Rows() (rows []Route, choice int) {
 
 // LaunchPlan is the afk-launch-plan/1 payload.
 type LaunchPlan struct {
-	Schema   string            `json:"schema"`
-	OK       bool              `json:"ok"`
-	Error    string            `json:"error"`
-	Argv     []string          `json:"argv"`
-	EnvSet   map[string]string `json:"env_set"`
-	EnvFrom  map[string]string `json:"env_from"`
+	Schema  string            `json:"schema"`
+	OK      bool              `json:"ok"`
+	Error   string            `json:"error"`
+	Argv    []string          `json:"argv"`
+	EnvSet  map[string]string `json:"env_set"`
+	EnvFrom map[string]string `json:"env_from"`
+	// EnvRef sets a variable from a secret reference (file:, cmd:, op://,
+	// keychain:), read when the CLI starts. Only the reference is here.
+	EnvRef   map[string]string `json:"env_ref,omitempty"`
 	EnvUnset []string          `json:"env_unset"`
 	Cwd      string            `json:"cwd"`
 	Answer   json.RawMessage   `json:"answer"`
