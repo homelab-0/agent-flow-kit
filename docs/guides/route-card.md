@@ -205,12 +205,13 @@ Colour and animation follow your terminal: `NO_COLOR`, `TERM=dumb` or `AFK_MOTIO
 Each route shows its CLI's logo, drawn the best way the terminal allows:
 
 - **kitty and Ghostty:** small images, sent once with the kitty graphics protocol and drawn with its Unicode placeholders.
-- **kitty or Ghostty inside tmux:** the same images, if tmux passes them through. That needs `set -g allow-passthrough on` and 24-bit colour (`set -as terminal-features ',*:RGB'`). If either is missing, AFK says so once and draws pixel marks.
-- **iTerm2 and WezTerm:** the same images, as iTerm2 inline images.
+- **kitty or Ghostty inside tmux:** the same images, if tmux passes them through. That needs `set -g allow-passthrough on` and 24-bit colour (`set -as terminal-features ',*:RGB'`). If either is missing, AFK says so once and draws brand-coloured tags.
+- **iTerm2, WezTerm, Warp, VS Code (and Cursor and the other VS Code forks) and JetBrains IDEs:** the same images, as iTerm2 inline images. Warp doesn't draw kitty's Unicode placeholders, so `AFK_LOGOS=kitty` shows empty boxes there. VS Code draws them once `terminal.integrated.enableImages` is on; until then you see the pixel marks underneath.
 - **Terminals that draw Sixel** (foot, Windows Terminal, Konsole, xterm with Sixel, mlterm and others): the same images, as Sixel. AFK asks the terminal when it starts, and uses Sixel only when the terminal says it draws it. The size of a cell comes from the terminal's answer, or else from the window size the terminal reports to the system. xterm draws Sixel only when started as a VT340 (`xterm -ti vt340`, or `XTerm*decTerminalID: vt340`).
-- **Every other terminal with colour, and tmux:** a pixel mark, the same logo cut down to two cells of block characters in its own colours.
+- **Terminals that draw no images** (Apple's Terminal, Alacritty, the Linux console, and tmux or screen without kitty or Ghostty outside): a two-letter tag in the CLI's colour. A pixel mark there would only be a couple of coloured blocks.
+- **Every other terminal with colour:** while AFK waits to hear whether it draws Sixel, and if it doesn't, a pixel mark, the same logo cut down to two cells of block characters in its own colours. `AFK_LOGOS=text` swaps those for tags.
 - **`NO_COLOR`, and logos too thin to make a mark** (grok, ollama, opencode, pi): a two-letter tag in the CLI's colour (`CL` claude, `CX` codex, `GK` grok, `GW` a gateway).
 
-Bubble Tea's renderer can't carry iTerm2 or Sixel images, so AFK draws them over the pixel marks a moment after each frame. A logo the images can't safely reach, such as one on the bottom row or one after you resize the window during the route card, stays a pixel mark.
+Bubble Tea's renderer can't carry iTerm2 or Sixel images, so AFK draws them over the pixel marks a moment after each frame. AFK finds each logo by its pixel mark, so it keeps every mark distinct, nudging a colour by one step where two logos would otherwise cut down to the same mark. A logo the images can't safely reach, such as one on the bottom row or one after you resize the window during the route card, stays a pixel mark.
 
 Set `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` to choose one yourself.
