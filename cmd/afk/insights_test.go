@@ -80,6 +80,9 @@ func TestInsightsIsACommandOnlyWithItsOwnWords(t *testing.T) {
 		"insights --json checks":      true,
 		"insights on the parser":      false,
 		"insights --repo . usage":     true,
+		"insights --days=7 --repo=.":  true,
+		"insights help":               true,
+		"insights usage help":         false,
 		"fix the insights":            false,
 		"insights checks are flaky ?": false,
 	} {
@@ -95,8 +98,48 @@ func TestSkillDescriptionReadsFoldedLines(t *testing.T) {
 	if d, ok := skillDescription(p); !ok || d != "first part second part" {
 		t.Errorf("%q %v", d, ok)
 	}
+	os.WriteFile(p, []byte("---\ndescription: |\n  first\n\n  after a blank line\nname: x\n---\n"), 0o644)
+	if d, ok := skillDescription(p); !ok || d != "first after a blank line" {
+		t.Errorf("blank line: %q %v", d, ok)
+	}
 	os.WriteFile(p, []byte("---\ndescription: \"one line\"\n---\n"), 0o644)
 	if d, _ := skillDescription(p); d != "one line" {
 		t.Errorf("%q", d)
+	}
+}
+
+func TestInsightsEqualsFormsAndHelp(t *testing.T) {
+	d := testInsights(t)
+	var out, errb strings.Builder
+	if code := runInsights(d, []string{"usage", "--days=60", "--repo=" + d.cwd, "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"days":60`) {
+		t.Errorf("%d %s %s", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := runInsights(d, []string{"help"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "--repo") {
+		t.Errorf("%d %s", code, out.String())
+	}
+}
+
+func TestInsightsSaysWhenNothingCouldBeRead(t *testing.T) {
+	d := testInsights(t)
+	d.gather = func(string) (insights.Inputs, []string) { return insights.Inputs{}, []string{"harnesses: boom"} }
+	var out, errb strings.Builder
+	runInsights(d, []string{"checks"}, &out, &errb)
+	if s := out.String(); strings.Contains(s, "All practices check out") || !strings.Contains(s, "couldn't be read") {
+		t.Errorf("%s", s)
+	}
+}
+
+func TestSameFilesOnceDropsTheSameFileSeenTwice(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "AGENTS.md")
+	os.WriteFile(a, []byte("x"), 0o644)
+	l := filepath.Join(dir, "CLAUDE.md")
+	if err := os.Symlink(a, l); err != nil {
+		t.Skip(err)
+	}
+	got := sameFilesOnce([]insights.File{{Path: a}, {Path: l}, {Path: filepath.Join(dir, "missing.md")}})
+	if len(got) != 2 || got[0].Path != a {
+		t.Errorf("%+v", got)
 	}
 }

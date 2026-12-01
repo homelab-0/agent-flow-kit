@@ -16,7 +16,7 @@ afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend
 afk bench mine [--task <class>] [--days N] [--json]  how each CLI and model did on your own runs
 afk report [--month YYYY-MM] [--json]          a month on your plans: runs, windows used, tokens
-afk insights [checks|usage] [--days n] [--json]  your setup against best practices, and runs by kind of task and model
+afk insights [checks|usage] [--days n] [--repo <dir>] [--json]  your setup against best practices, and runs by kind of task and model
 afk hooks [--json] | add <event> -- <cmd...> | remove <n> | test <event>   your own commands on AFK's events
 afk pack [list] [--json] | add <url> [--ref R] [-y] | show <name> | update [<name>] [-y] | remove <name>   packs from git
 afk skills status|sync|diff|keep|restore|enable|disable|new|edit|scope   your skills in every CLI

@@ -40,8 +40,10 @@ MCP servers and AFK's run records. No conversation is read, nothing runs
 and nothing changes. A figure a CLI didn't report is unknown, never a
 guess. Budgets such as an instruction file's size are AFK's own defaults.
 
-  --days <n>  look at the last n days of runs (default 30)
-  --json      the report as afk-insights/1
+  --days <n>    look at the last n days of runs (default 30)
+  --repo <dir>  the project whose instruction files count (default: the
+                folder you are in)
+  --json        the report as afk-insights/1
 `
 
 type insightsDeps struct {
@@ -65,17 +67,21 @@ func runInsights(d insightsDeps, argv []string, stdout, stderr io.Writer) int {
 			return 0
 		case a == "--json":
 			asJSON = true
-		case a == "--days" || a == "--repo":
-			if i+1 >= len(argv) {
-				fmt.Fprintf(stderr, "afk insights: %s needs a value\n", a)
-				return 2
+		case a == "--days" || a == "--repo" || strings.HasPrefix(a, "--days=") || strings.HasPrefix(a, "--repo="):
+			name, val, has := strings.Cut(a, "=")
+			if !has {
+				if i+1 >= len(argv) {
+					fmt.Fprintf(stderr, "afk insights: %s needs a value\n", a)
+					return 2
+				}
+				i++
+				val = argv[i]
 			}
-			i++
-			if a == "--repo" {
-				repoFlag = argv[i]
+			if name == "--repo" {
+				repoFlag = val
 				break
 			}
-			n, err := strconv.Atoi(argv[i])
+			n, err := strconv.Atoi(val)
 			if err != nil || n < 1 || n > 3650 {
 				fmt.Fprintln(stderr, "afk insights: --days takes a number of days from 1 to 3650")
 				return 2
@@ -115,7 +121,7 @@ func runInsights(d insightsDeps, argv []string, stdout, stderr io.Writer) int {
 			ps[i].Params["days"] = float64(days)
 		}
 	}
-	r := insights.Report{Schema: insights.Schema, Repo: repo, Days: days, Findings: []insights.Finding{}, Usage: []insights.Usage{}, Practices: ps, Problems: problems}
+	r := insights.Report{Schema: insights.Schema, Repo: repo, Days: days, Findings: []insights.Finding{}, Usage: []insights.Usage{}, Practices: ps, Problems: problems, SawCLIs: len(in.CLIs) > 0}
 	if what != "usage" {
 		r.Findings = insights.Check(ps, in)
 	}
@@ -132,7 +138,13 @@ func runInsights(d insightsDeps, argv []string, stdout, stderr io.Writer) int {
 func renderInsights(r insights.Report, what string) string {
 	var b strings.Builder
 	if what != "usage" {
-		if len(r.Findings) == 0 {
+		switch {
+		case len(r.Findings) == 0 && (len(r.Problems) > 0 || !r.SawCLIs):
+			b.WriteString("No findings in what AFK could read; some of it couldn't be read (below).\n")
+			if !r.SawCLIs {
+				b.WriteString("No installed CLI was found.\n")
+			}
+		case len(r.Findings) == 0:
 			fmt.Fprintf(&b, "All %d practices check out.\n", len(r.Practices))
 		}
 		for i, f := range r.Findings {
@@ -170,7 +182,7 @@ func renderInsights(r insights.Report, what string) string {
 			if u.Rated > 0 {
 				solved = fmt.Sprintf("%d of %d rated", u.Solved, u.Rated)
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%d\n", u.Task, u.Harness, u.Model, u.Runs, tok, solved, u.FollowUps)
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%d\n", u.Task, orUnknown(u.Harness), orUnknown(u.Model), u.Runs, tok, solved, u.FollowUps)
 		}
 		_ = tw.Flush()
 	}
@@ -205,7 +217,13 @@ func gatherInsights(repo string) (insights.Inputs, []string) {
 	for _, h := range files.Harnesses {
 		c := add(h.Harness, h.Display)
 		if m, ok := harness.ManifestFor(h.Harness); ok {
-			c.SubagentModels = len(m.Subagents.Accepts) > 0 || len(m.Subagents.Ways) > 0
+			// Only where the agent's file is the one place its model is
+			// set: OpenCode can set it in opencode.json too.
+			c.SubagentModels = slices.Contains(m.Subagents.Ways, "agent-file") && !slices.Contains(m.Subagents.Ways, "config")
+		}
+		if h.Harness == "claude" && os.Getenv("CLAUDE_CODE_SUBAGENT_MODEL") != "" {
+			// Every sub-agent with no model of its own runs on this one.
+			c.SubagentModels = false
 		}
 		for _, it := range h.Items {
 			switch {
@@ -245,24 +263,26 @@ func gatherInsights(repo string) (insights.Inputs, []string) {
 		}
 	}
 	if md, err := hostMCP(); err == nil {
-		if st, err := md.env.Scan(md.targets); err == nil {
-			for _, row := range st.Rows {
-				for h, cell := range row.Cells {
-					switch cell {
-					case mcp.Synced, mcp.Drifted, mcp.Conflict, mcp.Removing, mcp.Orphan:
-						if c := byCLI[h]; c != nil {
-							c.MCP = append(c.MCP, row.Name)
-						}
-					}
-				}
+		for _, t := range md.targets {
+			c := byCLI[t.Harness]
+			if c == nil {
+				continue
 			}
-		} else {
-			problems = append(problems, "MCP servers: "+err.Error())
+			names, err := mcp.InFile(t)
+			if err != nil {
+				problems = append(problems, "MCP servers of "+t.Harness+": "+err.Error())
+				continue
+			}
+			c.MCP = append(c.MCP, names...)
 		}
+	} else {
+		problems = append(problems, "MCP servers: "+err.Error())
 	}
 	for _, name := range order {
 		c := byCLI[name]
 		slices.Sort(c.MCP)
+		c.MCP = slices.Compact(c.MCP)
+		c.Instructions = sameFilesOnce(c.Instructions)
 		in.CLIs = append(in.CLIs, *c)
 	}
 	sd := hostSkills()
@@ -281,15 +301,61 @@ func gatherInsights(repo string) (insights.Inputs, []string) {
 }
 
 func sizeOf(p string) (insights.File, bool) {
-	b, err := os.ReadFile(p)
+	f, err := os.Open(p)
 	if err != nil {
 		return insights.File{}, false
 	}
-	lines := strings.Count(string(b), "\n")
-	if len(b) > 0 && b[len(b)-1] != '\n' {
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return insights.File{}, false
+	}
+	lines, last := 0, byte('\n')
+	buf := make([]byte, 64*1024)
+	for {
+		n, err := f.Read(buf)
+		for _, c := range buf[:n] {
+			if c == '\n' {
+				lines++
+			}
+		}
+		if n > 0 {
+			last = buf[n-1]
+		}
+		if err != nil {
+			break
+		}
+	}
+	if fi.Size() > 0 && last != '\n' {
 		lines++
 	}
-	return insights.File{Path: p, Bytes: int64(len(b)), Lines: lines}, true
+	return insights.File{Path: p, Bytes: fi.Size(), Lines: lines}, true
+}
+
+// sameFilesOnce keeps one of files that are the same file on disk (the
+// global CLAUDE.md seen again as a project file from the home folder, or
+// CLAUDE.md linked to AGENTS.md).
+func sameFilesOnce(fs []insights.File) []insights.File {
+	var out []insights.File
+	var seen []os.FileInfo
+	for _, f := range fs {
+		fi, err := os.Stat(f.Path)
+		if err == nil && slices.ContainsFunc(seen, func(o os.FileInfo) bool { return os.SameFile(o, fi) }) {
+			continue
+		}
+		if err == nil {
+			seen = append(seen, fi)
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func orUnknown(s string) string {
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
 
 // skillDescription is the description: line of a SKILL.md's front
@@ -312,8 +378,10 @@ func skillDescription(p string) (string, bool) {
 		if strings.TrimSpace(l) == "---" {
 			break
 		}
-		if in && (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t")) {
-			desc = append(desc, strings.TrimSpace(l))
+		if in && (strings.HasPrefix(l, " ") || strings.HasPrefix(l, "\t") || strings.TrimSpace(l) == "") {
+			if t := strings.TrimSpace(l); t != "" {
+				desc = append(desc, t)
+			}
 			continue
 		}
 		in = false
@@ -340,7 +408,7 @@ func isInsightsCommand(argv []string) bool {
 	for i := 1; i < len(argv); i++ {
 		a := argv[i]
 		switch {
-		case a == "checks", a == "usage", a == "--json", a == "-h", a == "--help",
+		case a == "checks", a == "usage", a == "--json", a == "-h", a == "--help", a == "help" && i == 1,
 			strings.HasPrefix(a, "--days="), strings.HasPrefix(a, "--repo="):
 		case a == "--days", a == "--repo":
 			i++

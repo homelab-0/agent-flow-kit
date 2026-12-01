@@ -147,6 +147,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `usage` | per kind of task, CLI and model: `task`, `harness`, `model`, `runs`, `token_runs` (runs whose CLI reported tokens), `avg_input_tokens` and `avg_output_tokens` (null when none did), `rated`, `solved`, `follow_ups` |
 | `practices` | the practices checked: `id`, `check`, `title`, `why`, `fix`, `params` (AFK's budgets), `source`, `checked` |
 | `problems` | what AFK couldn't read |
+| `saw_clis` | whether AFK found any installed CLI to check; with `false` and no findings, nothing was checked |
 
 ## Adopt (`afk-adopt/1`)
 

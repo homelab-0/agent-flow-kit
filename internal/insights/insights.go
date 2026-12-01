@@ -257,7 +257,7 @@ func checkLoosened(p Practice, in Inputs) []Finding {
 }
 
 func since(in Inputs, p Practice) time.Time {
-	return in.Now.Add(-time.Duration(p.param("days", 30)) * 24 * time.Hour)
+	return in.Now.AddDate(0, 0, -int(p.param("days", 30)))
 }
 
 func started(r runrec.Record) time.Time {
@@ -402,6 +402,8 @@ type Report struct {
 	// Practices are the practices checked, with their sources.
 	Practices []Practice `json:"practices"`
 	Problems  []string   `json:"problems,omitempty"`
+	// SawCLIs is whether any installed CLI was found to check.
+	SawCLIs bool `json:"saw_clis"`
 }
 
 func sortedKeys(m map[string]int) []string {
