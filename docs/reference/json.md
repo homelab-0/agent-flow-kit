@@ -166,7 +166,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 | Field | Meaning |
 |---|---|
-| `slots` | `slot` (`fast` or `reasoning`), `source` (`off`, `local`, `gateway:<name>`, `plan:<cli>`), `model`, `where` (where its text goes), `problem` (why it can't be used as set) |
+| `slots` | `slot` (`fast` or `reasoning`), `source` (`off`, `local`, `gateway:<name>`, `plan:<cli>`), `model`, `where` (where its text goes), `cost` (`free` or `metered`, gateway slots only), `problem` (why it can't be used as set) |
 | `allow_metered`, `monthly_tokens` | the metered switch and cap |
 | `metered_tokens` | the tokens metered gateways reported for assist this calendar month |
 | `unreported` | metered calls this month that came back without their usage, or one in progress (metered assist then stops for the month) |

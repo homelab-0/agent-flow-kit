@@ -341,7 +341,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Hooks and plugins from packs, and one hook written for several CLIs
 - [x] Best practices and usage insights: `afk insights` checks instruction sizes, project instructions, sub-agent models, skill descriptions, MCP servers, loosened permissions, quick work at high effort and billed runs, each with its evidence and source, and sums runs by kind of task and model
 - [ ] Best practices from packs, fixes AFK applies and then measures, and insights from CLIs used outside AFK (opt-in per CLI)
-- [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff
+- [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (its key from any secret reference; a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff
 - [ ] More assist jobs: merging two instruction files, choosing between skill copies, a second opinion on the kind of task and on why a run failed
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given

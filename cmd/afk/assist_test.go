@@ -60,6 +60,35 @@ func TestAssistStatusSaysWhenNoEngineHasTheModel(t *testing.T) {
 	}
 }
 
+// Status says whether a gateway slot is free or metered, and when its
+// env: or file: key can't be read, before a call finds out.
+func TestAssistStatusGatewayCostAndKey(t *testing.T) {
+	home := t.TempDir()
+	st := config.Settings{Assist: config.AssistSettings{Fast: "gateway:home", FastModel: "small", Reasoning: "gateway:work", ReasoningModel: "big"},
+		Gateways: map[string]config.Gateway{
+			"home": {URL: "http://127.0.0.1:1", Cost: "free", Key: "file:~/gw.key"},
+			"work": {URL: "http://127.0.0.1:1", Key: "op://vault/item"},
+		}}
+	d := assistDeps{settings: func() (config.Settings, error) { return st, nil }, state: t.TempDir(), home: home,
+		getenv: func(string) string { return "" }, now: time.Now, in: strings.NewReader("")}
+	var out, errb strings.Builder
+	runAssist(d, nil, &out, &errb)
+	for _, want := range []string{`free (the gateway's cost = "free")`, "metered: counts toward", "! gateway home: AFK can't read its key: file:~/gw.key"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "!") != 1 {
+		t.Errorf("status shouldn't look up op:// keys: %s", out.String())
+	}
+	os.WriteFile(filepath.Join(home, "gw.key"), []byte("k\n"), 0o600)
+	out.Reset()
+	runAssist(d, []string{"--json"}, &out, &errb)
+	if strings.Contains(out.String(), "problem") || !strings.Contains(out.String(), `"cost":"free"`) || !strings.Contains(out.String(), `"cost":"metered"`) {
+		t.Errorf("%s", out.String())
+	}
+}
+
 func TestAssistShorten(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "AGENTS.md")
