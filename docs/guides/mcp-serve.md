@@ -23,6 +23,7 @@ In the MCP tab, press `a` and type `afk afk mcp serve`, then `s` to sync.
 | Tool | What it does |
 |---|---|
 | `route` | which CLI and model AFK would pick for a task, and why, without running anything |
+| `pick_model` | which of the asking CLI's own models a sub-agent should run on, and the name to give it, without running anything (see [afk advise](advise.md)) |
 | `run` | runs a task on the route AFK picks and returns the answer, with the route and the run's id. `cli` (and `model`) pin it to one CLI |
 | `usage` | each plan's usage and what is left, as each CLI reports it, the same as `afk pools`. Anything a CLI doesn't report shows as unknown |
 | `second_opinion` | a model from another vendor reviews an answer, plan or change, read-only, and returns its review |

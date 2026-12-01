@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -50,6 +52,9 @@ type Manifest struct {
 	// Instructions is which files in a repository the harness reads as
 	// the project's instructions.
 	Instructions Instructions `toml:"instructions"`
+	// Subagents is how the harness lets a sub-agent's model be chosen,
+	// for afk advise.
+	Subagents Subagents `toml:"subagents"`
 	// Install are the vendor's own ways to install the harness, in the
 	// order the vendor's documentation gives them.
 	Install []Install `toml:"install"`
@@ -208,6 +213,54 @@ type Instructions struct {
 
 // Known reports whether the manifest says what the harness reads.
 func (i Instructions) Known() bool { return len(i.Reads) > 0 }
+
+// SubagentWays are the ways a harness can be told a sub-agent's model:
+// a model on the call that starts the sub-agent (tool), a model line in
+// an agent definition file (agent-file), or a setting in its config
+// (config).
+var SubagentWays = []string{"tool", "agent-file", "config"}
+
+// Subagents is how a harness starts a sub-agent on a model of its own
+// choosing, as its documentation says. With no ways, AFK doesn't know
+// how and says so; afk advise still answers with the model.
+type Subagents struct {
+	// Ways are the ways the model is given (SubagentWays).
+	Ways []string `toml:"ways"`
+	// Accepts are the only model names a sub-agent takes, when the
+	// harness takes a fixed set (Claude Code's Agent tool takes sonnet,
+	// opus or haiku). Empty: any model the CLI lists.
+	Accepts []string `toml:"accepts"`
+	// Names maps a model AFK routes to the name a sub-agent takes, by
+	// glob pattern on the model ("claude-opus-*" = "opus"). A model no
+	// pattern matches keeps its own name.
+	Names map[string]string `toml:"names"`
+	// Note is said with the advice: where the name goes.
+	Note string `toml:"note"`
+	// Checked says what this was checked against: a CLI version, or
+	// "docs <date>".
+	Checked string `toml:"checked"`
+}
+
+// Known reports whether the manifest says how sub-agents pick a model.
+func (s Subagents) Known() bool { return len(s.Ways) > 0 }
+
+// NameFor is the name a sub-agent of this harness takes for a model AFK
+// routes to: the first pattern in Names that matches, else the model's
+// own name. Patterns are tried in sorted order, so the answer doesn't
+// depend on map order.
+func (s Subagents) NameFor(model string) string {
+	keys := make([]string, 0, len(s.Names))
+	for k := range s.Names {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if ok, err := pathpkg.Match(k, model); err == nil && ok {
+			return s.Names[k]
+		}
+	}
+	return model
+}
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the
 // servers in mcp.toml there; an empty file means AFK doesn't manage them.
@@ -882,6 +935,20 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: mcp.format needs mcp.file", path)
 		}
 	}
+	for _, w := range m.Subagents.Ways {
+		ok := false
+		for _, x := range SubagentWays {
+			ok = ok || w == x
+		}
+		if !ok {
+			return fmt.Errorf("%s: subagents.ways takes %s", path, strings.Join(SubagentWays, ", "))
+		}
+	}
+	for k, v := range m.Subagents.Names {
+		if _, err := pathpkg.Match(k, ""); err != nil || strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s: subagents.names maps a model pattern to a name", path)
+		}
+	}
 	switch m.Instructions.Pick {
 	case "", "all", "first":
 	default:
@@ -990,6 +1057,13 @@ func merge(base, over Manifest) Manifest {
 		// says "unknown".
 		base.Instructions.Reads = in.Reads
 	}
+	list(&base.Subagents.Ways, over.Subagents.Ways)
+	list(&base.Subagents.Accepts, over.Subagents.Accepts)
+	if over.Subagents.Names != nil {
+		base.Subagents.Names = over.Subagents.Names
+	}
+	set(&base.Subagents.Note, over.Subagents.Note)
+	set(&base.Subagents.Checked, over.Subagents.Checked)
 	set(&base.Instructions.Pick, over.Instructions.Pick)
 	set(&base.Instructions.Include, over.Instructions.Include)
 	set(&base.Instructions.Writes, over.Instructions.Writes)

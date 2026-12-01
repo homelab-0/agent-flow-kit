@@ -71,6 +71,9 @@ func run(argv []string) int {
 	if isPackCommand(argv) {
 		return packCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isAdviseCommand(argv) {
+		return adviseCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if len(argv) > 0 {
 		switch argv[0] {
 		case "harness", "harnesses":

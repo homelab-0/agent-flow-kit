@@ -31,6 +31,9 @@ type Input struct {
 	OnlyPools []string
 	// OnlyEngineURL limits the choice to the local engine at this address.
 	OnlyEngineURL string
+	// KeepModel, when set, keeps only the models it says yes to (afk
+	// advise: the ones a harness's sub-agents can be put on).
+	KeepModel func(model, canonical string) bool
 
 	// Rules are the route rules that apply to this question. They narrow
 	// the choice and are never set aside.
@@ -741,6 +744,9 @@ func (r *Router) Select(in Input) Route {
 			continue
 		}
 		if in.OnlyEngineURL != "" && c.engineURL != in.OnlyEngineURL {
+			continue
+		}
+		if in.KeepModel != nil && !in.KeepModel(c.Model, c.CanonicalModel) {
 			continue
 		}
 		if c.RequiresGateway {

@@ -188,7 +188,7 @@ func TestMCPServeOffersItsTools(t *testing.T) {
 	for _, tl := range m["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "route,run,usage,second_opinion" {
+	if strings.Join(names, ",") != "route,pick_model,run,usage,second_opinion" {
 		t.Errorf("tools: %v", names)
 	}
 	if m := r.call("no/such", map[string]any{}); m["error"] == nil {
@@ -226,6 +226,32 @@ func TestMCPServeRunNeverGoesBackToTheAsker(t *testing.T) {
 	text, isErr := r.tool("route", map[string]any{"prompt": "fix the failing test"})
 	if isErr || strings.Contains(text, "choice: claude") || !strings.Contains(text, "claude asked") {
 		t.Errorf("route: %v %s", isErr, text)
+	}
+}
+
+func TestMCPServePickModelAnswersForTheAskersOwnModels(t *testing.T) {
+	r := newMCPRig(t, "claude-code", mcpServeFlags{})
+	text, isErr := r.tool("pick_model", map[string]any{"prompt": "review the auth module", "task": "review"})
+	if isErr || !strings.HasPrefix(text, "claude sub-agent: ") || !strings.Contains(text, "Agent tool") {
+		t.Fatalf("pick_model: %v %s", isErr, text)
+	}
+	if got := r.clisRun(); len(got) != 0 {
+		t.Errorf("pick_model ran a CLI: %v", got)
+	}
+	// It answers for the CLI that asks, not another.
+	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x", "cli": "codex"}); !isErr || !strings.Contains(text, "route") {
+		t.Errorf("cli=codex from claude: %v %s", isErr, text)
+	}
+	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x", "prefer": "fastest"}); !isErr || !strings.Contains(text, "prefer") {
+		t.Errorf("a bad prefer: %v %s", isErr, text)
+	}
+	// A client AFK can't name has to say which CLI it is.
+	u := newMCPRig(t, "some-editor", mcpServeFlags{})
+	if text, isErr := u.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "pass cli") {
+		t.Errorf("unknown client: %v %s", isErr, text)
+	}
+	if text, isErr := u.tool("pick_model", map[string]any{"prompt": "x", "cli": "codex"}); isErr || !strings.HasPrefix(text, "codex sub-agent: ") {
+		t.Errorf("unknown client naming codex: %v %s", isErr, text)
 	}
 }
 

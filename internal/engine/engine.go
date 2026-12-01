@@ -12,6 +12,7 @@ import (
 // Schemas this package reads and writes.
 const (
 	SchemaExplain    = "afk-route-explain/2"
+	SchemaAdvice     = "afk-advice/1"
 	SchemaLaunchPlan = "afk-launch-plan/1"
 	SchemaPools      = "afk-router-pools/5"
 )
@@ -52,6 +53,10 @@ type RouteFlags struct {
 	// queued for a reset goes only to a plan about to reset. (A pointer,
 	// so the flags can still be compared.)
 	Pools *PoolLimits
+	// SubagentsOf, when set, keeps the route to the models that CLI's
+	// sub-agents can be put on (afk advise), as its manifest's
+	// [subagents] says.
+	SubagentsOf string
 }
 
 // PoolLimits are the pools a route stays off (Avoid), and, when Only is
