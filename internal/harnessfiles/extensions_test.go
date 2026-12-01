@@ -721,3 +721,86 @@ func TestANullParentIsntReplacedForAnArray(t *testing.T) {
 		t.Error(read(t, cfg))
 	}
 }
+
+func TestAHookDoesntGuessBetweenAlikeGroups(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	g := func(cmds ...string) string {
+		var hs []string
+		for _, c := range cmds {
+			hs = append(hs, `{"type":"command","command":"`+c+`"}`)
+		}
+		return `{"matcher":"Bash","hooks":[` + strings.Join(hs, ",") + `]}`
+	}
+	write(t, cfg, `{"hooks":{"PreToolUse":[`+g("one")+`,`+g("two", "three")+`,`+g("two")+`]}}`)
+	tg := extTarget(t, "claude", home)
+	byRun := func(run string, on bool) Ext {
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && it.On == on {
+				return it
+			}
+		}
+		t.Fatalf("no %s", run)
+		return Ext{}
+	}
+	// With one gone, the two [two] groups look the same, so three
+	// can't tell which was its own: it goes in a group of its own
+	// rather than into the third group by its old place.
+	for _, r := range []string{"three", "one"} {
+		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, true), false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []string{"three", "one"} {
+		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, false), true, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var doc struct {
+		Hooks struct {
+			PreToolUse []struct {
+				Matcher string
+				Hooks   []struct{ Command string }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(read(t, cfg)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var shape []string
+	for _, gr := range doc.Hooks.PreToolUse {
+		var cs []string
+		for _, h := range gr.Hooks {
+			cs = append(cs, h.Command)
+		}
+		if gr.Matcher != "Bash" {
+			t.Errorf("matcher %q", gr.Matcher)
+		}
+		shape = append(shape, strings.Join(cs, "+"))
+	}
+	if got := strings.Join(shape, " | "); got != "one | two | two | three" {
+		t.Errorf("groups: %s", got)
+	}
+}
+
+func TestAWholeTOMLFloatComesBackAFloat(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, "c.toml")
+	write(t, cfg, "f = 1.0\nl = [2.0, 3]\n")
+	for _, key := range []string{"f", "l"} {
+		tg := ExtTarget{Harness: "x", Display: "X", Kinds: []harness.Extension{{Kind: "hook", Format: "toml-key", File: cfg, Key: key}}}
+		x := find(t, list(t, e, tg, "", nil), "hook", key, "")
+		if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		x = find(t, list(t, e, tg, "", nil), "hook", key, "")
+		if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+			t.Fatal(key, err)
+		}
+	}
+	if s := read(t, cfg); !strings.Contains(s, "f = 1.0\n") || !strings.Contains(s, "l = [2.0, 3]\n") {
+		t.Errorf("%q", s)
+	}
+}

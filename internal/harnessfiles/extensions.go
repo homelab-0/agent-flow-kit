@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -657,7 +659,11 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 				return fmt.Errorf("AFK couldn't put %s back as it is (%v), so it was left on", x.Name, err)
 			}
 		}
-		v, err := json.Marshal(en.value)
+		keep := en.value
+		if k.Format == "toml-key" {
+			keep = tomlFloats(keep)
+		}
+		v, err := json.Marshal(keep)
 		if err != nil {
 			return err
 		}
@@ -830,8 +836,8 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 			gm["hooks"] = slices.Insert(slices.Clone(hs), at, en.value)
 		}
 		// Its group is the one with its matcher whose hooks are still
-		// the ones it was taken from (its place first, then any). When
-		// none is, a group of its own runs it the same way.
+		// the ones it was taken from. When none is, a group of its own
+		// runs it the same way.
 		ours := func(g any) (map[string]any, bool) {
 			gm, ok := g.(map[string]any)
 			if !ok {
@@ -841,17 +847,19 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 			hs, _ := gm["hooks"].([]any)
 			return gm, matcher == en.matcher && en.siblings != "" && shortHash(hs) == en.siblings
 		}
-		if en.group >= 0 && en.group < len(groups) {
-			if gm, ok := ours(groups[en.group]); ok {
-				into(gm, en.pos)
-				return nil
-			}
-		}
+		// Only a group that is the one match is surely its own: two
+		// alike groups can't be told apart, so it gets one of its own.
+		var match map[string]any
+		n := 0
 		for _, g := range groups {
 			if gm, ok := ours(g); ok {
-				into(gm, en.pos)
-				return nil
+				match = gm
+				n++
 			}
+		}
+		if n == 1 {
+			into(match, en.pos)
+			return nil
 		}
 		if en.group >= 0 {
 			newGroup(en.group + 1)
@@ -994,6 +1002,35 @@ func moveFile(from, to string) error {
 		return err
 	}
 	return nil
+}
+
+// tomlFloats copies v with each whole float written as one (1.0), so
+// a TOML float that is parked comes back a float, not an integer.
+func tomlFloats(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return x
+		}
+		f := strconv.FormatFloat(x, 'g', -1, 64)
+		if !strings.ContainsAny(f, ".eE") {
+			f += ".0"
+		}
+		return json.Number(f)
+	case []any:
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = tomlFloats(x[i])
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k := range x {
+			out[k] = tomlFloats(x[k])
+		}
+		return out
+	}
+	return v
 }
 
 // numbers turns the json.Numbers of a parked value back into what the
