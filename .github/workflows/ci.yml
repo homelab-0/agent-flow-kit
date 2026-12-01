@@ -37,7 +37,22 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
-      - run: go test ./...
+      - name: go test
+        if: runner.os != 'Windows'
+        run: go test ./...
+      # Most tests stand in for the vendor CLIs with shell scripts and
+      # check unix file modes, so on Windows only the packages that don't
+      # rely on either run. The list grows as tests are made portable.
+      - name: go test (Windows-portable packages)
+        if: runner.os == 'Windows'
+        run: |
+          go test ./internal/bench/... ./internal/cli/... ./internal/engine/... \
+            ./internal/failsig/... ./internal/hooks/... ./internal/instructions/... \
+            ./internal/mcpserve/... ./internal/oneshot/... ./internal/pack/... \
+            ./internal/progstat/... ./internal/selfupdate/... ./internal/serve/... \
+            ./internal/session/... ./internal/skills/... ./internal/statefile/... \
+            ./internal/tui/...
+          go test ./internal/worktree/ -run 'TestCreateApplyDiscard$'
 
   lint:
     name: staticcheck and govulncheck
