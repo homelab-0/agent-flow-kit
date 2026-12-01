@@ -1,0 +1,58 @@
+# A CLI's own files and settings
+
+Each agent CLI keeps files of its own outside your repositories: a global instruction file that it reads in every project, its sub-agent definitions, sometimes a persona file, and a settings file. AFK shows and edits them where the CLI keeps them. There is no central copy: the CLI's file is the only one, and AFK reads and writes it through that CLI's [harness module](../reference/harness-manifests.md#files).
+
+Project instructions (`AGENTS.md` in a repository) are a different thing, covered in [project instructions](instructions.md).
+
+## What AFK knows today
+
+| CLI | Global instructions | Sub-agents | Settings AFK can change |
+|---|---|---|---|
+| Claude Code | `~/.claude/CLAUDE.md` | `~/.claude/agents/*.md` | `model`, `permissions` (`permissions.defaultMode`), `updates` (`autoUpdatesChannel`), `history-days` (`cleanupPeriodDays`) in `~/.claude/settings.json` |
+| Codex | `~/.codex/AGENTS.md` | | `model`, `effort` (`model_reasoning_effort`), `approvals` (`approval_policy`), `sandbox` (`sandbox_mode`) in `~/.codex/config.toml` |
+| Gemini CLI | `~/.gemini/GEMINI.md` | | `model` (`model.name`), `auto-update` (`general.disableAutoUpdate`), `usage-statistics` (`privacy.usageStatisticsEnabled`) in `~/.gemini/settings.json` |
+| OpenCode | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agent/*.md` | `model`, `auto-update` (`autoupdate`), `share` in `~/.config/opencode/opencode.json` |
+| Qwen Code | `~/.qwen/QWEN.md` | | |
+
+`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` move Claude Code's and Codex's files when they are set. These paths and settings come from each vendor's documentation and haven't yet been checked on an install; `checked` in each module says so. A CLI whose module names no files is listed as one AFK doesn't know the files of. No module has a persona file yet: Hermes' `SOUL.md` arrives with a Hermes module.
+
+## From the command line
+
+```
+afk harness files [<cli>] [--json]
+afk harness files show <cli> instructions|persona|settings|agent <name>
+afk harness files edit <cli> instructions|persona|settings|agent <name>
+afk harness files adopt [<cli>]
+afk harness files forget <cli> instructions|persona|settings|agent <name>
+afk harness settings <cli> [--json]
+afk harness settings <cli> <setting> <value>
+afk harness settings <cli> unset <setting>
+```
+
+`afk harness files` lists each CLI's files with their size in bytes and lines, each sub-agent's `model:` line, and the declared settings with what the file says now. `--json` prints [`afk-harness-files/1`](../reference/json.md#harness-files-afk-harness-files1).
+
+`edit` opens a copy in `$VISUAL` or `$EDITOR` and puts it in place when you save and something changed. The file is backed up first. A settings file must still parse, or nothing is written. A new sub-agent starts from a short template with its name and an empty description.
+
+`adopt` notes each file as it is now. Nothing in the files changes. From then on, an edit made inside the CLI (or by hand) shows as `changed outside AFK`, and AFK never undoes it. `forget` stops noting a file and leaves it as it is. A file AFK writes or edits is noted the same way.
+
+## Settings
+
+`afk harness settings claude` lists the settings Claude Code's module declares, with their values and a note on each. The rest of the file's keys are listed by name only, never their values (a settings file can hold keys and tokens), to change in the CLI itself.
+
+`afk harness settings codex approvals on-request` writes the value into `~/.codex/config.toml`. `unset` removes it, and the CLI goes back to its own default. A value is checked first: an enum takes one of its values, `bool` takes `true` or `false`, `int` a whole number.
+
+How the file is changed:
+
+- A JSON file keeps its other keys in their order. AFK writes it back with two-space indentation.
+- In a TOML file only that key's line changes, or a line is added among the top-level keys, so comments and tables stay as they are. A value that spans several lines is refused; change that one in the CLI.
+- AFK checks the result parses to the old file with only that setting changed before it writes anything, then reads it back. If it didn't come out right, the old file is put back.
+- Every write is backed up under `~/.local/state/afk/backups/files` (the last 20).
+- A symlinked file (dotfiles) is written through the link, which stays.
+
+A value that lets the CLI do more without asking you first, such as Claude Code's `bypassPermissions` or Codex's approval `never` and `danger-full-access`, gets a warning. AFK writes it because you asked. It never blocks you.
+
+Change settings while the CLI is idle. Some CLIs, Claude Code among them, rewrite their own files while they run, and a change made meanwhile can be lost. When that happens the file shows as changed outside AFK.
+
+## On the Harnesses tab
+
+`f` on an installed CLI opens its files and settings. `↵` on a file edits it in your editor. On a setting, `↵` steps a switch or a list of values and lets you type anything else. A value that loosens the CLI's permissions asks for a second press. `x` unsets a setting (press it twice), or forgets a noted file. `a` adopts every file, and `esc` goes back to the CLIs.

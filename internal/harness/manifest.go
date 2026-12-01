@@ -55,6 +55,10 @@ type Manifest struct {
 	// Subagents is how the harness lets a sub-agent's model be chosen,
 	// for afk advise.
 	Subagents Subagents `toml:"subagents"`
+	// Files are the harness's own files outside any repository (global
+	// instructions, sub-agent definitions, a persona and its settings
+	// file), which AFK shows and edits where they are.
+	Files Files `toml:"files"`
 	// Install are the vendor's own ways to install the harness, in the
 	// order the vendor's documentation gives them.
 	Install []Install `toml:"install"`
@@ -285,6 +289,59 @@ func (s Subagents) Name(model, canonical string) (string, bool) {
 		}
 	}
 	return n, false
+}
+
+// SettingsFormats are the settings file formats AFK can edit in place.
+var SettingsFormats = []string{"json", "toml"}
+
+// SettingKinds are the kinds of value a declared setting takes.
+var SettingKinds = []string{"string", "bool", "int", "enum"}
+
+// Files are where a harness keeps its own files outside a repository.
+// Paths use the same "~/", "$NAME/..." and "|" rules as Skills.Dir; an
+// empty path means the harness has no such file, or AFK doesn't know it.
+type Files struct {
+	// Instructions is the global instruction file, read in every
+	// project (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md).
+	Instructions string `toml:"instructions"`
+	// Agents is the folder of user-level sub-agent definitions, one
+	// Markdown file each; ProjectAgents is a repository's own folder.
+	Agents        string `toml:"agents"`
+	ProjectAgents string `toml:"project_agents"`
+	// Persona is a file that sets the agent's character (Hermes' SOUL.md).
+	Persona string `toml:"persona"`
+	// Settings is the harness's global settings file, in SettingsFormat.
+	Settings       string `toml:"settings"`
+	SettingsFormat string `toml:"settings_format"`
+	// Setting is the short list of settings AFK understands and can
+	// change. Anything else in the file is shown read-only.
+	Setting []Setting `toml:"setting"`
+	// Checked says what the paths and settings were checked against: a
+	// CLI version, or "docs <date>".
+	Checked string `toml:"checked"`
+}
+
+// Known reports whether the manifest names any file of the harness.
+func (f Files) Known() bool {
+	return f.Instructions != "" || f.Agents != "" || f.Persona != "" || f.Settings != ""
+}
+
+// Setting is one global setting a harness module declares.
+type Setting struct {
+	// Name is AFK's word for it (model, effort, permissions, ...).
+	Name string `toml:"name" json:"name"`
+	// Key is where it sits in the file: a dotted path in JSON
+	// ("permissions.defaultMode"), a top-level key in TOML.
+	Key string `toml:"key" json:"key"`
+	// Kind is string, bool, int or enum.
+	Kind string `toml:"kind" json:"kind"`
+	// Values are an enum's choices.
+	Values []string `toml:"values" json:"values,omitempty"`
+	// Loosens are the values that let the CLI do more without asking;
+	// setting one gets the same warning as afk trust.
+	Loosens []string `toml:"loosens" json:"loosens,omitempty"`
+	// Note says what it does, shown beside it.
+	Note string `toml:"note" json:"note,omitempty"`
 }
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the
@@ -974,6 +1031,9 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: subagents.names maps a model pattern to a name", path)
 		}
 	}
+	if err := m.Files.validate(path); err != nil {
+		return err
+	}
 	switch m.Instructions.Pick {
 	case "", "all", "first":
 	default:
@@ -1089,6 +1149,16 @@ func merge(base, over Manifest) Manifest {
 	}
 	set(&base.Subagents.Note, over.Subagents.Note)
 	set(&base.Subagents.Checked, over.Subagents.Checked)
+	set(&base.Files.Instructions, over.Files.Instructions)
+	set(&base.Files.Agents, over.Files.Agents)
+	set(&base.Files.ProjectAgents, over.Files.ProjectAgents)
+	set(&base.Files.Persona, over.Files.Persona)
+	set(&base.Files.Settings, over.Files.Settings)
+	set(&base.Files.SettingsFormat, over.Files.SettingsFormat)
+	if over.Files.Setting != nil {
+		base.Files.Setting = over.Files.Setting
+	}
+	set(&base.Files.Checked, over.Files.Checked)
 	set(&base.Instructions.Pick, over.Instructions.Pick)
 	set(&base.Instructions.Include, over.Instructions.Include)
 	set(&base.Instructions.Writes, over.Instructions.Writes)
@@ -1241,4 +1311,58 @@ func (e Env) expandPath(spec string) string {
 		}
 	}
 	return ""
+}
+
+// validate checks a Files section: known formats and kinds, settings
+// that name a key, and a TOML key that is top-level (AFK edits only
+// those in place).
+func (f Files) validate(path string) error {
+	if f.SettingsFormat != "" && !slices.Contains(SettingsFormats, f.SettingsFormat) {
+		return fmt.Errorf("%s: files.settings_format must be one of %s", path, strings.Join(SettingsFormats, ", "))
+	}
+	if len(f.Setting) > 0 && (f.Settings == "" || f.SettingsFormat == "") {
+		return fmt.Errorf("%s: files.setting needs files.settings and files.settings_format", path)
+	}
+	if pa := f.ProjectAgents; pa != "" {
+		c := filepath.ToSlash(filepath.Clean(pa))
+		if filepath.IsAbs(pa) || strings.HasPrefix(pa, "~") || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+			return fmt.Errorf("%s: files.project_agents takes a folder inside the repository", path)
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range f.Setting {
+		if s.Name == "" || s.Key == "" {
+			return fmt.Errorf("%s: each files.setting needs a name and a key", path)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("%s: files.setting %s is declared twice", path, s.Name)
+		}
+		seen[s.Name] = true
+		if !slices.Contains(SettingKinds, s.Kind) {
+			return fmt.Errorf("%s: files.setting %s: kind must be one of %s", path, s.Name, strings.Join(SettingKinds, ", "))
+		}
+		if s.Kind == "enum" && len(s.Values) == 0 {
+			return fmt.Errorf("%s: files.setting %s is an enum with no values", path, s.Name)
+		}
+		for _, p := range strings.Split(s.Key, ".") {
+			if p == "" {
+				return fmt.Errorf("%s: files.setting %s: key %q has an empty part", path, s.Name, s.Key)
+			}
+		}
+		if f.SettingsFormat == "toml" && strings.Contains(s.Key, ".") {
+			return fmt.Errorf("%s: files.setting %s: AFK edits only top-level keys in a TOML file", path, s.Name)
+		}
+	}
+	return nil
+}
+
+// FilesIn is the harness's files on this machine, with each path
+// resolved ("" where the harness has none or it doesn't apply here).
+func (m Manifest) FilesIn(e Env) Files {
+	f := m.Files
+	f.Instructions = e.expandPath(f.Instructions)
+	f.Agents = e.expandPath(f.Agents)
+	f.Persona = e.expandPath(f.Persona)
+	f.Settings = e.expandPath(f.Settings)
+	return f
 }

@@ -36,3 +36,9 @@ method = "brew"
 os = ["darwin", "linux"]
 package = "qwen-code"
 checked = "docs 2026-11-29"
+
+# Qwen Code's global context file, from its documentation. Not yet
+# checked on an install.
+[files]
+instructions = "~/.qwen/QWEN.md"
+checked = "docs 2026-12-01"

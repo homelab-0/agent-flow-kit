@@ -1,0 +1,540 @@
+package harnessfiles
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	toml "github.com/pelletier/go-toml/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+// readSettings reads the declared settings and the names of the other
+// top-level keys. A missing file has every setting unset.
+func readSettings(f harness.Files) ([]Value, []string, error) {
+	vals := make([]Value, 0, len(f.Setting))
+	for _, s := range f.Setting {
+		vals = append(vals, Value{Setting: s})
+	}
+	other := []string{}
+	b, err := os.ReadFile(f.Settings)
+	if errors.Is(err, os.ErrNotExist) {
+		return vals, other, nil
+	}
+	if err != nil {
+		return vals, other, err
+	}
+	doc, err := decode(f.SettingsFormat, b)
+	if err != nil {
+		return vals, other, fmt.Errorf("%s: %w", f.Settings, err)
+	}
+	declared := map[string]bool{}
+	for i, s := range f.Setting {
+		declared[s.Key] = true
+		if v, ok := lookup(doc, strings.Split(s.Key, ".")); ok {
+			vals[i].Value, vals[i].Set = show(v), true
+		}
+	}
+	for k := range doc {
+		if !declared[k] {
+			other = append(other, k)
+		}
+	}
+	sort.Strings(other)
+	return vals, other, nil
+}
+
+// decode reads a settings file into plain maps. An empty file is an
+// empty document.
+func decode(format string, b []byte) (map[string]any, error) {
+	doc := map[string]any{}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return doc, nil
+	}
+	var err error
+	switch format {
+	case "json":
+		err = json.Unmarshal(b, &doc)
+	case "toml":
+		err = toml.Unmarshal(b, &doc)
+	default:
+		err = fmt.Errorf("unknown settings format %q", format)
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	return doc, err
+}
+
+// Valid says a settings file's text parses in its format.
+func Valid(format string, b []byte) error {
+	if format == "json" && len(bytes.TrimSpace(b)) > 0 {
+		if _, err := members(b); err != nil {
+			return err
+		}
+	}
+	_, err := decode(format, b)
+	return err
+}
+
+func lookup(doc map[string]any, path []string) (any, bool) {
+	var cur any = doc
+	for _, p := range path {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if cur, ok = m[p]; !ok {
+			return nil, false
+		}
+	}
+	return cur, true
+}
+
+// show is a value as a person reads it: a string as itself, anything
+// else as JSON.
+func show(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprint(v)
+	}
+	return string(b)
+}
+
+// Setting is the declared setting of a CLI by name.
+func Setting(t Target, name string) (harness.Setting, error) {
+	for _, s := range t.Files.Setting {
+		if s.Name == name {
+			return s, nil
+		}
+	}
+	var names []string
+	for _, s := range t.Files.Setting {
+		names = append(names, s.Name)
+	}
+	if len(names) == 0 {
+		return harness.Setting{}, fmt.Errorf("%s's module declares no settings AFK can change; edit them in %s", t.Harness, t.Harness)
+	}
+	return harness.Setting{}, fmt.Errorf("%s has no setting %q AFK can change (it knows %s); edit others in %s", t.Harness, name, strings.Join(names, ", "), t.Harness)
+}
+
+// Parse turns what someone typed into the setting's value.
+func Parse(s harness.Setting, in string) (any, error) {
+	switch s.Kind {
+	case "bool":
+		switch strings.ToLower(in) {
+		case "true", "on", "yes":
+			return true, nil
+		case "false", "off", "no":
+			return false, nil
+		}
+		return nil, fmt.Errorf("%s takes true or false", s.Name)
+	case "int":
+		n, err := strconv.Atoi(in)
+		if err != nil {
+			return nil, fmt.Errorf("%s takes a whole number", s.Name)
+		}
+		return n, nil
+	case "enum":
+		if !slices.Contains(s.Values, in) {
+			return nil, fmt.Errorf("%s takes %s", s.Name, strings.Join(s.Values, ", "))
+		}
+		return in, nil
+	}
+	if strings.ContainsFunc(in, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return nil, fmt.Errorf("%s can't hold control characters", s.Name)
+	}
+	if strings.TrimSpace(in) == "" {
+		return nil, fmt.Errorf("%s needs a value (use unset to remove it)", s.Name)
+	}
+	return in, nil
+}
+
+// Loosens says the value lets the CLI do more without asking.
+func Loosens(s harness.Setting, value string) bool { return slices.Contains(s.Loosens, value) }
+
+// Change is one setting written.
+type Change struct {
+	Harness string `json:"harness"`
+	Setting string `json:"setting"`
+	File    string `json:"file"`
+	Before  string `json:"before"`
+	After   string `json:"after"`
+	WasSet  bool   `json:"was_set"`
+	Unset   bool   `json:"unset"`
+	// Backup is the folder holding the file as it was ("" for a new file).
+	Backup string `json:"backup,omitempty"`
+}
+
+// Set writes one declared setting into the CLI's settings file where it
+// is (unset removes it). The rest of the file is kept: a JSON file keeps
+// its other keys in their order, a TOML file changes only that key's
+// line. The file is read back, and put back as it was if the setting or
+// anything else didn't come out as expected.
+func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
+	s, err := Setting(t, name)
+	if err != nil {
+		return nil, err
+	}
+	var val any
+	if !unset {
+		if val, err = Parse(s, in); err != nil {
+			return nil, err
+		}
+	}
+	l, err := e.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer l.Release()
+	st, err := e.load()
+	if err != nil {
+		return nil, err
+	}
+	file := t.Files.Settings
+	path := realPath(file)
+	before, err := os.ReadFile(path)
+	existed := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	old, err := decode(t.Files.SettingsFormat, before)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w; fix it in %s first", file, err, t.Harness)
+	}
+	ch := &Change{Harness: t.Harness, Setting: name, File: file, Unset: unset}
+	if v, ok := lookup(old, strings.Split(s.Key, ".")); ok {
+		ch.Before, ch.WasSet = show(v), true
+	}
+	if !unset {
+		ch.After = show(val)
+	}
+	if unset && !ch.WasSet {
+		return ch, nil
+	}
+	var out []byte
+	switch t.Files.SettingsFormat {
+	case "json":
+		out, err = setJSON(before, strings.Split(s.Key, "."), val, unset)
+	case "toml":
+		out, err = setTOML(before, s.Key, val, unset)
+	default:
+		err = fmt.Errorf("unknown settings format %q", t.Files.SettingsFormat)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	// What the CLI will read must be the old document with only this
+	// setting changed.
+	want, _ := decode(t.Files.SettingsFormat, before)
+	put(want, strings.Split(s.Key, "."), val, unset)
+	got, err := decode(t.Files.SettingsFormat, out)
+	if err != nil || !sameDoc(want, got) {
+		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
+	}
+	if existed {
+		dir := e.newBackup()
+		bp := filepath.Join(dir, t.Harness, filepath.Base(path))
+		if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(bp, before, 0o600); err != nil {
+			return nil, err
+		}
+		ch.Backup = dir
+	}
+	if err := statefile.WriteFile(path, out); err != nil {
+		return nil, err
+	}
+	putBack := func(cause error) (*Change, error) {
+		var err error
+		if existed {
+			err = statefile.WriteFile(path, before)
+		} else {
+			err = os.Remove(path)
+		}
+		if err != nil {
+			cause = fmt.Errorf("%w; putting %s back also failed: %v (the backup is in %s)", cause, file, err, ch.Backup)
+		}
+		return nil, cause
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		return putBack(err)
+	}
+	if back, err := decode(t.Files.SettingsFormat, after); err != nil || !sameDoc(want, back) {
+		return putBack(fmt.Errorf("%s didn't read back as written", file))
+	}
+	st.Managed[file] = managed{Hash: hash(after), At: e.now().UTC().Format(time.RFC3339)}
+	if err := e.save(st); err != nil {
+		return putBack(err)
+	}
+	e.pruneBackups(20)
+	return ch, nil
+}
+
+// put sets or removes a dotted path in plain maps, making the maps on
+// the way.
+func put(doc map[string]any, path []string, val any, unset bool) {
+	m := doc
+	for _, p := range path[:len(path)-1] {
+		next, ok := m[p].(map[string]any)
+		if !ok {
+			if unset {
+				return
+			}
+			next = map[string]any{}
+			m[p] = next
+		}
+		m = next
+	}
+	if unset {
+		delete(m, path[len(path)-1])
+		return
+	}
+	m[path[len(path)-1]] = val
+}
+
+// sameDoc compares two decoded documents, with numbers compared by value
+// (JSON gives float64, TOML int64).
+func sameDoc(a, b map[string]any) bool { return reflect.DeepEqual(norm(a), norm(b)) }
+
+func norm(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, v := range x {
+			out[k] = norm(v)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, v := range x {
+			out[i] = norm(v)
+		}
+		return out
+	case int:
+		return float64(x)
+	case int64:
+		return float64(x)
+	case float32:
+		return float64(x)
+	}
+	return v
+}
+
+// --- JSON: keep every other key and its order -----------------------------
+
+type member struct {
+	key string
+	val json.RawMessage
+}
+
+// members reads a JSON object's keys in order, each value as written.
+func members(b []byte) ([]member, error) {
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != '{' {
+		return nil, errors.New("not a JSON object")
+	}
+	var out []member
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		k, _ := tok.(string)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		out = append(out, member{k, raw})
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, errors.New("text after the JSON object")
+	}
+	return out, nil
+}
+
+func encodeMembers(ms []member) []byte {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, m := range ms {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(m.key)
+		b.Write(k)
+		b.WriteByte(':')
+		b.Write(m.val)
+	}
+	b.WriteByte('}')
+	return b.Bytes()
+}
+
+// setObj sets or removes a dotted path inside a JSON object's text.
+func setObj(b []byte, path []string, val []byte, unset bool) ([]byte, error) {
+	ms, err := members(b)
+	if err != nil {
+		return nil, err
+	}
+	at := -1
+	for i, m := range ms {
+		if m.key == path[0] {
+			at = i
+		}
+	}
+	if len(path) == 1 {
+		switch {
+		case unset && at >= 0:
+			ms = append(ms[:at], ms[at+1:]...)
+		case unset:
+		case at >= 0:
+			ms[at].val = val
+		default:
+			ms = append(ms, member{path[0], val})
+		}
+		return encodeMembers(ms), nil
+	}
+	child := []byte("{}")
+	if at >= 0 {
+		child = ms[at].val
+		if t := bytes.TrimSpace(child); len(t) == 0 || t[0] != '{' {
+			if unset {
+				return encodeMembers(ms), nil
+			}
+			return nil, fmt.Errorf("%s isn't an object, so AFK won't replace it", path[0])
+		}
+	} else if unset {
+		return encodeMembers(ms), nil
+	}
+	nc, err := setObj(child, path[1:], val, unset)
+	if err != nil {
+		return nil, err
+	}
+	if at >= 0 {
+		ms[at].val = nc
+	} else {
+		ms = append(ms, member{path[0], nc})
+	}
+	return encodeMembers(ms), nil
+}
+
+func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
+	var vb []byte
+	if !unset {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(val); err != nil {
+			return nil, err
+		}
+		vb = bytes.TrimSpace(buf.Bytes())
+	}
+	out, err := setObj(b, path, vb, unset)
+	if err != nil {
+		return nil, err
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, out, "", "  "); err != nil {
+		return nil, err
+	}
+	pretty.WriteByte('\n')
+	return pretty.Bytes(), nil
+}
+
+// --- TOML: change only the key's own line ---------------------------------
+
+var reTable = regexp.MustCompile(`^\s*\[\[?\s*[A-Za-z0-9_."' -]+\s*\]\]?\s*(#.*)?$`)
+
+// setTOML sets, adds or removes one top-level key of a TOML file by its
+// line, so comments and the rest of the file stay as they are. Set
+// checks the result parses to the same document with only that key
+// changed, which refuses a key whose value spans lines.
+func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
+	text := string(b)
+	ls := strings.SplitAfter(text, "\n")
+	if len(ls) > 0 && ls[len(ls)-1] == "" {
+		ls = ls[:len(ls)-1]
+	}
+	end := len(ls)
+	for i, l := range ls {
+		if reTable.MatchString(strings.TrimRight(l, "\r\n")) {
+			end = i
+			break
+		}
+	}
+	reKey := regexp.MustCompile(`^\s*("` + regexp.QuoteMeta(key) + `"|'` + regexp.QuoteMeta(key) + `'|` + regexp.QuoteMeta(key) + `)\s*=`)
+	at := -1
+	for i := 0; i < end; i++ {
+		if reKey.MatchString(ls[i]) {
+			at = i
+		}
+	}
+	line := ""
+	if !unset {
+		v, err := tomlValue(val)
+		if err != nil {
+			return nil, err
+		}
+		line = key + " = " + v + "\n"
+	}
+	switch {
+	case unset && at >= 0:
+		ls = append(ls[:at], ls[at+1:]...)
+	case unset:
+	case at >= 0:
+		ls[at] = line
+	default:
+		// After the last top-level line that isn't blank or a comment,
+		// so it stays out of a table's leading comment.
+		ins := 0
+		for i := 0; i < end; i++ {
+			t := strings.TrimSpace(ls[i])
+			if t != "" && !strings.HasPrefix(t, "#") {
+				ins = i + 1
+			}
+		}
+		if ins > 0 && !strings.HasSuffix(ls[ins-1], "\n") {
+			ls[ins-1] += "\n"
+		}
+		ls = append(ls[:ins], append([]string{line}, ls[ins:]...)...)
+	}
+	return []byte(strings.Join(ls, "")), nil
+}
+
+func tomlValue(v any) (string, error) {
+	switch x := v.(type) {
+	case string:
+		return strconv.Quote(x), nil
+	case bool:
+		return strconv.FormatBool(x), nil
+	case int:
+		return strconv.Itoa(x), nil
+	}
+	return "", fmt.Errorf("AFK can't write a %T into TOML", v)
+}

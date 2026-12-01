@@ -20,6 +20,7 @@ import (
 
 const harnessHelp = `Usage: afk harness [list] [--all] [--json]
        afk harness doctor|login|add|update|remove ...
+       afk harness files|settings ...   each CLI's own files and settings, in place
 
 Shows the agent CLIs AFK found on this machine: version, how each was
 installed, the command that updates it, and whether it looks signed in.
@@ -50,6 +51,10 @@ func harnessCmd(argv []string, stdout, stderr io.Writer) int {
 			return harnessOp(hostOps(), argv[0], argv[1:], stdout, stderr)
 		case "scan":
 			return scanCmd(argv[1:], stdout, stderr)
+		case "files":
+			return harnessFilesCmd(argv[1:], stdout, stderr)
+		case "settings":
+			return harnessSettingsCmd(argv[1:], stdout, stderr)
 		}
 	}
 	asJSON, all := false, false

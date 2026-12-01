@@ -1,0 +1,301 @@
+package harnessfiles
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+)
+
+func testEnv(t *testing.T) Env {
+	t.Helper()
+	return Env{State: filepath.Join(t.TempDir(), "state", "files.json"), Now: func() time.Time { return time.Date(2026, 12, 1, 6, 0, 0, 0, time.UTC) }}
+}
+
+func write(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func claudeTarget(dir string) Target {
+	return Target{Harness: "claude", Display: "Claude Code", Files: harness.Files{
+		Instructions: filepath.Join(dir, "CLAUDE.md"),
+		Agents:       filepath.Join(dir, "agents"),
+		Settings:     filepath.Join(dir, "settings.json"), SettingsFormat: "json",
+		Setting: []harness.Setting{
+			{Name: "model", Key: "model", Kind: "string"},
+			{Name: "permissions", Key: "permissions.defaultMode", Kind: "string", Loosens: []string{"bypassPermissions"}},
+			{Name: "updates", Key: "autoUpdatesChannel", Kind: "enum", Values: []string{"stable", "latest"}},
+			{Name: "history-days", Key: "cleanupPeriodDays", Kind: "int"},
+		},
+	}}
+}
+
+func codexTarget(dir string) Target {
+	return Target{Harness: "codex", Files: harness.Files{
+		Settings: filepath.Join(dir, "config.toml"), SettingsFormat: "toml",
+		Setting: []harness.Setting{
+			{Name: "model", Key: "model", Kind: "string"},
+			{Name: "approvals", Key: "approval_policy", Kind: "enum", Values: []string{"untrusted", "on-failure", "on-request", "never"}, Loosens: []string{"never"}},
+		},
+	}}
+}
+
+func TestScanShowsFilesAgentsAndSettingsWithoutValuesOfOtherKeys(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	write(t, tg.Files.Instructions, "# Me\nbe terse\n")
+	write(t, filepath.Join(tg.Files.Agents, "reviewer.md"), "---\nname: reviewer\ndescription: \"reviews diffs\"\nmodel: sonnet\ntools:\n  - Read\n---\n\nReview it.\n")
+	write(t, filepath.Join(tg.Files.Agents, "notes.txt"), "not an agent")
+	write(t, tg.Files.Settings, `{"model":"opus","env":{"ANTHROPIC_API_KEY":"sk-secret"},"permissions":{"allow":["Bash(ls)"],"defaultMode":"plan"}}`)
+	r, err := testEnv(t).Scan([]Target{tg}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := r.Harnesses[0]
+	if len(h.Items) != 3 {
+		t.Fatalf("items: %+v", h.Items)
+	}
+	in, ag := h.Items[0], h.Items[1]
+	if in.Kind != KindInstructions || !in.Exists || in.Lines != 2 || in.Bytes != 14 {
+		t.Errorf("instructions: %+v", in)
+	}
+	if ag.Kind != KindAgent || ag.Name != "reviewer" || ag.Model != "sonnet" || ag.Description != "reviews diffs" {
+		t.Errorf("agent: %+v", ag)
+	}
+	got := map[string]Value{}
+	for _, v := range h.Settings {
+		got[v.Name] = v
+	}
+	if got["model"].Value != "opus" || got["permissions"].Value != "plan" || got["updates"].Set {
+		t.Errorf("settings: %+v", h.Settings)
+	}
+	if strings.Join(h.Other, ",") != "env,permissions" {
+		t.Errorf("other: %v", h.Other)
+	}
+	if b, _ := jsonOf(r); strings.Contains(b, "sk-secret") {
+		t.Error("a value of an undeclared key reached the report")
+	}
+}
+
+func TestSetJSONKeepsOtherKeysAndOrder(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	write(t, tg.Files.Settings, "{\n  \"env\": {\"A\": \"1\"},\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n")
+	e := testEnv(t)
+	ch, err := e.Set(tg, "model", "sonnet", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Before != "opus" || ch.After != "sonnet" || ch.Backup == "" {
+		t.Errorf("change: %+v", ch)
+	}
+	if _, err := e.Set(tg, "permissions", "acceptEdits", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Set(tg, "history-days", "30", false); err != nil {
+		t.Fatal(err)
+	}
+	got := read(t, tg.Files.Settings)
+	want := "{\n  \"env\": {\n    \"A\": \"1\"\n  },\n  \"model\": \"sonnet\",\n  \"hooks\": {},\n  \"permissions\": {\n    \"defaultMode\": \"acceptEdits\"\n  },\n  \"cleanupPeriodDays\": 30\n}\n"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if _, err := e.Set(tg, "permissions", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, tg.Files.Settings), "defaultMode") {
+		t.Error("unset left the key")
+	}
+	// The backup holds the file as it was.
+	b, err := os.ReadFile(filepath.Join(ch.Backup, "claude", "settings.json"))
+	if err != nil || !strings.Contains(string(b), `"opus"`) {
+		t.Errorf("backup: %q %v", b, err)
+	}
+}
+
+func TestSetChecksTheValue(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	e := testEnv(t)
+	for _, c := range [][2]string{{"updates", "nightly"}, {"history-days", "soon"}, {"nope", "x"}, {"model", "a\nb"}, {"model", " "}} {
+		if _, err := e.Set(tg, c[0], c[1], false); err == nil {
+			t.Errorf("%v was taken", c)
+		}
+	}
+	if _, err := os.Stat(tg.Files.Settings); err == nil {
+		t.Error("a refused value made the file")
+	}
+}
+
+func TestSetNewJSONFile(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	if _, err := testEnv(t).Set(tg, "updates", "stable", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, tg.Files.Settings); got != "{\n  \"autoUpdatesChannel\": \"stable\"\n}\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSetRefusesToReplaceANonObject(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Settings, `{"permissions":"all"}`)
+	if _, err := testEnv(t).Set(tg, "permissions", "plan", false); err == nil {
+		t.Error("replaced a string with an object")
+	}
+	if read(t, tg.Files.Settings) != `{"permissions":"all"}` {
+		t.Error("the file changed")
+	}
+}
+
+func TestSetRefusesABrokenFile(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Settings, `{"model": `)
+	if _, err := testEnv(t).Set(tg, "model", "opus", false); err == nil {
+		t.Error("wrote into a broken file")
+	}
+}
+
+func TestSetTOMLChangesOnlyTheLine(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	orig := "# my codex\nmodel = \"gpt-5\"  # pinned\n\n# servers below\n[mcp_servers.x]\ncommand = \"x\"\nmodel = \"not top level\"\n"
+	write(t, tg.Files.Settings, orig)
+	e := testEnv(t)
+	if _, err := e.Set(tg, "model", "gpt-5.5", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Set(tg, "approvals", "on-request", false); err != nil {
+		t.Fatal(err)
+	}
+	want := "# my codex\nmodel = \"gpt-5.5\"\napproval_policy = \"on-request\"\n\n# servers below\n[mcp_servers.x]\ncommand = \"x\"\nmodel = \"not top level\"\n"
+	if got := read(t, tg.Files.Settings); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if _, err := e.Set(tg, "model", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, tg.Files.Settings); strings.Contains(got, "gpt-5.5") || !strings.Contains(got, "not top level") {
+		t.Errorf("unset: %s", got)
+	}
+}
+
+func TestSetTOMLIntoAFileWithOnlyTables(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	write(t, tg.Files.Settings, "[profiles.fast]\nmodel = \"x\"\n")
+	if _, err := testEnv(t).Set(tg, "model", "gpt-5", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, tg.Files.Settings); got != "model = \"gpt-5\"\n[profiles.fast]\nmodel = \"x\"\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSetTOMLRefusesAMultiLineValue(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	orig := "model = \"\"\"\nlong\n\"\"\"\n"
+	write(t, tg.Files.Settings, orig)
+	if _, err := testEnv(t).Set(tg, "model", "gpt-5", false); err == nil {
+		t.Error("edited a value that spans lines")
+	}
+	if read(t, tg.Files.Settings) != orig {
+		t.Error("the file changed")
+	}
+}
+
+func TestChangedOutsideAFK(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	write(t, tg.Files.Instructions, "one\n")
+	e := testEnv(t)
+	if err := e.Record(tg.Files.Instructions); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := e.Scan([]Target{tg}, nil)
+	if it := r.Harnesses[0].Items[0]; !it.Managed || it.Changed {
+		t.Errorf("after record: %+v", it)
+	}
+	write(t, tg.Files.Instructions, "two\n")
+	r, _ = e.Scan([]Target{tg}, nil)
+	if it := r.Harnesses[0].Items[0]; !it.Changed {
+		t.Errorf("after an outside edit: %+v", it)
+	}
+	if err := e.Forget(tg.Files.Instructions); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = e.Scan([]Target{tg}, nil)
+	if it := r.Harnesses[0].Items[0]; it.Managed {
+		t.Errorf("after forget: %+v", it)
+	}
+}
+
+func TestPathRefusesAgentNamesOutsideTheFolder(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	for _, n := range []string{"../x", "a/b", "", ".hidden", "x..y"} {
+		if _, err := Path(tg, KindAgent, n); err == nil {
+			t.Errorf("%q was taken", n)
+		}
+	}
+	if p, err := Path(tg, KindAgent, "reviewer"); err != nil || filepath.Base(p) != "reviewer.md" {
+		t.Errorf("%q %v", p, err)
+	}
+	if _, err := Path(codexTarget(t.TempDir()), KindAgent, "x"); err == nil {
+		t.Error("codex has no agents folder")
+	}
+}
+
+func TestBackupKeepsTheFile(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Instructions, "keep me\n")
+	dir, err := testEnv(t).Backup("claude", tg.Files.Instructions)
+	if err != nil || dir == "" {
+		t.Fatal(dir, err)
+	}
+	if read(t, filepath.Join(dir, "claude", "CLAUDE.md")) != "keep me\n" {
+		t.Error("backup differs")
+	}
+	if dir, err := testEnv(t).Backup("claude", filepath.Join(t.TempDir(), "none.md")); err != nil || dir != "" {
+		t.Errorf("missing file: %q %v", dir, err)
+	}
+}
+
+func TestSetFollowsASymlinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	real := filepath.Join(dir, "dotfiles", "settings.json")
+	write(t, real, `{"model":"opus"}`)
+	if err := os.Symlink(real, tg.Files.Settings); err != nil {
+		t.Skip(err)
+	}
+	if _, err := testEnv(t).Set(tg, "model", "haiku", false); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(tg.Files.Settings); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced")
+	}
+	if !strings.Contains(read(t, real), "haiku") {
+		t.Error("the real file didn't change")
+	}
+}
+
+func jsonOf(v any) (string, error) {
+	b, err := json.Marshal(v)
+	return string(b), err
+}

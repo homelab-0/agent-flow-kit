@@ -8,6 +8,7 @@ afk --launch-plan --route <json>   print the launch plan for a route
 afk harness [list] [--all] [--json]   the agent CLIs found on this machine
 afk harness doctor|login|add|update|remove <name>   check, sign in, install
 afk harness scan [--json]          ask every installed CLI again for its plan, models and usage
+afk harness files|settings ...     each CLI's own instruction file, sub-agents and settings, in place
 afk harness update --all            update every installed CLI with something newer
 afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
@@ -78,6 +79,8 @@ Options that take a value also accept `--option=value`.
 |---|---|
 | `--all`, `-a` | also list supported CLIs that are not installed |
 | `--json` | machine-readable output, schema `afk-harnesses/3` |
+
+`afk harness files` and `afk harness settings` show and change each CLI's global instruction file, sub-agent definitions and declared settings where the CLI keeps them; see [a CLI's own files and settings](../guides/harness-files.md). `files --json` prints [`afk-harness-files/1`](json.md#harness-files-afk-harness-files1); `settings <cli> --json` prints that CLI's entry of it, and `settings <cli> <setting> <value> --json` the change (`harness`, `setting`, `file`, `before`, `after`, `was_set`, `unset`, `backup`).
 
 `afk harness doctor`, `login`, `add`, `update` and `remove` are described in [agent CLIs](../guides/harnesses.md#installing-and-updating-clis-from-afk). Their options: `--json`, `-y`/`--yes` (don't ask), `--dry-run` (show, run nothing), `--method <script|npm|brew|winget>` and `--version <v>` (`add`), `--method script` (`update`, with `-y`, for a CLI whose update is its vendor's install script), `--device` (`login`). With `--json`, an `add` plan carries `method`, `other_methods` (the other ways this machine could use), for a vendor's script `script` (`url`, `final_url` when the download was redirected, `path`, `bytes`, `sha256`), and `missing` when the install finished and AFK can't find the CLI.
 

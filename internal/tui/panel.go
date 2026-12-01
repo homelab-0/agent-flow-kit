@@ -93,6 +93,11 @@ type PanelSource interface {
 	// APIDo runs a key or server action in place (add, rotate, revoke,
 	// rm, set, serve-start, serve-stop) and returns what it said.
 	APIDo(ctx context.Context, op string, args ...string) (*APIResult, error)
+	// HarnessFiles is one CLI's own files and declared settings.
+	HarnessFiles(ctx context.Context, harness string) (*FilesView, error)
+	// HarnessFilesDo changes one in place (set, unset, adopt, forget;
+	// the CLI first) and returns what to tell the user.
+	HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error)
 	// Command is the argv that runs an afk subcommand (an update, a
 	// login, a sync) in the terminal, for the tabs' action keys.
 	Command(args ...string) []string
@@ -326,6 +331,8 @@ type Panel struct {
 	typing   bool       // the filter is being typed
 	tools    *toolsView // a server's tools, open over the MCP tab
 	toolsGen int        // the latest tools listing
+	files    *filesView // a CLI's own files, open over the Harnesses tab
+	filesGen int        // the latest files listing
 	// A setting's value being typed on the Config tab.
 	cfgKey, cfgText, cfgHint string
 	cfgRemove                string // the section x was pressed on once
@@ -476,6 +483,32 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			p.tools = &toolsView{server: msg.server, tools: msg.tools}
 		}
 		return p.load(TabMCP) // the test updated its tool count and status
+	case filesMsg:
+		if msg.panel != p.id || msg.gen != p.filesGen {
+			return nil
+		}
+		if msg.err != nil {
+			p.notice = msg.err.Error()
+			return nil
+		}
+		p.notice = ""
+		if p.files != nil && p.files.v.Harness == msg.v.Harness {
+			p.files.v = msg.v
+			p.files.sel = min(p.files.sel, max(p.files.rows()-1, 0))
+		} else {
+			p.files = &filesView{v: msg.v}
+		}
+	case filesDoneMsg:
+		if msg.panel != p.id {
+			return nil
+		}
+		p.notice = msg.text
+		if msg.err != nil {
+			p.notice = msg.err.Error()
+		}
+		if p.files != nil {
+			return p.filesLoad(msg.harness)
+		}
 	case mcpDoneMsg:
 		p.notice = msg.text
 		if msg.err != nil {
@@ -531,6 +564,9 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			if msg.cmd != "" {
 				p.notice = msg.cmd + " failed (" + p.notice + ")"
 			}
+		}
+		if p.files != nil && p.tab == TabHarnesses {
+			return tea.Batch(p.filesLoad(p.files.v.Harness), p.load(p.tab))
 		}
 		// A palette command can install or remove a CLI from any tab,
 		// so the Harnesses tab is read again too.
@@ -601,6 +637,18 @@ func (p *Panel) key(k string) tea.Cmd {
 			p.tools = nil // the tab keys still change tabs
 		default:
 			return p.toolsKey(k)
+		}
+	}
+	if p.files != nil && p.tab == TabHarnesses {
+		switch k {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "tab", "shift+tab":
+			if p.files.typing == "" {
+				p.files = nil // the tab keys still change tabs
+				break
+			}
+			return p.filesKey(k)
+		default:
+			return p.filesKey(k)
 		}
 	}
 	if p.api.edit != "" && p.tab == TabAPI {
@@ -698,6 +746,13 @@ func (p *Panel) key(k string) tea.Cmd {
 		switch k {
 		case "D":
 			return p.run("harness", "scan")
+		case "f":
+			if !h.Installed {
+				p.notice = h.Name + " isn't installed"
+				return nil
+			}
+			p.notice = "Reading " + h.Name + "'s files…"
+			return p.filesLoad(h.Name)
 		case "A":
 			return p.configSave("discovery.auto", map[bool]string{true: "off", false: "on"}[p.data.harn.AutoDiscover])
 		case "i":
@@ -935,7 +990,11 @@ func (p *Panel) Lines() []line {
 	if body == nil {
 		switch p.tab {
 		case TabHarnesses:
-			body, hint = p.harnessLines(w)
+			if p.files != nil {
+				body, hint = p.filesLines(w)
+			} else {
+				body, hint = p.harnessLines(w)
+			}
 		case TabBench:
 			body, hint = p.benchLines(w)
 		case TabSkills:
@@ -982,8 +1041,8 @@ func (p *Panel) Lines() []line {
 	}
 	// The tab's own keys on the left, the panel's at the right; the
 	// tab's on a second row when both don't fit.
-	filter := filterable(p.tab) && !(p.tab == TabMCP && p.tools != nil)
-	typingValue := p.tab == TabConfig && p.cfgKey != "" || p.ask != nil && p.ask.tab == p.tab || p.pal != nil || p.tab == TabAPI && p.apiModal()
+	filter := filterable(p.tab) && !(p.tab == TabMCP && p.tools != nil) && !(p.tab == TabHarnesses && p.files != nil)
+	typingValue := p.tab == TabConfig && p.cfgKey != "" || p.tab == TabHarnesses && p.files != nil && p.files.typing != "" || p.ask != nil && p.ask.tab == p.tab || p.pal != nil || p.tab == TabAPI && p.apiModal()
 	hints := hintPairs(hint)
 	var right [][2]string
 	if !typingValue {
@@ -1132,7 +1191,7 @@ func logoCaption(t Theme, name string) string {
 func (p *Panel) harnessLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.harn
-	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  ")}
+	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  "), sg(t.Key, "f"), sg(t.Dim, " files · settings  ")}
 	// A CLI that isn't here can be installed, and nothing else; one AFK
 	// has no way to install here isn't offered the key.
 	if n := len(v.Rows); n > 0 && !v.Rows[min(p.sel[TabHarnesses], n-1)].Installed {

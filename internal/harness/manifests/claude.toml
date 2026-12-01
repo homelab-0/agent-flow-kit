@@ -104,6 +104,43 @@ names = { "claude-opus-*" = "opus", "claude-sonnet-*" = "sonnet", "claude-haiku-
 note = "give it as model on the Agent tool call, or as model: in the agent's file"
 checked = "docs 2026-11-30"
 
+# Claude Code's own files outside a repository, from its documentation
+# (code.claude.com/docs/en/memory, /sub-agents, /settings). Not yet
+# checked on an install.
+[files]
+instructions = "$CLAUDE_CONFIG_DIR/CLAUDE.md|~/.claude/CLAUDE.md"
+agents = "$CLAUDE_CONFIG_DIR/agents|~/.claude/agents"
+project_agents = ".claude/agents"
+settings = "$CLAUDE_CONFIG_DIR/settings.json|~/.claude/settings.json"
+settings_format = "json"
+checked = "docs 2026-12-01"
+
+[[files.setting]]
+name = "model"
+key = "model"
+kind = "string"
+note = "the model Claude Code starts on (an alias such as opus, or a full name)"
+
+[[files.setting]]
+name = "permissions"
+key = "permissions.defaultMode"
+kind = "string"
+loosens = ["bypassPermissions"]
+note = "the permission mode it starts in: default, acceptEdits, plan or bypassPermissions"
+
+[[files.setting]]
+name = "updates"
+key = "autoUpdatesChannel"
+kind = "enum"
+values = ["stable", "latest"]
+note = "which release channel it updates itself from"
+
+[[files.setting]]
+name = "history-days"
+key = "cleanupPeriodDays"
+kind = "int"
+note = "how many days of local session transcripts it keeps"
+
 # How Anthropic says to install it, in its order
 # (code.claude.com/docs/en/setup). The script is the one it recommends
 # and the only install that updates itself. Its apt, dnf and apk
