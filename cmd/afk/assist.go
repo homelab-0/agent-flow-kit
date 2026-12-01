@@ -204,12 +204,15 @@ type assistReport struct {
 	// Unreported the answers that came back without their usage.
 	MeteredTokens int `json:"metered_tokens"`
 	Unreported    int `json:"unreported"`
+	// MeterUnreadable is a count file AFK can't read (metered assist
+	// is off until it is fixed or deleted).
+	MeterUnreadable bool `json:"meter_unreadable,omitempty"`
 }
 
 func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 	r := assistReport{Schema: AssistSchema, AllowMetered: d.Settings.AllowMetered, MonthlyTokens: d.Settings.MonthlyTokens}
 	m := assist.ReadMeter(d.State, d.Now())
-	r.MeteredTokens, r.Unreported = m.Tokens, m.Unreported
+	r.MeteredTokens, r.Unreported, r.MeterUnreadable = m.Tokens, m.Unreported, m.Unreadable
 	for _, slot := range []string{assist.Fast, assist.Reasoning} {
 		s := assistSlot{Slot: slot}
 		src, err := assist.SourceFor(d.Settings, slot)
@@ -241,8 +244,11 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	if r.AllowMetered {
 		fmt.Fprintf(stdout, "metered    on, at most %d tokens a month; %d reported this month", r.MonthlyTokens, r.MeteredTokens)
-		if r.Unreported > 0 {
-			fmt.Fprintf(stdout, ", %d answers without their usage (metered assist is stopped for the month)", r.Unreported)
+		switch {
+		case r.MeterUnreadable:
+			fmt.Fprintf(stdout, "; AFK can't read its count in %s, so metered assist is off until that file is fixed or deleted", assist.MeterFile(d.State))
+		case r.Unreported > 0:
+			fmt.Fprintf(stdout, ", %d calls without their usage, or one in progress (metered assist is stopped for the month)", r.Unreported)
 		}
 		fmt.Fprintln(stdout)
 	} else {

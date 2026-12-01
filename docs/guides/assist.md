@@ -42,7 +42,7 @@ A gateway whose `cost` isn't `"free"` (a pay-per-token provider, or a gateway th
 - `assist.allow_metered` is on (the Config tab shows a warning first), and
 - `assist.monthly_tokens` is more than 0. AFK counts the tokens the gateway reports for each answer against it, and starts no new call for the rest of the calendar month once they reach it. The call that crosses it can go over, since AFK only knows its size afterwards.
 
-AFK marks each metered call in the count before it goes out, and the reported usage replaces the mark. If no usage comes back (an answer without it, one AFK can't read, no answer in time, or AFK stopped mid-call), AFK can't keep the cap, so metered assist stops for the rest of the month. A count file AFK can't read or open stops it too, rather than starting again from 0. Two metered calls never run at once, so both can't slip under the cap. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
+AFK marks each metered call in the count before it goes out, and the reported usage replaces the mark. If no usage comes back (an answer without it, one AFK can't read, no answer in time, or AFK stopped mid-call), AFK can't keep the cap, so metered assist stops for the rest of the month. A count file AFK can't read or open stops it too, rather than starting again from 0, until you fix or delete it (`afk assist` says which file). Two metered calls never run at once, so both can't slip under the cap. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
 
 ### A plan
 

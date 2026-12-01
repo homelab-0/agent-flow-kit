@@ -169,7 +169,8 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `slots` | `slot` (`fast` or `reasoning`), `source` (`off`, `local`, `gateway:<name>`, `plan:<cli>`), `model`, `where` (where its text goes), `problem` (why it can't be used as set) |
 | `allow_metered`, `monthly_tokens` | the metered switch and cap |
 | `metered_tokens` | the tokens metered gateways reported for assist this calendar month |
-| `unreported` | metered answers this month that came back without their usage (metered assist then stops for the month) |
+| `unreported` | metered calls this month that came back without their usage, or one in progress (metered assist then stops for the month) |
+| `meter_unreadable` | true when AFK can't read its count file; metered assist is off until that file is fixed or deleted |
 
 ## Assist shorten (`afk-assist-shorten/1`)
 

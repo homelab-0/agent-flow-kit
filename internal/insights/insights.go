@@ -11,6 +11,7 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -436,17 +437,28 @@ func plural(n int, s string) string {
 }
 
 // shellArg is path as one shell argument: as it is when that is safe,
-// else in single quotes.
+// else quoted (double quotes on Windows, single quotes elsewhere).
 func shellArg(path string) string {
-	safe := path != ""
+	return shellArgFor(runtime.GOOS, path)
+}
+
+func shellArgFor(goos, path string) string {
+	extra := "/._+:,@="
+	if goos == "windows" {
+		extra += `\`
+	}
+	safe := path != "" && !strings.HasPrefix(path, "-") && !strings.HasPrefix(path, "~") && !strings.HasPrefix(path, "=")
 	for _, r := range path {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:,@=~", r)) {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '~' || strings.ContainsRune(extra, r)) {
 			safe = false
 			break
 		}
 	}
-	if safe {
+	switch {
+	case safe:
 		return path
+	case goos == "windows":
+		return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
 	}
 	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

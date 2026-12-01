@@ -153,13 +153,16 @@ func TestSummariseSaysUnknownWhereNoTokensWereReported(t *testing.T) {
 }
 
 func TestShellArg(t *testing.T) {
-	for in, want := range map[string]string{
-		"/home/a/AGENTS.md":     "/home/a/AGENTS.md",
-		"/work/My Project/A.md": "'/work/My Project/A.md'",
-		"/work/it's/CLAUDE.md":  `'/work/it'\''s/CLAUDE.md'`,
+	for _, c := range []struct{ goos, in, want string }{
+		{"linux", "/home/a/AGENTS.md", "/home/a/AGENTS.md"},
+		{"linux", "/work/My Project/A.md", "'/work/My Project/A.md'"},
+		{"linux", "/work/it's/CLAUDE.md", `'/work/it'\''s/CLAUDE.md'`},
+		{"linux", "-x/A.md", "'-x/A.md'"},
+		{"windows", `C:\Users\me\AGENTS.md`, `C:\Users\me\AGENTS.md`},
+		{"windows", `C:\My Work\AGENTS.md`, `"C:\My Work\AGENTS.md"`},
 	} {
-		if got := shellArg(in); got != want {
-			t.Errorf("%s: %s", in, got)
+		if got := shellArgFor(c.goos, c.in); got != c.want {
+			t.Errorf("%s %s: %s", c.goos, c.in, got)
 		}
 	}
 }

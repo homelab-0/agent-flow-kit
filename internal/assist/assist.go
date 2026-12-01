@@ -391,6 +391,9 @@ type meterState struct {
 	Month      string `json:"month"`
 	Tokens     int    `json:"tokens"`
 	Unreported int    `json:"unreported,omitempty"`
+	// Unreadable is a count file AFK couldn't open or read: metered
+	// assist stays off until it is fixed or deleted.
+	Unreadable bool `json:"-"`
 }
 
 // MeterFile is where the metered month is kept, in AFK's state.
@@ -431,11 +434,11 @@ func ReadMeter(state string, now time.Time) meterState {
 	case err == nil:
 		if json.Unmarshal(b, &st) != nil {
 			// A count AFK can't read is no reason to start again from 0.
-			return meterState{Month: month, Unreported: 1}
+			return meterState{Month: month, Unreported: 1, Unreadable: true}
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		// Nor is a count file AFK can't open.
-		return meterState{Month: month, Unreported: 1}
+		return meterState{Month: month, Unreported: 1, Unreadable: true}
 	}
 	if st.Month != month {
 		st = meterState{Month: month}
@@ -451,6 +454,8 @@ func (m *meter) allow(a config.AssistSettings, gw string) error {
 		return fmt.Errorf("gateway %s may cost money (its cost isn't \"free\"), and assist.allow_metered is off", gw)
 	case a.MonthlyTokens <= 0:
 		return errors.New("assist.monthly_tokens is 0: set the most a metered gateway may use a month first")
+	case m.st.Unreadable:
+		return fmt.Errorf("AFK can't read its metered count (%s), so it can't keep assist.monthly_tokens; metered assist stays off until that file is fixed or deleted", m.path)
 	case m.st.Unreported > 0:
 		return fmt.Errorf("a metered answer this month came back without its usage, so AFK can't keep assist.monthly_tokens; metered assist stops until %s", nextMonth(m.month))
 	case m.st.Tokens >= a.MonthlyTokens:

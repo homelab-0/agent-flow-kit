@@ -369,7 +369,7 @@ func TestAMeterAFKCantOpenStopsMeteredAssist(t *testing.T) {
 	state := t.TempDir()
 	// A folder where the file goes: reading it fails, but not as missing.
 	os.MkdirAll(MeterFile(state), 0o700)
-	if m := ReadMeter(state, time.Now()); m.Unreported == 0 {
+	if m := ReadMeter(state, time.Now()); m.Unreported == 0 || !m.Unreadable {
 		t.Errorf("%+v", m)
 	}
 }
