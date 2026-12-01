@@ -173,6 +173,7 @@ afk pools [--line|--waybar|check|clear] how much of each plan is left
 afk rules [add|set|remove|test]         rules routing can't break
 afk advise --cli <cli> task             which of that CLI's own models a sub-agent should use
 afk harness files|settings              each CLI's own instructions, sub-agents and settings, in place
+afk harness adopt                       take on the MCP servers, skills and files your CLIs already have
 afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
 afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
@@ -332,7 +333,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
-- [ ] Adopt an existing setup: one review of the skills, MCP servers and files your CLIs already have
+- [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given
 - [x] `afk acp`: AFK as an agent in any editor that speaks the Agent Client Protocol, with its routing, streaming and conversations

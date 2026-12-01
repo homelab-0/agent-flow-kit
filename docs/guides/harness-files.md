@@ -59,6 +59,24 @@ A value that lets the CLI do more without asking you first, such as Claude Code'
 
 Change settings while the CLI is idle. Some CLIs, Claude Code among them, rewrite their own files while they run, and a change made meanwhile can be lost. When that happens the file shows as changed outside AFK.
 
+## Adopting what your CLIs already have
+
+On a machine where Claude Code, Codex and the others ran before AFK, `afk harness adopt` finds what they hold that AFK doesn't manage yet, lists it, and takes it on after one yes:
+
+- MCP servers in a CLI's config that aren't in AFK's `mcp.toml` are added to it, as [`afk mcp import`](mcp.md) does. A header, or an env value written into the CLI's entry, is never copied; the list says what was left behind. A server whose URL holds a user, password or query, or whose command line looks like it holds a secret (a URL with a password, the value after a `--*key*`, `--*token*` or `--*password*` flag, or `NAME=value` with such a name), isn't taken: the list shows it with the secret hidden, and you move the secret into an env variable and add the server by hand.
+- Skills in a CLI's skills folder that aren't among AFK's central skills are copied into `~/.config/afk/skills`. The same skill in several CLIs is one row. Every CLI copy identical to the one taken counts as AFK's from then on. When the copies differ, AFK asks in a terminal which one to keep, or takes `--pick <skill>=<cli>`; with `-y`, or without a terminal, it skips that skill unless picked. A skill folder that is a symlink (linked in from dotfiles), a name AFK doesn't take, or a name the central folder already has is listed with why it can't be taken. A CLI's different copy is left where it is, and [skills sync](skills.md) shows it as a conflict until you decide.
+- Each CLI's global instructions, sub-agents and settings file are noted as they are, as `afk harness files adopt` does. A file AFK noted before that has changed since is marked so in the list, since a yes takes the change as the new state.
+
+Nothing in a CLI's own files changes. `afk mcp sync` and `afk skills sync` hand the adopted servers and skills to your other CLIs when you run them.
+
+```
+afk harness adopt [--dry-run] [--json] [-y] [--only mcp,skills,files] [--pick <skill>=<cli> ...]
+```
+
+`--dry-run` lists and changes nothing. Without a terminal, and with `--json`, it needs `-y`, and `-y` never asks anything. One item failing doesn't stop the rest: what failed is listed, and the command exits 1. `--json` prints [`afk-adopt/1`](../reference/json.md#adopt-afk-adopt1). What isn't adopted, because you skipped it or it couldn't be taken, is listed again the next time. On the Harnesses tab, `o` runs it in the terminal, and the command palette offers it too.
+
+Project instructions are adopted per repository with [`afk instructions adopt`](instructions.md).
+
 ## On the Harnesses tab
 
 `f` on an installed CLI opens its files and settings. `↵` on a file edits it in your editor. On a setting, `↵` steps a switch or a list of values and lets you type anything else. A value that loosens the CLI's permissions, stepped to or typed, asks for a second press. `x` unsets a setting (press it twice), or forgets a noted file. `a` adopts every file, and `esc` goes back to the CLIs.

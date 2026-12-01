@@ -750,6 +750,8 @@ func (p *Panel) key(k string) tea.Cmd {
 		switch k {
 		case "D":
 			return p.run("harness", "scan")
+		case "o":
+			return p.run("harness", "adopt")
 		case "f":
 			if !h.Installed {
 				p.notice = h.Name + " isn't installed"
@@ -1199,7 +1201,7 @@ func logoCaption(t Theme, name string) string {
 func (p *Panel) harnessLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.harn
-	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  "), sg(t.Key, "f"), sg(t.Dim, " files · settings  ")}
+	hint := line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "D"), sg(t.Dim, " discover now  "), sg(t.Key, "u"), sg(t.Dim, " update  "), sg(t.Key, "U"), sg(t.Dim, " update all  "), sg(t.Key, "l"), sg(t.Dim, " sign in  "), sg(t.Key, "d"), sg(t.Dim, " doctor  "), sg(t.Key, "f"), sg(t.Dim, " files  "), sg(t.Key, "o"), sg(t.Dim, " adopt  ")}
 	// A CLI that isn't here can be installed, and nothing else; one AFK
 	// has no way to install here isn't offered the key.
 	if n := len(v.Rows); n > 0 && !v.Rows[min(p.sel[TabHarnesses], n-1)].Installed {

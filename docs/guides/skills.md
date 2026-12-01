@@ -78,3 +78,4 @@ Under the grid, a box shows the selected skill: the description from its `SKILL.
 
 `↑` `↓` pick a skill and `←` `→` pick a CLI. `space` turns the skill on or off for that CLI, `s` syncs everything, and `n` asks, in the tab, for a name and when to use the skill (`pr-triage Use when sorting pull requests.`) and makes it. `e` opens the selected skill's `SKILL.md` in your editor to write its steps. When the selected skill's copy has drifted, the box says where and how many lines differ: `d` shows the diff, `k` keeps that CLI's copy and `c` restores central.
 
+A skill you put into a CLI's own folder before AFK managed your skills can be brought in with [`afk harness adopt`](harness-files.md#adopting-what-your-clis-already-have): it copies the skill into the central folder, and every identical copy counts as AFK's.

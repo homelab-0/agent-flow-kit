@@ -34,7 +34,79 @@ func (f Found) Where() string {
 	if f.Server.Kind == "http" {
 		return f.Server.URL
 	}
-	return strings.TrimSpace(f.Server.Command + " " + strings.Join(f.Server.Args, " "))
+	args := hideArgs(f.Server.Args)
+	return strings.TrimSpace(f.Server.Command + " " + strings.Join(args, " "))
+}
+
+// hideArgs replaces the arguments that look like secrets with <hidden>.
+func hideArgs(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = a
+		prev := ""
+		if i > 0 {
+			prev = args[i-1]
+		}
+		if secretArg(prev, a) {
+			out[i] = "<hidden>"
+		}
+	}
+	return out
+}
+
+// hideURL drops a URL's user, password and query.
+func hideURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		if strings.ContainsAny(s, "@?") {
+			return "<hidden>"
+		}
+		return s
+	}
+	if u.User == nil && u.RawQuery == "" {
+		return s
+	}
+	u.User, u.RawQuery = nil, ""
+	return u.String() + " (user or query hidden)"
+}
+
+// secretWords are the parts of a flag or variable name that say its
+// value is a secret.
+var secretWords = []string{"key", "token", "secret", "password", "passwd", "pwd", "auth", "credential", "bearer"}
+
+func secretName(n string) bool {
+	n = strings.ToLower(n)
+	for _, w := range secretWords {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// secretArg says a command-line argument looks like it holds a secret:
+// a URL with a password or a query, the value of a --*key*/--*token*
+// flag (as the next argument or after =), or NAME=value with a secret
+// name (docker -e). prev is the argument before it.
+func secretArg(prev, a string) bool {
+	if u, err := url.Parse(a); err == nil && u.Scheme != "" && u.Host != "" {
+		if _, ok := u.User.Password(); ok || u.RawQuery != "" {
+			return true
+		}
+	}
+	if strings.HasPrefix(a, "-") {
+		if n, v, ok := strings.Cut(a, "="); ok && v != "" && secretName(n) {
+			return true
+		}
+		return false
+	}
+	if strings.HasPrefix(prev, "-") && !strings.Contains(prev, "=") && secretName(prev) {
+		return true
+	}
+	if n, v, ok := strings.Cut(a, "="); ok && v != "" && !strings.ContainsAny(n, "/ ") && secretName(n) {
+		return true
+	}
+	return false
 }
 
 // Found lists the servers in the CLIs' own MCP configs that AFK could
@@ -86,9 +158,10 @@ func (e Env) Found(targets []Target) ([]Found, error) {
 				}
 				if err != nil {
 					fd.Why = err.Error()
-					fd.Server = Server{Name: n, Kind: c.kind(), URL: c.URL}
+					// What can't be taken is still shown, without a secret it holds.
+					fd.Server = Server{Name: n, Kind: c.kind(), URL: hideURL(c.URL)}
 					if len(c.Command) > 0 {
-						fd.Server.Command, fd.Server.Args = c.Command[0], c.Command[1:]
+						fd.Server.Command, fd.Server.Args = c.Command[0], hideArgs(c.Command[1:])
 					}
 				}
 				hash[n] = canon(fd.Server)
@@ -270,6 +343,11 @@ func fromEntry(format, name string, e map[string]any) (c ServerConfig, left []st
 	}
 	if len(c.Command) == 0 || c.Command[0] == "" {
 		return c, left, errors.New("needs a command or an http url")
+	}
+	for i := 1; i < len(c.Command); i++ {
+		if secretArg(c.Command[i-1], c.Command[i]) {
+			return c, left, fmt.Errorf("argument %d looks like it holds a secret; move it into an env variable and add the server to mcp.toml by hand", i)
+		}
 	}
 	sort.Strings(c.Env)
 	return c, left, nil

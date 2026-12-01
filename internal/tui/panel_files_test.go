@@ -26,7 +26,7 @@ func filesPanel(t *testing.T) (*Panel, *fakePanel, func(string)) {
 
 func TestFilesViewOpensAndShowsFilesAndSettings(t *testing.T) {
 	p, _, run := filesPanel(t)
-	if !strings.Contains(panelText(p), "f files · settings") {
+	if !strings.Contains(panelText(p), "f files") {
 		t.Errorf("the Harnesses tab should offer f:\n%s", panelText(p))
 	}
 	run("f")
@@ -201,5 +201,16 @@ func TestAReloadKeepsTheChangesNotice(t *testing.T) {
 	p.Update(p.filesLoad("claude")())
 	if p.notice != "Adopted 2 files" {
 		t.Errorf("notice after the reload: %q", p.notice)
+	}
+}
+
+func TestHarnessesTabAdoptRunsInTheTerminal(t *testing.T) {
+	p, src, _ := filesPanel(t)
+	if !strings.Contains(panelText(p), "o adopt") {
+		t.Errorf("no hint:\n%s", panelText(p))
+	}
+	p.Update(key("o"))
+	if len(src.cmds) == 0 || strings.Join(src.cmds[len(src.cmds)-1], " ") != "harness adopt" {
+		t.Errorf("cmds: %v", src.cmds)
 	}
 }
