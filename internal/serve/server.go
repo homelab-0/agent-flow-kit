@@ -67,8 +67,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) { s.call(w, r, openAI{}) })
 	mux.HandleFunc("POST /v1/messages", func(w http.ResponseWriter, r *http.Request) { s.call(w, r, anthropic{}) })
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
+	mux.HandleFunc("POST /v1/afk/advise", s.advise)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		apiFor(r).fail(w, Outcome{Status: 404, Kind: KindNotFound, Error: "AFK serves /v1/chat/completions, /v1/messages, /v1/embeddings and /v1/models"})
+		apiFor(r).fail(w, Outcome{Status: 404, Kind: KindNotFound, Error: "AFK serves /v1/chat/completions, /v1/messages, /v1/embeddings, /v1/models and /v1/afk/advise"})
 	})
 	return mux
 }

@@ -25,6 +25,7 @@ import (
 // rig is an afk serve whose CLIs are never run: answer stands in for them.
 type rig struct {
 	t      *testing.T
+	srv    *Server
 	home   string
 	url    string
 	store  *apikey.Store
@@ -106,6 +107,7 @@ func newRig(t *testing.T, planRuns bool) *rig {
 	// No engine is found unless a test puts one there.
 	r.backend.LocalEngines = func(context.Context) ([]router.LocalEngine, error) { return nil, nil }
 	srv := &Server{Keys: r.store, Limiter: &apikey.Limiter{}, Version: "test", Ping: time.Hour, Backend: r.backend}
+	r.srv = srv
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	r.url = ts.URL

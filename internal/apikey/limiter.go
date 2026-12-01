@@ -53,17 +53,11 @@ func (l *Limiter) Acquire(k Key) (release func(), denied *Denied) {
 	return release, denied
 }
 
-func (l *Limiter) acquire(k Key) (release func(), at time.Time, denied *Denied) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	hits := l.trim(k.Name, now)
+// rates checks the key's requests a minute and a day; l.mu is held.
+func (l *Limiter) rates(k Key, hits []time.Time, now time.Time) *Denied {
 	lim := k.Limits
-	if lim.Concurrent > 0 && l.active[k.Name] >= lim.Concurrent {
-		return nil, time.Time{}, &Denied{Limit: "concurrent", Max: lim.Concurrent, RetryAfter: 5 * time.Second}
-	}
 	if lim.PerDay > 0 && len(hits) >= lim.PerDay {
-		return nil, time.Time{}, &Denied{Limit: "per_day", Max: lim.PerDay, RetryAfter: until(hits[len(hits)-lim.PerDay], 24*time.Hour, now)}
+		return &Denied{Limit: "per_day", Max: lim.PerDay, RetryAfter: until(hits[len(hits)-lim.PerDay], 24*time.Hour, now)}
 	}
 	if lim.PerMinute > 0 {
 		cut := now.Add(-time.Minute)
@@ -74,8 +68,40 @@ func (l *Limiter) acquire(k Key) (release func(), at time.Time, denied *Denied) 
 		if n >= lim.PerMinute {
 			// The call that frees a slot is the PerMinute-th newest.
 			free := hits[len(hits)-lim.PerMinute]
-			return nil, time.Time{}, &Denied{Limit: "per_minute", Max: lim.PerMinute, RetryAfter: until(free, time.Minute, now)}
+			return &Denied{Limit: "per_minute", Max: lim.PerMinute, RetryAfter: until(free, time.Minute, now)}
 		}
+	}
+	return nil
+}
+
+// Hit counts one request that starts no run (advice) against the key's
+// requests a minute and a day, without taking one of its runs at once.
+func (l *Limiter) Hit(k Key) *Denied {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	hits := l.trim(k.Name, now)
+	if d := l.rates(k, hits, now); d != nil {
+		return d
+	}
+	if l.hits == nil {
+		l.hits, l.active = map[string][]time.Time{}, map[string]int{}
+	}
+	l.hits[k.Name] = append(hits, now)
+	return nil
+}
+
+func (l *Limiter) acquire(k Key) (release func(), at time.Time, denied *Denied) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	hits := l.trim(k.Name, now)
+	lim := k.Limits
+	if lim.Concurrent > 0 && l.active[k.Name] >= lim.Concurrent {
+		return nil, time.Time{}, &Denied{Limit: "concurrent", Max: lim.Concurrent, RetryAfter: 5 * time.Second}
+	}
+	if d := l.rates(k, hits, now); d != nil {
+		return nil, time.Time{}, d
 	}
 	if l.hits == nil {
 		l.hits, l.active = map[string][]time.Time{}, map[string]int{}
