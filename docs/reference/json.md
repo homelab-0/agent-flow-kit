@@ -9,6 +9,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-harnesses/3` | `afk harness --json` |
 | `afk-harness-scan/1` | `afk harness scan --json` |
 | `afk-harness-files/1` | `afk harness files --json` ([below](#harness-files-afk-harness-files1)) |
+| `afk-adopt/1` | `afk harness adopt --json` ([below](#adopt-afk-adopt1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
 | `afk-benchmark-catalog/3` | the [benchmark catalog](benchmark-catalog.md) |
@@ -134,6 +135,17 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `other` | the names of the settings file's other top-level keys. Never their values |
 | `checked` | what the module's paths were checked against |
 | `problems` | files AFK couldn't read |
+
+## Adopt (`afk-adopt/1`)
+
+`afk harness adopt --json`: what the CLIs have that AFK doesn't manage yet.
+
+| Field | Meaning |
+|---|---|
+| `mcp` | servers, as in `afk-mcp-found/1`: `name`, `in`, `files`, `server`, `why` (why it can't be taken), `left` (what isn't copied), `differs` |
+| `skills` | `name`, `differs`, and `copies`: `harness`, `path`, `hash`, `why` |
+| `files` | the files to note, as the `items` of [harness files](#harness-files-afk-harness-files1) |
+| `done` | after a run without `--dry-run`: the `mcp`, `skills` and `files` adopted, and what was `skipped` with why |
 
 ## Advice (`afk-advice/1`)
 
