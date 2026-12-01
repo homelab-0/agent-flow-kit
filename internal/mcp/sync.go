@@ -411,12 +411,7 @@ func exists(p string) bool {
 }
 
 // realPath follows a symlinked config file (dotfiles), so the link stays.
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
+func realPath(p string) string { return statefile.RealPath(p) }
 
 func (e Env) apply(st state, targets []Target, acts []*action) (*Result, error) {
 	res := &Result{Done: []Action{}}
@@ -455,6 +450,13 @@ func (e Env) apply(st state, targets []Target, acts []*action) (*Result, error) 
 		if len(mine) == 0 {
 			continue
 		}
+		// The settings editor writes some of the same files (Codex's
+		// config.toml): one lock per file keeps the two from racing.
+		fl, err := statefile.FileLock(filepath.Dir(e.State), t.File)
+		if err != nil {
+			return rollback(fmt.Errorf("%s: %w", t.File, err))
+		}
+		defer fl.Release()
 		f := readTarget(t)
 		if f.err != nil {
 			return rollback(f.err)

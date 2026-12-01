@@ -157,3 +157,41 @@ method = "brew"
 package = "codex"
 cask = true
 checked = "docs 2026-11-29"
+
+# Codex's own files outside a repository, from its documentation
+# (developers.openai.com/codex: AGENTS.md and config). Not yet checked
+# on an install. AFK changes only these top-level keys of config.toml,
+# line by line, so its comments and tables stay as they are.
+[files]
+instructions = "$CODEX_HOME/AGENTS.md|~/.codex/AGENTS.md"
+settings = "$CODEX_HOME/config.toml|~/.codex/config.toml"
+settings_format = "toml"
+checked = "docs 2026-12-01"
+
+[[files.setting]]
+name = "model"
+key = "model"
+kind = "string"
+note = "the model Codex starts on"
+
+[[files.setting]]
+name = "effort"
+key = "model_reasoning_effort"
+kind = "string"
+note = "how hard the model reasons by default (low, medium, high, ...)"
+
+[[files.setting]]
+name = "approvals"
+key = "approval_policy"
+kind = "enum"
+values = ["untrusted", "on-failure", "on-request", "never"]
+loosens = ["never"]
+note = "when Codex asks before running a command"
+
+[[files.setting]]
+name = "sandbox"
+key = "sandbox_mode"
+kind = "enum"
+values = ["read-only", "workspace-write", "danger-full-access"]
+loosens = ["danger-full-access"]
+note = "what commands Codex runs may touch"

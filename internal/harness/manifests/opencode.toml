@@ -83,3 +83,33 @@ os = ["darwin", "linux"]
 package = "opencode"
 note = "Homebrew's own formula, which the vendor says is updated less"
 checked = "docs 2026-11-29"
+
+# OpenCode's own files outside a repository, from its documentation
+# (opencode.ai/docs: rules, agents and config). Not yet checked on an
+# install.
+[files]
+instructions = "~/.config/opencode/AGENTS.md"
+agents = "~/.config/opencode/agents|~/.config/opencode/agent"
+project_agents = ".opencode/agents|.opencode/agent"
+settings = "~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
+settings_format = "json"
+checked = "docs 2026-12-01"
+
+[[files.setting]]
+name = "model"
+key = "model"
+kind = "string"
+note = "the model OpenCode starts on, as provider/model"
+
+[[files.setting]]
+name = "auto-update"
+key = "autoupdate"
+kind = "bool"
+note = "whether it updates itself"
+
+[[files.setting]]
+name = "share"
+key = "share"
+kind = "enum"
+values = ["manual", "auto", "disabled"]
+note = "whether sessions can be shared by link"

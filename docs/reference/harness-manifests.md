@@ -80,6 +80,35 @@ How the CLI puts a sub-agent on a model of its own, for [`afk advise`](../guides
 
 An override's `ways`, `accepts` and `names` replace the built-in ones when it sets them.
 
+### Files
+
+A CLI's own files outside any repository, for [`afk harness files`](../guides/harness-files.md). Paths take the same `~/`, `$NAME/rest` and `|` rules as `skills.dir`, with one difference: among plain paths the first that exists wins, so `"~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"` edits whichever file you have (the first when neither exists yet). A `$NAME/rest` alternative whose variable is set still wins outright. Leave a path out when the CLI has no such file or you don't know it.
+
+An override file may set only part of `[files]`, such as one more `[[files.setting]]` for the default settings file. It is checked once it is laid over the built-in module.
+
+| Field | Meaning |
+|---|---|
+| `files.instructions` | the global instruction file, read in every project |
+| `files.agents` | the folder of user-level sub-agent definitions, one Markdown file each |
+| `files.project_agents` | a repository's own sub-agent folder, relative to its root |
+| `files.persona` | a file that sets the agent's character, such as Hermes' `SOUL.md` |
+| `files.settings` | the global settings file |
+| `files.settings_format` | `json` or `toml` |
+| `files.checked` | what this was checked against: a CLI version, or `docs <date>` |
+
+Each `[[files.setting]]` declares one setting AFK can change:
+
+| Field | Meaning |
+|---|---|
+| `name` | AFK's name for it: `model`, `permissions`, `effort`, ... |
+| `key` | where it sits: a dotted path in JSON (`permissions.defaultMode`); in TOML only a top-level key |
+| `kind` | `string`, `bool`, `int` or `enum` |
+| `values` | an enum's values |
+| `loosens` | values that let the CLI do more without asking; setting one gets a warning |
+| `note` | what it does, shown beside it |
+
+An override's paths replace the built-in ones when it sets them, and its `[[files.setting]]` list replaces the whole built-in list.
+
 ### Skills
 
 | Field | Meaning |

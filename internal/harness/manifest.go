@@ -55,6 +55,10 @@ type Manifest struct {
 	// Subagents is how the harness lets a sub-agent's model be chosen,
 	// for afk advise.
 	Subagents Subagents `toml:"subagents"`
+	// Files are the harness's own files outside any repository (global
+	// instructions, sub-agent definitions, a persona and its settings
+	// file), which AFK shows and edits where they are.
+	Files Files `toml:"files"`
 	// Install are the vendor's own ways to install the harness, in the
 	// order the vendor's documentation gives them.
 	Install []Install `toml:"install"`
@@ -285,6 +289,65 @@ func (s Subagents) Name(model, canonical string) (string, bool) {
 		}
 	}
 	return n, false
+}
+
+// SettingsFormats are the settings file formats AFK can edit in place.
+var SettingsFormats = []string{"json", "toml"}
+
+// SettingKinds are the kinds of value a declared setting takes.
+var SettingKinds = []string{"string", "bool", "int", "enum"}
+
+// Files are where a harness keeps its own files outside a repository.
+// Paths use the same "~/", "$NAME/..." and "|" rules as Skills.Dir,
+// except that among plain alternatives the first that exists is taken
+// (opencode.jsonc|opencode.json); an empty path means the harness has no
+// such file, or AFK doesn't know it.
+type Files struct {
+	// Instructions is the global instruction file, read in every
+	// project (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md).
+	Instructions string `toml:"instructions"`
+	// Agents is the folder of user-level sub-agent definitions, one
+	// Markdown file each; ProjectAgents is a repository's own folder.
+	Agents        string `toml:"agents"`
+	ProjectAgents string `toml:"project_agents"`
+	// AgentsAlso are the other agent folders of an "a|b" Agents that
+	// exist here too (OpenCode reads agents/ and agent/ both). Set by
+	// FilesIn, never by a manifest.
+	AgentsAlso []string `toml:"-" json:"-"`
+	// Persona is a file that sets the agent's character (Hermes' SOUL.md).
+	Persona string `toml:"persona"`
+	// Settings is the harness's global settings file, in SettingsFormat.
+	Settings       string `toml:"settings"`
+	SettingsFormat string `toml:"settings_format"`
+	// Setting is the short list of settings AFK understands and can
+	// change. Anything else in the file is shown read-only.
+	Setting []Setting `toml:"setting"`
+	// Checked says what the paths and settings were checked against: a
+	// CLI version, or "docs <date>".
+	Checked string `toml:"checked"`
+}
+
+// Known reports whether the manifest names any file of the harness.
+func (f Files) Known() bool {
+	return f.Instructions != "" || f.Agents != "" || f.Persona != "" || f.Settings != ""
+}
+
+// Setting is one global setting a harness module declares.
+type Setting struct {
+	// Name is AFK's word for it (model, effort, permissions, ...).
+	Name string `toml:"name" json:"name"`
+	// Key is where it sits in the file: a dotted path in JSON
+	// ("permissions.defaultMode"), a top-level key in TOML.
+	Key string `toml:"key" json:"key"`
+	// Kind is string, bool, int or enum.
+	Kind string `toml:"kind" json:"kind"`
+	// Values are an enum's choices.
+	Values []string `toml:"values" json:"values,omitempty"`
+	// Loosens are the values that let the CLI do more without asking;
+	// setting one gets the same warning as afk trust.
+	Loosens []string `toml:"loosens" json:"loosens,omitempty"`
+	// Note says what it does, shown beside it.
+	Note string `toml:"note" json:"note,omitempty"`
 }
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the
@@ -827,6 +890,9 @@ func loadEmbedded() map[string]Manifest {
 			panic("harness manifest missing: " + n)
 		}
 		m, err := parseManifest("manifests/"+n+".toml", b, true)
+		if err == nil {
+			err = m.Files.validate("manifests/" + n + ".toml")
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -854,6 +920,9 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 		}
 		return m, fmt.Errorf("%s: %w", path, err)
 	}
+	// The files section isn't checked here: an override's is checked once
+	// it is laid over the default (it may add only a setting to the
+	// default's file), a built-in module's as it loads.
 	return m, m.validate(path)
 }
 
@@ -1089,6 +1158,16 @@ func merge(base, over Manifest) Manifest {
 	}
 	set(&base.Subagents.Note, over.Subagents.Note)
 	set(&base.Subagents.Checked, over.Subagents.Checked)
+	set(&base.Files.Instructions, over.Files.Instructions)
+	set(&base.Files.Agents, over.Files.Agents)
+	set(&base.Files.ProjectAgents, over.Files.ProjectAgents)
+	set(&base.Files.Persona, over.Files.Persona)
+	set(&base.Files.Settings, over.Files.Settings)
+	set(&base.Files.SettingsFormat, over.Files.SettingsFormat)
+	if over.Files.Setting != nil {
+		base.Files.Setting = over.Files.Setting
+	}
+	set(&base.Files.Checked, over.Files.Checked)
 	set(&base.Instructions.Pick, over.Instructions.Pick)
 	set(&base.Instructions.Include, over.Instructions.Include)
 	set(&base.Instructions.Writes, over.Instructions.Writes)
@@ -1194,7 +1273,11 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 			warnings = append(warnings, fmt.Sprintf("%s: AFK doesn't know a harness called %s; ignored", path, over.Name))
 			continue
 		}
-		next[over.Name] = merge(base, over)
+		merged := merge(base, over)
+		if err := merged.Files.validate(path); err != nil {
+			return nil, err
+		}
+		next[over.Name] = merged
 	}
 	manifests = next
 	rebuild()
@@ -1241,4 +1324,99 @@ func (e Env) expandPath(spec string) string {
 		}
 	}
 	return ""
+}
+
+// validate checks a Files section: known formats and kinds, settings
+// that name a key, and a TOML key that is top-level (AFK edits only
+// those in place).
+func (f Files) validate(path string) error {
+	if f.SettingsFormat != "" && !slices.Contains(SettingsFormats, f.SettingsFormat) {
+		return fmt.Errorf("%s: files.settings_format must be one of %s", path, strings.Join(SettingsFormats, ", "))
+	}
+	if len(f.Setting) > 0 && (f.Settings == "" || f.SettingsFormat == "") {
+		return fmt.Errorf("%s: files.setting needs files.settings and files.settings_format", path)
+	}
+	for _, pa := range strings.Split(f.ProjectAgents, "|") {
+		if pa = strings.TrimSpace(pa); pa == "" {
+			continue
+		}
+		c := filepath.ToSlash(filepath.Clean(pa))
+		if filepath.IsAbs(pa) || strings.HasPrefix(pa, "~") || strings.HasPrefix(pa, "$") || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+			return fmt.Errorf("%s: files.project_agents takes a folder inside the repository", path)
+		}
+	}
+	seen := map[string]bool{}
+	for _, s := range f.Setting {
+		if s.Name == "" || s.Key == "" {
+			return fmt.Errorf("%s: each files.setting needs a name and a key", path)
+		}
+		if seen[s.Name] {
+			return fmt.Errorf("%s: files.setting %s is declared twice", path, s.Name)
+		}
+		seen[s.Name] = true
+		if !slices.Contains(SettingKinds, s.Kind) {
+			return fmt.Errorf("%s: files.setting %s: kind must be one of %s", path, s.Name, strings.Join(SettingKinds, ", "))
+		}
+		if s.Kind == "enum" && len(s.Values) == 0 {
+			return fmt.Errorf("%s: files.setting %s is an enum with no values", path, s.Name)
+		}
+		for _, p := range strings.Split(s.Key, ".") {
+			if p == "" {
+				return fmt.Errorf("%s: files.setting %s: key %q has an empty part", path, s.Name, s.Key)
+			}
+		}
+		if f.SettingsFormat == "toml" && strings.Contains(s.Key, ".") {
+			return fmt.Errorf("%s: files.setting %s: AFK edits only top-level keys in a TOML file", path, s.Name)
+		}
+	}
+	return nil
+}
+
+// FilesIn is the harness's files on this machine, with each path
+// resolved ("" where the harness has none or it doesn't apply here).
+func (m Manifest) FilesIn(e Env) Files {
+	f := m.Files
+	f.Instructions = e.existingPath(f.Instructions)
+	spec := f.Agents
+	f.Agents = e.existingPath(spec)
+	f.AgentsAlso = nil
+	if strings.Contains(spec, "|") {
+		for _, alt := range strings.Split(spec, "|") {
+			alt = strings.TrimSpace(alt)
+			if strings.HasPrefix(alt, "$") {
+				continue
+			}
+			if p := e.expandPath(alt); p != "" && p != f.Agents {
+				if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+					f.AgentsAlso = append(f.AgentsAlso, p)
+				}
+			}
+		}
+	}
+	f.Persona = e.existingPath(f.Persona)
+	f.Settings = e.existingPath(f.Settings)
+	return f
+}
+
+// existingPath resolves a file's "a|b" like expandPath, except that
+// among plain paths it takes the first that exists, so a CLI that reads
+// either name (opencode.jsonc or opencode.json) is edited where its file
+// is. A "$NAME/..." alternative whose variable is set still wins: the
+// CLI was told where its files are. With none there, it is expandPath's
+// pick.
+func (e Env) existingPath(spec string) string {
+	for _, alt := range strings.Split(spec, "|") {
+		alt = strings.TrimSpace(alt)
+		p := e.expandPath(alt)
+		switch {
+		case p == "":
+		case strings.HasPrefix(alt, "$"):
+			return p
+		default:
+			if _, err := os.Lstat(p); err == nil {
+				return p
+			}
+		}
+	}
+	return e.expandPath(spec)
 }

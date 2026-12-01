@@ -22,6 +22,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -1973,4 +1974,99 @@ func paceText(pc *router.Pacing, now time.Time) (string, bool) {
 		return txt, false
 	}
 	return "on track", false
+}
+
+// HarnessFiles is one CLI's own files for the Harnesses tab (f).
+func (s panelSource) HarnessFiles(ctx context.Context, name string) (*tui.FilesView, error) {
+	d := hostHarnessFiles()
+	t, err := d.target(name)
+	if err != nil {
+		return nil, err
+	}
+	r, err := d.env.Scan([]harnessfiles.Target{t}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return filesView(r.Harnesses[0]), nil
+}
+
+func filesView(h harnessfiles.Harness) *tui.FilesView {
+	v := &tui.FilesView{Harness: h.Harness, Display: h.Display, SettingsFile: h.SettingsFile, Other: h.Other, Problems: h.Problems}
+	for _, it := range h.Items {
+		v.Items = append(v.Items, tui.FileRow{Kind: it.Kind, Name: it.Name, Title: it.Title, Path: it.Path, Exists: it.Exists, Bytes: it.Bytes, Lines: it.Lines, Model: it.Model, Managed: it.Managed, Changed: it.Changed})
+	}
+	for _, x := range h.Settings {
+		v.Settings = append(v.Settings, tui.SettingRow{Name: x.Name, Value: x.Value, Kind: x.Kind, Note: x.Note, Set: x.Set, Values: x.Values, Loosens: x.Loosens})
+	}
+	return v
+}
+
+// HarnessFilesDo changes a CLI's file or setting for the files view:
+// set <cli> <setting> <value>, unset <cli> <setting>, adopt <cli>,
+// forget <cli> <kind> [name].
+func (s panelSource) HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error) {
+	return harnessFilesDo(hostHarnessFiles(), op, args...)
+}
+
+func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, error) {
+	if len(args) == 0 {
+		return "", fmt.Errorf("%s needs a CLI", op)
+	}
+	t, err := d.target(args[0])
+	if err != nil {
+		return "", err
+	}
+	switch op {
+	case "set", "unset":
+		if op == "set" && len(args) != 3 || op == "unset" && len(args) != 2 {
+			return "", fmt.Errorf("%s takes a setting%s", op, map[bool]string{true: " and a value", false: ""}[op == "set"])
+		}
+		val := ""
+		if op == "set" {
+			val = args[2]
+		}
+		ch, err := d.env.Set(t, args[1], val, op == "unset")
+		if err != nil {
+			return "", err
+		}
+		if op == "unset" {
+			if !ch.WasSet {
+				return args[1] + " wasn't set.", nil
+			}
+			return "Removed " + args[1] + " from " + ch.File + ".", nil
+		}
+		msg := "Set " + args[1] + " to " + ch.After + " in " + ch.File + "."
+		if sv, err := harnessfiles.Setting(t, args[1]); err == nil && harnessfiles.Loosens(sv, ch.After) {
+			msg += " " + t.Harness + " now does more without asking you first."
+		}
+		return msg, nil
+	case "adopt":
+		r, err := d.env.Scan([]harnessfiles.Target{t}, nil)
+		if err != nil {
+			return "", err
+		}
+		var paths []string
+		for _, it := range r.Harnesses[0].Items {
+			if it.Exists && (!it.Managed || it.Changed) {
+				paths = append(paths, it.Path)
+			}
+		}
+		if len(paths) == 0 {
+			return "Nothing new to adopt.", nil
+		}
+		if err := d.env.Record(d.targets, paths...); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Noted %s as they are; nothing in them changed.", plural(len(paths), "file")), nil
+	case "forget":
+		_, _, p, err := d.fileArgs(args)
+		if err != nil {
+			return "", err
+		}
+		if err := d.env.Forget(p); err != nil {
+			return "", err
+		}
+		return "AFK no longer notes " + p + ".", nil
+	}
+	return "", fmt.Errorf("unknown files action %q", op)
 }
