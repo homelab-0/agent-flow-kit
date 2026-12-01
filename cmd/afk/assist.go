@@ -52,6 +52,7 @@ const (
 
 type assistDeps struct {
 	settings    func() (config.Settings, error)
+	home        string
 	state       string
 	runs        string
 	http        *http.Client
@@ -67,6 +68,7 @@ func assistCmd(argv []string, stdout, stderr io.Writer) int {
 	cwd, _ := os.Getwd()
 	d := assistDeps{
 		settings:    func() (config.Settings, error) { return c.LoadSettings(cwd) },
+		home:        c.Home,
 		state:       statedir.Dir(c.Home, os.Getenv),
 		runs:        runrec.DirFor(c.Home, os.Getenv),
 		getenv:      os.Getenv,
@@ -170,7 +172,7 @@ func runAssist(d assistDeps, argv []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	deps := assist.Deps{Settings: st.Assist, Gateways: st.Gateways, LocalURLs: st.LocalURLs, Getenv: d.getenv,
-		HTTP: d.http, State: d.state, Now: d.now, Plan: d.plan}
+		Home: d.home, HTTP: d.http, State: d.state, Now: d.now, Plan: d.plan}
 	switch {
 	case len(pos) == 0 || len(pos) == 1 && pos[0] == "status":
 		if yes {
@@ -191,6 +193,8 @@ type assistSlot struct {
 	Source string `json:"source"`
 	Model  string `json:"model"`
 	Where  string `json:"where"`
+	// Cost is "free" or "metered" for a gateway slot, from its cost =.
+	Cost string `json:"cost,omitempty"`
 	// Problem is why the slot can't be used as set.
 	Problem string `json:"problem,omitempty"`
 }
@@ -230,6 +234,14 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 				if _, err := d.LocalEngine(ctx, src.Model); err != nil {
 					s.Problem = err.Error()
 				}
+			} else if src.Kind == "gateway" {
+				if g, ok := d.Gateways[src.Name]; ok {
+					s.Cost = "metered"
+					if g.Cost == "free" {
+						s.Cost = "free"
+					}
+				}
+				s.Problem = d.GatewayKeyProblem(src.Name)
 			}
 		}
 		r.Slots = append(r.Slots, s)
@@ -245,6 +257,12 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%-10s %s %s\n", s.Slot, s.Source, model)
 		if s.Source != "off" {
 			fmt.Fprintf(stdout, "           text goes to %s\n", s.Where)
+		}
+		switch s.Cost {
+		case "free":
+			fmt.Fprintln(stdout, "           free (the gateway's cost = \"free\")")
+		case "metered":
+			fmt.Fprintln(stdout, "           metered: counts toward assist.monthly_tokens, and needs assist.allow_metered")
 		}
 		if s.Problem != "" {
 			fmt.Fprintf(stdout, "           ! %s\n", s.Problem)

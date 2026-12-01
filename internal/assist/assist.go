@@ -134,6 +134,11 @@ type Deps struct {
 	Gateways  map[string]config.Gateway
 	LocalURLs []string
 	Getenv    func(string) string
+	// Home is the home folder, for a key = "file:~/...".
+	Home string
+	// RunSecret runs a cmd:, op:// or keychain: lookup; nil runs it for
+	// real.
+	RunSecret func(ctx context.Context, name string, args ...string) ([]byte, error)
 	HTTP      *http.Client
 	// State is AFK's state folder: the metered month's count is kept
 	// there.
@@ -199,10 +204,32 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 	if src.Model == "" {
 		return Answer{}, fmt.Errorf("assist.%s_model isn't set: name the model %s should ask", req.Slot, src)
 	}
+	// A gateway's meter is checked before its key is read, so a call
+	// that would be refused never runs a lookup (1Password asking to
+	// unlock, say). The key is read before the call's own time starts.
+	var g config.Gateway
+	var key string
+	var m *meter
+	if src.Kind == "gateway" {
+		if g, err = d.gatewayFor(src.Name); err != nil {
+			return Answer{}, err
+		}
+		if g.Cost != "free" {
+			if m, err = d.openMeter(ctx); err != nil {
+				return Answer{}, err
+			}
+			defer m.close()
+			if err := m.allow(d.Settings, src.Name); err != nil {
+				return Answer{}, err
+			}
+		}
+		if key, err = d.gatewayKey(ctx, src.Name, g); err != nil {
+			return Answer{}, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var base, key, by string
-	metered := false
+	var base, by string
 	switch src.Kind {
 	case "local":
 		base, err = d.localWith(ctx, src.Model)
@@ -211,34 +238,7 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 		}
 		by = src.Model + " on this machine"
 	case "gateway":
-		g, ok := d.Gateways[src.Name]
-		if !ok {
-			return Answer{}, fmt.Errorf("there is no [gateway.%s]", src.Name)
-		}
-		if len(g.Formats) > 0 && !containsStr(g.Formats, "openai-chat") {
-			return Answer{}, fmt.Errorf("gateway %s doesn't list openai-chat in its formats, the one assist speaks", src.Name)
-		}
 		base, by = g.URL, src.Model+" through gateway "+src.Name
-		metered = g.Cost != "free"
-		if g.Key != "" {
-			ref, err := config.ParseSecretRef(g.Key)
-			if err != nil || ref.Kind != "env" {
-				return Answer{}, fmt.Errorf("gateway %s: assist reads a key from key = \"env:NAME\" only", src.Name)
-			}
-			if key = d.getenv(ref.Arg); key == "" {
-				return Answer{}, fmt.Errorf("gateway %s needs its key in $%s", src.Name, ref.Arg)
-			}
-		}
-	}
-	var m *meter
-	if metered {
-		if m, err = d.openMeter(ctx); err != nil {
-			return Answer{}, err
-		}
-		defer m.close()
-		if err := m.allow(d.Settings, src.Name); err != nil {
-			return Answer{}, err
-		}
 	}
 	// The call is counted as unreported before it goes out, so one that
 	// AFK never hears back from (the process killed mid-call) still
@@ -258,6 +258,59 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 		return Answer{}, err
 	}
 	return Answer{Text: text, By: by, Tokens: tok}, nil
+}
+
+// gatewayFor is the [gateway.<name>] assist would call.
+func (d Deps) gatewayFor(name string) (config.Gateway, error) {
+	g, ok := d.Gateways[name]
+	if !ok {
+		return g, fmt.Errorf("there is no [gateway.%s]", name)
+	}
+	if len(g.Formats) > 0 && !containsStr(g.Formats, "openai-chat") {
+		return g, fmt.Errorf("gateway %s doesn't list openai-chat in its formats, the one assist speaks", name)
+	}
+	return g, nil
+}
+
+// gatewayKey reads the gateway's key ("" when it has none) from wherever
+// key = points.
+func (d Deps) gatewayKey(ctx context.Context, name string, g config.Gateway) (string, error) {
+	if g.Key == "" {
+		return "", nil
+	}
+	ref, err := config.ParseSecretRef(g.Key)
+	if err != nil {
+		return "", fmt.Errorf("gateway %s: key: %w", name, err)
+	}
+	key, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: d.Home, Getenv: d.getenv, Run: d.RunSecret})
+	if err != nil {
+		return "", fmt.Errorf("gateway %s: AFK couldn't read its key: %w", name, err)
+	}
+	return key, nil
+}
+
+// GatewayKeyProblem is why a gateway's key can't be read, for status.
+// Only env: and file: are looked at: status never runs a command or
+// asks 1Password or the keychain, which could prompt.
+func (d Deps) GatewayKeyProblem(name string) string {
+	g, ok := d.Gateways[name]
+	if !ok {
+		return "there is no [gateway." + name + "]"
+	}
+	if g.Key == "" {
+		return ""
+	}
+	ref, err := config.ParseSecretRef(g.Key)
+	if err != nil {
+		return "gateway " + name + ": key: " + err.Error()
+	}
+	if ref.Kind != "env" && ref.Kind != "file" {
+		return ""
+	}
+	if _, err := config.ResolveSecret(context.Background(), ref, config.SecretEnv{Home: d.Home, Getenv: d.getenv}); err != nil {
+		return "gateway " + name + ": AFK can't read its key: " + err.Error()
+	}
+	return ""
 }
 
 func (d Deps) getenv(k string) string {

@@ -133,6 +133,56 @@ func TestFreeGatewaySendsItsKey(t *testing.T) {
 	}
 }
 
+// A gateway key can come from any secret reference, not only env:. The
+// file and the command are read before the call, and a lookup that waits
+// doesn't eat the slot's few seconds.
+func TestGatewayKeyFromFileAndCommand(t *testing.T) {
+	e := &engine{reply: "ok"}
+	d := deps(t, config.AssistSettings{Fast: "gateway:home", FastModel: "small", Reasoning: "off"})
+	home := t.TempDir()
+	d.Home = home
+	if err := os.WriteFile(filepath.Join(home, "gw.key"), []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	url := e.server(t).URL
+	d.Gateways = map[string]config.Gateway{"home": {URL: url, Cost: "free", Key: "file:~/gw.key"}}
+	if a, err := Ask(context.Background(), d, Request{Slot: Fast, Prompt: "hi"}); err != nil || a.Text != "ok" || e.auth != "Bearer from-file" {
+		t.Fatalf("file: %+v %v %q", a, err, e.auth)
+	}
+	var ran []string
+	d.RunSecret = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		ran = append([]string{name}, args...)
+		if dl, ok := ctx.Deadline(); ok && time.Until(dl) < 10*FastTimeout {
+			t.Errorf("the lookup got only %v, the slot's own time", time.Until(dl))
+		}
+		return []byte("from-op\n"), nil
+	}
+	d.Gateways["home"] = config.Gateway{URL: url, Cost: "free", Key: "op://vault/item/credential"}
+	if a, err := Ask(context.Background(), d, Request{Slot: Fast, Prompt: "hi"}); err != nil || a.Text != "ok" || e.auth != "Bearer from-op" {
+		t.Fatalf("op: %+v %v %q", a, err, e.auth)
+	}
+	if strings.Join(ran, " ") != "op read --no-newline op://vault/item/credential" {
+		t.Errorf("ran %q", ran)
+	}
+	d.RunSecret = func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("op exited with status 1")
+	}
+	_, err := Ask(context.Background(), d, Request{Slot: Fast, Prompt: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "couldn't read its key") || !strings.Contains(err.Error(), "op://vault/item/credential") {
+		t.Errorf("failed lookup: %v", err)
+	}
+	// A metered gateway that assist may not use is refused before its
+	// key is looked up.
+	d.RunSecret = func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("looked up the key of a call that was going to be refused")
+		return nil, errors.New("no")
+	}
+	d.Gateways["home"] = config.Gateway{URL: url, Key: "op://vault/item/credential"}
+	if _, err := Ask(context.Background(), d, Request{Slot: Fast, Prompt: "hi"}); err == nil || !strings.Contains(err.Error(), "allow_metered is off") {
+		t.Errorf("metered: %v", err)
+	}
+}
+
 func TestMeteredGatewayKeepsItsCap(t *testing.T) {
 	e := &engine{reply: "ok"}
 	d := deps(t, config.AssistSettings{Fast: "off", Reasoning: "gateway:paid", ReasoningModel: "big"})

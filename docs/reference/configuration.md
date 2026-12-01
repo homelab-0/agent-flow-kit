@@ -142,10 +142,10 @@ A model gateway; see [gateways](../guides/gateways.md). The one with `default = 
 | Key | Type | Meaning |
 |---|---|---|
 | `url` | string | required; `http` or `https`, with no user info in it |
-| `key` | string | a [secret reference](#secrets) to the gateway key; launching takes only `env:NAME` today. It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
+| `key` | string | a [secret reference](#secrets) to the gateway key; launching takes only `env:NAME` today, while assist takes any kind. It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
 | `kind` | string | `litellm`, `openrouter`, `portkey`, `agentgateway`, `envoy`, `kong`, `cloudflare`, `vercel`, `openai`, `anthropic`, `ollama`, `lmstudio`, `vllm`, `llamacpp` or `localai` (validated; not used for routing yet; `agentgateway` shows its logo on the route card) |
-| `formats` | list | `openai-chat`, `openai-responses`, `anthropic-messages` (validated; not used yet) |
-| `cost` | string | `metered` or `free` (validated; not used yet) |
+| `formats` | list | `openai-chat`, `openai-responses`, `anthropic-messages` (validated; [assist](../guides/assist.md) refuses a gateway whose list leaves out `openai-chat`; not used for routing yet) |
+| `cost` | string | `metered` or `free` (validated; [assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it; not used for routing yet) |
 | `default` | bool | the gateway to use; at most one |
 | `engine` | string | what serves the gateway's models: `vllm`, `ollama`, `llamacpp`, `lmstudio`, `sglang`, `tgi`, `localai` or `mlx`. A label for the route card (its logo and name in the headroom column), not used for routing |
 | `mcp` | string | the gateway's MCP endpoint, for [MCP servers](../guides/mcp.md) with `via` set to this gateway (default: `/mcp` on the gateway's host) |
@@ -285,12 +285,12 @@ A key in config is always a reference to where the secret is, never the secret:
 | Reference | Where |
 |---|---|
 | `env:NAME` | an environment variable |
-| `file:/abs/path` | a file only you can read |
-| `cmd:program args` | a command that prints it |
-| `op://vault/item` | 1Password |
-| `keychain:NAME` | the OS keychain |
+| `file:/abs/path` or `file:~/path` | a file only you can read (outside Windows AFK refuses one that group or others can read; `chmod 600` it) |
+| `cmd:program args` | a command that prints it, run by `sh -c` (`cmd /C` on Windows) |
+| `op://vault/item` | 1Password, read with `op read` |
+| `keychain:NAME` | the OS keychain: `security find-generic-password -s NAME -w` on macOS, `secret-tool lookup service NAME` on Linux; not yet on Windows |
 
-A value that isn't a reference is refused, and the error never repeats it. AFK resolves a reference only at the moment the secret is used and never writes the value to disk or prints it; `afk config get` and every `--json` output show the reference. Launching a gateway route resolves `env:NAME` only so far: the launch plan names the variable and the value is copied when the CLI starts.
+A value that isn't a reference is refused, and the error never repeats it. AFK resolves a reference only at the moment the secret is used and never writes the value to disk or prints it; `afk config get` and every `--json` output show the reference. The [assist model](../guides/assist.md) takes every kind: it reads the key right before it calls the gateway, with up to a minute for a command, 1Password or the keychain (time that doesn't count against the slot's own timeout). The value has white space trimmed from both ends, and an empty one is an error. A `cmd:` that fails is reported with its command line, so keep the secret itself out of that line (`cmd:pass show gateway`, never `cmd:echo sk-...`). For a metered gateway, assist checks `allow_metered` and the monthly cap before it reads the key, so a call that would be refused doesn't run the lookup. Launching a gateway route still resolves `env:NAME` only: the launch plan names the variable and the value is copied when the CLI starts.
 
 ## What a project can set
 
