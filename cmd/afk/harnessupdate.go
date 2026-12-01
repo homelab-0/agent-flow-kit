@@ -48,6 +48,11 @@ func updateAll(ctx context.Context, o hops, f hflags, stdout, stderr io.Writer) 
 	fmt.Fprintf(msgs, "afk harness update will update %s:\n", plural(len(plans), "CLI"))
 	for _, p := range plans {
 		fmt.Fprintf(msgs, "  %-10s %s\n", p.Harness, strings.Join(p.Command, " "))
+		if p.Version == "" {
+			// An updater (the CLI itself, brew, winget) says whether there is anything
+			// newer only when it runs; AFK doesn't guess.
+			fmt.Fprintf(msgs, "  %-10s (whether a newer release exists is up to the updater's own check; it may already be current)\n", "")
+		}
 		for _, s := range p.Scripts {
 			fmt.Fprintf(msgs, "  %-10s the package runs this on install: %s\n", "", s)
 		}

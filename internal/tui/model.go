@@ -975,7 +975,7 @@ func (m *Model) render() string {
 		rows, _ := m.alertLines(cardAlertIndent)
 		lines = append(lines, rows...)
 		if m.notice != "" {
-			lines = append(lines, fitLine(line{sg(t.Warn, " "+m.notice)}, max(w, 1)))
+			lines = append(lines, m.cardNotice()...)
 		}
 		return join(lines)
 	case sWhy:
@@ -1031,4 +1031,21 @@ func (m *Model) busyLine(what, detail string) line {
 		l = append(l, sg(t.Dim, " · "+duration(m.opt.Now().Sub(m.started))))
 	}
 	return l
+}
+
+// cardNotice is the notice under the card: as wide as the card, on as
+// many rows as it takes. Elsewhere a notice is one row.
+func (m *Model) cardNotice() []line {
+	if m.notice == "" {
+		return nil
+	}
+	if m.st != sCard {
+		return []line{nil}
+	}
+	bw := boxW(max(m.width, 1))
+	var out []line
+	for _, part := range wrapAll(m.notice, max(bw-1, 1)) {
+		out = append(out, fitLine(line{sg(m.theme.Warn, " "+part)}, bw))
+	}
+	return out
 }

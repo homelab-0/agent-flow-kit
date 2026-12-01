@@ -697,6 +697,7 @@ func (m *Model) alertLines(indent string) (rows []line, drawn int) {
 	}
 	room := m.height
 	if m.notice != "" {
+		room -= len(m.cardNotice()) - 1
 		room--
 	}
 	if m.height <= 0 || total <= room {
