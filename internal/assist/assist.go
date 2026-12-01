@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -239,11 +240,17 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 			return Answer{}, err
 		}
 	}
+	// The call is counted as unreported before it goes out, so one that
+	// AFK never hears back from (the process killed mid-call) still
+	// stops metered assist; its usage replaces that mark when it comes.
+	if m != nil {
+		if err := m.begin(); err != nil {
+			return Answer{}, fmt.Errorf("AFK couldn't record the metered call before making it, so it didn't: %w", err)
+		}
+	}
 	text, tok, sent, err := chat(ctx, d.client(), base, key, src.Model, req.System, req.Prompt)
-	// Once the call went out, the gateway may have charged for it: an
-	// answer without its usage (a bad body, a timeout) counts as one.
-	if m != nil && sent {
-		if merr := m.add(tok); merr != nil && err == nil {
+	if m != nil {
+		if merr := m.end(tok, sent); merr != nil && err == nil {
 			err = merr
 		}
 	}
@@ -419,11 +426,16 @@ func (d Deps) openMeter(ctx context.Context) (*meter, error) {
 func ReadMeter(state string, now time.Time) meterState {
 	month := now.UTC().Format("2006-01")
 	var st meterState
-	if b, err := os.ReadFile(MeterFile(state)); err == nil {
+	b, err := os.ReadFile(MeterFile(state))
+	switch {
+	case err == nil:
 		if json.Unmarshal(b, &st) != nil {
 			// A count AFK can't read is no reason to start again from 0.
 			return meterState{Month: month, Unreported: 1}
 		}
+	case !errors.Is(err, fs.ErrNotExist):
+		// Nor is a count file AFK can't open.
+		return meterState{Month: month, Unreported: 1}
 	}
 	if st.Month != month {
 		st = meterState{Month: month}
@@ -447,12 +459,29 @@ func (m *meter) allow(a config.AssistSettings, gw string) error {
 	return nil
 }
 
-func (m *meter) add(t *Tokens) error {
-	if t == nil {
-		m.st.Unreported++
-	} else {
+// begin marks a call about to go out as unreported, on disk.
+func (m *meter) begin() error {
+	m.st.Unreported++
+	return m.save()
+}
+
+// end settles the mark begin made: the reported usage takes its place,
+// a call that never went out takes it away, and one that went out with
+// no usage keeps it.
+func (m *meter) end(t *Tokens, sent bool) error {
+	switch {
+	case t != nil:
+		m.st.Unreported--
 		m.st.Tokens += t.Input + t.Output
+	case !sent:
+		m.st.Unreported--
+	default:
+		return nil
 	}
+	return m.save()
+}
+
+func (m *meter) save() error {
 	b, _ := json.Marshal(m.st)
 	return statefile.WriteJSON(m.path, b)
 }
@@ -480,7 +509,17 @@ func Diff(a, b string) string {
 	x, y := lines(a), lines(b)
 	n, m := len(x), len(y)
 	if n*m > 4_000_000 {
-		return fmt.Sprintf("(%d and %d lines; too long to compare line by line)\n", n, m)
+		// Too long to compare line by line: every line, old then new,
+		// so all of it can still be read before a yes.
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "(%d and %d lines; too long to compare line by line, so here is all of both)\n", n, m)
+		for _, l := range x {
+			sb.WriteString("- " + l + "\n")
+		}
+		for _, l := range y {
+			sb.WriteString("+ " + l + "\n")
+		}
+		return sb.String()
 	}
 	lcs := make([][]int, n+1)
 	for i := range lcs {

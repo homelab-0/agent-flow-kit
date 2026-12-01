@@ -150,9 +150,12 @@ func Apply(p Proposal, state string, now time.Time) (string, error) {
 	if err := statefile.WriteFile(statefile.RealPath(p.Path), []byte(p.new)); err != nil {
 		return backup, err
 	}
-	if got, err := os.ReadFile(p.Path); err != nil || string(got) != p.new {
-		_ = statefile.WriteFile(statefile.RealPath(p.Path), b)
-		return backup, fmt.Errorf("%s didn't read back as written, so it was put back", p.Path)
+	// The write is atomic, so other contents now are another program's
+	// save: AFK leaves them, and the file as it was is in the backup.
+	if got, err := os.ReadFile(p.Path); err != nil {
+		return backup, fmt.Errorf("%s was written but AFK couldn't read it back (%v); the file as it was is in %s", p.Path, err, backup)
+	} else if string(got) != p.new {
+		return backup, fmt.Errorf("%s changed again right after AFK wrote it (another program saved it?); AFK left it as it is, and the file as it was is in %s", p.Path, backup)
 	}
 	return backup, nil
 }

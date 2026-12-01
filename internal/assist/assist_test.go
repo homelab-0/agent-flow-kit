@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -340,5 +341,49 @@ func TestApplyWritesThroughALink(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(real); string(b) != pr.Text() {
 		t.Errorf("%q", b)
+	}
+}
+
+func TestAMeteredCallIsMarkedBeforeItGoesOut(t *testing.T) {
+	var during meterState
+	var d Deps
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		during = ReadMeter(d.State, d.Now())
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3,"completion_tokens":4}}`))
+	}))
+	t.Cleanup(srv.Close)
+	d = deps(t, config.AssistSettings{Fast: "off", Reasoning: "gateway:paid", ReasoningModel: "m", AllowMetered: true, MonthlyTokens: 1000})
+	d.Gateways = map[string]config.Gateway{"paid": {URL: srv.URL}}
+	if _, err := Ask(context.Background(), d, Request{Slot: Reasoning, Prompt: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if during.Unreported != 1 {
+		t.Errorf("not marked while out: %+v", during)
+	}
+	if m := ReadMeter(d.State, d.Now()); m.Unreported != 0 || m.Tokens != 7 {
+		t.Errorf("after: %+v", m)
+	}
+}
+
+func TestAMeterAFKCantOpenStopsMeteredAssist(t *testing.T) {
+	state := t.TempDir()
+	// A folder where the file goes: reading it fails, but not as missing.
+	os.MkdirAll(MeterFile(state), 0o700)
+	if m := ReadMeter(state, time.Now()); m.Unreported == 0 {
+		t.Errorf("%+v", m)
+	}
+}
+
+func TestALongDiffStillShowsEverything(t *testing.T) {
+	var a, b strings.Builder
+	for i := range 2001 {
+		fmt.Fprintf(&a, "old %d\n", i)
+	}
+	for i := range 2000 {
+		fmt.Fprintf(&b, "new %d\n", i)
+	}
+	d := Diff(a.String(), b.String())
+	if !strings.Contains(d, "- old 2000\n") || !strings.Contains(d, "+ new 1999\n") {
+		t.Errorf("%.200s", d)
 	}
 }

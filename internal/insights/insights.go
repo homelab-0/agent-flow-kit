@@ -192,7 +192,7 @@ func checkInstructionsSize(p Practice, in Inputs) []Finding {
 						big = x
 					}
 				}
-				f.Fix += "; or have the assist model propose a shorter one, shown as a diff: afk assist shorten " + big.Path
+				f.Fix += "; or have the assist model propose a shorter one, shown as a diff: afk assist shorten " + shellArg(big.Path)
 			}
 			out = append(out, f)
 		}
@@ -433,4 +433,20 @@ func plural(n int, s string) string {
 		return "1 " + s
 	}
 	return fmt.Sprintf("%d %ss", n, s)
+}
+
+// shellArg is path as one shell argument: as it is when that is safe,
+// else in single quotes.
+func shellArg(path string) string {
+	safe := path != ""
+	for _, r := range path {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:,@=~", r)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return path
+	}
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
 }

@@ -40,9 +40,9 @@ Only your own `config.toml` sets `[assist]`; a project's `.afk/config.json` can'
 A gateway whose `cost` isn't `"free"` (a pay-per-token provider, or a gateway that doesn't say) is metered. Assist uses one only when:
 
 - `assist.allow_metered` is on (the Config tab shows a warning first), and
-- `assist.monthly_tokens` is more than 0. AFK counts the tokens the gateway reports for each answer against it, and stops for the rest of the calendar month once they reach it.
+- `assist.monthly_tokens` is more than 0. AFK counts the tokens the gateway reports for each answer against it, and starts no new call for the rest of the calendar month once they reach it. The call that crosses it can go over, since AFK only knows its size afterwards.
 
-If a metered call went out and no usage came back (an answer without it, one AFK can't read, or no answer in time), AFK can't keep the cap, so metered assist stops for the rest of the month. A count file AFK can't read stops it too, rather than starting again from 0. Two metered calls never run at once, so both can't slip under the cap. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
+AFK marks each metered call in the count before it goes out, and the reported usage replaces the mark. If no usage comes back (an answer without it, one AFK can't read, no answer in time, or AFK stopped mid-call), AFK can't keep the cap, so metered assist stops for the rest of the month. A count file AFK can't read or open stops it too, rather than starting again from 0. Two metered calls never run at once, so both can't slip under the cap. AFK never estimates usage or cost. The month's count is in `~/.local/state/afk/assist/metered.json`.
 
 ### A plan
 
@@ -71,7 +71,7 @@ Suggested by qwen3:32b on this machine. AFK hasn't checked that it keeps every r
 Write it? A backup is kept first. [y/N]
 ```
 
-AFK refuses a proposal that is empty, isn't shorter, or keeps less than a fifth of the file (more likely lost rules than a shorter file). On a yes it copies the file to `~/.local/state/afk/backups/assist/` first, writes the new one only if the file hasn't changed since it was read, and puts the old one back if it doesn't read back as written. A file that is a link is written through the link, and a file with Windows line ends keeps them.
+AFK refuses a proposal that is empty, isn't shorter, or keeps less than a fifth of the file (more likely lost rules than a shorter file). On a yes it copies the file to `~/.local/state/afk/backups/assist/` first, writes the new one only if the file hasn't changed since it was read, and if another program saves the file right after, AFK leaves that save alone and says so; the old file is in the backup either way. A file that is a link is written through the link, and a file with Windows line ends keeps them.
 
 `-y` writes without asking. `--json` alone shows the proposal and writes nothing; with `-y` it writes too. Both print [`afk-assist-shorten/1`](../reference/json.md#assist-shorten-afk-assist-shorten1). Files over 256 KB aren't sent.
 

@@ -1055,9 +1055,9 @@ func (s panelSource) assistRows(st config.Settings, add func(k, v string), edit 
 		}
 	}
 	add("assist.allow_metered", map[bool]string{true: "on", false: "off"}[a.AllowMetered])
-	edit["assist.allow_metered"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Confirm: "On lets assist use a gateway whose cost isn't \"free\", up to assist.monthly_tokens a month as the gateway reports them. That can cost money. If an answer comes back without its usage, AFK stops metered assist for the rest of the month, since it never estimates."}
+	edit["assist.allow_metered"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Confirm: "On lets assist use a gateway whose cost isn't \"free\", until the tokens the gateway reports reach assist.monthly_tokens for the month (the call that crosses it can go over). That can cost money. If an answer comes back without its usage, AFK stops metered assist for the rest of the month, since it never estimates."}
 	add("assist.monthly_tokens", fmt.Sprintf("%d", a.MonthlyTokens))
-	edit["assist.monthly_tokens"] = tui.ConfigEdit{Value: fmt.Sprintf("%d", a.MonthlyTokens), Hint: "the most a metered gateway may use a month for assist; 0 uses none"}
+	edit["assist.monthly_tokens"] = tui.ConfigEdit{Value: fmt.Sprintf("%d", a.MonthlyTokens), Hint: "assist starts no new metered call once the month's reported tokens reach this (the last call can go over); 0 uses none"}
 }
 
 func sortedNames[V any](m map[string]V) []string {

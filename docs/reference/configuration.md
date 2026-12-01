@@ -267,7 +267,7 @@ The optional [assist model](../guides/assist.md). Only `config.toml` sets it, ne
 | `reasoning` | string | `off` | the slot for jobs you start: `off`, `local`, `gateway:<name>` or `plan:<cli>` (that CLI on its own sign-in, as an AFK run) |
 | `reasoning_model` | string | | the model the reasoning slot asks; for `plan:<cli>`, empty is the CLI's own default |
 | `allow_metered` | bool | `false` | lets a slot use a gateway whose `cost` isn't `"free"` |
-| `monthly_tokens` | int | `0` | the most a metered gateway may use for assist in a calendar month, counted from the usage it reports; 0 uses none |
+| `monthly_tokens` | int | `0` | the metered tokens after which assist starts no new call for the rest of the calendar month, counted from the usage the gateway reports; the call that crosses it can go over; 0 uses none |
 
 ### Reserved sections
 

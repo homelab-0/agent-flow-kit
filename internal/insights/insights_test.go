@@ -151,3 +151,15 @@ func TestSummariseSaysUnknownWhereNoTokensWereReported(t *testing.T) {
 		t.Errorf("no tokens reported must stay unknown: %+v", q)
 	}
 }
+
+func TestShellArg(t *testing.T) {
+	for in, want := range map[string]string{
+		"/home/a/AGENTS.md":     "/home/a/AGENTS.md",
+		"/work/My Project/A.md": "'/work/My Project/A.md'",
+		"/work/it's/CLAUDE.md":  `'/work/it'\''s/CLAUDE.md'`,
+	} {
+		if got := shellArg(in); got != want {
+			t.Errorf("%s: %s", in, got)
+		}
+	}
+}
