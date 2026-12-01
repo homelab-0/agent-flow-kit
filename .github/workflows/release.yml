@@ -66,14 +66,33 @@ jobs:
           # Platform packages first, so the wrapper never points at a
           # missing one. A version that is already published is skipped,
           # so a re-run picks up where a failed run stopped.
-          for dir in npm/out/afk-* npm/out/afk; do
-            name=$(node -p "require('./$dir/package.json').name")
+          publish() {
+            name=$(node -p "require('./$1/package.json').name")
             if npm view "$name@$version" version >/dev/null 2>&1; then
               echo "$name@$version is already published"
-              continue
+              return
             fi
-            npm publish "$dir" --provenance --access public --tag "$tag"
+            npm publish "$1" --provenance --access public --tag "$tag"
+          }
+          for dir in npm/out/afk-*; do publish "$dir"; done
+          # npm can list a version minutes before its tarball downloads.
+          # The wrapper waits until every platform tarball does, so an
+          # install of the wrapper never finds its platform package
+          # missing (afk 0.9.0 on linux-x64 did, for about ten minutes).
+          for dir in npm/out/afk-*; do
+            name=$(node -p "require('./$dir/package.json').name")
+            for i in $(seq 1 90); do
+              url=$(npm view "$name@$version" dist.tarball 2>/dev/null || true)
+              if [ -n "$url" ] && curl -fsSIL -o /dev/null "$url"; then
+                echo "$name@$version downloads"
+                continue 2
+              fi
+              sleep 10
+            done
+            echo "::error::$name@$version still doesn't download after 15 minutes; the wrapper wasn't published. Re-run this job to finish."
+            exit 1
           done
+          publish npm/out/afk
       - name: Skip npm
         if: env.NPM_TOKEN == ''
         run: echo "::warning::NPM_TOKEN is not set, so nothing was published to npm"
