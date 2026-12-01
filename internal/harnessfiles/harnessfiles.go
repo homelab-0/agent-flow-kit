@@ -69,8 +69,11 @@ func (e Env) backupDir() string { return filepath.Join(filepath.Dir(e.State), "b
 type Item struct {
 	Harness string `json:"harness"`
 	Kind    string `json:"kind"`
-	// Name is the agent's name for an agent file, else the kind.
+	// Name is an agent file's name without .md (what show and edit
+	// take), else the kind. Title is the name: line of an agent's front
+	// matter, when it says something else.
 	Name   string `json:"name"`
+	Title  string `json:"title,omitempty"`
 	Path   string `json:"path"`
 	Exists bool   `json:"exists"`
 	Bytes  int64  `json:"bytes"`
@@ -165,6 +168,28 @@ func hash(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
+// fileHash is what AFK notes about a file. For a settings file it is the
+// declared settings' values only: other parts of AFK (MCP sync) and the
+// CLI itself write other keys of the same file, and those aren't a
+// change to what AFK manages there.
+func fileHash(t Target, path string, b []byte) string {
+	if path != t.Files.Settings || len(t.Files.Setting) == 0 {
+		return hash(b)
+	}
+	doc, _, err := decode(t.Files.SettingsFormat, b)
+	if err != nil {
+		return hash(b)
+	}
+	vals := map[string]any{}
+	for _, s := range t.Files.Setting {
+		if v, ok := lookup(doc, strings.Split(s.Key, ".")); ok {
+			vals[s.Name] = norm(v)
+		}
+	}
+	j, _ := json.Marshal(vals) // map keys are sorted
+	return "settings:" + hash(j)
+}
+
 // Scan reads every target's files. It changes nothing.
 func (e Env) Scan(targets []Target, unsupported []string) (*Report, error) {
 	st, err := e.load()
@@ -188,13 +213,13 @@ func (e Env) scanOne(st state, t Target) Harness {
 		if b, err := os.ReadFile(path); err == nil {
 			it.Exists, it.Bytes, it.Lines = true, int64(len(b)), lines(b)
 			if m, ok := st.Managed[path]; ok {
-				it.Managed, it.Changed = true, m.Hash != hash(b)
+				it.Managed, it.Changed = true, m.Hash != fileHash(t, path, b)
 			}
 			if kind == KindAgent {
 				fm := frontmatter(b)
 				it.Model, it.Description = fm["model"], fm["description"]
-				if n := fm["name"]; n != "" {
-					it.Name = n
+				if n := fm["name"]; n != "" && n != name {
+					it.Title = n
 				}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -369,8 +394,9 @@ func (e Env) Backup(harnessName, path string) (string, error) {
 }
 
 // Record notes a file's current content as AFK's (after an edit made
-// through AFK, or on adopt), so a later change elsewhere shows.
-func (e Env) Record(paths ...string) error {
+// through AFK, or on adopt), so a later change elsewhere shows. targets
+// say which files are settings files.
+func (e Env) Record(targets []Target, paths ...string) error {
 	l, err := e.lock()
 	if err != nil {
 		return err
@@ -386,9 +412,59 @@ func (e Env) Record(paths ...string) error {
 		if err != nil {
 			return err
 		}
-		st.Managed[p] = managed{Hash: hash(b), At: now}
+		st.Managed[p] = managed{Hash: e.noteHash(targets, p, b), At: now}
 	}
 	return e.save(st)
+}
+
+func (e Env) noteHash(targets []Target, p string, b []byte) string {
+	for _, t := range targets {
+		if t.Files.Settings == p {
+			return fileHash(t, p, b)
+		}
+	}
+	return hash(b)
+}
+
+// ErrChanged says a file changed while it was open in the editor.
+var ErrChanged = errors.New("changed while it was open in your editor")
+
+// WriteEdited puts an edited copy of a file in place: only when the file
+// is still what the editor was given (before; existed false for a new
+// file), so a change made meanwhile, by the CLI or another part of AFK,
+// is never lost. The old file is backed up first and the new one noted.
+// It returns the backup folder ("" for a new file) and whether the file
+// was written (it can be, and noting it still fail).
+func (e Env) WriteEdited(t Target, path string, before []byte, existed bool, out []byte) (backup string, written bool, err error) {
+	fl, err := statefile.FileLock(filepath.Dir(e.State), path)
+	if err != nil {
+		return "", false, err
+	}
+	defer fl.Release()
+	real := realPath(path)
+	now, err := os.ReadFile(real)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if existed {
+			return "", false, fmt.Errorf("%s was removed %w", path, ErrChanged)
+		}
+	case err != nil:
+		return "", false, err
+	case !existed || !bytes.Equal(now, before):
+		return "", false, fmt.Errorf("%s %w", path, ErrChanged)
+	}
+	if existed {
+		if backup, err = e.Backup(t.Harness, path); err != nil {
+			return "", false, err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		return backup, false, err
+	}
+	if err := statefile.WriteFile(real, out); err != nil {
+		return backup, false, err
+	}
+	return backup, true, e.Record([]Target{t}, path)
 }
 
 // Forget stops AFK tracking a file. The file is left as it is.
@@ -412,7 +488,7 @@ func (e Env) newBackup() string {
 	stamp := e.now().UTC().Format("20060102T150405Z")
 	p := filepath.Join(e.backupDir(), stamp)
 	for i := 2; exists(p); i++ {
-		p = filepath.Join(e.backupDir(), fmt.Sprintf("%s-%d", stamp, i))
+		p = filepath.Join(e.backupDir(), fmt.Sprintf("%s-%03d", stamp, i))
 	}
 	return p
 }
@@ -434,15 +510,13 @@ func (e Env) pruneBackups(n int) {
 		}
 	}
 	sort.Strings(names)
-	for _, old := range names[:max(0, len(names)-n)] {
+	// The oldest backup is the file as it was before AFK first changed
+	// it: it stays, and the newest n-1 with it.
+	for _, old := range names[1:max(1, len(names)-n+1)] {
 		_ = os.RemoveAll(filepath.Join(e.backupDir(), old))
 	}
 }
 
-// realPath follows a symlinked file (dotfiles), so the link stays.
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
+// realPath follows a symlinked file (dotfiles), even to a target that
+// doesn't exist yet, so the link stays.
+func realPath(p string) string { return statefile.RealPath(p) }

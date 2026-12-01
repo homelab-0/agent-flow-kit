@@ -7,6 +7,7 @@ package statefile
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -131,4 +132,46 @@ func WriteFile(dest string, doc []byte) error {
 		_ = os.Remove(tmp)
 	}
 	return werr
+}
+
+// FileLock takes the lock for one CLI config file that more than one part
+// of AFK writes (MCP sync and the settings editor both write Codex's
+// config.toml). The lock lives in AFK's state folder, never beside the
+// CLI's file, and is named after the file's real path.
+func FileLock(stateDir, file string) (*Lock, error) {
+	h := sha256.Sum256([]byte(RealPath(file)))
+	dir := filepath.Join(stateDir, "locks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return Acquire(filepath.Join(dir, hex.EncodeToString(h[:8])+".lock"), 10*time.Second, 5*time.Minute)
+}
+
+// RealPath is the file a path writes to: a symlink's target (dotfiles),
+// even one whose target doesn't exist yet, so writing it keeps the link.
+// A path that isn't a link is itself.
+func RealPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	fi, err := os.Lstat(p)
+	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return p
+	}
+	cur := p
+	for range 40 {
+		t, err := os.Readlink(cur)
+		if err != nil {
+			return cur
+		}
+		if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(cur), t)
+		}
+		fi, err := os.Lstat(t)
+		if err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			return t
+		}
+		cur = t
+	}
+	return cur
 }

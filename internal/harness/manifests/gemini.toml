@@ -58,7 +58,7 @@ kind = "string"
 note = "the model Gemini CLI starts on"
 
 [[files.setting]]
-name = "auto-update"
+name = "no-auto-update"
 key = "general.disableAutoUpdate"
 kind = "bool"
 note = "true turns its automatic updates off"

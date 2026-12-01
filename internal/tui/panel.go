@@ -506,7 +506,7 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if msg.err != nil {
 			p.notice = msg.err.Error()
 		}
-		if p.files != nil {
+		if p.files != nil && p.files.v.Harness == msg.harness {
 			return p.filesLoad(msg.harness)
 		}
 	case mcpDoneMsg:
@@ -593,6 +593,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.cfgKey != "" {
 		return p.configTyping(k)
+	}
+	if p.files != nil && p.files.typing != "" && p.tab == TabHarnesses {
+		return p.filesKey(k) // ":" and "/" are part of the value
 	}
 	if p.cfgAskKey != "" {
 		if !p.askShown && (k == "enter" || k == "y") {

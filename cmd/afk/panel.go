@@ -1993,7 +1993,7 @@ func (s panelSource) HarnessFiles(ctx context.Context, name string) (*tui.FilesV
 func filesView(h harnessfiles.Harness) *tui.FilesView {
 	v := &tui.FilesView{Harness: h.Harness, Display: h.Display, SettingsFile: h.SettingsFile, Other: h.Other, Problems: h.Problems}
 	for _, it := range h.Items {
-		v.Items = append(v.Items, tui.FileRow{Kind: it.Kind, Name: it.Name, Path: it.Path, Exists: it.Exists, Bytes: it.Bytes, Lines: it.Lines, Model: it.Model, Managed: it.Managed, Changed: it.Changed})
+		v.Items = append(v.Items, tui.FileRow{Kind: it.Kind, Name: it.Name, Title: it.Title, Path: it.Path, Exists: it.Exists, Bytes: it.Bytes, Lines: it.Lines, Model: it.Model, Managed: it.Managed, Changed: it.Changed})
 	}
 	for _, x := range h.Settings {
 		v.Settings = append(v.Settings, tui.SettingRow{Name: x.Name, Value: x.Value, Kind: x.Kind, Note: x.Note, Set: x.Set, Values: x.Values, Loosens: x.Loosens})
@@ -2054,7 +2054,7 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 		if len(paths) == 0 {
 			return "Nothing new to adopt.", nil
 		}
-		if err := d.env.Record(paths...); err != nil {
+		if err := d.env.Record(d.targets, paths...); err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Noted %s as they are; nothing in them changed.", plural(len(paths), "file")), nil

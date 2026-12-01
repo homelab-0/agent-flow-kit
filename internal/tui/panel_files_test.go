@@ -31,7 +31,7 @@ func TestFilesViewOpensAndShowsFilesAndSettings(t *testing.T) {
 	}
 	run("f")
 	s := panelText(p)
-	for _, want := range []string{"Claude Code · its own files", "FILES", "▌ instructions", "120 bytes · 4 lines", "changed outside AFK", "agent reviewer", "model sonnet", "SETTINGS", "model", "opus", "(unset)", "Other settings, to change in claude: env, hooks", "x unset · forget"} {
+	for _, want := range []string{"Claude Code · its own files", "FILES", "▌ instructions", "120 bytes · 4 lines", "changed outside AFK", "agent reviewer", "Code Reviewer", "model sonnet", "SETTINGS", "model", "opus", "(unset)", "Other settings, to change in claude: env, hooks", "x unset · forget"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -123,5 +123,55 @@ func TestFilesViewAdopt(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("ran: %v", src.ran)
+	}
+}
+
+func TestFilesViewTypingAColonStaysInTheValue(t *testing.T) {
+	p, src, run := filesPanel(t)
+	run("f")
+	run("down")
+	run("down") // model
+	run("enter")
+	run("ctrl+u")
+	for _, k := range []string{"q", "w", ":", "8", "/", "b"} {
+		run(k)
+	}
+	if p.pal != nil || p.typing || p.files.text != "qw:8/b" {
+		t.Fatalf("pal=%v filter=%v text=%q", p.pal != nil, p.typing, p.files.text)
+	}
+	run("enter")
+	if got := strings.Join(src.ran[len(src.ran)-2], " "); got != "files set claude model qw:8/b" {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestFilesViewTypedLooseningValueTakesASecondEnter(t *testing.T) {
+	p, src, run := filesPanel(t)
+	run("f")
+	p.files.v.Settings[0].Loosens = []string{"yolo"}
+	run("down")
+	run("down") // model
+	run("enter")
+	run("ctrl+u")
+	for _, k := range []string{"y", "o", "l", "o"} {
+		run(k)
+	}
+	n := len(src.ran)
+	run("enter")
+	if len(src.ran) != n || !strings.Contains(p.notice, "press enter again") || p.files.typing == "" {
+		t.Fatalf("no question: %q %v", p.notice, src.ran[n:])
+	}
+	run("enter")
+	if got := strings.Join(src.ran[n], " "); got != "files set claude model yolo" {
+		t.Errorf("%v", src.ran[n:])
+	}
+}
+
+func TestFilesViewIgnoresAnOldCLIsReload(t *testing.T) {
+	p, _, run := filesPanel(t)
+	run("f")
+	p.files.v.Harness = "codex" // the view moved on to another CLI
+	if cmd := p.Update(filesDoneMsg{panel: p.id, text: "done", harness: "claude"}); cmd != nil {
+		t.Error("reloaded the other CLI's files")
 	}
 }

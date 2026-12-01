@@ -183,3 +183,37 @@ func TestShippedModulesNameTheirFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessFilesEditKeepsAChangeMadeMeanwhile(t *testing.T) {
+	d, tg := testFilesDeps(t)
+	_ = os.WriteFile(tg.Files.Instructions, []byte("one\n"), 0o644)
+	d.edit = func(p string) error {
+		// The CLI rewrites the file while the editor is open.
+		_ = os.WriteFile(tg.Files.Instructions, []byte("the CLI's\n"), 0o644)
+		return os.WriteFile(p, []byte("mine\n"), 0o600)
+	}
+	var out, errb strings.Builder
+	code := runHarnessFiles(d, []string{"edit", "claude", "instructions"}, &out, &errb)
+	if code == 0 || !strings.Contains(errb.String(), "changed while it was open") || !strings.Contains(errb.String(), "your edit is in ") {
+		t.Fatalf("%d %q", code, errb.String())
+	}
+	if b, _ := os.ReadFile(tg.Files.Instructions); string(b) != "the CLI's\n" {
+		t.Errorf("overwritten: %q", b)
+	}
+	kept := strings.TrimSpace(errb.String()[strings.LastIndex(errb.String(), "your edit is in ")+len("your edit is in "):])
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "mine\n" {
+		t.Errorf("the edit wasn't kept: %q %v", b, err)
+	}
+	os.Remove(kept)
+}
+
+func TestHarnessFilesEditLeavingTheTemplateMakesNothing(t *testing.T) {
+	d, tg := testFilesDeps(t)
+	var out, errb strings.Builder
+	if code := runHarnessFiles(d, []string{"edit", "claude", "agent", "later"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "No change") {
+		t.Errorf("%d %q %q", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(filepath.Join(tg.Files.Agents, "later.md")); err == nil {
+		t.Error("an untouched template was written")
+	}
+}

@@ -36,7 +36,7 @@ func readSettings(f harness.Files) ([]Value, []string, error) {
 	if err != nil {
 		return vals, other, err
 	}
-	doc, err := decode(f.SettingsFormat, b)
+	doc, _, err := decode(f.SettingsFormat, b)
 	if err != nil {
 		return vals, other, fmt.Errorf("%s: %w", f.Settings, err)
 	}
@@ -57,16 +57,22 @@ func readSettings(f harness.Files) ([]Value, []string, error) {
 }
 
 // decode reads a settings file into plain maps. An empty file is an
-// empty document.
-func decode(format string, b []byte) (map[string]any, error) {
-	doc := map[string]any{}
+// empty document. A JSON file with comments or trailing commas (JSONC,
+// which OpenCode and Gemini CLI take) is read with them left out, and
+// commented says so: AFK reads such a file but doesn't rewrite it.
+func decode(format string, b []byte) (doc map[string]any, commented bool, err error) {
+	doc = map[string]any{}
 	if len(bytes.TrimSpace(b)) == 0 {
-		return doc, nil
+		return doc, false, nil
 	}
-	var err error
 	switch format {
 	case "json":
-		err = json.Unmarshal(b, &doc)
+		if err = json.Unmarshal(b, &doc); err != nil {
+			doc = map[string]any{}
+			if plain := stripJSONC(b); !bytes.Equal(plain, b) && json.Unmarshal(plain, &doc) == nil {
+				return doc, true, nil
+			}
+		}
 	case "toml":
 		err = toml.Unmarshal(b, &doc)
 	default:
@@ -75,17 +81,70 @@ func decode(format string, b []byte) (map[string]any, error) {
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	return doc, err
+	return doc, false, err
 }
 
-// Valid says a settings file's text parses in its format.
-func Valid(format string, b []byte) error {
-	if format == "json" && len(bytes.TrimSpace(b)) > 0 {
-		if _, err := members(b); err != nil {
-			return err
+// stripJSONC takes the comments and trailing commas out of JSONC text,
+// leaving strings alone.
+func stripJSONC(b []byte) []byte {
+	var out []byte
+	inStr, esc := false, false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if inStr {
+			out = append(out, c)
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch {
+		case c == '"':
+			inStr = true
+			out = append(out, c)
+		case c == '/' && i+1 < len(b) && b[i+1] == '/':
+			for i < len(b) && b[i] != '\n' {
+				i++
+			}
+			if i < len(b) {
+				out = append(out, '\n')
+			}
+		case c == '/' && i+1 < len(b) && b[i+1] == '*':
+			i += 2
+			for i+1 < len(b) && (b[i] != '*' || b[i+1] != '/') {
+				i++
+			}
+			i++
+			out = append(out, ' ')
+		case c == ']' || c == '}':
+			// A comma before the closing bracket, past any space, goes.
+			j := len(out) - 1
+			for j >= 0 && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
+				j--
+			}
+			if j >= 0 && out[j] == ',' {
+				out = append(out[:j], out[j+1:]...)
+			}
+			out = append(out, c)
+		default:
+			out = append(out, c)
 		}
 	}
-	_, err := decode(format, b)
+	return out
+}
+
+// Valid says a settings file's text parses in its format (JSONC too,
+// for a JSON file).
+func Valid(format string, b []byte) error {
+	_, commented, err := decode(format, b)
+	if err == nil && format == "json" && !commented && len(bytes.TrimSpace(b)) > 0 {
+		_, err = members(b)
+	}
 	return err
 }
 
@@ -197,6 +256,14 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 			return nil, err
 		}
 	}
+	file := t.Files.Settings
+	// The file's own lock first (MCP sync writes some of the same files),
+	// then AFK's notes.
+	fl, err := statefile.FileLock(filepath.Dir(e.State), file)
+	if err != nil {
+		return nil, err
+	}
+	defer fl.Release()
 	l, err := e.lock()
 	if err != nil {
 		return nil, err
@@ -206,16 +273,18 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	file := t.Files.Settings
 	path := realPath(file)
 	before, err := os.ReadFile(path)
 	existed := err == nil
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	old, err := decode(t.Files.SettingsFormat, before)
+	old, commented, err := decode(t.Files.SettingsFormat, before)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w; fix it in %s first", file, err, t.Harness)
+	}
+	if commented {
+		return nil, fmt.Errorf("%s has comments, which AFK would lose by rewriting it; change %s with afk harness files edit %s settings, or in %s", file, name, t.Harness, t.Harness)
 	}
 	ch := &Change{Harness: t.Harness, Setting: name, File: file, Unset: unset}
 	if v, ok := lookup(old, strings.Split(s.Key, ".")); ok {
@@ -241,9 +310,9 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	}
 	// What the CLI will read must be the old document with only this
 	// setting changed.
-	want, _ := decode(t.Files.SettingsFormat, before)
+	want, _, _ := decode(t.Files.SettingsFormat, before)
 	put(want, strings.Split(s.Key, "."), val, unset)
-	got, err := decode(t.Files.SettingsFormat, out)
+	got, _, err := decode(t.Files.SettingsFormat, out)
 	if err != nil || !sameDoc(want, got) {
 		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
 	}
@@ -277,10 +346,10 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	if err != nil {
 		return putBack(err)
 	}
-	if back, err := decode(t.Files.SettingsFormat, after); err != nil || !sameDoc(want, back) {
+	if back, _, err := decode(t.Files.SettingsFormat, after); err != nil || !sameDoc(want, back) {
 		return putBack(fmt.Errorf("%s didn't read back as written", file))
 	}
-	st.Managed[file] = managed{Hash: hash(after), At: e.now().UTC().Format(time.RFC3339)}
+	st.Managed[file] = managed{Hash: fileHash(t, file, after), At: e.now().UTC().Format(time.RFC3339)}
 	if err := e.save(st); err != nil {
 		return putBack(err)
 	}
@@ -471,23 +540,89 @@ func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
 
 var reTable = regexp.MustCompile(`^\s*\[\[?\s*[A-Za-z0-9_."' -]+\s*\]\]?\s*(#.*)?$`)
 
+// topEnd is the index of the first table header line: everything before
+// it is top-level. Lines inside a multi-line array or string don't count,
+// so a "[" that starts one of their lines isn't taken for a header.
+func topEnd(ls []string) int {
+	depth, ml := 0, "" // bracket depth; the open multi-line string's quotes
+	for i, l := range ls {
+		if ml == "" && depth == 0 && reTable.MatchString(strings.TrimRight(l, "\r\n")) {
+			return i
+		}
+		for k := 0; k < len(l); k++ {
+			if ml != "" {
+				if strings.HasPrefix(l[k:], ml) {
+					k += len(ml) - 1
+					ml = ""
+				} else if ml == `"""` && l[k] == '\\' {
+					k++
+				}
+				continue
+			}
+			switch c := l[k]; {
+			case c == '#':
+				k = len(l)
+			case strings.HasPrefix(l[k:], `"""`), strings.HasPrefix(l[k:], "'''"):
+				ml = l[k : k+3]
+				k += 2
+			case c == '"' || c == '\'':
+				// A one-line string: skip to its end.
+				for k++; k < len(l) && l[k] != c; k++ {
+					if c == '"' && l[k] == '\\' {
+						k++
+					}
+				}
+			case c == '[':
+				depth++
+			case c == ']':
+				depth = max(depth-1, 0)
+			}
+		}
+	}
+	return len(ls)
+}
+
+// tail is a key line's trailing comment (" # ...", with the space before
+// it) and its line ending, so a changed line keeps both.
+func tail(l string) (comment, eol string) {
+	body := strings.TrimRight(l, "\r\n")
+	eol = l[len(body):]
+	_, v, ok := strings.Cut(body, "=")
+	if !ok {
+		return "", eol
+	}
+	off := len(body) - len(v)
+	for k := 0; k < len(v); k++ {
+		switch c := v[k]; c {
+		case '"', '\'':
+			for k++; k < len(v) && v[k] != c; k++ {
+				if c == '"' && v[k] == '\\' {
+					k++
+				}
+			}
+		case '#':
+			start := k
+			for start > 0 && (v[start-1] == ' ' || v[start-1] == '\t') {
+				start--
+			}
+			return body[off+start:], eol
+		}
+	}
+	return "", eol
+}
+
 // setTOML sets, adds or removes one top-level key of a TOML file by its
-// line, so comments and the rest of the file stay as they are. Set
-// checks the result parses to the same document with only that key
-// changed, which refuses a key whose value spans lines.
+// line, so comments (the line's own too), line endings and the rest of
+// the file stay as they are. Set checks the result parses to the same
+// document with only that key changed, which refuses a key whose value
+// spans lines.
 func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
 	text := string(b)
 	ls := strings.SplitAfter(text, "\n")
 	if len(ls) > 0 && ls[len(ls)-1] == "" {
 		ls = ls[:len(ls)-1]
 	}
-	end := len(ls)
-	for i, l := range ls {
-		if reTable.MatchString(strings.TrimRight(l, "\r\n")) {
-			end = i
-			break
-		}
-	}
+	end := topEnd(ls)
 	reKey := regexp.MustCompile(`^\s*("` + regexp.QuoteMeta(key) + `"|'` + regexp.QuoteMeta(key) + `'|` + regexp.QuoteMeta(key) + `)\s*=`)
 	at := -1
 	for i := 0; i < end; i++ {
@@ -495,20 +630,25 @@ func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
 			at = i
 		}
 	}
+	nl := "\n"
+	if strings.Contains(text, "\r\n") {
+		nl = "\r\n"
+	}
 	line := ""
 	if !unset {
 		v, err := tomlValue(val)
 		if err != nil {
 			return nil, err
 		}
-		line = key + " = " + v + "\n"
+		line = key + " = " + v
 	}
 	switch {
 	case unset && at >= 0:
 		ls = append(ls[:at], ls[at+1:]...)
 	case unset:
 	case at >= 0:
-		ls[at] = line
+		comment, eol := tail(ls[at])
+		ls[at] = line + comment + eol
 	default:
 		// After the last top-level line that isn't blank or a comment,
 		// so it stays out of a table's leading comment.
@@ -520,9 +660,9 @@ func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
 			}
 		}
 		if ins > 0 && !strings.HasSuffix(ls[ins-1], "\n") {
-			ls[ins-1] += "\n"
+			ls[ins-1] += nl
 		}
-		ls = append(ls[:ins], append([]string{line}, ls[ins:]...)...)
+		ls = append(ls[:ins], append([]string{line + nl}, ls[ins:]...)...)
 	}
 	return []byte(strings.Join(ls, "")), nil
 }

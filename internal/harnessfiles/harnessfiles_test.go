@@ -2,8 +2,10 @@ package harnessfiles
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +80,7 @@ func TestScanShowsFilesAgentsAndSettingsWithoutValuesOfOtherKeys(t *testing.T) {
 	if in.Kind != KindInstructions || !in.Exists || in.Lines != 2 || in.Bytes != 14 {
 		t.Errorf("instructions: %+v", in)
 	}
-	if ag.Kind != KindAgent || ag.Name != "reviewer" || ag.Model != "sonnet" || ag.Description != "reviews diffs" {
+	if ag.Kind != KindAgent || ag.Name != "reviewer" || ag.Title != "" || ag.Model != "sonnet" || ag.Description != "reviews diffs" {
 		t.Errorf("agent: %+v", ag)
 	}
 	got := map[string]Value{}
@@ -185,7 +187,7 @@ func TestSetTOMLChangesOnlyTheLine(t *testing.T) {
 	if _, err := e.Set(tg, "approvals", "on-request", false); err != nil {
 		t.Fatal(err)
 	}
-	want := "# my codex\nmodel = \"gpt-5.5\"\napproval_policy = \"on-request\"\n\n# servers below\n[mcp_servers.x]\ncommand = \"x\"\nmodel = \"not top level\"\n"
+	want := "# my codex\nmodel = \"gpt-5.5\"  # pinned\napproval_policy = \"on-request\"\n\n# servers below\n[mcp_servers.x]\ncommand = \"x\"\nmodel = \"not top level\"\n"
 	if got := read(t, tg.Files.Settings); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -225,7 +227,7 @@ func TestChangedOutsideAFK(t *testing.T) {
 	tg := claudeTarget(dir)
 	write(t, tg.Files.Instructions, "one\n")
 	e := testEnv(t)
-	if err := e.Record(tg.Files.Instructions); err != nil {
+	if err := e.Record([]Target{tg}, tg.Files.Instructions); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := e.Scan([]Target{tg}, nil)
@@ -298,4 +300,165 @@ func TestSetFollowsASymlinkedFile(t *testing.T) {
 func jsonOf(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+func TestAgentIsFoundByItsFileNotItsTitle(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, filepath.Join(tg.Files.Agents, "reviewer.md"), "---\nname: Code Reviewer\n---\n")
+	r, _ := testEnv(t).Scan([]Target{tg}, nil)
+	var ag Item
+	for _, it := range r.Harnesses[0].Items {
+		if it.Kind == KindAgent {
+			ag = it
+		}
+	}
+	if ag.Name != "reviewer" || ag.Title != "Code Reviewer" {
+		t.Fatalf("%+v", ag)
+	}
+	if p, err := Path(tg, KindAgent, ag.Name); err != nil || p != ag.Path {
+		t.Errorf("%q %v, want %q", p, err, ag.Path)
+	}
+}
+
+func TestSetTOMLKeepsCRLFAndSeesPastNestedArrays(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	write(t, tg.Files.Settings, "notify = [\r\n  [\"a\"],\r\n]\r\napproval_policy = 'never' # careful\r\n[x]\r\ny = 1\r\n")
+	e := testEnv(t)
+	if _, err := e.Set(tg, "approvals", "untrusted", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Set(tg, "model", "o3", false); err != nil {
+		t.Fatal(err)
+	}
+	want := "notify = [\r\n  [\"a\"],\r\n]\r\napproval_policy = \"untrusted\" # careful\r\nmodel = \"o3\"\r\n[x]\r\ny = 1\r\n"
+	if got := read(t, tg.Files.Settings); got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestTailKeepsACommentAfterAHashInAString(t *testing.T) {
+	c, eol := tail("model = \"a#b\"   # mine\n")
+	if c != "   # mine" || eol != "\n" {
+		t.Errorf("%q %q", c, eol)
+	}
+	if c, _ := tail("model = \"a#b\"\n"); c != "" {
+		t.Errorf("%q", c)
+	}
+}
+
+func TestSetWritesThroughADanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	real := filepath.Join(dir, "dotfiles", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, tg.Files.Settings); err != nil {
+		t.Skip(err)
+	}
+	if _, err := testEnv(t).Set(tg, "model", "opus", false); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(tg.Files.Settings); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced")
+	}
+	if !strings.Contains(read(t, real), "opus") {
+		t.Error("the target wasn't written")
+	}
+}
+
+func TestJSONCIsReadButNotRewritten(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	orig := "{\n  // my model\n  \"model\": \"opus\", /* why */\n  \"x\": [1, 2,],\n}\n"
+	write(t, tg.Files.Settings, orig)
+	r, _ := testEnv(t).Scan([]Target{tg}, nil)
+	h := r.Harnesses[0]
+	if len(h.Problems) > 0 || h.Settings[0].Value != "opus" {
+		t.Errorf("%+v", h)
+	}
+	if _, err := testEnv(t).Set(tg, "model", "haiku", false); err == nil || !strings.Contains(err.Error(), "comments") {
+		t.Errorf("%v", err)
+	}
+	if read(t, tg.Files.Settings) != orig {
+		t.Error("changed")
+	}
+	if err := Valid("json", []byte(orig)); err != nil {
+		t.Error(err)
+	}
+	if err := Valid("json", []byte("{\"a\": // \n")); err == nil {
+		t.Error("broken JSONC passed")
+	}
+}
+
+func TestStripJSONCLeavesStringsAlone(t *testing.T) {
+	got := string(stripJSONC([]byte("{\"u\": \"http://x/*y*/\", \"s\": \"a\\\\\"//c\n}")))
+	if got != "{\"u\": \"http://x/*y*/\", \"s\": \"a\\\\\"\n}" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestSettingsDriftIgnoresKeysAFKDoesntManage(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	write(t, tg.Files.Settings, "model = \"o3\"\n")
+	e := testEnv(t)
+	if err := e.Record([]Target{tg}, tg.Files.Settings); err != nil {
+		t.Fatal(err)
+	}
+	// MCP sync adds a server: not a change to the settings AFK manages.
+	write(t, tg.Files.Settings, "model = \"o3\"\n\n[mcp_servers.x]\ncommand = \"x\"\n")
+	r, _ := e.Scan([]Target{tg}, nil)
+	for _, it := range r.Harnesses[0].Items {
+		if it.Kind == KindSettings && it.Changed {
+			t.Error("an MCP server counted as a settings change")
+		}
+	}
+	write(t, tg.Files.Settings, "model = \"o4\"\n")
+	r, _ = e.Scan([]Target{tg}, nil)
+	for _, it := range r.Harnesses[0].Items {
+		if it.Kind == KindSettings && !it.Changed {
+			t.Error("a model change wasn't seen")
+		}
+	}
+}
+
+func TestWriteEditedRefusesAFileChangedMeanwhile(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Instructions, "one\n")
+	e := testEnv(t)
+	write(t, tg.Files.Instructions, "changed by the CLI\n")
+	if _, _, err := e.WriteEdited(tg, tg.Files.Instructions, []byte("one\n"), true, []byte("mine\n")); !errors.Is(err, ErrChanged) {
+		t.Errorf("%v", err)
+	}
+	if read(t, tg.Files.Instructions) != "changed by the CLI\n" {
+		t.Error("overwritten")
+	}
+	// A new file someone else made meanwhile isn't overwritten either.
+	p := filepath.Join(tg.Files.Agents, "new.md")
+	write(t, p, "theirs")
+	if _, _, err := e.WriteEdited(tg, p, nil, false, []byte("mine")); !errors.Is(err, ErrChanged) {
+		t.Errorf("%v", err)
+	}
+	b, w, err := e.WriteEdited(tg, tg.Files.Instructions, []byte("changed by the CLI\n"), true, []byte("mine\n"))
+	if err != nil || !w || b == "" || read(t, tg.Files.Instructions) != "mine\n" {
+		t.Errorf("%q %v", b, err)
+	}
+}
+
+func TestPruneKeepsTheFirstBackup(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Settings, `{"model":"original"}`)
+	e := testEnv(t)
+	for i := range 25 {
+		if _, err := e.Set(tg, "history-days", strconv.Itoa(i+1), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ents, _ := os.ReadDir(e.backupDir())
+	if len(ents) != 20 {
+		t.Errorf("%d backups", len(ents))
+	}
+	first := filepath.Join(e.backupDir(), ents[0].Name(), "claude", "settings.json")
+	if b, _ := os.ReadFile(first); string(b) != `{"model":"original"}` {
+		t.Errorf("the oldest backup is %q", b)
+	}
 }

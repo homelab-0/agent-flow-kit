@@ -23,12 +23,14 @@ type FilesView struct {
 
 // FileRow is one file of a CLI.
 type FileRow struct {
-	Kind, Name, Path string
-	Exists           bool
-	Bytes            int64
-	Lines            int
-	Model            string // an agent's model: line
-	Managed, Changed bool
+	// Name is what afk harness files takes (an agent file's name
+	// without .md); Title an agent's own name: line when it differs.
+	Kind, Name, Title, Path string
+	Exists                  bool
+	Bytes                   int64
+	Lines                   int
+	Model                   string // an agent's model: line
+	Managed, Changed        bool
 }
 
 // SettingRow is one setting the CLI's module declares.
@@ -119,15 +121,25 @@ func (p *Panel) filesKey(k string) tea.Cmd {
 		switch k {
 		case "enter":
 			s, text := f.typing, strings.TrimSpace(f.text)
-			f.typing, f.text = "", ""
 			if text == "" {
+				f.typing, f.text = "", ""
 				p.notice = "nothing was changed (x unsets a setting)"
 				return nil
 			}
+			// A value that loosens the CLI's permissions takes a second ↵.
+			for _, row := range f.v.Settings {
+				if row.Name == s && slices.Contains(row.Loosens, text) && f.armed != "set:"+s+"="+text {
+					f.armed = "set:" + s + "=" + text
+					p.notice = fmt.Sprintf("%s %s lets %s do more without asking you first; press enter again to set it", s, text, name)
+					return nil
+				}
+			}
+			f.typing, f.text, f.armed = "", "", ""
 			return p.filesDo(name, "set", s, text)
 		case "esc":
-			f.typing, f.text = "", ""
+			f.typing, f.text, f.armed = "", "", ""
 		case "backspace":
+			f.armed = ""
 			if f.text != "" {
 				_, n := utf8.DecodeLastRuneInString(f.text)
 				f.text = f.text[:len(f.text)-n]
@@ -252,6 +264,9 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 			lab = sg(t.Bold, col(label, lw))
 		}
 		l := line{m, sg(t.Plain, " "), lab, st}
+		if it.Title != "" {
+			l = append(l, sg(t.Dim, " · "+it.Title))
+		}
 		if it.Model != "" {
 			l = append(l, sg(t.Dim, " · model "+it.Model))
 		}

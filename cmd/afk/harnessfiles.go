@@ -13,7 +13,6 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
-	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 const harnessFilesHelp = `Usage: afk harness files [<cli>] [--json]
@@ -187,6 +186,9 @@ func runHarnessFiles(d harnessFilesDeps, argv []string, stdout, stderr io.Writer
 		}
 		changed, backup, err := d.editFile(t, kind, p, args)
 		if err != nil {
+			if changed {
+				fmt.Fprintln(stdout, "Wrote "+p+".")
+			}
 			return fail(err)
 		}
 		if !changed {
@@ -238,7 +240,7 @@ func runHarnessFiles(d harnessFilesDeps, argv []string, stdout, stderr io.Writer
 			fmt.Fprintln(stdout, "Nothing new to adopt.")
 			return 0
 		}
-		if err := d.env.Record(paths...); err != nil {
+		if err := d.env.Record(d.targets, paths...); err != nil {
 			return fail(err)
 		}
 		for _, p := range paths {
@@ -255,7 +257,8 @@ func runHarnessFiles(d harnessFilesDeps, argv []string, stdout, stderr io.Writer
 }
 
 // editFile edits a copy and puts it in place when it changed. A
-// settings file must still parse.
+// settings file must still parse. If the file changed while the editor
+// was open, nothing is written and the edited copy is kept for you.
 func (d harnessFilesDeps) editFile(t harnessfiles.Target, kind, p string, args []string) (bool, string, error) {
 	cur, err := os.ReadFile(p)
 	isNew := errors.Is(err, os.ErrNotExist)
@@ -270,7 +273,12 @@ func (d harnessFilesDeps) editFile(t harnessfiles.Target, kind, p string, args [
 	if err != nil {
 		return false, "", err
 	}
-	defer os.Remove(tmp.Name())
+	keep := false
+	defer func() {
+		if !keep {
+			os.Remove(tmp.Name())
+		}
+	}()
 	if _, err := tmp.Write(start); err != nil {
 		tmp.Close()
 		return false, "", err
@@ -285,30 +293,26 @@ func (d harnessFilesDeps) editFile(t harnessfiles.Target, kind, p string, args [
 	if err != nil {
 		return false, "", err
 	}
-	if bytes.Equal(out, cur) && !isNew || isNew && len(bytes.TrimSpace(out)) == 0 {
+	// Nothing changed, or a new file left as its template or empty.
+	if bytes.Equal(out, start) || isNew && len(bytes.TrimSpace(out)) == 0 {
 		return false, "", nil
 	}
 	if kind == harnessfiles.KindSettings {
 		if err := harnessfiles.Valid(t.Files.SettingsFormat, out); err != nil {
-			return false, "", fmt.Errorf("%s wouldn't parse (%v), so it wasn't written", p, err)
+			keep = true
+			return false, "", fmt.Errorf("%s wouldn't parse (%v), so it wasn't written; your edit is in %s", p, err, tmp.Name())
 		}
 	}
-	backup, err := d.env.Backup(t.Harness, p)
-	if err != nil {
-		return false, "", err
-	}
-	real := p
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		real = r
-	}
-	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
-		return false, "", err
-	}
-	if err := statefile.WriteFile(real, out); err != nil {
-		return false, "", err
-	}
-	if err := d.env.Record(p); err != nil {
-		return true, backup, err
+	backup, written, err := d.env.WriteEdited(t, p, cur, !isNew, out)
+	switch {
+	case errors.Is(err, harnessfiles.ErrChanged):
+		keep = true
+		return false, "", fmt.Errorf("%v, so nothing was written; your edit is in %s", err, tmp.Name())
+	case err != nil && written:
+		return true, backup, fmt.Errorf("couldn't note %s: %w", p, err)
+	case err != nil:
+		keep = true
+		return false, "", fmt.Errorf("%w; your edit is in %s", err, tmp.Name())
 	}
 	return true, backup, nil
 }
@@ -328,6 +332,9 @@ func filesText(r *harnessfiles.Report) string {
 			label := it.Kind
 			if it.Kind == harnessfiles.KindAgent {
 				label = "agent " + it.Name
+			}
+			if it.Title != "" {
+				label += " (" + it.Title + ")"
 			}
 			state := "not there yet"
 			if it.Exists {

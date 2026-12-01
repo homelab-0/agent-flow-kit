@@ -173,7 +173,7 @@ func (p *fakePanel) HarnessFiles(_ context.Context, name string) (*FilesView, er
 	return &FilesView{Harness: name, Display: "Claude Code", SettingsFile: "~/.claude/settings.json",
 		Items: []FileRow{
 			{Kind: "instructions", Name: "instructions", Path: "~/.claude/CLAUDE.md", Exists: true, Bytes: 120, Lines: 4, Managed: true, Changed: true},
-			{Kind: "agent", Name: "reviewer", Path: "~/.claude/agents/reviewer.md", Exists: true, Bytes: 80, Lines: 6, Model: "sonnet"},
+			{Kind: "agent", Name: "reviewer", Title: "Code Reviewer", Path: "~/.claude/agents/reviewer.md", Exists: true, Bytes: 80, Lines: 6, Model: "sonnet"},
 		},
 		Settings: []SettingRow{
 			{Name: "model", Value: "opus", Kind: "string", Set: true, Note: "the model it starts on"},
