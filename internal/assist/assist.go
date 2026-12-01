@@ -204,19 +204,32 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 	if src.Model == "" {
 		return Answer{}, fmt.Errorf("assist.%s_model isn't set: name the model %s should ask", req.Slot, src)
 	}
-	// The gateway and its key come first: a key lookup that waits
-	// (op:// asking to unlock, say) doesn't use up the call's own time.
+	// A gateway's meter is checked before its key is read, so a call
+	// that would be refused never runs a lookup (1Password asking to
+	// unlock, say). The key is read before the call's own time starts.
 	var g config.Gateway
 	var key string
+	var m *meter
 	if src.Kind == "gateway" {
-		if g, key, err = d.gateway(ctx, src.Name); err != nil {
+		if g, err = d.gatewayFor(src.Name); err != nil {
+			return Answer{}, err
+		}
+		if g.Cost != "free" {
+			if m, err = d.openMeter(ctx); err != nil {
+				return Answer{}, err
+			}
+			defer m.close()
+			if err := m.allow(d.Settings, src.Name); err != nil {
+				return Answer{}, err
+			}
+		}
+		if key, err = d.gatewayKey(ctx, src.Name, g); err != nil {
 			return Answer{}, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var base, by string
-	metered := false
 	switch src.Kind {
 	case "local":
 		base, err = d.localWith(ctx, src.Model)
@@ -226,17 +239,6 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 		by = src.Model + " on this machine"
 	case "gateway":
 		base, by = g.URL, src.Model+" through gateway "+src.Name
-		metered = g.Cost != "free"
-	}
-	var m *meter
-	if metered {
-		if m, err = d.openMeter(ctx); err != nil {
-			return Answer{}, err
-		}
-		defer m.close()
-		if err := m.allow(d.Settings, src.Name); err != nil {
-			return Answer{}, err
-		}
 	}
 	// The call is counted as unreported before it goes out, so one that
 	// AFK never hears back from (the process killed mid-call) still
@@ -258,28 +260,33 @@ func Ask(ctx context.Context, d Deps, req Request) (Answer, error) {
 	return Answer{Text: text, By: by, Tokens: tok}, nil
 }
 
-// gateway is the [gateway.<name>] assist would call and its key ("" when
-// it has none). The key is read now, from wherever key = points.
-func (d Deps) gateway(ctx context.Context, name string) (config.Gateway, string, error) {
+// gatewayFor is the [gateway.<name>] assist would call.
+func (d Deps) gatewayFor(name string) (config.Gateway, error) {
 	g, ok := d.Gateways[name]
 	if !ok {
-		return g, "", fmt.Errorf("there is no [gateway.%s]", name)
+		return g, fmt.Errorf("there is no [gateway.%s]", name)
 	}
 	if len(g.Formats) > 0 && !containsStr(g.Formats, "openai-chat") {
-		return g, "", fmt.Errorf("gateway %s doesn't list openai-chat in its formats, the one assist speaks", name)
+		return g, fmt.Errorf("gateway %s doesn't list openai-chat in its formats, the one assist speaks", name)
 	}
+	return g, nil
+}
+
+// gatewayKey reads the gateway's key ("" when it has none) from wherever
+// key = points.
+func (d Deps) gatewayKey(ctx context.Context, name string, g config.Gateway) (string, error) {
 	if g.Key == "" {
-		return g, "", nil
+		return "", nil
 	}
 	ref, err := config.ParseSecretRef(g.Key)
 	if err != nil {
-		return g, "", fmt.Errorf("gateway %s: key: %w", name, err)
+		return "", fmt.Errorf("gateway %s: key: %w", name, err)
 	}
 	key, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: d.Home, Getenv: d.getenv, Run: d.RunSecret})
 	if err != nil {
-		return g, "", fmt.Errorf("gateway %s: AFK couldn't read its key: %w", name, err)
+		return "", fmt.Errorf("gateway %s: AFK couldn't read its key: %w", name, err)
 	}
-	return g, key, nil
+	return key, nil
 }
 
 // GatewayKeyProblem is why a gateway's key can't be read, for status.

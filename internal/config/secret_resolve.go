@@ -121,6 +121,10 @@ func secretCommand(ref SecretRef) (string, []string, error) {
 // stdout is read. Its exit status is reported, never its output.
 func runSecretCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, name, args...)
+	secretCmdLine(c, name, args)
+	// A child the command started can hold stdout open after the
+	// command itself is killed; stop waiting for it soon after.
+	c.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	c.Stdout = &out
 	c.Stdin = os.Stdin

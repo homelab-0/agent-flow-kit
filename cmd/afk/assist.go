@@ -235,9 +235,11 @@ func assistStatus(d assist.Deps, asJSON bool, stdout, stderr io.Writer) int {
 					s.Problem = err.Error()
 				}
 			} else if src.Kind == "gateway" {
-				s.Cost = "metered"
-				if g, ok := d.Gateways[src.Name]; ok && g.Cost == "free" {
-					s.Cost = "free"
+				if g, ok := d.Gateways[src.Name]; ok {
+					s.Cost = "metered"
+					if g.Cost == "free" {
+						s.Cost = "free"
+					}
 				}
 				s.Problem = d.GatewayKeyProblem(src.Name)
 			}
