@@ -147,6 +147,19 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `kinds` | the module's declared kinds, as in its [manifest](harness-manifests.md#extensions) |
 | `problems` | what AFK couldn't read, such as a plugin list command that failed |
 
+## Insights (`afk-insights/1`)
+
+`afk insights --json`.
+
+| Field | Meaning |
+|---|---|
+| `repo`, `days` | the project and the number of days of runs looked at |
+| `findings` | each place a practice isn't followed: `practice` (its id), `title`, `harness` (when it is about one CLI), `what`, `evidence` (files and figures), `fix`, `why`, `source`, `checked` |
+| `usage` | per kind of task, CLI and model: `task`, `harness`, `model`, `runs`, `token_runs` (runs whose CLI reported tokens), `avg_input_tokens` and `avg_output_tokens` (null when none did), `rated`, `solved`, `follow_ups` |
+| `practices` | the practices checked: `id`, `check`, `title`, `why`, `fix`, `params` (AFK's budgets), `source`, `checked` |
+| `problems` | what AFK couldn't read |
+| `saw_clis` | whether AFK found any installed CLI to check; with `false` and no findings, nothing was checked |
+
 ## Adopt (`afk-adopt/1`)
 
 `afk harness adopt --json`: what the CLIs have that AFK doesn't manage yet.

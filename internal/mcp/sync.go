@@ -664,3 +664,18 @@ func (e Env) Record(server string, t Tested) error {
 	st.Tested[server] = t
 	return e.save(st)
 }
+
+// InFile is the names of the MCP servers in a CLI's file as it is now,
+// whoever put them there. It changes nothing.
+func InFile(t Target) ([]string, error) {
+	f := readTarget(t)
+	if f.err != nil {
+		return nil, f.err
+	}
+	names := make([]string, 0, len(f.entries))
+	for n := range f.entries {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names, nil
+}
