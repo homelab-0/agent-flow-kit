@@ -124,6 +124,14 @@ func secretCommand(ref SecretRef) (string, []string, error) {
 func RunSecretQuiet(ctx context.Context, name string, args ...string) ([]byte, error) {
 	c := exec.CommandContext(ctx, name, args...)
 	secretCmdLine(c, name, args)
+	detach(c)
+	// Without GPG_TTY, gpg (pass) asks through a graphical pinentry or
+	// fails, instead of drawing on the terminal.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GPG_TTY=") {
+			c.Env = append(c.Env, kv)
+		}
+	}
 	c.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	c.Stdout = &out

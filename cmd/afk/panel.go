@@ -1289,15 +1289,17 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 	f := strings.Fields(value)
 	at := slices.IndexFunc(f, func(x string) bool { return strings.Contains(x, "://") && !strings.HasPrefix(x, "op://") })
 	if at < 0 || at > 1 {
-		return "", "", errors.New("type the gateway's address, for example: https://gw.example:4000 env:GW_KEY (a name first is optional)")
+		return "", "", fmt.Errorf("type the gateway's address, for example: https://gw.example:4000 env:GW_KEY (a name first is optional)%w", hidden)
 	}
 	addr := f[at]
+	// An address with user info may carry a password: whatever is wrong
+	// with it, the line isn't shown again.
+	if strings.Contains(addr, "@") {
+		return "", "", fmt.Errorf("leave the password out of the address; give where the key is after it instead (env:NAME, op://..., ...)%w", hidden)
+	}
 	u, err := url.Parse(addr)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", "", errors.New("the address must start with http:// or https://")
-	}
-	if u.User != nil {
-		return "", "", fmt.Errorf("leave the password out of the address; give where the key is after it instead (env:NAME, op://..., ...)%w", hidden)
+		return "", "", fmt.Errorf("the address must start with http:// or https://%w", hidden)
 	}
 	// The reference is kept as typed after the address, so spaces in a
 	// path or a command's arguments stay as they are.
@@ -1359,7 +1361,8 @@ func (quietErr) Error() string   { return "" }
 func (q quietErr) Unwrap() error { return q.error }
 
 // looksLikeKey is a word that is more likely a pasted key than a name: a
-// key prefix (sk-, sk_), or long with letters and digits mixed.
+// key prefix (sk-, sk_), or a long run of letters and digits with no
+// separator, as keys are and names (litellm-prod-2024-eu1) aren't.
 func looksLikeKey(s string) bool {
 	l := strings.ToLower(s)
 	if strings.HasPrefix(l, "sk-") || strings.HasPrefix(l, "sk_") {
@@ -1372,6 +1375,8 @@ func looksLikeKey(s string) bool {
 			digits++
 		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
 			letters++
+		default:
+			return false
 		}
 	}
 	return len(s) >= 20 && digits >= 4 && letters >= 4

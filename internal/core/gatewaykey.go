@@ -76,15 +76,22 @@ func (c *Core) probeGatewayKey(s config.Settings) (key func(ctx context.Context)
 		ctx, cancel := context.WithTimeout(ctx, gatewayKeyTimeout)
 		defer cancel()
 		v, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: c.Home, Getenv: c.getenv, Run: config.RunSecretQuiet})
-		gwKeyCache[cacheKey] = keyEntry{v, err, c.now()}
+		// A lookup cut short by the caller (a reload, a cancelled
+		// request) says nothing about the key, so it isn't kept.
+		if err == nil || ctx.Err() == nil {
+			gwKeyCache[cacheKey] = keyEntry{v, err, c.now()}
+		}
 		return v, err
 	}
+	// A key the gateway refused is read again, but not before
+	// gatewayKeyRetry, so a wrong key in 1Password isn't looked up on
+	// every refresh.
 	refused = func() {
 		if cacheKey == "" {
 			return
 		}
 		gwKeyMu.Lock()
-		delete(gwKeyCache, cacheKey)
+		gwKeyCache[cacheKey] = keyEntry{err: errors.New("the gateway refused this key; it is read again in two minutes"), at: c.now()}
 		gwKeyMu.Unlock()
 	}
 	return key, refused
