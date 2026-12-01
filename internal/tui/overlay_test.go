@@ -32,6 +32,9 @@ func TestNewOverlay(t *testing.T) {
 		{[]string{"TERM_PROGRAM", "iTerm.app"}, ProtoITerm},
 		{[]string{"LC_TERMINAL", "iTerm2", "TERM", "xterm-256color"}, ProtoITerm},
 		{[]string{"TERM_PROGRAM", "WezTerm"}, ProtoITerm},
+		{[]string{"TERM_PROGRAM", "WarpTerminal"}, ProtoITerm},
+		{[]string{"TERM_PROGRAM", "vscode"}, ProtoITerm},
+		{[]string{"TERMINAL_EMULATOR", "JetBrains-JediTerm"}, ProtoITerm},
 		{[]string{"TERM", "foot"}, ProtoSixel}, // asked at start
 		{[]string{"TERM", "xterm-kitty"}, ""},
 		{[]string{"TERM_PROGRAM", "iTerm.app", "TMUX", "/tmp/x"}, ""},

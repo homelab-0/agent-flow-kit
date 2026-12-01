@@ -29,7 +29,7 @@ import (
 type ImageProto string
 
 const (
-	ProtoITerm ImageProto = "iterm" // OSC 1337 inline images (iTerm2, WezTerm)
+	ProtoITerm ImageProto = "iterm" // OSC 1337 inline images (iTerm2, WezTerm, Warp)
 	ProtoSixel ImageProto = "sixel"
 )
 
@@ -58,8 +58,10 @@ type Overlay struct {
 
 // NewOverlay is the overlay for this terminal, or nil when it draws no
 // images this way: kitty-placeholder terminals, tmux, NO_COLOR and
-// AFK_LOGOS=text|pixel|kitty never get one. iTerm2 and WezTerm use iTerm2
-// images; any other terminal is asked whether it draws Sixel.
+// AFK_LOGOS=text|pixel|kitty never get one. iTerm2, WezTerm, Warp, VS Code
+// (and Cursor and the other VS Code forks, with images turned on) and
+// JetBrains IDEs use iTerm2 images (Warp shows no kitty placeholders).
+// Any other terminal is asked whether it draws Sixel.
 func NewOverlay(getenv func(string) string) *Overlay {
 	mode := strings.ToLower(getenv("AFK_LOGOS"))
 	switch mode {
@@ -75,7 +77,7 @@ func NewOverlay(getenv func(string) string) *Overlay {
 	o := &Overlay{needles: map[string]string{}, imgs: map[string]string{}, holding: true}
 	prog := getenv("TERM_PROGRAM")
 	switch {
-	case mode == "iterm", mode != "sixel" && (getenv("LC_TERMINAL") == "iTerm2" || prog == "iTerm.app" || prog == "WezTerm"):
+	case mode == "iterm", mode != "sixel" && (getenv("LC_TERMINAL") == "iTerm2" || prog == "iTerm.app" || prog == "WezTerm" || prog == "WarpTerminal" || prog == "vscode" || getenv("TERMINAL_EMULATOR") == "JetBrains-JediTerm"):
 		o.proto = ProtoITerm
 	default:
 		// Asked at start: does it draw Sixel, and how big is a cell?

@@ -54,6 +54,10 @@ func DetectLogos(getenv func(string) string) LogoMode {
 	// Under tmux, TERM and TERM_PROGRAM name tmux; the outer terminal shows
 	// in the variables it set before tmux started.
 	kitty := getenv("KITTY_WINDOW_ID") != "" || getenv("GHOSTTY_RESOURCES_DIR") != ""
+	if !tmux && strings.HasPrefix(term, "screen") {
+		// GNU screen drops images whatever runs outside it.
+		return LogosText
+	}
 	if !tmux {
 		kitty = kitty || term == "xterm-kitty" || term == "xterm-ghostty" || prog == "ghostty"
 	}
@@ -62,8 +66,36 @@ func DetectLogos(getenv func(string) string) LogoMode {
 		return LogosKittyTmux
 	case kitty:
 		return LogosKitty
+	case noImages(getenv, term, prog, tmux):
+		// Two-cell pixel marks are only worth it as the place an image
+		// is drawn over; on their own they read as coloured blocks, so a
+		// terminal that shows no images gets the brand-coloured tag.
+		return LogosText
 	}
 	return LogosPixel
+}
+
+// noImages says the terminal is one that draws no inline images at all:
+// Apple's Terminal, Alacritty, the Linux console, and tmux or screen
+// without kitty outside (AFK sends iTerm2 and Sixel images only straight
+// to the terminal). Every other terminal is either known to draw images
+// (iTerm2, WezTerm, Warp, VS Code and its forks, JetBrains IDEs) or is
+// asked at start whether it draws Sixel.
+func noImages(getenv func(string) string, term, prog string, tmux bool) bool {
+	switch {
+	case tmux, strings.HasPrefix(term, "screen"), strings.HasPrefix(term, "tmux"):
+		return true
+	case prog == "apple_terminal", term == "linux":
+		return true
+	case term == "alacritty":
+		return true
+	case getenv("ALACRITTY_WINDOW_ID") != "" || getenv("ALACRITTY_SOCKET") != "":
+		// Alacritty's variables are inherited by anything started from
+		// it, such as VS Code or WezTerm, which do draw images: they only
+		// count when no such terminal says it is the one running.
+		return prog == "" && getenv("TERMINAL_EMULATOR") == "" && getenv("LC_TERMINAL") == ""
+	}
+	return false
 }
 
 // SetupLogos gets the logos ready for the terminal on w and returns them,
@@ -80,18 +112,19 @@ func SetupLogos(w io.Writer, getenv func(string) string, tmuxShow func(format st
 		}
 	case LogosKittyTmux:
 		if tmuxShow == nil {
-			break
+			return nil, ""
 		}
 		pass := tmuxShow("#{allow-passthrough}")
 		if pass != "on" && pass != "all" {
-			return PixelLogos(), "logos: run `tmux set -g allow-passthrough on` to see them as images"
+			return nil, "logos: run `tmux set -g allow-passthrough on` to see them as images"
 		}
 		if !strings.Contains(tmuxShow("#{client_termfeatures}"), "RGB") {
-			return PixelLogos(), "logos: turn on 24-bit colour in tmux (set -as terminal-features ',*:RGB') to see them as images"
+			return nil, "logos: turn on 24-bit colour in tmux (set -as terminal-features ',*:RGB') to see them as images"
 		}
 		if l, err := sendLogos(w, tmuxWrap); err == nil {
 			return l, ""
 		}
+		return nil, "" // tmux shows no other kind of image
 	}
 	return PixelLogos(), ""
 }

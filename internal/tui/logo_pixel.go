@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"sort"
 	"strings"
 	"sync"
 
@@ -45,8 +46,51 @@ func pixelMarks() map[string][2]markCell {
 				marks[name] = m
 			}
 		}
+		distinctMarks(marks)
 	})
 	return marks
+}
+
+// distinctMarks keeps every mark different from the others. The overlay
+// finds a logo by its mark in the frame, so two logos with one mark (the
+// light OpenCode and LM Studio logos both come out as a white ▐▌) would
+// get neither image. A later one in name order has its colour moved by
+// one step in blue until it differs, which nobody can see.
+func distinctMarks(marks map[string][2]markCell) {
+	names := make([]string, 0, len(marks))
+	for n := range marks {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	seen := map[string]bool{}
+	for _, n := range names {
+		m := marks[n]
+		for step := 1; seen[markSeg(m).s] && step <= 64; step++ {
+			m = nudgeMark(marks[n], step)
+		}
+		marks[n] = m
+		seen[markSeg(m).s] = true
+	}
+}
+
+// nudgeMark moves the first coloured cell's foreground step steps in blue,
+// towards the middle so it never wraps.
+func nudgeMark(m [2]markCell, step int) [2]markCell {
+	for i := range m {
+		if m[i].fg == nil {
+			continue
+		}
+		r, g, b, _ := m[i].fg.RGBA()
+		c := color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 255}
+		if c.B >= 128 {
+			c.B -= uint8(step)
+		} else {
+			c.B += uint8(step)
+		}
+		m[i].fg = c
+		return m
+	}
+	return m
 }
 
 // pixelMark is a PNG as two quadrant-block cells.

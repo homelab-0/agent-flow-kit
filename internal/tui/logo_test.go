@@ -30,11 +30,23 @@ func TestDetectLogos(t *testing.T) {
 		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WezTerm"}, LogosPixel},
 		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iTerm.app"}, LogosPixel},
 		{map[string]string{"TERM": "foot"}, LogosPixel},
-		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux"}, LogosPixel},
+		// tmux without kitty outside, and terminals that draw no images,
+		// get the brand-coloured tag rather than block marks.
+		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux"}, LogosText},
+		{map[string]string{"TERM": "screen-256color"}, LogosText},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "Apple_Terminal"}, LogosText},
+		{map[string]string{"TERM": "alacritty"}, LogosText},
+		{map[string]string{"TERM": "xterm-256color", "ALACRITTY_WINDOW_ID": "1"}, LogosText},
+		{map[string]string{"TERM": "linux"}, LogosText},
+		{map[string]string{"TERM": "screen-256color", "KITTY_WINDOW_ID": "1"}, LogosText},
+		// Alacritty's variables leak into terminals started from it.
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode", "ALACRITTY_WINDOW_ID": "1"}, LogosPixel},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"}, LogosPixel},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode"}, LogosPixel},
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "KITTY_WINDOW_ID": "1"}, LogosKittyTmux},
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "GHOSTTY_RESOURCES_DIR": "/usr/share/ghostty"}, LogosKittyTmux},
 		// TERM inside tmux names tmux's terminal, not the outer one.
-		{map[string]string{"TERM": "xterm-kitty", "TMUX": "/tmp/tmux"}, LogosPixel},
+		{map[string]string{"TERM": "xterm-kitty", "TMUX": "/tmp/tmux"}, LogosText},
 		{map[string]string{"TERM": "xterm-kitty", "NO_COLOR": "1"}, LogosText},
 		{map[string]string{"TERM": "xterm-kitty", "AFK_LOGOS": "text"}, LogosText},
 		{map[string]string{"TERM": "xterm-kitty", "AFK_LOGOS": "pixel"}, LogosPixel},
@@ -152,14 +164,17 @@ func TestSetupLogos(t *testing.T) {
 		{"wezterm", map[string]string{"TERM_PROGRAM": "WezTerm"}, nil, false, "", false},
 		{"no colour", map[string]string{"TERM": "xterm-kitty", "NO_COLOR": "1"}, nil, false, "", true},
 		{"tmux passes images", kittyTmux, tmux("on", "256,RGB,title"), true, "", false},
-		{"tmux passthrough off", kittyTmux, tmux("off", "256,RGB"), false, "allow-passthrough on", false},
-		{"tmux without RGB", kittyTmux, tmux("all", "256,title"), false, "RGB", false},
+		{"tmux passthrough off", kittyTmux, tmux("off", "256,RGB"), false, "allow-passthrough on", true},
+		{"tmux without RGB", kittyTmux, tmux("all", "256,title"), false, "RGB", true},
 	} {
 		var b bytes.Buffer
 		l, hint := SetupLogos(&b, env(c.env), c.tmux)
 		if c.textOnly {
 			if l != nil || b.Len() > 0 {
 				t.Errorf("%s: want text tags, got %v", c.name, l)
+			}
+			if c.hint == "" && hint != "" || !strings.Contains(hint, c.hint) {
+				t.Errorf("%s: hint %q, want %q", c.name, hint, c.hint)
 			}
 			continue
 		}
