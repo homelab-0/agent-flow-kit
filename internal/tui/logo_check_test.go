@@ -40,4 +40,8 @@ func TestLogoCheck(t *testing.T) {
 	if s := c.Sample("grok"); !strings.Contains(s, "\x1bP0;1;0q") {
 		t.Errorf("no Sixel in %q", s[:min(len(s), 60)])
 	}
+	c = LogoCheck{Mode: LogosKittyTmux, Dark: true}
+	if s := c.Sample("claude"); !strings.Contains(s, "\x1bPtmux;\x1b\x1b_G") || !strings.Contains(s, placeholder) {
+		t.Errorf("no tmux-wrapped kitty image in %q", s[:min(len(s), 60)])
+	}
 }

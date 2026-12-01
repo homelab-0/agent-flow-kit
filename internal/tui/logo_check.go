@@ -83,7 +83,7 @@ func (c LogoCheck) Summary() []string {
 	case LogosKitty:
 		how = "images, through kitty's Unicode placeholders"
 	case LogosKittyTmux:
-		how = "images through tmux, if tmux passes them on (allow-passthrough); the samples below are tags"
+		how = "images through tmux, if tmux passes them on (allow-passthrough)"
 	case LogosImage:
 		switch {
 		case c.Proto == ProtoITerm:
@@ -92,6 +92,8 @@ func (c LogoCheck) Summary() []string {
 			how = "images, as Sixel (AFK_LOGOS=sixel)"
 		case !c.Asked:
 			how = "images, if the terminal answers that it draws Sixel"
+		case c.Replies.Sixel && c.sixelCell() == 0:
+			how = "text tags: the terminal lists Sixel but doesn't say how big a cell is"
 		case c.Replies.Sixel:
 			how = "images, as Sixel drawn over the tags"
 		default:
@@ -126,14 +128,24 @@ func (c LogoCheck) Sample(cli string) string {
 	img := ""
 	switch {
 	case name == "" || err != nil:
-	case c.Mode == LogosKitty:
+	case c.Mode == LogosKitty || c.Mode == LogosKittyTmux:
 		id := uint32(logoBase + 0x100 + len(name))
 		for i, n := range LogoCLIs {
 			if n == cli {
 				id = uint32(logoBase + 0x100 + i)
 			}
 		}
-		img = kittyImage(id, pngData) + fmt.Sprintf("\x1b[38;2;%d;%d;%dm%s\x1b[39m", id>>16&0xff, id>>8&0xff, id&0xff, placeholderCells)
+		seq := kittyImage(id, pngData)
+		if c.Mode == LogosKittyTmux {
+			var b strings.Builder
+			for _, part := range strings.SplitAfter(seq, "\x1b\\") {
+				if part != "" {
+					b.WriteString(tmuxWrap(part))
+				}
+			}
+			seq = b.String()
+		}
+		img = seq + fmt.Sprintf("\x1b[38;2;%d;%d;%dm%s\x1b[39m", id>>16&0xff, id>>8&0xff, id&0xff, placeholderCells)
 	case c.Mode == LogosPixel:
 		if m, ok := pixelMarks()[name]; ok {
 			img = markSeg(m).s
@@ -157,4 +169,17 @@ func (c LogoCheck) Sample(cli string) string {
 		return "  " + text + "  " + cli
 	}
 	return "  " + img + "  " + text + "  " + cli
+}
+
+// sixelCell is a cell's width in pixels as the TUI would use it for
+// Sixel: the terminal's answer, else the window size the system reports;
+// 0 when neither says.
+func (c LogoCheck) sixelCell() int {
+	if c.Replies.CellW > 0 && c.Replies.CellH >= 6 {
+		return c.Replies.CellW
+	}
+	if w, h := cellSize(); w > 0 && h >= 6 {
+		return w
+	}
+	return 0
 }

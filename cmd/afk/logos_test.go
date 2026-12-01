@@ -12,6 +12,8 @@ func TestLogosCmd(t *testing.T) {
 	t.Setenv("AFK_LOGOS", "")
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("TMUX", "")
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("GHOSTTY_RESOURCES_DIR", "")
 	var out, errb bytes.Buffer
 	if code := logosCmd(nil, &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
