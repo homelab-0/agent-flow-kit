@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -208,6 +209,47 @@ type inlineModel struct{ content string }
 func (m inlineModel) Init() tea.Cmd                       { return nil }
 func (m inlineModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return m, nil }
 func (m inlineModel) View() tea.View                      { return tea.NewView(m.content) }
+
+// With the terminal's background known, iTerm2 images are laid on it and
+// the tag under them is left in place, so a terminal that draws nothing
+// (VS Code with images off) still shows the tag.
+func TestOverlayKeepsTagUnderOpaqueImage(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "vscode"))
+	o.holding, o.top, o.rows, o.cols = false, 1, 24, 80
+	mark := markSeg(tagMarks()["grok-light"]).s
+	blank := ansi.CursorPosition(3, 2) + "  " + ansi.CursorPosition(3, 2)
+	if seq := o.frame(tea.NewView("x\n  " + mark)); !strings.Contains(seq, blank) {
+		t.Errorf("background unknown: the cells should be blanked in %q", seq[:min(len(seq), 60)])
+	}
+	o.imgs["grok-light"] = "stale"
+	m := &overlayModel{inner: inlineModel{"x\n  " + mark}, o: o}
+	m.Update(tea.BackgroundColorMsg{Color: color.RGBA{0x10, 0x10, 0x20, 0xff}})
+	if o.drawn != "" || len(o.imgs) != 0 {
+		t.Fatal("the background didn't clear the drawn frame and the images")
+	}
+	seq := o.frame(tea.NewView("x\n  " + mark))
+	if seq == "" || strings.Contains(seq, blank) {
+		t.Fatalf("background known: drew %q", seq[:min(len(seq), 60)])
+	}
+	img := o.imgs["grok-light"]
+	data, _ := base64.StdEncoding.DecodeString(img[strings.Index(img, ":")+1 : len(img)-1])
+	im, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := im.At(0, 0).RGBA(); a != 0xffff {
+		t.Error("the image isn't opaque")
+	}
+	// Half-covered white on the background comes out halfway between.
+	half := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	half.SetNRGBA(0, 0, color.NRGBA{0xff, 0xff, 0xff, 0x80})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, half)
+	mixed, _ := png.Decode(bytes.NewReader(opaquePNG(buf.Bytes(), color.RGBA{0, 0, 0, 0xff})))
+	if c := color.NRGBAModel.Convert(mixed.At(0, 0)).(color.NRGBA); c.R != 0x80 || c.A != 0xff {
+		t.Errorf("half white on black is %v", c)
+	}
+}
 
 func TestOverlaySixel(t *testing.T) {
 	o := NewOverlay(envOf("TERM", "foot"))

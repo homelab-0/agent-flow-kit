@@ -7,7 +7,7 @@ import (
 
 func TestParseTermReplies(t *testing.T) {
 	r := ParseTermReplies([]byte("\x1b[12;1R\x1b[6;17;8t\x1b[?62;4;22c"))
-	if r.CursorRow != 12 || r.CellW != 8 || r.CellH != 17 || !r.DA1 || !r.Sixel {
+	if r.CursorRow != 12 || r.CellW != 8 || r.CellH != 17 || !r.CellAnswered || !r.DA1 || !r.Sixel {
 		t.Errorf("%+v", r)
 	}
 	// Warp-like: DA1 only, no Sixel, no cursor position.
@@ -36,12 +36,40 @@ func TestLogoCheck(t *testing.T) {
 	if s := c.Sample("kimi"); !strings.Contains(s, "KM") || strings.Contains(s, "\x1b]") {
 		t.Errorf("text sample %q", s)
 	}
-	c = LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{CursorRow: 3, DA1: true, Sixel: true, CellW: 9, CellH: 18}}
+	c = LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{CursorRow: 3, DA1: true, Sixel: true, CellW: 9, CellH: 18, CellAnswered: true}}
 	if s := c.Sample("grok"); !strings.Contains(s, "\x1bP0;1;0q") {
 		t.Errorf("no Sixel in %q", s[:min(len(s), 60)])
 	}
 	c = LogoCheck{Mode: LogosKittyTmux, Dark: true}
 	if s := c.Sample("claude"); !strings.Contains(s, "\x1bPtmux;\x1b\x1b_G") || !strings.Contains(s, placeholder) {
 		t.Errorf("no tmux-wrapped kitty image in %q", s[:min(len(s), 60)])
+	}
+}
+
+// Summary and Sample agree on whether Sixel can be drawn: both use the
+// terminal's cell size, else the system's.
+func TestLogoCheckSixelSize(t *testing.T) {
+	old := cellSize
+	defer func() { cellSize = old }()
+	for _, c := range []struct {
+		name   string
+		check  LogoCheck
+		system [2]int
+		images bool
+	}{
+		{"forced, no size anywhere", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Forced: true}, [2]int{0, 0}, false},
+		{"forced, system size", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Forced: true}, [2]int{8, 17}, true},
+		// The TUI takes the terminal's answer once it gives one, even an unusable one.
+		{"terminal height too small", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{DA1: true, Sixel: true, CellW: 8, CellH: 3, CellAnswered: true}}, [2]int{9, 18}, false},
+		{"listed, system size", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{DA1: true, Sixel: true}}, [2]int{9, 18}, true},
+		{"listed, no size anywhere", LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{DA1: true, Sixel: true}}, [2]int{0, 0}, false},
+	} {
+		cellSize = func() (int, int) { return c.system[0], c.system[1] }
+		sum := strings.Join(c.check.Summary(), "\n")
+		drew := strings.Contains(c.check.Sample("claude"), "\x1bP0;1;0q")
+		said := strings.Contains(sum, "logos       images")
+		if drew != c.images || said != c.images {
+			t.Errorf("%s: drew %v, summary says images %v, want %v\n%s", c.name, drew, said, c.images, sum)
+		}
 	}
 }
