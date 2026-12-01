@@ -221,7 +221,12 @@ func TestOverlayKeepsTagUnderOpaqueImage(t *testing.T) {
 	if seq := o.frame(tea.NewView("x\n  " + mark)); !strings.Contains(seq, blank) {
 		t.Errorf("background unknown: the cells should be blanked in %q", seq[:min(len(seq), 60)])
 	}
-	o.bg, o.drawn, o.imgs = color.RGBA{0x10, 0x10, 0x20, 0xff}, "", map[string]string{}
+	o.imgs["grok-light"] = "stale"
+	m := &overlayModel{inner: inlineModel{"x\n  " + mark}, o: o}
+	m.Update(tea.BackgroundColorMsg{Color: color.RGBA{0x10, 0x10, 0x20, 0xff}})
+	if o.drawn != "" || len(o.imgs) != 0 {
+		t.Fatal("the background didn't clear the drawn frame and the images")
+	}
 	seq := o.frame(tea.NewView("x\n  " + mark))
 	if seq == "" || strings.Contains(seq, blank) {
 		t.Fatalf("background known: drew %q", seq[:min(len(seq), 60)])
@@ -234,6 +239,15 @@ func TestOverlayKeepsTagUnderOpaqueImage(t *testing.T) {
 	}
 	if _, _, _, a := im.At(0, 0).RGBA(); a != 0xffff {
 		t.Error("the image isn't opaque")
+	}
+	// Half-covered white on the background comes out halfway between.
+	half := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	half.SetNRGBA(0, 0, color.NRGBA{0xff, 0xff, 0xff, 0x80})
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, half)
+	mixed, _ := png.Decode(bytes.NewReader(opaquePNG(buf.Bytes(), color.RGBA{0, 0, 0, 0xff})))
+	if c := color.NRGBAModel.Convert(mixed.At(0, 0)).(color.NRGBA); c.R != 0x80 || c.A != 0xff {
+		t.Errorf("half white on black is %v", c)
 	}
 }
 

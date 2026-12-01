@@ -223,7 +223,8 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.schedule()
 	case tea.BackgroundColorMsg:
 		o.bg = msg.Color
-		o.imgs = map[string]string{} // Sixel images are drawn on it
+		o.imgs = map[string]string{} // images are laid on it
+		o.drawn = ""
 	case tea.WindowSizeMsg:
 		if o.sized && (msg.Width != o.cols || msg.Height != o.rows) {
 			// The inline frame reflows somewhere new: ask where again.

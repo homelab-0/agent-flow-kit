@@ -28,6 +28,7 @@ type TermReplies struct {
 	DA1          bool // it answered DA1
 	Sixel        bool // ... and listed Sixel (4)
 	CellW, CellH int  // a cell in pixels; 0 when it didn't say
+	CellAnswered bool // it answered CSI 16 t at all, even with zeros
 }
 
 var (
@@ -43,6 +44,7 @@ func ParseTermReplies(b []byte) TermReplies {
 		r.CursorRow, _ = strconv.Atoi(string(m[1]))
 	}
 	if m := cellRe.FindSubmatch(b); m != nil {
+		r.CellAnswered = true
 		r.CellH, _ = strconv.Atoi(string(m[1]))
 		r.CellW, _ = strconv.Atoi(string(m[2]))
 	}
@@ -176,12 +178,15 @@ func (c LogoCheck) sixelCell() int {
 	return w
 }
 
-// sixelSize is a cell's size in pixels for Sixel: the terminal's answer,
-// else the window size the system reports; 0, 0 when neither is usable.
-// Summary and Sample both go by it.
+// sixelSize is a cell's size in pixels for Sixel as the TUI takes it: the
+// terminal's answer when it gave one, else the window size the system
+// reports; 0, 0 when that isn't usable. Summary and Sample both go by it.
 func (c LogoCheck) sixelSize() (w, h int) {
-	if c.Replies.CellW > 0 && c.Replies.CellH >= 6 {
-		return c.Replies.CellW, c.Replies.CellH
+	if c.Replies.CellAnswered {
+		if c.Replies.CellW > 0 && c.Replies.CellH >= 6 {
+			return c.Replies.CellW, c.Replies.CellH
+		}
+		return 0, 0
 	}
 	if w, h := cellSize(); w > 0 && h >= 6 {
 		return w, h
