@@ -318,7 +318,7 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	var out []byte
 	switch t.Files.SettingsFormat {
 	case "json":
-		out, err = setJSON(before, strings.Split(s.Key, "."), val, unset)
+		out, err = setJSON(before, strings.Split(s.Key, "."), val, unset, nil)
 	case "toml":
 		out, err = setTOML(before, s.Key, val, unset)
 	default:
@@ -551,13 +551,18 @@ func setObj(b []byte, path []string, val []byte, unset bool) ([]byte, error) {
 	return encodeMembers(ms), nil
 }
 
-func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
+func setJSON(b []byte, path []string, val any, unset bool, hints map[string][]string) ([]byte, error) {
 	var vb []byte
 	if !unset {
 		// Objects keep the key order the file had at the same place, so
 		// a value put back reads as it did; keys new there go last.
+		// hints give the order where the file has none.
+		orders := keyOrders(b)
+		for at, keys := range hints {
+			orders[at] = mergeOrder(orders[at], keys)
+		}
 		var err error
-		if vb, err = orderedJSON(val, strings.Join(path, "\x00"), keyOrders(b)); err != nil {
+		if vb, err = orderedJSON(val, strings.Join(path, "\x00"), orders); err != nil {
 			return nil, err
 		}
 	}
@@ -576,6 +581,26 @@ func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
 // keyOrders is, for each place in a JSON document (keys from the top,
 // "*" for any array element, joined by NUL), the order its objects'
 // keys first appear in.
+// mergeOrder is have, with each key of hint that have lacks put after
+// the key hint has before it (first when none).
+func mergeOrder(have, hint []string) []string {
+	out := slices.Clone(have)
+	for i, k := range hint {
+		if slices.Contains(out, k) {
+			continue
+		}
+		at := 0
+		for j := i - 1; j >= 0; j-- {
+			if n := slices.Index(out, hint[j]); n >= 0 {
+				at = n + 1
+				break
+			}
+		}
+		out = slices.Insert(out, at, k)
+	}
+	return out
+}
+
 func keyOrders(b []byte) map[string][]string {
 	out := map[string][]string{}
 	dec := json.NewDecoder(bytes.NewReader(b))

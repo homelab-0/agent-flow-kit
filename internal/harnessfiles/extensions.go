@@ -126,9 +126,13 @@ type parkedExt struct {
 	Rank int `json:"rank,omitempty"`
 	// GroupRank orders the groups of their own (Alone, or a group AFK
 	// emptied) that go back at the same place: lower first.
-	GroupRank int    `json:"group_rank,omitempty"`
-	Run       string `json:"run,omitempty"`
-	At        string `json:"at"`
+	GroupRank int `json:"group_rank,omitempty"`
+	// Orders is the key order of the JSON objects at its place as the
+	// file had them, so it goes back as it was written even when
+	// nothing like it is left there to copy the order from.
+	Orders map[string][]string `json:"orders,omitempty"`
+	Run    string              `json:"run,omitempty"`
+	At     string              `json:"at"`
 }
 
 type parkedState struct {
@@ -327,7 +331,7 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				}
 				seen[p] = true
 				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: n, On: true, Path: p}
-				if k.Format == "files" {
+				if k.Format == "files" && !k.ListOnly {
 					x.Switch = SwitchMove
 				}
 				out = append(out, x)
@@ -767,7 +771,7 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		}
 		return nil
 	}
-	return e.editEntry(t, k, x.Path, func(doc map[string]any) error {
+	return e.editEntry(t, k, x.Path, nil, func(doc map[string]any, orders map[string][]string) error {
 		en, ok := findEntry(k, doc, x.Name)
 		if !ok {
 			return fmt.Errorf("%s is no longer in %s", x.Name, x.Path)
@@ -786,6 +790,7 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 			return err
 		}
 		p.Key, p.Event, p.Matcher, p.Value, p.Alone, p.Siblings = k.Key, en.event, en.matcher, v, en.alone, en.siblings
+		p.Orders = ordersUnder(orders, entryPlace(k, en.event))
 		if en.group >= 0 {
 			p.Group = &en.group
 		}
@@ -851,7 +856,7 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		return fmt.Errorf("AFK's copy of %s: %w", x.Name, err)
 	}
 	v = numbers(v, p.Format == "toml-key")
-	return e.editEntry(t, k, p.Source, func(doc map[string]any) error {
+	return e.editEntry(t, k, p.Source, p.Orders, func(doc map[string]any, _ map[string][]string) error {
 		if _, ok := findEntry(k, doc, p.Name); ok {
 			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
 		}
@@ -1240,7 +1245,10 @@ func parentsAreObjects(doc map[string]any, path []string) error {
 // lines). The result must read back as the old document with only that
 // change; then runs before AFK lets go of the file, and the file is put
 // back if it fails.
-func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change func(doc map[string]any) error, ch *ExtChange, then func() error) error {
+// editEntry changes one entry of a key kind's file. change gets the
+// file's key orders (JSON only); hints are key orders to use where the
+// file has none, such as a parked entry's own.
+func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, hints map[string][]string, change func(doc map[string]any, orders map[string][]string) error, ch *ExtChange, then func() error) error {
 	format := docFormat(k)
 	fl, err := statefile.FileLock(filepath.Dir(e.State), file)
 	if err != nil {
@@ -1260,7 +1268,11 @@ func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change fun
 	if commented {
 		return fmt.Errorf("%s has comments, which AFK would lose by rewriting it; change it in %s", file, t.Display)
 	}
-	if err := change(want); err != nil {
+	var orders map[string][]string
+	if format != "toml" {
+		orders = keyOrders(before)
+	}
+	if err := change(want, orders); err != nil {
 		return err
 	}
 	top := strings.Split(k.Key, ".")[:1]
@@ -1272,7 +1284,7 @@ func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change fun
 	if format == "toml" {
 		out, err = setTOML(before, top[0], val, !has)
 	} else {
-		out, err = setJSON(before, top, val, !has)
+		out, err = setJSON(before, top, val, !has, hints)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
@@ -1379,4 +1391,29 @@ func numbers(v any, toml bool) any {
 		}
 	}
 	return v
+}
+
+// entryPlace is the path, as keyOrders keys it, of the objects an entry
+// of k lives in: a hook's event, else the key.
+func entryPlace(k harness.Extension, event string) string {
+	if k.Format == "claude-hooks" {
+		return "\x00hooks\x00" + event
+	}
+	return "\x00" + strings.ReplaceAll(k.Key, ".", "\x00")
+}
+
+// ordersUnder is the part of orders at place or inside it, and the
+// order of the object place is in (where an emptied event was).
+func ordersUnder(orders map[string][]string, place string) map[string][]string {
+	parent := place[:strings.LastIndex(place, "\x00")]
+	var out map[string][]string
+	for at, keys := range orders {
+		if at == place || at == parent || strings.HasPrefix(at, place+"\x00") {
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[at] = keys
+		}
+	}
+	return out
 }

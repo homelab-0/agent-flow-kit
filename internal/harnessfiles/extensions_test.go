@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1001,25 +1002,29 @@ func TestAHookSwitchedOffAndOnLeavesTheFileAsItWas(t *testing.T) {
 `
 	write(t, cfg, body)
 	tg := extTarget(t, "claude", home)
-	var x Ext
-	for _, it := range list(t, e, tg, "", nil).Items {
-		if it.Run == "b.sh" {
-			x = it
+	// b.sh has a sibling to copy the key order from; stop.sh is alone,
+	// so its event goes away and only AFK's copy knows the order.
+	for _, run := range []string{"b.sh", "stop.sh"} {
+		var x Ext
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && it.On {
+				x = it
+			}
 		}
-	}
-	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	for _, it := range list(t, e, tg, "", nil).Items {
-		if it.Run == "b.sh" {
-			x = it
+		if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	if got := read(t, cfg); got != body {
-		t.Errorf("not as it was:\n%s", got)
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && !it.On {
+				x = it
+			}
+		}
+		if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, cfg); got != body {
+			t.Errorf("%s: not as it was:\n%s", run, got)
+		}
 	}
 }
 
@@ -1030,11 +1035,11 @@ func TestCodexHooksAndPluginsAreListedWithTheirState(t *testing.T) {
 	write(t, hooks, `{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"guard.sh","timeout":5}]}],"SessionStart":[{"hooks":[{"type":"command","command":"hello.sh"}]}]}}`)
 	write(t, filepath.Join(home, ".codex", "config.toml"), `model = "gpt-5"
 
-[hooks.state."`+hooks+`:pre_tool_use:0:0"]
+[hooks.state.'`+hooks+`:pre_tool_use:0:0']
 enabled = false
 trusted_hash = "x"
 
-[hooks.state."`+hooks+`:session_start:0:0"]
+[hooks.state.'`+hooks+`:session_start:0:0']
 enabled = true
 
 [plugins."app-tools@openai-bundled"]
@@ -1083,5 +1088,18 @@ func TestAnOpenCodePluginLoadedByTuiJSONIsListedOnce(t *testing.T) {
 	got := strings.Join(names, " ")
 	if strings.Contains(got, "files:status-tui/tui") || !strings.Contains(got, "json-array:file://") || !strings.Contains(got, "files:status") {
 		t.Errorf("%s", got)
+	}
+}
+
+func TestMergeOrder(t *testing.T) {
+	for _, c := range []struct{ have, hint, want []string }{
+		{[]string{"PreToolUse"}, []string{"Stop", "PreToolUse"}, []string{"Stop", "PreToolUse"}},
+		{[]string{"a", "c"}, []string{"a", "b", "c"}, []string{"a", "b", "c"}},
+		{nil, []string{"type", "command"}, []string{"type", "command"}},
+		{[]string{"x", "y"}, nil, []string{"x", "y"}},
+	} {
+		if got := mergeOrder(c.have, c.hint); !slices.Equal(got, c.want) {
+			t.Errorf("mergeOrder(%q, %q) = %q, want %q", c.have, c.hint, got, c.want)
+		}
 	}
 }

@@ -303,7 +303,9 @@ func renderExtensions(r *harnessfiles.ExtReport) string {
 			if !x.On {
 				state = "off"
 			}
-			what := x.Run
+			// A hook can be a whole script on one line: the listing shows
+			// its start, --json all of it. A path is shown whole.
+			what := clipCommand(x.Run, 80)
 			if what == "" {
 				what = x.Path
 			}
@@ -313,9 +315,6 @@ func renderExtensions(r *harnessfiles.ExtReport) string {
 			if x.Switch == "" {
 				state += " (switch in the CLI)"
 			}
-			// A hook can be a whole script on one line: the listing shows
-			// its start, --json all of it.
-			what = clipCommand(what, 80)
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n", x.Kind, x.Name, x.Scope, state, what)
 		}
 		_ = tw.Flush()
