@@ -141,6 +141,21 @@ func (r *rig) post(path, token, body string, hdr ...string) (*http.Response, str
 	return resp, string(b)
 }
 
+func (r *rig) get(path, token string) (*http.Response, string) {
+	r.t.Helper()
+	req, _ := http.NewRequest("GET", r.url+path, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, string(b)
+}
+
 func (r *rig) lastRun() (argv []string, dir string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

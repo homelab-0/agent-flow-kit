@@ -126,9 +126,15 @@ func (b *CoreBackend) EmbedTarget(ctx context.Context, k apikey.Key, model strin
 		return EmbedTarget{}, &o
 	}
 	var have []string
+	chat := ""
 	for _, e := range engines {
 		if !router.IsLoopbackURL(e.URL) {
 			continue
+		}
+		for _, m := range e.Models {
+			if m == name || (!strings.Contains(name, ":") && m == name+":latest") {
+				chat = e.Engine
+			}
 		}
 		for _, m := range e.Embedding {
 			// Ollama tags a model it pulled without one as :latest.
@@ -144,7 +150,15 @@ func (b *CoreBackend) EmbedTarget(ctx context.Context, k apikey.Key, model strin
 		return EmbedTarget{}, &o
 	}
 	sort.Strings(have)
-	o := failure(404, KindNotFound, "no local engine here has %s (they have: %s)", name, strings.Join(have, ", "))
+	list := strings.Join(have, ", ")
+	if list == "" {
+		list = "none"
+	}
+	if chat != "" {
+		o := failure(404, KindNotFound, "%s on %s is a chat model, not one that makes embeddings (embedding models here: %s)", name, chat, list)
+		return EmbedTarget{}, &o
+	}
+	o := failure(404, KindNotFound, "no local engine here has %s (embedding models here: %s)", name, list)
 	return EmbedTarget{}, &o
 }
 
