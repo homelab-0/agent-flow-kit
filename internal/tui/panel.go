@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -611,7 +613,7 @@ func (p *Panel) paste(text string) tea.Cmd {
 		switch {
 		case r == ' ':
 			cmd = p.key("space")
-		case r < ' ' || r == 0x7f:
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
 			continue
 		default:
 			cmd = p.key(string(r))
@@ -1566,6 +1568,10 @@ type configSavedMsg struct {
 	key, value, next string
 }
 
+// ErrClearInput marks a refused value that may hold a secret: the input
+// opens again empty instead of showing it.
+var ErrClearInput = errors.New("not shown again")
+
 // ConfigFollowUp is a PanelSource whose save can name the row to fill in
 // next, such as a gateway added without its key.
 type ConfigFollowUp interface {
@@ -1643,7 +1649,7 @@ func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 		if typed && err != nil {
 			m.key, m.value = key, value
 			// A pasted key itself is not put back on the screen.
-			if strings.Contains(err.Error(), config.ErrNotReference.Error()) {
+			if errors.Is(err, ErrClearInput) || strings.Contains(err.Error(), config.ErrNotReference.Error()) {
 				m.value = ""
 			}
 		}

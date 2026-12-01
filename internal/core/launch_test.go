@@ -492,25 +492,26 @@ func TestGatewayKeyFromAReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.EnvRef["ANTHROPIC_AUTH_TOKEN"] != "file:"+keyFile || len(p.EnvFrom) != 0 || slices.Contains(p.EnvUnset, "ANTHROPIC_AUTH_TOKEN") {
+	if p.EnvRef["ANTHROPIC_AUTH_TOKEN"] != "file:"+keyFile || len(p.EnvFrom) != 0 || !slices.Contains(p.EnvUnset, "ANTHROPIC_AUTH_TOKEN") {
 		t.Fatalf("plan: ref %v from %v unset %v", p.EnvRef, p.EnvFrom, p.EnvUnset)
 	}
 	b, _ := json.Marshal(p)
 	if strings.Contains(string(b), "sk-gw-file") {
 		t.Fatal("the key is in the plan")
 	}
-	env, err := launch.BuildEnv([]string{"PATH=/bin"}, p.EnvSet, p.EnvFrom, p.EnvUnset)
+	env, err := launch.BuildEnv([]string{"PATH=/bin", "ANTHROPIC_AUTH_TOKEN=the-shells-own"}, p.EnvSet, p.EnvFrom, p.EnvUnset)
 	if err == nil {
 		env, err = launch.ResolveRefs(context.Background(), env, p.EnvRef, c.Home)
 	}
-	if err != nil || !slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=sk-gw-file") {
+	if err != nil || !slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=sk-gw-file") || slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=the-shells-own") {
 		t.Fatalf("env %v %v", env, err)
 	}
 	s, err := c.LoadSettings("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k, err := c.probeGatewayKey(s)(context.Background()); err != nil || k != "sk-gw-file" {
+	probeKey, _ := c.probeGatewayKey(s)
+	if k, err := probeKey(context.Background()); err != nil || k != "sk-gw-file" {
 		t.Fatalf("probe key: %v", err)
 	}
 	// A key file others can read is refused at spawn, naming the file.

@@ -357,10 +357,16 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 	if err != nil {
 		return gw
 	}
+	client := e.HTTP
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
+		// The key goes to the address you configured and nowhere else:
+		// a redirect is not followed with it.
+		c := *e.HTTP
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &c
 	}
-	resp, err := e.HTTP.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		gw.UsageNote = "no answer"
 		return gw
@@ -372,6 +378,9 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 			gw.UsageNote = "it wants a key; set the gateway's key row"
 		} else {
 			gw.UsageNote = fmt.Sprintf("it refused the key (%d)", resp.StatusCode)
+			if e.GatewayKeyRefused != nil {
+				e.GatewayKeyRefused()
+			}
 		}
 		return gw
 	case resp.StatusCode/100 != 2:

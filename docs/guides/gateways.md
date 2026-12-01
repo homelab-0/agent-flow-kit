@@ -28,7 +28,9 @@ That writes a `[gateway.<name>]` to your `~/.config/afk/config.toml`, which you 
 | `"file:/path"` or `"file:~/path"` | a file only you can read (`chmod 600`) |
 | `"op://vault/item/field"` | 1Password, through `op read` |
 | `"keychain:NAME"` | the OS keychain (`security` on macOS, `secret-tool` on Linux) |
-| `"cmd:program args"` | what a command prints, such as `cmd:pass show litellm` | A project's `.afk/config.json` can never set it: the gateway receives your gateway key, so a repository you clone can't choose where it goes. See [configuration](../reference/configuration.md#gatewayname).
+| `"cmd:program args"` | what a command prints, such as `cmd:pass show litellm` |
+
+A project's `.afk/config.json` can never set it: the gateway receives your gateway key, so a repository you clone can't choose where it goes. See [configuration](../reference/configuration.md#gatewayname).
 
 On the route card a gateway route is named after its `[gateway.<name>]` (an environment gateway is just "gateway"), and the headroom column says what serves it and where when the gateway sets `engine` and `host`, for example `[vLLM] vLLM · factory`:
 

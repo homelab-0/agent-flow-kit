@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -346,10 +347,13 @@ func TestGatewayAddWithKey(t *testing.T) {
 	}
 	// A key itself: refused without repeating it, and nothing written.
 	before, _ := os.ReadFile(path)
-	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item"} {
+	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item", "sk-0123abcd https://new.example", "a1b2c3d4e5f6a7b8c9d0e1 https://new.example"} {
 		_, _, err := s.ConfigSetNext(ctx, gatewayNew, bad)
-		if err == nil || strings.Contains(err.Error(), "sk-live") {
+		if err == nil || strings.Contains(err.Error(), "sk-") || strings.Contains(err.Error(), "a1b2") {
 			t.Errorf("%q: %v", bad, err)
+		}
+		if bad != "op://vault/item" && !errors.Is(err, tui.ErrClearInput) && !errors.Is(err, config.ErrNotReference) {
+			t.Errorf("%q: the panel would show it again: %v", bad, err)
 		}
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {

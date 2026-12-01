@@ -1305,7 +1305,7 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 			if errors.Is(err, config.ErrNotReference) {
 				return "", "", fmt.Errorf("after the address comes where the key is, never the key: %w", err)
 			}
-			return "", "", fmt.Errorf("the key %w", err)
+			return "", "", fmt.Errorf("the key %w%w", err, hidden)
 		}
 	}
 	paths := config.PathsFor(s.c.Home, s.getenv)
@@ -1318,8 +1318,11 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 	var name string
 	if at == 1 {
 		name = f[0]
+		if looksLikeKey(name) {
+			return "", "", fmt.Errorf("the word before the address looks like a key, not a name; give where the key is after the address instead%w", hidden)
+		}
 		if !gatewayNameRE.MatchString(name) {
-			return "", "", errors.New("a gateway name is lower-case letters, digits, - or _")
+			return "", "", fmt.Errorf("a gateway name is lower-case letters, digits, - or _%w", hidden)
 		}
 		if taken[name] {
 			return "", "", fmt.Errorf("there is already a gateway called %s; change its rows instead", name)
@@ -1339,6 +1342,34 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		return "gateway \"" + name + "\" added, with its key from " + key, "", nil
 	}
 	return "gateway \"" + name + "\" added · now type where its key is (for example env:" + strings.ToUpper(strings.NewReplacer("-", "_").Replace(name)) + "_KEY), or esc if it needs none", sec + ".key", nil
+}
+
+// hidden marks an add-a-gateway refusal whose line may hold a key, so the
+// panel doesn't show the line again. It adds nothing to the message.
+var hidden = quietErr{tui.ErrClearInput}
+
+type quietErr struct{ error }
+
+func (quietErr) Error() string   { return "" }
+func (q quietErr) Unwrap() error { return q.error }
+
+// looksLikeKey is a word that is more likely a pasted key than a name: a
+// key prefix (sk-, sk_), or long with letters and digits mixed.
+func looksLikeKey(s string) bool {
+	l := strings.ToLower(s)
+	if strings.HasPrefix(l, "sk-") || strings.HasPrefix(l, "sk_") {
+		return true
+	}
+	letters, digits := 0, 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
+			letters++
+		}
+	}
+	return len(s) >= 20 && digits >= 4 && letters >= 4
 }
 
 // gatewayName makes a gateway's name from its host: the first label of a

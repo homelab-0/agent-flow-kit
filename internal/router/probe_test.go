@@ -203,7 +203,26 @@ func TestGatewayProbeSendsTheKey(t *testing.T) {
 	if gw := probe(func(context.Context) (string, error) { return "", errors.New("$GW_KEY isn't set") }); gw.Online || !strings.Contains(gw.UsageNote, "$GW_KEY isn't set") {
 		t.Errorf("unreadable key: %+v", gw)
 	}
-	gw := probe(func(context.Context) (string, error) { return "sk-gw-test", nil })
+	refused := 0
+	gw := probeGateway(context.Background(), ProbeEnv{GatewayURL: srv.URL, Live: true, HTTP: srv.Client(),
+		GatewayKey: func(context.Context) (string, error) { return "stale", nil }, GatewayKeyRefused: func() { refused++ }})
+	if gw.Online || refused != 1 {
+		t.Errorf("a refused key isn't forgotten: %d %+v", refused, gw)
+	}
+	// A redirect is not followed with the key.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the key followed a redirect")
+		}
+	}))
+	defer other.Close()
+	moved := httptest.NewServer(http.RedirectHandler(other.URL+"/v1/models", http.StatusFound))
+	defer moved.Close()
+	if gw := probeGateway(context.Background(), ProbeEnv{GatewayURL: moved.URL, Live: true, HTTP: moved.Client(),
+		GatewayKey: func(context.Context) (string, error) { return "sk-gw-test", nil }}); gw.Online || !strings.Contains(gw.UsageNote, "302") {
+		t.Errorf("redirect: %+v", gw)
+	}
+	gw = probe(func(context.Context) (string, error) { return "sk-gw-test", nil })
 	if !gw.Online || len(gw.Models) != 1 || strings.Contains(gw.UsageNote, "sk-gw") {
 		t.Errorf("right key: %+v", gw)
 	}

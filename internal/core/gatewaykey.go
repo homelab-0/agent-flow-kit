@@ -9,18 +9,27 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
-// gatewayKeyTTL is how long a key read from a file, a command, 1Password
-// or the keychain is kept in memory for the gateway's model list, so a
-// panel that refreshes every few seconds asks 1Password once, not each
-// time.
-const gatewayKeyTTL = 4 * time.Hour
+// A key read from a file, a command, 1Password or the keychain for the
+// gateway's model list is kept in memory for gatewayKeyTTL, so a panel
+// that refreshes every few seconds asks 1Password once, not each time. A
+// lookup that failed is not tried again for gatewayKeyRetry, so a locked
+// 1Password isn't asked on every refresh. A key the gateway refused is
+// forgotten at once.
+const (
+	gatewayKeyTTL     = 4 * time.Hour
+	gatewayKeyRetry   = 2 * time.Minute
+	gatewayKeyTimeout = 15 * time.Second
+)
 
 type keyEntry struct {
 	val string
+	err error
 	at  time.Time
 }
 
 var (
+	// gwKeyMu is held through a lookup, so probes running at once wait
+	// for one lookup instead of each starting its own.
 	gwKeyMu    sync.Mutex
 	gwKeyCache = map[string]keyEntry{}
 )
@@ -28,39 +37,55 @@ var (
 // probeGatewayKey reads the key the gateway's model list is asked with.
 // No key configured and $AFK_GATEWAY_KEY empty asks without one (a
 // gateway may need none); a key config.toml names that can't be read is
-// an error, which shows as the gateway's note.
-func (c *Core) probeGatewayKey(s config.Settings) func(ctx context.Context) (string, error) {
+// an error, which shows as the gateway's note. A command, 1Password or
+// the keychain is run without the terminal (config.RunSecretQuiet).
+func (c *Core) probeGatewayKey(s config.Settings) (key func(ctx context.Context) (string, error), refused func()) {
 	if s.GatewayURL == "" {
-		return nil
+		return nil, nil
 	}
 	name, g, found := s.GatewayFor(s.GatewayURL)
-	return func(ctx context.Context) (string, error) {
+	var cacheKey string
+	key = func(ctx context.Context) (string, error) {
 		ref, err := c.gatewayKeyRef(name, g, found)
 		if err != nil {
 			return "", err
 		}
-		if ref.Kind == "env" {
+		switch ref.Kind {
+		case "env":
 			v := c.getenv(ref.Arg)
 			named := c.getenv("AFK_GATEWAY_KEY_ENV") != "" || (found && g.Key != "")
 			if v == "" && named {
 				return "", errors.New("$" + ref.Arg + " isn't set")
 			}
 			return v, nil
+		case "file":
+			return config.ResolveSecret(ctx, ref, config.SecretEnv{Home: c.Home, Getenv: c.getenv})
 		}
-		k := ref.String()
+		cacheKey = c.Home + "\x00" + ref.String()
 		gwKeyMu.Lock()
-		e, ok := gwKeyCache[k]
-		gwKeyMu.Unlock()
-		if ok && c.now().Sub(e.at) < gatewayKeyTTL {
-			return e.val, nil
+		defer gwKeyMu.Unlock()
+		if e, ok := gwKeyCache[cacheKey]; ok {
+			age := c.now().Sub(e.at)
+			if e.err == nil && age < gatewayKeyTTL {
+				return e.val, nil
+			}
+			if e.err != nil && age < gatewayKeyRetry {
+				return "", e.err
+			}
 		}
-		v, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: c.Home, Getenv: c.getenv})
-		if err != nil {
-			return "", err
-		}
-		gwKeyMu.Lock()
-		gwKeyCache[k] = keyEntry{v, c.now()}
-		gwKeyMu.Unlock()
-		return v, nil
+		ctx, cancel := context.WithTimeout(ctx, gatewayKeyTimeout)
+		defer cancel()
+		v, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: c.Home, Getenv: c.getenv, Run: config.RunSecretQuiet})
+		gwKeyCache[cacheKey] = keyEntry{v, err, c.now()}
+		return v, err
 	}
+	refused = func() {
+		if cacheKey == "" {
+			return
+		}
+		gwKeyMu.Lock()
+		delete(gwKeyCache, cacheKey)
+		gwKeyMu.Unlock()
+	}
+	return key, refused
 }

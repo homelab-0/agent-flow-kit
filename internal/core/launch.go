@@ -325,8 +325,11 @@ func (c *Core) launchEnv(r engine.Route) (set, from, refs map[string]string, uns
 	// A key from a file, a command, 1Password or the keychain is read
 	// when the CLI starts (launch.ResolveRefs); the plan names only where
 	// it is.
+	// The target is unset too, so a plan consumer that doesn't know
+	// env_ref never sends the token already in its environment to the
+	// gateway; AFK unsets it first and then sets it from the reference.
 	refs = map[string]string{"ANTHROPIC_AUTH_TOKEN": ref.String()}
-	return set, from, refs, c.vendorUnset(set, from, refs), nil
+	return set, from, refs, c.vendorUnset(set, from), nil
 }
 
 // gatewayKeyRef is where the key of a gateway is: AFK_GATEWAY_KEY_ENV

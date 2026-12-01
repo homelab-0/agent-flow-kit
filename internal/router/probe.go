@@ -28,6 +28,9 @@ type ProbeEnv struct {
 	// with the error as its note (it names where the key is, never the
 	// key).
 	GatewayKey func(ctx context.Context) (string, error)
+	// GatewayKeyRefused is told when the gateway refused the key, so a
+	// kept copy is read again next time (nil: nothing to tell).
+	GatewayKeyRefused func()
 	// LocalURLs are where to look for inference engines on this machine
 	// (none: don't look). Only loopback addresses are probed.
 	LocalURLs []string
