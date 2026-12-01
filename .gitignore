@@ -4,3 +4,6 @@ dist/
 npm/out/
 /afk
 /afk.exe
+
+# state written by a test with a relative state folder
+.local/

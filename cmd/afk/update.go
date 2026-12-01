@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"os"
 	"path/filepath"
@@ -11,7 +12,6 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/selfupdate"
 )
 
@@ -171,7 +171,14 @@ func selfUpdate(o hops, have, exe, resolved, home string, argv []string, stdout,
 	}
 	ctx := context.Background()
 	method, command, note := selfInstall(exe, resolved, home)
-	state := config.PathsFor(home, o.env.Getenv).State
+	// The install script leaves its receipt in $XDG_STATE_HOME/afk (or
+	// ~/.local/state/afk): AFK_STATE_DIR moves AFK's own state, not that.
+	state := statedir.Dir(home, func(k string) string {
+		if k == "AFK_STATE_DIR" {
+			return ""
+		}
+		return o.env.Getenv(k)
+	})
 	script := selfupdate.ByScript(state, exe, resolved)
 	switch {
 	case script:

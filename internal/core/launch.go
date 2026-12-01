@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -275,14 +276,14 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 	if !strings.HasSuffix(r.LaunchClass, "-gateway") {
 		return set, from, unset, nil
 	}
-	if r.LitellmBaseURL == "" {
-		return nil, nil, nil, &UsageError{"this route goes through the model gateway and none is configured (set AFK_LITELLM_BASE_URL)"}
+	if r.GatewayURL == "" {
+		return nil, nil, nil, &UsageError{"this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"}
 	}
 	if r.Harness != "claude" {
 		return nil, nil, nil, &UsageError{r.Harness + " cannot use the gateway without exposing its own plan login"}
 	}
 	// The key goes only to an address you configured: a config.toml
-	// gateway's url, or the one from AFK_LITELLM_BASE_URL (or an older
+	// gateway's url, or the one from AFK_GATEWAY_URL (or an older
 	// router.json). A route that names any other address (a route made
 	// before the config changed, or one handed in from elsewhere) is
 	// refused rather than given a key, whichever variable would supply it.
@@ -290,8 +291,8 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	name, g, found := s.GatewayFor(r.LitellmBaseURL)
-	yours := s.GatewayURL != "" && strings.TrimRight(r.LitellmBaseURL, "/") == strings.TrimRight(s.GatewayURL, "/")
+	name, g, found := s.GatewayFor(r.GatewayURL)
+	yours := s.GatewayURL != "" && strings.TrimRight(r.GatewayURL, "/") == strings.TrimRight(s.GatewayURL, "/")
 	if !found && !yours {
 		var urls []string
 		for _, n := range sortedNames(s.Gateways) {
@@ -304,7 +305,7 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 		if len(urls) > 0 {
 			known = strings.Join(urls, ", ")
 		}
-		return nil, nil, nil, &UsageError{"the route's gateway " + redactedURL(r.LitellmBaseURL) + " is not one you configured (" + known + "); route again so the gateway's own key is used"}
+		return nil, nil, nil, &UsageError{"the route's gateway " + redactedURL(r.GatewayURL) + " is not one you configured (" + known + "); route again so the gateway's own key is used"}
 	}
 	// The key's variable: AFK_GATEWAY_KEY_ENV is the explicit override,
 	// then the key = "env:NAME" of the config.toml gateway whose url this
@@ -330,17 +331,14 @@ func (c *Core) launchEnv(r engine.Route) (set, from map[string]string, unset []s
 	if c.getenv(keyVar) == "" {
 		return nil, nil, nil, &UsageError{"the gateway needs its key in $" + keyVar + " (export it, or name another variable in AFK_GATEWAY_KEY_ENV)"}
 	}
-	set["ANTHROPIC_BASE_URL"] = r.LitellmBaseURL
+	set["ANTHROPIC_BASE_URL"] = r.GatewayURL
 	set["CLAUDE_CONFIG_DIR"] = filepath.Join(c.stateDir(), "gateway-claude")
 	from["ANTHROPIC_AUTH_TOKEN"] = keyVar
 	return set, from, c.vendorUnset(set, from), nil
 }
 
 func (c *Core) stateDir() string {
-	if s := c.getenv("AFK_STATE_DIR"); s != "" {
-		return s
-	}
-	return filepath.Join(c.Home, ".local", "state", "agent-flow-kit")
+	return statedir.Dir(c.Home, c.getenv)
 }
 
 // vendorUnset is every Claude/Anthropic variable, known or in the
@@ -413,8 +411,8 @@ func sortedNames(m map[string]config.Gateway) []string {
 
 // redactedURL is an address without any user info, for messages.
 func redactedURL(s string) string {
-	r := engine.Route{LitellmBaseURL: s}.Redacted()
-	return r.LitellmBaseURL
+	r := engine.Route{GatewayURL: s}.Redacted()
+	return r.GatewayURL
 }
 
 // launchArgv is the command for a route. In print mode each CLI writes

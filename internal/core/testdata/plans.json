@@ -1618,7 +1618,7 @@
    ],
    "env_set": {
     "ANTHROPIC_BASE_URL": "http://gw:4000",
-    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/agent-flow-kit/gateway-claude"
+    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/afk/gateway-claude"
    },
    "env_from": {
     "ANTHROPIC_AUTH_TOKEN": "AFK_GATEWAY_KEY"
@@ -1670,7 +1670,7 @@
    ],
    "env_set": {
     "ANTHROPIC_BASE_URL": "http://gw:4000",
-    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/agent-flow-kit/gateway-claude"
+    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/afk/gateway-claude"
    },
    "env_from": {
     "ANTHROPIC_AUTH_TOKEN": "AFK_GATEWAY_KEY"
@@ -1725,7 +1725,7 @@
    ],
    "env_set": {
     "ANTHROPIC_BASE_URL": "http://gw:4000",
-    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/agent-flow-kit/gateway-claude"
+    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/afk/gateway-claude"
    },
    "env_from": {
     "ANTHROPIC_AUTH_TOKEN": "AFK_GATEWAY_KEY"
@@ -1784,7 +1784,7 @@
    ],
    "env_set": {
     "ANTHROPIC_BASE_URL": "http://gw:4000",
-    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/agent-flow-kit/gateway-claude"
+    "CLAUDE_CONFIG_DIR": "$HOME/.local/state/afk/gateway-claude"
    },
    "env_from": {
     "ANTHROPIC_AUTH_TOKEN": "AFK_GATEWAY_KEY"
@@ -1827,7 +1827,7 @@
   "prompt": "-fix the bug",
   "want": {
    "ok": false,
-   "error": "this route goes through the model gateway and none is configured (set AFK_LITELLM_BASE_URL)"
+   "error": "this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"
   }
  },
  {
@@ -1847,7 +1847,7 @@
   "prompt": "-fix the bug",
   "want": {
    "ok": false,
-   "error": "this route goes through the model gateway and none is configured (set AFK_LITELLM_BASE_URL)"
+   "error": "this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"
   }
  },
  {
@@ -1867,7 +1867,7 @@
   "prompt": "-fix the bug",
   "want": {
    "ok": false,
-   "error": "this route goes through the model gateway and none is configured (set AFK_LITELLM_BASE_URL)"
+   "error": "this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"
   }
  },
  {
@@ -1887,7 +1887,7 @@
   "prompt": "-fix the bug",
   "want": {
    "ok": false,
-   "error": "this route goes through the model gateway and none is configured (set AFK_LITELLM_BASE_URL)"
+   "error": "this route goes through the model gateway and none is configured (add one with afk config, or set AFK_GATEWAY_URL)"
   }
  },
  {

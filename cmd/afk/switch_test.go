@@ -43,7 +43,7 @@ func TestSwitchCarriesTheConversationToAnotherCLI(t *testing.T) {
 	if hd == nil || hd.To != "codex" {
 		t.Fatalf("no handoff: %q\n%s", notice, out)
 	}
-	if !strings.HasPrefix(hd.Path, filepath.Join(home, ".config", "afk", "state", "handoff")+string(filepath.Separator)) {
+	if !strings.HasPrefix(hd.Path, filepath.Join(home, ".local", "state", "afk", "handoff")+string(filepath.Separator)) {
 		t.Errorf("note at %s", hd.Path)
 	}
 	if fi, err := os.Stat(hd.Path); err != nil || fi.Mode().Perm() != 0o600 {

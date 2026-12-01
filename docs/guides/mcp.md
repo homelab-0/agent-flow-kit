@@ -136,7 +136,7 @@ A server added for every project never overwrites a different server with the sa
 - It **never overwrites an edit made in a CLI** (drift, `↻`): `restore` writes AFK's entry back, and `keep` leaves the edited one as yours (AFK stops managing it).
 - It leaves a file it can't parse alone (`?`), and says why.
 
-Every change runs under a lock. A file is backed up under `~/.config/afk/state/backups/mcp/<time>/<cli>/` first, written beside the old one and renamed into place, then read back to check each entry. If anything fails, every file already written is put back. AFK records what it wrote in `~/.config/afk/state/mcp.json`.
+Every change runs under a lock. A file is backed up under `~/.local/state/afk/backups/mcp/<time>/<cli>/` first, written beside the old one and renamed into place, then read back to check each entry. If anything fails, every file already written is put back. AFK records what it wrote in `~/.local/state/afk/mcp.json`.
 
 A CLI that is running may rewrite its own config (Claude Code does). Sync while the CLIs are idle; if a CLI overwrote AFK's entry, the next status shows it as drift.
 

@@ -242,7 +242,7 @@ func harnessRoutes(r *router.Router, h string) (string, []string) {
 			local++
 			continue
 		case strings.HasSuffix(c.LaunchClass, "-gateway"):
-			if r.Probe.Harnesses["litellm_gateway"].Online {
+			if r.Probe.Harnesses[router.GatewayKey].Online {
 				gw++
 			}
 			continue
@@ -339,7 +339,7 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 			continue
 		}
 		gw := strings.HasSuffix(c.LaunchClass, "-gateway")
-		if gw && !r.Probe.Harnesses["litellm_gateway"].Online {
+		if gw && !r.Probe.Harnesses[router.GatewayKey].Online {
 			continue
 		}
 		// The same pools routing skips: a spent or signed-out plan is
@@ -736,7 +736,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		v.Plans = append(v.Plans, row)
 	}
 	if settings.GatewayURL != "" {
-		g := r.Probe.Harnesses["litellm_gateway"]
+		g := r.Probe.Harnesses[router.GatewayKey]
 		row := &tui.GatewayRow{Name: settings.GatewayName, State: "down", Detail: redactHost(settings.GatewayURL)}
 		if row.Name == "" || row.Name == "default" {
 			row.Name = "gateway"
@@ -793,8 +793,8 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 
 // redactHost is a URL's host only (never user info or a query).
 func redactHost(u string) string {
-	r := engine.Route{LitellmBaseURL: u}.Redacted()
-	h := strings.TrimPrefix(strings.TrimPrefix(r.LitellmBaseURL, "https://"), "http://")
+	r := engine.Route{GatewayURL: u}.Redacted()
+	h := strings.TrimPrefix(strings.TrimPrefix(r.GatewayURL, "https://"), "http://")
 	return strings.TrimRight(h, "/")
 }
 

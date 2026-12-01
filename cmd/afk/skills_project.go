@@ -6,13 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/skills"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -55,11 +55,10 @@ func projectSkillsFor(root string, he harness.Env, getenv func(string) string) *
 		return nil
 	}
 	sum := sha256.Sum256([]byte(root))
-	dir := config.PathsFor(he.Home, getenv).Dir
 	p := &projectSkills{root: root, user: skillsEnvFor(he.Home, getenv)}
 	p.deps.env = skills.Env{
 		Central: src,
-		State:   filepath.Join(dir, "state", "skills-projects", hex.EncodeToString(sum[:6])+".json"),
+		State:   filepath.Join(statedir.Dir(he.Home, getenv), "skills-projects", hex.EncodeToString(sum[:6])+".json"),
 		Ask:     true,
 	}
 	r := harness.Discover(context.Background(), he, harness.Options{SkipVersion: true})

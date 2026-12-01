@@ -374,6 +374,7 @@ func TestChangedRegistryHashIsRefused(t *testing.T) {
 func TestNpmRunsInItsOwnDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("AFK_STATE_DIR", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	d := npmDir(home)
 	if !strings.HasPrefix(d, home) || d == home {
 		t.Fatalf("npmDir = %s", d)

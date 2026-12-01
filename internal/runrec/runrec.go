@@ -1,5 +1,5 @@
 // Package runrec writes the afk-run/1 record of each session to
-// ~/.config/afk/state/runs/<id>.json.
+// ~/.local/state/afk/runs/<id>.json.
 package runrec
 
 import (
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"sort"
@@ -140,29 +141,25 @@ type Race struct {
 	Kept *bool `json:"kept,omitempty"`
 }
 
-// Dir is where run records live: $XDG_CONFIG_HOME/afk/state/runs, or
-// ~/.config/afk/state/runs.
+// Dir is where run records live: runs in the state folder (AFK_STATE_DIR,
+// else $XDG_STATE_HOME/afk, else ~/.local/state/afk).
 func Dir() (string, error) {
-	if os.Getenv("XDG_CONFIG_HOME") != "" {
-		return DirFor("", os.Getenv), nil
-	}
 	home, err := os.UserHomeDir()
-	if err != nil {
+	d := DirFor(home, os.Getenv)
+	if !filepath.IsAbs(d) {
+		// Never a folder relative to here: runs would land in the
+		// repository.
+		if err == nil {
+			err = errors.New("runrec: no state folder (set AFK_STATE_DIR or XDG_STATE_HOME to an absolute path)")
+		}
 		return "", err
 	}
-	return DirFor(home, os.Getenv), nil
+	return d, nil
 }
 
 // DirFor is Dir for a given home directory and environment.
 func DirFor(home string, getenv func(string) string) string {
-	base := ""
-	if getenv != nil {
-		base = getenv("XDG_CONFIG_HOME")
-	}
-	if base == "" {
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "afk", "state", "runs")
+	return filepath.Join(statedir.Dir(home, getenv), "runs")
 }
 
 // MaxLoad is how many of the newest run records Load reads at most.

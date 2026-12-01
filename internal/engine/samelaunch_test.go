@@ -2,7 +2,7 @@ package engine
 
 import "testing"
 
-var throughGateway = Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", LitellmBaseURL: "http://gw:4000"}
+var throughGateway = Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "http://gw:4000"}
 
 func TestSameLaunch(t *testing.T) {
 	plan := Route{Harness: "claude", Model: "sonnet", LaunchClass: "claude-native"}
@@ -19,10 +19,10 @@ func TestSameLaunch(t *testing.T) {
 		"the plan and a local model":            {plan, local, false},
 		"a gateway and a local model":           {throughGateway, local, false},
 		"one gateway, two models":               {throughGateway, with(throughGateway, func(r *Route) { r.Model = "other" }), true},
-		"two gateways":                          {throughGateway, with(throughGateway, func(r *Route) { r.LitellmBaseURL = "http://other:4000" }), false},
+		"two gateways":                          {throughGateway, with(throughGateway, func(r *Route) { r.GatewayURL = "http://other:4000" }), false},
 		"one local engine, two models":          {local, with(local, func(r *Route) { r.Model = "other" }), true},
 		"two local engines":                     {local, with(local, func(r *Route) { r.EngineURL = "http://127.0.0.1:8080" }), false},
-		"two local engines and one gateway url": {with(local, func(r *Route) { r.LitellmBaseURL = "x" }), with(local, func(r *Route) { r.LitellmBaseURL = "y" }), true},
+		"two local engines and one gateway url": {with(local, func(r *Route) { r.GatewayURL = "x" }), with(local, func(r *Route) { r.GatewayURL = "y" }), true},
 	} {
 		if got := tc.a.SameLaunch(tc.b); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)

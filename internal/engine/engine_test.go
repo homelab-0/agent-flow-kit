@@ -69,13 +69,13 @@ func TestRedacted(t *testing.T) {
 	if strings.Contains(string(out), "pw") || strings.Contains(string(out), "user") || !strings.Contains(string(out), `"litellm_base_url":"http://gw.lan:4000/v1"`) {
 		t.Errorf("redacted %s", out)
 	}
-	if !strings.Contains(r.LitellmBaseURL, "pw@") {
+	if !strings.Contains(r.GatewayURL, "pw@") {
 		t.Error("Redacted leaves the original alone")
 	}
 }
 
 func TestTypedOnlyRoutes(t *testing.T) {
-	r := Route{Harness: "claude", Model: "m", LitellmBaseURL: "http://u:pw@gw/v1"}
+	r := Route{Harness: "claude", Model: "m", GatewayURL: "http://u:pw@gw/v1"}
 	for name, got := range map[string]Route{"effort": r.WithEffort("high"), "redacted": r.Redacted(), "both": r.Redacted().WithEffort("low")} {
 		out, err := json.Marshal(got)
 		if err != nil || !strings.Contains(string(out), `"harness":"claude"`) || !strings.Contains(string(out), `"model":"m"`) {

@@ -57,7 +57,7 @@ The box for a local route says `Ollama on localhost · nothing leaves this PC` a
 ```
 ANTHROPIC_BASE_URL=http://127.0.0.1:11434
 ANTHROPIC_AUTH_TOKEN=local                 # a placeholder; local engines need no key
-CLAUDE_CONFIG_DIR=~/.local/state/agent-flow-kit/local-claude
+CLAUDE_CONFIG_DIR=~/.local/state/afk/local-claude
 ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL, CLAUDE_CODE_SUBAGENT_MODEL = the model
 claude --model <model>
 ```

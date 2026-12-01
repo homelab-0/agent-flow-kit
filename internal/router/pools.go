@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"math"
 	"time"
 
@@ -205,7 +206,7 @@ type Probe struct {
 }
 
 // gateway is the probe's entry for the model gateway.
-func (p *Probe) gateway() HarnessState { return p.Harnesses["litellm_gateway"] }
+func (p *Probe) gateway() HarnessState { return p.Harnesses[GatewayKey] }
 
 func f64(v float64) *float64 { return &v }
 
@@ -223,4 +224,27 @@ func (p *Probe) now() time.Time {
 		return time.Now()
 	}
 	return p.at
+}
+
+// GatewayKey is the model gateway's entry among a probe's harnesses.
+// Older output named it legacyGatewayKey, which the pools JSON still
+// carries as a copy until the release after next.
+const (
+	GatewayKey       = "gateway"
+	legacyGatewayKey = "litellm_gateway"
+)
+
+// MarshalJSON writes the probe with the gateway's entry under its older
+// name as well, for readers that still look for it.
+func (p Probe) MarshalJSON() ([]byte, error) {
+	type plain Probe
+	if g, ok := p.Harnesses[GatewayKey]; ok {
+		h := make(map[string]HarnessState, len(p.Harnesses)+1)
+		for k, v := range p.Harnesses {
+			h[k] = v
+		}
+		h[legacyGatewayKey] = g
+		p.Harnesses = h
+	}
+	return json.Marshal(plain(p))
 }

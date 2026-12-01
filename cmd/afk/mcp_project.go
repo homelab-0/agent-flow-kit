@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io"
 	"os"
 	"os/exec"
@@ -13,7 +14,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 )
@@ -43,11 +43,10 @@ func projectMCPFor(root string, he harness.Env, getenv func(string) string, user
 		return nil
 	}
 	sum := sha256.Sum256([]byte(root))
-	dir := config.PathsFor(he.Home, getenv).Dir
 	p := &projectMCP{root: root, user: user, notes: map[string]string{}}
 	p.deps = mcpDeps{getenv: getenv, env: mcp.Env{
 		Project: src,
-		State:   filepath.Join(dir, "state", "mcp-projects", hex.EncodeToString(sum[:6])+".json"),
+		State:   filepath.Join(statedir.Dir(he.Home, getenv), "mcp-projects", hex.EncodeToString(sum[:6])+".json"),
 		Ask:     true,
 	}}
 	r := harness.Discover(context.Background(), he, harness.Options{SkipVersion: true})

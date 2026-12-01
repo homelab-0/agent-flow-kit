@@ -141,7 +141,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		}
 	}
 	wg.Wait()
-	harnesses["litellm_gateway"] = gw
+	harnesses[GatewayKey] = gw
 	gpu := ""
 	if len(local) > 0 && e.GPU != nil {
 		gpu = e.GPU(ctx)

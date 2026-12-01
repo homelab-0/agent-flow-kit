@@ -393,7 +393,10 @@ func Resolve(e Env) (Settings, error) {
 	// The gateway gets the gateway key at launch, so its address comes
 	// only from you: the environment or your own config. A repository can
 	// never point your key at its own server.
-	s.GatewayURL = e.getenv("AFK_LITELLM_BASE_URL")
+	s.GatewayURL = GatewayEnv(e.getenv)
+	if GatewayEnvName(e.getenv) == "AFK_LITELLM_BASE_URL" {
+		s.Warnings = append(s.Warnings, Problem{File: "the environment", Key: "AFK_LITELLM_BASE_URL", Msg: "is now AFK_GATEWAY_URL; the old name is read until the release after next"})
+	}
 	if s.GatewayURL != "" {
 		s.GatewayName = "default"
 	}
@@ -738,4 +741,25 @@ func (s *Settings) addPacks(paths Paths, e Env) {
 			s.BenchFrom[id] = p.Name
 		}
 	}
+}
+
+// GatewayEnv is the gateway address from the environment: AFK_GATEWAY_URL,
+// else AFK_LITELLM_BASE_URL, its older name, read until the release after
+// next.
+func GatewayEnv(getenv func(string) string) string {
+	if getenv == nil {
+		return ""
+	}
+	if u := getenv("AFK_GATEWAY_URL"); u != "" {
+		return u
+	}
+	return getenv("AFK_LITELLM_BASE_URL")
+}
+
+// GatewayEnvName is the variable GatewayEnv read, for messages.
+func GatewayEnvName(getenv func(string) string) string {
+	if getenv != nil && getenv("AFK_GATEWAY_URL") == "" && getenv("AFK_LITELLM_BASE_URL") != "" {
+		return "AFK_LITELLM_BASE_URL"
+	}
+	return "AFK_GATEWAY_URL"
 }

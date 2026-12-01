@@ -82,7 +82,7 @@ The two continue commands are taken from each CLI's own help and documentation. 
 
 ```text
 › /switch codex
-  handoff note for codex, from what passed through AFK (~/.config/afk/state/handoff/20261129T104512Z-claude-to-codex.md):
+  handoff note for codex, from what passed through AFK (~/.local/state/afk/handoff/20261129T104512Z-claude-to-codex.md):
   ──────────────────────────────────────────────────────────────────────────
 # Handoff from claude / sonnet · medium
 …
@@ -98,7 +98,7 @@ The two continue commands are taken from each CLI's own help and documentation. 
 ```
 
 - AFK writes the note itself, from what passed through it: your prompts, the answers it showed you (a turn you stopped included, with what it had said), the files changed since the conversation began and their diff against the commit it began on, with new files shown whole. A file new since the conversation began (untracked, staged or committed) whose name says it may hold secrets (a dotfile such as `.env`, a key or certificate, a name with credential, secret, token or password in it) is named, and its content is left out. A file that was already changed before the conversation began shows your earlier edits too. No model writes it, so it works when the plan is already out. AFK reads nothing from a CLI's own transcript files.
-- The note is shown before anything is sent. It is a file (readable only by you, in `~/.config/afk/state/handoff/`), and the next task sends it as it is then, so you can edit it first. `/new` drops it.
+- The note is shown before anything is sent. It is a file (readable only by you, in `~/.local/state/afk/handoff/`), and the next task sends it as it is then, so you can edit it first. `/new` drops it.
 - Your next task goes to that CLI after the note, as the first turn of a new conversation there, in the same folder. That run's record names the note (`handoff`). A `/harness` pin moves to that CLI with it, and a `/model` pin on its own is lifted, since either would take the next task elsewhere.
 - Until that turn runs, the conversation you're leaving is kept. If the turn fails, or the CLI can't be routed to, the note waits and your task goes back in the input: send it again, `/switch` to another CLI (a new note is written), or `/switch` back to the CLI the conversation is on to drop the note and carry on there, with your pins as they were before the first `/switch`. A `/harness` pin you type while a note waits doesn't redirect it: the note still goes where `/switch` said, and AFK says so.
 - A conversation started from a note carries that note as it was sent, your edits and any summary in it, so a second `/switch` hands over the first note and every turn since. What you cut from the first note stays out.

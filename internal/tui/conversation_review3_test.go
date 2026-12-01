@@ -35,7 +35,7 @@ func (f *pinnedFake) Explain(_ context.Context, fl engine.RouteFlags, _ string) 
 		}
 		ex.Choice = engine.Route{Harness: h, Model: fl.Model, Pinned: true}
 		if f.gateway[fl.Model] {
-			ex.Choice.LaunchClass, ex.Choice.LitellmBaseURL = "claude-gateway", "http://gw:4000"
+			ex.Choice.LaunchClass, ex.Choice.GatewayURL = "claude-gateway", "http://gw:4000"
 		}
 		ex.ByHarness = nil
 	}
@@ -155,7 +155,7 @@ func TestAPreviewAskedForEarlierIsNotTaken(t *testing.T) {
 // that gateway. A model pinned that runs on the CLI's own sign-in starts a
 // new conversation, and the line says so before the task is sent.
 func TestAPinnedModelInAGatewayConversation(t *testing.T) {
-	gw := engine.Route{Harness: "claude", Model: "q", LaunchClass: "claude-gateway", LitellmBaseURL: "http://gw:4000"}
+	gw := engine.Route{Harness: "claude", Model: "q", LaunchClass: "claude-gateway", GatewayURL: "http://gw:4000"}
 	m, _ := pinnedCompose(t, &Conversation{Harness: "claude", Label: "claude / q", Route: gw, Turn: 2}, nil)
 	for _, tc := range [][2]string{
 		{"/model opus", "↳ new conversation · opus runs on its own sign-in, not through a gateway"},

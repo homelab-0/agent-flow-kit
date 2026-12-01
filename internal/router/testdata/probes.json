@@ -19,7 +19,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -98,7 +98,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -177,7 +177,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -261,7 +261,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -340,7 +340,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -419,7 +419,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": false,
     "models": [
@@ -498,7 +498,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -583,7 +583,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -650,7 +650,7 @@
    "opencode": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [
@@ -714,7 +714,7 @@
   "auth_alerts": [],
   "unavailable_models": {},
   "harnesses": {
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": false
    }
@@ -790,7 +790,7 @@
    "agy": {
     "installed": true
    },
-   "litellm_gateway": {
+   "gateway": {
     "installed": false,
     "online": true,
     "models": [

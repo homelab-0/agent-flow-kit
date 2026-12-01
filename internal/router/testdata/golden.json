@@ -318,7 +318,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=89.0 via Open-Weights Coding + Zero Subscription Cost)",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "build",
     "supported_efforts": [
@@ -686,7 +686,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "intake",
     "supported_efforts": [
@@ -765,7 +765,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=89.0 via Open-Weights Coding + Zero Subscription Cost)",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "build",
     "supported_efforts": [
@@ -967,7 +967,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=89.0 via Open-Weights Coding + Zero Subscription Cost)",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "build",
     "supported_efforts": [
@@ -1007,7 +1007,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=89.0 via Open-Weights Coding + Zero Subscription Cost)",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "build",
     "supported_efforts": [
@@ -1047,7 +1047,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -1757,7 +1757,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -1917,7 +1917,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -2079,7 +2079,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -2241,7 +2241,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -2582,7 +2582,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -3457,7 +3457,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=91.5 via Open-Weights Local Triage (estimate))",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "research",
     "supported_efforts": [
@@ -4108,7 +4108,7 @@
     "reason": "Selected claude/qwen36-27b [local/qwen3.6-27b, effort=medium, cost=free] (pool=litellm-local [100% left], benchmark=89.0 via Open-Weights Coding + Zero Subscription Cost)",
     "risk": "low",
     "round": 1,
-    "router_source": "afk-benchmarks+litellm",
+    "router_source": "afk-benchmarks+gateway",
     "specialist_domain": null,
     "stage": "spec",
     "supported_efforts": [

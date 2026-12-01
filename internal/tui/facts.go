@@ -128,10 +128,10 @@ func shortGPU(g string) string {
 // gatewayHost is the gateway's host name; never the rest of the URL, which
 // could carry user info.
 func gatewayHost(r engine.Route) string {
-	if r.LitellmBaseURL == "" {
+	if r.GatewayURL == "" {
 		return ""
 	}
-	u, err := url.Parse(r.LitellmBaseURL)
+	u, err := url.Parse(r.GatewayURL)
 	if err != nil {
 		return ""
 	}

@@ -18,7 +18,7 @@ import (
 )
 
 func records(home string) []runrec.Record {
-	return runrec.Load(runrec.DirFor(home, func(string) string { return filepath.Join(home, ".config") }), time.Time{})
+	return runrec.Load(runrec.DirFor(home, nil), time.Time{})
 }
 
 // A follow-up stopped before the CLI printed its session line is a turn of
@@ -90,7 +90,7 @@ func TestAnUncheckedFollowUpThatSaysNothingIsNotATurn(t *testing.T) {
 			}
 		}
 		// One record, and no run id left reserved for the others.
-		dir := runrec.DirFor(home, func(string) string { return filepath.Join(home, ".config") })
+		dir := runrec.DirFor(home, nil)
 		if left, _ := filepath.Glob(filepath.Join(dir, "*.json")); len(records(home)) != 1 || len(left) != 1 {
 			t.Errorf("%s: %d records in %v, for one turn that ran", name, len(records(home)), left)
 		}
@@ -173,7 +173,7 @@ func TestPinned(t *testing.T) {
 // first record was lost is named after the first one that exists.
 func TestARecordThatCouldNotBeWrittenLeavesNoGap(t *testing.T) {
 	h, _, home := hereWith(t, "")
-	dir := runrec.DirFor(home, func(string) string { return filepath.Join(home, ".config") })
+	dir := runrec.DirFor(home, nil)
 	lose := func(conv *conversation, flags engine.RouteFlags) (*ranHere, *conversation, string) {
 		t.Helper()
 		// The run's id is reserved as an empty file. A folder put in its
@@ -211,7 +211,7 @@ func TestARecordThatCouldNotBeWrittenLeavesNoGap(t *testing.T) {
 	}
 	// The first turn's record is lost.
 	h2, _, home2 := hereWith(t, "")
-	h, dir = h2, runrec.DirFor(home2, func(string) string { return filepath.Join(home2, ".config") })
+	h, dir = h2, runrec.DirFor(home2, nil)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

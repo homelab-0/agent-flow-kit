@@ -189,7 +189,7 @@ func TestLaunchPlansMatchBash(t *testing.T) {
 
 func TestGatewayPlanNeedsAKeyFromAPlainVariable(t *testing.T) {
 	c, _ := testCore(t)
-	r := engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", LitellmBaseURL: "http://gw"}
+	r := engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "http://gw"}
 	for env, want := range map[string]string{
 		"ANTHROPIC_API_KEY": "AFK_GATEWAY_KEY_ENV must name a plain variable",
 		"MY_KEY":            "the gateway needs its key in $MY_KEY",
@@ -227,7 +227,7 @@ func TestGatewayKeyIsBoundToItsGateway(t *testing.T) {
 	}
 	write("version = 1\n[gateway.work]\nurl = \"https://work.example/\"\nkey = \"env:WORK_KEY\"\ndefault = true\n[gateway.home]\nurl = \"http://home.local:4000\"\nkey = \"env:HOME_KEY\"\n")
 	route := func(u string) engine.Route {
-		return engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", LitellmBaseURL: u}
+		return engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: u}
 	}
 	plan := func(u string) (*engine.LaunchPlan, error) {
 		return c.LaunchPlan(context.Background(), route(u), "interactive", "", nil, "")

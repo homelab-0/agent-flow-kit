@@ -33,7 +33,7 @@ func TestLocalPlan(t *testing.T) {
 	for k, v := range map[string]string{
 		"ANTHROPIC_BASE_URL": "http://127.0.0.1:11434", "ANTHROPIC_AUTH_TOKEN": "local",
 		"ANTHROPIC_DEFAULT_HAIKU_MODEL": "qwen3.6:27b", "CLAUDE_CODE_SUBAGENT_MODEL": "qwen3.6:27b",
-		"CLAUDE_CONFIG_DIR": filepath.Join(c.Home, ".local", "state", "agent-flow-kit", "local-claude"),
+		"CLAUDE_CONFIG_DIR": filepath.Join(c.Home, ".local", "state", "afk", "local-claude"),
 	} {
 		if p.EnvSet[k] != v {
 			t.Errorf("%s = %q, want %q", k, p.EnvSet[k], v)

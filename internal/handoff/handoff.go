@@ -8,6 +8,7 @@ package handoff
 import (
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,14 +198,7 @@ func cutLine(s string, max int) string {
 // Dir is where notes are kept: afk/state/handoff under the config folder
 // (XDG_CONFIG_HOME, else ~/.config), beside the run records.
 func Dir(home string, getenv func(string) string) string {
-	base := ""
-	if getenv != nil {
-		base = getenv("XDG_CONFIG_HOME")
-	}
-	if base == "" {
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "afk", "state", "handoff")
+	return filepath.Join(statedir.Dir(home, getenv), "handoff")
 }
 
 // Write saves the note as <dir>/<id>.md, readable only by you (it holds

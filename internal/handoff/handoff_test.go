@@ -45,7 +45,7 @@ func TestWriteAndRead(t *testing.T) {
 	if _, err := Read(path); err == nil {
 		t.Error("an empty note was read")
 	}
-	if d := Dir("/h", func(string) string { return "" }); d != "/h/.config/afk/state/handoff" {
+	if d := Dir("/h", func(string) string { return "" }); d != "/h/.local/state/afk/handoff" {
 		t.Error(d)
 	}
 }

@@ -136,7 +136,7 @@ afk -p --task review "review the last commit"
   <img src="docs/assets/receipt.png" width="720" alt="The receipt after a session: exit status, time, pool before and after, files changed, and a one-key rating">
 </p>
 
-After a session you can rate the pick (`1` solved, `2` partly, `3` wrong pick). Runs are saved to `~/.config/afk/state/runs/`.
+After a session you can rate the pick (`1` solved, `2` partly, `3` wrong pick). Runs are saved to `~/.local/state/afk/runs/`.
 
 ### The control panel
 
@@ -268,7 +268,7 @@ Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|
 
 | Setting | Purpose |
 |---|---|
-| `AFK_LITELLM_BASE_URL` | address of a LiteLLM (or other Anthropic-compatible) gateway |
+| `AFK_GATEWAY_URL` | address of a LiteLLM (or other Anthropic-compatible) gateway; `AFK_LITELLM_BASE_URL` is its older name, read until the release after next |
 | `AFK_GATEWAY_KEY` / `AFK_GATEWAY_KEY_ENV` | the gateway key, or the name of the variable that holds it |
 | `AFK_HARNESS_BIN_DIR` | look for CLIs only in this directory |
 | `AFK_SKIP_BENCHMARK_AUTOSYNC=1` | don't refresh the benchmark catalog in the background |

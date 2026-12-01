@@ -35,7 +35,7 @@ For each setting, the first of these that sets it wins:
 | pay-per-token routes | | `AFK_ROUTER_ALLOW_METERED_API` | never | `route.allow_metered` | `false` |
 | free reviewers | | `AFK_ROUTER_ALLOW_FREE_REVIEWERS` | never | `route.allow_free_reviewers` | `false` |
 | security models | | `AFK_SECURITY_MODELS` | never | `route.security_models` | none |
-| gateway | | `AFK_LITELLM_BASE_URL` | never | `[gateway.<name>]` | none |
+| gateway | | `AFK_GATEWAY_URL` (or the older `AFK_LITELLM_BASE_URL`) | never | `[gateway.<name>]` | none |
 | gateway key | | `AFK_GATEWAY_KEY_ENV` names the variable | never | the `key` of the gateway whose `url` the route uses; a route to an address you didn't configure gets no key | `$AFK_GATEWAY_KEY` |
 | daily catalog refresh | | `AFK_SKIP_BENCHMARK_AUTOSYNC=1` | never | `bench.autosync` | on |
 
@@ -377,7 +377,7 @@ installed_at = 2026-11-26T12:00:00Z
 
 | Variable | Meaning |
 |---|---|
-| `AFK_LITELLM_BASE_URL` | the model gateway's base URL |
+| `AFK_GATEWAY_URL` | the model gateway's base URL. `AFK_LITELLM_BASE_URL`, its older name, is still read (with a warning) until the release after next |
 | `AFK_GATEWAY_KEY` | the gateway's key |
 | `AFK_GATEWAY_KEY_ENV` | the name of another variable that holds the gateway key |
 | `AFK_KEEP_SECRETS` | `1`/`true`: leave the gateway key variables in the environment of the CLIs AFK starts (they are removed by default) |
@@ -419,28 +419,30 @@ installed_at = 2026-11-26T12:00:00Z
 
 | Variable | Meaning |
 |---|---|
-| `AFK_STATE_DIR` | where the separate Claude config for gateway routes lives, and the empty directory npm is run from (default `~/.local/state/agent-flow-kit`) |
+| `AFK_STATE_DIR` | AFK's one state folder, as a full path (a relative one is ignored): run records, background runs, handoff notes, sign-in and account answers, the separate Claude config for gateway routes, vendor install scripts, and the empty directory npm is run from (default `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`). Worktrees stay in `$XDG_STATE_HOME/afk/worktrees` (else `~/.local/state/afk/worktrees`) whatever it is set to, because git finds a worktree by its full path |
 | `AFK_RELEASE_COOLDOWN_DAYS` | how many days a new release waits before `afk harness add` and `update` install it as latest (default 3, `0` for no wait) |
 | `NO_COLOR`, `TERM=dumb`, `AFK_MOTION=off` | no animation (and no colour for `NO_COLOR`) |
 | `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` | route logos as text tags, as two-cell pixel marks (the default where no images work), as images through the kitty graphics protocol (the default in kitty and Ghostty), as iTerm2 inline images (the default in iTerm2 and WezTerm), or as Sixel (the default where the terminal says it draws Sixel) |
-| `XDG_CONFIG_HOME` | the base for `afk/config.toml` and `afk/state/runs` |
-| `XDG_STATE_HOME` | the base for `afk/` runtime state |
+| `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
+| `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
 | `AFK_CONFIG` | use this config.toml instead |
 
 ## Files AFK keeps
 
+AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`, or `AFK_STATE_DIR`). Older versions spread it over `~/.config/afk/state/`, `~/.local/state/agent-flow-kit/` and `~/.local/state/afk/`. The first afk command after an upgrade moves the first two into the one folder and says so (and `~/.local/state/afk/` too, when `AFK_STATE_DIR` puts the state folder somewhere else). A file something wrote to in the last two minutes, perhaps an older afk still running, waits for a later command; the rest moves now, and AFK's records of the MCP servers and skills it manages and your account answers always move at once. Worktrees and the install receipt are never moved, and the old vendor install scripts folder becomes `install-scripts/`, since `install` is the install script's receipt. A file the state folder already has is never replaced: the older copy is kept beside it as `<name>.old`. Folders in both are merged, and an old folder is removed once it is empty. Anything that can't be moved stays where it was, and the next command tries again, so no run history is lost.
+
 | File | What |
 |---|---|
-| `~/.config/afk/state/runs/<id>.json` | [run records](../guides/runs.md) |
+| `~/.local/state/afk/runs/<id>.json` | [run records](../guides/runs.md) |
 | `~/.config/afk/pool-signals.json` | [failure signals](../guides/pools.md#failure-signals) |
-| `~/.config/afk/state/accounts.json` | what each CLI last reported about this account (plan name, model names, usage figures; never a login), reused for five minutes; `AFK_ACCOUNTS_FILE` names another file |
-| `~/.config/afk/state/signin.json` | what each CLI's status command last said about being signed in (yes or no, and for Codex whether it is on its plan or an API key; never a login), with the path, size and time of the login file it was about, which is how AFK knows the answer is for another login. The [status line](../guides/pools.md#in-your-status-bar) and `afk pools check` reuse it for five minutes, and everything does while `discovery.auto` is off. `afk harness scan` and `afk harness login` clear it; `AFK_SIGNIN_FILE` names another file |
-| `~/.config/afk/state/plan-usage.json` | the last plan usage a CLI reported in AFK's own runs (Claude's `rate_limit_event`), see [how usage is measured](../guides/pools.md#how-usage-is-measured); `AFK_PLAN_USAGE_FILE` names another file |
+| `~/.local/state/afk/accounts.json` | what each CLI last reported about this account (plan name, model names, usage figures; never a login), reused for five minutes; `AFK_ACCOUNTS_FILE` names another file |
+| `~/.local/state/afk/signin.json` | what each CLI's status command last said about being signed in (yes or no, and for Codex whether it is on its plan or an API key; never a login), with the path, size and time of the login file it was about, which is how AFK knows the answer is for another login. The [status line](../guides/pools.md#in-your-status-bar) and `afk pools check` reuse it for five minutes, and everything does while `discovery.auto` is off. `afk harness scan` and `afk harness login` clear it; `AFK_SIGNIN_FILE` names another file |
+| `~/.local/state/afk/plan-usage.json` | the last plan usage a CLI reported in AFK's own runs (Claude's `rate_limit_event`), see [how usage is measured](../guides/pools.md#how-usage-is-measured); `AFK_PLAN_USAGE_FILE` names another file |
 | `~/.config/afk/harness-bin-cache.json` | which CLIs answered `--version`, five minutes |
 | `~/.config/afk/benchmarks.json` | the [synced benchmark catalog](benchmark-catalog.md#refreshing-it), used when present and current; `.sync-attempt` beside it marks the last attempt |
 | `~/.config/afk/discovered-models.json` | models the CLIs reported, written by older AFK versions; read while it is less than 7 days old and ignored (with a note) after that, since nothing updates it now. `AFK_DISCOVERED_MODELS_FILE` names a file that is always read |
-| `~/.config/afk/state/skills.json`, `~/.config/afk/state/mcp.json` | which skill copies and MCP entries AFK wrote, so it never touches yours; backups of what a sync replaced are under `state/backups/` (the last 20 of each) |
-| `~/.local/state/agent-flow-kit/gateway-claude/` | the separate Claude config for gateway routes |
+| `~/.local/state/afk/skills.json`, `~/.local/state/afk/mcp.json` | which skill copies and MCP entries AFK wrote, so it never touches yours; backups of what a sync replaced are under `~/.local/state/afk/backups/` (the last 20 of each) |
+| `~/.local/state/afk/gateway-claude/` | the separate Claude config for gateway routes |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
 | `~/.local/state/afk/bg/` | the [background runs](../guides/background.md): one private file per run with its prompt and answer, the supervisor's lock and log, and `starts.json`, the runs started on each plan in the last hour, for `limits.plan.per_hour` |

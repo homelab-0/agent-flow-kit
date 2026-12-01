@@ -43,7 +43,7 @@ type Target struct {
 type Env struct {
 	// Central is the one copy of every skill (~/.config/afk/skills).
 	Central string
-	// State is the state file (~/.config/afk/state/skills.json); its
+	// State is the state file (~/.local/state/afk/skills.json); its
 	// directory also holds the lock and the backups.
 	State string
 	Now   func() time.Time

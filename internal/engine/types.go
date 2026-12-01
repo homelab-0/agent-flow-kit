@@ -43,19 +43,22 @@ type Route struct {
 	BenchmarkSyncedAt string   `json:"benchmark_synced_at"`
 	EffectiveScore    *float64 `json:"effective_score"`
 
-	CostClass      string `json:"cost_class"`
-	LaunchClass    string `json:"launch_class"`
-	RouterSource   string `json:"router_source"`
-	AuthAlerts     []any  `json:"auth_alerts"`
-	Reason         string `json:"reason"`
-	TaskClass      string `json:"task_class"`
-	Stage          string `json:"stage"`
-	Risk           string `json:"risk"`
-	LitellmBaseURL string `json:"litellm_base_url"`
-	GatewayName    string `json:"gateway_name"`
-	GatewayKind    string `json:"gateway_kind"`
-	Engine         string `json:"engine"`
-	EngineHost     string `json:"engine_host"`
+	CostClass    string `json:"cost_class"`
+	LaunchClass  string `json:"launch_class"`
+	RouterSource string `json:"router_source"`
+	AuthAlerts   []any  `json:"auth_alerts"`
+	Reason       string `json:"reason"`
+	TaskClass    string `json:"task_class"`
+	Stage        string `json:"stage"`
+	Risk         string `json:"risk"`
+	// GatewayURL is the gateway a gateway route goes through. Older
+	// routes (run records, an older afk's output) name it
+	// litellm_base_url, which is read too.
+	GatewayURL  string `json:"gateway_url"`
+	GatewayName string `json:"gateway_name"`
+	GatewayKind string `json:"gateway_kind"`
+	Engine      string `json:"engine"`
+	EngineHost  string `json:"engine_host"`
 	// A local model's engine address, this machine's GPU, and whether the
 	// engine has a model loaded ("idle", "loaded"; "" unknown).
 	EngineURL    string   `json:"engine_url"`
@@ -89,6 +92,11 @@ func (r *Route) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*r = Route(p)
+	if r.GatewayURL == "" {
+		if s, ok := raw["litellm_base_url"].(string); ok {
+			r.GatewayURL = s
+		}
+	}
 	r.Raw = raw
 	return nil
 }
@@ -157,20 +165,23 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 // Redacted is the route as it may be stored: the gateway address keeps its
 // host and path but loses any user info and query.
 func (r Route) Redacted() Route {
-	if r.LitellmBaseURL == "" {
+	if r.GatewayURL == "" {
 		return r
 	}
-	clean := redactURL(r.LitellmBaseURL)
+	clean := redactURL(r.GatewayURL)
 	if r.Raw == nil {
-		r.LitellmBaseURL = clean
+		r.GatewayURL = clean
 		return r
 	}
 	raw := make(map[string]any, len(r.Raw))
 	for k, v := range r.Raw {
 		raw[k] = v
 	}
-	raw["litellm_base_url"] = clean
-	r.Raw, r.LitellmBaseURL = raw, clean
+	raw["gateway_url"] = clean
+	if _, ok := raw["litellm_base_url"]; ok {
+		raw["litellm_base_url"] = clean
+	}
+	r.Raw, r.GatewayURL = raw, clean
 	return r
 }
 
@@ -245,7 +256,7 @@ func (r Route) SameLaunch(o Route) bool {
 	case r.Harness != o.Harness, r.IsGateway() != o.IsGateway(), r.IsLocal() != o.IsLocal():
 		return false
 	case r.IsGateway():
-		return r.LitellmBaseURL == o.LitellmBaseURL
+		return r.GatewayURL == o.GatewayURL
 	case r.IsLocal():
 		return r.EngineURL == o.EngineURL
 	}

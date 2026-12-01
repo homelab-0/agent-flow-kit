@@ -31,7 +31,7 @@ const configUsage = `afk config — your settings, in config.toml
 
 Example: afk config set route.prefer cheap
 Lists take commas: afk config set trust.repos ~/src/app,~/src/api
-Secrets are references, never values: key = "env:LITELLM_KEY".
+Secrets are references, never values: key = "env:GATEWAY_KEY".
 `
 
 type configFlags struct {

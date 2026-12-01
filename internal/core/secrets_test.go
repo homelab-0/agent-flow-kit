@@ -43,7 +43,7 @@ func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
 	}
 
 	// A gateway launch still gets its key, copied before the variable goes.
-	g, err := c.LaunchPlan(context.Background(), engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", LitellmBaseURL: "https://work.example"}, "interactive", "", nil, "")
+	g, err := c.LaunchPlan(context.Background(), engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "https://work.example"}, "interactive", "", nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

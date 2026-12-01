@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -50,7 +52,10 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	}
 	text := note.Text()
 	home, err := os.UserHomeDir()
-	if err != nil && os.Getenv("XDG_CONFIG_HOME") == "" {
+	if dir := handoff.Dir(home, os.Getenv); !filepath.IsAbs(dir) {
+		if err == nil {
+			err = errors.New("no absolute state folder")
+		}
 		// Never a folder relative to here: the note would land in the
 		// repository.
 		lipgloss.Println(theme.WarnText("the handoff note was not written: no home folder to keep it in (" + err.Error() + ")"))

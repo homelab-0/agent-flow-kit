@@ -110,6 +110,8 @@ func hereWith(t *testing.T, config string) (*here, *stubCLIs, string) {
 	git("commit", "-q", "-m", "first")
 	t.Chdir(repo)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("AFK_STATE_DIR", "")
 	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "signals.json"), "AFK_SKIP_BENCHMARK_AUTOSYNC": "1", "AFK_LOCAL_ENGINES": "off"}
 	stubs := &stubCLIs{answer: func(name string, _ []string) (string, int) { return said(name, "from "+name), 0 }}
 	stubs.installed = map[string]bool{"claude": true, "codex": true}
@@ -406,7 +408,7 @@ func TestAStoppedTurnHasARecord(t *testing.T) {
 	h.send(t, "and more", engine.RouteFlags{}, conv)
 
 	ids, turns := map[string]bool{}, []int{}
-	for _, rec := range runrec.Load(runrec.DirFor(home, func(string) string { return filepath.Join(home, ".config") }), time.Time{}) {
+	for _, rec := range runrec.Load(runrec.DirFor(home, nil), time.Time{}) {
 		ids[rec.ID] = true
 		if rec.Conversation == began {
 			turns = append(turns, rec.Turn)
@@ -433,7 +435,7 @@ func TestATurnStoppedBeforeItsSessionLeavesNothing(t *testing.T) {
 	if ran != nil || conv != nil || !strings.Contains(out, "stopped") {
 		t.Errorf("ran %v conv %+v\n%s", ran != nil, conv, out)
 	}
-	if recs := runrec.Load(runrec.DirFor(home, func(string) string { return filepath.Join(home, ".config") }), time.Time{}); len(recs) != 0 {
+	if recs := runrec.Load(runrec.DirFor(home, nil), time.Time{}); len(recs) != 0 {
 		t.Errorf("records: %+v", recs)
 	}
 }
