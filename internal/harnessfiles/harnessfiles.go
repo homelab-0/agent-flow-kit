@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -269,7 +270,17 @@ func agentFiles(dir string) ([]string, error) {
 	}
 	var out []string
 	for _, d := range ents {
-		if d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".md") {
+		if !strings.HasSuffix(d.Name(), ".md") {
+			continue
+		}
+		ok := d.Type().IsRegular()
+		if d.Type()&fs.ModeSymlink != 0 {
+			// A file linked in from dotfiles counts; it is edited
+			// through the link.
+			fi, err := os.Stat(filepath.Join(dir, d.Name()))
+			ok = err == nil && fi.Mode().IsRegular()
+		}
+		if ok {
 			out = append(out, d.Name())
 		}
 	}

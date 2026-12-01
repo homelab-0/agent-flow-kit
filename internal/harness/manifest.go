@@ -298,8 +298,10 @@ var SettingsFormats = []string{"json", "toml"}
 var SettingKinds = []string{"string", "bool", "int", "enum"}
 
 // Files are where a harness keeps its own files outside a repository.
-// Paths use the same "~/", "$NAME/..." and "|" rules as Skills.Dir; an
-// empty path means the harness has no such file, or AFK doesn't know it.
+// Paths use the same "~/", "$NAME/..." and "|" rules as Skills.Dir,
+// except that among plain alternatives the first that exists is taken
+// (opencode.jsonc|opencode.json); an empty path means the harness has no
+// such file, or AFK doesn't know it.
 type Files struct {
 	// Instructions is the global instruction file, read in every
 	// project (~/.claude/CLAUDE.md, ~/.codex/AGENTS.md).
@@ -911,7 +913,15 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 		}
 		return m, fmt.Errorf("%s: %w", path, err)
 	}
-	return m, m.validate(path)
+	if err := m.validate(path); err != nil {
+		return m, err
+	}
+	// An override's files section is checked once it is laid over the
+	// default: it may add only a setting to the default's file.
+	if !strict {
+		return m, m.Files.validate(path)
+	}
+	return m, nil
 }
 
 func (m Manifest) validate(path string) error {
@@ -1030,9 +1040,6 @@ func (m Manifest) validate(path string) error {
 		if _, err := pathpkg.Match(k, ""); err != nil || strings.TrimSpace(v) == "" {
 			return fmt.Errorf("%s: subagents.names maps a model pattern to a name", path)
 		}
-	}
-	if err := m.Files.validate(path); err != nil {
-		return err
 	}
 	switch m.Instructions.Pick {
 	case "", "all", "first":
@@ -1264,7 +1271,11 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 			warnings = append(warnings, fmt.Sprintf("%s: AFK doesn't know a harness called %s; ignored", path, over.Name))
 			continue
 		}
-		next[over.Name] = merge(base, over)
+		merged := merge(base, over)
+		if err := merged.Files.validate(path); err != nil {
+			return nil, err
+		}
+		next[over.Name] = merged
 	}
 	manifests = next
 	rebuild()
@@ -1323,9 +1334,12 @@ func (f Files) validate(path string) error {
 	if len(f.Setting) > 0 && (f.Settings == "" || f.SettingsFormat == "") {
 		return fmt.Errorf("%s: files.setting needs files.settings and files.settings_format", path)
 	}
-	if pa := f.ProjectAgents; pa != "" {
+	for _, pa := range strings.Split(f.ProjectAgents, "|") {
+		if pa = strings.TrimSpace(pa); pa == "" {
+			continue
+		}
 		c := filepath.ToSlash(filepath.Clean(pa))
-		if filepath.IsAbs(pa) || strings.HasPrefix(pa, "~") || c == "." || c == ".." || strings.HasPrefix(c, "../") {
+		if filepath.IsAbs(pa) || strings.HasPrefix(pa, "~") || strings.HasPrefix(pa, "$") || c == "." || c == ".." || strings.HasPrefix(c, "../") {
 			return fmt.Errorf("%s: files.project_agents takes a folder inside the repository", path)
 		}
 	}
@@ -1360,9 +1374,32 @@ func (f Files) validate(path string) error {
 // resolved ("" where the harness has none or it doesn't apply here).
 func (m Manifest) FilesIn(e Env) Files {
 	f := m.Files
-	f.Instructions = e.expandPath(f.Instructions)
-	f.Agents = e.expandPath(f.Agents)
-	f.Persona = e.expandPath(f.Persona)
-	f.Settings = e.expandPath(f.Settings)
+	f.Instructions = e.existingPath(f.Instructions)
+	f.Agents = e.existingPath(f.Agents)
+	f.Persona = e.existingPath(f.Persona)
+	f.Settings = e.existingPath(f.Settings)
 	return f
+}
+
+// existingPath resolves a file's "a|b" like expandPath, except that
+// among plain paths it takes the first that exists, so a CLI that reads
+// either name (opencode.jsonc or opencode.json) is edited where its file
+// is. A "$NAME/..." alternative whose variable is set still wins: the
+// CLI was told where its files are. With none there, it is expandPath's
+// pick.
+func (e Env) existingPath(spec string) string {
+	for _, alt := range strings.Split(spec, "|") {
+		alt = strings.TrimSpace(alt)
+		p := e.expandPath(alt)
+		switch {
+		case p == "":
+		case strings.HasPrefix(alt, "$"):
+			return p
+		default:
+			if _, err := os.Lstat(p); err == nil {
+				return p
+			}
+		}
+	}
+	return e.expandPath(spec)
 }

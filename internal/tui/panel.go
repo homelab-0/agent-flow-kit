@@ -484,18 +484,19 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		}
 		return p.load(TabMCP) // the test updated its tool count and status
 	case filesMsg:
-		if msg.panel != p.id || msg.gen != p.filesGen {
-			return nil
+		if msg.panel != p.id || msg.gen != p.filesGen || p.files == nil && p.tab != TabHarnesses {
+			return nil // closed meanwhile, or the tab was left before it opened
 		}
 		if msg.err != nil {
 			p.notice = msg.err.Error()
 			return nil
 		}
-		p.notice = ""
 		if p.files != nil && p.files.v.Harness == msg.v.Harness {
+			// A reload after a change keeps the change's notice.
 			p.files.v = msg.v
 			p.files.sel = min(p.files.sel, max(p.files.rows()-1, 0))
 		} else {
+			p.notice = ""
 			p.files = &filesView{v: msg.v}
 		}
 	case filesDoneMsg:
@@ -646,7 +647,7 @@ func (p *Panel) key(k string) tea.Cmd {
 		switch k {
 		case "1", "2", "3", "4", "5", "6", "7", "8", "tab", "shift+tab":
 			if p.files.typing == "" {
-				p.files = nil // the tab keys still change tabs
+				p.closeFiles() // the tab keys still change tabs
 				break
 			}
 			return p.filesKey(k)

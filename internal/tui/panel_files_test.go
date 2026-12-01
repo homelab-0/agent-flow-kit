@@ -175,3 +175,30 @@ func TestFilesViewIgnoresAnOldCLIsReload(t *testing.T) {
 		t.Error("reloaded the other CLI's files")
 	}
 }
+
+func TestALateListingDoesntReopenTheFilesView(t *testing.T) {
+	p, _, run := filesPanel(t)
+	run("f")
+	reload := p.filesLoad("claude") // a reload on its way
+	p.Update(key("esc"))
+	p.Update(reload())
+	if p.files != nil {
+		t.Error("a listing that arrived after esc opened the view again")
+	}
+	first := p.Update(key("f"))
+	p.Update(key("3")) // another tab before it arrived
+	p.Update(first())
+	if p.files != nil {
+		t.Error("a listing that arrived on another tab opened the view")
+	}
+}
+
+func TestAReloadKeepsTheChangesNotice(t *testing.T) {
+	p, _, run := filesPanel(t)
+	run("f")
+	p.Update(filesDoneMsg{panel: p.id, text: "Adopted 2 files", harness: "claude"})
+	p.Update(p.filesLoad("claude")())
+	if p.notice != "Adopted 2 files" {
+		t.Errorf("notice after the reload: %q", p.notice)
+	}
+}

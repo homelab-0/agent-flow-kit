@@ -217,3 +217,20 @@ func TestHarnessFilesEditLeavingTheTemplateMakesNothing(t *testing.T) {
 		t.Error("an untouched template was written")
 	}
 }
+
+func TestAnAgentMayBeCalledHelp(t *testing.T) {
+	d, tg := testFilesDeps(t)
+	p := filepath.Join(tg.Files.Agents, "help.md")
+	if err := os.MkdirAll(tg.Files.Agents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(p, []byte("helps\n"), 0o644)
+	var out, errb strings.Builder
+	if code := runHarnessFiles(d, []string{"show", "claude", "agent", "help"}, &out, &errb); code != 0 || out.String() != "helps\n" {
+		t.Errorf("%d %q %q", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := runHarnessFiles(d, []string{"help"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "afk harness files") {
+		t.Errorf("help: %d %q", code, out.String())
+	}
+}

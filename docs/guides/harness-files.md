@@ -11,7 +11,7 @@ Project instructions (`AGENTS.md` in a repository) are a different thing, covere
 | Claude Code | `~/.claude/CLAUDE.md` | `~/.claude/agents/*.md` | `model`, `permissions` (`permissions.defaultMode`), `updates` (`autoUpdatesChannel`), `history-days` (`cleanupPeriodDays`) in `~/.claude/settings.json` |
 | Codex | `~/.codex/AGENTS.md` | | `model`, `effort` (`model_reasoning_effort`), `approvals` (`approval_policy`), `sandbox` (`sandbox_mode`) in `~/.codex/config.toml` |
 | Gemini CLI | `~/.gemini/GEMINI.md` | | `model` (`model.name`), `no-auto-update` (`general.disableAutoUpdate`), `usage-statistics` (`privacy.usageStatisticsEnabled`) in `~/.gemini/settings.json` |
-| OpenCode | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agent/*.md` | `model`, `auto-update` (`autoupdate`), `share` in `~/.config/opencode/opencode.json` |
+| OpenCode | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agents/*.md` (or `agent/`) | `model`, `auto-update` (`autoupdate`), `share` in `~/.config/opencode/opencode.json` (or `opencode.jsonc`) |
 | Qwen Code | `~/.qwen/QWEN.md` | | |
 
 `$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` move Claude Code's and Codex's files when they are set. These paths and settings come from each vendor's documentation and haven't yet been checked on an install; `checked` in each module says so. A CLI whose module names no files is listed as one AFK doesn't know the files of. No module has a persona file yet: Hermes' `SOUL.md` arrives with a Hermes module.
@@ -33,13 +33,15 @@ afk harness settings <cli> unset <setting>
 
 `edit` opens a copy in `$VISUAL` or `$EDITOR` and puts it in place when you save and something changed. The file is backed up first. A settings file must still parse, or nothing is written. If the file changed while your editor was open (the CLI rewrote it, or another part of AFK did), nothing is written and AFK tells you where your edited copy is. A new sub-agent starts from a short template with its name and an empty description; leaving the template as it is makes no file.
 
-An agent is named by its file: `agent reviewer` is `reviewer.md`. When the `name:` in its front matter says something else, the list shows that name beside it.
+An agent is named by its file: `agent reviewer` is `reviewer.md`. When the `name:` in its front matter says something else, the list shows that name beside it. An agent file linked in from your dotfiles is listed too, and edited through the link.
+
+Where a CLI reads either of two names (OpenCode's `agents/` or `agent/`, `opencode.json` or `opencode.jsonc`), AFK uses the one you have.
 
 `adopt` notes each file as it is now. Nothing in the files changes. From then on, an edit made inside the CLI (or by hand) shows as `changed outside AFK`, and AFK never undoes it. For a settings file only the declared settings count: a key AFK doesn't manage there, such as an MCP server that `afk mcp sync` wrote into Codex's `config.toml`, isn't a change. `forget` stops noting a file and leaves it as it is. A file AFK writes or edits is noted the same way.
 
 ## Settings
 
-`afk harness settings claude` lists the settings Claude Code's module declares, with their values and a note on each. The rest of the file's keys are listed by name only, never their values (a settings file can hold keys and tokens), to change in the CLI itself.
+`afk harness settings claude` lists the settings Claude Code's module declares, with their values and a note on each. The rest of the file's keys are listed by name only, never their values (a settings file can hold keys and tokens), to change in the CLI itself. A key that holds only declared settings, such as Claude Code's `permissions` with just `defaultMode` in it, isn't listed among the rest.
 
 `afk harness settings codex approvals on-request` writes the value into `~/.codex/config.toml`. `unset` removes it, and the CLI goes back to its own default. A value is checked first: an enum takes one of its values, `bool` takes `true` or `false`, `int` a whole number.
 

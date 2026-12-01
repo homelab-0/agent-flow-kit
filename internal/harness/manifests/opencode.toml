@@ -89,9 +89,9 @@ checked = "docs 2026-11-29"
 # install.
 [files]
 instructions = "~/.config/opencode/AGENTS.md"
-agents = "~/.config/opencode/agent"
-project_agents = ".opencode/agent"
-settings = "~/.config/opencode/opencode.json"
+agents = "~/.config/opencode/agents|~/.config/opencode/agent"
+project_agents = ".opencode/agents|.opencode/agent"
+settings = "~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"
 settings_format = "json"
 checked = "docs 2026-12-01"
 

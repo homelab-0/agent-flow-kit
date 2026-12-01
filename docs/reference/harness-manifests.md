@@ -82,7 +82,9 @@ An override's `ways`, `accepts` and `names` replace the built-in ones when it se
 
 ### Files
 
-A CLI's own files outside any repository, for [`afk harness files`](../guides/harness-files.md). Paths take the same `~/`, `$NAME/rest` and `|` rules as `skills.dir`. Leave a path out when the CLI has no such file or you don't know it.
+A CLI's own files outside any repository, for [`afk harness files`](../guides/harness-files.md). Paths take the same `~/`, `$NAME/rest` and `|` rules as `skills.dir`, with one difference: among plain paths the first that exists wins, so `"~/.config/opencode/opencode.json|~/.config/opencode/opencode.jsonc"` edits whichever file you have (the first when neither exists yet). A `$NAME/rest` alternative whose variable is set still wins outright. Leave a path out when the CLI has no such file or you don't know it.
+
+An override file may set only part of `[files]`, such as one more `[[files.setting]]` for the default settings file. It is checked once it is laid over the built-in module.
 
 | Field | Meaning |
 |---|---|

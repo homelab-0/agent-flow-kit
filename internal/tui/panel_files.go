@@ -159,7 +159,7 @@ func (p *Panel) filesKey(k string) tea.Cmd {
 	f.armed = ""
 	switch k {
 	case "esc", "backspace", "left", "h":
-		p.files = nil
+		p.closeFiles()
 	case "up", "k":
 		if f.sel > 0 {
 			f.sel--
@@ -332,4 +332,11 @@ func clip(s string, w int) string {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "…"
+}
+
+// closeFiles leaves the files view. A listing still on its way is
+// dropped, so it can't open the view again.
+func (p *Panel) closeFiles() {
+	p.files = nil
+	p.filesGen++
 }

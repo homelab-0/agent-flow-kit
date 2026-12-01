@@ -462,3 +462,48 @@ func TestPruneKeepsTheFirstBackup(t *testing.T) {
 		t.Errorf("the oldest backup is %q", b)
 	}
 }
+
+func TestAParentHoldingOnlyDeclaredSettingsIsntListedAsOther(t *testing.T) {
+	tg := claudeTarget(t.TempDir())
+	write(t, tg.Files.Settings, `{"permissions":{"defaultMode":"plan"},"hooks":{}}`)
+	r, _ := testEnv(t).Scan([]Target{tg}, nil)
+	if got := strings.Join(r.Harnesses[0].Other, ","); got != "hooks" {
+		t.Errorf("other: %q", got)
+	}
+}
+
+func TestASymlinkedAgentFileIsListed(t *testing.T) {
+	dir := t.TempDir()
+	tg := claudeTarget(dir)
+	real := filepath.Join(dir, "dotfiles", "lint.md")
+	write(t, real, "---\nmodel: haiku\n---\n")
+	if err := os.MkdirAll(tg.Files.Agents, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(tg.Files.Agents, "lint.md")); err != nil {
+		t.Skip(err)
+	}
+	_ = os.Symlink(filepath.Join(dir, "gone.md"), filepath.Join(tg.Files.Agents, "gone.md"))
+	r, _ := testEnv(t).Scan([]Target{tg}, nil)
+	var names []string
+	for _, it := range r.Harnesses[0].Items {
+		if it.Kind == KindAgent {
+			names = append(names, it.Name+"="+it.Model)
+		}
+	}
+	if strings.Join(names, ",") != "lint=haiku" {
+		t.Errorf("agents: %v", names)
+	}
+}
+
+func TestSetTOMLSeesAQuotedTableHeader(t *testing.T) {
+	tg := codexTarget(t.TempDir())
+	write(t, tg.Files.Settings, "model = \"a\"\n[mcp_servers.\"my server/1\"]\ncommand = \"x\"\n")
+	if _, err := testEnv(t).Set(tg, "approvals", "on-request", false); err != nil {
+		t.Fatal(err)
+	}
+	want := "model = \"a\"\napproval_policy = \"on-request\"\n[mcp_servers.\"my server/1\"]\ncommand = \"x\"\n"
+	if got := read(t, tg.Files.Settings); got != want {
+		t.Errorf("got:\n%s", got)
+	}
+}

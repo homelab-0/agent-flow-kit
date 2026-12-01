@@ -47,13 +47,32 @@ func readSettings(f harness.Files) ([]Value, []string, error) {
 			vals[i].Value, vals[i].Set = show(v), true
 		}
 	}
-	for k := range doc {
-		if !declared[k] {
+	for k, v := range doc {
+		if !covered(declared, k, v) {
 			other = append(other, k)
 		}
 	}
 	sort.Strings(other)
 	return vals, other, nil
+}
+
+// covered says every value under key is a declared setting, so the key
+// isn't listed among the rest: "permissions" holding only
+// permissions.defaultMode is, one that also holds "allow" isn't.
+func covered(declared map[string]bool, key string, v any) bool {
+	if declared[key] {
+		return true
+	}
+	m, ok := v.(map[string]any)
+	if !ok || len(m) == 0 {
+		return false
+	}
+	for k, c := range m {
+		if !covered(declared, key+"."+k, c) {
+			return false
+		}
+	}
+	return true
 }
 
 // decode reads a settings file into plain maps. An empty file is an
@@ -538,7 +557,11 @@ func setJSON(b []byte, path []string, val any, unset bool) ([]byte, error) {
 
 // --- TOML: change only the key's own line ---------------------------------
 
-var reTable = regexp.MustCompile(`^\s*\[\[?\s*[A-Za-z0-9_."' -]+\s*\]\]?\s*(#.*)?$`)
+var reTable = regexp.MustCompile(`^\s*\[\[?\s*` + tomlKeyPart + `(?:\s*\.\s*` + tomlKeyPart + `)*\s*\]\]?\s*(#.*)?$`)
+
+// tomlKeyPart is one part of a dotted TOML key: bare, "basic" (with
+// escapes) or 'literal'.
+const tomlKeyPart = `(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`
 
 // topEnd is the index of the first table header line: everything before
 // it is top-level. Lines inside a multi-line array or string don't count,

@@ -100,11 +100,12 @@ func harnessSettingsCmd(argv []string, stdout, stderr io.Writer) int {
 
 // splitFlags takes --json and -h out of argv.
 func splitFlags(argv []string) (args []string, asJSON, help bool) {
-	for _, a := range argv {
-		switch a {
-		case "--json":
+	for i, a := range argv {
+		switch {
+		case a == "--json":
 			asJSON = true
-		case "-h", "--help", "help":
+		case a == "-h" || a == "--help" || a == "help" && i == 0:
+			// "help" counts only first: an agent may be called help.
 			help = true
 		default:
 			args = append(args, a)
