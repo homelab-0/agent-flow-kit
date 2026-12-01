@@ -26,10 +26,10 @@ func TestDetectLogos(t *testing.T) {
 		{map[string]string{"TERM": "xterm-256color", "KITTY_WINDOW_ID": "1"}, LogosKitty},
 		{map[string]string{"TERM": "xterm-ghostty"}, LogosKitty},
 		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "ghostty"}, LogosKitty},
-		{map[string]string{"TERM": "xterm-256color"}, LogosPixel},
-		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WezTerm"}, LogosPixel},
-		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iTerm.app"}, LogosPixel},
-		{map[string]string{"TERM": "foot"}, LogosPixel},
+		{map[string]string{"TERM": "xterm-256color"}, LogosImage},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WezTerm"}, LogosImage},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "iTerm.app"}, LogosImage},
+		{map[string]string{"TERM": "foot"}, LogosImage},
 		// tmux without kitty outside, and terminals that draw no images,
 		// get the brand-coloured tag rather than block marks.
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux"}, LogosText},
@@ -40,9 +40,9 @@ func TestDetectLogos(t *testing.T) {
 		{map[string]string{"TERM": "linux"}, LogosText},
 		{map[string]string{"TERM": "screen-256color", "KITTY_WINDOW_ID": "1"}, LogosText},
 		// Alacritty's variables leak into terminals started from it.
-		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode", "ALACRITTY_WINDOW_ID": "1"}, LogosPixel},
-		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"}, LogosPixel},
-		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode"}, LogosPixel},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode", "ALACRITTY_WINDOW_ID": "1"}, LogosImage},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"}, LogosImage},
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode"}, LogosImage},
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "KITTY_WINDOW_ID": "1"}, LogosKittyTmux},
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "GHOSTTY_RESOURCES_DIR": "/usr/share/ghostty"}, LogosKittyTmux},
 		// TERM inside tmux names tmux's terminal, not the outer one.
@@ -221,9 +221,10 @@ func TestPixelMarks(t *testing.T) {
 		t.Errorf("claude's mark is not orange: %02x%02x%02x", r>>8, g>>8, b>>8)
 	}
 
-	// In the card the marks replace the tags, and every line keeps its width.
+	// With AFK_LOGOS=pixel the marks replace the tags in the card, and
+	// every line keeps its width.
 	card := fixtureCard(t, -1)
-	pix := join(NewTheme(true).WithLogos(PixelLogos()).CardLines(card, 80, true))
+	pix := join(NewTheme(true).WithLogos(BlockLogos()).CardLines(card, 80, true))
 	text := plainLines(join(NewTheme(true).CardLines(card, 80, true)))
 	got := plainLines(pix)
 	if !strings.Contains(pix, "██") || strings.Contains(strings.Join(got, "\n"), "CL claude") {
@@ -235,6 +236,46 @@ func TestPixelMarks(t *testing.T) {
 	for i := range text {
 		if lenCells(text[i]) != lenCells(got[i]) {
 			t.Errorf("line %d is %d cells with marks, %d with text", i, lenCells(got[i]), lenCells(text[i]))
+		}
+	}
+}
+
+// In image terminals every logo, line art included, is its token: the
+// tag in the logo's colour, which the overlay draws the image over.
+func TestLogoTokens(t *testing.T) {
+	m := tagMarks()
+	for _, n := range logoNames() {
+		tok, ok := m[n]
+		if !ok {
+			t.Errorf("no token for %s", n)
+			continue
+		}
+		if got := tok[0].ch + tok[1].ch; got != logoCode(n) || tok[0].fg == nil {
+			t.Errorf("%s's token is %q", n, got)
+		}
+	}
+	seen := map[string]string{}
+	for n, tok := range m {
+		if o, ok := seen[markSeg(tok).s]; ok {
+			t.Errorf("%s and %s have one token", n, o)
+		}
+		seen[markSeg(tok).s] = n
+	}
+	for n, want := range map[string]string{"claude": "CL", "grok-light": "GK", "kimi-dark": "KM", "lmstudio-light": "LM", "litellm": "LI"} {
+		if got := logoCode(n); got != want {
+			t.Errorf("logoCode(%s) = %s, want %s", n, got, want)
+		}
+	}
+	card := fixtureCard(t, -1)
+	img := join(NewTheme(true).WithLogos(PixelLogos()).CardLines(card, 80, true))
+	text := plainLines(join(NewTheme(true).CardLines(card, 80, true)))
+	got := plainLines(img)
+	if !strings.Contains(img, markSeg(m["grok-light"]).s) || !strings.Contains(img, markSeg(m["claude"]).s) {
+		t.Error("claude and grok should be drawn as their tokens")
+	}
+	for i := range text {
+		if text[i] != got[i] {
+			t.Errorf("line %d reads %q with tokens, %q with tags", i, got[i], text[i])
 		}
 	}
 }

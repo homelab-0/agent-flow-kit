@@ -1,0 +1,43 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseTermReplies(t *testing.T) {
+	r := ParseTermReplies([]byte("\x1b[12;1R\x1b[6;17;8t\x1b[?62;4;22c"))
+	if r.CursorRow != 12 || r.CellW != 8 || r.CellH != 17 || !r.DA1 || !r.Sixel {
+		t.Errorf("%+v", r)
+	}
+	// Warp-like: DA1 only, no Sixel, no cursor position.
+	r = ParseTermReplies([]byte("\x1b[?1;2c"))
+	if r.CursorRow != 0 || !r.DA1 || r.Sixel {
+		t.Errorf("%+v", r)
+	}
+	if AnswersDone([]byte("\x1b[12;1R")) || !AnswersDone([]byte("\x1b[?1;2c")) {
+		t.Error("only DA1 ends the wait")
+	}
+}
+
+func TestLogoCheck(t *testing.T) {
+	c := LogoCheck{Mode: LogosImage, Proto: ProtoITerm, Asked: true, Dark: true, Replies: TermReplies{DA1: true}}
+	sum := strings.Join(c.Summary(), "\n")
+	if !strings.Contains(sum, "iTerm2 inline images") || !strings.Contains(sum, "cursor position no") || !strings.Contains(sum, "route view  tags only") {
+		t.Errorf("summary:\n%s", sum)
+	}
+	for _, cli := range LogoCLIs {
+		s := c.Sample(cli)
+		if !strings.Contains(s, "]1337;File=inline=1;") || !strings.HasSuffix(s, " "+cli) {
+			t.Errorf("%s: no iTerm2 image in %q", cli, s[:min(len(s), 60)])
+		}
+	}
+	c = LogoCheck{Mode: LogosText, Dark: true}
+	if s := c.Sample("kimi"); !strings.Contains(s, "KM") || strings.Contains(s, "\x1b]") {
+		t.Errorf("text sample %q", s)
+	}
+	c = LogoCheck{Mode: LogosImage, Proto: ProtoSixel, Asked: true, Replies: TermReplies{CursorRow: 3, DA1: true, Sixel: true, CellW: 9, CellH: 18}}
+	if s := c.Sample("grok"); !strings.Contains(s, "\x1bP0;1;0q") {
+		t.Errorf("no Sixel in %q", s[:min(len(s), 60)])
+	}
+}

@@ -4,7 +4,8 @@ The 64×64 PNGs drawn in the route rows, the gateway row and the local engine ro
 
 Single-colour marks have a light copy (`-light`, for dark terminals) and a dark copy (`-dark`).
 
-- Agent CLIs: `claude`, `codex`, `grok-*`, `ollama-*`, `opencode-*`, `pi-*`, `cursor-*`, `kimi-*`, `vllm`, `agy`, `devin`, `kiro`, `qwen` and `gemini` (the Gemini CLI mark) are rendered from [lobe-icons](https://github.com/lobehub/lobe-icons) v1.106.0 (MIT).
+- Agent CLIs: `claude`, `codex`, `grok-*`, `ollama-*`, `pi-*`, `cursor-*`, `kimi-*`, `vllm`, `agy`, `devin`, `kiro`, `qwen` and `gemini` (the Gemini CLI mark) are rendered from [lobe-icons](https://github.com/lobehub/lobe-icons) v1.106.0 (MIT).
+- `opencode-*` is OpenCode's own mark, the frame with a grey block from sst/opencode `packages/ui/src/assets/favicon/favicon.svg` (MIT), drawn white for dark terminals and near-black for light ones.
 - Gateways and engines from lobe-icons v1.106.0 (MIT): `openrouter-*`, `cloudflare`, `vercel-*`, `openai-*`, `anthropic-*`, `lmstudio-*` and `tgi` (the Hugging Face mark).
 - `xinference` is from lobe-icons v1.106.0 (MIT).
 - From [Simple Icons](https://github.com/simple-icons/simple-icons) 15.0.0 (CC0): `kong-*`, `envoy` (Envoy Proxy) and `docker` (Docker Model Runner), in their brand colours.

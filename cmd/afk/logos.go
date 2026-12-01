@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -16,7 +19,7 @@ import (
 // setupLogos gets the route logos ready for this terminal. A hint about
 // tmux holding images back is shown once per machine, not on every start.
 // In iTerm2 and Sixel terminals the overlay draws the images over the
-// pixel marks (wrap the program's model in tui.WithOverlay).
+// logos' tokens (wrap the program's model in tui.WithOverlay).
 func setupLogos() (tui.Logos, *tui.Overlay) {
 	logos, hint := tui.SetupLogos(os.Stdout, os.Getenv, tmuxShow)
 	if hint != "" {
@@ -26,7 +29,7 @@ func setupLogos() (tui.Logos, *tui.Overlay) {
 	}
 	for _, id := range logos {
 		if id != 0 {
-			return logos, nil // kitty images
+			return logos, nil // kitty images, or pixel marks
 		}
 	}
 	if logos == nil {
@@ -57,4 +60,103 @@ func hintOnce(marker, hint string) {
 	if os.MkdirAll(filepath.Dir(marker), 0o700) == nil {
 		_ = os.WriteFile(marker, nil, 0o600)
 	}
+}
+
+// logosCmd is `afk logos`: how this terminal gets AFK's logos, what it
+// answers when asked, and every CLI's logo drawn the way the TUI draws
+// it here.
+func logosCmd(args []string, stdout, stderr io.Writer) int {
+	ask := true
+	for _, a := range args {
+		switch a {
+		case "--no-ask":
+			ask = false
+		case "-h", "--help":
+			fmt.Fprintln(stdout, "usage: afk logos [--no-ask]\n\nShows how this terminal gets AFK's logos and draws every CLI's logo.\n--no-ask skips asking the terminal what it supports.")
+			return 0
+		default:
+			fmt.Fprintf(stderr, "afk logos: unknown argument %q\n", a)
+			return 2
+		}
+	}
+	tty := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+	c := tui.LogoCheck{Mode: tui.DetectLogos(os.Getenv), Dark: true}
+	if tty {
+		c.Dark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+	}
+	if o := tui.NewOverlay(os.Getenv); o != nil {
+		c.Proto = o.Proto()
+	}
+	if ask && tty {
+		c.Replies, c.Asked = askTerminal(), true
+	}
+	env := func(k string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return "-"
+	}
+	fmt.Fprintf(stdout, "terminal    TERM_PROGRAM %s · TERM %s · LC_TERMINAL %s", env("TERM_PROGRAM"), env("TERM"), env("LC_TERMINAL"))
+	if v := os.Getenv("TERMINAL_EMULATOR"); v != "" {
+		fmt.Fprintf(stdout, " · TERMINAL_EMULATOR %s", v)
+	}
+	if os.Getenv("TMUX") != "" {
+		fmt.Fprint(stdout, " · inside tmux")
+	}
+	if v := os.Getenv("AFK_LOGOS"); v != "" {
+		fmt.Fprintf(stdout, " · AFK_LOGOS=%s", v)
+	}
+	fmt.Fprintln(stdout)
+	for _, l := range c.Summary() {
+		fmt.Fprintln(stdout, l)
+	}
+	fmt.Fprintln(stdout)
+	for _, cli := range tui.LogoCLIs {
+		fmt.Fprintln(stdout, c.Sample(cli))
+	}
+	fmt.Fprintln(stdout, "\nEach line shows the logo, then its tag. If a logo shows as a blank, a box or")
+	fmt.Fprintln(stdout, "broken characters, AFK_LOGOS=text turns images off; please report the lines above.")
+	return 0
+}
+
+// askTerminal asks the terminal tui.TermQuestions and reads its answers
+// for up to a second.
+func askTerminal() tui.TermReplies {
+	fd := os.Stdin.Fd()
+	st, err := term.MakeRaw(fd)
+	if err != nil {
+		return tui.TermReplies{}
+	}
+	defer term.Restore(fd, st) //nolint:errcheck
+	if _, err := io.WriteString(os.Stdout, tui.TermQuestions); err != nil {
+		return tui.TermReplies{}
+	}
+	got := make(chan []byte, 16)
+	go func() {
+		buf := make([]byte, 256)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if n > 0 {
+				got <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil {
+				close(got)
+				return
+			}
+		}
+	}()
+	var all []byte
+	deadline := time.After(time.Second)
+	for !tui.AnswersDone(all) {
+		select {
+		case b, ok := <-got:
+			if !ok {
+				return tui.ParseTermReplies(all)
+			}
+			all = append(all, b...)
+		case <-deadline:
+			return tui.ParseTermReplies(all)
+		}
+	}
+	return tui.ParseTermReplies(all)
 }

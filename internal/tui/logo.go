@@ -17,8 +17,11 @@ import (
 // with diacritics for the row and column) whose foreground colour is the
 // image id. The cells move, scroll and redraw like any text, so the card
 // renderer needs no special handling. Inside tmux the images go through
-// tmux's passthrough. Terminals without placeholders get a pixel mark cut
-// from the same image (logo_pixel.go), and NO_COLOR gets the 2-letter tag.
+// tmux's passthrough. Terminals with iTerm2 or Sixel images get each logo
+// as a token in the frame that an overlay draws the image over
+// (logo_token.go, overlay.go); every other terminal, and NO_COLOR, gets
+// the 2-letter tag. AFK_LOGOS=pixel asks for pixel marks cut from the
+// same images (logo_pixel.go).
 
 //go:embed logos/*.png
 var logoFS embed.FS
@@ -28,21 +31,26 @@ type LogoMode string
 
 const (
 	LogosText      LogoMode = "text"       // 2-letter tags in brand colours
-	LogosPixel     LogoMode = "pixel"      // 2-cell quadrant-block marks
+	LogosImage     LogoMode = "image"      // iTerm2 or Sixel images drawn over tokens (overlay.go)
+	LogosPixel     LogoMode = "pixel"      // 2-cell quadrant-block marks, only when asked for
 	LogosKitty     LogoMode = "kitty"      // images through kitty Unicode placeholders
 	LogosKittyTmux LogoMode = "kitty-tmux" // the same, inside tmux, if tmux lets them through
 )
 
 // DetectLogos picks the logo mode from the environment. kitty and Ghostty
 // show images; inside tmux they still can, if tmux passes them through
-// (SetupLogos checks). Every other terminal gets pixel marks, and NO_COLOR
-// gets text. AFK_LOGOS=text, pixel, kitty, iterm or sixel overrides it.
+// (SetupLogos checks). Terminals known to draw no images get text, and so
+// does NO_COLOR; every other one gets images through the overlay, which
+// asks a terminal it doesn't know whether it draws Sixel. AFK_LOGOS=text,
+// pixel, kitty, iterm or sixel overrides it.
 func DetectLogos(getenv func(string) string) LogoMode {
 	switch strings.ToLower(getenv("AFK_LOGOS")) {
 	case "text", "off":
 		return LogosText
-	case "pixel", "blocks", "iterm", "sixel":
-		return LogosPixel // iterm and sixel draw over the marks (overlay.go)
+	case "pixel", "blocks":
+		return LogosPixel
+	case "iterm", "sixel":
+		return LogosImage
 	case "kitty":
 		return LogosKitty
 	}
@@ -72,7 +80,7 @@ func DetectLogos(getenv func(string) string) LogoMode {
 		// terminal that shows no images gets the brand-coloured tag.
 		return LogosText
 	}
-	return LogosPixel
+	return LogosImage
 }
 
 // noImages says the terminal is one that draws no inline images at all:
@@ -106,6 +114,8 @@ func SetupLogos(w io.Writer, getenv func(string) string, tmuxShow func(format st
 	switch DetectLogos(getenv) {
 	case LogosText:
 		return nil, ""
+	case LogosPixel:
+		return BlockLogos(), ""
 	case LogosKitty:
 		if l, err := SendLogos(w); err == nil {
 			return l, ""
@@ -129,11 +139,25 @@ func SetupLogos(w io.Writer, getenv func(string) string, tmuxShow func(format st
 	return PixelLogos(), ""
 }
 
-// PixelLogos draws every logo as its pixel mark.
+// PixelLogos draws every logo as its token, for the overlay to draw the
+// image over.
 func PixelLogos() Logos {
 	l := Logos{}
-	for name := range pixelMarks() {
+	for name := range tagMarks() {
 		l[name] = 0
+	}
+	return l
+}
+
+// markID in Logos draws a logo as its pixel mark.
+const markID uint32 = 1
+
+// BlockLogos draws every logo that has one as its pixel mark
+// (AFK_LOGOS=pixel).
+func BlockLogos() Logos {
+	l := Logos{}
+	for name := range pixelMarks() {
+		l[name] = markID
 	}
 	return l
 }
@@ -150,8 +174,9 @@ func tmuxWrap(seq string) string {
 const logoBase = 0xAF4B00
 
 // Logos are the logos the terminal draws: logo name → the kitty image id
-// sent for it, or 0 to draw its pixel mark. A logo not in the map, or a
-// nil map, is drawn as its text tag.
+// sent for it, 0 to draw its token (for the overlay) or markID to draw its
+// pixel mark. A logo not in the map, or a nil map, is drawn as its text
+// tag.
 type Logos map[string]uint32
 
 // logoNames are the embedded logos, in a fixed order so ids are stable.
@@ -262,16 +287,19 @@ func (t Theme) logo(r engine.Route) seg {
 }
 
 // drawLogo is a named logo as the terminal draws it: placeholder cells
-// for a kitty image, else its pixel mark.
+// for a kitty image, its token for the overlay, or its pixel mark.
 func (t Theme) drawLogo(name string) (seg, bool) {
 	id, ok := t.logos[name]
+	marks := tagMarks()
 	switch {
 	case !ok || name == "":
 		return seg{}, false
+	case id == markID:
+		marks = pixelMarks()
 	case id != 0:
 		return sg(lipgloss.NewStyle().Foreground(lipgloss.Color(fmt.Sprintf("#%06x", id))), placeholderCells), true
 	}
-	m, ok := pixelMarks()[name]
+	m, ok := marks[name]
 	if !ok {
 		return seg{}, false
 	}

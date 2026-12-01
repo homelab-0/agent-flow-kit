@@ -17,13 +17,13 @@ import (
 )
 
 // Terminals with iTerm2 inline images or Sixel get real logo images, drawn
-// over the pixel marks. Bubble Tea's cell renderer can't carry either
-// (it drops OSC 1337, and Sixel moves the cursor), so an overlay draws
-// them after each frame: it finds each pixel mark in the frame's text,
-// saves the cursor, moves to the mark, draws the image there, and puts
-// the cursor back. The marks stay in the cells underneath, so a logo the
-// overlay can't place (the last screen row, a frame it hasn't caught up
-// with) still shows as its mark.
+// over the logos' tokens (logo_token.go). Bubble Tea's cell renderer can't
+// carry either (it drops OSC 1337, and Sixel moves the cursor), so an
+// overlay draws them after each frame: it finds each token in the frame's
+// text, saves the cursor, moves to the token, draws the image there, and
+// puts the cursor back. The tokens stay in the cells underneath, so a logo
+// the overlay can't place (the last screen row, a frame it hasn't caught
+// up with) still shows as its tag.
 
 // ImageProto is how the overlay draws an image.
 type ImageProto string
@@ -44,7 +44,7 @@ type Overlay struct {
 	cellAsked    bool // the terminal answered CSI 16 t
 	bg           color.Color
 
-	needles map[string]string // a pixel mark as rendered → logo name
+	needles map[string]string // a token as rendered → logo name
 	imgs    map[string]string // logo name → its escape sequence
 
 	rows, cols int
@@ -54,7 +54,20 @@ type Overlay struct {
 	holding    bool // waiting for the cursor position before the first frame
 	gen        int
 	drawn      string // signature of the frame last drawn on
+
+	// Finding an inline frame again (after a resize, or when the
+	// terminal didn't say where the program started): the frame is shown
+	// with the cursor at its top left, and the terminal is asked where
+	// the cursor is.
+	anchoring bool
+	asked     bool // a question is out
+	anchorH   int  // the frame's height when it was asked
+	anchorN   int  // questions asked
 }
+
+// anchorTries is how often the overlay asks where an inline frame is
+// before it leaves the logos as their tags.
+const anchorTries = 3
 
 // NewOverlay is the overlay for this terminal, or nil when it draws no
 // images this way: kitty-placeholder terminals, tmux, NO_COLOR and
@@ -71,8 +84,8 @@ func NewOverlay(getenv func(string) string) *Overlay {
 	if getenv("NO_COLOR") != "" || getenv("TMUX") != "" || strings.HasPrefix(getenv("TERM"), "screen") {
 		return nil
 	}
-	if mode != "iterm" && mode != "sixel" && DetectLogos(getenv) != LogosPixel {
-		return nil // kitty images already
+	if mode != "iterm" && mode != "sixel" && DetectLogos(getenv) != LogosImage {
+		return nil // kitty images already, or none at all
 	}
 	o := &Overlay{needles: map[string]string{}, imgs: map[string]string{}, holding: true}
 	prog := getenv("TERM_PROGRAM")
@@ -83,9 +96,9 @@ func NewOverlay(getenv func(string) string) *Overlay {
 		// Asked at start: does it draw Sixel, and how big is a cell?
 		o.proto, o.probing, o.sixel = ProtoSixel, true, mode == "sixel"
 	}
-	// Two logos with the same mark can't be told apart: neither is drawn.
+	// Two logos with the same token can't be told apart: neither is drawn.
 	twice := map[string]bool{}
-	for name, m := range pixelMarks() {
+	for name, m := range tagMarks() {
 		n := markSeg(m).s
 		if _, ok := o.needles[n]; ok {
 			twice[n] = true
@@ -108,6 +121,8 @@ func (o *Overlay) Proto() ImageProto { return o.proto }
 type (
 	overlayTick    struct{ gen int }
 	overlayRelease struct{}
+	// anchorTimeout ends question n about the cursor unanswered.
+	anchorTimeout struct{ n int }
 )
 
 // WithOverlay wraps a program's model so its frames get logo images. A nil
@@ -160,11 +175,26 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, again(msg, ackAfter-on)
 		}
 	case tea.CursorPositionMsg:
-		if o.holding {
+		switch {
+		case o.holding:
 			o.top, o.holding = msg.Y+1, false
+		case o.anchoring && o.asked:
+			// The cursor sat at the frame's top left. A frame that grew
+			// since may have scrolled, so then it is asked again.
+			if frameHeight(m.inner.View()) == o.anchorH {
+				o.top, o.lost, o.anchoring, o.drawn = msg.Y+1, false, false, ""
+			}
+			o.asked = false
+			return m, m.schedule()
 		}
 	case overlayRelease:
 		o.holding = false
+	case anchorTimeout:
+		if o.asked && o.anchorN == msg.n {
+			o.asked = false
+			return m, m.schedule()
+		}
+		return m, nil
 	case uv.CellSizeEvent:
 		o.cellW, o.cellH, o.cellAsked = msg.Width, msg.Height, true
 		return m, m.schedule()
@@ -184,7 +214,8 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		o.imgs = map[string]string{} // Sixel images are drawn on it
 	case tea.WindowSizeMsg:
 		if o.sized && (msg.Width != o.cols || msg.Height != o.rows) {
-			o.lost = true // the inline frame reflows somewhere new
+			// The inline frame reflows somewhere new: ask where again.
+			o.lost, o.anchorN, o.asked = true, 0, false
 			o.imgs = map[string]string{}
 		}
 		o.rows, o.cols, o.sized = msg.Height, msg.Width, true
@@ -195,7 +226,23 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != o.gen {
 			return m, nil // a newer frame is coming
 		}
-		if seq := o.frame(m.inner.View()); seq != "" {
+		v := m.inner.View()
+		if o.needsAnchor(v) {
+			if !o.anchoring {
+				// Show the frame with the cursor at its top left first.
+				o.anchoring = true
+				return m, m.schedule()
+			}
+			if !o.asked {
+				o.asked, o.anchorH = true, frameHeight(v)
+				o.anchorN++
+				n := o.anchorN
+				return m, tea.Batch(tea.RequestCursorPosition,
+					tea.Tick(500*time.Millisecond, func(time.Time) tea.Msg { return anchorTimeout{n} }))
+			}
+			return m, nil
+		}
+		if seq := o.frame(v); seq != "" {
 			return m, tea.Raw(seq)
 		}
 		return m, nil
@@ -226,8 +273,35 @@ func (m *overlayModel) View() tea.View {
 	if m.o.holding {
 		return tea.NewView("") // the cursor still marks where the frame starts
 	}
-	return m.inner.View()
+	v := m.inner.View()
+	if m.o.anchoring && v.Cursor == nil && !v.AltScreen {
+		// Bubble Tea leaves the cursor where the frame says, so the
+		// terminal's answer is the frame's top row.
+		c := tea.NewCursor(0, 0)
+		c.Blink = false
+		v.Cursor = c
+	}
+	return v
 }
+
+// needsAnchor reports whether an inline frame's place on screen has to be
+// asked for before images can go on it.
+func (o *Overlay) needsAnchor(v tea.View) bool {
+	if v.AltScreen || !o.ready() || o.holding || o.rows == 0 {
+		o.anchoring = false
+		return false
+	}
+	if (!o.lost && o.top != 0) || (o.anchorN >= anchorTries && !o.asked) {
+		// Placed, or the terminal doesn't say where its cursor is: the
+		// logos stay as their tags.
+		o.anchoring = false
+		return false
+	}
+	return true
+}
+
+// frameHeight is how many rows a frame takes.
+func frameHeight(v tea.View) int { return strings.Count(v.Content, "\n") + 1 }
 
 // Inner is the wrapped model.
 func (m *overlayModel) Inner() tea.Model { return m.inner }
@@ -249,7 +323,7 @@ type place struct {
 	row, col int
 }
 
-// locate finds every pixel mark in a frame's text.
+// locate finds every logo token in a frame's text.
 func (o *Overlay) locate(content string) []place {
 	var out []place
 	for row, l := range strings.Split(content, "\n") {
@@ -282,7 +356,7 @@ func (o *Overlay) frame(v tea.View) string {
 		}
 		// A frame taller than the room below it scrolls the screen up;
 		// it never comes back down.
-		h := strings.Count(v.Content, "\n") + 1
+		h := frameHeight(v)
 		if o.top+h-1 > o.rows {
 			o.top = max(o.rows-h+1, 1)
 		}
