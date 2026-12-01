@@ -330,7 +330,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
-- [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage
+- [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [ ] Adopt an existing setup: one review of the skills, MCP servers and files your CLIs already have
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it

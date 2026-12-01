@@ -214,6 +214,24 @@ In LiteLLM, add it like any OpenAI-compatible embedding model:
     api_key: os.environ/AFK_KEY
 ```
 
+## Sub-agent advice
+
+`POST /v1/afk/advise` is [`afk advise`](advise.md) over HTTP: which of one CLI's own models a sub-agent should run on, and the name to give it. It answers with the same [`afk-advice/1`](../reference/json.md#advice-afk-advice1) document as `afk advise --json` and the `pick_model` tool. Nothing runs and no plan is spent.
+
+```sh
+curl http://127.0.0.1:8484/v1/afk/advise \
+  -H "Authorization: Bearer $AFK_KEY" -H 'content-type: application/json' \
+  -d '{"cli": "claude", "task": "review", "prompt": "look over the session handling in auth/"}'
+```
+
+The body takes `cli`, `task`, `prefer` (`balanced`, `cheap` or `best`) and `prompt`. Any other field is refused. Without `task`, the kind of work is guessed from `prompt`, so give at least one of the two.
+
+- A router key may ask about any CLI AFK routes to. A harness key asks about its own CLI, and may leave `cli` out; naming another CLI gets a 403.
+- The key's folder (`--dir`) is the project whose route rules and settings apply. A key with no folder uses only your global settings, never those of the folder `afk serve` was started in.
+- Advice counts as a request against the key's requests a minute and a day. It starts no CLI, so it doesn't take one of the key's runs at once: a CLI can ask while a run on the same key is going.
+- A harness key's answer carries sign-in alerts about its own CLI only.
+- A CLI that isn't installed, or that has nothing AFK can score right now, gets a 503.
+
 ## Limits
 
 Every key starts with limits, so a script in a loop or a busy gateway can't drain a plan or look like abuse by accident:
@@ -268,9 +286,9 @@ A run is stopped when its caller hangs up, when `afk serve` stops, or after 30 m
 
 | Status | When |
 |---|---|
-| 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role |
+| 400 | the request can't be run: no text, an image, a forced tool call, a tool AFK can't offer or a CLI that can't take tools, an unknown role; an advice request with no CLI, nothing to go on, or a CLI or task AFK doesn't know, doesn't route to yet, or has turned off |
 | 401 | no key, or one that is revoked, rotated or mistyped |
-| 403 | the call needs a CLI's own sign-in and `serve.plan_runs` is off; a key with no folder names a CLI that can't run with its tools off; a harness key makes an embeddings call |
+| 403 | the call needs a CLI's own sign-in and `serve.plan_runs` is off; a key with no folder names a CLI that can't run with its tools off; a harness key makes an embeddings call, or asks advice about another CLI |
 | 404 | a model the key can't ask for (outside its list, or named for another CLI), or one the CLI refused |
 | 413 | the request or its prompt is too large |
 | 429 | a limit of the key, or of the plan behind it |
