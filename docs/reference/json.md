@@ -105,6 +105,7 @@ When nothing qualifies there is no route document: afk exits with code 4 and say
 | `argv` | the command, with the CLI's absolute path |
 | `env_set` | variables to set |
 | `env_from` | variables to copy at launch: target name → source variable name. Values are never in the plan |
+| `env_ref` | variables to read at launch from a secret reference: target name → `file:`, `cmd:`, `op://` or `keychain:` reference (a gateway key kept outside the environment). Only present when used; values are never in the plan. Each target is also in `env_unset`, so a consumer that ignores `env_ref` launches without a key rather than with one from its own environment |
 | `env_unset` | variables to remove: on any launch, the gateway key variables that are set (`AFK_GATEWAY_KEY`, the one `AFK_GATEWAY_KEY_ENV` names, each gateway's `key = "env:NAME"`); on a gateway launch, the Claude and Anthropic variables too |
 | `cwd` | where to start it |
 | `mode`, `mode_note` | the permission mode the CLI runs in, and why when it is stricter than the one asked for |

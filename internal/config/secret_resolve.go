@@ -116,6 +116,38 @@ func secretCommand(ref SecretRef) (string, []string, error) {
 	return "", nil, fmt.Errorf("unknown secret reference kind %q", ref.Kind)
 }
 
+// RunSecretQuiet runs a secret lookup with no terminal: no stdin and its
+// stderr dropped, for lookups made in the background (the gateway's model
+// list) where a prompt would land on a screen AFK is drawing, or read a
+// protocol's input. A 1Password app prompt still shows; a terminal one
+// fails instead.
+func RunSecretQuiet(ctx context.Context, name string, args ...string) ([]byte, error) {
+	c := exec.CommandContext(ctx, name, args...)
+	secretCmdLine(c, name, args)
+	detach(c)
+	// Without GPG_TTY, gpg (pass) asks through a graphical pinentry or
+	// fails, instead of drawing on the terminal.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GPG_TTY=") {
+			c.Env = append(c.Env, kv)
+		}
+	}
+	c.WaitDelay = 2 * time.Second
+	var out bytes.Buffer
+	c.Stdout = &out
+	if err := c.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%s didn't finish: %w", name, ctx.Err())
+		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return nil, fmt.Errorf("%s exited with status %d", name, ee.ExitCode())
+		}
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
 // runSecretCommand runs the command with stdin and stderr left to the
 // terminal, so a prompt (1Password unlocking) can be answered; only
 // stdout is read. Its exit status is reported, never its output.

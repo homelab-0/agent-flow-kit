@@ -23,6 +23,14 @@ type ProbeEnv struct {
 	Now    time.Time
 	// GatewayURL is the model gateway (LiteLLM or compatible); "" for none.
 	GatewayURL string
+	// GatewayKey reads the gateway's key, for its model list. Nil, or ""
+	// with no error, asks without a key. An error leaves the gateway down
+	// with the error as its note (it names where the key is, never the
+	// key).
+	GatewayKey func(ctx context.Context) (string, error)
+	// GatewayKeyRefused is told when the gateway refused the key, so a
+	// kept copy is read again next time (nil: nothing to tell).
+	GatewayKeyRefused func()
 	// LocalURLs are where to look for inference engines on this machine
 	// (none: don't look). Only loopback addresses are probed.
 	LocalURLs []string

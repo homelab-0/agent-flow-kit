@@ -54,6 +54,9 @@ func openSession(eng tui.Backend, he harness.Env, r *ranHere, theme tui.Theme) i
 		return 4
 	}
 	env, err := launch.BuildEnv(os.Environ(), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
+	if err == nil {
+		env, err = launch.ResolveRefs(context.Background(), env, plan.EnvRef, homeDir())
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "afk: not opening", r.route.Harness+":", err)
 		return 4
@@ -78,4 +81,10 @@ func openSession(eng tui.Backend, he harness.Env, r *ranHere, theme tui.Theme) i
 	lipgloss.Println(theme.EndRuleText())
 	lipgloss.Println()
 	return res.ExitCode
+}
+
+// homeDir is the home folder a file:~/ key reference is read from.
+func homeDir() string {
+	h, _ := os.UserHomeDir()
+	return h
 }

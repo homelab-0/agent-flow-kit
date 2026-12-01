@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/launch"
 )
 
 type planCase struct {
@@ -461,5 +463,62 @@ func TestPassCannotChangeTheMode(t *testing.T) {
 	trustRepo(t, c)
 	if _, err := c.LaunchPlan(context.Background(), claude, "interactive", "yolo", []string{"--permission-mode", "plan"}, "x"); err != nil {
 		t.Fatalf("yolo: %v", err)
+	}
+}
+
+// A gateway key kept in a file, 1Password, the keychain or a command
+// launches too: the plan names only where it is (env_ref), the Anthropic
+// token is not unset, and launch.ResolveRefs reads it at spawn. The
+// gateway's model list is asked with the same key.
+func TestGatewayKeyFromAReference(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes")
+	}
+	c, _ := testCore(t)
+	c.Getenv = func(string) string { return "" }
+	keyFile := filepath.Join(c.Home, "gw-key")
+	if err := os.WriteFile(keyFile, []byte("sk-gw-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n[gateway.litellm]\nurl = \"https://litellm.example\"\nkey = \"file:"+keyFile+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "https://litellm.example"}
+	p, err := c.LaunchPlan(context.Background(), r, "interactive", "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnvRef["ANTHROPIC_AUTH_TOKEN"] != "file:"+keyFile || len(p.EnvFrom) != 0 || !slices.Contains(p.EnvUnset, "ANTHROPIC_AUTH_TOKEN") {
+		t.Fatalf("plan: ref %v from %v unset %v", p.EnvRef, p.EnvFrom, p.EnvUnset)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "sk-gw-file") {
+		t.Fatal("the key is in the plan")
+	}
+	env, err := launch.BuildEnv([]string{"PATH=/bin", "ANTHROPIC_AUTH_TOKEN=the-shells-own"}, p.EnvSet, p.EnvFrom, p.EnvUnset)
+	if err == nil {
+		env, err = launch.ResolveRefs(context.Background(), env, p.EnvRef, c.Home)
+	}
+	if err != nil || !slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=sk-gw-file") || slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=the-shells-own") {
+		t.Fatalf("env %v %v", env, err)
+	}
+	s, err := c.LoadSettings("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeKey, _ := c.probeGatewayKey(s)
+	if k, err := probeKey(context.Background()); err != nil || k != "sk-gw-file" {
+		t.Fatalf("probe key: %v", err)
+	}
+	// A key file others can read is refused at spawn, naming the file.
+	if err := os.Chmod(keyFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := launch.ResolveRefs(context.Background(), env, p.EnvRef, c.Home); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Fatalf("readable key file: %v", err)
 	}
 }

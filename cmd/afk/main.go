@@ -1008,6 +1008,9 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	}
 
 	env, err := launch.BuildEnv(os.Environ(), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
+	if err == nil {
+		env, err = launch.ResolveRefs(context.Background(), env, plan.EnvRef, homeDir())
+	}
 	if err != nil {
 		unreserve()
 		fmt.Fprintln(os.Stderr, "afk: not starting", r.Harness+":", err)

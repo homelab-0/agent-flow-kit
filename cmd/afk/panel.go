@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -750,6 +751,8 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		if g.Online {
 			row.State = "up"
 			row.Detail += " · " + fmt.Sprintf("%d models", len(g.Models))
+		} else if g.UsageNote != "" {
+			row.Detail += " · " + g.UsageNote
 		}
 		v.Gateway = row
 	}
@@ -974,7 +977,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		v.Edit[sec+".host"] = tui.ConfigEdit{Value: g.Host, Hint: "where that runs, for the route card", Remove: sec}
 	}
 	add(gatewayNew, "↵ to add one")
-	v.Edit[gatewayNew] = tui.ConfigEdit{Hint: "a name and its address, for example: work https://gw.example:4000"}
+	v.Edit[gatewayNew] = tui.ConfigEdit{Hint: gatewayAddHint}
 	local := "off"
 	if len(st.LocalURLs) > 0 {
 		local = fmt.Sprintf("auto · %d addresses on this PC", len(st.LocalURLs))
@@ -1273,34 +1276,138 @@ func ruleRow(key string) (name, field string, ok bool) {
 
 var gatewayNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
-// addGateway writes a new [gateway.<name>] with its address. The key
-// reference is the next row to fill in.
-func (s panelSource) addGateway(value string) (string, error) {
+// gatewayAddHint is what the add-a-gateway row asks for.
+const gatewayAddHint = "its address, then where its key is (never the key): https://gw.example:4000 env:GW_KEY · a name first is optional"
+
+// addGateway writes a new [gateway.<name>] from one typed (or pasted)
+// line: [name] address [key reference]. Without a name, one is made from
+// the address's host. The key reference is any form a key row takes
+// (env:, file:, cmd:, op://, keychain:); a key itself is refused and
+// nothing is written. The address and the key are written together.
+// next is the key row when no key was given, for the panel to open.
+func (s panelSource) addGateway(value string) (msg, next string, err error) {
 	f := strings.Fields(value)
-	if len(f) != 2 {
-		return "", errors.New("type a name and an address, for example: work https://gw.example:4000")
+	at := slices.IndexFunc(f, func(x string) bool { return strings.Contains(x, "://") && !strings.HasPrefix(x, "op://") })
+	if at < 0 || at > 1 {
+		return "", "", fmt.Errorf("type the gateway's address, for example: https://gw.example:4000 env:GW_KEY (a name first is optional)%w", hidden)
 	}
-	name, addr := f[0], f[1]
-	if !gatewayNameRE.MatchString(name) {
-		return "", errors.New("a gateway name is lower-case letters, digits, - or _")
+	addr := f[at]
+	// An address with user info may carry a password: whatever is wrong
+	// with it, the line isn't shown again.
+	if strings.Contains(addr, "@") {
+		return "", "", fmt.Errorf("leave the password out of the address; give where the key is after it instead (env:NAME, op://..., ...)%w", hidden)
 	}
 	u, err := url.Parse(addr)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return "", errors.New("the address must start with http:// or https://")
+		return "", "", fmt.Errorf("the address must start with http:// or https://%w", hidden)
 	}
-	if u.User != nil {
-		return "", errors.New("leave the password out of the address; the key goes in the key row as a reference")
+	// The reference is kept as typed after the address, so spaces in a
+	// path or a command's arguments stay as they are.
+	key := ""
+	if i := strings.Index(value, addr); i >= 0 {
+		key = strings.TrimSpace(value[i+len(addr):])
 	}
-	paths := config.PathsFor(s.c.Home, s.getenv)
-	if f, err := config.Load(paths.Config); err == nil && f.Exists {
-		if _, taken := f.Config.Gateway[name]; taken {
-			return "", fmt.Errorf("there is already a gateway called %s; change its rows instead", name)
+	if key != "" {
+		if _, err := config.ParseSecretRef(key); err != nil {
+			if errors.Is(err, config.ErrNotReference) {
+				return "", "", fmt.Errorf("after the address comes where the key is, never the key: %w", err)
+			}
+			return "", "", fmt.Errorf("the key %w%w", err, hidden)
 		}
 	}
-	if _, err := config.SetKey(paths, "gateway."+name+".url", addr, false); err != nil {
-		return "", err
+	paths := config.PathsFor(s.c.Home, s.getenv)
+	taken := map[string]bool{}
+	if cf, err := config.Load(paths.Config); err == nil && cf.Exists {
+		for n := range cf.Config.Gateway {
+			taken[n] = true
+		}
 	}
-	return "gateway " + name + " added · now set gateway." + name + ".key to where its key is (for example env:" + strings.ToUpper(strings.NewReplacer("-", "_").Replace(name)) + "_KEY)", nil
+	var name string
+	if at == 1 {
+		name = f[0]
+		if looksLikeKey(name) {
+			return "", "", fmt.Errorf("the word before the address looks like a key, not a name; give where the key is after the address instead%w", hidden)
+		}
+		if !gatewayNameRE.MatchString(name) {
+			return "", "", fmt.Errorf("a gateway name is lower-case letters, digits, - or _%w", hidden)
+		}
+		if taken[name] {
+			return "", "", fmt.Errorf("there is already a gateway called %s; change its rows instead", name)
+		}
+	} else {
+		name = gatewayName(u.Hostname(), taken)
+	}
+	sec := "gateway." + name
+	kv := [][2]string{{sec + ".url", addr}}
+	if key != "" {
+		kv = append(kv, [2]string{sec + ".key", key})
+	}
+	if _, err := config.SetKeys(paths, kv, false); err != nil {
+		return "", "", err
+	}
+	if key != "" {
+		return "gateway \"" + name + "\" added, with its key from " + key, "", nil
+	}
+	return "gateway \"" + name + "\" added · now type where its key is (for example env:" + strings.ToUpper(strings.NewReplacer("-", "_").Replace(name)) + "_KEY), or esc if it needs none", sec + ".key", nil
+}
+
+// hidden marks an add-a-gateway refusal whose line may hold a key, so the
+// panel doesn't show the line again. It adds nothing to the message.
+var hidden = quietErr{tui.ErrClearInput}
+
+type quietErr struct{ error }
+
+func (quietErr) Error() string   { return "" }
+func (q quietErr) Unwrap() error { return q.error }
+
+// looksLikeKey is a word that is more likely a pasted key than a name: a
+// key prefix (sk-, sk_), or a long run of letters and digits with no
+// separator, as keys are and names (litellm-prod-2024-eu1) aren't.
+func looksLikeKey(s string) bool {
+	l := strings.ToLower(s)
+	if strings.HasPrefix(l, "sk-") || strings.HasPrefix(l, "sk_") {
+		return true
+	}
+	letters, digits := 0, 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
+			letters++
+		default:
+			return false
+		}
+	}
+	return len(s) >= 20 && digits >= 4 && letters >= 4
+}
+
+// gatewayName makes a gateway's name from its host: the first label of a
+// name (litellm.example.org is litellm), else "gateway"; a name already
+// used gets -2, -3, ...
+func gatewayName(host string, taken map[string]bool) string {
+	base := "gateway"
+	if net.ParseIP(host) == nil {
+		label, _, _ := strings.Cut(strings.ToLower(host), ".")
+		label = strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+				return r
+			}
+			return '-'
+		}, label)
+		label = strings.Trim(label, "-_")
+		if len(label) > 24 {
+			label = label[:24]
+		}
+		if gatewayNameRE.MatchString(label) {
+			base = label
+		}
+	}
+	name := base
+	for i := 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s-%d", base, i)
+	}
+	return name
 }
 
 // ConfigRemove takes a gateway out of config.toml.
@@ -1345,12 +1452,23 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 	return section + " removed from config.toml", nil
 }
 
+// ConfigSetNext is ConfigSet, and the row to fill in next: a gateway
+// added without its key opens its key row.
+func (s panelSource) ConfigSetNext(ctx context.Context, key, value string) (string, string, error) {
+	if key == gatewayNew {
+		return s.addGateway(value)
+	}
+	msg, err := s.ConfigSet(ctx, key, value)
+	return msg, "", err
+}
+
 // ConfigSet writes one setting to the user's config.toml, as afk config
 // set does: the file's comments and order are kept, and the value is
 // checked before anything is written.
 func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, error) {
 	if key == gatewayNew {
-		return s.addGateway(value)
+		msg, _, err := s.addGateway(value)
+		return msg, err
 	}
 	if msg, ok, err := s.instructionDo(ctx, key, value); ok {
 		return msg, err

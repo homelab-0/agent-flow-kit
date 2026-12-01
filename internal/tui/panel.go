@@ -2,12 +2,16 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
@@ -335,7 +339,9 @@ type Panel struct {
 	filesGen int        // the latest files listing
 	// A setting's value being typed on the Config tab.
 	cfgKey, cfgText, cfgHint string
-	cfgRemove                string // the section x was pressed on once
+	// cfgNext is the row to open once the Config tab reloads.
+	cfgNext   string
+	cfgRemove string // the section x was pressed on once
 	// A switch waiting for its yes: the key, and what is asked.
 	cfgAskKey, cfgAsk string
 	// cfgAskDo is the verb when the question is about an action row, and
@@ -472,6 +478,9 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			}
 		}
 		p.refilter(msg.tab)
+		if msg.tab == TabConfig && p.cfgNext != "" {
+			p.openNext()
+		}
 	case mcpToolsMsg:
 		if msg.panel != p.id || msg.gen != p.toolsGen {
 			return nil // a newer listing replaced this one
@@ -520,7 +529,13 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		p.notice = msg.text
 		if msg.err != nil {
 			p.notice = "not saved: " + msg.err.Error()
+			// Only while that row is still the selected one, so the input
+			// and the row it belongs to are shown together.
+			if k, _, _, _ := p.configRow(); msg.key != "" && k == msg.key && p.tab == TabConfig && p.cfgKey == "" {
+				p.cfgKey, p.cfgText, p.cfgHint = msg.key, msg.value, "not saved: "+msg.err.Error()
+			}
 		}
+		p.cfgNext = msg.next
 		if p.tab != TabConfig {
 			return tea.Batch(p.load(TabConfig), p.load(p.tab))
 		}
@@ -577,8 +592,37 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		return p.load(p.tab)
 	case tea.KeyPressMsg:
 		return p.key(msg.String())
+	case tea.PasteMsg:
+		return p.paste(msg.Content)
 	}
 	return nil
+}
+
+// paste types pasted text into whatever is being typed: a setting, the
+// filter, the command palette, a question or a file path. Terminals send
+// a paste as one message, not as keys, so without this a pasted address
+// never reached the field. Line breaks become spaces, other control
+// characters are dropped, and a paste with nothing being typed does
+// nothing, so it can never fire the tab's keys.
+func (p *Panel) paste(text string) tea.Cmd {
+	typing := p.pal != nil || p.cfgKey != "" || p.typing || p.ask != nil ||
+		(p.files != nil && p.files.typing != "" && p.tab == TabHarnesses)
+	if !typing {
+		return nil
+	}
+	text = strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text))
+	var cmd tea.Cmd
+	for _, r := range text {
+		switch {
+		case r == ' ':
+			cmd = p.key("space")
+		case unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r):
+			continue
+		default:
+			cmd = p.key(string(r))
+		}
+	}
+	return cmd
 }
 
 func (p *Panel) key(k string) tea.Cmd {
@@ -828,7 +872,7 @@ func (p *Panel) key(k string) tea.Cmd {
 				src, ctx, section := p.src, p.ctx, e.Remove
 				return func() tea.Msg {
 					text, err := src.ConfigRemove(ctx, section)
-					return configSavedMsg{text, err}
+					return configSavedMsg{text: text, err: err}
 				}
 			default:
 				p.cfgRemove = e.Remove
@@ -1517,10 +1561,24 @@ func (p *Panel) askKey(k string) tea.Cmd {
 	return nil
 }
 
-// configSavedMsg is what saving a setting said.
+// configSavedMsg is what saving a setting said. A typed value that was
+// refused comes back in the input to be fixed (key and value); next is the
+// row to fill in after this one (a new gateway's key).
 type configSavedMsg struct {
 	text string
 	err  error
+
+	key, value, next string
+}
+
+// ErrClearInput marks a refused value that may hold a secret: the input
+// opens again empty instead of showing it.
+var ErrClearInput = errors.New("not shown again")
+
+// ConfigFollowUp is a PanelSource whose save can name the row to fill in
+// next, such as a gateway added without its key.
+type ConfigFollowUp interface {
+	ConfigSetNext(ctx context.Context, key, value string) (text, next string, err error)
 }
 
 // configRow is the selected row's key, value and how it is edited.
@@ -1572,13 +1630,33 @@ func (p *Panel) configChange(step int) tea.Cmd {
 }
 
 func (p *Panel) configSave(key, value string) tea.Cmd {
+	return p.configSaveTyped(key, value, false)
+}
+
+// configSaveTyped saves a value; a typed one that is refused opens again
+// with what was typed, so it can be fixed instead of typed over.
+func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 	if p.src == nil {
 		return nil
 	}
 	src, ctx := p.src, p.ctx
 	return func() tea.Msg {
-		text, err := src.ConfigSet(ctx, key, value)
-		return configSavedMsg{text, err}
+		var text, next string
+		var err error
+		if f, ok := src.(ConfigFollowUp); ok {
+			text, next, err = f.ConfigSetNext(ctx, key, value)
+		} else {
+			text, err = src.ConfigSet(ctx, key, value)
+		}
+		m := configSavedMsg{text: text, err: err, next: next}
+		if typed && err != nil {
+			m.key, m.value = key, value
+			// A pasted key itself is not put back on the screen.
+			if errors.Is(err, ErrClearInput) || strings.Contains(err.Error(), config.ErrNotReference.Error()) {
+				m.value = ""
+			}
+		}
+		return m
 	}
 }
 
@@ -1588,7 +1666,7 @@ func (p *Panel) configTyping(k string) tea.Cmd {
 	case "enter":
 		key, text := p.cfgKey, strings.TrimSpace(p.cfgText)
 		p.cfgKey, p.cfgText, p.cfgHint = "", "", ""
-		return p.configSave(key, text)
+		return p.configSaveTyped(key, text, true)
 	case "esc":
 		p.cfgKey, p.cfgText, p.cfgHint = "", "", ""
 	case "backspace":
@@ -1622,3 +1700,27 @@ func (m PanelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m PanelModel) View() tea.View { return m.P.View() }
+
+// openNext selects the row a save named (cfgNext) and opens its input.
+func (p *Panel) openNext() {
+	key := p.cfgNext
+	p.cfgNext = ""
+	if p.data.config == nil || p.tab != TabConfig || p.cfgKey != "" {
+		return
+	}
+	// A filter that hides the row is cleared, so the row is in sight.
+	if !slices.ContainsFunc(p.data.config.Rows, func(r [2]string) bool { return r[0] == key }) && p.filter[TabConfig] != "" {
+		p.filter[TabConfig] = ""
+		p.refilter(TabConfig)
+	}
+	v := p.data.config
+	for i, r := range v.Rows {
+		if r[0] == key {
+			p.sel[TabConfig] = i
+			if e, ok := v.Edit[key]; ok && len(e.Choices) == 0 && e.Action == "" {
+				p.cfgKey, p.cfgText, p.cfgHint = key, e.Value, e.Hint
+			}
+			return
+		}
+	}
+}
