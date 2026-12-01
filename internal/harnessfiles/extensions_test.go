@@ -1104,3 +1104,19 @@ func TestMergeOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestFileURLPath(t *testing.T) {
+	for _, c := range []struct{ raw, goos, want string }{
+		{"file:///home/me/p.js", "linux", "/home/me/p.js"},
+		{"file:///C:/x/p.js", "linux", "/C:/x/p.js"},
+		{"file:///C:/x/p.js", "windows", "C:/x/p.js"},
+		{"file://localhost/home/me/p.js", "linux", "/home/me/p.js"},
+		{"file://server/share/p.js", "windows", "//server/share/p.js"},
+		{"file://server/share/p.js", "linux", ""},
+		{"file:./p.js", "linux", ""},
+	} {
+		if got := fileURLPath(c.raw, c.goos); got != c.want {
+			t.Errorf("fileURLPath(%q, %s) = %q, want %q", c.raw, c.goos, got, c.want)
+		}
+	}
+}

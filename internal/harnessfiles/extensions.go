@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -220,15 +221,9 @@ func dropLoadedBySettings(items []Ext) []Ext {
 	loaded := map[string]bool{}
 	for _, x := range items {
 		if x.Format == "json-array" && strings.HasPrefix(x.Name, "file://") {
-			u, err := url.Parse(x.Name)
-			if err != nil || u.Path == "" || u.Host != "" && u.Host != "localhost" {
-				continue // a relative or remote URL names no file here
+			if p := fileURLPath(x.Name, runtime.GOOS); p != "" {
+				loaded[filepath.Clean(filepath.FromSlash(p))] = true
 			}
-			p := u.Path
-			if len(p) > 2 && p[0] == '/' && p[2] == ':' {
-				p = p[1:] // file:///C:/x is C:/x
-			}
-			loaded[filepath.Clean(filepath.FromSlash(p))] = true
 		}
 	}
 	if len(loaded) == 0 {
@@ -1416,4 +1411,26 @@ func ordersUnder(orders map[string][]string, place string) map[string][]string {
 		}
 	}
 	return out
+}
+
+// fileURLPath is the path a file:// URL names on goos, with slashes,
+// or "" for one that names no file here (relative, or on another
+// host outside Windows). On Windows file:///C:/x is C:/x and
+// file://server/share/x the UNC path //server/share/x.
+func fileURLPath(raw, goos string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Path == "" {
+		return ""
+	}
+	p := u.Path
+	switch {
+	case u.Host != "" && u.Host != "localhost":
+		if goos != "windows" {
+			return ""
+		}
+		return "//" + u.Host + p
+	case goos == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':':
+		return p[1:]
+	}
+	return p
 }
