@@ -20,6 +20,7 @@ const (
 var badgeCodes = map[string]string{
 	"claude": "CL", "codex": "CX", "grok": "GK", "agy": "AG", "opencode": "OC",
 	"pi": "PI", "devin": "DV", "copilot": "CP", "ollama": "OL", "vllm": "VL",
+	"gemini": "GE", "cursor": "CU", "kiro": "KR", "qwen": "QW", "kimi": "KM",
 }
 
 // badge is the 2-cell text logo of a route (step 1 draws no images).

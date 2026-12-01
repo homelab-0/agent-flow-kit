@@ -14,7 +14,7 @@ import (
 // panel, so the placeholders there have images to show.
 func WithKittyLogos(m tea.Model, l Logos) tea.Model {
 	for _, id := range l {
-		if id != 0 {
+		if id >= logoBase { // not a token or a pixel mark
 			return &kittyAltModel{inner: m}
 		}
 	}

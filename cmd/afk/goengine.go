@@ -53,6 +53,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk hooks [add|remove|test]        your own commands on AFK's events
   afk pack [add|show|update|remove]  someone else's route rules and leaderboards
   afk version                        the version of this build
+  afk logos [--no-ask]               how this terminal gets AFK's logos, with every CLI's logo drawn
   afk update [--check] [-y]          update afk itself, the way it was installed
 
 Options:

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -68,13 +69,14 @@ func TestOverlayLocate(t *testing.T) {
 	found := map[string]bool{}
 	for _, pl := range places {
 		found[pl.name] = true
-		// The two cells there are the mark's quadrant blocks.
+		// The two cells there are the logo's tag.
 		cells := ansi.Strip(ansi.Cut(rows[pl.row], pl.col, pl.col+2))
-		if ansi.StringWidth(cells) != 2 || strings.TrimLeft(cells, " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█") != "" {
+		if cells != logoCode(pl.name) {
 			t.Errorf("%s at %d,%d sits on %q", pl.name, pl.row, pl.col, cells)
 		}
 	}
-	for _, n := range []string{"claude", "codex"} {
+	// grok is line art with no pixel mark; they still get images.
+	for _, n := range []string{"claude", "codex", "grok-light"} {
 		if !found[n] {
 			t.Errorf("%s not found in\n%s", n, content)
 		}
@@ -119,7 +121,7 @@ func TestOverlayFrames(t *testing.T) {
 func TestOverlayInline(t *testing.T) {
 	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
 	o.holding, o.top, o.rows, o.cols = false, 20, 24, 80
-	mark := markSeg(pixelMarks()["claude"]).s
+	mark := markSeg(tagMarks()["claude"]).s
 	v := tea.NewView("title\n  " + mark + " claude")
 	seq := o.frame(v)
 	if !strings.Contains(seq, ansi.CursorPosition(3, 21)) {
@@ -137,20 +139,80 @@ func TestOverlayInline(t *testing.T) {
 	if seq := o.frame(v); seq != "" {
 		t.Errorf("drew on the last row: %q", seq[:min(len(seq), 40)])
 	}
-	// After a resize the inline frame's place is unknown: marks only.
-	m := &overlayModel{inner: PanelModel{P: NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabHarnesses, "", nil)}, o: o}
+	defer func(d time.Duration) { anchorSettle = d }(anchorSettle)
+	anchorSettle = 0
+	// After a resize the inline frame's place is unknown: tags only,
+	// until the terminal says where it is again.
+	m := &overlayModel{inner: inlineModel{"title\n  " + mark + " claude"}, o: o}
 	o.sized = true
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 24})
 	o.drawn = ""
 	if seq := o.frame(tea.NewView("  " + mark)); seq != "" || !o.lost {
 		t.Error("drew after a resize")
 	}
+	// The next tick shows the frame with the cursor at its top left...
+	m.Update(overlayTick{gen: o.gen})
+	if c := m.View().Cursor; c == nil || c.X != 0 || c.Y != 0 {
+		t.Fatalf("cursor %+v, want the frame's top left", c)
+	}
+	// ...the one after asks the terminal where the cursor is...
+	_, cmd := m.Update(overlayTick{gen: o.gen})
+	if !o.asked || cmd == nil {
+		t.Fatal("didn't ask where the cursor is")
+	}
+	// ...and the answer places the frame, hides the cursor and draws.
+	m.Update(tea.CursorPositionMsg{X: 0, Y: 9})
+	if o.lost || o.top != 10 || m.View().Cursor != nil {
+		t.Fatalf("lost %v top %d cursor %v", o.lost, o.top, m.View().Cursor)
+	}
+	_, cmd = m.Update(overlayTick{gen: o.gen})
+	if cmd == nil {
+		t.Fatal("nothing drawn after the frame was found")
+	}
+	if seq := string(cmd().(tea.RawMsg).Msg.(string)); !strings.Contains(seq, ansi.CursorPosition(3, 11)) {
+		t.Errorf("want row 11 col 3 in %q", seq[:min(len(seq), 40)])
+	}
 }
+
+// A terminal that never says where its cursor is is asked a few times,
+// then the logos stay as their tags and the cursor is hidden again.
+func TestOverlayAnchorUnanswered(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "WarpTerminal"))
+	o.holding, o.rows, o.cols, o.sized = false, 24, 80, true
+	defer func(d time.Duration) { anchorSettle = d }(anchorSettle)
+	anchorSettle = 0
+	m := &overlayModel{inner: inlineModel{"x\n" + markSeg(tagMarks()["grok-light"]).s}, o: o}
+	for range 3 * anchorTries {
+		m.Update(overlayTick{gen: o.gen})
+		if o.asked {
+			// A timeout left from an earlier question changes nothing.
+			m.Update(anchorTimeout{o.anchorQ - 1})
+			if !o.asked {
+				t.Fatal("a stale timeout ended the question")
+			}
+			// While the question is out, F3 is its answer, not a key.
+			if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyF3}); cmd != nil {
+				t.Error("F3 went on while a question was out")
+			}
+			m.Update(anchorTimeout{o.anchorQ})
+		}
+	}
+	if o.anchorN != anchorTries || o.anchoring || m.View().Cursor != nil {
+		t.Errorf("asked %d times, anchoring %v, cursor %v", o.anchorN, o.anchoring, m.View().Cursor)
+	}
+}
+
+// inlineModel is a fixed inline frame.
+type inlineModel struct{ content string }
+
+func (m inlineModel) Init() tea.Cmd                       { return nil }
+func (m inlineModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return m, nil }
+func (m inlineModel) View() tea.View                      { return tea.NewView(m.content) }
 
 func TestOverlaySixel(t *testing.T) {
 	o := NewOverlay(envOf("TERM", "foot"))
 	o.holding, o.top, o.rows, o.cols = false, 1, 24, 80
-	mark := markSeg(pixelMarks()["claude"]).s
+	mark := markSeg(tagMarks()["claude"]).s
 	if o.frame(tea.NewView(mark)) != "" {
 		t.Error("drew before the terminal said it draws Sixel")
 	}
@@ -184,7 +246,7 @@ func TestOverlayCellSizeFallback(t *testing.T) {
 	o.holding, o.top, o.rows, o.cols = false, 1, 24, 80
 	m := &overlayModel{inner: PanelModel{P: NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabHarnesses, "", nil)}, o: o}
 	m.Update(uv.PrimaryDeviceAttributesEvent{63, 1, 2, 4, 6})
-	if !strings.Contains(o.frame(tea.NewView(markSeg(pixelMarks()["claude"]).s)), "\x1bP0;1;0q\"1;1;16;12") {
+	if !strings.Contains(o.frame(tea.NewView(markSeg(tagMarks()["claude"]).s)), "\x1bP0;1;0q\"1;1;16;12") {
 		t.Errorf("no image from the fallback cell size (%d×%d)", o.cellW, o.cellH)
 	}
 	// An answer to CSI 16 t wins over the fallback.

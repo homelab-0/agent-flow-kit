@@ -47,6 +47,11 @@ var badgeColor = map[string]adaptive{
 	"PI": {"#7a4fc4", "#b99cf2"},
 	"DV": {"#167d6b", "#5cc9b4"},
 	"CP": {"#3b3f46", "#d0d4da"},
+	"GE": {"#1a5fd0", "#8ab4f8"},
+	"CU": {"#2b2b31", "#ececf1"},
+	"KR": {"#6b3fd4", "#a98bff"},
+	"QW": {"#4f4ad6", "#9b97ff"},
+	"KM": {"#2b2b31", "#ececf1"},
 }
 
 // Theme is the resolved styles for one terminal.

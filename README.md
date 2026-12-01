@@ -289,7 +289,7 @@ A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gatew
 
 ## Documentation
 
-Route logos show as real images in kitty, Ghostty, iTerm2, WezTerm, Warp, VS Code (with `terminal.integrated.enableImages` on), JetBrains IDEs and terminals that draw Sixel (foot, Windows Terminal, Konsole and others), and as brand-coloured tags in terminals that draw no images ([details](docs/guides/route-card.md#logos)).
+Route logos show as real images in kitty, Ghostty, iTerm2, WezTerm, Warp, VS Code (with `terminal.integrated.enableImages` on), JetBrains IDEs and terminals that draw Sixel (foot, Windows Terminal, Konsole and others), and as brand-coloured tags in terminals that draw no images. `afk logos` shows what your terminal gets ([details](docs/guides/route-card.md#logos)).
 
 The [docs](docs/README.md) cover installing, the route card, how routing works, harnesses, pools, gateways, permissions, scripting, configuration, the JSON formats and security. Running AFK in a terminal that shows each agent's state, such as Orca, is covered in [AFK's state on your terminal tab](docs/guides/terminal-status.md).
 
