@@ -111,13 +111,14 @@ type parkedExt struct {
 	Event   string          `json:"event,omitempty"`
 	Matcher string          `json:"matcher,omitempty"`
 	Value   json.RawMessage `json:"value,omitempty"`
-	// Group, Pos and Alone are where a hook or array element was, so
-	// it goes back there (see entry).
-	Group *int   `json:"group,omitempty"`
-	Pos   *int   `json:"pos,omitempty"`
-	Alone bool   `json:"alone,omitempty"`
-	Run   string `json:"run,omitempty"`
-	At    string `json:"at"`
+	// Group, Pos, Alone and Siblings are where a hook or array element
+	// was, so it goes back there (see entry).
+	Group    *int   `json:"group,omitempty"`
+	Pos      *int   `json:"pos,omitempty"`
+	Alone    bool   `json:"alone,omitempty"`
+	Siblings string `json:"siblings,omitempty"`
+	Run      string `json:"run,omitempty"`
+	At       string `json:"at"`
 }
 
 type parkedState struct {
@@ -412,8 +413,10 @@ type entry struct {
 	value          any
 	// group is a hook's group in its event, pos its place in the group
 	// (or an array element's place in the array); -1 when not known.
-	// alone is a hook that is its group's only one.
+	// alone is a hook that is its group's only one; siblings a hash of
+	// the group's other hooks, which is how the group is found again.
 	group, pos int
+	siblings   string
 	alone      bool
 }
 
@@ -467,7 +470,8 @@ func entries(k harness.Extension, doc map[string]any) []entry {
 					if matcher != "" {
 						name += "[" + matcher + "]"
 					}
-					out = append(out, entry{name: name + "#" + shortHash(h), run: runOf(h), event: ev, matcher: matcher, value: h, group: gi, pos: hi, alone: len(hs) == 1})
+					others := slices.Delete(slices.Clone(hs), hi, hi+1)
+					out = append(out, entry{name: name + "#" + shortHash(h), run: runOf(h), event: ev, matcher: matcher, value: h, group: gi, pos: hi, alone: len(hs) == 1, siblings: shortHash(others)})
 				}
 			}
 		}
@@ -657,7 +661,7 @@ func (e Env) park(t ExtTarget, k harness.Extension, x Ext, repo string, ch *ExtC
 		if err != nil {
 			return err
 		}
-		p.Key, p.Event, p.Matcher, p.Value, p.Alone = k.Key, en.event, en.matcher, v, en.alone
+		p.Key, p.Event, p.Matcher, p.Value, p.Alone, p.Siblings = k.Key, en.event, en.matcher, v, en.alone, en.siblings
 		if en.group >= 0 {
 			p.Group = &en.group
 		}
@@ -721,7 +725,7 @@ func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) erro
 		if _, ok := findEntry(k, doc, p.Name); ok {
 			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
 		}
-		en := entry{event: p.Event, matcher: p.Matcher, value: v, group: -1, pos: -1, alone: p.Alone}
+		en := entry{event: p.Event, matcher: p.Matcher, value: v, group: -1, pos: -1, alone: p.Alone, siblings: p.Siblings}
 		if p.Group != nil {
 			en.group = *p.Group
 		}
@@ -825,20 +829,33 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 			}
 			gm["hooks"] = slices.Insert(slices.Clone(hs), at, en.value)
 		}
+		// Its group is the one with its matcher whose hooks are still
+		// the ones it was taken from (its place first, then any). When
+		// none is, a group of its own runs it the same way.
+		ours := func(g any) (map[string]any, bool) {
+			gm, ok := g.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			matcher, _ := gm["matcher"].(string)
+			hs, _ := gm["hooks"].([]any)
+			return gm, matcher == en.matcher && en.siblings != "" && shortHash(hs) == en.siblings
+		}
 		if en.group >= 0 && en.group < len(groups) {
-			if gm, ok := groups[en.group].(map[string]any); ok {
-				if matcher, _ := gm["matcher"].(string); matcher == en.matcher {
-					into(gm, en.pos)
-					return nil
-				}
+			if gm, ok := ours(groups[en.group]); ok {
+				into(gm, en.pos)
+				return nil
 			}
 		}
 		for _, g := range groups {
-			gm, _ := g.(map[string]any)
-			if matcher, _ := gm["matcher"].(string); gm != nil && matcher == en.matcher {
-				into(gm, -1)
+			if gm, ok := ours(g); ok {
+				into(gm, en.pos)
 				return nil
 			}
+		}
+		if en.group >= 0 {
+			newGroup(en.group + 1)
+			return nil
 		}
 		newGroup(len(groups))
 	case "json-key", "toml-key":
@@ -867,12 +884,13 @@ func addEntry(k harness.Extension, doc map[string]any, en entry) error {
 }
 
 // parentsAreObjects says each key above the last of path is an object
-// or not there, so putting a value at path overwrites nothing else.
+// or not there, so putting a value at path overwrites nothing else (not
+// even a null someone set).
 func parentsAreObjects(doc map[string]any, path []string) error {
 	m := doc
 	for i, p := range path[:len(path)-1] {
 		v, there := m[p]
-		if !there || v == nil {
+		if !there {
 			return nil
 		}
 		next, ok := v.(map[string]any)

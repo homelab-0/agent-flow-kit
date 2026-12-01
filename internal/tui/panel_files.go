@@ -374,14 +374,12 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 		if on {
 			detail := x.Path
 			if x.Run != "" {
-				// The file too: the same command can be in two of them.
-				detail = "runs " + x.Run
-				if x.Path != "" {
-					detail += " · " + x.Path
-				}
+				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clip("runs "+x.Run, w-4))})
 			}
+			// The file on its own line, its end kept: the same command can
+			// be in two of them.
 			if detail != "" {
-				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clip(detail, w-4))})
+				out = append(out, line{sg(t.Plain, "   "), sg(t.Dim, clipLeft(detail, w-4))})
 			}
 		}
 	}
@@ -410,6 +408,19 @@ func clip(s string, w int) string {
 		r = r[:len(r)-1]
 	}
 	return string(r) + "…"
+}
+
+// clipLeft cuts s to w cells from the left, keeping its end (a path's
+// file name).
+func clipLeft(s string, w int) string {
+	if w <= 1 || lenCells(s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for len(r) > 0 && lenCells(string(r)) > w-1 {
+		r = r[1:]
+	}
+	return "…" + string(r)
 }
 
 // closeFiles leaves the files view. A listing still on its way is

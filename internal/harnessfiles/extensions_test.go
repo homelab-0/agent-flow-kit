@@ -385,13 +385,15 @@ func TestADottedKeyIsntPutBackOverAValue(t *testing.T) {
 	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	write(t, cfg, `{"ui":"compact"}`)
-	x = find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "")
-	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err == nil || !strings.Contains(err.Error(), "isn't an object") {
-		t.Errorf("%v", err)
-	}
-	if read(t, cfg) != `{"ui":"compact"}` {
-		t.Errorf("overwritten: %s", read(t, cfg))
+	for _, body := range []string{`{"ui":"compact"}`, `{"ui":null}`} {
+		write(t, cfg, body)
+		x = find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "")
+		if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err == nil || !strings.Contains(err.Error(), "isn't an object") {
+			t.Errorf("%s: %v", body, err)
+		}
+		if read(t, cfg) != body {
+			t.Errorf("overwritten: %s", read(t, cfg))
+		}
 	}
 	if find(t, list(t, e, tg, "", nil), "status-line", "statusLine", "").On {
 		t.Error("parked record dropped")
@@ -656,5 +658,66 @@ func TestParkedProjectOnesStayWithTheirRepository(t *testing.T) {
 	}
 	if h := list(t, e, tg, parent, nil); len(h.Items) != 0 {
 		t.Errorf("listed from the parent folder: %+v", h.Items)
+	}
+}
+
+func TestAHookFindsItsGroupWhenGroupsMove(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".claude", "settings.json")
+	g := func(cmds ...string) string {
+		var hs []string
+		for _, c := range cmds {
+			hs = append(hs, `{"type":"command","command":"`+c+`"}`)
+		}
+		return `{"matcher":"Bash","hooks":[` + strings.Join(hs, ",") + `]}`
+	}
+	body := `{"hooks":{"PreToolUse":[` + g("one") + `,` + g("two", "three") + `,` + g("four", "five") + `]}}`
+	write(t, cfg, body)
+	tg := extTarget(t, "claude", home)
+	byRun := func(run string, on bool) Ext {
+		for _, it := range list(t, e, tg, "", nil).Items {
+			if it.Run == run && it.On == on {
+				return it
+			}
+		}
+		t.Fatalf("no %s", run)
+		return Ext{}
+	}
+	// Park three (second group), then one (alone in the first group):
+	// the groups move up, and three must still go back to two's group.
+	for _, r := range []string{"three", "one"} {
+		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, true), false, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []string{"three", "one"} {
+		if _, err := e.SwitchExt(context.Background(), tg, byRun(r, false), true, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got, want any
+	json.Unmarshal([]byte(read(t, cfg)), &got)
+	json.Unmarshal([]byte(body), &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("groups changed:\n%s", read(t, cfg))
+	}
+}
+
+func TestANullParentIsntReplacedForAnArray(t *testing.T) {
+	dir := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(dir, "opencode.json")
+	write(t, cfg, `{"x":{"plugin":["a"]}}`)
+	tg := ExtTarget{Harness: "x", Display: "X", Kinds: []harness.Extension{{Kind: "plugin", Format: "json-array", File: cfg, Key: "x.plugin"}}}
+	if _, err := e.SwitchExt(context.Background(), tg, find(t, list(t, e, tg, "", nil), "plugin", "a", ""), false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	write(t, cfg, `{"x":null}`)
+	if _, err := e.SwitchExt(context.Background(), tg, find(t, list(t, e, tg, "", nil), "plugin", "a", ""), true, nil, ""); err == nil || !strings.Contains(err.Error(), "isn't an object") {
+		t.Errorf("%v", err)
+	}
+	if read(t, cfg) != `{"x":null}` {
+		t.Error(read(t, cfg))
 	}
 }
