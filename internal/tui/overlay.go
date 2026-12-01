@@ -60,7 +60,8 @@ type Overlay struct {
 // images this way: kitty-placeholder terminals, tmux, NO_COLOR and
 // AFK_LOGOS=text|pixel|kitty never get one. iTerm2, WezTerm, Warp, VS Code
 // (and Cursor and the other VS Code forks, with images turned on) and
-// JetBrains IDEs use iTerm2 images; Warp shows no kitty placeholders; any other terminal is asked whether it draws Sixel.
+// JetBrains IDEs use iTerm2 images (Warp shows no kitty placeholders).
+// Any other terminal is asked whether it draws Sixel.
 func NewOverlay(getenv func(string) string) *Overlay {
 	mode := strings.ToLower(getenv("AFK_LOGOS"))
 	switch mode {

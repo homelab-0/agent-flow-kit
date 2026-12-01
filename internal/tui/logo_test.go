@@ -38,6 +38,9 @@ func TestDetectLogos(t *testing.T) {
 		{map[string]string{"TERM": "alacritty"}, LogosText},
 		{map[string]string{"TERM": "xterm-256color", "ALACRITTY_WINDOW_ID": "1"}, LogosText},
 		{map[string]string{"TERM": "linux"}, LogosText},
+		{map[string]string{"TERM": "screen-256color", "KITTY_WINDOW_ID": "1"}, LogosText},
+		// Alacritty's variables leak into terminals started from it.
+		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode", "ALACRITTY_WINDOW_ID": "1"}, LogosPixel},
 		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "WarpTerminal"}, LogosPixel},
 		{map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "vscode"}, LogosPixel},
 		{map[string]string{"TERM": "tmux-256color", "TMUX": "/tmp/tmux", "KITTY_WINDOW_ID": "1"}, LogosKittyTmux},

@@ -54,6 +54,10 @@ func DetectLogos(getenv func(string) string) LogoMode {
 	// Under tmux, TERM and TERM_PROGRAM name tmux; the outer terminal shows
 	// in the variables it set before tmux started.
 	kitty := getenv("KITTY_WINDOW_ID") != "" || getenv("GHOSTTY_RESOURCES_DIR") != ""
+	if !tmux && strings.HasPrefix(term, "screen") {
+		// GNU screen drops images whatever runs outside it.
+		return LogosText
+	}
 	if !tmux {
 		kitty = kitty || term == "xterm-kitty" || term == "xterm-ghostty" || prog == "ghostty"
 	}
@@ -83,8 +87,13 @@ func noImages(getenv func(string) string, term, prog string, tmux bool) bool {
 		return true
 	case prog == "apple_terminal", term == "linux":
 		return true
-	case term == "alacritty", getenv("ALACRITTY_WINDOW_ID") != "", getenv("ALACRITTY_SOCKET") != "":
+	case term == "alacritty":
 		return true
+	case getenv("ALACRITTY_WINDOW_ID") != "" || getenv("ALACRITTY_SOCKET") != "":
+		// Alacritty's variables are inherited by anything started from
+		// it, such as VS Code or WezTerm, which do draw images: they only
+		// count when no such terminal says it is the one running.
+		return prog == "" && getenv("TERMINAL_EMULATOR") == "" && getenv("LC_TERMINAL") == ""
 	}
 	return false
 }
@@ -103,7 +112,7 @@ func SetupLogos(w io.Writer, getenv func(string) string, tmuxShow func(format st
 		}
 	case LogosKittyTmux:
 		if tmuxShow == nil {
-			break
+			return nil, ""
 		}
 		pass := tmuxShow("#{allow-passthrough}")
 		if pass != "on" && pass != "all" {
