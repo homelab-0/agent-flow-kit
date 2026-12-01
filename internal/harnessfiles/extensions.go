@@ -216,9 +216,15 @@ func dropLoadedBySettings(items []Ext) []Ext {
 	loaded := map[string]bool{}
 	for _, x := range items {
 		if x.Format == "json-array" && strings.HasPrefix(x.Name, "file://") {
-			if u, err := url.Parse(x.Name); err == nil && u.Path != "" {
-				loaded[filepath.Clean(filepath.FromSlash(u.Path))] = true
+			u, err := url.Parse(x.Name)
+			if err != nil || u.Path == "" || u.Host != "" && u.Host != "localhost" {
+				continue // a relative or remote URL names no file here
 			}
+			p := u.Path
+			if len(p) > 2 && p[0] == '/' && p[2] == ':' {
+				p = p[1:] // file:///C:/x is C:/x
+			}
+			loaded[filepath.Clean(filepath.FromSlash(p))] = true
 		}
 	}
 	if len(loaded) == 0 {
