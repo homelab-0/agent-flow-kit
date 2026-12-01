@@ -1,0 +1,859 @@
+package harnessfiles
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+// ExtSchema is the JSON schema name of an ExtReport.
+const ExtSchema = "afk-harness-extensions/1"
+
+// Scopes of an extension.
+const (
+	ScopeUser    = "user"
+	ScopeProject = "project"
+)
+
+// How AFK turns an extension on and off.
+const (
+	// SwitchCommand runs the CLI's own command (claude plugin disable).
+	SwitchCommand = "command"
+	// SwitchMove takes the extension out of the CLI's files into AFK's
+	// state, and puts it back as it was.
+	SwitchMove = "move"
+)
+
+// ExtTarget is one installed CLI and the extension kinds its module
+// declares, with user paths resolved (harness.Manifest.ExtensionsIn).
+type ExtTarget struct {
+	Harness string
+	Display string
+	Kinds   []harness.Extension
+}
+
+// Runner runs one of a CLI's own commands in dir and returns what it
+// printed on stdout.
+type Runner func(ctx context.Context, dir string, argv []string) ([]byte, error)
+
+// Ext is one extension of a CLI.
+type Ext struct {
+	Harness string `json:"harness"`
+	Kind    string `json:"kind"`
+	// Format is how the module keeps this kind (harness.ExtensionFormats).
+	Format string `json:"format"`
+	Scope  string `json:"scope"`
+	// Name is what on and off take: a file's path in its folder without
+	// the extension, a plugin's id, a hook's event, matcher and a short
+	// hash of what it runs.
+	Name string `json:"name"`
+	On   bool   `json:"on"`
+	// Switch is how AFK turns it on and off: command, move, or "" when
+	// it can't.
+	Switch string `json:"switch"`
+	// Run is the command a hook or status line runs, as written.
+	Run string `json:"run,omitempty"`
+	// Path is where it is, or was before AFK took it out.
+	Path    string `json:"path"`
+	Version string `json:"version,omitempty"`
+	// Off is when AFK took it out.
+	Off string `json:"off_since,omitempty"`
+}
+
+// ExtHarness is one CLI's extensions.
+type ExtHarness struct {
+	Harness  string              `json:"harness"`
+	Display  string              `json:"display"`
+	Items    []Ext               `json:"items"`
+	Kinds    []harness.Extension `json:"kinds"`
+	Problems []string            `json:"problems,omitempty"`
+}
+
+// ExtReport is every CLI's extensions.
+type ExtReport struct {
+	Schema    string       `json:"schema"`
+	Repo      string       `json:"repo,omitempty"`
+	Harnesses []ExtHarness `json:"harnesses"`
+	// Unsupported are installed CLIs whose module declares no extensions.
+	Unsupported []string `json:"unsupported"`
+}
+
+// parkedExt is an extension AFK took out of a CLI's files.
+type parkedExt struct {
+	Harness string `json:"harness"`
+	Kind    string `json:"kind"`
+	Format  string `json:"format"`
+	Scope   string `json:"scope"`
+	Name    string `json:"name"`
+	// Source is the file it was in (or was, for a files kind).
+	Source string `json:"source"`
+	// Stored is the copy in AFK's state, for a files kind.
+	Stored string `json:"stored,omitempty"`
+	// Key, Event, Matcher and Value are a key kind's place and value.
+	Key     string          `json:"key,omitempty"`
+	Event   string          `json:"event,omitempty"`
+	Matcher string          `json:"matcher,omitempty"`
+	Value   json.RawMessage `json:"value,omitempty"`
+	Run     string          `json:"run,omitempty"`
+	At      string          `json:"at"`
+}
+
+type parkedState struct {
+	Version int         `json:"version"`
+	Parked  []parkedExt `json:"parked"`
+}
+
+func (e Env) parkedDir() string  { return filepath.Join(filepath.Dir(e.State), "parked") }
+func (e Env) parkedFile() string { return filepath.Join(e.parkedDir(), "parked.json") }
+
+func (e Env) loadParked() (parkedState, error) {
+	st := parkedState{Version: 1}
+	b, err := os.ReadFile(e.parkedFile())
+	if errors.Is(err, os.ErrNotExist) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	if err := json.Unmarshal(b, &st); err != nil {
+		return st, fmt.Errorf("%s: %w", e.parkedFile(), err)
+	}
+	return st, nil
+}
+
+func (e Env) saveParked(st parkedState) error {
+	if err := os.MkdirAll(e.parkedDir(), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return statefile.WriteJSON(e.parkedFile(), append(b, '\n'))
+}
+
+// Extensions lists every target's extensions, on and off. It changes
+// nothing; a plugin list is read by running the CLI's own list command
+// (in repo, when given, so its project plugins show).
+func (e Env) Extensions(ctx context.Context, targets []ExtTarget, unsupported []string, repo string, run Runner) (*ExtReport, error) {
+	ps, err := e.loadParked()
+	if err != nil {
+		return nil, err
+	}
+	r := &ExtReport{Schema: ExtSchema, Repo: repo, Harnesses: []ExtHarness{}, Unsupported: unsupported}
+	if r.Unsupported == nil {
+		r.Unsupported = []string{}
+	}
+	for _, t := range targets {
+		h := ExtHarness{Harness: t.Harness, Display: t.Display, Items: []Ext{}, Kinds: t.Kinds}
+		for _, k := range t.Kinds {
+			items, err := listKind(ctx, t.Harness, k, repo, run)
+			if err != nil {
+				h.Problems = append(h.Problems, fmt.Sprintf("%s: %v", k.Kind, err))
+			}
+			h.Items = append(h.Items, items...)
+		}
+		for _, p := range ps.Parked {
+			if p.Harness != t.Harness || !parkedHere(p, t, repo) {
+				continue
+			}
+			h.Items = append(h.Items, Ext{Harness: p.Harness, Kind: p.Kind, Format: p.Format, Scope: p.Scope, Name: p.Name,
+				Switch: SwitchMove, Run: p.Run, Path: p.Source, Off: p.At})
+		}
+		sort.SliceStable(h.Items, func(i, j int) bool {
+			a, b := h.Items[i], h.Items[j]
+			if a.Kind != b.Kind {
+				return slices.Index(harness.ExtensionKinds, a.Kind) < slices.Index(harness.ExtensionKinds, b.Kind)
+			}
+			if a.Scope != b.Scope {
+				return a.Scope == ScopeUser
+			}
+			return a.Name < b.Name
+		})
+		r.Harnesses = append(r.Harnesses, h)
+	}
+	return r, nil
+}
+
+// parkedHere says a parked extension belongs in this listing: a user
+// one whose kind the module still declares, a project one of this
+// repository.
+func parkedHere(p parkedExt, t ExtTarget, repo string) bool {
+	declared := false
+	for _, k := range t.Kinds {
+		declared = declared || k.Kind == p.Kind && k.Format == p.Format
+	}
+	if !declared {
+		return false
+	}
+	if p.Scope == ScopeUser {
+		return true
+	}
+	return repo != "" && within(repo, p.Source)
+}
+
+func within(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// places is every file or folder of a kind, with its scope: the user
+// ones, then the repository's.
+type place struct{ scope, path string }
+
+func userDirs(k harness.Extension) []string {
+	var out []string
+	for _, d := range strings.Split(k.Dir, "|") {
+		if d = strings.TrimSpace(d); d != "" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func dirPlaces(k harness.Extension, repo string) []place {
+	var out []place
+	for _, d := range userDirs(k) {
+		out = append(out, place{ScopeUser, d})
+	}
+	if repo != "" {
+		for _, d := range strings.Split(k.ProjectDir, "|") {
+			if d = strings.TrimSpace(d); d != "" {
+				out = append(out, place{ScopeProject, filepath.Join(repo, filepath.FromSlash(d))})
+			}
+		}
+	}
+	return out
+}
+
+func filePlaces(k harness.Extension, repo string) []place {
+	var out []place
+	if k.File != "" {
+		out = append(out, place{ScopeUser, k.File})
+	}
+	if repo != "" {
+		for _, f := range k.ProjectFiles {
+			out = append(out, place{ScopeProject, filepath.Join(repo, filepath.FromSlash(f))})
+		}
+	}
+	return out
+}
+
+func listKind(ctx context.Context, cli string, k harness.Extension, repo string, run Runner) ([]Ext, error) {
+	var out []Ext
+	var problems []string
+	switch k.Format {
+	case "files", "folders":
+		seen := map[string]bool{}
+		for _, pl := range dirPlaces(k, repo) {
+			if fi, err := os.Stat(pl.path); err != nil || !fi.IsDir() {
+				continue
+			}
+			var names map[string]string
+			var err error
+			if k.Format == "files" {
+				names, err = filesIn(pl.path, k.Ext)
+			} else {
+				names, err = foldersIn(pl.path, k.Marker)
+			}
+			if err != nil {
+				problems = append(problems, err.Error())
+			}
+			for n, p := range names {
+				if seen[pl.scope+"\x00"+n] {
+					continue
+				}
+				seen[pl.scope+"\x00"+n] = true
+				x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: n, On: true, Path: p}
+				if k.Format == "files" {
+					x.Switch = SwitchMove
+				}
+				out = append(out, x)
+			}
+		}
+	case "claude-hooks", "json-key", "json-array", "toml-key":
+		for _, pl := range filePlaces(k, repo) {
+			b, err := os.ReadFile(pl.path)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
+			doc, _, err := decode(docFormat(k), b)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
+				continue
+			}
+			for _, en := range entries(k, doc) {
+				out = append(out, Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: pl.scope, Name: en.name, On: true, Switch: SwitchMove, Run: en.run, Path: pl.path})
+			}
+		}
+	case "claude-plugins":
+		if run == nil {
+			return nil, nil
+		}
+		dir := repo
+		b, err := run(ctx, dir, k.List)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %v", strings.Join(k.List, " "), err)
+		}
+		var ps []struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+			Scope   string `json:"scope"`
+			Enabled bool   `json:"enabled"`
+		}
+		if err := json.Unmarshal(b, &ps); err != nil {
+			return nil, fmt.Errorf("%s printed something AFK can't read: %v", strings.Join(k.List, " "), err)
+		}
+		for _, p := range ps {
+			if p.ID == "" {
+				continue
+			}
+			x := Ext{Harness: cli, Kind: k.Kind, Format: k.Format, Scope: p.Scope, Name: p.ID, On: p.Enabled, Version: p.Version}
+			if x.Version == "unknown" {
+				x.Version = ""
+			}
+			if len(k.Enable) > 0 {
+				x.Switch = SwitchCommand
+			}
+			out = append(out, x)
+		}
+	}
+	if len(problems) > 0 {
+		return out, errors.New(strings.Join(problems, "; "))
+	}
+	return out, nil
+}
+
+func docFormat(k harness.Extension) string {
+	if k.Format == "toml-key" {
+		return "toml"
+	}
+	return "json"
+}
+
+// filesIn is every file under dir with one of exts, by its path from
+// dir without the extension ("/" between folders). A symlink counts
+// when it leads to a regular file.
+func filesIn(dir string, exts []string) (map[string]string, error) {
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if p == dir {
+				return err
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if p != dir && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := filepath.Ext(d.Name())
+		if !slices.Contains(exts, ext) || strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		out[strings.TrimSuffix(filepath.ToSlash(rel), ext)] = p
+		return nil
+	})
+	return out, err
+}
+
+// foldersIn is every folder in dir that holds marker.
+func foldersIn(dir, marker string) (map[string]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, d := range ents {
+		p := filepath.Join(dir, d.Name())
+		if fi, err := os.Stat(filepath.Join(p, marker)); err == nil && fi.Mode().IsRegular() {
+			out[d.Name()] = p
+		}
+	}
+	return out, nil
+}
+
+// entry is one extension in a settings file.
+type entry struct {
+	name, run      string
+	event, matcher string
+	value          any
+}
+
+func shortHash(v any) string {
+	b, _ := json.Marshal(norm(v)) // map keys are sorted
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:3])
+}
+
+// runOf is the command an extension's value runs, as far as it says.
+func runOf(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []any:
+		var parts []string
+		for _, e := range x {
+			parts = append(parts, fmt.Sprint(e))
+		}
+		return strings.Join(parts, " ")
+	case map[string]any:
+		if c, ok := x["command"].(string); ok {
+			return c
+		}
+		if t, ok := x["type"].(string); ok {
+			return "(" + t + ")"
+		}
+	}
+	return ""
+}
+
+// entries are a key kind's extensions in a decoded file.
+func entries(k harness.Extension, doc map[string]any) []entry {
+	var out []entry
+	switch k.Format {
+	case "claude-hooks":
+		events, _ := doc["hooks"].(map[string]any)
+		names := make([]string, 0, len(events))
+		for ev := range events {
+			names = append(names, ev)
+		}
+		sort.Strings(names)
+		for _, ev := range names {
+			groups, _ := events[ev].([]any)
+			for _, g := range groups {
+				gm, _ := g.(map[string]any)
+				matcher, _ := gm["matcher"].(string)
+				hs, _ := gm["hooks"].([]any)
+				for _, h := range hs {
+					name := ev
+					if matcher != "" {
+						name += "[" + matcher + "]"
+					}
+					out = append(out, entry{name: name + "#" + shortHash(h), run: runOf(h), event: ev, matcher: matcher, value: h})
+				}
+			}
+		}
+	case "json-key", "toml-key":
+		path := strings.Split(k.Key, ".")
+		if v, ok := lookup(doc, path); ok {
+			out = append(out, entry{name: path[len(path)-1], run: runOf(v), value: v})
+		}
+	case "json-array":
+		if v, ok := lookup(doc, strings.Split(k.Key, ".")); ok {
+			arr, _ := v.([]any)
+			for _, e := range arr {
+				if s, ok := e.(string); ok {
+					out = append(out, entry{name: s, value: s})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// ExtChange is one extension turned on or off.
+type ExtChange struct {
+	Harness string `json:"harness"`
+	Kind    string `json:"kind"`
+	Scope   string `json:"scope"`
+	Name    string `json:"name"`
+	On      bool   `json:"on"`
+	// Already is true when it was already that way and nothing changed.
+	Already bool   `json:"already,omitempty"`
+	Path    string `json:"path"`
+	Backup  string `json:"backup,omitempty"`
+	Stored  string `json:"stored,omitempty"`
+	Ran     string `json:"ran,omitempty"`
+}
+
+// FindExt picks the extension of a kind by name in a listing. scope "" takes
+// either, and is an error when both scopes have one by that name.
+func FindExt(h ExtHarness, kind, name, scope string) (Ext, error) {
+	var hits []Ext
+	for _, x := range h.Items {
+		if x.Kind == kind && x.Name == name && (scope == "" || x.Scope == scope) {
+			hits = append(hits, x)
+		}
+	}
+	switch {
+	case len(hits) == 1:
+		return hits[0], nil
+	case len(hits) > 1:
+		// The same plugin on and off in two scopes, or a project and a
+		// user one by the same name.
+		return Ext{}, fmt.Errorf("%s has more than one %s called %s; say which with --scope user or --scope project", h.Harness, kind, name)
+	}
+	return Ext{}, fmt.Errorf("%s has no %s called %s", h.Harness, kind, name)
+}
+
+// SwitchExt turns one listed extension on or off, the way its kind
+// allows: the CLI's own command, or AFK moving it out of the CLI's files
+// into its state and back.
+func (e Env) SwitchExt(ctx context.Context, t ExtTarget, x Ext, on bool, run Runner, repo string) (*ExtChange, error) {
+	ch := &ExtChange{Harness: x.Harness, Kind: x.Kind, Scope: x.Scope, Name: x.Name, On: on, Path: x.Path}
+	if x.On == on {
+		ch.Already = true
+		return ch, nil
+	}
+	k, ok := kindOf(t, x)
+	if !ok {
+		return nil, fmt.Errorf("%s's module no longer declares its %s", t.Harness, x.Kind)
+	}
+	switch x.Switch {
+	case SwitchCommand:
+		argv := k.Disable
+		if on {
+			argv = k.Enable
+		}
+		argv = fill(argv, map[string]string{"id": x.Name, "scope": x.Scope})
+		ch.Ran = strings.Join(argv, " ")
+		if run == nil {
+			return nil, errors.New("no way to run " + ch.Ran)
+		}
+		if _, err := run(ctx, repo, argv); err != nil {
+			return nil, fmt.Errorf("%s: %v", ch.Ran, err)
+		}
+		return ch, nil
+	case SwitchMove:
+		l, err := e.lock()
+		if err != nil {
+			return nil, err
+		}
+		defer l.Release()
+		if on {
+			return ch, e.unpark(t, k, x, ch)
+		}
+		return ch, e.park(t, k, x, ch)
+	}
+	return nil, fmt.Errorf("AFK can't turn %s's %s %s on or off; %s", t.Harness, x.Kind, x.Name, orNote(k.Note, "do it in "+t.Display))
+}
+
+func orNote(note, other string) string {
+	if note != "" {
+		return note
+	}
+	return other
+}
+
+func fill(argv []string, vals map[string]string) []string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		for k, v := range vals {
+			a = strings.ReplaceAll(a, "{"+k+"}", v)
+		}
+		out[i] = a
+	}
+	return out
+}
+
+// kindOf is the declared kind an extension came from.
+func kindOf(t ExtTarget, x Ext) (harness.Extension, bool) {
+	for _, k := range t.Kinds {
+		if k.Kind == x.Kind && k.Format == x.Format {
+			return k, true
+		}
+	}
+	return harness.Extension{}, false
+}
+
+// park takes an extension out of the CLI's files into AFK's state.
+func (e Env) park(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) error {
+	ps, err := e.loadParked()
+	if err != nil {
+		return err
+	}
+	now := e.now().UTC().Format(time.RFC3339)
+	p := parkedExt{Harness: t.Harness, Kind: x.Kind, Format: k.Format, Scope: x.Scope, Name: x.Name, Source: x.Path, Run: x.Run, At: now}
+	if k.Format == "files" {
+		stored := filepath.Join(e.parkedDir(), "files", t.Harness, time.Now().UTC().Format("20060102T150405.000000000Z"), filepath.Base(x.Path))
+		if err := moveFile(x.Path, stored); err != nil {
+			return err
+		}
+		p.Stored, ch.Stored = stored, stored
+		ps.Parked = append(ps.Parked, p)
+		if err := e.saveParked(ps); err != nil {
+			// Put it back: a file AFK can't find again is worse than one
+			// left on.
+			if berr := moveFile(stored, x.Path); berr != nil {
+				return fmt.Errorf("%w; the file is at %s", err, stored)
+			}
+			return err
+		}
+		return nil
+	}
+	return e.editEntry(t, k, x.Path, func(doc map[string]any) error {
+		en, ok := findEntry(k, doc, x.Name)
+		if !ok {
+			return fmt.Errorf("%s is no longer in %s", x.Name, x.Path)
+		}
+		v, err := json.Marshal(en.value)
+		if err != nil {
+			return err
+		}
+		p.Key, p.Event, p.Matcher, p.Value = k.Key, en.event, en.matcher, v
+		removeEntry(k, doc, en)
+		return nil
+	}, ch, func() error {
+		ps.Parked = append(ps.Parked, p)
+		return e.saveParked(ps)
+	})
+}
+
+// unpark puts a parked extension back where it was.
+func (e Env) unpark(t ExtTarget, k harness.Extension, x Ext, ch *ExtChange) error {
+	ps, err := e.loadParked()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(ps.Parked, func(p parkedExt) bool {
+		return p.Harness == t.Harness && p.Kind == x.Kind && p.Format == x.Format && p.Scope == x.Scope && p.Name == x.Name && p.Source == x.Path
+	})
+	if i < 0 {
+		return fmt.Errorf("AFK has no record of taking %s out of %s", x.Name, x.Path)
+	}
+	p := ps.Parked[i]
+	rest := slices.Delete(slices.Clone(ps.Parked), i, i+1)
+	if p.Format == "files" {
+		if exists(p.Source) {
+			return fmt.Errorf("%s is there again (made in %s since); AFK's copy is in %s", p.Source, t.Display, p.Stored)
+		}
+		if err := moveFile(p.Stored, p.Source); err != nil {
+			return err
+		}
+		ps.Parked = rest
+		if err := e.saveParked(ps); err != nil {
+			_ = moveFile(p.Source, p.Stored)
+			return err
+		}
+		_ = os.Remove(filepath.Dir(p.Stored))
+		return nil
+	}
+	var v any
+	if err := json.Unmarshal(p.Value, &v); err != nil {
+		return fmt.Errorf("AFK's copy of %s: %w", x.Name, err)
+	}
+	return e.editEntry(t, k, p.Source, func(doc map[string]any) error {
+		if _, ok := findEntry(k, doc, p.Name); ok {
+			return fmt.Errorf("%s is in %s again (set in %s since); AFK's copy was left as it is", p.Name, p.Source, t.Display)
+		}
+		return addEntry(k, doc, entry{event: p.Event, matcher: p.Matcher, value: v})
+	}, ch, func() error {
+		ps.Parked = rest
+		return e.saveParked(ps)
+	})
+}
+
+func findEntry(k harness.Extension, doc map[string]any, name string) (entry, bool) {
+	for _, en := range entries(k, doc) {
+		if en.name == name {
+			return en, true
+		}
+	}
+	return entry{}, false
+}
+
+// removeEntry takes en out of doc, and the event, group, array or key
+// it leaves empty.
+func removeEntry(k harness.Extension, doc map[string]any, en entry) {
+	switch k.Format {
+	case "claude-hooks":
+		events, _ := doc["hooks"].(map[string]any)
+		groups, _ := events[en.event].([]any)
+		var keep []any
+		done := false
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			matcher, _ := gm["matcher"].(string)
+			hs, _ := gm["hooks"].([]any)
+			if !done && matcher == en.matcher {
+				if i := slices.IndexFunc(hs, func(h any) bool {
+					return shortHash(h) == shortHash(en.value) && sameDoc(map[string]any{"v": h}, map[string]any{"v": en.value})
+				}); i >= 0 {
+					hs = slices.Delete(slices.Clone(hs), i, i+1)
+					done = true
+					if len(hs) == 0 {
+						continue
+					}
+					gm["hooks"] = hs
+				}
+			}
+			keep = append(keep, g)
+		}
+		if len(keep) == 0 {
+			delete(events, en.event)
+		} else {
+			events[en.event] = keep
+		}
+		if len(events) == 0 {
+			delete(doc, "hooks")
+		}
+	case "json-key", "toml-key":
+		put(doc, strings.Split(k.Key, "."), nil, true)
+	case "json-array":
+		path := strings.Split(k.Key, ".")
+		v, _ := lookup(doc, path)
+		arr, _ := v.([]any)
+		i := slices.IndexFunc(arr, func(e any) bool { return e == en.value })
+		if i >= 0 {
+			arr = slices.Delete(slices.Clone(arr), i, i+1)
+		}
+		if len(arr) == 0 {
+			put(doc, path, nil, true)
+		} else {
+			put(doc, path, arr, false)
+		}
+	}
+}
+
+// addEntry puts en back into doc: a hook into the group with its
+// matcher (a new group when there is none), an array element at the
+// end, a key where it was.
+func addEntry(k harness.Extension, doc map[string]any, en entry) error {
+	switch k.Format {
+	case "claude-hooks":
+		events, ok := doc["hooks"].(map[string]any)
+		if !ok {
+			if _, there := doc["hooks"]; there {
+				return errors.New("hooks in the settings isn't an object")
+			}
+			events = map[string]any{}
+			doc["hooks"] = events
+		}
+		groups, _ := events[en.event].([]any)
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			if matcher, _ := gm["matcher"].(string); gm != nil && matcher == en.matcher {
+				hs, _ := gm["hooks"].([]any)
+				gm["hooks"] = append(hs, en.value)
+				return nil
+			}
+		}
+		g := map[string]any{"hooks": []any{en.value}}
+		if en.matcher != "" {
+			g["matcher"] = en.matcher
+		}
+		events[en.event] = append(groups, g)
+	case "json-key", "toml-key":
+		put(doc, strings.Split(k.Key, "."), en.value, false)
+	case "json-array":
+		path := strings.Split(k.Key, ".")
+		v, _ := lookup(doc, path)
+		arr, ok := v.([]any)
+		if v != nil && !ok {
+			return fmt.Errorf("%s in the settings isn't a list", k.Key)
+		}
+		put(doc, path, append(arr, en.value), false)
+	}
+	return nil
+}
+
+// editEntry changes one key of a CLI's settings file: change edits the
+// decoded document, and only the key it touches is written back (a JSON
+// file keeps its other keys in their order, a TOML file its other
+// lines). The result must read back as the old document with only that
+// change; then runs before AFK lets go of the file, and the file is put
+// back if it fails.
+func (e Env) editEntry(t ExtTarget, k harness.Extension, file string, change func(doc map[string]any) error, ch *ExtChange, then func() error) error {
+	format := docFormat(k)
+	fl, err := statefile.FileLock(filepath.Dir(e.State), file)
+	if err != nil {
+		return err
+	}
+	defer fl.Release()
+	path := realPath(file)
+	before, err := os.ReadFile(path)
+	existed := err == nil
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	want, commented, err := decode(format, before)
+	if err != nil {
+		return fmt.Errorf("%s: %w; fix it in %s first", file, err, t.Display)
+	}
+	if commented {
+		return fmt.Errorf("%s has comments, which AFK would lose by rewriting it; change it in %s", file, t.Display)
+	}
+	if err := change(want); err != nil {
+		return err
+	}
+	top := strings.Split(k.Key, ".")[:1]
+	if k.Format == "claude-hooks" {
+		top = []string{"hooks"}
+	}
+	val, has := lookup(want, top)
+	var out []byte
+	if format == "toml" {
+		out, err = setTOML(before, top[0], val, !has)
+	} else {
+		out, err = setJSON(before, top, val, !has)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	check, _, err := decode(format, out)
+	if err != nil || !sameDoc(want, check) {
+		return fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; change it in %s", file, ch.Name, t.Display)
+	}
+	backup, err := e.rewrite(t.Harness, file, format, before, existed, out, want, func([]byte) error { return then() })
+	ch.Backup = backup
+	return err
+}
+
+// moveFile moves a file, across file systems too.
+func moveFile(from, to string) error {
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	if exists(to) {
+		return fmt.Errorf("%s is already there", to)
+	}
+	if err := os.Rename(from, to); err == nil {
+		return nil
+	}
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, in); err != nil {
+		return err
+	}
+	if err := os.WriteFile(to, buf.Bytes(), fi.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}

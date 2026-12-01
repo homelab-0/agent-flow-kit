@@ -10,6 +10,7 @@ afk harness doctor|login|add|update|remove <name>   check, sign in, install
 afk harness scan [--json]          ask every installed CLI again for its plan, models and usage
 afk harness files|settings ...     each CLI's own instruction file, sub-agents and settings, in place
 afk harness adopt [--dry-run]      take on the MCP servers, skills and files your CLIs already have
+afk harness extensions [on|off]    each CLI's hooks, plugins and commands, switched in place
 afk harness update --all            update every installed CLI with something newer
 afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
@@ -82,6 +83,8 @@ Options that take a value also accept `--option=value`.
 | `--json` | machine-readable output, schema `afk-harnesses/3` |
 
 `afk harness files` and `afk harness settings` show and change each CLI's global instruction file, sub-agent definitions and declared settings where the CLI keeps them; see [a CLI's own files and settings](../guides/harness-files.md). `files --json` prints [`afk-harness-files/1`](json.md#harness-files-afk-harness-files1); `settings <cli> --json` prints that CLI's entry of it, and `settings <cli> <setting> <value> --json` the change (`harness`, `setting`, `file`, `before`, `after`, `was_set`, `unset`, `backup`).
+
+`afk harness extensions [<cli>] [--repo <dir>] [--json]` lists each installed CLI's hooks, plugins, commands, output styles, status line and extensions, user and project ones; `afk harness extensions off|on <cli> <kind> <name> [--scope user|project]` turns one off or on in place (`ext` is short for `extensions`). See [hooks, plugins and commands in each CLI](../guides/extensions.md). `--json` prints [`afk-harness-extensions/1`](json.md#harness-extensions-afk-harness-extensions1), and for `on` and `off` the change (`harness`, `kind`, `scope`, `name`, `on`, `already`, `path`, `backup`, `stored`, `ran`).
 
 `afk harness adopt [--dry-run] [--json] [-y] [--only mcp,skills,files] [--pick <skill>=<cli>]` lists the MCP servers, skills and files the installed CLIs have that AFK doesn't manage yet and takes them on after one yes; see [adopting what your CLIs already have](../guides/harness-files.md#adopting-what-your-clis-already-have). Exit status 2 for a usage error, including a run without a terminal and without `-y`.
 

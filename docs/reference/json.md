@@ -136,6 +136,17 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `checked` | what the module's paths were checked against |
 | `problems` | files AFK couldn't read |
 
+## Harness extensions (`afk-harness-extensions/1`)
+
+`afk harness extensions --json`. Each installed CLI's extensions, under `harnesses`; `repo` is the repository whose own ones are listed, and `unsupported` the installed CLIs whose module declares none.
+
+| Field | Meaning |
+|---|---|
+| `harness`, `display` | the CLI |
+| `items` | its extensions: `kind` (`hook`, `plugin`, `command`, `output-style`, `status-line`, `extension`), `format` (how the module keeps it), `scope` (`user`, `project`, or a plugin's own scope such as `local`), `name`, `on`, `switch` (`command`, `move`, or empty when AFK only lists it), `run` (what a hook or status line runs, as written), `path`, `version` (a plugin's), `off_since` (when AFK took it out) |
+| `kinds` | the module's declared kinds, as in its [manifest](harness-manifests.md#extensions) |
+| `problems` | what AFK couldn't read, such as a plugin list command that failed |
+
 ## Adopt (`afk-adopt/1`)
 
 `afk harness adopt --json`: what the CLIs have that AFK doesn't manage yet.

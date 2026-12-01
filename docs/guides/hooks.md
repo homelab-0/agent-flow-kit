@@ -2,6 +2,8 @@
 
 A hook is a command of yours that AFK runs when something happens: a run ends, a plan reaches a limit, a conversation moves to another CLI. Use one to get a desktop notification, post to a chat, log runs somewhere of your own, or start something else when a run is done.
 
+The hooks inside each CLI (Claude Code's `hooks` in its settings, Codex's `notify`) are listed and switched with [`afk harness extensions`](extensions.md).
+
 ```toml
 [[hook]]
 on = "run.end"

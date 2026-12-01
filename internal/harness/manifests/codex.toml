@@ -134,6 +134,27 @@ checked = "docs 2026-11-28"
 
 # How OpenAI says to install it, in its order (the README of
 # github.com/openai/codex).
+
+# Codex's extensions, from its documentation
+# (developers.openai.com/codex: config and custom prompts), not yet
+# checked on an install. notify is a command Codex runs when a turn
+# ends. Turning one off moves it into AFK's state; on puts it back.
+[[extensions]]
+kind = "hook"
+format = "toml-key"
+file = "$CODEX_HOME/config.toml|~/.codex/config.toml"
+key = "notify"
+note = "run when a turn ends, with the event as JSON in its last argument"
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "command"
+format = "files"
+dir = "$CODEX_HOME/prompts|~/.codex/prompts"
+ext = [".md"]
+note = "custom prompts, run as /prompts:<name>"
+checked = "docs 2026-12-01"
+
 [[install]]
 method = "script"
 os = ["linux", "darwin"]

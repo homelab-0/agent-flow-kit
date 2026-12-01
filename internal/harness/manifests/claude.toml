@@ -145,6 +145,55 @@ note = "how many days of local session transcripts it keeps"
 # (code.claude.com/docs/en/setup). The script is the one it recommends
 # and the only install that updates itself. Its apt, dnf and apk
 # repositories need root and are left to you.
+
+# Claude Code's extensions. Plugins through its own commands (claude
+# plugin list --json, enable and disable, checked on 2.1.333 --help);
+# the rest from its documentation (code.claude.com/docs/en/hooks,
+# /slash-commands, /output-styles, /statusline), not yet checked on an
+# install. Turning one of those off moves it out of Claude Code's files
+# into AFK's state, and on puts it back as it was.
+[[extensions]]
+kind = "plugin"
+format = "claude-plugins"
+list = ["claude", "plugin", "list", "--json"]
+enable = ["claude", "plugin", "enable", "{id}", "--scope", "{scope}"]
+disable = ["claude", "plugin", "disable", "{id}", "--scope", "{scope}"]
+note = "a plugin can add commands, agents, skills, hooks and MCP servers; claude plugin details <name> lists them"
+checked = "2.1.333 --help"
+
+[[extensions]]
+kind = "hook"
+format = "claude-hooks"
+file = "$CLAUDE_CONFIG_DIR/settings.json|~/.claude/settings.json"
+project_files = [".claude/settings.json", ".claude/settings.local.json"]
+note = "disableAllHooks in the settings turns every hook off at once"
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "command"
+format = "files"
+dir = "$CLAUDE_CONFIG_DIR/commands|~/.claude/commands"
+project_dir = ".claude/commands"
+ext = [".md"]
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "output-style"
+format = "files"
+dir = "$CLAUDE_CONFIG_DIR/output-styles|~/.claude/output-styles"
+project_dir = ".claude/output-styles"
+ext = [".md"]
+note = "outputStyle in the settings picks the one in use"
+checked = "docs 2026-12-01"
+
+[[extensions]]
+kind = "status-line"
+format = "json-key"
+file = "$CLAUDE_CONFIG_DIR/settings.json|~/.claude/settings.json"
+project_files = [".claude/settings.json", ".claude/settings.local.json"]
+key = "statusLine"
+checked = "docs 2026-12-01"
+
 [[install]]
 method = "script"
 os = ["linux", "darwin"]

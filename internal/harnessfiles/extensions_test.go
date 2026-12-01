@@ -1,0 +1,374 @@
+package harnessfiles
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+)
+
+// extTarget is a CLI's real module, with its home in a temporary folder.
+func extTarget(t *testing.T, cli, home string) ExtTarget {
+	t.Helper()
+	m, ok := harness.ManifestFor(cli)
+	if !ok {
+		t.Fatalf("no %s module", cli)
+	}
+	he := harness.Env{Home: home, Getenv: func(string) string { return "" }}
+	return ExtTarget{Harness: cli, Display: m.Display, Kinds: m.ExtensionsIn(he)}
+}
+
+func list(t *testing.T, e Env, tg ExtTarget, repo string, run Runner) ExtHarness {
+	t.Helper()
+	r, err := e.Extensions(context.Background(), []ExtTarget{tg}, nil, repo, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Harnesses) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	return r.Harnesses[0]
+}
+
+func find(t *testing.T, h ExtHarness, kind, name, scope string) Ext {
+	t.Helper()
+	x, err := FindExt(h, kind, name, scope)
+	if err != nil {
+		t.Fatalf("%v in %+v", err, h.Items)
+	}
+	return x
+}
+
+const claudeSettings = `{
+  "model": "opus",
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [
+        {"type": "command", "command": "~/bin/guard.sh"},
+        {"type": "command", "command": "~/bin/log.sh", "timeout": 5}
+      ]}
+    ],
+    "Stop": [{"hooks": [{"type": "command", "command": "notify-send done"}]}]
+  },
+  "statusLine": {"type": "command", "command": "~/.claude/status.sh"},
+  "zeta": 1
+}
+`
+
+func TestClaudeHooksOffAndOnAgain(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	write(t, settings, claudeSettings)
+	tg := extTarget(t, "claude", home)
+	h := list(t, e, tg, "", nil)
+	var hooks []Ext
+	for _, x := range h.Items {
+		if x.Kind == "hook" {
+			hooks = append(hooks, x)
+		}
+	}
+	if len(hooks) != 3 {
+		t.Fatalf("%+v", h.Items)
+	}
+	var guard Ext
+	for _, x := range hooks {
+		if x.Run == "~/bin/guard.sh" {
+			guard = x
+		}
+		if !x.On || x.Switch != SwitchMove || x.Scope != ScopeUser || x.Path != settings {
+			t.Errorf("%+v", x)
+		}
+	}
+	if !strings.HasPrefix(guard.Name, "PreToolUse[Bash]#") {
+		t.Fatalf("guard: %+v", guard)
+	}
+
+	ch, err := e.SwitchExt(context.Background(), tg, guard, false, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Backup == "" {
+		t.Error("no backup")
+	}
+	after := read(t, settings)
+	if strings.Contains(after, "guard.sh") || !strings.Contains(after, "log.sh") || !strings.Contains(after, "notify-send") {
+		t.Fatalf("after off:\n%s", after)
+	}
+	// The other keys stay, in their order.
+	if strings.Index(after, `"model"`) > strings.Index(after, `"hooks"`) || strings.Index(after, `"statusLine"`) > strings.Index(after, `"zeta"`) {
+		t.Errorf("order changed:\n%s", after)
+	}
+	h = list(t, e, tg, "", nil)
+	off := find(t, h, "hook", guard.Name, "")
+	if off.On || off.Off == "" || off.Run != "~/bin/guard.sh" {
+		t.Errorf("listed off: %+v", off)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, off, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(read(t, settings)), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	json.Unmarshal([]byte(claudeSettings), &want)
+	// Back in its group, after the hook that stayed.
+	pre := doc["hooks"].(map[string]any)["PreToolUse"].([]any)
+	if len(pre) != 1 || len(pre[0].(map[string]any)["hooks"].([]any)) != 2 {
+		t.Errorf("not back in its group: %v", pre)
+	}
+	h = list(t, e, tg, "", nil)
+	if x := find(t, h, "hook", guard.Name, ""); !x.On {
+		t.Errorf("still off: %+v", x)
+	}
+}
+
+func TestTheLastHookOffTakesTheHooksKeyOut(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	write(t, settings, `{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]}, "model": "opus"}`)
+	tg := extTarget(t, "claude", home)
+	x := list(t, e, tg, "", nil).Items[0]
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(t, settings); strings.Contains(s, "hooks") || !strings.Contains(s, "opus") {
+		t.Errorf("%s", s)
+	}
+	x = list(t, e, tg, "", nil).Items[0]
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(t, settings); !strings.Contains(s, `"Stop"`) {
+		t.Errorf("%s", s)
+	}
+}
+
+func TestStatusLineAndCommandFiles(t *testing.T) {
+	home := t.TempDir()
+	repo := t.TempDir()
+	e := testEnv(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	write(t, settings, claudeSettings)
+	write(t, filepath.Join(home, ".claude", "commands", "review.md"), "Review it.")
+	write(t, filepath.Join(home, ".claude", "commands", "git", "pr.md"), "Open a PR.")
+	write(t, filepath.Join(home, ".claude", "commands", "notes.txt"), "not a command")
+	write(t, filepath.Join(repo, ".claude", "commands", "review.md"), "The project's own.")
+	write(t, filepath.Join(home, ".claude", "output-styles", "terse.md"), "Be terse.")
+	tg := extTarget(t, "claude", home)
+	h := list(t, e, tg, repo, nil)
+	sl := find(t, h, "status-line", "statusLine", "")
+	if sl.Run != "~/.claude/status.sh" {
+		t.Errorf("%+v", sl)
+	}
+	find(t, h, "command", "git/pr", "")
+	find(t, h, "output-style", "terse", "")
+	if _, err := FindExt(h, "command", "notes", ""); err == nil {
+		t.Error("a .txt file was taken for a command")
+	}
+	if _, err := FindExt(h, "command", "review", ""); err == nil || !strings.Contains(err.Error(), "--scope") {
+		t.Errorf("both scopes: %v", err)
+	}
+	proj := find(t, h, "command", "review", ScopeProject)
+
+	// Off moves the file into AFK's state, on puts it back.
+	if _, err := e.SwitchExt(context.Background(), tg, proj, false, nil, repo); err != nil {
+		t.Fatal(err)
+	}
+	if exists(proj.Path) {
+		t.Error("still there")
+	}
+	h = list(t, e, tg, repo, nil)
+	off := find(t, h, "command", "review", ScopeProject)
+	if off.On {
+		t.Errorf("%+v", off)
+	}
+	// Another repository doesn't see it.
+	if _, err := FindExt(list(t, e, tg, t.TempDir(), nil), "command", "review", ScopeProject); err == nil {
+		t.Error("a parked project command showed in another repository")
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, off, true, nil, repo); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, proj.Path) != "The project's own." {
+		t.Error("not put back as it was")
+	}
+
+	if _, err := e.SwitchExt(context.Background(), tg, sl, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read(t, settings), "statusLine") {
+		t.Error("status line still there")
+	}
+	// Set again in Claude Code meanwhile: on refuses rather than overwrite.
+	write(t, settings, `{"statusLine": {"type": "command", "command": "other"}}`)
+	h = list(t, e, tg, "", nil)
+	var parked Ext
+	for _, x := range h.Items {
+		if x.Kind == "status-line" && !x.On {
+			parked = x
+		}
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, parked, true, nil, ""); err == nil || !strings.Contains(err.Error(), "again") {
+		t.Errorf("%v", err)
+	}
+	if !strings.Contains(read(t, settings), "other") {
+		t.Error("overwritten")
+	}
+}
+
+func TestCommentedSettingsAreLeftAlone(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".config", "opencode", "opencode.json")
+	body := "{\n  // mine\n  \"plugin\": [\"a-plugin\", \"b-plugin\"]\n}\n"
+	write(t, cfg, body)
+	tg := extTarget(t, "opencode", home)
+	h := list(t, e, tg, "", nil)
+	x := find(t, h, "plugin", "a-plugin", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err == nil || !strings.Contains(err.Error(), "comments") {
+		t.Errorf("%v", err)
+	}
+	if read(t, cfg) != body {
+		t.Error("changed")
+	}
+}
+
+func TestOpenCodePluginArray(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".config", "opencode", "opencode.json")
+	write(t, cfg, `{"model": "x/y", "plugin": ["a-plugin", "b-plugin"]}`)
+	write(t, filepath.Join(home, ".config", "opencode", "plugin", "local.ts"), "export default {}")
+	tg := extTarget(t, "opencode", home)
+	h := list(t, e, tg, "", nil)
+	find(t, h, "plugin", "local", "")
+	a := find(t, h, "plugin", "a-plugin", "")
+	if _, err := e.SwitchExt(context.Background(), tg, a, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(t, cfg); strings.Contains(s, "a-plugin") || !strings.Contains(s, "b-plugin") {
+		t.Fatal(s)
+	}
+	a = find(t, list(t, e, tg, "", nil), "plugin", "a-plugin", "")
+	if _, err := e.SwitchExt(context.Background(), tg, a, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct{ Plugin []string }
+	json.Unmarshal([]byte(read(t, cfg)), &doc)
+	if !slices.Equal(doc.Plugin, []string{"b-plugin", "a-plugin"}) {
+		t.Errorf("%v", doc.Plugin)
+	}
+}
+
+func TestCodexNotify(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	cfg := filepath.Join(home, ".codex", "config.toml")
+	body := "# mine\nmodel = \"gpt-5.5\"\nnotify = [\"python3\", \"/home/me/notify.py\"]\n\n[mcp_servers.x]\ncommand = \"x\"\n"
+	write(t, cfg, body)
+	tg := extTarget(t, "codex", home)
+	x := find(t, list(t, e, tg, "", nil), "hook", "notify", "")
+	if x.Run != "python3 /home/me/notify.py" {
+		t.Errorf("%+v", x)
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(t, cfg); strings.Contains(s, "notify") || !strings.Contains(s, "# mine") || !strings.Contains(s, "[mcp_servers.x]") {
+		t.Fatal(s)
+	}
+	x = find(t, list(t, e, tg, "", nil), "hook", "notify", "")
+	if _, err := e.SwitchExt(context.Background(), tg, x, true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(t, cfg); !strings.Contains(s, `notify = ["python3", "/home/me/notify.py"]`) {
+		t.Fatal(s)
+	}
+}
+
+func TestClaudePluginsUseItsOwnCommands(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	tg := extTarget(t, "claude", home)
+	var ran [][]string
+	run := func(_ context.Context, dir string, argv []string) ([]byte, error) {
+		ran = append(ran, argv)
+		if argv[1] == "plugin" && argv[2] == "list" {
+			return []byte(`[{"id":"tidy@market","version":"1.2.0","scope":"user","enabled":true},{"id":"old@market","version":"unknown","scope":"project","enabled":false}]`), nil
+		}
+		return nil, nil
+	}
+	h := list(t, e, tg, "", run)
+	tidy := find(t, h, "plugin", "tidy@market", "")
+	if !tidy.On || tidy.Version != "1.2.0" || tidy.Switch != SwitchCommand {
+		t.Errorf("%+v", tidy)
+	}
+	if old := find(t, h, "plugin", "old@market", ""); old.On || old.Version != "" || old.Scope != "project" {
+		t.Errorf("%+v", old)
+	}
+	ch, err := e.SwitchExt(context.Background(), tg, tidy, false, run, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ch.Ran != "claude plugin disable tidy@market --scope user" {
+		t.Errorf("%q", ch.Ran)
+	}
+	// Nothing in AFK's state: the CLI keeps the switch.
+	if _, err := os.Stat(e.parkedFile()); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a plugin was parked")
+	}
+	// A list that fails is a problem shown, not an error.
+	bad := func(context.Context, string, []string) ([]byte, error) { return nil, errors.New("not signed in") }
+	if h := list(t, e, tg, "", bad); len(h.Problems) != 1 || !strings.Contains(h.Problems[0], "not signed in") {
+		t.Errorf("%+v", h.Problems)
+	}
+}
+
+func TestGeminiExtensionsAreListedOnly(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	write(t, filepath.Join(home, ".gemini", "extensions", "tools", "gemini-extension.json"), `{"name":"tools"}`)
+	os.MkdirAll(filepath.Join(home, ".gemini", "extensions", "empty"), 0o755)
+	tg := extTarget(t, "gemini", home)
+	h := list(t, e, tg, "", nil)
+	x := find(t, h, "extension", "tools", "")
+	if x.Switch != "" {
+		t.Errorf("%+v", x)
+	}
+	if _, err := FindExt(h, "extension", "empty", ""); err == nil {
+		t.Error("a folder without the marker was listed")
+	}
+	if _, err := e.SwitchExt(context.Background(), tg, x, false, nil, ""); err == nil || !strings.Contains(err.Error(), "gemini extensions") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestSwitchingToWhereItIsChangesNothing(t *testing.T) {
+	home := t.TempDir()
+	e := testEnv(t)
+	write(t, filepath.Join(home, ".claude", "commands", "a.md"), "a")
+	tg := extTarget(t, "claude", home)
+	x := find(t, list(t, e, tg, "", nil), "command", "a", "")
+	ch, err := e.SwitchExt(context.Background(), tg, x, true, nil, "")
+	if err != nil || !ch.Already {
+		t.Errorf("%+v %v", ch, err)
+	}
+}
+
+func TestExtensionManifestsValidate(t *testing.T) {
+	for _, cli := range []string{"claude", "codex", "opencode", "gemini"} {
+		m, _ := harness.ManifestFor(cli)
+		if len(m.Extensions) == 0 {
+			t.Errorf("%s declares no extensions", cli)
+		}
+	}
+}

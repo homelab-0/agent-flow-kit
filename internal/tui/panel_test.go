@@ -180,7 +180,13 @@ func (p *fakePanel) HarnessFiles(_ context.Context, name string) (*FilesView, er
 			{Name: "updates", Value: "stable", Kind: "enum", Set: true, Values: []string{"stable", "latest"}},
 			{Name: "permissions", Kind: "enum", Values: []string{"default", "bypassPermissions"}, Loosens: []string{"bypassPermissions"}},
 		},
-		Other: []string{"env", "hooks"}}, nil
+		Extensions: []ExtRow{
+			{Kind: "hook", Name: "Stop#a1b2c3", Scope: "user", On: true, Switch: "move", Run: "notify-send done", Path: "~/.claude/settings.json"},
+			{Kind: "plugin", Name: "tidy@market", Scope: "project", On: false, Switch: "command", Version: "1.2.0"},
+			{Kind: "extension", Name: "tools", Scope: "user", On: true, Path: "~/.gemini/extensions/tools"},
+		},
+		ExtNotes: []string{"hook: disableAllHooks in the settings turns every hook off at once"},
+		Other:    []string{"env", "hooks"}}, nil
 }
 
 func (p *fakePanel) HarnessFilesDo(_ context.Context, op string, args ...string) (string, error) {

@@ -335,21 +335,39 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	if err != nil || !sameDoc(want, got) {
 		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
 	}
-	if existed {
-		dir := e.newBackup()
-		bp := filepath.Join(dir, t.Harness, filepath.Base(path))
-		if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
-			return nil, err
-		}
-		if err := os.WriteFile(bp, before, 0o600); err != nil {
-			return nil, err
-		}
-		ch.Backup = dir
-	}
-	if err := statefile.WriteFile(path, out); err != nil {
+	backup, err := e.rewrite(t.Harness, file, t.Files.SettingsFormat, before, existed, out, want, func(after []byte) error {
+		st.Managed[file] = managed{Hash: fileHash(t, file, after), At: e.now().UTC().Format(time.RFC3339)}
+		return e.save(st)
+	})
+	ch.Backup = backup
+	if err != nil {
 		return nil, err
 	}
-	putBack := func(cause error) (*Change, error) {
+	return ch, nil
+}
+
+// rewrite puts out in place of a settings file that held before (or
+// nothing, when !existed), and checks that it reads back as want. The
+// old file is backed up first, and put back when the read back or then
+// fails. It returns the backup folder ("" for a new file).
+func (e Env) rewrite(harnessName, file, format string, before []byte, existed bool, out []byte, want map[string]any, then func(after []byte) error) (string, error) {
+	path := realPath(file)
+	backup := ""
+	if existed {
+		dir := e.newBackup()
+		bp := filepath.Join(dir, harnessName, filepath.Base(path))
+		if err := os.MkdirAll(filepath.Dir(bp), 0o700); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(bp, before, 0o600); err != nil {
+			return "", err
+		}
+		backup = dir
+	}
+	if err := statefile.WriteFile(path, out); err != nil {
+		return backup, err
+	}
+	putBack := func(cause error) (string, error) {
 		var err error
 		if existed {
 			err = statefile.WriteFile(path, before)
@@ -357,23 +375,24 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 			err = os.Remove(path)
 		}
 		if err != nil {
-			cause = fmt.Errorf("%w; putting %s back also failed: %v (the backup is in %s)", cause, file, err, ch.Backup)
+			cause = fmt.Errorf("%w; putting %s back also failed: %v (the backup is in %s)", cause, file, err, backup)
 		}
-		return nil, cause
+		return backup, cause
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		return putBack(err)
 	}
-	if back, _, err := decode(t.Files.SettingsFormat, after); err != nil || !sameDoc(want, back) {
+	if back, _, err := decode(format, after); err != nil || !sameDoc(want, back) {
 		return putBack(fmt.Errorf("%s didn't read back as written", file))
 	}
-	st.Managed[file] = managed{Hash: fileHash(t, file, after), At: e.now().UTC().Format(time.RFC3339)}
-	if err := e.save(st); err != nil {
-		return putBack(err)
+	if then != nil {
+		if err := then(after); err != nil {
+			return putBack(err)
+		}
 	}
 	e.pruneBackups(20)
-	return ch, nil
+	return backup, nil
 }
 
 // put sets or removes a dotted path in plain maps, making the maps on
@@ -698,6 +717,18 @@ func tomlValue(v any) (string, error) {
 		return strconv.FormatBool(x), nil
 	case int:
 		return strconv.Itoa(x), nil
+	case int64:
+		return strconv.FormatInt(x, 10), nil
+	case []any:
+		parts := make([]string, 0, len(x))
+		for _, e := range x {
+			p, err := tomlValue(e)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, p)
+		}
+		return "[" + strings.Join(parts, ", ") + "]", nil
 	}
 	return "", fmt.Errorf("AFK can't write a %T into TOML", v)
 }

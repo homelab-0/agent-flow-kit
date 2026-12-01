@@ -109,6 +109,23 @@ Each `[[files.setting]]` declares one setting AFK can change:
 
 An override's paths replace the built-in ones when it sets them, and its `[[files.setting]]` list replaces the whole built-in list.
 
+### Extensions
+
+Each `[[extensions]]` declares one kind of thing the CLI loads besides MCP servers and skills, for [`afk harness extensions`](../guides/extensions.md). User paths take the `[files]` rules, except that `dir` reads every `|` alternative that exists (OpenCode reads `commands/` and `command/` both). Project paths are inside the repository.
+
+| Field | Meaning |
+|---|---|
+| `kind` | `hook`, `plugin`, `command`, `output-style`, `status-line` or `extension` |
+| `format` | `files` (a folder of files, subfolders too), `folders` (a folder of folders that each hold `marker`; listed only), `claude-hooks` (the `hooks` object of a Claude Code settings file), `json-key` and `toml-key` (one key; TOML top-level only), `json-array` (each string of the array at `key`), `claude-plugins` (the JSON that `list` prints) |
+| `dir`, `project_dir`, `ext` | a `files` or `folders` kind's folders, and the file endings that count (`[".md"]`) |
+| `marker` | the file that makes a folder an extension (`gemini-extension.json`) |
+| `file`, `project_files`, `key` | a key kind's user file, the repository's files (each read), and the dotted key |
+| `list`, `enable`, `disable` | the CLI's own commands for the kind; `{id}` and `{scope}` are filled in. With `enable` and `disable` AFK runs them instead of writing the CLI's files |
+| `note` | shown beside the kind |
+| `checked` | what this was checked against |
+
+An override's `[[extensions]]` list replaces the whole built-in list.
+
 ### Skills
 
 | Field | Meaning |

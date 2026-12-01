@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1987,7 +1988,34 @@ func (s panelSource) HarnessFiles(ctx context.Context, name string) (*tui.FilesV
 	if err != nil {
 		return nil, err
 	}
-	return filesView(r.Harnesses[0]), nil
+	v := filesView(r.Harnesses[0])
+	addExtensions(ctx, v, hostExtensions(), name)
+	return v, nil
+}
+
+// addExtensions puts a CLI's extensions (those of the folder AFK was
+// started in too) under its files.
+func addExtensions(ctx context.Context, v *tui.FilesView, d extDeps, name string) {
+	t, ok := findExtTarget(d.targets, name)
+	if !ok {
+		return
+	}
+	repo, _ := d.repoFor("")
+	r, err := d.env.Extensions(ctx, []harnessfiles.ExtTarget{t}, nil, repo, d.run)
+	if err != nil {
+		v.Problems = append(v.Problems, err.Error())
+		return
+	}
+	h := r.Harnesses[0]
+	for _, x := range h.Items {
+		v.Extensions = append(v.Extensions, tui.ExtRow{Kind: x.Kind, Name: x.Name, Scope: x.Scope, On: x.On, Switch: x.Switch, Run: x.Run, Path: x.Path, Version: x.Version})
+	}
+	for _, k := range h.Kinds {
+		if k.Note != "" && !slices.Contains(v.ExtNotes, k.Kind+": "+k.Note) {
+			v.ExtNotes = append(v.ExtNotes, k.Kind+": "+k.Note)
+		}
+	}
+	v.Problems = append(v.Problems, h.Problems...)
 }
 
 func filesView(h harnessfiles.Harness) *tui.FilesView {
@@ -2067,6 +2095,17 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 			return "", err
 		}
 		return "AFK no longer notes " + p + ".", nil
+	case "ext-on", "ext-off":
+		// <cli> <kind> <scope> <name>
+		if len(args) != 4 {
+			return "", fmt.Errorf("%s takes a kind, a scope and a name", op)
+		}
+		var out, errb strings.Builder
+		state := strings.TrimPrefix(op, "ext-")
+		if runHarnessExtensions(hostExtensions(), []string{state, args[0], args[1], args[3], "--scope", args[2]}, &out, &errb) != 0 {
+			return "", errors.New(strings.TrimPrefix(strings.TrimSpace(errb.String()), "afk harness extensions: "))
+		}
+		return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", " "), nil
 	}
 	return "", fmt.Errorf("unknown files action %q", op)
 }
