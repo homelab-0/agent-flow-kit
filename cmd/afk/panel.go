@@ -2006,6 +2006,14 @@ func (s panelSource) MCPDo(ctx context.Context, op string, args ...string) (stri
 		op = rest
 	}
 	switch op {
+	case "remove":
+		if len(args) != 1 {
+			return "", errors.New("mcp remove needs a server")
+		}
+		if err := removeMCPServer(d, args[0]); err != nil {
+			return "", err
+		}
+		return "Removed " + args[0] + " from mcp.toml. s takes AFK's copies out of your CLIs.", nil
 	case "import":
 		done, err := d.env.Import(d.targets, args)
 		if len(done) > 0 {

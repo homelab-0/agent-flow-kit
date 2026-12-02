@@ -58,6 +58,7 @@ afk mcp [status] [--json]             each server in each CLI; changes nothing
 afk mcp sync [--dry-run] [--json]     write new and changed servers into the CLIs
 afk mcp test <server> [--json]        connect and list its tools (tools/list)
 afk mcp add <server> <where...>       add a server to mcp.toml (see below)
+afk mcp remove <server>               take a server out of mcp.toml; the next sync takes AFK's copies out of your CLIs
 afk mcp import [--all|<server>...]    list servers you added to a CLI yourself, or add them to mcp.toml
 afk mcp keep <server> <cli>           leave a CLI's edited entry as its own
 afk mcp restore <server> <cli>        write AFK's entry back over a CLI's edit
@@ -158,6 +159,6 @@ A box under the list shows the selected server: its URL or command, the variable
 
 The line is checked against the whole of `mcp.toml` before anything is written. A token itself, a password or query string in the address, a name already in use or a gateway you don't have is refused and the file is left alone. Then `s` adds the server to your CLIs and `t` tests it.
 
-`↑` `↓` pick a server and `←` `→` a CLI. `space` turns it on or off for that CLI, `s` syncs, `t` tests the server, `↵` connects and lists its tools with their descriptions (`↑` `↓` scroll, `esc` goes back; it counts as a test), and `e` opens `mcp.toml` in your editor. When an entry has drifted, a box names it: `k` keeps the CLI's entry and `c` restores AFK's.
+`↑` `↓` pick a server and `←` `→` a CLI. `space` turns it on or off for that CLI, `s` syncs, `t` tests the server, `↵` connects and lists its tools with their descriptions (`↑` `↓` scroll, `esc` goes back; it counts as a test), `x` twice takes the server out of `mcp.toml` (the same as `afk mcp remove`; any other key in between cancels it), and `e` opens `mcp.toml` in your editor. After a removal the CLIs show `-`, and `s` takes AFK's copies out of them; an entry of your own in a CLI stays. When an entry has drifted, a box names it: `k` keeps the CLI's entry and `c` restores AFK's.
 
 The repository's `.mcp.json` servers are listed below the others, marked `project`. A server waiting for an answer shows `◆`, and `space` asks: `p` for this project, `g` for every project, `esc` for later.

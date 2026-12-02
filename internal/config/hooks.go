@@ -197,20 +197,42 @@ func RemoveHook(paths Paths, n int) (bool, error) {
 			return doc, nil
 		}
 		removed = true
-		b := blocks[n-1]
-		before, after := doc[:b.from], doc[b.lastEnd:]
-		for (bytes.HasPrefix(after, []byte("\n")) || bytes.HasPrefix(after, []byte("\r\n"))) && (len(before) == 0 || bytes.HasSuffix(before, []byte("\n\n")) || bytes.HasSuffix(before, []byte("\n\r\n"))) {
-			after = after[bytes.IndexByte(after, '\n')+1:]
-		}
-		if len(after) == 0 {
-			before = bytes.TrimRight(before, "\r\n")
-			if len(before) > 0 {
-				before = append(before, '\n')
-			}
-		}
-		return append(append([]byte(nil), before...), after...), nil
+		return cutBlock(doc, blocks[n-1]), nil
 	})
 	return removed && err == nil, err
+}
+
+// cutBlock takes an array table's block, with the comment lines right
+// above it, out of doc, leaving one blank line between what was around it.
+func cutBlock(doc []byte, b ruleBlock) []byte {
+	before, after := doc[:b.from], doc[b.lastEnd:]
+	for (bytes.HasPrefix(after, []byte("\n")) || bytes.HasPrefix(after, []byte("\r\n"))) && (len(before) == 0 || bytes.HasSuffix(before, []byte("\n\n")) || bytes.HasSuffix(before, []byte("\n\r\n"))) {
+		after = after[bytes.IndexByte(after, '\n')+1:]
+	}
+	if len(after) == 0 {
+		before = bytes.TrimRight(before, "\r\n")
+		if len(before) > 0 {
+			before = append(before, '\n')
+		}
+	}
+	return append(append([]byte(nil), before...), after...)
+}
+
+// RemoveNamedBlock takes the [[path]] block whose name is name out of a
+// TOML document (mcp.toml's [[server]]), with the comment lines right
+// above it. The rest of the document is kept byte for byte. It reports
+// whether there was one.
+func RemoveNamedBlock(doc []byte, path, name string) ([]byte, bool, error) {
+	blocks, err := arrayBlocks(doc, path)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, b := range blocks {
+		if b.name == name {
+			return cutBlock(doc, b), true, nil
+		}
+	}
+	return doc, false, nil
 }
 
 // SetHook changes the n-th hook (from 1): field is on (an event) or run

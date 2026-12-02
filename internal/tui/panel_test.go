@@ -1350,3 +1350,32 @@ func TestColumnsKeepAGap(t *testing.T) {
 		t.Errorf("field = %q", got)
 	}
 }
+
+// x twice on a server takes it out of mcp.toml; one x only asks, and any
+// other key in between cancels it.
+func TestMCPTabRemove(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabMCP, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	p.Update(p.Init()())
+	press := func(r rune) {
+		if cmd := p.Update(tea.KeyPressMsg{Code: r, Text: string(r)}); cmd != nil {
+			if msg := cmd(); msg != nil {
+				p.Update(msg)
+			}
+		}
+	}
+	press('x')
+	if len(src.ran) != 0 || !strings.Contains(p.notice, "press x again") {
+		t.Fatalf("one x: ran %v, notice %q", src.ran, p.notice)
+	}
+	press('r')
+	press('x')
+	if len(src.ran) != 0 {
+		t.Fatalf("x after another key removed: %v", src.ran)
+	}
+	press('x')
+	if len(src.ran) != 1 || strings.Join(src.ran[0], " ") != "mcp remove openconnector" {
+		t.Errorf("ran %v", src.ran)
+	}
+}

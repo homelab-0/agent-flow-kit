@@ -143,6 +143,8 @@ type mcpDoneMsg struct {
 
 func (p *Panel) mcpKey(k string) tea.Cmd {
 	v := p.data.mcp
+	armed := p.mcpArmed
+	p.mcpArmed = ""
 	if name := p.askScope; name != "" {
 		p.askScope = ""
 		switch k {
@@ -220,6 +222,18 @@ func (p *Panel) mcpKey(k string) tea.Cmd {
 			return nil
 		}
 		return p.mcpListTools(mcpOp(r.Project, r.Name))
+	case "x":
+		switch {
+		case r.Project:
+			p.notice = r.Name + " is the repository's, in .mcp.json; take it out there"
+		case !r.Listed:
+			p.notice = r.Name + " is no longer in mcp.toml; s removes AFK's old entries"
+		case armed == r.Name:
+			return p.mcpDo("remove", r.Name)
+		default:
+			p.mcpArmed = r.Name
+			p.notice = "press x again to remove " + r.Name + " from mcp.toml (the next s takes AFK's copies out of your CLIs)"
+		}
 	case "k", "c":
 		d, ok := p.mcpDrift()
 		if !ok {
@@ -237,7 +251,7 @@ func (p *Panel) mcpKey(k string) tea.Cmd {
 func (p *Panel) mcpLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.mcp
-	hint := line{sg(t.Key, "space"), sg(t.Dim, " on/off  "), sg(t.Key, "s"), sg(t.Dim, " sync  "), sg(t.Key, "t"), sg(t.Dim, " test  "), sg(t.Key, "↵"), sg(t.Dim, " tools  "), sg(t.Key, "a"), sg(t.Dim, " add  ")}
+	hint := line{sg(t.Key, "space"), sg(t.Dim, " on/off  "), sg(t.Key, "s"), sg(t.Dim, " sync  "), sg(t.Key, "t"), sg(t.Dim, " test  "), sg(t.Key, "↵"), sg(t.Dim, " tools  "), sg(t.Key, "a"), sg(t.Dim, " add  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
 	if importable(v) > 0 {
 		hint = append(hint, sg(t.Key, "i"), sg(t.Dim, " import  "))
 	}

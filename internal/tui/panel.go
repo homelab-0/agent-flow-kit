@@ -349,6 +349,7 @@ type Panel struct {
 	skillCol int
 	mcpCol   int
 	askScope string    // the project skill or server whose scope is being asked
+	mcpArmed string    // the server a first x on the MCP tab asked to remove
 	data     panelData // what the tabs show: raw, narrowed by the filter
 	raw      panelData // what was loaded
 	filter   map[Tab]string
@@ -691,6 +692,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	armed := p.cfgRemove
 	p.cfgRemove = ""
+	if k != "x" {
+		p.mcpArmed = "" // any other key between two x's cancels
+	}
 	if p.filterKey(k) {
 		return nil
 	}

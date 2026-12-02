@@ -177,7 +177,7 @@ afk harness adopt                       take on the MCP servers, skills and file
 afk harness extensions [on|off]         each CLI's hooks, plugins and commands, switched in place
 afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff]           one copy of every skill, in every CLI
-afk mcp [status|sync|test|add]          one list of MCP servers, in every CLI
+afk mcp [status|sync|test|add|remove]   one list of MCP servers, in every CLI
 afk mcp serve                           AFK as an MCP server: your other plans, from inside a CLI
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
