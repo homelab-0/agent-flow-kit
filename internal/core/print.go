@@ -453,6 +453,8 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		// The error names the variable, never its value.
 		return oneshot.Output{Exit: 126, Stderr: []byte("afk: not starting: " + err.Error())}, false
 	}
+	// The keys AFK hands the CLI never come back out in what it prints.
+	red := launch.RedactorFor(env, plan.EnvRef, plan.EnvFrom)
 	launch.PrepareDirs(plan.EnvSet)
 	modeNote, configNote, instrNote := plan.ModeNote, plan.ConfigNote, plan.InstructionsNote
 	if note != nil {
@@ -501,6 +503,18 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	}
+	// Each line is passed on with the keys hidden, a key that streamed
+	// text splits across lines included (launch.LineRedactor).
+	lred := red.Lines()
+	rawLine := line
+	if line != nil && lred != nil {
+		raw := line
+		line = func(b []byte) {
+			for _, l := range lred.Line(b) {
+				raw(l)
+			}
+		}
+	}
 	if req.hooks != nil {
 		e := RouteEvent("run.start", r)
 		e.Text = routeText(r) + " started"
@@ -524,10 +538,16 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	} else {
 		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
 	}
+	if rawLine != nil {
+		for _, l := range lred.Flush() {
+			rawLine(l)
+		}
+	}
+	stdout, stderr = red.Stream(stdout), red.Tail(stderr)
 	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: modeNote, ConfigNote: configNote, InstructionsNote: instrNote}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
-			out.Answer = b
+			out.Answer = red.Tail(b)
 		}
 	}
 	return out, started

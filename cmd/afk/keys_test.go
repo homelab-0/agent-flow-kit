@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 )
 
 func TestKeysCommand(t *testing.T) {
@@ -101,5 +104,68 @@ func TestServeBanner(t *testing.T) {
 	wide := strings.Join(serveBanner("0.0.0.0:8484", store, true), "\n")
 	if !strings.Contains(wide, "plain HTTP") || !strings.Contains(wide, "may answer calls") {
 		t.Errorf("wide banner:\n%s", wide)
+	}
+}
+
+// --keep keeps a copy of the secret in AFK's secret store: show --reveal
+// prints it, rotate updates it, set --no-keep and rm delete it.
+func TestKeysKeep(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("AFK_STATE_DIR", filepath.Join(home, "state"))
+	t.Setenv("AFK_KEYS_FILE", filepath.Join(home, "keys.json"))
+	mem := &secrets.Memory{}
+	t.Cleanup(secrets.UseForTest(mem))
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := keysCmd(args, &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	if code, _, errs := run("add", "plain"); code != 0 || !strings.Contains(errs, "only time") {
+		t.Fatalf("plain: %d %q", code, errs)
+	}
+	if code, _, errs := run("show", "plain", "--reveal"); code == 0 || !strings.Contains(errs, "kept no copy") {
+		t.Errorf("show of a key not kept: %d %q", code, errs)
+	}
+	code, out, errs := run("add", "gw", "--keep")
+	token := strings.TrimSpace(out)
+	if code != 0 || !strings.Contains(errs, "afk keys show gw --reveal") {
+		t.Fatalf("add --keep: %d %q", code, errs)
+	}
+	if _, out, _ := run("show", "gw", "--reveal"); strings.TrimSpace(out) != token {
+		t.Fatalf("show --reveal %q, want the new key", out)
+	}
+	if _, out, _ := run(); !strings.Contains(out, "· kept") || strings.Count(out, "· kept") != 1 {
+		t.Errorf("list: %q", out)
+	}
+	_, out, _ = run("rotate", "gw")
+	rotated := strings.TrimSpace(out)
+	if _, out, _ := run("show", "gw", "--reveal"); strings.TrimSpace(out) != rotated || rotated == token {
+		t.Fatalf("after rotate %q, want %q", out, rotated)
+	}
+	if code, _, _ := run("set", "gw", "--no-keep"); code != 0 {
+		t.Fatal("set --no-keep")
+	}
+	if v, _ := mem.Get(context.Background(), "serve.gw"); v != "" {
+		t.Error("--no-keep left the copy")
+	}
+	_, _, _ = run("rotate", "gw", "--keep")
+	if code, _, _ := run("rm", "gw"); code != 0 {
+		t.Fatal("rm")
+	}
+	if v, _ := mem.Get(context.Background(), "serve.gw"); v != "" {
+		t.Error("rm left the copy")
+	}
+	if code, _, errs := run("rotate", "plain", "--no-keep"); code != 2 || !strings.Contains(errs, "goes with set") {
+		t.Errorf("--no-keep on rotate: %d %q", code, errs)
+	}
+	if code, _, errs := run("set", "plain", "--no-keep"); code != 0 || !strings.Contains(errs, "kept no copy") {
+		t.Errorf("--no-keep with nothing kept: %d %q", code, errs)
+	}
+	if code, _, errs := run("revoke", "plain", "--keep"); code != 2 || !strings.Contains(errs, "add or rotate") {
+		t.Errorf("--keep on revoke: %d %q", code, errs)
 	}
 }

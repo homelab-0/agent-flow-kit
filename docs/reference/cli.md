@@ -194,11 +194,12 @@ A prompt that starts with "secret" needs `--` only when the next word is one of 
 | `afk keys add <name>` | makes a router key (the caller asks for `afk/auto` or `afk/<task>`) and prints it once |
 | `afk keys add <name> --harness <cli>` | makes a key for that one CLI (the caller asks for `<cli>/<model>`), after a note about the vendor's terms |
 | `afk keys set <name> ...` | changes limits, models or folder |
-| `afk keys rotate <name>` | gives it a new secret; the old one stops at once, and a revoked key works again |
+| `afk keys show <name> [--reveal]` | one key; `--reveal` prints the copy kept with `--keep` |
+| `afk keys rotate <name> [--keep]` | gives it a new secret; the old one stops at once, and a revoked key works again. A kept copy is updated |
 | `afk keys revoke <name>` | stops it working and keeps its record |
 | `afk keys rm <name>` | deletes it |
 
-Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0 turns a limit off), `--no-limits`, `--models a,b` (a harness key only), `--dir <folder>` with `--mode read-only|edits|auto|yolo` to let the key's calls work in one folder, and `--no-dir` (`set` only) to go back to answers only. `add --json` prints the key's record with the key itself in `key`; otherwise the key alone goes to stdout and everything else to stderr, so `AFK_KEY=$(afk keys add ci)` works.
+Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0 turns a limit off), `--no-limits`, `--models a,b` (a harness key only), `--dir <folder>` with `--mode read-only|edits|auto|yolo` to let the key's calls work in one folder, and `--no-dir` (`set` only) to go back to answers only. `add --keep` also keeps a copy of the secret in AFK's [secret store](../guides/secrets.md) as `serve.<name>`; `set --no-keep` deletes that copy. `add --json` prints the key's record with the key itself in `key`; otherwise the key alone goes to stdout and everything else to stderr, so `AFK_KEY=$(afk keys add ci)` works.
 
 ## `afk serve`
 

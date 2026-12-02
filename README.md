@@ -353,6 +353,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] `afk secret import` and `afk secret doctor`; benchmark source keys and MCP tokens take any reference, and an MCP token kept in a store reaches only the CLIs AFK starts
 - [x] An encrypted vault for machines with no keychain (`afk secret vault init`): each value sealed with XChaCha20-Poly1305, its key sealed by systemd-creds or a passphrase (`afk secret unlock`), and `secrets.backend` to pick
 - [x] `vault://` references for HashiCorp Vault and OpenBao (token, AppRole or Kubernetes sign-in), and 1Password service accounts and Connect for `op://`
+- [x] Keys a headless run prints back are hidden in its output; `afk keys add --keep` keeps a copy of an `afk serve` key so `afk keys show --reveal` can print it again
 - [ ] More of the secret store: writing a key to Vault or 1Password with `afk secret set --in`, Bitwarden Secrets Manager and Infisical
 - [ ] More assist jobs: merging two instruction files, choosing between skill copies, a second opinion on the kind of task and on why a run failed
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it

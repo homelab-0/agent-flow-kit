@@ -76,8 +76,9 @@ func (s panelSource) API(context.Context) (*tui.APIView, error) {
 			last[r.Key] = t
 		}
 	}
+	kept := keptSet(keysSecretStore(paths))
 	for _, k := range keys {
-		row := tui.KeyRow{Name: k.Name, Hint: k.Hint(), Kind: k.Kind, Harness: k.Harness, Models: k.Models,
+		row := tui.KeyRow{Kept: kept[k.Name], Name: k.Name, Hint: k.Hint(), Kind: k.Kind, Harness: k.Harness, Models: k.Models,
 			PerMinute: k.Limits.PerMinute, PerDay: k.Limits.PerDay, Concurrent: k.Limits.Concurrent,
 			Dir: k.Dir, Mode: k.Mode, Revoked: !k.Active(), Created: k.Created,
 			Runs: runs[k.Name], LastRun: last[k.Name], Asks: keyModelHint(k)}
@@ -117,7 +118,15 @@ func keyUse(k apikey.Key, paths config.Paths, listen string) []string {
 	return out
 }
 
-func (s panelSource) APIDo(_ context.Context, op string, args ...string) (*tui.APIResult, error) {
+// saidText is what a helper wrote for stderr, as one more sentence.
+func saidText(b *strings.Builder) string {
+	if b.Len() == 0 {
+		return ""
+	}
+	return " " + strings.TrimSpace(strings.TrimPrefix(b.String(), "afk keys: "))
+}
+
+func (s panelSource) APIDo(ctx context.Context, op string, args ...string) (*tui.APIResult, error) {
 	store, paths := s.apiStore()
 	need := func(n int) error {
 		if len(args) < n {
@@ -154,7 +163,51 @@ func (s panelSource) APIDo(_ context.Context, op string, args ...string) (*tui.A
 		if err != nil {
 			return nil, err
 		}
-		return &tui.APIResult{Text: "Key " + k.Name + " rotated. The old secret no longer works.", Name: k.Name, Secret: token, Lines: keyUse(k, paths, listen)}, nil
+		var said strings.Builder
+		current := afterRotate(ctx, keysSecretStore(paths), k.Name, token, false, true, &said)
+		return &tui.APIResult{Text: "Key " + k.Name + " rotated. The old secret no longer works." + saidText(&said), Name: k.Name, Secret: token,
+			Kept: current, Lines: keyUse(k, paths, listen)}, nil
+	case "keep":
+		// A copy of a secret just shown, kept so it can be shown again.
+		if err := need(2); err != nil {
+			return nil, err
+		}
+		k, err := store.Get(args[0])
+		if err != nil {
+			return nil, err
+		}
+		if v, ok := store.Verify(args[1]); !ok || v.Name != k.Name {
+			return nil, errors.New("that isn't " + k.Name + "'s secret now")
+		}
+		if err := keepKey(ctx, keysSecretStore(paths), k.Name, args[1]); err != nil {
+			return nil, fmt.Errorf("no copy was kept: %w", err)
+		}
+		return &tui.APIResult{Text: "Kept a copy of " + k.Name + " in AFK's secret store.", Name: k.Name, Secret: args[1], Kept: true, Lines: keyUse(k, paths, listen)}, nil
+	case "show":
+		if err := need(1); err != nil {
+			return nil, err
+		}
+		k, err := store.Get(args[0])
+		if err != nil {
+			return nil, err
+		}
+		v, err := keptKey(ctx, keysSecretStore(paths), k.Name)
+		if err != nil {
+			return nil, err
+		}
+		text := "The copy of " + k.Name + " AFK keeps."
+		if !k.Active() {
+			text += " It is revoked, so this doesn't work until R gives it a new secret."
+		}
+		return &tui.APIResult{Text: text, Name: k.Name, Secret: v, Kept: true, Lines: keyUse(k, paths, listen)}, nil
+	case "forget":
+		if err := need(1); err != nil {
+			return nil, err
+		}
+		if _, err := keysSecretStore(paths).Delete(ctx, keptName(args[0])); err != nil {
+			return nil, err
+		}
+		return &tui.APIResult{Text: "Deleted the kept copy of " + args[0] + ". The key itself still works."}, nil
 	case "revoke":
 		if err := need(1); err != nil {
 			return nil, err
@@ -171,7 +224,9 @@ func (s panelSource) APIDo(_ context.Context, op string, args ...string) (*tui.A
 		if err := store.Delete(args[0]); err != nil {
 			return nil, err
 		}
-		return &tui.APIResult{Text: "Deleted " + args[0] + "."}, nil
+		var said strings.Builder
+		forgetKept(ctx, keysSecretStore(paths), args[0], &said)
+		return &tui.APIResult{Text: "Deleted " + args[0] + "." + saidText(&said)}, nil
 	case "set":
 		if err := need(3); err != nil {
 			return nil, err
