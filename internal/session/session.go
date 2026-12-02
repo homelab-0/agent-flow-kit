@@ -292,8 +292,8 @@ func (d *Decoder) claude(b []byte) []Event {
 		if ev.Subtype == "compact_boundary" && !sub {
 			d.compactions++
 			said := "compacted"
-			if c := ev.Compact; c != nil && c.Pre > 0 {
-				said = fmt.Sprintf("compacted %s from %d to %d tokens", c.Trigger, c.Pre, c.Post)
+			if c := ev.Compact; c != nil && c.Pre > 0 && c.Post > 0 {
+				said = fmt.Sprintf("compacted from %d to %d tokens", c.Pre, c.Post)
 			}
 			return []Event{{Kind: Compacted, Text: said}}
 		}

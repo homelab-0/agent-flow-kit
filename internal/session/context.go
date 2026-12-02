@@ -2,12 +2,15 @@ package session
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Context is how full a session's context window is, as the CLI reported
@@ -40,8 +43,12 @@ const (
 	SourceCodexSession = "codex session file"
 )
 
+// codexFiles are the session files found so far, by sessions folder and
+// thread.
+var codexFiles sync.Map
+
 // codexMaxLine is the longest line of a Codex session file read; a longer
-// one (a huge tool output) is skipped.
+// one (a huge tool output) is skipped, and reading carries on after it.
 const codexMaxLine = 16 << 20
 
 // CodexContext reads Codex's own session file for a thread: the context
@@ -49,67 +56,107 @@ const codexMaxLine = 16 << 20
 // it compacted the conversation. Codex's --json output has neither
 // figure (its turn usage is the thread's running total), so its session
 // file is the only place they are. Only the usage lines are read; the
-// prompts and answers in the file are skipped. home is the user's home
-// folder; CODEX_HOME, when getenv gives it, wins over ~/.codex.
+// prompts and answers in the file are skipped. The sessions folder is
+// AFK_CODEX_SESSIONS_DIR, else $CODEX_HOME/sessions, else
+// ~/.codex/sessions under home, as for Codex's usage readings.
 func CodexContext(home string, getenv func(string) string, thread string) (*Context, int, error) {
 	if !ValidID(thread) || strings.ContainsAny(thread, `/\`) {
 		return nil, 0, errors.New("not a codex thread id")
 	}
-	root := filepath.Join(home, ".codex")
-	if getenv != nil {
-		if h := getenv("CODEX_HOME"); h != "" {
-			root = h
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	dir := filepath.Join(home, ".codex", "sessions")
+	if d := getenv("AFK_CODEX_SESSIONS_DIR"); d != "" {
+		dir = d
+	} else if h := getenv("CODEX_HOME"); h != "" {
+		dir = filepath.Join(h, "sessions")
+	}
+	// A thread's file stays where it is, so it is looked for once: the
+	// sessions folder grows with every Codex run.
+	key := dir + "\x00" + thread
+	var f *os.File
+	err := os.ErrNotExist
+	if p, ok := codexFiles.Load(key); ok {
+		f, err = os.Open(p.(string))
+	}
+	if err != nil {
+		p, err := codexSessionFile(dir, thread)
+		if err != nil {
+			return nil, 0, err
 		}
-	}
-	path, err := codexSessionFile(filepath.Join(root, "sessions"), thread)
-	if err != nil {
-		return nil, 0, err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
+		if f, err = os.Open(p); err != nil {
+			return nil, 0, err
+		}
+		codexFiles.Store(key, p)
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), codexMaxLine)
+	r := bufio.NewReaderSize(f, 64<<10)
 	var ctx *Context
 	compactions := 0
-	for sc.Scan() {
-		b := sc.Bytes()
-		// Cheap tests first: most lines are messages, read for nothing.
-		isCount := strings.Contains(string(b), `"token_count"`)
-		isCompact := strings.Contains(string(b), `"compacted"`)
-		if !isCount && !isCompact {
+	var line []byte
+	tooLong := false
+	for {
+		chunk, isPrefix, err := r.ReadLine()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				// What was read may not be the latest: say nothing.
+				return nil, compactions, err
+			}
+			break
+		}
+		if !tooLong {
+			line = append(line, chunk...)
+			if len(line) > codexMaxLine {
+				tooLong, line = true, line[:0]
+			}
+		}
+		if isPrefix {
 			continue
 		}
-		var ln struct {
-			Type    string `json:"type"`
-			Payload struct {
-				Type string `json:"type"`
-				Info *struct {
-					Last *struct {
-						Input  int `json:"input_tokens"`
-						Output int `json:"output_tokens"`
-					} `json:"last_token_usage"`
-					Window int `json:"model_context_window"`
-				} `json:"info"`
-			} `json:"payload"`
+		if !tooLong {
+			if c, compacted := codexLine(line); compacted {
+				compactions++
+			} else if c != nil {
+				ctx = c
+			}
 		}
-		if !read(b, &ln) {
-			continue
-		}
-		switch {
-		case ln.Type == "compacted":
-			compactions++
-		case ln.Payload.Type == "token_count" && ln.Payload.Info != nil && ln.Payload.Info.Last != nil:
-			l := ln.Payload.Info.Last
-			ctx = &Context{Used: l.Input + l.Output, Window: ln.Payload.Info.Window, Source: SourceCodexSession}
-		}
-	}
-	if err := sc.Err(); err != nil && ctx == nil {
-		return nil, compactions, err
+		line, tooLong = line[:0], false
 	}
 	return ctx, compactions, nil
+}
+
+// codexLine reads one line of a Codex session file: a usage reading, or a
+// compaction. Most lines are messages, read for nothing.
+func codexLine(b []byte) (*Context, bool) {
+	isCount := bytes.Contains(b, []byte(`"token_count"`))
+	if !isCount && !bytes.Contains(b, []byte(`"compacted"`)) {
+		return nil, false
+	}
+	var ln struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type string `json:"type"`
+			Info *struct {
+				Last *struct {
+					Input  int `json:"input_tokens"`
+					Output int `json:"output_tokens"`
+				} `json:"last_token_usage"`
+				Window int `json:"model_context_window"`
+			} `json:"info"`
+		} `json:"payload"`
+	}
+	if !read(b, &ln) {
+		return nil, false
+	}
+	if ln.Type == "compacted" {
+		return nil, true
+	}
+	if ln.Payload.Type == "token_count" && ln.Payload.Info != nil && ln.Payload.Info.Last != nil {
+		l := ln.Payload.Info.Last
+		return &Context{Used: l.Input + l.Output, Window: ln.Payload.Info.Window, Source: SourceCodexSession}, false
+	}
+	return nil, false
 }
 
 // codexSessionFile finds the rollout file Codex keeps for a thread:

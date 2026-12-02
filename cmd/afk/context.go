@@ -14,7 +14,7 @@ import (
 // it reported: during the turn, from Claude Code's stream, or in the whole
 // session so far (total), from Codex's own session file, which is the only
 // place Codex reports either. Nothing here is estimated.
-func turnContext(home string, r engine.Route, sess string, log *session.Log) (cx *session.Context, comp int, total bool) {
+func turnContext(home string, getenv func(string) string, r engine.Route, sess string, log *session.Log) (cx *session.Context, comp int, total bool) {
 	if r.Harness == "codex" && session.ValidID(sess) {
 		if home == "" {
 			h, err := os.UserHomeDir()
@@ -23,7 +23,7 @@ func turnContext(home string, r engine.Route, sess string, log *session.Log) (cx
 			}
 			home = h
 		}
-		cx, comp, err := session.CodexContext(home, os.Getenv, sess)
+		cx, comp, err := session.CodexContext(home, getenv, sess)
 		if err != nil {
 			return nil, 0, false
 		}
@@ -58,4 +58,20 @@ func compactedNote(cli string, n int) string {
 		what = fmt.Sprintf("%s compacted this session %d× during the turn", cli, n)
 	}
 	return what + ": it summarised earlier turns, so details from them may be gone"
+}
+
+// reopened is the conversation once you have worked in its session in the
+// CLI's own screen (/open). What AFK last read is no longer the session's
+// state: Codex's session file says what it is now, and the compactions
+// made in its screen become part of the count without being reported as
+// a turn's. A CLI that reports only in a headless turn's stream (Claude
+// Code) is unknown until the next turn.
+func (cv *conversation) reopened(home string, getenv func(string) string) {
+	if cv.route.Harness == "codex" {
+		if cx, comp, err := session.CodexContext(home, getenv, cv.session); err == nil {
+			cv.ctx, cv.compactions = cx, comp
+			return
+		}
+	}
+	cv.ctx = nil
 }

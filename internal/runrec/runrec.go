@@ -103,8 +103,8 @@ type Context struct {
 	// Source is where the figures came from ("claude stream", "codex
 	// session file").
 	Source string `json:"source"`
-	// Compactions is how many times the CLI said it compacted the
-	// session during the run.
+	// Compactions is how many times the CLI has said it compacted the
+	// session so far, this run included.
 	Compactions int `json:"compactions"`
 }
 

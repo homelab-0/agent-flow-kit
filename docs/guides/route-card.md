@@ -83,8 +83,9 @@ The two continue commands are taken from each CLI's own help and documentation. 
 AFK shows how full each conversation's context window is, and only from figures the CLI reported. It never estimates one.
 
 - **What it counts**: what the session's latest model request sent and what it wrote back, which is what the window holds after the turn.
-- **Claude Code** reports both on every turn: the usage of each message in its stream, and the model's window (`contextWindow`) when the turn ends.
+- **Claude Code** reports both in a headless turn: the usage of each message in its stream, and the model's window (`contextWindow`) when the turn ends. A turn you stop has no end, so it keeps the window the same model reported before.
 - **Codex** reports neither in `codex exec --json` (its usage there is the thread's running total), so AFK reads the usage lines of Codex's own session file for that thread (`~/.codex/sessions/…/rollout-…-<thread>.jsonl`, or under `CODEX_HOME`): `last_token_usage` and `model_context_window`. It reads nothing else in the file.
+- After `/open`, what you did in the CLI's own screen isn't in what AFK last read. For Codex, AFK reads its session file again when you come back. For Claude Code the line says `context unknown` until the next turn, and a compaction made in its screen isn't counted.
 - `/context` says the figures and where they came from. Each turn's [run record](runs.md) keeps them under `context`.
 
 **Compaction.** A CLI compacts a session when its window fills: it summarises the earlier turns and carries on from the summary, and details from those turns are gone. AFK turns that off where the CLI can do it for one launch, without changing its config:

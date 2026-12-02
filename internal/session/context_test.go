@@ -131,3 +131,46 @@ func TestCodexContext(t *testing.T) {
 		t.Error("a thread with no file gave no error")
 	}
 }
+
+// A line longer than Codex's longest kept line is skipped, and the usage
+// after it is still read: the figure is the latest, not the one before it.
+func TestCodexContextSkipsAHugeLine(t *testing.T) {
+	home := t.TempDir()
+	id := "01a23862-d1e6-7763-ac79-7710bcf76b15"
+	dir := filepath.Join(home, ".codex", "sessions", "2026", "12", "02")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	huge := `{"type":"response_item","payload":{"type":"function_call_output","output":"` + strings.Repeat("x", codexMaxLine+10) + `"}}`
+	body := `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":1,"output_tokens":1},"model_context_window":475000}}}` + "\n" +
+		huge + "\n" +
+		`{"type":"compacted","payload":{}}` + "\n" +
+		`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":300,"output_tokens":20},"model_context_window":475000}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "rollout-1-"+id+".jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cx, comp, err := CodexContext(home, nil, id)
+	if err != nil || cx == nil || cx.Used != 320 || comp != 1 {
+		t.Fatalf("got %+v %d %v, want the reading after the long line", cx, comp, err)
+	}
+	// AFK_CODEX_SESSIONS_DIR wins, as for Codex's usage readings.
+	if _, _, err := CodexContext(home, func(k string) string {
+		if k == "AFK_CODEX_SESSIONS_DIR" {
+			return t.TempDir()
+		}
+		return ""
+	}, id); err == nil {
+		t.Error("AFK_CODEX_SESSIONS_DIR was not used")
+	}
+}
+
+// With one model in the result, its window counts even when its name
+// isn't the one on the messages.
+func TestClaudeContextOneModel(t *testing.T) {
+	d := NewDecoder("claude-events")
+	d.Line([]byte(`{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-5[1m]","content":[],"usage":{"input_tokens":10,"output_tokens":5}}}`))
+	d.Line([]byte(`{"type":"result","subtype":"success","result":"ok","modelUsage":{"claude-sonnet-5-5":{"contextWindow":1000000}}}`))
+	if c := d.Context(); c == nil || c.Window != 1000000 {
+		t.Fatalf("context %+v", c)
+	}
+}

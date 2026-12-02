@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // saidWithContext is a Claude Code turn whose stream reports the context
@@ -95,5 +96,75 @@ func TestACodexTurnReadsItsSessionFile(t *testing.T) {
 	ran, _, _, _ := h.send(t, "new", engine.RouteFlags{Harness: "codex"}, nil)
 	if ran.rec.Context != nil {
 		t.Errorf("a context with nothing reported: %+v", ran.rec.Context)
+	}
+}
+
+// A follow-up that fails keeps the conversation, and what its session
+// reported on the way (a compaction, how full it is) counts: said once,
+// and not lost from the count.
+func TestAFailedFollowUpKeepsWhatItReported(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 45000, false), 0 }
+	conv := h.began(t, "claude")
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" +
+			`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":90000,"post_tokens":20000}}` + "\n" +
+			`{"type":"assistant","message":{"id":"m","model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":30000,"output_tokens":0}}}` + "\n" +
+			`{"type":"result","is_error":true,"result":"connection lost","modelUsage":{"claude-sonnet-5-5":{"contextWindow":1000000}}}` + "\n", 1
+	}
+	ran, next, _, out := h.send(t, "go on", engine.RouteFlags{}, conv)
+	if ran != nil || next != conv {
+		t.Fatalf("the failed follow-up: %v %v\n%s", ran != nil, next == conv, out)
+	}
+	if !strings.Contains(out, "claude compacted this session") || conv.compactions != 1 || conv.ctx == nil || conv.ctx.Used != 30000 {
+		t.Fatalf("after the failure: %d %+v\n%s", conv.compactions, conv.ctx, out)
+	}
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 31000, false), 0 }
+	_, next, _, out = h.send(t, "go on", engine.RouteFlags{}, conv)
+	if next.compactions != 1 || strings.Contains(out, "compacted") {
+		t.Errorf("the next turn: %d\n%s", next.compactions, out)
+	}
+}
+
+// A stopped Claude turn has no result, so no window of its own: it keeps
+// the one the same model reported on the turn before.
+func TestAStoppedTurnKeepsTheWindow(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 45000, false), 0 }
+	conv := h.began(t, "claude")
+	stubs.stop = func(string, []string) bool { return true }
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" +
+			`{"type":"assistant","message":{"id":"m","model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":50000,"output_tokens":0}}}` + "\n", 130
+	}
+	_, next, _, out := h.send(t, "go on", engine.RouteFlags{}, conv)
+	if next == nil || next.ctx == nil || next.ctx.Used != 50000 || next.ctx.Window != 1000000 {
+		t.Fatalf("stopped turn: %+v\n%s", next, out)
+	}
+}
+
+// After /open, Codex's figures are read again from its session file, and a
+// compaction made in its own screen is counted without being said as a
+// turn's. Claude's are unknown until the next turn.
+func TestReopenedSessionContext(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "rollout-1-"+stubCodexSession+".jsonl"), []byte(
+		`{"type":"compacted","payload":{}}`+"\n"+
+			`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":90,"output_tokens":10},"model_context_window":475000}}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cv := &conversation{route: engine.Route{Harness: "codex"}, session: stubCodexSession, ctx: &session.Context{Used: 5}}
+	cv.reopened(home, func(string) string { return "" })
+	if cv.ctx == nil || cv.ctx.Used != 100 || cv.compactions != 1 {
+		t.Errorf("codex: %+v %d", cv.ctx, cv.compactions)
+	}
+	cv = &conversation{route: engine.Route{Harness: "claude"}, session: stubClaudeSession, ctx: &session.Context{Used: 5}}
+	cv.reopened(home, nil)
+	if cv.ctx != nil {
+		t.Errorf("claude after /open: %+v, want unknown", cv.ctx)
 	}
 }

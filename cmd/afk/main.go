@@ -294,6 +294,9 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			status.Report(progstat.Clear, "")
 			code := openSession(eng, c.Harness, ran, tui.NewTheme(dark).WithLogos(logos))
 			status.Report(progstat.Idle, "")
+			if conv != nil && ran.rec.Session != "" && ran.rec.Session == conv.session {
+				conv.reopened(c.Home, c.Getenv)
+			}
 			sessions++
 			opt.Header = hdr
 			next = resumeNote(ran.route, code)
@@ -657,10 +660,23 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	next = nextConversation(conv, res, stopped, route, sess, id)
 	// How full the session is now, from the CLI's own figures.
-	cx, comp, total := turnContext(c.Home, route, sess, &log)
+	cx, comp, total := turnContext(c.Home, c.Getenv, route, sess, &log)
+	// The session this turn ran in is the conversation's when it carried
+	// it on, also when the follow-up failed: what it reported then counts.
+	same := conv != nil && next != nil && next.first == conv.first
+	if !same && conv != nil && res.Continued && session.ValidID(sess) && sess == conv.session {
+		same = true
+	}
 	prev := 0
-	if conv != nil && next != nil && next.first == conv.first {
-		prev = conv.compactions
+	var prevCtx *session.Context
+	if same {
+		prev, prevCtx = conv.compactions, conv.ctx
+	}
+	// A turn that ended before the CLI named its window (one stopped
+	// before its result) keeps the window the same CLI and model
+	// reported before: still the CLI's own figure.
+	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model == conv.route.Model {
+		cx.Window = prevCtx.Window
 	}
 	// compactions is the session's count so far; fresh the ones this
 	// turn made.
@@ -668,8 +684,16 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if total {
 		compactions, fresh = comp, max(comp-prev, 0)
 	}
-	if next != nil && next != conv {
+	switch {
+	case next != nil && next != conv:
 		next.ctx, next.compactions = cx, compactions
+	case same && next == conv && (cx != nil || compactions != prev):
+		// A follow-up that failed: the conversation stays, and so does
+		// what its session reported.
+		if cx != nil {
+			conv.ctx = cx
+		}
+		conv.compactions = compactions
 	}
 	if !following {
 		// session.follow is off: a run is on its own, whatever it named.
@@ -767,6 +791,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			draft = dec.Prompt
 		}
 	}
+	if fresh > 0 && route.Harness != "" {
+		lipgloss.Println(theme.WarnText(compactedNote(route.Harness, fresh)))
+	}
 	// The route the record is for: the one that answered, or the one a
 	// stopped turn was on. A stopped turn is part of its conversation, so
 	// it has a record like any other turn of it.
@@ -791,9 +818,6 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		} else {
 			h.once(name+"/id", name+" named no session for this run, so the next task starts fresh")
 		}
-	}
-	if fresh > 0 && route.Harness != "" {
-		lipgloss.Println(theme.WarnText(compactedNote(route.Harness, fresh)))
 	}
 	exit := res.Exit
 	if stopped {
