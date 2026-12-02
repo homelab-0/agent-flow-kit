@@ -49,7 +49,7 @@ func isHooksCommand(argv []string) bool {
 		// A flag after one of these is a mistyped command, never a prompt:
 		// taken for one, -y would start it unasked. afk hooks says what it
 		// takes.
-		if slices.ContainsFunc(argv[2:], looksLikeCommandArg) {
+		if slices.ContainsFunc(argv[2:], isFlagOrURL) {
 			return true
 		}
 	}
@@ -85,12 +85,12 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 			sub, argv = "--json", argv[1:]
 		}
 		if len(argv) != 1 {
-			fmt.Fprintf(stderr, "afk hooks: unknown option %s (afk hooks --help)\n", argv[1])
+			fmt.Fprintf(stderr, "afk hooks: unknown option %s (afk hooks --help; to send the line to a CLI as a prompt: afk -- hooks ...)\n", argv[1])
 			return 2
 		}
 	case "test", "remove":
 		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
-			fmt.Fprintf(stderr, "afk hooks %s takes one %s, nothing else (afk hooks --help)\n", sub, map[string]string{"test": "event", "remove": "hook number"}[sub])
+			fmt.Fprintf(stderr, "afk hooks %s takes one %s, nothing else (afk hooks --help; to send the line to a CLI as a prompt: afk -- hooks ...)\n", sub, map[string]string{"test": "event", "remove": "hook number"}[sub])
 			return 2
 		}
 	}

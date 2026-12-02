@@ -52,7 +52,7 @@ func isPackCommand(argv []string) bool {
 	// afk pack says what it takes.
 	switch argv[1] {
 	case "list", "show", "remove", "update":
-		if slices.ContainsFunc(rest, looksLikeCommandArg) {
+		if slices.ContainsFunc(rest, isFlagOrURL) {
 			return true
 		}
 	}
@@ -90,6 +90,13 @@ func isPackCommand(argv []string) bool {
 		return true
 	}
 	return false
+}
+
+// isFlagOrURL says whether a word is a flag or a url, as a command is
+// given one. A dash on its own ("the old tests - they're stale") is a word
+// of a prompt.
+func isFlagOrURL(a string) bool {
+	return a != "-" && a != "--" && strings.HasPrefix(a, "-") || strings.Contains(a, "://")
 }
 
 // looksLikeCommandArg says whether a word is a url or a flag: something a
@@ -156,14 +163,14 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 	case "list", "--json":
 		for _, a := range argv[1:] {
 			if a != "--json" {
-				fmt.Fprintf(stderr, "afk pack list: unknown option %s (afk pack --help)\n", a)
+				fmt.Fprintf(stderr, "afk pack list: unknown option %s (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)\n", a)
 				return 2
 			}
 		}
 		return packList(m, c, slices.Contains(argv, "--json"), stdout, stderr)
 	case "show", "remove":
 		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
-			fmt.Fprintf(stderr, "afk pack %s takes one pack name, nothing else (afk pack --help)\n", sub)
+			fmt.Fprintf(stderr, "afk pack %s takes one pack name, nothing else (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)\n", sub)
 			return 2
 		}
 	}
@@ -208,6 +215,10 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 		f, err := parsePackFlags(argv[1:])
 		if err != nil {
 			fmt.Fprintln(stderr, "afk pack:", err)
+			return 2
+		}
+		if len(f.names) > 1 || len(f.names) == 1 && !config.PackNameRE.MatchString(f.names[0]) {
+			fmt.Fprintln(stderr, "afk pack update takes at most one pack name, and -y (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)")
 			return 2
 		}
 		if f.ref != "" {
