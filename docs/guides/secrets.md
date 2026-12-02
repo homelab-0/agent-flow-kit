@@ -49,7 +49,7 @@ Names are lower-case words joined by dots, after what uses them: `gateway.<name>
 
 ## Every kind of reference
 
-A gateway's key, a telemetry key and the assist model's gateway key take any of these, and so does a launch plan's `env_ref`. A benchmark source's key and an MCP server's token still take only `env:NAME`; any reference for those is [planned](../roadmap.md). See [configuration](../reference/configuration.md#secrets) for the details of each.
+A gateway's key, a telemetry key and the assist model's gateway key take any of these, and so does a launch plan's `env_ref`, except `env:` (a launch plan copies a variable with `env_from` instead). A benchmark source's key and an MCP server's token still take only `env:NAME`; any reference for those is [planned](../roadmap.md). See [configuration](../reference/configuration.md#secrets) for the details of each.
 
 | Reference | Where the value is |
 |---|---|

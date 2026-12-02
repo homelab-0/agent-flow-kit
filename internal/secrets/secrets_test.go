@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 func TestValidName(t *testing.T) {
@@ -231,4 +233,29 @@ func TestDeleteIfLeavesALaterValue(t *testing.T) {
 	if l, _ := st.List(); len(l) != 0 {
 		t.Errorf("index kept the name: %v", l)
 	}
+}
+
+// While a write waits on a keychain prompt, its lock is dated afresh, so
+// another afk never takes it over as a killed writer's.
+func TestPendingWriteKeepsItsLock(t *testing.T) {
+	old := lockStale
+	lockStale = 200 * time.Millisecond
+	defer func() { lockStale = old }()
+	b := &slow{gate: make(chan struct{})}
+	dir := t.TempDir()
+	st := &Store{B: b, Index: filepath.Join(dir, IndexFile)}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := st.Set(ctx, "gateway.x", "slow"); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("err %v", err)
+	}
+	// Another process: its own lock attempt, well past lockStale.
+	time.Sleep(3 * lockStale)
+	if l, err := statefile.Acquire(st.Index+".lock", 2*lockStale, lockStale); err == nil {
+		l.Release()
+		t.Fatal("a pending write's lock was taken over")
+	}
+	close(b.gate)
+	writing <- struct{}{} // the late write has returned
+	<-writing
 }

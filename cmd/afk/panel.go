@@ -1345,8 +1345,13 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 			return "", "", fmt.Errorf("a gateway name is lower-case letters, digits, - or _%w", hidden)
 		}
 		if taken[name] {
-			// The line may hold a key: it isn't put back on the screen.
-			return "", "", fmt.Errorf("there is already a gateway called %s; change its rows instead%w", name, hidden)
+			err := fmt.Errorf("there is already a gateway called %s; change its rows instead", name)
+			if rawKey != "" {
+				// The line holds a key: it isn't put back on the screen. A
+				// line with only an address and a reference is, to fix.
+				err = fmt.Errorf("%v%w", err, hidden)
+			}
+			return "", "", err
 		}
 	} else {
 		name = gatewayName(u.Hostname(), taken)
@@ -1525,14 +1530,12 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 	}
 	paths := config.PathsFor(s.c.Home, s.getenv)
 	// A key AFK stored for this gateway goes with it: the one its key row
-	// points at, or one stored under its name before the row was changed
-	// to another kind of reference.
+	// points at, or one stored under its name (gateway.<name>, which is
+	// the gateway's by name) before the row was changed to another kind of
+	// reference, listed or not.
 	ownKey := false
 	if cf, err := config.Load(paths.Config); err == nil && cf.Exists {
 		ownKey = cf.Config.Gateway[strings.TrimPrefix(section, "gateway.")].Key == "afk:"+section
-	}
-	if list, err := s.secretStore().List(); err == nil {
-		ownKey = ownKey || slices.ContainsFunc(list, func(l secrets.Listed) bool { return l.Name == section })
 	}
 	ok, err := config.RemoveSection(paths, section)
 	if err != nil {
@@ -1544,12 +1547,14 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 	msg := section + " removed from config.toml"
 	if ownKey && len(secretUsers(paths, section)) > 0 {
 		msg += "; its stored key is kept, since " + strings.Join(secretUsers(paths, section), ", ") + " still uses it"
-	} else if ownKey {
+	} else if len(secretUsers(paths, section)) == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 		defer cancel()
-		if _, err := s.secretStore().Delete(ctx, section); err != nil {
+		had, err := s.secretStore().Delete(ctx, section)
+		switch {
+		case err != nil && ownKey:
 			msg += ", but its stored key couldn't be deleted (" + err.Error() + "); afk secret rm " + section + " tries again"
-		} else {
+		case err == nil && had:
 			msg += ", and its key from AFK's secret store"
 		}
 	}

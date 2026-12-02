@@ -532,6 +532,26 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 	if r := rows(); r["gateway.work.url"] != "" || r["gateway"] != "none" {
 		t.Errorf("rows after removing: %v", r)
 	}
+	// A key stored under the gateway's name that the index never listed,
+	// and whose row was since changed to another reference, still goes.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000 env:WORK_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	_ = secrets.Default().Set(ctx, "gateway.work", "unlisted-value")
+	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "secret store") {
+		t.Errorf("unlisted key: %q %v", msg, err)
+	}
+	if _, err := secrets.Default().Get(ctx, "gateway.work"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("an unlisted key outlived its gateway: %v", err)
+	}
+	// A taken name with only an address and a reference comes back to
+	// fix.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "kept https://kept.example env:K"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "kept https://kept2.example env:K"); err == nil || errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("taken name, no key: %v", err)
+	}
 }
 
 func TestPaceText(t *testing.T) {

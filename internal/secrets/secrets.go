@@ -313,7 +313,7 @@ var writing = make(chan struct{}, 1)
 
 // lockStale is when a lock file left by a writer is taken over: longer
 // than any keychain call is waited for.
-const lockStale = 5 * time.Minute
+var lockStale = 5 * time.Minute
 
 // mutate makes one change: op on the backend, then idx on the index, with
 // the store locked from before op starts until both are done, in this
@@ -349,6 +349,7 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 			return false, fmt.Errorf("another afk is changing a stored secret; try again (%v)", err)
 		}
 	}
+	beatEvery := lockStale / 5
 	type result struct {
 		had bool
 		err error
@@ -363,7 +364,7 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 		beat := make(chan struct{})
 		if lock != nil {
 			go func() {
-				t := time.NewTicker(lockStale / 5)
+				t := time.NewTicker(beatEvery)
 				defer t.Stop()
 				for {
 					select {
