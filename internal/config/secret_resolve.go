@@ -39,7 +39,8 @@ type SecretEnv struct {
 //	env:NAME         the variable
 //	file:/path       the file, which must not be readable by group or others
 //	cmd:program args what the command prints (run by sh -c, or cmd /C on Windows)
-//	op://vault/item  op read
+//	op://vault/item  op read, signed in as [secrets.onepassword] says
+//	vault://m/p#f    HashiCorp Vault or OpenBao, KV version 2
 //	keychain:NAME    security on macOS, secret-tool on Linux
 //
 // Surrounding white space (the newline a file or command ends with) is
@@ -91,6 +92,14 @@ func ResolveSecret(ctx context.Context, ref SecretRef, e SecretEnv) (string, err
 			return "", fmt.Errorf("file:%s: %w", ref.Arg, errors.Unwrap(err))
 		}
 		v = string(b)
+	case "vault":
+		ctx, cancel := context.WithTimeout(ctx, SecretTimeout)
+		defer cancel()
+		got, err := readVault(ctx, ref, e)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ref, err)
+		}
+		v = got
 	case "cmd", "op", "keychain":
 		name, args, err := secretCommand(ref)
 		if err != nil {
@@ -98,6 +107,13 @@ func ResolveSecret(ctx context.Context, ref SecretRef, e SecretEnv) (string, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, SecretTimeout)
 		defer cancel()
+		if ref.Kind == "op" {
+			extra, err := opSignIn(ctx, e)
+			if err != nil {
+				return "", fmt.Errorf("%s: %w", ref, err)
+			}
+			ctx = withChildEnv(ctx, extra)
+		}
 		run := e.Run
 		if run == nil {
 			run = runSecretCommand
@@ -153,6 +169,7 @@ func RunSecretQuiet(ctx context.Context, name string, args ...string) ([]byte, e
 			c.Env = append(c.Env, kv)
 		}
 	}
+	c.Env = append(c.Env, childEnv(ctx)...)
 	c.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	c.Stdout = &out
@@ -182,6 +199,9 @@ func runSecretCommand(ctx context.Context, name string, args ...string) ([]byte,
 	c.Stdout = &out
 	c.Stdin = os.Stdin
 	c.Stderr = os.Stderr
+	if extra := childEnv(ctx); len(extra) > 0 {
+		c.Env = append(os.Environ(), extra...)
+	}
 	if err := c.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("%s didn't finish: %w", name, ctx.Err())
@@ -193,4 +213,81 @@ func runSecretCommand(ctx context.Context, name string, args ...string) ([]byte,
 		return nil, err
 	}
 	return out.Bytes(), nil
+}
+
+type childEnvKey struct{}
+
+// withChildEnv adds variables to the environment of the lookup command
+// run under ctx: the 1Password token op read signs in with, set for that
+// one process and never in AFK's own environment.
+func withChildEnv(ctx context.Context, kv []string) context.Context {
+	if len(kv) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, childEnvKey{}, kv)
+}
+
+func childEnv(ctx context.Context) []string {
+	kv, _ := ctx.Value(childEnvKey{}).([]string)
+	return kv
+}
+
+// opSignIn is what op read needs in its environment to sign in the way
+// [secrets.onepassword] says: nothing for the app (the 1Password app, or
+// op signin), OP_SERVICE_ACCOUNT_TOKEN for a service account, or
+// OP_CONNECT_HOST and OP_CONNECT_TOKEN for a Connect server. The token is
+// read from secrets.onepassword.key.
+func opSignIn(ctx context.Context, e SecretEnv) ([]string, error) {
+	get := e.Getenv
+	if get == nil {
+		get = os.Getenv
+	}
+	f, err := Load(PathsFor(e.Home, get).Config)
+	if err != nil {
+		return nil, fmt.Errorf("[secrets.onepassword] can't be read: %w", err)
+	}
+	op := f.Config.Secrets.OnePassword
+	switch op.Auth {
+	case "", "app":
+		return nil, nil
+	case "service-account", "connect":
+	default:
+		return nil, fmt.Errorf("secrets.onepassword.auth = %q: use app, service-account or connect", op.Auth)
+	}
+	tok := ""
+	if op.Key != "" {
+		ref, err := ParseSecretRef(op.Key)
+		if err != nil {
+			return nil, fmt.Errorf("secrets.onepassword.key: %w", err)
+		}
+		if ref.Kind == "op" || ref.Kind == "vault" {
+			return nil, errors.New("secrets.onepassword.key can't be an op:// or vault:// reference")
+		}
+		if tok, err = ResolveSecret(ctx, ref, e); err != nil {
+			return nil, fmt.Errorf("the 1Password token (secrets.onepassword.key): %w", err)
+		}
+	}
+	if op.Auth == "service-account" {
+		if tok == "" {
+			if get("OP_SERVICE_ACCOUNT_TOKEN") != "" {
+				return nil, nil
+			}
+			return nil, errors.New("auth = service-account needs its token: afk secret set onepassword --for secrets.onepassword.key")
+		}
+		return []string{"OP_SERVICE_ACCOUNT_TOKEN=" + tok}, nil
+	}
+	host := op.ConnectHost
+	if host == "" {
+		host = get("OP_CONNECT_HOST")
+	}
+	if host == "" {
+		return nil, errors.New("auth = connect needs secrets.onepassword.connect_host")
+	}
+	if tok == "" {
+		if get("OP_CONNECT_TOKEN") != "" {
+			return []string{"OP_CONNECT_HOST=" + host}, nil
+		}
+		return nil, errors.New("auth = connect needs its token: afk secret set onepassword --for secrets.onepassword.key")
+	}
+	return []string{"OP_CONNECT_HOST=" + host, "OP_CONNECT_TOKEN=" + tok}, nil
 }

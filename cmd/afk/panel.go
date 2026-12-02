@@ -953,6 +953,27 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["terminal.status"] = tui.ConfigEdit{Choices: config.TerminalStatuses}
 	add("secrets.backend", st.SecretsBackend)
 	v.Edit["secrets.backend"] = tui.ConfigEdit{Choices: config.SecretBackends}
+	sv, op := st.SecretsVault, st.SecretsOnePassword
+	add("secrets.vault.addr", orNone(sv.Addr))
+	v.Edit["secrets.vault.addr"] = tui.ConfigEdit{Value: sv.Addr, Hint: "the Vault or OpenBao server, such as https://vault.example:8200 (empty uses VAULT_ADDR)"}
+	add("secrets.vault.auth", cmp.Or(sv.Auth, "token"))
+	v.Edit["secrets.vault.auth"] = tui.ConfigEdit{Choices: config.VaultAuths}
+	add("secrets.vault.role", orNone(sv.Role))
+	v.Edit["secrets.vault.role"] = tui.ConfigEdit{Value: sv.Role, Hint: "the AppRole's role_id, or the Kubernetes auth role"}
+	add("secrets.vault.key", orNone(sv.Key))
+	v.Edit["secrets.vault.key"] = tui.ConfigEdit{Secret: true, Hint: "paste the Vault token (or AppRole secret_id) and AFK keeps it in " + secrets.Default().Name() + ", or type where it is: keychain:NAME, cmd:..."}
+	add("secrets.vault.namespace", orNone(sv.Namespace))
+	v.Edit["secrets.vault.namespace"] = tui.ConfigEdit{Value: sv.Namespace, Hint: "the namespace, on Vault Enterprise or OpenBao; empty for none"}
+	add("secrets.vault.mount", orNone(sv.Mount))
+	v.Edit["secrets.vault.mount"] = tui.ConfigEdit{Value: sv.Mount, Hint: "where the sign-in method is mounted, when not at approle or kubernetes"}
+	add("secrets.vault.ca_cert", orNone(sv.CACert))
+	v.Edit["secrets.vault.ca_cert"] = tui.ConfigEdit{Value: sv.CACert, Hint: "a PEM file of the CA that signed the server's certificate, when your system doesn't trust it"}
+	add("secrets.onepassword.auth", cmp.Or(op.Auth, "app"))
+	v.Edit["secrets.onepassword.auth"] = tui.ConfigEdit{Choices: config.OnePasswordAuths}
+	add("secrets.onepassword.connect_host", orNone(op.ConnectHost))
+	v.Edit["secrets.onepassword.connect_host"] = tui.ConfigEdit{Value: op.ConnectHost, Hint: "the Connect server, such as http://op-connect:8080"}
+	add("secrets.onepassword.key", orNone(op.Key))
+	v.Edit["secrets.onepassword.key"] = tui.ConfigEdit{Secret: true, Hint: "paste the service account's (or Connect's) token and AFK keeps it in " + secrets.Default().Name() + ", or type where it is: keychain:NAME, cmd:..."}
 	add("permissions.default", st.Mode)
 	gw := "none"
 	if st.GatewayURL != "" {
@@ -1426,11 +1447,26 @@ func gatewayKeyRow(key string) (string, bool) {
 	return name, true
 }
 
+// keyRowStoreName is the name a key pasted into a key row is stored
+// under: gateway.<name> for a gateway, vault and onepassword for the
+// tokens AFK signs in to them with.
+func keyRowStoreName(key string) (string, bool) {
+	if g, ok := gatewayKeyRow(key); ok {
+		return "gateway." + g, true
+	}
+	switch key {
+	case "secrets.vault.key":
+		return "vault", true
+	case "secrets.onepassword.key":
+		return "onepassword", true
+	}
+	return "", false
+}
+
 // storeGatewayKey keeps a key pasted into a gateway's key row in AFK's
 // secret store and points the row at it. The key is never written to
 // config.toml, shown again, or put in a message.
-func (s panelSource) storeGatewayKey(ctx context.Context, key, gateway, value string) (string, error) {
-	name := "gateway." + gateway
+func (s panelSource) storeGatewayKey(ctx context.Context, key, name, value string) (string, error) {
 	if secrets.ValidName(name) != nil {
 		return "", fmt.Errorf("this gateway's name can't name a stored key (lower-case letters, digits, - and _ only); give where the key is instead (op://..., keychain:NAME)%w", hidden)
 	}
@@ -1616,7 +1652,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 		}
 		return fmt.Sprintf("hook %d: %s saved", n, field), nil
 	}
-	if name, ok := gatewayKeyRow(key); ok && value != "" {
+	if name, ok := keyRowStoreName(key); ok && value != "" {
 		if _, err := config.ParseSecretRef(value); errors.Is(err, config.ErrNotReference) {
 			return s.storeGatewayKey(ctx, key, name, value)
 		}

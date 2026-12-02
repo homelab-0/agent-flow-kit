@@ -297,6 +297,10 @@ type Settings struct {
 	TerminalStatus string
 	// SecretsBackend is secrets.backend: auto, keychain or vault.
 	SecretsBackend string
+	// SecretsVault and SecretsOnePassword are [secrets.vault] and
+	// [secrets.onepassword], as written.
+	SecretsVault       SecretsVault
+	SecretsOnePassword SecretsOnePassword
 	// BenchSources says which feeds a sync reads (a missing name is on).
 	BenchSources map[string]bool
 	// BenchWeights is bench.weights; BenchCustom the user's own sources.
@@ -600,6 +604,7 @@ func Resolve(e Env) (Settings, error) {
 	if c.Secrets.Backend != "" {
 		s.SecretsBackend = c.Secrets.Backend
 	}
+	s.SecretsVault, s.SecretsOnePassword = c.Secrets.Vault, c.Secrets.OnePassword
 	if e.getenv("AFK_SKIP_BENCHMARK_AUTOSYNC") == "1" {
 		s.BenchAutosync = false
 	}
