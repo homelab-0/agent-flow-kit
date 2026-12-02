@@ -35,6 +35,8 @@ func formatFor(name string) (format, bool) {
 		return jsonFormat{key: "mcpServers", mk: geminiEntry}, true
 	case "copilot-json":
 		return jsonFormat{key: "mcpServers", mk: copilotEntry}, true
+	case "agy-json":
+		return jsonFormat{key: "mcpServers", mk: agyEntry}, true
 	case "opencode-json":
 		return jsonFormat{key: "mcp", mk: opencodeEntry}, true
 	case "codex-toml":
@@ -194,6 +196,21 @@ func copilotEntry(s Server) (map[string]any, error) {
 		return map[string]any{"type": "http", "url": s.URL, "tools": []any{"*"}}, nil
 	}
 	return map[string]any{"type": "local", "command": s.Command, "args": strs(s.Args), "tools": []any{"*"}}, nil
+}
+
+func agyEntry(s Server) (map[string]any, error) {
+	// Antigravity sends a header as it is written and passes no env
+	// by name: a test server got "Bearer ${TOKEN}" literally (agy
+	// 1.5.22). AFK never writes a token itself, so a server that needs
+	// one can't go there.
+	if s.BearerEnv != "" || len(s.Env) > 0 {
+		return nil, errors.New("agy: Antigravity can't read a token or env from a variable, and AFK never writes one into its config")
+	}
+	if s.Kind == "http" {
+		// serverUrl is what agy mcp add writes.
+		return map[string]any{"serverUrl": s.URL}, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
 }
 
 // --- JSON files ---------------------------------------------------------------
@@ -497,7 +514,9 @@ func (codexFormat) write(b []byte, set map[string]map[string]any, del []string) 
 			parts = append(parts, renderCodex(n, set[n]))
 			done[n] = true
 		default:
-			parts = append(parts, strings.TrimRight(text[n], "\n")+"\n")
+			// A chunk starts at the line break before its header: trim
+			// both ends, or each sync would add a blank line.
+			parts = append(parts, strings.Trim(text[n], "\n")+"\n")
 		}
 	}
 	var add []string

@@ -24,7 +24,10 @@ var ExtensionKinds = []string{"hook", "plugin", "command", "output-style", "stat
 //	claude-plugins the JSON of List (claude plugin list --json)
 //	toml-tables    each table under Key in a TOML file, on when its
 //	               enabled key isn't false (Codex's [plugins."<id>"])
-var ExtensionFormats = []string{"files", "folders", "claude-hooks", "json-key", "json-array", "toml-key", "claude-plugins", "toml-tables"}
+//	json-tables    each object under Key in a JSON file ("." for the
+//	               top level), on when its enabled key isn't false
+//	               (Antigravity's hooks.json, config.json's plugins)
+var ExtensionFormats = []string{"files", "folders", "claude-hooks", "json-key", "json-array", "toml-key", "claude-plugins", "toml-tables", "json-tables"}
 
 // Extension is one kind of extension a harness has, and where it keeps
 // them. Paths follow the Files rules; ProjectDir and ProjectFiles are
@@ -95,9 +98,9 @@ func (x Extension) validate(path string) error {
 		if x.Format == "toml-key" && strings.Contains(x.Key, ".") {
 			return fmt.Errorf("%s: AFK takes only top-level keys out of a TOML file", where)
 		}
-	case "toml-tables":
+	case "toml-tables", "json-tables":
 		if x.File == "" || x.Key == "" || !x.ListOnly {
-			return fmt.Errorf("%s: toml-tables needs file and key, and is list_only", where)
+			return fmt.Errorf("%s: %s needs file and key, and is list_only", where, x.Format)
 		}
 	case "claude-plugins":
 		if len(x.List) == 0 {

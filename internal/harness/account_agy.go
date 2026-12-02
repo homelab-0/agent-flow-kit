@@ -50,8 +50,16 @@ func (agyReporter) Report(ctx context.Context, _ Env, bin string) Account {
 		rep.UsageNote = "this Antigravity is too old to report plan usage (needs 1.1.11)"
 		return rep
 	}
-	out, ok := runEnv(ctx, bin, nil, []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"},
-		"-p", "/usage", "--output-format", "json", "--print-timeout", "20s")
+	// agy usage --json (a subcommand by 1.5.22) answers without a turn
+	// at all; an older agy is asked with /usage in print mode, which its
+	// print mode handles itself.
+	var out []byte
+	if versionAtLeast(string(ver), 1, 5, 22) {
+		out, ok = runEnv(ctx, bin, nil, []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}, "usage", "--json")
+	} else {
+		out, ok = runEnv(ctx, bin, nil, []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"},
+			"-p", "/usage", "--output-format", "json", "--print-timeout", "20s")
+	}
 	if !ok {
 		return rep
 	}
@@ -113,8 +121,11 @@ func ParseAgyUsage(out []byte) (windows []Window, spent, ok bool) {
 			case "weekly":
 				w.Minutes = 10080
 			}
-			// agy writes 1970-01-01 for a window that hasn't started.
-			if t, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && t.Unix() > 0 {
+			// agy writes 1970-01-01 for a window that hasn't started, and
+			// for one with nothing used a reset_time that is always now
+			// plus the window (it moves on each ask, agy 1.5.22): the
+			// window starts at first use, so neither is a reset.
+			if t, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && t.Unix() > 0 && *b.RemainingFraction < 1 {
 				w.ResetsAt = t.Unix()
 			}
 			windows = append(windows, w)

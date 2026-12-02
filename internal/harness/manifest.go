@@ -372,7 +372,7 @@ type MCP struct {
 }
 
 // MCPFormats are the MCP config formats AFK can write.
-var MCPFormats = []string{"claude-json", "codex-toml", "opencode-json", "gemini-json", "copilot-json"}
+var MCPFormats = []string{"claude-json", "codex-toml", "opencode-json", "gemini-json", "copilot-json", "agy-json"}
 
 // Skills is where a harness reads its user-level skills. AFK syncs its
 // central skills there; an empty dir means AFK doesn't manage them.

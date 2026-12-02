@@ -16,7 +16,7 @@ AFK keeps one copy of every skill and copies it into each agent CLI you have ins
 | Gemini CLI | `~/.gemini/skills` |
 | Copilot CLI | `~/.copilot/skills` |
 | Grok CLI | `$GROK_HOME/skills`, else `~/.grok/skills` (Grok also reads `~/.claude/skills`; its own folder's copy wins) |
-| Antigravity | not supported (shown as `–`) |
+| Antigravity | `~/.gemini/config/skills` (agy reads a repository's `.agents/skills` itself) |
 
 Only Claude Code's folder has been checked against a real install. The others come from each CLI's documentation; if yours reads skills somewhere else, [override its manifest](../reference/harness-manifests.md#overriding-a-manifest).
 

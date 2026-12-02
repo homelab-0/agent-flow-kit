@@ -39,6 +39,8 @@ Each CLI's [harness module](../reference/harness-manifests.md#extensions) declar
 | | commands | custom prompts in `~/.codex/prompts` | its documentation |
 | OpenCode | plugins | `~/.config/opencode/plugins` (and `plugin`; under `$XDG_CONFIG_HOME` when it is set), `.opencode/plugins`, and the `plugin` list in `opencode.json` and `tui.json`. A plugin file that a list loads by its `file://` URL is listed once, as that list entry, whether it is on or off | its documentation; `tui.json` on opencode 2.4.3 |
 | | commands | `~/.config/opencode/commands` (and `command`), `.opencode/commands` | its documentation |
+| Antigravity | hooks | each hook in `~/.gemini/config/hooks.json`, off when its `enabled` is false; listed only | agy 1.5.22 |
+| | plugins | `plugins` in `~/.gemini/config/config.json`, each with `enabled`; listed only (switch one with `agy plugin enable` or `disable`) | agy 1.5.22 |
 | Gemini CLI | extensions | `~/.gemini/extensions`, listed only | its documentation |
 | | commands | `~/.gemini/commands`, `.gemini/commands` | its documentation |
 | Pi and the others | not known yet | | |

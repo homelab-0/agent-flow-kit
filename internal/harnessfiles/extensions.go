@@ -361,22 +361,25 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 				out = append(out, x)
 			}
 		}
-	case "toml-tables":
+	case "toml-tables", "json-tables":
 		for _, pl := range filePlaces(k, repo) {
 			b, err := os.ReadFile(pl.path)
-			if errors.Is(err, os.ErrNotExist) {
+			if errors.Is(err, os.ErrNotExist) || len(bytes.TrimSpace(b)) == 0 {
 				continue
 			}
 			if err != nil {
 				problems = append(problems, err.Error())
 				continue
 			}
-			doc, _, err := decode("toml", b)
+			doc, _, err := decode(strings.TrimSuffix(k.Format, "-tables"), b)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", pl.path, err))
 				continue
 			}
-			v, _ := lookup(doc, strings.Split(k.Key, "."))
+			var v any = doc
+			if k.Key != "." {
+				v, _ = lookup(doc, strings.Split(k.Key, "."))
+			}
 			tables, _ := v.(map[string]any)
 			for name, t := range tables {
 				tm, _ := t.(map[string]any)

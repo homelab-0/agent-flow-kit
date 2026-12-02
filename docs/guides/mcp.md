@@ -45,7 +45,8 @@ harnesses = ["claude", "codex"]     # default: all
 | OpenCode | `~/.config/opencode/opencode.json` | `mcp` |
 | Gemini CLI | `~/.gemini/settings.json` | `mcpServers` |
 | Copilot CLI | `~/.copilot/mcp-config.json` | `mcpServers` |
-| Grok CLI, Antigravity, pi | not supported (`–`) | |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers` (`command`/`args`, or `serverUrl`), as `agy mcp add` writes it. agy sends a header as written and passes no env by name, so a server with a token or env can't go there (`–`, with the reason) |
+| Grok CLI, pi | not supported (`–`) | |
 
 Claude Code's format was checked with `claude mcp add` and `claude mcp get` (2.1.332). The others come from each CLI's documentation; if yours differs, [override its manifest](../reference/harness-manifests.md#mcp).
 

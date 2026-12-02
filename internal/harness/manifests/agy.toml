@@ -8,7 +8,9 @@ effort_flag = "--effort <level>"
 self_update = "update"
 
 [auth]
-login = ["agy", "login"]
+# agy has no login subcommand ("unknown subcommand: login", 1.5.22);
+# agy acp --login signs in with Google interactively, then exits.
+login = ["agy", "acp", "--login"]
 
 [session]
 resume = ["agy", "--resume", "{id}"]
@@ -34,6 +36,87 @@ mode_flags = ["--mode"]
 reads = [["AGENTS.md", "GEMINI.md", ".agents/AGENTS.md", ".agents/GEMINI.md"]]
 include = "@[{name}]({path})"
 checked = "docs 2026-11-28"
+
+# Antigravity's customization roots, from the guide agy ships as a
+# built-in skill (~/.gemini/antigravity-cli/builtin/skills/
+# agy-customizations) and the CLI reference, checked on agy 1.5.22:
+# ~/.gemini/config holds the user's skills, MCP servers, hooks and
+# plugins; a repository's .agents/ holds its own.
+[skills]
+dir = "~/.gemini/config/skills"
+# agy reads a repository's .agents/skills itself.
+project_dir = ".agents/skills"
+format = "skill-md"
+verified = "1.5.22"
+
+[mcp]
+# mcpServers in mcp_config.json, as agy mcp add writes it. agy sends a
+# header as written and passes no env by name, so a server that needs a
+# token or env can't be written here.
+file = "~/.gemini/config/mcp_config.json"
+format = "agy-json"
+verified = "1.5.22"
+
+# Antigravity's own files. Global rules: AGENTS.md or GEMINI.md in
+# ~/.gemini/config (also ~/.gemini, which Gemini CLI shares, so AFK keeps
+# to config/). Sub-agents: ~/.gemini/config/agents/<name>.md. Settings:
+# ~/.gemini/antigravity-cli/settings.json (only non-default keys).
+[files]
+instructions = "~/.gemini/config/AGENTS.md"
+agents = "~/.gemini/config/agents"
+project_agents = ".agents/agents"
+settings = "~/.gemini/antigravity-cli/settings.json"
+settings_format = "json"
+checked = "agy 1.5.22 and its docs, 2026-12-02"
+
+[[files.setting]]
+name = "model"
+key = "model"
+kind = "string"
+note = "the model agy starts on (what /model saves)"
+
+[[files.setting]]
+name = "mode"
+key = "agentMode"
+kind = "enum"
+values = ["", "accept-edits", "auto", "plan"]
+loosens = ["auto"]
+note = "the mode it starts in; --mode wins for one run"
+
+[[files.setting]]
+name = "tool-permission"
+key = "toolPermission"
+kind = "enum"
+values = ["request-review", "proceed-in-sandbox", "always-proceed", "strict"]
+loosens = ["always-proceed"]
+note = "when a tool call asks you first"
+
+[[files.setting]]
+name = "notifications"
+key = "notifications"
+kind = "bool"
+note = "desktop notifications when it needs you"
+
+# Hooks: hooks.json maps a hook's name to its events; "enabled": false
+# turns one off. Plugins: config.json's plugins, each with enabled.
+# Listed only for now.
+[[extensions]]
+kind = "hook"
+format = "json-tables"
+file = "~/.gemini/config/hooks.json"
+key = "."
+list_only = true
+note = "set enabled to false in ~/.gemini/config/hooks.json, or /hooks in agy"
+checked = "agy 1.5.22, 2026-12-02"
+
+[[extensions]]
+kind = "plugin"
+format = "json-tables"
+file = "~/.gemini/config/config.json"
+key = "plugins"
+list_only = true
+note = "agy plugin enable or disable <name>"
+checked = "agy 1.5.22, 2026-12-02"
 
 # How Google says to install it (the README of
 # github.com/google-antigravity/antigravity-cli).
