@@ -90,6 +90,12 @@ type Record struct {
 	// Dir is the folder the run ran in: the one its CLI keeps the session
 	// under, so the session can be opened again from there.
 	Dir string `json:"dir,omitempty"`
+	// Link is the conversation's place in a chain of sessions AFK rolled
+	// over one into the next (2 for the first fresh one); absent for a
+	// conversation that began on its own. RolledFrom is set on the first
+	// turn of a fresh one: the last run of the session it carries on.
+	Link       int    `json:"link,omitempty"`
+	RolledFrom string `json:"rolled_from,omitempty"`
 	// Context is how full the session's context window was when the run
 	// ended, as the CLI reported it; absent when it reported nothing.
 	Context *Context `json:"context,omitempty"`

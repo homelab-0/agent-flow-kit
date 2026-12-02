@@ -119,6 +119,14 @@ type Handoff struct {
 	// To is the CLI it goes to; Path is the note, which you can edit
 	// until the next task sends it.
 	To, Path string
+	// Rollover is set for a note that starts a fresh session of the same
+	// CLI (session.rollover, /rollover): the task goes to Model at Effort,
+	// as the conversation did, and the conversation that begins is link
+	// Link of the chain, rolled from the run FromRun.
+	Rollover      bool
+	Model, Effort string
+	Link          int
+	FromRun       string
 	// PinHarness and PinModel are the pins as they were before /switch
 	// moved them, put back when the note is dropped.
 	PinHarness, PinModel string
@@ -149,6 +157,9 @@ type Decision struct {
 	// first.
 	Switch        string
 	SwitchSummary bool
+	// Rollover: /rollover was asked. The conversation goes on in a fresh
+	// session of the same CLI and model, from a note.
+	Rollover bool
 	// Second: /second was asked. The last answer, and its changes, go to a
 	// CLI from another vendor for a read-only review; SecondTo is the CLI
 	// named ("" lets AFK pick).
@@ -224,7 +235,9 @@ type Model struct {
 	// switchTo is set by /switch: the composer ends with Decision.Switch.
 	switchTo      string
 	switchSummary bool
-	dropHandoff   bool
+	// rollover is set by /rollover.
+	rollover    bool
+	dropHandoff bool
 	// fresh is set by /new: the conversation the composer opened with is
 	// over.
 	fresh  bool
@@ -431,6 +444,7 @@ func (m *Model) finish(d Decision) tea.Cmd {
 	if d.Switch == "" {
 		d.Switch, d.SwitchSummary = m.switchTo, m.switchSummary
 	}
+	d.Rollover = d.Rollover || m.rollover
 	d.DropHandoff = m.dropHandoff
 	d.Reroute = m.opt.Conversation != nil && m.opt.Conversation.Reroute
 	m.dec = d

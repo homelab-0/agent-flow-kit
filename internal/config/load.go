@@ -182,6 +182,10 @@ var Defaults = map[string]any{
 	"instructions.commit":        false,
 	"session.follow":             true,
 	"session.no_compact":         true,
+	"session.rollover":           "auto",
+	"session.rollover_at":        DefaultRolloverAt,
+	"session.rollover_tokens":    0,
+	"session.rollover_summary":   true,
 	"terminal.status":            "auto",
 	"secrets.backend":            "auto",
 	"alerts.at":                  []any{80, 95}, // DefaultAlertAt, as a decoded list
