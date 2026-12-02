@@ -818,6 +818,43 @@ func (e Env) New(name, description string) (string, error) {
 	return p, os.WriteFile(p, []byte(body), 0o644)
 }
 
+// Remove takes a central skill out of the central folder. It is moved into
+// a backup set, not deleted, and the next sync takes AFK's copies out of
+// each CLI (a copy edited there is left alone, as sync always does). A
+// central skill that is a link (from your dotfiles) loses only the link.
+// It returns the backup it was moved to ("" for a link).
+func (e Env) Remove(name string) (string, error) {
+	if !ValidName(name) {
+		return "", fmt.Errorf("%q is not a skill name", name)
+	}
+	lock, err := e.lock()
+	if err != nil {
+		return "", err
+	}
+	defer lock.Release()
+	dir := filepath.Join(e.Central, name)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("no skill %s in %s", name, e.Central)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "", os.Remove(dir)
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a skill folder", dir)
+	}
+	backup := e.newBackup()
+	to := filepath.Join(backup, "central", name)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Rename(dir, to); err != nil {
+		return "", err
+	}
+	e.pruneBackups(20)
+	return backup, nil
+}
+
 // Diff shows how a CLI's copy of a skill differs from the central one,
 // file by file, with changed lines marked - (central) and + (the CLI's).
 func (e Env) Diff(targets []Target, skill, harness string) (string, error) {

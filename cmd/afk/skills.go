@@ -26,6 +26,7 @@ const skillsHelp = `Usage: afk skills [status] [--json]
        afk skills enable|disable <skill> <cli>
        afk skills new <name> [description] [--edit]
        afk skills edit <name>
+       afk skills remove <name>
        afk skills scope <skill> project|global
        (any of the above with --project: this repository's .agents/skills)
 
@@ -39,6 +40,8 @@ copies it into each installed CLI's own skills folder.
   restore   put the central copy back over a CLI's edited one
   enable    turn a skill on or off for one CLI (the next sync applies it)
   new       start a central skill and print its SKILL.md path (--edit opens it)
+  remove    take a central skill out (it is moved into AFK's backups); the
+            next sync takes AFK's copies out of your CLIs
   scope     install a project skill for this project only, or for every
             project (copies it into ~/.config/afk/skills)
 
@@ -325,6 +328,23 @@ func runSkills(d skillsDeps, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Run afk skills sync to copy it into the other CLIs.")
 		}
 		return 0
+	case "remove", "rm":
+		if !need(1, "remove <skill>") {
+			return 2
+		}
+		if project {
+			return fail(fmt.Errorf("a project skill is a folder in %s; take it out there", projectSkillsDir))
+		}
+		backup, err := d.env.Remove(args[0])
+		if err != nil {
+			return fail(err)
+		}
+		if backup != "" {
+			fmt.Fprintf(stdout, "%s is out of %s (moved to %s). Run afk skills sync to take it out of your CLIs.\n", args[0], tildePath(d.env.Central), tildePath(backup))
+		} else {
+			fmt.Fprintf(stdout, "%s is out of %s (it was a link; what it pointed to is untouched). Run afk skills sync to take it out of your CLIs.\n", args[0], tildePath(d.env.Central))
+		}
+		return 0
 	case "enable", "disable":
 		if !need(2, sub+" <skill> <cli>") {
 			return 2
@@ -463,7 +483,7 @@ func renderSkills(d skillsDeps, s *skills.Status) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s · source %s\n", plural(len(s.Skills), "skill"), tildePath(s.Central))
 	if len(s.Skills) == 0 {
-		fmt.Fprintf(&b, "\nNo skills yet. Start one with: afk skills new <name>\n")
+		fmt.Fprintf(&b, "\nNo skills yet. Start one with: afk skills new <name>, or bring in the ones already in your CLIs with: afk harness adopt\n")
 		return b.String()
 	}
 	cols := append([]string{}, harnessNames(s.Targets)...)

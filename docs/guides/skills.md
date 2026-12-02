@@ -29,6 +29,7 @@ afk skills keep <skill> <cli>         make a CLI's edited copy the central one
 afk skills restore <skill> <cli>      put the central copy back over a CLI's edit
 afk skills enable|disable <skill> <cli>   turn a skill on or off for one CLI
 afk skills new <name> [description] [--edit]   start a central skill
+afk skills remove <name>                       take a central skill out (into AFK's backups); the next sync takes AFK's copies out of your CLIs
 afk skills edit <name>                open a central skill's SKILL.md in your editor
 ```
 
@@ -76,6 +77,6 @@ Press `4` in the [control panel](control-panel.md) (or `/skills` in the composer
 
 Under the grid, a box shows the selected skill: the description from its `SKILL.md`, its folder, how many files it has and when one last changed, and what the selected CLI has of it. When the skill was edited in a CLI, the box turns to that edit.
 
-`↑` `↓` pick a skill and `←` `→` pick a CLI. `space` turns the skill on or off for that CLI, `s` syncs everything, and `n` asks, in the tab, for a name and when to use the skill (`pr-triage Use when sorting pull requests.`) and makes it. `e` opens the selected skill's `SKILL.md` in your editor to write its steps. When the selected skill's copy has drifted, the box says where and how many lines differ: `d` shows the diff, `k` keeps that CLI's copy and `c` restores central.
+`↑` `↓` pick a skill and `←` `→` pick a CLI. `space` turns the skill on or off for that CLI, `s` syncs everything, and `n` asks, in the tab, for a name and when to use the skill (`pr-triage Use when sorting pull requests.`) and makes it. `e` opens the selected skill's `SKILL.md` in your editor to write its steps, and `x` twice takes it out of the central folder, the same as `afk skills remove`: the folder is moved into AFK's backups (`~/.local/state/afk/backups/skills/`), not deleted, the CLIs show `-`, and `s` takes AFK's copies out of them. A copy edited inside a CLI is left alone, and a project skill is taken out of `.agents/skills` by hand. When the selected skill's copy has drifted, the box says where and how many lines differ: `d` shows the diff, `k` keeps that CLI's copy and `c` restores central.
 
 A skill you put into a CLI's own folder before AFK managed your skills can be brought in with [`afk harness adopt`](harness-files.md#adopting-what-your-clis-already-have): it copies the skill into the central folder, and every identical copy counts as AFK's.

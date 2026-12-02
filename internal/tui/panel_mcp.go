@@ -143,8 +143,8 @@ type mcpDoneMsg struct {
 
 func (p *Panel) mcpKey(k string) tea.Cmd {
 	v := p.data.mcp
-	armed := p.mcpArmed
-	p.mcpArmed = ""
+	armed := p.xArmed
+	p.xArmed = ""
 	if name := p.askScope; name != "" {
 		p.askScope = ""
 		switch k {
@@ -228,10 +228,10 @@ func (p *Panel) mcpKey(k string) tea.Cmd {
 			p.notice = r.Name + " is the repository's, in .mcp.json; take it out there"
 		case !r.Listed:
 			p.notice = r.Name + " is no longer in mcp.toml; s removes AFK's old entries"
-		case armed == r.Name:
+		case armed == "mcp:"+r.Name:
 			return p.mcpDo("remove", r.Name)
 		default:
-			p.mcpArmed = r.Name
+			p.xArmed = "mcp:" + r.Name
 			p.notice = "press x again to remove " + r.Name + " from mcp.toml (the next s takes AFK's copies out of your CLIs)"
 		}
 	case "k", "c":

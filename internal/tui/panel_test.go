@@ -1379,3 +1379,33 @@ func TestMCPTabRemove(t *testing.T) {
 		t.Errorf("ran %v", src.ran)
 	}
 }
+
+// x twice on a central skill takes it out; a project skill is the
+// repository's to take out.
+func TestSkillsTabRemove(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabSkills, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	p.Update(p.Init()())
+	press := func(k tea.KeyPressMsg) {
+		if cmd := p.Update(k); cmd != nil {
+			if msg := cmd(); msg != nil {
+				p.Update(msg)
+			}
+		}
+	}
+	x := tea.KeyPressMsg{Code: 'x', Text: "x"}
+	press(x)
+	press(x)
+	if len(src.ran) != 1 || strings.Join(src.ran[0], " ") != "do remove humanizer" {
+		t.Fatalf("ran %v", src.ran)
+	}
+	for range 3 {
+		press(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	press(x)
+	press(x)
+	if len(src.ran) != 1 || !strings.Contains(p.notice, ".agents/skills") {
+		t.Errorf("a project skill: ran %v, notice %q", src.ran, p.notice)
+	}
+}
