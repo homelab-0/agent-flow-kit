@@ -31,6 +31,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp keep|restore <server> <cli> [--project]
        afk mcp enable|disable <server> <cli> [--project]
        afk mcp add <server> <url> [env:NAME] | <command>... | via:<gateway>
+       afk mcp remove <server>
        afk mcp scope <server> project|global
        afk mcp edit|path
        afk mcp serve [--mode ...] [--from <cli>]   (afk mcp serve --help)
@@ -43,6 +44,8 @@ into every installed CLI's own MCP config, in that CLI's format.
   test      connect to a server and list its tools (tools/list)
   add       add a server to mcp.toml: an address and the variable holding its
             token, a command (everything after the name), or a gateway
+  remove    take a server out of mcp.toml; the next sync takes AFK's copies
+            out of your CLIs (an entry of your own in a CLI stays)
   import    list the servers you added to a CLI yourself; with --all or
             names, add them to mcp.toml (the CLIs' files don't change)
   keep      leave a CLI's edited entry as its own; AFK stops managing it
@@ -372,6 +375,15 @@ func runMCP(d mcpDeps, argv []string, stdout, stderr io.Writer) int {
 			proj.noteUndecided(stdout)
 		}
 		return 0
+	case "remove", "rm":
+		if !need(1, "remove <server>") {
+			return 2
+		}
+		if err := removeMCPServer(d, args[0]); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintf(stdout, "%s is out of %s. Run afk mcp sync to take it out of your CLIs.\n", args[0], tildePath(d.env.Config))
+		return 0
 	case "test":
 		if !need(1, "test <server> [--json]") {
 			return 2
@@ -671,14 +683,46 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 		}
 		b.WriteString("command = [" + strings.Join(parts, ", ") + "]\n")
 	}
+	return name, editMCPConfig(d, func(old []byte) ([]byte, error) {
+		if have, err := mcp.Load(d.env.Config, d.env.Gateways); err == nil {
+			for _, s := range have {
+				if s.Name == name {
+					return nil, fmt.Errorf("there is already a server called %s", name)
+				}
+			}
+		}
+		doc := append(bytes.TrimRight(old, "\n"), '\n')
+		return append(doc, b.String()...), nil
+	})
+}
+
+// removeMCPServer takes a server out of mcp.toml. The next afk mcp sync
+// takes AFK's copies out of your CLIs; an entry of your own in a CLI stays.
+func removeMCPServer(d mcpDeps, name string) error {
+	return editMCPConfig(d, func(old []byte) ([]byte, error) {
+		doc, ok, err := config.RemoveNamedBlock(old, "server", name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("no server %q in %s", name, tildePath(d.env.Config))
+		}
+		return doc, nil
+	})
+}
+
+// editMCPConfig changes mcp.toml under its lock: edit gets the file as it
+// is (the commented template when there is none) and returns it changed.
+// The whole file is checked before it replaces the old one.
+func editMCPConfig(d mcpDeps, edit func(old []byte) ([]byte, error)) error {
 	if err := os.MkdirAll(filepath.Dir(d.env.Config), 0o755); err != nil {
-		return "", err
+		return err
 	}
-	// The same lock mcp.AddToConfig takes, so two adds at once (the tab
-	// and afk mcp add) can't each write over the other's server.
+	// The same lock mcp.AddToConfig takes, so two edits at once (the tab
+	// and afk mcp add) can't each write over the other's change.
 	l, err := statefile.Acquire(d.env.Config+".lock", 10*time.Second, 5*time.Minute)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer l.Release()
 	// A symlinked mcp.toml (dotfiles) is written through, not replaced.
@@ -698,41 +742,36 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 	}
 	old, err := os.ReadFile(dest)
 	if err != nil && !os.IsNotExist(err) {
-		return "", err
+		return err
 	}
 	if os.IsNotExist(err) {
 		old = []byte(mcpTemplate)
 	}
-	if have, err := mcp.Load(d.env.Config, d.env.Gateways); err == nil {
-		for _, s := range have {
-			if s.Name == name {
-				return "", fmt.Errorf("there is already a server called %s", name)
-			}
-		}
+	doc, err := edit(old)
+	if err != nil {
+		return err
 	}
-	doc := append(bytes.TrimRight(old, "\n"), '\n')
-	doc = append(doc, b.String()...)
 	// Check the whole file as it would be, in a scratch copy beside it.
 	tmp, err := os.CreateTemp(filepath.Dir(dest), ".mcp-*.toml")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(doc); err != nil {
 		tmp.Close()
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
 	if _, err := mcp.Load(tmp.Name(), d.env.Gateways); err != nil {
 		// The message names the scratch file; say it about mcp.toml.
-		return "", errors.New(strings.ReplaceAll(err.Error(), tmp.Name(), "mcp.toml"))
+		return errors.New(strings.ReplaceAll(err.Error(), tmp.Name(), "mcp.toml"))
 	}
 	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return "", err
+		return err
 	}
-	return name, os.Rename(tmp.Name(), dest)
+	return os.Rename(tmp.Name(), dest)
 }
 
 // testMCPServer lists a server's tools and records the result as its last

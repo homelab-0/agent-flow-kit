@@ -34,6 +34,9 @@ type Input struct {
 	// KeepModel, when set, keeps only the models it says yes to (afk
 	// advise: the ones a harness's sub-agents can be put on).
 	KeepModel func(model, canonical string) bool
+	// Pinned says the model was named (--model, /model, a served call):
+	// a gateway model the catalog doesn't know may run only then.
+	Pinned bool
 
 	// Rules are the route rules that apply to this question. They narrow
 	// the choice and are never set aside.
@@ -185,8 +188,23 @@ type Route struct {
 // from the catalog and from the models the CLIs reported, as routing sees
 // them.
 func (r *Router) ServedBy(model string, installed []string, allowMetered bool) map[string]string {
+	out := r.servedBy(withReported(r.candidates(allowMetered), r.Probe), model, installed, allowMetered)
+	if len(out) == 0 {
+		// Only a model no CLI runs on its own sign-in is looked for among
+		// the local engines' and the gateway's, served by the CLI that
+		// runs those routes.
+		probe := r.Probe
+		if probe == nil {
+			probe = &Probe{}
+		}
+		out = r.servedBy(append(r.localCandidates(probe), r.gatewayCandidates(probe)...), model, installed, allowMetered)
+	}
+	return out
+}
+
+func (r *Router) servedBy(cands []Candidate, model string, installed []string, allowMetered bool) map[string]string {
 	out := map[string]string{}
-	for _, c := range withReported(r.candidates(allowMetered), r.Probe) {
+	for _, c := range cands {
 		if !r.launchable(c) {
 			continue
 		}
@@ -622,7 +640,7 @@ func (r *Router) Select(in Input) Route {
 	subsUnderPressure := poolState("anthropic-max") != "available" &&
 		poolState("antigravity-pool") != "available" && poolState("xai-grok") != "available"
 
-	cands := withReported(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), probe)
+	cands := withReported(append(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe)
 	tally := newRuleTally(in.Rules)
 	var routes, lastResort []Route
 	for _, c := range cands {
@@ -754,6 +772,9 @@ func (r *Router) Select(in Input) Route {
 			continue
 		}
 		if in.KeepModel != nil && !in.KeepModel(c.Model, c.CanonicalModel) {
+			continue
+		}
+		if c.pinOnly && !in.Pinned {
 			continue
 		}
 		if c.RequiresGateway {

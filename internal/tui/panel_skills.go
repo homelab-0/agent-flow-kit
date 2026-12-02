@@ -141,6 +141,8 @@ func (p *Panel) skillDrift() (SkillDrift, bool) {
 
 func (p *Panel) skillsKey(k string) tea.Cmd {
 	v := p.data.skills
+	armed := p.xArmed
+	p.xArmed = ""
 	if name := p.askScope; name != "" {
 		p.askScope = ""
 		switch k {
@@ -205,6 +207,18 @@ func (p *Panel) skillsKey(k string) tea.Cmd {
 		default:
 			return p.skillDo(skillOp(r.Project, "disable"), r.Name, h)
 		}
+	case "x":
+		switch {
+		case r.Project:
+			p.notice = r.Name + " is the repository's, in .agents/skills; take it out there"
+		case !r.Central:
+			p.notice = r.Name + " is no longer central; s removes AFK's old copies"
+		case armed == "skill:"+r.Name:
+			return p.skillDo("remove", r.Name)
+		default:
+			p.xArmed = "skill:" + r.Name
+			p.notice = "press x again to take " + r.Name + " out of the central folder (it goes to AFK's backups; the next s takes AFK's copies out of your CLIs)"
+		}
 	case "d", "k", "c":
 		d, ok := p.skillDrift()
 		if !ok {
@@ -229,7 +243,7 @@ func (p *Panel) skillsKey(k string) tea.Cmd {
 func (p *Panel) skillsLines(w int) ([]line, line) {
 	t := p.theme
 	v := p.data.skills
-	hint := line{sg(t.Key, "space"), sg(t.Dim, " on/off  "), sg(t.Key, "s"), sg(t.Dim, " sync all  "), sg(t.Key, "n"), sg(t.Dim, " new skill  "), sg(t.Key, "e"), sg(t.Dim, " edit its text  ")}
+	hint := line{sg(t.Key, "space"), sg(t.Dim, " on/off  "), sg(t.Key, "s"), sg(t.Dim, " sync all  "), sg(t.Key, "n"), sg(t.Dim, " new skill  "), sg(t.Key, "e"), sg(t.Dim, " edit its text  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
 	head := line{sg(t.Plain, " "+plural(len(v.Rows), "skill", "skills")), sg(t.Dim, " · central "+v.Source)}
 	if n := len(v.Drift); n > 0 {
 		head = append(head, sg(t.Dim, " · "), sg(t.Warn, fmt.Sprintf("%d edited", n)))
@@ -245,7 +259,8 @@ func (p *Panel) skillsLines(w int) ([]line, line) {
 		return append(out, line{sg(t.Dim, " None of your installed CLIs has a skills folder AFK knows.")}), hint
 	}
 	if len(v.Rows) == 0 {
-		return append(out, line{sg(t.Dim, " No skills yet. Press "), sg(t.Key, "n"), sg(t.Dim, " to start one in "+v.Source+".")}), hint
+		return append(out, line{sg(t.Dim, " No skills yet. Press "), sg(t.Key, "n"), sg(t.Dim, " to start one in "+v.Source+".")},
+			line{sg(t.Dim, " Skills already in your CLIs' own folders are brought in by "), sg(t.Key, "o"), sg(t.Dim, " on the Harnesses tab (afk harness adopt).")}), hint
 	}
 	nw := 20
 	for _, r := range v.Rows {

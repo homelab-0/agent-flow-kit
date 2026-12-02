@@ -1745,6 +1745,19 @@ func (s panelSource) SkillsDo(ctx context.Context, op string, args ...string) (s
 		return args[0], args[1], nil
 	}
 	switch op {
+	case "remove":
+		if len(args) != 1 {
+			return "", errors.New("skills remove needs a skill")
+		}
+		backup, err := d.env.Remove(args[0])
+		if err != nil {
+			return "", err
+		}
+		where := "it was a link; what it pointed to is untouched"
+		if backup != "" {
+			where = "moved to " + tildePath(backup)
+		}
+		return "Took " + args[0] + " out of the central folder (" + where + "). s takes AFK's copies out of your CLIs.", nil
 	case "sync":
 		res, err := d.env.Sync(d.targets)
 		if err != nil {
@@ -2006,6 +2019,14 @@ func (s panelSource) MCPDo(ctx context.Context, op string, args ...string) (stri
 		op = rest
 	}
 	switch op {
+	case "remove":
+		if len(args) != 1 {
+			return "", errors.New("mcp remove needs a server")
+		}
+		if err := removeMCPServer(d, args[0]); err != nil {
+			return "", err
+		}
+		return "Removed " + args[0] + " from mcp.toml. s takes AFK's copies out of your CLIs.", nil
 	case "import":
 		done, err := d.env.Import(d.targets, args)
 		if len(done) > 0 {

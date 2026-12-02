@@ -443,6 +443,57 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 	return out
 }
 
+// gatewayCandidates are the models the gateway lists that no catalog
+// candidate covers, so a model the gateway serves can be pinned (--model,
+// /model, a served call naming it). AFK can't tell what such a model is
+// (a chat model, speech, images) or what it costs upstream, so routing
+// never picks one: they are pin-only, left out of every list of choices.
+// An embedding model is left out altogether.
+func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
+	gw := probe.gateway()
+	if !gw.Online || len(gw.Models) == 0 {
+		return nil
+	}
+	covered := map[string]bool{}
+	known := map[string]map[string]Benchmark{}
+	if r.Catalog != nil {
+		for _, c := range r.Catalog.Candidates {
+			if c.RequiresGateway {
+				covered[c.Model] = true
+			}
+			if c.RequiresGateway || c.ModelFamily == "local-cluster" {
+				for _, n := range []string{c.Model, c.CanonicalModel} {
+					if k := modelKey(n); k != "" {
+						if _, dup := known[k]; !dup {
+							known[k] = c.Benchmarks
+						}
+					}
+				}
+			}
+		}
+	}
+	free := true
+	var out []Candidate
+	for _, m := range gw.Models {
+		if covered[m] || !okModelName(m) || strings.Contains(strings.ToLower(m), "embed") {
+			continue
+		}
+		bm := known[modelKey(m)]
+		if bm == nil {
+			bm = map[string]Benchmark{}
+			for _, tc := range taskClasses {
+				bm[tc] = Benchmark{Score: f64(localEstimate), Name: "Gateway model estimate"}
+			}
+		}
+		out = append(out, Candidate{
+			ID: "gateway-" + m, Harness: "claude", LaunchClass: "claude-gateway", EntitlementPool: "litellm-local",
+			CostClass: "free", IsFree: &free, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
+			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true, pinOnly: true,
+		})
+	}
+	return out
+}
+
 // localEngineAt is the engine found at u.
 func (p *Probe) localEngineAt(u string) (LocalEngine, bool) {
 	for _, le := range p.Local {

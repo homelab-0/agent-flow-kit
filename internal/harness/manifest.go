@@ -1378,8 +1378,8 @@ func (f Files) validate(path string) error {
 				return fmt.Errorf("%s: files.setting %s: key %q has an empty part", path, s.Name, s.Key)
 			}
 		}
-		if f.SettingsFormat == "toml" && strings.Contains(s.Key, ".") {
-			return fmt.Errorf("%s: files.setting %s: AFK edits only top-level keys in a TOML file", path, s.Name)
+		if f.SettingsFormat == "toml" && strings.Count(s.Key, ".") > 1 {
+			return fmt.Errorf("%s: files.setting %s: AFK edits only a top-level key, or a key of a top-level table, in a TOML file", path, s.Name)
 		}
 	}
 	return nil

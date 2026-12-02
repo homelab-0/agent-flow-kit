@@ -325,3 +325,57 @@ func TestTheSharedMeteredPoolDoesNotSetAKeyAside(t *testing.T) {
 		t.Errorf("claude's own key set aside, and routed there: %+v", got)
 	}
 }
+
+// A model the gateway lists that the catalog doesn't know can be pinned
+// and runs through the gateway, but routing never picks it: AFK can't tell
+// what it is or what it costs upstream. An embedding model is never one.
+func TestGatewayModelsTheCatalogDoesntKnow(t *testing.T) {
+	p := keyedProbe(t, nil, "chatgpt", "claude")
+	p.Harnesses["gateway"] = HarnessState{Installed: true, Online: true, Models: []string{"dub-text", "nomic-embed-text", "whisper-1"}}
+	gw := p.Pools["litellm-local"]
+	gw.State = "available"
+	p.Pools["litellm-local"] = gw
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	keep := func(want string) func(string, string) bool {
+		return func(m, _ string) bool { return m == want }
+	}
+	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, GatewayURL: "http://gw:4000", OnlyHarnesses: []string{"claude"}, KeepModel: keep("dub-text"), Pinned: true}
+	got := r.Select(in)
+	if got.IsFallback() || got.Model != "dub-text" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.BenchmarkBasis != "estimate" {
+		t.Fatalf("dub-text pinned: %+v", got)
+	}
+	in.KeepModel = keep("nomic-embed-text")
+	if got := r.Select(in); !got.IsFallback() {
+		t.Errorf("an embedding model was offered: %+v", got)
+	}
+	in.KeepModel, in.Pinned = keep("dub-text"), false
+	if got := r.Select(in); !got.IsFallback() {
+		t.Errorf("an unknown gateway model was picked unpinned: %+v", got)
+	}
+	// Not even with every plan spent.
+	for id, pl := range p.Pools {
+		if planHome[id] != "" {
+			pl.State = "exhausted"
+			p.Pools[id] = pl
+		}
+	}
+	in.KeepModel = nil
+	if got := r.Select(in); got.Model == "dub-text" || got.Model == "whisper-1" {
+		t.Errorf("routing picked an unknown gateway model: %+v", got)
+	}
+	if got := r.ServedBy("whisper-1", []string{"claude"}, false); got["claude"] != "whisper-1" {
+		t.Errorf("served by: %v", got)
+	}
+}
+
+// A model a CLI runs on its own sign-in is served by that CLI, even when
+// the gateway lists it too.
+func TestServedByPrefersTheCLIsOwnSignIn(t *testing.T) {
+	p := keyedProbe(t, nil, "chatgpt", "claude", "codex")
+	p.Harnesses["gateway"] = HarnessState{Installed: true, Online: true, Models: []string{"gpt-6.1-sol"}}
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	got := r.ServedBy("gpt-6.1-sol", []string{"claude", "codex"}, false)
+	if len(got) != 1 || got["codex"] == "" {
+		t.Errorf("gpt-6.1-sol: %v", got)
+	}
+}

@@ -261,3 +261,34 @@ func TestMCPAddKeepsSymlink(t *testing.T) {
 		t.Fatal("the link's target was not created")
 	}
 }
+
+// afk mcp remove takes one server out of mcp.toml and leaves the rest of
+// the file, comments included, as it was; the next sync takes AFK's copy
+// out of each CLI.
+func TestMCPRemove(t *testing.T) {
+	const doc = "# my servers\n\n# the connector\n[[server]]\nname = \"conn\"\nurl = \"https://c.example/mcp\"\n\n[[server]]\nname = \"pw\"\ncommand = [\"npx\", \"@playwright/mcp\"]\n"
+	d, home := testMCP(t, doc)
+	if out, code := mcpRun(d, "sync"); code != 0 {
+		t.Fatalf("sync: %d %s", code, out)
+	}
+	if out, code := mcpRun(d, "remove", "conn"); code != 0 || !strings.Contains(out, "afk mcp sync") {
+		t.Fatalf("remove: %d %s", code, out)
+	}
+	raw, _ := os.ReadFile(d.env.Config)
+	if want := "# my servers\n\n[[server]]\nname = \"pw\"\ncommand = [\"npx\", \"@playwright/mcp\"]\n"; string(raw) != want {
+		t.Errorf("mcp.toml:\n%s", raw)
+	}
+	if out, code := mcpRun(d, "remove", "conn"); code != 1 || !strings.Contains(out, "no server") {
+		t.Errorf("again: %d %s", code, out)
+	}
+	if _, code := mcpRun(d, "remove"); code != 2 {
+		t.Errorf("no name: %d", code)
+	}
+	if out, code := mcpRun(d, "sync"); code != 0 {
+		t.Fatalf("sync: %d %s", code, out)
+	}
+	cj, _ := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if strings.Contains(string(cj), "c.example") || !strings.Contains(string(cj), "playwright") {
+		t.Errorf("claude after sync: %s", cj)
+	}
+}

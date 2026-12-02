@@ -113,7 +113,7 @@ func TestSkillTargetsFollowManifests(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"claude", "grok"} {
+	for _, n := range []string{"claude", "devin"} {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,44 @@ func TestSkillTargetsFollowManifests(t *testing.T) {
 	if len(ts) != 1 || ts[0].Harness != "claude" || ts[0].Dir != filepath.Join(home, "cc", "skills") {
 		t.Errorf("targets %+v", ts)
 	}
-	if len(un) != 1 || un[0] != "grok" {
+	if len(un) != 1 || un[0] != "devin" {
 		t.Errorf("unsupported %v", un)
+	}
+}
+
+// afk skills remove moves a central skill into AFK's backups, and the next
+// sync takes AFK's copies out of the CLIs. A copy edited in a CLI stays.
+func TestSkillsRemove(t *testing.T) {
+	d, home := testSkills(t)
+	if _, code := skillsRun(t, d, "new", "gone", "Use", "never"); code != 0 {
+		t.Fatal("new")
+	}
+	if out, code := skillsRun(t, d, "sync"); code != 0 {
+		t.Fatalf("sync: %s", out)
+	}
+	out, code := skillsRun(t, d, "remove", "gone")
+	if code != 0 || !strings.Contains(out, "afk skills sync") {
+		t.Fatalf("remove: %d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(d.env.Central, "gone")); err == nil {
+		t.Fatal("the central skill is still there")
+	}
+	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(d.env.State), "backups", "skills-removed", "*", "gone", "SKILL.md"))
+	if len(backups) != 1 {
+		t.Errorf("no backup of it: %v", backups)
+	}
+	if out, code := skillsRun(t, d, "sync"); code != 0 {
+		t.Fatalf("sync: %s", out)
+	}
+	for _, cli := range []string{".claude", ".codex"} {
+		if _, err := os.Stat(filepath.Join(home, cli, "skills", "gone")); err == nil {
+			t.Errorf("%s still has it", cli)
+		}
+	}
+	if _, code := skillsRun(t, d, "remove", "gone"); code != 1 {
+		t.Error("removing it twice worked")
+	}
+	if _, code := skillsRun(t, d, "remove"); code != 2 {
+		t.Error("no name")
 	}
 }

@@ -32,6 +32,34 @@ reads = [["AGENTS.override.md"], ["AGENTS.md", "AGENTS.MD"], ["CLAUDE.md", "CLAU
 pick = "first"
 checked = "docs 2026-11-28"
 
+# Pi's own files, from the docs Pi ships (docs/configuration.md and
+# docs/settings.md in its install). The agent directory is
+# $PI_CODING_AGENT_DIR, ~/.pi/agent by default.
+[files]
+instructions = "$PI_CODING_AGENT_DIR/AGENTS.md|~/.pi/agent/AGENTS.md"
+settings = "$PI_CODING_AGENT_DIR/settings.json|~/.pi/agent/settings.json"
+settings_format = "json"
+checked = "docs 2026-12-02 (pi 1.7.0's docs)"
+
+[[files.setting]]
+name = "provider"
+key = "defaultProvider"
+kind = "string"
+note = "the provider new sessions start on"
+
+[[files.setting]]
+name = "model"
+key = "defaultModel"
+kind = "string"
+note = "the model new sessions start on"
+
+[[files.setting]]
+name = "thinking"
+key = "defaultThinkingLevel"
+kind = "enum"
+values = ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+note = "how hard the model thinks by default"
+
 # How Pi's README says to install it. It names no other way.
 [[install]]
 method = "npm"

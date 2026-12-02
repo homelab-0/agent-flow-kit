@@ -818,6 +818,67 @@ func (e Env) New(name, description string) (string, error) {
 	return p, os.WriteFile(p, []byte(body), 0o644)
 }
 
+// Remove takes a central skill out of the central folder. It is moved into
+// backups/skills-removed beside the state file, which no sync prunes, not
+// deleted, and the next sync takes AFK's copies out of each CLI (a copy
+// edited there is left alone, as sync always does). What was noted about
+// it (the CLIs it was off in) goes with it, so a new skill of the same
+// name starts fresh. A central skill that is a link (from your dotfiles)
+// loses only the link. It returns where the skill went ("" for a link).
+func (e Env) Remove(name string) (string, error) {
+	if !ValidName(name) {
+		return "", fmt.Errorf("%q is not a skill name", name)
+	}
+	lock, err := e.lock()
+	if err != nil {
+		return "", err
+	}
+	defer lock.Release()
+	dir := filepath.Join(e.Central, name)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return "", fmt.Errorf("no skill %s in %s", name, e.Central)
+	}
+	forget := func() error {
+		st, err := e.load()
+		if err != nil {
+			return err
+		}
+		delete(st.Off, name)
+		delete(st.Scope, name)
+		return e.save(st)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(dir); err != nil {
+			return "", err
+		}
+		return "", forget()
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a skill folder", dir)
+	}
+	stamp := e.now().UTC().Format("20060102T150405Z")
+	base := filepath.Join(filepath.Dir(e.State), "backups", "skills-removed")
+	to := filepath.Join(base, stamp, name)
+	for i := 2; exists(to); i++ {
+		to = filepath.Join(base, fmt.Sprintf("%s-%d", stamp, i), name)
+	}
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return "", err
+	}
+	if err := os.Rename(dir, to); err != nil {
+		// Another filesystem (a dotfiles folder, say): copy, then remove.
+		if cerr := copyDir(dir, to); cerr != nil {
+			_ = os.RemoveAll(filepath.Dir(to))
+			return "", fmt.Errorf("moving %s aside: %w", dir, cerr)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return "", err
+		}
+	}
+	return to, forget()
+}
+
 // Diff shows how a CLI's copy of a skill differs from the central one,
 // file by file, with changed lines marked - (central) and + (the CLI's).
 func (e Env) Diff(targets []Target, skill, harness string) (string, error) {
