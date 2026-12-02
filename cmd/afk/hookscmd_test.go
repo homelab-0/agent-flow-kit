@@ -23,6 +23,12 @@ func TestHooksCommandWords(t *testing.T) {
 		"hooks are broken in my app":  false,
 		"hooks test everything":       false,
 		"hooks add run.end echo x":    true, // the command, which asks for --
+		"hooks list --json":           true,
+		// A flag makes it a mistyped command, not a prompt.
+		"hooks remove 1 -y":         true,
+		"hooks test run.end --json": true,
+		"hooks list -y":             true,
+		"hooks remove the old one":  false,
 	} {
 		if got := isHooksCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v", argv, got)
@@ -130,5 +136,17 @@ func TestHooksAddWithoutDashesIsAnError(t *testing.T) {
 	var out, errb strings.Builder
 	if code := hooksCmd([]string{"add", "run.end", "notify-send", "hi"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "then --") {
 		t.Errorf("code %d, stderr %q", code, errb.String())
+	}
+}
+
+// A mistyped hooks command is an error, never a run.
+func TestHooksCommandRefusesExtraArgs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, argv := range [][]string{{"remove", "1", "-y"}, {"test", "run.end", "--json"}, {"list", "-y"}} {
+		var out, errb strings.Builder
+		if code := hooksCmd(argv, &out, &errb); code != 2 || !strings.Contains(errb.String(), "afk hooks") {
+			t.Errorf("%v: exit %d, %q", argv, code, errb.String())
+		}
 	}
 }

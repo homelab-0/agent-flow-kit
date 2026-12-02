@@ -33,6 +33,11 @@ func TestPackCommandWords(t *testing.T) {
 		"pack update readme":                       true,
 		"pack update The README":                   false,
 		"pack add http://insecure.example/p":       true, // the command, which refuses http
+		// A flag makes it a mistyped command, not a prompt.
+		"pack remove acme -y":      true,
+		"pack show acme --json":    true,
+		"pack list -y":             true,
+		"pack update acme --bogus": true,
 	} {
 		if got := isPackCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v, want %v", argv, got, want)
@@ -101,6 +106,14 @@ func TestPackAddAsksAndTheConfigTabShowsIt(t *testing.T) {
 	out.Reset()
 	if code := packRun(ctx, m, c, []string{"add", src}, &out, &errb, true, func(string) bool { return true }); code != 0 {
 		t.Fatalf("%d %s", code, errb.String())
+	}
+	// A remove with a flag it doesn't take is refused, and the pack stays.
+	errb.Reset()
+	if code := packRun(ctx, m, c, []string{"remove", "acme", "-y"}, &out, &errb, true, nil); code != 2 || !strings.Contains(errb.String(), "takes one pack name") {
+		t.Errorf("remove acme -y: exit %d, %q", code, errb.String())
+	}
+	if list, _ := m.List(); len(list) != 1 {
+		t.Errorf("the pack went: %v", list)
 	}
 
 	v, err := s.Config(ctx)
