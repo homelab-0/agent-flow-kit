@@ -18,6 +18,7 @@ type pausedCmd struct {
 	in     io.Reader
 	out    io.Writer
 	noWait bool // an editor: its own screen was the point
+	clear  bool // start on a clear screen
 }
 
 func (p *pausedCmd) SetStdin(r io.Reader)  { p.in = r; p.c.Stdin = r }
@@ -25,6 +26,9 @@ func (p *pausedCmd) SetStdout(w io.Writer) { p.out = w; p.c.Stdout = w }
 func (p *pausedCmd) SetStderr(w io.Writer) { p.c.Stderr = w }
 
 func (p *pausedCmd) Run() error {
+	if p.clear && !p.noWait && p.out != nil {
+		fmt.Fprint(p.out, "\x1b[H\x1b[2J")
+	}
 	err := p.c.Run()
 	if p.noWait || p.in == nil || p.out == nil {
 		return err
@@ -35,8 +39,11 @@ func (p *pausedCmd) Run() error {
 }
 
 // execPaused hands the terminal to argv and calls back with its error once
-// ↵ has been pressed after it.
-func execPaused(argv []string, noWait bool, fn func(error) tea.Msg) tea.Cmd {
+// ↵ has been pressed after it. With clear, the command starts on a clear
+// screen: a tab opened from the composer leaves, under it, the composer's
+// last frame with the cursor somewhere inside it, and what the command
+// printed was drawn over that frame.
+func execPaused(argv []string, noWait, clear bool, fn func(error) tea.Msg) tea.Cmd {
 	c := exec.Command(argv[0], argv[1:]...)
-	return tea.Exec(&pausedCmd{c: c, noWait: noWait}, fn)
+	return tea.Exec(&pausedCmd{c: c, noWait: noWait, clear: clear}, fn)
 }

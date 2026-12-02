@@ -1312,3 +1312,41 @@ func TestPaletteSignInAndFailedCommand(t *testing.T) {
 		t.Fatalf("notice %q", p.notice)
 	}
 }
+
+// A key made on the API tab opened from the composer is shown, as it is
+// from afk status: the composer hands the action's result to the panel.
+func TestComposerPanelShowsNewKey(t *testing.T) {
+	m, _ := composeModel(t, 100, false)
+	m.opt.Panel = &fakePanel{}
+	_, cmd := m.Update(key("8"))
+	if m.panel == nil || m.panel.tab != TabAPI {
+		t.Fatal("8 didn't open the API tab")
+	}
+	m.Update(cmd())
+	_, cmd = m.Update(apiDoneMsg{panel: m.panel.id, res: &APIResult{Text: "Key k made.", Name: "k", Secret: "afk_k_once"}})
+	if m.panel == nil || m.panel.api.secret == nil {
+		t.Fatal("the new key's secret didn't reach the panel")
+	}
+	if cmd == nil {
+		t.Error("the tab didn't load again after the action")
+	}
+	if !strings.Contains(m.View().Content, "afk_k_once") {
+		t.Error("the secret isn't drawn")
+	}
+}
+
+// A name or version as wide as its column is cut short of it, so it never
+// runs into the next column, and a label as wide as its column still gets
+// a space before its value.
+func TestColumnsKeepAGap(t *testing.T) {
+	if got := gapCol("Antigravity CLI", 14); got != "Antigravity … " {
+		t.Errorf("name column = %q", got)
+	}
+	if got := gapCol("3000.15.14", 10); !strings.HasSuffix(got, " ") {
+		t.Errorf("version column = %q", got)
+	}
+	got := strings.Join(plainLines(join([]line{NewTheme(true).field("embeddings", sg(Theme{}.Plain, "nomic-embed-text"))})), "\n")
+	if !strings.Contains(got, "embeddings nomic-embed-text") {
+		t.Errorf("field = %q", got)
+	}
+}

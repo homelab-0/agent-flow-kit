@@ -1,6 +1,10 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 // Shared pieces the tabs are built from, so every tab looks alike: a list
 // beside a detail panel, group headings, status dots and label/value rows.
@@ -49,7 +53,8 @@ func (t Theme) dot(state string) seg {
 
 // field is a label and its value in a detail panel.
 func (t Theme) field(label string, value ...seg) line {
-	return append(line{sg(t.Dim, col(label, 10))}, value...)
+	// A label as wide as the column still gets a space before its value.
+	return append(line{sg(t.Dim, col(label, max(10, ansi.StringWidth(label)+1)))}, value...)
 }
 
 // wrapField is a label with a long value wrapped under itself.
