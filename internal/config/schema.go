@@ -119,6 +119,49 @@ type Secrets struct {
 	// otherwise; keychain or vault always use that one. A secret already
 	// stored stays where it is.
 	Backend string `toml:"backend,omitempty"`
+	// Vault is how AFK reaches HashiCorp Vault or OpenBao for vault://
+	// references.
+	Vault SecretsVault `toml:"vault,omitempty"`
+	// OnePassword is how op:// references sign in to 1Password.
+	OnePassword SecretsOnePassword `toml:"onepassword,omitempty"`
+}
+
+// SecretsVault is [secrets.vault]: the Vault or OpenBao server vault://
+// references are read from. Empty fields fall back to VAULT_ADDR,
+// VAULT_NAMESPACE and VAULT_CACERT, as the vault CLI does.
+type SecretsVault struct {
+	// Addr is the server: https://vault.example:8200.
+	Addr string `toml:"addr,omitempty"`
+	// Namespace is the Vault Enterprise or OpenBao namespace, if any.
+	Namespace string `toml:"namespace,omitempty"`
+	// Auth is how AFK signs in: token (the default), approle or
+	// kubernetes.
+	Auth string `toml:"auth,omitempty"`
+	// Mount is where the auth method is mounted, when not at its usual
+	// path (approle, kubernetes).
+	Mount string `toml:"mount,omitempty"`
+	// Role is the AppRole's role_id, or the Kubernetes auth role.
+	Role string `toml:"role,omitempty"`
+	// Key is where the token (auth = token) or the AppRole secret_id is:
+	// a reference such as afk:vault. A token with no key comes from
+	// VAULT_TOKEN, then ~/.vault-token.
+	Key string `toml:"key,omitempty"`
+	// CACert is a PEM file of the CA that signed the server's
+	// certificate, when it isn't in the system's store.
+	CACert string `toml:"ca_cert,omitempty"`
+}
+
+// SecretsOnePassword is [secrets.onepassword]: how op read signs in.
+type SecretsOnePassword struct {
+	// Auth is app (the default: the 1Password app or op signin),
+	// service-account (OP_SERVICE_ACCOUNT_TOKEN) or connect (a Connect
+	// server).
+	Auth string `toml:"auth,omitempty"`
+	// ConnectHost is the Connect server, for auth = connect.
+	ConnectHost string `toml:"connect_host,omitempty"`
+	// Key is where the service account's or Connect's token is: a
+	// reference such as afk:onepassword, never an op:// one.
+	Key string `toml:"key,omitempty"`
 }
 
 // Instructions is how AFK looks after a project's instruction files
@@ -494,13 +537,17 @@ var (
 	TerminalStatuses = []string{"auto", "on", "off"}
 	// SecretBackends are secrets.backend's values.
 	SecretBackends = []string{"auto", "keychain", "vault"}
-	Modes          = []string{"read-only", "ask", "edits", "auto", "yolo"}
-	Gateways       = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
-	Costs          = []string{"metered", "free"}
-	LocalModes     = []string{"auto", "off"}
-	Engines        = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
-	Formats        = []string{"openai-chat", "openai-responses", "anthropic-messages"}
-	BenchSrcs      = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
+	// VaultAuths are secrets.vault.auth's values.
+	VaultAuths = []string{"token", "approle", "kubernetes"}
+	// OnePasswordAuths are secrets.onepassword.auth's values.
+	OnePasswordAuths = []string{"app", "service-account", "connect"}
+	Modes            = []string{"read-only", "ask", "edits", "auto", "yolo"}
+	Gateways         = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
+	Costs            = []string{"metered", "free"}
+	LocalModes       = []string{"auto", "off"}
+	Engines          = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
+	Formats          = []string{"openai-chat", "openai-responses", "anthropic-messages"}
+	BenchSrcs        = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
 	// BenchTasks are the task kinds a benchmark source can score.
 	BenchTasks   = []string{"coding_complex", "coding_standard", "coding_review", "architecture", "security", "webdev", "research", "frontier_synthesis"}
 	BenchFormats = []string{"json", "yaml", "csv"}
@@ -585,6 +632,39 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("route.failover", c.Route.Failover, Failovers)
 	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
 	oneOf("secrets.backend", c.Secrets.Backend, SecretBackends)
+	oneOf("secrets.vault.auth", c.Secrets.Vault.Auth, VaultAuths)
+	oneOf("secrets.onepassword.auth", c.Secrets.OnePassword.Auth, OnePasswordAuths)
+	for k, v := range map[string]string{"secrets.vault.addr": c.Secrets.Vault.Addr, "secrets.onepassword.connect_host": c.Secrets.OnePassword.ConnectHost} {
+		if v == "" {
+			continue
+		}
+		if u, err := url.Parse(v); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			bad(k, "not an http(s) URL")
+		} else if u.User != nil {
+			bad(k, "the URL carries user info (a credential); put it in the key setting instead")
+		}
+	}
+	for k, v := range map[string]string{"secrets.vault.key": c.Secrets.Vault.Key, "secrets.onepassword.key": c.Secrets.OnePassword.Key} {
+		if v == "" {
+			continue
+		}
+		ref, err := ParseSecretRef(v)
+		switch {
+		case err != nil:
+			bad(k, "%s", err)
+		case ref.Kind == "vault" && k == "secrets.vault.key", ref.Kind == "op" && k == "secrets.onepassword.key":
+			bad(k, "can't be read from the place it signs in to; keep it in AFK (afk secret set %s)", strings.TrimPrefix(strings.TrimSuffix(k, ".key"), "secrets."))
+		}
+	}
+	if c.Secrets.Vault.Auth == "approle" && c.Secrets.Vault.Role == "" {
+		bad("secrets.vault.role", "auth = \"approle\" needs the role_id here")
+	}
+	if c.Secrets.Vault.Auth == "kubernetes" && c.Secrets.Vault.Role == "" {
+		bad("secrets.vault.role", "auth = \"kubernetes\" needs the role here")
+	}
+	if c.Secrets.OnePassword.Auth == "connect" && c.Secrets.OnePassword.ConnectHost == "" {
+		bad("secrets.onepassword.connect_host", "auth = \"connect\" needs the Connect server's address")
+	}
 	if len(c.Route.Rules) > MaxRules {
 		bad("route.rule", "at most %d rules", MaxRules)
 	}

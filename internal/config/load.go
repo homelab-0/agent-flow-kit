@@ -183,6 +183,8 @@ var Defaults = map[string]any{
 	"session.follow":             true,
 	"terminal.status":            "auto",
 	"secrets.backend":            "auto",
+	"secrets.vault.auth":         "token",
+	"secrets.onepassword.auth":   "app",
 	"alerts.at":                  []any{80, 95}, // DefaultAlertAt, as a decoded list
 	"alerts.pace":                true,
 	"alerts.unused":              DefaultAlertUnused,

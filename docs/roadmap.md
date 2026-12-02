@@ -204,5 +204,5 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 
 `afk secret` and `afk:` references keep a key in the OS keychain today, or in AFK's encrypted vault on a machine with none ([keys and secrets](guides/secrets.md)). Still to come, in this order:
 
-- `vault://mount/path#field` for HashiCorp Vault and OpenBao (token, AppRole or Kubernetes sign-in), 1Password service accounts and Connect, and writing a key to either with `afk secret set <name> --in ...`. Bitwarden Secrets Manager and Infisical after that.
+- Writing a key to HashiCorp Vault or 1Password with `afk secret set <name> --in ...` (reading them works today: `vault://` and `op://` with a service account or Connect). Bitwarden Secrets Manager and Infisical after that.
 - `afk keys add --keep` keeps a copy of a new API key in the store so `afk keys show` can print it again, and OAuth tokens AFK gets for MCP servers are stored there too.

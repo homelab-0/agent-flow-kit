@@ -72,7 +72,9 @@ the value when it needs it. Nothing is written to a .env file.
       printing it. Takes any reference: afk:..., op://..., env:...
 
 Names are lower-case words joined by dots, named after what uses them:
-gateway.<name>, telemetry.<name>, bench.<id>.
+gateway.<name>, telemetry.<name>, bench.<id>, and vault and onepassword
+for the token AFK signs in to HashiCorp Vault or 1Password with
+(afk secret set vault --for secrets.vault.key).
 
 Pasting a key into a key row on the Config tab (afk status) does the
 same as afk secret set ... --for: the key goes to the keychain, the row
@@ -372,6 +374,12 @@ func keySettings(paths config.Paths) ([]keySetting, error) {
 			out = append(out, keySetting{"bench.custom." + n + ".key", k, "bench." + n})
 		}
 	}
+	if k := cf.Config.Secrets.Vault.Key; k != "" {
+		out = append(out, keySetting{"secrets.vault.key", k, "vault"})
+	}
+	if k := cf.Config.Secrets.OnePassword.Key; k != "" {
+		out = append(out, keySetting{"secrets.onepassword.key", k, "onepassword"})
+	}
 	return out, nil
 }
 
@@ -599,6 +607,12 @@ func secretUsers(paths config.Paths, name string) []string {
 		if cf.Config.Bench.Custom[n].Key == ref {
 			out = append(out, "bench.custom."+n+".key")
 		}
+	}
+	if cf.Config.Secrets.Vault.Key == ref {
+		out = append(out, "secrets.vault.key")
+	}
+	if cf.Config.Secrets.OnePassword.Key == ref {
+		out = append(out, "secrets.onepassword.key")
 	}
 	return out
 }

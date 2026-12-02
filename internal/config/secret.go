@@ -63,6 +63,11 @@ func ParseSecretRef(s string) (SecretRef, error) {
 			return SecretRef{}, errors.New("op:// needs a vault and an item")
 		}
 		return SecretRef{Kind: "op", Arg: s}, nil
+	case strings.HasPrefix(s, "vault://"):
+		if _, _, _, err := ParseVaultRef(s); err != nil {
+			return SecretRef{}, err
+		}
+		return SecretRef{Kind: "vault", Arg: s}, nil
 	case strings.HasPrefix(s, "keychain:"):
 		if strings.TrimPrefix(s, "keychain:") == "" {
 			return SecretRef{}, errors.New("keychain: needs a name")
@@ -73,7 +78,7 @@ func ParseSecretRef(s string) (SecretRef, error) {
 }
 
 // refPrefixes are the starts of the reference kinds.
-var refPrefixes = []string{"afk:", "env:", "file:", "cmd:", "op://", "keychain:"}
+var refPrefixes = []string{"afk:", "env:", "file:", "cmd:", "op://", "vault://", "keychain:"}
 
 // HasRefPrefix reports whether s starts as a reference does. A screen
 // that hides what is typed into a key field shows it once it does: a
@@ -88,7 +93,7 @@ func HasRefPrefix(s string) bool {
 }
 
 func (r SecretRef) String() string {
-	if r.Kind == "op" {
+	if r.Kind == "op" || r.Kind == "vault" {
 		return r.Arg
 	}
 	return r.Kind + ":" + r.Arg

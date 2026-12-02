@@ -179,7 +179,7 @@ Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the 
 | `afk secret lock` | closes it again |
 | `afk secret rotate <name>` | replaces a value AFK already has |
 | `afk secret rm <name>` | deletes it from the keychain and the list |
-| `afk secret test <name or reference>` | reads it and says whether that worked, without printing it |
+| `afk secret test <name or reference>` | reads it and says whether that worked, without printing it. Takes any reference, `vault://` and `op://` included |
 | `afk secret import [<setting>]` | moves each key config.toml reads from `env:` or `file:` into the keychain (as `gateway.<name>`, `telemetry.<name>` or `bench.<id>`) and points its setting at `afk:<name>`. The variable or file is left alone; delete it yourself. A different key already stored under that name is never replaced. Exits 1 when a key couldn't be moved |
 | `afk secret doctor [--json]` | checks every key setting in config.toml and every MCP bearer in mcp.toml: keys still kept in a variable or a file, files others can read, references that don't resolve. Never prints a value; exits 1 when a reference doesn't resolve. `--json` prints `afk-secret-doctor/1` |
 

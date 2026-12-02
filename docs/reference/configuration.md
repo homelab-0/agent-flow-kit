@@ -244,6 +244,26 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 |---|---|---|---|
 | `backend` | string | `auto` | where a new key goes: `auto` uses the OS keychain when one can be reached and [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain) otherwise; `keychain` or `vault` always use that one. A key already stored stays where it is. `AFK_SECRETS_BACKEND` overrides it |
 
+### `[secrets.vault]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `addr` | string | `$VAULT_ADDR` | the HashiCorp Vault or OpenBao server for `vault://` references |
+| `auth` | string | `token` | how AFK signs in: `token`, `approle` or `kubernetes` |
+| `role` | string | | the AppRole's role_id, or the Kubernetes auth role; needed by `approle` and `kubernetes` |
+| `key` | reference | | where the token (`token`) or the AppRole secret_id (`approle`) is, such as `afk:vault`; never a `vault://` reference. A token with none comes from `VAULT_TOKEN`, then `~/.vault-token` |
+| `namespace` | string | `$VAULT_NAMESPACE` | the Vault Enterprise or OpenBao namespace |
+| `mount` | string | the method's name | where the sign-in method is mounted |
+| `ca_cert` | string | `$VAULT_CACERT` | a PEM file of the CA that signed the server's certificate |
+
+### `[secrets.onepassword]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auth` | string | `app` | how `op read` signs in: `app`, `service-account` or `connect` |
+| `connect_host` | string | `$OP_CONNECT_HOST` | the Connect server, for `connect` |
+| `key` | reference | | where the service account's or Connect's token is, such as `afk:onepassword`; never an `op://` reference. AFK sets it in that one `op read`'s environment only |
+
 ### `[permissions]`
 
 | Key | Type | Default | Meaning |
@@ -294,7 +314,8 @@ A key in config is always a reference to where the secret is, never the secret:
 | `env:NAME` | an environment variable |
 | `file:/abs/path` or `file:~/path` | a file only you can read (outside Windows AFK refuses one that group or others can read; `chmod 600` it) |
 | `cmd:program args` | a command that prints it, run by `sh -c` (`cmd /C` on Windows) |
-| `op://vault/item` | 1Password, read with `op read` |
+| `op://vault/item` | 1Password, read with `op read`, signed in as `[secrets.onepassword]` says |
+| `vault://mount/path#field` | HashiCorp Vault or OpenBao, KV version 2, read from the server `[secrets.vault]` names ([how](../guides/secrets.md#hashicorp-vault-and-openbao)) |
 | `keychain:NAME` | the OS keychain: `security find-generic-password -s NAME -w` on macOS, `secret-tool lookup service NAME` on Linux; not yet on Windows |
 
 A value that isn't a reference is refused, and the error never repeats it; `afk config set` names `afk secret set <name> --for <setting>` instead, which keeps the key out of your shell history. AFK resolves a reference only at the moment the secret is used and never writes the value to disk or prints it; `afk config get` and every `--json` output show the reference. The [assist model](../guides/assist.md) takes every kind: it reads the key right before it calls the gateway, with up to a minute for a command, 1Password or the keychain (time that doesn't count against the slot's own timeout). The value has white space trimmed from both ends, and an empty one is an error. A `cmd:` that fails is reported with its command line, so keep the secret itself out of that line (`cmd:pass show gateway`, never `cmd:echo sk-...`). For a metered gateway, assist checks `allow_metered` and the monthly cap before it reads the key, so a call that would be refused doesn't run the lookup. Launching a gateway route takes every kind too: an `env:` key is copied from its variable when the CLI starts, and any other is read then (the launch plan's `env_ref` names only the reference). The gateway's model list is asked with the key as well; there a command, 1Password or the keychain runs without the terminal (an app prompt still shows), a key read that way is kept in memory for four hours, and a lookup that failed, or a key the gateway refused, waits two minutes before it is read again.
@@ -444,6 +465,8 @@ installed_at = 2026-11-26T12:00:00Z
 | `NO_COLOR`, `TERM=dumb`, `AFK_MOTION=off` | no animation (and no colour for `NO_COLOR`) |
 | `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` | route logos as text tags (the default in terminals that draw no images: Apple Terminal, Alacritty, the Linux console, tmux and screen), as two-cell pixel marks (only when you ask for them), as images through the kitty graphics protocol (the default in kitty and Ghostty), as iTerm2 inline images (the default in iTerm2, WezTerm, Warp, VS Code and JetBrains IDEs), or as Sixel (the default where the terminal says it draws Sixel) |
 | `AFK_SECRETS_BACKEND` | `auto`, `keychain` or `vault`: where new keys go, over `secrets.backend` |
+| `VAULT_ADDR`, `VAULT_TOKEN`, `VAULT_NAMESPACE`, `VAULT_CACERT` | the Vault server and sign-in for `vault://` references when `[secrets.vault]` doesn't say |
+| `AFK_VAULT_K8S_TOKEN_FILE` | the service account token file for Vault's Kubernetes sign-in (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 | `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
 | `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
 | `AFK_CONFIG` | use this config.toml instead |

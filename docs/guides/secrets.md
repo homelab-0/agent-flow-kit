@@ -88,11 +88,45 @@ A gateway's key, a telemetry key and the assist model's gateway key take any of 
 | Reference | Where the value is |
 |---|---|
 | `afk:NAME` | AFK's own store, in your keychain |
-| `op://vault/item/field` | 1Password, through `op read` |
+| `op://vault/item/field` | 1Password, through `op read` (signed in through the app, a service account or Connect, see below) |
+| `vault://mount/path#field` | HashiCorp Vault or OpenBao, a KV version 2 secret (see below) |
 | `keychain:NAME` | a keychain item you made yourself (`security` on macOS, `secret-tool` on Linux) |
 | `cmd:program args` | what a command prints, such as `pass` or `sops` |
 | `env:NAME` | an environment variable, for CI and containers that inject secrets that way |
 | `file:/path` | a file only you can read, such as a mounted Kubernetes or Docker secret |
+
+## HashiCorp Vault and OpenBao
+
+`vault://secret/ai/gateway#key` reads the field `key` of the KV version 2 secret at `ai/gateway` under the mount `secret`. AFK reads it over Vault's HTTP API when the key is used, so it needs no `vault` program. Tell AFK where the server is and how to sign in, on the Config tab's Secrets rows or in `[secrets.vault]`:
+
+```toml
+[secrets.vault]
+addr = "https://vault.example:8200"
+auth = "approle"            # token (the default), approle or kubernetes
+role = "<role_id>"          # the AppRole's role_id, or the Kubernetes role
+key = "afk:vault"           # the token, or the AppRole secret_id
+```
+
+| `auth` | How AFK signs in |
+|---|---|
+| `token` | with the token `key` names; with no `key`, `VAULT_TOKEN`, then `~/.vault-token` (what `vault login` leaves) |
+| `approle` | with `role` as the role_id and the secret_id from `key` |
+| `kubernetes` | with the pod's service account token and `role` |
+
+Store the token or secret_id with `afk secret set vault --for secrets.vault.key`, or paste it into the Vault token row; it can't itself be a `vault://` reference. A token AFK gets by signing in is kept in memory only, until shortly before its lease ends. `addr`, `namespace` and `ca_cert` fall back to `VAULT_ADDR`, `VAULT_NAMESPACE` and `VAULT_CACERT`, and `mount` names the sign-in method's mount when it isn't at `approle` or `kubernetes`. Errors give Vault's status and its own message, never a token or a value.
+
+## 1Password on a server
+
+`op://` references run `op read`, signed in through the 1Password app by default. A server with no app can use a service account or a Connect server instead (`[secrets.onepassword]`, or the 1Password rows on the Config tab):
+
+```toml
+[secrets.onepassword]
+auth = "service-account"    # app (the default), service-account or connect
+key = "afk:onepassword"     # the service account's or Connect's token
+# connect_host = "http://op-connect:8080"   # for auth = "connect"
+```
+
+Store the token with `afk secret set onepassword --for secrets.onepassword.key`; it can't be an `op://` reference. AFK sets it as `OP_SERVICE_ACCOUNT_TOKEN` (or `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN`) in the environment of that one `op read`, never in AFK's own environment or a CLI's. With no `key`, a service account uses `OP_SERVICE_ACCOUNT_TOKEN` if it is already set.
 
 ## What this protects against
 
