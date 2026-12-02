@@ -36,6 +36,16 @@ format = "claude-events"
 # waiting on afk serve needs the refusal sooner, to try somewhere else.
 env = { CLAUDE_CODE_MAX_RETRIES = "2" }
 
+# Claude Code's auto-compaction off for every session AFK starts or
+# reopens, while session.no_compact is on. Checked on 2.1.334: with
+# compaction forced early (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=2) a resumed
+# claude -p turn compacted; with DISABLE_AUTO_COMPACT=1 as well it did
+# not. A manual /compact in Claude's own screen still works
+# (DISABLE_COMPACT would turn that off too).
+[context]
+no_compact_env = { DISABLE_AUTO_COMPACT = "1" }
+verified = "2.1.334"
+
 # afk serve's tool calls: the built-in tools off, only the MCP server AFK
 # starts for the call (named afk-tools), its tools allowed without asking,
 # and no settings files, skills or commands. Flags read from 2.1.332

@@ -181,6 +181,7 @@ var Defaults = map[string]any{
 	"instructions.warn":          true,
 	"instructions.commit":        false,
 	"session.follow":             true,
+	"session.no_compact":         true,
 	"terminal.status":            "auto",
 	"secrets.backend":            "auto",
 	"secrets.vault.auth":         "token",

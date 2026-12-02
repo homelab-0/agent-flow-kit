@@ -23,7 +23,7 @@ Small, visible pieces first. Then the working loop, because two later features w
 | Step | Features | State |
 |---|---|---|
 | 1 | [Install paths](#install-paths) | in progress |
-| 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit) | in progress |
+| 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit), [long-lived sessions](#long-lived-sessions) | in progress |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | shipped, with the follow-ups each section names |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | in progress: hooks shipped; packs shipped with route rules and leaderboards |
 | 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
@@ -81,6 +81,23 @@ Shipped from this section: the [install script](getting-started/install.md#with-
 ## The conversation that survives a limit
 
 Shipped: `/switch` with a handoff note, described in [moving a conversation to another CLI](guides/route-card.md#moving-a-conversation-to-another-cli). Not yet: AFK asking, on a limit, whether to switch there and then (today, with `route.failover = "any"`, it names the CLIs `/switch` can take the conversation to, and the prompt goes back in the input), and a check with real CLIs. Notes are kept in `~/.local/state/afk/handoff/`, beside the run records, not in `~/.local/state` as first planned.
+
+---
+
+## Long-lived sessions
+
+A session AFK manages should never be compacted by its CLI. AFK keeps each CLI session under a threshold you set, and starts a fresh one with the context carried over when it's reached. Every session AFK starts can be listed and opened from AFK.
+
+**Shipped (step 1).** The context meter and no compaction, described in [context and compaction](guides/route-card.md#context-and-compaction): each conversation's context window from the CLI's own figures (Claude Code's stream; Codex's own session file, which is the only place Codex reports them), `/context`, a run record's `context` and `dir`, a word under the answer when a CLI compacted anyway, and Claude Code's `DISABLE_AUTO_COMPACT=1` on every session AFK starts or reopens (`session.no_compact`, on the Config tab).
+
+**Next.**
+
+1. **Rollover.** A Context group on the Config tab: `session.rollover` (`auto`, `ask`, `off`), `session.rollover_at` (percent of the reported window, 70 by default), `session.rollover_tokens` (for CLIs with no window size) and `session.rollover_summary`, each with per-CLI overrides. When a turn ends past the threshold, AFK asks the outgoing session for a summary, writes a carry-over note (the [handoff note](guides/route-card.md#moving-a-conversation-to-another-cli) with that summary), and the next prompt starts a fresh session on the same CLI and model after it. A turn that overflows is sent again to the fresh session. Codex's compaction limit is raised past the threshold for each launch. `/rollover` rolls over now.
+2. **Sessions and attach.** A Sessions view, `/open <n>`, `afk sessions` and `afk attach`: every session AFK started, background runs included, opened in the CLI's own screen from the folder it ran in, or followed live and taken over between turns.
+3. **Follow-ups for more CLIs.** Grok, OpenCode (with `--standalone`, where its compaction can be turned off for one launch), Antigravity and Pi, each resume flag checked on an install first, so the meter and rollover cover them.
+4. **With `afk host`.** Live attach, `context`, `compacted` and `rollover` run events, and rollover for background runs.
+
+What each CLI can't do: Grok has no switch for one launch (only a global threshold in its own config, which AFK leaves alone unless you opt in), and the context figure in its session files doesn't match what it sends. Antigravity has no documented setting. Neither OpenCode nor Antigravity reports a window size.
 
 ---
 

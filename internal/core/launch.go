@@ -194,6 +194,17 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	if err != nil {
 		return planError(err.Error())
 	}
+	// The CLI's own auto-compaction off (session.no_compact), so AFK, not
+	// the CLI, decides when a session starts afresh. An answer-mode run
+	// has no session to keep. Settings that can't be read leave it on.
+	if len(man.Context.NoCompactEnv) > 0 && ran != "answer" && c.noCompact() {
+		if set == nil {
+			set = map[string]string{}
+		}
+		for k, v := range man.Context.NoCompactEnv {
+			set[k] = v
+		}
+	}
 	// MCP tokens kept in a secret store reach this CLI only, read when it
 	// starts (secrets.go).
 	for k, v := range c.mcpTokenRefs(h) {
@@ -248,6 +259,14 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		Mode: ran, ModeNote: modeNote, ConfigNote: configNote,
 		InstructionsNote: c.instructionsNote(ctx, h),
 	}, nil
+}
+
+// noCompact is session.no_compact: whether AFK turns the CLI's own
+// auto-compaction off. Settings that can't be read leave it on, its
+// default.
+func (c *Core) noCompact() bool {
+	s, err := c.LoadSettings("")
+	return err != nil || s.SessionNoCompact
 }
 
 // projectConfig is what a one-shot run does about the settings the

@@ -43,6 +43,8 @@ type Manifest struct {
 	Auth      Auth      `toml:"auth"`
 	ModelList ModelList `toml:"model_list"`
 	Stream    Stream    `toml:"stream"`
+	// Context is what AFK can set so the CLI keeps a session whole.
+	Context ContextCtl `toml:"context"`
 	// Completion is how afk serve offers a caller's own tools to the CLI.
 	Completion Completion `toml:"completion"`
 	Session    Session    `toml:"session"`
@@ -466,6 +468,16 @@ func (m Manifest) CompletionFlags(path string) []string {
 		out[i] = strings.ReplaceAll(f, "{mcp_config}", path)
 	}
 	return out
+}
+
+// ContextCtl is how the CLI is kept from compacting (summarising) a
+// session on its own, for one launch, without changing its config.
+type ContextCtl struct {
+	// NoCompactEnv is set on every launch while session.no_compact is
+	// on: the CLI's own variables that turn its auto-compaction off.
+	NoCompactEnv map[string]string `toml:"no_compact_env"`
+	// Verified is the CLI version this was checked against.
+	Verified string `toml:"verified"`
 }
 
 type Stream struct {
@@ -1017,6 +1029,11 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: stream.env takes variable names such as MAX_RETRIES", path)
 		}
 	}
+	for k, v := range m.Context.NoCompactEnv {
+		if !envNameRE.MatchString(k) || strings.ContainsAny(v, "\n\x00") {
+			return fmt.Errorf("%s: context.no_compact_env takes variable names such as DISABLE_AUTO_COMPACT", path)
+		}
+	}
 	switch m.Skills.Format {
 	case "", "skill-md":
 	default:
@@ -1155,6 +1172,13 @@ func merge(base, over Manifest) Manifest {
 		base.Stream.Env[k] = v
 	}
 	set(&base.Stream.Verified, over.Stream.Verified)
+	for k, v := range over.Context.NoCompactEnv {
+		if base.Context.NoCompactEnv == nil {
+			base.Context.NoCompactEnv = map[string]string{}
+		}
+		base.Context.NoCompactEnv[k] = v
+	}
+	set(&base.Context.Verified, over.Context.Verified)
 	set(&base.Skills.Dir, over.Skills.Dir)
 	set(&base.Skills.ProjectDir, over.Skills.ProjectDir)
 	set(&base.Skills.Format, over.Skills.Format)

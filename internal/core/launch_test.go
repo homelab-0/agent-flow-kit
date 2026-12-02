@@ -158,6 +158,13 @@ func TestLaunchPlansMatchBash(t *testing.T) {
 			for k, v := range p.EnvSet {
 				set[k] = norm(v)
 			}
+			// The bash engine never turned compaction off; AFK does on
+			// every launch (TestNoCompactEnv).
+			if m, ok := harness.ManifestFor(r.Harness); ok {
+				for k := range m.Context.NoCompactEnv {
+					delete(set, k)
+				}
+			}
 			if !reflect.DeepEqual(set, tc.Want.EnvSet) || !reflect.DeepEqual(p.EnvFrom, tc.Want.EnvFrom) {
 				t.Errorf("env\n got  %v %v\n want %v %v", set, p.EnvFrom, tc.Want.EnvSet, tc.Want.EnvFrom)
 			}

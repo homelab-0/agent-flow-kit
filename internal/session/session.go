@@ -9,6 +9,7 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -30,6 +31,12 @@ const (
 	File Kind = "file"
 	// Used: the CLI reported what the turn spent. Usage holds it.
 	Used Kind = "usage"
+	// Ctx: the CLI reported how full the session's context window is.
+	// Context holds it.
+	Ctx Kind = "context"
+	// Compacted: the CLI compacted (summarised) the session's context
+	// itself. Text holds what it said about it, when anything.
+	Compacted Kind = "compacted"
 	// Done: the turn finished.
 	Done Kind = "done"
 	// Failed: the CLI reported that the turn failed. Text holds what it
@@ -46,11 +53,12 @@ const (
 
 // Event is one thing that happened in a turn.
 type Event struct {
-	Kind    Kind   `json:"kind"`
-	Text    string `json:"text,omitempty"`
-	Session string `json:"session,omitempty"`
-	Step    *Step  `json:"step,omitempty"`
-	Usage   *Usage `json:"usage,omitempty"`
+	Kind    Kind     `json:"kind"`
+	Text    string   `json:"text,omitempty"`
+	Session string   `json:"session,omitempty"`
+	Step    *Step    `json:"step,omitempty"`
+	Usage   *Usage   `json:"usage,omitempty"`
+	Context *Context `json:"context,omitempty"`
 }
 
 // Step is a tool call or a file change.
@@ -102,6 +110,12 @@ type Decoder struct {
 	// pieces: only text sent piece by piece is the answer's text.
 	pieces bool
 	usage  *Usage
+	// ctx is the context the CLI last reported, model the model of the
+	// turn's own last message (whose window counts), and compactions how
+	// often the CLI compacted the session during the turn.
+	ctx         *Context
+	model       string
+	compactions int
 	// open are the calls that started and haven't ended, by id.
 	open map[string]Step
 }
@@ -127,6 +141,13 @@ func (d *Decoder) Knows() bool { return d.format == "claude-events" || d.format 
 
 // Usage is what the CLI has reported so far, nil when nothing.
 func (d *Decoder) Usage() *Usage { return d.usage }
+
+// Context is how full the context window was at the CLI's last report,
+// nil when it reported nothing.
+func (d *Decoder) Context() *Context { return d.ctx }
+
+// Compactions is how many times the CLI said it compacted the session.
+func (d *Decoder) Compactions() int { return d.compactions }
 
 // Line reads one output line and returns what it says happened.
 func (d *Decoder) Line(b []byte) []Event {
@@ -231,7 +252,23 @@ func (d *Decoder) claude(b []byte) []Event {
 			ID      string          `json:"id"`
 			Model   string          `json:"model"`
 			Content json.RawMessage `json:"content"`
+			Usage   *struct {
+				Input       int `json:"input_tokens"`
+				CacheCreate int `json:"cache_creation_input_tokens"`
+				CacheRead   int `json:"cache_read_input_tokens"`
+				Output      int `json:"output_tokens"`
+			} `json:"usage"`
 		} `json:"message"`
+		// ModelUsage is the result's usage by model, with each model's
+		// context window.
+		ModelUsage map[string]struct {
+			Window int `json:"contextWindow"`
+		} `json:"modelUsage"`
+		Compact *struct {
+			Trigger string `json:"trigger"`
+			Pre     int    `json:"pre_tokens"`
+			Post    int    `json:"post_tokens"`
+		} `json:"compact_metadata"`
 		// Error is set on a message Claude Code wrote itself in place of
 		// the model's: a limit, a sign-in or an API error.
 		Error json.RawMessage `json:"error"`
@@ -252,6 +289,14 @@ func (d *Decoder) claude(b []byte) []Event {
 		if ev.Subtype == "init" && ValidID(ev.Session) {
 			return []Event{{Kind: Started, Session: ev.Session}}
 		}
+		if ev.Subtype == "compact_boundary" && !sub {
+			d.compactions++
+			said := "compacted"
+			if c := ev.Compact; c != nil && c.Pre > 0 && c.Post > 0 {
+				said = fmt.Sprintf("compacted from %d to %d tokens", c.Pre, c.Post)
+			}
+			return []Event{{Kind: Compacted, Text: said}}
+		}
 	case "result":
 		if u := ev.Usage; u != nil {
 			d.usage = &Usage{Input: u.Input + u.CacheCreate + u.CacheRead, Output: u.Output}
@@ -260,6 +305,24 @@ func (d *Decoder) claude(b []byte) []Event {
 		if d.usage != nil {
 			u := *d.usage
 			out = append(out, Event{Kind: Used, Usage: &u})
+		}
+		// The window is the one of the model that wrote the turn's own
+		// messages; with one model in the turn, that one's.
+		if d.ctx != nil && d.ctx.Window == 0 {
+			w := 0
+			if m, ok := ev.ModelUsage[d.model]; ok && d.model != "" {
+				w = m.Window
+			} else if len(ev.ModelUsage) == 1 {
+				for _, m := range ev.ModelUsage {
+					w = m.Window
+				}
+			}
+			if w > 0 {
+				c := *d.ctx
+				c.Window = w
+				d.ctx = &c
+				out = append(out, Event{Kind: Ctx, Context: &c})
+			}
 		}
 		if ev.IsError {
 			said := ev.Result
@@ -286,6 +349,21 @@ func (d *Decoder) claude(b []byte) []Event {
 		if sub {
 			return nil
 		}
+		var out []Event
+		// What the window holds after this message: everything sent for
+		// it, and what it wrote. A message Claude Code wrote itself has
+		// no request behind it.
+		if u := ev.Message.Usage; u != nil && ev.Message.Model != "<synthetic>" {
+			if used := u.Input + u.CacheCreate + u.CacheRead + u.Output; used > 0 {
+				d.model = ev.Message.Model
+				c := Context{Used: used, Source: SourceClaudeStream}
+				if same := d.ctx; same == nil || *same != c {
+					d.ctx = &c
+					cc := c
+					out = append(out, Event{Kind: Ctx, Context: &cc})
+				}
+			}
+		}
 		var blocks []struct {
 			Type  string         `json:"type"`
 			Text  string         `json:"text"`
@@ -294,13 +372,12 @@ func (d *Decoder) claude(b []byte) []Event {
 			Input map[string]any `json:"input"`
 		}
 		if json.Unmarshal(ev.Message.Content, &blocks) != nil {
-			return nil
+			return out
 		}
 		// A message's text can come as several blocks, on one line or a
 		// line each under the message's id. Only the next message starts
 		// a paragraph: a block is no boundary.
 		next := ev.Message.ID == "" || ev.Message.ID != d.msg
-		var out []Event
 		for _, bl := range blocks {
 			switch bl.Type {
 			case "text":

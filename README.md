@@ -94,11 +94,11 @@ Added --since to afk report.
 
   ✓ claude exited 0 · 38s · pool 62% → 61% · 1 file changed
 
-  ↳ claude / sonnet · medium · same conversation · turn 2
+  ↳ claude / sonnet · medium · same conversation · turn 2 · 5% of 1M
 › now add a test for it
 ```
 
-`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen, and `/second` has a CLI from another vendor review the last answer and its changes, read-only. See [the composer and conversations](docs/guides/route-card.md).
+`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. The line above the input shows how full the session's context window is, from the CLI's own figures (`/context` says where they came from), and AFK turns Claude Code's auto-compaction off for every session it starts or reopens (`session.no_compact`). And `/second` has a CLI from another vendor review the last answer and its changes, read-only. See [the composer and conversations](docs/guides/route-card.md).
 
 Give the task on the command line and AFK shows the route card first. `↵` opens the pick in its own screen:
 
@@ -330,6 +330,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Conversations inside AFK: a follow-up carries on the same CLI session, with the steps shown as they happen (Claude Code and Codex)
 - [x] Switching CLIs mid-conversation (`/switch`), from a handoff note AFK writes itself and shows you first
 - [x] Worktrees: a served call that edits a git checkout works on its own branch, and `afk runs apply` or `discard` decides what reaches your working copy
+- [x] Context awareness: each conversation's context window, from the CLI's own figures (Claude Code's stream, Codex's session file), and Claude Code's auto-compaction turned off for every session AFK starts
+- [ ] Long-lived sessions: a fresh session at a threshold you set, with the context carried over, and every session listed and opened from AFK (`afk sessions`, `afk attach`)
 - [ ] The rest of real sessions: approvals answered in AFK
 - [x] Races: `afk race` gives a task to two vendors at once, each in its own worktree, with an optional check command, and you keep one side or neither
 - [x] Second opinion: `/second` has a CLI from another vendor review the last answer and its changes, read-only
