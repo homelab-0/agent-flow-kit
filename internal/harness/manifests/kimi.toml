@@ -4,10 +4,62 @@ display = "Kimi Code"
 vendor = "Moonshot AI"
 bins = ["kimi"]
 npm_package = "@moonshot-ai/kimi-code"
-login_note = "kimi"
+login_note = "kimi login"
+
+[auth]
+# kimi login: the device-code flow (kimi 2.8.1 --help).
+login = ["kimi", "login"]
 
 # How Moonshot says to install it, in its order (kimi.com/code/docs,
 # "Getting started"). The script is the one it recommends.
+# Kimi Code's own files, from its documentation
+# (moonshotai.github.io/kimi-code: config files, skills, MCP) and kimi
+# 2.8.1 --help. Everything is in $KIMI_CODE_HOME, ~/.kimi-code by default.
+[skills]
+dir = "$KIMI_CODE_HOME/skills|~/.kimi-code/skills"
+project_dir = ".agents/skills"
+format = "skill-md"
+
+[mcp]
+# mcpServers in mcp.json; an HTTP server's token comes from the variable
+# bearerTokenEnvVar names.
+file = "$KIMI_CODE_HOME/mcp.json|~/.kimi-code/mcp.json"
+format = "kimi-json"
+
+[files]
+instructions = "$KIMI_CODE_HOME/AGENTS.md|~/.kimi-code/AGENTS.md"
+agents = "$KIMI_CODE_HOME/agents|~/.kimi-code/agents"
+settings = "$KIMI_CODE_HOME/config.toml|~/.kimi-code/config.toml"
+settings_format = "toml"
+checked = "docs 2026-12-02"
+
+[[files.setting]]
+name = "model"
+key = "default_model"
+kind = "string"
+note = "the model alias new sessions start on ([models.<alias>] in config.toml)"
+
+[[files.setting]]
+name = "permissions"
+key = "default_permission_mode"
+kind = "enum"
+values = ["manual", "auto", "yolo"]
+loosens = ["auto", "yolo"]
+note = "what new sessions may do without asking"
+
+[[files.setting]]
+name = "plan"
+key = "default_plan_mode"
+kind = "bool"
+note = "whether new sessions start in plan mode"
+
+[[files.setting]]
+name = "effort"
+key = "thinking.effort"
+kind = "enum"
+values = ["low", "medium", "high", "xhigh", "max"]
+note = "how hard the model thinks"
+
 [[install]]
 method = "script"
 os = ["linux", "darwin"]

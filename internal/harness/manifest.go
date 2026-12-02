@@ -351,6 +351,17 @@ type Setting struct {
 	Loosens []string `toml:"loosens" json:"loosens,omitempty"`
 	// Note says what it does, shown beside it.
 	Note string `toml:"note" json:"note,omitempty"`
+	// Flat says the key is one key with dots in its name, not a path:
+	// Kiro CLI's cli.json holds "chat.defaultModel" as it is.
+	Flat bool `toml:"flat" json:"flat,omitempty"`
+}
+
+// Path is the setting's key as a path of object keys.
+func (s Setting) Path() []string {
+	if s.Flat {
+		return []string{s.Key}
+	}
+	return strings.Split(s.Key, ".")
 }
 
 // MCP is where a harness reads its user-level MCP servers. AFK writes the
@@ -372,7 +383,7 @@ type MCP struct {
 }
 
 // MCPFormats are the MCP config formats AFK can write.
-var MCPFormats = []string{"claude-json", "codex-toml", "opencode-json", "gemini-json", "copilot-json", "agy-json"}
+var MCPFormats = []string{"claude-json", "codex-toml", "opencode-json", "gemini-json", "copilot-json", "agy-json", "plain-json", "kimi-json"}
 
 // Skills is where a harness reads its user-level skills. AFK syncs its
 // central skills there; an empty dir means AFK doesn't manage them.
@@ -1373,7 +1384,10 @@ func (f Files) validate(path string) error {
 		if s.Kind == "enum" && len(s.Values) == 0 {
 			return fmt.Errorf("%s: files.setting %s is an enum with no values", path, s.Name)
 		}
-		for _, p := range strings.Split(s.Key, ".") {
+		if s.Flat && f.SettingsFormat != "json" {
+			return fmt.Errorf("%s: files.setting %s: flat keys are for JSON files", path, s.Name)
+		}
+		for _, p := range s.Path() {
 			if p == "" {
 				return fmt.Errorf("%s: files.setting %s: key %q has an empty part", path, s.Name, s.Key)
 			}

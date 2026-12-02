@@ -37,6 +37,10 @@ func formatFor(name string) (format, bool) {
 		return jsonFormat{key: "mcpServers", mk: copilotEntry}, true
 	case "agy-json":
 		return jsonFormat{key: "mcpServers", mk: agyEntry}, true
+	case "plain-json":
+		return jsonFormat{key: "mcpServers", mk: plainEntry}, true
+	case "kimi-json":
+		return jsonFormat{key: "mcpServers", mk: kimiEntry}, true
 	case "opencode-json":
 		return jsonFormat{key: "mcp", mk: opencodeEntry}, true
 	case "codex-toml":
@@ -209,6 +213,35 @@ func agyEntry(s Server) (map[string]any, error) {
 	if s.Kind == "http" {
 		// serverUrl is what agy mcp add writes.
 		return map[string]any{"serverUrl": s.URL}, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
+}
+
+// plainEntry is an mcpServers entry with no way to name a variable:
+// command and args, or url. A CLI whose documentation doesn't say it reads
+// a token or env from a variable (Kiro CLI, Devin CLI) gets these only.
+func plainEntry(s Server) (map[string]any, error) {
+	if s.BearerEnv != "" || len(s.Env) > 0 {
+		return nil, errors.New("AFK knows no way to give this CLI a token or env by name, and never writes one into its config")
+	}
+	if s.Kind == "http" {
+		return map[string]any{"url": s.URL}, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
+}
+
+// kimiEntry is Kimi Code's: an HTTP server takes its bearer token from
+// the variable bearerTokenEnvVar names (its MCP documentation).
+func kimiEntry(s Server) (map[string]any, error) {
+	if len(s.Env) > 0 {
+		return nil, errors.New("kimi: AFK knows no way to give Kimi Code env by name")
+	}
+	if s.Kind == "http" {
+		e := map[string]any{"url": s.URL}
+		if s.BearerEnv != "" {
+			e["bearerTokenEnvVar"] = s.BearerEnv
+		}
+		return e, nil
 	}
 	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
 }

@@ -43,7 +43,7 @@ func readSettings(f harness.Files) ([]Value, []string, error) {
 	declared := map[string]bool{}
 	for i, s := range f.Setting {
 		declared[s.Key] = true
-		if v, ok := lookup(doc, strings.Split(s.Key, ".")); ok {
+		if v, ok := lookup(doc, s.Path()); ok {
 			vals[i].Value, vals[i].Set = show(v), true
 		}
 	}
@@ -306,7 +306,7 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 		return nil, fmt.Errorf("%s has comments, which AFK would lose by rewriting it; change %s with afk harness files edit %s settings, or in %s", file, name, t.Harness, t.Harness)
 	}
 	ch := &Change{Harness: t.Harness, Setting: name, File: file, Unset: unset}
-	if v, ok := lookup(old, strings.Split(s.Key, ".")); ok {
+	if v, ok := lookup(old, s.Path()); ok {
 		ch.Before, ch.WasSet = show(v), true
 	}
 	if !unset {
@@ -318,7 +318,7 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	var out []byte
 	switch t.Files.SettingsFormat {
 	case "json":
-		out, err = setJSON(before, strings.Split(s.Key, "."), val, unset, nil)
+		out, err = setJSON(before, s.Path(), val, unset, nil)
 	case "toml":
 		out, err = setTOML(before, s.Key, val, unset)
 	default:
@@ -330,7 +330,7 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	// What the CLI will read must be the old document with only this
 	// setting changed.
 	want, _, _ := decode(t.Files.SettingsFormat, before)
-	put(want, strings.Split(s.Key, "."), val, unset)
+	put(want, s.Path(), val, unset)
 	got, _, err := decode(t.Files.SettingsFormat, out)
 	if err == nil && !sameDoc(want, got) && unset && t.Files.SettingsFormat == "toml" {
 		// Taking out a table's last key takes out the table too.

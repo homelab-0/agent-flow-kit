@@ -399,16 +399,25 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", strings.Join(k.List, " "), err)
 		}
+		// Claude Code prints id and scope; Copilot CLI name and source.
 		var ps []struct {
 			ID      string `json:"id"`
+			Name    string `json:"name"`
 			Version string `json:"version"`
 			Scope   string `json:"scope"`
+			Source  string `json:"source"`
 			Enabled bool   `json:"enabled"`
 		}
 		if err := json.Unmarshal(b, &ps); err != nil {
 			return nil, fmt.Errorf("%s printed something AFK can't read: %v", strings.Join(k.List, " "), err)
 		}
 		for _, p := range ps {
+			if p.ID == "" {
+				p.ID = p.Name
+			}
+			if p.Scope == "" {
+				p.Scope = p.Source
+			}
 			if p.ID == "" {
 				continue
 			}

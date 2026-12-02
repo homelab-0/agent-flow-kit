@@ -183,7 +183,7 @@ func fileHash(t Target, path string, b []byte) string {
 	}
 	vals := map[string]any{}
 	for _, s := range t.Files.Setting {
-		if v, ok := lookup(doc, strings.Split(s.Key, ".")); ok {
+		if v, ok := lookup(doc, s.Path()); ok {
 			vals[s.Name] = norm(v)
 		}
 	}

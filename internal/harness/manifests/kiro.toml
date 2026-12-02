@@ -8,3 +8,57 @@ login_note = "kiro-cli login"
 # Kiro's installation page (kiro.dev/docs/getting-started/installation, read
 # 2026-11-29) gives no command for a first install of the CLI, so AFK
 # lists none.
+
+[auth]
+# kiro-cli 3.8.0 --help: whoami exits 1 when not signed in.
+login = ["kiro-cli", "login"]
+device_login = ["kiro-cli", "login", "--use-device-flow"]
+status = ["kiro-cli", "whoami"]
+
+# Kiro's user folders, from kiro.dev/docs (configuration, skills, mcp,
+# hooks, steering, settings) and kiro-cli 3.8.0 on an install.
+[skills]
+dir = "~/.kiro/skills"
+project_dir = ".kiro/skills"
+format = "skill-md"
+verified = "3.8.0"
+
+[mcp]
+# mcpServers in ~/.kiro/settings/mcp.json. Its docs show ${VAR} in
+# headers, but say only approved variables are expanded, so AFK writes
+# no token or env here.
+file = "~/.kiro/settings/mcp.json"
+format = "plain-json"
+
+# Global steering: every .md in ~/.kiro/steering (an AGENTS.md there
+# too); custom agents in ~/.kiro/agents; settings in
+# ~/.kiro/settings/cli.json (kiro-cli settings <key> <value>).
+[files]
+instructions = "~/.kiro/steering/AGENTS.md"
+agents = "~/.kiro/agents"
+project_agents = ".kiro/agents"
+settings = "~/.kiro/settings/cli.json"
+settings_format = "json"
+checked = "docs 2026-12-02, kiro-cli 3.8.0"
+
+[[files.setting]]
+name = "model"
+key = "chat.defaultModel"
+flat = true
+kind = "string"
+note = "the model chat starts on"
+
+[[files.setting]]
+name = "no-auto-update"
+key = "app.disableAutoupdates"
+flat = true
+kind = "bool"
+note = "true turns its background updates off"
+
+[[extensions]]
+kind = "hook"
+format = "files"
+dir = "~/.kiro/hooks"
+project_dir = ".kiro/hooks"
+ext = [".json"]
+checked = "kiro-cli 3.8.0, 2026-12-02"

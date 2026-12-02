@@ -578,3 +578,15 @@ func TestSetTOMLTable(t *testing.T) {
 		}
 	}
 }
+
+// A flat key is one key with dots in its name (Kiro's "chat.defaultModel").
+func TestFlatSettingKey(t *testing.T) {
+	s := harness.Setting{Key: "chat.defaultModel", Flat: true}
+	if p := s.Path(); len(p) != 1 || p[0] != "chat.defaultModel" {
+		t.Errorf("flat path %v", p)
+	}
+	out, err := setJSON([]byte("{}\n"), s.Path(), "m", false, nil)
+	if err != nil || !strings.Contains(string(out), `"chat.defaultModel": "m"`) {
+		t.Errorf("%s %v", out, err)
+	}
+}

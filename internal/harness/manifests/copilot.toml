@@ -4,7 +4,13 @@ display = "GitHub Copilot CLI"
 vendor = "GitHub"
 bins = ["copilot"]
 npm_package = "@github/copilot"
-login_note = "copilot (then /login)"
+login_note = "copilot login"
+
+[auth]
+# copilot login: a browser flow on a desktop, the device code flow
+# over SSH or with no display (copilot 1.0.118 --help).
+login = ["copilot", "login"]
+device_login = ["copilot", "login", "--device-code"]
 
 [skills]
 # From Copilot CLI's documentation, not checked against an install.
@@ -25,6 +31,70 @@ format = "copilot-json"
 # From Copilot CLI's documentation: all of these are combined.
 reads = [["AGENTS.md", ".github/copilot-instructions.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"]]
 checked = "docs 2026-11-28"
+
+# Copilot CLI's own files, from copilot help config ("Files and
+# directories"), checked on copilot 1.0.118: everything is in
+# $COPILOT_HOME, ~/.copilot by default.
+[files]
+instructions = "$COPILOT_HOME/copilot-instructions.md|~/.copilot/copilot-instructions.md"
+agents = "$COPILOT_HOME/agents|~/.copilot/agents"
+project_agents = ".github/agents"
+settings = "$COPILOT_HOME/settings.json|~/.copilot/settings.json"
+settings_format = "json"
+checked = "copilot 1.0.118 help config, 2026-12-02"
+
+[[files.setting]]
+name = "model"
+key = "model"
+kind = "string"
+note = "the model new sessions start on (/model saves it)"
+
+[[files.setting]]
+name = "effort"
+key = "effortLevel"
+kind = "enum"
+values = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+note = "reasoning effort for models that take one; unset is the model's own default"
+
+[[files.setting]]
+name = "mode"
+key = "defaultMode"
+kind = "enum"
+values = ["interactive", "plan", "autopilot"]
+loosens = ["autopilot"]
+note = "the mode new interactive sessions start in"
+
+[[files.setting]]
+name = "permissions"
+key = "defaultPermissionMode"
+kind = "enum"
+values = ["manual", "assisted", "allow-all"]
+loosens = ["assisted", "allow-all"]
+note = "what new interactive sessions may do without asking"
+
+[[files.setting]]
+name = "auto-update"
+key = "autoUpdate"
+kind = "bool"
+note = "whether it downloads new versions of itself"
+
+# Hooks: one JSON file each in $COPILOT_HOME/hooks (and a repository's
+# .github/hooks). Plugins: copilot plugin list --json, enable, disable.
+[[extensions]]
+kind = "hook"
+format = "files"
+dir = "$COPILOT_HOME/hooks|~/.copilot/hooks"
+project_dir = ".github/hooks"
+ext = [".json"]
+checked = "copilot 1.0.118, 2026-12-02"
+
+[[extensions]]
+kind = "plugin"
+format = "claude-plugins"
+list = ["copilot", "plugin", "list", "--json"]
+enable = ["copilot", "plugin", "enable", "{id}"]
+disable = ["copilot", "plugin", "disable", "{id}"]
+checked = "copilot 1.0.118 --help, 2026-12-02"
 
 # How GitHub says to install it, in its order (docs.github.com, "Install
 # Copilot CLI").

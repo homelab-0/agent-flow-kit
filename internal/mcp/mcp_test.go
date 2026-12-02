@@ -341,3 +341,22 @@ func TestAgyEntries(t *testing.T) {
 		t.Error("env was written")
 	}
 }
+
+// Kiro CLI and Devin CLI get servers with no variable in them; Kimi Code
+// takes an HTTP server's token from the variable bearerTokenEnvVar names.
+func TestPlainAndKimiEntries(t *testing.T) {
+	plain, _ := formatFor("plain-json")
+	if e, err := plain.entry(Server{Kind: "http", URL: "https://x/mcp"}); err != nil || e["url"] != "https://x/mcp" {
+		t.Errorf("plain http: %v %v", e, err)
+	}
+	if _, err := plain.entry(Server{Kind: "http", URL: "https://x/mcp", BearerEnv: "T"}); err == nil {
+		t.Error("plain: a bearer was written")
+	}
+	kimi, _ := formatFor("kimi-json")
+	if e, err := kimi.entry(Server{Kind: "http", URL: "https://x/mcp", BearerEnv: "T"}); err != nil || e["bearerTokenEnvVar"] != "T" {
+		t.Errorf("kimi http: %v %v", e, err)
+	}
+	if _, err := kimi.entry(Server{Kind: "stdio", Command: "x", Env: []string{"K"}}); err == nil {
+		t.Error("kimi: env was written")
+	}
+}

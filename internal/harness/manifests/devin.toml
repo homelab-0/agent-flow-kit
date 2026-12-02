@@ -10,6 +10,58 @@ effort_flag = "--model <id>-<level>"
 login = ["devin", "auth", "login"]
 
 # How Cognition says to install it, in its order (docs.devin.ai/cli).
+# Devin CLI's own files, from docs.devin.ai (cli/reference/configuration,
+# extensibility: rules, skills, mcp, hooks, subagents) and devin
+# 3000.15.14 (devin skills paths). On Windows they are in %APPDATA%\\devin.
+[skills]
+dir = "~/.config/devin/skills"
+project_dir = ".agents/skills"
+format = "skill-md"
+verified = "3000.15.14"
+
+[mcp]
+# mcpServers in mcp_config.json (since 3000.3). Its docs show no way to
+# name a variable for a header or env, so AFK writes no token or env.
+file = "~/.config/devin/mcp_config.json"
+format = "plain-json"
+
+[files]
+instructions = "~/.config/devin/AGENTS.md"
+agents = "~/.config/devin/agents"
+project_agents = ".devin/agents"
+settings = "~/.config/devin/config.json"
+settings_format = "json"
+checked = "docs 2026-12-02"
+
+[[files.setting]]
+name = "model"
+key = "agent.model"
+kind = "string"
+note = "the model Devin starts on"
+
+[[files.setting]]
+name = "permissions"
+key = "permission_mode"
+kind = "enum"
+values = ["normal", "accept-edits", "smart", "dangerous"]
+loosens = ["smart", "dangerous"]
+note = "what it may do without asking"
+
+[[files.setting]]
+name = "auto-update"
+key = "auto_update"
+kind = "bool"
+note = "whether a self-managed install updates itself"
+
+# Hooks: the hooks object of config.json, in Claude Code's shape.
+[[extensions]]
+kind = "hook"
+format = "claude-hooks"
+file = "~/.config/devin/config.json"
+list_only = true
+note = "change in ~/.config/devin/config.json, or /hooks in devin"
+checked = "devin 3000.15.14, 2026-12-02"
+
 [[install]]
 method = "script"
 os = ["linux", "darwin"]
