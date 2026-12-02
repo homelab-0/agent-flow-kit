@@ -105,7 +105,28 @@ type Session struct {
 	// starts on its own. On (the default), AFK turns the CLI's
 	// auto-compaction off for each launch where the CLI has a way to.
 	NoCompact *bool `toml:"no_compact,omitempty"`
+	// Rollover is what AFK does when a conversation's session passes
+	// RolloverAt or RolloverTokens: auto (the default) starts a fresh
+	// session with the context carried over in a note, ask shows the note
+	// first, off leaves the session as it is.
+	Rollover string `toml:"rollover,omitempty"`
+	// RolloverAt is the share of the window the CLI reported, in percent
+	// (default 70; 0 turns it off).
+	RolloverAt *int `toml:"rollover_at,omitempty"`
+	// RolloverTokens is a token count to roll over at, for a CLI that
+	// reports what the session holds but no window (default 0, off).
+	RolloverTokens *int `toml:"rollover_tokens,omitempty"`
+	// RolloverSummary asks the outgoing session for a summary for the
+	// note (default true).
+	RolloverSummary *bool `toml:"rollover_summary,omitempty"`
 }
+
+// Rollover defaults and bounds.
+const (
+	DefaultRolloverAt = 70
+	MaxRolloverAt     = 99
+	MaxRolloverTokens = 10_000_000
+)
 
 // Terminal is what AFK tells the terminal it runs in.
 type Terminal struct {
@@ -537,6 +558,8 @@ type Source struct {
 var (
 	Prefers   = []string{"balanced", "cheap", "best"}
 	Failovers = []string{"any", "same-pool", "none"}
+	// Rollovers are session.rollover's values.
+	Rollovers = []string{"auto", "ask", "off"}
 	// TerminalStatuses are terminal.status's values.
 	TerminalStatuses = []string{"auto", "on", "off"}
 	// SecretBackends are secrets.backend's values.
@@ -635,6 +658,13 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("route.prefer", c.Route.Prefer, Prefers)
 	oneOf("route.failover", c.Route.Failover, Failovers)
 	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
+	oneOf("session.rollover", c.Session.Rollover, Rollovers)
+	if v := c.Session.RolloverAt; v != nil && (*v < 0 || *v > MaxRolloverAt) {
+		bad("session.rollover_at", "a percent from 0 to %d (0 turns it off)", MaxRolloverAt)
+	}
+	if v := c.Session.RolloverTokens; v != nil && (*v < 0 || *v > MaxRolloverTokens) {
+		bad("session.rollover_tokens", "a token count from 0 to %d (0 turns it off)", MaxRolloverTokens)
+	}
 	oneOf("secrets.backend", c.Secrets.Backend, SecretBackends)
 	oneOf("secrets.vault.auth", c.Secrets.Vault.Auth, VaultAuths)
 	oneOf("secrets.onepassword.auth", c.Secrets.OnePassword.Auth, OnePasswordAuths)

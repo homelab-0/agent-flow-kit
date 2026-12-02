@@ -54,6 +54,7 @@ func slashCmds() []slashCmd {
 			values: func(m *Model) []string { return m.harnessNames() }},
 		slashCmd{name: "second", args: "[cli]", desc: "have a CLI from another vendor review the last answer and its changes, read-only", tab: noTab,
 			values: func(m *Model) []string { return m.harnessNames() }},
+		slashCmd{name: "rollover", desc: "carry the conversation on in a fresh session of the same CLI, from a note", tab: noTab},
 		slashCmd{name: "context", desc: "how full the conversation's context window is, by its CLI's own figures", tab: noTab},
 		slashCmd{name: "open", desc: "reopen the last run's session in its CLI", tab: noTab},
 		slashCmd{name: "rate", args: "<1|2|3>", desc: "rate the last run: solved, partly, wrong pick", tab: noTab, needsArg: true,

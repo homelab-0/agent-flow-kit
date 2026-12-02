@@ -314,6 +314,9 @@ type Result struct {
 	Exit int
 	// Error is the last failure's text, at most 600 bytes.
 	Error string
+	// ErrorText is the part of the last failure that may be classified:
+	// the CLI's own error, never an answer it gave before failing.
+	ErrorText string
 	// NoOther: the run stopped because no other route was usable.
 	NoOther bool
 	// Interrupted: the run was cancelled (Ctrl-C).
@@ -406,7 +409,7 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		if ctx.Err() != nil {
 			return Result{Tried: tried, Attempts: attempt, Exit: 130, Error: "interrupted", Interrupted: true}
 		}
-		fail := Result{Tried: tried, Attempts: attempt, Exit: rc, Error: why}
+		fail := Result{Tried: tried, Attempts: attempt, Exit: rc, Error: why, ErrorText: errText}
 		if req.Pinned || route.Pinned || attempt >= MaxAttempts || req.Failover == "none" {
 			return fail
 		}

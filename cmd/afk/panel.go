@@ -941,6 +941,14 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("session.no_compact", yes[st.SessionNoCompact])
 	v.Edit["session.no_compact"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	add("session.rollover", st.Rollover)
+	v.Edit["session.rollover"] = tui.ConfigEdit{Choices: config.Rollovers}
+	add("session.rollover_at", offOr(st.RolloverAt, "% of the window"))
+	v.Edit["session.rollover_at"] = tui.ConfigEdit{Value: strconv.Itoa(st.RolloverAt), Hint: fmt.Sprintf("percent of the window the CLI reported, up to %d; 0 or off to never roll over by share", config.MaxRolloverAt)}
+	add("session.rollover_tokens", offOr(st.RolloverTokens, "tokens"))
+	v.Edit["session.rollover_tokens"] = tui.ConfigEdit{Value: strconv.Itoa(st.RolloverTokens), Hint: "tokens the session may hold before AFK rolls over, for any CLI; 0 or off for none"}
+	add("session.rollover_summary", yes[st.RolloverSummary])
+	v.Edit["session.rollover_summary"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("terminal.status", st.TerminalStatus)
 	v.Edit["terminal.status"] = tui.ConfigEdit{Choices: config.TerminalStatuses}
 	add("secrets.backend", st.SecretsBackend)
@@ -1667,7 +1675,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	switch key {
 	case "alerts.at":
 		raw = strings.ReplaceAll(raw, "%", "")
-	case "alerts.unused", "limits.plan.concurrent", "limits.plan.per_hour", "limits.plan.reserve":
+	case "alerts.unused", "limits.plan.concurrent", "limits.plan.per_hour", "limits.plan.reserve", "session.rollover_at", "session.rollover_tokens":
 		if raw = strings.TrimSpace(strings.ReplaceAll(raw, "%", "")); raw == "off" {
 			raw = "0"
 		}

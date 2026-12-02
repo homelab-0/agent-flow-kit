@@ -18,6 +18,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
 | `/open` | reopen the last run's session in its CLI's own screen; exit the CLI to come back |
+| `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
 | `/context` | how full the conversation's context window is, by the CLI's own figures, and where they came from |
 | `?` | shortcuts (on an empty input) |
 | `2`–`7`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab (the digits on an empty input) |
@@ -99,7 +100,26 @@ When a CLI compacts anyway, AFK says so under the answer (`claude compacted this
 
 `session.no_compact = false` (the Config tab's Context group) lets each CLI compact as its own settings say.
 
-With compaction off, a session that fills its window ends in an error from the CLI. Starting a fresh session before that, at a threshold you set, with the context carried over, is the next step on the [roadmap](../roadmap.md#long-lived-sessions).
+With compaction off, a session that fills its window ends in an error from the CLI, so AFK starts a fresh session before that (below).
+
+### Starting afresh when the session fills
+
+When a turn ends with the session past the threshold you set, AFK carries the conversation on in a fresh session of the same CLI, model and effort, instead of letting the CLI compact the old one:
+
+```text
+  claude's session is at 712k of 1M (71%), past session.rollover_at (70%): AFK carries the conversation on in a fresh claude session
+  asking claude for a summary first (one more turn there, billed as the conversation is; ctrl+c skips it)
+  the note is ~/.local/state/afk/handoff/20261202T231500Z-claude-to-claude-3f9a01c2.md
+  ↳ fresh claude session · the next task starts it after the note (edit it at …; /new drops it)
+```
+
+- **When.** After a turn that answered (not one you stopped, or one that failed), once the session holds `session.rollover_at` percent of the window its CLI reported (70 by default), or `session.rollover_tokens` tokens by the CLI's own figure (off by default; it is the only way for a CLI that reports no window size). Only figures the CLI reported count ([above](#context-and-compaction)), so a CLI that reports nothing never rolls over. AFK can't roll over in the middle of a turn, so leave room for one more long one.
+- **The note.** The outgoing session is asked for a summary first: one more turn on it, read-only, billed as the conversation is (`session.rollover_summary`; ctrl+c skips it). Then AFK writes the note as `/switch` does: the summary, your prompts, the answers, the files changed since the conversation began and their diff, and the note the conversation itself began with, so a chain of rollovers hands everything on. The note is a file you can edit until your next task sends it.
+- **The fresh session.** Your next task starts it, on the same CLI, model and effort, after the note. A model you pin with `/model` while the note waits is used instead, and AFK says so. An effort past `high` isn't carried over, so the router picks one again. AFK chose the route, not you, so it isn't started on an API key while `route.allow_metered` is off, as for any route AFK picks. The old session is kept: its runs keep its session id, and the CLI can still open it. The fresh conversation's run records say which link of the chain they are (`link`, 2 for the first fresh session) and the first names the run it came from (`rolled_from`).
+- **A full session.** When a follow-up fails because the session is already full (Claude Code's "Prompt is too long", Codex's "ran out of room in the model's context window"), AFK rolls over at once without a summary, since the full session can't take one, and sends the refused task to the fresh session after the note. With `session.rollover = "ask"` it only says the session is full and puts the task back in the input: `/rollover`, then send it again.
+- **`session.rollover`.** `auto` (the default) does all of this by itself and says so in a line. `ask` only says the session has passed the threshold; `/rollover` then does it, with the whole note shown first. `off` never rolls over. `/rollover` works any time a conversation is open. `/new` drops a waiting note and the conversation with it; `/switch` to the same CLI drops the note and keeps the conversation in its session.
+- A conversation through a gateway or a local engine isn't rolled over yet: AFK says it has passed the threshold, and `/new` starts a fresh conversation.
+- Every setting is on the Config tab's Context group, and in `config.toml` under `[session]`.
 
 ### Moving a conversation to another CLI
 

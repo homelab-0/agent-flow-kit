@@ -231,6 +231,10 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `follow` | bool | `true` | a prompt typed after an answer [carries on the conversation](../guides/route-card.md#conversations) with the same CLI. `false` routes every prompt on its own. A project file can't set it |
+| `rollover` | string | `auto` | what AFK does when a conversation's session passes `rollover_at` or `rollover_tokens`: `auto` [starts a fresh session](../guides/route-card.md#starting-afresh-when-the-session-fills) with the context carried over in a note, `ask` only says so (`/rollover` does it), `off` never. A project file can't set it |
+| `rollover_at` | int | `70` | the share of the window the CLI reported, in percent, at which a session rolls over; `0` turns it off. At most 99 |
+| `rollover_tokens` | int | `0` | a token count, by the CLI's own figure, at which a session rolls over whatever its window; the only way for a CLI that reports no window size. `0` is off |
+| `rollover_summary` | bool | `true` | ask the outgoing session for a summary for the note: one more turn on it, read-only |
 | `no_compact` | bool | `true` | turn a CLI's own auto-compaction off for every session AFK starts or reopens, where the CLI can do that for one launch (Claude Code today: [context and compaction](../guides/route-card.md#context-and-compaction)). `false` lets each CLI compact as its own settings say. A project file can't set it |
 
 ### `[terminal]`

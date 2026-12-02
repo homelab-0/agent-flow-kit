@@ -24,6 +24,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/failsig"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -267,6 +268,19 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			next = note
 			opt.Header = nil
 		}
+		if dec.Rollover && isCore && conv != nil && pend == nil {
+			runner.theme = tui.NewTheme(dark).WithLogos(logos)
+			status.Report(progstat.Working, "writing a note for a fresh session")
+			s := sessionSettings(c, dec.Flags.Repo)
+			if h, note := runner.rollover(dec, conv, "", s.RolloverSummary, true); h != nil {
+				h.PinHarness, h.PinModel = dec.Flags.Harness, dec.Flags.Model
+				pend, next = h, note
+			} else {
+				next = note
+			}
+			status.Report(progstat.Done, "note written")
+			opt.Header = nil
+		}
 		if dec.Second && isCore {
 			runner.theme = tui.NewTheme(dark).WithLogos(logos)
 			status.Report(progstat.Working, "second opinion")
@@ -287,6 +301,19 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			}
 			conv, reroute, draft = cv, false, again
 			sessions++
+			s := sessionSettings(c, dec.Flags.Repo)
+			if h, note, r, cv, back, rolled := runner.afterTurn(dec, conv, draft, pend, s); rolled {
+				pend, next = h, note
+				if r != nil {
+					ran = r
+				}
+				if cv != conv || back != draft {
+					sessions++
+				}
+				conv, draft = cv, back
+			} else if note != "" {
+				next = note
+			}
 			// The transcript carries on under the header already printed.
 			opt.Header = nil
 		}
@@ -418,6 +445,14 @@ type conversation struct {
 	// how often the CLI said it compacted the session.
 	ctx         *session.Context
 	compactions int
+	// link is its place in a chain of sessions rolled over one into the
+	// next (0 or 1 for the first), rolledFrom the last run of the session
+	// before it, and last its own last run with a record.
+	link       int
+	rolledFrom string
+	last       string
+	// start is how full the session was after its first turn.
+	start *session.Context
 	// saved is how many of its turns have a record. A record is numbered
 	// after the ones written before it, so a record that could not be
 	// written leaves no gap, and no later record names a first run that
@@ -484,6 +519,10 @@ type here struct {
 	last *ranHere
 	// status tells the terminal what AFK is doing (nil: nothing).
 	status *progstat.Reporter
+	// overflow is set when the last turn was a follow-up its CLI refused
+	// because the session's context window is full; answered when it
+	// ran to an answer (not stopped, not failed).
+	overflow, answered bool
 }
 
 // once prints a note the first time it is asked to under key.
@@ -558,9 +597,28 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			}
 			flags.Harness, flags.Model = h.handoff.To, ""
 		}
+		if ho := h.handoff; ho.Rollover {
+			// A fresh session of the same CLI goes on with the model and
+			// effort the conversation had, unless you pinned another
+			// model since. AFK chose them, not you: a CLI that would bill
+			// an API key is not started for them while
+			// route.allow_metered is off.
+			flags.Harness = ho.To
+			if flags.Model == "" || flags.Model == ho.PinModel {
+				flags.Model = ho.Model
+			} else {
+				lipgloss.Println(theme.NoteText("the fresh session runs " + flags.Model + ", as pinned, not " + ho.Model))
+			}
+			if ho.Effort != "" {
+				flags.Effort = ho.Effort
+			}
+			flags.NotYourPin = true
+		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
 	}
+	ho := h.handoff
+	h.overflow, h.answered = false, false
 	var res oneshot.Result
 	var runErr error
 	// The terminal hears the turn's end once its transcript is printed:
@@ -639,6 +697,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
+	h.answered = res.OK && !stopped
 	switch {
 	case stopped:
 		endState, endMsg = progstat.Idle, ""
@@ -687,6 +746,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	switch {
 	case next != nil && next != conv:
 		next.ctx, next.compactions = cx, compactions
+		if next.turns == 1 {
+			next.start = cx
+		}
 	case same && next == conv && (cx != nil || compactions != prev):
 		// A follow-up that failed: the conversation stays, and so does
 		// what its session reported.
@@ -728,6 +790,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			if conv != nil {
 				next.base = conv.base
 			}
+			if ho != nil && ho.Rollover {
+				next.link, next.rolledFrom = ho.Link, ho.FromRun
+			}
 		}
 	}
 	switch {
@@ -766,8 +831,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		return nil, nil, dec.Prompt
 	case res.OK:
 		where := "ran here"
-		if res.Continued {
+		switch {
+		case res.Continued:
 			where = fmt.Sprintf("same conversation · turn %d", next.turns)
+		case ho != nil && ho.Rollover && notePath != "":
+			where = "fresh session after the note"
 		}
 		lipgloss.Println(theme.LaunchText(res.Route, where, id, false, width))
 		steps()
@@ -781,6 +849,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		if res.Continued || (follow != nil && next == conv) {
 			// A follow-up that failed, or that no CLI was run for.
+			h.overflow = res.Continued && failsig.Overflow(res.ErrorText)
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
 			if offer := h.switchOffer(dec.Flags.Repo, follow, res.Error); offer != "" {
 				lipgloss.Println(theme.NoteText(offer))
@@ -857,6 +926,12 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		n.first = id
 	}
 	out.rec.Conversation, out.rec.Turn = n.first, n.saved+1
+	if n.link > 1 {
+		out.rec.Link = n.link
+		if n.saved == 0 {
+			out.rec.RolledFrom = n.rolledFrom
+		}
+	}
 	if err := out.save(""); err != nil {
 		if dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
@@ -864,6 +939,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		return out, next, draft
 	}
 	n.saved++
+	n.last = id
 	return out, &n, draft
 }
 

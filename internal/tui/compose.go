@@ -245,7 +245,7 @@ func (m *Model) submit(here bool) tea.Cmd {
 			m.cin.Blur()
 			return m.finish(Decision{Open: true})
 		}
-		if m.switchTo != "" {
+		if m.switchTo != "" || m.rollover {
 			m.cin.Blur()
 			return m.finish(Decision{Cancelled: true})
 		}
@@ -263,6 +263,9 @@ func (m *Model) submit(here bool) tea.Cmd {
 		// The route card opens a CLI without the note: the note goes
 		// only with a task run here.
 		m.notice = "a handoff note to " + m.opt.Handoff.To + " waits: type the task and press ↵ to send it with the note, or /new to drop it"
+		if m.opt.Handoff.Rollover {
+			m.notice = "a note for a fresh " + m.opt.Handoff.To + " session waits: type the task and press ↵ to start it, or /new to drop it"
+		}
 		return nil
 	}
 	if k := taskKinds[m.taskIdx]; k != "auto" {
@@ -381,6 +384,16 @@ func (m *Model) command(text string) string {
 		return m.switchCmd(arg)
 	case "context":
 		return m.contextCmd()
+	case "rollover":
+		cv := m.conversation()
+		switch {
+		case cv == nil:
+			return "no conversation to roll over: a task run here starts one"
+		case m.opt.Handoff != nil:
+			return "a handoff note is already waiting for the next task: /new drops it"
+		}
+		m.rollover = true
+		return ""
 	case "second":
 		switch {
 		case !m.opt.RunHere || m.opt.CanSecond == nil:
@@ -517,6 +530,9 @@ func (m *Model) inputBar(w int) line {
 // open: on with it, or to a new one. Nil when there is none.
 func (m *Model) convLine() line {
 	t := m.theme
+	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover {
+		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "fresh "+h.To+" session"), sg(t.Dim, " · the next task starts it after the note (edit it at "+h.Path+"; /new drops it)")}
+	}
 	if h := m.opt.Handoff; h != nil && m.opt.RunHere {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "handoff to "+h.To), sg(t.Dim, " · the next task goes there after the note (edit it at "+h.Path+"; /new drops it)")}
 	}

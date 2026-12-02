@@ -53,3 +53,30 @@ func TestConversationContextLineAndCommand(t *testing.T) {
 		t.Errorf("/context with no conversation: %q", m.notice)
 	}
 }
+
+// /rollover ends the composer asking for a fresh session; it needs a
+// conversation and no note already waiting. A waiting rollover note says
+// so above the input.
+func TestRolloverCommand(t *testing.T) {
+	cv := &Conversation{Harness: "claude", Label: "claude / sonnet", Route: engine.Route{Harness: "claude", Model: "sonnet"}, Turn: 3}
+	m, _ := pinnedCompose(t, cv, nil)
+	typeText(m, "/rollover")
+	m.Update(key("enter"))
+	if d := m.Decision(); !d.Rollover {
+		t.Errorf("decision %+v", d)
+	}
+	m, _ = pinnedCompose(t, nil, nil)
+	run(m, "/rollover")
+	if !strings.Contains(m.notice, "no conversation to roll over") {
+		t.Errorf("no conversation: %q", m.notice)
+	}
+	m, _ = pinnedCompose(t, cv, nil)
+	m.opt.Handoff = &Handoff{To: "claude", Path: "/tmp/n.md", Rollover: true}
+	if got := convLineOf(m); !strings.HasPrefix(got, "↳ fresh claude session · the next task starts it after the note") {
+		t.Errorf("line: %q", got)
+	}
+	run(m, "/rollover")
+	if !strings.Contains(m.notice, "already waiting") {
+		t.Errorf("a note waits: %q", m.notice)
+	}
+}

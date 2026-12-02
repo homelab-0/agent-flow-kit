@@ -41,31 +41,11 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	if installed := h.c.InstalledRoutable(); !slices.Contains(installed, to) {
 		return nil, fmt.Sprintf("%s is not installed here (found: %s); the conversation stays with %s", to, strings.Join(installed, ","), conv.route.Harness)
 	}
-	note := handoff.Note{From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier}
-	note.Dir, _ = os.Getwd()
+	sum := ""
 	if dec.SwitchSummary {
-		note.Summary = h.summary(dec, conv)
+		sum = h.summary(dec, conv, summaryPrompt)
 	}
-	note.Files, note.FilesKnown = conv.base.ChangedFiles()
-	if note.FilesKnown {
-		note.Diff, note.DiffCut = conv.base.Diff(note.Files, handoff.MaxDiff)
-	}
-	text := note.Text()
-	home, err := os.UserHomeDir()
-	if dir := handoff.Dir(home, os.Getenv); !filepath.IsAbs(dir) {
-		if err == nil {
-			err = errors.New("no absolute state folder")
-		}
-		// Never a folder relative to here: the note would land in the
-		// repository.
-		lipgloss.Println(theme.WarnText("the handoff note was not written: no home folder to keep it in (" + err.Error() + ")"))
-		return nil, "the conversation stays with " + conv.route.Harness
-	}
-	dir := handoff.Dir(home, os.Getenv)
-	var rnd [4]byte
-	_, _ = rand.Read(rnd[:])
-	id := time.Now().UTC().Format("20060102T150405Z") + "-" + conv.route.Harness + "-to-" + to + "-" + hex.EncodeToString(rnd[:])
-	path, err := handoff.Write(dir, id, text)
+	text, path, err := h.writeNote(conv, to, sum)
 	if err != nil {
 		lipgloss.Println(theme.WarnText("the handoff note was not written: " + err.Error()))
 		return nil, "the conversation stays with " + conv.route.Harness
@@ -75,17 +55,46 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	fmt.Println(strings.TrimRight(text, "\n"))
 	lipgloss.Println(theme.EndRuleText())
 	fmt.Println()
-	ev := hooks.Event{Event: "conversation.switch", Where: "here", CLI: to, Dir: note.Dir,
+	dir, _ := os.Getwd()
+	ev := hooks.Event{Event: "conversation.switch", Where: "here", CLI: to, Dir: dir,
 		From: &hooks.Route{CLI: conv.route.Harness, Model: conv.route.Model},
 		Text: "the conversation moves from " + tui.RouteLabel(conv.route) + " to " + to}
 	h.c.Fire(ev)
 	return &tui.Handoff{To: to, Path: path}, "the next task goes to " + to + " after this note: edit " + path + " first if you like, or /new to drop it"
 }
 
+// writeNote writes the handoff note that carries conv on to the CLI to,
+// with the outgoing CLI's summary when there is one, and returns its text
+// and where it was written.
+func (h *here) writeNote(conv *conversation, to, summary string) (text, path string, err error) {
+	note := handoff.Note{From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier, Summary: summary}
+	note.Dir, _ = os.Getwd()
+	note.Files, note.FilesKnown = conv.base.ChangedFiles()
+	if note.FilesKnown {
+		note.Diff, note.DiffCut = conv.base.Diff(note.Files, handoff.MaxDiff)
+	}
+	text = note.Text()
+	home, herr := os.UserHomeDir()
+	dir := handoff.Dir(home, os.Getenv)
+	if !filepath.IsAbs(dir) {
+		// Never a folder relative to here: the note would land in the
+		// repository.
+		if herr == nil {
+			herr = errors.New("no absolute state folder")
+		}
+		return "", "", errors.New("no home folder to keep it in (" + herr.Error() + ")")
+	}
+	var rnd [4]byte
+	_, _ = rand.Read(rnd[:])
+	id := time.Now().UTC().Format("20060102T150405Z") + "-" + conv.route.Harness + "-to-" + to + "-" + hex.EncodeToString(rnd[:])
+	path, err = handoff.Write(dir, id, text)
+	return text, path, err
+}
+
 // summary asks the outgoing CLI for a summary of the conversation, one
 // more turn on its session. "" when it gave none; the note is made
 // without it.
-func (h *here) summary(dec tui.Decision, conv *conversation) string {
+func (h *here) summary(dec tui.Decision, conv *conversation, prompt string) string {
 	lipgloss.Println(h.theme.NoteText("asking " + conv.route.Harness + " for a summary first (one more turn there, billed as the conversation is; ctrl+c skips it)"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -93,7 +102,7 @@ func (h *here) summary(dec tui.Decision, conv *conversation) string {
 	defer cancel()
 	res, err := h.c.Print(ctx, core.PrintRequest{Where: "switch",
 		Flags:    engine.RouteFlags{Repo: dec.Flags.Repo, Perm: "read-only"},
-		Prompt:   summaryPrompt,
+		Prompt:   prompt,
 		Pass:     h.pass,
 		Continue: &core.Conversation{Route: conv.route, Session: conv.session},
 	}, func(line string) {
