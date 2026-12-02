@@ -32,6 +32,10 @@ type RouteFlags struct {
 	// a local engine or a free pool may answer. afk serve sets it while
 	// serve.plan_runs is off.
 	NoPlan bool
+	// OwnSignIn keeps the route on a CLI's own sign-in: no gateway and
+	// no local engine. afk race and /second set it, since each side is
+	// a plan of its own; a CLI named with it takes its best plan route.
+	OwnSignIn bool
 	// NotYourPin says the harness and model were chosen by someone else
 	// (a served call names them), so a CLI that bills an API key is not
 	// started for them while route.allow_metered is off, pin or no pin.

@@ -68,6 +68,9 @@ func authors(ran *ranHere) (makers map[string]bool, clis map[string]bool, sure b
 // name takes its best route, and is refused if it is one of those makers.
 func pickReviewer(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, ran *ranHere, named string) (engine.Route, string, error) {
 	makers, clis, sure := authors(ran)
+	// A review runs on a CLI's own plan: a CLI named takes its best plan
+	// route, even when a gateway it can reach scores higher.
+	f.OwnSignIn = true
 	list := strings.Join(sortedKeys(makers), ", ")
 	usable := func(ex *engine.Explain, r engine.Route) string {
 		m, known := makerKnown(r)

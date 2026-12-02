@@ -895,6 +895,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if f.NoPlan {
 		d.exclude = planPools(st.r.Catalog)
 	}
+	if f.OwnSignIn {
+		d.exclude = append(d.exclude, gatewayPool, router.LocalPool)
+	}
 	if f.Pools != nil {
 		d.exclude = append(d.exclude, f.Pools.Avoid...)
 		d.only = f.Pools.Only
@@ -908,6 +911,21 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		}
 		d.choice = *held
 		return d, nil
+	}
+	if pinH != "" && pinM != "" && !f.OwnSignIn && router.PlanCLI(st.r.PoolFor(pinH, pinM)) != pinH {
+		// A model the CLI's own plan doesn't serve, which it reaches
+		// through a gateway or a local engine: the pin runs it there,
+		// with that route's config and key. On the CLI's own sign-in it
+		// would only be refused as a model the plan doesn't have.
+		keep := func(m, _ string) bool { return m == pinM }
+		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep})
+		if err == nil && ok && r.Model == pinM && (strings.HasSuffix(r.LaunchClass, "-gateway") || r.LaunchClass == router.LocalLaunch) {
+			if f.Effort != "" {
+				r.Effort = f.Effort
+			}
+			d.choice = r
+			return d, nil
+		}
 	}
 	if pinH != "" && pinM != "" {
 		// A pinned route runs the CLI on its own sign-in, unless the

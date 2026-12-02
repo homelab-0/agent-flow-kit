@@ -212,3 +212,59 @@ func TestSubagentNamesPreferTheMostSpecificPattern(t *testing.T) {
 		t.Error("a name outside the set was taken")
 	}
 }
+
+// A model pinned on a CLI whose own plan doesn't serve it, but that the
+// CLI reaches through a local engine (or a gateway), runs there: pinned
+// on the plan it would be refused as a model the plan lacks. With
+// OwnSignIn (afk race, /second) a CLI takes its best plan route.
+func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.15.0"}`)
+		case "/api/tags", "/api/ps":
+			io.WriteString(w, `{"models":[{"name":"qwen3.6:27b"}]}`)
+		case "/api/show":
+			io.WriteString(w, `{"capabilities":["completion","tools"]}`)
+		case "/v1/messages":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	c.Getenv = func(string) string { return "" }
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\nurls = [\""+srv.URL+"\"]\n")
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Task: "quick", Prefer: "cheap"}, "rename a variable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local engine.Route
+	for _, r := range ex.ByHarness {
+		if r.IsLocal() {
+			local = r
+		}
+	}
+	if local.Model == "" {
+		t.Fatal("the local engine wasn't offered at all; the test proves nothing")
+	}
+	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: local.Harness, Model: local.Model}, "rename a variable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ex.Choice.IsLocal() || ex.Choice.Model != local.Model {
+		t.Errorf("pinned %s / %s ran as %s (%s, pool %s)", local.Harness, local.Model, ex.Choice.Model, ex.Choice.LaunchClass, ex.Choice.EntitlementPool)
+	}
+	// A model the plan serves stays a plain pin.
+	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "sonnet"}, "rename a variable")
+	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() || ex.Choice.Model != "sonnet" {
+		t.Errorf("claude / sonnet: %+v %v", ex.Choice, err)
+	}
+	// On its own sign-in only, a CLI named takes a plan route.
+	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Task: "quick", Prefer: "cheap", OwnSignIn: true}, "rename a variable")
+	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() {
+		t.Errorf("own sign-in: %+v %v", ex.Choice, err)
+	}
+}
