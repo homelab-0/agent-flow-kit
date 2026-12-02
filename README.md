@@ -275,7 +275,7 @@ Not every CLI reads the same instructions file. A project with only a `CLAUDE.md
 
 ## Configuration
 
-Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|set|edit|path|migrate` (`afk config set route.prefer cheap`). Secrets in it are references (`key = "env:LITELLM_KEY"`), never values. `afk config migrate` copies an older `~/.config/afk/router.json` into it. A project's `.afk/config.json` can set only its own routing preferences, never a gateway or a key. Precedence and every key are in the [configuration reference](docs/reference/configuration.md). These environment variables still apply, and win over the file:
+Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|set|edit|path|migrate` (`afk config set route.prefer cheap`). Secrets in it are references (`key = "afk:gateway.litellm"`), never values. `afk config migrate` copies an older `~/.config/afk/router.json` into it. A project's `.afk/config.json` can set only its own routing preferences, never a gateway or a key. Precedence and every key are in the [configuration reference](docs/reference/configuration.md). These environment variables still apply, and win over the file:
 
 | Setting | Purpose |
 |---|---|
@@ -287,7 +287,7 @@ Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|
 
 A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gateway and a separate config directory, so your Claude plan login is never loaded. AFK never prints the gateway key.
 
-To add a gateway from the Config tab, type or paste its address on the **Add a gateway** row (`https://litellm.example:4000`), then paste its key into the key row that opens next. AFK keeps the key in your OS keychain (GNOME Keyring, KWallet, the macOS Keychain or the Windows Credential Manager) and `config.toml` holds only `afk:gateway.<name>`, so no key sits in a `.env` file. A key that already lives in 1Password (`op://`), a keychain item (`keychain:`), a command (`cmd:`), a variable (`env:`) or a file (`file:`) can be referenced instead. AFK sends it with the gateway's model list and gives it to gateway launches, so a gateway that wants a key, such as LiteLLM, routes. `afk secret` lists, rotates, tests and removes stored keys, `afk secret import` moves keys you kept in `.env` variables or files into the keychain, and `afk secret doctor` checks them all. See [gateways](docs/guides/gateways.md) and [keys and secrets](docs/guides/secrets.md).
+To add a gateway from the Config tab, type or paste its address on the **Add a gateway** row (`https://litellm.example:4000`), then paste its key into the key row that opens next. AFK keeps the key in your OS keychain (GNOME Keyring, KWallet, the macOS Keychain or the Windows Credential Manager), or in its own encrypted vault on a server with no keychain (`afk secret vault init`), and `config.toml` holds only `afk:gateway.<name>`, so no key sits in a `.env` file. A key that already lives in 1Password (`op://`), a keychain item (`keychain:`), a command (`cmd:`), a variable (`env:`) or a file (`file:`) can be referenced instead. AFK sends it with the gateway's model list and gives it to gateway launches, so a gateway that wants a key, such as LiteLLM, routes. `afk secret` lists, rotates, tests and removes stored keys, `afk secret import` moves keys you kept in `.env` variables or files into the keychain, and `afk secret doctor` checks them all. See [gateways](docs/guides/gateways.md) and [keys and secrets](docs/guides/secrets.md).
 
 ## Documentation
 
@@ -348,7 +348,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (its key from any secret reference; a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff
 - [x] AFK's own secret store: a key pasted into a key row or given to `afk secret set` goes to your OS keychain, and config holds only `afk:<name>`; `afk secret` lists, rotates, tests and removes them
 - [x] `afk secret import` and `afk secret doctor`; benchmark source keys and MCP tokens take any reference, and an MCP token kept in a store reaches only the CLIs AFK starts
-- [ ] More of the secret store: an encrypted vault for machines with no keyring, HashiCorp Vault and OpenBao references, and 1Password service accounts
+- [x] An encrypted vault for machines with no keychain (`afk secret vault init`): each value sealed with XChaCha20-Poly1305, its key sealed by systemd-creds or a passphrase (`afk secret unlock`), and `secrets.backend` to pick
+- [ ] More of the secret store: HashiCorp Vault and OpenBao references, and 1Password service accounts
 - [ ] More assist jobs: merging two instruction files, choosing between skill copies, a second opinion on the kind of task and on why a run failed
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given

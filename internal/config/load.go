@@ -182,6 +182,7 @@ var Defaults = map[string]any{
 	"instructions.commit":        false,
 	"session.follow":             true,
 	"terminal.status":            "auto",
+	"secrets.backend":            "auto",
 	"alerts.at":                  []any{80, 95}, // DefaultAlertAt, as a decoded list
 	"alerts.pace":                true,
 	"alerts.unused":              DefaultAlertUnused,

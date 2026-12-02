@@ -12,7 +12,37 @@ AFK's secret store is the keychain your system already has:
 | macOS | the login Keychain (through `/usr/bin/security`; the value goes on its input, never its command line) |
 | Windows | the Credential Manager |
 
-Each key is an item under the service `afk`, with the secret's name as its account (`gateway.ai-api`), so you can see and delete AFK's keys in your keyring app too. AFK never falls back to a plain file. On a machine with no D-Bus session, such as a server you reach over SSH, storing a key fails at once and says why. A locked keyring with no screen to ask for its password on (an SSH login to a desktop machine) is given 10 seconds before AFK gives up; with a screen, AFK waits up to a minute for you to unlock it. If you answer the prompt after AFK stopped waiting, the change is still made, and `afk secret ls` shows it; nothing else changes AFK's keys until that prompt is answered. In either case, give the key as an `op://` or `cmd:` reference there for now. An encrypted vault for headless machines is [planned](../roadmap.md).
+Each key is an item under the service `afk`, with the secret's name as its account (`gateway.ai-api`), so you can see and delete AFK's keys in your keyring app too. AFK never falls back to a plain file. A machine with no keychain, such as a server you reach over SSH, uses [AFK's encrypted vault](#on-a-machine-with-no-keychain) instead. A locked keyring with no screen to ask for its password on (an SSH login to a desktop machine) is given 10 seconds before AFK gives up; with a screen, AFK waits up to a minute for you to unlock it. If you answer the prompt after AFK stopped waiting, the change is still made, and `afk secret ls` shows it; nothing else changes AFK's keys until that prompt is answered.
+
+`afk secret where` says where new keys go and why. `secrets.backend` in config.toml (the Config tab's Secrets row) picks: `auto`, the default, uses the keychain when one can be reached and the vault otherwise; `keychain` or `vault` always use that one. A key already stored stays where it is when you change it, and AFK reads it from there; it never moves a key on its own.
+
+## On a machine with no keychain
+
+A server you reach over SSH, the VM that runs `afk serve`, or a container has no keychain. There AFK keeps keys in its own encrypted vault, one file in AFK's state folder (`secrets.vault`, mode 600). Make it once:
+
+```sh
+afk secret vault init
+```
+
+Each value in it is sealed with XChaCha20-Poly1305 under a random 256-bit key and bound to its name, so a value copied to another name doesn't open. The vault's key is never in the file. It is sealed one of two ways:
+
+| Sealed by | How it opens | Pick it with |
+|---|---|---|
+| systemd-creds | by itself: systemd seals the key with the TPM2 chip, or the host's own key when there is no TPM2. Copying the files to another machine doesn't open them | the default where `systemd-creds` works (as root, or systemd 256 and later for a user) · `--seal systemd-creds` |
+| a passphrase | `afk secret unlock` asks for it and keeps the key in the kernel keyring for this user for 8 hours (`--ttl` changes that; `afk secret lock` closes it sooner), so every afk you run can read keys until then. `afk serve` asks for the passphrase when it starts at a terminal and keeps the vault open while it runs | the default elsewhere · `--seal passphrase` |
+
+The passphrase goes through Argon2id (64 MiB, three passes) and AFK never stores it. A command that needs a key from a locked vault fails and says to run `afk secret unlock`; at a terminal, `afk secret` commands ask for the passphrase instead. A container whose seccomp profile blocks the kernel keyring (Docker's default does) can't share an unlock between commands; use systemd-creds there, or start `afk serve` at a terminal.
+
+For `afk serve` as a systemd service, give it the sealed key file and systemd hands it over decrypted:
+
+```ini
+[Service]
+LoadCredentialEncrypted=afk-vault:/home/you/.local/state/afk/secrets.vault.key.cred
+```
+
+AFK reads `$CREDENTIALS_DIRECTORY/afk-vault` before anything else.
+
+The vault protects keys at rest: in backups, on a stolen disk, or in a folder synced elsewhere. Like a keychain, it doesn't protect against something running as you while it is open.
 
 Beside the keychain, AFK keeps an index of the names it stored, `secrets.json` (mode 600) in AFK's state folder (`$AFK_STATE_DIR`, else `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`), so `afk secret` can list them. It holds names and dates only, never a value.
 

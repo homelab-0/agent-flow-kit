@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
@@ -166,6 +167,9 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk serve: already running on http://%s (pid %d); stop it with: afk serve stop\n", st.Listen, st.PID)
 		return 1
 	}
+	// A vault opened by a passphrase is opened now, once, so no request
+	// waits on it.
+	vaultReady(context.Background(), secrets.StateDir(), stdSecretIO(), stderr)
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk serve:", err)

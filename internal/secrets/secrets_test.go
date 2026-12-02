@@ -96,7 +96,7 @@ func TestUseForTest(t *testing.T) {
 		t.Error("override not used")
 	}
 	restore()
-	if _, ok := Default().(keychain); !ok {
+	if _, ok := Default().(routed); !ok {
 		t.Error("not restored")
 	}
 }

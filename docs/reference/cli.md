@@ -167,12 +167,16 @@ Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the 
 
 ## `afk secret`
 
-`afk secret` manages [AFK's own secret store](../guides/secrets.md): keys kept in your OS keychain and referenced from config as `afk:<name>`. With no argument it lists them.
+`afk secret` manages [AFK's own secret store](../guides/secrets.md): keys kept in your OS keychain, or AFK's encrypted vault on a machine with none, and referenced from config as `afk:<name>`. With no argument it lists them.
 
 | Command | What it does |
 |---|---|
 | `afk secret [ls] [--json]` | the names stored, where, when they changed and the settings that use them; `--json` prints `afk-secrets-list/1`. Never a value |
 | `afk secret set <name> [--for <setting>]` | stores a value read without echo at a terminal, or from stdin; `--for gateway.<name>.key` also writes the reference to that setting |
+| `afk secret where [--json]` | where new keys go (the keychain or AFK's vault) and why, and whether the vault is made and open; `--json` prints `afk-secret-where/1` |
+| `afk secret vault init [--seal systemd-creds\|passphrase]` | makes [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain) for a machine with no keychain. Sealed by systemd-creds where that works, else by a passphrase it asks for twice (or reads from stdin) |
+| `afk secret unlock [--ttl 8h]` | opens a passphrase vault for every afk you run, for `--ttl` (1m to 720h), by keeping its key in the kernel keyring (Linux) |
+| `afk secret lock` | closes it again |
 | `afk secret rotate <name>` | replaces a value AFK already has |
 | `afk secret rm <name>` | deletes it from the keychain and the list |
 | `afk secret test <name or reference>` | reads it and says whether that worked, without printing it |

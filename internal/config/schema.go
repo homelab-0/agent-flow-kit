@@ -45,6 +45,7 @@ type Config struct {
 	Instructions Instructions         `toml:"instructions"`
 	Session      Session              `toml:"session"`
 	Terminal     Terminal             `toml:"terminal"`
+	Secrets      Secrets              `toml:"secrets"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
 	Source       map[string]Source    `toml:"source"`
 	Assist       Assist               `toml:"assist"`
@@ -109,6 +110,15 @@ type Terminal struct {
 	// auto (the default) in a terminal known to read it, such as Orca; on
 	// in any terminal; off never.
 	Status string `toml:"status,omitempty"`
+}
+
+// Secrets is where AFK keeps the secrets you give it ([secrets]).
+type Secrets struct {
+	// Backend is where a new secret goes: auto (the default) picks the
+	// OS keychain when one can be reached and AFK's encrypted vault file
+	// otherwise; keychain or vault always use that one. A secret already
+	// stored stays where it is.
+	Backend string `toml:"backend,omitempty"`
 }
 
 // Instructions is how AFK looks after a project's instruction files
@@ -482,13 +492,15 @@ var (
 	Failovers = []string{"any", "same-pool", "none"}
 	// TerminalStatuses are terminal.status's values.
 	TerminalStatuses = []string{"auto", "on", "off"}
-	Modes            = []string{"read-only", "ask", "edits", "auto", "yolo"}
-	Gateways         = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
-	Costs            = []string{"metered", "free"}
-	LocalModes       = []string{"auto", "off"}
-	Engines          = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
-	Formats          = []string{"openai-chat", "openai-responses", "anthropic-messages"}
-	BenchSrcs        = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
+	// SecretBackends are secrets.backend's values.
+	SecretBackends = []string{"auto", "keychain", "vault"}
+	Modes          = []string{"read-only", "ask", "edits", "auto", "yolo"}
+	Gateways       = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
+	Costs          = []string{"metered", "free"}
+	LocalModes     = []string{"auto", "off"}
+	Engines        = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
+	Formats        = []string{"openai-chat", "openai-responses", "anthropic-messages"}
+	BenchSrcs      = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
 	// BenchTasks are the task kinds a benchmark source can score.
 	BenchTasks   = []string{"coding_complex", "coding_standard", "coding_review", "architecture", "security", "webdev", "research", "frontier_synthesis"}
 	BenchFormats = []string{"json", "yaml", "csv"}
@@ -572,6 +584,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("route.prefer", c.Route.Prefer, Prefers)
 	oneOf("route.failover", c.Route.Failover, Failovers)
 	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
+	oneOf("secrets.backend", c.Secrets.Backend, SecretBackends)
 	if len(c.Route.Rules) > MaxRules {
 		bad("route.rule", "at most %d rules", MaxRules)
 	}

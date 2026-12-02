@@ -79,7 +79,7 @@ func (k keychain) wrap(err error) error {
 		return fmt.Errorf("AFK can't reach a keychain on %s; use op://, cmd: or keychain: references instead", runtime.GOOS)
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		return fmt.Errorf("%w: AFK keeps keys in a Secret Service keyring (GNOME Keyring, KWallet or KeePassXC), so start one, or give the key's place as an op://, keychain: or cmd: reference (%v)", ErrNoKeyring, err)
+		return fmt.Errorf("%w: AFK keeps keys in a Secret Service keyring (GNOME Keyring, KWallet or KeePassXC), so start one; or make AFK's encrypted vault (afk secret vault init) and set secrets.backend = \"vault\"; or give the key's place as an op://, keychain: or cmd: reference (%v)", ErrNoKeyring, err)
 	}
 	return fmt.Errorf("the keychain: %w", err)
 }
