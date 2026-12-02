@@ -111,34 +111,75 @@ func (b *slow) Set(ctx context.Context, name, value string) error {
 }
 
 // A write that times out keeps the store locked until it returns, so a
-// retry can't race it, and a late success is taken back.
-func TestTimedOutWriteIsUndone(t *testing.T) {
+// retry can't race it. A late success stands (it is what was asked for,
+// and deleting it would lose the value stored before) and is listed.
+func TestTimedOutWriteStands(t *testing.T) {
 	b := &slow{gate: make(chan struct{})}
 	st := &Store{B: b, Index: filepath.Join(t.TempDir(), IndexFile)}
+	_ = b.Memory.Set(context.Background(), "gateway.x", "old")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := st.Set(ctx, "gateway.x", "old"); !errors.Is(err, ErrNoAnswer) {
+	if err := st.Set(ctx, "gateway.x", "new"); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("err %v", err)
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel2()
-	if err := st.Set(ctx2, "gateway.x", "new"); err == nil || !strings.Contains(err.Error(), "hasn't finished") {
+	if err := st.Set(ctx2, "gateway.x", "newer"); err == nil || !strings.Contains(err.Error(), "hasn't finished") {
 		t.Fatalf("a retry ran beside the pending write: %v", err)
 	}
 	close(b.gate)
-	// Once the late write returns, it is undone and the store is free.
+	// Wait for the late write to return and free the store.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if err := st.Set(context.Background(), "gateway.x", "new"); err == nil {
-			break
+		select {
+		case writing <- struct{}{}:
+			<-writing
+		default:
+			if time.Now().After(deadline) {
+				t.Fatal("the store stayed locked")
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the store stayed locked")
-		}
-		time.Sleep(10 * time.Millisecond)
+		break
 	}
 	if v, err := st.Get(context.Background(), "gateway.x"); err != nil || v != "new" {
-		t.Errorf("stored %q %v", v, err)
+		t.Errorf("after the late write: %q %v", v, err)
+	}
+	if l, _ := st.List(); len(l) != 1 || l[0].Name != "gateway.x" {
+		t.Errorf("index: %v", l)
+	}
+}
+
+// A Create that answers late is taken back: nothing was there before it.
+func TestTimedOutCreateIsUndone(t *testing.T) {
+	b := &slow{gate: make(chan struct{})}
+	st := &Store{B: b, Index: filepath.Join(t.TempDir(), IndexFile)}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := st.Create(ctx, "gateway.x", "new"); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("err %v", err)
+	}
+	close(b.gate)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		select {
+		case writing <- struct{}{}:
+			<-writing
+		default:
+			if time.Now().After(deadline) {
+				t.Fatal("the store stayed locked")
+			}
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		break
+	}
+	if _, err := st.Get(context.Background(), "gateway.x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("late create kept: %v", err)
+	}
+	if l, _ := st.List(); len(l) != 0 {
+		t.Errorf("index: %v", l)
 	}
 }
 
@@ -148,5 +189,46 @@ func TestDeleteReportsWhatWasThere(t *testing.T) {
 	_ = st.B.Set(ctx, "gateway.unlisted", "v")
 	if had, err := st.Delete(ctx, "gateway.unlisted"); !had || err != nil {
 		t.Errorf("a value not in the index: %v %v", had, err)
+	}
+}
+
+func TestCreateNeverReplaces(t *testing.T) {
+	ctx := context.Background()
+	st := &Store{B: &Memory{}, Index: filepath.Join(t.TempDir(), IndexFile)}
+	if err := st.Create(ctx, "gateway.work", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Create(ctx, "gateway.work", "second"); !errors.Is(err, ErrExists) {
+		t.Fatalf("second create: %v", err)
+	}
+	if v, _ := st.Get(ctx, "gateway.work"); v != "first" {
+		t.Errorf("value replaced: %q", v)
+	}
+	// A backend that can't be read is a failure, never a go-ahead.
+	bad := &Store{B: &Memory{Err: errors.New("bus gone")}}
+	if err := bad.Create(ctx, "gateway.work", "v"); err == nil || errors.Is(err, ErrExists) {
+		t.Errorf("lookup error: %v", err)
+	}
+}
+
+func TestDeleteIfLeavesALaterValue(t *testing.T) {
+	ctx := context.Background()
+	st := &Store{B: &Memory{}, Index: filepath.Join(t.TempDir(), IndexFile)}
+	_ = st.Set(ctx, "gateway.work", "mine")
+	_ = st.Set(ctx, "gateway.work", "theirs") // another afk, meanwhile
+	if del, err := st.DeleteIf(ctx, "gateway.work", "mine"); del || err != nil {
+		t.Fatalf("deleted a later value: %v %v", del, err)
+	}
+	if v, _ := st.Get(ctx, "gateway.work"); v != "theirs" {
+		t.Errorf("value: %q", v)
+	}
+	if l, _ := st.List(); len(l) != 1 {
+		t.Errorf("index lost the name: %v", l)
+	}
+	if del, err := st.DeleteIf(ctx, "gateway.work", "theirs"); !del || err != nil {
+		t.Fatalf("own value: %v %v", del, err)
+	}
+	if l, _ := st.List(); len(l) != 0 {
+		t.Errorf("index kept the name: %v", l)
 	}
 }

@@ -1353,20 +1353,16 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 	}
 	sec := "gateway." + name
 	var stored *secrets.Store
-	// had is a value already stored under the name (from a gateway of
-	// that name removed by hand), which a failed save must not delete.
-	had := false
 	if rawKey != "" {
 		stored = s.secretStore()
 		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 		defer cancel()
-		if h, err := stored.Has(ctx, sec); err == nil {
-			had = h
-		}
-		if had {
+		// Create checks and writes under the store's lock: a key already
+		// stored under the name (or one another afk stores meanwhile) is
+		// never replaced.
+		if err := stored.Create(ctx, sec, rawKey); errors.Is(err, secrets.ErrExists) {
 			return "", "", fmt.Errorf("AFK already has a key stored as %s; give the gateway another name, or afk secret rm %s first%w", sec, sec, hidden)
-		}
-		if err := stored.Set(ctx, sec, rawKey); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
+		} else if err != nil && !errors.Is(err, secrets.ErrUnlisted) {
 			return "", "", fmt.Errorf("the key couldn't be stored, so nothing was saved: %v%w", err, hidden)
 		}
 		key = "afk:" + sec
@@ -1376,10 +1372,11 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		kv = append(kv, [2]string{sec + ".key", key})
 	}
 	if _, err := config.SetKeys(paths, kv, false); err != nil {
-		if stored != nil && !had {
+		if stored != nil {
+			// Only the value this add stored is taken back.
 			ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 			defer cancel()
-			_, _ = stored.Delete(ctx, sec)
+			_, _ = stored.DeleteIf(ctx, sec, rawKey)
 		}
 		if rawKey != "" {
 			return "", "", fmt.Errorf("%v%w", err, hidden)

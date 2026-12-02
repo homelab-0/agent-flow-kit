@@ -394,6 +394,24 @@ func TestGatewayAddWithKey(t *testing.T) {
 	if rows["gateway.work.key"] != "op://Private/gateway/credential" || rows["gateway.litellm.url"] != "litellm.example.org" {
 		t.Errorf("rows: %v", rows)
 	}
+	// A key already stored under the name (afk secret set gateway.kept)
+	// isn't replaced or deleted by an add of that name.
+	_ = secrets.Default().Set(ctx, "gateway.kept", "earlier-value")
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "kept https://kept.example sk-live-0123456789"); err == nil || !errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("name clash: %v", err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.kept"); v != "earlier-value" {
+		t.Errorf("an add replaced a stored key: %q", v)
+	}
+	// A keychain that can't be read refuses the add; it is never taken
+	// as "nothing stored".
+	defer secrets.UseForTest(&secrets.Memory{Err: errors.New("bus gone")})()
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "broken https://broken.example sk-live-0123456789"); err == nil || strings.Contains(err.Error(), "sk-live") {
+		t.Errorf("lookup failure: %v", err)
+	}
+	if _, ok := load()["broken"]; ok {
+		t.Error("a gateway was saved after its key couldn't be stored")
+	}
 }
 
 // A gateway is added, filled in and removed from the Config tab; the key

@@ -154,11 +154,80 @@ func (s *Store) Set(ctx context.Context, name, value string) error {
 	bg := context.Background()
 	_, err = s.mutate(ctx,
 		func() (bool, error) { return true, s.B.Set(bg, name, v) },
+		nil,
+		func(m map[string]Entry) {
+			m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
+		})
+	return err
+}
+
+// ErrExists is a name that already has a value, which Create won't
+// replace.
+var ErrExists = errors.New("already in AFK's secret store")
+
+// Create stores value under name only when nothing is stored there yet,
+// checking and writing under the store's lock so another afk can't slip
+// a value in between.
+func (s *Store) Create(ctx context.Context, name, value string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	v, err := Clean(value)
+	if err != nil {
+		return err
+	}
+	bg := context.Background()
+	_, err = s.mutate(ctx,
+		func() (bool, error) {
+			_, gerr := s.B.Get(bg, name)
+			switch {
+			case gerr == nil:
+				return false, ErrExists
+			case !errors.Is(gerr, ErrNotFound):
+				return false, gerr
+			}
+			return true, s.B.Set(bg, name, v)
+		},
 		func() { _, _ = s.B.Delete(bg, name) },
 		func(m map[string]Entry) {
 			m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
 		})
 	return err
+}
+
+// DeleteIf removes name only while it still holds value, so undoing a
+// write never deletes a value someone stored after it. It reports
+// whether it deleted.
+func (s *Store) DeleteIf(ctx context.Context, name, value string) (bool, error) {
+	if err := ValidName(name); err != nil {
+		return false, err
+	}
+	v, err := Clean(value)
+	if err != nil {
+		return false, err
+	}
+	bg := context.Background()
+	deleted := false
+	_, err = s.mutate(ctx,
+		func() (bool, error) {
+			cur, gerr := s.B.Get(bg, name)
+			if errors.Is(gerr, ErrNotFound) || (gerr == nil && cur != v) {
+				return false, nil
+			}
+			if gerr != nil {
+				return false, gerr
+			}
+			had, derr := s.B.Delete(bg, name)
+			deleted = had && derr == nil
+			return had, derr
+		},
+		nil,
+		func(m map[string]Entry) {
+			if deleted {
+				delete(m, name)
+			}
+		})
+	return deleted, err
 }
 
 // Get reads the value stored under name.
@@ -248,13 +317,20 @@ const lockStale = 5 * time.Minute
 
 // mutate makes one change: op on the backend, then idx on the index, with
 // the store locked from before op starts until both are done, in this
-// process and against other afk processes. A change that runs past ctx's
-// deadline (or wait()) is reported as failed and keeps the lock until op
-// returns; undo then takes back a write that succeeded late. So a retry
-// never races a write it was told had failed.
+// process and against other afk processes. The lock is dated afresh while
+// op runs, so a write waiting on a keychain prompt is never taken over.
+// A change that runs past ctx's deadline (or wait()) is reported as
+// failed (ErrNoAnswer) and keeps the lock until op returns. If op then
+// succeeds, undo takes it back when there is one (Create: nothing was
+// there before); otherwise the change stands and the index records it, as
+// the person asked for it and a value deleted in its place would lose the
+// one stored before. A retry never races a write still pending.
 func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func(), idx func(map[string]Entry)) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait())
 	defer cancel()
+	if ctx.Err() != nil {
+		return false, fmt.Errorf("%w: no time was left to ask it", ErrNoAnswer)
+	}
 	select {
 	case writing <- struct{}{}:
 	case <-ctx.Done():
@@ -284,10 +360,30 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 		if lock != nil {
 			defer lock.Release()
 		}
+		beat := make(chan struct{})
+		if lock != nil {
+			go func() {
+				t := time.NewTicker(lockStale / 5)
+				defer t.Stop()
+				for {
+					select {
+					case <-beat:
+						return
+					case <-t.C:
+						lock.Touch()
+					}
+				}
+			}()
+		}
 		had, err := op()
+		close(beat)
 		if !state.CompareAndSwap(0, 1) {
-			if err == nil && undo != nil {
+			switch {
+			case err != nil:
+			case undo != nil:
 				undo()
+			default:
+				_ = s.editLocked(idx)
 			}
 			return
 		}
@@ -303,7 +399,7 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 		return r.had, r.err
 	case <-ctx.Done():
 		if state.CompareAndSwap(0, 2) {
-			return false, fmt.Errorf("%w in %v (is it locked, with no screen to ask for its password on?)", ErrNoAnswer, wait())
+			return false, fmt.Errorf("%w in %v (is it locked, with no screen to ask for its password on? If it is asking, the change is made once you answer; afk secret ls shows it)", ErrNoAnswer, wait())
 		}
 		r := <-done // committed just now: the index edit is quick
 		return r.had, r.err

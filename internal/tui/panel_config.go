@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
@@ -262,12 +263,27 @@ func maskSecret(s string) string {
 
 // maskAfterAddress shows a line up to and including its address (the first
 // word with :// in it, other than op://) and dots for each word after it
-// that doesn't read as a reference.
+// that doesn't read as a reference. Words are split on any white space, as
+// the add row reads them. Only cmd: and file: references take spaces, so
+// only after one of those is the rest of the line left as typed.
 func maskAfterAddress(s string) string {
-	words := strings.Split(s, " ")
+	var toks []string // words and the white space between them, in turn
+	start, inWord := 0, false
+	for i, r := range s {
+		if unicode.IsSpace(r) == inWord {
+			if i > start {
+				toks = append(toks, s[start:i])
+			}
+			start, inWord = i, !inWord
+		}
+	}
+	if start < len(s) {
+		toks = append(toks, s[start:])
+	}
+	isWord := func(t string) bool { r, _ := utf8.DecodeRuneInString(t); return !unicode.IsSpace(r) }
 	at := -1
-	for i, w := range words {
-		if strings.Contains(w, "://") && !strings.HasPrefix(w, "op://") {
+	for i, t := range toks {
+		if isWord(t) && strings.Contains(t, "://") && !strings.HasPrefix(t, "op://") {
 			at = i
 			break
 		}
@@ -275,10 +291,17 @@ func maskAfterAddress(s string) string {
 	if at < 0 {
 		return s
 	}
-	for i := at + 1; i < len(words); i++ {
-		if !config.HasRefPrefix(words[i]) && !(i > at+1 && config.HasRefPrefix(words[at+1])) {
-			words[i] = maskSecret(words[i])
+	for i := at + 1; i < len(toks); i++ {
+		t := toks[i]
+		if !isWord(t) {
+			continue
+		}
+		if strings.HasPrefix(t, "cmd:") || strings.HasPrefix(t, "file:") {
+			break
+		}
+		if !config.HasRefPrefix(t) {
+			toks[i] = maskSecret(t)
 		}
 	}
-	return strings.Join(words, " ")
+	return strings.Join(toks, "")
 }

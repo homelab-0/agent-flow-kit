@@ -139,6 +139,9 @@ func TestMaskAfterAddress(t *testing.T) {
 		"https://gw.example cmd:pass show gw":     "https://gw.example cmd:pass show gw",
 		"op://Private/x https://gw.example":       "op://Private/x https://gw.example",
 		"no address yet":                          "no address yet",
+		"https://gw\tsk-12":                       "https://gw\t•••••",
+		"https://gw env:X sk-12":                  "https://gw env:X •••••",
+		" https://gw  sk-12 ":                     " https://gw  ••••• ",
 	} {
 		if got := maskAfterAddress(in); got != want {
 			t.Errorf("maskAfterAddress(%q) = %q", in, got)
