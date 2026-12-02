@@ -25,10 +25,11 @@ func TestHooksCommandWords(t *testing.T) {
 		"hooks add run.end echo x":    true, // the command, which asks for --
 		"hooks list --json":           true,
 		// A flag makes it a mistyped command, not a prompt.
-		"hooks remove 1 -y":         true,
-		"hooks test run.end --json": true,
-		"hooks list -y":             true,
-		"hooks remove the old one":  false,
+		"hooks remove 1 -y":              true,
+		"hooks test run.end --json":      true,
+		"hooks list -y":                  true,
+		"hooks remove the old one":       false,
+		"hooks test the hook - it hangs": false,
 	} {
 		if got := isHooksCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v", argv, got)

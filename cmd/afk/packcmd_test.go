@@ -34,10 +34,12 @@ func TestPackCommandWords(t *testing.T) {
 		"pack update The README":                   false,
 		"pack add http://insecure.example/p":       true, // the command, which refuses http
 		// A flag makes it a mistyped command, not a prompt.
-		"pack remove acme -y":      true,
-		"pack show acme --json":    true,
-		"pack list -y":             true,
-		"pack update acme --bogus": true,
+		"pack remove acme -y":                       true,
+		"pack show acme --json":                     true,
+		"pack list -y":                              true,
+		"pack update acme --bogus":                  true,
+		"pack remove the old tests - they're stale": false,
+		"pack update acme beta -y":                  true,
 	} {
 		if got := isPackCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v, want %v", argv, got, want)
