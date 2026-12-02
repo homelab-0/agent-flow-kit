@@ -18,6 +18,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
 | `/open` | reopen the last run's session in its CLI's own screen; exit the CLI to come back |
+| `/context` | how full the conversation's context window is, by the CLI's own figures, and where they came from |
 | `?` | shortcuts (on an empty input) |
 | `2`–`7`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab (the digits on an empty input) |
 | `esc` | clear the input |
@@ -72,9 +73,32 @@ Added --since to afk report.
 - Each turn is saved as its own [run](runs.md), with the conversation it belongs to and its number in it. `/open` reopens the same session in the CLI's own screen, also after a follow-up you stopped before the CLI printed anything. A gateway or local run can't be reopened yet, stopped or not.
 - A gateway or a local model runs on Claude Code, so a task answered there is carried on the same way, on the same gateway or local route.
 - Grok, Antigravity, OpenCode and Pi can't be carried on this way yet. Each task there starts fresh, and AFK says so once.
+- The line above the input ends with how full the session's context window is: `45% of 1M` when the CLI reported both what the session holds and its window, `38k context` when it reported no window size, and `context unknown` when it reported nothing. See [context and compaction](#context-and-compaction).
 - `session.follow = false` (the Config tab's Conversations group) turns follow-ups off: every prompt is routed on its own, as before, and its run is saved with no conversation. It applies from the next prompt you send, and the line above the input goes away as soon as you are back from the tabs.
 
 The two continue commands are taken from each CLI's own help and documentation. They have not yet been run against a signed-in Claude Code or Codex. If a CLI exits on a follow-up without reporting anything at all (no session, no step, no text and no error of its own), it may not know the command, so AFK closes that conversation, tells you why, and puts the prompt back so you can send it as a new task. That covers a CLI that exits cleanly with no answer too. A failure the CLI reports itself, such as a limit or a dropped connection, leaves the conversation open, whether it comes with words or not. So does a CLI that could not be started at all.
+
+### Context and compaction
+
+AFK shows how full each conversation's context window is, and only from figures the CLI reported. It never estimates one.
+
+- **What it counts**: what the session's latest model request sent and what it wrote back, which is what the window holds after the turn.
+- **Claude Code** reports both on every turn: the usage of each message in its stream, and the model's window (`contextWindow`) when the turn ends.
+- **Codex** reports neither in `codex exec --json` (its usage there is the thread's running total), so AFK reads the usage lines of Codex's own session file for that thread (`~/.codex/sessions/…/rollout-…-<thread>.jsonl`, or under `CODEX_HOME`): `last_token_usage` and `model_context_window`. It reads nothing else in the file.
+- `/context` says the figures and where they came from. Each turn's [run record](runs.md) keeps them under `context`.
+
+**Compaction.** A CLI compacts a session when its window fills: it summarises the earlier turns and carries on from the summary, and details from those turns are gone. AFK turns that off where the CLI can do it for one launch, without changing its config:
+
+| CLI | What AFK does |
+|---|---|
+| Claude Code | sets `DISABLE_AUTO_COMPACT=1` on every session it starts or reopens: headless turns, `/open` and the route card. A `/compact` you type in Claude's own screen still works. Checked on 2.1.334 |
+| Codex, Grok, OpenCode, Antigravity | nothing yet: none of them has a switch for one launch. Codex's limit can be raised per launch, and AFK will use that once it starts fresh sessions itself (below) |
+
+When a CLI compacts anyway, AFK says so under the answer (`claude compacted this session during the turn`), and the line above the input counts it (`compacted 2×`). Claude Code reports a compaction in its stream, and Codex in its session file.
+
+`session.no_compact = false` (the Config tab's Context group) lets each CLI compact as its own settings say.
+
+With compaction off, a session that fills its window ends in an error from the CLI. Starting a fresh session before that, at a threshold you set, with the context carried over, is the next step on the [roadmap](../roadmap.md#long-lived-sessions).
 
 ### Moving a conversation to another CLI
 

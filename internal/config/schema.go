@@ -101,6 +101,10 @@ type Session struct {
 	// On (the default), a prompt after an answer carries on the
 	// conversation with the CLI that gave it.
 	Follow *bool `toml:"follow,omitempty"`
+	// NoCompact false lets a CLI compact (summarise) the sessions AFK
+	// starts on its own. On (the default), AFK turns the CLI's
+	// auto-compaction off for each launch where the CLI has a way to.
+	NoCompact *bool `toml:"no_compact,omitempty"`
 }
 
 // Terminal is what AFK tells the terminal it runs in.

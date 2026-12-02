@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // Backend is the engine as the card sees it.
@@ -106,6 +107,11 @@ type Conversation struct {
 	Turn int
 	// Reroute: /route was asked and no task has run since.
 	Reroute bool
+	// Context is how full the session's window was after the last turn,
+	// as the CLI reported it (nil when it reported nothing), and
+	// Compactions how often the CLI said it compacted the session.
+	Context     *session.Context
+	Compactions int
 }
 
 // Handoff is a handoff note written by /switch and not yet sent.

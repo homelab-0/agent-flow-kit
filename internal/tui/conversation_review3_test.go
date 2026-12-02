@@ -159,10 +159,10 @@ func TestAPinnedModelInAGatewayConversation(t *testing.T) {
 	m, _ := pinnedCompose(t, &Conversation{Harness: "claude", Label: "claude / q", Route: gw, Turn: 2}, nil)
 	for _, tc := range [][2]string{
 		{"/model opus", "↳ new conversation · opus runs on its own sign-in, not through a gateway"},
-		{"/model gw-model", "↳ claude / q · same conversation · turn 2"},
-		{"/model", "↳ claude / q · same conversation · turn 2"},
+		{"/model gw-model", "↳ claude / q · same conversation · turn 2 · context unknown"},
+		{"/model", "↳ claude / q · same conversation · turn 2 · context unknown"},
 		// The CLI pinned too: the same CLI, and still another launch.
-		{"/harness claude", "↳ claude / q · same conversation · turn 2"},
+		{"/harness claude", "↳ claude / q · same conversation · turn 2 · context unknown"},
 		{"/model opus", "↳ new conversation · opus runs on its own sign-in, not through a gateway"},
 	} {
 		run(m, tc[0])
@@ -182,7 +182,7 @@ func TestAPinnedModelInAGatewayConversation(t *testing.T) {
 	run(m, "/harness claude")
 	typeText(m, "/model opus")
 	m.Update(key("enter"))
-	if got := convLineOf(m); got != "↳ claude / sonnet · same conversation · turn 2" {
+	if got := convLineOf(m); got != "↳ claude / sonnet · same conversation · turn 2 · context unknown" {
 		t.Errorf("a model of the conversation's CLI, pinned with it: %q", got)
 	}
 }

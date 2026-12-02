@@ -410,6 +410,11 @@ type conversation struct {
 	// earlier is the handoff note it began with, as it was sent (your
 	// edits and any summary in it), for a conversation /switch started.
 	earlier string
+	// ctx is how full its session's window was after the last turn, as
+	// the CLI reported it (nil when it reported nothing), and compactions
+	// how often the CLI said it compacted the session.
+	ctx         *session.Context
+	compactions int
 	// saved is how many of its turns have a record. A record is numbered
 	// after the ones written before it, so a record that could not be
 	// written leaves no gap, and no later record names a first run that
@@ -422,7 +427,8 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 	if cv == nil {
 		return nil
 	}
-	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute}
+	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute,
+		Context: cv.ctx, Compactions: cv.compactions}
 }
 
 // follows reports whether a task run here carries on the conversation
@@ -650,6 +656,21 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		sess = follow.session
 	}
 	next = nextConversation(conv, res, stopped, route, sess, id)
+	// How full the session is now, from the CLI's own figures.
+	cx, comp, total := turnContext(c.Home, route, sess, &log)
+	prev := 0
+	if conv != nil && next != nil && next.first == conv.first {
+		prev = conv.compactions
+	}
+	// compactions is the session's count so far; fresh the ones this
+	// turn made.
+	compactions, fresh := prev+comp, comp
+	if total {
+		compactions, fresh = comp, max(comp-prev, 0)
+	}
+	if next != nil && next != conv {
+		next.ctx, next.compactions = cx, compactions
+	}
 	if !following {
 		// session.follow is off: a run is on its own, whatever it named.
 		next = nil
@@ -771,6 +792,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			h.once(name+"/id", name+" named no session for this run, so the next task starts fresh")
 		}
 	}
+	if fresh > 0 && route.Harness != "" {
+		lipgloss.Println(theme.WarnText(compactedNote(route.Harness, fresh)))
+	}
 	exit := res.Exit
 	if stopped {
 		exit = 130
@@ -791,6 +815,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Headless: true,
+		Dir: cwd, Context: recordContext(cx, compactions),
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)

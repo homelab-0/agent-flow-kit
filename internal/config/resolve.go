@@ -284,6 +284,9 @@ type Settings struct {
 	// SessionFollow is session.follow: a prompt after an answer carries
 	// on the conversation with the CLI that gave it.
 	SessionFollow bool
+	// SessionNoCompact is session.no_compact: turn the CLI's own
+	// auto-compaction off for each session AFK starts, where it can.
+	SessionNoCompact bool
 	// TerminalStatus is terminal.status: auto, on or off.
 	TerminalStatus string
 	// SecretsBackend is secrets.backend: auto, keychain or vault.
@@ -391,7 +394,7 @@ func Resolve(e Env) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
+	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, SessionNoCompact: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
 	s.Warnings = append(s.Warnings, f.Warnings...)
 	c := f.Config
 
@@ -569,6 +572,9 @@ func Resolve(e Env) (Settings, error) {
 	s.InstructionsCommit = c.Instructions.Commit != nil && *c.Instructions.Commit
 	if c.Session.Follow != nil {
 		s.SessionFollow = *c.Session.Follow
+	}
+	if c.Session.NoCompact != nil {
+		s.SessionNoCompact = *c.Session.NoCompact
 	}
 	if c.Terminal.Status != "" {
 		s.TerminalStatus = c.Terminal.Status

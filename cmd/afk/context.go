@@ -1,0 +1,61 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
+)
+
+// turnContext is how full a session's context window is after a turn, as
+// its CLI reported it (nil when it reported nothing), and the compactions
+// it reported: during the turn, from Claude Code's stream, or in the whole
+// session so far (total), from Codex's own session file, which is the only
+// place Codex reports either. Nothing here is estimated.
+func turnContext(home string, r engine.Route, sess string, log *session.Log) (cx *session.Context, comp int, total bool) {
+	if r.Harness == "codex" && session.ValidID(sess) {
+		if home == "" {
+			h, err := os.UserHomeDir()
+			if err != nil {
+				return nil, 0, false
+			}
+			home = h
+		}
+		cx, comp, err := session.CodexContext(home, os.Getenv, sess)
+		if err != nil {
+			return nil, 0, false
+		}
+		return cx, comp, true
+	}
+	if log.Context != nil {
+		c := *log.Context
+		cx = &c
+	}
+	return cx, log.Compactions, false
+}
+
+// recordContext is the run record's context: nil when the CLI reported
+// none, and a window of null when it reported no window size.
+func recordContext(cx *session.Context, compactions int) *runrec.Context {
+	if cx == nil {
+		return nil
+	}
+	rc := &runrec.Context{Used: cx.Used, Source: cx.Source, Compactions: compactions}
+	if cx.Window > 0 {
+		w := cx.Window
+		rc.Window = &w
+	}
+	return rc
+}
+
+// compactedNote says a CLI compacted the session itself during the turn,
+// which AFK tries to prevent.
+func compactedNote(cli string, n int) string {
+	what := cli + " compacted this session during the turn"
+	if n > 1 {
+		what = fmt.Sprintf("%s compacted this session %d× during the turn", cli, n)
+	}
+	return what + ": it summarised earlier turns, so details from them may be gone"
+}

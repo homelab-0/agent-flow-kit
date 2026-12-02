@@ -87,6 +87,25 @@ type Record struct {
 	// Tokens are the tokens the CLI reported for the run, when it reported
 	// them; absent when it didn't.
 	Tokens *Tokens `json:"tokens,omitempty"`
+	// Dir is the folder the run ran in: the one its CLI keeps the session
+	// under, so the session can be opened again from there.
+	Dir string `json:"dir,omitempty"`
+	// Context is how full the session's context window was when the run
+	// ended, as the CLI reported it; absent when it reported nothing.
+	Context *Context `json:"context,omitempty"`
+}
+
+// Context is a session's context window at the end of a run, as its CLI
+// reported it. Window is null when the CLI reported no window size.
+type Context struct {
+	Used   int  `json:"used"`
+	Window *int `json:"window"`
+	// Source is where the figures came from ("claude stream", "codex
+	// session file").
+	Source string `json:"source"`
+	// Compactions is how many times the CLI said it compacted the
+	// session during the run.
+	Compactions int `json:"compactions"`
 }
 
 // Tokens is a run's token counts, as its CLI reported them.
