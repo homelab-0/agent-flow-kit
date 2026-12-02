@@ -186,7 +186,9 @@ type Route struct {
 // them.
 func (r *Router) ServedBy(model string, installed []string, allowMetered bool) map[string]string {
 	out := map[string]string{}
-	for _, c := range withReported(r.candidates(allowMetered), r.Probe) {
+	// A model a local engine or the gateway serves is served by the CLI
+	// that runs those routes.
+	for _, c := range r.AllCandidates(allowMetered) {
 		if !r.launchable(c) {
 			continue
 		}
@@ -622,7 +624,7 @@ func (r *Router) Select(in Input) Route {
 	subsUnderPressure := poolState("anthropic-max") != "available" &&
 		poolState("antigravity-pool") != "available" && poolState("xai-grok") != "available"
 
-	cands := withReported(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), probe)
+	cands := withReported(append(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe)
 	tally := newRuleTally(in.Rules)
 	var routes, lastResort []Route
 	for _, c := range cands {

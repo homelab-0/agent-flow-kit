@@ -325,3 +325,31 @@ func TestTheSharedMeteredPoolDoesNotSetAKeyAside(t *testing.T) {
 		t.Errorf("claude's own key set aside, and routed there: %+v", got)
 	}
 }
+
+// A model the gateway lists that the catalog doesn't know is a candidate
+// too, at a flat estimate below every plan model, so it can be pinned
+// without being picked over a plan; an embedding model is not one.
+func TestGatewayModelsTheCatalogDoesntKnow(t *testing.T) {
+	p := keyedProbe(t, nil, "chatgpt", "claude")
+	p.Harnesses["gateway"] = HarnessState{Installed: true, Online: true, Models: []string{"dub-text", "nomic-embed-text"}}
+	gw := p.Pools["litellm-local"]
+	gw.State = "available"
+	p.Pools["litellm-local"] = gw
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	keep := func(want string) func(string, string) bool {
+		return func(m, _ string) bool { return m == want }
+	}
+	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, GatewayURL: "http://gw:4000", OnlyHarnesses: []string{"claude"}, KeepModel: keep("dub-text")}
+	got := r.Select(in)
+	if got.IsFallback() || got.Model != "dub-text" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.BenchmarkBasis != "estimate" {
+		t.Fatalf("dub-text: %+v", got)
+	}
+	in.KeepModel = keep("nomic-embed-text")
+	if got := r.Select(in); !got.IsFallback() {
+		t.Errorf("an embedding model was offered: %+v", got)
+	}
+	in.KeepModel = nil
+	if got := r.Select(in); got.Model == "dub-text" {
+		t.Errorf("an unknown gateway model won over the plan: %+v", got)
+	}
+}

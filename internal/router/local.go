@@ -443,6 +443,57 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 	return out
 }
 
+// gatewayCandidates are the models the gateway lists that no catalog
+// candidate covers, so a model the gateway serves can be pinned (--model,
+// /model) and is shown on the route card. They take the catalog's scores
+// when it knows the model by its open-weights name, and otherwise a flat
+// estimate, below every plan model, as a local model does; an embedding
+// model is left out.
+func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
+	gw := probe.gateway()
+	if !gw.Online || len(gw.Models) == 0 {
+		return nil
+	}
+	covered := map[string]bool{}
+	known := map[string]map[string]Benchmark{}
+	if r.Catalog != nil {
+		for _, c := range r.Catalog.Candidates {
+			if c.RequiresGateway {
+				covered[c.Model] = true
+			}
+			if c.RequiresGateway || c.ModelFamily == "local-cluster" {
+				for _, n := range []string{c.Model, c.CanonicalModel} {
+					if k := modelKey(n); k != "" {
+						if _, dup := known[k]; !dup {
+							known[k] = c.Benchmarks
+						}
+					}
+				}
+			}
+		}
+	}
+	free := true
+	var out []Candidate
+	for _, m := range gw.Models {
+		if covered[m] || !okModelName(m) || strings.Contains(strings.ToLower(m), "embed") {
+			continue
+		}
+		bm := known[modelKey(m)]
+		if bm == nil {
+			bm = map[string]Benchmark{}
+			for _, tc := range taskClasses {
+				bm[tc] = Benchmark{Score: f64(localEstimate), Name: "Gateway model estimate"}
+			}
+		}
+		out = append(out, Candidate{
+			ID: "gateway-" + m, Harness: "claude", LaunchClass: "claude-gateway", EntitlementPool: "litellm-local",
+			CostClass: "free", IsFree: &free, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
+			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true,
+		})
+	}
+	return out
+}
+
 // localEngineAt is the engine found at u.
 func (p *Probe) localEngineAt(u string) (LocalEngine, bool) {
 	for _, le := range p.Local {
@@ -465,7 +516,7 @@ func (r *Router) AllCandidates(allowMetered bool) []Candidate {
 	if probe == nil {
 		probe = &Probe{}
 	}
-	return withReported(append(r.candidates(allowMetered), r.localCandidates(probe)...), probe)
+	return withReported(append(append(r.candidates(allowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe)
 }
 
 // EngineURL is the local engine a local candidate runs on.
