@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
 // gatewayCore is printCore with a gateway configured, the given
@@ -320,5 +321,42 @@ func TestAWholePinOnTheCLIsOwnSignInStaysThere(t *testing.T) {
 				t.Errorf("%q %s: left the conversation: %q", toml, model, (*argvs)[0])
 			}
 		}
+	}
+}
+
+// A CLI that prints the gateway key AFK handed it doesn't put it in the
+// answer, the streamed lines or the events.
+func TestTheGatewayKeyNeverComesBackOut(t *testing.T) {
+	const key = "sk-gw-0123456789abcdef"
+	c, _, _ := gatewayCore(t, "")
+	c.Environ = func() []string { return []string{"PATH=/usr/bin", "AFK_GATEWAY_KEY=" + key} }
+	c.Headless = func(_ context.Context, argv, e []string, _ string) ([]byte, []byte, int) {
+		got := ""
+		for _, kv := range e {
+			if v, ok := strings.CutPrefix(kv, "ANTHROPIC_AUTH_TOKEN="); ok {
+				got = v
+			}
+		}
+		return []byte(`{"type":"system","subtype":"init","session_id":"` + claudeSession + `"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"my key is ` + got + `"}]}}
+{"type":"result","is_error":false,"result":"my key is ` + got + `","session_id":"` + claudeSession + `"}
+`), []byte("debug: token " + got), 0
+	}
+	var lines []string
+	var texts []string
+	res, err := c.Print(context.Background(), PrintRequest{
+		Prompt: "say your key", Continue: &Conversation{Route: throughGateway, Session: claudeSession},
+		Line:   func(_ engine.Route, b []byte) { lines = append(lines, string(b)) },
+		Events: func(_ engine.Route, ev session.Event) { texts = append(texts, ev.Text) },
+	}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	all := res.Output + res.Error + strings.Join(lines, "\n") + strings.Join(texts, "\n")
+	if strings.Contains(all, key) {
+		t.Fatalf("the key came back out: %q", all)
+	}
+	if !strings.Contains(res.Output, "[afk: secret hidden]") {
+		t.Errorf("answer %q", res.Output)
 	}
 }

@@ -263,7 +263,7 @@ afk keys revoke <name>        # stop it working, keep the record
 afk keys rm <name>            # delete it
 ```
 
-A key looks like `afk_3401a228_…`: the eight characters after `afk_` are its public id, which is what logs and `afk keys` show. The rest is the secret. AFK shows it once, when the key is made or rotated, and stores only a SHA-256 hash, in `~/.local/state/afk/keys.json` (mode 600). Nobody, AFK included, can read a key back; rotate it if you lose it.
+A key looks like `afk_3401a228_…`: the eight characters after `afk_` are its public id, which is what logs and `afk keys` show. The rest is the secret. AFK shows it once, when the key is made or rotated, and stores only a SHA-256 hash, in `~/.local/state/afk/keys.json` (mode 600). Nobody, AFK included, can read a key back; rotate it if you lose it. The one exception is a key you asked AFK to keep: `afk keys add <name> --keep` (or `k` on the API tab while the new key is shown) puts a copy in AFK's [secret store](secrets.md), your OS keychain or AFK's encrypted vault, and `afk keys show <name> --reveal` (`S` on the API tab) prints it again.
 
 `--models` narrows a harness key to the models you list.
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 )
 
@@ -25,10 +27,10 @@ client calls afk serve with one of these keys.
       every key: its kind, what it reaches, its limits
 
   afk keys add <name> [options]
-      make a key and print it. It is shown this once; AFK keeps only a
-      hash. Without --harness it is a router key: the caller asks for
-      afk/auto (or afk/coding, afk/review, ...) and AFK picks the CLI and
-      model, as afk -p does.
+      make a key and print it. It is shown this once (unless --keep);
+      the keys file holds only a hash. Without --harness it is a router
+      key: the caller asks for afk/auto (or afk/coding, afk/review, ...)
+      and AFK picks the CLI and model, as afk -p does.
 
       --harness <cli>     a harness key instead: it reaches that one CLI,
                           the caller names the model (grok/<model>), and
@@ -40,11 +42,20 @@ client calls afk serve with one of these keys.
       --no-limits         all three off
       --dir <folder>      let calls work in this folder (see below)
       --mode <mode>       read-only (default), edits, auto or yolo
+      --keep              also keep a copy of the secret in AFK's secret
+                          store (your OS keychain or AFK's vault, as
+                          serve.<name>), so afk keys show can print it again
 
-  afk keys set <name> [the options of add] [--no-dir]
-      change a key's limits, models or folder
+  afk keys show <name> [--reveal]
+      one key; --reveal prints the copy kept with --keep
 
-  afk keys rotate <name>      a new secret; the old one stops at once
+  afk keys set <name> [the options of add] [--no-dir] [--no-keep]
+      change a key's limits, models or folder; --no-keep deletes the
+      kept copy
+
+  afk keys rotate <name> [--keep]
+                              a new secret; the old one stops at once. A
+                              kept copy is updated
   afk keys revoke <name>      stop the key working, keep its record
   afk keys rm <name>          delete the key
 
@@ -77,6 +88,8 @@ type keyFlags struct {
 	dir, mode         string
 	dirSet, modeSet   bool
 	noDir             bool
+	keep, noKeep      bool
+	reveal            bool
 	args              []string
 }
 
@@ -111,6 +124,12 @@ func parseKeyFlags(argv []string) (keyFlags, error) {
 			f.noLimits = true
 		case "--no-dir":
 			f.noDir = true
+		case "--keep":
+			f.keep = true
+		case "--no-keep":
+			f.noKeep = true
+		case "--reveal":
+			f.reveal = true
 		case "--harness":
 			f.harness, err = next()
 		case "--models":
@@ -188,11 +207,23 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk keys:", err)
 		return 2
 	}
-	store, _ := keysEnv()
+	store, paths := keysEnv()
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "afk keys:", err)
 		return 1
 	}
+	if f.keep && sub != "add" && sub != "new" && sub != "create" && sub != "rotate" {
+		fmt.Fprintln(stderr, "afk keys: --keep goes with add or rotate, when the secret is new")
+		return 2
+	}
+	if f.reveal && sub != "show" {
+		fmt.Fprintln(stderr, "afk keys: --reveal goes with show")
+		return 2
+	}
+	ctx := context.Background()
+	kept := keysSecretStore(paths)
+	// A locked passphrase vault asks at the terminal for a kept copy.
+	defer askPassphraseWith(stdSecretIO(), stderr)()
 	name := func() (string, bool) {
 		if len(f.args) != 1 {
 			fmt.Fprintf(stderr, "afk keys %s: name one key\n", sub)
@@ -207,14 +238,18 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		if f.json {
-			return printJSON(stdout, stderr, map[string]any{"schema": "afk-keys-list/1", "keys": keyDocs(keys)})
+			docs := keyDocs(keys)
+			for i, k := range keys {
+				docs[i]["kept"] = isKept(kept, k.Name)
+			}
+			return printJSON(stdout, stderr, map[string]any{"schema": "afk-keys-list/1", "keys": docs})
 		}
 		if len(keys) == 0 {
 			fmt.Fprintln(stdout, "No keys yet. Make one with: afk keys add <name>   (afk keys --help)")
 			return 0
 		}
 		for _, k := range keys {
-			fmt.Fprintln(stdout, keyLine(k))
+			fmt.Fprintln(stdout, keyLine(k)+keptMark(kept, k.Name))
 		}
 		return 0
 	case "show":
@@ -226,10 +261,23 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		if f.json {
-			return printJSON(stdout, stderr, keyDoc(k))
+		if f.reveal {
+			v, err := keptKey(ctx, kept, k.Name)
+			if err != nil {
+				return fail(err)
+			}
+			if !k.Active() {
+				fmt.Fprintf(stderr, "afk keys: %s is revoked, so this secret doesn't work until afk keys rotate %s\n", k.Name, k.Name)
+			}
+			fmt.Fprintln(stdout, v)
+			return 0
 		}
-		fmt.Fprintln(stdout, keyLine(k))
+		if f.json {
+			doc := keyDoc(k)
+			doc["kept"] = isKept(kept, k.Name)
+			return printJSON(stdout, stderr, doc)
+		}
+		fmt.Fprintln(stdout, keyLine(k)+keptMark(kept, k.Name))
 		return 0
 	case "add", "new", "create":
 		n, ok := name()
@@ -248,9 +296,25 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		lim := f.limits(apikey.DefaultLimits(kind))
+		if f.keep {
+			// Asked before the key is made, so a wrong passphrase leaves
+			// nothing half done.
+			if err := openForKeep(ctx, kept, n); err != nil {
+				return fail(err)
+			}
+		}
 		k, token, err := store.Create(apikey.New{Name: n, Kind: kind, Harness: f.harness, Models: f.models, Limits: &lim, Dir: dir, Mode: f.mode})
 		if err != nil {
 			return fail(err)
+		}
+		if f.keep {
+			if err := keepKey(ctx, kept, k.Name, token); err != nil {
+				fmt.Fprintf(stderr, "afk keys: the key was made, but no copy could be kept (%v); copy it now\n", err)
+				f.keep = false
+			}
+		} else {
+			// A stale copy left by a key of the same name deleted by hand.
+			forgetKept(ctx, kept, k.Name, stderr)
 		}
 		if kind == apikey.KindHarness {
 			display, vendor := keyHarnessNames(f.harness)
@@ -267,17 +331,23 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintln(stderr)
 		}
-		return printNewKey(stdout, stderr, k, token, f.json, "made")
+		return printNewKey(stdout, stderr, k, token, f.json, "made", f.keep)
 	case "rotate":
 		n, ok := name()
 		if !ok {
 			return 2
 		}
+		if f.keep || isKept(kept, n) {
+			if err := openForKeep(ctx, kept, n); err != nil {
+				return fail(err)
+			}
+		}
 		k, token, err := store.Rotate(n)
 		if err != nil {
 			return fail(err)
 		}
-		return printNewKey(stdout, stderr, k, token, f.json, "rotated")
+		afterRotate(ctx, kept, k.Name, token, f.keep, stderr)
+		return printNewKey(stdout, stderr, k, token, f.json, "rotated", isKept(kept, k.Name))
 	case "revoke":
 		n, ok := name()
 		if !ok {
@@ -297,6 +367,7 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 		if err := store.Delete(n); err != nil {
 			return fail(err)
 		}
+		forgetKept(ctx, kept, n, stderr)
 		fmt.Fprintf(stdout, "Deleted %s.\n", n)
 		return 0
 	case "set", "limits":
@@ -312,6 +383,12 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 			return fail(errors.New("a key's harness can't be changed; make another key"))
 		}
 		changed := false
+		if f.noKeep {
+			if _, err := kept.Delete(ctx, keptName(k.Name)); err != nil {
+				return fail(err)
+			}
+			changed = true
+		}
 		if f.limitsGiven() {
 			if k, err = store.SetLimits(n, f.limits(k.Limits)); err != nil {
 				return fail(err)
@@ -388,13 +465,18 @@ func keyDir(d string) (string, error) {
 	return filepath.Abs(d)
 }
 
-func printNewKey(stdout, stderr io.Writer, k apikey.Key, token string, asJSON bool, what string) int {
+func printNewKey(stdout, stderr io.Writer, k apikey.Key, token string, asJSON bool, what string, kept bool) int {
 	if asJSON {
 		doc := keyDoc(k)
 		doc["key"] = token
+		doc["kept"] = kept
 		return printJSON(stdout, stderr, doc)
 	}
-	fmt.Fprintf(stderr, "Key %s %s. This is the only time it is shown:\n\n", k.Name, what)
+	if kept {
+		fmt.Fprintf(stderr, "Key %s %s. A copy is in AFK's secret store (%s); afk keys show %s --reveal prints it again:\n\n", k.Name, what, keptName(k.Name), k.Name)
+	} else {
+		fmt.Fprintf(stderr, "Key %s %s. This is the only time it is shown:\n\n", k.Name, what)
+	}
 	fmt.Fprintln(stdout, token)
 	fmt.Fprintf(stderr, "\n%s\n", keyLine(k))
 	fmt.Fprintf(stderr, "Model to ask for: %s\n", keyModelHint(k))
@@ -406,6 +488,14 @@ func keyModelHint(k apikey.Key) string {
 		return "afk/auto, or afk/<task> (" + strings.Join(serve.RouterModels()[1:], ", ") + ")"
 	}
 	return k.Harness + "/<model> (GET /v1/models lists them)"
+}
+
+// keptMark marks a key whose secret AFK kept a copy of.
+func keptMark(st *secrets.Store, name string) string {
+	if isKept(st, name) {
+		return " · kept"
+	}
+	return ""
 }
 
 // keyLine is one key on one line.

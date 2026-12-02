@@ -215,6 +215,8 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			line := fmt.Sprintf("%-28s %-9s changed %s", l.Name, l.Backend, l.Updated.Local().Format("2006-01-02 15:04"))
 			if users := secretUsers(paths, l.Name); len(users) > 0 {
 				line += " · used by " + strings.Join(users, ", ")
+			} else if k, ok := strings.CutPrefix(l.Name, "serve."); ok {
+				line += " · the copy of afk serve key " + k + " (afk keys show " + k + " --reveal)"
 			}
 			fmt.Fprintln(stdout, line)
 		}

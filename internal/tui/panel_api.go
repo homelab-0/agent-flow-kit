@@ -41,7 +41,8 @@ type ServerState struct {
 	Open bool
 }
 
-// KeyRow is one key. Nothing here is the key itself: AFK doesn't have it.
+// KeyRow is one key. Nothing here is the key itself: the keys file has
+// only a hash, and a kept copy is read only when it is asked for.
 type KeyRow struct {
 	Name, Hint string // Hint is afk_<id>_…
 	Kind       string // router, harness
@@ -53,7 +54,10 @@ type KeyRow struct {
 	Concurrent int
 	Dir, Mode  string
 	Revoked    bool
-	Created    time.Time
+	// Kept is whether AFK's secret store holds a copy of the secret
+	// (afk keys add --keep), so it can be shown again.
+	Kept    bool
+	Created time.Time
 	// Runs and LastRun are from the run records of the last 24 hours:
 	// calls that reached a CLI.
 	Runs    int
@@ -74,7 +78,9 @@ type APIResult struct {
 	Text   string
 	Name   string
 	Secret string
-	Lines  []string // what to do with the key: the model and the address
+	// Kept is whether a copy of Secret is in AFK's secret store.
+	Kept  bool
+	Lines []string // what to do with the key: the model and the address
 }
 
 type apiDoneMsg struct {
@@ -154,6 +160,10 @@ func (p *Panel) apiModalKey(k string) tea.Cmd {
 		case "c":
 			p.notice = "Copied, if your terminal lets a program set the clipboard. Check before you close this."
 			return tea.SetClipboard(a.secret.Secret)
+		case "k":
+			if !a.secret.Kept {
+				return p.apiDo("keep", a.secret.Name, a.secret.Secret)
+			}
 		case "ctrl+c":
 			p.quit = true
 		}
@@ -240,6 +250,19 @@ func (p *Panel) apiKey(k string) tea.Cmd {
 		}
 		a.confirm = &apiConfirm{yes: "revoke", do: func() tea.Cmd { return p.apiDo("revoke", row.Name) },
 			lines: []string{"Revoke " + row.Name + "? It stops working at once. Its record stays, and R brings it back with a new secret."}}
+	case "S":
+		if !row.Kept {
+			p.notice = "AFK kept no copy of " + row.Name + "'s secret. R gives it a new one, and k on that screen keeps it."
+			return nil
+		}
+		return p.apiDo("show", row.Name)
+	case "K":
+		if !row.Kept {
+			p.notice = "AFK keeps no copy of " + row.Name + "'s secret."
+			return nil
+		}
+		a.confirm = &apiConfirm{yes: "delete the copy", do: func() tea.Cmd { return p.apiDo("forget", row.Name) },
+			lines: []string{"Delete the copy of " + row.Name + "'s secret that AFK keeps? The key still works; AFK just can't show it again."}}
 	case "x":
 		a.confirm = &apiConfirm{yes: "delete", do: func() tea.Cmd { return p.apiDo("rm", row.Name) },
 			lines: []string{"Delete " + row.Name + "? It stops working at once and its record is removed. This can't be undone."}}
@@ -369,7 +392,11 @@ func (p *Panel) apiLines(w int) ([]line, line) {
 	a := &p.api
 	switch {
 	case a.secret != nil:
-		return p.apiSecretLines(w), line{sg(t.Key, "c"), sg(t.Dim, " copy  "), sg(t.Key, "↵"), sg(t.Dim, " done  ")}
+		hint := line{sg(t.Key, "c"), sg(t.Dim, " copy  ")}
+		if !a.secret.Kept {
+			hint = append(hint, sg(t.Key, "k"), sg(t.Dim, " keep a copy  "))
+		}
+		return p.apiSecretLines(w), append(hint, sg(t.Key, "↵"), sg(t.Dim, " done  "))
 	case a.confirm != nil:
 		var out []line
 		for _, s := range a.confirm.lines {
@@ -450,6 +477,9 @@ func (p *Panel) apiLines(w int) ([]line, line) {
 			out = append(out, p.apiDetail(k, w)...)
 		}
 		hint = append(hint, sg(t.Key, "↵"), sg(t.Dim, " settings  "), sg(t.Key, "R"), sg(t.Dim, " rotate  "), sg(t.Key, "v"), sg(t.Dim, " revoke  "), sg(t.Key, "x"), sg(t.Dim, " delete  "))
+		if k, ok := p.apiKeyRow(); ok && k.Kept {
+			hint = append(hint, sg(t.Key, "S"), sg(t.Dim, " show secret  "))
+		}
 	}
 	if s.Running {
 		hint = append(hint, sg(t.Key, "s"), sg(t.Dim, " stop  "))
@@ -510,6 +540,9 @@ func (p *Panel) apiDetail(k KeyRow, w int) []line {
 	if !k.LastRun.IsZero() {
 		row("Last run", ago(p.now().Sub(k.LastRun))+" ago")
 	}
+	if k.Kept {
+		row("Secret", "a copy is kept in AFK's secret store · S shows it · K deletes the copy")
+	}
 	switch {
 	case k.Revoked:
 		out = append(out, line{sg(t.Warn, "  Revoked: it no longer works. R gives it a new secret.")})
@@ -544,11 +577,18 @@ func (p *Panel) apiEditLines(k KeyRow, w int) []line {
 	return out
 }
 
+func secretNote(kept bool) string {
+	if kept {
+		return " A copy is in AFK's secret store (your keychain or AFK's vault); S on the key shows it again."
+	}
+	return " This is the only time the key is shown. AFK keeps a hash of it, not the key; k keeps a copy in AFK's secret store."
+}
+
 func (p *Panel) apiSecretLines(w int) []line {
 	t := p.theme
 	r := p.api.secret
 	out := []line{{sg(t.Bold, " "+r.Text)}, nil,
-		{sg(t.Plain, " This is the only time the key is shown. AFK keeps a hash of it, not the key.")}, nil,
+		{sg(t.Plain, secretNote(r.Kept))}, nil,
 		{sg(t.Accent.Bold(true), "   "+r.Secret)}, nil}
 	for _, s := range r.Lines {
 		for _, l := range wrap(s, max(w-4, 20)) {

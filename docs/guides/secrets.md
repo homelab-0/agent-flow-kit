@@ -134,4 +134,8 @@ Keys stay out of dotfiles, `.env` files a repository might commit, backups and s
 
 It doesn't protect against a program running as you while your keyring is unlocked: anything that can run as you can ask the keyring as you. No local store can stop that. An agent CLI in yolo mode runs as you too, so treat what it can reach accordingly.
 
-AFK's own API keys for [`afk serve`](serve.md) are a different thing: AFK keeps only a hash of each and never needs the key back.
+When a headless run prints a key AFK handed it (a gateway key, an MCP token), AFK hides the value as `[afk: secret hidden]` before the output reaches the answer, the run record, an `afk serve` reply, a background log or a hook. A value shorter than 8 characters is left as it is, since hiding it would hide ordinary words. An interactive session's screen is the CLI's own, so AFK can't change what it shows.
+
+AFK's own API keys for [`afk serve`](serve.md) are a different thing: AFK keeps only a hash of each and never needs the key back. If you want to see one again later, make it with `afk keys add <name> --keep` (or press `k` on the API tab while the new key is shown): a copy goes into this store as `serve.<name>`, `afk keys show <name> --reveal` prints it, rotating updates it, and `afk keys set <name> --no-keep` or deleting the key removes it.
+
+AFK doesn't sign in to MCP servers with OAuth itself. A CLI that does (Claude Code's `/mcp`, Codex's `codex mcp login`) keeps those tokens in its own store, so there is nothing for AFK to hold.

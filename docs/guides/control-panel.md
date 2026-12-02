@@ -130,11 +130,13 @@ The top two lines are the server (running and where, or stopped and where it wil
 | `↵` | the key's settings: requests a minute, requests a day, runs at once, the models a harness key may name, the folder its calls may work in, and what they may do there |
 | `R` | rotate: a new secret, and the old one stops at once |
 | `v` | revoke: the key stops working and its record stays |
-| `x` | delete the key |
+| `x` | delete the key, and the copy of its secret if AFK kept one |
+| `S` | show the copy of the secret AFK kept (a key kept with `k` or `afk keys add --keep`) |
+| `K` | delete that copy; the key still works |
 | `s` | start the server in the background, or stop it |
 | `p` | let your CLIs' own sign-ins answer calls, or stop them (`serve.plan_runs`). Turning it on shows the warning first |
 | `a` | the address the server listens on (`serve.listen`) |
 
-A new or rotated key is shown once, on a screen of its own that stays until you press `↵`. `c` copies it where the terminal allows that. AFK keeps a hash of the key, so it can't be shown again.
+A new or rotated key is shown once, on a screen of its own that stays until you press `↵`. `c` copies it where the terminal allows that. AFK keeps a hash of the key, so it can't be shown again, unless you press `k` there: that keeps a copy in AFK's [secret store](secrets.md) (your OS keychain, or AFK's vault), which `S` shows later. Rotating a kept key updates the copy.
 
 Rotate, revoke, delete, stopping the server and the `yolo` mode each ask before they act. A limit takes a count, or `0` for no limit. A folder of `none` puts the key back to answering only.
