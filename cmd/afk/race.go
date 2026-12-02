@@ -191,6 +191,9 @@ func onPlan(r engine.Route) bool {
 // best route each.
 func pickRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, named []string) ([2]engine.Route, error) {
 	var sides [2]engine.Route
+	// Each side is a CLI on its own plan: a CLI named takes its best plan
+	// route, even when a gateway it can reach scores higher.
+	f.OwnSignIn = true
 	best := func(h string) (engine.Route, error) {
 		g := f
 		g.Harness = h

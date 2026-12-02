@@ -45,6 +45,15 @@ func isHooksCommand(argv []string) bool {
 		return true
 	}
 	switch argv[1] {
+	case "--json", "list", "test", "remove":
+		// A flag after one of these is a mistyped command, never a prompt:
+		// taken for one, -y would start it unasked. afk hooks says what it
+		// takes.
+		if slices.ContainsFunc(argv[2:], isFlagOrURL) {
+			return true
+		}
+	}
+	switch argv[1] {
 	case "--json", "-h", "--help", "help", "list":
 		return len(argv) == 2
 	case "test":
@@ -71,6 +80,21 @@ func hooksCmd(argv []string, stdout, stderr io.Writer) int {
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, hooksHelp)
 		return 0
+	case "--json", "list":
+		if sub == "list" && len(argv) == 2 && argv[1] == "--json" {
+			sub, argv = "--json", argv[1:]
+		}
+		if len(argv) != 1 {
+			fmt.Fprintf(stderr, "afk hooks: unknown option %s (afk hooks --help; to send the line to a CLI as a prompt: afk -- hooks ...)\n", argv[1])
+			return 2
+		}
+	case "test", "remove":
+		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
+			fmt.Fprintf(stderr, "afk hooks %s takes one %s, nothing else (afk hooks --help; to send the line to a CLI as a prompt: afk -- hooks ...)\n", sub, map[string]string{"test": "event", "remove": "hook number"}[sub])
+			return 2
+		}
+	}
+	switch sub {
 	case "add":
 		if len(argv) < 4 || argv[2] != "--" {
 			fmt.Fprintln(stderr, "afk hooks: add takes the event, then -- and the program: afk hooks add "+argv[1]+" -- notify-send AFK {text}")

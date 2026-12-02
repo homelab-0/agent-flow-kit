@@ -193,7 +193,7 @@ func TestEmbeddingsFindTheEngineOnThisMachine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfg, []byte("version = 1\n\n[local]\nurls = [\""+ol.URL+"\"]\n"), 0o644); err != nil {
+	if err := os.WriteFile(cfg, []byte("version = 1\n\n[local]\nengines = \"off\"\nurls = [\""+ol.URL+"\"]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	r.backend.LocalEngines = nil

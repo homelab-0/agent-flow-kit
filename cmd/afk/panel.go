@@ -372,7 +372,11 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 			a = &acc{row: tui.BenchRow{Model: c.Model, Score: &sc, Basis: basis}, vias: map[string]bool{}, counted: map[router.OutcomeKey]bool{}}
 			rows[key] = a
 			order = append(order, key)
-			if bm.Name != "" {
+			switch {
+			case basis == "estimate":
+				// Its label may name the board it was guessed from.
+				names[router.EstimateName] = true
+			case bm.Name != "":
 				names[bm.Name] = true
 			}
 		}

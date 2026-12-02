@@ -256,6 +256,10 @@ func OwnPlan(harness string) string {
 // key.
 const MeteredPool = "api-metered"
 
+// EstimateName is the benchmark name of a score that is AFK's own catalog
+// estimate, not read off a leaderboard.
+const EstimateName = "AFK's estimate"
+
 // keyedNative reports whether the candidate is one of a CLI's own plan
 // models, run on that CLI's own sign-in, while the CLI is on an API key.
 func keyedNative(c Candidate, probe *Probe) bool {
@@ -845,6 +849,12 @@ func (r *Router) Select(in Input) Route {
 			basis = "estimate"
 		} else if (basis == "measured" || basis == "capped") && in.Now.Unix()-bm.SyncedEpoch > in.CarrySec {
 			basis = "stale"
+		}
+		if basis == "estimate" {
+			// The catalog's own figure. Its label may name a leaderboard
+			// it was guessed from ("LMArena Agent #3 ..."), which reads as
+			// a measured rank: it is shown as what it is.
+			bname = EstimateName
 		}
 		sup := c.SupportedEfforts
 		if sup == nil {

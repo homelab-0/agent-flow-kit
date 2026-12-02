@@ -139,5 +139,5 @@ For offline use and tests, `AFK_BENCHMARK_FEED_DIR` reads each feed from a file 
 |---|---|
 | `measured` | read from a public leaderboard by a recent sync |
 | `capped` | the board was reachable and doesn't list the model |
-| `estimate` | a fixed catalog figure, never measured |
+| `estimate` | a fixed catalog figure, never measured. Its benchmark is named `AFK's estimate` wherever a score is shown (`--explain`, `afk advise`, the route card, the Benchmarks tab), whatever the catalog's own label says, so a guess is never read as a leaderboard rank |
 | `stale` | a measurement older than two weeks |

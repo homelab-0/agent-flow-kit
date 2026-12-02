@@ -47,6 +47,15 @@ func isPackCommand(argv []string) bool {
 		return true
 	}
 	rest := argv[2:]
+	// A url or a flag after list, show, remove or update is a mistyped
+	// command, never a prompt: taken for one, -y would start it unasked.
+	// afk pack says what it takes.
+	switch argv[1] {
+	case "list", "show", "remove", "update":
+		if slices.ContainsFunc(rest, isFlagOrURL) {
+			return true
+		}
+	}
 	switch argv[1] {
 	case "-h", "--help", "help":
 		return len(argv) == 2
@@ -81,6 +90,13 @@ func isPackCommand(argv []string) bool {
 		return true
 	}
 	return false
+}
+
+// isFlagOrURL says whether a word is a flag or a url, as a command is
+// given one. A dash on its own ("the old tests - they're stale") is a word
+// of a prompt.
+func isFlagOrURL(a string) bool {
+	return a != "-" && a != "--" && strings.HasPrefix(a, "-") || strings.Contains(a, "://")
 }
 
 // looksLikeCommandArg says whether a word is a url or a flag: something a
@@ -145,7 +161,20 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 		fmt.Fprint(stdout, packHelp)
 		return 0
 	case "list", "--json":
+		for _, a := range argv[1:] {
+			if a != "--json" {
+				fmt.Fprintf(stderr, "afk pack list: unknown option %s (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)\n", a)
+				return 2
+			}
+		}
 		return packList(m, c, slices.Contains(argv, "--json"), stdout, stderr)
+	case "show", "remove":
+		if len(argv) != 2 || strings.HasPrefix(argv[1], "-") {
+			fmt.Fprintf(stderr, "afk pack %s takes one pack name, nothing else (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)\n", sub)
+			return 2
+		}
+	}
+	switch sub {
 	case "show":
 		return packShow(m, c, argv[1], stdout, stderr)
 	case "remove":
@@ -186,6 +215,10 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 		f, err := parsePackFlags(argv[1:])
 		if err != nil {
 			fmt.Fprintln(stderr, "afk pack:", err)
+			return 2
+		}
+		if len(f.names) > 1 || len(f.names) == 1 && !config.PackNameRE.MatchString(f.names[0]) {
+			fmt.Fprintln(stderr, "afk pack update takes at most one pack name, and -y (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)")
 			return 2
 		}
 		if f.ref != "" {

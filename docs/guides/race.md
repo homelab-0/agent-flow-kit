@@ -14,7 +14,7 @@ AFK routes the task as usual and takes the best route it has. The other side is 
 
 A race is between CLIs on their own sign-ins. Gateway and local-model routes don't take part. A CLI that bills an API key is not started for a race while `route.allow_metered` is off, the same as for a served call.
 
-`--harness <cli>` names one side's CLI, and AFK picks the other. Give it twice to name both. Two CLIs that draw on the same plan can't race, since a race runs one session on each of two plans.
+`--harness <cli>` names one side's CLI, and AFK picks the other. A CLI you name runs its best route on its own plan, even when a gateway or local model it can reach scores higher. Give it twice to name both. Two CLIs that draw on the same plan can't race, since a race runs one session on each of two plans.
 
 When only one vendor can take the task, `afk race` says so and runs nothing.
 
