@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -96,6 +97,16 @@ func TestGoldenMatchesBashRouter(t *testing.T) {
 			var gotMap map[string]any
 			_ = json.Unmarshal(b, &gotMap)
 
+			// An estimate is labelled as AFK's own since the bash router:
+			// the catalog's name for it can read as a measured rank.
+			if gotMap["benchmark_basis"] == "estimate" {
+				if wn, ok := want["benchmark_name"].(string); ok && wn != "Fallback Default" {
+					if wr, ok := want["reason"].(string); ok {
+						want["reason"] = strings.Replace(wr, " via "+wn, " via "+EstimateName, 1)
+					}
+					want["benchmark_name"] = EstimateName
+				}
+			}
 			keys := map[string]bool{}
 			for k := range want {
 				keys[k] = true

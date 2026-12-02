@@ -24,7 +24,7 @@ afk --explain "fix the flaky retry test"
 task: coding (guessed from the prompt)  prefer: balanced
 choice: claude / sonnet [effort medium]
   pool: anthropic-max (98% left, available)
-  score: 98.41 LMArena Agent #3 (Best Speed/Throughput) [estimate]
+  score: 98.41 AFK's estimate [estimate]
   why: Selected claude/sonnet [...]
 best per installed CLI:
   claude    sonnet — score 98.41, pool anthropic-max 98% left (available), subscription
