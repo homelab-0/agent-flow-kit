@@ -310,6 +310,26 @@ type panelExecMsg struct {
 	err   error
 }
 
+// panelResult is a message one of the panel's own commands sends back:
+// a load, or what an action said. The composer hands every one of them
+// to the panel it opened, so a tab works the same opened from there as
+// it does from afk status. A new message type the panel answers must
+// have this method, or its result is lost when the panel runs inside
+// the composer.
+type panelResult interface{ panelResult() }
+
+func (panelMsg) panelResult()        {}
+func (panelExecMsg) panelResult()    {}
+func (mcpToolsMsg) panelResult()     {}
+func (mcpDoneMsg) panelResult()      {}
+func (filesMsg) panelResult()        {}
+func (filesDoneMsg) panelResult()    {}
+func (skillsDoneMsg) panelResult()   {}
+func (benchDoneMsg) panelResult()    {}
+func (marksClearedMsg) panelResult() {}
+func (configSavedMsg) panelResult()  {}
+func (apiDoneMsg) panelResult()      {}
+
 // panelIDs numbers each opening of the panel, so a load started by one
 // that was closed never reaches the next.
 var panelIDs int
@@ -925,7 +945,13 @@ func (p *Panel) run(args ...string) tea.Cmd {
 	// config, mcp, skills or harness files edit: the editor was the point
 	editor := len(args) > 1 && args[1] == "edit" || len(args) > 2 && args[1] == "files" && args[2] == "edit"
 	cmd := "afk " + strings.Join(args, " ")
-	return execPaused(argv, editor, func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
+	return tea.Exec(p.paused(argv, editor), func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
+}
+
+// paused is how run hands the terminal over: on a clear screen when the
+// composer opened this panel.
+func (p *Panel) paused(argv []string, editor bool) *pausedCmd {
+	return newPaused(argv, editor, !p.standalone)
 }
 
 func (p *Panel) switchTo(t Tab) tea.Cmd {
@@ -1306,7 +1332,7 @@ func (p *Panel) harnessList(w int) []line {
 		if i == p.sel[TabHarnesses] {
 			st = t.Bold
 		}
-		row := line{harnessLogo(t, h.Name), sg(st, " "+col(name, 14))}
+		row := line{harnessLogo(t, h.Name), sg(st, " "+gapCol(name, 14))}
 		if !h.Installed {
 			row = line{harnessLogo(t, h.Name), sg(t.Dim, " "+name)}
 		} else {
@@ -1322,7 +1348,7 @@ func (p *Panel) harnessList(w int) []line {
 			if state == "bad" {
 				textSt = t.Warn
 			}
-			row = append(row, sg(t.Plain, col(ver, 10)), t.dot(state), sg(textSt, " "+text))
+			row = append(row, sg(t.Plain, gapCol(ver, 10)), t.dot(state), sg(textSt, " "+text))
 		}
 		out = append(out, p.selRow(row, i, w))
 	}

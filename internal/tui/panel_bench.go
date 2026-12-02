@@ -212,7 +212,7 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 	}
 	out = append(out, nil, line{sg(t.Dim, "   #  "+col("model", 20)+col("via", 10)+col(scoreHead, bw+8)+col("basis", 10)+"your runs")})
 	for i, r := range v.Rows {
-		row := append(line{sg(t.Dim, fmt.Sprintf(" %2d  ", i+1)), sg(t.Plain, col(r.Model, 20))}, t.viaLogos(r.Via)...)
+		row := append(line{sg(t.Dim, fmt.Sprintf(" %2d  ", i+1)), sg(t.Plain, gapCol(r.Model, 20))}, t.viaLogos(r.Via)...)
 		row = append(row, sg(t.Plain, " "))
 		if r.Score != nil {
 			pct := *r.Score
@@ -440,7 +440,7 @@ func (p *Panel) benchWhyLines(w int) ([]line, line) {
 			adj += pt.Points
 		}
 		adjText := fmt.Sprintf("%+.1f", adj)
-		row := line{sg(t.Dim, fmt.Sprintf(" %2d  ", i+1)), t.logo(r), sg(t.Plain, " "+col(r.Model+routeEffort(r), 31)), sg(t.Plain, col(scoreText(r.BenchmarkScore), 11)), sg(t.Dim, col(adjText, 10)), sg(t.Bold, scoreText(r.EffectiveScore))}
+		row := line{sg(t.Dim, fmt.Sprintf(" %2d  ", i+1)), t.logo(r), sg(t.Plain, " "+gapCol(r.Model+routeEffort(r), 31)), sg(t.Plain, col(scoreText(r.BenchmarkScore), 11)), sg(t.Dim, col(adjText, 10)), sg(t.Bold, scoreText(r.EffectiveScore))}
 		if i == 0 {
 			row = append(row, sg(t.OK, "  ← AFK's pick"))
 		}
@@ -566,7 +566,7 @@ func (p *Panel) benchMineLines(w int) ([]line, line) {
 	}
 	for i := from; i < to; i++ {
 		r := v.Mine[i]
-		row := line{sg(t.Plain, "   "), t.logo(engine.Route{Harness: r.Harness}), sg(t.Plain, " "+col(r.Model, 27)), sg(t.Plain, col(itoaN(r.Runs), 6))}
+		row := line{sg(t.Plain, "   "), t.logo(engine.Route{Harness: r.Harness}), sg(t.Plain, " "+gapCol(r.Model, 27)), sg(t.Plain, col(itoaN(r.Runs), 6))}
 		for j := 0; j < shown && j < len(r.Signals); j++ {
 			st := t.Plain
 			if r.Signals[j].Cell == "too few runs" || r.Signals[j].Cell == "—" {

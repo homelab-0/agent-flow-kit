@@ -295,9 +295,9 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 		if it.Exists {
 			st = sg(t.Dim, fmt.Sprintf("%d bytes · %d lines", it.Bytes, it.Lines))
 		}
-		lab := sg(t.Plain, col(label, lw))
+		lab := sg(t.Plain, gapCol(label, lw))
 		if on {
-			lab = sg(t.Bold, col(label, lw))
+			lab = sg(t.Bold, gapCol(label, lw))
 		}
 		l := line{m, sg(t.Plain, " "), lab, st}
 		if it.Title != "" {
@@ -322,9 +322,9 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 	}
 	for _, s := range v.Settings {
 		m, on := mark()
-		lab := sg(t.Plain, col(s.Name, lw))
+		lab := sg(t.Plain, gapCol(s.Name, lw))
 		if on {
-			lab = sg(t.Bold, col(s.Name, lw))
+			lab = sg(t.Bold, gapCol(s.Name, lw))
 		}
 		val := sg(t.Dim, "(unset)")
 		if s.Set {
@@ -351,7 +351,7 @@ func (p *Panel) filesLines(w int) ([]line, line) {
 	}
 	for _, x := range v.Extensions {
 		m, on := mark()
-		label := col(x.Kind+" "+x.Name, 2*lw)
+		label := gapCol(x.Kind+" "+x.Name, 2*lw)
 		lab := sg(t.Plain, label)
 		if on {
 			lab = sg(t.Bold, label)

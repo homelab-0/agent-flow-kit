@@ -660,7 +660,7 @@ func (m *Model) runUpdate(what string) tea.Cmd {
 	if len(argv) == 0 {
 		return nil
 	}
-	return execPaused(argv, false, func(err error) tea.Msg { return updateDoneMsg{err} })
+	return execPaused(argv, false, false, func(err error) tea.Msg { return updateDoneMsg{err} })
 }
 
 // alertRows is one alert on as many rows as it needs. An alert is

@@ -567,11 +567,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	if m.panel != nil {
+		_, own := msg.(panelResult)
 		switch msg.(type) {
-		// Everything the panel's own commands send back, so an action's
-		// result (and the reload after it) arrives here as it does when
-		// the panel runs on its own.
-		case tea.KeyPressMsg, tea.PasteMsg, panelMsg, panelExecMsg, mcpToolsMsg, mcpDoneMsg, filesMsg, filesDoneMsg, skillsDoneMsg, benchDoneMsg, marksClearedMsg, configSavedMsg:
+		case tea.KeyPressMsg, tea.PasteMsg:
+			own = true
+		}
+		// Keys, and everything the panel's own commands send back, so an
+		// action's result (and the reload after it) arrives here as it
+		// does when the panel runs on its own.
+		if own {
 			cmd := m.panel.Update(msg)
 			switch {
 			case m.panel.quit:
