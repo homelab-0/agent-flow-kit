@@ -238,6 +238,12 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 |---|---|---|---|
 | `status` | string | `auto` | whether AFK [reports its state to the terminal](../guides/terminal-status.md) (idle, working, done, error) with OSC 7501: `auto` in a terminal known to read it (Orca), `on` in any terminal, `off` never. A project file can't set it |
 
+### `[secrets]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `backend` | string | `auto` | where a new key goes: `auto` uses the OS keychain when one can be reached and [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain) otherwise; `keychain` or `vault` always use that one. A key already stored stays where it is. `AFK_SECRETS_BACKEND` overrides it |
+
 ### `[permissions]`
 
 | Key | Type | Default | Meaning |
@@ -284,7 +290,7 @@ A key in config is always a reference to where the secret is, never the secret:
 
 | Reference | Where |
 |---|---|
-| `afk:NAME` | AFK's own store, in your OS keychain: the Secret Service on Linux and the BSDs (GNOME Keyring, KWallet, KeePassXC), the Keychain on macOS, the Credential Manager on Windows. `afk secret set NAME` puts a value there, and so does pasting a key into a key row on the Config tab. See [keys and secrets](../guides/secrets.md) |
+| `afk:NAME` | AFK's own store, in your OS keychain: the Secret Service on Linux and the BSDs (GNOME Keyring, KWallet, KeePassXC), the Keychain on macOS, the Credential Manager on Windows; or, on a machine with none, AFK's encrypted vault (`[secrets]`). `afk secret set NAME` puts a value there, and so does pasting a key into a key row on the Config tab. See [keys and secrets](../guides/secrets.md) |
 | `env:NAME` | an environment variable |
 | `file:/abs/path` or `file:~/path` | a file only you can read (outside Windows AFK refuses one that group or others can read; `chmod 600` it) |
 | `cmd:program args` | a command that prints it, run by `sh -c` (`cmd /C` on Windows) |
@@ -437,6 +443,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_RELEASE_COOLDOWN_DAYS` | how many days a new release waits before `afk harness add` and `update` install it as latest (default 3, `0` for no wait) |
 | `NO_COLOR`, `TERM=dumb`, `AFK_MOTION=off` | no animation (and no colour for `NO_COLOR`) |
 | `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` | route logos as text tags (the default in terminals that draw no images: Apple Terminal, Alacritty, the Linux console, tmux and screen), as two-cell pixel marks (only when you ask for them), as images through the kitty graphics protocol (the default in kitty and Ghostty), as iTerm2 inline images (the default in iTerm2, WezTerm, Warp, VS Code and JetBrains IDEs), or as Sixel (the default where the terminal says it draws Sixel) |
+| `AFK_SECRETS_BACKEND` | `auto`, `keychain` or `vault`: where new keys go, over `secrets.backend` |
 | `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
 | `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
 | `AFK_CONFIG` | use this config.toml instead |
@@ -467,6 +474,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/hooks.log` | what each [hook](../guides/hooks.md) printed and how it ended. Moved to `hooks.log.1` past 1 MB |
 | `~/.local/state/afk/assist/metered.json` | the tokens a metered gateway reported for the [assist model](../guides/assist.md) this month, and how many answers came without their usage |
 | `~/.local/state/afk/backups/assist/` | each file `afk assist shorten` replaced, as it was |
+| `~/.local/state/afk/secrets.vault` | [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain), when you made one (mode 600): each value sealed, never the key. `secrets.vault.key.cred` beside it is the key sealed by systemd-creds. Deleting the vault deletes every key in it |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.

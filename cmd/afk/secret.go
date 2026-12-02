@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 
@@ -22,7 +24,8 @@ const secretUsage = `afk secret — AFK's own secret store
 Keys AFK needs (a gateway's key, a telemetry key) are kept in your
 operating system's keychain: the Secret Service on Linux (GNOME Keyring,
 KWallet, KeePassXC), the Keychain on macOS, the Credential Manager on
-Windows. config.toml holds only a reference, afk:<name>, and AFK reads
+Windows. A machine with no keychain uses AFK's encrypted vault file
+instead. config.toml holds only a reference, afk:<name>, and AFK reads
 the value when it needs it. Nothing is written to a .env file.
 
   afk secret [ls] [--json]
@@ -47,8 +50,23 @@ the value when it needs it. Nothing is written to a .env file.
       files others can read, references that don't resolve. Prints no
       value; exits 1 when a reference doesn't resolve.
 
+  afk secret where [--json]
+      where new keys go (the keychain or AFK's vault) and why, and
+      whether the vault is made and open.
+
+  afk secret vault init [--seal systemd-creds|passphrase]
+      make AFK's encrypted vault, for a machine with no keychain (a
+      server over SSH, a container). Its key is sealed by systemd-creds
+      (TPM2 or the host's key) when that works here, else by a
+      passphrase you choose. With no keychain reachable, new keys go to
+      the vault; secrets.backend = "vault" uses it everywhere.
+
+  afk secret unlock [--ttl 8h]    open a passphrase vault for every afk
+                                  you run, for a while (Linux)
+  afk secret lock                 close it again
+
   afk secret rotate <name>    replace a value AFK already has
-  afk secret rm <name>        delete it from the keychain
+  afk secret rm <name>        delete it from where it is kept
   afk secret test <name|reference>
       read it the way AFK will and say whether that worked, without
       printing it. Takes any reference: afk:..., op://..., env:...
@@ -71,7 +89,7 @@ func isSecretCommand(argv []string) bool {
 		return true
 	}
 	switch argv[1] {
-	case "ls", "set", "rotate", "rm", "test", "import", "doctor":
+	case "ls", "set", "rotate", "rm", "test", "import", "doctor", "vault", "unlock", "lock", "where":
 		return true
 	}
 	return false
@@ -113,7 +131,8 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		sub, argv = argv[0], argv[1:]
 	}
 	var args []string
-	asJSON, forKey := false, ""
+	asJSON, forKey, seal := false, "", ""
+	ttl := defaultUnlock
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		switch {
@@ -124,6 +143,16 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			forKey = argv[i]
 		case strings.HasPrefix(a, "--for="):
 			forKey = strings.TrimPrefix(a, "--for=")
+		case (a == "--seal" || a == "--ttl") && i+1 < len(argv):
+			i++
+			if !secretOpt(a, argv[i], &seal, &ttl, stderr) {
+				return 2
+			}
+		case strings.HasPrefix(a, "--seal=") || strings.HasPrefix(a, "--ttl="):
+			k, v, _ := strings.Cut(a, "=")
+			if !secretOpt(k, v, &seal, &ttl, stderr) {
+				return 2
+			}
 		case strings.HasPrefix(a, "-"):
 			fmt.Fprintf(stderr, "afk secret: unknown option %s (afk secret --help)\n", a)
 			return 2
@@ -143,6 +172,26 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		return args[0], true
 	}
 	ctx := context.Background()
+	switch sub {
+	case "vault", "unlock", "lock", "where":
+		return secretVault(ctx, sub, args, filepath.Dir(cmp.Or(st.Index, filepath.Join(secrets.StateDir(), secrets.IndexFile))), seal, ttl, asJSON, sio, stdout, stderr)
+	}
+	// A locked passphrase vault asks at the terminal while this runs. A
+	// change asks before it starts, never while it holds the store's
+	// locks.
+	defer askPassphraseWith(sio, stderr)()
+	if st.Index != "" && (sub == "set" || sub == "rotate" || sub == "import") {
+		dir := filepath.Dir(st.Index)
+		toVault := secrets.Pick(dir).Kind() == "vault"
+		if (sub == "set" || sub == "rotate") && len(args) == 1 {
+			toVault = secrets.KindOf(st.B, args[0]) == "vault"
+		}
+		if toVault {
+			if err := secrets.VaultAt(dir).OpenForWrite(ctx, secrets.AskPassphrase); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	switch sub {
 	case "ls":
 		if len(args) > 0 {
@@ -202,7 +251,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		} else if err != nil {
 			fmt.Fprintln(stderr, "afk secret:", err)
 		}
-		fmt.Fprintf(stdout, "%s stored in %s · reference it as afk:%s\n", name, st.B.Name(), name)
+		fmt.Fprintf(stdout, "%s stored in %s · reference it as afk:%s\n", name, secrets.NameOf(st.B, name), name)
 		if forKey != "" {
 			if _, err := config.SetKey(paths, forKey, "afk:"+name, false); err != nil {
 				return fail(fmt.Errorf("stored, but %s wasn't written: %v", forKey, err))
@@ -219,6 +268,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		if !ok {
 			return 2
 		}
+		from := secrets.NameOf(st.B, name)
 		had, err := st.Delete(ctx, name)
 		if err != nil {
 			return fail(err)
@@ -227,7 +277,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			fmt.Fprintf(stdout, "AFK has nothing stored as %s\n", name)
 			return 0
 		}
-		fmt.Fprintf(stdout, "%s deleted from %s\n", name, st.B.Name())
+		fmt.Fprintf(stdout, "%s deleted from %s\n", name, from)
 		if users := secretUsers(paths, name); len(users) > 0 {
 			fmt.Fprintf(stdout, "Still referenced by %s; those settings now have no key until you set one.\n", strings.Join(users, ", "))
 		}
@@ -268,6 +318,25 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 	}
 	fmt.Fprintf(stderr, "afk secret: unknown command %q (afk secret --help)\n", sub)
 	return 2
+}
+
+// secretOpt reads --seal or --ttl.
+func secretOpt(k, v string, seal *string, ttl *time.Duration, stderr io.Writer) bool {
+	if k == "--seal" {
+		if v != secrets.SealSystemd && v != secrets.SealPassphrase {
+			fmt.Fprintf(stderr, "afk secret: --seal is %s or %s\n", secrets.SealSystemd, secrets.SealPassphrase)
+			return false
+		}
+		*seal = v
+		return true
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Minute || d > 30*24*time.Hour {
+		fmt.Fprintln(stderr, "afk secret: --ttl is a time from 1m to 720h, such as 8h")
+		return false
+	}
+	*ttl = d
+	return true
 }
 
 // keySetting is one setting in config.toml that holds a secret reference,
@@ -369,7 +438,7 @@ func secretImport(ctx context.Context, st *secrets.Store, home string, paths con
 		if ref.Kind == "file" {
 			where = ref.Arg
 		}
-		fmt.Fprintf(stdout, "%s: %s -> afk:%s (stored in %s). %s can go now.\n", k.Setting, k.Ref, k.Name, st.B.Name(), where)
+		fmt.Fprintf(stdout, "%s: %s -> afk:%s (stored in %s). %s can go now.\n", k.Setting, k.Ref, k.Name, secrets.NameOf(st.B, k.Name), where)
 		moved++
 	}
 	switch {

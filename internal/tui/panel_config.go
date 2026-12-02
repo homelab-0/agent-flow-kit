@@ -47,6 +47,7 @@ var cfgKnown = map[string]cfgMeta{
 	"terminal.status":            {"Conversations", "Tell the terminal what AFK is doing", "AFK reports idle, working, done or error to the terminal it runs in (the Program Status Protocol, OSC 7501), so a terminal such as Orca shows it on AFK's tab the way it does for agent CLIs. auto reports in a terminal known to read it, which today is Orca; on reports in any terminal (one that doesn't read it ignores it); off never reports. Nothing is reported when AFK's output isn't a terminal."},
 	"permissions.default":        {"Permissions", "Default mode", "What a CLI may do without asking: read-only, ask, edits or auto. /mode changes it for one session; yolo is always a deliberate y y on the route card."},
 	"trust.repos":                {"Permissions", "Trusted folders", "Folders where yolo may run. Separate them with commas."},
+	"secrets.backend":            {"Secrets", "Where AFK keeps keys", "Where a key you paste or give afk secret set goes. auto uses your OS keychain (GNOME Keyring, KWallet, the macOS Keychain, the Windows Credential Manager) when one can be reached, and AFK's encrypted vault file on a machine with none, such as a server you reach over SSH. keychain or vault always use that one. A key already stored stays where it is. Make the vault with afk secret vault init."},
 	"gateway":                    {"Gateways", "In use", "The gateway AFK routes gateway models through: the default one, or the only one."},
 	"gateway (add)":              {"Gateways", "Add a gateway", "Its address and where its key is, for example: https://gw.example:4000 env:GW_KEY. A name first is optional; without one it comes from the address."},
 	"local.engines":              {"Local models", "Find local engines", "auto looks for Ollama, vLLM, llama.cpp, LM Studio and others on this PC; off skips them."},
@@ -234,7 +235,7 @@ func (p *Panel) configDetail(w int) []line {
 }
 
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Background runs", "Hooks", "Packs", "Permissions", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Project instructions", "Alerts", "Background runs", "Hooks", "Packs", "Permissions", "Secrets", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

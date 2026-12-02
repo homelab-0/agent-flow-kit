@@ -200,3 +200,55 @@ func TestSecretImportAndDoctor(t *testing.T) {
 		t.Errorf("doctor broken mcp.toml: %d %s", code, out)
 	}
 }
+
+func TestSecretVaultCommands(t *testing.T) {
+	home := t.TempDir()
+	paths := config.PathsFor(home, func(string) string { return "" })
+	state := filepath.Join(home, "state")
+	t.Setenv("AFK_SECRETS_BACKEND", "vault")
+	st := secrets.Open(state)
+	t.Cleanup(secrets.VaultAt(state).Lock)
+	run := func(in string, args ...string) (string, string, int) {
+		var out, errb bytes.Buffer
+		sio := secretIO{in: strings.NewReader(in), inTerm: func() bool { return false }}
+		code := secretRun(args, st, home, paths, sio, &out, &errb)
+		return out.String(), errb.String(), code
+	}
+	if out, _, code := run("", "where"); code != 0 || !strings.Contains(out, "not made") {
+		t.Fatalf("where before: %d %q", code, out)
+	}
+	if _, errs, code := run("sk-v\n", "set", "gateway.v"); code != 1 || !strings.Contains(errs, "afk secret vault init") {
+		t.Fatalf("set with no vault: %d %q", code, errs)
+	}
+	if out, errs, code := run("correct horse\n", "vault", "init", "--seal", "passphrase"); code != 0 || !strings.Contains(out, "Made AFK's encrypted vault") {
+		t.Fatalf("init: %d %q %q", code, out, errs)
+	}
+	if out, errs, code := run("sk-vault-77\n", "set", "gateway.v"); code != 0 || !strings.Contains(out, "encrypted vault") || strings.Contains(out+errs, "sk-vault") {
+		t.Fatalf("set: %d %q %q", code, out, errs)
+	}
+	if _, _, code := run("", "lock"); code != 0 {
+		t.Fatal("lock")
+	}
+	if _, errs, code := run("", "test", "gateway.v"); code != 1 || !strings.Contains(errs, "afk secret unlock") {
+		t.Fatalf("test locked: %d %q", code, errs)
+	}
+	if _, errs, code := run("wrong horse\n", "unlock"); code != 1 || !strings.Contains(errs, "doesn't open") {
+		t.Fatalf("unlock wrong: %d %q", code, errs)
+	}
+	if _, _, code := run("x\n", "unlock", "--ttl", "5s"); code != 2 {
+		t.Fatalf("a ttl under a minute: %d", code)
+	}
+	// With a kernel keyring the vault opens for later commands; without
+	// one, unlock says so.
+	out, errs, code := run("correct horse\n", "unlock", "--ttl", "10m")
+	if code == 0 {
+		if out, errs, code := run("", "test", "gateway.v"); code != 0 {
+			t.Fatalf("test after unlock: %d %q %q", code, out, errs)
+		}
+		if out, _, _ := run("", "where", "--json"); !strings.Contains(out, `"state":"open"`) {
+			t.Errorf("where json: %s", out)
+		}
+	} else if !strings.Contains(errs, "no kernel keyring") {
+		t.Fatalf("unlock: %d %q %q", code, out, errs)
+	}
+}

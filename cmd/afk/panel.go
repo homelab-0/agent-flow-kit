@@ -941,6 +941,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("terminal.status", st.TerminalStatus)
 	v.Edit["terminal.status"] = tui.ConfigEdit{Choices: config.TerminalStatuses}
+	add("secrets.backend", st.SecretsBackend)
+	v.Edit["secrets.backend"] = tui.ConfigEdit{Choices: config.SecretBackends}
 	add("permissions.default", st.Mode)
 	gw := "none"
 	if st.GatewayURL != "" {
@@ -1435,7 +1437,7 @@ func (s panelSource) storeGatewayKey(ctx context.Context, key, gateway, value st
 	if _, err := config.SetKey(config.PathsFor(s.c.Home, s.getenv), key, "afk:"+name, false); err != nil {
 		return "", fmt.Errorf("the key is stored, but %s wasn't saved: %v", key, err)
 	}
-	return key + " · the key is in " + st.B.Name() + "; config.toml holds only afk:" + name, nil
+	return key + " · the key is in " + secrets.NameOf(st.B, name) + "; config.toml holds only afk:" + name, nil
 }
 
 // hidden marks an add-a-gateway refusal whose line may hold a key, so the

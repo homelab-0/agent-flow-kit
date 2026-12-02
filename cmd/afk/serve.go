@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
@@ -135,6 +136,13 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			fmt.Fprintf(stdout, "afk serve is running in the background on http://%s (pid %d). Log: %s\nStop it with: afk serve stop\n", st.Listen, st.PID, serveLogPath(paths))
+			if v := secrets.VaultAt(secrets.StateDir()); v.Exists() && v.Seal() == secrets.SealPassphrase {
+				if d := v.UnlockedFor(); d > 0 {
+					fmt.Fprintf(stdout, "AFK's vault is open for %s more; once it closes, keys kept in it can't be read until afk secret unlock. Run afk serve at a terminal, or seal the vault with systemd-creds, to keep it open while it runs.\n", d.Round(time.Minute))
+				} else if !v.Unlocked(context.Background()) {
+					fmt.Fprintln(stdout, "AFK's vault is locked, so keys kept in it can't be read; run afk secret unlock.")
+				}
+			}
 			return 0
 		case "stop":
 			msg, err := stopServe(paths)
@@ -166,6 +174,9 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk serve: already running on http://%s (pid %d); stop it with: afk serve stop\n", st.Listen, st.PID)
 		return 1
 	}
+	// A vault opened by a passphrase is opened now, once, so no request
+	// waits on it.
+	vaultReady(context.Background(), secrets.StateDir(), stdSecretIO(), stderr)
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk serve:", err)

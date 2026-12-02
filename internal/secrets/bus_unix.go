@@ -13,7 +13,7 @@ import (
 // errNoBus is a machine with no D-Bus session to find a keyring on: an
 // SSH login to a server, a container. Without this check the D-Bus
 // library tries to start a session bus itself and waits out the timeout.
-var errNoBus = errors.New("there is no D-Bus session here, so no keyring to store keys in")
+var errNoBus = errors.New("there is no D-Bus session here, so no keyring to store keys in; AFK's encrypted vault works without one (afk secret vault init)")
 
 // wait is how long one keychain call may take. With no screen, a locked
 // keyring's password prompt can't be shown (an SSH login to a desktop
