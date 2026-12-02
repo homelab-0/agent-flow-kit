@@ -1,0 +1,280 @@
+// Package secrets is AFK's own secret store: the place a key goes when
+// you paste it into AFK, so it never has to live in config.toml, a .env
+// file or a shell profile.
+//
+// A secret has a dotted name owned by what uses it (gateway.ai-api,
+// mcp.github, bench.mine, telemetry.langfuse). Config holds only the
+// reference afk:<name>; the value lives in a backend and is read back at
+// the moment it is used.
+//
+// The backend is the operating system's keychain: the Secret Service on
+// Linux (GNOME Keyring, KWallet, KeePassXC), the Keychain on macOS and the
+// Credential Manager on Windows. AFK never falls back to a plain file.
+//
+// Beside the backend, an index in AFK's state folder (secrets.json, 0600)
+// lists the names AFK stored and when, so they can be listed: keychains
+// can't be asked for every item one program stored. It never holds a
+// value.
+package secrets
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+// Service is the name AFK's items are stored under in the keychain.
+const Service = "afk"
+
+// IndexFile is the index's file name in AFK's state folder.
+const IndexFile = "secrets.json"
+
+// MaxValue is the longest value AFK stores. Windows' Credential Manager
+// takes 2560 bytes; an API key is far shorter.
+const MaxValue = 2048
+
+// Timeout bounds one keychain call, which can wait on an unlock prompt.
+const Timeout = 60 * time.Second
+
+var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`)
+
+// ErrNotFound is a name the backend has nothing under.
+var ErrNotFound = errors.New("not in AFK's secret store")
+
+// ValidName checks a secret's name: lower-case letters, digits, - and _,
+// in parts joined by dots, at most 128 characters.
+func ValidName(name string) error {
+	if len(name) > 128 || !nameRE.MatchString(name) {
+		return errors.New("a secret's name is lower-case letters, digits, - and _, in parts joined by dots (gateway.ai-api)")
+	}
+	return nil
+}
+
+// Backend keeps values by name. It never logs or returns a value in an
+// error.
+type Backend interface {
+	// Name says where values live, for people: "the GNOME Keyring or
+	// KWallet (Secret Service)".
+	Name() string
+	// Kind is the short word the index records: keychain.
+	Kind() string
+	Get(ctx context.Context, name string) (string, error)
+	Set(ctx context.Context, name, value string) error
+	// Delete removes the value; a name with nothing under it is not an
+	// error.
+	Delete(ctx context.Context, name string) error
+}
+
+var override Backend
+
+// Default is the backend AFK uses: the OS keychain.
+func Default() Backend {
+	if override != nil {
+		return override
+	}
+	return keychain{}
+}
+
+// UseForTest makes b the default backend until the returned function is
+// called. Tests in other packages use it with Memory.
+func UseForTest(b Backend) (restore func()) {
+	old := override
+	override = b
+	return func() { override = old }
+}
+
+// Entry is what the index records about one secret: never its value.
+type Entry struct {
+	Backend string    `json:"backend"`
+	Updated time.Time `json:"updated"`
+}
+
+type indexDoc struct {
+	Schema  string           `json:"schema"`
+	Secrets map[string]Entry `json:"secrets"`
+}
+
+const indexSchema = "afk-secrets/1"
+
+// Store is a backend and the index of what was stored in it.
+type Store struct {
+	B Backend
+	// Index is the index file's path; empty keeps no index.
+	Index string
+}
+
+// Open is the default backend with the index in the state folder dir.
+func Open(stateDir string) *Store {
+	s := &Store{B: Default()}
+	if stateDir != "" {
+		s.Index = filepath.Join(stateDir, IndexFile)
+	}
+	return s
+}
+
+// Clean trims the white space a paste or a terminal adds around a value
+// and checks what is left: not empty, one line, not too long.
+func Clean(value string) (string, error) {
+	v := strings.TrimSpace(value)
+	switch {
+	case v == "":
+		return "", errors.New("the value is empty")
+	case strings.ContainsAny(v, "\r\n\x00"):
+		return "", errors.New("the value has more than one line; paste just the key")
+	case len(v) > MaxValue:
+		return "", fmt.Errorf("the value is longer than %d bytes", MaxValue)
+	}
+	return v, nil
+}
+
+// Set stores value under name, replacing what was there, and records the
+// name in the index.
+func (s *Store) Set(ctx context.Context, name, value string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	v, err := Clean(value)
+	if err != nil {
+		return err
+	}
+	if err := s.B.Set(ctx, name, v); err != nil {
+		return err
+	}
+	return s.edit(func(m map[string]Entry) {
+		m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
+	})
+}
+
+// Get reads the value stored under name.
+func (s *Store) Get(ctx context.Context, name string) (string, error) {
+	if err := ValidName(name); err != nil {
+		return "", err
+	}
+	return s.B.Get(ctx, name)
+}
+
+// Has reports whether the backend has a value under name.
+func (s *Store) Has(ctx context.Context, name string) (bool, error) {
+	_, err := s.Get(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Delete removes name from the backend and the index. It reports whether
+// either had it.
+func (s *Store) Delete(ctx context.Context, name string) (bool, error) {
+	if err := ValidName(name); err != nil {
+		return false, err
+	}
+	had, err := s.Has(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	if err := s.B.Delete(ctx, name); err != nil {
+		return false, err
+	}
+	listed := false
+	err = s.edit(func(m map[string]Entry) {
+		_, listed = m[name]
+		delete(m, name)
+	})
+	return had || listed, err
+}
+
+// Listed is one name in the index.
+type Listed struct {
+	Name string `json:"name"`
+	Entry
+}
+
+// List is every name in the index, sorted.
+func (s *Store) List() ([]Listed, error) {
+	m, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Listed, 0, len(m))
+	for n, e := range m {
+		out = append(out, Listed{Name: n, Entry: e})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) read() (map[string]Entry, error) {
+	m := map[string]Entry{}
+	if s.Index == "" {
+		return m, nil
+	}
+	b, err := os.ReadFile(s.Index)
+	if errors.Is(err, os.ErrNotExist) {
+		return m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var d indexDoc
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, fmt.Errorf("%s: %v", s.Index, err)
+	}
+	for n, e := range d.Secrets {
+		if ValidName(n) == nil {
+			m[n] = e
+		}
+	}
+	return m, nil
+}
+
+func (s *Store) edit(fn func(map[string]Entry)) error {
+	if s.Index == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Index), 0o700); err != nil {
+		return err
+	}
+	lock, err := statefile.Acquire(s.Index+".lock", 5*time.Second, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	m, err := s.read()
+	if err != nil {
+		return err
+	}
+	fn(m)
+	b, err := json.MarshalIndent(indexDoc{Schema: indexSchema, Secrets: m}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return statefile.WriteFile(s.Index, append(b, '\n'))
+}
+
+// call runs fn with ctx's deadline (Timeout when it has none). The
+// keychain libraries take no context, so a call past the deadline is left
+// to finish on its own.
+func call(ctx context.Context, fn func() error) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, Timeout)
+		defer cancel()
+	}
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("the keychain didn't answer: %w", ctx.Err())
+	}
+}

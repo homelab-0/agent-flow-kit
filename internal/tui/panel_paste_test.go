@@ -8,6 +8,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 // gwPanel is fakePanel whose saves name the row to fill in next, as the
@@ -58,7 +60,7 @@ func TestGatewayAddPasteAndKeyRow(t *testing.T) {
 	}
 	// A key itself is not put back on the screen.
 	p.cfgText = "https://x.example sk-live-1"
-	src.err = errors.New("after the address comes where the key is, never the key: must be a reference (env:NAME, file:/path, cmd:..., op://..., keychain:NAME), never the secret itself")
+	src.err = errors.New("after the address comes where the key is, never the key: " + config.ErrNotReference.Error())
 	p.Update(p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})())
 	if strings.Contains(p.cfgText, "sk-live") {
 		t.Fatalf("the key came back: %q", p.cfgText)
@@ -82,5 +84,50 @@ func TestGatewayAddPasteAndKeyRow(t *testing.T) {
 	// A paste with nothing being typed does nothing.
 	if cmd := p.Update(tea.PasteMsg{Content: "q"}); cmd != nil || p.quit {
 		t.Fatal("a paste outside an input acted")
+	}
+}
+
+// A key row draws a pasted key as dots, shows a reference as typed, and
+// never puts a refused key back in the input.
+func TestSecretRowMasked(t *testing.T) {
+	src := &gwPanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabConfig, "", time.Now)
+	p.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	v := &ConfigView{Path: "c", Exists: true, Rows: [][2]string{{"gateway.gw.key", "not set"}},
+		Edit: map[string]ConfigEdit{"gateway.gw.key": {Secret: true, Hint: "paste the key"}}}
+	p.Update(panelMsg{panel: p.id, tab: TabConfig, gen: p.gens[TabConfig], v: v})
+	p.sel[TabConfig] = 0
+	p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if p.cfgKey != "gateway.gw.key" {
+		t.Fatalf("the key row didn't open: %q", p.cfgKey)
+	}
+	p.Update(tea.PasteMsg{Content: "sk-live-abcdef123\n"})
+	screen := p.View().Content
+	if strings.Contains(screen, "sk-live") || !strings.Contains(screen, "•••••") {
+		t.Fatalf("the key is on screen:\n%s", screen)
+	}
+	src.err = errors.New("the keychain didn't answer")
+	p.Update(p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})())
+	if p.cfgKey != "gateway.gw.key" || p.cfgText != "" {
+		t.Fatalf("after a refusal: key %q text %q", p.cfgKey, p.cfgText)
+	}
+	p.Update(tea.PasteMsg{Content: "op://Private/gw/credential"})
+	if screen := p.View().Content; !strings.Contains(screen, "op://Private/gw/credential") {
+		t.Fatalf("a reference is hidden:\n%s", screen)
+	}
+	p.Update(p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})())
+	if p.cfgText != "op://Private/gw/credential" {
+		t.Fatalf("a refused reference wasn't kept to fix: %q", p.cfgText)
+	}
+}
+
+func TestMaskSecret(t *testing.T) {
+	for in, want := range map[string]string{"": "", "abc": "•••", "afk:gateway.x": "afk:gateway.x", "env:X": "env:X"} {
+		if got := maskSecret(in); got != want {
+			t.Errorf("maskSecret(%q) = %q", in, got)
+		}
+	}
+	if got := maskSecret(strings.Repeat("k", 40)); got != strings.Repeat("•", 24)+" (40 characters)" {
+		t.Errorf("long: %q", got)
 	}
 }

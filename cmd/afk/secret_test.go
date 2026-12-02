@@ -1,0 +1,108 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
+)
+
+func TestIsSecretCommand(t *testing.T) {
+	for _, argv := range [][]string{{"secret"}, {"secrets"}, {"secret", "--json"}, {"secret", "set", "x"}, {"secret", "rm", "x"}, {"secret", "test", "op://a/b"}} {
+		if !isSecretCommand(argv) {
+			t.Errorf("%q isn't the command", argv)
+		}
+	}
+	for _, argv := range [][]string{{"secret", "santa", "ideas"}, {"secrets", "of", "the", "universe"}, {"keys"}, {}} {
+		if isSecretCommand(argv) {
+			t.Errorf("%q is a prompt", argv)
+		}
+	}
+}
+
+func TestSecretCLI(t *testing.T) {
+	home := t.TempDir()
+	paths := config.PathsFor(home, func(string) string { return "" })
+	if err := os.MkdirAll(filepath.Dir(paths.Config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.Config, []byte("[gateway.ai-api]\nurl = \"https://gw.example\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &secrets.Store{B: &secrets.Memory{}, Index: filepath.Join(home, "state", secrets.IndexFile)}
+	run := func(in string, tty bool, args ...string) (string, string, int) {
+		var out, errb bytes.Buffer
+		sio := secretIO{
+			in:         strings.NewReader(in),
+			inTerm:     func() bool { return tty },
+			readHidden: func() (string, error) { return in, nil },
+		}
+		code := secretRun(args, st, home, paths, sio, &out, &errb)
+		return out.String(), errb.String(), code
+	}
+	// Piped in, and written to the gateway's key row.
+	out, errs, code := run("sk-live-0001\n", false, "set", "gateway.ai-api", "--for", "gateway.ai-api.key")
+	if code != 0 || strings.Contains(out+errs, "sk-live") || !strings.Contains(out, "gateway.ai-api.key = afk:gateway.ai-api") {
+		t.Fatalf("set: %d %q %q", code, out, errs)
+	}
+	if b, _ := os.ReadFile(paths.Config); strings.Contains(string(b), "sk-live") || !strings.Contains(string(b), `key = "afk:gateway.ai-api"`) {
+		t.Errorf("config:\n%s", b)
+	}
+	// Listed by name, with who uses it, never the value.
+	out, _, code = run("", false)
+	if code != 0 || !strings.Contains(out, "gateway.ai-api") || !strings.Contains(out, "used by gateway.ai-api.key") || strings.Contains(out, "sk-live") {
+		t.Errorf("ls: %q", out)
+	}
+	out, _, _ = run("", false, "ls", "--json")
+	if !strings.Contains(out, `"name":"gateway.ai-api"`) || strings.Contains(out, "sk-live") {
+		t.Errorf("ls --json: %s", out)
+	}
+	// Typed at a terminal, without echo.
+	out, errs, code = run("sk-live-0002", true, "rotate", "gateway.ai-api")
+	if code != 0 || strings.Contains(out+errs, "sk-live") || !strings.Contains(errs, "isn't shown") {
+		t.Errorf("rotate: %d %q %q", code, out, errs)
+	}
+	if v, _ := st.Get(t.Context(), "gateway.ai-api"); v != "sk-live-0002" {
+		t.Errorf("rotated to %q", v)
+	}
+	if _, errs, code = run("x", false, "rotate", "gateway.nothing"); code == 0 || !strings.Contains(errs, "afk secret set gateway.nothing") {
+		t.Errorf("rotate of nothing: %d %q", code, errs)
+	}
+	// test reads a name or any reference and never prints the value.
+	out, errs, code = run("", false, "test", "gateway.ai-api")
+	if code != 0 || !strings.Contains(out, "afk:gateway.ai-api · ok") || strings.Contains(out+errs, "sk-live") {
+		t.Errorf("test: %d %q %q", code, out, errs)
+	}
+	if _, errs, code = run("", false, "test", "afk:gateway.none"); code == 0 || !strings.Contains(errs, "isn't in AFK's secret store") {
+		t.Errorf("test missing: %d %q", code, errs)
+	}
+	// Bad input.
+	if _, _, code = run("", false, "set", "Bad Name"); code == 0 {
+		t.Error("a bad name was accepted")
+	}
+	if _, _, code = run("\n", false, "set", "gateway.x"); code == 0 {
+		t.Error("an empty value was accepted")
+	}
+	if _, _, code = run("v", false, "set", "gateway.x", "--for", "route.prefer"); code == 0 {
+		t.Error("--for a setting that isn't a key was accepted")
+	}
+	if _, _, code = run("v", false, "set", "gateway.x", "--value", "v"); code != 2 {
+		t.Error("an unknown option was accepted")
+	}
+	// rm deletes it and says what still points at it.
+	out, _, code = run("", false, "rm", "gateway.ai-api")
+	if code != 0 || !strings.Contains(out, "deleted") || !strings.Contains(out, "Still referenced by gateway.ai-api.key") {
+		t.Errorf("rm: %d %q", code, out)
+	}
+	if _, err := st.Get(t.Context(), "gateway.ai-api"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("after rm: %v", err)
+	}
+	if out, _, _ = run("", false, "rm", "gateway.ai-api"); !strings.Contains(out, "nothing stored") {
+		t.Errorf("second rm: %q", out)
+	}
+}

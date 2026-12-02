@@ -35,6 +35,6 @@ To start a plan yourself, build the environment in this order:
 2. unset every name in `env_unset`;
 3. set every `env_set` value (create `CLAUDE_CONFIG_DIR` with mode 700 if it's set);
 4. set each `env_from` target to the value read in step 1;
-5. set each `env_ref` target to the secret its reference points at (`file:` a file only you can read, `cmd:` what the command prints, `op://` through `op read`, `keychain:` the OS keychain), trimmed.
+5. set each `env_ref` target to the secret its reference points at (`afk:` AFK's own store in the OS keychain, `file:` a file only you can read, `cmd:` what the command prints, `op://` through `op read`, `keychain:` the OS keychain), trimmed.
 
 Then run `argv` in `cwd`. Refuse to start if an `env_from` source is empty or names a vendor credential variable, or an `env_ref` can't be read. `internal/launch` implements this for the Go front end.

@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 // The Config tab reads like a settings screen: settings in named groups,
@@ -114,7 +118,7 @@ func cfgInfo(key string) cfgMeta {
 		if len(parts) == 2 {
 			descs := map[string]string{
 				"url":     "The gateway's base address, such as https://gw.example:4000. A password in it is never shown.",
-				"key":     "Where its key is, never the key itself: env:NAME, file:/path, op://vault/item, keychain:NAME or cmd:...",
+				"key":     "The gateway's key. Paste it and AFK keeps it in your OS keychain; config.toml then holds only afk:gateway.<name>. Or type where it already lives: op://vault/item/field, keychain:NAME, cmd:..., env:NAME.",
 				"default": "Use this gateway when there is more than one.",
 				"kind":    "What it is, for the route card: litellm, openrouter, agentgateway, ...",
 				"engine":  "What serves its models, for the route card: vllm, ollama, ...",
@@ -174,7 +178,11 @@ func (p *Panel) configList(w int) []line {
 		sel := i == p.sel[TabConfig]
 		val := p.cfgValue(kv[0], kv[1], e, editable, sel)
 		if kv[0] == p.cfgKey {
-			val = line{sg(t.Plain, p.cfgText), sg(t.Accent, "▏")}
+			shown := p.cfgText
+			if e.Secret {
+				shown = maskSecret(shown)
+			}
+			val = line{sg(t.Plain, shown), sg(t.Accent, "▏")}
 		}
 		st := t.Plain
 		if !editable {
@@ -234,4 +242,17 @@ func sortConfig(v *ConfigView) {
 	sort.SliceStable(v.Rows, func(i, j int) bool {
 		return rank[cfgInfo(v.Rows[i][0]).group] < rank[cfgInfo(v.Rows[j][0]).group]
 	})
+}
+
+// maskSecret is what a key field shows of what was typed: dots, one a
+// character up to 24 and then a count, until it reads as a reference.
+func maskSecret(s string) string {
+	if s == "" || config.HasRefPrefix(s) {
+		return s
+	}
+	n := utf8.RuneCountInString(s)
+	if n <= 24 {
+		return strings.Repeat("•", n)
+	}
+	return strings.Repeat("•", 24) + fmt.Sprintf(" (%d characters)", n)
 }

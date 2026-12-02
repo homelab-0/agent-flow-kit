@@ -30,8 +30,10 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
 	"github.com/homelab-0/agent-flow-kit/internal/skills"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -970,7 +972,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		add(sec+".url", shown)
 		v.Edit[sec+".url"] = tui.ConfigEdit{Value: start, Hint: "the gateway's base address, such as https://gw.example:4000", Remove: sec}
 		add(sec+".key", orNone(g.Key))
-		v.Edit[sec+".key"] = tui.ConfigEdit{Value: g.Key, Hint: "where the key is, never the key: env:NAME, file:/path, op://vault/item, keychain:NAME or cmd:...", Remove: sec}
+		v.Edit[sec+".key"] = tui.ConfigEdit{Secret: true, Remove: sec,
+			Hint: "paste the key and AFK keeps it in " + secrets.Default().Name() + ", or type where it already is: op://vault/item/field, keychain:NAME, cmd:..."}
 		add(sec+".default", yes[g.Default])
 		v.Edit[sec+".default"] = tui.ConfigEdit{Choices: []string{"on", "off"}, Remove: sec}
 		add(sec+".kind", orNone(g.Kind))
@@ -1281,7 +1284,7 @@ func ruleRow(key string) (name, field string, ok bool) {
 var gatewayNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // gatewayAddHint is what the add-a-gateway row asks for.
-const gatewayAddHint = "its address, then where its key is (never the key): https://gw.example:4000 env:GW_KEY · a name first is optional"
+const gatewayAddHint = "its address, such as https://gw.example:4000 (a name first is optional) · its key is asked for next"
 
 // addGateway writes a new [gateway.<name>] from one typed (or pasted)
 // line: [name] address [key reference]. Without a name, one is made from
@@ -1311,12 +1314,18 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 	if i := strings.Index(value, addr); i >= 0 {
 		key = strings.TrimSpace(value[i+len(addr):])
 	}
+	// A key pasted after the address is kept in AFK's secret store, and
+	// the gateway gets its reference.
+	rawKey := ""
 	if key != "" {
 		if _, err := config.ParseSecretRef(key); err != nil {
-			if errors.Is(err, config.ErrNotReference) {
-				return "", "", fmt.Errorf("after the address comes where the key is, never the key: %w", err)
+			if !errors.Is(err, config.ErrNotReference) {
+				return "", "", fmt.Errorf("the key %w%w", err, hidden)
 			}
-			return "", "", fmt.Errorf("the key %w%w", err, hidden)
+			if strings.ContainsAny(key, " \t") {
+				return "", "", fmt.Errorf("after the address comes the key, or where it is (op://..., keychain:NAME); that has spaces in it%w", hidden)
+			}
+			rawKey = key
 		}
 	}
 	paths := config.PathsFor(s.c.Home, s.getenv)
@@ -1342,17 +1351,71 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		name = gatewayName(u.Hostname(), taken)
 	}
 	sec := "gateway." + name
+	var stored *secrets.Store
+	if rawKey != "" {
+		stored = s.secretStore()
+		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
+		defer cancel()
+		if err := stored.Set(ctx, sec, rawKey); err != nil {
+			return "", "", fmt.Errorf("the key couldn't be stored, so nothing was saved: %v%w", err, hidden)
+		}
+		key = "afk:" + sec
+	}
 	kv := [][2]string{{sec + ".url", addr}}
 	if key != "" {
 		kv = append(kv, [2]string{sec + ".key", key})
 	}
 	if _, err := config.SetKeys(paths, kv, false); err != nil {
+		if stored != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
+			defer cancel()
+			_, _ = stored.Delete(ctx, sec)
+		}
 		return "", "", err
+	}
+	if stored != nil {
+		return "gateway \"" + name + "\" added · its key is in " + stored.B.Name() + " (afk:" + sec + ")", "", nil
 	}
 	if key != "" {
 		return "gateway \"" + name + "\" added, with its key from " + key, "", nil
 	}
-	return "gateway \"" + name + "\" added · now type where its key is (for example env:" + strings.ToUpper(strings.NewReplacer("-", "_").Replace(name)) + "_KEY), or esc if it needs none", sec + ".key", nil
+	return "gateway \"" + name + "\" added · now paste its key and AFK keeps it in " + secrets.Default().Name() + ". esc if it needs none", sec + ".key", nil
+}
+
+// secretStore is AFK's own secret store, with its index in the state
+// folder.
+func (s panelSource) secretStore() *secrets.Store {
+	return secrets.Open(statedir.Dir(s.c.Home, s.getenv))
+}
+
+// gatewayKeyRow is the gateway a gateway.<name>.key row belongs to.
+func gatewayKeyRow(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, "gateway.")
+	name, found := strings.CutSuffix(rest, ".key")
+	if !ok || !found || name == "" || strings.Contains(name, ".") {
+		return "", false
+	}
+	return name, true
+}
+
+// storeGatewayKey keeps a key pasted into a gateway's key row in AFK's
+// secret store and points the row at it. The key is never written to
+// config.toml, shown again, or put in a message.
+func (s panelSource) storeGatewayKey(ctx context.Context, key, gateway, value string) (string, error) {
+	name := "gateway." + gateway
+	if secrets.ValidName(name) != nil {
+		return "", fmt.Errorf("this gateway's name can't name a stored key (lower-case letters, digits, - and _ only); give where the key is instead (op://..., keychain:NAME)%w", hidden)
+	}
+	st := s.secretStore()
+	ctx, cancel := context.WithTimeout(ctx, secrets.Timeout)
+	defer cancel()
+	if err := st.Set(ctx, name, value); err != nil {
+		return "", fmt.Errorf("the key couldn't be stored: %v%w", err, hidden)
+	}
+	if _, err := config.SetKey(config.PathsFor(s.c.Home, s.getenv), key, "afk:"+name, false); err != nil {
+		return "", fmt.Errorf("the key is stored, but %s wasn't saved: %v", key, err)
+	}
+	return key + " · the key is in " + st.B.Name() + "; config.toml holds only afk:" + name, nil
 }
 
 // hidden marks an add-a-gateway refusal whose line may hold a key, so the
@@ -1446,14 +1509,30 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 	if !strings.HasPrefix(section, "gateway.") || strings.Count(section, ".") != 1 {
 		return "", fmt.Errorf("%s can't be removed here", section)
 	}
-	ok, err := config.RemoveSection(config.PathsFor(s.c.Home, s.getenv), section)
+	paths := config.PathsFor(s.c.Home, s.getenv)
+	// A key AFK stored for this gateway goes with it.
+	ownKey := false
+	if cf, err := config.Load(paths.Config); err == nil && cf.Exists {
+		ownKey = cf.Config.Gateway[strings.TrimPrefix(section, "gateway.")].Key == "afk:"+section
+	}
+	ok, err := config.RemoveSection(paths, section)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return section + " is not in config.toml", nil
 	}
-	return section + " removed from config.toml", nil
+	msg := section + " removed from config.toml"
+	if ownKey {
+		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
+		defer cancel()
+		if _, err := s.secretStore().Delete(ctx, section); err != nil {
+			msg += ", but its stored key couldn't be deleted (" + err.Error() + "); afk secret rm " + section + " tries again"
+		} else {
+			msg += ", and its key from AFK's secret store"
+		}
+	}
+	return msg, nil
 }
 
 // ConfigSetNext is ConfigSet, and the row to fill in next: a gateway
@@ -1495,6 +1574,11 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 			return "", err
 		}
 		return fmt.Sprintf("hook %d: %s saved", n, field), nil
+	}
+	if name, ok := gatewayKeyRow(key); ok && value != "" {
+		if _, err := config.ParseSecretRef(value); errors.Is(err, config.ErrNotReference) {
+			return s.storeGatewayKey(ctx, key, name, value)
+		}
 	}
 	if name, field, ok := ruleRow(key); ok {
 		if err := config.SetRuleField(config.PathsFor(s.c.Home, s.getenv), name, field, value); err != nil {

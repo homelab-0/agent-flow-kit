@@ -4,10 +4,13 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 )
 
 // SecretRef is where a secret lives, never the secret itself:
 //
+//	afk:NAME          AFK's own secret store (the OS keychain)
 //	env:NAME          an environment variable
 //	file:/abs/path    a file only you can read
 //	cmd:program args  a command that prints it
@@ -18,19 +21,25 @@ import (
 // secret is used, by the code that uses it, and the value is never
 // written to disk or printed.
 type SecretRef struct {
-	Kind string // env, file, cmd, op, keychain
+	Kind string // afk, env, file, cmd, op, keychain
 	Arg  string // the name, path, command line or op:// address
 }
 
 var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ErrNotReference is a config value that looks like a secret itself.
-var ErrNotReference = errors.New(`must be a reference (env:NAME, file:/path, cmd:..., op://..., keychain:NAME), never the secret itself`)
+var ErrNotReference = errors.New(`must be a reference (afk:NAME, op://..., keychain:NAME, cmd:..., env:NAME or file:/path), never the secret itself; afk secret set NAME stores a key in AFK's secret store`)
 
 // ParseSecretRef reads a reference. The error never repeats the value, in
 // case it is a pasted key.
 func ParseSecretRef(s string) (SecretRef, error) {
 	switch {
+	case strings.HasPrefix(s, "afk:"):
+		n := strings.TrimPrefix(s, "afk:")
+		if secrets.ValidName(n) != nil {
+			return SecretRef{}, errors.New("afk: needs a secret's name: lower-case letters, digits, - and _, in parts joined by dots (afk:gateway.ai-api)")
+		}
+		return SecretRef{Kind: "afk", Arg: n}, nil
 	case strings.HasPrefix(s, "env:"):
 		n := strings.TrimPrefix(s, "env:")
 		if !envNameRE.MatchString(n) {
@@ -61,6 +70,21 @@ func ParseSecretRef(s string) (SecretRef, error) {
 		return SecretRef{Kind: "keychain", Arg: strings.TrimPrefix(s, "keychain:")}, nil
 	}
 	return SecretRef{}, ErrNotReference
+}
+
+// refPrefixes are the starts of the reference kinds.
+var refPrefixes = []string{"afk:", "env:", "file:", "cmd:", "op://", "keychain:"}
+
+// HasRefPrefix reports whether s starts as a reference does. A screen
+// that hides what is typed into a key field shows it once it does: a
+// reference is not a secret.
+func HasRefPrefix(s string) bool {
+	for _, p := range refPrefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r SecretRef) String() string {

@@ -244,6 +244,12 @@ func SetKeys(paths Paths, kv [][2]string, dryRun bool) (string, error) {
 		}
 		if strings.HasSuffix(key, ".key") && KeyType(key) == "string" {
 			if _, err := ParseSecretRef(raw); err != nil {
+				if errors.Is(err, ErrNotReference) {
+					// The value may be a key: never repeat it, and say how
+					// to store one without it reaching shell history.
+					name := strings.TrimSuffix(key, ".key")
+					return "", fmt.Errorf("%s must be a reference, never the key itself; to keep a key in AFK's secret store run: afk secret set %s --for %s", key, name, key)
+				}
 				return "", fmt.Errorf("%s %v", key, err)
 			}
 		}

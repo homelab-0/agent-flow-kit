@@ -165,6 +165,20 @@ Prints the version of this build. It takes no arguments (exit 2 with one); `afk 
 
 Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the drawing method it picked, and what the terminal answers when asked (where the cursor is, whether it draws Sixel, the size of a cell). Then it draws every CLI's logo the way the TUI does, next to its tag, so you can see at a glance which ones work. `--no-ask` skips asking the terminal. See [Logos](../guides/route-card.md#logos).
 
+## `afk secret`
+
+`afk secret` manages [AFK's own secret store](../guides/secrets.md): keys kept in your OS keychain and referenced from config as `afk:<name>`. With no argument it lists them.
+
+| Command | What it does |
+|---|---|
+| `afk secret [ls] [--json]` | the names stored, where, when they changed and the settings that use them; `--json` prints `afk-secrets-list/1`. Never a value |
+| `afk secret set <name> [--for <setting>]` | stores a value read without echo at a terminal, or from stdin; `--for gateway.<name>.key` also writes the reference to that setting |
+| `afk secret rotate <name>` | replaces a value AFK already has |
+| `afk secret rm <name>` | deletes it from the keychain and the list |
+| `afk secret test <name or reference>` | reads it and says whether that worked, without printing it |
+
+A prompt that starts with "secret" needs `--` only when the next word is one of these commands (`afk -- secret set ...`); `afk secret santa ideas` is a prompt.
+
 ## `afk keys`
 
 `afk keys` manages the API keys that callers of [`afk serve`](../guides/serve.md) sign in with. With no argument it lists them; `--json` prints `afk-keys-list/1`.

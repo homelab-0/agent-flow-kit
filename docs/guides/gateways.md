@@ -18,12 +18,13 @@ export MY_GATEWAY_KEY="..."
 export AFK_GATEWAY_KEY_ENV="MY_GATEWAY_KEY"
 ```
 
-The gateway can also be added without leaving AFK. On the Config tab, **Add a gateway** takes one line: the address, then where its key is, for example `https://litellm.example:4000 op://Private/litellm/credential`. A name first is optional (`work https://...`); without one AFK names it after the host (`litellm` here). Typing and pasting both work. Given without a key, the gateway is saved and its key row opens next; press esc there if the gateway needs no key. A key typed or pasted itself is refused and nothing is written: AFK keeps only where the key is. Each field then has a row of its own (see [the control panel](control-panel.md#gateways)).
+The gateway can also be added without leaving AFK. On the Config tab, **Add a gateway** takes the address, for example `https://litellm.example:4000`. A name first is optional (`work https://...`); without one AFK names it after the host (`litellm` here). Typing and pasting both work. The gateway is saved and its key row opens next: paste the key there and AFK keeps it in your OS keychain, writing only `afk:gateway.<name>` to `config.toml` (see [keys and secrets](secrets.md)). The row shows dots while you type a key. If the key already lives somewhere, type where instead (`op://Private/litellm/credential`); press esc if the gateway needs no key. A key or reference given after the address on the add row works the same way. Each field then has a row of its own (see [the control panel](control-panel.md#gateways)).
 
 That writes a `[gateway.<name>]` to your `~/.config/afk/config.toml`, which you can also do by hand: a `[gateway.<name>]` with `url` and a `key` reference (or, while config.toml doesn't exist, in `~/.config/afk/router.json` as `litellm_base_url`). The key can be in any of these, read only when it is used:
 
 | `key =` | where the key is |
 |---|---|
+| `"afk:gateway.<name>"` | AFK's own store in your OS keychain: what a pasted key becomes, or `afk secret set gateway.<name>` |
 | `"env:NAME"` | the variable `NAME` |
 | `"file:/path"` or `"file:~/path"` | a file only you can read (`chmod 600`) |
 | `"op://vault/item/field"` | 1Password, through `op read` |

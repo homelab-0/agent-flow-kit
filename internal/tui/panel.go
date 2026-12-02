@@ -282,6 +282,10 @@ type ConfigEdit struct {
 	// described, so the source can tell a yes to this question from a yes
 	// to what the row would say now.
 	Token string
+	// Secret, when set, is a row that takes a key: what is typed or
+	// pasted is drawn as dots until it reads as a reference (op://...,
+	// afk:...), and a refused key is never put back in the input.
+	Secret bool
 }
 
 type panelData struct {
@@ -1670,6 +1674,10 @@ func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 		return nil
 	}
 	src, ctx := p.src, p.ctx
+	secret := false
+	if v := p.data.config; v != nil {
+		secret = v.Edit[key].Secret
+	}
 	return func() tea.Msg {
 		var text, next string
 		var err error
@@ -1682,7 +1690,8 @@ func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 		if typed && err != nil {
 			m.key, m.value = key, value
 			// A pasted key itself is not put back on the screen.
-			if errors.Is(err, ErrClearInput) || strings.Contains(err.Error(), config.ErrNotReference.Error()) {
+			if errors.Is(err, ErrClearInput) || strings.Contains(err.Error(), config.ErrNotReference.Error()) ||
+				(secret && !config.HasRefPrefix(value)) {
 				m.value = ""
 			}
 		}
