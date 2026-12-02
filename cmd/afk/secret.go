@@ -182,6 +182,9 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			return fail(err)
 		}
 		if err := st.Set(ctx, name, v); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
+			if forKey != "" && errors.Is(err, secrets.ErrNoAnswer) {
+				fmt.Fprintf(stderr, "%s wasn't changed; once the value is stored (afk secret test %s), afk config set %s afk:%s points it there\n", forKey, name, forKey, name)
+			}
 			return fail(err)
 		} else if err != nil {
 			fmt.Fprintln(stderr, "afk secret:", err)
