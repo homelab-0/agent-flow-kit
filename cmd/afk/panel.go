@@ -1345,18 +1345,25 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 			return "", "", fmt.Errorf("a gateway name is lower-case letters, digits, - or _%w", hidden)
 		}
 		if taken[name] {
-			return "", "", fmt.Errorf("there is already a gateway called %s; change its rows instead", name)
+			// The line may hold a key: it isn't put back on the screen.
+			return "", "", fmt.Errorf("there is already a gateway called %s; change its rows instead%w", name, hidden)
 		}
 	} else {
 		name = gatewayName(u.Hostname(), taken)
 	}
 	sec := "gateway." + name
 	var stored *secrets.Store
+	// had is a value already stored under the name (from a gateway of
+	// that name removed by hand), which a failed save must not delete.
+	had := false
 	if rawKey != "" {
 		stored = s.secretStore()
 		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 		defer cancel()
-		if err := stored.Set(ctx, sec, rawKey); err != nil {
+		if h, err := stored.Has(ctx, sec); err == nil {
+			had = h
+		}
+		if err := stored.Set(ctx, sec, rawKey); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
 			return "", "", fmt.Errorf("the key couldn't be stored, so nothing was saved: %v%w", err, hidden)
 		}
 		key = "afk:" + sec
@@ -1366,10 +1373,13 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		kv = append(kv, [2]string{sec + ".key", key})
 	}
 	if _, err := config.SetKeys(paths, kv, false); err != nil {
-		if stored != nil {
+		if stored != nil && !had {
 			ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 			defer cancel()
 			_, _ = stored.Delete(ctx, sec)
+		}
+		if rawKey != "" {
+			return "", "", fmt.Errorf("%v%w", err, hidden)
 		}
 		return "", "", err
 	}
@@ -1406,10 +1416,14 @@ func (s panelSource) storeGatewayKey(ctx context.Context, key, gateway, value st
 	if secrets.ValidName(name) != nil {
 		return "", fmt.Errorf("this gateway's name can't name a stored key (lower-case letters, digits, - and _ only); give where the key is instead (op://..., keychain:NAME)%w", hidden)
 	}
+	// A paste of two lines, or of NAME=key, arrives with spaces in it.
+	if strings.ContainsAny(strings.TrimSpace(value), " \t") {
+		return "", fmt.Errorf("that has spaces in it, so it isn't one key; paste just the key%w", hidden)
+	}
 	st := s.secretStore()
 	ctx, cancel := context.WithTimeout(ctx, secrets.Timeout)
 	defer cancel()
-	if err := st.Set(ctx, name, value); err != nil {
+	if err := st.Set(ctx, name, value); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
 		return "", fmt.Errorf("the key couldn't be stored: %v%w", err, hidden)
 	}
 	if _, err := config.SetKey(config.PathsFor(s.c.Home, s.getenv), key, "afk:"+name, false); err != nil {
@@ -1523,7 +1537,9 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 		return section + " is not in config.toml", nil
 	}
 	msg := section + " removed from config.toml"
-	if ownKey {
+	if ownKey && len(secretUsers(paths, section)) > 0 {
+		msg += "; its stored key is kept, since " + strings.Join(secretUsers(paths, section), ", ") + " still uses it"
+	} else if ownKey {
 		ctx, cancel := context.WithTimeout(context.Background(), secrets.Timeout)
 		defer cancel()
 		if _, err := s.secretStore().Delete(ctx, section); err != nil {

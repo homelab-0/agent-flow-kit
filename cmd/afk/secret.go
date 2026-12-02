@@ -58,7 +58,7 @@ func isSecretCommand(argv []string) bool {
 		return true
 	}
 	switch argv[1] {
-	case "ls", "list", "set", "add", "rotate", "rm", "remove", "delete", "test", "help":
+	case "ls", "set", "rotate", "rm", "test":
 		return true
 	}
 	return false
@@ -131,7 +131,11 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 	}
 	ctx := context.Background()
 	switch sub {
-	case "ls", "list":
+	case "ls":
+		if len(args) > 0 {
+			fmt.Fprintln(stderr, "afk secret ls: takes no names (a prompt that starts with \"secret ls\" needs afk -- first)")
+			return 2
+		}
 		list, err := st.List()
 		if err != nil {
 			return fail(err)
@@ -151,7 +155,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			fmt.Fprintln(stdout, line)
 		}
 		return 0
-	case "set", "add", "rotate":
+	case "set", "rotate":
 		name, ok := one()
 		if !ok {
 			return 2
@@ -177,8 +181,10 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		if err != nil {
 			return fail(err)
 		}
-		if err := st.Set(ctx, name, v); err != nil {
+		if err := st.Set(ctx, name, v); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
 			return fail(err)
+		} else if err != nil {
+			fmt.Fprintln(stderr, "afk secret:", err)
 		}
 		fmt.Fprintf(stdout, "%s stored in %s · reference it as afk:%s\n", name, st.B.Name(), name)
 		if forKey != "" {
@@ -192,7 +198,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			}
 		}
 		return 0
-	case "rm", "remove", "delete":
+	case "rm":
 		name, ok := one()
 		if !ok {
 			return 2

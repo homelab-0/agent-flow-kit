@@ -6,12 +6,23 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // errNoBus is a machine with no D-Bus session to find a keyring on: an
 // SSH login to a server, a container. Without this check the D-Bus
 // library tries to start a session bus itself and waits out the timeout.
 var errNoBus = errors.New("there is no D-Bus session here, so no keyring to store keys in")
+
+// wait is how long one keychain call may take. With no screen, a locked
+// keyring's password prompt can't be shown (an SSH login to a desktop
+// machine), so AFK gives up sooner instead of waiting a minute.
+func wait() time.Duration {
+	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return 10 * time.Second
+	}
+	return Timeout
+}
 
 func busReady() error {
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {

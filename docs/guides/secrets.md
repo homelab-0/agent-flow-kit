@@ -12,7 +12,7 @@ AFK's secret store is the keychain your system already has:
 | macOS | the login Keychain (through `/usr/bin/security`; the value goes on its input, never its command line) |
 | Windows | the Credential Manager |
 
-Each key is an item under the service `afk`, with the secret's name as its account (`gateway.ai-api`), so you can see and delete AFK's keys in your keyring app too. AFK never falls back to a plain file. On a machine with no keyring, such as a server you reach over SSH, storing a key fails at once and says why; give the key as an `op://` or `cmd:` reference there for now. An encrypted vault for headless machines is [planned](../roadmap.md).
+Each key is an item under the service `afk`, with the secret's name as its account (`gateway.ai-api`), so you can see and delete AFK's keys in your keyring app too. AFK never falls back to a plain file. On a machine with no D-Bus session, such as a server you reach over SSH, storing a key fails at once and says why. A locked keyring with no screen to ask for its password on (an SSH login to a desktop machine) is given 10 seconds before AFK gives up; with a screen, AFK waits up to a minute for you to unlock it. In either case, give the key as an `op://` or `cmd:` reference there for now. An encrypted vault for headless machines is [planned](../roadmap.md).
 
 Beside the keychain, AFK keeps an index of the names it stored, `~/.local/state/afk/secrets.json` (mode 600), so `afk secret` can list them. It holds names and dates only, never a value.
 
@@ -25,7 +25,7 @@ On the Config tab (`afk status`, then `7`):
 
 The key never reaches `config.toml`, the screen or a message. Pasting a new key into the row replaces the stored one. Removing the gateway (`x` twice) deletes the key AFK stored for it too.
 
-If the key already lives in a secret manager, type where it is instead: `op://Private/litellm/credential`, `keychain:my-item` or `cmd:pass show litellm`. The row shows a reference as you type it. A key pasted after the address on the **Add a gateway** row is stored the same way.
+If the key already lives in a secret manager, type where it is instead: `op://Private/litellm/credential`, `keychain:my-item` or `cmd:pass show litellm`. The row shows a reference as you type it. A key pasted after the address on the **Add a gateway** row is stored the same way, but that row shows what you type, so paste a key into the key row instead.
 
 From the command line:
 

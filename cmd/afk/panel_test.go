@@ -467,6 +467,40 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 	if _, err := s.ConfigRemove(ctx, "route"); err == nil {
 		t.Error("a section that isn't a gateway was removed")
 	}
+	// A paste with spaces in it isn't one key: refused, nothing stored.
+	if _, err := s.ConfigSet(ctx, "gateway.work.key", "OPENAI_API_KEY= sk-live-777"); err == nil || !errors.Is(err, tui.ErrClearInput) || strings.Contains(err.Error(), "sk-live") {
+		t.Errorf("a paste with spaces: %v", err)
+	}
+	// A taken name with a key on the add row: refused without the line
+	// coming back to the screen.
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "work https://gw2.example sk-live-888"); err == nil || !errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("taken name: %v", err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.work"); v != "sk-live-123456" {
+		t.Errorf("a refused add changed the stored key: %q", v)
+	}
+	// Removing a gateway whose key another setting still uses keeps it.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "other https://other.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SetKey(config.PathsFor(c.Home, c.Getenv), "gateway.other.key", "afk:gateway.work", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, "gateway.work.key", "afk:gateway.work"); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "still uses it") {
+		t.Errorf("shared key: %q %v", msg, err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.work"); v != "sk-live-123456" {
+		t.Errorf("a key still in use was deleted: %q", v)
+	}
+	if _, err := s.ConfigRemove(ctx, "gateway.other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000"); err != nil {
+		t.Fatal(err)
+	}
 	// Removing a gateway whose key AFK stored deletes the key too.
 	if _, err := s.ConfigSet(ctx, "gateway.work.key", "sk-live-654321"); err != nil {
 		t.Fatal(err)

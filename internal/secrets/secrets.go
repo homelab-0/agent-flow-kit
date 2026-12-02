@@ -47,6 +47,10 @@ const Timeout = 60 * time.Second
 
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*$`)
 
+// ErrUnlisted is a value that was stored when the index couldn't record
+// its name: it works, but afk secret ls doesn't show it.
+var ErrUnlisted = errors.New("not listed")
+
 // ErrNotFound is a name the backend has nothing under.
 var ErrNotFound = errors.New("not in AFK's secret store")
 
@@ -69,9 +73,9 @@ type Backend interface {
 	Kind() string
 	Get(ctx context.Context, name string) (string, error)
 	Set(ctx context.Context, name, value string) error
-	// Delete removes the value; a name with nothing under it is not an
-	// error.
-	Delete(ctx context.Context, name string) error
+	// Delete removes the value and reports whether there was one; a name
+	// with nothing under it is not an error.
+	Delete(ctx context.Context, name string) (bool, error)
 }
 
 var override Backend
@@ -149,9 +153,12 @@ func (s *Store) Set(ctx context.Context, name, value string) error {
 	if err := s.B.Set(ctx, name, v); err != nil {
 		return err
 	}
-	return s.edit(func(m map[string]Entry) {
+	if err := s.edit(func(m map[string]Entry) {
 		m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
-	})
+	}); err != nil {
+		return fmt.Errorf("%w: stored, but AFK's list of stored names wasn't updated (%v)", ErrUnlisted, err)
+	}
+	return nil
 }
 
 // Get reads the value stored under name.
@@ -177,11 +184,8 @@ func (s *Store) Delete(ctx context.Context, name string) (bool, error) {
 	if err := ValidName(name); err != nil {
 		return false, err
 	}
-	had, err := s.Has(ctx, name)
+	had, err := s.B.Delete(ctx, name)
 	if err != nil {
-		return false, err
-	}
-	if err := s.B.Delete(ctx, name); err != nil {
 		return false, err
 	}
 	listed := false
@@ -260,21 +264,25 @@ func (s *Store) edit(fn func(map[string]Entry)) error {
 	return statefile.WriteFile(s.Index, append(b, '\n'))
 }
 
-// call runs fn with ctx's deadline (Timeout when it has none). The
+// call runs fn with ctx's deadline, or wait() when that is sooner. The
 // keychain libraries take no context, so a call past the deadline is left
-// to finish on its own.
-func call(ctx context.Context, fn func() error) error {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, Timeout)
-		defer cancel()
-	}
+// to finish on its own; undo, when set, runs if it then succeeds, so a
+// write the caller was told failed doesn't land in the keychain later.
+func call(ctx context.Context, fn, undo func() error) error {
+	ctx, cancel := context.WithTimeout(ctx, wait())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- fn() }()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		return fmt.Errorf("the keychain didn't answer: %w", ctx.Err())
+		// Nobody reads done now: take the place, and undo a late success.
+		go func() {
+			if err := <-done; err == nil && undo != nil {
+				_ = undo()
+			}
+		}()
+		return fmt.Errorf("the keychain didn't answer in %v (is it locked, with no screen to ask for its password on?): %w", wait(), ctx.Err())
 	}
 }

@@ -18,7 +18,7 @@ func TestIsSecretCommand(t *testing.T) {
 			t.Errorf("%q isn't the command", argv)
 		}
 	}
-	for _, argv := range [][]string{{"secret", "santa", "ideas"}, {"secrets", "of", "the", "universe"}, {"keys"}, {}} {
+	for _, argv := range [][]string{{"secret", "santa", "ideas"}, {"secrets", "of", "the", "universe"}, {"secret", "list", "the", "leaks"}, {"secret", "delete", "this"}, {"keys"}, {}} {
 		if isSecretCommand(argv) {
 			t.Errorf("%q is a prompt", argv)
 		}
@@ -93,6 +93,9 @@ func TestSecretCLI(t *testing.T) {
 	}
 	if _, _, code = run("v", false, "set", "gateway.x", "--value", "v"); code != 2 {
 		t.Error("an unknown option was accepted")
+	}
+	if _, _, code = run("", false, "ls", "the", "places"); code != 2 {
+		t.Error("ls took names")
 	}
 	// rm deletes it and says what still points at it.
 	out, _, code = run("", false, "rm", "gateway.ai-api")

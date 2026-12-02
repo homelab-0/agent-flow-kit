@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidName(t *testing.T) {
@@ -95,5 +96,32 @@ func TestUseForTest(t *testing.T) {
 	restore()
 	if _, ok := Default().(keychain); !ok {
 		t.Error("not restored")
+	}
+}
+
+// A write that finishes after the caller was told it timed out is undone.
+func TestCallUndoesALateWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	release := make(chan struct{})
+	undone := make(chan struct{})
+	err := call(ctx, func() error { <-release; return nil }, func() error { close(undone); return nil })
+	if err == nil || !strings.Contains(err.Error(), "didn't answer") {
+		t.Fatalf("err %v", err)
+	}
+	close(release)
+	select {
+	case <-undone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the late write wasn't undone")
+	}
+}
+
+func TestDeleteReportsWhatWasThere(t *testing.T) {
+	ctx := context.Background()
+	st := &Store{B: &Memory{}, Index: filepath.Join(t.TempDir(), IndexFile)}
+	_ = st.B.Set(ctx, "gateway.unlisted", "v")
+	if had, err := st.Delete(ctx, "gateway.unlisted"); !had || err != nil {
+		t.Errorf("a value not in the index: %v %v", had, err)
 	}
 }
