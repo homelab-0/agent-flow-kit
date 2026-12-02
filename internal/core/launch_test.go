@@ -568,3 +568,42 @@ func TestGatewayKeyFromAFKStore(t *testing.T) {
 		t.Fatalf("probe key: %q %v", k, err)
 	}
 }
+
+// An MCP server whose token is in AFK's store gets it in the environment
+// of the CLI AFK starts, under its own variable, and nowhere else.
+func TestMCPTokenFromAFKStore(t *testing.T) {
+	mem := &secrets.Memory{}
+	t.Cleanup(secrets.UseForTest(mem))
+	if err := mem.Set(context.Background(), "mcp.gh", "ghp-stored"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := testCore(t)
+	c.Getenv = func(string) string { return "" }
+	dir := filepath.Join(c.Home, ".config", "afk")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[[server]]\nname = \"gh\"\nurl = \"https://mcp.example/gh\"\nbearer = \"afk:mcp.gh\"\nharnesses = [\"claude\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "mcp.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := engine.Route{Harness: "claude", Model: "sonnet", EntitlementPool: "claude-sub", CostClass: "subscription"}
+	p, err := c.LaunchPlan(context.Background(), r, "interactive", "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnvRef["AFK_MCP_GH_TOKEN"] != "afk:mcp.gh" {
+		t.Fatalf("plan refs %v", p.EnvRef)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), "ghp-stored") {
+		t.Fatal("the token is in the plan")
+	}
+	env, err := launch.ResolveRefs(context.Background(), []string{"PATH=/bin"}, p.EnvRef, c.Home)
+	if err != nil || !slices.Contains(env, "AFK_MCP_GH_TOKEN=ghp-stored") {
+		t.Fatalf("env %v %v", env, err)
+	}
+	// A CLI the server isn't for gets nothing.
+	if got := c.mcpTokenRefs("codex"); len(got) != 0 {
+		t.Errorf("codex refs %v", got)
+	}
+}

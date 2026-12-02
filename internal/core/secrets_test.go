@@ -16,7 +16,7 @@ func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
 	c, _ := testCore(t)
 	env := map[string]string{
 		"AFK_GATEWAY_KEY": "legacy", "WORK_KEY": "w", "MINE": "m", "AFK_GATEWAY_KEY_ENV": "MINE",
-		"OPENAI_API_KEY": "o", "AFK_LITELLM_BASE_URL": "https://work.example",
+		"OPENAI_API_KEY": "o", "AFK_LITELLM_BASE_URL": "https://work.example", "EVALS_KEY": "e",
 	}
 	c.Getenv = func(k string) string { return env[k] }
 	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
@@ -27,11 +27,12 @@ func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
 	// variable (left alone), one in a variable that isn't set.
 	body := "version = 1\n[gateway.work]\nurl = \"https://work.example\"\nkey = \"env:WORK_KEY\"\n" +
 		"[gateway.oa]\nurl = \"https://oa.example\"\nkey = \"env:OPENAI_API_KEY\"\n" +
-		"[gateway.off]\nurl = \"https://off.example\"\nkey = \"env:NOT_SET\"\n"
+		"[gateway.off]\nurl = \"https://off.example\"\nkey = \"env:NOT_SET\"\n" +
+		"[bench.custom.evals]\nurl = \"https://evals.example/b.json\"\nkey = \"env:EVALS_KEY\"\nkey_header = \"x-key\"\n"
 	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"AFK_GATEWAY_KEY", "MINE", "WORK_KEY"}
+	want := []string{"AFK_GATEWAY_KEY", "EVALS_KEY", "MINE", "WORK_KEY"}
 
 	// A plan login launch: the keys go, the vendor's variable stays.
 	p, err := c.LaunchPlan(context.Background(), engine.Route{Harness: "codex", Model: "m", LaunchClass: "codex-plan"}, "interactive", "", nil, "")

@@ -131,13 +131,21 @@ command = ["a"]`,
 			t.Errorf("accepted:\n%s", bad)
 		}
 	}
-	// An op:// bearer (the bridge 0.7.0 had) says it is no longer supported.
+	// A bearer kept elsewhere is read by AFK and set in a variable of its
+	// own; a token itself is refused without being repeated.
 	op := newFixture(t, `[[server]]
+name = "my-gh"
+url = "https://h/mcp"
+bearer = "afk:mcp.my-gh"`)
+	if s, err := Load(op.env.Config, op.env.Gateways); err != nil || s[0].BearerEnv != "AFK_MCP_MY_GH_TOKEN" || s[0].BearerRef != "afk:mcp.my-gh" {
+		t.Errorf("afk: bearer: %v %+v", err, s)
+	}
+	raw := newFixture(t, `[[server]]
 name = "x"
 url = "https://h/mcp"
-bearer = "op://Vault/item/field"`)
-	if _, err := Load(op.env.Config, op.env.Gateways); err == nil || !strings.Contains(err.Error(), "no longer supported") {
-		t.Errorf("op:// bearer: %v", err)
+bearer = "ghp_0123456789abcdef"`)
+	if _, err := Load(raw.env.Config, raw.env.Gateways); err == nil || strings.Contains(err.Error(), "ghp_") {
+		t.Errorf("a token as bearer: %v", err)
 	}
 	f := newFixture(t, servers)
 	s, err := Load(f.env.Config, f.env.Gateways)

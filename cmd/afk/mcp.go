@@ -114,20 +114,7 @@ func mcpTargets(he harness.Env) (targets []mcp.Target, unsupported []string) {
 }
 
 // mcpGateways is each config.toml gateway's MCP endpoint.
-func mcpGateways(s config.Settings) map[string]string {
-	out := map[string]string{}
-	for name, g := range s.Gateways {
-		switch {
-		case g.MCP != "":
-			out[name] = g.MCP
-		case g.URL != "":
-			if u, err := url.Parse(g.URL); err == nil {
-				out[name] = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/mcp"}).String()
-			}
-		}
-	}
-	return out
-}
+func mcpGateways(s config.Settings) map[string]string { return mcp.Gateways(s) }
 
 func mcpEnvFor(home string, getenv func(string) string, s config.Settings) mcp.Env {
 	dir := config.PathsFor(home, getenv).Dir

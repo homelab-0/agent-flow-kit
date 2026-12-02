@@ -1,15 +1,17 @@
 package core
 
 import (
+	"path/filepath"
 	"sort"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 )
 
 // ownSecretVars are the variables that hold AFK's own secrets and are set
 // right now: the gateway key ($AFK_GATEWAY_KEY, or the variable
-// AFK_GATEWAY_KEY_ENV names) and every config.toml gateway's key =
-// "env:NAME". A CLI has no use for them: a gateway launch gets its key as
+// AFK_GATEWAY_KEY_ENV names), every config.toml gateway's key =
+// "env:NAME" and every benchmark source's. A CLI has no use for them: a gateway launch gets its key as
 // ANTHROPIC_AUTH_TOKEN, copied before anything is removed. Left in place,
 // any command the agent runs could read a key that works on every model
 // behind the gateway, so a launch removes them. AFK_KEEP_SECRETS=1 leaves
@@ -32,6 +34,12 @@ func (c *Core) ownSecretVars() []string {
 				names[ref.Arg] = true
 			}
 		}
+		// A benchmark source's key is AFK's too: the CLI never sends it.
+		for _, b := range s.BenchCustom {
+			if ref, err := config.ParseSecretRef(b.Key); err == nil && ref.Kind == "env" {
+				names[ref.Arg] = true
+			}
+		}
 	}
 	var out []string
 	for n := range names {
@@ -44,3 +52,21 @@ func (c *Core) ownSecretVars() []string {
 }
 
 func truthyEnv(v string) bool { return v == "true" || v == "1" }
+
+// mcpTokenRefs are the MCP server tokens AFK reads for a CLI it starts:
+// each server in mcp.toml that the CLI uses with a bearer kept in a
+// secret store (afk:, op://, ...), as variable -> reference. The value is
+// read right before the CLI starts and is set in its environment alone,
+// never in a CLI's config file. A broken mcp.toml adds nothing here; afk
+// mcp says what is wrong with it.
+func (c *Core) mcpTokenRefs(harness string) map[string]string {
+	s, err := c.LoadSettings("")
+	if err != nil {
+		return nil
+	}
+	servers, err := mcp.Load(filepath.Join(config.PathsFor(c.Home, c.getenv).Dir, "mcp.toml"), mcp.Gateways(s))
+	if err != nil {
+		return nil
+	}
+	return mcp.TokenRefs(servers, harness)
+}
