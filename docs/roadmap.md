@@ -204,7 +204,6 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 
 `afk secret` and `afk:` references keep a key in the OS keychain today ([keys and secrets](guides/secrets.md)). Still to come, in this order:
 
-- `afk secret import env:NAME` moves a key from a variable or file into the store and rewrites the reference, and `afk secret doctor` flags `env:` and `file:` keys, loose file modes and references that no longer resolve. MCP server tokens take any reference, not only `env:` (benchmark source keys already do). Every key AFK owns is kept out of the environment of the CLIs it starts.
 - An encrypted vault for machines with no keyring (a server running `afk serve`, a container): one file in AFK's state folder, each value sealed with XChaCha20-Poly1305, its key held by `systemd-creds` (TPM2 or the host key) where there is one, else unlocked with a passphrase for a set time. Never a plain file.
 - `vault://mount/path#field` for HashiCorp Vault and OpenBao (token, AppRole or Kubernetes sign-in), 1Password service accounts and Connect, and writing a key to either with `afk secret set <name> --in ...`. Bitwarden Secrets Manager and Infisical after that.
 - `afk keys add --keep` keeps a copy of a new API key in the store so `afk keys show` can print it again, and OAuth tokens AFK gets for MCP servers are stored there too.

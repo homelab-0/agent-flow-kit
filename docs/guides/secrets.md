@@ -44,12 +44,14 @@ AFK asks for the value without showing it, or reads it from stdin when you pipe 
 | `afk secret rotate <name>` | replaces a value AFK already has (refused when it has none) |
 | `afk secret rm <name>` | deletes it, and names any setting that still points at it |
 | `afk secret test <name or reference>` | reads it the way AFK will and says whether that worked, without printing it. Takes any reference: `afk:...`, `op://...`, `env:...` |
+| `afk secret import [<setting>]` | moves each key you keep in a variable or a file (`env:`, `file:`) into the keychain and points its setting at `afk:<name>`; then delete the variable from your `.env` or profile |
+| `afk secret doctor` | lists every key setting and MCP token: which are still in a plain variable or file, which files others can read, which references don't resolve |
 
-Names are lower-case words joined by dots, after what uses them: `gateway.<name>`, `telemetry.<name>`, `bench.<id>`.
+Names are lower-case words joined by dots, after what uses them: `gateway.<name>`, `telemetry.<name>`, `bench.<id>`, `mcp.<server>`.
 
 ## Every kind of reference
 
-A gateway's key, a telemetry key and the assist model's gateway key take any of these, and so does a launch plan's `env_ref`, except `env:` (a launch plan copies a variable with `env_from` instead). So does a benchmark source's key (`key` under `[bench.custom.<id>]`, or `afk bench source add --key`), read each time the source is fetched. An MCP server's token still takes only `env:NAME`; any reference for that is [planned](../roadmap.md). See [configuration](../reference/configuration.md#secrets) for the details of each.
+A gateway's key, a telemetry key and the assist model's gateway key take any of these, and so does a launch plan's `env_ref`, except `env:` (a launch plan copies a variable with `env_from` instead). So does a benchmark source's key (`key` under `[bench.custom.<id>]`, or `afk bench source add --key`), read each time the source is fetched. So does an MCP server's token (`bearer` in `mcp.toml`): AFK reads it when it starts a CLI and sets it in that CLI's environment only, as `AFK_MCP_<NAME>_TOKEN` (see [MCP tokens](mcp.md#tokens)). See [configuration](../reference/configuration.md#secrets) for the details of each.
 
 | Reference | Where the value is |
 |---|---|

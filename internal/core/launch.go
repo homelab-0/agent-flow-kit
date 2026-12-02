@@ -202,6 +202,9 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 				refs = map[string]string{}
 			}
 			refs[k] = v
+			if !slices.Contains(unset, k) {
+				unset = append(unset, k)
+			}
 		}
 	}
 	// AFK's own secrets stay out of the CLI's environment (secrets.go).

@@ -592,7 +592,7 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.EnvRef["AFK_MCP_GH_TOKEN"] != "afk:mcp.gh" {
+	if p.EnvRef["AFK_MCP_GH_TOKEN"] != "afk:mcp.gh" || !slices.Contains(p.EnvUnset, "AFK_MCP_GH_TOKEN") {
 		t.Fatalf("plan refs %v", p.EnvRef)
 	}
 	if b, _ := json.Marshal(p); strings.Contains(string(b), "ghp-stored") {

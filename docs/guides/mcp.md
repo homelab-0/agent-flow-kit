@@ -29,12 +29,12 @@ harnesses = ["claude", "codex"]     # default: all
 | `url` | an HTTP (streamable) server |
 | `command` | a stdio server: the program and its arguments |
 | `via` | `http`, `stdio`, or a gateway's name in `config.toml`. Through a gateway, the server's URL is the gateway's MCP endpoint (`mcp = "..."` in `[gateway.<name>]`, default `/mcp` on the gateway's host); `path = "/mcp/github"` picks another path on that host |
-| `bearer` | `env:NAME`, the variable holding an HTTP server's token |
+| `bearer` | where an HTTP server's token is: `env:NAME`, the variable each CLI reads, or any other [reference](secrets.md#every-kind-of-reference) (`afk:mcp.<name>`, `op://...`), which AFK reads when it starts a CLI |
 | `env` | names of variables a stdio server needs |
 | `harnesses` | `"all"` (the default) or a list of CLI names |
 | `[defaults] via` | the `via` for servers that set neither `url`, `command` nor `via` |
 
-**Tokens never pass through AFK's files.** `mcp.toml` holds variable names, never values. Each CLI is told to read the variable in its own syntax: `${NAME}` for Claude Code, `bearer_token_env_var` and `env_vars` for Codex, `{env:NAME}` for OpenCode and `$NAME` for Gemini CLI. AFK doesn't know such a syntax for Copilot CLI, so a server with a token variable or `env` shows as not supported there (`–`) rather than being written with a secret.
+**Tokens never pass through AFK's files.** `mcp.toml` holds variable names or references, never values. Each CLI is told to read the variable in its own syntax: `${NAME}` for Claude Code, `bearer_token_env_var` and `env_vars` for Codex, `{env:NAME}` for OpenCode and `$NAME` for Gemini CLI. AFK doesn't know such a syntax for Copilot CLI, so a server with a token variable or `env` shows as not supported there (`–`) rather than being written with a secret.
 
 ## Where each CLI's entry goes
 
@@ -85,7 +85,9 @@ The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone.
 
 ### Tokens
 
-With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way. AFK 0.7.0 also took `bearer = "op://..."` through a bridge; that is gone, and such a server is refused until you change it to `env:NAME` and run `afk mcp sync`.
+With `bearer = "env:NAME"`, each CLI reads the token from its own environment when it starts, so the variable has to be set in the shell that launches it. Until it is set, a CLI connects without the token and the server turns it away (Claude Code shows a 401 in `/mcp`). `afk mcp test` needs the variable the same way. 
+
+With any other reference (`bearer = "afk:mcp.github"` after `afk secret set mcp.github`, or `op://vault/item/field`, `keychain:`, `cmd:`, `file:`), AFK reads the token right before it starts a CLI, the way it reads a gateway key, and sets it in that CLI's environment only, as `AFK_MCP_<NAME>_TOKEN` (the server's name upper-cased, other characters as `_`). Each CLI's config names that variable, so the token never lands in a file. A CLI you start yourself, outside AFK, doesn't have it and the server turns it away; run it through AFK (`afk`, `afk -p`, or a handoff from the composer). Only the servers a CLI uses are read for it. `afk mcp test` reads the token the same way.
 
 ## Tool calls and permission modes
 

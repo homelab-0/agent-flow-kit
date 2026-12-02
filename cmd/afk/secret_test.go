@@ -122,3 +122,66 @@ func TestReadSecretValueCRLF(t *testing.T) {
 		t.Error("too long accepted")
 	}
 }
+
+// Keys kept in a variable or a file move into the store, their settings
+// point at it, and doctor says what is left; no value is ever printed.
+func TestSecretImportAndDoctor(t *testing.T) {
+	home := t.TempDir()
+	paths := config.PathsFor(home, func(string) string { return "" })
+	if err := os.MkdirAll(filepath.Dir(paths.Config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(home, "evals.key")
+	if err := os.WriteFile(keyFile, []byte("ev-secret-9\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WORK_GW_KEY", "sk-work-7")
+	body := "[gateway.work]\nurl = \"https://gw.example\"\nkey = \"env:WORK_GW_KEY\"\n" +
+		"[gateway.gone]\nurl = \"https://gone.example\"\nkey = \"env:AFK_TEST_NOT_SET\"\n" +
+		"[bench.custom.evals]\nurl = \"https://evals.example/b.json\"\nkey = \"file:" + keyFile + "\"\nkey_header = \"x-key\"\n"
+	if err := os.WriteFile(paths.Config, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &secrets.Store{B: &secrets.Memory{}, Index: filepath.Join(home, "state", secrets.IndexFile)}
+	run := func(args ...string) (string, string, int) {
+		var out, errb bytes.Buffer
+		code := secretRun(args, st, home, paths, secretIO{inTerm: func() bool { return false }}, &out, &errb)
+		return out.String(), errb.String(), code
+	}
+	// Doctor before: two plain keys noted, one that doesn't resolve.
+	out, _, code := run("doctor")
+	if code != 1 || !strings.Contains(out, "FAIL gateway.gone.key") || !strings.Contains(out, "afk secret import gateway.work.key") || strings.Contains(out, "sk-work") || strings.Contains(out, "ev-secret") {
+		t.Fatalf("doctor: %d\n%s", code, out)
+	}
+	// Import one setting, then the rest; the one that can't be read is
+	// reported and left alone.
+	out, errs, code := run("import", "gateway.work.key")
+	if code != 0 || !strings.Contains(out, "afk:gateway.work") || strings.Contains(out+errs, "sk-work") {
+		t.Fatalf("import one: %d %q %q", code, out, errs)
+	}
+	out, errs, code = run("import")
+	if code != 1 || !strings.Contains(out, "afk:bench.evals") || !strings.Contains(errs, "gateway.gone.key") || strings.Contains(out+errs, "ev-secret") {
+		t.Fatalf("import all: %d %q %q", code, out, errs)
+	}
+	b, _ := os.ReadFile(paths.Config)
+	if !strings.Contains(string(b), `key = "afk:gateway.work"`) || !strings.Contains(string(b), `key = "afk:bench.evals"`) || !strings.Contains(string(b), "env:AFK_TEST_NOT_SET") {
+		t.Errorf("config:\n%s", b)
+	}
+	if v, _ := st.Get(t.Context(), "bench.evals"); v != "ev-secret-9" {
+		t.Errorf("stored %q", v)
+	}
+	// A different key already stored under the name is never replaced.
+	_ = st.Set(t.Context(), "gateway.gone", "other")
+	t.Setenv("AFK_TEST_NOT_SET", "now-set")
+	if _, errs, code := run("import", "gateway.gone.key"); code != 1 || !strings.Contains(errs, "different key") {
+		t.Errorf("clash: %d %q", code, errs)
+	}
+	if v, _ := st.Get(t.Context(), "gateway.gone"); v != "other" {
+		t.Errorf("replaced: %q", v)
+	}
+	// Doctor after: the imported ones read from the store.
+	out, _, _ = run("doctor", "--json")
+	if !strings.Contains(out, `"afk:gateway.work"`) || strings.Contains(out, "sk-work") {
+		t.Errorf("doctor json: %s", out)
+	}
+}
