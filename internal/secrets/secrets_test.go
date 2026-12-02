@@ -259,3 +259,46 @@ func TestPendingWriteKeepsItsLock(t *testing.T) {
 	writing <- struct{}{} // the late write has returned
 	<-writing
 }
+
+// slowUndo is a backend whose writes and deletes each wait for a gate.
+type slowUndo struct {
+	Memory
+	set, del chan struct{}
+}
+
+func (b *slowUndo) Set(ctx context.Context, name, value string) error {
+	<-b.set
+	return b.Memory.Set(ctx, name, value)
+}
+
+func (b *slowUndo) Delete(ctx context.Context, name string) (bool, error) {
+	<-b.del
+	return b.Memory.Delete(ctx, name)
+}
+
+// The lock stays fresh while a late Create is taken back, so no other afk
+// writes in between and has its value deleted.
+func TestUndoKeepsItsLock(t *testing.T) {
+	old := lockStale
+	lockStale = 200 * time.Millisecond
+	defer func() { lockStale = old }()
+	b := &slowUndo{set: make(chan struct{}), del: make(chan struct{})}
+	st := &Store{B: b, Index: filepath.Join(t.TempDir(), IndexFile)}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := st.Create(ctx, "gateway.x", "late"); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("err %v", err)
+	}
+	close(b.set) // the write lands; its undo now waits on the delete
+	time.Sleep(3 * lockStale)
+	if l, err := statefile.Acquire(st.Index+".lock", 2*lockStale, lockStale); err == nil {
+		l.Release()
+		t.Fatal("the lock was taken over while the undo was pending")
+	}
+	close(b.del)
+	writing <- struct{}{}
+	<-writing
+	if _, err := st.Get(context.Background(), "gateway.x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("late create kept: %v", err)
+	}
+}

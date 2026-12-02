@@ -376,8 +376,10 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 				}
 			}()
 		}
+		// The lock stays fresh through op and whatever follows it (an
+		// undo can wait on the keychain too); it is released after.
+		defer close(beat)
 		had, err := op()
-		close(beat)
 		if !state.CompareAndSwap(0, 1) {
 			switch {
 			case err != nil:
