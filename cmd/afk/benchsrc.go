@@ -104,8 +104,8 @@ func benchSourceList(s config.Settings, getenv func(string) string) []bench.Sour
 		if c.Enabled != nil {
 			src.On = *c.Enabled
 		}
-		if r, err := config.ParseSecretRef(c.Key); err == nil && r.Kind == "env" {
-			src.KeyEnv, src.Key = r.Arg, getenv(r.Arg)
+		if r, err := config.ParseSecretRef(c.Key); err == nil {
+			setSourceKey(&src, r, getenv)
 		}
 		src.About = "Your own leaderboard, from " + sourceWhere(src) + "."
 		if from := s.BenchFrom[id]; from != "" {
@@ -346,13 +346,14 @@ func addBenchSource(paths config.Paths, list []bench.Source, argv []string) (str
 	}
 	if key != "" {
 		r, err := config.ParseSecretRef(key)
-		if err != nil || r.Kind != "env" {
-			return "", errors.New("--key takes env:NAME, the variable that holds the key")
+		if err != nil {
+			return "", errors.New("--key takes where the key is, such as afk:bench.mine, op://vault/item/field or env:NAME; never the key itself")
 		}
 		if keyHeader == "" {
 			return "", errors.New("--key needs --key-header, the header to send it in")
 		}
-		src.KeyEnv, src.Key, src.KeyHeader = r.Arg, os.Getenv(r.Arg), keyHeader
+		setSourceKey(&src, r, os.Getenv)
+		src.KeyHeader = keyHeader
 	}
 	if weight != "" {
 		w, err := strconv.ParseFloat(weight, 64)
@@ -501,4 +502,21 @@ func setBenchWeight(paths config.Paths, list []bench.Source, argv []string) (str
 		return "", err
 	}
 	return fmt.Sprintf("%s weighs %s for %s; the next afk bench sync uses it.", id, strconv.FormatFloat(w, 'f', -1, 64), strings.Join(tasks, ", ")), nil
+}
+
+// setSourceKey points a source at its key: a variable is read now, any
+// other reference when the source is fetched, so building the list never
+// asks a password manager for it.
+func setSourceKey(src *bench.Source, r config.SecretRef, getenv func(string) string) {
+	if r.Kind == "env" {
+		src.KeyEnv, src.Key = r.Arg, getenv(r.Arg)
+		return
+	}
+	src.KeyEnv = r.String()
+	src.KeyFrom = func(ctx context.Context) (string, error) {
+		home, _ := os.UserHomeDir()
+		ctx, cancel := context.WithTimeout(ctx, config.SecretTimeout)
+		defer cancel()
+		return config.ResolveSecret(ctx, r, config.SecretEnv{Home: home, Getenv: getenv})
+	}
 }

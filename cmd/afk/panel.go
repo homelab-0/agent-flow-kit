@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -520,7 +521,7 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 		} else if !b.On {
 			status = "off"
 		}
-		if b.On && b.KeyEnv != "" && b.Key == "" {
+		if b.On && b.KeyEnv != "" && b.Key == "" && b.KeyFrom == nil {
 			status = "needs your key in " + b.KeyEnv
 		}
 		about := b.About
@@ -2049,7 +2050,7 @@ func mcpView(d mcpDeps, st *mcp.Status, home string, now time.Time) *tui.MCPView
 	for _, r := range st.Rows {
 		sv := byName[r.Name]
 		row := tui.MCPRow{Name: r.Name, Via: sv.Via, Listed: r.Listed, Tools: -1, Status: "untested", Cells: map[string]string{}, Notes: r.Notes,
-			Token: sv.BearerEnv, Env: sv.Env, Files: files}
+			Token: cmp.Or(sv.BearerRef, sv.BearerEnv), Env: sv.Env, Files: files}
 		if sv.Kind == "http" {
 			row.Where = sv.URL
 		} else if sv.Command != "" {

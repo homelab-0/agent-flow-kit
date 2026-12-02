@@ -194,8 +194,21 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	if err != nil {
 		return planError(err.Error())
 	}
+	// MCP tokens kept in a secret store reach this CLI only, read when it
+	// starts (secrets.go).
+	for k, v := range c.mcpTokenRefs(h) {
+		if _, taken := refs[k]; !taken {
+			if refs == nil {
+				refs = map[string]string{}
+			}
+			refs[k] = v
+			if !slices.Contains(unset, k) {
+				unset = append(unset, k)
+			}
+		}
+	}
 	// AFK's own secrets stay out of the CLI's environment (secrets.go).
-	for _, n := range c.ownSecretVars() {
+	for _, n := range c.ownSecretVars(h) {
 		if !slices.Contains(unset, n) {
 			unset = append(unset, n)
 		}

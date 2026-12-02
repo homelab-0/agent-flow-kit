@@ -8,9 +8,11 @@
 // touched, and an entry AFK wrote that you then edited is left alone until
 // you say which copy wins.
 //
-// Secrets never pass through AFK: a server's bearer token and environment
-// are names of environment variables, written into each CLI's config as
-// that CLI's own variable reference (${NAME}, {env:NAME}, ...).
+// No secret is written to a CLI's config: a server's bearer token and
+// environment are names of environment variables, written into each CLI's
+// config as that CLI's own variable reference (${NAME}, {env:NAME}, ...).
+// A bearer kept elsewhere (afk:, op://, ...) is read by AFK when it starts
+// a CLI and set in that CLI's environment only (TokenVar).
 package mcp
 
 import (
@@ -24,6 +26,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 // File is mcp.toml.
@@ -49,8 +53,10 @@ type ServerConfig struct {
 	// Env names environment variables the server needs. Each CLI is told
 	// to pass them through; their values are never read or written.
 	Env []string `toml:"env"`
-	// Bearer is "env:NAME": the variable holding the token sent as
-	// "Authorization: Bearer ..." to an HTTP server.
+	// Bearer is where the token sent as "Authorization: Bearer ..." to an
+	// HTTP server is: "env:NAME", the variable each CLI reads, or any other
+	// secret reference (afk:mcp.<name>, op://...), which AFK reads and
+	// hands only to the CLIs it starts, in the variable TokenVar(name).
 	Bearer string `toml:"bearer"`
 	// Harnesses is "all" (the default) or a list of CLI names.
 	Harnesses any `toml:"harnesses"`
@@ -66,6 +72,10 @@ type Server struct {
 	Args      []string `json:"args,omitempty"`
 	Env       []string `json:"env,omitempty"`
 	BearerEnv string   `json:"bearer_env,omitempty"`
+	// BearerRef is the reference AFK reads the token from and sets
+	// BearerEnv to when it starts a CLI; empty for an env: bearer, which
+	// the CLI reads from its own environment.
+	BearerRef string `json:"bearer_ref,omitempty"`
 	// All is true for harnesses = "all"; else Harnesses lists them.
 	All       bool     `json:"all"`
 	Harnesses []string `json:"harnesses,omitempty"`
@@ -108,6 +118,7 @@ func Load(path string, gateways map[string]string) ([]Server, error) {
 	}
 	var out []Server
 	seen := map[string]bool{}
+	tokenVar := map[string]string{} // TokenVar -> the server it's for
 	for i, c := range f.Servers {
 		s, err := resolve(c, f.Defaults.Via, gateways)
 		if err != nil {
@@ -121,6 +132,14 @@ func Load(path string, gateways map[string]string) ([]Server, error) {
 			return nil, fmt.Errorf("%s: server %s is listed twice", path, s.Name)
 		}
 		seen[s.Name] = true
+		if s.BearerRef != "" {
+			// a-b and a_b would share AFK_MCP_A_B_TOKEN and get each
+			// other's token.
+			if other, ok := tokenVar[s.BearerEnv]; ok {
+				return nil, fmt.Errorf("%s: servers %s and %s would both get their token in %s; rename one", path, other, s.Name, s.BearerEnv)
+			}
+			tokenVar[s.BearerEnv] = s.Name
+		}
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -187,17 +206,22 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New("env is for stdio servers; an http server takes bearer")
 	}
 	if c.Bearer != "" {
-		if strings.HasPrefix(c.Bearer, "op://") {
-			return s, errors.New(`bearer = "op://..." is no longer supported for MCP servers; export the token and use bearer = "env:NAME", then run afk mcp sync`)
-		}
-		name, ok := strings.CutPrefix(c.Bearer, "env:")
-		if !ok || !reVar.MatchString(name) {
-			return s, errors.New(`bearer must be "env:NAME", the variable that holds the token (never the token)`)
-		}
 		if s.Kind != "http" {
 			return s, errors.New("bearer is for http servers")
 		}
-		s.BearerEnv = name
+		if name, ok := strings.CutPrefix(c.Bearer, "env:"); ok {
+			if !reVar.MatchString(name) {
+				return s, errors.New(`bearer = "env:NAME" names a variable: letters, digits and _`)
+			}
+			if strings.HasPrefix(name, "AFK_MCP_") && strings.HasSuffix(name, "_TOKEN") {
+				return s, fmt.Errorf("bearer = \"env:%s\": AFK sets AFK_MCP_*_TOKEN variables itself; keep the token in AFK (afk:mcp.%s) or name another variable", name, c.Name)
+			}
+			s.BearerEnv = name
+		} else if _, err := config.ParseSecretRef(c.Bearer); err == nil {
+			s.BearerEnv, s.BearerRef = TokenVar(s.Name), c.Bearer
+		} else {
+			return s, errors.New(`bearer is where the token is (afk:mcp.<name>, op://vault/item/field, env:NAME and the other references), never the token`)
+		}
 	}
 	switch h := c.Harnesses.(type) {
 	case nil:
@@ -219,4 +243,97 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 		return s, errors.New(`harnesses must be "all" or a list of CLI names`)
 	}
 	return s, nil
+}
+
+// TokenVar is the variable AFK sets to a server's token in the CLIs it
+// starts, when the token is kept somewhere other than a variable:
+// AFK_MCP_<NAME>_TOKEN, the name upper-cased with anything else as _.
+func TokenVar(server string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(server) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return "AFK_MCP_" + b.String() + "_TOKEN"
+}
+
+// Gateways is each config.toml gateway's MCP endpoint: its mcp setting,
+// else /mcp on its host.
+func Gateways(s config.Settings) map[string]string {
+	out := map[string]string{}
+	for name, g := range s.Gateways {
+		switch {
+		case g.MCP != "":
+			out[name] = g.MCP
+		case g.URL != "":
+			if u, err := url.Parse(g.URL); err == nil {
+				out[name] = (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: "/mcp"}).String()
+			}
+		}
+	}
+	return out
+}
+
+// synced are the servers in mcp.toml that AFK has written into harness's
+// config and that aren't turned off there.
+func (e Env) synced(harness string) ([]Server, error) {
+	servers, err := Load(e.Config, e.Gateways)
+	if err != nil {
+		return nil, err
+	}
+	st, err := e.load()
+	if err != nil {
+		return nil, err
+	}
+	var out []Server
+	for _, s := range servers {
+		if !s.For(harness) || contains(st.Off[s.Name], harness) {
+			continue
+		}
+		if _, ok := st.Managed[key(harness, s.Name)]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// TokenRefs are the variables to set, and the references to read them
+// from, for the servers whose token AFK reads itself and that AFK has
+// written into harness's config: a server turned off for that CLI, not
+// synced yet, or one the CLI can't take gets no token.
+func (e Env) TokenRefs(harness string) (map[string]string, error) {
+	servers, err := e.synced(harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, s := range servers {
+		if s.BearerRef != "" {
+			out[s.BearerEnv] = s.BearerRef
+		}
+	}
+	return out, nil
+}
+
+// EnvVars are the variables harness reads from its own environment for
+// the servers AFK has synced into its config: each server's env and an
+// env: bearer.
+func (e Env) EnvVars(harness string) (map[string]bool, error) {
+	servers, err := e.synced(harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, s := range servers {
+		for _, v := range s.Env {
+			out[v] = true
+		}
+		if s.BearerEnv != "" && s.BearerRef == "" {
+			out[s.BearerEnv] = true
+		}
+	}
+	return out, nil
 }
