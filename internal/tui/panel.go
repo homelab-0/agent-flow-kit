@@ -945,7 +945,13 @@ func (p *Panel) run(args ...string) tea.Cmd {
 	// config, mcp, skills or harness files edit: the editor was the point
 	editor := len(args) > 1 && args[1] == "edit" || len(args) > 2 && args[1] == "files" && args[2] == "edit"
 	cmd := "afk " + strings.Join(args, " ")
-	return execPaused(argv, editor, !p.standalone, func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
+	return tea.Exec(p.paused(argv, editor), func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
+}
+
+// paused is how run hands the terminal over: on a clear screen when the
+// composer opened this panel.
+func (p *Panel) paused(argv []string, editor bool) *pausedCmd {
+	return newPaused(argv, editor, !p.standalone)
 }
 
 func (p *Panel) switchTo(t Tab) tea.Cmd {

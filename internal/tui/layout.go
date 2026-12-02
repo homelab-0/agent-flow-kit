@@ -60,11 +60,12 @@ func (t Theme) field(label string, value ...seg) line {
 // wrapField is a label with a long value wrapped under itself.
 func (t Theme) wrapField(label, value string, w int) []line {
 	var out []line
-	for i, l := range wrap(value, max(w-10, 10)) {
+	lw := max(10, ansi.StringWidth(label)+1) // as field sets it
+	for i, l := range wrap(value, max(w-lw, 10)) {
 		if i == 0 {
 			out = append(out, t.field(label, sg(t.Plain, l)))
 		} else {
-			out = append(out, line{sg(t.Plain, strings.Repeat(" ", 10)+l)})
+			out = append(out, line{sg(t.Plain, strings.Repeat(" ", lw)+l)})
 		}
 	}
 	return out

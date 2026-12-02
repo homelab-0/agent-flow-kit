@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -26,7 +27,9 @@ func (p *pausedCmd) SetStdout(w io.Writer) { p.out = w; p.c.Stdout = w }
 func (p *pausedCmd) SetStderr(w io.Writer) { p.c.Stderr = w }
 
 func (p *pausedCmd) Run() error {
-	if p.clear && !p.noWait && p.out != nil {
+	// Not on Windows: there the console AFK leaves may not read escape
+	// sequences, and would print this one as text.
+	if p.clear && !p.noWait && p.out != nil && runtime.GOOS != "windows" {
 		fmt.Fprint(p.out, "\x1b[H\x1b[2J")
 	}
 	err := p.c.Run()
@@ -44,6 +47,9 @@ func (p *pausedCmd) Run() error {
 // last frame with the cursor somewhere inside it, and what the command
 // printed was drawn over that frame.
 func execPaused(argv []string, noWait, clear bool, fn func(error) tea.Msg) tea.Cmd {
-	c := exec.Command(argv[0], argv[1:]...)
-	return tea.Exec(&pausedCmd{c: c, noWait: noWait, clear: clear}, fn)
+	return tea.Exec(newPaused(argv, noWait, clear), fn)
+}
+
+func newPaused(argv []string, noWait, clear bool) *pausedCmd {
+	return &pausedCmd{c: exec.Command(argv[0], argv[1:]...), noWait: noWait, clear: clear}
 }
