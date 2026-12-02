@@ -520,7 +520,7 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 		} else if !b.On {
 			status = "off"
 		}
-		if b.On && b.KeyEnv != "" && b.Key == "" {
+		if b.On && b.KeyEnv != "" && b.Key == "" && b.KeyFrom == nil {
 			status = "needs your key in " + b.KeyEnv
 		}
 		about := b.About

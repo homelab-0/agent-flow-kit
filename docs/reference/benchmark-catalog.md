@@ -69,7 +69,7 @@ model = "model"            # field with the model's name (dotted for nested fiel
 score = "score"            # field with its result; a "71%" string is read as 71
 # lower = true             # when a smaller result is better
 # weight = 1
-# key = "env:MY_EVALS_KEY" # an API key, by environment variable only
+# key = "afk:bench.my-evals" # where its API key is: any reference (afk:, op://, keychain:, cmd:, env:, file:)
 # key_header = "x-api-key"
 ```
 

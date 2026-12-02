@@ -41,7 +41,7 @@ the value when it needs it. Nothing is written to a .env file.
       printing it. Takes any reference: afk:..., op://..., env:...
 
 Names are lower-case words joined by dots, named after what uses them:
-gateway.<name>, telemetry.<name>.
+gateway.<name>, telemetry.<name>, bench.<id>.
 
 Pasting a key into a key row on the Config tab (afk status) does the
 same as afk secret set ... --for: the key goes to the keychain, the row
@@ -285,6 +285,11 @@ func secretUsers(paths config.Paths, name string) []string {
 	for _, n := range sortedNames(cf.Config.Telemetry) {
 		if cf.Config.Telemetry[n].Key == ref {
 			out = append(out, "telemetry."+n+".key")
+		}
+	}
+	for _, n := range sortedNames(cf.Config.Bench.Custom) {
+		if cf.Config.Bench.Custom[n].Key == ref {
+			out = append(out, "bench.custom."+n+".key")
 		}
 	}
 	return out

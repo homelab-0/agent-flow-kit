@@ -732,10 +732,8 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 			bad(k+".weight", "a weight is a number of 0 or more")
 		}
 		if b.Key != "" {
-			if r, err := ParseSecretRef(b.Key); err != nil {
+			if _, err := ParseSecretRef(b.Key); err != nil {
 				bad(k+".key", "%s", err)
-			} else if r.Kind != "env" {
-				bad(k+".key", "a source's key must be env:NAME")
 			} else if b.KeyHeader == "" {
 				bad(k+".key_header", "a key needs the header to send it in")
 			}

@@ -260,14 +260,14 @@ It exits 0 when at least one leaderboard was read, 3 when none was reachable (th
 afk bench source [list]                       every source, on or off, and the tasks it scores
 afk bench source add <id> <url|file> [tasks]  add a leaderboard of your own
       [--name N] [--rows PATH] [--model FIELD] [--score FIELD] [--lower]
-      [--format json|yaml|csv] [--weight W] [--key env:NAME --key-header H] [--no-check]
+      [--format json|yaml|csv] [--weight W] [--key REF --key-header H] [--no-check]
 afk bench source test <id>                    read it now: the fields used, the top rows, the models it matched
 afk bench source on|off <id>                  turn a source on or off
 afk bench source rm <id>                      remove a source you added
 afk bench weight <id> <weight> [tasks]        set bench.weights.<task>.<id> for each task
 ```
 
-`tasks` is comma-separated: `complex`, `standard`, `review`, `architecture`, `security`, `webdev`, `research`, `frontier`, or the full names; `add` defaults to `complex`. `add` reads the source once and saves it only when AFK could read a score for at least one model (`--no-check` saves it anyway); the fields it found are saved with it. See [your own sources](benchmark-catalog.md#your-own-sources).
+`tasks` is comma-separated: `complex`, `standard`, `review`, `architecture`, `security`, `webdev`, `research`, `frontier`, or the full names; `add` defaults to `complex`. `add` reads the source once and saves it only when AFK could read a score for at least one model (`--no-check` saves it anyway); the fields it found are saved with it. `--key` takes where the key is (`afk:bench.<id>` after `afk secret set bench.<id>`, `op://...`, `env:NAME` and the other [references](configuration.md#secrets)), never the key itself; a reference other than `env:` is read each time the source is fetched. See [your own sources](benchmark-catalog.md#your-own-sources).
 
 ## `afk bench mine`
 
