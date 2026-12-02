@@ -1554,6 +1554,8 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 		switch {
 		case err != nil && ownKey:
 			msg += ", but its stored key couldn't be deleted (" + err.Error() + "); afk secret rm " + section + " tries again"
+		case err != nil:
+			msg += "; AFK couldn't check for a key stored as " + section + " (" + err.Error() + "); afk secret rm " + section + " removes one if there is"
 		case err == nil && had:
 			msg += ", and its key from AFK's secret store"
 		}

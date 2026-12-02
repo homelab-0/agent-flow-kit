@@ -544,6 +544,17 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 	if _, err := secrets.Default().Get(ctx, "gateway.work"); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("an unlisted key outlived its gateway: %v", err)
 	}
+	// A keychain that can't be reached is reported with the retry, even
+	// when the row pointed elsewhere.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000 env:WORK_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	restore := secrets.UseForTest(&secrets.Memory{Err: errors.New("bus gone")})
+	msg, err = s.ConfigRemove(ctx, "gateway.work")
+	restore()
+	if err != nil || !strings.Contains(msg, "afk secret rm gateway.work") {
+		t.Errorf("unreachable keychain: %q %v", msg, err)
+	}
 	// A taken name with only an address and a reference comes back to
 	// fix.
 	if _, err := s.ConfigSet(ctx, gatewayNew, "kept https://kept.example env:K"); err != nil {
