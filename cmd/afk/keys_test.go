@@ -159,6 +159,12 @@ func TestKeysKeep(t *testing.T) {
 	if v, _ := mem.Get(context.Background(), "serve.gw"); v != "" {
 		t.Error("rm left the copy")
 	}
+	if code, _, errs := run("rotate", "plain", "--no-keep"); code != 2 || !strings.Contains(errs, "goes with set") {
+		t.Errorf("--no-keep on rotate: %d %q", code, errs)
+	}
+	if code, _, errs := run("set", "plain", "--no-keep"); code != 0 || !strings.Contains(errs, "kept no copy") {
+		t.Errorf("--no-keep with nothing kept: %d %q", code, errs)
+	}
 	if code, _, errs := run("revoke", "plain", "--keep"); code != 2 || !strings.Contains(errs, "add or rotate") {
 		t.Errorf("--keep on revoke: %d %q", code, errs)
 	}

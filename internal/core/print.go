@@ -503,9 +503,17 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	}
-	if line != nil && red != nil {
+	// Each line is passed on with the keys hidden, a key that streamed
+	// text splits across lines included (launch.LineRedactor).
+	lred := red.Lines()
+	rawLine := line
+	if line != nil && lred != nil {
 		raw := line
-		line = func(b []byte) { raw(red.Bytes(b)) }
+		line = func(b []byte) {
+			for _, l := range lred.Line(b) {
+				raw(l)
+			}
+		}
 	}
 	if req.hooks != nil {
 		e := RouteEvent("run.start", r)
@@ -530,11 +538,16 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	} else {
 		stdout, stderr, exit, started = execHeadless(ctx, plan.Argv, env, plan.Cwd, line)
 	}
-	stdout, stderr = red.Bytes(stdout), red.Bytes(stderr)
+	if rawLine != nil {
+		for _, l := range lred.Flush() {
+			rawLine(l)
+		}
+	}
+	stdout, stderr = red.Stream(stdout), red.Tail(stderr)
 	out = oneshot.Output{Stdout: stdout, Stderr: stderr, Exit: exit, Mode: plan.Mode, ModeNote: modeNote, ConfigNote: configNote, InstructionsNote: instrNote}
 	if answerFile != "" {
 		if b, err := os.ReadFile(answerFile); err == nil {
-			out.Answer = red.Bytes(b)
+			out.Answer = red.Tail(b)
 		}
 	}
 	return out, started

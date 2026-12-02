@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
@@ -37,17 +38,21 @@ func keepKey(ctx context.Context, st *secrets.Store, key, token string) error {
 }
 
 // isKept reports whether AFK's index lists a copy of key's secret.
-func isKept(st *secrets.Store, key string) bool {
+func isKept(st *secrets.Store, key string) bool { return keptSet(st)[key] }
+
+// keptSet is every key AFK's index lists a copy for, read once.
+func keptSet(st *secrets.Store) map[string]bool {
+	out := map[string]bool{}
 	list, err := st.List()
 	if err != nil {
-		return false
+		return out
 	}
 	for _, l := range list {
-		if l.Name == keptName(key) {
-			return true
+		if k, ok := strings.CutPrefix(l.Name, "serve."); ok {
+			out[k] = true
 		}
 	}
-	return false
+	return out
 }
 
 // keptKey is the copy of key's secret.
@@ -60,16 +65,27 @@ func keptKey(ctx context.Context, st *secrets.Store, key string) (string, error)
 }
 
 // afterRotate brings a kept copy up to date with a new secret, or keeps
-// one when asked. A copy that can't be updated is removed, so it never
-// shows a secret that no longer works.
-func afterRotate(ctx context.Context, st *secrets.Store, key, token string, keep bool, stderr io.Writer) {
+// one when asked, and reports whether the store now holds the new
+// secret. canWrite false (the vault couldn't be opened) skips straight to
+// removing the old copy. A copy that can't be updated is removed, so it
+// never shows a secret that no longer works; if even that fails, it says
+// how to remove it.
+func afterRotate(ctx context.Context, st *secrets.Store, key, token string, keep, canWrite bool, stderr io.Writer) bool {
 	if !keep && !isKept(st, key) {
-		return
+		return false
 	}
-	if err := keepKey(ctx, st, key, token); err != nil {
-		_, _ = st.Delete(ctx, keptName(key))
-		fmt.Fprintf(stderr, "afk keys: the new secret couldn't be kept (%v); copy it now\n", err)
+	err := errors.New("AFK's vault is locked")
+	if canWrite {
+		if err = keepKey(ctx, st, key, token); err == nil {
+			return true
+		}
 	}
+	if _, derr := st.Delete(ctx, keptName(key)); derr != nil {
+		fmt.Fprintf(stderr, "afk keys: the new secret wasn't kept (%v), and the old copy, which no longer works, is still there (%v); afk secret rm %s removes it. Copy the new one now\n", err, derr, keptName(key))
+		return false
+	}
+	fmt.Fprintf(stderr, "afk keys: the new secret wasn't kept (%v), so the old copy was deleted; copy the new one now\n", err)
+	return false
 }
 
 // forgetKept removes the copy of a deleted key's secret.

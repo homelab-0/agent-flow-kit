@@ -53,9 +53,12 @@ func NewRedactor(values []string) *Redactor {
 	}
 	for _, v := range values {
 		add(v)
+		// Spelled inside a JSON string: by Go (which escapes <, > and &)
+		// and by Node and serde_json (which don't).
 		if b, err := json.Marshal(v); err == nil {
 			add(string(b[1 : len(b)-1]))
 		}
+		add(jsonString(v))
 	}
 	if len(olds) == 0 {
 		return nil
@@ -77,6 +80,38 @@ func (r *Redactor) Bytes(b []byte) []byte {
 	for _, o := range r.olds {
 		if bytes.Contains(b, o) {
 			b = bytes.ReplaceAll(b, o, []byte(Redacted))
+		}
+	}
+	return b
+}
+
+// jsonString is v as a JSON string's content, without HTML escaping.
+func jsonString(v string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return ""
+	}
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return string(b[1 : len(b)-1])
+}
+
+// minPrefix is the shortest start of a secret Tail hides.
+const minPrefix = 6
+
+// Tail is b with every secret hidden, and also the start of one that b
+// ends in: output cut off at a size cap may end part way through a key.
+func (r *Redactor) Tail(b []byte) []byte {
+	if r == nil {
+		return b
+	}
+	b = r.Bytes(b)
+	for _, o := range r.olds {
+		for k := len(o) - 1; k >= minPrefix; k-- {
+			if bytes.HasSuffix(b, o[:k]) {
+				return append(b[:len(b)-k:len(b)-k], Redacted...)
+			}
 		}
 	}
 	return b

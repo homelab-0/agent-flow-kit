@@ -337,7 +337,11 @@ func TestTheGatewayKeyNeverComesBackOut(t *testing.T) {
 				got = v
 			}
 		}
+		half := len(got) / 2
 		return []byte(`{"type":"system","subtype":"init","session_id":"` + claudeSession + `"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"streamed ` + got[:half] + `"}}}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + got[half:] + ` done"}}}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"my key is ` + got + `"}]}}
 {"type":"result","is_error":false,"result":"my key is ` + got + `","session_id":"` + claudeSession + `"}
 `), []byte("debug: token " + got), 0
@@ -352,8 +356,8 @@ func TestTheGatewayKeyNeverComesBackOut(t *testing.T) {
 	if err != nil || !res.OK {
 		t.Fatalf("%+v %v", res, err)
 	}
-	all := res.Output + res.Error + strings.Join(lines, "\n") + strings.Join(texts, "\n")
-	if strings.Contains(all, key) {
+	all := res.Output + res.Error + strings.Join(lines, "\n") + strings.Join(texts, "")
+	if strings.Contains(all, key) || !strings.Contains(strings.Join(texts, ""), "streamed [afk: secret hidden] done") {
 		t.Fatalf("the key came back out: %q", all)
 	}
 	if !strings.Contains(res.Output, "[afk: secret hidden]") {

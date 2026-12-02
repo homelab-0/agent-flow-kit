@@ -76,9 +76,9 @@ func (s panelSource) API(context.Context) (*tui.APIView, error) {
 			last[r.Key] = t
 		}
 	}
-	kept := keysSecretStore(paths)
+	kept := keptSet(keysSecretStore(paths))
 	for _, k := range keys {
-		row := tui.KeyRow{Kept: isKept(kept, k.Name), Name: k.Name, Hint: k.Hint(), Kind: k.Kind, Harness: k.Harness, Models: k.Models,
+		row := tui.KeyRow{Kept: kept[k.Name], Name: k.Name, Hint: k.Hint(), Kind: k.Kind, Harness: k.Harness, Models: k.Models,
 			PerMinute: k.Limits.PerMinute, PerDay: k.Limits.PerDay, Concurrent: k.Limits.Concurrent,
 			Dir: k.Dir, Mode: k.Mode, Revoked: !k.Active(), Created: k.Created,
 			Runs: runs[k.Name], LastRun: last[k.Name], Asks: keyModelHint(k)}
@@ -164,9 +164,9 @@ func (s panelSource) APIDo(ctx context.Context, op string, args ...string) (*tui
 			return nil, err
 		}
 		var said strings.Builder
-		afterRotate(ctx, keysSecretStore(paths), k.Name, token, false, &said)
+		current := afterRotate(ctx, keysSecretStore(paths), k.Name, token, false, true, &said)
 		return &tui.APIResult{Text: "Key " + k.Name + " rotated. The old secret no longer works." + saidText(&said), Name: k.Name, Secret: token,
-			Kept: isKept(keysSecretStore(paths), k.Name), Lines: keyUse(k, paths, listen)}, nil
+			Kept: current, Lines: keyUse(k, paths, listen)}, nil
 	case "keep":
 		// A copy of a secret just shown, kept so it can be shown again.
 		if err := need(2); err != nil {
