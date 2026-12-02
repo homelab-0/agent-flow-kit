@@ -20,7 +20,12 @@ type Log struct {
 	// no words.
 	Failed  string
 	Errored bool
-	text    strings.Builder
+	// Context is how full the window was at the CLI's last report (nil
+	// when it reported nothing), and Compactions how many times the CLI
+	// said it compacted the session during the turn.
+	Context     *Context
+	Compactions int
+	text        strings.Builder
 	// keys are the steps' keys, one for each of Steps. at is where a step
 	// that has an id is: its number among all the turn's steps, counted
 	// from 0, whether it is still kept or not.
@@ -59,6 +64,13 @@ func (l *Log) Add(ev Event) {
 		l.text.WriteString(ev.Text)
 	case Failed:
 		l.Failed, l.Errored = ev.Text, true
+	case Ctx:
+		if ev.Context != nil {
+			c := *ev.Context
+			l.Context = &c
+		}
+	case Compacted:
+		l.Compactions++
 	case Tool, File:
 		if ev.Step == nil {
 			return

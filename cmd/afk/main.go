@@ -294,6 +294,9 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			status.Report(progstat.Clear, "")
 			code := openSession(eng, c.Harness, ran, tui.NewTheme(dark).WithLogos(logos))
 			status.Report(progstat.Idle, "")
+			if conv != nil && ran.rec.Session != "" && ran.rec.Session == conv.session {
+				conv.reopened(c.Home, c.Getenv)
+			}
 			sessions++
 			opt.Header = hdr
 			next = resumeNote(ran.route, code)
@@ -410,6 +413,11 @@ type conversation struct {
 	// earlier is the handoff note it began with, as it was sent (your
 	// edits and any summary in it), for a conversation /switch started.
 	earlier string
+	// ctx is how full its session's window was after the last turn, as
+	// the CLI reported it (nil when it reported nothing), and compactions
+	// how often the CLI said it compacted the session.
+	ctx         *session.Context
+	compactions int
 	// saved is how many of its turns have a record. A record is numbered
 	// after the ones written before it, so a record that could not be
 	// written leaves no gap, and no later record names a first run that
@@ -422,7 +430,8 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 	if cv == nil {
 		return nil
 	}
-	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute}
+	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute,
+		Context: cv.ctx, Compactions: cv.compactions}
 }
 
 // follows reports whether a task run here carries on the conversation
@@ -650,6 +659,42 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		sess = follow.session
 	}
 	next = nextConversation(conv, res, stopped, route, sess, id)
+	// How full the session is now, from the CLI's own figures.
+	cx, comp, total := turnContext(c.Home, c.Getenv, route, sess, &log)
+	// The session this turn ran in is the conversation's when it carried
+	// it on, also when the follow-up failed: what it reported then counts.
+	same := conv != nil && next != nil && next.first == conv.first
+	if !same && conv != nil && res.Continued && session.ValidID(sess) && sess == conv.session {
+		same = true
+	}
+	prev := 0
+	var prevCtx *session.Context
+	if same {
+		prev, prevCtx = conv.compactions, conv.ctx
+	}
+	// A turn that ended before the CLI named its window (one stopped
+	// before its result) keeps the window the same CLI and model
+	// reported before: still the CLI's own figure.
+	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model == conv.route.Model {
+		cx.Window = prevCtx.Window
+	}
+	// compactions is the session's count so far; fresh the ones this
+	// turn made.
+	compactions, fresh := prev+comp, comp
+	if total {
+		compactions, fresh = comp, max(comp-prev, 0)
+	}
+	switch {
+	case next != nil && next != conv:
+		next.ctx, next.compactions = cx, compactions
+	case same && next == conv && (cx != nil || compactions != prev):
+		// A follow-up that failed: the conversation stays, and so does
+		// what its session reported.
+		if cx != nil {
+			conv.ctx = cx
+		}
+		conv.compactions = compactions
+	}
 	if !following {
 		// session.follow is off: a run is on its own, whatever it named.
 		next = nil
@@ -746,6 +791,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			draft = dec.Prompt
 		}
 	}
+	if fresh > 0 && route.Harness != "" {
+		lipgloss.Println(theme.WarnText(compactedNote(route.Harness, fresh)))
+	}
 	// The route the record is for: the one that answered, or the one a
 	// stopped turn was on. A stopped turn is part of its conversation, so
 	// it has a record like any other turn of it.
@@ -791,6 +839,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
 		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Headless: true,
+		Dir: cwd, Context: recordContext(cx, compactions),
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)

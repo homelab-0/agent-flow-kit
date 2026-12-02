@@ -379,6 +379,8 @@ func (m *Model) command(text string) string {
 		return ""
 	case "switch":
 		return m.switchCmd(arg)
+	case "context":
+		return m.contextCmd()
 	case "second":
 		switch {
 		case !m.opt.RunHere || m.opt.CanSecond == nil:
@@ -561,7 +563,12 @@ func (m *Model) convLine() line {
 			return fresh(f.Model + " runs " + to.HowLaunched() + ", not " + on.HowLaunched())
 		}
 	}
-	return line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}
+	l := line{sg(t.Dim, "  ↳ "), sg(t.Plain, cv.Label), sg(t.Dim, " · same conversation · turn "+strconv.Itoa(cv.Turn))}
+	l = append(l, sg(t.Dim, " · "+shortContextText(cv.Context)))
+	if cv.Compactions > 0 {
+		l = append(l, sg(t.Warn, fmt.Sprintf(" · compacted %d×", cv.Compactions)))
+	}
+	return l
 }
 
 // statusLine is the prefer mode, the task kind, any pinned choices, and

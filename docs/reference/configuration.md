@@ -231,6 +231,7 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `follow` | bool | `true` | a prompt typed after an answer [carries on the conversation](../guides/route-card.md#conversations) with the same CLI. `false` routes every prompt on its own. A project file can't set it |
+| `no_compact` | bool | `true` | turn a CLI's own auto-compaction off for every session AFK starts or reopens, where the CLI can do that for one launch (Claude Code today: [context and compaction](../guides/route-card.md#context-and-compaction)). `false` lets each CLI compact as its own settings say. A project file can't set it |
 
 ### `[terminal]`
 

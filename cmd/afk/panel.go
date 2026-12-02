@@ -939,6 +939,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	add("session.follow", yes[st.SessionFollow])
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	add("session.no_compact", yes[st.SessionNoCompact])
+	v.Edit["session.no_compact"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("terminal.status", st.TerminalStatus)
 	v.Edit["terminal.status"] = tui.ConfigEdit{Choices: config.TerminalStatuses}
 	add("secrets.backend", st.SecretsBackend)
