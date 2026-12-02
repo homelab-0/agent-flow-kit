@@ -131,3 +131,17 @@ func TestMaskSecret(t *testing.T) {
 		t.Errorf("long: %q", got)
 	}
 }
+
+func TestMaskAfterAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"work https://gw.example sk-12":           "work https://gw.example •••••",
+		"https://gw.example op://Private/gw/cred": "https://gw.example op://Private/gw/cred",
+		"https://gw.example cmd:pass show gw":     "https://gw.example cmd:pass show gw",
+		"op://Private/x https://gw.example":       "op://Private/x https://gw.example",
+		"no address yet":                          "no address yet",
+	} {
+		if got := maskAfterAddress(in); got != want {
+			t.Errorf("maskAfterAddress(%q) = %q", in, got)
+		}
+	}
+}

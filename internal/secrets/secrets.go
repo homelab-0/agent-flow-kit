@@ -27,6 +27,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -150,15 +151,14 @@ func (s *Store) Set(ctx context.Context, name, value string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.B.Set(ctx, name, v); err != nil {
-		return err
-	}
-	if err := s.edit(func(m map[string]Entry) {
-		m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
-	}); err != nil {
-		return fmt.Errorf("%w: stored, but AFK's list of stored names wasn't updated (%v)", ErrUnlisted, err)
-	}
-	return nil
+	bg := context.Background()
+	_, err = s.mutate(ctx,
+		func() (bool, error) { return true, s.B.Set(bg, name, v) },
+		func() { _, _ = s.B.Delete(bg, name) },
+		func(m map[string]Entry) {
+			m[name] = Entry{Backend: s.B.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
+		})
+	return err
 }
 
 // Get reads the value stored under name.
@@ -184,15 +184,14 @@ func (s *Store) Delete(ctx context.Context, name string) (bool, error) {
 	if err := ValidName(name); err != nil {
 		return false, err
 	}
-	had, err := s.B.Delete(ctx, name)
-	if err != nil {
-		return false, err
-	}
 	listed := false
-	err = s.edit(func(m map[string]Entry) {
-		_, listed = m[name]
-		delete(m, name)
-	})
+	had, err := s.mutate(ctx,
+		func() (bool, error) { return s.B.Delete(context.Background(), name) },
+		nil,
+		func(m map[string]Entry) {
+			_, listed = m[name]
+			delete(m, name)
+		})
 	return had || listed, err
 }
 
@@ -240,18 +239,90 @@ func (s *Store) read() (map[string]Entry, error) {
 	return m, nil
 }
 
-func (s *Store) edit(fn func(map[string]Entry)) error {
+// writing is held by the one change this process is making to the store.
+var writing = make(chan struct{}, 1)
+
+// lockStale is when a lock file left by a writer is taken over: longer
+// than any keychain call is waited for.
+const lockStale = 5 * time.Minute
+
+// mutate makes one change: op on the backend, then idx on the index, with
+// the store locked from before op starts until both are done, in this
+// process and against other afk processes. A change that runs past ctx's
+// deadline (or wait()) is reported as failed and keeps the lock until op
+// returns; undo then takes back a write that succeeded late. So a retry
+// never races a write it was told had failed.
+func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func(), idx func(map[string]Entry)) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait())
+	defer cancel()
+	select {
+	case writing <- struct{}{}:
+	case <-ctx.Done():
+		return false, errors.New("another change to AFK's stored secrets hasn't finished; try again")
+	}
+	var lock *statefile.Lock
+	if s.Index != "" {
+		if err := os.MkdirAll(filepath.Dir(s.Index), 0o700); err != nil {
+			<-writing
+			return false, err
+		}
+		left := time.Until(deadline(ctx))
+		var err error
+		if lock, err = statefile.Acquire(s.Index+".lock", left, lockStale); err != nil {
+			<-writing
+			return false, fmt.Errorf("another afk is changing a stored secret; try again (%v)", err)
+		}
+	}
+	type result struct {
+		had bool
+		err error
+	}
+	done := make(chan result, 1)
+	var state atomic.Int32 // 0 running, 1 committed, 2 abandoned
+	go func() {
+		defer func() { <-writing }()
+		if lock != nil {
+			defer lock.Release()
+		}
+		had, err := op()
+		if !state.CompareAndSwap(0, 1) {
+			if err == nil && undo != nil {
+				undo()
+			}
+			return
+		}
+		if err == nil {
+			if ierr := s.editLocked(idx); ierr != nil {
+				err = fmt.Errorf("%w: the keychain was changed, but AFK's list of stored names wasn't (%v)", ErrUnlisted, ierr)
+			}
+		}
+		done <- result{had, err}
+	}()
+	select {
+	case r := <-done:
+		return r.had, r.err
+	case <-ctx.Done():
+		if state.CompareAndSwap(0, 2) {
+			return false, fmt.Errorf("%w in %v (is it locked, with no screen to ask for its password on?)", ErrNoAnswer, wait())
+		}
+		r := <-done // committed just now: the index edit is quick
+		return r.had, r.err
+	}
+}
+
+// ErrNoAnswer is a keychain that didn't answer in time.
+var ErrNoAnswer = errors.New("the keychain didn't answer")
+
+func deadline(ctx context.Context) time.Time {
+	d, _ := ctx.Deadline()
+	return d
+}
+
+// editLocked changes the index; the caller holds its lock.
+func (s *Store) editLocked(fn func(map[string]Entry)) error {
 	if s.Index == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Index), 0o700); err != nil {
-		return err
-	}
-	lock, err := statefile.Acquire(s.Index+".lock", 5*time.Second, 30*time.Second)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
 	m, err := s.read()
 	if err != nil {
 		return err
@@ -264,11 +335,10 @@ func (s *Store) edit(fn func(map[string]Entry)) error {
 	return statefile.WriteFile(s.Index, append(b, '\n'))
 }
 
-// call runs fn with ctx's deadline, or wait() when that is sooner. The
-// keychain libraries take no context, so a call past the deadline is left
-// to finish on its own; undo, when set, runs if it then succeeds, so a
-// write the caller was told failed doesn't land in the keychain later.
-func call(ctx context.Context, fn, undo func() error) error {
+// call runs a read with ctx's deadline, or wait() when that is sooner.
+// The keychain libraries take no context, so a call past the deadline is
+// left to finish on its own; a read changes nothing.
+func call(ctx context.Context, fn func() error) error {
 	ctx, cancel := context.WithTimeout(ctx, wait())
 	defer cancel()
 	done := make(chan error, 1)
@@ -277,12 +347,6 @@ func call(ctx context.Context, fn, undo func() error) error {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
-		// Nobody reads done now: take the place, and undo a late success.
-		go func() {
-			if err := <-done; err == nil && undo != nil {
-				_ = undo()
-			}
-		}()
-		return fmt.Errorf("the keychain didn't answer in %v (is it locked, with no screen to ask for its password on?): %w", wait(), ctx.Err())
+		return fmt.Errorf("%w in %v (is it locked, with no screen to ask for its password on?): %v", ErrNoAnswer, wait(), ctx.Err())
 	}
 }

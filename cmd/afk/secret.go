@@ -254,11 +254,13 @@ func readSecretValue(sio secretIO, name string, stderr io.Writer) (string, error
 		}
 		return secrets.Clean(v)
 	}
-	b, err := io.ReadAll(io.LimitReader(sio.in, secrets.MaxValue+2))
+	// The value, a CRLF and one byte more, to tell a value that is too
+	// long from one that ends a line.
+	b, err := io.ReadAll(io.LimitReader(sio.in, secrets.MaxValue+3))
 	if err != nil {
 		return "", err
 	}
-	if len(b) > secrets.MaxValue+1 {
+	if len(b) > secrets.MaxValue+2 {
 		return "", fmt.Errorf("the value is longer than %d bytes", secrets.MaxValue)
 	}
 	return secrets.Clean(string(b))

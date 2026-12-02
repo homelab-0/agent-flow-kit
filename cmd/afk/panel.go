@@ -984,7 +984,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		v.Edit[sec+".host"] = tui.ConfigEdit{Value: g.Host, Hint: "where that runs, for the route card", Remove: sec}
 	}
 	add(gatewayNew, "↵ to add one")
-	v.Edit[gatewayNew] = tui.ConfigEdit{Hint: gatewayAddHint}
+	v.Edit[gatewayNew] = tui.ConfigEdit{Hint: gatewayAddHint, MaskAfterAddress: true}
 	local := "off"
 	if len(st.LocalURLs) > 0 {
 		local = fmt.Sprintf("auto · %d addresses on this PC", len(st.LocalURLs))
@@ -1363,6 +1363,9 @@ func (s panelSource) addGateway(value string) (msg, next string, err error) {
 		if h, err := stored.Has(ctx, sec); err == nil {
 			had = h
 		}
+		if had {
+			return "", "", fmt.Errorf("AFK already has a key stored as %s; give the gateway another name, or afk secret rm %s first%w", sec, sec, hidden)
+		}
 		if err := stored.Set(ctx, sec, rawKey); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
 			return "", "", fmt.Errorf("the key couldn't be stored, so nothing was saved: %v%w", err, hidden)
 		}
@@ -1524,10 +1527,15 @@ func (s panelSource) ConfigRemove(_ context.Context, section string) (string, er
 		return "", fmt.Errorf("%s can't be removed here", section)
 	}
 	paths := config.PathsFor(s.c.Home, s.getenv)
-	// A key AFK stored for this gateway goes with it.
+	// A key AFK stored for this gateway goes with it: the one its key row
+	// points at, or one stored under its name before the row was changed
+	// to another kind of reference.
 	ownKey := false
 	if cf, err := config.Load(paths.Config); err == nil && cf.Exists {
 		ownKey = cf.Config.Gateway[strings.TrimPrefix(section, "gateway.")].Key == "afk:"+section
+	}
+	if list, err := s.secretStore().List(); err == nil {
+		ownKey = ownKey || slices.ContainsFunc(list, func(l secrets.Listed) bool { return l.Name == section })
 	}
 	ok, err := config.RemoveSection(paths, section)
 	if err != nil {

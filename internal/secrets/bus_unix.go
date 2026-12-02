@@ -4,6 +4,7 @@ package secrets
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -28,7 +29,11 @@ func busReady() error {
 	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
 		return nil
 	}
-	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+	// Where the D-Bus library looks for a running session bus.
+	for _, d := range []string{os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid())} {
+		if d == "" {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(d, "bus")); err == nil {
 			return nil
 		}

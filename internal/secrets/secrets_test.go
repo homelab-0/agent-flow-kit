@@ -99,21 +99,46 @@ func TestUseForTest(t *testing.T) {
 	}
 }
 
-// A write that finishes after the caller was told it timed out is undone.
-func TestCallUndoesALateWrite(t *testing.T) {
+// slow is a backend whose writes wait for gate.
+type slow struct {
+	Memory
+	gate chan struct{}
+}
+
+func (b *slow) Set(ctx context.Context, name, value string) error {
+	<-b.gate
+	return b.Memory.Set(ctx, name, value)
+}
+
+// A write that times out keeps the store locked until it returns, so a
+// retry can't race it, and a late success is taken back.
+func TestTimedOutWriteIsUndone(t *testing.T) {
+	b := &slow{gate: make(chan struct{})}
+	st := &Store{B: b, Index: filepath.Join(t.TempDir(), IndexFile)}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	release := make(chan struct{})
-	undone := make(chan struct{})
-	err := call(ctx, func() error { <-release; return nil }, func() error { close(undone); return nil })
-	if err == nil || !strings.Contains(err.Error(), "didn't answer") {
+	if err := st.Set(ctx, "gateway.x", "old"); !errors.Is(err, ErrNoAnswer) {
 		t.Fatalf("err %v", err)
 	}
-	close(release)
-	select {
-	case <-undone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the late write wasn't undone")
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel2()
+	if err := st.Set(ctx2, "gateway.x", "new"); err == nil || !strings.Contains(err.Error(), "hasn't finished") {
+		t.Fatalf("a retry ran beside the pending write: %v", err)
+	}
+	close(b.gate)
+	// Once the late write returns, it is undone and the store is free.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if err := st.Set(context.Background(), "gateway.x", "new"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the store stayed locked")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if v, err := st.Get(context.Background(), "gateway.x"); err != nil || v != "new" {
+		t.Errorf("stored %q %v", v, err)
 	}
 }
 

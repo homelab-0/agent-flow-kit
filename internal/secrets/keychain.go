@@ -37,7 +37,7 @@ func (k keychain) Get(ctx context.Context, name string) (string, error) {
 		var err error
 		v, err = keyring.Get(Service, name)
 		return err
-	}, nil)
+	})
 	if err != nil {
 		return "", k.wrap(err)
 	}
@@ -48,15 +48,16 @@ func (k keychain) Set(ctx context.Context, name, value string) error {
 	if err := busReady(); err != nil {
 		return k.wrap(err)
 	}
-	return k.wrap(call(ctx, func() error { return keyring.Set(Service, name, value) },
-		func() error { return keyring.Delete(Service, name) }))
+	// No timeout here: the store waits on writes, and keeps its lock until
+	// one returns (Store.mutate).
+	return k.wrap(keyring.Set(Service, name, value))
 }
 
 func (k keychain) Delete(ctx context.Context, name string) (bool, error) {
 	if err := busReady(); err != nil {
 		return false, k.wrap(err)
 	}
-	err := call(ctx, func() error { return keyring.Delete(Service, name) }, nil)
+	err := keyring.Delete(Service, name)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return false, nil
 	}

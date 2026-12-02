@@ -109,3 +109,16 @@ func TestSecretCLI(t *testing.T) {
 		t.Errorf("second rm: %q", out)
 	}
 }
+
+// A value of the longest length still reads with a CRLF after it.
+func TestReadSecretValueCRLF(t *testing.T) {
+	long := strings.Repeat("k", secrets.MaxValue)
+	sio := secretIO{in: strings.NewReader(long + "\r\n"), inTerm: func() bool { return false }}
+	if v, err := readSecretValue(sio, "x", &bytes.Buffer{}); err != nil || v != long {
+		t.Errorf("%d %v", len(v), err)
+	}
+	sio.in = strings.NewReader(long + "kkk")
+	if _, err := readSecretValue(sio, "x", &bytes.Buffer{}); err == nil {
+		t.Error("too long accepted")
+	}
+}

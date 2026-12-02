@@ -286,6 +286,10 @@ type ConfigEdit struct {
 	// pasted is drawn as dots until it reads as a reference (op://...,
 	// afk:...), and a refused key is never put back in the input.
 	Secret bool
+	// MaskAfterAddress draws what follows the address on a line as dots
+	// unless it reads as a reference: the add-a-gateway row, where a key
+	// can be pasted after the address.
+	MaskAfterAddress bool
 }
 
 type panelData struct {

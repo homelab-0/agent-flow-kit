@@ -179,8 +179,11 @@ func (p *Panel) configList(w int) []line {
 		val := p.cfgValue(kv[0], kv[1], e, editable, sel)
 		if kv[0] == p.cfgKey {
 			shown := p.cfgText
-			if e.Secret {
+			switch {
+			case e.Secret:
 				shown = maskSecret(shown)
+			case e.MaskAfterAddress:
+				shown = maskAfterAddress(shown)
 			}
 			val = line{sg(t.Plain, shown), sg(t.Accent, "▏")}
 		}
@@ -255,4 +258,27 @@ func maskSecret(s string) string {
 		return strings.Repeat("•", n)
 	}
 	return strings.Repeat("•", 24) + fmt.Sprintf(" (%d characters)", n)
+}
+
+// maskAfterAddress shows a line up to and including its address (the first
+// word with :// in it, other than op://) and dots for each word after it
+// that doesn't read as a reference.
+func maskAfterAddress(s string) string {
+	words := strings.Split(s, " ")
+	at := -1
+	for i, w := range words {
+		if strings.Contains(w, "://") && !strings.HasPrefix(w, "op://") {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return s
+	}
+	for i := at + 1; i < len(words); i++ {
+		if !config.HasRefPrefix(words[i]) && !(i > at+1 && config.HasRefPrefix(words[at+1])) {
+			words[i] = maskSecret(words[i])
+		}
+	}
+	return strings.Join(words, " ")
 }
