@@ -45,9 +45,16 @@ harnesses = ["claude", "codex"]     # default: all
 | OpenCode | `~/.config/opencode/opencode.json` | `mcp` |
 | Gemini CLI | `~/.gemini/settings.json` | `mcpServers` |
 | Copilot CLI | `~/.copilot/mcp-config.json` | `mcpServers` |
-| Grok CLI, Antigravity, pi | not supported (`–`) | |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers` (`command`/`args`, or `serverUrl`), as `agy mcp add` writes it. agy sends a header as written and passes no env by name, so a server with a token or env can't go there (`–`, with the reason) |
+| Grok CLI | `$GROK_HOME/config.toml`, else `~/.grok/config.toml` | `[mcp_servers.<name>]` in a marked section, a token from `bearer_token_env_var`; a server with env isn't written yet |
+| pi | `~/.pi/agent/mcp.json` | `mcpServers`, as Claude Code writes them (`${VAR}` in env and headers) |
+| Qwen Code | `~/.qwen/settings.json` | `mcpServers`, as Gemini CLI writes them |
+| Kimi Code | `~/.kimi-code/mcp.json` | `mcpServers`, a token from `bearerTokenEnvVar`; a server with env isn't written |
+| Kiro CLI | `~/.kiro/settings/mcp.json` | `mcpServers` (`command`/`args`, or `url`); a server with a token or env isn't written |
+| Cursor Agent | `~/.cursor/mcp.json` | the same, with no token or env |
+| Devin CLI | `~/.config/devin/mcp_config.json` | the same, with no token or env |
 
-Claude Code's format was checked with `claude mcp add` and `claude mcp get` (2.1.332). The others come from each CLI's documentation; if yours differs, [override its manifest](../reference/harness-manifests.md#mcp).
+Claude Code's format was checked with `claude mcp add` and `claude mcp get` (2.1.332). On 2 December 2026 a server AFK synced was listed by each CLI's own `mcp list` (grok, pi, kiro-cli, cursor-agent, qwen, copilot, agy, devin). The rest come from each CLI's documentation; if yours differs, [override its manifest](../reference/harness-manifests.md#mcp).
 
 JSON files keep every other key, in order; only the servers object changes. Codex's `config.toml` is never rewritten: AFK's servers live in one section between two marker comments at the end, and only that section changes, so your comments and layout stay. A symlinked config file (dotfiles) stays a symlink.
 

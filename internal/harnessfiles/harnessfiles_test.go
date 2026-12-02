@@ -578,3 +578,29 @@ func TestSetTOMLTable(t *testing.T) {
 		}
 	}
 }
+
+// A flat key is one key with dots in its name (Kiro's "chat.defaultModel").
+func TestFlatSettingKey(t *testing.T) {
+	s := harness.Setting{Key: "chat.defaultModel", Flat: true}
+	if p := s.Path(); len(p) != 1 || p[0] != "chat.defaultModel" {
+		t.Errorf("flat path %v", p)
+	}
+	out, err := setJSON([]byte("{}\n"), s.Path(), "m", false, nil)
+	if err != nil || !strings.Contains(string(out), `"chat.defaultModel": "m"`) {
+		t.Errorf("%s %v", out, err)
+	}
+}
+
+// Taking out an object's last key takes the object out too, so a set and
+// an unset leave a JSON file as it was.
+func TestJSONUnsetTakesOutEmptiedObject(t *testing.T) {
+	in := []byte("{\n  \"a\": 1\n}\n")
+	set, err := setJSON(in, []string{"tools", "approvalMode"}, "plan", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := setJSON(set, []string{"tools", "approvalMode"}, nil, true, nil)
+	if err != nil || string(out) != string(in) {
+		t.Errorf("got %q, %v", out, err)
+	}
+}

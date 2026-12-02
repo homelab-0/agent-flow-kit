@@ -379,3 +379,45 @@ bearer = "afk:mcp.gh"`)
 		t.Errorf("codex after off: %v", refs)
 	}
 }
+
+// Antigravity takes a stdio server or a plain URL; one that needs a token
+// or env by name is refused, since agy sends a header as written.
+func TestAgyEntries(t *testing.T) {
+	f, ok := formatFor("agy-json")
+	if !ok {
+		t.Fatal("no agy-json")
+	}
+	e, err := f.entry(Server{Name: "w", Kind: "http", URL: "https://x.example/mcp"})
+	if err != nil || e["serverUrl"] != "https://x.example/mcp" {
+		t.Errorf("http: %v %v", e, err)
+	}
+	e, err = f.entry(Server{Name: "s", Kind: "stdio", Command: "npx", Args: []string{"-y", "pkg"}})
+	if err != nil || e["command"] != "npx" {
+		t.Errorf("stdio: %v %v", e, err)
+	}
+	if _, err := f.entry(Server{Name: "t", Kind: "http", URL: "https://x.example/mcp", BearerEnv: "TOKEN"}); err == nil {
+		t.Error("a bearer was written")
+	}
+	if _, err := f.entry(Server{Name: "e", Kind: "stdio", Command: "x", Env: []string{"K"}}); err == nil {
+		t.Error("env was written")
+	}
+}
+
+// Kiro CLI and Devin CLI get servers with no variable in them; Kimi Code
+// takes an HTTP server's token from the variable bearerTokenEnvVar names.
+func TestPlainAndKimiEntries(t *testing.T) {
+	plain, _ := formatFor("plain-json")
+	if e, err := plain.entry(Server{Kind: "http", URL: "https://x/mcp"}); err != nil || e["url"] != "https://x/mcp" {
+		t.Errorf("plain http: %v %v", e, err)
+	}
+	if _, err := plain.entry(Server{Kind: "http", URL: "https://x/mcp", BearerEnv: "T"}); err == nil {
+		t.Error("plain: a bearer was written")
+	}
+	kimi, _ := formatFor("kimi-json")
+	if e, err := kimi.entry(Server{Kind: "http", URL: "https://x/mcp", BearerEnv: "T"}); err != nil || e["bearerTokenEnvVar"] != "T" {
+		t.Errorf("kimi http: %v %v", e, err)
+	}
+	if _, err := kimi.entry(Server{Kind: "stdio", Command: "x", Env: []string{"K"}}); err == nil {
+		t.Error("kimi: env was written")
+	}
+}

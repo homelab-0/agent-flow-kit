@@ -35,10 +35,18 @@ func formatFor(name string) (format, bool) {
 		return jsonFormat{key: "mcpServers", mk: geminiEntry}, true
 	case "copilot-json":
 		return jsonFormat{key: "mcpServers", mk: copilotEntry}, true
+	case "agy-json":
+		return jsonFormat{key: "mcpServers", mk: agyEntry}, true
+	case "plain-json":
+		return jsonFormat{key: "mcpServers", mk: plainEntry}, true
+	case "kimi-json":
+		return jsonFormat{key: "mcpServers", mk: kimiEntry}, true
 	case "opencode-json":
 		return jsonFormat{key: "mcp", mk: opencodeEntry}, true
 	case "codex-toml":
 		return codexFormat{}, true
+	case "grok-toml":
+		return codexFormat{grok: true}, true
 	}
 	return nil, false
 }
@@ -194,6 +202,50 @@ func copilotEntry(s Server) (map[string]any, error) {
 		return map[string]any{"type": "http", "url": s.URL, "tools": []any{"*"}}, nil
 	}
 	return map[string]any{"type": "local", "command": s.Command, "args": strs(s.Args), "tools": []any{"*"}}, nil
+}
+
+func agyEntry(s Server) (map[string]any, error) {
+	// Antigravity sends a header as it is written and passes no env
+	// by name: a test server got "Bearer ${TOKEN}" literally (agy
+	// 1.5.22). AFK never writes a token itself, so a server that needs
+	// one can't go there.
+	if s.BearerEnv != "" || len(s.Env) > 0 {
+		return nil, errors.New("agy: Antigravity can't read a token or env from a variable, and AFK never writes one into its config")
+	}
+	if s.Kind == "http" {
+		// serverUrl is what agy mcp add writes.
+		return map[string]any{"serverUrl": s.URL}, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
+}
+
+// plainEntry is an mcpServers entry with no way to name a variable:
+// command and args, or url. A CLI whose documentation doesn't say it reads
+// a token or env from a variable (Kiro CLI, Devin CLI) gets these only.
+func plainEntry(s Server) (map[string]any, error) {
+	if s.BearerEnv != "" || len(s.Env) > 0 {
+		return nil, errors.New("AFK knows no way to give this CLI a token or env by name, and never writes one into its config")
+	}
+	if s.Kind == "http" {
+		return map[string]any{"url": s.URL}, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
+}
+
+// kimiEntry is Kimi Code's: an HTTP server takes its bearer token from
+// the variable bearerTokenEnvVar names (its MCP documentation).
+func kimiEntry(s Server) (map[string]any, error) {
+	if len(s.Env) > 0 {
+		return nil, errors.New("kimi: AFK knows no way to give Kimi Code env by name")
+	}
+	if s.Kind == "http" {
+		e := map[string]any{"url": s.URL}
+		if s.BearerEnv != "" {
+			e["bearerTokenEnvVar"] = s.BearerEnv
+		}
+		return e, nil
+	}
+	return map[string]any{"command": s.Command, "args": strs(s.Args)}, nil
 }
 
 // --- JSON files ---------------------------------------------------------------
@@ -360,9 +412,16 @@ const (
 	codexEnd   = "# <<< afk mcp <<<"
 )
 
-type codexFormat struct{}
+// codexFormat is [mcp_servers.<name>] tables in a marked section of a
+// TOML config: Codex's config.toml, and Grok's (grok is true), which
+// reads the same tables and a token from bearer_token_env_var, but takes
+// env as a table AFK doesn't write.
+type codexFormat struct{ grok bool }
 
-func (codexFormat) entry(s Server) (map[string]any, error) {
+func (f codexFormat) entry(s Server) (map[string]any, error) {
+	if f.grok && len(s.Env) > 0 {
+		return nil, errors.New("grok: AFK doesn't write env for Grok yet")
+	}
 	if s.Kind == "http" {
 		e := map[string]any{"url": s.URL}
 		if s.BearerEnv != "" {
@@ -497,7 +556,9 @@ func (codexFormat) write(b []byte, set map[string]map[string]any, del []string) 
 			parts = append(parts, renderCodex(n, set[n]))
 			done[n] = true
 		default:
-			parts = append(parts, strings.TrimRight(text[n], "\n")+"\n")
+			// A chunk starts at the line break before its header: trim
+			// both ends, or each sync would add a blank line.
+			parts = append(parts, strings.Trim(text[n], "\n")+"\n")
 		}
 	}
 	var add []string

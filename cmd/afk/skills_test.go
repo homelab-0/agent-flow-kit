@@ -121,10 +121,13 @@ func TestSkillTargetsFollowManifests(t *testing.T) {
 	env := map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(home, "cc")}
 	he := harness.Env{Home: home, OS: "linux", BinDir: bin, Getenv: func(k string) string { return env[k] }}
 	ts, un := skillTargets(he)
-	if len(ts) != 1 || ts[0].Harness != "claude" || ts[0].Dir != filepath.Join(home, "cc", "skills") {
+	if len(ts) != 2 || ts[0].Harness != "claude" || ts[0].Dir != filepath.Join(home, "cc", "skills") ||
+		ts[1].Harness != "devin" || ts[1].Dir != filepath.Join(home, ".config", "devin", "skills") {
 		t.Errorf("targets %+v", ts)
 	}
-	if len(un) != 1 || un[0] != "devin" {
+	// Every module names its skills folder now; a CLI without one would
+	// be listed here.
+	if len(un) != 0 {
 		t.Errorf("unsupported %v", un)
 	}
 }

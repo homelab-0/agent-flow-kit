@@ -96,3 +96,19 @@ func TestAnOldAgyIsNotAskedForUsage(t *testing.T) {
 		t.Errorf("agy = %+v, calls:\n%s", rep, calls)
 	}
 }
+
+// A window with nothing used has no reset: agy's reset_time for it is
+// always now plus the window, and moves on each ask.
+func TestAgyUnusedWindowHasNoReset(t *testing.T) {
+	out := `{"conversation_id":"","status":"SUCCESS","num_turns":0,"usage":{"total_tokens":0},"command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-09T19:13:21Z"}]},{"name":"Other","buckets":[{"window":"weekly","remaining_fraction":0.97,"reset_time":"2026-12-09T19:15:13Z"}]}]}}}`
+	w, spent, ok := ParseAgyUsage([]byte(out))
+	if !ok || spent || len(w) != 2 {
+		t.Fatalf("%v %v %+v", ok, spent, w)
+	}
+	if w[0].ResetsAt != 0 || w[0].UsedPct != 0 {
+		t.Errorf("unused: %+v", w[0])
+	}
+	if w[1].ResetsAt == 0 || w[1].UsedPct < 2.9 || w[1].UsedPct > 3.1 {
+		t.Errorf("used: %+v", w[1])
+	}
+}

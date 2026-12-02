@@ -1137,3 +1137,31 @@ func TestFileURLPath(t *testing.T) {
 		}
 	}
 }
+
+// json-tables lists only the objects: a "$schema" beside them isn't a hook,
+// and enabled false is off. A file it can't read is a problem, not nothing.
+func TestJSONTables(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "hooks.json")
+	if err := os.WriteFile(f, []byte(`{"$schema":"x","h1":{"enabled":false},"h2":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	k := harness.Extension{Kind: "hook", Format: "json-tables", File: f, Key: ".", ListOnly: true}
+	got, err := listKind(context.Background(), "agy", k, "", nil)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for _, x := range got {
+		if (x.Name == "h1") == x.On {
+			t.Errorf("%s on=%v", x.Name, x.On)
+		}
+	}
+	bad := filepath.Join(dir, "dir.json")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	k.File = bad
+	if _, err := listKind(context.Background(), "agy", k, "", nil); err == nil {
+		t.Error("a file it can't read gave no problem")
+	}
+}

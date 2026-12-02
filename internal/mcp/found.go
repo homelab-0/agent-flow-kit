@@ -299,7 +299,7 @@ func fromEntry(format, name string, e map[string]any) (c ServerConfig, left []st
 		default:
 			return c, left, fmt.Errorf("type %q; AFK copies local and remote servers", typ)
 		}
-	case "codex-toml":
+	case "codex-toml", "grok-toml":
 		if u := str("url"); u != "" {
 			c.URL = u
 			if b := str("bearer_token_env_var"); b != "" {
@@ -319,8 +319,13 @@ func fromEntry(format, name string, e map[string]any) (c ServerConfig, left []st
 			c.URL = u
 		} else if u := str("httpUrl"); u != "" {
 			c.URL = u
+		} else if u := str("serverUrl"); u != "" {
+			c.URL = u // Antigravity's
 		}
 		if c.URL != "" {
+			if b := str("bearerTokenEnvVar"); b != "" && refName("${"+b+"}") != "" {
+				c.Bearer = "env:" + b // Kimi Code's
+			}
 			headers("headers")
 		} else {
 			c.Command = append([]string{str("command")}, list("args")...)

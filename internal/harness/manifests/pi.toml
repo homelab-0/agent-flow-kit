@@ -32,6 +32,24 @@ reads = [["AGENTS.override.md"], ["AGENTS.md", "AGENTS.MD"], ["CLAUDE.md", "CLAU
 pick = "first"
 checked = "docs 2026-11-28"
 
+[mcp]
+# mcpServers in <agent-dir>/mcp.json, in the shape Claude Code writes:
+# ${VAR} in env and headers is read from the environment (docs/mcp.md
+# in pi 1.7.0).
+file = "$PI_CODING_AGENT_DIR/mcp.json|~/.pi/agent/mcp.json"
+format = "claude-json"
+project_file = ".pi/mcp.json"
+
+# Extensions: ~/.pi/agent/extensions/*.ts or *.js, or a folder with an
+# index (docs/extensions.md).
+[[extensions]]
+kind = "extension"
+format = "files"
+dir = "$PI_CODING_AGENT_DIR/extensions|~/.pi/agent/extensions"
+project_dir = ".pi/extensions"
+ext = [".ts", ".js"]
+checked = "pi 1.7.0 docs, 2026-12-02"
+
 # Pi's own files, from the docs Pi ships (docs/configuration.md and
 # docs/settings.md in its install). The agent directory is
 # $PI_CODING_AGENT_DIR, ~/.pi/agent by default.

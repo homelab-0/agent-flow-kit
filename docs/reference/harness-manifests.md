@@ -101,7 +101,8 @@ Each `[[files.setting]]` declares one setting AFK can change:
 | Field | Meaning |
 |---|---|
 | `name` | AFK's name for it: `model`, `permissions`, `effort`, ... |
-| `key` | where it sits: a dotted path in JSON (`permissions.defaultMode`); in TOML only a top-level key |
+| `key` | where it sits: a dotted path in JSON (`permissions.defaultMode`); in TOML a top-level key or a key of a top-level table (`models.default`) |
+| `flat` | true when the key is one JSON key with dots in its name (Kiro's `"chat.defaultModel"`), not a path |
 | `kind` | `string`, `bool`, `int` or `enum` |
 | `values` | an enum's values |
 | `loosens` | values that let the CLI do more without asking; setting one gets a warning |
@@ -116,7 +117,7 @@ Each `[[extensions]]` declares one kind of thing the CLI loads besides MCP serve
 | Field | Meaning |
 |---|---|
 | `kind` | `hook`, `plugin`, `command`, `output-style`, `status-line` or `extension` |
-| `format` | `files` (a folder of files, subfolders too), `folders` (a folder of folders that each hold `marker`; listed only), `claude-hooks` (the `hooks` object of a Claude Code settings file), `json-key` and `toml-key` (one key; TOML top-level only), `json-array` (each string of the array at `key`), `claude-plugins` (the JSON that `list` prints), `toml-tables` (each table under `key` in a TOML file, off when its `enabled` is false; listed only) |
+| `format` | `files` (a folder of files, subfolders too), `folders` (a folder of folders that each hold `marker`; listed only), `claude-hooks` (the `hooks` object of a Claude Code settings file), `json-key` and `toml-key` (one key; TOML top-level only), `json-array` (each string of the array at `key`), `claude-plugins` (the JSON that `list` prints), `toml-tables` (each table under `key` in a TOML file, off when its `enabled` is false; listed only), `json-tables` (the same for each object under `key` in a JSON file, `.` for the top level) |
 | `dir`, `project_dir`, `ext` | a `files` or `folders` kind's folders, and the file endings that count (`[".md"]`) |
 | `marker` | the file that makes a folder an extension (`gemini-extension.json`) |
 | `file`, `project_files`, `key` | a key kind's user file, the repository's files (each read), and the dotted key |
@@ -143,7 +144,7 @@ See [Skills](../guides/skills.md).
 | Field | Meaning |
 |---|---|
 | `mcp.file` | the CLI's user-level MCP config file, with the same `~/`, `$NAME/rest` and `\|` rules as `skills.dir` |
-| `mcp.format` | how servers are stored: `claude-json`, `codex-toml`, `opencode-json`, `gemini-json` or `copilot-json`. Leave it out when the CLI has no MCP config AFK can write |
+| `mcp.format` | how servers are stored: `claude-json`, `codex-toml`, `opencode-json`, `gemini-json`, `copilot-json`, `agy-json`, `kimi-json`, `grok-toml` or `plain-json` (`command`/`args` or `url` only: a server with a token or env isn't written). Leave it out when the CLI has no MCP config AFK can write |
 | `mcp.verified` | the CLI version the file and format were checked against |
 
 See [MCP servers](../guides/mcp.md).
