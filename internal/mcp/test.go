@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 // ProtocolVersion is the MCP version AFK asks for.
@@ -88,7 +90,19 @@ func decodeResult(r rpcResp, what string) (json.RawMessage, error) {
 
 func httpTools(ctx context.Context, s Server, getenv func(string) string) (json.RawMessage, error) {
 	token := ""
-	if s.BearerEnv != "" {
+	if s.BearerRef != "" {
+		ref, err := config.ParseSecretRef(s.BearerRef)
+		if err != nil {
+			return nil, err
+		}
+		home, _ := os.UserHomeDir()
+		rctx, cancel := context.WithTimeout(ctx, config.SecretTimeout)
+		token, err = config.ResolveSecret(rctx, ref, config.SecretEnv{Home: home, Getenv: getenv})
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("the token can't be read: %v", err)
+		}
+	} else if s.BearerEnv != "" {
 		if token = getenv(s.BearerEnv); token == "" {
 			return nil, fmt.Errorf("%s is not set, so there is no token to send", s.BearerEnv)
 		}

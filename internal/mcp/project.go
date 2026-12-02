@@ -183,7 +183,7 @@ func AddToConfig(config string, gateways map[string]string, s Server) error {
 			continue
 		}
 		if h.Kind == s.Kind && h.URL == s.URL && h.Command == s.Command && canon(strs(h.Args)) == canon(strs(s.Args)) &&
-			canon(strs(h.Env)) == canon(strs(s.Env)) && h.BearerEnv == s.BearerEnv {
+			canon(strs(h.Env)) == canon(strs(s.Env)) && h.BearerEnv == s.BearerEnv && h.BearerRef == s.BearerRef {
 			return nil
 		}
 		return fmt.Errorf("mcp.toml already has a different server named %s", s.Name)
@@ -216,7 +216,9 @@ func AddToConfig(config string, gateways map[string]string, s Server) error {
 		}
 	} else {
 		fmt.Fprintf(&w, "url = %s\n", tomlString(s.URL))
-		if s.BearerEnv != "" {
+		if s.BearerRef != "" {
+			fmt.Fprintf(&w, "bearer = %s\n", tomlString(s.BearerRef))
+		} else if s.BearerEnv != "" {
 			fmt.Fprintf(&w, "bearer = %s\n", tomlString("env:"+s.BearerEnv))
 		}
 	}

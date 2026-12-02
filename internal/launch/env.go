@@ -136,14 +136,14 @@ func ResolveRefs(ctx context.Context, env []string, refs map[string]string, home
 		}
 		ref, err := config.ParseSecretRef(refs[k])
 		if err != nil {
-			return nil, &EnvError{"the gateway key " + err.Error()}
+			return nil, &EnvError{"a secret for " + k + ": " + err.Error()}
 		}
 		if ref.Kind == "env" {
 			return nil, &EnvError{"the launch plan reads $" + ref.Arg + " through env_ref; that is env_from's job"}
 		}
 		v, err := config.ResolveSecret(ctx, ref, config.SecretEnv{Home: home, Getenv: lookup})
 		if err != nil {
-			return nil, &EnvError{"the gateway key can't be read: " + err.Error()}
+			return nil, &EnvError{k + " can't be read: " + err.Error()}
 		}
 		set[k] = v
 	}

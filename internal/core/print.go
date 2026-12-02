@@ -451,7 +451,7 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	}
 	if err != nil {
 		// The error names the variable, never its value.
-		return oneshot.Output{Exit: 126, Stderr: []byte("the gateway key variable is empty or not allowed: " + err.Error())}, false
+		return oneshot.Output{Exit: 126, Stderr: []byte("afk: not starting: " + err.Error())}, false
 	}
 	launch.PrepareDirs(plan.EnvSet)
 	modeNote, configNote, instrNote := plan.ModeNote, plan.ConfigNote, plan.InstructionsNote

@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -313,4 +314,31 @@ func TestBlendFallsBackWhenPartsGo(t *testing.T) {
 		}
 	}
 	want(t, "source alone", cc["score"], RankScore(97.5, 2))
+}
+
+// A key kept somewhere other than a variable is read when the source is
+// fetched, and a failure to read it says so without a value.
+func TestFetchSourceReadsKeyFrom(t *testing.T) {
+	var got string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("x-key")
+		w.Write([]byte(`[{"model":"A","score":1}]`))
+	}))
+	defer srv.Close()
+	h := HTTPFetcher{Client: srv.Client()}
+	reads := 0
+	src := Source{URL: srv.URL + "/b.json", KeyHeader: "x-key", KeyEnv: "afk:bench.mine",
+		KeyFrom: func(context.Context) (string, error) { reads++; return "from-store", nil }}
+	if _, err := h.FetchSource(context.Background(), src); err != nil {
+		t.Fatal(err)
+	}
+	if got != "from-store" || reads != 1 {
+		t.Errorf("header %q, reads %d", got, reads)
+	}
+	src.KeyFrom = func(context.Context) (string, error) {
+		return "", errors.New("afk:bench.mine isn't in AFK's secret store")
+	}
+	if _, err := h.FetchSource(context.Background(), src); err == nil || !strings.Contains(err.Error(), "couldn't be read") {
+		t.Errorf("unreadable key: %v", err)
+	}
 }

@@ -59,6 +59,10 @@ type Source struct {
 	KeyHeader string `json:"key_header,omitempty"`
 	KeyEnv    string `json:"key_env,omitempty"`
 	Key       string `json:"-"`
+	// KeyFrom reads the key when the source is fetched, for a key that
+	// lives somewhere other than a variable (afk:, op://, keychain:...);
+	// KeyEnv then names that reference.
+	KeyFrom func(context.Context) (string, error) `json:"-"`
 	// Measures and About describe the board for people.
 	Measures string `json:"measures,omitempty"`
 	About    string `json:"about,omitempty"`
@@ -129,6 +133,13 @@ func (h HTTPFetcher) FetchSource(ctx context.Context, s Source) ([]byte, error) 
 	orig, err := url.Parse(s.URL)
 	if err != nil || orig.User != nil {
 		return nil, errors.New("a source URL can't hold a user name or password")
+	}
+	if s.Key == "" && s.KeyFrom != nil {
+		k, err := s.KeyFrom(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("its key couldn't be read: %v", err)
+		}
+		s.Key = k
 	}
 	if s.KeyEnv != "" && s.Key == "" {
 		return nil, fmt.Errorf("needs a key in %s", s.KeyEnv)

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/x/term"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
@@ -34,6 +36,17 @@ the value when it needs it. Nothing is written to a .env file.
       --for writes the reference to a setting as well:
         afk secret set gateway.ai-api --for gateway.ai-api.key
 
+  afk secret import [<setting>]
+      move each key AFK reads from a variable or a file (env:, file:)
+      into the keychain, and point its setting at afk:<name>. The
+      variable or file is left as it is; delete it once you're done.
+      A setting (gateway.ai-api.key) imports that one only.
+
+  afk secret doctor [--json]
+      check every key setting: keys still in a variable or a file,
+      files others can read, references that don't resolve. Prints no
+      value; exits 1 when a reference doesn't resolve.
+
   afk secret rotate <name>    replace a value AFK already has
   afk secret rm <name>        delete it from the keychain
   afk secret test <name|reference>
@@ -41,7 +54,7 @@ the value when it needs it. Nothing is written to a .env file.
       printing it. Takes any reference: afk:..., op://..., env:...
 
 Names are lower-case words joined by dots, named after what uses them:
-gateway.<name>, telemetry.<name>.
+gateway.<name>, telemetry.<name>, bench.<id>.
 
 Pasting a key into a key row on the Config tab (afk status) does the
 same as afk secret set ... --for: the key goes to the keychain, the row
@@ -58,7 +71,7 @@ func isSecretCommand(argv []string) bool {
 		return true
 	}
 	switch argv[1] {
-	case "ls", "set", "rotate", "rm", "test":
+	case "ls", "set", "rotate", "rm", "test", "import", "doctor":
 		return true
 	}
 	return false
@@ -240,9 +253,235 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		}
 		fmt.Fprintf(stdout, "%s · ok, it can be read\n", ref)
 		return 0
+	case "import":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "afk secret import: takes at most one setting (afk secret --help)")
+			return 2
+		}
+		return secretImport(ctx, st, home, paths, args, stdout, stderr)
+	case "doctor":
+		if len(args) > 0 {
+			fmt.Fprintln(stderr, "afk secret doctor: takes no names")
+			return 2
+		}
+		return secretDoctor(ctx, st, home, paths, asJSON, stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "afk secret: unknown command %q (afk secret --help)\n", sub)
 	return 2
+}
+
+// keySetting is one setting in config.toml that holds a secret reference,
+// and the name its key gets in AFK's store.
+type keySetting struct {
+	Setting string `json:"setting"`
+	Ref     string `json:"reference"`
+	Name    string `json:"-"`
+}
+
+// keySettings is every key setting config.toml has a reference in.
+func keySettings(paths config.Paths) ([]keySetting, error) {
+	cf, err := config.Load(paths.Config)
+	if err != nil {
+		return nil, err
+	}
+	if !cf.Exists {
+		return nil, nil
+	}
+	var out []keySetting
+	for _, n := range sortedNames(cf.Config.Gateway) {
+		if k := cf.Config.Gateway[n].Key; k != "" {
+			out = append(out, keySetting{"gateway." + n + ".key", k, "gateway." + n})
+		}
+	}
+	for _, n := range sortedNames(cf.Config.Telemetry) {
+		if k := cf.Config.Telemetry[n].Key; k != "" {
+			out = append(out, keySetting{"telemetry." + n + ".key", k, "telemetry." + n})
+		}
+	}
+	for _, n := range sortedNames(cf.Config.Bench.Custom) {
+		if k := cf.Config.Bench.Custom[n].Key; k != "" {
+			out = append(out, keySetting{"bench.custom." + n + ".key", k, "bench." + n})
+		}
+	}
+	return out, nil
+}
+
+// secretImport moves keys kept in a variable or a file into the store.
+// A setting is changed only once its key is stored; nothing is deleted.
+func secretImport(ctx context.Context, st *secrets.Store, home string, paths config.Paths, only []string, stdout, stderr io.Writer) int {
+	list, err := keySettings(paths)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk secret import:", err)
+		return 1
+	}
+	env := config.SecretEnv{Home: home, Getenv: os.Getenv, Store: st.B}
+	moved, failed, seen := 0, 0, false
+	for _, k := range list {
+		if len(only) == 1 && k.Setting != only[0] {
+			continue
+		}
+		seen = true
+		ref, err := config.ParseSecretRef(k.Ref)
+		if err != nil || (ref.Kind != "env" && ref.Kind != "file") {
+			if len(only) == 1 {
+				fmt.Fprintf(stdout, "%s is %s already; only env: and file: keys are imported\n", k.Setting, k.Ref)
+			}
+			continue
+		}
+		if secrets.ValidName(k.Name) != nil {
+			fmt.Fprintf(stderr, "%s: %s isn't a name AFK can store under; use afk secret set and afk config set\n", k.Setting, k.Name)
+			failed++
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, config.SecretTimeout)
+		v, err := config.ResolveSecret(rctx, ref, env)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: %v; nothing changed\n", k.Setting, err)
+			failed++
+			continue
+		}
+		if has, err := st.Has(ctx, k.Name); err != nil {
+			fmt.Fprintf(stderr, "%s: %v; nothing changed\n", k.Setting, err)
+			failed++
+			continue
+		} else if has {
+			if cur, err := st.Get(ctx, k.Name); err != nil {
+				fmt.Fprintf(stderr, "%s: %v; nothing changed\n", k.Setting, err)
+				failed++
+				continue
+			} else if cur != v {
+				fmt.Fprintf(stderr, "%s: AFK already has a different key stored as %s; afk secret rm %s first, or afk secret rotate %s\n", k.Setting, k.Name, k.Name, k.Name)
+				failed++
+				continue
+			}
+		} else if err := st.Set(ctx, k.Name, v); err != nil && !errors.Is(err, secrets.ErrUnlisted) {
+			fmt.Fprintf(stderr, "%s: %v; nothing changed\n", k.Setting, err)
+			failed++
+			continue
+		}
+		if _, err := config.SetKey(paths, k.Setting, "afk:"+k.Name, false); err != nil {
+			fmt.Fprintf(stderr, "%s: stored as %s, but the setting wasn't changed: %v\n", k.Setting, k.Name, err)
+			failed++
+			continue
+		}
+		where := "$" + ref.Arg
+		if ref.Kind == "file" {
+			where = ref.Arg
+		}
+		fmt.Fprintf(stdout, "%s: %s -> afk:%s (stored in %s). %s can go now.\n", k.Setting, k.Ref, k.Name, st.B.Name(), where)
+		moved++
+	}
+	switch {
+	case len(only) == 1 && !seen:
+		fmt.Fprintf(stderr, "afk secret import: config.toml has no key at %s\n", only[0])
+		return 1
+	case moved == 0 && failed == 0 && len(only) == 0:
+		fmt.Fprintln(stdout, "No key in config.toml is kept in a variable or a file; nothing to import.")
+	}
+	if failed > 0 {
+		return 1
+	}
+	return 0
+}
+
+// secretCheck is what afk secret doctor says about one setting.
+type secretCheck struct {
+	keySetting
+	OK   bool   `json:"ok"`
+	Note string `json:"note,omitempty"`
+}
+
+// secretDoctor checks every key setting, and mcp.toml's bearers, without
+// printing a value.
+func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths config.Paths, asJSON bool, stdout, stderr io.Writer) int {
+	list, err := keySettings(paths)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk secret doctor:", err)
+		return 1
+	}
+	// A server reached through a gateway needs config.toml's gateways to
+	// load.
+	// AFK_CONFIG is pinned to the config.toml this command reads.
+	getenv := func(k string) string {
+		if k == "AFK_CONFIG" {
+			return paths.Config
+		}
+		return os.Getenv(k)
+	}
+	settings, resolveErr := config.Resolve(config.Env{Home: home, Getenv: getenv})
+	servers, mcpErr := mcp.Load(filepath.Join(paths.Dir, "mcp.toml"), mcp.Gateways(settings))
+	if mcpErr != nil {
+		list = append(list, keySetting{Setting: "mcp.toml"})
+	} else {
+		for _, s := range servers {
+			switch {
+			case s.BearerRef != "":
+				list = append(list, keySetting{Setting: "mcp " + s.Name + " bearer", Ref: s.BearerRef})
+			case s.BearerEnv != "":
+				list = append(list, keySetting{Setting: "mcp " + s.Name + " bearer", Ref: "env:" + s.BearerEnv})
+			}
+		}
+	}
+	env := config.SecretEnv{Home: home, Getenv: os.Getenv, Store: st.B}
+	var rows []secretCheck
+	bad := 0
+	for _, k := range list {
+		r := secretCheck{keySetting: k, OK: true}
+		ref, err := config.ParseSecretRef(k.Ref)
+		if k.Setting == "mcp.toml" && k.Ref == "" {
+			r.OK, r.Note = false, "can't be read, so its bearers weren't checked: "+mcpErr.Error()
+			if resolveErr != nil {
+				r.Note += " (config.toml: " + resolveErr.Error() + ")"
+			}
+		} else if err != nil {
+			r.OK, r.Note = false, err.Error()
+		} else {
+			rctx, cancel := context.WithTimeout(ctx, config.SecretTimeout)
+			_, err := config.ResolveSecret(rctx, ref, env)
+			cancel()
+			switch {
+			case err != nil:
+				r.OK, r.Note = false, err.Error()
+			case (ref.Kind == "env" || ref.Kind == "file") && k.Name != "":
+				r.Note = "kept in a plain " + map[bool]string{true: "variable", false: "file"}[ref.Kind == "env"] + "; afk secret import " + k.Setting + " moves it to the keychain"
+			case ref.Kind == "env":
+				r.Note = "kept in a plain variable"
+			}
+		}
+		if !r.OK {
+			bad++
+		}
+		rows = append(rows, r)
+	}
+	if asJSON {
+		code := printJSON(stdout, stderr, map[string]any{"schema": "afk-secret-doctor/1", "settings": rows})
+		if bad > 0 && code == 0 {
+			return 1
+		}
+		return code
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(stdout, "No key settings in config.toml or mcp.toml.")
+		return 0
+	}
+	for _, r := range rows {
+		mark := "ok  "
+		if !r.OK {
+			mark = "FAIL"
+		} else if r.Note != "" {
+			mark = "note"
+		}
+		line := fmt.Sprintf("%s %-30s %s", mark, r.Setting, r.Ref)
+		if r.Note != "" {
+			line += " · " + r.Note
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	if bad > 0 {
+		return 1
+	}
+	return 0
 }
 
 // readSecretValue reads one value: from the terminal without echo, or
@@ -285,6 +524,11 @@ func secretUsers(paths config.Paths, name string) []string {
 	for _, n := range sortedNames(cf.Config.Telemetry) {
 		if cf.Config.Telemetry[n].Key == ref {
 			out = append(out, "telemetry."+n+".key")
+		}
+	}
+	for _, n := range sortedNames(cf.Config.Bench.Custom) {
+		if cf.Config.Bench.Custom[n].Key == ref {
+			out = append(out, "bench.custom."+n+".key")
 		}
 	}
 	return out

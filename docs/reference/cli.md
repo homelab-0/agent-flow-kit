@@ -176,6 +176,8 @@ Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the 
 | `afk secret rotate <name>` | replaces a value AFK already has |
 | `afk secret rm <name>` | deletes it from the keychain and the list |
 | `afk secret test <name or reference>` | reads it and says whether that worked, without printing it |
+| `afk secret import [<setting>]` | moves each key config.toml reads from `env:` or `file:` into the keychain (as `gateway.<name>`, `telemetry.<name>` or `bench.<id>`) and points its setting at `afk:<name>`. The variable or file is left alone; delete it yourself. A different key already stored under that name is never replaced. Exits 1 when a key couldn't be moved |
+| `afk secret doctor [--json]` | checks every key setting in config.toml and every MCP bearer in mcp.toml: keys still kept in a variable or a file, files others can read, references that don't resolve. Never prints a value; exits 1 when a reference doesn't resolve. `--json` prints `afk-secret-doctor/1` |
 
 A prompt that starts with "secret" needs `--` only when the next word is one of these commands (`afk -- secret set ...`); `afk secret santa ideas` is a prompt.
 
@@ -260,14 +262,14 @@ It exits 0 when at least one leaderboard was read, 3 when none was reachable (th
 afk bench source [list]                       every source, on or off, and the tasks it scores
 afk bench source add <id> <url|file> [tasks]  add a leaderboard of your own
       [--name N] [--rows PATH] [--model FIELD] [--score FIELD] [--lower]
-      [--format json|yaml|csv] [--weight W] [--key env:NAME --key-header H] [--no-check]
+      [--format json|yaml|csv] [--weight W] [--key REF --key-header H] [--no-check]
 afk bench source test <id>                    read it now: the fields used, the top rows, the models it matched
 afk bench source on|off <id>                  turn a source on or off
 afk bench source rm <id>                      remove a source you added
 afk bench weight <id> <weight> [tasks]        set bench.weights.<task>.<id> for each task
 ```
 
-`tasks` is comma-separated: `complex`, `standard`, `review`, `architecture`, `security`, `webdev`, `research`, `frontier`, or the full names; `add` defaults to `complex`. `add` reads the source once and saves it only when AFK could read a score for at least one model (`--no-check` saves it anyway); the fields it found are saved with it. See [your own sources](benchmark-catalog.md#your-own-sources).
+`tasks` is comma-separated: `complex`, `standard`, `review`, `architecture`, `security`, `webdev`, `research`, `frontier`, or the full names; `add` defaults to `complex`. `add` reads the source once and saves it only when AFK could read a score for at least one model (`--no-check` saves it anyway); the fields it found are saved with it. `--key` takes where the key is (`afk:bench.<id>` after `afk secret set bench.<id>`, `op://...`, `env:NAME` and the other [references](configuration.md#secrets)), never the key itself; a reference other than `env:` is read each time the source is fetched. See [your own sources](benchmark-catalog.md#your-own-sources).
 
 ## `afk bench mine`
 
