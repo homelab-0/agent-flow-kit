@@ -309,7 +309,7 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	res.Continued = req.Continue != nil && ran
 	res.Launched = ran
 	if res.Interrupted && req.Answered != nil && req.Answered() {
-		res.OK, res.Interrupted, res.Exit, res.Error = true, false, 0, ""
+		res.OK, res.Interrupted, res.Exit, res.Error, res.ErrorText = true, false, 0, "", ""
 		if res.Route.Harness == "" {
 			res.Route = cur
 		}

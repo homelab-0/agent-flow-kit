@@ -62,3 +62,15 @@ func NeedsQuotaPrefix(text string) bool {
 	t := strings.ToLower(text)
 	return quotaPhrase.MatchString(t) && !quotaStrong.MatchString(t) && !quotaStatus.MatchString(t)
 }
+
+// overflowWords are the CLIs' words for a session whose context window is
+// full: Claude Code's "Prompt is too long" and "context limit" (with its
+// auto-compaction off), Codex's context_length_exceeded and "ran out of
+// room in the model's context window", and the providers' own wording.
+var overflowWords = regexp.MustCompile(`\b(prompt\s+is\s+too\s+long|context_length_exceeded|context\s+limit\s+(reached|exceeded)|(reached|exceeded|hit)\s+(its|the|your)\s+context\s+limit|ran\s+out\s+of\s+room\s+in\s+the\s+model'?s\s+context\s+window|maximum\s+context\s+length|exceeds\s+the\s+context\s+window)\b`)
+
+// Overflow reports a session whose context window is full: the session
+// can't take another turn, but a fresh one can.
+func Overflow(text string) bool {
+	return overflowWords.MatchString(strings.ToLower(text))
+}

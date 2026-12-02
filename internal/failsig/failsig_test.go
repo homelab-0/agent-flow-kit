@@ -74,3 +74,24 @@ func TestNeedsQuotaPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestOverflow(t *testing.T) {
+	for _, s := range []string{
+		"Prompt is too long",
+		"API Error: 400 prompt is too long: 1012345 tokens > 1000000 maximum",
+		"Context limit reached · /compact or /clear to continue",
+		"Auto-compact is off and this conversation has reached its context limit. Turn it on in /config or run /compact.",
+		`{"code":"context_length_exceeded"}`,
+		"Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+		"This model's maximum context length is 200000 tokens",
+	} {
+		if !Overflow(s) {
+			t.Errorf("not an overflow: %q", s)
+		}
+	}
+	for _, s := range []string{"rate limit reached", "the context of this change", "you could raise the context limit in config", "too long to wait", ""} {
+		if Overflow(s) {
+			t.Errorf("an overflow: %q", s)
+		}
+	}
+}

@@ -287,6 +287,12 @@ type Settings struct {
 	// SessionNoCompact is session.no_compact: turn the CLI's own
 	// auto-compaction off for each session AFK starts, where it can.
 	SessionNoCompact bool
+	// Rollover is session.rollover (auto, ask or off); RolloverAt and
+	// RolloverTokens when it happens (0 is off); RolloverSummary whether
+	// the outgoing session is asked for a summary.
+	Rollover                   string
+	RolloverAt, RolloverTokens int
+	RolloverSummary            bool
 	// TerminalStatus is terminal.status: auto, on or off.
 	TerminalStatus string
 	// SecretsBackend is secrets.backend: auto, keychain or vault.
@@ -394,7 +400,7 @@ func Resolve(e Env) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, SessionNoCompact: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
+	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, SessionNoCompact: true, Rollover: "auto", RolloverAt: DefaultRolloverAt, RolloverSummary: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
 	s.Warnings = append(s.Warnings, f.Warnings...)
 	c := f.Config
 
@@ -575,6 +581,18 @@ func Resolve(e Env) (Settings, error) {
 	}
 	if c.Session.NoCompact != nil {
 		s.SessionNoCompact = *c.Session.NoCompact
+	}
+	if contains(Rollovers, c.Session.Rollover) {
+		s.Rollover = c.Session.Rollover
+	}
+	if v := c.Session.RolloverAt; v != nil && *v >= 0 && *v <= MaxRolloverAt {
+		s.RolloverAt = *v
+	}
+	if v := c.Session.RolloverTokens; v != nil && *v >= 0 && *v <= MaxRolloverTokens {
+		s.RolloverTokens = *v
+	}
+	if c.Session.RolloverSummary != nil {
+		s.RolloverSummary = *c.Session.RolloverSummary
 	}
 	if c.Terminal.Status != "" {
 		s.TerminalStatus = c.Terminal.Status

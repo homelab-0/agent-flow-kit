@@ -1,0 +1,236 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
+	"github.com/homelab-0/agent-flow-kit/internal/tui"
+)
+
+// afterTurnNow runs what follows a turn, with the settings in config.toml,
+// and returns what it returned and what it printed.
+func (h *here) afterTurnNow(t *testing.T, conv *conversation, draft string) (pend *tui.Handoff, notice string, r *ranHere, next *conversation, back string, rolled bool, out string) {
+	t.Helper()
+	s := sessionSettings(h.c, "")
+	_, out = printed(t, func() {
+		pend, notice, r, next, back, rolled = h.afterTurn(tui.Decision{RunHere: true, Prompt: draft}, conv, draft, nil, s)
+	})
+	return
+}
+
+func TestRolloverDue(t *testing.T) {
+	s := config.Settings{Rollover: "auto", RolloverAt: 70}
+	cv := &conversation{route: engine.Route{Harness: "claude"}}
+	for _, tc := range []struct {
+		ctx    *session.Context
+		tokens int
+		due    bool
+	}{
+		{nil, 0, false},
+		{&session.Context{Used: 690_000, Window: 1_000_000}, 0, false},
+		{&session.Context{Used: 700_000, Window: 1_000_000}, 0, true},
+		// No window: only the token count can say.
+		{&session.Context{Used: 900_000}, 0, false},
+		{&session.Context{Used: 300_000}, 250_000, true},
+		{&session.Context{Used: 200_000, Window: 1_000_000}, 250_000, false},
+		{&session.Context{Used: 260_000, Window: 1_000_000}, 250_000, true},
+	} {
+		s.RolloverTokens = tc.tokens
+		cv.ctx = tc.ctx
+		if got := rolloverDue(s, cv) != ""; got != tc.due {
+			t.Errorf("%+v with tokens %d: due %v, want %v", tc.ctx, tc.tokens, got, tc.due)
+		}
+	}
+	s.Rollover = "off"
+	cv.ctx = &session.Context{Used: 999_000, Window: 1_000_000}
+	if rolloverDue(s, cv) != "" {
+		t.Error("off still rolls over")
+	}
+}
+
+// Past session.rollover_at, AFK asks the session for a summary, writes the
+// note, and the next task starts a fresh session of the same CLI and
+// model after it. The run records say where it came from.
+func TestAConversationRollsOverAtTheThreshold(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_at = 10\n")
+	summaryAsked := false
+	stubs.answer = func(name string, argv []string) (string, int) {
+		if slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "close to its context limit") }) {
+			summaryAsked = true
+			return saidWithContext("We are adding a --since flag; tests left.", 160000, false), 0
+		}
+		return saidWithContext("done", 150000, false), 0
+	}
+	conv := h.began(t, "claude")
+	conv.route.Model, conv.route.Effort = "sonnet", "high"
+	pend, notice, _, next, _, rolled, out := h.afterTurnNow(t, conv, "")
+	if !rolled || pend == nil || !pend.Rollover || pend.To != "claude" || pend.Model != "sonnet" || pend.Effort != "high" || pend.Link != 2 || pend.FromRun != conv.last || conv.last == "" {
+		t.Fatalf("no rollover: %+v %q\n%s", pend, notice, out)
+	}
+	if next != conv || !summaryAsked || !strings.Contains(out, "past session.rollover_at (10%)") || !strings.Contains(out, "the note is "+pend.Path) {
+		t.Errorf("summary %v\n%s", summaryAsked, out)
+	}
+	b, _ := os.ReadFile(pend.Path)
+	for _, want := range []string{"# Handoff from claude", "We are adding a --since flag", "add a flag"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("the note lacks %q:\n%s", want, b)
+		}
+	}
+	h.handoff = pend
+	ran, fresh, draft, out := h.send(t, "write the tests", engine.RouteFlags{}, conv)
+	if ran == nil || fresh == nil || fresh == conv || draft != "" {
+		t.Fatalf("the fresh session's first turn: %+v\n%s", fresh, out)
+	}
+	argv := stubs.last()
+	if filepath.Base(argv[0]) != "claude" || slices.Contains(argv, "--resume") || !slices.Contains(argv, "sonnet") || !slices.Contains(argv, "high") {
+		t.Errorf("ran %q", argv)
+	}
+	if !strings.Contains(strings.Join(argv, "\x00"), "We are adding a --since flag") {
+		t.Error("the note was not sent")
+	}
+	if ran.rec.Link != 2 || ran.rec.RolledFrom != conv.last || ran.rec.Handoff != pend.Path || fresh.link != 2 {
+		t.Errorf("record: link %d from %q handoff %q", ran.rec.Link, ran.rec.RolledFrom, ran.rec.Handoff)
+	}
+	// Its next turn keeps the link, and says nothing of where it came from.
+	ran, fresh, _, _ = h.send(t, "go on", engine.RouteFlags{}, fresh)
+	if ran.rec.Link != 2 || ran.rec.RolledFrom != "" || fresh.link != 2 {
+		t.Errorf("second turn: %d %q", ran.rec.Link, ran.rec.RolledFrom)
+	}
+}
+
+// ask only says so; off says nothing; the summary is skipped when it is
+// switched off.
+func TestRolloverAskOffAndNoSummary(t *testing.T) {
+	h, stubs, home := hereWith(t, "[session]\nrollover = \"ask\"\nrollover_at = 10\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 150000, false), 0 }
+	conv := h.began(t, "claude")
+	pend, notice, _, _, _, rolled, _ := h.afterTurnNow(t, conv, "")
+	if rolled || pend != nil || !strings.Contains(notice, "/rollover carries the conversation on") {
+		t.Errorf("ask: %v %+v %q", rolled, pend, notice)
+	}
+	setConfig(t, home, "[session]\nrollover = \"off\"\nrollover_at = 10\n")
+	if _, notice, _, _, _, rolled, _ := h.afterTurnNow(t, conv, ""); rolled || notice != "" {
+		t.Errorf("off: %v %q", rolled, notice)
+	}
+	setConfig(t, home, "[session]\nrollover_at = 10\nrollover_summary = false\n")
+	n := len(stubs.ran)
+	if pend, _, _, _, _, rolled, out := h.afterTurnNow(t, conv, ""); !rolled || pend == nil || len(stubs.ran) != n {
+		t.Errorf("no summary: rolled %v, ran %q\n%s", rolled, stubs.ran[n:], out)
+	}
+}
+
+// A follow-up refused because the session is full rolls over at once: no
+// summary (the session can't take one), and the refused prompt goes to the
+// fresh session after the note.
+func TestAFullSessionRollsOverAndTheTaskIsSentAgain(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 45000, false), 0 }
+	conv := h.began(t, "claude")
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" +
+			`{"type":"result","is_error":true,"result":"Prompt is too long"}` + "\n", 1
+	}
+	_, next, draft, _ := h.send(t, "add the tests", engine.RouteFlags{}, conv)
+	if next != conv || draft != "add the tests" || !h.overflow {
+		t.Fatalf("the full session's turn: draft %q overflow %v", draft, h.overflow)
+	}
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("tests added", 30000, false), 0 }
+	n := len(stubs.ran)
+	pend, _, r, fresh, back, rolled, out := h.afterTurnNow(t, conv, draft)
+	if !rolled || pend != nil || r == nil || fresh == nil || fresh == conv || back != "" {
+		t.Fatalf("rolled %v pend %+v fresh %+v back %q\n%s", rolled, pend, fresh, back, out)
+	}
+	if len(stubs.ran) != n+1 || slices.Contains(stubs.last(), "--resume") {
+		t.Errorf("ran %q (no summary, one fresh turn)", stubs.ran[n:])
+	}
+	if a := strings.Join(stubs.last(), "\x00"); !strings.Contains(a, "# Handoff from claude") || !strings.Contains(a, "add the tests") {
+		t.Errorf("the fresh session was sent %q", stubs.last())
+	}
+	if !strings.Contains(out, "claude's session is full") || r.rec.Link != 2 || fresh.link != 2 {
+		t.Errorf("record link %d\n%s", r.rec.Link, out)
+	}
+}
+
+// A threshold below what a fresh session starts with doesn't roll over on
+// every turn: the fresh session's first turn is kept, and AFK says why.
+func TestAThresholdTooLowRollsOverOnce(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_at = 3\nrollover_summary = false\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 44000, false), 0 }
+	conv := h.began(t, "claude")
+	pend, _, _, _, _, rolled, _ := h.afterTurnNow(t, conv, "")
+	if !rolled || pend == nil {
+		t.Fatal("no first rollover")
+	}
+	h.handoff = pend
+	_, fresh, _, out := h.send(t, "go on", engine.RouteFlags{}, conv)
+	if fresh == nil || fresh.link != 2 || !strings.Contains(out, "fresh session after the note") {
+		t.Fatalf("fresh: %+v\n%s", fresh, out)
+	}
+	pend, notice, _, _, _, rolled, _ := h.afterTurnNow(t, fresh, "")
+	if rolled || pend != nil || !strings.Contains(notice, "below what a fresh session starts with") {
+		t.Errorf("rolled again: %v %q", rolled, notice)
+	}
+}
+
+func TestAThresholdTooLowStaysQuietLater(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_at = 3\nrollover_summary = false\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 44000, false), 0 }
+	conv := h.began(t, "claude")
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, conv, "")
+	h.handoff = pend
+	_, fresh, _, _ := h.send(t, "go on", engine.RouteFlags{}, conv)
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 46000, false), 0 }
+	_, fresh, _, _ = h.send(t, "and on", engine.RouteFlags{}, fresh)
+	if pend, _, _, _, _, rolled, _ := h.afterTurnNow(t, fresh, ""); rolled || pend != nil {
+		t.Errorf("rolled again on turn %d", fresh.turns)
+	}
+}
+
+// Review cases: a full session under ask waits for /rollover; a stopped
+// turn never rolls over; an effort past high isn't pinned; a gateway
+// conversation isn't rolled over yet; the overflow test reads the CLI's
+// error, never its answer.
+func TestRolloverGuards(t *testing.T) {
+	h, stubs, home := hereWith(t, "[session]\nrollover = \"ask\"\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 45000, false), 0 }
+	conv := h.began(t, "claude")
+	h.overflow, h.answered = true, false
+	if pend, notice, r, _, back, rolled, _ := h.afterTurnNow(t, conv, "add tests"); rolled || pend != nil || r != nil || back != "add tests" || !strings.Contains(notice, "session is full: /rollover") {
+		t.Errorf("ask on a full session: %v %q %q", rolled, back, notice)
+	}
+
+	setConfig(t, home, "[session]\nrollover_at = 3\nrollover_summary = false\n")
+	h.overflow, h.answered = false, false
+	if _, _, _, _, _, rolled, _ := h.afterTurnNow(t, conv, ""); rolled {
+		t.Error("rolled over after a turn that didn't answer")
+	}
+	h.answered = true
+	conv.route.Effort = "max"
+	pend, _, _, _, _, rolled, _ := h.afterTurnNow(t, conv, "")
+	if !rolled || pend.Effort != "" {
+		t.Errorf("effort max went with the note: %+v", pend)
+	}
+
+	gw := *conv
+	gw.route.LaunchClass, gw.route.GatewayURL = "claude-gateway", "http://gw:4000"
+	if pend, notice, _, _, _, rolled, _ := h.afterTurnNow(t, &gw, ""); rolled || pend != nil || !strings.Contains(notice, "gateway or local") {
+		t.Errorf("gateway: %v %q", rolled, notice)
+	}
+
+	// An answer that talks about a context limit, from a CLI that then
+	// exits 1, is no overflow.
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" +
+			`{"type":"result","is_error":false,"result":"Raise the context limit reached by the parser.","session_id":"` + stubClaudeSession + `"}` + "\n", 1
+	}
+	h.send(t, "go on", engine.RouteFlags{}, conv)
+	if h.overflow {
+		t.Error("an answer was read as an overflow")
+	}
+}
