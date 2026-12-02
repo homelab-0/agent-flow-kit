@@ -118,6 +118,7 @@ func Load(path string, gateways map[string]string) ([]Server, error) {
 	}
 	var out []Server
 	seen := map[string]bool{}
+	tokenVar := map[string]string{} // TokenVar -> the server it's for
 	for i, c := range f.Servers {
 		s, err := resolve(c, f.Defaults.Via, gateways)
 		if err != nil {
@@ -131,6 +132,14 @@ func Load(path string, gateways map[string]string) ([]Server, error) {
 			return nil, fmt.Errorf("%s: server %s is listed twice", path, s.Name)
 		}
 		seen[s.Name] = true
+		if s.BearerRef != "" {
+			// a-b and a_b would share AFK_MCP_A_B_TOKEN and get each
+			// other's token.
+			if other, ok := tokenVar[s.BearerEnv]; ok {
+				return nil, fmt.Errorf("%s: servers %s and %s would both get their token in %s; rename one", path, other, s.Name, s.BearerEnv)
+			}
+			tokenVar[s.BearerEnv] = s.Name
+		}
 		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -204,6 +213,9 @@ func resolve(c ServerConfig, defVia string, gateways map[string]string) (Server,
 			if !reVar.MatchString(name) {
 				return s, errors.New(`bearer = "env:NAME" names a variable: letters, digits and _`)
 			}
+			if strings.HasPrefix(name, "AFK_MCP_") && strings.HasSuffix(name, "_TOKEN") {
+				return s, fmt.Errorf("bearer = \"env:%s\": AFK sets AFK_MCP_*_TOKEN variables itself; keep the token in AFK (afk:mcp.%s) or name another variable", name, c.Name)
+			}
 			s.BearerEnv = name
 		} else if _, err := config.ParseSecretRef(c.Bearer); err == nil {
 			s.BearerEnv, s.BearerRef = TokenVar(s.Name), c.Bearer
@@ -266,13 +278,26 @@ func Gateways(s config.Settings) map[string]string {
 }
 
 // TokenRefs are the variables to set, and the references to read them
-// from, for the servers harness uses whose token AFK reads itself.
-func TokenRefs(servers []Server, harness string) map[string]string {
+// from, for the servers whose token AFK reads itself and that AFK has
+// written into harness's config: a server turned off for that CLI, not
+// synced yet, or one the CLI can't take gets no token.
+func (e Env) TokenRefs(harness string) (map[string]string, error) {
+	servers, err := Load(e.Config, e.Gateways)
+	if err != nil {
+		return nil, err
+	}
+	st, err := e.load()
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]string{}
 	for _, s := range servers {
-		if s.BearerRef != "" && s.For(harness) {
+		if s.BearerRef == "" || !s.For(harness) || contains(st.Off[s.Name], harness) {
+			continue
+		}
+		if _, ok := st.Managed[key(harness, s.Name)]; ok {
 			out[s.BearerEnv] = s.BearerRef
 		}
 	}
-	return out
+	return out, nil
 }

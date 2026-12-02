@@ -326,3 +326,56 @@ func TestListToolsHTTPAndStdio(t *testing.T) {
 		t.Fatalf("stdio: %v %+v", err, tools)
 	}
 }
+
+func TestTokenVarsDontCollide(t *testing.T) {
+	two := newFixture(t, `[[server]]
+name = "a-b"
+url = "https://h/mcp"
+bearer = "afk:mcp.a-b"
+
+[[server]]
+name = "a_b"
+url = "https://h/mcp2"
+bearer = "afk:mcp.a_b"`)
+	if _, err := Load(two.env.Config, two.env.Gateways); err == nil || !strings.Contains(err.Error(), "AFK_MCP_A_B_TOKEN") {
+		t.Errorf("two servers, one variable: %v", err)
+	}
+	// AFK's own variable names can't be borrowed by an env: bearer.
+	own := newFixture(t, `[[server]]
+name = "x"
+url = "https://h/mcp"
+bearer = "env:AFK_MCP_GH_TOKEN"`)
+	if _, err := Load(own.env.Config, own.env.Gateways); err == nil {
+		t.Error("env:AFK_MCP_GH_TOKEN was taken")
+	}
+}
+
+func TestTokenRefsOnlyForSyncedCLIs(t *testing.T) {
+	f := newFixture(t, `[[server]]
+name = "gh"
+url = "https://h/mcp"
+bearer = "afk:mcp.gh"`)
+	// Nothing synced yet: no CLI gets the token.
+	if refs, err := f.env.TokenRefs("claude"); err != nil || len(refs) != 0 {
+		t.Fatalf("before sync: %v %v", refs, err)
+	}
+	if _, err := f.env.Sync(f.targets); err != nil {
+		t.Fatal(err)
+	}
+	for h, want := range map[string]bool{"claude": true, "codex": true, "copilot": false, "gemini": false} {
+		refs, err := f.env.TokenRefs(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := refs["AFK_MCP_GH_TOKEN"] == "afk:mcp.gh"; got != want || (!want && len(refs) != 0) {
+			t.Errorf("%s: %v", h, refs)
+		}
+	}
+	// Turned off for codex: it gets nothing, even before the next sync.
+	if err := f.env.SetEnabled("gh", "codex", false); err != nil {
+		t.Fatal(err)
+	}
+	if refs, _ := f.env.TokenRefs("codex"); len(refs) != 0 {
+		t.Errorf("codex after off: %v", refs)
+	}
+}

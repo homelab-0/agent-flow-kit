@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 type planCase struct {
@@ -588,6 +589,17 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := engine.Route{Harness: "claude", Model: "sonnet", EntitlementPool: "claude-sub", CostClass: "subscription"}
+	// Not synced into claude's config yet: no token.
+	if got := c.mcpTokenRefs("claude"); len(got) != 0 {
+		t.Fatalf("unsynced refs %v", got)
+	}
+	state := filepath.Join(statedir.Dir(c.Home, c.getenv), "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(`{"managed":{"claude/gh":{"hash":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p, err := c.LaunchPlan(context.Background(), r, "interactive", "", nil, "")
 	if err != nil {
 		t.Fatal(err)

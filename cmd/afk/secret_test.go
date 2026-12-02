@@ -184,4 +184,19 @@ func TestSecretImportAndDoctor(t *testing.T) {
 	if !strings.Contains(out, `"afk:gateway.work"`) || strings.Contains(out, "sk-work") {
 		t.Errorf("doctor json: %s", out)
 	}
+	// An MCP server reached through a gateway has its bearer checked.
+	mcpToml := filepath.Join(paths.Dir, "mcp.toml")
+	if err := os.WriteFile(mcpToml, []byte("[[server]]\nname = \"gh\"\nvia = \"work\"\nbearer = \"afk:mcp.gh\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, _ := run("doctor"); !strings.Contains(out, "FAIL mcp gh bearer") {
+		t.Errorf("doctor mcp: %s", out)
+	}
+	// An mcp.toml that doesn't load is a failure, not silence.
+	if err := os.WriteFile(mcpToml, []byte("[[server]]\nname = \"gh\"\nvia = \"nowhere\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, code := run("doctor"); code != 1 || !strings.Contains(out, "FAIL mcp.toml") {
+		t.Errorf("doctor broken mcp.toml: %d %s", code, out)
+	}
 }

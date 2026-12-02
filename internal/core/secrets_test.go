@@ -66,6 +66,15 @@ func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
 		}
 	}
 
+	// A variable mcp.toml gives a server stays: the CLI needs it there.
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "mcp.toml"), []byte("[[server]]\nname = \"evals\"\ncommand = [\"evals-mcp\"]\nenv = [\"EVALS_KEY\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err = c.LaunchPlan(context.Background(), engine.Route{Harness: "codex", Model: "m", LaunchClass: "codex-plan"}, "interactive", "", nil, "")
+	if err != nil || !reflect.DeepEqual(p.EnvUnset, []string{"AFK_GATEWAY_KEY", "MINE", "WORK_KEY"}) {
+		t.Fatalf("with mcp.toml: %v %v", p.EnvUnset, err)
+	}
+
 	// AFK_KEEP_SECRETS=1 leaves the environment alone.
 	env["AFK_KEEP_SECRETS"] = "1"
 	p, err = c.LaunchPlan(context.Background(), engine.Route{Harness: "codex", Model: "m", LaunchClass: "codex-plan"}, "interactive", "", nil, "")

@@ -6,12 +6,14 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // ownSecretVars are the variables that hold AFK's own secrets and are set
 // right now: the gateway key ($AFK_GATEWAY_KEY, or the variable
 // AFK_GATEWAY_KEY_ENV names), every config.toml gateway's key =
-// "env:NAME" and every benchmark source's. A CLI has no use for them: a gateway launch gets its key as
+// "env:NAME" and every benchmark source's, unless mcp.toml hands the same
+// variable to the CLI for a server. A CLI has no use for them: a gateway launch gets its key as
 // ANTHROPIC_AUTH_TOKEN, copied before anything is removed. Left in place,
 // any command the agent runs could read a key that works on every model
 // behind the gateway, so a launch removes them. AFK_KEEP_SECRETS=1 leaves
@@ -41,6 +43,13 @@ func (c *Core) ownSecretVars() []string {
 			}
 		}
 	}
+	// A variable mcp.toml hands to a CLI (a server's env, or its bearer =
+	// "env:NAME") stays: the CLI reads it for that server.
+	for n := range c.mcpEnvVars() {
+		if n != "AFK_GATEWAY_KEY" {
+			delete(names, n)
+		}
+	}
 	var out []string
 	for n := range names {
 		if gatewayKeyVarOK(n) && c.getenv(n) != "" {
@@ -53,20 +62,48 @@ func (c *Core) ownSecretVars() []string {
 
 func truthyEnv(v string) bool { return v == "true" || v == "1" }
 
+// mcpEnvVars are the variables mcp.toml's servers read from a CLI's
+// environment.
+func (c *Core) mcpEnvVars() map[string]bool {
+	out := map[string]bool{}
+	s, err := c.LoadSettings("")
+	if err != nil {
+		return out
+	}
+	servers, err := mcp.Load(filepath.Join(config.PathsFor(c.Home, c.getenv).Dir, "mcp.toml"), mcp.Gateways(s))
+	if err != nil {
+		return out
+	}
+	for _, sv := range servers {
+		for _, e := range sv.Env {
+			out[e] = true
+		}
+		if sv.BearerEnv != "" && sv.BearerRef == "" {
+			out[sv.BearerEnv] = true
+		}
+	}
+	return out
+}
+
 // mcpTokenRefs are the MCP server tokens AFK reads for a CLI it starts:
-// each server in mcp.toml that the CLI uses with a bearer kept in a
-// secret store (afk:, op://, ...), as variable -> reference. The value is
-// read right before the CLI starts and is set in its environment alone,
-// never in a CLI's config file. A broken mcp.toml adds nothing here; afk
-// mcp says what is wrong with it.
+// each server in mcp.toml that AFK has synced into the CLI's config with a
+// bearer kept in a secret store (afk:, op://, ...), as variable ->
+// reference. The value is read right before the CLI starts and is set in
+// its environment alone, never in a CLI's config file. A broken mcp.toml
+// adds nothing here; afk mcp and afk secret doctor say what is wrong.
 func (c *Core) mcpTokenRefs(harness string) map[string]string {
 	s, err := c.LoadSettings("")
 	if err != nil {
 		return nil
 	}
-	servers, err := mcp.Load(filepath.Join(config.PathsFor(c.Home, c.getenv).Dir, "mcp.toml"), mcp.Gateways(s))
+	e := mcp.Env{
+		Config:   filepath.Join(config.PathsFor(c.Home, c.getenv).Dir, "mcp.toml"),
+		State:    filepath.Join(statedir.Dir(c.Home, c.getenv), "mcp.json"),
+		Gateways: mcp.Gateways(s),
+	}
+	refs, err := e.TokenRefs(harness)
 	if err != nil {
 		return nil
 	}
-	return mcp.TokenRefs(servers, harness)
+	return refs
 }

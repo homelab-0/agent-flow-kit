@@ -348,7 +348,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] An optional assist model (`afk assist`): a fast and a reasoning slot, each off, a local engine, a gateway (its key from any secret reference; a metered one behind its own switch and a monthly token cap) or, for jobs you start, a CLI on its plan. It advises and AFK's code decides; first job: a shorter instruction file, shown as a diff
 - [x] AFK's own secret store: a key pasted into a key row or given to `afk secret set` goes to your OS keychain, and config holds only `afk:<name>`; `afk secret` lists, rotates, tests and removes them
 - [x] `afk secret import` and `afk secret doctor`; benchmark source keys and MCP tokens take any reference, and an MCP token kept in a store reaches only the CLIs AFK starts
-- [ ] More of the secret store: an encrypted vault for machines with no keyring, HashiCorp Vault and OpenBao references, MCP server tokens and benchmark keys from any reference, and moving `env:` keys into the store
+- [ ] More of the secret store: an encrypted vault for machines with no keyring, HashiCorp Vault and OpenBao references, and 1Password service accounts
 - [ ] More assist jobs: merging two instruction files, choosing between skill copies, a second opinion on the kind of task and on why a run failed
 - [ ] Copy a sub-agent or a section of instructions from one CLI to another, translated for it
 - [ ] Sub-agent models set for you: a hook in each CLI that supports one fills in the model AFK advises when none was given

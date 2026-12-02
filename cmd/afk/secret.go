@@ -346,7 +346,11 @@ func secretImport(ctx context.Context, st *secrets.Store, home string, paths con
 			failed++
 			continue
 		} else if has {
-			if cur, _ := st.Get(ctx, k.Name); cur != v {
+			if cur, err := st.Get(ctx, k.Name); err != nil {
+				fmt.Fprintf(stderr, "%s: %v; nothing changed\n", k.Setting, err)
+				failed++
+				continue
+			} else if cur != v {
 				fmt.Fprintf(stderr, "%s: AFK already has a different key stored as %s; afk secret rm %s first, or afk secret rotate %s\n", k.Setting, k.Name, k.Name, k.Name)
 				failed++
 				continue
@@ -396,7 +400,13 @@ func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths con
 		fmt.Fprintln(stderr, "afk secret doctor:", err)
 		return 1
 	}
-	if servers, err := mcp.Load(filepath.Join(paths.Dir, "mcp.toml"), nil); err == nil {
+	// A server reached through a gateway needs config.toml's gateways to
+	// load; a config.toml that doesn't resolve has its own rows above.
+	settings, _ := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
+	servers, mcpErr := mcp.Load(filepath.Join(paths.Dir, "mcp.toml"), mcp.Gateways(settings))
+	if mcpErr != nil {
+		list = append(list, keySetting{Setting: "mcp.toml"})
+	} else {
 		for _, s := range servers {
 			switch {
 			case s.BearerRef != "":
@@ -412,7 +422,9 @@ func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths con
 	for _, k := range list {
 		r := secretCheck{keySetting: k, OK: true}
 		ref, err := config.ParseSecretRef(k.Ref)
-		if err != nil {
+		if k.Setting == "mcp.toml" && k.Ref == "" {
+			r.OK, r.Note = false, "can't be read, so its bearers weren't checked: "+mcpErr.Error()
+		} else if err != nil {
 			r.OK, r.Note = false, err.Error()
 		} else {
 			rctx, cancel := context.WithTimeout(ctx, config.SecretTimeout)
