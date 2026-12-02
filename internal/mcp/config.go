@@ -277,11 +277,9 @@ func Gateways(s config.Settings) map[string]string {
 	return out
 }
 
-// TokenRefs are the variables to set, and the references to read them
-// from, for the servers whose token AFK reads itself and that AFK has
-// written into harness's config: a server turned off for that CLI, not
-// synced yet, or one the CLI can't take gets no token.
-func (e Env) TokenRefs(harness string) (map[string]string, error) {
+// synced are the servers in mcp.toml that AFK has written into harness's
+// config and that aren't turned off there.
+func (e Env) synced(harness string) ([]Server, error) {
 	servers, err := Load(e.Config, e.Gateways)
 	if err != nil {
 		return nil, err
@@ -290,13 +288,51 @@ func (e Env) TokenRefs(harness string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
+	var out []Server
 	for _, s := range servers {
-		if s.BearerRef == "" || !s.For(harness) || contains(st.Off[s.Name], harness) {
+		if !s.For(harness) || contains(st.Off[s.Name], harness) {
 			continue
 		}
 		if _, ok := st.Managed[key(harness, s.Name)]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// TokenRefs are the variables to set, and the references to read them
+// from, for the servers whose token AFK reads itself and that AFK has
+// written into harness's config: a server turned off for that CLI, not
+// synced yet, or one the CLI can't take gets no token.
+func (e Env) TokenRefs(harness string) (map[string]string, error) {
+	servers, err := e.synced(harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, s := range servers {
+		if s.BearerRef != "" {
 			out[s.BearerEnv] = s.BearerRef
+		}
+	}
+	return out, nil
+}
+
+// EnvVars are the variables harness reads from its own environment for
+// the servers AFK has synced into its config: each server's env and an
+// env: bearer.
+func (e Env) EnvVars(harness string) (map[string]bool, error) {
+	servers, err := e.synced(harness)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, s := range servers {
+		for _, v := range s.Env {
+			out[v] = true
+		}
+		if s.BearerEnv != "" && s.BearerRef == "" {
+			out[s.BearerEnv] = true
 		}
 	}
 	return out, nil

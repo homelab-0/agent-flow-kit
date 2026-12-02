@@ -10,6 +10,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
@@ -66,13 +67,26 @@ func TestOwnSecretsStayOutOfTheCLI(t *testing.T) {
 		}
 	}
 
-	// A variable mcp.toml gives a server stays: the CLI needs it there.
-	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "mcp.toml"), []byte("[[server]]\nname = \"evals\"\ncommand = [\"evals-mcp\"]\nenv = [\"EVALS_KEY\"]\n"), 0o644); err != nil {
+	// A benchmark variable that a server synced into this CLI reads stays;
+	// a gateway key goes even then, and so does either for a CLI the
+	// server isn't synced into.
+	mcpToml := "[[server]]\nname = \"evals\"\ncommand = [\"evals-mcp\"]\nenv = [\"EVALS_KEY\", \"WORK_KEY\"]\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(cfg), "mcp.toml"), []byte(mcpToml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	p, err = c.LaunchPlan(context.Background(), engine.Route{Harness: "codex", Model: "m", LaunchClass: "codex-plan"}, "interactive", "", nil, "")
-	if err != nil || !reflect.DeepEqual(p.EnvUnset, []string{"AFK_GATEWAY_KEY", "MINE", "WORK_KEY"}) {
-		t.Fatalf("with mcp.toml: %v %v", p.EnvUnset, err)
+	codexPlan := engine.Route{Harness: "codex", Model: "m", LaunchClass: "codex-plan"}
+	if p, err = c.LaunchPlan(context.Background(), codexPlan, "interactive", "", nil, ""); err != nil || !reflect.DeepEqual(p.EnvUnset, want) {
+		t.Fatalf("not synced: %v %v", p.EnvUnset, err)
+	}
+	state := filepath.Join(statedir.Dir(c.Home, c.getenv), "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(state, []byte(`{"managed":{"codex/evals":{"hash":"x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = c.LaunchPlan(context.Background(), codexPlan, "interactive", "", nil, ""); err != nil || !reflect.DeepEqual(p.EnvUnset, []string{"AFK_GATEWAY_KEY", "MINE", "WORK_KEY"}) {
+		t.Fatalf("synced: %v %v", p.EnvUnset, err)
 	}
 
 	// AFK_KEEP_SECRETS=1 leaves the environment alone.

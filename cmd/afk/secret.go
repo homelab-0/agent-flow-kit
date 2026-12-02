@@ -401,7 +401,7 @@ func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths con
 		return 1
 	}
 	// A server reached through a gateway needs config.toml's gateways to
-	// load; a config.toml that doesn't resolve has its own rows above.
+	// load.
 	// AFK_CONFIG is pinned to the config.toml this command reads.
 	getenv := func(k string) string {
 		if k == "AFK_CONFIG" {
@@ -409,7 +409,7 @@ func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths con
 		}
 		return os.Getenv(k)
 	}
-	settings, _ := config.Resolve(config.Env{Home: home, Getenv: getenv})
+	settings, resolveErr := config.Resolve(config.Env{Home: home, Getenv: getenv})
 	servers, mcpErr := mcp.Load(filepath.Join(paths.Dir, "mcp.toml"), mcp.Gateways(settings))
 	if mcpErr != nil {
 		list = append(list, keySetting{Setting: "mcp.toml"})
@@ -431,6 +431,9 @@ func secretDoctor(ctx context.Context, st *secrets.Store, home string, paths con
 		ref, err := config.ParseSecretRef(k.Ref)
 		if k.Setting == "mcp.toml" && k.Ref == "" {
 			r.OK, r.Note = false, "can't be read, so its bearers weren't checked: "+mcpErr.Error()
+			if resolveErr != nil {
+				r.Note += " (config.toml: " + resolveErr.Error() + ")"
+			}
 		} else if err != nil {
 			r.OK, r.Note = false, err.Error()
 		} else {

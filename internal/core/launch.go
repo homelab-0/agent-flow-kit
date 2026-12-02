@@ -208,7 +208,7 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		}
 	}
 	// AFK's own secrets stay out of the CLI's environment (secrets.go).
-	for _, n := range c.ownSecretVars() {
+	for _, n := range c.ownSecretVars(h) {
 		if !slices.Contains(unset, n) {
 			unset = append(unset, n)
 		}
