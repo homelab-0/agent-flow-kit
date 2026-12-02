@@ -79,9 +79,9 @@ note = "the model agy starts on (what /model saves)"
 name = "mode"
 key = "agentMode"
 kind = "enum"
-values = ["", "accept-edits", "auto", "plan"]
+values = ["accept-edits", "auto", "plan"]
 loosens = ["auto"]
-note = "the mode it starts in; --mode wins for one run"
+note = "the mode it starts in (unset: agy's default); --mode wins for one run"
 
 [[files.setting]]
 name = "tool-permission"

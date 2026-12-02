@@ -41,11 +41,13 @@ func (agyReporter) Report(ctx context.Context, _ Env, bin string) Account {
 	a, _ := Lookup("agy")
 	rep := Account{UsageNote: agyNoUsage}
 	rep.Models, rep.ModelsKnown = listModels(ctx, bin, a.Manifest.ModelList)
-	if usageCommandOff(ctx) {
+	ver, ok := run(ctx, bin, "--version")
+	// The latch is about /usage in print mode; agy usage --json, which
+	// a newer agy answers instead, runs no turn.
+	if usageCommandOff(ctx) && (!ok || !versionAtLeast(string(ver), 1, 5, 22)) {
 		rep.UsageNote = "Antigravity answered /usage as a prompt once, so AFK stopped asking it"
 		return rep
 	}
-	ver, ok := run(ctx, bin, "--version")
 	if !ok || !versionAtLeast(string(ver), 1, 1, 11) {
 		rep.UsageNote = "this Antigravity is too old to report plan usage (needs 1.1.11)"
 		return rep

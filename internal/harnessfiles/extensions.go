@@ -364,11 +364,14 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 	case "toml-tables", "json-tables":
 		for _, pl := range filePlaces(k, repo) {
 			b, err := os.ReadFile(pl.path)
-			if errors.Is(err, os.ErrNotExist) || len(bytes.TrimSpace(b)) == 0 {
+			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			if err != nil {
 				problems = append(problems, err.Error())
+				continue
+			}
+			if len(bytes.TrimSpace(b)) == 0 {
 				continue
 			}
 			doc, _, err := decode(strings.TrimSuffix(k.Format, "-tables"), b)
@@ -382,7 +385,12 @@ func listKind(ctx context.Context, cli string, k harness.Extension, repo string,
 			}
 			tables, _ := v.(map[string]any)
 			for name, t := range tables {
-				tm, _ := t.(map[string]any)
+				// Only an object (a table) is one; "$schema" or a version
+				// beside them isn't.
+				tm, ok := t.(map[string]any)
+				if !ok {
+					continue
+				}
 				on := true
 				if en, ok := tm["enabled"].(bool); ok {
 					on = en

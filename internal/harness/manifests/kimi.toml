@@ -10,8 +10,6 @@ login_note = "kimi login"
 # kimi login: the device-code flow (kimi 2.8.1 --help).
 login = ["kimi", "login"]
 
-# How Moonshot says to install it, in its order (kimi.com/code/docs,
-# "Getting started"). The script is the one it recommends.
 # Kimi Code's own files, from its documentation
 # (moonshotai.github.io/kimi-code: config files, skills, MCP) and kimi
 # 2.8.1 --help. Everything is in $KIMI_CODE_HOME, ~/.kimi-code by default.
@@ -60,6 +58,8 @@ kind = "enum"
 values = ["low", "medium", "high", "xhigh", "max"]
 note = "how hard the model thinks"
 
+# How Moonshot says to install it, in its order (kimi.com/code/docs,
+# "Getting started"). The script is the one it recommends.
 [[install]]
 method = "script"
 os = ["linux", "darwin"]

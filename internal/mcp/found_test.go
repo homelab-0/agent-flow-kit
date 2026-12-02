@@ -131,3 +131,19 @@ func TestFoundNeverCopiesOrShowsSecretArgs(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Importing from the newer CLIs keeps a token's variable and the url.
+func TestFromEntryNewFormats(t *testing.T) {
+	c, _, err := fromEntry("grok-toml", "x", map[string]any{"url": "https://a/mcp", "bearer_token_env_var": "TOK"})
+	if err != nil || c.Bearer != "env:TOK" {
+		t.Errorf("grok: %+v %v", c, err)
+	}
+	c, _, err = fromEntry("kimi-json", "x", map[string]any{"url": "https://a/mcp", "bearerTokenEnvVar": "TOK"})
+	if err != nil || c.Bearer != "env:TOK" {
+		t.Errorf("kimi: %+v %v", c, err)
+	}
+	c, _, err = fromEntry("agy-json", "x", map[string]any{"serverUrl": "https://a/mcp"})
+	if err != nil || c.URL != "https://a/mcp" {
+		t.Errorf("agy: %+v %v", c, err)
+	}
+}
