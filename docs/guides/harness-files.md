@@ -13,8 +13,10 @@ Project instructions (`AGENTS.md` in a repository) are a different thing, covere
 | Gemini CLI | `~/.gemini/GEMINI.md` | | `model` (`model.name`), `no-auto-update` (`general.disableAutoUpdate`), `usage-statistics` (`privacy.usageStatisticsEnabled`) in `~/.gemini/settings.json` |
 | OpenCode | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agents/*.md` (or `agent/`) | `model`, `auto-update` (`autoupdate`), `share` in `~/.config/opencode/opencode.json` (or `opencode.jsonc`) |
 | Qwen Code | `~/.qwen/QWEN.md` | | |
+| Grok CLI | `~/.grok/rules/AGENTS.md` (Grok loads every `*.md` in `~/.grok/rules` in every project) | `~/.grok/agents/*.md` | `model` (`models.default`), `effort` (`models.default_reasoning_effort`), `auto-update` (`cli.auto_update`) in `~/.grok/config.toml` |
+| Pi | `~/.pi/agent/AGENTS.md` | | `provider` (`defaultProvider`), `model` (`defaultModel`), `thinking` (`defaultThinkingLevel`) in `~/.pi/agent/settings.json` |
 
-`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` move Claude Code's and Codex's files when they are set. These paths and settings come from each vendor's documentation and haven't yet been checked on an install; `checked` in each module says so. A CLI whose module names no files is listed as one AFK doesn't know the files of. No module has a persona file yet: Hermes' `SOUL.md` arrives with a Hermes module.
+`$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`, `$GROK_HOME` and `$PI_CODING_AGENT_DIR` move those CLIs' files when they are set. Grok's and Pi's rows come from the user guides each ships in its install (Grok 1.0.97, Pi 1.7.0). A setting in a table of a TOML file, such as Grok's `[models]`, is changed in that table; when the file has no such table AFK adds one at the end, and taking its last key out takes the table out again. These paths and settings come from each vendor's documentation and haven't yet been checked on an install; `checked` in each module says so. A CLI whose module names no files is listed as one AFK doesn't know the files of. No module has a persona file yet: Hermes' `SOUL.md` arrives with a Hermes module.
 
 ## From the command line
 

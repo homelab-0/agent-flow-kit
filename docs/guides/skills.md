@@ -1,6 +1,6 @@
 # Skills
 
-AFK keeps one copy of every skill and copies it into each agent CLI you have installed. Write or change a skill once, run `afk skills sync`, and Claude Code, Codex, OpenCode, pi, Gemini CLI and Copilot CLI all have it.
+AFK keeps one copy of every skill and copies it into each agent CLI you have installed. Write or change a skill once, run `afk skills sync`, and Claude Code, Codex, OpenCode, Grok, pi, Gemini CLI and Copilot CLI all have it.
 
 ## Where skills live
 
@@ -15,7 +15,8 @@ AFK keeps one copy of every skill and copies it into each agent CLI you have ins
 | pi | `~/.pi/agent/skills` |
 | Gemini CLI | `~/.gemini/skills` |
 | Copilot CLI | `~/.copilot/skills` |
-| Grok CLI, Antigravity | not supported (shown as `–`) |
+| Grok CLI | `$GROK_HOME/skills`, else `~/.grok/skills` (Grok also reads `~/.claude/skills`; its own folder's copy wins) |
+| Antigravity | not supported (shown as `–`) |
 
 Only Claude Code's folder has been checked against a real install. The others come from each CLI's documentation; if yours reads skills somewhere else, [override its manifest](../reference/harness-manifests.md#overriding-a-manifest).
 

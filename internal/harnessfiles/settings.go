@@ -332,6 +332,14 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	want, _, _ := decode(t.Files.SettingsFormat, before)
 	put(want, strings.Split(s.Key, "."), val, unset)
 	got, _, err := decode(t.Files.SettingsFormat, out)
+	if err == nil && !sameDoc(want, got) && unset && t.Files.SettingsFormat == "toml" {
+		// Taking out a table's last key takes out the table too.
+		if table, _, ok := strings.Cut(s.Key, "."); ok {
+			if m, isMap := want[table].(map[string]any); isMap && len(m) == 0 {
+				delete(want, table)
+			}
+		}
+	}
 	if err != nil || !sameDoc(want, got) {
 		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
 	}
@@ -574,7 +582,11 @@ func setJSON(b []byte, path []string, val any, unset bool, hints map[string][]st
 	if err := json.Indent(&pretty, out, "", "  "); err != nil {
 		return nil, err
 	}
-	pretty.WriteByte('\n')
+	// A file that ended without a newline (Pi writes its own that way)
+	// still does, so a value set and taken out leaves it as it was.
+	if len(b) == 0 || bytes.HasSuffix(b, []byte("\n")) {
+		pretty.WriteByte('\n')
+	}
 	return pretty.Bytes(), nil
 }
 
@@ -796,6 +808,15 @@ func tail(l string) (comment, eol string) {
 // document with only that key changed, which refuses a key whose value
 // spans lines.
 func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
+	if table, sub, ok := strings.Cut(key, "."); ok {
+		return setTOMLTable(b, table, sub, val, unset)
+	}
+	return setTOMLTop(b, key, val, unset)
+}
+
+// setTOMLTop is setTOML for a key at the top of the file (which may be a
+// dotted key written there, such as models.default = ...).
+func setTOMLTop(b []byte, key string, val any, unset bool) ([]byte, error) {
 	text := string(b)
 	ls := strings.SplitAfter(text, "\n")
 	if len(ls) > 0 && ls[len(ls)-1] == "" {
@@ -839,6 +860,117 @@ func setTOML(b []byte, key string, val any, unset bool) ([]byte, error) {
 			}
 		}
 		if ins > 0 && !strings.HasSuffix(ls[ins-1], "\n") {
+			ls[ins-1] += nl
+		}
+		ls = append(ls[:ins], append([]string{line + nl}, ls[ins:]...)...)
+	}
+	return []byte(strings.Join(ls, "")), nil
+}
+
+// setTOMLTable sets, adds or removes key sub of the top-level table
+// [table] by its line, as setTOML does for a top-level key. With no
+// [table] in the file, a key written dotted at the top (table.sub = ...)
+// is changed there; otherwise a new [table] with the key goes at the end.
+// The caller checks the result parses to the old document with only this
+// key changed, so a layout this can't change in place is refused.
+func setTOMLTable(b []byte, table, sub string, val any, unset bool) ([]byte, error) {
+	text := string(b)
+	ls := strings.SplitAfter(text, "\n")
+	if len(ls) > 0 && ls[len(ls)-1] == "" {
+		ls = ls[:len(ls)-1]
+	}
+	nl := "\n"
+	if strings.Contains(text, "\r\n") {
+		nl = "\r\n"
+	}
+	line := ""
+	if !unset {
+		v, err := tomlValue(val)
+		if err != nil {
+			return nil, err
+		}
+		line = sub + " = " + v
+	}
+	reHead := regexp.MustCompile(`^\s*\[\s*("` + regexp.QuoteMeta(table) + `"|'` + regexp.QuoteMeta(table) + `'|` + regexp.QuoteMeta(table) + `)\s*\]\s*(#.*)?$`)
+	head := -1
+	for i := 0; i < len(ls); {
+		end := i + topEnd(ls[i:])
+		if end < len(ls) && reHead.MatchString(strings.TrimRight(ls[end], "\r\n")) {
+			head = end
+			break
+		}
+		if end >= len(ls) {
+			break
+		}
+		i = end + 1
+	}
+	if head < 0 {
+		// A dotted key at the top of the file, or a new table at the end.
+		reDotted := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(table) + `\.` + regexp.QuoteMeta(sub) + `\s*=`)
+		for i := 0; i < topEnd(ls); i++ {
+			if reDotted.MatchString(ls[i]) {
+				return setTOMLTop(b, table+"."+sub, val, unset)
+			}
+		}
+		if unset {
+			return b, nil
+		}
+		out := text
+		if out != "" && !strings.HasSuffix(out, "\n") {
+			out += nl
+		}
+		if strings.TrimSpace(out) != "" {
+			out += nl
+		}
+		return []byte(out + "[" + table + "]" + nl + line + nl), nil
+	}
+	start := head + 1
+	end := start + topEnd(ls[start:])
+	reKey := regexp.MustCompile(`^\s*("` + regexp.QuoteMeta(sub) + `"|'` + regexp.QuoteMeta(sub) + `'|` + regexp.QuoteMeta(sub) + `)\s*=`)
+	at := -1
+	for i := start; i < end; i++ {
+		if reKey.MatchString(ls[i]) {
+			at = i
+		}
+	}
+	switch {
+	case unset && at >= 0:
+		ls = append(ls[:at], ls[at+1:]...)
+		end--
+		// A table left with nothing in it goes too, with the blank line
+		// before it, so setting a key and taking it out again leaves the
+		// file as it was. One with a comment in it stays.
+		empty := true
+		for i := start; i < end; i++ {
+			if strings.TrimSpace(ls[i]) != "" {
+				empty = false
+			}
+		}
+		if empty {
+			from := head
+			if end == len(ls) && from > 0 && strings.TrimSpace(ls[from-1]) == "" {
+				from-- // the blank line before the last table
+			}
+			ls = append(ls[:from], ls[end:]...)
+			if from > 0 && from == len(ls) {
+				// It was the last table: the file ends where the one
+				// before it ended.
+				ls[from-1] = strings.TrimRight(ls[from-1], "\r\n") + nl
+			}
+		}
+	case unset:
+	case at >= 0:
+		comment, eol := tail(ls[at])
+		ls[at] = line + comment + eol
+	default:
+		ins := start
+		for i := start; i < end; i++ {
+			t := strings.TrimSpace(ls[i])
+			if t != "" && !strings.HasPrefix(t, "#") {
+				ins = i + 1
+			}
+		}
+		if !strings.HasSuffix(ls[ins-1], "\n") {
 			ls[ins-1] += nl
 		}
 		ls = append(ls[:ins], append([]string{line + nl}, ls[ins:]...)...)

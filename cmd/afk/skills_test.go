@@ -113,7 +113,7 @@ func TestSkillTargetsFollowManifests(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"claude", "grok"} {
+	for _, n := range []string{"claude", "devin"} {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestSkillTargetsFollowManifests(t *testing.T) {
 	if len(ts) != 1 || ts[0].Harness != "claude" || ts[0].Dir != filepath.Join(home, "cc", "skills") {
 		t.Errorf("targets %+v", ts)
 	}
-	if len(un) != 1 || un[0] != "grok" {
+	if len(un) != 1 || un[0] != "devin" {
 		t.Errorf("unsupported %v", un)
 	}
 }

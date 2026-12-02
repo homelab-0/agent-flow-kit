@@ -545,3 +545,35 @@ func TestAgentsInBothFoldersAreListedAndEditedWhereTheyAre(t *testing.T) {
 		t.Errorf("new: %s", p)
 	}
 }
+
+// A key of a top-level table is changed in its table, by its line; with
+// no such table a new one goes at the end, and a dotted key at the top is
+// changed where it is.
+func TestSetTOMLTable(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in, want string
+		val      any
+		unset    bool
+	}{
+		"no table":       {"[privacy]\nok = true\n", "[privacy]\nok = true\n\n[models]\ndefault = \"grok-4.7\"\n", "grok-4.7", false},
+		"empty file":     {"", "[models]\ndefault = \"grok-4.7\"\n", "grok-4.7", false},
+		"into the table": {"[models]\n# mine\nhidden_models = []\n\n[cli]\nx = 1\n", "[models]\n# mine\nhidden_models = []\ndefault = \"g\"\n\n[cli]\nx = 1\n", "g", false},
+		"replace":        {"[models]\ndefault = \"a\" # keep\n", "[models]\ndefault = \"b\" # keep\n", "b", false},
+		"unset":          {"[models]\ndefault = \"a\"\nother = 1\n", "[models]\nother = 1\n", nil, true},
+		"unset, none":    {"[cli]\nx = 1\n", "[cli]\nx = 1\n", nil, true},
+		"unset, empties": {"[privacy]\nok = true\n\n[models]\ndefault = \"a\"\n\n[cli]\nx = 1\n", "[privacy]\nok = true\n\n[cli]\nx = 1\n", nil, true},
+		"unset, last":    {"[privacy]\nok = true\n\n[models]\ndefault = \"a\"\n", "[privacy]\nok = true\n", nil, true},
+		"dotted at top":  {"models.default = \"a\"\n\n[cli]\nx = 1\n", "models.default = \"b\"\n\n[cli]\nx = 1\n", "b", false},
+		"a sub-table":    {"[models.grok]\ndefault = \"x\"\n", "[models.grok]\ndefault = \"x\"\n\n[models]\ndefault = \"b\"\n", "b", false},
+		"a bool":         {"[cli]\nauto_update = true\n", "[cli]\nauto_update = false\n", false, false},
+	} {
+		got, err := setTOML([]byte(tc.in), map[bool]string{true: "cli.auto_update", false: "models.default"}[name == "a bool" || name == "unset, none"], tc.val, tc.unset)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if string(got) != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
+		}
+	}
+}

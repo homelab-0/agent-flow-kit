@@ -40,6 +40,48 @@ mode_flags = ["--permission-mode"]
 reads = [["AGENTS.md", "Agents.md", "AGENT.md", "CLAUDE.md", "Claude.md", "CLAUDE.local.md"]]
 checked = "docs 2026-11-28"
 
+[skills]
+# Grok reads $GROK_HOME/skills/<name>/SKILL.md (default ~/.grok/skills),
+# and a repository's .agents/skills itself (08-skills in the user guide
+# Grok ships). A skill of the same name there wins over Grok's copy of
+# ~/.claude/skills, which it also reads.
+dir = "$GROK_HOME/skills|~/.grok/skills"
+project_dir = ".agents/skills"
+format = "skill-md"
+
+# Grok's own files outside a repository, from the user guide Grok ships
+# in ~/.grok/docs/user-guide (12-project-rules, 16-subagents,
+# 26-config-reference). Grok has no single global instruction file: it
+# loads every *.md in $GROK_HOME/rules in every project, so AFK's one
+# global file for Grok is rules/AGENTS.md there. Settings are dotted keys
+# of config.toml; AFK writes one as a dotted key at the top of the file,
+# and refuses when the file already has that table, rather than move it.
+[files]
+instructions = "$GROK_HOME/rules/AGENTS.md|~/.grok/rules/AGENTS.md"
+agents = "$GROK_HOME/agents|~/.grok/agents"
+project_agents = ".grok/agents"
+settings = "$GROK_HOME/config.toml|~/.grok/config.toml"
+settings_format = "toml"
+checked = "docs 2026-12-02 (grok 1.0.97's user guide)"
+
+[[files.setting]]
+name = "model"
+key = "models.default"
+kind = "string"
+note = "the model new sessions start on"
+
+[[files.setting]]
+name = "effort"
+key = "models.default_reasoning_effort"
+kind = "string"
+note = "the reasoning effort of the default model, when it takes one"
+
+[[files.setting]]
+name = "auto-update"
+key = "cli.auto_update"
+kind = "bool"
+note = "whether Grok checks for updates when it starts"
+
 # How xAI says to install it (docs.x.ai/build/overview). It names no
 # other way.
 [[install]]
