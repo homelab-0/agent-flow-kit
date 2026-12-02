@@ -191,3 +191,46 @@ func TestAThresholdTooLowStaysQuietLater(t *testing.T) {
 		t.Errorf("rolled again on turn %d", fresh.turns)
 	}
 }
+
+// Review cases: a full session under ask waits for /rollover; a stopped
+// turn never rolls over; an effort past high isn't pinned; a gateway
+// conversation isn't rolled over yet; the overflow test reads the CLI's
+// error, never its answer.
+func TestRolloverGuards(t *testing.T) {
+	h, stubs, home := hereWith(t, "[session]\nrollover = \"ask\"\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 45000, false), 0 }
+	conv := h.began(t, "claude")
+	h.overflow, h.answered = true, false
+	if pend, notice, r, _, back, rolled, _ := h.afterTurnNow(t, conv, "add tests"); rolled || pend != nil || r != nil || back != "add tests" || !strings.Contains(notice, "session is full: /rollover") {
+		t.Errorf("ask on a full session: %v %q %q", rolled, back, notice)
+	}
+
+	setConfig(t, home, "[session]\nrollover_at = 3\nrollover_summary = false\n")
+	h.overflow, h.answered = false, false
+	if _, _, _, _, _, rolled, _ := h.afterTurnNow(t, conv, ""); rolled {
+		t.Error("rolled over after a turn that didn't answer")
+	}
+	h.answered = true
+	conv.route.Effort = "max"
+	pend, _, _, _, _, rolled, _ := h.afterTurnNow(t, conv, "")
+	if !rolled || pend.Effort != "" {
+		t.Errorf("effort max went with the note: %+v", pend)
+	}
+
+	gw := *conv
+	gw.route.LaunchClass, gw.route.GatewayURL = "claude-gateway", "http://gw:4000"
+	if pend, notice, _, _, _, rolled, _ := h.afterTurnNow(t, &gw, ""); rolled || pend != nil || !strings.Contains(notice, "gateway or local") {
+		t.Errorf("gateway: %v %q", rolled, notice)
+	}
+
+	// An answer that talks about a context limit, from a CLI that then
+	// exits 1, is no overflow.
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"system","subtype":"init","session_id":"` + stubClaudeSession + `"}` + "\n" +
+			`{"type":"result","is_error":false,"result":"Raise the context limit reached by the parser.","session_id":"` + stubClaudeSession + `"}` + "\n", 1
+	}
+	h.send(t, "go on", engine.RouteFlags{}, conv)
+	if h.overflow {
+		t.Error("an answer was read as an overflow")
+	}
+}

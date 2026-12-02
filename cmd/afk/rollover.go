@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/hooks"
+	"github.com/homelab-0/agent-flow-kit/internal/progstat"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -49,7 +50,9 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 	}
 	sum := ""
 	if summary {
+		h.status.Report(progstat.Working, "asking "+cli+" for a summary")
 		sum = h.summary(dec, conv, rolloverPrompt)
+		h.status.Report(progstat.Done, "note written")
 	}
 	text, path, err := h.writeNote(conv, cli, sum)
 	if err != nil {
@@ -70,7 +73,13 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 		From: &hooks.Route{CLI: cli, Model: conv.route.Model},
 		Text: "the conversation rolls over to a fresh " + cli + " session"})
 	link := max(conv.link, 1) + 1
-	ho := &tui.Handoff{To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: conv.route.Effort, Link: link, FromRun: conv.last}
+	// Only the efforts a task can be pinned to go with it; past high the
+	// router picks again.
+	effort := conv.route.Effort
+	if effort != "low" && effort != "medium" && effort != "high" {
+		effort = ""
+	}
+	ho := &tui.Handoff{To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last}
 	return ho, "the next task starts a fresh " + cli + " session after the note: edit " + path + " first if you like, or /new to drop it"
 }
 
@@ -100,6 +109,17 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 	if conv == nil || pend != nil || s.Rollover == "off" {
 		return nil, "", nil, next, back, false
 	}
+	if conv.route.IsGateway() || conv.route.IsLocal() {
+		// A fresh session must start on the same gateway or engine, and
+		// a pinned model may be served elsewhere too: not yet.
+		if h.overflow || rolloverDue(s, conv) != "" {
+			return nil, "AFK can't roll a gateway or local conversation over to a fresh session yet: /new starts one", nil, next, back, false
+		}
+		return nil, "", nil, next, back, false
+	}
+	if h.overflow && draft != "" && s.Rollover == "ask" {
+		return nil, conv.route.Harness + "'s session is full: /rollover carries the conversation on in a fresh session, then send the task again", nil, next, back, false
+	}
 	if h.overflow && draft != "" {
 		ho, note := h.rollover(dec, conv, conv.route.Harness+"'s session is full", false, false)
 		if ho == nil {
@@ -118,7 +138,9 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 		return nil, "", r, next, back, true
 	}
 	why := rolloverDue(s, conv)
-	if why == "" {
+	if why == "" || !h.answered {
+		// A turn you stopped, or one that failed, is no time to ask the
+		// session for more.
 		return nil, "", nil, next, back, false
 	}
 	if conv.link > 1 && rolloverDue(s, &conversation{route: conv.route, ctx: conv.start}) != "" {

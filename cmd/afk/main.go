@@ -520,8 +520,9 @@ type here struct {
 	// status tells the terminal what AFK is doing (nil: nothing).
 	status *progstat.Reporter
 	// overflow is set when the last turn was a follow-up its CLI refused
-	// because the session's context window is full.
-	overflow bool
+	// because the session's context window is full; answered when it
+	// ran to an answer (not stopped, not failed).
+	overflow, answered bool
 }
 
 // once prints a note the first time it is asked to under key.
@@ -596,19 +597,28 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			}
 			flags.Harness, flags.Model = h.handoff.To, ""
 		}
-		if h.handoff.Rollover {
+		if ho := h.handoff; ho.Rollover {
 			// A fresh session of the same CLI goes on with the model and
-			// effort the conversation had.
-			flags.Harness, flags.Model = h.handoff.To, h.handoff.Model
-			if h.handoff.Effort != "" {
-				flags.Effort = h.handoff.Effort
+			// effort the conversation had, unless you pinned another
+			// model since. AFK chose them, not you: a CLI that would bill
+			// an API key is not started for them while
+			// route.allow_metered is off.
+			flags.Harness = ho.To
+			if flags.Model == "" || flags.Model == ho.PinModel {
+				flags.Model = ho.Model
+			} else {
+				lipgloss.Println(theme.NoteText("the fresh session runs " + flags.Model + ", as pinned, not " + ho.Model))
 			}
+			if ho.Effort != "" {
+				flags.Effort = ho.Effort
+			}
+			flags.NotYourPin = true
 		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
 	}
 	ho := h.handoff
-	h.overflow = false
+	h.overflow, h.answered = false, false
 	var res oneshot.Result
 	var runErr error
 	// The terminal hears the turn's end once its transcript is printed:
@@ -687,6 +697,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
+	h.answered = res.OK && !stopped
 	switch {
 	case stopped:
 		endState, endMsg = progstat.Idle, ""
@@ -838,7 +849,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		if res.Continued || (follow != nil && next == conv) {
 			// A follow-up that failed, or that no CLI was run for.
-			h.overflow = res.Continued && failsig.Overflow(res.Error)
+			h.overflow = res.Continued && failsig.Overflow(res.ErrorText)
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
 			if offer := h.switchOffer(dec.Flags.Repo, follow, res.Error); offer != "" {
 				lipgloss.Println(theme.NoteText(offer))
