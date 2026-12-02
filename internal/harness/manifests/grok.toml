@@ -53,9 +53,10 @@ format = "skill-md"
 # in ~/.grok/docs/user-guide (12-project-rules, 16-subagents,
 # 26-config-reference). Grok has no single global instruction file: it
 # loads every *.md in $GROK_HOME/rules in every project, so AFK's one
-# global file for Grok is rules/AGENTS.md there. Settings are dotted keys
-# of config.toml; AFK writes one as a dotted key at the top of the file,
-# and refuses when the file already has that table, rather than move it.
+# global file for Grok is rules/AGENTS.md there. Settings are keys of
+# tables in config.toml ([models], [cli]): AFK changes one inside its
+# table, adds the table at the end when there is none, and writes a
+# dotted key at the top where the table is already made of those.
 [files]
 instructions = "$GROK_HOME/rules/AGENTS.md|~/.grok/rules/AGENTS.md"
 agents = "$GROK_HOME/agents|~/.grok/agents"

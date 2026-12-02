@@ -618,7 +618,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
-		KeepModel:  lim.KeepModel,
+		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
@@ -918,7 +918,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// with that route's config and key. On the CLI's own sign-in it
 		// would only be refused as a model the plan doesn't have.
 		keep := func(m, _ string) bool { return m == pinM }
-		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep})
+		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep, Pinned: true})
 		if err == nil && ok && r.Model == pinM && (strings.HasSuffix(r.LaunchClass, "-gateway") || r.LaunchClass == router.LocalLaunch) {
 			if f.Effort != "" {
 				r.Effort = f.Effort

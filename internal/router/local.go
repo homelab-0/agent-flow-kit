@@ -445,10 +445,10 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 
 // gatewayCandidates are the models the gateway lists that no catalog
 // candidate covers, so a model the gateway serves can be pinned (--model,
-// /model) and is shown on the route card. They take the catalog's scores
-// when it knows the model by its open-weights name, and otherwise a flat
-// estimate, below every plan model, as a local model does; an embedding
-// model is left out.
+// /model, a served call naming it). AFK can't tell what such a model is
+// (a chat model, speech, images) or what it costs upstream, so routing
+// never picks one: they are pin-only, left out of every list of choices.
+// An embedding model is left out altogether.
 func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 	gw := probe.gateway()
 	if !gw.Online || len(gw.Models) == 0 {
@@ -488,7 +488,7 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 		out = append(out, Candidate{
 			ID: "gateway-" + m, Harness: "claude", LaunchClass: "claude-gateway", EntitlementPool: "litellm-local",
 			CostClass: "free", IsFree: &free, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
-			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true,
+			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true, pinOnly: true,
 		})
 	}
 	return out
@@ -516,7 +516,7 @@ func (r *Router) AllCandidates(allowMetered bool) []Candidate {
 	if probe == nil {
 		probe = &Probe{}
 	}
-	return withReported(append(append(r.candidates(allowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe)
+	return withReported(append(r.candidates(allowMetered), r.localCandidates(probe)...), probe)
 }
 
 // EngineURL is the local engine a local candidate runs on.

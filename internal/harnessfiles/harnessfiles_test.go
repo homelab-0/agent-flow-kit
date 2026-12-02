@@ -564,6 +564,7 @@ func TestSetTOMLTable(t *testing.T) {
 		"unset, empties": {"[privacy]\nok = true\n\n[models]\ndefault = \"a\"\n\n[cli]\nx = 1\n", "[privacy]\nok = true\n\n[cli]\nx = 1\n", nil, true},
 		"unset, last":    {"[privacy]\nok = true\n\n[models]\ndefault = \"a\"\n", "[privacy]\nok = true\n", nil, true},
 		"dotted at top":  {"models.default = \"a\"\n\n[cli]\nx = 1\n", "models.default = \"b\"\n\n[cli]\nx = 1\n", "b", false},
+		"dotted sibling": {"models.hidden_models = []\n\n[cli]\nx = 1\n", "models.hidden_models = []\nmodels.default = \"b\"\n\n[cli]\nx = 1\n", "b", false},
 		"a sub-table":    {"[models.grok]\ndefault = \"x\"\n", "[models.grok]\ndefault = \"x\"\n\n[models]\ndefault = \"b\"\n", "b", false},
 		"a bool":         {"[cli]\nauto_update = true\n", "[cli]\nauto_update = false\n", false, false},
 	} {

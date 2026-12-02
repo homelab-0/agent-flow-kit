@@ -88,6 +88,10 @@ type Candidate struct {
 	// unrated marks a model its CLI reported that the catalog has no
 	// benchmark for.
 	unrated bool
+	// pinOnly is a gateway model the catalog doesn't know: run only when
+	// named (--model, /model, a served call), never picked by routing,
+	// since AFK can't tell what it is or what it costs upstream.
+	pinOnly bool
 }
 
 // PoolMeta is what the catalog says about a subscription pool.

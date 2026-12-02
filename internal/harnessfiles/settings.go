@@ -906,7 +906,9 @@ func setTOMLTable(b []byte, table, sub string, val any, unset bool) ([]byte, err
 	}
 	if head < 0 {
 		// A dotted key at the top of the file, or a new table at the end.
-		reDotted := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(table) + `\.` + regexp.QuoteMeta(sub) + `\s*=`)
+		// A table already made of dotted keys there (models.default = ...)
+		// gets this one the same way: a [table] header would redefine it.
+		reDotted := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(table) + `\s*\.`)
 		for i := 0; i < topEnd(ls); i++ {
 			if reDotted.MatchString(ls[i]) {
 				return setTOMLTop(b, table+"."+sub, val, unset)

@@ -146,7 +146,7 @@ func TestSkillsRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(d.env.Central, "gone")); err == nil {
 		t.Fatal("the central skill is still there")
 	}
-	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(d.env.State), "backups", "skills", "*", "central", "gone", "SKILL.md"))
+	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(d.env.State), "backups", "skills-removed", "*", "gone", "SKILL.md"))
 	if len(backups) != 1 {
 		t.Errorf("no backup of it: %v", backups)
 	}
