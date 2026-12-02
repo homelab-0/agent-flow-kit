@@ -16,6 +16,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -31,6 +32,9 @@ func panelCore(t *testing.T) *core.Core {
 			delete(pendingPacks.plans, n)
 		}
 	})
+	// Keys pasted on the Config tab go to a store in memory, never the
+	// keychain of the machine running the tests.
+	t.Cleanup(secrets.UseForTest(&secrets.Memory{}))
 	home := t.TempDir()
 	bin := filepath.Join(home, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -346,12 +350,12 @@ func TestGatewayAddWithKey(t *testing.T) {
 	}
 	// Without a key: saved, and the key row is next.
 	msg, next, err := s.ConfigSetNext(ctx, gatewayNew, "https://plain.example")
-	if err != nil || next != "gateway.plain.key" || !strings.Contains(msg, "env:PLAIN_KEY") {
+	if err != nil || next != "gateway.plain.key" || !strings.Contains(msg, "paste its key") {
 		t.Errorf("no key: %q %q %v", msg, next, err)
 	}
 	// A key itself: refused without repeating it, and nothing written.
 	before, _ := os.ReadFile(path)
-	for _, bad := range []string{"https://new.example sk-live-0123456789", "https://new.example env:", "op://vault/item", "https://u:pw@new.example env:GW_KEY", "ftp://u:pw@new.example", "sk-live-nothing-else", "sk-0123abcd https://new.example", "a1b2c3d4e5f6a7b8c9d0e1 https://new.example"} {
+	for _, bad := range []string{"https://new.example sk-live 0123456789", "https://new.example env:", "op://vault/item", "https://u:pw@new.example env:GW_KEY", "ftp://u:pw@new.example", "sk-live-nothing-else", "sk-0123abcd https://new.example", "a1b2c3d4e5f6a7b8c9d0e1 https://new.example"} {
 		_, _, err := s.ConfigSetNext(ctx, gatewayNew, bad)
 		if err == nil || strings.Contains(err.Error(), "sk-") || strings.Contains(err.Error(), "a1b2") {
 			t.Errorf("%q: %v", bad, err)
@@ -362,6 +366,21 @@ func TestGatewayAddWithKey(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Error("a refused add reached the file")
+	}
+	// A key itself after the address goes to AFK's secret store; the
+	// gateway gets its reference, and the message never repeats it.
+	msg, next, err = s.ConfigSetNext(ctx, gatewayNew, "https://new.example sk-live-0123456789")
+	if err != nil || next != "" || strings.Contains(msg, "sk-live") || !strings.Contains(msg, "afk:gateway.new") {
+		t.Errorf("a pasted key: %q %q %v", msg, next, err)
+	}
+	if g := load()["new"]; g.Key != "afk:gateway.new" {
+		t.Errorf("saved key reference: %q", g.Key)
+	}
+	if v, err := secrets.Default().Get(ctx, "gateway.new"); err != nil || v != "sk-live-0123456789" {
+		t.Errorf("stored: %q %v", v, err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "sk-live") {
+		t.Error("the key reached config.toml")
 	}
 	// The rows show what was saved after a reload.
 	v, err := s.Config(ctx)
@@ -374,6 +393,24 @@ func TestGatewayAddWithKey(t *testing.T) {
 	}
 	if rows["gateway.work.key"] != "op://Private/gateway/credential" || rows["gateway.litellm.url"] != "litellm.example.org" {
 		t.Errorf("rows: %v", rows)
+	}
+	// A key already stored under the name (afk secret set gateway.kept)
+	// isn't replaced or deleted by an add of that name.
+	_ = secrets.Default().Set(ctx, "gateway.kept", "earlier-value")
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "kept https://kept.example sk-live-0123456789"); err == nil || !errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("name clash: %v", err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.kept"); v != "earlier-value" {
+		t.Errorf("an add replaced a stored key: %q", v)
+	}
+	// A keychain that can't be read refuses the add; it is never taken
+	// as "nothing stored".
+	defer secrets.UseForTest(&secrets.Memory{Err: errors.New("bus gone")})()
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "broken https://broken.example sk-live-0123456789"); err == nil || strings.Contains(err.Error(), "sk-live") {
+		t.Errorf("lookup failure: %v", err)
+	}
+	if _, ok := load()["broken"]; ok {
+		t.Error("a gateway was saved after its key couldn't be stored")
 	}
 }
 
@@ -404,7 +441,7 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 		}
 	}
 	msg, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000")
-	if err != nil || !strings.Contains(msg, "where its key is") || !strings.Contains(msg, "env:WORK_KEY") {
+	if err != nil || !strings.Contains(msg, "paste its key") {
 		t.Fatalf("%q %v", msg, err)
 	}
 	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://other.example"); err == nil {
@@ -415,12 +452,23 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 		t.Errorf("rows after adding: %v", r)
 	}
 	path := config.PathsFor(c.Home, c.Getenv).Config
-	before, _ := os.ReadFile(path)
-	if _, err := s.ConfigSet(ctx, "gateway.work.key", "sk-live-123456"); err == nil {
-		t.Error("a key itself was saved")
+	// A key pasted into the key row is stored, and the row holds only its
+	// reference.
+	msg, err = s.ConfigSet(ctx, "gateway.work.key", "sk-live-123456")
+	if err != nil || strings.Contains(msg, "sk-live") || !strings.Contains(msg, "afk:gateway.work") {
+		t.Fatalf("a pasted key: %q %v", msg, err)
 	}
-	if after, _ := os.ReadFile(path); string(after) != string(before) {
-		t.Error("the refused key reached the file")
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "sk-live") {
+		t.Error("the key reached config.toml")
+	}
+	if r := rows(); r["gateway.work.key"] != "afk:gateway.work" {
+		t.Errorf("key row: %q", r["gateway.work.key"])
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.work"); v != "sk-live-123456" {
+		t.Errorf("stored %q", v)
+	}
+	if v, _ := s.Config(ctx); !v.Edit["gateway.work.key"].Secret || v.Edit["gateway.work.key"].Value != "" {
+		t.Error("the key row isn't a masked row that starts empty")
 	}
 	for k, val := range map[string]string{"gateway.work.key": "env:WORK_KEY", "gateway.work.engine": "vllm", "gateway.work.default": "on"} {
 		if _, err := s.ConfigSet(ctx, k, val); err != nil {
@@ -437,11 +485,83 @@ func TestGatewayFromTheConfigTab(t *testing.T) {
 	if _, err := s.ConfigRemove(ctx, "route"); err == nil {
 		t.Error("a section that isn't a gateway was removed")
 	}
-	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "removed") {
+	// A paste with spaces in it isn't one key: refused, nothing stored.
+	if _, err := s.ConfigSet(ctx, "gateway.work.key", "OPENAI_API_KEY= sk-live-777"); err == nil || !errors.Is(err, tui.ErrClearInput) || strings.Contains(err.Error(), "sk-live") {
+		t.Errorf("a paste with spaces: %v", err)
+	}
+	// A taken name with a key on the add row: refused without the line
+	// coming back to the screen.
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "work https://gw2.example sk-live-888"); err == nil || !errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("taken name: %v", err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.work"); v != "sk-live-123456" {
+		t.Errorf("a refused add changed the stored key: %q", v)
+	}
+	// Removing a gateway whose key another setting still uses keeps it.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "other https://other.example"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.SetKey(config.PathsFor(c.Home, c.Getenv), "gateway.other.key", "afk:gateway.work", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, "gateway.work.key", "afk:gateway.work"); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "still uses it") {
+		t.Errorf("shared key: %q %v", msg, err)
+	}
+	if v, _ := secrets.Default().Get(ctx, "gateway.work"); v != "sk-live-123456" {
+		t.Errorf("a key still in use was deleted: %q", v)
+	}
+	if _, err := s.ConfigRemove(ctx, "gateway.other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000"); err != nil {
+		t.Fatal(err)
+	}
+	// Removing a gateway whose key AFK stored deletes the key too.
+	if _, err := s.ConfigSet(ctx, "gateway.work.key", "sk-live-654321"); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "removed") || !strings.Contains(msg, "secret store") {
 		t.Fatalf("%q %v", msg, err)
+	}
+	if _, err := secrets.Default().Get(ctx, "gateway.work"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("the stored key outlived its gateway: %v", err)
 	}
 	if r := rows(); r["gateway.work.url"] != "" || r["gateway"] != "none" {
 		t.Errorf("rows after removing: %v", r)
+	}
+	// A key stored under the gateway's name that the index never listed,
+	// and whose row was since changed to another reference, still goes.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000 env:WORK_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	_ = secrets.Default().Set(ctx, "gateway.work", "unlisted-value")
+	if msg, err := s.ConfigRemove(ctx, "gateway.work"); err != nil || !strings.Contains(msg, "secret store") {
+		t.Errorf("unlisted key: %q %v", msg, err)
+	}
+	if _, err := secrets.Default().Get(ctx, "gateway.work"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("an unlisted key outlived its gateway: %v", err)
+	}
+	// A keychain that can't be reached is reported with the retry, even
+	// when the row pointed elsewhere.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "work https://gw.example:4000 env:WORK_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	restore := secrets.UseForTest(&secrets.Memory{Err: errors.New("bus gone")})
+	msg, err = s.ConfigRemove(ctx, "gateway.work")
+	restore()
+	if err != nil || !strings.Contains(msg, "afk secret rm gateway.work") {
+		t.Errorf("unreachable keychain: %q %v", msg, err)
+	}
+	// A taken name with only an address and a reference comes back to
+	// fix.
+	if _, err := s.ConfigSet(ctx, gatewayNew, "kept https://kept.example env:K"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ConfigSetNext(ctx, gatewayNew, "kept https://kept2.example env:K"); err == nil || errors.Is(err, tui.ErrClearInput) {
+		t.Errorf("taken name, no key: %v", err)
 	}
 }
 

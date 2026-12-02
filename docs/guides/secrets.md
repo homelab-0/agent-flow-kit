@@ -1,0 +1,69 @@
+# Keys and secrets
+
+AFK needs a few secrets of its own: the key for a model gateway such as LiteLLM, and later a telemetry key. You don't have to put any of them in a `.env` file or your shell profile. Paste a key into AFK and it goes into your operating system's keychain. `config.toml` keeps only a reference to it, `afk:<name>`, and AFK reads the value at the moment it needs it.
+
+## Where the key goes
+
+AFK's secret store is the keychain your system already has:
+
+| System | Where AFK keeps keys |
+|---|---|
+| Linux, BSD | your keyring, through the Secret Service on D-Bus: GNOME Keyring, KWallet or KeePassXC |
+| macOS | the login Keychain (through `/usr/bin/security`; the value goes on its input, never its command line) |
+| Windows | the Credential Manager |
+
+Each key is an item under the service `afk`, with the secret's name as its account (`gateway.ai-api`), so you can see and delete AFK's keys in your keyring app too. AFK never falls back to a plain file. On a machine with no D-Bus session, such as a server you reach over SSH, storing a key fails at once and says why. A locked keyring with no screen to ask for its password on (an SSH login to a desktop machine) is given 10 seconds before AFK gives up; with a screen, AFK waits up to a minute for you to unlock it. If you answer the prompt after AFK stopped waiting, the change is still made, and `afk secret ls` shows it; nothing else changes AFK's keys until that prompt is answered. In either case, give the key as an `op://` or `cmd:` reference there for now. An encrypted vault for headless machines is [planned](../roadmap.md).
+
+Beside the keychain, AFK keeps an index of the names it stored, `secrets.json` (mode 600) in AFK's state folder (`$AFK_STATE_DIR`, else `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`), so `afk secret` can list them. It holds names and dates only, never a value.
+
+## Adding a gateway key
+
+On the Config tab (`afk status`, then `7`):
+
+1. **Add a gateway** takes the address, with a name first if you like: `ai-api https://ai-api.example.org`.
+2. The gateway's key row opens next. Paste the key and press enter. The row shows dots while you type, AFK stores the key in your keychain, and the row changes to `afk:gateway.ai-api`.
+
+The key never reaches `config.toml`, the screen or a message. Pasting a new key into the row replaces the stored one. Removing the gateway (`x` twice) deletes the key AFK stored for it too, unless another setting still points at it.
+
+If the key already lives in a secret manager, type where it is instead: `op://Private/litellm/credential`, `keychain:my-item` or `cmd:pass show litellm`. The row shows a reference as you type it. A key pasted after the address on the **Add a gateway** row is drawn as dots and stored the same way.
+
+From the command line:
+
+```sh
+afk secret set gateway.ai-api --for gateway.ai-api.key
+```
+
+AFK asks for the value without showing it, or reads it from stdin when you pipe it in (`op read op://... | afk secret set gateway.ai-api`). There is no option that takes the value, so AFK never puts it in your shell history or the process list. A value you type into the shell yourself (`echo sk-... | afk secret set ...`) is still recorded by the shell, so paste at the prompt or pipe from a tool that reads the key, as `op read` does. `--for` points the setting at the stored key; without it, set the reference yourself with `afk config set gateway.ai-api.key afk:gateway.ai-api`. `afk config set` refuses a key itself and tells you this command instead.
+
+## Managing stored keys
+
+| Command | What it does |
+|---|---|
+| `afk secret` or `afk secret ls` | the names AFK stored, where, when they changed and which settings use them; `--json` for scripts. Never a value |
+| `afk secret set <name>` | stores a value, replacing one already there |
+| `afk secret rotate <name>` | replaces a value AFK already has (refused when it has none) |
+| `afk secret rm <name>` | deletes it, and names any setting that still points at it |
+| `afk secret test <name or reference>` | reads it the way AFK will and says whether that worked, without printing it. Takes any reference: `afk:...`, `op://...`, `env:...` |
+
+Names are lower-case words joined by dots, after what uses them: `gateway.<name>`, `telemetry.<name>`.
+
+## Every kind of reference
+
+A gateway's key, a telemetry key and the assist model's gateway key take any of these, and so does a launch plan's `env_ref`, except `env:` (a launch plan copies a variable with `env_from` instead). A benchmark source's key and an MCP server's token still take only `env:NAME`; any reference for those is [planned](../roadmap.md). See [configuration](../reference/configuration.md#secrets) for the details of each.
+
+| Reference | Where the value is |
+|---|---|
+| `afk:NAME` | AFK's own store, in your keychain |
+| `op://vault/item/field` | 1Password, through `op read` |
+| `keychain:NAME` | a keychain item you made yourself (`security` on macOS, `secret-tool` on Linux) |
+| `cmd:program args` | what a command prints, such as `pass` or `sops` |
+| `env:NAME` | an environment variable, for CI and containers that inject secrets that way |
+| `file:/path` | a file only you can read, such as a mounted Kubernetes or Docker secret |
+
+## What this protects against
+
+Keys stay out of dotfiles, `.env` files a repository might commit, backups and synced folders, screenshots of your config, the process list and AFK's own logs. The CLIs AFK starts don't get AFK's keys in their environment, except the one key a gateway launch needs.
+
+It doesn't protect against a program running as you while your keyring is unlocked: anything that can run as you can ask the keyring as you. No local store can stop that. An agent CLI in yolo mode runs as you too, so treat what it can reach accordingly.
+
+AFK's own API keys for [`afk serve`](serve.md) are a different thing: AFK keeps only a hash of each and never needs the key back.

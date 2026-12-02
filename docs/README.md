@@ -29,6 +29,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left, and a CLI that runs on an API key in place of its plan
 - [Local models](guides/local-models.md): Ollama, LM Studio, llama.cpp, vLLM, SGLang, KoboldCpp, Docker Model Runner and other engines on this machine, found and routed to
 - [Model gateways](guides/gateways.md): routing to a LiteLLM-style gateway without exposing a plan login
+- [Keys and secrets](guides/secrets.md): a key you paste goes to your OS keychain and config holds only `afk:<name>`; `afk secret` lists, rotates, tests and removes them
 - [Permission modes](guides/permissions.md): read-only, ask, edits, auto and yolo, per CLI, and `afk trust`
 - [One-shot answers (`-p`)](guides/print-mode.md): headless runs with failover
 - [Worktrees](guides/worktrees.md): runs nobody is watching edit a worktree of their own, and `afk runs apply` or `discard` decides what reaches your checkout

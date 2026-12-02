@@ -100,11 +100,11 @@ Each installed [pack](packs.md) has a row with what it brings, the branch or tag
 
 Each `[gateway.<name>]` in `config.toml` has its rows here, and the `gateway (add)` row makes a new one:
 
-1. On `gateway (add)` press `↵` and type or paste the address, then where its key is: `https://gw.example:4000 env:GW_KEY`. A name first is optional (`work https://gw.example:4000 env:GW_KEY`); without one the gateway is named after its host. The address and the key are saved together.
-2. Without a key, the gateway is saved and `gateway.<name>.key` opens next: type where its key is (`env:NAME`, `file:/path`, `op://vault/item`, `keychain:NAME` or `cmd:...`), or press esc if the gateway needs none. AFK stores the reference, never the key, and refuses anything that isn't a reference without writing it.
+1. On `gateway (add)` press `↵` and type or paste the address: `https://gw.example:4000`. A name first is optional (`work https://gw.example:4000`); without one the gateway is named after its host.
+2. The gateway is saved and `gateway.<name>.key` opens next. Paste the key: the input shows dots, AFK stores the key in your OS keychain, and the row becomes `afk:gateway.<name>` ([keys and secrets](secrets.md)). Or type where the key already is (`op://vault/item/field`, `keychain:NAME`, `cmd:...`, `env:NAME`), which shows as typed; press esc if the gateway needs none. The key is never written to `config.toml` or shown again, and a key the keychain refused leaves the input empty. A key or reference typed after the address on the add row is saved the same way, and the add row draws a key after the address as dots too. AFK refuses a key on the add row when it already has one stored under that gateway's name. Removing a gateway keeps its stored key when another setting still points at it.
 3. `gateway.work.default` picks the gateway AFK routes to when there are several. `kind`, `engine` and `host` are labels for the route card.
 
-`x` on any of a gateway's rows removes that gateway from the file (press it twice). The `gateway` row above them is the one in effect, which can also come from `AFK_LITELLM_BASE_URL`.
+`x` on any of a gateway's rows removes that gateway from the file (press it twice), and deletes the key AFK stored for it. The `gateway` row above them is the one in effect, which can also come from `AFK_LITELLM_BASE_URL`.
 
 `local.engines` switches between `auto` (AFK looks at the usual ports on this machine) and `off`. The two `harness.<name>.vendor_usage` rows are switches too: turning one on shows what it does and what it risks, and takes one more `↵` (see [the vendor usage lookup](pools.md#the-vendor-usage-lookup)).
 

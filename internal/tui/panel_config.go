@@ -1,8 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 )
 
 // The Config tab reads like a settings screen: settings in named groups,
@@ -114,7 +119,7 @@ func cfgInfo(key string) cfgMeta {
 		if len(parts) == 2 {
 			descs := map[string]string{
 				"url":     "The gateway's base address, such as https://gw.example:4000. A password in it is never shown.",
-				"key":     "Where its key is, never the key itself: env:NAME, file:/path, op://vault/item, keychain:NAME or cmd:...",
+				"key":     "The gateway's key. Paste it and AFK keeps it in your OS keychain; config.toml then holds only afk:gateway.<name>. Or type where it already lives: op://vault/item/field, keychain:NAME, cmd:..., env:NAME.",
 				"default": "Use this gateway when there is more than one.",
 				"kind":    "What it is, for the route card: litellm, openrouter, agentgateway, ...",
 				"engine":  "What serves its models, for the route card: vllm, ollama, ...",
@@ -174,7 +179,14 @@ func (p *Panel) configList(w int) []line {
 		sel := i == p.sel[TabConfig]
 		val := p.cfgValue(kv[0], kv[1], e, editable, sel)
 		if kv[0] == p.cfgKey {
-			val = line{sg(t.Plain, p.cfgText), sg(t.Accent, "▏")}
+			shown := p.cfgText
+			switch {
+			case e.Secret:
+				shown = maskSecret(shown)
+			case e.MaskAfterAddress:
+				shown = maskAfterAddress(shown)
+			}
+			val = line{sg(t.Plain, shown), sg(t.Accent, "▏")}
 		}
 		st := t.Plain
 		if !editable {
@@ -234,4 +246,65 @@ func sortConfig(v *ConfigView) {
 	sort.SliceStable(v.Rows, func(i, j int) bool {
 		return rank[cfgInfo(v.Rows[i][0]).group] < rank[cfgInfo(v.Rows[j][0]).group]
 	})
+}
+
+// maskSecret is what a key field shows of what was typed: dots, one a
+// character up to 24 and then a count, until it reads as a reference.
+func maskSecret(s string) string {
+	if s == "" || config.HasRefPrefix(s) {
+		return s
+	}
+	n := utf8.RuneCountInString(s)
+	if n <= 24 {
+		return strings.Repeat("•", n)
+	}
+	return strings.Repeat("•", 24) + fmt.Sprintf(" (%d characters)", n)
+}
+
+// maskAfterAddress shows a line up to and including its address (the first
+// word with :// in it, other than op://) and dots for each word after it
+// that doesn't read as a reference. Words are split on any white space, as
+// the add row reads them. Only cmd: and file: references take spaces, so
+// only when one of those comes right after the address is the rest of the
+// line left as typed.
+func maskAfterAddress(s string) string {
+	var toks []string // words and the white space between them, in turn
+	start, inWord := 0, false
+	for i, r := range s {
+		if unicode.IsSpace(r) == inWord {
+			if i > start {
+				toks = append(toks, s[start:i])
+			}
+			start, inWord = i, !inWord
+		}
+	}
+	if start < len(s) {
+		toks = append(toks, s[start:])
+	}
+	isWord := func(t string) bool { r, _ := utf8.DecodeRuneInString(t); return !unicode.IsSpace(r) }
+	at := -1
+	for i, t := range toks {
+		if isWord(t) && strings.Contains(t, "://") && !strings.HasPrefix(t, "op://") {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		return s
+	}
+	first := true
+	for i := at + 1; i < len(toks); i++ {
+		t := toks[i]
+		if !isWord(t) {
+			continue
+		}
+		if first && (strings.HasPrefix(t, "cmd:") || strings.HasPrefix(t, "file:")) {
+			break
+		}
+		first = false
+		if !config.HasRefPrefix(t) {
+			toks[i] = maskSecret(t)
+		}
+	}
+	return strings.Join(toks, "")
 }

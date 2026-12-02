@@ -30,7 +30,7 @@ Only your own `config.toml` sets `[assist]`; a project's `.afk/config.json` can'
 | Source | Money | Where your text goes |
 |---|---|---|
 | `local` | none beyond your hardware | an engine on this machine (Ollama, LM Studio, llama.cpp, vLLM and the rest AFK finds, see [local models](local-models.md)); the first one that lists the model answers |
-| `gateway:<name>` | whatever the gateway's upstream charges | the [gateway](gateways.md) and whatever it sends your text on to. AFK speaks the OpenAI chat format to it (`/v1/chat/completions`), sending the key that the gateway's `key =` points at: `env:`, `file:`, `cmd:`, `op://` or `keychain:` (see [secrets](../reference/configuration.md#secrets)) |
+| `gateway:<name>` | whatever the gateway's upstream charges | the [gateway](gateways.md) and whatever it sends your text on to. AFK speaks the OpenAI chat format to it (`/v1/chat/completions`), sending the key that the gateway's `key =` points at: `afk:`, `env:`, `file:`, `cmd:`, `op://` or `keychain:` (see [secrets](../reference/configuration.md#secrets)) |
 | `plan:<cli>` | none extra; it draws on that plan | the CLI on its own sign-in, as an ordinary AFK run |
 
 `afk assist` (or `afk assist status`) shows each slot, its model and where its text goes. For a `local` slot it asks the engines on this machine, so it says when none lists the model (not pulled, or the engine isn't running) before a job finds out. For a `gateway:` slot it says whether the gateway is free or metered (from its `cost =`), and it says when an `env:` or `file:` key can't be read. It never runs a `cmd:` or asks 1Password or the keychain, since those can prompt. `--json` prints [`afk-assist/1`](../reference/json.md#assist-afk-assist1).

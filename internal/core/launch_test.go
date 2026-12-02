@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 )
 
 type planCase struct {
@@ -520,5 +521,50 @@ func TestGatewayKeyFromAReference(t *testing.T) {
 	}
 	if _, err := launch.ResolveRefs(context.Background(), env, p.EnvRef, c.Home); err == nil || !strings.Contains(err.Error(), "chmod 600") {
 		t.Fatalf("readable key file: %v", err)
+	}
+}
+
+// A key in AFK's own store reaches the run and the gateway probe the same
+// way, and the plan holds only its reference.
+func TestGatewayKeyFromAFKStore(t *testing.T) {
+	mem := &secrets.Memory{}
+	t.Cleanup(secrets.UseForTest(mem))
+	if err := mem.Set(context.Background(), "gateway.litellm", "sk-gw-stored"); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := testCore(t)
+	c.Getenv = func(string) string { return "" }
+	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version = 1\n[gateway.litellm]\nurl = \"https://litellm.example\"\nkey = \"afk:gateway.litellm\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := engine.Route{Harness: "claude", Model: "q", EntitlementPool: "litellm-local", CostClass: "free", LaunchClass: "claude-gateway", GatewayURL: "https://litellm.example"}
+	p, err := c.LaunchPlan(context.Background(), r, "interactive", "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.EnvRef["ANTHROPIC_AUTH_TOKEN"] != "afk:gateway.litellm" {
+		t.Fatalf("plan refs %v", p.EnvRef)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), "sk-gw-stored") {
+		t.Fatal("the key is in the plan")
+	}
+	env, err := launch.BuildEnv([]string{"PATH=/bin"}, p.EnvSet, p.EnvFrom, p.EnvUnset)
+	if err == nil {
+		env, err = launch.ResolveRefs(context.Background(), env, p.EnvRef, c.Home)
+	}
+	if err != nil || !slices.Contains(env, "ANTHROPIC_AUTH_TOKEN=sk-gw-stored") {
+		t.Fatalf("env %v %v", env, err)
+	}
+	s, err := c.LoadSettings("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	probeKey, _ := c.probeGatewayKey(s)
+	if k, err := probeKey(context.Background()); err != nil || k != "sk-gw-stored" {
+		t.Fatalf("probe key: %q %v", k, err)
 	}
 }

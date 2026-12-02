@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 )
 
 // SecretTimeout bounds a cmd:, op:// or keychain: lookup, which may wait
@@ -25,11 +27,15 @@ type SecretEnv struct {
 	// Run runs a command and returns what it printed; nil runs it for
 	// real. Tests replace it.
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Store is where afk: references are read; nil is AFK's own store
+	// (secrets.Default).
+	Store secrets.Backend
 }
 
 // ResolveSecret reads the secret a reference points at. Errors name the
 // reference, never the value; a value that is empty is an error.
 //
+//	afk:NAME         AFK's own secret store
 //	env:NAME         the variable
 //	file:/path       the file, which must not be readable by group or others
 //	cmd:program args what the command prints (run by sh -c, or cmd /C on Windows)
@@ -41,6 +47,21 @@ type SecretEnv struct {
 func ResolveSecret(ctx context.Context, ref SecretRef, e SecretEnv) (string, error) {
 	var v string
 	switch ref.Kind {
+	case "afk":
+		b := e.Store
+		if b == nil {
+			b = secrets.Default()
+		}
+		ctx, cancel := context.WithTimeout(ctx, SecretTimeout)
+		defer cancel()
+		got, err := b.Get(ctx, ref.Arg)
+		if errors.Is(err, secrets.ErrNotFound) {
+			return "", fmt.Errorf("%s isn't in AFK's secret store; afk secret set %s stores it", ref, ref.Arg)
+		}
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", ref, err)
+		}
+		v = got
 	case "env":
 		get := e.Getenv
 		if get == nil {

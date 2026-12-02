@@ -70,6 +70,16 @@ func old(t time.Time, stale time.Duration) bool {
 	return now.Sub(t) >= stale || t.After(now.Add(time.Minute))
 }
 
+// Touch dates the lock now, so a writer that holds it for long (one
+// waiting on a keychain prompt) isn't taken for a killed one.
+func (l *Lock) Touch() {
+	if l == nil {
+		return
+	}
+	now := time.Now()
+	_ = os.Chtimes(l.dir, now, now)
+}
+
 // Release drops the lock, only if this writer still holds it.
 func (l *Lock) Release() {
 	if l == nil {
