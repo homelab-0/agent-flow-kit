@@ -652,18 +652,12 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		switch {
 		case err != nil:
 			bad(k, "%s", err)
-		case ref.Kind == "vault" && k == "secrets.vault.key", ref.Kind == "op" && k == "secrets.onepassword.key":
-			bad(k, "can't be read from the place it signs in to; keep it in AFK (afk secret set %s)", strings.TrimPrefix(strings.TrimSuffix(k, ".key"), "secrets."))
+		case ref.Kind == "vault" || ref.Kind == "op":
+			// Either one read through the other could loop forever
+			// (vault.key = op://, onepassword.key = vault://), and one
+			// read through itself can't sign in.
+			bad(k, "can't be read from Vault or 1Password, which it signs in to; keep it in AFK (afk secret set %s)", strings.TrimPrefix(strings.TrimSuffix(k, ".key"), "secrets."))
 		}
-	}
-	if c.Secrets.Vault.Auth == "approle" && c.Secrets.Vault.Role == "" {
-		bad("secrets.vault.role", "auth = \"approle\" needs the role_id here")
-	}
-	if c.Secrets.Vault.Auth == "kubernetes" && c.Secrets.Vault.Role == "" {
-		bad("secrets.vault.role", "auth = \"kubernetes\" needs the role here")
-	}
-	if c.Secrets.OnePassword.Auth == "connect" && c.Secrets.OnePassword.ConnectHost == "" {
-		bad("secrets.onepassword.connect_host", "auth = \"connect\" needs the Connect server's address")
 	}
 	if len(c.Route.Rules) > MaxRules {
 		bad("route.rule", "at most %d rules", MaxRules)

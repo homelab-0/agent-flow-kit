@@ -3,8 +3,10 @@ package config
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +48,8 @@ type vaultClient struct {
 	home string
 	get  func(string) string
 	env  SecretEnv
+	// cacheKey is the sign-in token's cache entry, if one was used.
+	cacheKey string
 }
 
 // vaultTokens keeps a token AFK signed in for (AppRole, Kubernetes), in
@@ -76,7 +80,11 @@ func vaultHTTPClient(caCert string) (*http.Client, error) {
 		}
 		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
-	return &http.Client{Transport: tr, Timeout: 30 * time.Second}, nil
+	// No redirects: X-Vault-Token and a sign-in body would go on to
+	// whatever host the redirect names.
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}, nil
 }
 
 func newVaultClient(e SecretEnv) (*vaultClient, error) {
@@ -157,8 +165,12 @@ func (c *vaultClient) do(ctx context.Context, method, path, token string, body, 
 		}
 		_ = json.Unmarshal(b, &e)
 		msg := strings.Join(e.Errors, "; ")
-		if len(msg) > 200 {
-			msg = msg[:200]
+		if r := []rune(msg); len(r) > 200 {
+			msg = string(r[:200])
+		}
+		switch {
+		case resp.StatusCode/100 == 3:
+			return fmt.Errorf("the Vault server answered %d, a redirect AFK doesn't follow (it would send the token on); set secrets.vault.addr to the active node or the load balancer", resp.StatusCode)
 		}
 		switch resp.StatusCode {
 		case http.StatusNotFound:
@@ -184,8 +196,8 @@ func (c *vaultClient) secretFrom(ctx context.Context, what string) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("secrets.vault.key: %w", err)
 	}
-	if ref.Kind == "vault" {
-		return "", errors.New("secrets.vault.key can't itself be a vault:// reference")
+	if ref.Kind == "vault" || ref.Kind == "op" {
+		return "", errors.New("secrets.vault.key can't be a vault:// or op:// reference")
 	}
 	v, err := ResolveSecret(ctx, ref, c.env)
 	if err != nil {
@@ -214,13 +226,6 @@ func (c *vaultClient) token(ctx context.Context) (string, error) {
 	default:
 		return "", fmt.Errorf("secrets.vault.auth = %q: use token, approle or kubernetes", c.cfg.Auth)
 	}
-	cacheKey := c.cfg.Addr + "|" + c.cfg.Namespace + "|" + c.cfg.Auth + "|" + c.cfg.Mount + "|" + c.cfg.Role
-	vaultTokensMu.Lock()
-	t, ok := vaultTokens[cacheKey]
-	vaultTokensMu.Unlock()
-	if ok && time.Now().Before(t.until) {
-		return t.token, nil
-	}
 	if c.cfg.Role == "" {
 		return "", fmt.Errorf("auth = %s needs secrets.vault.role", c.cfg.Auth)
 	}
@@ -240,14 +245,26 @@ func (c *vaultClient) token(ctx context.Context) (string, error) {
 		}
 		body = map[string]string{"role_id": c.cfg.Role, "secret_id": sid}
 	case "kubernetes":
-		jwt, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
-		if p := c.get("AFK_VAULT_K8S_TOKEN_FILE"); p != "" {
-			jwt, err = os.ReadFile(p)
+		p := c.get("AFK_VAULT_K8S_TOKEN_FILE")
+		if p == "" {
+			p = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 		}
+		jwt, err := os.ReadFile(p)
 		if err != nil {
 			return "", errors.New("auth = kubernetes needs the pod's service account token, which isn't mounted here")
 		}
 		body = map[string]string{"role": c.cfg.Role, "jwt": strings.TrimSpace(string(jwt))}
+	}
+	// The cache key holds a hash of the credential, so a rotated
+	// secret_id or JWT signs in again at once.
+	cred := sha256.Sum256([]byte(body["secret_id"] + "\x00" + body["jwt"]))
+	cacheKey := strings.Join([]string{c.cfg.Addr, c.cfg.Namespace, c.cfg.Auth, mount, c.cfg.Role, c.cfg.CACert, hex.EncodeToString(cred[:])}, "|")
+	c.cacheKey = cacheKey
+	vaultTokensMu.Lock()
+	t, ok := vaultTokens[cacheKey]
+	vaultTokensMu.Unlock()
+	if ok && time.Now().Before(t.until) {
+		return t.token, nil
 	}
 	var out struct {
 		Auth struct {
@@ -255,7 +272,7 @@ func (c *vaultClient) token(ctx context.Context) (string, error) {
 			LeaseDuration int    `json:"lease_duration"`
 		} `json:"auth"`
 	}
-	if err := c.do(ctx, http.MethodPost, "auth/"+strings.Trim(mount, "/")+"/login", "", body, &out); err != nil {
+	if err := c.do(ctx, http.MethodPost, "auth/"+escapePath(strings.Trim(mount, "/"))+"/login", "", body, &out); err != nil {
 		return "", fmt.Errorf("signing in to Vault (%s): %w", c.cfg.Auth, err)
 	}
 	if out.Auth.ClientToken == "" {
@@ -269,6 +286,15 @@ func (c *vaultClient) token(ctx context.Context) (string, error) {
 	vaultTokens[cacheKey] = vaultToken{token: out.Auth.ClientToken, until: time.Now().Add(ttl * 9 / 10)}
 	vaultTokensMu.Unlock()
 	return out.Auth.ClientToken, nil
+}
+
+// escapePath escapes each segment of a slash-separated path.
+func escapePath(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	return strings.Join(segs, "/")
 }
 
 // readVault reads vault://mount/path#field from KV version 2.
@@ -290,11 +316,13 @@ func readVault(ctx context.Context, ref SecretRef, e SecretEnv) (string, error) 
 			Data map[string]any `json:"data"`
 		} `json:"data"`
 	}
-	segs := strings.Split(path, "/")
-	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
-	}
-	if err := c.do(ctx, http.MethodGet, url.PathEscape(mount)+"/data/"+strings.Join(segs, "/"), tok, nil, &out); err != nil {
+	if err := c.do(ctx, http.MethodGet, url.PathEscape(mount)+"/data/"+escapePath(path), tok, nil, &out); err != nil {
+		if c.cacheKey != "" && strings.Contains(err.Error(), "(403)") {
+			// A revoked or shortened sign-in: sign in again next time.
+			vaultTokensMu.Lock()
+			delete(vaultTokens, c.cacheKey)
+			vaultTokensMu.Unlock()
+		}
 		return "", err
 	}
 	v, ok := out.Data.Data[field]

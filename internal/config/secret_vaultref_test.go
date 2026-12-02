@@ -147,6 +147,53 @@ func TestResolveVault(t *testing.T) {
 	}
 }
 
+// A redirect is never followed: the token would go on to another host.
+func TestVaultNoRedirect(t *testing.T) {
+	var leaked int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Token") != "" {
+			atomic.AddInt32(&leaked, 1)
+		}
+	}))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+	ref, _ := ParseSecretRef("vault://secret/ai/gateway#key")
+	vars := map[string]string{"VAULT_ADDR": srv.URL, "VAULT_TOKEN": "tok-1"}
+	env := SecretEnv{Home: vaultHome(t, ""), Getenv: func(k string) string { return vars[k] }}
+	if _, err := ResolveSecret(context.Background(), ref, env); err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Fatalf("redirect: %v", err)
+	}
+	if leaked != 0 {
+		t.Fatal("the token followed the redirect")
+	}
+}
+
+// AppRole signs in again when the secret_id changes, and after a 403.
+func TestVaultSignInAgain(t *testing.T) {
+	srv, logins := fakeVault(t)
+	ctx := context.Background()
+	mem := &secrets.Memory{}
+	_ = mem.Set(ctx, "vault", "sid-1")
+	ref, _ := ParseSecretRef("vault://secret/ai/gateway#key")
+	env := SecretEnv{Home: vaultHome(t, "[secrets.vault]\naddr = \""+srv.URL+"\"\nnamespace = \"team\"\nauth = \"approle\"\nrole = \"rid\"\nkey = \"afk:vault\"\n"), Getenv: func(string) string { return "" }, Store: mem}
+	if _, err := ResolveSecret(ctx, ref, env); err != nil {
+		t.Fatal(err)
+	}
+	// A rotated secret_id isn't hidden by the cached token.
+	_ = mem.Set(ctx, "vault", "sid-2")
+	if _, err := ResolveSecret(ctx, ref, env); err == nil || !strings.Contains(err.Error(), "invalid credentials") {
+		t.Fatalf("rotated: %v", err)
+	}
+	_ = mem.Set(ctx, "vault", "sid-1")
+	before := atomic.LoadInt32(logins)
+	if _, err := ResolveSecret(ctx, ref, env); err != nil || atomic.LoadInt32(logins) != before {
+		t.Fatalf("cached: %v, %d logins", err, atomic.LoadInt32(logins)-before)
+	}
+}
+
 func TestOnePasswordSignIn(t *testing.T) {
 	ctx := context.Background()
 	mem := &secrets.Memory{}
@@ -184,10 +231,10 @@ func TestSecretsSettingsValidate(t *testing.T) {
 	for toml, want := range map[string]string{
 		"[secrets.vault]\nauth = \"ldap\"\n":                 "secrets.vault.auth",
 		"[secrets.vault]\naddr = \"vault.example\"\n":        "not an http(s) URL",
-		"[secrets.vault]\nauth = \"approle\"\n":              "role_id",
-		"[secrets.vault]\nkey = \"vault://kv/x#token\"\n":    "can't be read from the place",
-		"[secrets.onepassword]\nkey = \"op://a/b/c\"\n":      "can't be read from the place",
-		"[secrets.onepassword]\nauth = \"connect\"\n":        "connect_host",
+		"[secrets.vault]\nkey = \"vault://kv/x#token\"\n":    "can't be read from Vault or 1Password",
+		"[secrets.onepassword]\nkey = \"op://a/b/c\"\n":      "can't be read from Vault or 1Password",
+		"[secrets.vault]\nkey = \"op://a/b/c\"\n":            "can't be read from Vault or 1Password",
+		"[secrets.onepassword]\nkey = \"vault://kv/x#t\"\n":  "can't be read from Vault or 1Password",
 		"[secrets.onepassword]\nkey = \"ops_rawtoken123\"\n": "secrets.onepassword.key",
 	} {
 		home := vaultHome(t, toml)

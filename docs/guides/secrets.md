@@ -113,7 +113,7 @@ key = "afk:vault"           # the token, or the AppRole secret_id
 | `approle` | with `role` as the role_id and the secret_id from `key` |
 | `kubernetes` | with the pod's service account token and `role` |
 
-Store the token or secret_id with `afk secret set vault --for secrets.vault.key`, or paste it into the Vault token row; it can't itself be a `vault://` reference. A token AFK gets by signing in is kept in memory only, until shortly before its lease ends. `addr`, `namespace` and `ca_cert` fall back to `VAULT_ADDR`, `VAULT_NAMESPACE` and `VAULT_CACERT`, and `mount` names the sign-in method's mount when it isn't at `approle` or `kubernetes`. Errors give Vault's status and its own message, never a token or a value.
+Store the token or secret_id with `afk secret set vault --for secrets.vault.key`, or paste it into the Vault token row; it can't be a `vault://` or `op://` reference. A token AFK gets by signing in is kept in memory only, until shortly before its lease ends, and AFK signs in again when the secret_id or JWT changes or a read is refused. AFK doesn't follow redirects (they would carry the token to another host), so point `addr` at the active node or a load balancer, and use `https://` anywhere but localhost. `addr`, `namespace` and `ca_cert` fall back to `VAULT_ADDR`, `VAULT_NAMESPACE` and `VAULT_CACERT`, and `mount` names the sign-in method's mount when it isn't at `approle` or `kubernetes`. Errors give Vault's status and its own message, never a token or a value.
 
 ## 1Password on a server
 
@@ -126,7 +126,7 @@ key = "afk:onepassword"     # the service account's or Connect's token
 # connect_host = "http://op-connect:8080"   # for auth = "connect"
 ```
 
-Store the token with `afk secret set onepassword --for secrets.onepassword.key`; it can't be an `op://` reference. AFK sets it as `OP_SERVICE_ACCOUNT_TOKEN` (or `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN`) in the environment of that one `op read`, never in AFK's own environment or a CLI's. With no `key`, a service account uses `OP_SERVICE_ACCOUNT_TOKEN` if it is already set.
+Store the token with `afk secret set onepassword --for secrets.onepassword.key`; it can't be an `op://` or `vault://` reference. AFK sets it as `OP_SERVICE_ACCOUNT_TOKEN` (or `OP_CONNECT_HOST` and `OP_CONNECT_TOKEN`) in the environment of that one `op read`, never in AFK's own environment or a CLI's. With no `key`, a service account uses `OP_SERVICE_ACCOUNT_TOKEN` if it is already set.
 
 ## What this protects against
 

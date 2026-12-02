@@ -260,8 +260,8 @@ func opSignIn(ctx context.Context, e SecretEnv) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("secrets.onepassword.key: %w", err)
 		}
-		if ref.Kind == "op" {
-			return nil, errors.New("secrets.onepassword.key can't itself be an op:// reference")
+		if ref.Kind == "op" || ref.Kind == "vault" {
+			return nil, errors.New("secrets.onepassword.key can't be an op:// or vault:// reference")
 		}
 		if tok, err = ResolveSecret(ctx, ref, e); err != nil {
 			return nil, fmt.Errorf("the 1Password token (secrets.onepassword.key): %w", err)
