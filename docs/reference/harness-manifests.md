@@ -101,7 +101,8 @@ Each `[[files.setting]]` declares one setting AFK can change:
 | Field | Meaning |
 |---|---|
 | `name` | AFK's name for it: `model`, `permissions`, `effort`, ... |
-| `key` | where it sits: a dotted path in JSON (`permissions.defaultMode`); in TOML only a top-level key |
+| `key` | where it sits: a dotted path in JSON (`permissions.defaultMode`); in TOML a top-level key or a key of a top-level table (`models.default`) |
+| `flat` | true when the key is one JSON key with dots in its name (Kiro's `"chat.defaultModel"`), not a path |
 | `kind` | `string`, `bool`, `int` or `enum` |
 | `values` | an enum's values |
 | `loosens` | values that let the CLI do more without asking; setting one gets a warning |
@@ -143,7 +144,7 @@ See [Skills](../guides/skills.md).
 | Field | Meaning |
 |---|---|
 | `mcp.file` | the CLI's user-level MCP config file, with the same `~/`, `$NAME/rest` and `\|` rules as `skills.dir` |
-| `mcp.format` | how servers are stored: `claude-json`, `codex-toml`, `opencode-json`, `gemini-json`, `copilot-json` or `agy-json`. Leave it out when the CLI has no MCP config AFK can write |
+| `mcp.format` | how servers are stored: `claude-json`, `codex-toml`, `opencode-json`, `gemini-json`, `copilot-json`, `agy-json`, `kimi-json`, `grok-toml` or `plain-json` (`command`/`args` or `url` only: a server with a token or env isn't written). Leave it out when the CLI has no MCP config AFK can write |
 | `mcp.verified` | the CLI version the file and format were checked against |
 
 See [MCP servers](../guides/mcp.md).

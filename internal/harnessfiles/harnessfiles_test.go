@@ -590,3 +590,17 @@ func TestFlatSettingKey(t *testing.T) {
 		t.Errorf("%s %v", out, err)
 	}
 }
+
+// Taking out an object's last key takes the object out too, so a set and
+// an unset leave a JSON file as it was.
+func TestJSONUnsetTakesOutEmptiedObject(t *testing.T) {
+	in := []byte("{\n  \"a\": 1\n}\n")
+	set, err := setJSON(in, []string{"tools", "approvalMode"}, "plan", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := setJSON(set, []string{"tools", "approvalMode"}, nil, true, nil)
+	if err != nil || string(out) != string(in) {
+		t.Errorf("got %q, %v", out, err)
+	}
+}

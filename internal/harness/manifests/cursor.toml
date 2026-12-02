@@ -6,6 +6,37 @@ bins = ["cursor-agent"]
 self_update = "update"
 login_note = "cursor-agent login"
 
+[auth]
+# cursor-agent login; status says "Not logged in" but exits 0, so it
+# isn't a sign-in check (2026.12.01).
+login = ["cursor-agent", "login"]
+
+# Cursor's user folders, checked on an install (cursor-agent
+# 2026.12.01): ~/.cursor holds skills, mcp.json and hooks.json, and the
+# CLI's settings are ~/.config/cursor/cli-config.json.
+[skills]
+dir = "~/.cursor/skills"
+project_dir = ".cursor/skills"
+format = "skill-md"
+verified = "2026.12.01"
+
+[mcp]
+# mcpServers in ~/.cursor/mcp.json. AFK writes no token or env there.
+file = "~/.cursor/mcp.json"
+format = "plain-json"
+project_file = ".cursor/mcp.json"
+
+[files]
+settings = "~/.config/cursor/cli-config.json"
+settings_format = "json"
+checked = "cursor-agent 2026.12.01 on an install, 2026-12-02"
+
+[[files.setting]]
+name = "notifications"
+key = "notifications"
+kind = "bool"
+note = "desktop notifications when it needs you"
+
 [instructions]
 # From Cursor CLI's documentation (cursor.com/docs/cli/using): both are
 # applied as rules beside .cursor/rules.

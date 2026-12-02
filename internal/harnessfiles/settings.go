@@ -332,13 +332,10 @@ func (e Env) Set(t Target, name, in string, unset bool) (*Change, error) {
 	want, _, _ := decode(t.Files.SettingsFormat, before)
 	put(want, s.Path(), val, unset)
 	got, _, err := decode(t.Files.SettingsFormat, out)
-	if err == nil && !sameDoc(want, got) && unset && t.Files.SettingsFormat == "toml" {
-		// Taking out a table's last key takes out the table too.
-		if table, _, ok := strings.Cut(s.Key, "."); ok {
-			if m, isMap := want[table].(map[string]any); isMap && len(m) == 0 {
-				delete(want, table)
-			}
-		}
+	if err == nil && !sameDoc(want, got) && unset {
+		// Taking out a table's (or an object's) last key takes it out
+		// too, and so on up the path.
+		pruneEmpty(want, s.Path()[:len(s.Path())-1])
 	}
 	if err != nil || !sameDoc(want, got) {
 		return nil, fmt.Errorf("%s: the edit didn't come out as only %s changing, so nothing was written; edit it in %s", file, name, t.Harness)
@@ -423,6 +420,26 @@ func put(doc map[string]any, path []string, val any, unset bool) {
 		return
 	}
 	m[path[len(path)-1]] = val
+}
+
+// pruneEmpty takes out the objects along path, deepest first, that are
+// empty.
+func pruneEmpty(doc map[string]any, path []string) {
+	for n := len(path); n > 0; n-- {
+		parent := doc
+		for _, p := range path[:n-1] {
+			next, ok := parent[p].(map[string]any)
+			if !ok {
+				return
+			}
+			parent = next
+		}
+		if m, ok := parent[path[n-1]].(map[string]any); ok && len(m) == 0 {
+			delete(parent, path[n-1])
+		} else {
+			return
+		}
+	}
 }
 
 // sameDoc compares two decoded documents, with numbers compared by value
@@ -551,9 +568,18 @@ func setObj(b []byte, path []string, val []byte, unset bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if at >= 0 {
+	switch {
+	case unset && at >= 0:
+		// An object the unset left empty goes too, so setting a value
+		// and taking it out again leaves the file as it was.
+		if inner, err := members(nc); err == nil && len(inner) == 0 {
+			ms = append(ms[:at], ms[at+1:]...)
+		} else {
+			ms[at].val = nc
+		}
+	case at >= 0:
 		ms[at].val = nc
-	} else {
+	default:
 		ms = append(ms, member{path[0], nc})
 	}
 	return encodeMembers(ms), nil

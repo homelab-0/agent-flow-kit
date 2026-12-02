@@ -41,4 +41,59 @@ checked = "docs 2026-11-29"
 # checked on an install.
 [files]
 instructions = "~/.qwen/QWEN.md"
-checked = "docs 2026-12-01"
+settings = "~/.qwen/settings.json"
+settings_format = "json"
+checked = "qwen 0.29.2 settings schema, 2026-12-02"
+
+[[files.setting]]
+name = "model"
+key = "model.name"
+kind = "string"
+note = "the model Qwen Code starts on"
+
+[[files.setting]]
+name = "approvals"
+key = "tools.approvalMode"
+kind = "enum"
+values = ["plan", "default", "auto-edit", "auto", "yolo"]
+loosens = ["auto", "yolo"]
+note = "how tool calls are approved"
+
+[[files.setting]]
+name = "auto-update"
+key = "general.enableAutoUpdate"
+kind = "bool"
+note = "whether it checks for updates and installs them"
+
+# Qwen Code is a Gemini CLI fork: MCP servers are mcpServers in
+# settings.json, hooks are its hooks object in Claude Code's shape, and
+# extensions are folders in ~/.qwen/extensions holding
+# qwen-extension.json (qwen 0.29.2, its bundled settings schema and
+# --help).
+[skills]
+dir = "~/.qwen/skills"
+project_dir = ".agents/skills"
+format = "skill-md"
+verified = "0.29.2"
+
+[mcp]
+file = "~/.qwen/settings.json"
+format = "gemini-json"
+project_file = ".qwen/settings.json"
+
+[[extensions]]
+kind = "hook"
+format = "claude-hooks"
+file = "~/.qwen/settings.json"
+list_only = true
+note = "change in ~/.qwen/settings.json, or /hooks in qwen"
+checked = "qwen 0.29.2, 2026-12-02"
+
+[[extensions]]
+kind = "extension"
+format = "folders"
+dir = "~/.qwen/extensions"
+marker = "qwen-extension.json"
+list_only = true
+note = "qwen extensions enable or disable <name>"
+checked = "qwen 0.29.2 --help, 2026-12-02"

@@ -49,6 +49,33 @@ dir = "$GROK_HOME/skills|~/.grok/skills"
 project_dir = ".agents/skills"
 format = "skill-md"
 
+[mcp]
+# [mcp_servers.<name>] in config.toml, as Codex has them; an HTTP server's
+# token comes from bearer_token_env_var (07-mcp-servers in the user guide
+# grok 1.0.97 ships).
+file = "$GROK_HOME/config.toml|~/.grok/config.toml"
+format = "grok-toml"
+project_file = ".grok/config.toml"
+verified = "1.0.97"
+
+# Hooks: one JSON file each in ~/.grok/hooks (10-hooks). Plugins: grok
+# plugin list --json, enable and disable (09-plugins).
+[[extensions]]
+kind = "hook"
+format = "files"
+dir = "$GROK_HOME/hooks|~/.grok/hooks"
+project_dir = ".grok/hooks"
+ext = [".json"]
+checked = "grok 1.0.97 user guide, 2026-12-02"
+
+[[extensions]]
+kind = "plugin"
+format = "claude-plugins"
+list = ["grok", "plugin", "list", "--json"]
+enable = ["grok", "plugin", "enable", "{id}"]
+disable = ["grok", "plugin", "disable", "{id}"]
+checked = "grok 1.0.97 user guide, 2026-12-02"
+
 # Grok's own files outside a repository, from the user guide Grok ships
 # in ~/.grok/docs/user-guide (12-project-rules, 16-subagents,
 # 26-config-reference). Grok has no single global instruction file: it

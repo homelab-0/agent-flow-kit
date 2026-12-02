@@ -45,6 +45,8 @@ func formatFor(name string) (format, bool) {
 		return jsonFormat{key: "mcp", mk: opencodeEntry}, true
 	case "codex-toml":
 		return codexFormat{}, true
+	case "grok-toml":
+		return codexFormat{grok: true}, true
 	}
 	return nil, false
 }
@@ -410,9 +412,16 @@ const (
 	codexEnd   = "# <<< afk mcp <<<"
 )
 
-type codexFormat struct{}
+// codexFormat is [mcp_servers.<name>] tables in a marked section of a
+// TOML config: Codex's config.toml, and Grok's (grok is true), which
+// reads the same tables and a token from bearer_token_env_var, but takes
+// env as a table AFK doesn't write.
+type codexFormat struct{ grok bool }
 
-func (codexFormat) entry(s Server) (map[string]any, error) {
+func (f codexFormat) entry(s Server) (map[string]any, error) {
+	if f.grok && len(s.Env) > 0 {
+		return nil, errors.New("grok: AFK doesn't write env for Grok yet")
+	}
 	if s.Kind == "http" {
 		e := map[string]any{"url": s.URL}
 		if s.BearerEnv != "" {
