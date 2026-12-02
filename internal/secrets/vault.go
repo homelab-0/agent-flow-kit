@@ -206,7 +206,9 @@ func (v *Vault) Set(ctx context.Context, name, value string) error {
 	if err != nil {
 		return err
 	}
-	key, err := v.key(ctx, d)
+	// Never asked for here: a write holds the store's locks, and a
+	// person typing must not hold them (OpenForWrite asks first).
+	key, err := v.keyWith(ctx, d, nil)
 	if err != nil {
 		return err
 	}
@@ -302,15 +304,15 @@ func (v *Vault) key(ctx context.Context, d *vaultDoc) ([]byte, error) {
 }
 
 func (v *Vault) keyWith(ctx context.Context, d *vaultDoc, ask func(string) (string, error)) ([]byte, error) {
-	keysMu.Lock()
-	k := keys[v.Path]
-	keysMu.Unlock()
-	if k != nil {
-		return k, nil
-	}
 	ok := func(k []byte) bool {
 		_, err := open(k, d.Check, "check")
 		return err == nil
+	}
+	keysMu.Lock()
+	k := keys[v.Path]
+	keysMu.Unlock()
+	if k != nil && ok(k) {
+		return k, nil
 	}
 	// A systemd service with LoadCredentialEncrypted=afk-vault:... gets
 	// the key in its credentials folder.
@@ -372,6 +374,11 @@ func (v *Vault) fromPassphrase(d *vaultDoc, pass string) ([]byte, error) {
 	salt, err := base64.StdEncoding.DecodeString(d.Seal.Salt)
 	if err != nil {
 		return nil, err
+	}
+	// A damaged or edited file must not make Argon2 panic or take all
+	// memory.
+	if d.Seal.Time < 1 || d.Seal.Time > 16 || d.Seal.Mem < 8*1024 || d.Seal.Mem > 1024*1024 || d.Seal.Thr < 1 || d.Seal.Thr > 64 || len(salt) < 16 {
+		return nil, fmt.Errorf("%s: its passphrase settings are out of range; the file was changed by something other than afk", v.Path)
 	}
 	kek := argon2.IDKey([]byte(pass), salt, d.Seal.Time, d.Seal.Mem, d.Seal.Thr, chacha20poly1305.KeySize)
 	k, err := open(kek, d.Seal.Key, "key")
@@ -453,6 +460,30 @@ func (v *Vault) Unlock(pass string, ttl time.Duration) (shared bool, err error) 
 		return false, nil
 	}
 	return storeKernelKey(v.keyID(), k, ttl) == nil, nil
+}
+
+// OpenForWrite makes sure a passphrase vault can be written to before a
+// change takes the store's locks: when it is locked, ask is asked for the
+// passphrase (up to three times). It does nothing for a vault that opens
+// by itself, or with no vault.
+func (v *Vault) OpenForWrite(ctx context.Context, ask func(string) (string, error)) error {
+	if !v.Exists() || v.Seal() != SealPassphrase || v.Unlocked(ctx) {
+		return nil
+	}
+	if ask == nil {
+		return ErrLocked
+	}
+	var err error
+	for tries := 0; tries < 3; tries++ {
+		var p string
+		if p, err = ask("Passphrase for AFK's vault: "); err != nil {
+			return err
+		}
+		if _, err = v.Unlock(p, 0); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // Lock forgets the key: in this process and in the kernel keyring.

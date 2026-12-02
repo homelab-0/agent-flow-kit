@@ -66,7 +66,7 @@ the value when it needs it. Nothing is written to a .env file.
   afk secret lock                 close it again
 
   afk secret rotate <name>    replace a value AFK already has
-  afk secret rm <name>        delete it from the keychain
+  afk secret rm <name>        delete it from where it is kept
   afk secret test <name|reference>
       read it the way AFK will and say whether that worked, without
       printing it. Takes any reference: afk:..., op://..., env:...
@@ -176,8 +176,22 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 	case "vault", "unlock", "lock", "where":
 		return secretVault(ctx, sub, args, filepath.Dir(cmp.Or(st.Index, filepath.Join(secrets.StateDir(), secrets.IndexFile))), seal, ttl, asJSON, sio, stdout, stderr)
 	}
-	// A locked passphrase vault asks at the terminal while this runs.
+	// A locked passphrase vault asks at the terminal while this runs. A
+	// change asks before it starts, never while it holds the store's
+	// locks.
 	defer askPassphraseWith(sio, stderr)()
+	if st.Index != "" && (sub == "set" || sub == "rotate" || sub == "import") {
+		dir := filepath.Dir(st.Index)
+		toVault := secrets.Pick(dir).Kind() == "vault"
+		if (sub == "set" || sub == "rotate") && len(args) == 1 {
+			toVault = secrets.KindOf(st.B, args[0]) == "vault"
+		}
+		if toVault {
+			if err := secrets.VaultAt(dir).OpenForWrite(ctx, secrets.AskPassphrase); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	switch sub {
 	case "ls":
 		if len(args) > 0 {

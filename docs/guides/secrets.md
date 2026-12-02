@@ -31,18 +31,20 @@ Each value in it is sealed with XChaCha20-Poly1305 under a random 256-bit key an
 | systemd-creds | by itself: systemd seals the key with the TPM2 chip, or the host's own key when there is no TPM2. Copying the files to another machine doesn't open them | the default where `systemd-creds` works (as root, or systemd 256 and later for a user) · `--seal systemd-creds` |
 | a passphrase | `afk secret unlock` asks for it and keeps the key in the kernel keyring for this user for 8 hours (`--ttl` changes that; `afk secret lock` closes it sooner), so every afk you run can read keys until then. `afk serve` asks for the passphrase when it starts at a terminal and keeps the vault open while it runs | the default elsewhere · `--seal passphrase` |
 
-The passphrase goes through Argon2id (64 MiB, three passes) and AFK never stores it. A command that needs a key from a locked vault fails and says to run `afk secret unlock`; at a terminal, `afk secret` commands ask for the passphrase instead. A container whose seccomp profile blocks the kernel keyring (Docker's default does) can't share an unlock between commands; use systemd-creds there, or start `afk serve` at a terminal.
+The passphrase goes through Argon2id (64 MiB, three passes) and AFK never stores it. A command that needs a key from a locked vault fails and says to run `afk secret unlock`; at a terminal, `afk secret` commands ask for the passphrase instead (a change asks before it starts). A `secrets.backend` that isn't `auto`, `keychain` or `vault`, or a config.toml that can't be read, stops AFK storing new keys until it's fixed, rather than guessing. A container whose seccomp profile blocks the kernel keyring (Docker's default does) can't share an unlock between commands; use systemd-creds there, or start `afk serve` at a terminal.
 
-For `afk serve` as a systemd service, give it the sealed key file and systemd hands it over decrypted:
+`afk serve start` runs in the background with no terminal to ask at, so it reads keys only while an `afk secret unlock` lasts, and says so when it starts. `afk secret lock` doesn't close a vault that a running `afk serve` opened with the passphrase; stop it to do that.
+
+For `afk serve` as a system service, with a vault made as root (sealed by systemd-creds with the host's key or TPM2), give the service the sealed key file and systemd hands it over decrypted:
 
 ```ini
 [Service]
 LoadCredentialEncrypted=afk-vault:/home/you/.local/state/afk/secrets.vault.key.cred
 ```
 
-AFK reads `$CREDENTIALS_DIRECTORY/afk-vault` before anything else.
+AFK reads `$CREDENTIALS_DIRECTORY/afk-vault` before anything else. A vault made by an ordinary user is sealed with that user's systemd key (`systemd-creds --user`, systemd 256 and later), which a system service can't open.
 
-The vault protects keys at rest: in backups, on a stolen disk, or in a folder synced elsewhere. Like a keychain, it doesn't protect against something running as you while it is open.
+The vault protects keys at rest: in backups, on a stolen disk, or in a folder synced elsewhere. Like a keychain, it doesn't protect against something running as you while it is open. Someone who can write to your state folder can't read or forge a value, but could put back an older copy of the file or remove a key from it; AFK doesn't detect that.
 
 Beside the keychain, AFK keeps an index of the names it stored, `secrets.json` (mode 600) in AFK's state folder (`$AFK_STATE_DIR`, else `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`), so `afk secret` can list them. It holds names and dates only, never a value.
 

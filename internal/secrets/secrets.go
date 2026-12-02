@@ -158,11 +158,12 @@ func (s *Store) Set(ctx context.Context, name, value string) error {
 		return err
 	}
 	bg := context.Background()
+	b := backendFor(s.B, name)
 	_, err = s.mutate(ctx,
-		func() (bool, error) { return true, s.B.Set(bg, name, v) },
+		func() (bool, error) { return true, b.Set(bg, name, v) },
 		nil,
 		func(m map[string]Entry) {
-			m[name] = Entry{Backend: kindFor(s.B, name), Updated: time.Now().UTC().Truncate(time.Second)}
+			m[name] = Entry{Backend: b.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
 		})
 	return err
 }
@@ -183,20 +184,21 @@ func (s *Store) Create(ctx context.Context, name, value string) error {
 		return err
 	}
 	bg := context.Background()
+	b := backendFor(s.B, name)
 	_, err = s.mutate(ctx,
 		func() (bool, error) {
-			_, gerr := s.B.Get(bg, name)
+			_, gerr := b.Get(bg, name)
 			switch {
 			case gerr == nil:
 				return false, ErrExists
 			case !errors.Is(gerr, ErrNotFound):
 				return false, gerr
 			}
-			return true, s.B.Set(bg, name, v)
+			return true, b.Set(bg, name, v)
 		},
-		func() { _, _ = s.B.Delete(bg, name) },
+		func() { _, _ = b.Delete(bg, name) },
 		func(m map[string]Entry) {
-			m[name] = Entry{Backend: kindFor(s.B, name), Updated: time.Now().UTC().Truncate(time.Second)}
+			m[name] = Entry{Backend: b.Kind(), Updated: time.Now().UTC().Truncate(time.Second)}
 		})
 	return err
 }
@@ -214,16 +216,17 @@ func (s *Store) DeleteIf(ctx context.Context, name, value string) (bool, error) 
 	}
 	bg := context.Background()
 	deleted := false
+	b := backendFor(s.B, name)
 	_, err = s.mutate(ctx,
 		func() (bool, error) {
-			cur, gerr := s.B.Get(bg, name)
+			cur, gerr := b.Get(bg, name)
 			if errors.Is(gerr, ErrNotFound) || (gerr == nil && cur != v) {
 				return false, nil
 			}
 			if gerr != nil {
 				return false, gerr
 			}
-			had, derr := s.B.Delete(bg, name)
+			had, derr := b.Delete(bg, name)
 			deleted = had && derr == nil
 			return had, derr
 		},
@@ -261,7 +264,7 @@ func (s *Store) Delete(ctx context.Context, name string) (bool, error) {
 	}
 	listed := false
 	had, err := s.mutate(ctx,
-		func() (bool, error) { return s.B.Delete(context.Background(), name) },
+		func() (bool, error) { return backendFor(s.B, name).Delete(context.Background(), name) },
 		nil,
 		func(m map[string]Entry) {
 			_, listed = m[name]

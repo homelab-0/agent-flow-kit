@@ -208,3 +208,47 @@ func TestRoutedBackend(t *testing.T) {
 		t.Errorf("left %v", names)
 	}
 }
+
+func TestVaultGuards(t *testing.T) {
+	ctx := context.Background()
+	v := VaultAt(t.TempDir())
+	t.Cleanup(v.Lock)
+	if err := v.Init(ctx, SealPassphrase, "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	v.Lock()
+	// A write never asks while it holds the locks.
+	AskPassphrase = func(string) (string, error) { t.Fatal("asked inside a write"); return "", nil }
+	if err := v.Set(ctx, "gateway.x", "sk-1"); !errors.Is(err, ErrLocked) {
+		t.Fatalf("locked write: %v", err)
+	}
+	AskPassphrase = nil
+	tries := 0
+	if err := v.OpenForWrite(ctx, func(string) (string, error) { tries++; return "wrong horse", nil }); !errors.Is(err, ErrPassphrase) || tries != 3 {
+		t.Fatalf("wrong: %v after %d", err, tries)
+	}
+	if err := v.OpenForWrite(ctx, func(string) (string, error) { return "correct horse", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Set(ctx, "gateway.x", "sk-1"); err != nil {
+		t.Fatal(err)
+	}
+	// Argon2 settings out of range are refused, not run.
+	v.Lock()
+	var d vaultDoc
+	b, _ := os.ReadFile(v.Path)
+	_ = json.Unmarshal(b, &d)
+	d.Seal.Thr = 0
+	b, _ = json.Marshal(d)
+	_ = os.WriteFile(v.Path, b, 0o600)
+	if _, err := v.Unlock("correct horse", 0); err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("threads 0: %v", err)
+	}
+}
+
+func TestBadBackendSetting(t *testing.T) {
+	t.Setenv("AFK_SECRETS_BACKEND", "Vault")
+	if err := Pick(t.TempDir()).Set(context.Background(), "x", "y"); err == nil || !strings.Contains(err.Error(), "auto, keychain or vault") {
+		t.Fatalf("%v", err)
+	}
+}

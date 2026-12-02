@@ -36,9 +36,16 @@ func storeKernelKey(id string, key []byte, ttl time.Duration) error {
 	if err != nil {
 		return err
 	}
-	_, _ = unix.KeyctlInt(unix.KEYCTL_SETPERM, k, keyPerm, 0, 0)
-	_, err = unix.KeyctlInt(unix.KEYCTL_SET_TIMEOUT, k, int(ttl.Seconds()), 0, 0)
-	return err
+	// The timeout first: a key that can't expire is taken back.
+	if _, err := unix.KeyctlInt(unix.KEYCTL_SET_TIMEOUT, k, int(ttl.Seconds()), 0, 0); err != nil {
+		_, _ = unix.KeyctlInt(unix.KEYCTL_UNLINK, k, unix.KEY_SPEC_USER_KEYRING, 0, 0)
+		return err
+	}
+	if _, err := unix.KeyctlInt(unix.KEYCTL_SETPERM, k, keyPerm, 0, 0); err != nil {
+		_, _ = unix.KeyctlInt(unix.KEYCTL_UNLINK, k, unix.KEY_SPEC_USER_KEYRING, 0, 0)
+		return err
+	}
+	return nil
 }
 
 func dropKernelKey(id string) {

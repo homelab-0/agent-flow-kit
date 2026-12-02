@@ -14,7 +14,7 @@ import (
 // Preference, when set, reads secrets.backend from config.toml. Package
 // config sets it, so every afk follows the setting; AFK_SECRETS_BACKEND
 // overrides it.
-var Preference func() string
+var Preference func() (string, error)
 
 // routed is the backend AFK uses: a name already stored is read from and
 // written to the backend the index says holds it, so AFK never moves a
@@ -33,22 +33,34 @@ func StateDir() string {
 // tab counts at once.
 func Pick(dir string) Backend { return pick(dir) }
 
-func preference() string {
-	if p := os.Getenv("AFK_SECRETS_BACKEND"); p != "" {
-		return p
+func preference() (string, error) {
+	p := os.Getenv("AFK_SECRETS_BACKEND")
+	from := "AFK_SECRETS_BACKEND"
+	if p == "" && Preference != nil {
+		var err error
+		if p, err = Preference(); err != nil {
+			return "", fmt.Errorf("secrets.backend can't be read, so AFK won't guess where keys go: %w", err)
+		}
+		from = "secrets.backend"
 	}
-	if Preference != nil {
-		return Preference()
+	switch p {
+	case "", "auto":
+		return "auto", nil
+	case "keychain", "vault":
+		return p, nil
 	}
-	return "auto"
+	return "", fmt.Errorf("%s = %q: use auto, keychain or vault", from, p)
 }
 
 func pick(dir string) Backend {
 	v := VaultAt(dir)
-	switch preference() {
-	case "keychain":
+	p, err := preference()
+	switch {
+	case err != nil:
+		return broken{err}
+	case p == "keychain":
 		return keychain{}
-	case "vault":
+	case p == "vault":
 		return v
 	}
 	// auto: the keychain where there is one; else the vault, made or
@@ -103,19 +115,33 @@ func (r routed) Delete(ctx context.Context, name string) (bool, error) {
 	return r.For(name).Delete(ctx, name)
 }
 
-// kindFor is the backend kind that holds name in b.
-func kindFor(b Backend, name string) string {
+// backendFor is the backend that holds name in b, chosen once for a
+// change, so the index records the one that was written.
+func backendFor(b Backend, name string) Backend {
 	if r, ok := b.(routed); ok {
-		return r.For(name).Kind()
+		return r.For(name)
 	}
-	return b.Kind()
+	return b
 }
+
+// broken is a backend that can't be chosen: every call says why.
+type broken struct{ err error }
+
+func (b broken) Kind() string                                 { return "none" }
+func (b broken) Name() string                                 { return "nowhere (" + b.err.Error() + ")" }
+func (b broken) Get(context.Context, string) (string, error)  { return "", b.err }
+func (b broken) Set(context.Context, string, string) error    { return b.err }
+func (b broken) Delete(context.Context, string) (bool, error) { return false, b.err }
 
 // Where says, for people, where AFK keeps new secrets in dir and why.
 func Where(dir string) string {
 	b := Pick(dir)
-	why := "secrets.backend = " + preference()
-	if preference() == "auto" || preference() == "" {
+	p, err := preference()
+	if err != nil {
+		return b.Name()
+	}
+	why := "secrets.backend = " + p
+	if p == "auto" {
 		if _, ok := b.(keychain); ok {
 			why = "auto: a keychain is reachable"
 		} else {
@@ -132,3 +158,6 @@ func NameOf(b Backend, name string) string {
 	}
 	return b.Name()
 }
+
+// KindOf is the kind of backend that holds name in b, or would take it.
+func KindOf(b Backend, name string) string { return backendFor(b, name).Kind() }

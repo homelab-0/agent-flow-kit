@@ -136,6 +136,13 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 				return 1
 			}
 			fmt.Fprintf(stdout, "afk serve is running in the background on http://%s (pid %d). Log: %s\nStop it with: afk serve stop\n", st.Listen, st.PID, serveLogPath(paths))
+			if v := secrets.VaultAt(secrets.StateDir()); v.Exists() && v.Seal() == secrets.SealPassphrase {
+				if d := v.UnlockedFor(); d > 0 {
+					fmt.Fprintf(stdout, "AFK's vault is open for %s more; once it closes, keys kept in it can't be read until afk secret unlock. Run afk serve at a terminal, or seal the vault with systemd-creds, to keep it open while it runs.\n", d.Round(time.Minute))
+				} else if !v.Unlocked(context.Background()) {
+					fmt.Fprintln(stdout, "AFK's vault is locked, so keys kept in it can't be read; run afk secret unlock.")
+				}
+			}
 			return 0
 		case "stop":
 			msg, err := stopServe(paths)
