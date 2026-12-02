@@ -265,7 +265,8 @@ func maskSecret(s string) string {
 // word with :// in it, other than op://) and dots for each word after it
 // that doesn't read as a reference. Words are split on any white space, as
 // the add row reads them. Only cmd: and file: references take spaces, so
-// only after one of those is the rest of the line left as typed.
+// only when one of those comes right after the address is the rest of the
+// line left as typed.
 func maskAfterAddress(s string) string {
 	var toks []string // words and the white space between them, in turn
 	start, inWord := 0, false
@@ -291,14 +292,16 @@ func maskAfterAddress(s string) string {
 	if at < 0 {
 		return s
 	}
+	first := true
 	for i := at + 1; i < len(toks); i++ {
 		t := toks[i]
 		if !isWord(t) {
 			continue
 		}
-		if strings.HasPrefix(t, "cmd:") || strings.HasPrefix(t, "file:") {
+		if first && (strings.HasPrefix(t, "cmd:") || strings.HasPrefix(t, "file:")) {
 			break
 		}
+		first = false
 		if !config.HasRefPrefix(t) {
 			toks[i] = maskSecret(t)
 		}

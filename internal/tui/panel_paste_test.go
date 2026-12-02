@@ -141,6 +141,7 @@ func TestMaskAfterAddress(t *testing.T) {
 		"no address yet":                          "no address yet",
 		"https://gw\tsk-12":                       "https://gw\t•••••",
 		"https://gw env:X sk-12":                  "https://gw env:X •••••",
+		"https://gw env:X cmd: sk-12":             "https://gw env:X cmd: •••••",
 		" https://gw  sk-12 ":                     " https://gw  ••••• ",
 	} {
 		if got := maskAfterAddress(in); got != want {
