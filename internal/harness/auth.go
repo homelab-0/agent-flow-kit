@@ -181,6 +181,7 @@ func kimiAuth(e Env) (AuthState, string) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return AuthUnknown, "could not read Kimi Code's credentials folder"
 	}
+	unreadable := false
 	for _, en := range ents {
 		if en.IsDir() || !strings.HasSuffix(en.Name(), ".json") {
 			continue
@@ -188,11 +189,17 @@ func kimiAuth(e Env) (AuthState, string) {
 		// The same size rule as every login file: an empty {} isn't one.
 		fi, err := en.Info()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return AuthUnknown, "could not check a Kimi Code login file"
+			// Another file may still be a login; say unknown only if
+			// none is.
+			unreadable = true
+			continue
 		}
 		if err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize {
 			return AuthOK, ""
 		}
+	}
+	if unreadable {
+		return AuthUnknown, "could not check a Kimi Code login file"
 	}
 	// A provider in config.toml can take its key from a variable
 	// (api_key_env) and keep nothing in credentials/. Only whether that
@@ -415,6 +422,11 @@ func jsonSignIn(b []byte, field string) (AuthState, bool) {
 	cands := [][]byte{bytes.TrimSpace(b)}
 	for _, l := range bytes.Split(b, []byte("\n")) {
 		cands = append(cands, bytes.TrimSpace(l))
+	}
+	// And the span from the first { to the last }: JSON printed over
+	// several lines, with a warning line before or after it.
+	if i, j := bytes.IndexByte(b, '{'), bytes.LastIndexByte(b, '}'); i >= 0 && j > i {
+		cands = append(cands, b[i:j+1])
 	}
 	for _, c := range cands {
 		var m map[string]any

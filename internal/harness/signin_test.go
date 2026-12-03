@@ -219,6 +219,9 @@ func TestReadStatusYesNeedsExitZero(t *testing.T) {
 	if st, known := ReadStatus(js, 0, []byte("{\"isAuthenticated\":false}\n{\"warning\":\"stderr\"}\n")); !known || st != AuthSignedOut {
 		t.Fatalf("JSON with a second object from stderr: %s %v", st, known)
 	}
+	if st, known := ReadStatus(js, 0, []byte("warning: old config\n{\n  \"isAuthenticated\": true\n}\n")); !known || st != AuthOK {
+		t.Fatalf("pretty JSON after a warning line: %s %v", st, known)
+	}
 	plain := Auth{Status: []string{"x", "y"}}
 	if st, _ := ReadStatus(plain, 0, nil); st != AuthOK {
 		t.Fatalf("exit 0: %s", st)
