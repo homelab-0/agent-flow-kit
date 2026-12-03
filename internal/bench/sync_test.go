@@ -3,6 +3,8 @@ package bench
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -516,5 +518,23 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 	}
 	if _, ok := read()["Other-Model"]; !ok {
 		t.Error("an older catalog's suffixed name lost its carried scores")
+	}
+}
+
+// A board that can't be read says why: the dataset server answers 503
+// for a while after the leaderboard is updated.
+func TestSyncSaysWhyABoardIsOffline(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"The server is busier than usual"}`, http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	saved := FeedURLs
+	FeedURLs = map[string]string{FeedAgent: srv.URL, FeedWebdev: srv.URL, FeedText: "http://127.0.0.1:1/", FeedModelsDev: srv.URL}
+	defer func() { FeedURLs = saved }()
+	rec, rc := sync(t, filepath.Join(t.TempDir(), "benchmarks.json"), HTTPFetcher{}, t0, 0)
+	want(t, "exit", rc, ExitUnavailable)
+	want(t, "agent", rec.Feeds.Why["lmarena_agent"], "HTTP 503")
+	if w := rec.Feeds.Why["lmarena_text"]; w == "" || strings.Contains(w, "127.0.0.1") {
+		t.Errorf("text: %q", w)
 	}
 }

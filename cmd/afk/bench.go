@@ -158,15 +158,21 @@ func receiptText(r bench.Receipt) string {
 		fmt.Fprintf(&b, "afk bench sync: %s\n", r.Reason)
 		return b.String()
 	case "feeds_unavailable":
-		b.WriteString("No leaderboard was reachable; no score was measured this time.\n")
+		b.WriteString("No leaderboard was reachable, so nothing was measured this time. Any scores from an earlier sync are kept.\n")
 	default:
 		fmt.Fprintf(&b, "Synced %d candidates, %d measured scores.\n", deref(r.CandidatesCount), deref(r.LiveScores))
 	}
 	fmt.Fprintf(&b, "  catalog:         %s\n", r.CatalogPath)
 	if f := r.Feeds; f != nil {
-		fmt.Fprintf(&b, "  LMArena agent:   %s\n", f.Agent)
-		fmt.Fprintf(&b, "  LMArena webdev:  %s\n", f.Webdev)
-		fmt.Fprintf(&b, "  LMArena text:    %s\n", f.Text)
+		state := func(key, st string) string {
+			if w := f.Why[key]; w != "" {
+				return st + " (" + w + ")"
+			}
+			return st
+		}
+		fmt.Fprintf(&b, "  LMArena agent:   %s\n", state("lmarena_agent", f.Agent))
+		fmt.Fprintf(&b, "  LMArena webdev:  %s\n", state("lmarena_webdev", f.Webdev))
+		fmt.Fprintf(&b, "  LMArena text:    %s\n", state("lmarena_text", f.Text))
 		fmt.Fprintf(&b, "  models.dev:      %s\n", f.ModelsDev)
 		ids := make([]string, 0, len(f.Sources))
 		for id := range f.Sources {

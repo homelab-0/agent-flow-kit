@@ -137,6 +137,9 @@ type Feeds struct {
 	ArtificialAnalysis string `json:"artificial_analysis"`
 	// Sources is each extra leaderboard's state, by source id.
 	Sources map[string]string `json:"sources,omitempty"`
+	// Why is why an LMArena board is offline, by its key above
+	// ("lmarena_agent": "HTTP 503").
+	Why map[string]string `json:"why,omitempty"`
 }
 
 // Receipt is what a sync reports (afk-benchmark-sync/3).
@@ -345,16 +348,24 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 		// Artificial Analysis needs an API key, and AFK never handles one.
 		ArtificialAnalysis: "not_used"}
 	boards := map[string][]Row{}
+	why := func(key, reason string) {
+		if feeds.Why == nil {
+			feeds.Why = map[string]string{}
+		}
+		feeds.Why[key] = reason
+	}
 	for _, f := range []struct {
-		name  string
-		state *string
-	}{{FeedAgent, &feeds.Agent}, {FeedWebdev, &feeds.Webdev}, {FeedText, &feeds.Text}} {
+		name, key string
+		state     *string
+	}{{FeedAgent, "lmarena_agent", &feeds.Agent}, {FeedWebdev, "lmarena_webdev", &feeds.Webdev}, {FeedText, "lmarena_text", &feeds.Text}} {
 		b, err := o.Feeds.Fetch(ctx, f.name)
 		if err != nil {
+			why(f.key, feedError(err, f.name))
 			continue
 		}
 		rows, ok := ParseBoard(b)
 		if !ok {
+			why(f.key, "no leaderboard rows in the answer")
 			continue
 		}
 		boards[f.name] = rows
@@ -524,4 +535,17 @@ func memo(m *gosync.Map, s string, f func(string) string) string {
 	v := f(s)
 	m.Store(s, v)
 	return v
+}
+
+// feedError is why a feed couldn't be read, short: "HTTP 503" or the
+// network error, without the feed's name or address.
+func feedError(err error, name string) string {
+	msg := strings.TrimPrefix(err.Error(), name+": ")
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, "Client.Timeout") {
+		return "timed out"
+	}
+	if i := strings.LastIndex(msg, ": "); i >= 0 && !strings.HasPrefix(msg, "HTTP ") {
+		msg = msg[i+2:]
+	}
+	return msg
 }
