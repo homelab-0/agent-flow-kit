@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -177,16 +178,19 @@ func kimiAuth(e Env) (AuthState, string) {
 		root = e.home(".kimi-code")
 	}
 	ents, err := os.ReadDir(filepath.Join(root, "credentials"))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return AuthSignedOut, "no Kimi Code login found"
-	case err != nil:
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return AuthUnknown, "could not read Kimi Code's credentials folder"
 	}
 	for _, en := range ents {
 		if !en.IsDir() && strings.HasSuffix(en.Name(), ".json") {
 			return AuthOK, ""
 		}
+	}
+	// A provider in config.toml can take its key from a variable
+	// (api_key_env) and keep nothing in credentials/. Only whether that
+	// setting appears is looked at.
+	if b, err := os.ReadFile(filepath.Join(root, "config.toml")); err == nil && bytes.Contains(b, []byte("api_key_env")) {
+		return AuthUnknown, "a Kimi Code provider takes its key from a variable"
 	}
 	return AuthSignedOut, "no Kimi Code login found"
 }
@@ -217,16 +221,26 @@ func qwenAuth(e Env) (AuthState, string) {
 				SelectedType string `json:"selectedType"`
 			} `json:"auth"`
 		} `json:"security"`
+		// Older Qwen Code settings kept it at the top level.
+		SelectedAuthType string `json:"selectedAuthType"`
 	}
-	if json.Unmarshal(b, &st) != nil {
+	err = json.Unmarshal(b, &st)
+	clear(b)
+	if err != nil {
 		return AuthUnknown, "could not read Qwen Code's settings"
 	}
-	if t := strings.TrimSpace(st.Security.Auth.SelectedType); t != "" {
+	if t := strings.TrimSpace(cmp.Or(st.Security.Auth.SelectedType, st.SelectedAuthType)); t != "" {
 		if t == "qwen-oauth" {
 			// Qwen OAuth chosen, but its login file isn't there.
 			return AuthSignedOut, "Qwen OAuth is chosen but no Qwen login was found"
 		}
 		return AuthOK, "set up for " + t + " in Qwen Code's settings"
+	}
+	if e.getenv("OPENAI_API_KEY") != "" {
+		// Qwen Code can also be set up from the environment alone
+		// (OPENAI_API_KEY with a base URL and model), and that key may
+		// just as well be for something else.
+		return AuthUnknown, "OPENAI_API_KEY is set, which Qwen Code may be using"
 	}
 	return AuthSignedOut, "Qwen Code has no sign-in or provider set up"
 }
@@ -296,22 +310,11 @@ func StatusCheck(ctx context.Context, e Env, a Adapter, limit time.Duration) Sig
 	// Node CLIs can leave children holding the pipe; don't wait on them.
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
-	var exit *exec.ExitError
-	exited := err == nil || (errors.As(err, &exit) && exit.ExitCode() > 0)
-	if ctx.Err() != nil || !exited {
+	code, ok := exitCode(err, cmd)
+	if ctx.Err() != nil || !ok {
 		return SignInAnswer{State: AuthUnknown}
 	}
-	state, known := AuthUnknown, false
-	switch {
-	case au.StatusJSON != "":
-		state, known = jsonSignIn(out.buf.Bytes(), au.StatusJSON)
-	case reads:
-		state, known = wordsSignIn(out.buf.String(), au.SignedIn, au.SignedOut)
-	case err == nil:
-		state, known = AuthOK, true
-	default:
-		state, known = AuthSignedOut, true
-	}
+	state, known := ReadStatus(au, code, out.buf.Bytes())
 	out.buf.Reset()
 	if au.StatusVia != "" {
 		// A no from the fallback's own check says nothing about the
@@ -324,12 +327,85 @@ func StatusCheck(ctx context.Context, e Env, a Adapter, limit time.Duration) Sig
 	return SignInAnswer{State: state, Known: known}
 }
 
+// exitCode is how a status command ended: its exit code, and whether it
+// ended by itself. A command that couldn't start or was stopped by a
+// signal gave no answer. One that exited but left a child holding its
+// output (exec.ErrWaitDelay) still answered.
+func exitCode(err error, cmd *exec.Cmd) (int, bool) {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, true
+	case errors.As(err, &exit) && exit.ExitCode() > 0:
+		return exit.ExitCode(), true
+	case errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Exited():
+		return cmd.ProcessState.ExitCode(), true
+	}
+	return 0, false
+}
+
+// ReadStatus reads a status command's answer the way its manifest says:
+// with no JSON field or words, exit 0 is signed in and anything else
+// signed out; otherwise the field or words decide. A yes read from the
+// output also needs exit 0, since a command that failed partway can have
+// printed it first; a no counts from any exit. known is false when the
+// output said nothing AFK can read. out is only matched, never kept.
+func ReadStatus(au Auth, exit int, out []byte) (AuthState, bool) {
+	var st AuthState
+	var known bool
+	switch {
+	case au.StatusJSON != "":
+		st, known = jsonSignIn(out, au.StatusJSON)
+	case len(au.SignedIn)+len(au.SignedOut) > 0:
+		st, known = wordsSignIn(string(out), au.SignedIn, au.SignedOut)
+	case exit == 0:
+		return AuthOK, true
+	default:
+		return AuthSignedOut, true
+	}
+	if st == AuthOK && exit != 0 {
+		return AuthUnknown, false
+	}
+	return st, known
+}
+
+// CanSayNo is whether the CLI's status check can ever answer "signed
+// out": a plain exit-code check, a JSON field, or signed-out words. A
+// check that only reads a yes (signed_in words alone), or asks about a
+// fallback login (status_via), can't.
+func (a Adapter) CanSayNo() bool {
+	au := a.Manifest.Auth
+	switch {
+	case len(au.Status) < 2 || au.StatusVia != "":
+		return false
+	case au.StatusJSON != "" || len(au.SignedOut) > 0:
+		return true
+	}
+	return len(au.SignedIn) == 0
+}
+
+// OwnLogin is what AFK can tell of the CLI's own login without running
+// it (its login file, a variable it reads), unknown when it has no such
+// check.
+func (a Adapter) OwnLogin(e Env) AuthState {
+	if a.auth == nil {
+		return AuthUnknown
+	}
+	st, _ := a.auth(e)
+	return st
+}
+
 // jsonSignIn reads a true/false field from a status command's JSON. Any
 // other shape is no answer.
 func jsonSignIn(b []byte, field string) (AuthState, bool) {
 	var m map[string]any
-	if json.Unmarshal(bytes.TrimSpace(b), &m) != nil {
-		return AuthUnknown, false
+	b = bytes.TrimSpace(b)
+	if json.Unmarshal(b, &m) != nil {
+		// A line of warnings around the JSON: take the object itself.
+		i, j := bytes.IndexByte(b, '{'), bytes.LastIndexByte(b, '}')
+		if i < 0 || j <= i || json.Unmarshal(b[i:j+1], &m) != nil {
+			return AuthUnknown, false
+		}
 	}
 	v, ok := m[field].(bool)
 	switch {

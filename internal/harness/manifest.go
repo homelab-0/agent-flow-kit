@@ -935,6 +935,9 @@ func loadEmbedded() map[string]Manifest {
 		}
 		m, err := parseManifest("manifests/"+n+".toml", b, true)
 		if err == nil {
+			err = m.Auth.validateStatus("manifests/" + n + ".toml")
+		}
+		if err == nil {
 			err = m.Files.validate("manifests/" + n + ".toml")
 		}
 		if err == nil {
@@ -973,6 +976,24 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 	return m, m.validate(path)
 }
 
+// validateStatus checks how a status command's answer is read. It runs on
+// a built-in manifest and on an override once it is laid over its
+// default, since an override may change only part of it.
+func (a Auth) validateStatus(path string) error {
+	if (a.StatusJSON != "" || len(a.SignedIn)+len(a.SignedOut) > 0 || a.StatusVia != "") && len(a.Status) < 2 {
+		return fmt.Errorf("%s: auth.status_json, signed_in, signed_out and status_via need auth.status", path)
+	}
+	if a.StatusJSON != "" && len(a.SignedIn)+len(a.SignedOut) > 0 {
+		return fmt.Errorf("%s: auth.status_json and signed_in/signed_out are two ways to read one answer; use one", path)
+	}
+	for _, w := range append(append([]string{}, a.SignedIn...), a.SignedOut...) {
+		if strings.TrimSpace(w) == "" {
+			return fmt.Errorf("%s: auth.signed_in and signed_out take words, not empty strings", path)
+		}
+	}
+	return nil
+}
+
 func (m Manifest) validate(path string) error {
 	if m.Name == "" {
 		return fmt.Errorf("%s: name is required", path)
@@ -983,17 +1004,6 @@ func (m Manifest) validate(path string) error {
 	for _, f := range [][]string{m.Auth.Login, m.Auth.DeviceLogin, m.Auth.Status, m.Auth.Expiry} {
 		if len(f) > 0 && strings.TrimSpace(f[0]) == "" {
 			return fmt.Errorf("%s: an auth command needs a program", path)
-		}
-	}
-	if (m.Auth.StatusJSON != "" || len(m.Auth.SignedIn)+len(m.Auth.SignedOut) > 0 || m.Auth.StatusVia != "") && len(m.Auth.Status) < 2 {
-		return fmt.Errorf("%s: auth.status_json, signed_in, signed_out and status_via need auth.status", path)
-	}
-	if m.Auth.StatusJSON != "" && len(m.Auth.SignedIn)+len(m.Auth.SignedOut) > 0 {
-		return fmt.Errorf("%s: auth.status_json and signed_in/signed_out are two ways to read one answer; use one", path)
-	}
-	for _, w := range append(append([]string{}, m.Auth.SignedIn...), m.Auth.SignedOut...) {
-		if strings.TrimSpace(w) == "" {
-			return fmt.Errorf("%s: auth.signed_in and signed_out take words, not empty strings", path)
 		}
 	}
 	if w := m.Auth.APIKeyWhen; w != "" && w != "always" && w != "signed-out" {
@@ -1176,11 +1186,18 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Models, over.Models)
 	list(&base.Auth.Login, over.Auth.Login)
 	list(&base.Auth.DeviceLogin, over.Auth.DeviceLogin)
-	list(&base.Auth.Status, over.Auth.Status)
-	set(&base.Auth.StatusJSON, over.Auth.StatusJSON)
-	list(&base.Auth.SignedIn, over.Auth.SignedIn)
-	list(&base.Auth.SignedOut, over.Auth.SignedOut)
-	set(&base.Auth.StatusVia, over.Auth.StatusVia)
+	if over.Auth.Status != nil {
+		// A new status command comes with its own way of being read:
+		// the default's JSON field, words or fallback program don't
+		// carry over to it.
+		base.Auth.Status = over.Auth.Status
+		base.Auth.StatusJSON, base.Auth.SignedIn, base.Auth.SignedOut, base.Auth.StatusVia = over.Auth.StatusJSON, over.Auth.SignedIn, over.Auth.SignedOut, over.Auth.StatusVia
+	} else {
+		set(&base.Auth.StatusJSON, over.Auth.StatusJSON)
+		list(&base.Auth.SignedIn, over.Auth.SignedIn)
+		list(&base.Auth.SignedOut, over.Auth.SignedOut)
+		set(&base.Auth.StatusVia, over.Auth.StatusVia)
+	}
 	list(&base.Auth.Expiry, over.Auth.Expiry)
 	list(&base.Auth.Errors, over.Auth.Errors)
 	// An empty list is a list: api_key_env = [] says no variable puts
@@ -1352,6 +1369,9 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 			continue
 		}
 		merged := merge(base, over)
+		if err := merged.Auth.validateStatus(path); err != nil {
+			return nil, err
+		}
 		if err := merged.Files.validate(path); err != nil {
 			return nil, err
 		}

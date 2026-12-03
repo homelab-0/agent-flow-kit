@@ -71,8 +71,8 @@ Every supported CLI has a sign-in check; a test fails when a new one is added wi
 | Antigravity | `agy usage --json` answering `SUCCESS` | agy keeps its login in the system keyring and has no status command. Without that answer, its state folder decides |
 | Kiro | `kiro-cli whoami` (exit code) | |
 | OpenCode | `opencode auth list`; `No authenticated integrations` is signed out | its free models work signed out. With providers listed, the answer stays `not reported` until the signed-in wording is checked |
-| Kimi Code | a login file in `$KIMI_CODE_HOME/credentials` (`~/.kimi-code/credentials`) | Kimi has no status command. Its device-code login and each provider's key are kept there |
-| Qwen Code | `DASHSCOPE_API_KEY`, `~/.qwen/oauth_creds.json`, or an auth type in `~/.qwen/settings.json` (`security.auth.selectedType`) | `qwen auth` was removed in 0.29 and `/doctor` is interactive only. Only that one settings field is read |
+| Kimi Code | a login file in `$KIMI_CODE_HOME/credentials` (`~/.kimi-code/credentials`) | Kimi has no status command. Its device-code login and each provider's key are kept there. A provider whose key comes from a variable (`api_key_env` in `config.toml`) leaves the answer `not reported` |
+| Qwen Code | `DASHSCOPE_API_KEY`, `~/.qwen/oauth_creds.json`, or an auth type in `~/.qwen/settings.json` (`security.auth.selectedType`) | `qwen auth` was removed in 0.29 and `/doctor` is interactive only. Only that one settings field is kept (older settings name it `selectedAuthType`). With none of these but `OPENAI_API_KEY` set, the answer is `not reported`, since Qwen can run on that key alone |
 | Pi | `~/.pi/agent/auth.json` larger than an empty `{}` | `pi auth check` needs a provider name, so AFK doesn't run it |
 | Gemini CLI | `~/.gemini/oauth_creds.json`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` | |
 

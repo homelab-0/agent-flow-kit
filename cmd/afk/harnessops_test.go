@@ -429,3 +429,29 @@ func TestHarnessUpdateAll(t *testing.T) {
 		t.Fatalf("an up-to-date CLI was planned: %s", out)
 	}
 }
+
+// Doctor reads a status command's answer the way discovery does: Cursor
+// exits 0 signed out, so its JSON decides; Copilot's gh check only gives
+// a yes, and gh's no isn't reported as Copilot's.
+func TestHarnessDoctorReadsTheAnswer(t *testing.T) {
+	f := newFake(t, map[string]string{"cursor-agent": "", "copilot": ""})
+	f.answer["cursor-agent status"] = func([]string) ([]byte, int) {
+		return []byte(`{"isAuthenticated":false,"message":"Not logged in"}`), 0
+	}
+	code, out, _ := hrun(t, f.ops(), "doctor", "cursor", "--json")
+	if code != 1 || !strings.Contains(out, `"auth_status":"signed_out"`) {
+		t.Fatalf("signed-out cursor: %d %s", code, out)
+	}
+	f.answer["cursor-agent status"] = func([]string) ([]byte, int) { return []byte(`{"isAuthenticated":true}`), 0 }
+	if _, out, _ := hrun(t, f.ops(), "doctor", "cursor", "--json"); !strings.Contains(out, `"auth_status":"signed_in"`) {
+		t.Fatalf("signed-in cursor: %s", out)
+	}
+	f.answer["gh auth"] = func([]string) ([]byte, int) { return nil, 1 }
+	if _, out, _ := hrun(t, f.ops(), "doctor", "copilot", "--json"); !strings.Contains(out, `"auth_status":"not_checked"`) || strings.Contains(out, "afk harness login copilot") {
+		t.Fatalf("copilot with gh signed out: %s", out)
+	}
+	f.answer["gh auth"] = func([]string) ([]byte, int) { return nil, 0 }
+	if _, out, _ := hrun(t, f.ops(), "doctor", "copilot", "--json"); !strings.Contains(out, `"auth_status":"signed_in"`) {
+		t.Fatalf("copilot with gh signed in: %s", out)
+	}
+}

@@ -851,20 +851,32 @@ func printHJSON(stdout, stderr io.Writer, v any) int {
 	return 0
 }
 
-// statusOf runs a CLI's own sign-in status command. Only the exit code
-// counts: wording changes between releases, and the output is dropped.
+// statusOf runs a CLI's own sign-in check and reads its answer the way
+// its manifest says (harness.ReadStatus): the exit code, or for a CLI that
+// exits 0 either way, its JSON field or words. The output is only
+// matched, then dropped. For a check of a fallback login (Copilot asks
+// gh), only a yes is an answer, and it isn't asked when the CLI's own
+// login is already there.
 func statusOf(ctx context.Context, o hops, a harness.Adapter) (checked, signedIn bool) {
-	st := a.Manifest.Auth.Status
-	if len(st) == 0 {
+	au := a.Manifest.Auth
+	if len(au.Status) < 2 {
+		return false, false
+	}
+	if au.StatusVia != "" && a.OwnLogin(o.env) == harness.AuthOK {
 		return false, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, code, err := o.run(ctx, st)
+	out, code, err := o.run(ctx, au.Status)
 	if err != nil {
 		return false, false
 	}
-	return true, code == 0
+	st, known := harness.ReadStatus(au, code, out)
+	clear(out)
+	if au.StatusVia != "" && st != harness.AuthOK {
+		return false, false
+	}
+	return known, st == harness.AuthOK
 }
 
 func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
@@ -912,12 +924,16 @@ func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s is signed in.\n", a.Name)
 		return 0
 	case checked:
-		fmt.Fprintf(stdout, "%s still reports it isn't signed in (%s exited non-zero).\n", a.Name, strings.Join(a.Manifest.Auth.Status, " "))
+		fmt.Fprintf(stdout, "%s still reports it isn't signed in (%s says so).\n", a.Name, strings.Join(a.Manifest.Auth.Status, " "))
 		return 1
 	}
 	if code != 0 {
 		fmt.Fprintf(stdout, "%s exited %d.\n", strings.Join(argv, " "), code)
 		return 1
+	}
+	if len(a.Manifest.Auth.Status) > 1 {
+		fmt.Fprintf(stdout, "Done. %s didn't give an answer AFK can read, so AFK can't confirm the sign-in.\n", strings.Join(a.Manifest.Auth.Status, " "))
+		return 0
 	}
 	fmt.Fprintf(stdout, "Done. %s has no status command, so AFK can't confirm the sign-in.\n", a.Name)
 	return 0

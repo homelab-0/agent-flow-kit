@@ -147,6 +147,10 @@ func TestKimiSignIn(t *testing.T) {
 	if st, _ := a.auth(e); st != AuthSignedOut {
 		t.Fatalf("KIMI_CODE_HOME with only MCP credentials: %s", st)
 	}
+	writeFile(t, filepath.Join(other, "config.toml"), "[providers.x]\napi_key_env = \"X_KEY\"\n")
+	if st, _ := a.auth(e); st != AuthUnknown {
+		t.Fatalf("a provider keyed from a variable: %s", st)
+	}
 }
 
 func TestQwenSignIn(t *testing.T) {
@@ -173,8 +177,114 @@ func TestQwenSignIn(t *testing.T) {
 	if st, why := a.auth(e); st != AuthOK || why == "" {
 		t.Fatalf("openai set up: %s %q", st, why)
 	}
+	writeFile(t, settings, `{"selectedAuthType":"openai"}`)
+	if st, _ := a.auth(e); st != AuthOK {
+		t.Fatalf("older top-level selectedAuthType: %s", st)
+	}
+	writeFile(t, settings, `{}`)
+	e.Getenv = func(k string) string {
+		if k == "OPENAI_API_KEY" {
+			return "set"
+		}
+		return ""
+	}
+	if st, _ := a.auth(e); st != AuthUnknown {
+		t.Fatalf("only OPENAI_API_KEY: %s", st)
+	}
+	e.Getenv = func(string) string { return "" }
 	writeFile(t, settings, `{not json`)
 	if st, _ := a.auth(e); st != AuthUnknown {
 		t.Fatalf("unreadable settings: %s", st)
+	}
+}
+
+// A yes read from the output needs exit 0: a command that failed partway
+// may have printed it first. A no counts from any exit.
+func TestReadStatusYesNeedsExitZero(t *testing.T) {
+	words := Auth{Status: []string{"x", "y"}, SignedIn: []string{"Logged in"}, SignedOut: []string{"Not logged in"}}
+	if st, known := ReadStatus(words, 1, []byte("Logged in, then the network failed")); known || st == AuthOK {
+		t.Fatalf("yes with exit 1: %s %v", st, known)
+	}
+	if st, known := ReadStatus(words, 1, []byte("Not logged in")); !known || st != AuthSignedOut {
+		t.Fatalf("no with exit 1: %s %v", st, known)
+	}
+	js := Auth{Status: []string{"x", "y"}, StatusJSON: "isAuthenticated"}
+	if st, known := ReadStatus(js, 0, []byte("warning: old config\n{\"isAuthenticated\":true}\n")); !known || st != AuthOK {
+		t.Fatalf("JSON after a warning line: %s %v", st, known)
+	}
+	plain := Auth{Status: []string{"x", "y"}}
+	if st, _ := ReadStatus(plain, 0, nil); st != AuthOK {
+		t.Fatalf("exit 0: %s", st)
+	}
+	if st, _ := ReadStatus(plain, 2, nil); st != AuthSignedOut {
+		t.Fatalf("exit 2: %s", st)
+	}
+}
+
+// A CLI that exits but leaves a child holding its output still answered.
+func TestStatusAnswerWithALeftoverChild(t *testing.T) {
+	e, bin := signInEnv(t)
+	writeExe(t, filepath.Join(bin, "devin"), `echo "Logged in (via Devin)"; sleep 5 &`)
+	if got := check(t, e, "devin"); got.State != AuthOK || !got.Known {
+		t.Fatalf("devin with a leftover child: %+v", got)
+	}
+}
+
+func TestOpenCodeAndAgyChecks(t *testing.T) {
+	e, bin := signInEnv(t)
+	writeExe(t, filepath.Join(bin, "opencode"), `echo "No authenticated integrations"`)
+	if got := check(t, e, "opencode"); got.State != AuthSignedOut || !got.Known {
+		t.Fatalf("opencode with none: %+v", got)
+	}
+	writeExe(t, filepath.Join(bin, "agy"), `echo '{"status": "SUCCESS", "quotas": []}'`)
+	if got := check(t, e, "agy"); got.State != AuthOK || !got.Known {
+		t.Fatalf("agy usage answered: %+v", got)
+	}
+	writeExe(t, filepath.Join(bin, "agy"), `echo 'error: not signed in' >&2; exit 1`)
+	if got := check(t, e, "agy"); got.Known {
+		t.Fatalf("agy failing: %+v", got)
+	}
+}
+
+// Only checks that can say "signed out" are worth starting for the pool
+// probe, which keeps nothing else.
+func TestCanSayNo(t *testing.T) {
+	for name, want := range map[string]bool{
+		"claude": true, "codex": true, "kiro": true, "cursor": true, "devin": true, "opencode": true,
+		"grok": false, "agy": false, "copilot": false, "pi": false,
+	} {
+		if got := mustLookup(t, name).CanSayNo(); got != want {
+			t.Errorf("%s: CanSayNo = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// An override's new status command comes with its own way of being read;
+// the default's JSON field or fallback program doesn't carry over. How
+// the answer is read is checked on the merged manifest.
+func TestAnOverrideOfTheStatusCheck(t *testing.T) {
+	defer func() { manifests = loadEmbedded(); rebuild() }()
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "copilot.toml"), "name = \"copilot\"\n[auth]\nstatus = [\"copilot\", \"whoami\"]\n")
+	writeFile(t, filepath.Join(dir, "cursor.toml"), "name = \"cursor\"\n[auth]\nstatus = [\"cursor-agent\", \"whoami\"]\nsigned_out = [\"Not logged in\"]\n")
+	writeFile(t, filepath.Join(dir, "devin.toml"), "name = \"devin\"\n[auth]\nsigned_in = [\"Signed in as\"]\n")
+	if _, err := LoadOverrides(dir); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := ManifestFor("copilot"); m.Auth.StatusVia != "" {
+		t.Errorf("copilot kept status_via: %+v", m.Auth)
+	}
+	if m, _ := ManifestFor("cursor"); m.Auth.StatusJSON != "" || len(m.Auth.SignedOut) != 1 {
+		t.Errorf("cursor kept status_json: %+v", m.Auth)
+	}
+	if m, _ := ManifestFor("devin"); len(m.Auth.Status) == 0 || m.Auth.SignedIn[0] != "Signed in as" || m.Auth.SignedOut[0] != "Not logged in" {
+		t.Errorf("devin's words over its default status: %+v", m.Auth)
+	}
+	manifests = loadEmbedded()
+	rebuild()
+	bad := t.TempDir()
+	writeFile(t, filepath.Join(bad, "cursor.toml"), "name = \"cursor\"\n[auth]\nsigned_in = [\"yes\"]\n")
+	if _, err := LoadOverrides(bad); err == nil {
+		t.Fatal("words laid over a JSON check were accepted")
 	}
 }

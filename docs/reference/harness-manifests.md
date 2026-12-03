@@ -155,4 +155,4 @@ See [MCP servers](../guides/mcp.md).
 
 AFK only ever runs the `auth` commands and reads their exit code, or the one JSON field or words named above, then drops the output. It never reads the credentials a CLI writes.
 
-`afk harness login` runs `auth.login` (or `auth.device_login` with `--device`) in your terminal, and `afk harness doctor` and `login` run `auth.status`. `auth.expiry` and `auth.errors` are recorded but not used yet.
+`afk harness login` runs `auth.login` (or `auth.device_login` with `--device`) in your terminal, and `afk harness doctor` and `login` run `auth.status` and read its answer the same way discovery does. An override that sets `auth.status` replaces the whole check: the default's `status_json`, words and `status_via` don't carry over to the new command. `auth.expiry` and `auth.errors` are recorded but not used yet.
