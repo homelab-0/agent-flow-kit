@@ -186,14 +186,22 @@ func kimiAuth(e Env) (AuthState, string) {
 			continue
 		}
 		// The same size rule as every login file: an empty {} isn't one.
-		if fi, err := en.Info(); err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize {
+		fi, err := en.Info()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return AuthUnknown, "could not check a Kimi Code login file"
+		}
+		if err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize {
 			return AuthOK, ""
 		}
 	}
 	// A provider in config.toml can take its key from a variable
 	// (api_key_env) and keep nothing in credentials/. Only whether that
 	// setting appears is looked at.
-	if b, err := os.ReadFile(filepath.Join(root, "config.toml")); err == nil && bytes.Contains(b, []byte("api_key_env")) {
+	b, err := os.ReadFile(filepath.Join(root, "config.toml"))
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return AuthUnknown, "could not read Kimi Code's config.toml"
+	case err == nil && bytes.Contains(b, []byte("api_key_env")):
 		return AuthUnknown, "a Kimi Code provider takes its key from a variable"
 	}
 	return AuthSignedOut, "no Kimi Code login found"
@@ -402,23 +410,25 @@ func (a Adapter) OwnLogin(e Env) AuthState {
 // jsonSignIn reads a true/false field from a status command's JSON. Any
 // other shape is no answer.
 func jsonSignIn(b []byte, field string) (AuthState, bool) {
-	var m map[string]any
-	b = bytes.TrimSpace(b)
-	if json.Unmarshal(b, &m) != nil {
-		// A line of warnings around the JSON: take the object itself.
-		i, j := bytes.IndexByte(b, '{'), bytes.LastIndexByte(b, '}')
-		if i < 0 || j <= i || json.Unmarshal(b[i:j+1], &m) != nil {
-			return AuthUnknown, false
+	// The whole output first, then each line, so warning lines (or a
+	// second JSON object on stderr) around the answer don't hide it.
+	cands := [][]byte{bytes.TrimSpace(b)}
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		cands = append(cands, bytes.TrimSpace(l))
+	}
+	for _, c := range cands {
+		var m map[string]any
+		if len(c) == 0 || c[0] != '{' || json.Unmarshal(c, &m) != nil {
+			continue
+		}
+		if v, ok := m[field].(bool); ok {
+			if v {
+				return AuthOK, true
+			}
+			return AuthSignedOut, true
 		}
 	}
-	v, ok := m[field].(bool)
-	switch {
-	case !ok:
-		return AuthUnknown, false
-	case v:
-		return AuthOK, true
-	}
-	return AuthSignedOut, true
+	return AuthUnknown, false
 }
 
 // wordsSignIn reads a status command's words: the signed-out words first,

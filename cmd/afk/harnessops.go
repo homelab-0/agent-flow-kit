@@ -103,7 +103,13 @@ func hostOps() hops {
 			}
 			var out bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &out
+			// A command that exits but leaves a child holding its output
+			// (Node CLIs do) is not waited on for long.
+			cmd.WaitDelay = 2 * time.Second
 			err := cmd.Run()
+			if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+				return out.Bytes(), cmd.ProcessState.ExitCode(), nil
+			}
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
 				return out.Bytes(), ee.ExitCode(), nil
@@ -930,6 +936,10 @@ func login(o hops, a harness.Adapter, f hflags, stdout, stderr io.Writer) int {
 	if code != 0 {
 		fmt.Fprintf(stdout, "%s exited %d.\n", strings.Join(argv, " "), code)
 		return 1
+	}
+	if au := a.Manifest.Auth; au.StatusVia != "" && a.OwnLogin(o.env) == harness.AuthOK {
+		fmt.Fprintf(stdout, "Done. %s's own login is there; AFK can't confirm it still works.\n", a.Name)
+		return 0
 	}
 	if len(a.Manifest.Auth.Status) > 1 {
 		fmt.Fprintf(stdout, "Done. %s didn't give an answer AFK can read, so AFK can't confirm the sign-in.\n", strings.Join(a.Manifest.Auth.Status, " "))
