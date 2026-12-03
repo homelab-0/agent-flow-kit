@@ -29,10 +29,19 @@ var (
 	reWeb      = regexp.MustCompile(b + `(css|html|frontend|front-end|react|vue|svelte|tailwind|ui|ux|landing page|web page|component|responsive)([^a-z]|$)`)
 	reResearch = regexp.MustCompile(b + `(research|compare|explain|what is|what are|why does|how does|summari[sz]|investigat)`)
 	reQuick    = regexp.MustCompile(b + `(rename|typo|format|lint|bump|quick|small|one-liner|comment)([^a-z]|$)`)
+	// A prompt that asks for a tool to be called: "using the X
+	// connection", "via the X MCP", "call the X tool", or a tool named by
+	// its server ("call approval_relay.request_approval").
+	reTool = regexp.MustCompile(b + `((use|using|via|through|with) (the |my |your |our )?(existing )?[a-z0-9 ._-]{0,40}?(mcp|connector|connection)s?|(call|invoke|run) (the )?[a-z0-9 ._-]{1,40}? tool|(call|invoke) [a-z0-9-]*_[a-z0-9_-]*\.[a-z][a-z0-9_]*)([^a-z]|$)`)
+	// reCode is a prompt about code, which a tool call in it doesn't
+	// make quick.
+	reCode = regexp.MustCompile(b + `(code|bug|test|tests|function|file|files|repo|class|module|method|compile|crash|crashing|fails?|failing|error)([^a-z]|$)`)
 )
 
 // GuessTask reads the kind of work from a prompt. A prompt that asks for a
-// change is never taken as research. An empty prompt is coding.
+// change is never taken as research. A prompt that asks for a tool to be
+// called through an MCP server or connector, and isn't about code, is
+// quick: it needs no code written. An empty prompt is coding.
 func GuessTask(prompt string) string {
 	p := strings.ToLower(prompt)
 	if p == "" {
@@ -52,6 +61,8 @@ func GuessTask(prompt string) string {
 		return "webdev"
 	case !action && reResearch.MatchString(p):
 		return "research"
+	case reTool.MatchString(p) && !reCode.MatchString(p):
+		return "quick"
 	case reQuick.MatchString(p):
 		return "quick"
 	}

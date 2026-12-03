@@ -41,6 +41,25 @@ type Card struct {
 	// NoInstructions says, for each CLI that would start without the
 	// project's instructions, what to tell the person.
 	NoInstructions map[string]string
+	// MCPNote says which CLIs have the MCP server the prompt names.
+	MCPNote string
+}
+
+// mcpLines say which CLIs have the MCP server the prompt names. They
+// wrap, so the CLIs at the end are never cut.
+func (t Theme) mcpLines(c Card, width int) []line {
+	if c.MCPNote == "" {
+		return nil
+	}
+	var out []line
+	for i, l := range wrap(c.MCPNote, max(width-7, 20)) {
+		mark := "      "
+		if i == 0 {
+			mark = " mcp: "
+		}
+		out = append(out, line{sg(t.Dim, mark), sg(t.Plain, l)})
+	}
+	return out
 }
 
 // instructionLines warn that the selected CLI would start without the
@@ -362,6 +381,7 @@ func (t Theme) CardLines(c Card, width int, hints bool) []line {
 	if len(c.Rules) > 0 {
 		out = append(out, t.rulesLine(c, w))
 	}
+	out = append(out, t.mcpLines(c, w)...)
 	out = append(out, t.instructionLines(c, w)...)
 	if hints {
 		out = append(out, nil, t.hints())
@@ -404,6 +424,7 @@ func (t Theme) CompactLines(c Card, width int, hints bool) []line {
 	if len(c.Rules) > 0 {
 		out = append(out, t.rulesLine(c, width))
 	}
+	out = append(out, t.mcpLines(c, width)...)
 	out = append(out, t.instructionLines(c, width)...)
 	if hints {
 		out = append(out, fitLine(line{sg(t.Plain, "  "), sg(t.Key, "↵"), sg(t.Dim, " go "), sg(t.Key, "↑↓"), sg(t.Dim, " pick "), sg(t.Key, "?"), sg(t.Dim, " why "), sg(t.Key, "esc")}, width))

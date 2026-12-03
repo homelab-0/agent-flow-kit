@@ -11,7 +11,7 @@ Every route starts from a task kind. Give it with `--task`, or let AFK guess fro
 | Task | Guessed from words like | Scored as |
 |---|---|---|
 | `coding` (default) | anything else | standard coding |
-| `quick` | rename, typo, format, lint, bump, small, one-liner, comment | standard coding, free and local models first |
+| `quick` | rename, typo, format, lint, bump, small, one-liner, comment; or a prompt that asks for a tool call and isn't about code ("using the X connection", "via the X MCP", "call the X tool", `call server_name.tool`) | standard coding at low effort, on a light model, free and local models first |
 | `complex` | refactor, migrate, rewrite, debug, race condition, deadlock, performance, optimise, concurrency, memory leak | complex coding |
 | `review` | review, audit, look over, critique | code review |
 | `architecture` | architect, design doc, system design, plan out, roadmap, PRD, spec out | architecture |
@@ -28,6 +28,20 @@ Words match at the start of a word, so "optimizing" counts as optimise. A prompt
 - `balanced` (default): best score for the work, weighed against pool headroom.
 - `cheap`: free and local models first. `quick` tasks always behave this way.
 - `best`: the strongest model the kind allows (treated as high-risk work). Ignored for `quick`.
+
+### Quick tasks
+
+A quick task (a typo, a version bump, one tool call) doesn't need a plan's strongest model. It runs at low effort, and the score leans to the plan's light models:
+
+- A light model (Luna, Haiku, mini, nano, lite, Spark, Flash-Lite) gets +10, and competes on its score even when no leaderboard rates it.
+- A plan's strongest model (Astra, Opus, Fable, Mythos, Daybreak, Gemini Carbon, Grok 4.7) gets −10, so it stays free for bigger work.
+- Standard models (Sol, Sonnet, Flash) are left as they are.
+
+A plan with no light model still takes the work, at low effort. `--task coding` (or another kind) routes the prompt as ordinary work.
+
+### A prompt that names an MCP server
+
+When a prompt names a server in your [`mcp.toml`](mcp.md) as a server ("use the Open Connector connection", "call the github MCP", `github.list_issues`), the route goes only to a CLI that has that server in its own MCP config: AFK's synced entry, or one you added yourself under that name. A CLI without it would only start, look for the tools and say it can't. The route card says which CLIs have it on an `mcp:` line, `--explain --json` carries it as `mcp_note`, and the CLIs without it aren't offered as alternatives. If none has it, the route is not narrowed, and the reason says so (`afk mcp sync` adds it). The name counts only as whole words and only when the prompt also talks about a tool server (MCP, connector, connection, tool, server) or calls it as `name.tool`, so "fix the memory leak" doesn't name a server called memory. Names shorter than five letters aren't looked for. With `--harness`, the route stays on that CLI and the note says which other CLIs have the server. A call with no folder (`afk serve`, answer mode) runs with MCP off, so nothing is looked for.
 
 ## 3. Who may take the work
 
@@ -56,6 +70,7 @@ Each remaining model starts from its benchmark score for the task class (see the
 | Free model, low-risk coding or research, when cheap is preferred or every plan is under pressure | +14 |
 | Local or gateway model, low-risk coding or research | +6.5 |
 | Frontier-only model (kept for the hardest work) on anything less | −6 |
+| [Quick task](#quick-tasks): a light model / a plan's strongest model | +10 / −10 |
 | Specialist security model: on security work / on anything else | +4 / −15 |
 | A third-party CLI using a vendor login | −0.5 |
 | [Your runs](#your-runs) of this CLI and model on this task class: your ratings and the other signals | −8 to +6 |

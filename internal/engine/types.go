@@ -330,6 +330,9 @@ type Explain struct {
 	// Instructions is whether the project's instructions reach each
 	// installed CLI.
 	Instructions *InstructionsInfo `json:"instructions,omitempty"`
+	// MCPNote says what the MCP servers the prompt names did to the
+	// route: which CLIs have them, or that none does.
+	MCPNote string `json:"mcp_note,omitempty"`
 }
 
 // Advice is afk advise's answer: which of one CLI's own models a

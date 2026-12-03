@@ -47,7 +47,7 @@ Fields AFK can't know are `null`, never zero.
 
 Version 2 drops the routes' `role` and `memory_mode` fields that version 1 had. Version 1 is no longer read or written.
 
-It also has `mode` (the [permission mode](../guides/permissions.md) asked for), `mode_source` (`flag`, `permissions.task.<kind>`, `permissions.default`, `project` or `default`) and `mode_by_harness`: for each installed CLI, the `mode` it runs that as and a `note` when it is stricter (an empty `mode` means the CLI can't run it at all).
+It also has `mode` (the [permission mode](../guides/permissions.md) asked for), `mode_source` (`flag`, `permissions.task.<kind>`, `permissions.default`, `project` or `default`) and `mode_by_harness`: for each installed CLI, the `mode` it runs that as and a `note` when it is stricter (an empty `mode` means the CLI can't run it at all). When the prompt names a server from `mcp.toml`, `mcp_note` says which CLIs have it (or that none does), and `by_harness` leaves out the CLIs that don't, as [routing](../guides/routing.md#a-prompt-that-names-an-mcp-server) explains.
 
 With `--harness` and `--model` together, `choice` is a pinned route (`harness`, `model`, `effort`, `entitlement_pool: null`, `reason`, `pinned: true`) and `by_harness` is empty. On a CLI that [runs on an API key](../guides/pools.md#a-cli-on-an-api-key) the pinned route says so: `entitlement_pool` and `cost_class` are `api-metered`, `pool_quota_source` is `api_key`, and `pool_usage_note` names how AFK knows.
 

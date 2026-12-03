@@ -440,3 +440,14 @@ func TestOldReadingShowsItsAge(t *testing.T) {
 		t.Errorf("a fresh reading: %q", l)
 	}
 }
+
+func TestTheCardSaysWhichCLIsHaveTheMCPServer(t *testing.T) {
+	c := fixtureCard(t, -1)
+	c.MCPNote = "the prompt names the MCP server open-connector: only claude, codex have it"
+	for _, w := range []int{80, 60} {
+		out := ansi.Strip(renderCard(c, w))
+		if !strings.Contains(out, "mcp: the prompt names the MCP server") || !strings.Contains(out, "have it") {
+			t.Errorf("width %d lacks the MCP note:\n%s", w, out)
+		}
+	}
+}

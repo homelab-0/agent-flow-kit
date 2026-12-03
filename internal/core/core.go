@@ -652,6 +652,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
 		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
+		Light:      task == "quick",
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered || lim.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
@@ -792,6 +793,10 @@ type decision struct {
 	// RouteFlags.AvoidPools), and only, when set, the ones it must stay on
 	// (RouteFlags.OnlyPools).
 	exclude, only []string
+	// mcpNote says what the MCP servers the prompt names did to the
+	// route; mcpHave, when set, are the only CLIs that have them.
+	mcpNote string
+	mcpHave []string
 }
 
 // decide routes a prompt: checks the flags, finds the installed CLIs and
@@ -1096,7 +1101,26 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		d.choice = choice
 		return d, nil
 	}
+	// A prompt that names an MCP server goes to a CLI that has it, when
+	// any does: one without it would run on and say it can't.
+	// Answer mode runs with MCP off, so there is nothing to look for.
+	// With a CLI named, every CLI is looked at, so the note can say which
+	// others have the server; the route stays where it was named.
+	if mode != "answer" {
+		look := d.list
+		if pinH != "" {
+			look = d.installed
+		}
+		need := c.mcpNeeds(prompt, look)
+		d.mcpNote = need.note(d.list)
+		if pinH == "" && len(need.Have) > 0 && len(need.Have) < len(d.list) {
+			d.list, d.mcpHave = need.Have, need.Have
+		}
+	}
 	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)})
+	if ok && err == nil && d.mcpNote != "" {
+		r.Reason += " (" + d.mcpNote + ")"
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1162,15 +1186,21 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 		}
 		offPlan := []string{gatewayPool, router.LocalPool}
 		var rows []row
-		for _, h := range d.installed {
+		// A CLI without the MCP server the prompt names is no
+		// alternative to offer.
+		offer := d.installed
+		if d.mcpHave != nil {
+			offer = d.mcpHave
+		}
+		for _, h := range offer {
 			rows = append(rows, row{h, router.Input{OnlyHarnesses: []string{h}, ExcludePools: offPlan}})
 		}
 		var extra []string
-		if d.st.r.Probe != nil && d.st.r.Probe.Harnesses[router.GatewayKey].Online && contains(d.installed, "claude") {
+		if d.st.r.Probe != nil && d.st.r.Probe.Harnesses[router.GatewayKey].Online && contains(offer, "claude") {
 			rows = append(rows, row{"gateway", router.Input{OnlyHarnesses: []string{"claude"}, OnlyPool: gatewayPool}})
 			extra = append(extra, "gateway")
 		}
-		if d.st.r.Probe != nil && contains(d.installed, "claude") {
+		if d.st.r.Probe != nil && contains(offer, "claude") {
 			for _, le := range d.st.r.Probe.Local {
 				k := localKey(le, extra)
 				rows = append(rows, row{k, router.Input{OnlyHarnesses: []string{"claude"}, OnlyPool: router.LocalPool, OnlyEngineURL: le.URL}})
@@ -1203,6 +1233,9 @@ func (c *Core) Explain(ctx context.Context, f engine.RouteFlags, prompt string) 
 		"choice": d.choice, "by_harness": alts, "rules": d.st.ruleInfo(d.task, effects),
 		"instructions": c.instructionsInfo(ctx, d.repo, d.st.settings.InstructionsWarn),
 		"mode":         d.mode, "mode_source": d.modeSource, "mode_by_harness": modesFor(d.installed, d.mode),
+	}
+	if d.mcpNote != "" {
+		doc["mcp_note"] = d.mcpNote
 	}
 	b, err := json.Marshal(doc)
 	if err != nil {

@@ -31,7 +31,7 @@ AFK finds the agent CLIs you have installed (Claude Code, Codex, OpenCode, Grok,
 
 If you pay for more than one AI coding plan, or use a mix of plans, free models and a local gateway, you're choosing between them all day: which CLI, which model, how much effort, and whether that subscription has anything left this window. AFK makes that choice for you, shows you why, and gets out of the way.
 
-- **Routes on evidence.** It weighs each model's benchmark score for the kind of work, how much is left in each subscription pool, and cost. Free and local models win quick tasks; reviews never go to them.
+- **Routes on evidence.** It weighs each model's benchmark score for the kind of work, how much is left in each subscription pool, and cost. Quick tasks (a typo, one tool call) run at low effort on a light model, free and local ones first; reviews never go to them. A prompt that names an MCP server goes to a CLI that has it.
 - **Shows its work.** A route card shows the pick, the reason, the pool headroom, and the best option from every other installed CLI before anything starts. You can take it, pick another, or change the effort.
 - **A place to work from.** Type a task and AFK routes it, runs it and shows the answer, then takes the next one. `ctrl+o` opens the chosen CLI's own interface instead, with nothing wrapped around it. When it exits, AFK prints a receipt (time, exit status, pool before and after, files changed and commits) and you are back in AFK for the next prompt.
 - **Your CLIs, your logins.** AFK routes to whatever you have installed and signed in, and never hands a plan login to a gateway: gateway routes run with a separate config and the gateway's own key.
