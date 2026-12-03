@@ -3,6 +3,7 @@ package secrets
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -300,5 +301,20 @@ func TestUndoKeepsItsLock(t *testing.T) {
 	<-writing
 	if _, err := st.Get(context.Background(), "gateway.x"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("late create kept: %v", err)
+	}
+}
+
+// A change hands back its result only after the lock is gone, so a CLI
+// that exits right away never leaves the lock file behind.
+func TestNoLockLeftAfterAChange(t *testing.T) {
+	dir := t.TempDir()
+	st := &Store{B: &Memory{}, Index: filepath.Join(dir, IndexFile)}
+	for i := 0; i < 200; i++ {
+		if err := st.Set(context.Background(), "gateway.x", fmt.Sprint("v-", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(st.Index + ".lock"); !os.IsNotExist(err) {
+			t.Fatalf("after change %d the lock is still there: %v", i, err)
+		}
 	}
 }

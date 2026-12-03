@@ -93,10 +93,13 @@ func secretVault(ctx context.Context, sub string, args []string, dir string, sea
 		default:
 			fmt.Fprintln(stdout, "Its key is sealed by your passphrase, which AFK doesn't keep. Open it with afk secret unlock; afk serve asks for it when it starts.")
 		}
-		if secrets.KeychainReachable() {
-			fmt.Fprintln(stdout, "A keychain is reachable here, so new keys still go to it; set secrets.backend = \"vault\" to use the vault instead.")
-		} else {
-			fmt.Fprintln(stdout, "No keychain is reachable here, so new keys go to the vault (secrets.backend = auto).")
+		switch secrets.Pick(dir).Kind() {
+		case "vault":
+			fmt.Fprintf(stdout, "New keys go to the vault: %s.\n", secrets.Where(dir))
+		case "keychain":
+			fmt.Fprintln(stdout, "New keys still go to your keychain, which is reachable here; set secrets.backend = \"vault\" to use the vault instead.")
+		default:
+			fmt.Fprintf(stdout, "New keys can't be stored yet: %s.\n", secrets.Where(dir))
 		}
 		return 0
 	case "unlock":

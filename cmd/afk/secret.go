@@ -66,7 +66,9 @@ the value when it needs it. Nothing is written to a .env file.
   afk secret lock                 close it again
 
   afk secret rotate <name>    replace a value AFK already has
-  afk secret rm <name>        delete it from where it is kept
+  afk secret rm <name> [--force]
+                              delete it from where it is kept; a key a
+                              setting still uses needs --force
   afk secret test <name|reference>
       read it the way AFK will and say whether that worked, without
       printing it. Takes any reference: afk:..., op://..., env:...
@@ -133,13 +135,15 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		sub, argv = argv[0], argv[1:]
 	}
 	var args []string
-	asJSON, forKey, seal := false, "", ""
+	asJSON, forKey, seal, force := false, "", "", false
 	ttl := defaultUnlock
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		switch {
 		case a == "--json":
 			asJSON = true
+		case a == "--force":
+			force = true
 		case a == "--for" && i+1 < len(argv):
 			i++
 			forKey = argv[i]
@@ -271,6 +275,11 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		name, ok := one()
 		if !ok {
 			return 2
+		}
+		// A key a setting still uses isn't deleted by accident: that
+		// setting would stop working.
+		if users := secretUsers(paths, name); len(users) > 0 && !force {
+			return fail(fmt.Errorf("%s still uses %s; point it elsewhere first, or afk secret rm %s --force deletes it anyway", strings.Join(users, ", "), name, name))
 		}
 		from := secrets.NameOf(st.B, name)
 		had, err := st.Delete(ctx, name)
