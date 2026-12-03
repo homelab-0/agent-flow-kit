@@ -181,6 +181,9 @@ func (r Route) WithPay() Route {
 	raw["entitlement_pool"], raw["cost_class"] = r.EntitlementPool, r.CostClass
 	raw["pool_quota_source"], raw["pool_usage_note"] = r.PoolQuotaSource, r.PoolUsageNote
 	raw["pool_state"], raw["pool_headroom_pct"], raw["pool_used_pct"] = r.PoolState, r.PoolHeadroomPct, r.PoolUsedPct
+	if _, ok := raw["is_free"]; ok {
+		raw["is_free"] = r.CostClass == "free"
+	}
 	if r.ExtraUsage {
 		raw["extra_usage"] = true
 	} else {

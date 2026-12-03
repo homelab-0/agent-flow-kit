@@ -78,6 +78,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `score_parts` | the points added to `benchmark_score` to make `effective_score`, each with its `label` and `points`, in the order applied |
 | `benchmark_parts` | the leaderboards a [blended](benchmark-catalog.md#blending-several-sources) score came from: `source`, `name`, `label`, `score`, `weight`, and `carried` for a score kept while its board was unreachable |
 | `pinned` | `true` for a route you pinned with `--harness` and `--model` |
+| `metered_by_you` | `true` for a pay-per-token gateway model you typed yourself (`--model`, `/model`). A conversation on it carries on there with `route.allow_metered` off; any other gateway conversation whose model turned pay-per-token stops. Absent otherwise |
 | `rules` | the [route rules](../guides/routing.md#route-rules) that applied when this route was chosen, each with `name`, `source`, `use`, `never`, `removed` and, when some were removed for want of knowing their sign-in, `unsure` (absent when none did) |
 | `reason` | one line explaining the pick |
 | `cross_family_review` | for a review, whether the reviewer is from a different model family than the work it reviews |

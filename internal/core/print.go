@@ -92,6 +92,12 @@ func followFlags(f engine.RouteFlags, cv *Conversation) (engine.RouteFlags, *eng
 	case f.Model == "":
 		f.Harness, f.Model = cv.Route.Harness, cv.Route.Model
 		return f, &cv.Route
+	case f.Model == cv.Route.Model && (f.Harness == "" || f.Harness == cv.Route.Harness) && (cv.Route.IsGateway() || cv.Route.IsLocal()):
+		// A pin that holds (the composer's /model) naming the model a
+		// gateway or local conversation is already on: the turn keeps
+		// that route, checked as a follow-up, not as a new pin.
+		f.Harness = cv.Route.Harness
+		return f, &cv.Route
 	case f.Harness == "":
 		// A model is pinned and no CLI. The conversation's CLI takes
 		// it when it serves that model; a model only another CLI
@@ -122,10 +128,6 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 			held.CostClass = r.Catalog.Pools[held.EntitlementPool].CostClass
 		}
 		held.PoolQuotaSource, held.PoolUsageNote = "", ""
-	}
-	// A gateway model's cost is read again every turn (decideHeld).
-	if held.IsGateway() && now.IsGateway() && now.CostClass != "" {
-		held.CostClass = now.CostClass
 	}
 	// Extra usage is the plan's state now, not when the conversation began.
 	switch {
