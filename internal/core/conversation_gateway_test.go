@@ -364,3 +364,17 @@ func TestTheGatewayKeyNeverComesBackOut(t *testing.T) {
 		t.Errorf("answer %q", res.Output)
 	}
 }
+
+// A one-shot run through a gateway gives up on a refused request in
+// seconds, as a served call does: a gateway that turns the key or the
+// model away would otherwise be retried for minutes with nothing shown.
+func TestAGatewayRunRetriesBriefly(t *testing.T) {
+	c, _, envs := gatewayCore(t, "")
+	cv := &Conversation{Route: throughGateway, Session: claudeSession}
+	if _, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: cv}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains((*envs)[0], "CLAUDE_CODE_MAX_RETRIES=2") {
+		t.Errorf("env %v", (*envs)[0])
+	}
+}

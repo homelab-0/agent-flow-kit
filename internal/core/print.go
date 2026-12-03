@@ -488,10 +488,13 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	}
-	if req.Line != nil {
-		if line == nil {
-			line = func(b []byte) { req.Line(r, b) }
-		}
+	if req.Line != nil && line == nil {
+		line = func(b []byte) { req.Line(r, b) }
+	}
+	// A served call, and a one-shot run through a gateway, want a refused
+	// request reported in seconds: a gateway that turns the key or the
+	// model away (401) would otherwise be retried for minutes in silence.
+	if req.Line != nil || r.IsGateway() {
 		if man, ok := harness.ManifestFor(r.Harness); ok {
 			keys := make([]string, 0, len(man.Stream.Env))
 			for k := range man.Stream.Env {
