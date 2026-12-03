@@ -30,7 +30,14 @@ type accountEntry struct {
 	// Vendor is whether the vendor usage lookup was on for this report.
 	// Switching it makes the report stale.
 	Vendor bool `json:"vendor,omitempty"`
+	// Format is accountFormat when the report was taken; a report in an
+	// older format lacks fields a newer AFK reads, and is asked again.
+	Format int `json:"format,omitempty"`
 }
+
+// accountFormat is the format of a kept report: 2 since reports carry
+// the limits on some models alone (Account.ModelWindows).
+const accountFormat = 2
 
 // accountsPath is where account reports are kept between runs:
 // AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds
@@ -77,7 +84,7 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 			if !e.Account.ModelsKnown && len(e.Account.Windows) == 0 && e.Account.Plan == "" {
 				ttl = accountEmptyTTL
 			}
-			if e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
+			if e.Format < accountFormat || e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
 				return false
 			}
 			return !auto || now-e.Account.At < int64(ttl/time.Second)
@@ -98,7 +105,7 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 		}
 		acct.At = now
 		c.acctMu.Lock()
-		c.acctMemo[h] = accountEntry{Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h]}
+		c.acctMemo[h] = accountEntry{Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h], Format: accountFormat}
 		if b, err := json.Marshal(c.acctMemo); err == nil {
 			p := c.accountsPath()
 			if os.MkdirAll(filepath.Dir(p), 0o700) == nil {

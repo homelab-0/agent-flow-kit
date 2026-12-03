@@ -1,6 +1,9 @@
 package router
 
 import (
+	"context"
+	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -46,5 +49,60 @@ func TestAModelLimitCapsOnlyItsModel(t *testing.T) {
 	full := (&Router{Catalog: DefaultCatalog(), Probe: pool(100)}).Select(in)
 	if full.CandidateID == "claude-fable-native" || full.CandidateID == "" || full.Harness != "claude" {
 		t.Fatalf("with Fable's weekly limit spent the route is %q on %q; want another Claude model", full.CandidateID, full.Harness)
+	}
+}
+
+// A run's rate-limit event that names a model's own limit keeps it apart:
+// Opus at 90% doesn't become the plan's figure, and a refusal for
+// Fable's week marks Fable full, not the plan.
+func TestARunsModelLimitIsNotThePlans(t *testing.T) {
+	now := time.Unix(1795000000, 0)
+	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day_fable","resetsAt":%d,"unifiedWindows":{"five_hour":{"utilization":0.30,"resetsAt":%d},"seven_day":{"utilization":0.50,"resetsAt":%d},"seven_day_opus":{"utilization":0.90,"resetsAt":%d}}}}`,
+		now.Unix()+3600*30, now.Unix()+3600, now.Unix()+3600*30, now.Unix()+3600*30)
+	u, ok := ParseClaudeUsage([]byte(ev), now)
+	if !ok || u.UsedPct != 50 || u.Window != "weekly" || u.NoFigure {
+		t.Fatalf("reading %+v", u)
+	}
+	got := map[string]float64{}
+	for _, w := range u.ModelWindows {
+		got[w.Model] = w.UsedPct
+	}
+	if len(got) != 2 || got["Opus"] != 90 || got["Fable"] != 100 {
+		t.Fatalf("model windows %+v", u.ModelWindows)
+	}
+}
+
+// The vendor said Fable's week is spent; a newer run then wrote its own
+// reading, which names no Fable limit. The run's reading is the plan's
+// figure now, and Fable's limit still holds.
+func TestAVendorModelLimitOutlivesANewerRun(t *testing.T) {
+	home := t.TempDir()
+	now := time.Unix(1795000000, 0)
+	reset := now.Unix() + 3600*30
+	usage := filepath.Join(home, "plan-usage.json")
+	if err := RecordPlanUsage(usage, "anthropic-max", PlanUsage{UsedPct: 60, Window: "weekly", ResetsAt: reset, SevenDayPct: f64(60), SevenDayResetsAt: reset, Observed: now.Unix() - 60, Source: "claude_rate_limit_event"}); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"AFK_PLAN_USAGE_FILE": usage, "AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "sig.json"), "AFK_LOCAL_ENGINES": "off"}
+	acct := func(_ context.Context, h string) (harness.Account, bool) {
+		if h != "claude" {
+			return harness.Account{}, false
+		}
+		return harness.Account{UsageSource: harness.SourceVendor, At: now.Unix() - 600,
+			Windows:      []harness.Window{{Minutes: 10080, UsedPct: 55, ResetsAt: reset}},
+			ModelWindows: []harness.Window{{Minutes: 10080, UsedPct: 100, ResetsAt: reset, Model: "Fable"}}}, true
+	}
+	p := ProbePools(t.Context(), DefaultCatalog(), ProbeEnv{Home: home, Now: now, Getenv: func(k string) string { return env[k] },
+		Installed: func(h string) bool { return h == "claude" }, Account: acct})
+	pool := p.Pools["anthropic-max"]
+	if pool.QuotaSource != "claude_rate_limit_event" || pool.UsedPct == nil || *pool.UsedPct != 60 {
+		t.Fatalf("pool figure %+v", pool)
+	}
+	if used, ok := pool.ModelLimitFor("fable"); !ok || used != 100 || pool.FableWeeklyUsedPct == nil || *pool.FableWeeklyUsedPct != 100 {
+		t.Fatalf("model limits %+v", pool.ModelLimits)
+	}
+	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	if got := r.Select(Input{Stage: "architecture", Risk: "critical", OnlyHarnesses: []string{"claude"}}); got.CandidateID == "claude-fable-native" {
+		t.Fatal("routed to Fable with its weekly limit spent")
 	}
 }

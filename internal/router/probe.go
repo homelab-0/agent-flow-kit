@@ -175,8 +175,19 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	claudeQ, _ := readPlanUsage(e.UsagePath(), "anthropic-max", e.Now)
 	// What the vendor's usage service said, for a CLI the person turned
 	// that on for. The newer reading wins over a run's.
-	if q, ok := vendorQuota(harnesses["claude"], e.Now.Unix()); ok && (!claudeQ.OK || q.FetchedEpochRaw >= claudeQ.FetchedEpochRaw) {
-		claudeQ = q
+	// The newer reading wins the plan's figure. The limits on some models
+	// alone are merged: each holds until a newer reading names it again.
+	vq, vok := vendorQuota(harnesses["claude"], e.Now.Unix())
+	if vok || len(vq.ModelLimits) > 0 {
+		runQ := claudeQ
+		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {
+			claudeQ = vq
+		}
+		if vq.FetchedEpochRaw >= runQ.FetchedEpochRaw {
+			claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
+		} else {
+			claudeQ.ModelLimits = mergeModelLimits(runQ.ModelLimits, vq.ModelLimits)
+		}
 	}
 	grokQ, _ := vendorQuota(harnesses["grok"], e.Now.Unix())
 	// Antigravity's own /usage figures. Its plan is split into groups of
@@ -565,12 +576,6 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	if live.OK && src == live.Source {
 		p.WeeklyUsedPct, p.FiveHourUsedPct = live.SevenDayPct, live.FiveHourPct
 		p.FableWeeklyUsedPct, p.ResetsAt = live.FableWeeklyPct, live.ResetsAt
-		p.ModelLimits = live.ModelLimits
-		for _, m := range live.ModelLimits {
-			if strings.EqualFold(m.Model, "fable") && m.Window == "weekly" && m.UsedPct != nil {
-				p.FableWeeklyUsedPct = m.UsedPct
-			}
-		}
 		p.Window, p.LimitWindows = live.Window, live.Limits
 		p.StandIn = live.StandIn
 		if live.PlanType != nil {
@@ -580,6 +585,17 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 			p.observed = time.Unix(live.FetchedEpochRaw, 0)
 			at := p.observed.UTC().Format(time.RFC3339)
 			p.ObservedAt = &at
+		}
+	}
+	// A limit on some models alone holds whatever the pool's figure comes
+	// from, a failed run's signal included: it says only which models to
+	// keep off.
+	if live.OK || len(live.ModelLimits) > 0 {
+		p.ModelLimits = live.ModelLimits
+		for _, m := range live.ModelLimits {
+			if harness.ModelKey(m.Model) == "fable" && m.Window == "weekly" && m.UsedPct != nil {
+				p.FableWeeklyUsedPct = m.UsedPct
+			}
 		}
 	}
 	if p.ResetsAt == nil && live.OK && live.ResetsAtEpoch != nil && src == live.Source {
@@ -784,4 +800,20 @@ func dirHasEntries(p string) bool {
 func isDir(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+// mergeModelLimits is newer with each limit of older it doesn't name (by
+// model and window).
+func mergeModelLimits(newer, older []ModelLimit) []ModelLimit {
+	out := append([]ModelLimit(nil), newer...)
+	for _, o := range older {
+		dup := false
+		for _, n := range newer {
+			dup = dup || (harness.ModelKey(n.Model) == harness.ModelKey(o.Model) && n.Window == o.Window)
+		}
+		if !dup {
+			out = append(out, o)
+		}
+	}
+	return out
 }

@@ -135,16 +135,18 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 	if json.Unmarshal(result, &d) != nil {
 		return
 	}
-	main := d.RateLimits
-	// The plan's own limit is "codex". When rateLimits is another one,
-	// the "codex" entry of the map is the plan's.
-	if id := main.LimitID; id != "" && id != "codex" {
-		if c, ok := d.ByLimitID["codex"]; ok {
-			main = c
-			if main.PlanType == "" {
-				main.PlanType = d.RateLimits.PlanType
-			}
-		}
+	// The plan's own limit is "codex": the "codex" entry of the map, else
+	// rateLimits when it names no other limit. Every other limit, from
+	// the map or rateLimits, caps some models alone.
+	main, haveMain := d.ByLimitID["codex"]
+	if id := d.RateLimits.LimitID; !haveMain && (id == "" || id == "codex") {
+		main, haveMain = d.RateLimits, true
+	}
+	if main.PlanType == "" {
+		main.PlanType = d.RateLimits.PlanType
+	}
+	if main.Credits == nil && (d.RateLimits.LimitID == "" || d.RateLimits.LimitID == "codex") {
+		main.Credits = d.RateLimits.Credits
 	}
 	rep.Plan = main.PlanType
 	add := func(s snapshot, model string) {
@@ -152,25 +154,41 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 			if w == nil || w.UsedPercent == nil {
 				continue
 			}
-			rep.Windows = append(rep.Windows, Window{Minutes: w.WindowDurationMins, UsedPct: *w.UsedPercent, ResetsAt: w.ResetsAt, Model: model})
+			win := Window{Minutes: w.WindowDurationMins, UsedPct: *w.UsedPercent, ResetsAt: w.ResetsAt, Model: model}
+			if model == "" {
+				rep.Windows = append(rep.Windows, win)
+			} else {
+				rep.ModelWindows = append(rep.ModelWindows, win)
+			}
 		}
 	}
-	add(main, "")
-	ids := make([]string, 0, len(d.ByLimitID))
-	for id := range d.ByLimitID {
+	name := func(id string, s snapshot) string {
+		if n := strings.TrimSpace(s.LimitName); n != "" {
+			return n
+		}
+		return id
+	}
+	if haveMain {
+		add(main, "")
+	}
+	others := map[string]snapshot{}
+	for id, s := range d.ByLimitID {
+		if id != "codex" {
+			others[id] = s
+		}
+	}
+	if id := d.RateLimits.LimitID; id != "" && id != "codex" {
+		if _, listed := others[id]; !listed {
+			others[id] = d.RateLimits
+		}
+	}
+	ids := make([]string, 0, len(others))
+	for id := range others {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		s := d.ByLimitID[id]
-		if id == "codex" || (main.LimitID != "" && id == main.LimitID) {
-			continue
-		}
-		name := strings.TrimSpace(s.LimitName)
-		if name == "" {
-			name = id
-		}
-		add(s, name)
+		add(others[id], name(id, others[id]))
 	}
 	if c := main.Credits; c != nil {
 		rep.Extra = &Extra{Enabled: c.HasCredits || c.Unlimited, Unlimited: c.Unlimited, Balance: c.Balance}

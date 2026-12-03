@@ -194,7 +194,8 @@ type StatusView struct {
 type LimitRow struct {
 	// Label names the models ("Fable", "Gemini Models").
 	Label string
-	// Window is "5h", "weekly", or "" for another length.
+	// Window is "5h", "weekly", "other" for another length, or "" when
+	// the CLI gave no length.
 	Window string
 	// Left is the headroom %; nil when the figure no longer holds (its
 	// window reset since the reading).

@@ -143,11 +143,11 @@ A plan can cap some of its models on top of its own windows. Claude's plans that
 
 | CLI | What it reports | Where AFK reads it |
 |---|---|---|
-| Claude Code | the weekly Fable limit, and any other per-model limit (the older `seven_day_opus`, `seven_day_sonnet`) | the [vendor usage lookup](#the-vendor-usage-lookup): `limits` entries of kind `weekly_scoped`, and `seven_day_<model>` keys that aren't null |
+| Claude Code | the weekly Fable limit, and the Opus, Sonnet and Haiku limits on plans that have them | the [vendor usage lookup](#the-vendor-usage-lookup): `limits` entries of kind `weekly_scoped` with the model's name, and `seven_day_<model>` keys that aren't null; also the same keys in a run's rate-limit event. Keys that are code names (`seven_day_omelette`) name no model and aren't read as one |
 | Codex | none today: a Pro plan has one limit (`codex`), and no model, Astra included, has a quota of its own | `rateLimitsByLimitId` in `account/rateLimits/read`; any limit besides `codex` would show under its name |
 | others | none | |
 
-Such a limit never stands for the whole plan: the pool's figure stays the plan's own week and 5-hour window. It shows under the plan on the Usage tab, in `afk pools` (`Fable's own weekly limit 100% used, so AFK doesn't route to Fable for now`) and as `model_limits` in `afk pools --json`. Routing keeps off a catalog model whose own limit is 90% or more used, and takes it back once the limit resets; other models on the same plan route as usual.
+Such a limit never stands for the whole plan: the pool's figure stays the plan's own week and 5-hour window, and a run refused for one model's limit marks that model's limit full, not the plan. It shows under the plan on the Usage tab, in `afk pools` (`Fable's own weekly limit 100% used, so AFK doesn't route to Fable for now`) and as `model_limits` in `afk pools --json`. A limit holds until a newer reading names it again or its window resets, whichever reading gave the plan's figure. Routing keeps off Claude's Fable, Opus or Sonnet while that model's own limit is 90% or more used, and takes it back once the limit resets; other models on the same plan route as usual. A per-model limit on another CLI is shown but not routed on, since AFK's catalog doesn't tie it to a model.
 
 Codex also reports free full resets of its limits that the account was granted. AFK shows how many there are beside the plan (`2 free limit resets to use in the CLI`). It never spends one: that is done in Codex.
 

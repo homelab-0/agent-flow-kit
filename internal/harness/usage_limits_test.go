@@ -48,16 +48,16 @@ func TestClaudeUsageWithoutFableHasNoFableFigure(t *testing.T) {
 }
 
 func TestClaudeUsageReadsModelKeysOnce(t *testing.T) {
-	// The older per-model keys still count, and the same limit in
-	// "limits" isn't read twice.
+	// The older per-model keys still count, the same limit in "limits"
+	// ("Claude Opus") isn't read twice, and a code name that names no
+	// model (seven_day_newthing) isn't taken for one.
 	w, _ := ParseClaudeUsage([]byte(`{"seven_day":{"utilization":20},
 		"seven_day_opus":{"utilization":40,"resets_at":1795000000},
 		"seven_day_oauth_apps":{"utilization":5},
 		"seven_day_newthing":{"utilization":7},
-		"limits":[{"kind":"weekly_scoped","group":"weekly","percent":40,"scope":{"model":{"display_name":"Opus"}}}]}`))
+		"limits":[{"kind":"weekly_scoped","group":"weekly","percent":40,"scope":{"model":{"display_name":"Claude Opus"}}}]}`))
 	want := []Window{
 		{Minutes: 10080, UsedPct: 20},
-		{Minutes: 10080, UsedPct: 7, Model: "newthing"},
 		{Minutes: 10080, UsedPct: 40, ResetsAt: 1795000000, Model: "Opus"},
 	}
 	if !reflect.DeepEqual(w, want) {
@@ -90,18 +90,27 @@ func TestCodexModelLimitIsKeptApart(t *testing.T) {
 	ParseCodexRateLimits([]byte(`{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":10,"windowDurationMins":300}},
 	 "rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":10,"windowDurationMins":300}},
 	  "codex_spark":{"limitId":"codex_spark","limitName":"GPT-Spark","primary":{"usedPercent":60,"windowDurationMins":10080}}}}`), &rep)
-	want := []Window{{Minutes: 300, UsedPct: 10}, {Minutes: 10080, UsedPct: 60, Model: "GPT-Spark"}}
-	if !reflect.DeepEqual(rep.Windows, want) {
+	if want := []Window{{Minutes: 300, UsedPct: 10}}; !reflect.DeepEqual(rep.Windows, want) {
 		t.Fatalf("windows %+v", rep.Windows)
+	}
+	if want := []Window{{Minutes: 10080, UsedPct: 60, Model: "GPT-Spark"}}; !reflect.DeepEqual(rep.ModelWindows, want) {
+		t.Fatalf("model windows %+v", rep.ModelWindows)
 	}
 	// rateLimits naming another limit: the "codex" entry is the plan's.
 	var other Account
 	ParseCodexRateLimits([]byte(`{"rateLimits":{"limitId":"codex_spark","planType":"pro","primary":{"usedPercent":60,"windowDurationMins":10080}},
 	 "rateLimitsByLimitId":{"codex":{"limitId":"codex","primary":{"usedPercent":10,"windowDurationMins":300}},
 	  "codex_spark":{"limitId":"codex_spark","primary":{"usedPercent":60,"windowDurationMins":10080}}}}`), &other)
-	want = []Window{{Minutes: 300, UsedPct: 10}, {Minutes: 10080, UsedPct: 60, Model: "codex_spark"}}
-	if other.Plan != "pro" || !reflect.DeepEqual(other.Windows, want) {
-		t.Fatalf("plan %q windows %+v", other.Plan, other.Windows)
+	if other.Plan != "pro" || !reflect.DeepEqual(other.Windows, []Window{{Minutes: 300, UsedPct: 10}}) ||
+		!reflect.DeepEqual(other.ModelWindows, []Window{{Minutes: 10080, UsedPct: 60, Model: "codex_spark"}}) {
+		t.Fatalf("plan %q windows %+v %+v", other.Plan, other.Windows, other.ModelWindows)
+	}
+	// rateLimits naming another limit and no "codex" entry: no plan
+	// figure, and that limit stays a model's.
+	var only Account
+	ParseCodexRateLimits([]byte(`{"rateLimits":{"limitId":"codex_spark","planType":"pro","primary":{"usedPercent":60,"windowDurationMins":10080}},"rateLimitsByLimitId":{}}`), &only)
+	if len(only.Windows) != 0 || len(only.ModelWindows) != 1 || only.ModelWindows[0].Model != "codex_spark" {
+		t.Fatalf("windows %+v %+v", only.Windows, only.ModelWindows)
 	}
 }
 
@@ -125,6 +134,14 @@ func TestParseCursorPlan(t *testing.T) {
 	} {
 		if got := ParseCursorPlan([]byte(in)); got != want {
 			t.Errorf("ParseCursorPlan(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestModelKey(t *testing.T) {
+	for in, want := range map[string]string{"Fable": "fable", "Claude Fable": "fable", "Fable 5": "fable", " fable ": "fable", "": ""} {
+		if got := ModelKey(in); got != want {
+			t.Errorf("ModelKey(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

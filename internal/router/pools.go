@@ -3,7 +3,6 @@ package router
 import (
 	"encoding/json"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -89,10 +88,13 @@ type HarnessState struct {
 	DefaultModel string   `json:"default_model,omitempty"`
 	// Plan, Windows, Extra and UsageNote are the CLI's own account
 	// report (see harness.Account).
-	Plan      string           `json:"plan,omitempty"`
-	Windows   []harness.Window `json:"usage_windows,omitempty"`
-	Extra     *harness.Extra   `json:"extra,omitempty"`
-	UsageNote string           `json:"usage_note,omitempty"`
+	Plan    string           `json:"plan,omitempty"`
+	Windows []harness.Window `json:"usage_windows,omitempty"`
+	// ModelWindows are the limits on some models alone the CLI (or
+	// vendor) reported; never part of Windows.
+	ModelWindows []harness.Window `json:"model_windows,omitempty"`
+	Extra        *harness.Extra   `json:"extra,omitempty"`
+	UsageNote    string           `json:"usage_note,omitempty"`
 	// UsageSource is harness.SourceVendor when the figures came from
 	// the vendor's usage service (an opt-in), "" from the CLI.
 	UsageSource string `json:"usage_source,omitempty"`
@@ -108,6 +110,7 @@ func (st *HarnessState) account(a harness.Account) {
 	st.Models, st.ModelsKnown, st.DefaultModel = a.Models, a.ModelsKnown, a.DefaultModel
 	st.Plan, st.Windows, st.Extra, st.UsageNote, st.AskedAt = a.Plan, a.Windows, a.Extra, a.UsageNote, a.At
 	st.UsageSource = a.UsageSource
+	st.ModelWindows = a.ModelWindows
 }
 
 // accountQuota turns the usage windows a CLI reported into a reading:
@@ -162,6 +165,9 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		}
 		q.Window = named
 	}
+	for _, w := range st.ModelWindows {
+		q.ModelLimits = append(q.ModelLimits, modelLimit(w, now))
+	}
 	if q.OK && st.Plan != "" {
 		p := st.Plan
 		q.PlanType = &p
@@ -173,7 +179,8 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 type ModelLimit struct {
 	// Model names the models, as the vendor does ("Fable").
 	Model string `json:"model"`
-	// Window is "5h", "weekly", or "" for another length.
+	// Window is "5h", "weekly", "other" for another length, or "" when
+	// the CLI gave no length.
 	Window string `json:"window,omitempty"`
 	// UsedPct is how much of it is used; nil once the window has reset
 	// since the reading (the figure no longer holds).
@@ -185,8 +192,8 @@ type ModelLimit struct {
 // now (unix seconds).
 func ModelLimitOf(w harness.Window, now int64) ModelLimit { return modelLimit(w, now) }
 
-// WindowKind names a window by its length: "5h", "weekly", or "" for
-// another length or none.
+// WindowKind names a window by its length: "5h", "weekly", "other" for
+// another length, or "" for none.
 func WindowKind(minutes int) string { return codexWindow(float64(minutes)) }
 
 // modelLimit turns a CLI's per-model window into a ModelLimit.
@@ -207,7 +214,7 @@ func modelLimit(w harness.Window, now int64) ModelLimit {
 func (p Pool) ModelLimitFor(model string) (float64, bool) {
 	best, ok := 0.0, false
 	for _, m := range p.ModelLimits {
-		if m.UsedPct != nil && strings.EqualFold(m.Model, model) && (!ok || *m.UsedPct > best) {
+		if m.UsedPct != nil && harness.ModelKey(m.Model) == harness.ModelKey(model) && (!ok || *m.UsedPct > best) {
 			best, ok = *m.UsedPct, true
 		}
 	}
@@ -308,12 +315,13 @@ func (p Probe) MarshalJSON() ([]byte, error) {
 	return json.Marshal(plain(p))
 }
 
-// RoutesAroundLimit reports whether routing holds back a model when the
-// plan's own limit on model (as ModelLimit.Model names it) is nearly
-// spent: true when a catalog model is scoped to it (Claude's Fable).
-func RoutesAroundLimit(model string) bool {
+// RoutesAroundLimit reports whether routing holds back a model of cli's
+// when the plan's own limit on model (as ModelLimit.Model names it) is
+// nearly spent: true when one of cli's catalog models is scoped to it
+// (Claude's Fable, Opus and Sonnet).
+func RoutesAroundLimit(cli, model string) bool {
 	for _, c := range DefaultCatalog().Candidates {
-		if c.ScopedQuota != "" && strings.EqualFold(c.ScopedQuota, model) {
+		if c.Harness == cli && c.ScopedQuota != "" && harness.ModelKey(c.ScopedQuota) == harness.ModelKey(model) {
 			return true
 		}
 	}

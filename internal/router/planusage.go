@@ -3,6 +3,7 @@ package router
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"math"
 	"os"
@@ -40,6 +41,12 @@ type PlanUsage struct {
 	SevenDayResetsAt int64  `json:"seven_day_resets_at_epoch,omitempty"`
 	Observed         int64  `json:"observed_epoch"`
 	Source           string `json:"source"`
+	// ModelWindows are the limits on some models alone the event named
+	// ("seven_day_fable"); they never make up UsedPct.
+	ModelWindows []harness.Window `json:"model_windows,omitempty"`
+	// NoFigure says the event named only such limits: there is no
+	// figure for the plan itself.
+	NoFigure bool `json:"no_figure,omitempty"`
 }
 
 // UsagePath is where readings are kept.
@@ -99,6 +106,16 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 		if w.Status == "rejected" {
 			pct = 100
 		}
+		// A limit on some models alone (Fable's week) caps those models,
+		// not the plan: it is kept apart.
+		if model, minutes, ok := harness.ClaudeLimitModel(name); ok {
+			mw := harness.Window{Minutes: minutes, UsedPct: math.Round(pct), Model: model}
+			if w.ResetsAt != nil {
+				mw.ResetsAt = int64(*w.ResetsAt)
+			}
+			u.ModelWindows = append(u.ModelWindows, mw)
+			continue
+		}
 		r := math.Round(pct)
 		resets := int64(0)
 		if w.ResetsAt != nil {
@@ -120,7 +137,21 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 		}
 		found = true
 	}
-	if last.Info.Status == "rejected" && !rejectionOver(last, now) {
+	if model, minutes, isModel := harness.ClaudeLimitModel(last.Info.RateLimitType); isModel && last.Info.Status == "rejected" && !rejectionOver(last, now) {
+		// Refused for one model's own limit: that limit is full, the
+		// plan's figure stands.
+		mw := harness.Window{Minutes: minutes, UsedPct: 100, Model: model}
+		if last.Info.ResetsAt != nil {
+			mw.ResetsAt = int64(*last.Info.ResetsAt)
+		}
+		kept := u.ModelWindows[:0]
+		for _, x := range u.ModelWindows {
+			if harness.ModelKey(x.Model) != harness.ModelKey(model) || x.Minutes != minutes {
+				kept = append(kept, x)
+			}
+		}
+		u.ModelWindows = append(kept, mw)
+	} else if last.Info.Status == "rejected" && !rejectionOver(last, now) {
 		// The plan refused the call: the limit it names is full, and the
 		// pool is usable again when that limit resets, whatever the other
 		// windows say. A refusal whose limit has reset since says nothing
@@ -142,7 +173,11 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 		}
 	}
 	if !found {
-		return PlanUsage{}, false
+		if len(u.ModelWindows) == 0 {
+			return PlanUsage{}, false
+		}
+		u.NoFigure = true
+		return u, true
 	}
 	u.UsedPct = math.Round(used)
 	return u, true
@@ -207,6 +242,15 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	if !ok || u.Observed == 0 || now.Unix()-u.Observed > int64(UsageMaxAge/time.Second) || now.Unix() < u.Observed-300 {
 		return quota{}, false
 	}
+	var limits []ModelLimit
+	for _, w := range u.ModelWindows {
+		if m := modelLimit(w, now.Unix()); m.UsedPct != nil {
+			limits = append(limits, m)
+		}
+	}
+	if u.NoFigure {
+		return quota{Source: u.Source, FetchedEpochRaw: u.Observed, ModelLimits: limits}, false
+	}
 	// A window that has reset since the reading no longer has the figure
 	// the reading gave for it, whatever the other window is doing.
 	if u.FiveHourResetsAt != 0 && u.FiveHourResetsAt <= now.Unix() {
@@ -231,7 +275,7 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 			u.UsedPct, u.Window, u.ResetsAt, found = *u.SevenDayPct, "weekly", u.SevenDayResetsAt, true
 		}
 		if !found {
-			return quota{}, false
+			return quota{Source: u.Source, FetchedEpochRaw: u.Observed, ModelLimits: limits}, false
 		}
 		// The window that reset has no figure any more.
 		switch was {
@@ -245,6 +289,7 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	q := quota{OK: true, Source: u.Source, UsedPct: u.UsedPct, FiveHourPct: u.FiveHourPct, SevenDayPct: u.SevenDayPct, Window: u.Window, FetchedEpochRaw: u.Observed}
 	q.FiveHourResetsEpoch, q.SevenDayResetsEpoch = epochOf(u.FiveHourResetsAt), epochOf(u.SevenDayResetsAt)
 	q.StandIn = standIn
+	q.ModelLimits = limits
 	if q.Source == "" {
 		q.Source = "plan_usage"
 	}

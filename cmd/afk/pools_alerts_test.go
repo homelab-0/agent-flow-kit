@@ -48,7 +48,7 @@ func check(t *testing.T, c *core.Core) string {
 // which is at 50%.
 func TestAnAlertNamesOnlyAWindowTheCLINamed(t *testing.T) {
 	now := time.Unix(1795000000, 0)
-	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.30,"resetsAt":%d},"seven_day":{"utilization":0.50,"resetsAt":%d},"seven_day_opus":{"utilization":0.90,"resetsAt":%d}}}}`,
+	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.30,"resetsAt":%d},"seven_day":{"utilization":0.50,"resetsAt":%d},"seven_day_omelette":{"utilization":0.90,"resetsAt":%d}}}}`,
 		now.Unix()+2*3600, now.Unix()+100*3600, now.Unix()+20*3600)
 	u, ok := router.ParseClaudeUsage([]byte(ev), now)
 	if !ok {

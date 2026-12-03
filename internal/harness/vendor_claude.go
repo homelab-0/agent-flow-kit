@@ -62,11 +62,12 @@ func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 		return
 	}
 	windows, extra := ParseClaudeUsage(body)
-	if len(windows) == 0 {
+	if plan, _ := splitModelWindows(windows); len(plan) == 0 {
 		rep.UsageNote = "Anthropic's usage service gave no figure (nothing in its answer)"
 		return
 	}
-	rep.Windows, rep.UsageNote, rep.UsageSource = windows, "", SourceVendor
+	rep.Windows, rep.ModelWindows = splitModelWindows(windows)
+	rep.UsageNote, rep.UsageSource = "", SourceVendor
 	if extra != nil {
 		rep.Extra = extra
 	}
@@ -215,9 +216,10 @@ func claudeScopedKey(k string) (model string, minutes int, ok bool) {
 	if name, known := claudeLimitNames[rest]; known {
 		return name, minutes, true
 	}
-	// A limit Anthropic added after this was written: its own name, as
-	// the answer gives it, so the figure is shown and not dropped.
-	return strings.ReplaceAll(rest, "_", " "), minutes, true
+	// Other suffixes are Anthropic's own code names (seven_day_omelette)
+	// and say nothing of which models they cap: they are not read. A
+	// limit on a model is also listed in "limits", with the model's name.
+	return "", 0, false
 }
 
 // claudeLimitNames are the limit keys AFK knows, by their suffix. ""
@@ -235,9 +237,17 @@ var claudeLimitNames = map[string]string{
 // hasModelWindow reports a window on model's models of that length.
 func hasModelWindow(ws []Window, model string, minutes int) bool {
 	for _, w := range ws {
-		if w.Model != "" && strings.EqualFold(w.Model, model) && w.Minutes == minutes {
+		if w.Model != "" && ModelKey(w.Model) == ModelKey(model) && w.Minutes == minutes {
 			return true
 		}
 	}
 	return false
+}
+
+// ClaudeLimitModel names the models a Claude limit key caps alone
+// ("seven_day_fable" is "Fable", 10080 minutes). ok is false for the
+// plan's own windows and any key that isn't a known model limit.
+func ClaudeLimitModel(key string) (model string, minutes int, ok bool) {
+	model, minutes, ok = claudeScopedKey(key)
+	return model, minutes, ok && model != ""
 }

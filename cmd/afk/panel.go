@@ -658,7 +658,8 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		}
 	}
 	found := map[string]harness.Info{}
-	for _, h := range s.discover(ctx).Harnesses {
+	disc := s.discover(ctx).Harnesses
+	for _, h := range disc {
 		found[h.Name] = h
 	}
 	for _, h := range mainPlans {
@@ -747,7 +748,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Resets, row.ResetsWindow = t, p.Window
 			}
 		}
-		row.Limits = modelLimitRows(p.ModelLimits)
+		row.Limits = modelLimitRows(h, p.ModelLimits)
 		row.Limits = append(row.Limits, groupLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
 		row.Pace, row.Leans = paceText(p.Pacing, v.Updated)
 		row.RunsToday = runsToday[h]
@@ -755,7 +756,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 	}
 	// Every other CLI that is installed gets a card too: what it reports
 	// about its plan, or that it reports nothing.
-	others, out := s.otherPlans(ctx, r, settings, found, runsToday, v.Updated)
+	others, out := s.otherPlans(ctx, r, settings, disc, runsToday, v.Updated)
 	v.Plans = append(v.Plans, others...)
 	v.SignedOut = out
 	if settings.GatewayURL != "" {
@@ -2605,16 +2606,20 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 // mainPlans: each shows what its CLI reports about the plan (often
 // nothing, and then the card says so). A CLI that says it is signed out
 // gets no card; its name is in out instead.
-func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings core.Settings, found map[string]harness.Info, runsToday map[string]int, now time.Time) (rows []tui.PlanRow, out []string) {
+func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings core.Settings, disc []harness.Info, runsToday map[string]int, now time.Time) (rows []tui.PlanRow, out []string) {
 	var names []string
-	for _, h := range s.discover(ctx).Harnesses {
+	found := map[string]harness.Info{}
+	for _, h := range disc {
 		if !h.Installed || slices.Contains(mainPlans, h.Name) {
 			continue
 		}
-		if signInText(h) == "signed out" {
+		// Only the CLI's own status command saying so takes the card
+		// away: a login missing from disk may be in a keyring.
+		if h.Auth == harness.AuthSignedOut && h.AuthChecked == harness.AuthByStatus {
 			out = append(out, h.Display)
 			continue
 		}
+		found[h.Name] = h
 		names = append(names, h.Name)
 	}
 	accts := make([]harness.Account, len(names))
@@ -2623,7 +2628,7 @@ func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings 
 	for i, h := range names {
 		// The probe already asked the CLIs it routes to.
 		if st, ok := r.Probe.Harnesses[h]; ok && st.Installed && (st.AskedAt != 0 || st.UsageNote != "" || st.ModelsKnown) {
-			accts[i] = harness.Account{Harness: h, Plan: st.Plan, Windows: st.Windows, Extra: st.Extra, UsageNote: st.UsageNote, UsageSource: st.UsageSource, At: st.AskedAt}
+			accts[i] = harness.Account{Harness: h, Plan: st.Plan, Windows: st.Windows, ModelWindows: st.ModelWindows, Extra: st.Extra, UsageNote: st.UsageNote, UsageSource: st.UsageSource, At: st.AskedAt}
 			asked[i] = true
 			continue
 		}
@@ -2645,7 +2650,7 @@ func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings 
 		a := accts[i]
 		if asked[i] {
 			planWindows(&row, a.Windows, now)
-			row.Limits = append(modelLimitRows(accountModelLimits(a.Windows, now)), groupLimitRows(a.Windows, now)...)
+			row.Limits = append(modelLimitRows(h, accountModelLimits(a.ModelWindows, now)), groupLimitRows(a.Windows, now)...)
 		}
 		switch {
 		case !asked[i]:
@@ -2677,6 +2682,9 @@ func planWindows(row *tui.PlanRow, ws []harness.Window, now time.Time) {
 			continue
 		}
 		kind := router.WindowKind(w.Minutes)
+		if kind == "" {
+			kind = "other"
+		}
 		kinds = append(kinds, kind)
 		if w.ResetsAt != 0 && w.ResetsAt <= now.Unix() {
 			continue
@@ -2699,8 +2707,8 @@ func planWindows(row *tui.PlanRow, ws []harness.Window, now time.Time) {
 	}
 }
 
-// accountModelLimits are the per-model windows of an account report, as
-// the router keeps them.
+// accountModelLimits are an account report's limits on some models
+// alone, as the router keeps them.
 func accountModelLimits(ws []harness.Window, now time.Time) []router.ModelLimit {
 	var out []router.ModelLimit
 	for _, w := range ws {
@@ -2713,14 +2721,14 @@ func accountModelLimits(ws []harness.Window, now time.Time) []router.ModelLimit 
 
 // modelLimitRows are the lines a card shows for the limits a plan puts on
 // some of its models alone.
-func modelLimitRows(ms []router.ModelLimit) []tui.LimitRow {
+func modelLimitRows(cli string, ms []router.ModelLimit) []tui.LimitRow {
 	var out []tui.LimitRow
 	for _, m := range ms {
 		row := tui.LimitRow{Label: m.Model, Window: m.Window}
 		if m.UsedPct != nil {
 			left := 100 - *m.UsedPct
 			row.Left = &left
-			row.Avoided = *m.UsedPct >= 90 && router.RoutesAroundLimit(m.Model)
+			row.Avoided = *m.UsedPct >= 90 && router.RoutesAroundLimit(cli, m.Model)
 		}
 		if m.ResetsAt != nil {
 			if t, err := time.Parse(time.RFC3339, *m.ResetsAt); err == nil {
