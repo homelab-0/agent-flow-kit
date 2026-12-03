@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 
@@ -266,5 +268,27 @@ func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
 	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Task: "quick", Prefer: "cheap", OwnSignIn: true}, "rename a variable")
 	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() {
 		t.Errorf("own sign-in: %+v %v", ex.Choice, err)
+	}
+}
+
+// A gateway model pinned while the gateway is set aside after a failed run
+// is refused with the reason, never sent to the CLI's own sign-in.
+func TestAPinnedGatewayModelOnASetAsideGateway(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"object":"list","data":[{"id":"gw-only-model"}]}`)
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	signals := filepath.Join(c.Home, "signals.json")
+	if err := os.WriteFile(signals, []byte(`{"pools":{"litellm-local":{"degraded_kind":"auth","degraded_reason":"401 upstream rejected\nmore","ttl_sec":86400,"updated_epoch":`+strconv.FormatInt(time.Now().Unix(), 10)+`,"used_pct":100}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": signals, "GWK": "k"}
+	c.Getenv = func(k string) string { return env[k] }
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\n\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\n")
+	_, err := c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "gw-only-model"}, "hi")
+	if err == nil || !strings.Contains(err.Error(), "set aside") || !strings.Contains(err.Error(), "401 upstream rejected") || strings.Contains(err.Error(), "more") {
+		t.Errorf("err %v", err)
 	}
 }

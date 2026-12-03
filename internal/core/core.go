@@ -926,6 +926,21 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			d.choice = r
 			return d, nil
 		}
+		// The gateway lists the model but its pool is set aside after a
+		// failed run: say so, rather than send the model to the CLI's own
+		// sign-in, which doesn't have it.
+		if pr := st.r.Probe; pr != nil && pinH == "claude" && contains(pr.Harnesses[router.GatewayKey].Models, pinM) {
+			if p, ok := pr.Pools[gatewayPool]; ok && p.State != "available" {
+				why := p.State
+				if p.DegradedReason != nil && *p.DegradedReason != "" {
+					why = *p.DegradedReason
+					if i := strings.IndexByte(why, '\n'); i > 0 {
+						why = why[:i]
+					}
+				}
+				return nil, &NoRouteError{fmt.Sprintf("the gateway that serves %s is set aside after a failed run (%s); afk pools clear %s tries it again", pinM, why, gatewayPool)}
+			}
+		}
 	}
 	if pinH != "" && pinM != "" {
 		// A pinned route runs the CLI on its own sign-in, unless the
