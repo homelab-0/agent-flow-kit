@@ -184,7 +184,9 @@ func Find(list []Session, what string) (Session, error) {
 	if what == "" {
 		return Session{}, ErrNone
 	}
-	if n, err := strconv.Atoi(what); err == nil {
+	// A number is a row of the list; a longer run of digits may be a
+	// CLI's own session id.
+	if n, err := strconv.Atoi(what); err == nil && len(what) < 4 {
 		if n >= 1 && n <= len(list) {
 			return list[n-1], nil
 		}

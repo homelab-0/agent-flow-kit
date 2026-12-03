@@ -212,6 +212,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	reroute := false
 	// A handoff note /switch wrote, waiting for the next task.
 	var pend *tui.Handoff
+	// The list /sessions last printed, which /open <#> numbers by.
+	var shownSessions []sessionRow
 	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
@@ -331,12 +333,12 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			opt.Header = nil
 		}
 		if dec.Sessions && isCore {
-			next = printSessions()
+			next, shownSessions = printSessions()
 			opt.Header = nil
 		}
 		if dec.Open && dec.OpenWhich != "" {
 			theme := tui.NewTheme(dark).WithLogos(logos)
-			s, why := sessionToOpen(dec.OpenWhich)
+			s, why := sessionToOpen(dec.OpenWhich, shownSessions)
 			if why != "" {
 				next = why
 			} else {

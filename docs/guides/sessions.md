@@ -28,13 +28,13 @@ A session that [rolled over](route-card.md#starting-afresh-when-the-session-fill
 
 ## Opening one
 
-`afk attach <session>` hands the terminal to the session's CLI, reopened on it (`claude --resume <id>`, `codex resume <id>`, `grok --resume <id>`, `agy --resume <id>`), in the folder it ran in. Exit the CLI to come back. `<session>` is its number in the list, its id, the id of any of its runs, or the CLI's own session id (or six or more characters of its start).
+`afk attach <session>` hands the terminal to the session's CLI, reopened on it (`claude --resume <id>`, `codex resume <id>`, `grok --resume <id>`, `agy --resume <id>`), in the folder it ran in. Exit the CLI to come back. `<session>` is its number in the list (as `afk sessions` shows it now), its id, the id of any of its runs, or the CLI's own session id (or six or more characters of its start).
 
 - It opens with the environment a launch of that route gets, so Claude Code's auto-compaction stays off (`session.no_compact`).
 - A background run that is still queued or running is waited for, and opened when it ends. ctrl+c stops waiting and leaves the run going. A running turn has no screen to attach to: it runs headless.
-- A run's worktree goes when its changes are applied or discarded, and at once when it changed nothing. The session is then opened from the checkout the run started from, and AFK says so: Claude Code and Codex find a session by its id from any folder (checked on Claude Code 2.1.334 and Codex 0.173.0).
+- A run's worktree goes when its changes are applied or discarded, and at once when it changed nothing. The session is then opened from the checkout a background run started from (from the folder you are in, for a race side), and AFK says so: Claude Code and Codex find a session by its id from any folder (checked on Claude Code 2.1.334 and Codex 0.173.0).
 - A gateway or local session can't be reopened yet, nor can a session a CLI named no id for.
 
-In AFK, `/sessions` prints the same list under your prompt, and `/open <#>` opens the session with that number, as `/open` opens the last run's. When you come back, the line above the input shows the conversation as it is now ([after `/open`](route-card.md#context-and-compaction)).
+In AFK, `/sessions` prints the same list under your prompt, and `/open <#>` opens the session with that number in that list, even if other sessions have run since, as `/open` opens the last run's. When you come back, the line above the input shows the conversation as it is now ([after `/open`](route-card.md#context-and-compaction)).
 
 Sessions opened from the route card (`ctrl+o`) aren't listed: AFK doesn't learn the id the CLI gives them.

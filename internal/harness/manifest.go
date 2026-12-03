@@ -502,8 +502,10 @@ var StreamFormats = []string{"claude-events", "codex-items"}
 
 // ResumeArgv is the command that reopens session id, without the program
 // name; nil when the harness has none.
+// An id that isn't one a CLI gives (session.ValidID) gets nil: it is
+// passed as an argument, and must never read as an option.
 func (m Manifest) ResumeArgv(id string) []string {
-	if len(m.Session.Resume) < 2 || id == "" {
+	if len(m.Session.Resume) < 2 || !session.ValidID(id) {
 		return nil
 	}
 	out := make([]string, 0, len(m.Session.Resume)-1)

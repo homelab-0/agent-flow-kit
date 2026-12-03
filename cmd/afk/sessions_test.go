@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
@@ -65,6 +66,7 @@ func TestSessionsAndAttach(t *testing.T) {
 		"r-zzzz": "no session AFK started matches that",
 		"2":      "a gateway or local session can't be reopened",
 		"1":      "needs a terminal",
+		"r-9a9a": "a gateway or local session can't be reopened",
 	} {
 		errb.Reset()
 		var argv []string
@@ -76,19 +78,49 @@ func TestSessionsAndAttach(t *testing.T) {
 		}
 	}
 
-	// In AFK: /open <#> finds the same session; a gateway one says why.
-	if s, why := sessionToOpen("1"); why != "" || s.Session != stubClaudeSession {
-		t.Errorf("/open 1: %+v %q", s, why)
-	}
-	if _, why := sessionToOpen("2"); !strings.Contains(why, "gateway") {
-		t.Errorf("/open 2: %q", why)
-	}
+	// In AFK: /open <#> goes by the list /sessions printed, even when
+	// another session has run since; a gateway one says why.
+	var shown []sessionRow
 	_, printedOut := printed(t, func() {
-		if n := printSessions(); !strings.Contains(n, "/open <#>") {
+		var n string
+		if n, shown = printSessions(); !strings.Contains(n, "/open <#>") {
 			t.Errorf("notice %q", n)
 		}
 	})
+	if _, why := sessionToOpen("1", nil); !strings.Contains(why, "type /sessions") {
+		t.Errorf("/open 1 before /sessions: %q", why)
+	}
+	h.began(t, "codex") // a newer session moves the rows
+	if s, why := sessionToOpen("1", shown); why != "" || s.Session != stubClaudeSession {
+		t.Errorf("/open 1: %+v %q", s, why)
+	}
+	if _, why := sessionToOpen("2", shown); !strings.Contains(why, "gateway") {
+		t.Errorf("/open 2: %q", why)
+	}
 	if !strings.Contains(printedOut, conv.first) {
 		t.Errorf("/sessions printed:\n%s", printedOut)
+	}
+}
+
+// A background run left running by a supervisor that is gone is shown as
+// failed, as afk bg list shows it, and isn't waited for.
+func TestALostBackgroundRunIsNotRunning(t *testing.T) {
+	hereWith(t, "")
+	dir := bgDir()
+	if err := bg.Save(dir, bg.Job{ID: "r-7777", Status: bg.Running, Supervisor: "gone", Harness: "claude", Created: "2026-12-02T10:00:00Z", Started: "2026-12-02T10:00:01Z"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := loadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range list {
+		if s.ID == "r-7777" {
+			t.Errorf("a lost run is listed as %s", s.State)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := waitForRun("r-7777", &out, &errb); code != 0 || !strings.Contains(out.String(), "failed") {
+		t.Errorf("wait: %d %q %q", code, out.String(), errb.String())
 	}
 }

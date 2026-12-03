@@ -47,7 +47,13 @@ func loadSessions() ([]sessions.Session, error) {
 		return nil, err
 	}
 	recs := runrec.LoadAll(dir, time.Time{})
-	jobs, _ := bg.List(bgDir())
+	bd := bgDir()
+	jobs, _ := bg.List(bd)
+	for i, j := range jobs {
+		// A run whose supervisor is gone is shown as failed, as afk bg
+		// list shows it, never as running for ever.
+		jobs[i] = bg.Shown(bd, j)
+	}
 	return sessions.Build(recs, jobs), nil
 }
 
@@ -196,25 +202,32 @@ func attachCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "afk attach: %s: %v (afk sessions lists them)\n", which, err)
 		return 1
 	}
+	if s.State == sessions.Idle {
+		if why := canAttach(s); why != "" {
+			fmt.Fprintln(stderr, "afk attach:", why)
+			return 1
+		}
+	}
+	if !term.IsTerminal(os.Stdin.Fd()) {
+		fmt.Fprintln(stderr, "afk attach: needs a terminal to hand to", s.CLI)
+		return 2
+	}
 	if s.State == sessions.Queued || s.State == sessions.Running {
-		if code := waitForRun(s.Runs[len(s.Runs)-1], stdout, stderr); code != 0 {
+		run := s.Runs[len(s.Runs)-1]
+		if code := waitForRun(run, stdout, stderr); code != 0 {
 			return code
 		}
 		if list, err = loadSessions(); err == nil {
-			s, err = sessions.Find(list, s.Runs[len(s.Runs)-1])
+			s, err = sessions.Find(list, run)
 		}
-		if err != nil {
-			fmt.Fprintf(stderr, "afk attach: the run ended without a session to open (afk bg show %s says how it went)\n", which)
+		if err != nil || s.Session == "" {
+			fmt.Fprintf(stderr, "afk attach: %s ended without a session to open (afk bg show %s says how it went)\n", run, run)
 			return 1
 		}
 	}
 	if why := canAttach(s); why != "" {
 		fmt.Fprintln(stderr, "afk attach:", why)
 		return 1
-	}
-	if !term.IsTerminal(os.Stdin.Fd()) {
-		fmt.Fprintln(stderr, "afk attach: needs a terminal to hand to", s.CLI)
-		return 2
 	}
 	c := core.New()
 	dark := lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
@@ -228,12 +241,17 @@ func waitForRun(id string, stdout, stderr io.Writer) int {
 	defer stop()
 	dir := bgDir()
 	said := ""
+	if j, err := bg.Load(dir, id); err == nil {
+		// A queued run needs a supervisor to start it.
+		wakeSupervisor(dir, []bg.Job{j}, stderr)
+	}
 	for {
 		j, err := bg.Load(dir, id)
 		if err != nil {
 			fmt.Fprintln(stderr, "afk attach:", err)
 			return 1
 		}
+		j = bg.Shown(dir, j)
 		if j.Status.Ended() {
 			fmt.Fprintf(stdout, "%s %s\n", id, j.Status)
 			return 0
@@ -252,17 +270,18 @@ func waitForRun(id string, stdout, stderr io.Writer) int {
 }
 
 // errNoSessions is what /open <n> says before any list was shown.
-var errNoSessions = errors.New("no such session in the list: /sessions shows it")
+var errNoSessions = errors.New("no such number in the list /sessions showed: type /sessions, then /open <#>")
 
 // printSessions prints the list into the transcript, for /sessions, and
-// returns the composer's notice.
-func printSessions() string {
+// returns the composer's notice and the list as shown: /open <#> goes by
+// its numbers, whatever has run since.
+func printSessions() (string, []sessions.Session) {
 	list, err := loadSessions()
 	if err != nil {
-		return "no sessions: " + err.Error()
+		return "no sessions: " + err.Error(), nil
 	}
 	if len(list) == 0 {
-		return "no sessions yet: a task run here, a background run or a race starts one"
+		return "no sessions yet: a task run here, a background run or a race starts one", nil
 	}
 	if len(list) > 20 {
 		list = list[:20]
@@ -273,21 +292,24 @@ func printSessions() string {
 		fmt.Println(l)
 	}
 	fmt.Println()
-	return "/open <#> opens one in its CLI's own screen; exit the CLI to come back here"
+	return "/open <#> opens one in its CLI's own screen; exit the CLI to come back here", list
 }
 
 // sessionToOpen is the session /open <session> names, or why it can't be
 // opened from here.
-func sessionToOpen(which string) (sessions.Session, string) {
+// A number is one in shown, the list /sessions last printed; an id is
+// looked up afresh.
+func sessionToOpen(which string, shown []sessions.Session) (sessions.Session, string) {
 	list, err := loadSessions()
 	if err != nil {
 		return sessions.Session{}, "can't list the sessions: " + err.Error()
 	}
-	if len(list) > 20 {
-		// The numbers are the ones /sessions shows.
-		if n, err := strconv.Atoi(which); err == nil && n > 20 {
+	if n, err := strconv.Atoi(which); err == nil && len(which) < 4 {
+		if n < 1 || n > len(shown) {
 			return sessions.Session{}, errNoSessions.Error()
 		}
+		// The row you saw, as it is now.
+		which = shown[n-1].ID
 	}
 	s, err := sessions.Find(list, which)
 	if err != nil {
@@ -301,3 +323,6 @@ func sessionToOpen(which string) (sessions.Session, string) {
 	}
 	return s, ""
 }
+
+// sessionRow is a row of the list, for code where "sessions" is a count.
+type sessionRow = sessions.Session
