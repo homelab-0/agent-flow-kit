@@ -37,6 +37,10 @@ type Input struct {
 	// Pinned says the model was named (--model, /model, a served call):
 	// a gateway model the catalog doesn't know may run only then.
 	Pinned bool
+	// Light is a quick task (a typo, a version bump, one tool call): it
+	// runs at low effort and leans to a plan's lighter models, keeping
+	// the strongest ones for bigger work.
+	Light bool
 
 	// Rules are the route rules that apply to this question. They narrow
 	// the choice and are never set aside.
@@ -179,6 +183,11 @@ type Route struct {
 	// Rules are the route rules that applied, each with how many usable
 	// routes it removed.
 	Rules []RuleEffect `json:"rules,omitempty"`
+
+	// light is a light model on a quick task: it competes on its
+	// effective score even unrated, since on a quick task the light model
+	// is the point, not its benchmark.
+	light bool
 
 	// Set on the fallback route only.
 	NoEligibleCandidate  bool              `json:"no_eligible_candidate,omitempty"`
@@ -404,12 +413,34 @@ type Router struct {
 var probeOrder = []string{"claude", "codex", "opencode", "grok", "agy", "pi", "devin"}
 
 var (
-	reFrontier    = regexp.MustCompile(`astra|fable|mythos|daybreak|opus|gemini-4-carbon|gpt-6|(^|/)grok-4\.7$`)
-	reDynKeep     = regexp.MustCompile(`gpt-6-astra$|gpt-6\.1-sol$|gpt-5\.3-codex-spark$|claude-fable|claude-mythos|daybreak-blue|claude-opus-5-5(-high)?$|claude-sonnet-5-5(-high)?$|gemini-4-argon-high$|gemini-3\.8-flash-high$|^grok-4\.6$`)
-	reStdTier     = regexp.MustCompile(`sonnet|sol|flash|luna`)
+	reFrontier = regexp.MustCompile(`astra|fable|mythos|daybreak|opus|gemini-4-carbon|gpt-6|(^|/)grok-4\.7$`)
+	reDynKeep  = regexp.MustCompile(`gpt-6-astra$|gpt-6\.1-sol$|gpt-5\.3-codex-spark$|claude-fable|claude-mythos|daybreak-blue|claude-opus-5-5(-high)?$|claude-sonnet-5-5(-high)?$|gemini-4-argon-high$|gemini-3\.8-flash-high$|^grok-4\.6$`)
+	reStdTier  = regexp.MustCompile(`sonnet|sol|flash|luna`)
+	// reLightTier are the small, fast models a plan carries for easy
+	// work, by the names their vendors give them.
+	reLightTier   = regexp.MustCompile(`(^|[-/_.: ])(luna|haiku|mini|nano|lite|spark|flash-lite)([-_.: ]|$)`)
 	reAgyCarbon   = regexp.MustCompile(`^gemini-4-carbon`)
 	defaultEffort = []string{"low", "medium", "high"}
 )
+
+// lightModel says a model is one of a plan's small, fast ones.
+func lightModel(c Candidate) bool {
+	return c.Tier == "light" || reLightTier.MatchString(strings.ToLower(c.Model))
+}
+
+// strongModel says a model is one of a plan's strongest, which a quick
+// task leaves for bigger work.
+func strongModel(c Candidate) bool {
+	if lightModel(c) || c.Tier == "standard" || c.Tier == "gateway" || c.LaunchClass == LocalLaunch {
+		return false
+	}
+	m := strings.ToLower(c.Model)
+	return reFrontier.MatchString(m) && !reStdTier.MatchString(m)
+}
+
+// lightPoints are what a quick task adds for a light model and takes
+// away from a strong one.
+const lightPoints = 10
 
 func effortRank(e string) int {
 	switch e {
@@ -482,6 +513,8 @@ func (in Input) resolveEffort(tc, candDefault string, supported []string) effort
 	st, rk, dl := in.Stage, in.Risk, in.DiffLines
 	var base int
 	switch {
+	case in.Light && rk == "low" && tc == "coding_standard":
+		base = 1
 	case tc == "frontier_synthesis" || rk == "critical":
 		base = 4
 	case tc == "security" || tc == "architecture" || tc == "coding_complex" || rk == "high":
@@ -513,6 +546,9 @@ func (in Input) resolveEffort(tc, candDefault string, supported []string) effort
 		target = 5
 	}
 	reason := "benchmark_task_" + tc
+	if in.Light && base == 1 {
+		reason = "quick_task"
+	}
 	switch {
 	case roundBump > 0:
 		reason = "auto_escalated_round_" + strconv.Itoa(in.Round)
@@ -647,7 +683,7 @@ func (r *Router) Select(in Input) Route {
 	subsUnderPressure := poolState("anthropic-max") != "available" &&
 		poolState("antigravity-pool") != "available" && poolState("xai-grok") != "available"
 
-	cands := withReported(append(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe)
+	cands := r.scoreReported(withReported(append(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe))
 	tally := newRuleTally(in.Rules)
 	var routes, lastResort []Route
 	for _, c := range cands {
@@ -827,6 +863,14 @@ func (r *Router) Select(in Input) Route {
 		if c.BridgedOAuth {
 			add("bridged sign-in", -0.5)
 		}
+		if in.Light && in.Risk == "low" && tc == "coding_standard" {
+			switch {
+			case lightModel(c):
+				add("light model on a quick task", lightPoints)
+			case strongModel(c):
+				add("strong model kept for bigger work", -lightPoints)
+			}
+		}
 		if c.FrontierOnly && tc != "frontier_synthesis" && in.Risk != "critical" {
 			add("frontier model saved for the hardest work", -6)
 		}
@@ -933,6 +977,7 @@ func (r *Router) Select(in Input) Route {
 			OutcomeRuns: outRuns, OutcomeAdjustment: outAdj,
 			Pacing: pool.Pacing, PacingAdjustment: paceAdj, ScoreParts: parts, BenchmarkParts: bparts,
 		}
+		route.light = in.Light && in.Risk == "low" && tc == "coding_standard" && lightModel(c)
 		if keyed {
 			route.PoolQuotaSource, route.PoolUsageNote = SourceAPIKey, APIKeyNote(c.Harness, probe.APIKey[c.Harness])
 		}
@@ -1062,7 +1107,8 @@ func contains(list []string, s string) bool {
 // above a measurement.
 func sortRoutes(routes []Route) {
 	sort.SliceStable(routes, func(i, j int) bool {
-		ui, uj := routes[i].BenchmarkBasis == BasisUnrated, routes[j].BenchmarkBasis == BasisUnrated
+		ui := routes[i].BenchmarkBasis == BasisUnrated && !routes[i].light
+		uj := routes[j].BenchmarkBasis == BasisUnrated && !routes[j].light
 		if ui != uj {
 			return uj
 		}

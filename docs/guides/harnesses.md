@@ -125,7 +125,8 @@ Finding a CLI is the first step. AFK then asks each installed CLI what this acco
 Two rules follow from the model list:
 
 - **A CLI that listed its models is routed only to those.** If your Antigravity plan doesn't include a model, `agy models` leaves it out and AFK never offers it, whatever the benchmark catalog says.
-- **A listed model with no benchmark is still offered**, marked `no benchmark`. It ranks below rated models and no score is shown for it.
+- **A listed model the catalog doesn't have takes the leaderboards' scores for it by name** (from your last `afk bench sync`), as measured scores. Codex's GPT-6.2 Sol or GPT-6 Luna, say, are scored from the boards that list them.
+- **A listed model with no benchmark is still offered**, marked `no benchmark`. It ranks below rated models and no score is shown for it, except on a [quick task](routing.md#quick-tasks), where a light model competes on its score either way.
 
 A CLI that lists nothing (its command failed, or it has none) is routed from the catalog, as before.
 

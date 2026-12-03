@@ -652,6 +652,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
 		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
+		Light:      task == "quick",
 		Rules:      st.rulesFor(task),
 		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered || lim.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
@@ -1096,7 +1097,18 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		d.choice = choice
 		return d, nil
 	}
+	// A prompt that names an MCP server goes to a CLI that has it, when
+	// any does: one without it would run on and say it can't.
+	need := c.mcpNeeds(prompt, d.list)
+	if len(need.Have) > 0 && len(need.Have) < len(d.list) {
+		d.list = need.Have
+	}
 	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)})
+	if ok && err == nil {
+		if n := need.note(d.list); n != "" {
+			r.Reason += " (" + n + ")"
+		}
+	}
 	if err != nil {
 		return nil, err
 	}

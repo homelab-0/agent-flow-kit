@@ -28,6 +28,13 @@ func TestGuessTaskMatchesBash(t *testing.T) {
 		"port the UI to vue":                     "webdev",
 		"summarise the logs":                     "research",
 	}
+	// Not in the bash engine: a prompt that only asks for a tool call.
+	cases["Using your existing Open Connector connection, call approval_relay.request_approval and tell me the request ID"] = "quick"
+	cases["use the github mcp to list my open issues"] = "quick"
+	cases["invoke weather.get_forecast for Berlin"] = "quick"
+	cases["add a connector for Slack"] = "coding"
+	cases["explain what the mcp server returns"] = "research"
+	cases["call the function foo"] = "coding"
 	for p, want := range cases {
 		if got := GuessTask(p); got != want {
 			t.Errorf("GuessTask(%q) = %s, want %s", p, got, want)

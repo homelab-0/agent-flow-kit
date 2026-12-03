@@ -149,6 +149,27 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 	return out
 }
 
+// scoreReported gives a model a CLI reported, which the catalog has no
+// candidate for, the scores the leaderboards list for it by name, as a
+// gateway model of known identity gets them. They are measured scores
+// only: a kind of task the boards didn't score stays unrated.
+func (r *Router) scoreReported(cands []Candidate) []Candidate {
+	if r.Catalog == nil || len(r.Catalog.Models) == 0 {
+		return cands
+	}
+	boards := indexBoards(r.Catalog.Models)
+	for i, c := range cands {
+		if !c.unrated || !native(c) {
+			continue
+		}
+		if sm, ok := boards.find(modelKey(c.Model)); ok {
+			c.Benchmarks, c.unrated, c.measuredOnly = sm.Benchmarks, false, true
+			cands[i] = c
+		}
+	}
+	return cands
+}
+
 // atListedTiers narrows a candidate's efforts to the tiers its CLI
 // listed, and moves its default effort onto one of them.
 func atListedTiers(c Candidate, tiers []string) Candidate {
