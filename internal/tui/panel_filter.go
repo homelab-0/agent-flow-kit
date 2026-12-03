@@ -103,7 +103,9 @@ func (p *Panel) refilter(t Tab) {
 	case TabConfig:
 		if v := p.raw.config; v != nil {
 			c := *v
-			c.Rows = keep(v.Rows, func(r [2]string) bool { return match(r[0], r[1]) })
+			// The label the row shows ("Add a gateway") counts as well as
+			// its key ("gateway (add)") and value.
+			c.Rows = keep(v.Rows, func(r [2]string) bool { return match(r[0], r[1], cfgInfo(r[0]).label) })
 			p.data.config = &c
 		}
 	case TabSkills:
