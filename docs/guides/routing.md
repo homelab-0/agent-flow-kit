@@ -41,7 +41,7 @@ A plan with no light model still takes the work, at low effort. `--task coding` 
 
 ### A prompt that names an MCP server
 
-When a prompt names a server in your [`mcp.toml`](mcp.md) ("use the Open Connector connection", "call the github MCP"), the route goes only to a CLI that has that server in its own MCP config: AFK's synced entry, or one you added yourself under that name. A CLI without it would only start, look for the tools and say it can't. The route's reason says which CLIs have it. If none has it, the route is not narrowed, and the reason says so (`afk mcp sync` adds it). Names shorter than five letters aren't looked for, since they turn up inside ordinary words.
+When a prompt names a server in your [`mcp.toml`](mcp.md) ("use the Open Connector connection", "call the github MCP"), the route goes only to a CLI that has that server in its own MCP config: AFK's synced entry, or one you added yourself under that name. A CLI without it would only start, look for the tools and say it can't. The route card says which CLIs have it on an `mcp:` line, `--explain --json` carries it as `mcp_note`, and the CLIs without it aren't offered as alternatives. If none has it, the route is not narrowed, and the reason says so (`afk mcp sync` adds it). Names shorter than five letters aren't looked for, since they turn up inside ordinary words.
 
 ## 3. Who may take the work
 

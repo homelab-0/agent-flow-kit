@@ -725,6 +725,7 @@ func (m *Model) onExplain(msg explainMsg) tea.Cmd {
 	}
 	m.card.Task, m.card.Guessed, m.card.Prefer = msg.ex.Task, msg.ex.TaskGuessed, msg.ex.Prefer
 	m.card.Rules = msg.ex.Applied()
+	m.card.MCPNote = msg.ex.MCPNote
 	m.card.NoInstructions = map[string]string{}
 	if in := msg.ex.Instructions; in != nil && in.Warn {
 		for _, r := range in.Harnesses {

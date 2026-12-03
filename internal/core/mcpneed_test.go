@@ -75,3 +75,24 @@ func TestShortServerNamesAreNotLookedFor(t *testing.T) {
 		t.Fatal("squash")
 	}
 }
+
+// The explain document carries the note, and offers no CLI without the
+// server as an alternative.
+func TestExplainOffersOnlyTheCLIsWithTheServer(t *testing.T) {
+	c := rulesCore(t, "")
+	dir := filepath.Dir(config.PathsFor(c.Home, c.Getenv).Config)
+	writeFile(t, filepath.Join(dir, "mcp.toml"), "[[server]]\nname = \"open-connector\"\nurl = \"https://connector.example/mcp\"\n")
+	writeFile(t, filepath.Join(c.Home, ".codex", "config.toml"), "[mcp_servers.open-connector]\nurl = \"https://connector.example/mcp\"\n")
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{}, "call the open connector mcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ex.MCPNote != "the prompt names the MCP server open-connector: only codex has it" {
+		t.Errorf("mcp_note = %q", ex.MCPNote)
+	}
+	for _, r := range ex.ByHarness {
+		if r.Harness != "codex" {
+			t.Errorf("offered %s / %s, which lacks the server", r.Harness, r.Model)
+		}
+	}
+}

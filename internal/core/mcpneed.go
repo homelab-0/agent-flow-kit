@@ -93,6 +93,9 @@ func (n mcpNeed) note(list []string) string {
 	if len(n.Have) == 0 {
 		return "the prompt names the MCP server " + names + ", which none of " + strings.Join(list, ", ") + " has set up (afk mcp sync adds it)"
 	}
+	if len(n.Have) == len(list) {
+		return "the prompt names the MCP server " + names + ", which every CLI here has"
+	}
 	verb := " has it"
 	if len(n.Have) > 1 {
 		verb = " have it"
