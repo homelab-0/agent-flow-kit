@@ -196,7 +196,9 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 		if basis == "estimate" {
 			return nil
 		}
-		if m, has := e["match"]; has && orEmpty(m) != match {
+		// A catalog synced before the suffix was dropped whatever its case
+		// still says "Foo (Max)".
+		if m, has := e["match"]; has && strings.TrimSpace(effortSuffix.ReplaceAllString(orEmpty(m), "")) != match {
 			return nil
 		}
 		ep := int64OrZero(e["synced_epoch"])

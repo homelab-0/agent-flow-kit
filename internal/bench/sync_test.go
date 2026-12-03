@@ -457,7 +457,7 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 		return []byte(b.String())
 	}
 	out := filepath.Join(t.TempDir(), "benchmarks.json")
-	feeds := mapFeeds{FeedAgent: board("Some-Model-X (high)", "DeepSeek-V4.1-Flash"), FeedText: board("deepseek-v4.1-flash")}
+	feeds := mapFeeds{FeedAgent: board("Some-Model-X (high)", "DeepSeek-V4.1-Flash", "Other-Model (Max)"), FeedText: board("deepseek-v4.1-flash")}
 	if _, rc := sync(t, out, feeds, t0, 0); rc != ExitSynced {
 		t.Fatalf("rc %d", rc)
 	}
@@ -497,6 +497,15 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 	if _, ok := ms["Some-Model-X"]; !ok {
 		t.Errorf("the effort suffix stays on the name: %v", ms)
 	}
+	if _, ok := ms["Other-Model"]; !ok {
+		t.Errorf("a capitalised effort suffix stays on the name: %v", ms)
+	}
+	// A catalog synced before that kept "Other-Model (Max)"; its scores are
+	// still carried while the board is down.
+	b, _ := os.ReadFile(out)
+	if err := os.WriteFile(out, []byte(strings.ReplaceAll(string(b), `"Other-Model"`, `"Other-Model (Max)"`)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// The agent board is down: its scores are carried, though the board
 	// still up spells the name another way.
 	if _, rc := sync(t, out, mapFeeds{FeedText: board("deepseek-v4.1-flash")}, t0.Add(time.Hour), 0); rc != ExitSynced {
@@ -504,5 +513,8 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 	}
 	if ds := read()["DeepSeek-V4.1-Flash"]; ds.Benchmarks["coding_complex"]["live"] != true || ds.Benchmarks["research"] == nil {
 		t.Errorf("not carried: %+v", ds)
+	}
+	if _, ok := read()["Other-Model"]; !ok {
+		t.Error("an older catalog's suffixed name lost its carried scores")
 	}
 }

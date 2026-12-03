@@ -665,7 +665,7 @@ func gatewayCacheKey(u string) string {
 // reDated is a board id's release date at its end: "deepseek v4.1 flash
 // 20261017" or "gpt 5 2025 08 07". The id keeps its spaces, so a name that
 // ends in a digit ("gpt 5") still parts from its date.
-var reDated = regexp.MustCompile(`^(.*?) (20\d{2} ?\d{2} ?\d{2})$`)
+var reDated = regexp.MustCompile(`^(.*?) (20\d{2} ?(?:0[1-9]|1[0-2]) ?(?:0[1-9]|[12]\d|3[01]))$`)
 
 // boardIndex finds the board entry for a model key: the same name, or else
 // the newest dated release of it, since boards list "DeepSeek-V4.1-Flash-

@@ -381,6 +381,7 @@ func TestBoardIndex(t *testing.T) {
 		{ID: "board:kimi k2", Name: "Kimi K2 (Thinking)", Benchmarks: s(50)},
 		{ID: "board:kimi k2 thinking", Name: "Kimi-K2-Thinking", Benchmarks: s(90)},
 		{Name: "Older Model", Benchmarks: s(60)},
+		{ID: "board:x 2048 16 32", Name: "x-2048-16-32", Benchmarks: s(10)},
 	})
 	for id, want := range map[string]float64{
 		"openai/deepseek-v4.1-flash":   80,
@@ -396,7 +397,7 @@ func TestBoardIndex(t *testing.T) {
 			t.Errorf("%s: %v %+v, want %v", id, ok, sm, want)
 		}
 	}
-	for _, id := range []string{"deepseek-v4.1", "gpt-5-mini", "claude-sonnet"} {
+	for _, id := range []string{"deepseek-v4.1", "gpt-5-mini", "claude-sonnet", "x"} {
 		if sm, ok := ix.find(modelKey(id)); ok {
 			t.Errorf("%s took %s's scores", id, sm.Name)
 		}
