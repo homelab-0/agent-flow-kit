@@ -23,7 +23,7 @@ Every agent CLI AFK supports, in two groups: installed and not installed. Each i
 - half `login on disk`: a login file exists, but the CLI has no status command, so AFK can't confirm it still works (AFK never reads what's in it)
 - half `no login on disk`: the CLI has no status command and no login file is where AFK looks; it may keep its login elsewhere (a keyring) or run on an API key
 - half `token in env`: a variable the CLI takes a token from is set (`GH_TOKEN` for Copilot, say), which AFK can't confirm still works either
-- red `signed out`, or `login expired` when a saved login is still on disk but the CLI says it can't use it
+- red `signed out`, or `login expired` when a saved login is still on disk but the CLI says it can't use it (the Usage tab's plan card says the same, and the plan is offline until you sign in again)
 - hollow `not reported`: the CLI's check gave no answer AFK can read ([how each CLI is checked](harnesses.md#how-each-cli-is-checked))
 
 On a screen 96 columns or wider the selected CLI's details sit beside the list, otherwise under it: its version, how it was installed and where, its sign-in, what it can be routed to (`plan`, `gw` for the model gateway, `local` for a [local engine](local-models.md)), how much of its plan is left as the CLI reports it (`not reported` when it doesn't), the models it runs (when the CLI listed its account's models, only those run on its own sign-in: a catalog model the plan lacks isn't shown; models it reaches through the gateway or a local engine are counted under `gw` and `local`) and the command that updates it.

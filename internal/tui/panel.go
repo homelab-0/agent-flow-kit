@@ -1475,13 +1475,14 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 	}
 	state, text := signInState(h)
 	out = append(out, t.field("Sign-in", t.dot(state), sg(t.Plain, " "+text)))
-	if h.Routes != "" {
-		out = append(out, t.field("Routes", sg(t.Plain, h.Routes)))
-	}
+	// The note says more about the sign-in, so it sits under it.
 	if h.Note != "" {
 		for _, l := range wrap(h.Note, max(w-10, 20)) {
 			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)+l)})
 		}
+	}
+	if h.Routes != "" {
+		out = append(out, t.field("Routes", sg(t.Plain, h.Routes)))
 	}
 	out = append(out, nil)
 	usage := strings.TrimPrefix(h.Usage, "usage ")

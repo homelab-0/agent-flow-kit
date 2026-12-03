@@ -170,7 +170,10 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 			in.Auth, in.AuthChecked, in.AuthNote, in.AuthVia = ans.State, AuthByStatus, "", ans.Via
 			if ans.State == AuthSignedOut {
 				in.AuthNote = strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in"
-				if savedLogin {
+				// Only a CLI that said in words or JSON that it isn't
+				// signed in is believed about an expired login: a bare
+				// non-zero exit can be any failure.
+				if savedLogin && a.Manifest.Auth.ReadsAnswer() {
 					// A login is saved, but the CLI won't use it: it
 					// has run out or was revoked. Renewing it is the
 					// CLI's job.

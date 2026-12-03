@@ -76,7 +76,7 @@ Every supported CLI has a sign-in check; a test fails when a new one is added wi
 | Pi | `~/.pi/agent/auth.json` larger than an empty `{}` | `pi auth check` needs a provider name, so AFK doesn't run it |
 | Gemini CLI | `~/.gemini/oauth_creds.json`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` | |
 
-A CLI whose saved login is still on disk but whose own check says it isn't signed in shows `login expired`: the login has run out or was revoked, and the CLI's own sign-in renews it. `afk harness --json` marks it `auth_expired`, and `afk harness` prints the sign-in command under the table.
+A CLI whose saved login is still on disk but whose own check says it isn't signed in shows `login expired`: the login has run out or was revoked, and the CLI's own sign-in renews it. AFK only says this when the check answered in words or JSON (Grok, Cursor, Devin, OpenCode); a bare non-zero exit can be any failure, so for Claude Code and Codex it stays `signed out`. `afk harness --json` and `afk harness doctor --json` mark it `auth_expired`, `afk harness` and `afk harness doctor` print the sign-in command, the plan's card on the Usage tab says `login expired` and offline, and the CLI's Routes read `plan (offline)`: nothing is routed to that plan until you sign in again. AFK notices a new Grok, Claude Code or Codex login file and asks the CLI again; `afk harness scan` asks every CLI right away.
 
 Where a status command's output is read (Cursor, Devin, Grok, Antigravity, OpenCode), only the words above are looked for, and the output is dropped. Commands that print secrets, such as `opencode auth export` or `pi auth print-api-key`, are never run.
 

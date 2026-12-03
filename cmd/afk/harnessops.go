@@ -956,6 +956,7 @@ type doctorRow struct {
 	Verified string   `json:"modes_verified,omitempty"`
 	Auth     string   `json:"auth"`
 	Status   string   `json:"auth_status"` // signed_in, signed_out, not_checked
+	Expired  bool     `json:"auth_expired,omitempty"`
 	Missing  []string `json:"missing_flags,omitempty"`
 	Problems []string `json:"problems,omitempty"`
 }
@@ -981,7 +982,12 @@ func doctor(o hops, f hflags, stdout, stderr io.Writer) int {
 		}
 		if checked, ok := statusOf(ctx, o, a); checked {
 			r.Status = map[bool]string{true: "signed_in", false: "signed_out"}[ok]
-			if !ok {
+			switch {
+			case !ok && in.AuthExpired:
+				// A login is saved, but the CLI says it isn't signed in.
+				r.Expired = true
+				r.Problems = append(r.Problems, "its saved login has expired or was revoked; sign in again with: "+a.Login)
+			case !ok:
 				r.Problems = append(r.Problems, "not signed in; run afk harness login "+a.Name)
 			}
 		}
@@ -1018,7 +1024,11 @@ func doctor(o hops, f hflags, stdout, stderr io.Writer) int {
 		if len(r.Problems) > 0 {
 			mark, bad = "!!", bad+1
 		}
-		fmt.Fprintf(stdout, "%s %-9s %s  sign-in %s", mark, r.Name, r.Version, strings.ReplaceAll(r.Status, "_", " "))
+		state := strings.ReplaceAll(r.Status, "_", " ")
+		if r.Expired {
+			state = "login expired"
+		}
+		fmt.Fprintf(stdout, "%s %-9s %s  sign-in %s", mark, r.Name, r.Version, state)
 		if r.Verified != "" {
 			fmt.Fprintf(stdout, "  modes checked on %s", r.Verified)
 		}

@@ -285,6 +285,10 @@ func harnessRoutes(r *router.Router, h string) (string, []string) {
 	case r.OnAPIKey(h) != "":
 		// The CLI's own models, billed to an API key.
 		kinds = append(kinds, "pay-per-token")
+	case r.Probe.Pools[planPool[h]].QuotaSource == router.SourceSignedOut:
+		// Its plan is there, but the CLI isn't signed in to it, so
+		// nothing is routed to it until it is.
+		kinds = append(kinds, "plan (offline)")
 	default:
 		kinds = append(kinds, "plan")
 	}
@@ -733,6 +737,11 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		switch p.QuotaSource {
 		case router.SourceSignedOut:
 			row.SignIn = "signed out"
+			if fh := found[h]; fh.AuthExpired {
+				// Its CLI has a saved login it says it can't use.
+				row.SignIn = "login expired"
+				row.Note = "offline: " + fh.AuthNote + "; AFK won't route here until then"
+			}
 		case router.SourceUnknown:
 			row.Note = h + " hasn't reported its plan usage, so AFK shows none"
 			if p.UsageNote != "" {

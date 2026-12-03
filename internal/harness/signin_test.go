@@ -106,6 +106,37 @@ func TestExpiredSavedLogin(t *testing.T) {
 	}
 }
 
+// A bare non-zero exit can be any failure, so a CLI judged by its exit
+// code alone isn't called expired; one whose check gives no answer
+// isn't either.
+func TestExpiredNeedsAReadAnswer(t *testing.T) {
+	e, bin := signInEnv(t)
+	writeExe(t, filepath.Join(bin, "codex"), `case "$1" in --version) echo "codex-cli 1.0.0";; *) exit 1;; esac`)
+	writeFile(t, filepath.Join(e.Home, ".codex", "auth.json"), `{"tokens":{"id":"x"}}`)
+	writeExe(t, filepath.Join(bin, "grok"), `case "$1" in --version) echo "grok 2.0.9";; models) echo "something else";; esac`)
+	writeFile(t, filepath.Join(e.Home, ".grok", "auth.json"), `{"https://auth.x.ai::x":{"key":"k"}}`)
+	r := Discover(context.Background(), e, Options{VersionTimeout: time.Second, StatusTimeout: 3 * time.Second})
+	if c := find(r, "codex"); c.Auth != AuthSignedOut || c.AuthExpired {
+		t.Fatalf("codex's non-zero exit was read as an expired login: %+v", c)
+	}
+	if g := find(r, "grok"); g.AuthExpired || g.Auth != AuthOK {
+		t.Fatalf("grok with no readable answer: %+v", g)
+	}
+}
+
+// A kept answer about Grok's login must not outlive a new login.
+func TestGrokLoginMarkChangesWithANewLogin(t *testing.T) {
+	e, _ := signInEnv(t)
+	a, _ := Lookup("grok")
+	f := filepath.Join(e.Home, ".grok", "auth.json")
+	writeFile(t, f, `{"old":"k"}`)
+	before := LoginMark(e, a)
+	writeFile(t, f, `{"new login":"longer"}`)
+	if after := LoginMark(e, a); after == before {
+		t.Fatalf("grok's login mark didn't change after a new login: %q", after)
+	}
+}
+
 // Copilot falls back to gh's login: gh's yes is "signed in via gh", and
 // gh's no says nothing about Copilot's own keychain login.
 func TestStatusViaGH(t *testing.T) {

@@ -68,7 +68,7 @@ func codexLoginFile(e Env) string {
 
 // LoginMark says which login a CLI is looking at, as far as that shows
 // without opening anything: for Claude Code and Codex the login file's
-// path, size and time; for another CLI what its login check finds. Two
+// path, size and time (Grok's too); for another CLI what its login check finds. Two
 // marks that differ mean an answer about the one sign-in says nothing
 // about the other: another config directory, or a login written since.
 func LoginMark(e Env, a Adapter) string {
@@ -78,6 +78,11 @@ func LoginMark(e Env, a Adapter) string {
 		path = claudeLoginFile(e)
 	case "codex":
 		path = codexLoginFile(e)
+	case "grok":
+		// Grok's status command can say its saved login has expired, so
+		// a kept answer must not outlive a new login written by grok
+		// login: the file's size and time change.
+		path = e.home(".grok", "auth.json")
 	default:
 		if a.auth == nil {
 			return ""

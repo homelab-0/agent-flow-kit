@@ -531,6 +531,12 @@ func (m Manifest) ContinueArgv(id string) []string {
 // ModelListFormats are the model list outputs AFK can read.
 var ModelListFormats = []string{"codex-json", "grok-text", "tsv", "lines"}
 
+// ReadsAnswer reports whether the status command's answer is read from
+// what it prints (a JSON field or words) rather than its exit code alone.
+func (a Auth) ReadsAnswer() bool {
+	return a.StatusJSON != "" || len(a.SignedIn) > 0 || len(a.SignedOut) > 0
+}
+
 // Auth is how a harness signs in. AFK only runs these commands and reads
 // their exit code; it never reads the credentials they write.
 type Auth struct {
