@@ -355,7 +355,7 @@ func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 	switch {
 	case r.IsLocal():
 		fmt.Fprintf(&b, "; free and private, running on %s with %s.", localWhere(r), localEngineName(r))
-	case r.IsGateway() && r.Engine != "":
+	case r.IsGateway() && r.Engine != "" && r.CostClass == "free":
 		fmt.Fprintf(&b, "; free, served by %s", engineName(r.Engine))
 		if h := engineHost(r); h != "" {
 			fmt.Fprintf(&b, " on %s", h)

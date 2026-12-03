@@ -168,6 +168,11 @@ func TestAGatewayRouteSaysFreeOnlyWhenItIs(t *testing.T) {
 			t.Errorf("%s: %q", class, got)
 		}
 	}
+	// A gateway that names its engine says "free" only for a free route.
+	r := route(t, `{"harness":"claude","launch_class":"claude-gateway","model":"dub-text","cost_class":"unknown","gateway_url":"http://gw:4000","engine":"vllm"}`)
+	if got := reasonText([]engine.Route{r}, 0, "coding", now); strings.Contains(got, "free") || !strings.Contains(got, "cost unknown") {
+		t.Errorf("unknown cost with an engine: %q", got)
+	}
 	if got := costText("unknown"); got != "cost n/e" {
 		t.Errorf("cost text: %q", got)
 	}
