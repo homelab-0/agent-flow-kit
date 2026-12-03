@@ -111,9 +111,9 @@ func TestOneUnknownWordIsNotRun(t *testing.T) {
 		argv []string
 		want string // in the message; "" for let through
 	}{
-		{[]string{"gateway"}, "afk -p gateway, or afk -- gateway"},
-		{[]string{"--harness", "claude", "gateway"}, "afk -p gateway"},
-		{[]string{"-y", "gateway"}, "afk -p gateway"},
+		{[]string{"gizmo"}, "afk -p gizmo, or afk -- gizmo"},
+		{[]string{"--harness", "claude", "gizmo"}, "afk -p gizmo"},
+		{[]string{"-y", "gizmo"}, "afk -p gizmo"},
 		{[]string{"it's"}, `afk -p 'it'\''s'`},
 		{[]string{"a;b"}, "afk -p 'a;b'"},
 		{[]string{"-p", "gateway"}, ""},

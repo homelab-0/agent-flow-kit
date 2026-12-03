@@ -89,6 +89,8 @@ func costText(c string) string {
 	switch c {
 	case "subscription":
 		return "plan"
+	case "gateway-subscription":
+		return "plan via gateway"
 	case "local":
 		return "free"
 	case "api-metered":
@@ -371,8 +373,8 @@ func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 			cost = "; free, "
 		case "api-metered":
 			cost = "; billed per token, "
-		case "subscription":
-			cost = "; on a plan, "
+		case "subscription", "gateway-subscription":
+			cost = "; on a plan behind the gateway, "
 		default:
 			cost = "; cost unknown (AFK can't tell what this gateway model costs), "
 		}

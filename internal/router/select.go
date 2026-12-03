@@ -391,6 +391,9 @@ type Router struct {
 	// Pacing leans routes toward a measured window that is about to reset
 	// unused, and away from one that will run out first (route.pacing).
 	Pacing bool
+	// Gateway is your settings for the gateway in use: what its models
+	// are and what they cost (see GatewayModels).
+	Gateway GatewaySettings
 }
 
 // probeOrder is the order the pool probe lists the CLIs in.

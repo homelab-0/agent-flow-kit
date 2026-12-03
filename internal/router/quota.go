@@ -388,17 +388,36 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 		return gw
 	}
 	var body struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []json.RawMessage `json:"data"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body) != nil || body.Data == nil {
 		return gw
 	}
+	// Each entry's id is read strictly; what else it says is read on a
+	// best effort, so a field of an unexpected type never takes the
+	// gateway offline.
+	listed := make([]listedModel, 0, len(body.Data))
+	for _, raw := range body.Data {
+		var id struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &id) != nil {
+			return gw
+		}
+		var m listedModel
+		if json.Unmarshal(raw, &m) != nil {
+			m = listedModel{}
+		}
+		m.ID = id.ID
+		listed = append(listed, m)
+	}
 	gw.Online = true
 	gw.Models = []string{}
-	for _, m := range body.Data {
+	for _, m := range listed {
 		gw.Models = append(gw.Models, m.ID)
+	}
+	if info := describeGateway(ctx, e, client, key, listed); len(info) > 0 {
+		gw.ModelInfo = info
 	}
 	return gw
 }

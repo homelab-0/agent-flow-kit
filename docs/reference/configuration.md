@@ -145,13 +145,24 @@ A model gateway; see [gateways](../guides/gateways.md). The one with `default = 
 | `key` | string | a [secret reference](#secrets) to the gateway key, any kind. It is sent with the gateway's model list and given to a gateway launch as `ANTHROPIC_AUTH_TOKEN` (an `env:` key is copied from its variable, any other is read when the CLI starts). It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
 | `kind` | string | `litellm`, `openrouter`, `portkey`, `agentgateway`, `envoy`, `kong`, `cloudflare`, `vercel`, `openai`, `anthropic`, `ollama`, `lmstudio`, `vllm`, `llamacpp` or `localai` (validated; not used for routing yet; `agentgateway` shows its logo on the route card) |
 | `formats` | list | `openai-chat`, `openai-responses`, `anthropic-messages` (validated; [assist](../guides/assist.md) refuses a gateway whose list leaves out `openai-chat`; not used for routing yet) |
-| `cost` | string | `metered` or `free` (validated; [assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it; not used for routing yet) |
+| `cost` | string | `metered` or `free`. [Assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it. Routing takes it as the cost of each model the gateway lists no price for |
 | `default` | bool | the gateway to use; at most one |
 | `engine` | string | what serves the gateway's models: `vllm`, `ollama`, `llamacpp`, `lmstudio`, `sglang`, `tgi`, `localai` or `mlx`. A label for the route card (its logo and name in the headroom column), not used for routing |
 | `mcp` | string | the gateway's MCP endpoint, for [MCP servers](../guides/mcp.md) with `via` set to this gateway (default: `/mcp` on the gateway's host) |
 | `host` | string | where that engine runs, such as `factory`; a short label for the route card (default: the gateway's host name) |
 
 A gateway can only be set by you (here or in the environment), never by a cloned project, because AFK sends the gateway its key.
+
+#### `[gateway.<name>.models."<model>"]`
+
+What one model the gateway lists is and costs, by the name the gateway lists it under (quoted when it has a dot). The Config tab's **is** and **cost** rows under Gateways, and `afk gateway set|unset`, write it. See [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `is` | string | the model behind the name, such as `gpt-6-astra` or `Qwen/Qwen3.6-27B`. It decides the benchmark scores the model gets. Unset: what the gateway reports |
+| `cost` | string | `free`, `metered`, `subscription` or `unknown`. Unset: what the gateway reports, then the gateway's own `cost` |
+
+Routing picks a gateway model only when both are known; a `metered` one also needs `route.allow_metered`.
 
 ### `[local]`
 
@@ -465,7 +476,7 @@ installed_at = 2026-11-26T12:00:00Z
 
 | Variable | Meaning |
 |---|---|
-| `AFK_STATE_DIR` | AFK's one state folder, as a full path (a relative one is ignored): run records, background runs, handoff notes, sign-in and account answers, the separate Claude config for gateway routes, vendor install scripts, and the empty directory npm is run from (default `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`). Worktrees stay in `$XDG_STATE_HOME/afk/worktrees` (else `~/.local/state/afk/worktrees`) whatever it is set to, because git finds a worktree by its full path |
+| `AFK_STATE_DIR` | AFK's one state folder, as a full path (a relative one is ignored): run records, background runs, handoff notes, sign-in and account answers, the separate Claude config for gateway routes, vendor install scripts, and the empty directory npm is run from (default `$XDG_STATE_HOME/afk`, else `~/.local/state/afk`). Worktrees stay in `$XDG_STATE_HOME/afk/worktrees` (else `~/.local/state/afk/worktrees`) whatever it is set to, because git finds a worktree by its full path. Setting it moves what is in `~/.local/state/afk/` into the new folder (see below), so to test AFK apart from your own state, use a throwaway `HOME` with `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `AFK_CONFIG` inside it instead |
 | `AFK_RELEASE_COOLDOWN_DAYS` | how many days a new release waits before `afk harness add` and `update` install it as latest (default 3, `0` for no wait) |
 | `NO_COLOR`, `TERM=dumb`, `AFK_MOTION=off` | no animation (and no colour for `NO_COLOR`) |
 | `AFK_LOGOS=text`, `pixel`, `kitty`, `iterm` or `sixel` | route logos as text tags (the default in terminals that draw no images: Apple Terminal, Alacritty, the Linux console, tmux and screen), as two-cell pixel marks (only when you ask for them), as images through the kitty graphics protocol (the default in kitty and Ghostty), as iTerm2 inline images (the default in iTerm2, WezTerm, Warp, VS Code and JetBrains IDEs), or as Sixel (the default where the terminal says it draws Sixel) |
@@ -492,6 +503,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.config/afk/discovered-models.json` | models the CLIs reported, written by older AFK versions; read while it is less than 7 days old and ignored (with a note) after that, since nothing updates it now. `AFK_DISCOVERED_MODELS_FILE` names a file that is always read |
 | `~/.local/state/afk/skills.json`, `~/.local/state/afk/mcp.json` | which skill copies and MCP entries AFK wrote, so it never touches yours; backups of what a sync replaced are under `~/.local/state/afk/backups/` (the last 20 of each) |
 | `~/.local/state/afk/gateway-claude/` | the separate Claude config for gateway routes |
+| `~/.local/state/afk/gateway-models.json` | what LiteLLM's `/model/info` last said about each gateway model (upstream model names and prices, never a key), kept an hour while the model list is the same; see [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model) |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
 | `~/.local/state/afk/bg/` | the [background runs](../guides/background.md): one private file per run with its prompt and answer, the supervisor's lock and log, and `starts.json`, the runs started on each plan in the last hour, for `limits.plan.per_hour` |

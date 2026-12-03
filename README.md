@@ -182,6 +182,7 @@ afk mcp serve                           AFK as an MCP server: your other plans, 
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
+afk gateway models                      what each gateway model is and costs, and whether routing can pick it
 afk worktrees                           runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--check cmd] prompt           the task on two vendors at once; keep one
@@ -214,7 +215,7 @@ afk version
 | `--yolo` | the same as `--mode yolo`; only in a trusted git repository (`afk trust add <dir>`) |
 | `--pass <arg>` | pass one argument through to the CLI unchanged (repeatable) |
 | `-y`, `--yes` | skip the route card |
-| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it. So does a prompt of one word, which otherwise gets "not an afk command" (`afk gateway`); `-p` sends one too; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI ([details](docs/reference/cli.md)) |
+| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it. So does a prompt of one word, which otherwise gets "not an afk command" (`afk deploy`); `-p` sends one too; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI ([details](docs/reference/cli.md)) |
 
 The full reference is in the [command line reference](docs/reference/cli.md); everything else is in the [documentation](docs/README.md).
 
@@ -285,7 +286,7 @@ Your settings live in `~/.config/afk/config.toml`, managed with `afk config get|
 | `AFK_SKIP_BENCHMARK_AUTOSYNC=1` | don't refresh the benchmark catalog in the background |
 | `NO_COLOR`, `AFK_MOTION=off` | no colour; no animation |
 
-A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gateway and a separate config directory, so your Claude plan login is never loaded. AFK never prints the gateway key.
+A gateway route launches `claude` with `ANTHROPIC_BASE_URL` pointed at the gateway and a separate config directory, so your Claude plan login is never loaded. AFK never prints the gateway key. Routing picks a gateway model only when AFK knows what model it is and what it costs: LiteLLM's `/model/info`, OpenRouter's prices and a vLLM server's weights say so, and for any other gateway you set it on the Config tab or with `afk gateway set` ([details](docs/guides/gateways.md#what-afk-knows-about-each-gateway-model)).
 
 To add a gateway from the Config tab, type or paste its address on the **Add a gateway** row (`https://litellm.example:4000`), then paste its key into the key row that opens next. AFK keeps the key in your OS keychain (GNOME Keyring, KWallet, the macOS Keychain or the Windows Credential Manager), or in its own encrypted vault on a server with no keychain (`afk secret vault init`), and `config.toml` holds only `afk:gateway.<name>`, so no key sits in a `.env` file. A key that already lives in 1Password (`op://`), HashiCorp Vault or OpenBao (`vault://`), a keychain item (`keychain:`), a command (`cmd:`), a variable (`env:`) or a file (`file:`) can be referenced instead. AFK sends it with the gateway's model list and gives it to gateway launches, so a gateway that wants a key, such as LiteLLM, routes. `afk secret` lists, rotates, tests and removes stored keys, `afk secret import` moves keys you kept in `.env` variables or files into the keychain, and `afk secret doctor` checks them all. See [gateways](docs/guides/gateways.md) and [keys and secrets](docs/guides/secrets.md).
 

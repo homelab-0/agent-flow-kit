@@ -1017,6 +1017,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		add(sec+".host", orNone(g.Host))
 		v.Edit[sec+".host"] = tui.ConfigEdit{Value: g.Host, Hint: "where that runs, for the route card", Remove: sec}
 	}
+	s.gatewayModelRows(ctx, repo, add, v)
 	add(gatewayNew, "↵ to add one")
 	v.Edit[gatewayNew] = tui.ConfigEdit{Hint: gatewayAddHint, MaskAfterAddress: true}
 	local := "off"
@@ -1127,6 +1128,72 @@ func vendorUsageWarning(l harness.VendorLookup) string {
 		" for your plan usage, the way " + l.Display + "'s own usage screen does. " + l.Vendor +
 		"'s terms may not allow another tool to use that login, so AFK asks first. " +
 		"AFK only reads the login, sends it to " + l.Vendor + " alone, and never stores or renews it."
+}
+
+// gatewayModelRow is the Config tab's key for one setting of one model of
+// the gateway in use: where it goes in config.toml,
+// gateway.<gateway>.models."<model>".<is|cost>.
+func gatewayModelRow(gw, model, field string) string {
+	return "gateway." + gw + ".models.\"" + model + "\"." + field
+}
+
+// parseGatewayModelRow reads a gatewayModelRow key.
+func parseGatewayModelRow(key string) (gw, model, field string, ok bool) {
+	rest, ok := strings.CutPrefix(key, "gateway.")
+	if !ok {
+		return "", "", "", false
+	}
+	gw, rest, ok = strings.Cut(rest, ".models.\"")
+	i := strings.LastIndex(rest, "\".")
+	if !ok || i <= 0 || strings.Contains(gw, ".") {
+		return "", "", "", false
+	}
+	return gw, rest[:i], rest[i+2:], true
+}
+
+// gatewayCostAuto is the cost choice that goes back to what the gateway
+// reports.
+const gatewayCostAuto = "as reported"
+
+// gatewayModelRows are two rows per model of the gateway in use: what it
+// is and what it costs. Only the gateway is asked, and only when it has a
+// name in config.toml (the rows are saved there).
+func (s panelSource) gatewayModelRows(ctx context.Context, repo string, add func(k, v string), v *tui.ConfigView) {
+	models, gw, name, err := s.c.GatewayModels(ctx, repo)
+	if err != nil || name == "" || !gw.Online {
+		return
+	}
+	for _, m := range models {
+		if strings.ContainsAny(m.Name, "\"\\") {
+			// Not a name a row key can carry; afk gateway set can.
+			continue
+		}
+		is := "unknown"
+		edit := tui.ConfigEdit{Value: m.Is, Hint: "the model behind this name, such as gpt-6-astra or Qwen/Qwen3.6-27B; empty goes back to what the gateway reports"}
+		switch {
+		case m.Is != "":
+			is = m.Is + " (" + m.IsFrom + ")"
+		case m.Suggested != "":
+			is = "looks like " + m.Suggested + "? ↵ ↵ to confirm"
+			edit.Value = m.Suggested
+		}
+		key := gatewayModelRow(name, m.Name, "is")
+		add(key, is)
+		v.Edit[key] = edit
+		cost := m.Cost
+		if m.CostFrom != "" {
+			cost += " (" + m.CostFrom + ")"
+		}
+		if m.Info != nil && m.Info.InPerMTok != nil && m.Info.OutPerMTok != nil && (*m.Info.InPerMTok > 0 || *m.Info.OutPerMTok > 0) {
+			cost += fmt.Sprintf(" · $%g in / $%g out per M tokens", *m.Info.InPerMTok, *m.Info.OutPerMTok)
+		}
+		if !m.Routable {
+			cost += " · not routed: " + m.Why
+		}
+		key = gatewayModelRow(name, m.Name, "cost")
+		add(key, cost)
+		v.Edit[key] = tui.ConfigEdit{Choices: append(append([]string(nil), router.GatewayCosts...), gatewayCostAuto)}
+	}
 }
 
 // gatewayNew is the Config tab's row that adds a gateway.
@@ -1635,6 +1702,18 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	}
 	if msg, ok, err := s.packSet(ctx, key, value); ok {
 		return msg, err
+	}
+	if gw, model, field, ok := parseGatewayModelRow(key); ok {
+		if field == "cost" && value == gatewayCostAuto {
+			value = ""
+		}
+		if err := config.SetGatewayModel(config.PathsFor(s.c.Home, s.getenv), gw, model, field, value); err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(value) == "" {
+			return model + ": " + field + " is back to what the gateway reports", nil
+		}
+		return model + ": " + field + " = " + strings.TrimSpace(value) + " · saved", nil
 	}
 	if key == ruleNew {
 		name := strings.TrimSpace(value)

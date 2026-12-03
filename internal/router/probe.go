@@ -28,6 +28,10 @@ type ProbeEnv struct {
 	// with the error as its note (it names where the key is, never the
 	// key).
 	GatewayKey func(ctx context.Context) (string, error)
+	// GatewayKind is what the gateway is (litellm, openrouter, ...), ""
+	// unknown. A LiteLLM gateway, or one of unknown kind, is asked what
+	// its model names are (GET /model/info).
+	GatewayKind string
 	// GatewayKeyRefused is told when the gateway refused the key, so a
 	// kept copy is read again next time (nil: nothing to tell).
 	GatewayKeyRefused func()

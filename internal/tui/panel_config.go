@@ -130,6 +130,15 @@ func cfgInfo(key string) cfgMeta {
 				return cfgMeta{"Route rules", "  " + f[0], f[1] + " This is part of the rule \"" + rest[:i] + "\"."}
 			}
 		}
+	case strings.HasPrefix(key, "gateway.") && strings.Contains(key, ".models.\""):
+		rest := key[strings.Index(key, ".models.\"")+len(".models.\""):]
+		if i := strings.LastIndex(rest, "\"."); i > 0 {
+			model, field := rest[:i], rest[i+2:]
+			if field == "is" {
+				return cfgMeta{"Gateways", "  " + model, "The model behind the gateway's name " + model + ". It decides which benchmark scores the model gets. AFK fills it in when the gateway says (LiteLLM's /model/info, a vLLM server's weights); a name AFK only guessed from is a suggestion and counts once you confirm it. Routing picks a gateway model only when it knows what it is and what it costs."}
+			}
+			return cfgMeta{"Gateways", "    its cost", "What " + model + " costs: free (your own hardware or a free model), metered (pay per token; routed only with route.allow_metered), subscription (a plan behind the gateway), or unknown (never picked by routing). \"as reported\" goes back to what the gateway says."}
+		}
 	case strings.HasPrefix(key, "gateway."):
 		parts := strings.SplitN(strings.TrimPrefix(key, "gateway."), ".", 2)
 		if len(parts) == 2 {
@@ -226,6 +235,13 @@ func (p *Panel) configDetail(w int) []line {
 	}
 	info := cfgInfo(key)
 	out := []line{{sg(t.Bold, info.label)}, {sg(t.Dim, key)}, nil}
+	// A value too long for the list is shown whole here.
+	if utf8.RuneCountInString(val) > 15 {
+		for _, l := range wrap("now: "+val, max(w, 20)) {
+			out = append(out, line{sg(t.Plain, l)})
+		}
+		out = append(out, nil)
+	}
 	for _, l := range wrap(info.desc, max(w, 20)) {
 		out = append(out, line{sg(t.Plain, l)})
 	}

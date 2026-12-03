@@ -93,6 +93,9 @@ type HarnessState struct {
 	UsageSource string `json:"usage_source,omitempty"`
 	// AskedAt is when the CLI reported it (unix seconds).
 	AskedAt int64 `json:"asked_at,omitempty"`
+	// ModelInfo is what the gateway reported about its models, by name
+	// (the gateway only).
+	ModelInfo map[string]ModelInfo `json:"model_info,omitempty"`
 }
 
 // account copies a CLI's account report into its state.

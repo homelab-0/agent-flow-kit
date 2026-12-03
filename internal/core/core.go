@@ -342,7 +342,7 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	}
 	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
 	c.keepUsage(probe)
-	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing}
+	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing, Gateway: gatewaySettings(s)}
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
 	}
@@ -382,9 +382,42 @@ func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.P
 	key, refused := c.probeGatewayKey(s)
 	return router.ProbeEnv{
 		Home: c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
-		LocalURLs: s.LocalURLs, GPU: gpuName(s.LocalGPU),
+		GatewayKind: gatewaySettings(s).Kind,
+		LocalURLs:   s.LocalURLs, GPU: gpuName(s.LocalGPU),
 		Installed: installed, Live: c.Live, CodexLoginMode: c.codexLoginMode(s.AutoDiscover), SignedIn: c.signedIn(s.AutoDiscover), Account: c.account(s.VendorUsage, s.AutoDiscover),
 	}
+}
+
+// gatewaySettings are config.toml's settings for the gateway in use:
+// its kind and cost, and what you said about each of its models.
+func gatewaySettings(s config.Settings) router.GatewaySettings {
+	name, g, ok := s.GatewayFor(s.GatewayURL)
+	if !ok {
+		return router.GatewaySettings{}
+	}
+	out := router.GatewaySettings{Name: name, Kind: g.Kind, Cost: g.Cost, Models: map[string]router.GatewayModelSetting{}}
+	for m, gm := range g.Models {
+		out.Models[m] = router.GatewayModelSetting{Is: gm.Is, Cost: gm.Cost}
+	}
+	return out
+}
+
+// GatewayModels are the gateway's models as routing sees them (see
+// router.Router.GatewayModels), with only the gateway asked, and the
+// gateway's config.toml name ("" when it is set only by AFK_GATEWAY_URL).
+func (c *Core) GatewayModels(ctx context.Context, repo string) ([]router.GatewayModel, router.HarnessState, string, error) {
+	s, err := c.LoadSettings(repo)
+	if err != nil {
+		return nil, router.HarnessState{}, "", err
+	}
+	cat, err := router.LoadCatalog(c.Home, c.getenv)
+	if err != nil {
+		return nil, router.HarnessState{}, "", err
+	}
+	e := c.probeEnv(s, func(string) bool { return false })
+	probe := router.ProbeGateway(ctx, e)
+	r := &router.Router{Catalog: cat, Probe: probe, Gateway: gatewaySettings(s)}
+	return r.GatewayModels(), probe.Harnesses[router.GatewayKey], r.Gateway.Name, nil
 }
 
 // LocalEngines are the inference engines on this machine, with their
@@ -620,7 +653,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
 		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
 		Rules:      st.rulesFor(task),
-		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered,
+		GatewayURL: st.settings.GatewayURL, AllowMetered: st.settings.AllowMetered || lim.AllowMetered,
 		PreferFree: pf, AllowFreeReviewers: st.settings.AllowFreeReviewers, SecurityModels: st.settings.SecurityModels,
 	})
 	if r.IsFallback() {
@@ -628,6 +661,17 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	}
 	st.labelGateway(&r)
 	return r, true, nil
+}
+
+// costSaidBy says who set a gateway model's cost, for a message.
+func costSaidBy(from string) string {
+	switch from {
+	case router.FromYou:
+		return "you set it so"
+	case router.FromGatewaySetting:
+		return "the gateway's cost setting says so"
+	}
+	return "the gateway reports a price"
 }
 
 // labelGateway names the gateway a gateway route goes through, and the
@@ -918,7 +962,11 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// with that route's config and key. On the CLI's own sign-in it
 		// would only be refused as a model the plan doesn't have.
 		keep := func(m, _ string) bool { return m == pinM }
-		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep, Pinned: true})
+		// A pin you type is yours to make on a pay-per-token gateway
+		// model too, as on a CLI that bills a key; a served call or a
+		// follow-up didn't name one, so it keeps route.allow_metered.
+		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep, Pinned: true,
+			AllowMetered: !f.NotYourPin && held == nil})
 		if err == nil && ok && r.Model == pinM && (strings.HasSuffix(r.LaunchClass, "-gateway") || r.LaunchClass == router.LocalLaunch) {
 			if f.Effort != "" {
 				r.Effort = f.Effort
@@ -939,6 +987,11 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 					}
 				}
 				return nil, &NoRouteError{fmt.Sprintf("the gateway that serves %s is set aside after a failed run (%s); afk pools clear %s tries it again", pinM, why, gatewayPool)}
+			}
+			for _, g := range st.r.GatewayModels() {
+				if g.Name == pinM && g.Cost == router.GatewayCostMetered && !st.settings.AllowMetered && (f.NotYourPin || held != nil) {
+					return nil, &NoRouteError{fmt.Sprintf("%s is billed per token (%s), and pay-per-token routes are off, so a route you didn't type yourself doesn't go there (turn on route.allow_metered, or set its cost with afk gateway set %s cost ...)", pinM, costSaidBy(g.CostFrom), pinM)}
+				}
 			}
 		}
 	}
