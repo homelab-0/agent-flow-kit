@@ -1377,8 +1377,9 @@ func signInState(h HarnessRow) (string, string) {
 		return "", "not reported"
 	case strings.Contains(s, "signed out") || strings.Contains(s, "expired"):
 		return "bad", s
-	case s == "login on disk":
-		// A login file exists, but the CLI hasn't said it still works.
+	case s == "login on disk" || s == "token in env":
+		// A login file or token is there, but the CLI hasn't said it
+		// still works.
 		return "partly", s
 	}
 	return "ok", s

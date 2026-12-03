@@ -33,8 +33,9 @@ type Info struct {
 	Auth          AuthState `json:"auth"`
 	AuthNote      string    `json:"auth_note,omitempty"`
 	// AuthChecked is how Auth was found: "status_command" (the CLI's own
-	// status command said so) or "login_file" (a login is, or isn't, on
-	// disk, which says nothing about whether it still works).
+	// status command said so), "login_file" (a login is, or isn't, on
+	// disk) or "env_variable" (a variable the CLI takes a token from is
+	// set); neither says whether it still works.
 	AuthChecked string `json:"auth_checked,omitempty"`
 	// AuthVia names the other program whose login the CLI is using, as
 	// that program's own status command reported it ("gh" for Copilot on
@@ -54,7 +55,13 @@ type Info struct {
 const (
 	AuthByStatus = "status_command"
 	AuthByFile   = "login_file"
+	// AuthByEnv: a variable the CLI takes a token or key from is set.
+	AuthByEnv = "env_variable"
 )
+
+// envNoteRE matches the note a login check gives when the answer is a
+// variable being set ("GH_TOKEN is set, ...").
+var envNoteRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]* is set`)
 
 // Report is the result of discovering every known CLI.
 type Report struct {
@@ -142,6 +149,9 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	if a.auth != nil {
 		in.Auth, in.AuthNote = a.auth(e)
 		in.AuthChecked = AuthByFile
+		if in.Auth == AuthOK && envNoteRE.MatchString(in.AuthNote) {
+			in.AuthChecked = AuthByEnv
+		}
 	} else {
 		in.Auth = AuthUnknown
 	}

@@ -133,6 +133,10 @@ func signInText(h harness.Info) string {
 		return "signed in via " + h.AuthVia
 	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByStatus:
 		return "signed in"
+	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByEnv:
+		// A token in the environment: the CLI will use it, but nothing
+		// says it still works.
+		return "token in env"
 	case h.Auth == harness.AuthOK:
 		return "login on disk"
 	case h.Auth == harness.AuthSignedOut:

@@ -182,7 +182,11 @@ func kimiAuth(e Env) (AuthState, string) {
 		return AuthUnknown, "could not read Kimi Code's credentials folder"
 	}
 	for _, en := range ents {
-		if !en.IsDir() && strings.HasSuffix(en.Name(), ".json") {
+		if en.IsDir() || !strings.HasSuffix(en.Name(), ".json") {
+			continue
+		}
+		// The same size rule as every login file: an empty {} isn't one.
+		if fi, err := en.Info(); err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize {
 			return AuthOK, ""
 		}
 	}

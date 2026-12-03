@@ -120,7 +120,7 @@ func TestCopilotTokenVariableWins(t *testing.T) {
 		return ""
 	}
 	r := Discover(context.Background(), e, Options{VersionTimeout: time.Second, StatusTimeout: 3 * time.Second})
-	if c := find(r, "copilot"); c.Auth != AuthOK || c.AuthVia != "" || c.AuthChecked != AuthByFile {
+	if c := find(r, "copilot"); c.Auth != AuthOK || c.AuthVia != "" || c.AuthChecked != AuthByEnv {
 		t.Fatalf("copilot with GH_TOKEN: %+v", c)
 	}
 }
@@ -130,6 +130,10 @@ func TestKimiSignIn(t *testing.T) {
 	a := mustLookup(t, "kimi")
 	if st, _ := a.auth(e); st != AuthSignedOut {
 		t.Fatalf("no credentials folder: %s", st)
+	}
+	writeFile(t, filepath.Join(e.Home, ".kimi-code", "credentials", "kimi-code.json"), `{}`)
+	if st, _ := a.auth(e); st != AuthSignedOut {
+		t.Fatalf("an empty {} login file: %s", st)
 	}
 	writeFile(t, filepath.Join(e.Home, ".kimi-code", "credentials", "kimi-code.json"), `{"x":1}`)
 	if st, _ := a.auth(e); st != AuthOK {

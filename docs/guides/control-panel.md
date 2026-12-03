@@ -21,6 +21,7 @@ Every agent CLI AFK supports, in two groups: installed and not installed. Each i
 
 - green `signed in` (or the plan name): the CLI's own status command said so; `signed in via gh` for Copilot on the GitHub CLI's login
 - half `login on disk`: a login file exists, but the CLI has no status command, so AFK can't confirm it still works (AFK never reads what's in it)
+- half `token in env`: a variable the CLI takes a token from is set (`GH_TOKEN` for Copilot, say), which AFK can't confirm still works either
 - red `signed out` or `expired`
 - hollow `not reported`: the CLI's check gave no answer AFK can read ([how each CLI is checked](harnesses.md#how-each-cli-is-checked))
 
