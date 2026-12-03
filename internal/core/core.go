@@ -663,6 +663,11 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	return r, true, nil
 }
 
+// sameGateway reports whether two gateway addresses are the same gateway.
+func sameGateway(a, b string) bool {
+	return a != "" && strings.TrimRight(a, "/") == strings.TrimRight(b, "/")
+}
+
 // costSaidBy says who set a gateway model's cost, for a message.
 func costSaidBy(from string) string {
 	switch from {
@@ -955,17 +960,27 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			// What the gateway model costs is read again every turn: a
 			// model that was free or on a plan when the conversation began
 			// may be billed per token now.
-			for _, g := range st.r.GatewayModels() {
+			// The models listed are the gateway in use's: a conversation
+			// on another gateway can't be checked against them.
+			var models []router.GatewayModel
+			if sameGateway(held.GatewayURL, st.settings.GatewayURL) {
+				models = st.r.GatewayModels()
+			}
+			for _, g := range models {
 				if g.Name != held.Model {
 					continue
 				}
 				cls := g.CostClass()
-				// A conversation you began on a pay-per-token model by
-				// typing it yourself carries on there; any other doesn't
-				// while pay-per-token routes are off.
-				yours := held.Pinned && held.CostClass == router.MeteredPool && !f.NotYourPin
+				// A conversation you began by typing a pay-per-token model
+				// yourself carries on there; any other doesn't while
+				// pay-per-token routes are off.
+				yours := held.MeteredByYou && !f.NotYourPin
 				if cls == router.MeteredPool && !st.settings.AllowMetered && !yours {
-					return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s %s, and %s is billed per token now (%s). Pay-per-token routes are off, so it doesn't carry on there (turn on route.allow_metered to carry on, or set its cost with afk gateway set %s cost ...)", pinH, pinM, held.HowLaunched(), pinM, costSaidBy(g.CostFrom), pinM)}
+					when := " now"
+					if held.CostClass == router.MeteredPool {
+						when = ""
+					}
+					return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s %s, and %s is billed per token%s (%s). Pay-per-token routes are off, so it doesn't carry on there (turn on route.allow_metered to carry on, or set its cost with afk gateway set %s cost ...)", pinH, pinM, held.HowLaunched(), pinM, when, costSaidBy(g.CostFrom), pinM)}
 				}
 				if cls != router.CostUnknown && cls != now.CostClass {
 					now.CostClass = cls
@@ -995,6 +1010,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			if f.Effort != "" {
 				r.Effort = f.Effort
 			}
+			// You typed this pay-per-token model yourself: a conversation
+			// it starts carries on there with route.allow_metered off.
+			r.MeteredByYou = !f.NotYourPin && held == nil && r.CostClass == router.MeteredPool
 			d.choice = r
 			return d, nil
 		}

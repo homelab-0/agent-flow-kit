@@ -149,6 +149,10 @@ type Route struct {
 	GatewayKind string `json:"gateway_kind,omitempty"`
 	Engine      string `json:"engine,omitempty"`
 	EngineHost  string `json:"engine_host,omitempty"`
+	// MeteredByYou: you typed this pay-per-token gateway model yourself,
+	// so a conversation it starts may carry on there with
+	// route.allow_metered off.
+	MeteredByYou bool `json:"metered_by_you,omitempty"`
 	// A local model's engine address, this machine's GPU and whether a
 	// model is loaded.
 	EngineURL   *string `json:"engine_url,omitempty"`

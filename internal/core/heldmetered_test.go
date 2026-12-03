@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,16 +25,17 @@ func TestAHeldGatewayRouteThatTurnedMetered(t *testing.T) {
 	for name, tc := range map[string]struct {
 		info, toml string
 		cost       string // the cost class the conversation began with
-		pinned     bool
+		yours      bool
 		served     bool
 		runs       bool
 		want       string // the cost class the turn runs as, or a part of the refusal
 	}{
 		"turned metered":                      {info: paid, cost: "free", want: "billed per token now"},
 		"turned metered, metered allowed":     {info: paid, toml: "\n[route]\nallow_metered = true\n", cost: "free", runs: true, want: router.MeteredPool},
-		"metered, typed by you":               {info: paid, cost: router.MeteredPool, pinned: true, runs: true, want: router.MeteredPool},
-		"metered, typed by you, served":       {info: paid, cost: router.MeteredPool, pinned: true, served: true, want: "billed per token now"},
-		"metered, picked when it was allowed": {info: paid, cost: router.MeteredPool, want: "billed per token now"},
+		"metered, typed by you":               {info: paid, cost: router.MeteredPool, yours: true, runs: true, want: router.MeteredPool},
+		"metered, typed by you, served":       {info: paid, cost: router.MeteredPool, yours: true, served: true, want: "is billed per token (the gateway"},
+		"metered, picked when it was allowed": {info: paid, cost: router.MeteredPool, want: "is billed per token (the gateway"},
+		"pinned by hand, not as metered":      {info: paid, cost: "free", runs: false, want: "billed per token now"},
 		"no price reported":                   {info: silent, cost: "free", runs: true, want: "free"},
 		"set free by you":                     {info: paid, toml: "\n[gateway.gw.models.m]\ncost = \"free\"\n", cost: router.MeteredPool, runs: true, want: "free"},
 	} {
@@ -54,7 +57,7 @@ func TestAHeldGatewayRouteThatTurnedMetered(t *testing.T) {
 			c.Getenv = func(k string) string { return env[k] }
 			c.Environ = func() []string { return []string{"PATH=/usr/bin", "GWK=k"} }
 			writeConfig(t, c, "\n[local]\nengines = \"off\"\n\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\nkind = \"litellm\"\n"+tc.toml)
-			held := engine.Route{Harness: "claude", Model: "m", EntitlementPool: "litellm-local", CostClass: tc.cost, LaunchClass: "claude-gateway", GatewayURL: srv.URL, Pinned: tc.pinned}
+			held := engine.Route{Harness: "claude", Model: "m", EntitlementPool: "litellm-local", CostClass: tc.cost, LaunchClass: "claude-gateway", GatewayURL: srv.URL, MeteredByYou: tc.yours, Pinned: name == "pinned by hand, not as metered"}
 			// As a conversation keeps it: read back from JSON, so Raw is set
 			// and what is written out comes from Raw.
 			b, _ := json.Marshal(held)
@@ -78,6 +81,69 @@ func TestAHeldGatewayRouteThatTurnedMetered(t *testing.T) {
 			}
 			if cv.Route.CostClass != tc.cost || cv.Route.Raw["cost_class"] != tc.cost {
 				t.Errorf("the conversation's own route was changed: %q", cv.Route.CostClass)
+			}
+		})
+	}
+}
+
+// The conversation as AFK keeps it: a first turn you typed yourself, whose
+// route comes back in the follow-up.
+func TestATypedMeteredGatewayConversation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pricedFirst bool
+		runs        bool
+	}{
+		"typed while metered":        {pricedFirst: true, runs: true},
+		"typed while free, now paid": {pricedFirst: false, runs: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			priced := tc.pricedFirst
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/models":
+					io.WriteString(w, `{"object":"list","data":[{"id":"m"}]}`)
+				case "/model/info":
+					price := ""
+					if priced {
+						price = `,"input_cost_per_token":2.7e-7,"output_cost_per_token":1.1e-6`
+					}
+					io.WriteString(w, `{"data":[{"model_name":"m","litellm_params":{"model":"deepseek/deepseek-v4.1-flash"},"model_info":{"mode":"chat"`+price+`}}]}`)
+				default:
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			c, ran, signals := printCore(t, talks)
+			c.Live = true
+			env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": signals, "AFK_SKIP_BENCHMARK_AUTOSYNC": "1", "GWK": "k"}
+			c.Getenv = func(k string) string { return env[k] }
+			c.Environ = func() []string { return []string{"PATH=/usr/bin", "GWK=k"} }
+			writeConfig(t, c, "\n[local]\nengines = \"off\"\n\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\nkind = \"litellm\"\ncost = \"free\"\n")
+			first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Harness: "claude", Model: "m"}}, nil)
+			if err != nil || !first.OK || !first.Route.IsGateway() || first.Route.MeteredByYou != tc.pricedFirst {
+				t.Fatalf("the first turn: %+v %v", first.Route, err)
+			}
+			// What the conversation keeps, read back as it is stored.
+			b, _ := json.Marshal(first.Route)
+			var held engine.Route
+			if err := json.Unmarshal(b, &held); err != nil {
+				t.Fatal(err)
+			}
+			priced = true
+			if err := os.Remove(filepath.Join(c.Home, ".local", "state", "afk", "gateway-models.json")); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			n := len(*ran)
+			res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Continue: &Conversation{Route: held, Session: claudeSession}}, nil)
+			if tc.runs {
+				if err != nil || !res.Continued || res.Route.CostClass != router.MeteredPool || !res.Route.MeteredByYou {
+					t.Fatalf("should have carried on: %+v %v", res.Route, err)
+				}
+				return
+			}
+			var nr *NoRouteError
+			if !errors.As(err, &nr) || !strings.Contains(nr.Msg, "billed per token now") || len(*ran) != n {
+				t.Fatalf("should have been refused: %v", err)
 			}
 		})
 	}

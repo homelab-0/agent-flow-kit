@@ -43,7 +43,11 @@ type Route struct {
 	BenchmarkSyncedAt string   `json:"benchmark_synced_at"`
 	EffectiveScore    *float64 `json:"effective_score"`
 
-	CostClass    string `json:"cost_class"`
+	CostClass string `json:"cost_class"`
+	// MeteredByYou: you typed this pay-per-token gateway model yourself,
+	// so a conversation on it may carry on there with route.allow_metered
+	// off. It stays with the conversation whatever the model costs later.
+	MeteredByYou bool   `json:"metered_by_you,omitempty"`
 	LaunchClass  string `json:"launch_class"`
 	RouterSource string `json:"router_source"`
 	AuthAlerts   []any  `json:"auth_alerts"`
