@@ -93,8 +93,8 @@ func costText(c string) string {
 		return "free"
 	case "api-metered":
 		return "pay-per-token"
-	case "":
-		return unknownText
+	case "", "unknown":
+		return "cost " + unknownText
 	}
 	return c
 }
@@ -365,10 +365,21 @@ func reasonText(rows []engine.Route, i int, task string, now time.Time) string {
 		}
 		b.WriteString(".")
 	case r.IsGateway():
+		cost := "; "
+		switch r.CostClass {
+		case "free", "local":
+			cost = "; free, "
+		case "api-metered":
+			cost = "; billed per token, "
+		case "subscription":
+			cost = "; on a plan, "
+		default:
+			cost = "; cost unknown (AFK can't tell what this gateway model costs), "
+		}
 		if h := gatewayHost(r); h != "" {
-			fmt.Fprintf(&b, "; free, through the gateway at %s.", h)
+			fmt.Fprintf(&b, "%sthrough the gateway at %s.", cost, h)
 		} else {
-			b.WriteString("; through the model gateway.")
+			b.WriteString(cost + "through the model gateway.")
 		}
 	case r.CostClass == "free":
 		b.WriteString(", and free.")

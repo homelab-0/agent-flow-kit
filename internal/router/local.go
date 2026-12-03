@@ -447,7 +447,9 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 // candidate covers, so a model the gateway serves can be pinned (--model,
 // /model, a served call naming it). AFK can't tell what such a model is
 // (a chat model, speech, images) or what it costs upstream, so routing
-// never picks one: they are pin-only, left out of every list of choices.
+// never picks one: they are pin-only, left out of every list of choices,
+// and their cost is shown as unknown, never as free: a gateway alias may
+// be a self-hosted model, a pay-per-token API or a plan login.
 // An embedding model is left out altogether.
 func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 	gw := probe.gateway()
@@ -472,7 +474,7 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 			}
 		}
 	}
-	free := true
+	notFree := false
 	var out []Candidate
 	for _, m := range gw.Models {
 		if covered[m] || !okModelName(m) || strings.Contains(strings.ToLower(m), "embed") {
@@ -487,12 +489,16 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 		}
 		out = append(out, Candidate{
 			ID: "gateway-" + m, Harness: "claude", LaunchClass: "claude-gateway", EntitlementPool: "litellm-local",
-			CostClass: "free", IsFree: &free, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
+			CostClass: CostUnknown, IsFree: &notFree, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
 			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true, pinOnly: true,
 		})
 	}
 	return out
 }
+
+// CostUnknown is the cost class of a model whose cost AFK can't tell:
+// a gateway model the catalog doesn't know. It is never shown as free.
+const CostUnknown = "unknown"
 
 // localEngineAt is the engine found at u.
 func (p *Probe) localEngineAt(u string) (LocalEngine, bool) {
