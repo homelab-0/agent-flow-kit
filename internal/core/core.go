@@ -980,7 +980,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 					if held.CostClass == router.MeteredPool {
 						when = ""
 					}
-					return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s %s, and %s is billed per token%s (%s). Pay-per-token routes are off, so it doesn't carry on there (turn on route.allow_metered to carry on, or set its cost with afk gateway set %s cost ...)", pinH, pinM, held.HowLaunched(), pinM, when, costSaidBy(g.CostFrom), pinM)}
+					return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s %s, and %s is billed per token%s (%s). Pay-per-token routes are off, so it doesn't carry on there (turn on route.allow_metered to carry on, set its cost with afk gateway set %s cost ..., or start a new conversation and name %s yourself to run it billed per token)", pinH, pinM, held.HowLaunched(), pinM, when, costSaidBy(g.CostFrom), pinM, pinM)}
 				}
 				if cls != router.CostUnknown && cls != now.CostClass {
 					now.CostClass = cls

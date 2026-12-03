@@ -232,7 +232,8 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// and how it is launched (a gateway or local route stays one).
 		// A route the router picked afresh for this turn (/route) is
 		// already this turn's.
-		if first.Pinned {
+		// A gateway or local route's pay is decideHeld's, read this turn.
+		if first.Pinned && !first.IsGateway() && !first.IsLocal() {
 			first = heldRoute(cv.Route, first, d.st.r)
 		}
 		// The task is this turn's, which need not be the one the

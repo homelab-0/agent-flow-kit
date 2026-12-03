@@ -139,6 +139,8 @@ func TestTheRulesHoldForTheRouteAConversationIsOn(t *testing.T) {
 func TestFollowFlags(t *testing.T) {
 	cv := &Conversation{Route: engine.Route{Harness: "codex", Model: "gpt-6-astra"}, Session: codexSession}
 	again := &Conversation{Route: cv.Route, Session: codexSession, Reroute: true}
+	gw := &Conversation{Route: throughGateway, Session: claudeSession}
+	local := &Conversation{Route: engine.Route{Harness: "claude", Model: "qwen3", LaunchClass: router.LocalLaunch}, Session: claudeSession}
 	for name, tc := range map[string]struct {
 		cv   *Conversation
 		in   engine.RouteFlags
@@ -154,6 +156,12 @@ func TestFollowFlags(t *testing.T) {
 		"routed again":             {again, engine.RouteFlags{}, engine.RouteFlags{}, false},
 		"routed again with a pin":  {again, engine.RouteFlags{Model: "gpt-6.1-sol"}, engine.RouteFlags{Model: "gpt-6.1-sol"}, false},
 		"routed again, CLI pinned": {again, engine.RouteFlags{Harness: "codex"}, engine.RouteFlags{Harness: "codex"}, false},
+		// A pin that holds, naming the model a gateway or local
+		// conversation is on, keeps that route.
+		"its gateway model pinned":       {gw, engine.RouteFlags{Model: "q"}, engine.RouteFlags{Harness: "claude", Model: "q"}, true},
+		"its CLI and gateway model":      {gw, engine.RouteFlags{Harness: "claude", Model: "q"}, engine.RouteFlags{Harness: "claude", Model: "q"}, true},
+		"another model on the gateway":   {gw, engine.RouteFlags{Model: "r"}, engine.RouteFlags{Model: "r", Stay: "claude"}, false},
+		"its local model and CLI pinned": {local, engine.RouteFlags{Harness: "claude", Model: "qwen3"}, engine.RouteFlags{Harness: "claude", Model: "qwen3"}, true},
 	} {
 		got, held := followFlags(tc.in, tc.cv)
 		if got != tc.want || (held != nil) != tc.held || (held != nil && held != &tc.cv.Route) {
