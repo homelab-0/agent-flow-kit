@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.10.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.4...v0.10.0) (2026-12-03)
+
+
+### Features
+
+* afk secret import and doctor; MCP and benchmark keys take any reference ([#301](https://github.com/homelab-0/agent-flow-kit/issues/301)) ([0de4050](https://github.com/homelab-0/agent-flow-kit/commit/0de4050878ce0e2afd849bca7f4c59648985b7a2))
+* afk sessions and afk attach list and open every session AFK started ([#319](https://github.com/homelab-0/agent-flow-kit/issues/319)) ([01dda58](https://github.com/homelab-0/agent-flow-kit/commit/01dda5801ea09bc8adcbd0b1f24222180fea2c39))
+* AFK's own secret store on the OS keychain ([#300](https://github.com/homelab-0/agent-flow-kit/issues/300)) ([5557d08](https://github.com/homelab-0/agent-flow-kit/commit/5557d086d94cb0c2a42e9bb93cf73ce068ac39f3))
+* **bench:** gateway models AFK knows take leaderboard scores by name ([#314](https://github.com/homelab-0/agent-flow-kit/issues/314)) ([13a2b92](https://github.com/homelab-0/agent-flow-kit/commit/13a2b9242cedf8c1f18ef830ef9ca53b53c7830e))
+* context meter for conversations, and Claude Code kept from compacting ([#305](https://github.com/homelab-0/agent-flow-kit/issues/305)) ([c5bd2ea](https://github.com/homelab-0/agent-flow-kit/commit/c5bd2ea98048f910946960655e9739180fd0aca0))
+* **gateway:** AFK learns what each gateway model is and costs, and routes to the ones it knows ([#313](https://github.com/homelab-0/agent-flow-kit/issues/313)) ([19d209c](https://github.com/homelab-0/agent-flow-kit/commit/19d209cef9b6011dbbd52cff35f2b1116df9a2e8))
+* **harness:** skills, MCP, files, settings and extensions for every supported CLI ([#302](https://github.com/homelab-0/agent-flow-kit/issues/302)) ([968357c](https://github.com/homelab-0/agent-flow-kit/commit/968357cd5eff8032964f708919eb85a139223944))
+* hide handed-over keys in run output, and keep a copy of an afk serve key on request ([#307](https://github.com/homelab-0/agent-flow-kit/issues/307)) ([a99d802](https://github.com/homelab-0/agent-flow-kit/commit/a99d8028f17c88ad1008ab17acb6d3987b663fdc))
+* remove MCP servers and skills, Grok and Pi files, and pin any model a gateway lists ([#299](https://github.com/homelab-0/agent-flow-kit/issues/299)) ([de5383f](https://github.com/homelab-0/agent-flow-kit/commit/de5383fe6d1c6d058d08d0c9439668afe8f89848))
+* **secret:** encrypted vault for machines with no keychain ([#303](https://github.com/homelab-0/agent-flow-kit/issues/303)) ([a2054cd](https://github.com/homelab-0/agent-flow-kit/commit/a2054cd0b34bb5b7890b66a4d7139cfa5aceb31a))
+* **secret:** vault:// references for HashiCorp Vault and OpenBao; 1Password service accounts ([#304](https://github.com/homelab-0/agent-flow-kit/issues/304)) ([7b804fd](https://github.com/homelab-0/agent-flow-kit/commit/7b804fde0fb5191b70ccfec5124161c1a3ce9431))
+* start a fresh session when a conversation's context passes a threshold ([#306](https://github.com/homelab-0/agent-flow-kit/issues/306)) ([b7b15ef](https://github.com/homelab-0/agent-flow-kit/commit/b7b15efef6de98d07ba3cd16f40e1cb28c1d2090))
+
+
+### Fixes
+
+* **bench:** a sync says why an LMArena board is offline, and that earlier scores are kept ([#317](https://github.com/homelab-0/agent-flow-kit/issues/317)) ([861adc2](https://github.com/homelab-0/agent-flow-kit/commit/861adc2a0eac130c4cf3e408797fbf8f1064778a))
+* **cli:** afk help &lt;command&gt; and a subcommand's --help show help; the Config filter matches labels ([#308](https://github.com/homelab-0/agent-flow-kit/issues/308)) ([7840b08](https://github.com/homelab-0/agent-flow-kit/commit/7840b08518344fc511dac75134f72ab0a8745867))
+* **gateway:** a gateway model AFK can't price shows its cost as unknown, not free ([#312](https://github.com/homelab-0/agent-flow-kit/issues/312)) ([223ec3e](https://github.com/homelab-0/agent-flow-kit/commit/223ec3e1b6c8f74688ecf236de8b4b44b6cd2928))
+* **gateway:** a one-shot run through a gateway gives up on a refused request in seconds ([#310](https://github.com/homelab-0/agent-flow-kit/issues/310)) ([79f7490](https://github.com/homelab-0/agent-flow-kit/commit/79f749031d90c274be5968c8746c10cf0f38c409))
+* **gateway:** a pinned gateway model on a set-aside gateway says so, not sent to the CLI's own sign-in ([#311](https://github.com/homelab-0/agent-flow-kit/issues/311)) ([8d6a631](https://github.com/homelab-0/agent-flow-kit/commit/8d6a63192ef8e5ab9e64e42031f555788690b702))
+* **gateway:** gateway models get leaderboard scores by id and release date; the Config cost row steps past "as reported" ([#315](https://github.com/homelab-0/agent-flow-kit/issues/315)) ([5070a7a](https://github.com/homelab-0/agent-flow-kit/commit/5070a7a9ca32f619b743cc44fb91815af2209521))
+* mistyped pack and hooks commands error out, gateway pins run on the gateway, estimates say so ([#298](https://github.com/homelab-0/agent-flow-kit/issues/298)) ([17e6b6e](https://github.com/homelab-0/agent-flow-kit/commit/17e6b6e2a4894b1785463c80cf5707d15c12bfd5))
+* **route:** check a held gateway model's cost again on every turn ([#318](https://github.com/homelab-0/agent-flow-kit/issues/318)) ([4ee5a81](https://github.com/homelab-0/agent-flow-kit/commit/4ee5a81a6faf07f3c5388ed8ea1e9f506b0c64f7))
+* **secret:** release the store's lock before a change returns; afk mcp add takes any token reference ([#309](https://github.com/homelab-0/agent-flow-kit/issues/309)) ([7cdf3e8](https://github.com/homelab-0/agent-flow-kit/commit/7cdf3e81096b035d8514d2d2e99f64a2d5f9c987))
+* **state:** AFK_STATE_DIR no longer moves your state into the folder it names ([#316](https://github.com/homelab-0/agent-flow-kit/issues/316)) ([23507e2](https://github.com/homelab-0/agent-flow-kit/commit/23507e24c94132cca8d78d14ffe3b6209c540899))
+* **tui:** tabs opened from the composer get their action results, and columns keep a gap ([#296](https://github.com/homelab-0/agent-flow-kit/issues/296)) ([a446a75](https://github.com/homelab-0/agent-flow-kit/commit/a446a75d71edfbd2bac3fdf49029cd5a7693a1f3))
+
 ## [0.9.4](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.3...v0.9.4) (2026-12-01)
 
 
