@@ -54,13 +54,13 @@ What each kind of gateway tells AFK:
 
 | Gateway | What model it is | What it costs |
 | --- | --- | --- |
-| LiteLLM (`kind = "litellm"`, or no kind) | asked from `GET /model/info`: the model each name is sent to (`litellm_params.model`, or `base_model` when set) | the price per token LiteLLM has for it; a model on a self-hosted provider (`hosted_vllm`, `ollama`, ...) is free |
+| LiteLLM (`kind = "litellm"`, or no kind) | asked from `GET /model/info`: the model each name is sent to (`litellm_params.model`, or `base_model` when set) | the price per token LiteLLM has for it, when it is above zero; LiteLLM reports 0 for a price it doesn't have, so a zero price, or a model on a self-hosted provider (`hosted_vllm`, `ollama`, ...), stays unknown until you or the gateway's own `cost` say otherwise |
 | OpenRouter | the name is the model (`deepseek/deepseek-v4.1-flash`) | the price in its model list; a zero price is free |
-| A vLLM or SGLang server | the weights it serves (`root` in its model list) | free: it runs on your hardware |
-| A llama.cpp server | not reported; its file name is matched as a suggestion | free |
+| A vLLM or SGLang server | the weights it serves (`root` in its model list) | not reported: the server may be yours or someone else's; set the gateway's `cost = "free"` when it runs on your hardware |
+| A llama.cpp server | not reported; its file name is matched as a suggestion | not reported, as for vLLM |
 | agentgateway, Portkey, Kong, Envoy, Cloudflare, Vercel, plain OpenAI- or Anthropic-compatible | names only | not reported; the gateway's own `cost = "free"` or `"metered"`, when you set it, counts for every model it lists |
 
-LiteLLM's `/model/info` answer is kept for an hour in `~/.local/state/afk/gateway-models.json` (names, upstream model names and prices, never a key) while the model list stays the same, so routing doesn't ask each time. A key that can't read `/model/info` (a LiteLLM virtual key limited to some models may not) leaves those models as names only. A name LiteLLM sends to two different models (two deployments that disagree) stays unknown: AFK can't say which one a call reaches.
+LiteLLM's `/model/info` answer is kept for an hour in `~/.local/state/afk/gateway-models.json` (names, upstream model names and prices, never a key) while the model list stays the same, so routing doesn't ask each time. A key that can't read `/model/info` (a LiteLLM virtual key limited to some models may not) leaves those models as names only. If LiteLLM's answer can't be had (another kind of gateway, or a key that can't read it), AFK doesn't ask again for an hour either; if it didn't answer in time, AFK asks again after five minutes. A name LiteLLM sends to two different models (two deployments that disagree) stays unknown: AFK can't say which one a call reaches. The same goes for the cost of a name whose deployments price or host the same model differently, since LiteLLM spreads calls over them.
 
 When the gateway doesn't say what a model is, AFK looks for a model of its catalog in the name (`team-gpt-6-astra` looks like `gpt-6-astra`). That guess is shown as a suggestion and counts for nothing until you confirm it, because a wrong match would route on another model's scores.
 
@@ -85,7 +85,7 @@ cost = "free"
 How routing treats a gateway model it knows:
 
 - **Scores.** A model whose identity is in AFK's catalog takes the catalog's scores for it, labelled as they are there. One the catalog doesn't score is **unrated**: it ranks below every scored route and shows no score, never a made-up one.
-- **Cost.** Free and subscription models are picked like any other route. A metered one is picked only with `route.allow_metered`, like every pay-per-token route, and so is a pinned one. A model whose cost is unknown is never picked, and pinning it runs it with its cost shown as unknown.
+- **Cost.** Free and subscription models are picked like any other route. A subscription model here is a plan behind the gateway, reached with the gateway's own key; AFK still never sends a CLI's own plan login to a gateway. A metered one is picked only with `route.allow_metered`, like every pay-per-token route. You can still run one by typing `--model` yourself; a call through `afk serve` or a model kept from an earlier turn needs `route.allow_metered` too. A model whose cost is unknown is never picked, and pinning it runs it with its cost shown as unknown.
 - **Why.** The Why panel and `afk gateway models` say what keeps a model from routing: "AFK can't tell what model it is", "AFK can't tell what it costs".
 
 A model the catalog lists for the gateway by name (such as `qwen36-27b`, which the catalog files as free) keeps the catalog's entry and gets a bonus on low-risk coding and research. Pinning a gateway model (`--model qwen36-27b`, or `/model` in the composer) runs it through the gateway, the same as when routing picks it (for a review, only with `route.allow_free_reviewers` on, as for any gateway model); only a model Claude Code's own plan serves is pinned to your plan.

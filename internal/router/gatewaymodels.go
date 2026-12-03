@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -232,8 +233,6 @@ func gatewayCost(set GatewayModelSetting, info *ModelInfo, gwCost string) (cost,
 		switch {
 		case paid:
 			return GatewayCostMetered, FromGateway
-		case info.SelfHosted:
-			return GatewayCostFree, FromGateway
 		case priced && info.Source == sourceOpenRouter:
 			// OpenRouter prices every model; a zero price is a free one.
 			return GatewayCostFree, FromGateway
@@ -283,7 +282,9 @@ func (g GatewayModel) candidate() Candidate {
 	case GatewayCostMetered:
 		c.CostClass = MeteredPool
 	case GatewayCostSubscription:
-		c.CostClass = "subscription"
+		// Its own class: the plan is the gateway's, reached with the
+		// gateway's key, never a CLI's own plan login sent to a gateway.
+		c.CostClass = CostGatewaySubscription
 	default:
 		c.CostClass = CostUnknown
 	}
@@ -361,15 +362,20 @@ func perMTok(raw json.RawMessage) *float64 {
 	return f64(math.Round(f*1e6*1e4) / 1e4)
 }
 
-// liteLLMProviders that run a model on an engine of your own.
-var selfHostedProviders = []string{"hosted_vllm", "vllm", "ollama", "ollama_chat", "llamafile", "lm_studio", "huggingface", "xinference", "sglang"}
+// selfHostedProviders are LiteLLM providers that run a model on an
+// engine of your own. AFK shows it, but it never decides the cost: the
+// engine may be someone else's, and billed.
+var selfHostedProviders = []string{"hosted_vllm", "vllm", "ollama", "ollama_chat", "llamafile", "lm_studio", "xinference", "sglang"}
 
 // liteLLMInfo asks LiteLLM what each of its model names is
 // (GET /model/info): the model it sends the name to, its price and what
-// it does. A name with deployments that disagree on the model is left
-// out: AFK can't say which one a call reaches. ok is false when the
-// gateway didn't answer it (not LiteLLM, or the key may not read it).
-func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (map[string]ModelInfo, bool) {
+// it does. A name with deployments that disagree on the model, price or
+// host keeps only what they agree on: AFK can't say which one a call
+// reaches. The map is nil when the gateway gave no such answer; answered
+// is false when it didn't answer at all (no connection, or no answer in
+// time), and true when it answered something else (not LiteLLM, or the
+// key may not read it).
+func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info map[string]ModelInfo, answered bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/model/info", nil)
 	if err != nil {
 		return nil, false
@@ -384,31 +390,50 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (map[str
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, false
+		return nil, true
+	}
+	var bad []string
+	type deployment struct {
+		ModelName     string `json:"model_name"`
+		LiteLLMParams struct {
+			Model string `json:"model"`
+		} `json:"litellm_params"`
+		ModelInfo struct {
+			BaseModel       string   `json:"base_model"`
+			Mode            string   `json:"mode"`
+			InputCost       *float64 `json:"input_cost_per_token"`
+			OutputCost      *float64 `json:"output_cost_per_token"`
+			MaxInputTokens  int      `json:"max_input_tokens"`
+			FunctionCalling *bool    `json:"supports_function_calling"`
+			Provider        string   `json:"litellm_provider"`
+		} `json:"model_info"`
 	}
 	var body struct {
-		Data []struct {
-			ModelName     string `json:"model_name"`
-			LiteLLMParams struct {
-				Model string `json:"model"`
-			} `json:"litellm_params"`
-			ModelInfo struct {
-				BaseModel       string   `json:"base_model"`
-				Mode            string   `json:"mode"`
-				InputCost       *float64 `json:"input_cost_per_token"`
-				OutputCost      *float64 `json:"output_cost_per_token"`
-				MaxInputTokens  int      `json:"max_input_tokens"`
-				FunctionCalling *bool    `json:"supports_function_calling"`
-				Provider        string   `json:"litellm_provider"`
-			} `json:"model_info"`
-		} `json:"data"`
+		Data []json.RawMessage `json:"data"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&body) != nil || body.Data == nil {
-		return nil, false
+		return nil, true
+	}
+	var deps []deployment
+	for _, raw := range body.Data {
+		var d deployment
+		if json.Unmarshal(raw, &d) != nil {
+			// One entry AFK can't read leaves that name unknown, never
+			// the whole answer. Its name, when readable, is mixed: the
+			// other deployments may not say all about it.
+			var n struct {
+				ModelName string `json:"model_name"`
+			}
+			if json.Unmarshal(raw, &n) == nil && n.ModelName != "" {
+				bad = append(bad, n.ModelName)
+			}
+			continue
+		}
+		deps = append(deps, d)
 	}
 	out := map[string]ModelInfo{}
-	mixed := map[string]bool{}
-	for _, d := range body.Data {
+	mixed, unpriced := map[string]bool{}, map[string]bool{}
+	for _, d := range deps {
 		if d.ModelName == "" {
 			continue
 		}
@@ -435,18 +460,40 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (map[str
 			if have.Upstream != i.Upstream {
 				mixed[d.ModelName] = true
 			}
+			if !samePrice(have.InPerMTok, i.InPerMTok) || !samePrice(have.OutPerMTok, i.OutPerMTok) || have.Provider != i.Provider || have.SelfHosted != i.SelfHosted {
+				unpriced[d.ModelName] = true
+			}
 			continue
 		}
 		out[d.ModelName] = i
 	}
+	for _, n := range bad {
+		mixed[n] = true
+	}
 	for n := range mixed {
-		i := out[n]
+		i, ok := out[n]
+		if !ok {
+			continue
+		}
 		// Deployments that send the name to different models: what it
 		// is and what it costs depend on which one a call reaches.
-		i.Upstream, i.InPerMTok, i.OutPerMTok, i.SelfHosted = "", nil, nil, false
+		i.Upstream, i.InPerMTok, i.OutPerMTok, i.SelfHosted, i.Provider = "", nil, nil, false, ""
+		out[n] = i
+	}
+	for n := range unpriced {
+		i := out[n]
+		// The same model on deployments that price or host it
+		// differently: LiteLLM spreads calls over them, so what a call
+		// costs depends on which one it reaches.
+		i.InPerMTok, i.OutPerMTok, i.SelfHosted, i.Provider = nil, nil, false, ""
 		out[n] = i
 	}
 	return out, true
+}
+
+// samePrice is two prices that are both unknown or both the same.
+func samePrice(a, b *float64) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 // describeGateway fills in what the gateway reports about its models:
@@ -476,11 +523,28 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 	if !ok {
 		// Its own time limit: the model list may have used up most of
 		// the probe's, and the answer is kept for an hour.
+		// A Ctrl-C still stops it.
 		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 		defer cancel()
-		info, ok = liteLLMInfo(lctx, c, e.GatewayURL, key)
-		if ok {
-			cache.put(e.GatewayURL, names, info, now)
+		stop := context.AfterFunc(ctx, func() {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				cancel()
+			}
+		})
+		defer stop()
+		var answered bool
+		info, answered = liteLLMInfo(lctx, c, e.GatewayURL, key)
+		switch {
+		case errors.Is(ctx.Err(), context.Canceled):
+		case info != nil:
+			cache.put(e.GatewayURL, names, info, now, gatewayInfoTTL)
+		case answered:
+			// Not LiteLLM, or the key can't read it: don't ask again
+			// for an hour either.
+			cache.put(e.GatewayURL, names, nil, now, gatewayInfoTTL)
+		default:
+			// No answer in time: ask again in a few minutes.
+			cache.put(e.GatewayURL, names, nil, now, gatewayInfoRetry)
 		}
 	}
 	for n, i := range info {
@@ -494,6 +558,10 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 // gatewayInfoTTL is how long a LiteLLM /model/info answer is kept.
 const gatewayInfoTTL = time.Hour
 
+// gatewayInfoRetry is how long AFK waits to ask again after /model/info
+// didn't answer in time.
+const gatewayInfoRetry = 5 * time.Minute
+
 // gatewayInfoCache keeps LiteLLM's last /model/info answer per gateway,
 // in the state folder. It holds model names, prices and upstream model
 // names, never a key.
@@ -501,6 +569,7 @@ type gatewayInfoCache struct{ path string }
 
 type gatewayInfoEntry struct {
 	At     int64                `json:"at"`
+	TTL    int64                `json:"ttl,omitempty"`
 	Models []string             `json:"models"`
 	Info   map[string]ModelInfo `json:"info"`
 }
@@ -525,18 +594,22 @@ func (g gatewayInfoCache) read() map[string]gatewayInfoEntry {
 
 func (g gatewayInfoCache) get(u string, names []string, now time.Time) (map[string]ModelInfo, bool) {
 	e, ok := g.read()[gatewayCacheKey(u)]
-	if !ok || now.Unix()-e.At > int64(gatewayInfoTTL/time.Second) || now.Unix() < e.At || !slices.Equal(e.Models, names) {
+	ttl := e.TTL
+	if ttl <= 0 || ttl > int64(gatewayInfoTTL/time.Second) {
+		ttl = int64(gatewayInfoTTL / time.Second)
+	}
+	if !ok || now.Unix()-e.At > ttl || now.Unix() < e.At || !slices.Equal(e.Models, names) {
 		return nil, false
 	}
 	return e.Info, true
 }
 
-func (g gatewayInfoCache) put(u string, names []string, info map[string]ModelInfo, now time.Time) {
+func (g gatewayInfoCache) put(u string, names []string, info map[string]ModelInfo, now time.Time, ttl time.Duration) {
 	if g.path == "" {
 		return
 	}
 	all := g.read()
-	all[gatewayCacheKey(u)] = gatewayInfoEntry{At: now.Unix(), Models: names, Info: info}
+	all[gatewayCacheKey(u)] = gatewayInfoEntry{At: now.Unix(), TTL: int64(ttl / time.Second), Models: names, Info: info}
 	b, err := json.MarshalIndent(all, "", "  ")
 	if err != nil {
 		return

@@ -74,7 +74,10 @@ func TestGatewayModelsFromLiteLLM(t *testing.T) {
 	if _, ok := ms["nomic"]; ok {
 		t.Error("an embedding model is listed")
 	}
-	if m := ms["dub-text"]; m.Is != "hosted_vllm/Qwen/Qwen3-4B-Instruct-2507" || m.IsFrom != FromGateway || m.Cost != GatewayCostFree || m.CostFrom != FromGateway || !m.Routable || m.Scored {
+	// A self-hosted provider and a zero price don't make it free:
+	// LiteLLM reports 0 for a price it doesn't know, and the engine may
+	// be someone else's.
+	if m := ms["dub-text"]; m.Is != "hosted_vllm/Qwen/Qwen3-4B-Instruct-2507" || m.IsFrom != FromGateway || m.Cost != CostUnknown || m.Routable || m.Scored {
 		t.Errorf("dub-text: %+v", m)
 	}
 	if m := ms["deepseek-v4.1-flash"]; m.Cost != GatewayCostMetered || !m.Routable || m.Info == nil || *m.Info.InPerMTok != 0.27 || *m.Info.OutPerMTok != 1.1 || m.Info.Context != 128000 {
@@ -194,7 +197,10 @@ func TestRoutingPicksAKnownGatewayModel(t *testing.T) {
 	pool := p.Pools["litellm-local"]
 	pool.State = "available"
 	p.Pools["litellm-local"] = pool
-	r := &Router{Catalog: DefaultCatalog(), Probe: p}
+	r := &Router{Catalog: DefaultCatalog(), Probe: p, Gateway: GatewaySettings{Models: map[string]GatewayModelSetting{
+		"dub-text":            {Cost: GatewayCostFree},
+		"chatgpt-gpt-6-astra": {Cost: GatewayCostSubscription},
+	}}}
 	only := func(want string) func(string, string) bool {
 		return func(m, _ string) bool { return m == want }
 	}
@@ -214,6 +220,20 @@ func TestRoutingPicksAKnownGatewayModel(t *testing.T) {
 		t.Errorf("a metered gateway model with allow_metered: %+v", got)
 	}
 	in.AllowMetered = false
+	// A plan behind the gateway, set by you: routable, and run with the
+	// gateway's key, never a CLI's own plan login.
+	in.KeepModel = only("chatgpt-gpt-6-astra")
+	if got := r.Select(in); got.IsFallback() || got.Model != "chatgpt-gpt-6-astra" || got.CostClass != CostGatewaySubscription {
+		t.Errorf("a gateway model on a plan behind the gateway: %+v", got)
+	}
+	in.Pinned = true
+	if got := r.Select(in); got.IsFallback() || got.Model != "chatgpt-gpt-6-astra" {
+		t.Errorf("a gateway model on a plan behind the gateway, pinned: %+v", got)
+	}
+	if h := r.ServedBy("chatgpt-gpt-6-astra", []string{"claude"}, false); h["claude"] != "chatgpt-gpt-6-astra" {
+		t.Errorf("served by: %v", h)
+	}
+	in.Pinned = false
 	in.KeepModel = only("mystery-model")
 	if got := r.Select(in); !got.IsFallback() {
 		t.Errorf("an unknown gateway model was picked: %+v", got)
@@ -221,5 +241,83 @@ func TestRoutingPicksAKnownGatewayModel(t *testing.T) {
 	in.Pinned = true
 	if got := r.Select(in); got.IsFallback() || got.CostClass != CostUnknown {
 		t.Errorf("an unknown gateway model, pinned: %+v", got)
+	}
+}
+
+// Deployments of one name that price or host the model differently:
+// what a call costs depends on which one it reaches, so it is unknown.
+func TestLiteLLMDeploymentsThatDisagreeOnPrice(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			fmt.Fprint(w, `{"data":[{"id":"qwen"},{"id":"odd"}]}`)
+		case "/model/info":
+			fmt.Fprint(w, `{"data":[
+			 {"model_name":"qwen","litellm_params":{"model":"hosted_vllm/qwen3"},"model_info":{"base_model":"qwen3","litellm_provider":"hosted_vllm"}},
+			 {"model_name":"qwen","litellm_params":{"model":"together_ai/qwen3"},"model_info":{"base_model":"qwen3","litellm_provider":"together_ai","input_cost_per_token":1e-6,"output_cost_per_token":2e-6}},
+			 {"model_name":"odd","litellm_params":{"model":"openai/gpt-6-astra"},"model_info":{"input_cost_per_token":"cheap"}}
+			]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	e := gatewayEnv(srv, t.TempDir())
+	e.GatewayKey = nil
+	p := ProbeGateway(context.Background(), e)
+	ms := byName((&Router{Catalog: DefaultCatalog(), Probe: p}).GatewayModels())
+	if m := ms["qwen"]; m.Is != "qwen3" || m.Cost != CostUnknown || m.Routable {
+		t.Errorf("qwen: %+v", m)
+	}
+	// One entry AFK can't read leaves that name unknown, not the rest.
+	if m := ms["odd"]; m.Is != "" || m.Cost != CostUnknown {
+		t.Errorf("odd: %+v", m)
+	}
+}
+
+// A field of an unexpected type in the model list doesn't take the
+// gateway offline; only an entry without a readable id does.
+func TestAnOddModelListFieldKeepsTheGatewayOnline(t *testing.T) {
+	for _, entry := range []string{`{"id":"a","context_length":131072.0}`, `{"id":"a","context_length":"8192"}`, `{"id":"a","owned_by":{"x":1}}`, `{"id":"a","meta":"x"}`, `{"id":"a","pricing":"free"}`, `{"id":"a","supported_parameters":"tools"}`} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/models" {
+				fmt.Fprint(w, `{"data":[`+entry+`]}`)
+				return
+			}
+			w.WriteHeader(404)
+		}))
+		e := gatewayEnv(srv, t.TempDir())
+		e.GatewayKey = nil
+		gw := ProbeGateway(context.Background(), e).Harnesses[GatewayKey]
+		srv.Close()
+		if !gw.Online || len(gw.Models) != 1 || gw.Models[0] != "a" {
+			t.Errorf("%s: online=%v models=%v", entry, gw.Online, gw.Models)
+		}
+	}
+}
+
+// A gateway that isn't LiteLLM is asked for /model/info once an hour,
+// not on every probe.
+func TestNoModelInfoIsKeptToo(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			fmt.Fprint(w, `{"data":[{"id":"a"}]}`)
+			return
+		}
+		calls.Add(1)
+		w.WriteHeader(404)
+	}))
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	e := gatewayEnv(srv, home)
+	e.GatewayKey, e.GatewayKind = nil, ""
+	ProbeGateway(context.Background(), e)
+	ProbeGateway(context.Background(), e)
+	if calls.Load() != 1 {
+		t.Errorf("/model/info asked %d times", calls.Load())
+	}
+	e.Now = e.Now.Add(2 * time.Hour)
+	ProbeGateway(context.Background(), e)
+	if calls.Load() != 2 {
+		t.Errorf("not asked again after an hour: %d", calls.Load())
 	}
 }

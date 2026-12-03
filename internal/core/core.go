@@ -989,7 +989,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 				return nil, &NoRouteError{fmt.Sprintf("the gateway that serves %s is set aside after a failed run (%s); afk pools clear %s tries it again", pinM, why, gatewayPool)}
 			}
 			for _, g := range st.r.GatewayModels() {
-				if g.Name == pinM && g.Cost == router.GatewayCostMetered && !st.settings.AllowMetered {
+				if g.Name == pinM && g.Cost == router.GatewayCostMetered && !st.settings.AllowMetered && (f.NotYourPin || held != nil) {
 					return nil, &NoRouteError{fmt.Sprintf("%s is billed per token (%s), and pay-per-token routes are off, so a route you didn't type yourself doesn't go there (turn on route.allow_metered, or set its cost with afk gateway set %s cost ...)", pinM, costSaidBy(g.CostFrom), pinM)}
 				}
 			}

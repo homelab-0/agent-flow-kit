@@ -491,6 +491,12 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 // a gateway model the catalog doesn't know. It is never shown as free.
 const CostUnknown = "unknown"
 
+// CostGatewaySubscription is the cost class of a gateway model on a plan
+// behind the gateway, reached with the gateway's own key. It is apart
+// from "subscription", the class of a CLI's own plan login, which AFK
+// never sends to a gateway.
+const CostGatewaySubscription = "gateway-subscription"
+
 // localEngineAt is the engine found at u.
 func (p *Probe) localEngineAt(u string) (LocalEngine, bool) {
 	for _, le := range p.Local {
