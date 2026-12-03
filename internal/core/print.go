@@ -92,6 +92,12 @@ func followFlags(f engine.RouteFlags, cv *Conversation) (engine.RouteFlags, *eng
 	case f.Model == "":
 		f.Harness, f.Model = cv.Route.Harness, cv.Route.Model
 		return f, &cv.Route
+	case f.Model == cv.Route.Model && (f.Harness == "" || f.Harness == cv.Route.Harness) && (cv.Route.IsGateway() || cv.Route.IsLocal()):
+		// A pin that holds (the composer's /model) naming the model a
+		// gateway or local conversation is already on: the turn keeps
+		// that route, checked as a follow-up, not as a new pin.
+		f.Harness = cv.Route.Harness
+		return f, &cv.Route
 	case f.Harness == "":
 		// A model is pinned and no CLI. The conversation's CLI takes
 		// it when it serves that model; a model only another CLI
@@ -136,7 +142,7 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 			}
 		}
 	}
-	return held
+	return held.WithPay()
 }
 
 // CanContinue reports whether a follow-up can go to a CLI: its manifest
@@ -226,7 +232,8 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// and how it is launched (a gateway or local route stays one).
 		// A route the router picked afresh for this turn (/route) is
 		// already this turn's.
-		if first.Pinned {
+		// A gateway or local route's pay is decideHeld's, read this turn.
+		if first.Pinned && !first.IsGateway() && !first.IsLocal() {
 			first = heldRoute(cv.Route, first, d.st.r)
 		}
 		// The task is this turn's, which need not be the one the

@@ -43,7 +43,11 @@ type Route struct {
 	BenchmarkSyncedAt string   `json:"benchmark_synced_at"`
 	EffectiveScore    *float64 `json:"effective_score"`
 
-	CostClass    string `json:"cost_class"`
+	CostClass string `json:"cost_class"`
+	// MeteredByYou: you typed this pay-per-token gateway model yourself,
+	// so a conversation on it may carry on there with route.allow_metered
+	// off. It stays with the conversation whatever the model costs later.
+	MeteredByYou bool   `json:"metered_by_you,omitempty"`
 	LaunchClass  string `json:"launch_class"`
 	RouterSource string `json:"router_source"`
 	AuthAlerts   []any  `json:"auth_alerts"`
@@ -157,6 +161,33 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 		raw["benchmark_score"], raw["effective_score"], raw["pacing_adjustment"] = nil, nil, nil
 		delete(raw, "score_parts")
 		delete(raw, "benchmark_parts")
+	}
+	r.Raw = raw
+	return r
+}
+
+// WithPay returns the route with what pays for it (pool, cost class,
+// quota source, usage note, extra usage) written to Raw too, for a route
+// whose typed fields were changed after it was read: MarshalJSON writes
+// Raw, which would otherwise still say what paid for it before.
+func (r Route) WithPay() Route {
+	if r.Raw == nil {
+		return r
+	}
+	raw := make(map[string]any, len(r.Raw)+5)
+	for k, v := range r.Raw {
+		raw[k] = v
+	}
+	raw["entitlement_pool"], raw["cost_class"] = r.EntitlementPool, r.CostClass
+	raw["pool_quota_source"], raw["pool_usage_note"] = r.PoolQuotaSource, r.PoolUsageNote
+	raw["pool_state"], raw["pool_headroom_pct"], raw["pool_used_pct"] = r.PoolState, r.PoolHeadroomPct, r.PoolUsedPct
+	if _, ok := raw["is_free"]; ok {
+		raw["is_free"] = r.CostClass == "free" || r.CostClass == "local"
+	}
+	if r.ExtraUsage {
+		raw["extra_usage"] = true
+	} else {
+		delete(raw, "extra_usage")
 	}
 	r.Raw = raw
 	return r

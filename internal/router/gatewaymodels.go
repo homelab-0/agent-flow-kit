@@ -290,6 +290,22 @@ func suggestModel(name string, byKey map[string]Candidate) string {
 	return best
 }
 
+// CostClass is the cost class a route to the model has, as the gateway
+// model's cost is now.
+func (g GatewayModel) CostClass() string {
+	switch g.Cost {
+	case GatewayCostFree:
+		return "free"
+	case GatewayCostMetered:
+		return MeteredPool
+	case GatewayCostSubscription:
+		// Its own class: the plan is the gateway's, reached with the
+		// gateway's key, never a CLI's own plan login sent to a gateway.
+		return CostGatewaySubscription
+	}
+	return CostUnknown
+}
+
 // gatewayCandidate is a routable gateway model as a candidate.
 func (g GatewayModel) candidate() Candidate {
 	c := Candidate{
@@ -302,18 +318,7 @@ func (g GatewayModel) candidate() Candidate {
 	}
 	free := g.Cost == GatewayCostFree
 	c.IsFree = &free
-	switch g.Cost {
-	case GatewayCostFree:
-		c.CostClass = "free"
-	case GatewayCostMetered:
-		c.CostClass = MeteredPool
-	case GatewayCostSubscription:
-		// Its own class: the plan is the gateway's, reached with the
-		// gateway's key, never a CLI's own plan login sent to a gateway.
-		c.CostClass = CostGatewaySubscription
-	default:
-		c.CostClass = CostUnknown
-	}
+	c.CostClass = g.CostClass()
 	if g.scores != nil {
 		c.Benchmarks, c.measuredOnly = g.scores, g.ScoresFrom == FromLeaderboards
 	} else {
