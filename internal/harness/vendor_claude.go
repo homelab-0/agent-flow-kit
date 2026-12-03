@@ -244,6 +244,14 @@ func hasModelWindow(ws []Window, model string, minutes int) bool {
 	return false
 }
 
+// ClaudeLimitKey reports whether key is one of Anthropic's limit keys
+// beyond the plan's own windows that AFK knows: a model's limit (model
+// set) or a share of the plan used elsewhere (model "", such as
+// seven_day_oauth_apps).
+func ClaudeLimitKey(key string) (model string, minutes int, known bool) {
+	return claudeScopedKey(key)
+}
+
 // ClaudeLimitModel names the models a Claude limit key caps alone
 // ("seven_day_fable" is "Fable", 10080 minutes). ok is false for the
 // plan's own windows and any key that isn't a known model limit.

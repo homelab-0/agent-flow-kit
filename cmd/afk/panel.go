@@ -748,7 +748,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Resets, row.ResetsWindow = t, p.Window
 			}
 		}
-		row.Limits = modelLimitRows(h, p.ModelLimits)
+		row.Limits = modelLimitRows(p.ModelLimits)
 		row.Limits = append(row.Limits, groupLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
 		row.Pace, row.Leans = paceText(p.Pacing, v.Updated)
 		row.RunsToday = runsToday[h]
@@ -2650,7 +2650,7 @@ func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings 
 		a := accts[i]
 		if asked[i] {
 			planWindows(&row, a.Windows, now)
-			row.Limits = append(modelLimitRows(h, accountModelLimits(a.ModelWindows, now)), groupLimitRows(a.Windows, now)...)
+			row.Limits = append(modelLimitRows(accountModelLimits(a.ModelWindows, now)), groupLimitRows(a.Windows, now)...)
 		}
 		switch {
 		case !asked[i]:
@@ -2721,14 +2721,14 @@ func accountModelLimits(ws []harness.Window, now time.Time) []router.ModelLimit 
 
 // modelLimitRows are the lines a card shows for the limits a plan puts on
 // some of its models alone.
-func modelLimitRows(cli string, ms []router.ModelLimit) []tui.LimitRow {
+func modelLimitRows(ms []router.ModelLimit) []tui.LimitRow {
 	var out []tui.LimitRow
 	for _, m := range ms {
 		row := tui.LimitRow{Label: m.Model, Window: m.Window}
 		if m.UsedPct != nil {
 			left := 100 - *m.UsedPct
 			row.Left = &left
-			row.Avoided = *m.UsedPct >= 90 && router.RoutesAroundLimit(cli, m.Model)
+			row.Avoided = m.RoutedAround
 		}
 		if m.ResetsAt != nil {
 			if t, err := time.Parse(time.RFC3339, *m.ResetsAt); err == nil {

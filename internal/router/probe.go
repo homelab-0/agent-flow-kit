@@ -163,8 +163,12 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	// session file.
 	// The newer of the two wins: a run since the last report writes a
 	// newer figure into its session file.
+	// Codex's limits on some models alone come only from its report, and
+	// hold whichever reading gives the plan's figure.
 	if q, ok := accountQuota(harnesses["codex"], "codex_app_server", e.Now.Unix()); ok && (!codexQ.OK || q.FetchedEpochRaw >= codexQ.FetchedEpochRaw) {
 		codexQ = q
+	} else {
+		codexQ.ModelLimits = mergeModelLimits(codexQ.ModelLimits, q.ModelLimits)
 	}
 
 	keyed := apiKeys(e, harnesses, codexMode)
@@ -591,7 +595,18 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	// from, a failed run's signal included: it says only which models to
 	// keep off.
 	if live.OK || len(live.ModelLimits) > 0 {
-		p.ModelLimits = live.ModelLimits
+		p.ModelLimits = append([]ModelLimit(nil), live.ModelLimits...)
+		cli := PlanCLI(pid)
+		for i, m := range p.ModelLimits {
+			if m.UsedPct == nil || *m.UsedPct < scopedLimitFull || pc.cat == nil {
+				continue
+			}
+			for _, c := range pc.cat.Candidates {
+				if c.Harness == cli && c.ScopedQuota != "" && harness.ModelKey(c.ScopedQuota) == harness.ModelKey(m.Model) {
+					p.ModelLimits[i].RoutedAround = true
+				}
+			}
+		}
 		for _, m := range live.ModelLimits {
 			if harness.ModelKey(m.Model) == "fable" && m.Window == "weekly" && m.UsedPct != nil {
 				p.FableWeeklyUsedPct = m.UsedPct

@@ -106,3 +106,74 @@ func TestAVendorModelLimitOutlivesANewerRun(t *testing.T) {
 		t.Fatal("routed to Fable with its weekly limit spent")
 	}
 }
+
+// Runs keep the plan's figure and the model limits apart in
+// plan-usage.json: a refusal that names only Fable leaves the kept figure,
+// and a later run that doesn't name Fable doesn't forget it.
+func TestRunReadingsKeepModelLimits(t *testing.T) {
+	home := t.TempDir()
+	now := time.Unix(1795000000, 0)
+	path := filepath.Join(home, "plan-usage.json")
+	reset := now.Unix() + 30*3600
+	if err := RecordPlanUsage(path, "anthropic-max", PlanUsage{UsedPct: 60, Window: "weekly", ResetsAt: reset, Observed: now.Unix() - 120, Source: "claude_rate_limit_event"}); err != nil {
+		t.Fatal(err)
+	}
+	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day_fable","resetsAt":%d,"unifiedWindows":{}}}`, reset)
+	u, ok := ParseClaudeUsage([]byte(ev), now.Add(-60*time.Second))
+	if !ok || !u.NoFigure {
+		t.Fatalf("reading %+v %v", u, ok)
+	}
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok := readPlanUsage(path, "anthropic-max", now)
+	if !ok || q.UsedPct != 60 || len(q.ModelLimits) != 1 || *q.ModelLimits[0].UsedPct != 100 {
+		t.Fatalf("after the Fable refusal: %+v ok %v", q, ok)
+	}
+	// A Sonnet run that names no Fable limit: the plan's figure moves,
+	// Fable's limit stays.
+	ev = fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.62,"resetsAt":%d}}}}`, reset)
+	u, _ = ParseClaudeUsage([]byte(ev), now)
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	q, ok = readPlanUsage(path, "anthropic-max", now)
+	if !ok || q.UsedPct != 62 || len(q.ModelLimits) != 1 || q.ModelLimits[0].Model != "Fable" {
+		t.Fatalf("after a later run: %+v ok %v", q, ok)
+	}
+	// The pool reading the file keeps off Fable.
+	env := map[string]string{"AFK_PLAN_USAGE_FILE": path, "AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "sig.json"), "AFK_LOCAL_ENGINES": "off"}
+	p := ProbePools(t.Context(), DefaultCatalog(), ProbeEnv{Home: home, Now: now, Getenv: func(k string) string { return env[k] }, Installed: func(h string) bool { return h == "claude" }})
+	pool := p.Pools["anthropic-max"]
+	if len(pool.ModelLimits) != 1 || !pool.ModelLimits[0].RoutedAround {
+		t.Fatalf("pool limits %+v", pool.ModelLimits)
+	}
+}
+
+// Another app's share of the plan (oauth_apps) is not the plan: a refusal
+// for it doesn't mark the plan spent.
+func TestAnotherAppsShareIsNotThePlan(t *testing.T) {
+	now := time.Unix(1795000000, 0)
+	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day_oauth_apps","resetsAt":%d,"unifiedWindows":{"seven_day":{"utilization":0.40,"resetsAt":%d},"seven_day_oauth_apps":{"utilization":1.0,"resetsAt":%d}}}}`,
+		now.Unix()+3600, now.Unix()+3600, now.Unix()+3600)
+	u, ok := ParseClaudeUsage([]byte(ev), now)
+	if !ok || u.UsedPct != 40 || len(u.ModelWindows) != 0 {
+		t.Fatalf("reading %+v", u)
+	}
+}
+
+// Codex's limits on some models alone show whichever reading gives the
+// plan's figure.
+func TestCodexModelLimitsOutliveANewerRun(t *testing.T) {
+	now := time.Unix(1795000000, 0).Unix()
+	st := HarnessState{Installed: true, AskedAt: now - 600, ModelWindows: []harness.Window{{Minutes: 10080, UsedPct: 70, ResetsAt: now + 3600, Model: "GPT-Spark"}}}
+	q, ok := accountQuota(st, "codex_app_server", now)
+	if ok || len(q.ModelLimits) != 1 {
+		t.Fatalf("quota %+v ok %v", q, ok)
+	}
+	run := quota{OK: true, UsedPct: 10, FetchedEpochRaw: now}
+	run.ModelLimits = mergeModelLimits(run.ModelLimits, q.ModelLimits)
+	if len(run.ModelLimits) != 1 || run.ModelLimits[0].Model != "GPT-Spark" {
+		t.Fatalf("merged %+v", run.ModelLimits)
+	}
+}

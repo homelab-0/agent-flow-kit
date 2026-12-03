@@ -186,7 +186,14 @@ type ModelLimit struct {
 	// since the reading (the figure no longer holds).
 	UsedPct  *float64 `json:"used_pct"`
 	ResetsAt *string  `json:"resets_at,omitempty"`
+	// RoutedAround says routing keeps off a model of the plan's CLI
+	// scoped to this limit until it resets (it is 90% or more used).
+	RoutedAround bool `json:"routed_around,omitempty"`
 }
+
+// scopedLimitFull is the share of a model's own limit at which routing
+// keeps off it.
+const scopedLimitFull = 90
 
 // ModelLimitOf turns a CLI's per-model window into a ModelLimit, as of
 // now (unix seconds).
@@ -313,17 +320,4 @@ func (p Probe) MarshalJSON() ([]byte, error) {
 		p.Harnesses = h
 	}
 	return json.Marshal(plain(p))
-}
-
-// RoutesAroundLimit reports whether routing holds back a model of cli's
-// when the plan's own limit on model (as ModelLimit.Model names it) is
-// nearly spent: true when one of cli's catalog models is scoped to it
-// (Claude's Fable, Opus and Sonnet).
-func RoutesAroundLimit(cli, model string) bool {
-	for _, c := range DefaultCatalog().Candidates {
-		if c.Harness == cli && c.ScopedQuota != "" && harness.ModelKey(c.ScopedQuota) == harness.ModelKey(model) {
-			return true
-		}
-	}
-	return false
 }

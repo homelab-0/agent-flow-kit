@@ -43,10 +43,12 @@ type PlanUsage struct {
 	Source           string `json:"source"`
 	// ModelWindows are the limits on some models alone the event named
 	// ("seven_day_fable"); they never make up UsedPct.
-	ModelWindows []harness.Window `json:"model_windows,omitempty"`
+	// RecordPlanUsage keeps them apart from the reading, under
+	// model_limits, so a reader of the reading never takes one for it.
+	ModelWindows []harness.Window `json:"-"`
 	// NoFigure says the event named only such limits: there is no
-	// figure for the plan itself.
-	NoFigure bool `json:"no_figure,omitempty"`
+	// figure for the plan itself, and the kept reading is left as it is.
+	NoFigure bool `json:"-"`
 }
 
 // UsagePath is where readings are kept.
@@ -107,7 +109,12 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 			pct = 100
 		}
 		// A limit on some models alone (Fable's week) caps those models,
-		// not the plan: it is kept apart.
+		// not the plan: it is kept apart. A share of the plan used by
+		// other apps (seven_day_oauth_apps) isn't the plan's figure
+		// either, and is left out as the vendor lookup leaves it out.
+		if model, _, known := harness.ClaudeLimitKey(name); known && model == "" {
+			continue
+		}
 		if model, minutes, ok := harness.ClaudeLimitModel(name); ok {
 			mw := harness.Window{Minutes: minutes, UsedPct: math.Round(pct), Model: model}
 			if w.ResetsAt != nil {
@@ -151,6 +158,9 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 			}
 		}
 		u.ModelWindows = append(kept, mw)
+	} else if _, _, share := harness.ClaudeLimitKey(last.Info.RateLimitType); share {
+		// Refused for another app's share of the plan: nothing to say
+		// about the plan's own figure.
 	} else if last.Info.Status == "rejected" && !rejectionOver(last, now) {
 		// The plan refused the call: the limit it names is full, and the
 		// pool is usable again when that limit resets, whatever the other
@@ -207,21 +217,61 @@ func windowName(claude string) string {
 }
 
 // RecordPlanUsage keeps a reading for a pool, under the same kind of lock
-// as the signals file.
+// as the signals file. The limits on some models alone go under
+// model_limits, merged with those kept before: one the reading doesn't
+// name stays until its window resets. A reading with no figure of the
+// plan's own (NoFigure) leaves the kept figure as it is.
 func RecordPlanUsage(path, pool string, u PlanUsage) error {
 	if pool == "" {
 		return nil
 	}
+	now := u.Observed
 	return updateSignals(path, func(doc map[string]any) {
-		pools, _ := doc["pools"].(map[string]any)
-		if pools == nil {
-			pools = map[string]any{}
+		if !u.NoFigure {
+			pools, _ := doc["pools"].(map[string]any)
+			if pools == nil {
+				pools = map[string]any{}
+			}
+			b, _ := json.Marshal(u)
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			pools[pool] = m
+			doc["pools"] = pools
 		}
-		b, _ := json.Marshal(u)
-		var m map[string]any
-		_ = json.Unmarshal(b, &m)
-		pools[pool] = m
-		doc["pools"] = pools
+		limits, _ := doc["model_limits"].(map[string]any)
+		if limits == nil {
+			limits = map[string]any{}
+		}
+		var kept []harness.Window
+		if raw, err := json.Marshal(limits[pool]); err == nil {
+			_ = json.Unmarshal(raw, &kept)
+		}
+		merged := append([]harness.Window(nil), u.ModelWindows...)
+		for _, k := range kept {
+			if k.ResetsAt != 0 && k.ResetsAt <= now {
+				continue
+			}
+			named := false
+			for _, n := range u.ModelWindows {
+				named = named || (harness.ModelKey(n.Model) == harness.ModelKey(k.Model) && n.Minutes == k.Minutes)
+			}
+			if !named {
+				merged = append(merged, k)
+			}
+		}
+		if len(merged) == 0 {
+			delete(limits, pool)
+		} else {
+			var v any
+			raw, _ := json.Marshal(merged)
+			_ = json.Unmarshal(raw, &v)
+			limits[pool] = v
+		}
+		if len(limits) == 0 {
+			delete(doc, "model_limits")
+		} else {
+			doc["model_limits"] = limits
+		}
 	})
 }
 
@@ -233,23 +283,21 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 		return quota{}, false
 	}
 	var doc struct {
-		Pools map[string]PlanUsage `json:"pools"`
+		Pools       map[string]PlanUsage        `json:"pools"`
+		ModelLimits map[string][]harness.Window `json:"model_limits"`
 	}
 	if json.Unmarshal(b, &doc) != nil {
 		return quota{}, false
 	}
-	u, ok := doc.Pools[pool]
-	if !ok || u.Observed == 0 || now.Unix()-u.Observed > int64(UsageMaxAge/time.Second) || now.Unix() < u.Observed-300 {
-		return quota{}, false
-	}
 	var limits []ModelLimit
-	for _, w := range u.ModelWindows {
+	for _, w := range doc.ModelLimits[pool] {
 		if m := modelLimit(w, now.Unix()); m.UsedPct != nil {
 			limits = append(limits, m)
 		}
 	}
-	if u.NoFigure {
-		return quota{Source: u.Source, FetchedEpochRaw: u.Observed, ModelLimits: limits}, false
+	u, ok := doc.Pools[pool]
+	if !ok || u.Observed == 0 || now.Unix()-u.Observed > int64(UsageMaxAge/time.Second) || now.Unix() < u.Observed-300 {
+		return quota{ModelLimits: limits}, false
 	}
 	// A window that has reset since the reading no longer has the figure
 	// the reading gave for it, whatever the other window is doing.

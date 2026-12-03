@@ -32,7 +32,7 @@ func (codexReporter) Report(ctx context.Context, _ Env, bin string) Account {
 		a, _ := Lookup("codex")
 		rep.Models, rep.ModelsKnown = listModels(ctx, bin, a.Manifest.ModelList)
 	}
-	if len(rep.Windows) == 0 {
+	if len(rep.Windows) == 0 && len(rep.ModelWindows) == 0 {
 		rep.UsageNote = "Codex didn't report its limits"
 	}
 	return rep

@@ -727,7 +727,7 @@ func (r *Router) Select(in Input) Route {
 		}
 		// A limit the plan puts on this model alone, as reported.
 		if c.ScopedQuota != "" {
-			if used, ok := pool.ModelLimitFor(c.ScopedQuota); ok && used >= 90 {
+			if used, ok := pool.ModelLimitFor(c.ScopedQuota); ok && used >= scopedLimitFull {
 				continue
 			}
 		}
