@@ -1409,3 +1409,20 @@ func TestSkillsTabRemove(t *testing.T) {
 		t.Errorf("a project skill: ran %v, notice %q", src.ran, p.notice)
 	}
 }
+
+// On the Config tab the filter matches what a row shows ("When a run"),
+// not only its key (route.failover).
+func TestConfigFilterMatchesTheLabel(t *testing.T) {
+	p := panelAt(t, TabConfig)
+	p.raw.config = &ConfigView{Rows: [][2]string{{"route.prefer", "balanced"}, {"route.failover", "any"}, {"gateway (add)", ""}}}
+	p.filter[TabConfig] = "add a gateway"
+	p.refilter(TabConfig)
+	if v := p.data.config; v == nil || len(v.Rows) != 1 || v.Rows[0][0] != "gateway (add)" {
+		t.Errorf("rows %v", v)
+	}
+	p.filter[TabConfig] = "When a run"
+	p.refilter(TabConfig)
+	if v := p.data.config; len(v.Rows) != 1 || v.Rows[0][0] != "route.failover" {
+		t.Errorf("rows %v", v.Rows)
+	}
+}

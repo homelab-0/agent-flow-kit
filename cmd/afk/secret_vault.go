@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -93,13 +94,11 @@ func secretVault(ctx context.Context, sub string, args []string, dir string, sea
 		default:
 			fmt.Fprintln(stdout, "Its key is sealed by your passphrase, which AFK doesn't keep. Open it with afk secret unlock; afk serve asks for it when it starts.")
 		}
-		switch secrets.Pick(dir).Kind() {
-		case "vault":
-			fmt.Fprintf(stdout, "New keys go to the vault: %s.\n", secrets.Where(dir))
-		case "keychain":
-			fmt.Fprintln(stdout, "New keys still go to your keychain, which is reachable here; set secrets.backend = \"vault\" to use the vault instead.")
-		default:
-			fmt.Fprintf(stdout, "New keys can't be stored yet: %s.\n", secrets.Where(dir))
+		// Said the way afk secret where says it, so AFK_SECRETS_BACKEND
+		// and secrets.backend count.
+		fmt.Fprintf(stdout, "New keys go to %s.\n", secrets.Where(dir))
+		if secrets.Pick(dir).Kind() == "keychain" && os.Getenv("AFK_SECRETS_BACKEND") == "" {
+			fmt.Fprintln(stdout, "Set secrets.backend = \"vault\" to put them in the vault instead.")
 		}
 		return 0
 	case "unlock":
