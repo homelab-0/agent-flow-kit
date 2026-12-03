@@ -54,6 +54,11 @@ func TestHelpArgs(t *testing.T) {
 		"hooks add run.end -- tool --help":  "hooks add run.end -- tool --help",
 		"race --check go test -- --help me": "race --check go test -- --help me",
 		"fix the --help flag":               "fix the --help flag",
+		"help keys add":                     "keys --help",
+		"secrets vault init --help":         "secrets --help",
+		"bench mine --help":                 "bench mine --help",
+		"harness adopt --help":              "harness adopt --help",
+		"mcp serve --help":                  "mcp serve --help",
 	} {
 		if got := strings.Join(helpArgs(strings.Fields(in)), " "); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

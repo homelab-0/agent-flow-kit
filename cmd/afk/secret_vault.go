@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -96,7 +97,7 @@ func secretVault(ctx context.Context, sub string, args []string, dir string, sea
 		// Said the way afk secret where says it, so AFK_SECRETS_BACKEND
 		// and secrets.backend count.
 		fmt.Fprintf(stdout, "New keys go to %s.\n", secrets.Where(dir))
-		if secrets.Pick(dir).Kind() != "vault" {
+		if secrets.Pick(dir).Kind() == "keychain" && os.Getenv("AFK_SECRETS_BACKEND") == "" {
 			fmt.Fprintln(stdout, "Set secrets.backend = \"vault\" to put them in the vault instead.")
 		}
 		return 0
