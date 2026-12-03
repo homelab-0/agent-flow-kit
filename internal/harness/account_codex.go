@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -98,36 +100,87 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 
 // ParseCodexRateLimits reads an account/rateLimits/read result into rep.
 // The account id in the same document is not decoded.
+//
+// rateLimits is the plan's own limit (limit id "codex"). Newer Codex
+// builds also send rateLimitsByLimitId: every limit the account has, by
+// id. Any limit there besides "codex" caps some models alone (a model
+// with a quota of its own); its windows are kept with Window.Model set to
+// the limit's name, so they show and never stand for the whole plan. A
+// plan with no such limit simply has none in the answer.
 func ParseCodexRateLimits(result []byte, rep *Account) {
 	type window struct {
 		UsedPercent        *float64 `json:"usedPercent"`
 		WindowDurationMins int      `json:"windowDurationMins"`
 		ResetsAt           int64    `json:"resetsAt"`
 	}
+	type snapshot struct {
+		LimitID   string  `json:"limitId"`
+		LimitName string  `json:"limitName"`
+		PlanType  string  `json:"planType"`
+		Primary   *window `json:"primary"`
+		Secondary *window `json:"secondary"`
+		Credits   *struct {
+			HasCredits bool   `json:"hasCredits"`
+			Unlimited  bool   `json:"unlimited"`
+			Balance    string `json:"balance"`
+		} `json:"credits"`
+	}
 	var d struct {
-		RateLimits struct {
-			PlanType  string  `json:"planType"`
-			Primary   *window `json:"primary"`
-			Secondary *window `json:"secondary"`
-			Credits   *struct {
-				HasCredits bool   `json:"hasCredits"`
-				Unlimited  bool   `json:"unlimited"`
-				Balance    string `json:"balance"`
-			} `json:"credits"`
-		} `json:"rateLimits"`
+		RateLimits snapshot            `json:"rateLimits"`
+		ByLimitID  map[string]snapshot `json:"rateLimitsByLimitId"`
+		Resets     *struct {
+			AvailableCount int `json:"availableCount"`
+		} `json:"rateLimitResetCredits"`
 	}
 	if json.Unmarshal(result, &d) != nil {
 		return
 	}
-	rep.Plan = d.RateLimits.PlanType
-	for _, w := range []*window{d.RateLimits.Primary, d.RateLimits.Secondary} {
-		if w == nil || w.UsedPercent == nil {
+	main := d.RateLimits
+	// The plan's own limit is "codex". When rateLimits is another one,
+	// the "codex" entry of the map is the plan's.
+	if id := main.LimitID; id != "" && id != "codex" {
+		if c, ok := d.ByLimitID["codex"]; ok {
+			main = c
+			if main.PlanType == "" {
+				main.PlanType = d.RateLimits.PlanType
+			}
+		}
+	}
+	rep.Plan = main.PlanType
+	add := func(s snapshot, model string) {
+		for _, w := range []*window{s.Primary, s.Secondary} {
+			if w == nil || w.UsedPercent == nil {
+				continue
+			}
+			rep.Windows = append(rep.Windows, Window{Minutes: w.WindowDurationMins, UsedPct: *w.UsedPercent, ResetsAt: w.ResetsAt, Model: model})
+		}
+	}
+	add(main, "")
+	ids := make([]string, 0, len(d.ByLimitID))
+	for id := range d.ByLimitID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		s := d.ByLimitID[id]
+		if id == "codex" || (main.LimitID != "" && id == main.LimitID) {
 			continue
 		}
-		rep.Windows = append(rep.Windows, Window{Minutes: w.WindowDurationMins, UsedPct: *w.UsedPercent, ResetsAt: w.ResetsAt})
+		name := strings.TrimSpace(s.LimitName)
+		if name == "" {
+			name = id
+		}
+		add(s, name)
 	}
-	if c := d.RateLimits.Credits; c != nil {
+	if c := main.Credits; c != nil {
 		rep.Extra = &Extra{Enabled: c.HasCredits || c.Unlimited, Unlimited: c.Unlimited, Balance: c.Balance}
+	}
+	// Free full resets the account was granted, which it spends in Codex.
+	if r := d.Resets; r != nil && r.AvailableCount > 0 {
+		if rep.Extra == nil {
+			rep.Extra = &Extra{}
+		}
+		rep.Extra.FreeResets = r.AvailableCount
 	}
 }
 

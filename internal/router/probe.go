@@ -304,9 +304,11 @@ type quota struct {
 	FiveHourPct    *float64 `json:"five_hour_pct"`
 	SevenDayPct    *float64 `json:"seven_day_pct"`
 	FableWeeklyPct *float64 `json:"fable_weekly_pct"`
-	ResetsAt       *string  `json:"resets_at"`
-	ResetsAtEpoch  *float64 `json:"resets_at_epoch,omitempty"`
-	Window         string   `json:"window,omitempty"`
+	// ModelLimits are the limits on some models alone the reading has.
+	ModelLimits   []ModelLimit `json:"model_limits,omitempty"`
+	ResetsAt      *string      `json:"resets_at"`
+	ResetsAtEpoch *float64     `json:"resets_at_epoch,omitempty"`
+	Window        string       `json:"window,omitempty"`
 	// StandIn: the fullest window reset since the reading, and the
 	// figure is the other named window's.
 	StandIn bool `json:"-"`
@@ -563,6 +565,12 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 	if live.OK && src == live.Source {
 		p.WeeklyUsedPct, p.FiveHourUsedPct = live.SevenDayPct, live.FiveHourPct
 		p.FableWeeklyUsedPct, p.ResetsAt = live.FableWeeklyPct, live.ResetsAt
+		p.ModelLimits = live.ModelLimits
+		for _, m := range live.ModelLimits {
+			if strings.EqualFold(m.Model, "fable") && m.Window == "weekly" && m.UsedPct != nil {
+				p.FableWeeklyUsedPct = m.UsedPct
+			}
+		}
 		p.Window, p.LimitWindows = live.Window, live.Limits
 		p.StandIn = live.StandIn
 		if live.PlanType != nil {

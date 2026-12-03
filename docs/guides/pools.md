@@ -137,6 +137,20 @@ Signals are written by one-shot runs (`afk -p`) today, under a short lock so run
 
 In the TUI, the status line under the input shows each route's logo with `NN% left` or `usage unknown`, and the Usage tab lists each plan's 5-hour and weekly figures the same way.
 
+## Limits on some models alone
+
+A plan can cap some of its models on top of its own windows. Claude's plans that include Fable have a weekly Fable limit: Fable can be spent while the plan's own week still has room. AFK reads these limits only from what is reported, per plan, and never assumes one from a plan's name:
+
+| CLI | What it reports | Where AFK reads it |
+|---|---|---|
+| Claude Code | the weekly Fable limit, and any other per-model limit (the older `seven_day_opus`, `seven_day_sonnet`) | the [vendor usage lookup](#the-vendor-usage-lookup): `limits` entries of kind `weekly_scoped`, and `seven_day_<model>` keys that aren't null |
+| Codex | none today: a Pro plan has one limit (`codex`), and no model, Astra included, has a quota of its own | `rateLimitsByLimitId` in `account/rateLimits/read`; any limit besides `codex` would show under its name |
+| others | none | |
+
+Such a limit never stands for the whole plan: the pool's figure stays the plan's own week and 5-hour window. It shows under the plan on the Usage tab, in `afk pools` (`Fable's own weekly limit 100% used, so AFK doesn't route to Fable for now`) and as `model_limits` in `afk pools --json`. Routing keeps off a catalog model whose own limit is 90% or more used, and takes it back once the limit resets; other models on the same plan route as usual.
+
+Codex also reports free full resets of its limits that the account was granted. AFK shows how many there are beside the plan (`2 free limit resets to use in the CLI`). It never spends one: that is done in Codex.
+
 ## In your status bar
 
 `afk pools --line` prints every plan on one line, for tmux, Starship, Waybar or anything else that can run a command:

@@ -57,6 +57,11 @@ type Window struct {
 	// Scope names the models the window is for, when the CLI splits its
 	// plan into groups ("Gemini Models"); "" for the whole plan.
 	Scope string `json:"scope,omitempty"`
+	// Model names the models a limit of their own covers, as the vendor
+	// names them ("Fable", "Opus"): such a window caps only those models,
+	// on top of the plan's own windows, and never stands for the whole
+	// plan. "" for a window over the plan (or a Scope group).
+	Model string `json:"model,omitempty"`
 }
 
 // Extra is usage a plan allows beyond its windows.
@@ -72,6 +77,10 @@ type Extra struct {
 	Spent    string `json:"spent,omitempty"`
 	Limit    string `json:"limit,omitempty"`
 	Currency string `json:"currency,omitempty"`
+	// FreeResets is how many free full resets of the plan's limits the
+	// account holds and can spend in its CLI (Codex grants them); 0 when
+	// none or not reported.
+	FreeResets int `json:"free_resets,omitempty"`
 }
 
 // Reporter is one harness's own way of saying what the account has. Each

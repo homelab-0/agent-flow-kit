@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
@@ -152,4 +153,18 @@ func (c *Core) ForgetAccounts() error {
 		return err
 	}
 	return statefile.WriteJSON(p, b)
+}
+
+// AccountOf is what an installed CLI says about this account (plan,
+// models, usage), through the same cache and the same switches the pool
+// probe uses: its vendor usage lookup only when the person turned it on.
+// The Usage tab asks it for the CLIs the router doesn't probe, so each of
+// them still gets a plan card. ok is false when the CLI isn't installed
+// or AFK can't ask it here.
+func (c *Core) AccountOf(ctx context.Context, s config.Settings, name string) (harness.Account, bool) {
+	ask := c.account(s.VendorUsage, s.AutoDiscover)
+	if ask == nil {
+		return harness.Account{}, false
+	}
+	return ask(ctx, name)
 }

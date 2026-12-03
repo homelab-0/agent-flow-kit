@@ -1448,3 +1448,36 @@ func TestConfigChoiceInEffect(t *testing.T) {
 		t.Fatalf("saved %v", got)
 	}
 }
+
+// Claude's card shows its weekly Fable limit under the plan's own week;
+// a CLI that reports nothing still gets a card that says so; a signed-out
+// CLI is named under the cards.
+func TestUsagePlanCardsShowModelLimitsAndSilentCLIs(t *testing.T) {
+	p := NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabRuns, "", nil)
+	now := time.Now()
+	p.data.status = &StatusView{Plans: []PlanRow{
+		{Harness: "claude", Plan: "Claude plan · max_20x", Week: f(17), NoFiveHour: true, SignIn: "signed in",
+			Limits: []LimitRow{{Label: "Fable", Window: "weekly", Left: f(0), Resets: now.Add(30 * time.Hour), Avoided: true}}},
+		{Harness: "devin", Plan: "Devin CLI · Teams", SignIn: "signed in", Note: "Devin CLI shows no plan usage outside its app"},
+		{Harness: "copilot", Plan: "GitHub Copilot CLI", SignIn: "login on disk", Note: "Copilot shows plan usage only inside copilot, with /usage"},
+	}, SignedOut: []string{"Kimi Code"}}
+	for _, w := range []int{120, 80} {
+		lines, _ := p.usageLines(w)
+		var s []string
+		for _, l := range lines {
+			if l.width() > w {
+				t.Errorf("width %d: line over: %q", w, l.plain())
+			}
+			s = append(s, l.plain())
+		}
+		text := strings.Join(s, "\n")
+		for _, want := range []string{"Fable · week", "0%", "AFK routes around Fable", "Devin CLI · Teams", "no plan usage", "Copilot", "Signed out, so no card: Kimi Code"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("width %d: missing %q in\n%s", w, want, text)
+			}
+		}
+		if w == 120 {
+			t.Logf("\n%s", text)
+		}
+	}
+}

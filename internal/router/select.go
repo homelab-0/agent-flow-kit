@@ -725,6 +725,12 @@ func (r *Router) Select(in Input) Route {
 		if c.ScopedQuota == "fable" && pool.FableWeeklyUsedPct != nil && *pool.FableWeeklyUsedPct >= 90 {
 			continue
 		}
+		// A limit the plan puts on this model alone, as reported.
+		if c.ScopedQuota != "" {
+			if used, ok := pool.ModelLimitFor(c.ScopedQuota); ok && used >= 90 {
+				continue
+			}
+		}
 		if v := probe.UnavailableModels[c.Model]; v != nil && v != false {
 			continue
 		}
