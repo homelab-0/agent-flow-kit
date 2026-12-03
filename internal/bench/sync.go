@@ -247,7 +247,7 @@ func ParseModelsDev(b []byte) (map[string]map[string]any, bool) {
 }
 
 var (
-	effortSuffix = regexp.MustCompile(`\s*\((low|medium|high|xhigh|max|thinking)(,[^)]*)?\)\s*$`)
+	effortSuffix = regexp.MustCompile(`(?i)\s*\((low|medium|high|xhigh|max|thinking)(,[^)]*)?\)\s*$`)
 	nonWord      = regexp.MustCompile(`[^a-z0-9.]+`)
 )
 

@@ -1192,7 +1192,14 @@ func (s panelSource) gatewayModelRows(ctx context.Context, repo string, add func
 		}
 		key = gatewayModelRow(name, m.Name, "cost")
 		add(key, cost)
-		v.Edit[key] = tui.ConfigEdit{Choices: append(append([]string(nil), router.GatewayCosts...), gatewayCostAuto)}
+		// Unless you set the cost, "as reported" is the choice in effect,
+		// so enter steps on to "free" instead of saving "as reported"
+		// again.
+		chosen := gatewayCostAuto
+		if m.CostFrom == router.FromYou {
+			chosen = m.Cost
+		}
+		v.Edit[key] = tui.ConfigEdit{Choices: append(append([]string(nil), router.GatewayCosts...), gatewayCostAuto), Value: chosen}
 	}
 }
 
@@ -1711,7 +1718,7 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 			return "", err
 		}
 		if strings.TrimSpace(value) == "" {
-			return model + ": " + field + " is back to what the gateway reports", nil
+			return model + "'s " + gatewayFieldNoun(field) + " is back to what the gateway reports", nil
 		}
 		return model + ": " + field + " = " + strings.TrimSpace(value) + " · saved", nil
 	}

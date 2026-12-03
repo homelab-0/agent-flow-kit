@@ -125,7 +125,7 @@ func gatewaySetModel(c *core.Core, model, field, value string) (string, error) {
 		return "", err
 	}
 	if value == "" {
-		return fmt.Sprintf("gateway %s: %s's %s is back to what the gateway reports", name, model, field), nil
+		return fmt.Sprintf("gateway %s: %s's %s is back to what the gateway reports", name, model, gatewayFieldNoun(field)), nil
 	}
 	return fmt.Sprintf("gateway %s: %s %s = %s · saved", name, model, field, value), nil
 }
@@ -218,4 +218,13 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "\nSet what a model is or costs: afk gateway set <model> is <name> | cost <free|metered|subscription|unknown>")
 	return 0
+}
+
+// gatewayFieldNoun names a gateway model field in a sentence: "is" reads as
+// "identity", so a message never says "the model's is is back".
+func gatewayFieldNoun(field string) string {
+	if field == "is" {
+		return "identity"
+	}
+	return field
 }
