@@ -188,15 +188,32 @@ func TestMigrateSkipsTheStateFolderUnderAnotherName(t *testing.T) {
 	}
 }
 
-// With AFK_STATE_DIR set, the default ~/.local/state/afk is an old
-// folder too, so its runs follow.
-func TestMigrateFollowsAFKStateDir(t *testing.T) {
+// With AFK_STATE_DIR set, nothing moves on its own: the folder may be a
+// scratch one. Asked to (afk state move), the default ~/.local/state/afk
+// moves in too.
+func TestAFKStateDirMovesOnlyWhenAsked(t *testing.T) {
 	home := t.TempDir()
 	dst := filepath.Join(t.TempDir(), "state")
-	write(t, filepath.Join(home, ".local", "state", "afk", "runs", "r.json"), "run")
-	migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}), later())
-	if read(t, filepath.Join(dst, "runs", "r.json")) != "run" {
-		t.Fatal("the run did not follow")
+	e := env(map[string]string{"AFK_STATE_DIR": dst})
+	old := filepath.Join(home, ".local", "state", "afk", "runs", "r.json")
+	legacy := filepath.Join(home, ".config", "afk", "state", "runs", "l.json")
+	write(t, old, "run")
+	write(t, legacy, "legacy")
+	if m := migrate(home, e, later()); m != nil {
+		t.Fatalf("moved on its own: %+v", m)
+	}
+	if read(t, old) != "run" || read(t, legacy) != "legacy" {
+		t.Fatal("the state moved")
+	}
+	if w := Waiting(home, e); len(w) != 2 {
+		t.Fatalf("waiting %v", w)
+	}
+	moveFrom(home, e, later(), Old(home, e))
+	if read(t, filepath.Join(dst, "runs", "r.json")) != "run" || read(t, filepath.Join(dst, "runs", "l.json")) != "legacy" {
+		t.Fatal("the state did not follow when asked")
+	}
+	if w := Waiting(home, e); len(w) != 0 {
+		t.Fatalf("still waiting %v", w)
 	}
 }
 
@@ -230,7 +247,7 @@ func TestMigrateLeavesWorktreesWhereTheyAre(t *testing.T) {
 	}
 	wt := filepath.Join(old, "worktrees", "r-1", "file")
 	write(t, wt, "busy")
-	m := Migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}))
+	m := MoveHere(home, env(map[string]string{"AFK_STATE_DIR": dst}))
 	if len(m) != 1 || m[0].Postponed || m[0].Err != nil {
 		t.Fatalf("moved %+v", m)
 	}
@@ -249,7 +266,8 @@ func TestMigrateLeavesTheInstallReceipt(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "state")
 	receipt := filepath.Join(home, ".local", "state", "afk", "install")
 	write(t, receipt, "receipt")
-	migrate(home, env(map[string]string{"AFK_STATE_DIR": dst}), later())
+	e := env(map[string]string{"AFK_STATE_DIR": dst})
+	moveFrom(home, e, later(), Old(home, e))
 	if read(t, receipt) != "receipt" {
 		t.Fatal("the receipt moved")
 	}
@@ -341,5 +359,41 @@ func TestRenameNoReplace(t *testing.T) {
 	c := filepath.Join(d, "c")
 	if err := renameNoReplace(a, c); err != nil || read(t, c) != "new" {
 		t.Fatalf("to a free name: %v", err)
+	}
+}
+
+// AFK_STATE_DIR naming the default folder is no custom folder: older
+// folders still move on their own. What never moves (the receipt,
+// worktrees) and the state folder itself never count as waiting.
+func TestDefaultAFKStateDirAndWhatWaits(t *testing.T) {
+	home := t.TempDir()
+	def := filepath.Join(home, ".local", "state", "afk")
+	e := env(map[string]string{"AFK_STATE_DIR": def})
+	if Custom(home, e) {
+		t.Fatal("the default folder counts as custom")
+	}
+	legacy := filepath.Join(home, ".config", "afk", "state", "runs", "l.json")
+	write(t, legacy, "legacy")
+	migrate(home, e, later())
+	if read(t, filepath.Join(def, "runs", "l.json")) != "legacy" {
+		t.Fatal("the legacy folder didn't move")
+	}
+	dst := filepath.Join(t.TempDir(), "scratch")
+	c := env(map[string]string{"AFK_STATE_DIR": dst})
+	write(t, filepath.Join(def, "install"), "receipt")
+	if err := os.RemoveAll(filepath.Join(def, "runs")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(def, "worktrees", "r-1", "f"), "wt")
+	if w := Waiting(home, c); len(w) != 0 {
+		t.Fatalf("waiting %v", w)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(def, link); err == nil {
+		write(t, filepath.Join(def, "runs", "r.json"), "run")
+		l := env(map[string]string{"AFK_STATE_DIR": link})
+		if Custom(home, l) || len(Waiting(home, l)) != 0 {
+			t.Fatalf("a link to the default: custom %v waiting %v", Custom(home, l), Waiting(home, l))
+		}
 	}
 }

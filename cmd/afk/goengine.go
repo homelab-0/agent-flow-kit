@@ -36,6 +36,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk rules [add|set|remove|test]    rules routing can't break
   afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
   afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
+  afk state [move]                   where AFK keeps its state, and moving it into AFK_STATE_DIR
   afk instructions [sync|link|adopt] one set of project instructions for every CLI
   afk skills [status|sync|diff ...]  one copy of every skill, in every CLI
   afk mcp [status|sync|test ...]     one list of MCP servers, in every CLI

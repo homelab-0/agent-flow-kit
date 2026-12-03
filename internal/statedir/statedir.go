@@ -6,7 +6,10 @@
 //
 // Older versions kept state in three places: ~/.config/afk/state (or
 // under XDG_CONFIG_HOME), ~/.local/state/agent-flow-kit, and
-// ~/.local/state/afk. Migrate moves the others into the one folder.
+// ~/.local/state/afk. Migrate moves the others into the one folder on
+// every start, but only while AFK_STATE_DIR isn't set: a state folder of
+// your choosing starts empty, and MoveHere moves your state into it when
+// you ask (afk state move).
 package statedir
 
 import (
@@ -153,14 +156,91 @@ var records = map[string]bool{
 // removed. A file written to in the last two minutes is left for a later
 // start, and so is the folder holding it. It does nothing when no old folder exists, so it is cheap
 // to call on every start.
+//
+// With AFK_STATE_DIR set it moves nothing: that folder may be a scratch
+// one (a test, a throwaway run), and moving your state into it could
+// lose it with the folder. MoveHere moves it when you ask.
 func Migrate(home string, getenv func(string) string) []Moved {
 	return migrate(home, getenv, time.Now())
 }
 
+// MoveHere moves every old folder, and the default state folder when
+// AFK_STATE_DIR moves the state folder elsewhere, into the state folder
+// now, as Migrate would: for afk state move.
+func MoveHere(home string, getenv func(string) string) []Moved {
+	return moveFrom(home, getenv, time.Now(), Old(home, getenv))
+}
+
+// Custom reports whether AFK_STATE_DIR names a state folder other than
+// the default one (the same folder by another name, or through a link,
+// is the default).
+func Custom(home string, getenv func(string) string) bool {
+	if getenv == nil {
+		return false
+	}
+	d := getenv("AFK_STATE_DIR")
+	if d == "" || !filepath.IsAbs(d) {
+		return false
+	}
+	for _, def := range []string{xdgDir(home, getenv), filepath.Join(home, ".local", "state", "afk")} {
+		if filepath.Clean(d) == filepath.Clean(def) || same(d, def) {
+			return false
+		}
+	}
+	return true
+}
+
+// same reports whether a and b are one folder on disk.
+func same(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// Waiting are the old folders that still hold something a move would
+// take: what MoveHere would move. What never moves (worktrees, the
+// install receipt) doesn't count.
+func Waiting(home string, getenv func(string) string) []string {
+	dst := Dir(home, getenv)
+	var out []string
+	for _, o := range Old(home, getenv) {
+		if related(o, dst) {
+			continue
+		}
+		ents, err := os.ReadDir(o)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !stays(e) {
+				out = append(out, o)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// stays is an entry at the top of an old folder that is never moved.
+func stays(e fs.DirEntry) bool {
+	name := e.Name()
+	return name == lockName || name == worktrees || strings.Contains(name, tmpMark) || (name == "install" && !e.IsDir())
+}
+
 func migrate(home string, getenv func(string) string, now time.Time) []Moved {
+	if Custom(home, getenv) {
+		return nil
+	}
+	return moveFrom(home, getenv, now, Old(home, getenv))
+}
+
+func moveFrom(home string, getenv func(string) string, now time.Time, from []string) []Moved {
 	dst := Dir(home, getenv)
 	var olds []string
-	for _, o := range Old(home, getenv) {
+	for _, o := range from {
 		fi, err := os.Stat(o) // an old folder that is a link is followed
 		if err != nil || !fi.IsDir() || related(o, dst) {
 			continue
@@ -309,12 +389,9 @@ func merge(src, dst string, top bool, m *Moved) error {
 	var errs []error
 	for _, e := range ents {
 		name := e.Name()
-		if (top && (name == lockName || name == worktrees)) || strings.Contains(name, tmpMark) {
-			continue
-		}
 		// The install script's receipt stays where afk update reads it
 		// (~/.local/state/afk, whatever AFK_STATE_DIR says).
-		if top && name == "install" && !e.IsDir() {
+		if (top && stays(e)) || strings.Contains(name, tmpMark) {
 			continue
 		}
 		if top && records[name] {
