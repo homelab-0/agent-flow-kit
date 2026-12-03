@@ -125,6 +125,9 @@ func (p *Panel) planCards(w int) ([]line, line) {
 	per := max(1, min(3, (w-1)/35))
 	cw := min((w-1)/per-1, 44)
 	sel := min(p.sel[TabRuns], len(v.Plans)-1)
+	// On the last row of cards the window also takes what follows them,
+	// as far as fits; with one row the top shows first anyway.
+	lastRow := len(v.Plans) > per && sel >= (len(v.Plans)-1)/per*per
 	var out []line
 	for at := 0; at < len(v.Plans); at += per {
 		var cards [][]line
@@ -155,6 +158,14 @@ func (p *Panel) planCards(w int) ([]line, line) {
 			}
 			rows[tall+1] = append(rows[tall+1], sg(t.Plain, " "), sg(border, "╰"+strings.Repeat("─", cw-2)+"╯"))
 		}
+		if sel >= at && sel < at+per {
+			// The window scrolls to keep the selected card in view: its
+			// title first, then as much of it as fits.
+			rows[0] = append(rows[0], scrollAnchor())
+			if !lastRow {
+				rows[tall+1] = append(rows[tall+1], scrollAnchor())
+			}
+		}
 		out = append(out, rows...)
 	}
 	out = append(out, nil)
@@ -182,6 +193,9 @@ func (p *Panel) planCards(w int) ([]line, line) {
 	for _, l := range wrap("Figures are what each CLI (or, where you turned it on, its vendor) reported. A model's own limit, like Claude's weekly Fable one, shows under its plan only when the plan has it. \"no limit on this plan\" is the plan's own rule as its CLI listed it; AFK never fills in a figure it wasn't given.", max(w-2, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
+	if lastRow {
+		out[len(out)-1] = append(out[len(out)-1], scrollAnchor())
+	}
 	return out, append(line{sg(t.Key, "←→"), sg(t.Dim, " plan  ")}, hint...)
 }
 
@@ -192,7 +206,7 @@ func (p *Panel) planCard(pl PlanRow, w int) []line {
 	window := func(label string, pct *float64, none bool, resets time.Time) {
 		switch {
 		case pct != nil:
-			out = append(out, append(append(line{sg(t.Dim, col(label, 7))}, p.wideMeter(pct, min(14, w-12))...), sg(t.Plain, " "+pctText(pct))))
+			out = append(out, append(append(line{sg(t.Dim, col(label, 7))}, p.wideMeter(pct, min(14, w-17))...), sg(t.Plain, " "+pctText(pct)+" left")))
 		case none:
 			out = append(out, line{sg(t.Dim, col(label, 7)), sg(t.Accent, "no limit on this plan")})
 		default:
@@ -267,8 +281,8 @@ func (p *Panel) limitLines(l LimitRow, w int) []line {
 	if l.Left == nil {
 		return append(out, line{sg(t.Dim, strings.Repeat(" ", 7)+"reset since the reading")})
 	}
-	bar := append(line{sg(t.Dim, strings.Repeat(" ", 7))}, p.wideMeter(l.Left, min(14, w-12))...)
-	out = append(out, append(bar, sg(t.Plain, " "+pctText(l.Left))))
+	bar := append(line{sg(t.Dim, strings.Repeat(" ", 7))}, p.wideMeter(l.Left, min(14, w-17))...)
+	out = append(out, append(bar, sg(t.Plain, " "+pctText(l.Left)+" left")))
 	if !l.Resets.IsZero() {
 		out = append(out, line{sg(t.Dim, strings.Repeat(" ", 7)+"resets "+resetText(l.Resets, p.now()))})
 	}

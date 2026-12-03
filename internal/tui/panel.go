@@ -1266,20 +1266,38 @@ func (p *Panel) View() tea.View {
 }
 
 // scrollTo cuts body to n lines, moving the window down far enough to
-// show the selected row (the one selRow marks with ▌).
+// show the selected row (the one selRow marks with ▌). A selection that
+// spans rows (a plan card) marks its first and last rows with a
+// scrollAnchor instead: the window shows as much of it as fits, never
+// cutting off its first row.
 func scrollTo(body []line, n int) []line {
 	if len(body) <= n {
 		return body
 	}
-	sel := -1
+	sel, top := -1, -1
 	for i, l := range body {
-		if len(l) > 0 && l[0].s == "▌" {
+		if l.anchored() {
+			if top < 0 {
+				top = i
+			}
+			sel = i
+		} else if top < 0 && len(l) > 0 && l[0].s == "▌" {
 			sel = i
 		}
 	}
 	start := 0
 	if sel >= n {
 		start = min(sel-n+2, len(body)-n) // one row of what follows, when there is one
+	}
+	if top >= 0 {
+		// Up to two rows of what comes before stay in view with it (the
+		// heading above the first row of cards).
+		start = max(0, min(start, top-2))
+		if sel >= start+n && start > 0 {
+			// Those rows above would cut its foot: give them up first
+			// (but not the view's own heading, at the very top).
+			start = max(start, min(top, sel-n+1))
+		}
 	}
 	return body[start : start+n]
 }
@@ -1401,8 +1419,9 @@ func signInState(h HarnessRow) (string, string) {
 		return "", "not reported"
 	case strings.Contains(s, "signed out") || strings.Contains(s, "expired"):
 		return "bad", s
-	case s == "login on disk":
-		// A login file exists, but the CLI hasn't said it still works.
+	case s == "login on disk" || s == "no login on disk":
+		// The CLI has no status command: a login file is or isn't where
+		// AFK looks, which says nothing sure either way.
 		return "partly", s
 	}
 	return "ok", s
