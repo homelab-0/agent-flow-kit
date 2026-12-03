@@ -344,6 +344,10 @@ func TestGatewayModelsTheCatalogDoesntKnow(t *testing.T) {
 	if got.IsFallback() || got.Model != "dub-text" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.BenchmarkBasis != "estimate" {
 		t.Fatalf("dub-text pinned: %+v", got)
 	}
+	// AFK can't tell what it costs, so it isn't called free.
+	if got.CostClass != CostUnknown || got.IsFree {
+		t.Errorf("an unknown gateway model's cost: class %q, free %v", got.CostClass, got.IsFree)
+	}
 	in.KeepModel = keep("nomic-embed-text")
 	if got := r.Select(in); !got.IsFallback() {
 		t.Errorf("an embedding model was offered: %+v", got)

@@ -154,3 +154,26 @@ func TestARouteOnAnAPIKeyReadsAsPayPerToken(t *testing.T) {
 		t.Errorf("why with no note: %q", got)
 	}
 }
+
+// A gateway route says "free" only when AFK knows it is: a gateway model
+// the catalog doesn't know reads as cost unknown.
+func TestAGatewayRouteSaysFreeOnlyWhenItIs(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for class, want := range map[string]string{
+		"free":    "; free, through the gateway at gw.",
+		"unknown": "; cost unknown (AFK can't tell what this gateway model costs), through the gateway at gw.",
+	} {
+		r := route(t, `{"harness":"claude","launch_class":"claude-gateway","model":"dub-text","cost_class":"`+class+`","gateway_url":"http://gw:4000"}`)
+		if got := reasonText([]engine.Route{r}, 0, "coding", now); !strings.Contains(got, want) {
+			t.Errorf("%s: %q", class, got)
+		}
+	}
+	// A gateway that names its engine says "free" only for a free route.
+	r := route(t, `{"harness":"claude","launch_class":"claude-gateway","model":"dub-text","cost_class":"unknown","gateway_url":"http://gw:4000","engine":"vllm"}`)
+	if got := reasonText([]engine.Route{r}, 0, "coding", now); strings.Contains(got, "free") || !strings.Contains(got, "cost unknown") {
+		t.Errorf("unknown cost with an engine: %q", got)
+	}
+	if got := costText("unknown"); got != "cost n/e" {
+		t.Errorf("cost text: %q", got)
+	}
+}
