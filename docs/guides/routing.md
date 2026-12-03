@@ -11,7 +11,7 @@ Every route starts from a task kind. Give it with `--task`, or let AFK guess fro
 | Task | Guessed from words like | Scored as |
 |---|---|---|
 | `coding` (default) | anything else | standard coding |
-| `quick` | rename, typo, format, lint, bump, small, one-liner, comment; or a prompt that only asks for a tool call (names MCP or a connector, "tool call", or `call x.y`) | standard coding at low effort, on a light model, free and local models first |
+| `quick` | rename, typo, format, lint, bump, small, one-liner, comment; or a prompt that asks for a tool call and isn't about code ("using the X connection", "via the X MCP", "call the X tool", `call server_name.tool`) | standard coding at low effort, on a light model, free and local models first |
 | `complex` | refactor, migrate, rewrite, debug, race condition, deadlock, performance, optimise, concurrency, memory leak | complex coding |
 | `review` | review, audit, look over, critique | code review |
 | `architecture` | architect, design doc, system design, plan out, roadmap, PRD, spec out | architecture |
@@ -41,7 +41,7 @@ A plan with no light model still takes the work, at low effort. `--task coding` 
 
 ### A prompt that names an MCP server
 
-When a prompt names a server in your [`mcp.toml`](mcp.md) ("use the Open Connector connection", "call the github MCP"), the route goes only to a CLI that has that server in its own MCP config: AFK's synced entry, or one you added yourself under that name. A CLI without it would only start, look for the tools and say it can't. The route card says which CLIs have it on an `mcp:` line, `--explain --json` carries it as `mcp_note`, and the CLIs without it aren't offered as alternatives. If none has it, the route is not narrowed, and the reason says so (`afk mcp sync` adds it). Names shorter than five letters aren't looked for, since they turn up inside ordinary words.
+When a prompt names a server in your [`mcp.toml`](mcp.md) as a server ("use the Open Connector connection", "call the github MCP", `github.list_issues`), the route goes only to a CLI that has that server in its own MCP config: AFK's synced entry, or one you added yourself under that name. A CLI without it would only start, look for the tools and say it can't. The route card says which CLIs have it on an `mcp:` line, `--explain --json` carries it as `mcp_note`, and the CLIs without it aren't offered as alternatives. If none has it, the route is not narrowed, and the reason says so (`afk mcp sync` adds it). The name counts only as whole words and only when the prompt also talks about a tool server (MCP, connector, connection, tool, server) or calls it as `name.tool`, so "fix the memory leak" doesn't name a server called memory. Names shorter than five letters aren't looked for. With `--harness`, the route stays on that CLI and the note says which other CLIs have the server. A call with no folder (`afk serve`, answer mode) runs with MCP off, so nothing is looked for.
 
 ## 3. Who may take the work
 

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -8,39 +9,81 @@ import (
 )
 
 // mcpNeed is what a prompt asks of the MCP servers in mcp.toml: the
-// servers it names, and which of the CLIs in list have every one of them
-// in their own MCP config (AFK's entry, or one of your own by that name).
+// servers it names, and which of the CLIs looked at have every one of
+// them in their own MCP config (AFK's entry, or one of your own by that
+// name).
 type mcpNeed struct {
 	Named []string
 	Have  []string
+	// Looked are the CLIs whose configs were read.
+	Looked []string
 }
 
-// squash is a name with only its letters and digits, lower case, so
-// "Open Connector" in a prompt finds the server open-connector.
-func squash(s string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
+// reMCPContext is a prompt that talks about a tool server, which a server
+// name must come with to count: "fix the memory leak" names no server
+// called memory, "use the memory MCP" does.
+var reMCPContext = regexp.MustCompile(`(^|[^a-z])(mcp|connectors?|connections?|tools?|servers?)([^a-z]|$)`)
+
+var reNameSep = regexp.MustCompile(`[^a-z0-9]+`)
 
 // minNamed is the shortest server name looked for in a prompt: a shorter
 // one ("db", "git") is found inside ordinary words.
 const minNamed = 5
 
+// namedIn says whether a prompt (lower case) names a server: its name as
+// whole words, its parts joined by a space, dash, underscore or dot or by
+// nothing ("Open Connector", "open-connector", "openconnector"). The
+// prompt must also talk about a tool server, or call the server as
+// name.tool.
+func namedIn(p, name string) bool {
+	parts := reNameSep.Split(strings.ToLower(name), -1)
+	var keep []string
+	n := 0
+	for _, s := range parts {
+		if s != "" {
+			keep = append(keep, regexp.QuoteMeta(s))
+			n += len(s)
+		}
+	}
+	if n < minNamed {
+		return false
+	}
+	re := regexp.MustCompile(`(^|[^a-z0-9])(` + strings.Join(keep, `[-_. ]?`) + `)([^a-z0-9]|$)`)
+	loc := re.FindStringSubmatchIndex(p)
+	if loc == nil {
+		return false
+	}
+	if reMCPContext.MatchString(p) {
+		return true
+	}
+	// name.tool: called as a tool of that server.
+	end := loc[5]
+	return end+1 < len(p) && p[end] == '.' && p[end+1] >= 'a' && p[end+1] <= 'z'
+}
+
 // mcpNeeds finds the mcp.toml servers a prompt names and the CLIs in list
 // that have them. A prompt that names none, or a broken mcp.toml, needs
-// nothing.
+// nothing. The CLIs' own files are read only when a server is named.
 func (c *Core) mcpNeeds(prompt string, list []string) mcpNeed {
-	p := squash(prompt)
-	if p == "" {
+	p := strings.ToLower(prompt)
+	if strings.TrimSpace(p) == "" {
 		return mcpNeed{}
 	}
 	e, ok := c.mcpEnv()
 	if !ok {
+		return mcpNeed{}
+	}
+	servers, err := mcp.Load(e.Config, e.Gateways)
+	if err != nil {
+		return mcpNeed{}
+	}
+	named := map[string]bool{}
+	for _, s := range servers {
+		if namedIn(p, s.Name) {
+			named[s.Name] = true
+		}
+	}
+	if len(named) == 0 {
 		return mcpNeed{}
 	}
 	var targets []mcp.Target
@@ -57,11 +100,10 @@ func (c *Core) mcpNeeds(prompt string, list []string) mcpNeed {
 	if err != nil {
 		return mcpNeed{}
 	}
-	var need mcpNeed
+	need := mcpNeed{Looked: list}
 	has := map[string]int{}
 	for _, row := range st.Rows {
-		k := squash(row.Name)
-		if !row.Listed || len(k) < minNamed || !strings.Contains(p, k) {
+		if !row.Listed || !named[row.Name] {
 			continue
 		}
 		need.Named = append(need.Named, row.Name)
@@ -83,22 +125,38 @@ func (c *Core) mcpNeeds(prompt string, list []string) mcpNeed {
 	return need
 }
 
-// note says what the servers a prompt names did to the route, for its
-// reason; "" when it names none.
+// note says what the servers a prompt names mean for a route on the CLIs
+// in list (one, when a CLI was named); "" when it names none.
 func (n mcpNeed) note(list []string) string {
 	if len(n.Named) == 0 {
 		return ""
 	}
 	names := strings.Join(n.Named, ", ")
-	if len(n.Have) == 0 {
-		return "the prompt names the MCP server " + names + ", which none of " + strings.Join(list, ", ") + " has set up (afk mcp sync adds it)"
+	head := "the prompt names the MCP server " + names
+	in := func(h string) bool {
+		for _, x := range n.Have {
+			if x == h {
+				return true
+			}
+		}
+		return false
 	}
-	if len(n.Have) == len(list) {
-		return "the prompt names the MCP server " + names + ", which every CLI here has"
+	switch {
+	case len(n.Have) == 0:
+		return head + ", which none of " + strings.Join(n.Looked, ", ") + " has set up (afk mcp sync adds it)"
+	case len(list) == 1 && !in(list[0]):
+		return head + ", which " + list[0] + " doesn't have; " + strings.Join(n.Have, ", ") + " " + plural(len(n.Have), "has", "have") + " it"
+	case len(list) == 1:
+		return head + ", which " + list[0] + " has"
+	case len(n.Have) == len(n.Looked):
+		return head + ", which every CLI here has"
 	}
-	verb := " has it"
-	if len(n.Have) > 1 {
-		verb = " have it"
+	return head + ": only " + strings.Join(n.Have, ", ") + " " + plural(len(n.Have), "has", "have") + " it"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
 	}
-	return "the prompt names the MCP server " + names + ": only " + strings.Join(n.Have, ", ") + verb
+	return many
 }

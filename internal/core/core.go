@@ -1103,10 +1103,19 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	// A prompt that names an MCP server goes to a CLI that has it, when
 	// any does: one without it would run on and say it can't.
-	need := c.mcpNeeds(prompt, d.list)
-	d.mcpNote = need.note(d.list)
-	if len(need.Have) > 0 && len(need.Have) < len(d.list) {
-		d.list, d.mcpHave = need.Have, need.Have
+	// Answer mode runs with MCP off, so there is nothing to look for.
+	// With a CLI named, every CLI is looked at, so the note can say which
+	// others have the server; the route stays where it was named.
+	if mode != "answer" {
+		look := d.list
+		if pinH != "" {
+			look = d.installed
+		}
+		need := c.mcpNeeds(prompt, look)
+		d.mcpNote = need.note(d.list)
+		if pinH == "" && len(need.Have) > 0 && len(need.Have) < len(d.list) {
+			d.list, d.mcpHave = need.Have, need.Have
+		}
 	}
 	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)})
 	if ok && err == nil && d.mcpNote != "" {
