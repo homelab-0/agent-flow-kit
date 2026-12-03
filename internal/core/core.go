@@ -950,10 +950,34 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {
 			return nil, &PlanRunsError{Harness: pinH}
 		}
-		if name := st.r.HeldRuledOut(held.Harness, held.LaunchClass, held.EntitlementPool, held.CostClass, st.rulesFor(task)); name != "" {
+		now := *held
+		if held.IsGateway() {
+			// What the gateway model costs is read again every turn: a
+			// model that was free or on a plan when the conversation began
+			// may be billed per token now.
+			for _, g := range st.r.GatewayModels() {
+				if g.Name != held.Model {
+					continue
+				}
+				cls := g.CostClass()
+				// A conversation you began on a pay-per-token model by
+				// typing it yourself carries on there; any other doesn't
+				// while pay-per-token routes are off.
+				yours := held.Pinned && held.CostClass == router.MeteredPool && !f.NotYourPin
+				if cls == router.MeteredPool && !st.settings.AllowMetered && !yours {
+					return nil, &NoRouteError{fmt.Sprintf("this conversation is on %s / %s %s, and %s is billed per token now (%s). Pay-per-token routes are off, so it doesn't carry on there (turn on route.allow_metered to carry on, or set its cost with afk gateway set %s cost ...)", pinH, pinM, held.HowLaunched(), pinM, costSaidBy(g.CostFrom), pinM)}
+				}
+				if cls != router.CostUnknown && cls != now.CostClass {
+					now.CostClass = cls
+					now = now.WithPay()
+				}
+				break
+			}
+		}
+		if name := st.r.HeldRuledOut(now.Harness, now.LaunchClass, now.EntitlementPool, now.CostClass, st.rulesFor(task)); name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s %s for this task here, and that is the route this conversation is on; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM, held.HowLaunched())}
 		}
-		d.choice = *held
+		d.choice = now
 		return d, nil
 	}
 	if pinH != "" && pinM != "" && !f.OwnSignIn && router.PlanCLI(st.r.PoolFor(pinH, pinM)) != pinH {

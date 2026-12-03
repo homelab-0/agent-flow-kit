@@ -123,6 +123,10 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 		}
 		held.PoolQuotaSource, held.PoolUsageNote = "", ""
 	}
+	// A gateway model's cost is read again every turn (decideHeld).
+	if held.IsGateway() && now.IsGateway() && now.CostClass != "" {
+		held.CostClass = now.CostClass
+	}
 	// Extra usage is the plan's state now, not when the conversation began.
 	switch {
 	case !isKeyed && now.ExtraUsage:
@@ -136,7 +140,7 @@ func heldRoute(held, now engine.Route, r *router.Router) engine.Route {
 			}
 		}
 	}
-	return held
+	return held.WithPay()
 }
 
 // CanContinue reports whether a follow-up can go to a CLI: its manifest

@@ -162,6 +162,30 @@ func (r Route) WithTask(stage, risk, class, reason string) Route {
 	return r
 }
 
+// WithPay returns the route with what pays for it (pool, cost class,
+// quota source, usage note, extra usage) written to Raw too, for a route
+// whose typed fields were changed after it was read: MarshalJSON writes
+// Raw, which would otherwise still say what paid for it before.
+func (r Route) WithPay() Route {
+	if r.Raw == nil {
+		return r
+	}
+	raw := make(map[string]any, len(r.Raw)+5)
+	for k, v := range r.Raw {
+		raw[k] = v
+	}
+	raw["entitlement_pool"], raw["cost_class"] = r.EntitlementPool, r.CostClass
+	raw["pool_quota_source"], raw["pool_usage_note"] = r.PoolQuotaSource, r.PoolUsageNote
+	raw["pool_state"], raw["pool_headroom_pct"], raw["pool_used_pct"] = r.PoolState, r.PoolHeadroomPct, r.PoolUsedPct
+	if r.ExtraUsage {
+		raw["extra_usage"] = true
+	} else {
+		delete(raw, "extra_usage")
+	}
+	r.Raw = raw
+	return r
+}
+
 // Redacted is the route as it may be stored: the gateway address keeps its
 // host and path but loses any user info and query.
 func (r Route) Redacted() Route {

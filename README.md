@@ -321,6 +321,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] API keys and `afk serve`: router keys that let any LLM gateway route through AFK, keys scoped to one harness, which never run a model named for another CLI (keys scoped to a provider across CLIs are still to come), and embeddings passed on to a local engine
 - [x] A CLI that runs on an API key in place of its plan counts as pay-per-token: shown as such everywhere, and not routed to or served unless `route.allow_metered` is on
 - [x] Extra usage (credits beyond a plan) counts as pay-per-token: a spent plan's extra usage is a last-resort route with `route.allow_metered` on
+- [x] A conversation on a gateway model has that model's cost checked again every turn: one that turned pay-per-token since it began doesn't carry on there unless `route.allow_metered` is on
 - [ ] Work sources: issue trackers and webhooks (GitHub Issues, Linear, Jira and others) that hand tasks to AFK through one runs API
 - [ ] Telemetry: OpenTelemetry traces of routing and runs for Langfuse, LangSmith or any OTLP collector
 - [ ] Workflows (`afk flow`): multi-stage runs with gates and reviews, defined in config
