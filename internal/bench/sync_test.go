@@ -457,7 +457,7 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 		return []byte(b.String())
 	}
 	out := filepath.Join(t.TempDir(), "benchmarks.json")
-	feeds := mapFeeds{FeedAgent: board("Some-Model-X (high)", "deepseek-v4.1-flash"), FeedText: board("deepseek-v4.1-flash")}
+	feeds := mapFeeds{FeedAgent: board("Some-Model-X (high)", "DeepSeek-V4.1-Flash"), FeedText: board("deepseek-v4.1-flash")}
 	if _, rc := sync(t, out, feeds, t0, 0); rc != ExitSynced {
 		t.Fatalf("rc %d", rc)
 	}
@@ -480,7 +480,7 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 		return m
 	}
 	ms := read()
-	ds, ok := ms["deepseek-v4.1-flash"]
+	ds, ok := ms["DeepSeek-V4.1-Flash"]
 	if !ok || ds.Benchmarks["coding_complex"]["live"] != true || ds.Benchmarks["coding_complex"]["basis"] != "measured" || ds.Benchmarks["research"] == nil {
 		t.Fatalf("deepseek: %+v", ds)
 	}
@@ -497,11 +497,12 @@ func TestSyncScoresEveryListedModelByName(t *testing.T) {
 	if _, ok := ms["Some-Model-X"]; !ok {
 		t.Errorf("the effort suffix stays on the name: %v", ms)
 	}
-	// The agent board is down: its scores are carried.
+	// The agent board is down: its scores are carried, though the board
+	// still up spells the name another way.
 	if _, rc := sync(t, out, mapFeeds{FeedText: board("deepseek-v4.1-flash")}, t0.Add(time.Hour), 0); rc != ExitSynced {
 		t.Fatalf("rc %d", rc)
 	}
-	if ds := read()["deepseek-v4.1-flash"]; ds.Benchmarks["coding_complex"]["live"] != true {
+	if ds := read()["DeepSeek-V4.1-Flash"]; ds.Benchmarks["coding_complex"]["live"] != true || ds.Benchmarks["research"] == nil {
 		t.Errorf("not carried: %+v", ds)
 	}
 }

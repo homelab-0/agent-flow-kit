@@ -90,6 +90,15 @@ const modelIDPrefix = "board:"
 // while its scores are inside the carry window.
 func (s *syncer) models() []any {
 	names := map[string]string{}
+	// The spelling an earlier sync stored comes first, so its carried
+	// scores still match while the board that spelled it is down.
+	var prevNames []string
+	for id, pm := range s.prev {
+		if strings.HasPrefix(id, modelIDPrefix) {
+			prevNames = append(prevNames, str(pm["arena_match"]))
+		}
+	}
+	sort.Strings(prevNames)
 	add := func(n string) {
 		n = strings.TrimSpace(effortSuffix.ReplaceAllString(n, ""))
 		if k := Norm(n); k != "" {
@@ -97,6 +106,9 @@ func (s *syncer) models() []any {
 				names[k] = n
 			}
 		}
+	}
+	for _, n := range prevNames {
+		add(n)
 	}
 	for _, rows := range [][]Row{s.ag, s.wd, s.tx} {
 		for _, r := range rows {
@@ -106,11 +118,6 @@ func (s *syncer) models() []any {
 	for _, sb := range s.sources {
 		for _, r := range sb.rows {
 			add(r.Name)
-		}
-	}
-	for id, pm := range s.prev {
-		if strings.HasPrefix(id, modelIDPrefix) {
-			add(str(pm["arena_match"]))
 		}
 	}
 	keys := make([]string, 0, len(names))

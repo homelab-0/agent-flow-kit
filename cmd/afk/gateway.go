@@ -177,7 +177,7 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 		scores := "none"
 		if m.Scored {
 			scores = m.ScoresFrom
-		} else if m.Is != "" {
+		} else if m.Routable {
 			unscored++
 		}
 		routing := "can be picked"

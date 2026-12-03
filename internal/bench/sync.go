@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	gosync "sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -253,7 +254,9 @@ var (
 // Norm is a leaderboard name compared whole: lower case, without an effort
 // suffix ("(Max)", "(xHigh)", "(High, thinking)"), punctuation as spaces. A
 // dated or harness-specific variant stays a separate model.
-func Norm(s string) string {
+func Norm(s string) string { return memo(&normMemo, s, norm) }
+
+func norm(s string) string {
 	s = strings.ToLower(s)
 	s = effortSuffix.ReplaceAllString(s, "")
 	s = nonWord.ReplaceAllString(s, " ")
@@ -507,4 +510,18 @@ func countScores(cands []any, pred func(map[string]any) bool) int {
 		}
 	}
 	return n
+}
+
+// normMemo and looseMemo keep each name's normal form: a sync compares
+// every board row with every model, and the forms are regular
+// expressions over the same few hundred names.
+var normMemo, looseMemo gosync.Map
+
+func memo(m *gosync.Map, s string, f func(string) string) string {
+	if v, ok := m.Load(s); ok {
+		return v.(string)
+	}
+	v := f(s)
+	m.Store(s, v)
+	return v
 }
