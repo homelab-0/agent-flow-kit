@@ -54,6 +54,7 @@ Gateway routes run on `claude` only, so that AFK can keep your Claude plan login
 - `ANTHROPIC_AUTH_TOKEN` is set, at launch, from the gateway's key: copied from its variable (`env_from` in the launch plan), or read from the file, 1Password, the keychain or the command its `key` names (`env_ref`). The key is never printed or written to a launch plan; the plan only names where it is.
 - `CLAUDE_CONFIG_DIR` points at a separate directory (`~/.local/state/afk/gateway-claude`), so your plan login isn't loaded.
 - Every other Claude and Anthropic variable in your environment is unset for that process.
+- A one-shot run (`afk -p`, or a task run in the composer) sets `CLAUDE_CODE_MAX_RETRIES=2`, as served calls do, so a gateway that refuses the key or the model (a 401 from LiteLLM) is reported in seconds instead of being retried for minutes with nothing on screen.
 
 The key goes only to an address you configured: a `[gateway.<name>]` `url`, or the one from `AFK_GATEWAY_URL` (or `AFK_LITELLM_BASE_URL`, its older name, or the older `router.json`). A route that names any other address, such as a route saved before you changed the gateway, is refused with the addresses you do have, whichever variable holds the key, `AFK_GATEWAY_KEY_ENV` included. Route again and it launches.
 
