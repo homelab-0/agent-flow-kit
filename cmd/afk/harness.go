@@ -146,6 +146,10 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 			ver, method, effort, update = "", "", "", ""
 		}
 		signIn := string(h.Auth)
+		if h.Auth == harness.AuthOK && h.AuthVia != "" {
+			// Copilot on the GitHub CLI's login says whose login it is.
+			signIn += " via " + h.AuthVia
+		}
 		if h.APIKey != "" {
 			signIn = "API key"
 		}
