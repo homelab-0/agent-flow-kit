@@ -740,7 +740,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 			if fh := found[h]; fh.AuthExpired {
 				// Its CLI has a saved login it says it can't use.
 				row.SignIn = "login expired"
-				row.Note = "offline: " + fh.AuthNote + "; AFK won't route here until then"
+				row.Note = "offline: the saved login has expired; sign in again with " + harnessLogin(h) + ", and AFK routes here again"
 			}
 		case router.SourceUnknown:
 			row.Note = h + " hasn't reported its plan usage, so AFK shows none"
@@ -2797,4 +2797,12 @@ func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// harnessLogin is the command that signs a CLI in, or its name.
+func harnessLogin(h string) string {
+	if a, ok := harness.Lookup(h); ok && a.Login != "" {
+		return a.Login
+	}
+	return h
 }
