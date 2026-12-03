@@ -283,7 +283,7 @@ func (t Theme) escLines(rows [][]escCell) []line {
 				l[n-1].s += c.ch
 				continue
 			}
-			l = append(l, seg{st, c.ch})
+			l = append(l, seg{st: st, s: c.ch})
 		}
 		out[i] = l
 	}

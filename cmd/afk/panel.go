@@ -138,8 +138,12 @@ func signInText(h harness.Info) string {
 		return "signed in"
 	case h.Auth == harness.AuthOK:
 		return "login on disk"
-	case h.Auth == harness.AuthSignedOut:
+	case h.Auth == harness.AuthSignedOut && h.AuthChecked == harness.AuthByStatus:
 		return "signed out"
+	case h.Auth == harness.AuthSignedOut:
+		// No login file where AFK looks; the CLI may keep it elsewhere
+		// (a keyring, an API key), so this isn't its word that it is out.
+		return "no login on disk"
 	}
 	return "unknown"
 }
@@ -2677,8 +2681,11 @@ func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings 
 // one group of them).
 func planWindows(row *tui.PlanRow, ws []harness.Window, now time.Time) {
 	var kinds []string
+	// A plan split into one group of models alone is that group: its
+	// figure is the plan's (groupLimitRows then shows no row for it).
+	one := len(groupLimitRows(ws, now)) == 0
 	for _, w := range ws {
-		if w.Model != "" || w.Scope != "" {
+		if w.Model != "" || w.Scope != "" && !one {
 			continue
 		}
 		kind := router.WindowKind(w.Minutes)
@@ -2743,6 +2750,16 @@ func modelLimitRows(ms []router.ModelLimit) []tui.LimitRow {
 // groupLimitRows are a plan's windows per group of models (Antigravity
 // splits its plan so), each group's own figure.
 func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
+	groups := map[string]bool{}
+	for _, w := range ws {
+		if w.Scope != "" && w.Model == "" {
+			groups[w.Scope] = true
+		}
+	}
+	if len(groups) < 2 {
+		// One group is the whole plan: its figure is the card's own.
+		return nil
+	}
 	var out []tui.LimitRow
 	for _, w := range ws {
 		if w.Scope == "" || w.Model != "" {

@@ -1266,14 +1266,15 @@ func (p *Panel) View() tea.View {
 }
 
 // scrollTo cuts body to n lines, moving the window down far enough to
-// show the selected row (the one selRow marks with ▌).
+// show the selected row (the one selRow marks with ▌, or a row that
+// carries a scrollAnchor).
 func scrollTo(body []line, n int) []line {
 	if len(body) <= n {
 		return body
 	}
 	sel := -1
 	for i, l := range body {
-		if len(l) > 0 && l[0].s == "▌" {
+		if len(l) > 0 && l[0].s == "▌" || l.anchored() {
 			sel = i
 		}
 	}
@@ -1401,7 +1402,7 @@ func signInState(h HarnessRow) (string, string) {
 		return "", "not reported"
 	case strings.Contains(s, "signed out") || strings.Contains(s, "expired"):
 		return "bad", s
-	case s == "login on disk":
+	case s == "login on disk" || s == "no login on disk":
 		// A login file exists, but the CLI hasn't said it still works.
 		return "partly", s
 	}

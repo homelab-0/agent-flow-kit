@@ -517,6 +517,11 @@ func modelLimitText(m router.ModelLimit) string {
 		return m.Model + "'s " + win + " has reset since the reading"
 	}
 	t := fmt.Sprintf("%s's %s %.0f%% used", m.Model, win, *m.UsedPct)
+	if m.ResetsAt != nil {
+		if at, err := time.Parse(time.RFC3339, *m.ResetsAt); err == nil {
+			t += " (resets " + at.Local().Format("Mon Jan 2 15:04") + ")"
+		}
+	}
 	if m.RoutedAround {
 		t += ", so AFK doesn't route to " + m.Model + " for now"
 	}

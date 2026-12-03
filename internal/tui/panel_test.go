@@ -1481,3 +1481,62 @@ func TestUsagePlanCardsShowModelLimitsAndSilentCLIs(t *testing.T) {
 		}
 	}
 }
+
+// The Plans view scrolls with the selected card: at 40 rows, choosing the
+// last card brings it and the lines after the cards into view, and the
+// first card comes back with the selection.
+func TestPlanCardsScrollWithTheSelection(t *testing.T) {
+	p := NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabRuns, "", nil)
+	p.width, p.height = 120, 40
+	var plans []PlanRow
+	for _, h := range []string{"claude", "codex", "grok", "agy", "opencode", "copilot", "cursor", "qwen", "kimi", "pi", "devin"} {
+		plans = append(plans, PlanRow{Harness: h, Plan: "Card " + h, Week: f(50), NoFiveHour: true, Pace: "on track", Note: "a note that takes a line or two to say", SignIn: "signed in"})
+	}
+	p.data.status = &StatusView{Plans: plans, SignedOut: []string{"Kiro CLI"}}
+	shown := func() string {
+		var s []string
+		for _, l := range p.Lines() {
+			s = append(s, l.plain())
+		}
+		return strings.Join(s, "\n")
+	}
+	if text := shown(); !strings.Contains(text, "Card claude") || strings.Contains(text, "Card devin") {
+		t.Fatalf("first card selected:\n%s", text)
+	}
+	p.sel[TabRuns] = 7 // qwen, the middle of the third row
+	if text := shown(); !strings.Contains(text, "Card qwen") || !strings.Contains(text, "a note") {
+		t.Errorf("a middle card selected, not in view:\n%s", text)
+	}
+	p.sel[TabRuns] = len(plans) - 1
+	text := shown()
+	for _, want := range []string{"Card devin", "Signed out, so no card: Kiro CLI", "AFK never fills in"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("last card selected, missing %q:\n%s", want, text)
+		}
+	}
+	p.sel[TabRuns] = 0
+	if text := shown(); !strings.Contains(text, "Card claude") {
+		t.Errorf("back to the first card:\n%s", text)
+	}
+}
+
+// A plan figure and a model limit read as what is left.
+func TestPlanBarsSayLeft(t *testing.T) {
+	p := NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabRuns, "", nil)
+	p.data.status = &StatusView{Plans: []PlanRow{{Harness: "claude", Plan: "Claude plan", Week: f(16), NoFiveHour: true,
+		Limits: []LimitRow{{Label: "Fable", Window: "weekly", Left: f(0)}}}}}
+	for _, w := range []int{120, 80, 36} {
+		lines, _ := p.usageLines(w)
+		var s []string
+		for _, l := range lines {
+			if l.width() > w && strings.Contains(l.plain(), "left") {
+				t.Errorf("width %d: line over: %q", w, l.plain())
+			}
+			s = append(s, l.plain())
+		}
+		text := strings.Join(s, "\n")
+		if !strings.Contains(text, "16% left") || !strings.Contains(text, "0% left") {
+			t.Errorf("width %d:\n%s", w, text)
+		}
+	}
+}
