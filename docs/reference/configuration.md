@@ -145,13 +145,24 @@ A model gateway; see [gateways](../guides/gateways.md). The one with `default = 
 | `key` | string | a [secret reference](#secrets) to the gateway key, any kind. It is sent with the gateway's model list and given to a gateway launch as `ANTHROPIC_AUTH_TOKEN` (an `env:` key is copied from its variable, any other is read when the CLI starts). It is sent only to this gateway's own `url`: a route whose gateway address no gateway here declares is refused rather than given another gateway's key |
 | `kind` | string | `litellm`, `openrouter`, `portkey`, `agentgateway`, `envoy`, `kong`, `cloudflare`, `vercel`, `openai`, `anthropic`, `ollama`, `lmstudio`, `vllm`, `llamacpp` or `localai` (validated; not used for routing yet; `agentgateway` shows its logo on the route card) |
 | `formats` | list | `openai-chat`, `openai-responses`, `anthropic-messages` (validated; [assist](../guides/assist.md) refuses a gateway whose list leaves out `openai-chat`; not used for routing yet) |
-| `cost` | string | `metered` or `free` (validated; [assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it; not used for routing yet) |
+| `cost` | string | `metered` or `free`. [Assist](../guides/assist.md) counts a gateway that isn't `free` against `assist.monthly_tokens` and needs `assist.allow_metered` for it. Routing takes it as the cost of each model the gateway lists no price for |
 | `default` | bool | the gateway to use; at most one |
 | `engine` | string | what serves the gateway's models: `vllm`, `ollama`, `llamacpp`, `lmstudio`, `sglang`, `tgi`, `localai` or `mlx`. A label for the route card (its logo and name in the headroom column), not used for routing |
 | `mcp` | string | the gateway's MCP endpoint, for [MCP servers](../guides/mcp.md) with `via` set to this gateway (default: `/mcp` on the gateway's host) |
 | `host` | string | where that engine runs, such as `factory`; a short label for the route card (default: the gateway's host name) |
 
 A gateway can only be set by you (here or in the environment), never by a cloned project, because AFK sends the gateway its key.
+
+#### `[gateway.<name>.models."<model>"]`
+
+What one model the gateway lists is and costs, by the name the gateway lists it under (quoted when it has a dot). The Config tab's **is** and **cost** rows under Gateways, and `afk gateway set|unset`, write it. See [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `is` | string | the model behind the name, such as `gpt-6-astra` or `Qwen/Qwen3.6-27B`. It decides the benchmark scores the model gets. Unset: what the gateway reports |
+| `cost` | string | `free`, `metered`, `subscription` or `unknown`. Unset: what the gateway reports, then the gateway's own `cost` |
+
+Routing picks a gateway model only when both are known; a `metered` one also needs `route.allow_metered`.
 
 ### `[local]`
 

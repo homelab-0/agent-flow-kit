@@ -274,6 +274,20 @@ type Gateway struct {
 	// MCP is the gateway's MCP endpoint, for servers in mcp.toml with
 	// via = this gateway (default: /mcp on the gateway's host).
 	MCP string `toml:"mcp,omitempty"`
+	// Models are your settings per model the gateway lists, by the name
+	// it lists: what model it is and what it costs.
+	// [gateway.<name>.models."deepseek-v4.1-flash"] is = "...", cost = "free".
+	Models map[string]GatewayModel `toml:"models,omitempty"`
+}
+
+// GatewayModel is what you say about one model a gateway lists.
+type GatewayModel struct {
+	// Is is the model behind the name, such as gpt-6-astra or
+	// Qwen/Qwen3.6-27B. It decides which benchmark scores the model gets.
+	Is string `toml:"is,omitempty"`
+	// Cost is free, metered, subscription or unknown; unset leaves it to
+	// what the gateway reports.
+	Cost string `toml:"cost,omitempty"`
 }
 
 // Local is the inference engines on this machine (Ollama, LM Studio,
@@ -571,10 +585,12 @@ var (
 	Modes            = []string{"read-only", "ask", "edits", "auto", "yolo"}
 	Gateways         = []string{"litellm", "openrouter", "portkey", "agentgateway", "envoy", "kong", "cloudflare", "vercel", "openai", "anthropic", "ollama", "lmstudio", "vllm", "llamacpp", "localai"}
 	Costs            = []string{"metered", "free"}
-	LocalModes       = []string{"auto", "off"}
-	Engines          = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
-	Formats          = []string{"openai-chat", "openai-responses", "anthropic-messages"}
-	BenchSrcs        = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
+	// GatewayModelCosts are what one gateway model can cost.
+	GatewayModelCosts = []string{"free", "metered", "subscription", "unknown"}
+	LocalModes        = []string{"auto", "off"}
+	Engines           = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
+	Formats           = []string{"openai-chat", "openai-responses", "anthropic-messages"}
+	BenchSrcs         = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
 	// BenchTasks are the task kinds a benchmark source can score.
 	BenchTasks   = []string{"coding_complex", "coding_standard", "coding_review", "architecture", "security", "webdev", "research", "frontier_synthesis"}
 	BenchFormats = []string{"json", "yaml", "csv"}
@@ -736,6 +752,16 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		oneOf(p+".kind", g.Kind, Gateways)
 		oneOf(p+".cost", g.Cost, Costs)
 		oneOf(p+".engine", g.Engine, Engines)
+		for _, m := range sortedKeys(g.Models) {
+			gm, mp := g.Models[m], p+".models."+quoteKey(m)
+			oneOf(mp+".cost", gm.Cost, GatewayModelCosts)
+			if m == "" || len(m) > 200 || plain(m) != m {
+				bad(p+".models", "a model name as the gateway lists it, without control characters")
+			}
+			if len(gm.Is) > 200 || plain(gm.Is) != gm.Is {
+				bad(mp+".is", "a model name, without control characters")
+			}
+		}
 		if len(n) > 40 || plain(n) != n {
 			bad("gateway", "a gateway name is a short label, without control characters")
 		}

@@ -1654,7 +1654,9 @@ func (p *Panel) configChange(step int) tea.Cmd {
 	}
 	at := 0
 	for i, c := range e.Choices {
-		if c == value {
+		// A value may say where it came from after the choice
+		// ("metered (gateway)").
+		if c == value || strings.HasPrefix(value, c+" ") {
 			at = i
 		}
 	}

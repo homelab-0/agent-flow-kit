@@ -34,6 +34,7 @@ afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
 afk rules [add|set|remove|test]    rules routing can't break
 afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
+afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
 afk pools --line | --waybar        every plan on one line, for a status bar
@@ -210,6 +211,19 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 `afk serve start` runs it in the background instead and returns once it is listening; its output goes to `~/.local/state/afk/serve.log`.
 
 `afk serve status` exits 0 and prints the address when one is running, 1 when none is (`--json`: `afk-serve-status/1`). `afk serve stop` asks it to finish.
+
+## `afk gateway`
+
+```
+afk gateway models [--json]             each model the gateway in use lists
+afk gateway set <model> is <name>       the model behind the gateway's name
+afk gateway set <model> cost <cost>     free, metered, subscription or unknown
+afk gateway unset <model> is|cost       back to what the gateway reports
+```
+
+`afk gateway models` asks the gateway in use (and only it) for its models and prints, for each one it doesn't know from the catalog, what model it is and who said so (you, the gateway), what it costs, whether the catalog scores it, and whether routing can pick it or why not. `--json` prints the same as `{"gateway", "online", "note", "models": [...]}`, each model with `name`, `is`, `is_from`, `suggested`, `cost`, `cost_from`, `scored`, `routable`, `why` and `info` (what the gateway reported: `upstream`, `provider`, `mode`, `in_per_mtok`, `out_per_mtok`, `context`, `tools`, `source`). It exits 1 when the gateway is down. `set` and `unset` write `[gateway.<name>.models."<model>"]` for the gateway in use; one set only by `AFK_GATEWAY_URL` has no table to write to. See [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model).
+
+`afk gateway` alone, or followed by `models`, `set`, `unset` or an option, is the command; a prompt that starts with "gateway" and something else stays a prompt.
 
 ## `afk worktrees` and `afk runs`
 

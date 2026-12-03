@@ -388,9 +388,7 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 		return gw
 	}
 	var body struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []listedModel `json:"data"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body) != nil || body.Data == nil {
 		return gw
@@ -399,6 +397,9 @@ func probeGateway(ctx context.Context, e ProbeEnv) HarnessState {
 	gw.Models = []string{}
 	for _, m := range body.Data {
 		gw.Models = append(gw.Models, m.ID)
+	}
+	if info := describeGateway(ctx, e, client, key, body.Data); len(info) > 0 {
+		gw.ModelInfo = info
 	}
 	return gw
 }

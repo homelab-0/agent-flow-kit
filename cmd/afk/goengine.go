@@ -35,6 +35,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk pools clear [pool...]          forget recorded pool failures
   afk rules [add|set|remove|test]    rules routing can't break
   afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
+  afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
   afk instructions [sync|link|adopt] one set of project instructions for every CLI
   afk skills [status|sync|diff ...]  one copy of every skill, in every CLI
   afk mcp [status|sync|test ...]     one list of MCP servers, in every CLI
@@ -100,6 +101,8 @@ commands (ls, set, rotate, rm, test), and "assist" alone or with "status";
 "assist shorten ..." is always the command. "afk hooks add <event> ..." is always the command, and so
 is "afk pack add" followed by a url, a path or a flag: a mistake in one is
 an error, not a prompt (afk -- pack add ... sends it as a prompt).
+"gateway" alone or followed by models, set, unset or an option is the
+command.
 `
 
 // runGo is afk on the Go engine.

@@ -292,3 +292,34 @@ func TestAPinnedGatewayModelOnASetAsideGateway(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// A gateway model the gateway prices runs when you pin it yourself, and
+// says it is billed per token; a served call naming it, with
+// pay-per-token routes off, is refused with why, never sent to the CLI's
+// own sign-in.
+func TestAPinnedMeteredGatewayModel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			io.WriteString(w, `{"object":"list","data":[{"id":"paid-model"}]}`)
+		case "/model/info":
+			io.WriteString(w, `{"data":[{"model_name":"paid-model","litellm_params":{"model":"deepseek/deepseek-v4.1-flash"},"model_info":{"input_cost_per_token":2.7e-7,"output_cost_per_token":1.1e-6}}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	env := map[string]string{"GWK": "k"}
+	c.Getenv = func(k string) string { return env[k] }
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\n\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\nkind = \"litellm\"\n")
+	ex, err := c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "paid-model"}, "hi")
+	if err != nil || !ex.Choice.IsGateway() || ex.Choice.CostClass != "api-metered" {
+		t.Fatalf("pinned by hand: %+v %v", ex, err)
+	}
+	_, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "paid-model", NotYourPin: true}, "hi")
+	if err == nil || !strings.Contains(err.Error(), "billed per token") || !strings.Contains(err.Error(), "route.allow_metered") {
+		t.Errorf("served: %v", err)
+	}
+}

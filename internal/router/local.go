@@ -444,25 +444,18 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 }
 
 // gatewayCandidates are the models the gateway lists that no catalog
-// candidate covers, so a model the gateway serves can be pinned (--model,
-// /model, a served call naming it). AFK can't tell what such a model is
-// (a chat model, speech, images) or what it costs upstream, so routing
-// never picks one: they are pin-only, left out of every list of choices,
-// and their cost is shown as unknown, never as free: a gateway alias may
-// be a self-hosted model, a pay-per-token API or a plan login.
-// An embedding model is left out altogether.
+// candidate covers. One AFK knows (the gateway reported, or you set, what
+// model it is and what it costs) is routable: it takes the catalog's
+// scores for that model, or ranks as unrated below every scored route.
+// Any other one can only be pinned (--model, /model, a served call
+// naming it): AFK can't tell what it is (a chat model, speech, images) or
+// what it costs upstream, so routing never picks it, and its cost is
+// shown as unknown, never as free. An embedding model is left out
+// altogether.
 func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
-	gw := probe.gateway()
-	if !gw.Online || len(gw.Models) == 0 {
-		return nil
-	}
-	covered := map[string]bool{}
 	known := map[string]map[string]Benchmark{}
 	if r.Catalog != nil {
 		for _, c := range r.Catalog.Candidates {
-			if c.RequiresGateway {
-				covered[c.Model] = true
-			}
 			if c.RequiresGateway || c.ModelFamily == "local-cluster" {
 				for _, n := range []string{c.Model, c.CanonicalModel} {
 					if k := modelKey(n); k != "" {
@@ -474,24 +467,22 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 			}
 		}
 	}
-	notFree := false
 	var out []Candidate
-	for _, m := range gw.Models {
-		if covered[m] || !okModelName(m) || strings.Contains(strings.ToLower(m), "embed") {
+	for _, g := range r.gatewayModels(probe) {
+		if g.Routable {
+			out = append(out, g.candidate())
 			continue
 		}
-		bm := known[modelKey(m)]
-		if bm == nil {
-			bm = map[string]Benchmark{}
+		c := g.candidate()
+		c.pinOnly, c.unrated = true, false
+		c.Benchmarks = known[modelKey(g.Name)]
+		if c.Benchmarks == nil {
+			c.Benchmarks = map[string]Benchmark{}
 			for _, tc := range taskClasses {
-				bm[tc] = Benchmark{Score: f64(localEstimate), Name: "Gateway model estimate"}
+				c.Benchmarks[tc] = Benchmark{Score: f64(localEstimate), Name: "Gateway model estimate"}
 			}
 		}
-		out = append(out, Candidate{
-			ID: "gateway-" + m, Harness: "claude", LaunchClass: "claude-gateway", EntitlementPool: "litellm-local",
-			CostClass: CostUnknown, IsFree: &notFree, Tier: "gateway", Model: m, CanonicalModel: "gateway/" + m,
-			ModelFamily: "gateway", SupportedEfforts: []string{}, Benchmarks: bm, RequiresGateway: true, pinOnly: true,
-		})
+		out = append(out, c)
 	}
 	return out
 }

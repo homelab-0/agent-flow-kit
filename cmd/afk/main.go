@@ -88,6 +88,9 @@ func run(argv []string) int {
 	if isAdviseCommand(argv) {
 		return adviseCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isGatewayCommand(argv) {
+		return gatewayCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if len(argv) > 0 {
 		switch argv[0] {
 		case "harness", "harnesses":
@@ -1304,7 +1307,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
 	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "logos",
-	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise"}
+	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
 // a --help after one of their subcommands shows the command's. Others

@@ -13,11 +13,18 @@ import (
 // table at the end of the document. literal is the value as TOML
 // (EncodeValue makes one).
 func SetValue(doc []byte, key, literal string) ([]byte, error) {
+	return setValueAt(doc, strings.Split(key, "."), literal)
+}
+
+// setValueAt is SetValue for a key given as its components, so a
+// component may hold a dot ("deepseek-v4.1-flash"); it is quoted where it
+// is written.
+func setValueAt(doc []byte, want []string, literal string) ([]byte, error) {
+	key := joinKey(want)
 	entries, err := scan(doc)
 	if err != nil {
 		return nil, err
 	}
-	want := strings.Split(key, ".")
 	for _, e := range entries {
 		if e.table || !sameComps(e.comps, want) {
 			continue
@@ -40,10 +47,10 @@ func SetValue(doc []byte, key, literal string) ([]byte, error) {
 		// A top-level key goes before the first table.
 		for _, e := range entries {
 			if e.table {
-				return insertLine(doc, lineStart(doc, e.lineEnd-1), name+" = "+literal), nil
+				return insertLine(doc, lineStart(doc, e.lineEnd-1), quoteKey(name)+" = "+literal), nil
 			}
 		}
-		return insertLine(doc, len(doc), name+" = "+literal), nil
+		return insertLine(doc, len(doc), quoteKey(name)+" = "+literal), nil
 	}
 	// The table's own header: the new key goes after its last key.
 	end, found := -1, false
@@ -56,7 +63,7 @@ func SetValue(doc []byte, key, literal string) ([]byte, error) {
 		}
 	}
 	if found {
-		return insertLine(doc, end, name+" = "+literal), nil
+		return insertLine(doc, end, quoteKey(name)+" = "+literal), nil
 	}
 	// No header, but dotted keys already define the table (route.prefer =
 	// ... at the top, or work.url = ... under [gateway]): a header would
@@ -70,13 +77,13 @@ func SetValue(doc []byte, key, literal string) ([]byte, error) {
 	}
 	if last != nil {
 		rel := want[len(last.scope):]
-		return insertLine(doc, last.lineEnd, strings.Join(rel, ".")+" = "+literal), nil
+		return insertLine(doc, last.lineEnd, joinKey(rel)+" = "+literal), nil
 	}
 	out := doc
 	if len(bytes.TrimSpace(out)) > 0 {
 		out = insertLine(out, len(out), "")
 	}
-	return insertLine(insertLine(out, len(out), "["+strings.Join(table, ".")+"]"), -1, name+" = "+literal), nil
+	return insertLine(insertLine(out, len(out), "["+joinKey(table)+"]"), -1, quoteKey(name)+" = "+literal), nil
 }
 
 // insertLine puts one line at offset at (-1: the end), starting it on a
@@ -195,11 +202,16 @@ func quote(s string) string {
 // work.url = ...), or both. removed is false when the document has no
 // such table.
 func RemoveTable(doc []byte, table string) (out []byte, removed bool, err error) {
+	return removeTableAt(doc, strings.Split(table, "."))
+}
+
+// removeTableAt is RemoveTable for a table given as its components.
+func removeTableAt(doc []byte, want []string) (out []byte, removed bool, err error) {
+	table := joinKey(want)
 	entries, err := scan(doc)
 	if err != nil {
 		return nil, false, err
 	}
-	want := strings.Split(table, ".")
 	within := func(comps []string) bool { return sameComps(comps, want) || hasPrefixComps(comps, want) }
 	type span struct{ from, to int }
 	var cut []span
@@ -255,4 +267,46 @@ func RemoveTable(doc []byte, table string) (out []byte, removed bool, err error)
 		res = bytes.ReplaceAll(res, []byte("\n\n\n"), []byte("\n\n"))
 	}
 	return res, true, nil
+}
+
+// quoteKey is one key component as TOML writes it: bare when it can be,
+// quoted otherwise ("deepseek-v4.1-flash").
+func quoteKey(k string) string {
+	if k == "" {
+		return `""`
+	}
+	for _, r := range k {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return quote(k)
+		}
+	}
+	return k
+}
+
+// joinKey is a dotted key from its components, each quoted as needed.
+func joinKey(comps []string) string {
+	q := make([]string, len(comps))
+	for i, c := range comps {
+		q[i] = quoteKey(c)
+	}
+	return strings.Join(q, ".")
+}
+
+// removeValueAt takes one key's line out of a document; removed is false
+// when it isn't there.
+func removeValueAt(doc []byte, want []string) (out []byte, removed bool, err error) {
+	entries, err := scan(doc)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, e := range entries {
+		if e.table || !sameComps(e.comps, want) {
+			continue
+		}
+		if e.valStart < 0 || e.inline {
+			return nil, false, fmt.Errorf("%s: can't find its line to remove; use afk config edit", joinKey(want))
+		}
+		return splice(doc, lineStart(doc, e.valStart), e.lineEnd, ""), true, nil
+	}
+	return doc, false, nil
 }
