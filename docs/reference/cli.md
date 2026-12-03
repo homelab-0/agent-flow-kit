@@ -233,7 +233,7 @@ afk state                               the state folder, and any older folder t
 afk state move                          move that state into the state folder
 ```
 
-AFK keeps run records, background runs, sign-in answers and the like in one [state folder](configuration.md#environment-variables). It moves an older AFK's folders there on its own, except while `AFK_STATE_DIR` is set: the folder it names starts empty, so pointing it at a scratch folder for a test never takes your state with it. `afk state move` moves your state into that folder when you mean to keep it there. A file written in the last two minutes waits (an older afk may still be using it), and the command exits 1 and says to run it again; a file the state folder already has is kept beside it as `<name>.old`.
+AFK keeps run records, background runs, sign-in answers and the like in one [state folder](configuration.md#environment-variables). It moves an older AFK's folders there on its own, except while `AFK_STATE_DIR` is set: the folder it names starts empty, so pointing it at a scratch folder for a test never takes your state with it. `afk state move` moves your state into that folder when you mean to keep it there. A file written in the last two minutes waits (an older afk may still be using it), and the command exits 1 and says to run it again; a file the state folder already has is kept beside it as `<name>.old`. Worktrees and the install receipt never move, so they don't count as state still waiting. `AFK_STATE_DIR` set to the default folder (or a link to it) is no different from leaving it unset. `afk state` alone, or followed only by `move` or `--help`, is the command; a prompt that starts with "state" and goes on stays a prompt.
 
 ## `afk worktrees` and `afk runs`
 

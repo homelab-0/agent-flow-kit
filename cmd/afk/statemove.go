@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,11 +20,17 @@ import (
 // folder it names is used, AFK says where your state still is and how to
 // move it in (afk state move).
 func migrateState(home string, getenv func(string) string, stderr io.Writer) {
-	if statedir.Custom(getenv) {
+	if statedir.Custom(home, getenv) {
+		// Said once per state folder: a mark in it remembers.
 		dst := statedir.Dir(home, getenv)
-		if _, err := os.Stat(dst); os.IsNotExist(err) {
-			if w := statedir.Waiting(home, getenv); len(w) > 0 {
-				fmt.Fprintf(stderr, "afk: AFK_STATE_DIR is %s, a new state folder; your state stays in %s (afk state move brings it here)\n", dst, strings.Join(w, ", "))
+		mark := filepath.Join(dst, hintMark)
+		if _, err := os.Stat(mark); err == nil {
+			return
+		}
+		if w := statedir.Waiting(home, getenv); len(w) > 0 {
+			fmt.Fprintf(stderr, "afk: AFK_STATE_DIR is %s; your state stays in %s (afk state shows it, afk state move brings it here)\n", dst, strings.Join(w, ", "))
+			if os.MkdirAll(dst, 0o700) == nil {
+				_ = os.WriteFile(mark, nil, 0o600)
 			}
 		}
 		return
@@ -67,18 +74,23 @@ empty, so a scratch one never takes your state with it. afk state move
 moves it in when you mean to.
 `
 
-// isStateCommand is "afk state" alone or with one of its commands.
+// hintMark marks a state folder whose waiting state AFK has told you of.
+const hintMark = ".state-hint-shown"
+
+// isStateCommand is "afk state" alone or with one of its commands and
+// nothing after it. A prompt that starts with "state" and goes on stays
+// a prompt.
 func isStateCommand(argv []string) bool {
 	if len(argv) == 0 || argv[0] != "state" {
 		return false
 	}
-	return len(argv) == 1 || strings.HasPrefix(argv[1], "-") || slices.Contains([]string{"move", "where", "help"}, argv[1])
+	return len(argv) == 1 || (len(argv) == 2 && slices.Contains([]string{"move", "help", "-h", "--help"}, argv[1]))
 }
 
 func stateCmd(home string, getenv func(string) string, argv []string, stdout, stderr io.Writer) int {
 	dst := statedir.Dir(home, getenv)
 	switch {
-	case len(argv) == 0 || argv[0] == "where":
+	case len(argv) == 0:
 		fmt.Fprintf(stdout, "state folder: %s\n", dst)
 		if w := statedir.Waiting(home, getenv); len(w) > 0 {
 			fmt.Fprintf(stdout, "still holding state: %s\nafk state move moves it into the state folder.\n", strings.Join(w, ", "))

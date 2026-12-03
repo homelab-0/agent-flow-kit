@@ -361,3 +361,39 @@ func TestRenameNoReplace(t *testing.T) {
 		t.Fatalf("to a free name: %v", err)
 	}
 }
+
+// AFK_STATE_DIR naming the default folder is no custom folder: older
+// folders still move on their own. What never moves (the receipt,
+// worktrees) and the state folder itself never count as waiting.
+func TestDefaultAFKStateDirAndWhatWaits(t *testing.T) {
+	home := t.TempDir()
+	def := filepath.Join(home, ".local", "state", "afk")
+	e := env(map[string]string{"AFK_STATE_DIR": def})
+	if Custom(home, e) {
+		t.Fatal("the default folder counts as custom")
+	}
+	legacy := filepath.Join(home, ".config", "afk", "state", "runs", "l.json")
+	write(t, legacy, "legacy")
+	migrate(home, e, later())
+	if read(t, filepath.Join(def, "runs", "l.json")) != "legacy" {
+		t.Fatal("the legacy folder didn't move")
+	}
+	dst := filepath.Join(t.TempDir(), "scratch")
+	c := env(map[string]string{"AFK_STATE_DIR": dst})
+	write(t, filepath.Join(def, "install"), "receipt")
+	if err := os.RemoveAll(filepath.Join(def, "runs")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(def, "worktrees", "r-1", "f"), "wt")
+	if w := Waiting(home, c); len(w) != 0 {
+		t.Fatalf("waiting %v", w)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(def, link); err == nil {
+		write(t, filepath.Join(def, "runs", "r.json"), "run")
+		l := env(map[string]string{"AFK_STATE_DIR": link})
+		if Custom(home, l) || len(Waiting(home, l)) != 0 {
+			t.Fatalf("a link to the default: custom %v waiting %v", Custom(home, l), Waiting(home, l))
+		}
+	}
+}

@@ -39,6 +39,12 @@ func TestAFKStateDirMovesOnlyOnAfkStateMove(t *testing.T) {
 	if !strings.Contains(errb.String(), "afk state move") {
 		t.Errorf("no hint: %q", errb.String())
 	}
+	// Said once.
+	errb.Reset()
+	migrateState(home, getenv, &errb)
+	if errb.Len() != 0 {
+		t.Errorf("the hint again: %q", errb.String())
+	}
 	var out bytes.Buffer
 	if rc := stateCmd(home, getenv, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), "still holding state") {
 		t.Errorf("afk state: %d %q", rc, out.String())
@@ -54,7 +60,7 @@ func TestAFKStateDirMovesOnlyOnAfkStateMove(t *testing.T) {
 	if rc := stateCmd(home, getenv, []string{"move"}, &out, &errb); rc != 0 || !strings.Contains(out.String(), "Nothing to move") {
 		t.Errorf("second move: %d %q", rc, out.String())
 	}
-	if !isStateCommand([]string{"state"}) || !isStateCommand([]string{"state", "move"}) || isStateCommand([]string{"state", "of", "the", "union"}) {
+	if !isStateCommand([]string{"state"}) || !isStateCommand([]string{"state", "move"}) || isStateCommand([]string{"state", "of", "the", "union"}) || isStateCommand([]string{"state", "move", "the", "button"}) || isStateCommand([]string{"state", "where"}) {
 		t.Error("isStateCommand")
 	}
 }

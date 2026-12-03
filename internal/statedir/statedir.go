@@ -171,29 +171,67 @@ func MoveHere(home string, getenv func(string) string) []Moved {
 	return moveFrom(home, getenv, time.Now(), Old(home, getenv))
 }
 
-// Custom reports whether AFK_STATE_DIR names the state folder.
-func Custom(getenv func(string) string) bool {
+// Custom reports whether AFK_STATE_DIR names a state folder other than
+// the default one (the same folder by another name, or through a link,
+// is the default).
+func Custom(home string, getenv func(string) string) bool {
 	if getenv == nil {
 		return false
 	}
 	d := getenv("AFK_STATE_DIR")
-	return d != "" && filepath.IsAbs(d)
+	if d == "" || !filepath.IsAbs(d) {
+		return false
+	}
+	for _, def := range []string{xdgDir(home, getenv), filepath.Join(home, ".local", "state", "afk")} {
+		if filepath.Clean(d) == filepath.Clean(def) || same(d, def) {
+			return false
+		}
+	}
+	return true
 }
 
-// Waiting are the old folders that still hold something while
-// AFK_STATE_DIR keeps Migrate from moving them: what MoveHere would move.
+// same reports whether a and b are one folder on disk.
+func same(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// Waiting are the old folders that still hold something a move would
+// take: what MoveHere would move. What never moves (worktrees, the
+// install receipt) doesn't count.
 func Waiting(home string, getenv func(string) string) []string {
+	dst := Dir(home, getenv)
 	var out []string
 	for _, o := range Old(home, getenv) {
-		if ents, err := os.ReadDir(o); err == nil && len(ents) > 0 {
-			out = append(out, o)
+		if related(o, dst) {
+			continue
+		}
+		ents, err := os.ReadDir(o)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !stays(e) {
+				out = append(out, o)
+				break
+			}
 		}
 	}
 	return out
 }
 
+// stays is an entry at the top of an old folder that is never moved.
+func stays(e fs.DirEntry) bool {
+	name := e.Name()
+	return name == lockName || name == worktrees || strings.Contains(name, tmpMark) || (name == "install" && !e.IsDir())
+}
+
 func migrate(home string, getenv func(string) string, now time.Time) []Moved {
-	if Custom(getenv) {
+	if Custom(home, getenv) {
 		return nil
 	}
 	return moveFrom(home, getenv, now, Old(home, getenv))
@@ -351,12 +389,9 @@ func merge(src, dst string, top bool, m *Moved) error {
 	var errs []error
 	for _, e := range ents {
 		name := e.Name()
-		if (top && (name == lockName || name == worktrees)) || strings.Contains(name, tmpMark) {
-			continue
-		}
 		// The install script's receipt stays where afk update reads it
 		// (~/.local/state/afk, whatever AFK_STATE_DIR says).
-		if top && name == "install" && !e.IsDir() {
+		if (top && stays(e)) || strings.Contains(name, tmpMark) {
 			continue
 		}
 		if top && records[name] {
