@@ -159,6 +159,7 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Gateway %s: %d models listed.\n\n", redactHost(s.GatewayURL), len(gw.Models))
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "MODEL\tIS\tCOST\tSCORES\tROUTING")
+	unscored := 0
 	for _, m := range models {
 		is := "unknown"
 		if m.Is != "" {
@@ -175,7 +176,9 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 		}
 		scores := "none"
 		if m.Scored {
-			scores = "catalog"
+			scores = m.ScoresFrom
+		} else if m.Routable {
+			unscored++
 		}
 		routing := "can be picked"
 		if m.Cost == router.GatewayCostMetered {
@@ -192,6 +195,22 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "\n1 more is in AFK's catalog or makes embeddings, and isn't listed here.")
 	case covered > 1:
 		fmt.Fprintf(stdout, "\n%d more are in AFK's catalog or make embeddings, and aren't listed here.\n", covered)
+	}
+	if unscored > 0 {
+		// Scores come from the catalog, then from what the leaderboards
+		// list by name, which a sync fills in.
+		hint := "afk bench sync reads the leaderboards again"
+		if r.Catalog == nil || len(r.Catalog.Models) == 0 {
+			hint = "run afk bench sync to score them from the leaderboards"
+		}
+		if !s.BenchSourceOr("artificialanalysis", false) {
+			hint += "; Artificial Analysis lists more models, and needs your own key (Benchmarks tab, Sources view)"
+		}
+		what := fmt.Sprintf("%d models AFK knows have no scores, and rank", unscored)
+		if unscored == 1 {
+			what = "1 model AFK knows has no scores, and ranks"
+		}
+		fmt.Fprintf(stdout, "\n%s below every scored route: %s.\n", what, hint)
 	}
 	fmt.Fprintln(stdout, "\nSet what a model is or costs: afk gateway set <model> is <name> | cost <free|metered|subscription|unknown>")
 	return 0

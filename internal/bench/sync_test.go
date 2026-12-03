@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -437,4 +438,71 @@ func TestDueAndAutoSync(t *testing.T) {
 	_ = os.Chtimes(cat+".sync-attempt", old, old)
 	AutoSync(context.Background(), e, run)
 	want(t, "unwritable marker", calls, 4)
+}
+
+// Every model a board lists is scored by its board name too, measured
+// only, so a gateway model AFK knows the identity of can take its scores;
+// while the board is down the scores are carried like a candidate's.
+func TestSyncScoresEveryListedModelByName(t *testing.T) {
+	board := func(rows ...string) []byte {
+		var b strings.Builder
+		b.WriteString(`{"rows":[`)
+		for i, n := range rows {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(`{"row":{"model_name":"` + n + `","rank":` + strconv.Itoa(i+1) + `,"score":1400,"category":"overall"}}`)
+		}
+		b.WriteString(`]}`)
+		return []byte(b.String())
+	}
+	out := filepath.Join(t.TempDir(), "benchmarks.json")
+	feeds := mapFeeds{FeedAgent: board("Some-Model-X (high)", "DeepSeek-V4.1-Flash"), FeedText: board("deepseek-v4.1-flash")}
+	if _, rc := sync(t, out, feeds, t0, 0); rc != ExitSynced {
+		t.Fatalf("rc %d", rc)
+	}
+	type model struct {
+		Name       string                    `json:"name"`
+		Benchmarks map[string]map[string]any `json:"benchmarks"`
+	}
+	read := func() map[string]model {
+		var doc struct {
+			Models []model `json:"models"`
+		}
+		b, _ := os.ReadFile(out)
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]model{}
+		for _, x := range doc.Models {
+			m[x.Name] = x
+		}
+		return m
+	}
+	ms := read()
+	ds, ok := ms["DeepSeek-V4.1-Flash"]
+	if !ok || ds.Benchmarks["coding_complex"]["live"] != true || ds.Benchmarks["coding_complex"]["basis"] != "measured" || ds.Benchmarks["research"] == nil {
+		t.Fatalf("deepseek: %+v", ds)
+	}
+	if _, ok := ds.Benchmarks["webdev"]; ok {
+		t.Error("a board that doesn't list it gave it a score")
+	}
+	for _, m := range ms {
+		for k, e := range m.Benchmarks {
+			if e["basis"] != "measured" {
+				t.Errorf("%s %s is not measured: %v", m.Name, k, e)
+			}
+		}
+	}
+	if _, ok := ms["Some-Model-X"]; !ok {
+		t.Errorf("the effort suffix stays on the name: %v", ms)
+	}
+	// The agent board is down: its scores are carried, though the board
+	// still up spells the name another way.
+	if _, rc := sync(t, out, mapFeeds{FeedText: board("deepseek-v4.1-flash")}, t0.Add(time.Hour), 0); rc != ExitSynced {
+		t.Fatalf("rc %d", rc)
+	}
+	if ds := read()["DeepSeek-V4.1-Flash"]; ds.Benchmarks["coding_complex"]["live"] != true || ds.Benchmarks["research"] == nil {
+		t.Errorf("not carried: %+v", ds)
+	}
 }

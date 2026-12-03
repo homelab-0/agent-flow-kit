@@ -3,6 +3,8 @@ package bench
 import (
 	"encoding/json"
 	"math"
+	"sort"
+	"strings"
 )
 
 // syncer builds one refreshed catalog.
@@ -43,6 +45,8 @@ func (s *syncer) catalog(base map[string]any, feeds Feeds) map[string]any {
 		}
 	}
 	doc["candidates"] = out
+	models := s.models()
+	doc["models"] = models
 	if unmatched == nil {
 		unmatched = []any{}
 	}
@@ -58,6 +62,9 @@ func (s *syncer) catalog(base map[string]any, feeds Feeds) map[string]any {
 		"live_scores":         countScores(out, func(e map[string]any) bool { return e["live"] == true }),
 		"estimated_scores":    countScores(out, func(e map[string]any) bool { return e["live"] != true }),
 		"capped_scores":       countScores(out, func(e map[string]any) bool { return e["basis"] == "capped" }),
+		// Models scored by their board name alone, for gateway models
+		// AFK knows by identity.
+		"scored_models": len(models),
 		// A general candidate a reachable agent board does not list by
 		// that name: either it is not ranked or its arena_match is wrong.
 		"unmatched": unmatched,
@@ -70,6 +77,69 @@ func (s *syncer) catalog(base map[string]any, feeds Feeds) map[string]any {
 		doc["sync_receipt"].(map[string]any)["sources"] = src
 	}
 	return doc
+}
+
+// modelIDPrefix marks a model scored by its board name in prev.
+const modelIDPrefix = "board:"
+
+// models scores every model a board lists by its name there, the same way
+// a catalog candidate is scored, so a gateway model AFK knows the
+// identity of can take measured scores although the catalog has no
+// candidate for it. Only measurements go in, never an estimate: a model
+// no board lists is left out. A model an earlier sync scored is kept
+// while its scores are inside the carry window.
+func (s *syncer) models() []any {
+	names := map[string]string{}
+	// The spelling an earlier sync stored comes first, so its carried
+	// scores still match while the board that spelled it is down.
+	var prevNames []string
+	for id, pm := range s.prev {
+		if strings.HasPrefix(id, modelIDPrefix) {
+			prevNames = append(prevNames, str(pm["arena_match"]))
+		}
+	}
+	sort.Strings(prevNames)
+	add := func(n string) {
+		n = strings.TrimSpace(effortSuffix.ReplaceAllString(n, ""))
+		if k := Norm(n); k != "" {
+			if _, ok := names[k]; !ok {
+				names[k] = n
+			}
+		}
+	}
+	for _, n := range prevNames {
+		add(n)
+	}
+	for _, rows := range [][]Row{s.ag, s.wd, s.tx} {
+		for _, r := range rows {
+			add(r.Name)
+		}
+	}
+	for _, sb := range s.sources {
+		for _, r := range sb.rows {
+			add(r.Name)
+		}
+	}
+	keys := make([]string, 0, len(names))
+	for k := range names {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := []any{}
+	for _, k := range keys {
+		nc := s.candidate(map[string]any{"id": modelIDPrefix + k, "arena_match": names[k], "benchmarks": map[string]any{}})
+		bm, _ := nc["benchmarks"].(map[string]any)
+		for kind, e := range bm {
+			if em, ok := e.(map[string]any); !ok || em["live"] != true || str(em["basis"]) != "measured" {
+				delete(bm, kind)
+			}
+		}
+		if len(bm) == 0 {
+			continue
+		}
+		out = append(out, map[string]any{"id": modelIDPrefix + k, "name": names[k], "arena_match": names[k], "benchmarks": bm})
+	}
+	return out
 }
 
 // candidate rescores one candidate.

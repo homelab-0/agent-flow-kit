@@ -369,7 +369,9 @@ var (
 // case, without an effort suffix, a date or a preview/latest tag, split
 // into words and sorted. Every word must match, so "Grok 4.5" still never
 // matches "Grok 4.7" and "GPT 5.2" never matches "GPT 5.2 Codex".
-func LooseNorm(s string) string {
+func LooseNorm(s string) string { return memo(&looseMemo, s, looseNorm) }
+
+func looseNorm(s string) string {
 	s = strings.ToLower(s)
 	s = effortSuffix.ReplaceAllString(s, "")
 	words := looseSplit.Split(s, -1)

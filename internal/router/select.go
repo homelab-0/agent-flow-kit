@@ -690,6 +690,10 @@ func (r *Router) Select(in Input) Route {
 		switch {
 		case hasBM && bm.Score != nil:
 			baseScore, scoreText = *bm.Score, bm.ScoreText()
+		case c.measuredOnly:
+			// Scored by the leaderboards alone: a kind of task none of
+			// them scored is unrated, not another kind's score.
+			baseScore = UnratedScore
 		case c.Benchmarks["coding_complex"].Score != nil:
 			cc := c.Benchmarks["coding_complex"]
 			baseScore, scoreText, bparts = *cc.Score, cc.ScoreText(), cc.Parts
@@ -865,7 +869,7 @@ func (r *Router) Select(in Input) Route {
 		if basis == "" {
 			basis = "estimate"
 		}
-		if c.unrated {
+		if c.unrated || (c.measuredOnly && bm.Score == nil) {
 			// Reported by the CLI, not in the catalog: there is no score
 			// for it, and the default it ranks at is not shown as one.
 			basis, bname, scoreText = BasisUnrated, "no benchmark", "none"
