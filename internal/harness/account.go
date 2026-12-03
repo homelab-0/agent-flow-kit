@@ -67,6 +67,9 @@ type Window struct {
 	// on top of the plan's own windows, and never stands for the whole
 	// plan. "" for a window over the plan (or a Scope group).
 	Model string `json:"model,omitempty"`
+	// Observed is when a kept limit was read (unix seconds), where it is
+	// kept apart from the report it came in; 0 means as of the report.
+	Observed int64 `json:"observed,omitempty"`
 }
 
 // Extra is usage a plan allows beyond its windows.

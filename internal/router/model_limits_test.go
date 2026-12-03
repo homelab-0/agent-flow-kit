@@ -177,3 +177,87 @@ func TestCodexModelLimitsOutliveANewerRun(t *testing.T) {
 		t.Fatalf("merged %+v", run.ModelLimits)
 	}
 }
+
+// A model limit a run gave no reset time for lasts as long as any run
+// reading does (UsageMaxAge), not for good.
+func TestAModelLimitWithoutAResetExpires(t *testing.T) {
+	home := t.TempDir()
+	now := time.Unix(1795000000, 0)
+	path := filepath.Join(home, "plan-usage.json")
+	ev := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.2},"seven_day_opus":{"utilization":0.95}}}}`
+	u, _ := ParseClaudeUsage([]byte(ev), now)
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := readPlanUsage(path, "anthropic-max", now.Add(time.Hour)); len(q.ModelLimits) != 1 {
+		t.Fatalf("an hour on: %+v", q.ModelLimits)
+	}
+	if q, _ := readPlanUsage(path, "anthropic-max", now.Add(UsageMaxAge+time.Minute)); len(q.ModelLimits) != 0 {
+		t.Fatalf("past UsageMaxAge the limit still holds: %+v", q.ModelLimits)
+	}
+}
+
+// Of the vendor's and a run's reading of the same limit, the later one
+// holds, whichever gave the plan's figure: a Fable refusal after the
+// vendor said 50% keeps Fable off.
+func TestTheLaterReadingOfALimitHolds(t *testing.T) {
+	home := t.TempDir()
+	now := time.Unix(1795000000, 0)
+	reset := now.Unix() + 30*3600
+	path := filepath.Join(home, "plan-usage.json")
+	// The plan's figure from a run two hours ago.
+	if err := RecordPlanUsage(path, "anthropic-max", PlanUsage{UsedPct: 40, Window: "weekly", ResetsAt: reset, Observed: now.Unix() - 7200, Source: "claude_rate_limit_event"}); err != nil {
+		t.Fatal(err)
+	}
+	// A Fable refusal a minute ago (no figure for the plan).
+	ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day_fable","resetsAt":%d,"unifiedWindows":{}}}`, reset)
+	u, _ := ParseClaudeUsage([]byte(ev), now.Add(-time.Minute))
+	if err := RecordPlanUsage(path, "anthropic-max", u); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"AFK_PLAN_USAGE_FILE": path, "AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "sig.json"), "AFK_LOCAL_ENGINES": "off"}
+	// The vendor, asked an hour ago: Fable at 50%.
+	acct := func(_ context.Context, h string) (harness.Account, bool) {
+		if h != "claude" {
+			return harness.Account{}, false
+		}
+		return harness.Account{UsageSource: harness.SourceVendor, At: now.Unix() - 3600,
+			Windows:      []harness.Window{{Minutes: 10080, UsedPct: 45, ResetsAt: reset}},
+			ModelWindows: []harness.Window{{Minutes: 10080, UsedPct: 50, ResetsAt: reset, Model: "Fable"}}}, true
+	}
+	p := ProbePools(t.Context(), DefaultCatalog(), ProbeEnv{Home: home, Now: now, Getenv: func(k string) string { return env[k] },
+		Installed: func(h string) bool { return h == "claude" }, Account: acct})
+	pool := p.Pools["anthropic-max"]
+	if used, ok := pool.ModelLimitFor("Fable"); !ok || used != 100 {
+		t.Fatalf("Fable %v %v, want the later refusal's 100; limits %+v", used, ok, pool.ModelLimits)
+	}
+	if pool.UsedPct == nil || *pool.UsedPct != 45 {
+		t.Errorf("plan figure %v, want the vendor's newer 45", pool.UsedPct)
+	}
+}
+
+// Codex's limits on some models alone reach the pool when a newer run's
+// session file gives the plan's figure.
+func TestCodexModelLimitsReachThePoolPastANewerRun(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now()
+	put(t, home, ".codex/sessions/rollout-2026-12-03T01.jsonl", rollout(now.Unix(), 20, now.UTC().Format(time.RFC3339)), 0)
+	acct := func(_ context.Context, h string) (harness.Account, bool) {
+		if h != "codex" {
+			return harness.Account{}, false
+		}
+		return harness.Account{Plan: "pro", At: now.Unix() - 3600,
+			Windows:      []harness.Window{{Minutes: 300, UsedPct: 10, ResetsAt: now.Unix() + 3000}},
+			ModelWindows: []harness.Window{{Minutes: 10080, UsedPct: 60, ResetsAt: now.Unix() + 86400, Model: "GPT-Spark"}}}, true
+	}
+	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "sig.json"), "AFK_LOCAL_ENGINES": "off"}
+	p := ProbePools(t.Context(), DefaultCatalog(), ProbeEnv{Home: home, Now: now, Getenv: func(k string) string { return env[k] },
+		Installed: func(h string) bool { return h == "codex" }, Account: acct})
+	pool := p.Pools["openai-plus"]
+	if pool.QuotaSource == "codex_app_server" {
+		t.Fatalf("the run's newer reading should give the figure; source %q", pool.QuotaSource)
+	}
+	if used, ok := pool.ModelLimitFor("GPT-Spark"); !ok || used != 60 {
+		t.Fatalf("model limits %+v (source %s)", pool.ModelLimits, pool.QuotaSource)
+	}
+}

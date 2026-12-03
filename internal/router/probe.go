@@ -187,11 +187,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {
 			claudeQ = vq
 		}
-		if vq.FetchedEpochRaw >= runQ.FetchedEpochRaw {
-			claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
-		} else {
-			claudeQ.ModelLimits = mergeModelLimits(runQ.ModelLimits, vq.ModelLimits)
-		}
+		claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
 	}
 	grokQ, _ := vendorQuota(harnesses["grok"], e.Now.Unix())
 	// Antigravity's own /usage figures. Its plan is split into groups of
@@ -817,14 +813,20 @@ func isDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// mergeModelLimits is newer with each limit of older it doesn't name (by
-// model and window).
-func mergeModelLimits(newer, older []ModelLimit) []ModelLimit {
-	out := append([]ModelLimit(nil), newer...)
-	for _, o := range older {
+// mergeModelLimits is every limit of a and b, one per model and window:
+// of two readings of the same limit, the one read later (the first on a
+// tie).
+func mergeModelLimits(a, b []ModelLimit) []ModelLimit {
+	out := append([]ModelLimit(nil), a...)
+	for _, o := range b {
 		dup := false
-		for _, n := range newer {
-			dup = dup || (harness.ModelKey(n.Model) == harness.ModelKey(o.Model) && n.Window == o.Window)
+		for i, n := range out {
+			if harness.ModelKey(n.Model) == harness.ModelKey(o.Model) && n.Window == o.Window {
+				dup = true
+				if o.observed > n.observed {
+					out[i] = o
+				}
+			}
 		}
 		if !dup {
 			out = append(out, o)

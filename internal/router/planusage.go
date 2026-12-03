@@ -116,7 +116,7 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 			continue
 		}
 		if model, minutes, ok := harness.ClaudeLimitModel(name); ok {
-			mw := harness.Window{Minutes: minutes, UsedPct: math.Round(pct), Model: model}
+			mw := harness.Window{Minutes: minutes, UsedPct: math.Round(pct), Model: model, Observed: now.Unix()}
 			if w.ResetsAt != nil {
 				mw.ResetsAt = int64(*w.ResetsAt)
 			}
@@ -147,7 +147,7 @@ func ParseClaudeUsage(stdout []byte, now time.Time) (PlanUsage, bool) {
 	if model, minutes, isModel := harness.ClaudeLimitModel(last.Info.RateLimitType); isModel && last.Info.Status == "rejected" && !rejectionOver(last, now) {
 		// Refused for one model's own limit: that limit is full, the
 		// plan's figure stands.
-		mw := harness.Window{Minutes: minutes, UsedPct: 100, Model: model}
+		mw := harness.Window{Minutes: minutes, UsedPct: 100, Model: model, Observed: now.Unix()}
 		if last.Info.ResetsAt != nil {
 			mw.ResetsAt = int64(*last.Info.ResetsAt)
 		}
@@ -248,7 +248,7 @@ func RecordPlanUsage(path, pool string, u PlanUsage) error {
 		}
 		merged := append([]harness.Window(nil), u.ModelWindows...)
 		for _, k := range kept {
-			if k.ResetsAt != 0 && k.ResetsAt <= now {
+			if !modelWindowStands(k, now) {
 				continue
 			}
 			named := false
@@ -291,6 +291,9 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 	}
 	var limits []ModelLimit
 	for _, w := range doc.ModelLimits[pool] {
+		if !modelWindowStands(w, now.Unix()) {
+			continue
+		}
 		if m := modelLimit(w, now.Unix()); m.UsedPct != nil {
 			limits = append(limits, m)
 		}
@@ -346,4 +349,14 @@ func readPlanUsage(path, pool string, now time.Time) (quota, bool) {
 		q.ResetsAtEpoch = &r
 	}
 	return q, true
+}
+
+// modelWindowStands reports whether a kept model limit still says
+// something at now: its window hasn't reset, and one with no reset time
+// is no older than UsageMaxAge.
+func modelWindowStands(w harness.Window, now int64) bool {
+	if w.ResetsAt != 0 {
+		return w.ResetsAt > now
+	}
+	return w.Observed != 0 && now-w.Observed <= int64(UsageMaxAge/time.Second)
 }

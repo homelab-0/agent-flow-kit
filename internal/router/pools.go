@@ -166,6 +166,9 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		q.Window = named
 	}
 	for _, w := range st.ModelWindows {
+		if w.Observed == 0 {
+			w.Observed = st.AskedAt
+		}
 		q.ModelLimits = append(q.ModelLimits, modelLimit(w, now))
 	}
 	if q.OK && st.Plan != "" {
@@ -189,6 +192,9 @@ type ModelLimit struct {
 	// RoutedAround says routing keeps off a model of the plan's CLI
 	// scoped to this limit until it resets (it is 90% or more used).
 	RoutedAround bool `json:"routed_around,omitempty"`
+	// observed is when the limit was read: between two readings of the
+	// same limit, the newer one holds.
+	observed int64
 }
 
 // scopedLimitFull is the share of a model's own limit at which routing
@@ -205,7 +211,7 @@ func WindowKind(minutes int) string { return codexWindow(float64(minutes)) }
 
 // modelLimit turns a CLI's per-model window into a ModelLimit.
 func modelLimit(w harness.Window, now int64) ModelLimit {
-	m := ModelLimit{Model: w.Model, Window: codexWindow(float64(w.Minutes))}
+	m := ModelLimit{Model: w.Model, Window: codexWindow(float64(w.Minutes)), observed: w.Observed}
 	if w.ResetsAt != 0 {
 		r := time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339)
 		m.ResetsAt = &r
