@@ -341,7 +341,7 @@ func TestGatewayModelsTheCatalogDoesntKnow(t *testing.T) {
 	}
 	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, GatewayURL: "http://gw:4000", OnlyHarnesses: []string{"claude"}, KeepModel: keep("dub-text"), Pinned: true}
 	got := r.Select(in)
-	if got.IsFallback() || got.Model != "dub-text" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.BenchmarkBasis != "estimate" {
+	if got.IsFallback() || got.Model != "dub-text" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.BenchmarkBasis != BasisUnrated {
 		t.Fatalf("dub-text pinned: %+v", got)
 	}
 	// AFK can't tell what it costs, so it isn't called free.

@@ -98,6 +98,9 @@ const (
 	FromYou     = "you"
 	FromGateway = "gateway"
 	FromCatalog = "catalog"
+	// FromLeaderboards is a score a leaderboard measured for the model,
+	// by its name there.
+	FromLeaderboards = "leaderboards"
 	// FromGatewaySetting is the gateway's own cost = in config.toml.
 	FromGatewaySetting = "gateway setting"
 )
@@ -116,8 +119,11 @@ type GatewayModel struct {
 	// said so.
 	Cost     string `json:"cost"`
 	CostFrom string `json:"cost_from,omitempty"`
-	// Scored says the catalog has scores for the model it is.
-	Scored bool `json:"scored"`
+	// Scored says AFK has scores for the model it is; ScoresFrom says
+	// where they come from: the catalog's entry for that model, or the
+	// leaderboards, which list it by name.
+	Scored     bool   `json:"scored"`
+	ScoresFrom string `json:"scores_from,omitempty"`
 	// Routable says routing may pick it; Why says what keeps it off when
 	// not.
 	Routable bool   `json:"routable"`
@@ -159,6 +165,16 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 			}
 		}
 	}
+	boards := map[string]ScoredModel{}
+	if r.Catalog != nil {
+		for _, sm := range r.Catalog.Models {
+			if k := modelKey(sm.Name); k != "" && len(sm.Benchmarks) > 0 {
+				if _, dup := boards[k]; !dup {
+					boards[k] = sm
+				}
+			}
+		}
+	}
 	var out []GatewayModel
 	for _, m := range gw.Models {
 		if covered[m] || !okModelName(m) {
@@ -181,8 +197,10 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 			g.Is, g.IsFrom = info.Upstream, FromGateway
 		}
 		if g.Is != "" {
-			if c, ok := byKey[modelKey(g.Is)]; ok {
-				g.scores, g.family, g.Scored = c.Benchmarks, c.ModelFamily, len(c.Benchmarks) > 0
+			if c, ok := byKey[modelKey(g.Is)]; ok && len(c.Benchmarks) > 0 {
+				g.scores, g.family, g.Scored, g.ScoresFrom = c.Benchmarks, c.ModelFamily, true, FromCatalog
+			} else if sm, ok := boards[modelKey(g.Is)]; ok {
+				g.scores, g.Scored, g.ScoresFrom = sm.Benchmarks, true, FromLeaderboards
 			}
 			if g.family == "" {
 				g.family = FamilyOf(g.Is)
@@ -302,7 +320,7 @@ func (g GatewayModel) candidate() Candidate {
 		c.CostClass = CostUnknown
 	}
 	if g.scores != nil {
-		c.Benchmarks = g.scores
+		c.Benchmarks, c.measuredOnly = g.scores, g.ScoresFrom == FromLeaderboards
 	} else {
 		c.Benchmarks, c.unrated = map[string]Benchmark{}, true
 	}

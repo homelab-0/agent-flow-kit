@@ -329,3 +329,38 @@ func TestNoModelInfoIsKeptToo(t *testing.T) {
 		t.Errorf("not asked again after an hour: %d", calls.Load())
 	}
 }
+
+// A gateway model the catalog has no entry for takes what the
+// leaderboards measured for it by name; a kind of task they didn't score
+// is unrated, never another kind's score or a made-up one.
+func TestAGatewayModelTakesLeaderboardScores(t *testing.T) {
+	var calls atomic.Int32
+	srv := liteLLMServer(t, &calls)
+	p := keyedProbe(t, nil, "chatgpt", "claude")
+	gwState := ProbeGateway(context.Background(), gatewayEnv(srv, t.TempDir())).Harnesses[GatewayKey]
+	gwState.Installed = true
+	p.Harnesses[GatewayKey] = gwState
+	pool := p.Pools["litellm-local"]
+	pool.State = "available"
+	p.Pools["litellm-local"] = pool
+	cat := DefaultCatalog()
+	score := 91.0
+	cat.Models = []ScoredModel{{Name: "DeepSeek-V4.1-Flash", Benchmarks: map[string]Benchmark{
+		"coding_complex": {Score: &score, Name: "LMArena Agent #9", Basis: "measured", Live: true, SyncedEpoch: 1_800_000_000},
+	}}}
+	r := &Router{Catalog: cat, Probe: p, Gateway: GatewaySettings{Models: map[string]GatewayModelSetting{"deepseek-v4.1-flash": {Cost: GatewayCostFree}}}}
+	m := byName(r.GatewayModels())["deepseek-v4.1-flash"]
+	if !m.Scored || m.ScoresFrom != FromLeaderboards || !m.Routable {
+		t.Fatalf("%+v", m)
+	}
+	only := func(m, _ string) bool { return m == "deepseek-v4.1-flash" }
+	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, GatewayURL: srv.URL, OnlyHarnesses: []string{"claude"}, KeepModel: only, Now: time.Unix(1_800_000_000, 0), CarrySec: 86400}
+	got := r.Select(in)
+	if got.IsFallback() || got.Model != "deepseek-v4.1-flash" || got.TaskClass == "coding_complex" || got.BenchmarkBasis != BasisUnrated {
+		t.Errorf("a task kind the boards didn't score: %+v", got)
+	}
+	in.Stage, in.Risk = "build", "high"
+	if got := r.Select(in); got.IsFallback() || got.BenchmarkBasis != "measured" || got.BenchmarkScore != 91 {
+		t.Errorf("a task kind the boards scored: %+v", got)
+	}
+}

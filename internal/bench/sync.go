@@ -482,7 +482,8 @@ func isArray(v any) bool { _, ok := v.([]any); return ok }
 func prevByID(prev map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	cands, _ := prev["candidates"].([]any)
-	for _, c := range cands {
+	models, _ := prev["models"].([]any)
+	for _, c := range append(cands, models...) {
 		if m, ok := c.(map[string]any); ok {
 			if id, ok := m["id"].(string); ok {
 				if _, seen := out[id]; !seen {

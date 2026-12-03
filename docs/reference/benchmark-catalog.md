@@ -129,6 +129,19 @@ For offline use and tests, `AFK_BENCHMARK_FEED_DIR` reads each feed from a file 
 | `arena_match`, `models_dev_provider`, `models_dev_id` | the names the sync looks the model up by |
 | `benchmarks` | per task class: `score`, `benchmark` (its name) and, when synced, `basis`, `synced_at`, `synced_epoch`, `live`, and for a measured score `feed`, `rank`, `value` and `match` |
 
+### Models scored by name
+
+A synced catalog also has `models`: every model a reachable leaderboard lists (LMArena's boards and each source that is on), by its name there, scored the same way a candidate is. It holds measured scores only, never an estimate, and a model no board lists isn't in it. While a board is down, a model's scores from it are carried for the same 14 days as a candidate's. `sync_receipt.scored_models` counts them.
+
+```json
+"models": [
+  { "id": "board:deepseek v4.1 flash", "name": "deepseek-v4.1-flash", "arena_match": "deepseek-v4.1-flash",
+    "benchmarks": { "coding_complex": { "score": 90.8, "benchmark": "LMArena Agent #9 (2026-12-01)", "basis": "measured", "live": true } } }
+]
+```
+
+AFK uses them for [gateway models](../guides/gateways.md#what-afk-knows-about-each-gateway-model) whose identity it knows but the catalog has no candidate for. The name is compared whole (lower case, punctuation and the provider prefix left out), so `deepseek/deepseek-v4.1-flash` matches `DeepSeek-V4.1-Flash` and never `deepseek-v4.1`.
+
 ### Task classes
 
 `coding_standard`, `coding_complex`, `coding_review`, `architecture`, `webdev`, `research`, `security`, `frontier_synthesis`. A model without a score for a class falls back to its `coding_complex` score, then to 75.

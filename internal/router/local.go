@@ -446,11 +446,13 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 // gatewayCandidates are the models the gateway lists that no catalog
 // candidate covers. One AFK knows (the gateway reported, or you set, what
 // model it is and what it costs) is routable: it takes the catalog's
-// scores for that model, or ranks as unrated below every scored route.
+// scores for that model, else what the leaderboards measured for it by
+// name, else ranks as unrated below every scored route.
 // Any other one can only be pinned (--model, /model, a served call
 // naming it): AFK can't tell what it is (a chat model, speech, images) or
 // what it costs upstream, so routing never picks it, and its cost is
-// shown as unknown, never as free. An embedding model is left out
+// shown as unknown, never as free; it shows the scores AFK has for it,
+// or none (unrated), never a made-up one. An embedding model is left out
 // altogether.
 func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 	known := map[string]map[string]Benchmark{}
@@ -473,14 +475,12 @@ func (r *Router) gatewayCandidates(probe *Probe) []Candidate {
 			out = append(out, g.candidate())
 			continue
 		}
+		// Pin-only: shown with the scores AFK has for what it is, else
+		// unrated, never a made-up score.
 		c := g.candidate()
-		c.pinOnly, c.unrated = true, false
-		c.Benchmarks = known[modelKey(g.Name)]
-		if c.Benchmarks == nil {
-			c.Benchmarks = map[string]Benchmark{}
-			for _, tc := range taskClasses {
-				c.Benchmarks[tc] = Benchmark{Score: f64(localEstimate), Name: "Gateway model estimate"}
-			}
+		c.pinOnly = true
+		if bm := known[modelKey(g.Name)]; c.unrated && bm != nil {
+			c.Benchmarks, c.unrated = bm, false
 		}
 		out = append(out, c)
 	}
@@ -511,7 +511,8 @@ func (p *Probe) localEngineAt(u string) (LocalEngine, bool) {
 var taskClasses = []string{"frontier_synthesis", "architecture", "coding_complex", "coding_standard", "coding_review", "research", "security", "webdev"}
 
 // AllCandidates is every model the router can choose from with this
-// probe: the catalog, the models CLIs reported, and the local engines'.
+// probe: the catalog, the models CLIs reported, the local engines', and
+// the gateway models AFK knows well enough to route to.
 // A catalog model a CLI didn't list for this account is left out, as
 // routing leaves it out, so no view offers a model the plan lacks.
 func (r *Router) AllCandidates(allowMetered bool) []Candidate {
@@ -519,7 +520,14 @@ func (r *Router) AllCandidates(allowMetered bool) []Candidate {
 	if probe == nil {
 		probe = &Probe{}
 	}
-	return withReported(append(r.candidates(allowMetered), r.localCandidates(probe)...), probe)
+	out := withReported(append(r.candidates(allowMetered), r.localCandidates(probe)...), probe)
+	// The gateway models routing may pick on its own, as it would.
+	for _, c := range r.gatewayCandidates(probe) {
+		if !c.pinOnly && (allowMetered || c.CostClass != MeteredPool) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // EngineURL is the local engine a local candidate runs on.

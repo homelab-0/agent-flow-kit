@@ -88,6 +88,9 @@ type Candidate struct {
 	// unrated marks a model its CLI reported that the catalog has no
 	// benchmark for.
 	unrated bool
+	// measuredOnly is a gateway model scored by the leaderboards alone:
+	// a kind of task they didn't score is unrated.
+	measuredOnly bool
 	// pinOnly is a gateway model the catalog doesn't know: run only when
 	// named (--model, /model, a served call), never picked by routing,
 	// since AFK can't tell what it is or what it costs upstream.
@@ -109,8 +112,18 @@ type Catalog struct {
 	// SyncReceipt is what the last benchmark sync said about each feed
 	// ("live_synced", "offline", ...), when one has run.
 	SyncReceipt map[string]any `json:"sync_receipt,omitempty"`
+	// Models are the models the leaderboards list, scored by their name
+	// there (measured scores only). A gateway model AFK knows the
+	// identity of takes its scores from here when no candidate has them.
+	Models []ScoredModel `json:"models,omitempty"`
 	// Path is where it was read from ("" for the built-in catalog).
 	Path string `json:"-"`
+}
+
+// ScoredModel is a model a leaderboard lists, by its name there.
+type ScoredModel struct {
+	Name       string               `json:"name"`
+	Benchmarks map[string]Benchmark `json:"benchmarks"`
 }
 
 // ParseCatalog reads a catalog document.
