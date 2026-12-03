@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -68,6 +69,10 @@ func newPanelSource(c *core.Core, repo string) panelSource {
 var planPool = map[string]string{
 	"claude": "anthropic-max", "codex": "openai-plus", "grok": "xai-grok", "agy": "antigravity-pool", "opencode": "opencode-free",
 }
+
+// mainPlans are the CLIs whose plans AFK routes on and tracks as pools;
+// they come first on the Usage tab. Every other installed CLI follows.
+var mainPlans = []string{"claude", "codex", "grok", "agy"}
 
 var planName = map[string]string{
 	"anthropic-max": "Claude plan", "openai-plus": "ChatGPT plan", "xai-grok": "Grok plan", "antigravity-pool": "Google plan",
@@ -141,8 +146,12 @@ func signInText(h harness.Info) string {
 		return "login on disk"
 	case h.Auth == harness.AuthSignedOut && h.AuthExpired:
 		return "login expired"
-	case h.Auth == harness.AuthSignedOut:
+	case h.Auth == harness.AuthSignedOut && (h.AuthChecked == harness.AuthByStatus || router.LoginFileIsSignIn(h.Name)):
 		return "signed out"
+	case h.Auth == harness.AuthSignedOut:
+		// No login file where AFK looks; the CLI may keep it elsewhere
+		// (a keyring, an API key), so this isn't its word that it is out.
+		return "no login on disk"
 	}
 	return "unknown"
 }
@@ -665,10 +674,11 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		}
 	}
 	found := map[string]harness.Info{}
-	for _, h := range s.discover(ctx).Harnesses {
+	disc := s.discover(ctx).Harnesses
+	for _, h := range disc {
 		found[h.Name] = h
 	}
-	for _, h := range []string{"claude", "codex", "grok", "agy"} {
+	for _, h := range mainPlans {
 		if !r.Probe.Harnesses[h].Installed {
 			continue
 		}
@@ -754,10 +764,17 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 				row.Resets, row.ResetsWindow = t, p.Window
 			}
 		}
+		row.Limits = modelLimitRows(p.ModelLimits)
+		row.Limits = append(row.Limits, groupLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
 		row.Pace, row.Leans = paceText(p.Pacing, v.Updated)
 		row.RunsToday = runsToday[h]
 		v.Plans = append(v.Plans, row)
 	}
+	// Every other CLI that is installed gets a card too: what it reports
+	// about its plan, or that it reports nothing.
+	others, out := s.otherPlans(ctx, r, settings, disc, runsToday, v.Updated)
+	v.Plans = append(v.Plans, others...)
+	v.SignedOut = out
 	if settings.GatewayURL != "" {
 		g := r.Probe.Harnesses[router.GatewayKey]
 		row := &tui.GatewayRow{Name: settings.GatewayName, State: "down", Detail: redactHost(settings.GatewayURL)}
@@ -2366,6 +2383,24 @@ func (s panelSource) MCPDo(ctx context.Context, op string, args ...string) (stri
 // extraText is a plan's usage beyond its windows, as its CLI reported it:
 // "extra usage: credits 56656.97". "" when it reported none.
 func extraText(x *harness.Extra) string {
+	if x == nil || x.FreeResets == 0 {
+		return extraUsageText(x)
+	}
+	t := ""
+	// An Extra made only to carry the free resets says nothing about
+	// extra usage itself.
+	if x.Enabled || x.Unlimited || x.Balance != "" || x.Limit != "" {
+		t = extraUsageText(x)
+	}
+	resets := fmt.Sprintf("%d free limit resets", x.FreeResets)
+	if x.FreeResets == 1 {
+		resets = "1 free limit reset"
+	}
+	return joinNotes(t, resets+" to use in the CLI")
+}
+
+// extraUsageText is extraText without the free resets.
+func extraUsageText(x *harness.Extra) string {
 	switch {
 	case x == nil:
 		return ""
@@ -2581,4 +2616,176 @@ func harnessFilesDo(d harnessFilesDeps, op string, args ...string) (string, erro
 		return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", " "), nil
 	}
 	return "", fmt.Errorf("unknown files action %q", op)
+}
+
+// otherPlans are the plan cards of the installed CLIs that aren't
+// mainPlans: each shows what its CLI reports about the plan (often
+// nothing, and then the card says so). A CLI that says it is signed out
+// gets no card; its name is in out instead.
+func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings core.Settings, disc []harness.Info, runsToday map[string]int, now time.Time) (rows []tui.PlanRow, out []string) {
+	var names []string
+	found := map[string]harness.Info{}
+	for _, h := range disc {
+		if !h.Installed || slices.Contains(mainPlans, h.Name) {
+			continue
+		}
+		// Only the CLI's own status command saying so takes the card
+		// away: a login missing from disk may be in a keyring.
+		if h.Auth == harness.AuthSignedOut && h.AuthChecked == harness.AuthByStatus {
+			out = append(out, h.Display)
+			continue
+		}
+		found[h.Name] = h
+		names = append(names, h.Name)
+	}
+	accts := make([]harness.Account, len(names))
+	asked := make([]bool, len(names))
+	var wg sync.WaitGroup
+	for i, h := range names {
+		// The probe already asked the CLIs it routes to.
+		if st, ok := r.Probe.Harnesses[h]; ok && st.Installed && (st.AskedAt != 0 || st.UsageNote != "" || st.ModelsKnown) {
+			accts[i] = harness.Account{Harness: h, Plan: st.Plan, Windows: st.Windows, ModelWindows: st.ModelWindows, Extra: st.Extra, UsageNote: st.UsageNote, UsageSource: st.UsageSource, At: st.AskedAt}
+			asked[i] = true
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			accts[i], asked[i] = s.c.AccountOf(ctx, settings, h)
+		}()
+	}
+	wg.Wait()
+	for i, h := range names {
+		info := found[h]
+		row := tui.PlanRow{Harness: h, Plan: planLabel("", accts[i].Plan), SignIn: signInText(info), RunsToday: runsToday[h]}
+		if row.Plan == "" {
+			row.Plan = info.Display
+		} else {
+			row.Plan = info.Display + " · " + row.Plan
+		}
+		a := accts[i]
+		if asked[i] {
+			planWindows(&row, a.Windows, now)
+			row.Limits = append(modelLimitRows(accountModelLimits(a.ModelWindows, now)), groupLimitRows(a.Windows, now)...)
+		}
+		switch {
+		case !asked[i]:
+			row.Note = "AFK couldn't ask " + info.Display + " about its plan here"
+		case len(a.Windows) == 0 && a.UsageNote != "":
+			row.Note = a.UsageNote
+		case len(a.Windows) == 0:
+			row.Note = info.Display + " doesn't report plan usage"
+		}
+		if x := extraText(a.Extra); x != "" {
+			row.Note = joinNotes(row.Note, x)
+		}
+		if why := r.OnAPIKey(h); why != "" {
+			row.SignIn = "API key"
+			row.Note = joinNotes(router.APIKeyNote(h, why), row.Note)
+		}
+		rows = append(rows, row)
+	}
+	return rows, out
+}
+
+// planWindows fills a card's 5-hour and weekly figures from the windows a
+// CLI reported over its whole plan (not those on some models alone or on
+// one group of them).
+func planWindows(row *tui.PlanRow, ws []harness.Window, now time.Time) {
+	var kinds []string
+	// A plan split into one group of models alone is that group: its
+	// figure is the plan's (groupLimitRows then shows no row for it).
+	one := len(groupLimitRows(ws, now)) == 0
+	for _, w := range ws {
+		if w.Model != "" || w.Scope != "" && !one {
+			continue
+		}
+		kind := router.WindowKind(w.Minutes)
+		if kind == "" {
+			kind = "other"
+		}
+		kinds = append(kinds, kind)
+		if w.ResetsAt != 0 && w.ResetsAt <= now.Unix() {
+			continue
+		}
+		left := 100 - max(0, min(100, w.UsedPct))
+		switch kind {
+		case "5h":
+			row.FiveHour = &left
+		case "weekly":
+			row.Week = &left
+		default:
+			continue
+		}
+		if w.ResetsAt != 0 && (row.ResetsWindow == "" || kind == "weekly") {
+			row.Resets, row.ResetsWindow = time.Unix(w.ResetsAt, 0), kind
+		}
+	}
+	if len(kinds) > 0 {
+		row.NoFiveHour, row.NoWeek = noLimit(kinds, "5h"), noLimit(kinds, "weekly")
+	}
+}
+
+// accountModelLimits are an account report's limits on some models
+// alone, as the router keeps them.
+func accountModelLimits(ws []harness.Window, now time.Time) []router.ModelLimit {
+	var out []router.ModelLimit
+	for _, w := range ws {
+		if w.Model != "" {
+			out = append(out, router.ModelLimitOf(w, now.Unix()))
+		}
+	}
+	return out
+}
+
+// modelLimitRows are the lines a card shows for the limits a plan puts on
+// some of its models alone.
+func modelLimitRows(ms []router.ModelLimit) []tui.LimitRow {
+	var out []tui.LimitRow
+	for _, m := range ms {
+		row := tui.LimitRow{Label: m.Model, Window: m.Window}
+		if m.UsedPct != nil {
+			left := 100 - *m.UsedPct
+			row.Left = &left
+			row.Avoided = m.RoutedAround
+		}
+		if m.ResetsAt != nil {
+			if t, err := time.Parse(time.RFC3339, *m.ResetsAt); err == nil {
+				row.Resets = t
+			}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// groupLimitRows are a plan's windows per group of models (Antigravity
+// splits its plan so), each group's own figure.
+func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
+	groups := map[string]bool{}
+	for _, w := range ws {
+		if w.Scope != "" && w.Model == "" {
+			groups[w.Scope] = true
+		}
+	}
+	if len(groups) < 2 {
+		// One group is the whole plan: its figure is the card's own.
+		return nil
+	}
+	var out []tui.LimitRow
+	for _, w := range ws {
+		if w.Scope == "" || w.Model != "" {
+			continue
+		}
+		row := tui.LimitRow{Label: w.Scope, Window: router.WindowKind(w.Minutes)}
+		if w.ResetsAt == 0 || w.ResetsAt > now.Unix() {
+			left := 100 - max(0, min(100, w.UsedPct))
+			row.Left = &left
+		}
+		if w.ResetsAt != 0 {
+			row.Resets = time.Unix(w.ResetsAt, 0)
+		}
+		out = append(out, row)
+	}
+	return out
 }

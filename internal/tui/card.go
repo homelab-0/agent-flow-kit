@@ -145,7 +145,7 @@ func fitLine(l line, w int) line {
 			used += n
 			continue
 		}
-		out = append(out, seg{s.st, truncate(s.s+"…", w-used)})
+		out = append(out, seg{st: s.st, s: truncate(s.s+"…", w-used)})
 		break
 	}
 	return out

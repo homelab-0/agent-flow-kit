@@ -13,11 +13,17 @@ import (
 type seg struct {
 	st lipgloss.Style
 	s  string
+	// anchor marks, with no text of its own, the row scrollTo keeps in
+	// view when the selection isn't a ▌ row (a plan card's).
+	anchor bool
 }
+
+// scrollAnchor is the empty seg that marks a row for scrollTo.
+func scrollAnchor() seg { return seg{anchor: true} }
 
 type line []seg
 
-func sg(st lipgloss.Style, s string) seg { return seg{st, s} }
+func sg(st lipgloss.Style, s string) seg { return seg{st: st, s: s} }
 
 func (l line) width() int {
 	n := 0
@@ -25,6 +31,16 @@ func (l line) width() int {
 		n += ansi.StringWidth(s.s)
 	}
 	return n
+}
+
+// anchored says the row carries a scrollAnchor.
+func (l line) anchored() bool {
+	for _, s := range l {
+		if s.anchor {
+			return true
+		}
+	}
+	return false
 }
 
 func (l line) plain() string {
@@ -58,7 +74,7 @@ func (l line) pad(w int, st lipgloss.Style) line {
 func (l line) on(bg lipgloss.Style) line {
 	out := make(line, len(l))
 	for i, s := range l {
-		out[i] = seg{s.st.Background(bg.GetBackground()), s.s}
+		out[i] = seg{st: s.st.Background(bg.GetBackground()), s: s.s, anchor: s.anchor}
 	}
 	return out
 }

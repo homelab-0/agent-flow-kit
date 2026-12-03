@@ -120,11 +120,14 @@ func (p *Panel) planCards(w int) ([]line, line) {
 		hint = line{sg(t.Key, "c"), sg(t.Dim, " clear set-aside  ")}
 	}
 	if len(v.Plans) == 0 {
-		return []line{{sg(t.Dim, " No plan found: sign in to claude, codex, grok or agy and press "), sg(t.Key, "r"), sg(t.Dim, ".")}}, hint
+		return []line{{sg(t.Dim, " No CLI found that is signed in: sign in to one on the Harnesses tab and press "), sg(t.Key, "r"), sg(t.Dim, ".")}}, hint
 	}
 	per := max(1, min(3, (w-1)/35))
 	cw := min((w-1)/per-1, 44)
 	sel := min(p.sel[TabRuns], len(v.Plans)-1)
+	// On the last row of cards the window also takes what follows them,
+	// as far as fits; with one row the top shows first anyway.
+	lastRow := len(v.Plans) > per && sel >= (len(v.Plans)-1)/per*per
 	var out []line
 	for at := 0; at < len(v.Plans); at += per {
 		var cards [][]line
@@ -155,6 +158,14 @@ func (p *Panel) planCards(w int) ([]line, line) {
 			}
 			rows[tall+1] = append(rows[tall+1], sg(t.Plain, " "), sg(border, "╰"+strings.Repeat("─", cw-2)+"╯"))
 		}
+		if sel >= at && sel < at+per {
+			// The window scrolls to keep the selected card in view: its
+			// title first, then as much of it as fits.
+			rows[0] = append(rows[0], scrollAnchor())
+			if !lastRow {
+				rows[tall+1] = append(rows[tall+1], scrollAnchor())
+			}
+		}
 		out = append(out, rows...)
 	}
 	out = append(out, nil)
@@ -172,9 +183,18 @@ func (p *Panel) planCards(w int) ([]line, line) {
 			out = append(out, line{sg(t.Plain, " "), harnessLogo(t, pl.Harness), sg(t.Plain, " "+pl.Plan+"  "), sg(t.Warn, pl.Note)})
 		}
 	}
+	if len(v.SignedOut) > 0 {
+		out = append(out, nil)
+		for _, l := range wrap("Signed out, so no card: "+strings.Join(v.SignedOut, ", ")+". Sign in on the Harnesses tab (l).", max(w-2, 20)) {
+			out = append(out, line{sg(t.Dim, " "+l)})
+		}
+	}
 	out = append(out, nil)
-	for _, l := range wrap("Figures are what each CLI reported. \"no limit on this plan\" is the plan's own rule as its CLI listed it; AFK never fills in a figure it wasn't given.", max(w-2, 20)) {
+	for _, l := range wrap("Figures are what each CLI (or, where you turned it on, its vendor) reported. A model's own limit, like Claude's weekly Fable one, shows under its plan only when the plan has it. \"no limit on this plan\" is the plan's own rule as its CLI listed it; AFK never fills in a figure it wasn't given.", max(w-2, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
+	}
+	if lastRow {
+		out[len(out)-1] = append(out[len(out)-1], scrollAnchor())
 	}
 	return out, append(line{sg(t.Key, "←→"), sg(t.Dim, " plan  ")}, hint...)
 }
@@ -186,7 +206,7 @@ func (p *Panel) planCard(pl PlanRow, w int) []line {
 	window := func(label string, pct *float64, none bool, resets time.Time) {
 		switch {
 		case pct != nil:
-			out = append(out, append(append(line{sg(t.Dim, col(label, 7))}, p.wideMeter(pct, min(14, w-12))...), sg(t.Plain, " "+pctText(pct))))
+			out = append(out, append(append(line{sg(t.Dim, col(label, 7))}, p.wideMeter(pct, min(14, w-17))...), sg(t.Plain, " "+pctText(pct)+" left")))
 		case none:
 			out = append(out, line{sg(t.Dim, col(label, 7)), sg(t.Accent, "no limit on this plan")})
 		default:
@@ -206,6 +226,12 @@ func (p *Panel) planCard(pl PlanRow, w int) []line {
 		}
 		window("week", pl.Week, pl.NoWeek, week)
 		window("5-hour", pl.FiveHour, pl.NoFiveHour, five)
+	}
+	if len(pl.Limits) > 0 {
+		out = append(out, nil)
+		for _, l := range pl.Limits {
+			out = append(out, p.limitLines(l, w)...)
+		}
 	}
 	if pl.Pace != "" {
 		out = append(out, nil)
@@ -237,6 +263,34 @@ func (p *Panel) planCard(pl PlanRow, w int) []line {
 		state, text = "bad", "set aside after a failed run"
 	}
 	out = append(out, nil, line{t.dot(state), sg(t.Dim, " "+text+" · "+plural(pl.RunsToday, "run", "runs")+" today")})
+	return out
+}
+
+// limitLines are one of a plan's other limits (one model's, or one group
+// of models'): its name and window, then its bar and reset.
+func (p *Panel) limitLines(l LimitRow, w int) []line {
+	t := p.theme
+	name := l.Label
+	switch l.Window {
+	case "weekly":
+		name += " · week"
+	case "5h":
+		name += " · 5-hour"
+	}
+	out := []line{fitLine(line{sg(t.Plain, name)}, w)}
+	if l.Left == nil {
+		return append(out, line{sg(t.Dim, strings.Repeat(" ", 7)+"reset since the reading")})
+	}
+	bar := append(line{sg(t.Dim, strings.Repeat(" ", 7))}, p.wideMeter(l.Left, min(14, w-17))...)
+	out = append(out, append(bar, sg(t.Plain, " "+pctText(l.Left)+" left")))
+	if !l.Resets.IsZero() {
+		out = append(out, line{sg(t.Dim, strings.Repeat(" ", 7)+"resets "+resetText(l.Resets, p.now()))})
+	}
+	if l.Avoided {
+		for _, s := range wrap("AFK routes around "+l.Label+" until then", max(w-7, 10)) {
+			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 7)), sg(t.Warn, s)})
+		}
+	}
 	return out
 }
 

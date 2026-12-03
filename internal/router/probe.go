@@ -163,8 +163,12 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	// session file.
 	// The newer of the two wins: a run since the last report writes a
 	// newer figure into its session file.
+	// Codex's limits on some models alone come only from its report, and
+	// hold whichever reading gives the plan's figure.
 	if q, ok := accountQuota(harnesses["codex"], "codex_app_server", e.Now.Unix()); ok && (!codexQ.OK || q.FetchedEpochRaw >= codexQ.FetchedEpochRaw) {
 		codexQ = q
+	} else {
+		codexQ.ModelLimits = mergeModelLimits(codexQ.ModelLimits, q.ModelLimits)
 	}
 
 	keyed := apiKeys(e, harnesses, codexMode)
@@ -175,8 +179,15 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	claudeQ, _ := readPlanUsage(e.UsagePath(), "anthropic-max", e.Now)
 	// What the vendor's usage service said, for a CLI the person turned
 	// that on for. The newer reading wins over a run's.
-	if q, ok := vendorQuota(harnesses["claude"], e.Now.Unix()); ok && (!claudeQ.OK || q.FetchedEpochRaw >= claudeQ.FetchedEpochRaw) {
-		claudeQ = q
+	// The newer reading wins the plan's figure. The limits on some models
+	// alone are merged: each holds until a newer reading names it again.
+	vq, vok := vendorQuota(harnesses["claude"], e.Now.Unix())
+	if vok || len(vq.ModelLimits) > 0 {
+		runQ := claudeQ
+		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {
+			claudeQ = vq
+		}
+		claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
 	}
 	grokQ, _ := vendorQuota(harnesses["grok"], e.Now.Unix())
 	// Antigravity's own /usage figures. Its plan is split into groups of
@@ -304,9 +315,11 @@ type quota struct {
 	FiveHourPct    *float64 `json:"five_hour_pct"`
 	SevenDayPct    *float64 `json:"seven_day_pct"`
 	FableWeeklyPct *float64 `json:"fable_weekly_pct"`
-	ResetsAt       *string  `json:"resets_at"`
-	ResetsAtEpoch  *float64 `json:"resets_at_epoch,omitempty"`
-	Window         string   `json:"window,omitempty"`
+	// ModelLimits are the limits on some models alone the reading has.
+	ModelLimits   []ModelLimit `json:"model_limits,omitempty"`
+	ResetsAt      *string      `json:"resets_at"`
+	ResetsAtEpoch *float64     `json:"resets_at_epoch,omitempty"`
+	Window        string       `json:"window,omitempty"`
 	// StandIn: the fullest window reset since the reading, and the
 	// figure is the other named window's.
 	StandIn bool `json:"-"`
@@ -473,6 +486,17 @@ const (
 // from what that CLI keeps on disk, and that CLI.
 var signInPools = map[string]string{"xai-grok": "grok", "antigravity-pool": "agy"}
 
+// LoginFileIsSignIn says the CLI keeps its login only in the file AFK
+// checks, so no file there is signed out (Grok, Antigravity).
+func LoginFileIsSignIn(harness string) bool {
+	for _, h := range signInPools {
+		if h == harness {
+			return true
+		}
+	}
+	return false
+}
+
 // calc works out one pool. The used and headroom figures are set only
 // from a reading the plan's own CLI reported (live); without one they are
 // nil and the source says why. Nothing here is estimated.
@@ -572,6 +596,28 @@ func (pc *poolCalc) calc(pid string, local bool, defaultH []string, live quota, 
 			p.observed = time.Unix(live.FetchedEpochRaw, 0)
 			at := p.observed.UTC().Format(time.RFC3339)
 			p.ObservedAt = &at
+		}
+	}
+	// A limit on some models alone holds whatever the pool's figure comes
+	// from, a failed run's signal included: it says only which models to
+	// keep off.
+	if live.OK || len(live.ModelLimits) > 0 {
+		p.ModelLimits = append([]ModelLimit(nil), live.ModelLimits...)
+		cli := PlanCLI(pid)
+		for i, m := range p.ModelLimits {
+			if m.UsedPct == nil || *m.UsedPct < scopedLimitFull || pc.cat == nil {
+				continue
+			}
+			for _, c := range pc.cat.Candidates {
+				if c.Harness == cli && c.ScopedQuota != "" && harness.ModelKey(c.ScopedQuota) == harness.ModelKey(m.Model) {
+					p.ModelLimits[i].RoutedAround = true
+				}
+			}
+		}
+		for _, m := range live.ModelLimits {
+			if harness.ModelKey(m.Model) == "fable" && m.Window == "weekly" && m.UsedPct != nil {
+				p.FableWeeklyUsedPct = m.UsedPct
+			}
 		}
 	}
 	if p.ResetsAt == nil && live.OK && live.ResetsAtEpoch != nil && src == live.Source {
@@ -778,4 +824,26 @@ func dirHasEntries(p string) bool {
 func isDir(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+// mergeModelLimits is every limit of a and b, one per model and window:
+// of two readings of the same limit, the one read later (the first on a
+// tie).
+func mergeModelLimits(a, b []ModelLimit) []ModelLimit {
+	out := append([]ModelLimit(nil), a...)
+	for _, o := range b {
+		dup := false
+		for i, n := range out {
+			if harness.ModelKey(n.Model) == harness.ModelKey(o.Model) && n.Window == o.Window {
+				dup = true
+				if o.observed > n.observed {
+					out[i] = o
+				}
+			}
+		}
+		if !dup {
+			out = append(out, o)
+		}
+	}
+	return out
 }

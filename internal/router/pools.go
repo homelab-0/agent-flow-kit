@@ -28,7 +28,11 @@ type Pool struct {
 	WeeklyUsedPct      *float64 `json:"weekly_used_pct,omitempty"`
 	FiveHourUsedPct    *float64 `json:"five_hour_used_pct,omitempty"`
 	FableWeeklyUsedPct *float64 `json:"fable_weekly_used_pct,omitempty"`
-	ResetsAt           *string  `json:"resets_at,omitempty"`
+	// ModelLimits are the limits the plan puts on some of its models
+	// alone (Claude's weekly Fable limit), as the CLI or vendor reported
+	// them; absent when it reported none.
+	ModelLimits []ModelLimit `json:"model_limits,omitempty"`
+	ResetsAt    *string      `json:"resets_at,omitempty"`
 	// When the 5-hour and the weekly window reset, when the CLI said:
 	// ResetsAt is only the reset of the window the main figure is for.
 	FiveHourResetsAt *string `json:"five_hour_resets_at,omitempty"`
@@ -84,10 +88,13 @@ type HarnessState struct {
 	DefaultModel string   `json:"default_model,omitempty"`
 	// Plan, Windows, Extra and UsageNote are the CLI's own account
 	// report (see harness.Account).
-	Plan      string           `json:"plan,omitempty"`
-	Windows   []harness.Window `json:"usage_windows,omitempty"`
-	Extra     *harness.Extra   `json:"extra,omitempty"`
-	UsageNote string           `json:"usage_note,omitempty"`
+	Plan    string           `json:"plan,omitempty"`
+	Windows []harness.Window `json:"usage_windows,omitempty"`
+	// ModelWindows are the limits on some models alone the CLI (or
+	// vendor) reported; never part of Windows.
+	ModelWindows []harness.Window `json:"model_windows,omitempty"`
+	Extra        *harness.Extra   `json:"extra,omitempty"`
+	UsageNote    string           `json:"usage_note,omitempty"`
 	// UsageSource is harness.SourceVendor when the figures came from
 	// the vendor's usage service (an opt-in), "" from the CLI.
 	UsageSource string `json:"usage_source,omitempty"`
@@ -103,6 +110,7 @@ func (st *HarnessState) account(a harness.Account) {
 	st.Models, st.ModelsKnown, st.DefaultModel = a.Models, a.ModelsKnown, a.DefaultModel
 	st.Plan, st.Windows, st.Extra, st.UsageNote, st.AskedAt = a.Plan, a.Windows, a.Extra, a.UsageNote, a.At
 	st.UsageSource = a.UsageSource
+	st.ModelWindows = a.ModelWindows
 }
 
 // accountQuota turns the usage windows a CLI reported into a reading:
@@ -112,6 +120,12 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 	q := quota{Source: source, FetchedEpochRaw: st.AskedAt}
 	fullest, fullestFive, fullestWeek := -1.0, -1.0, -1.0
 	for _, w := range st.Windows {
+		if w.Model != "" {
+			// A limit on some models alone caps those models, not the
+			// plan: it is kept beside the figure, never as it.
+			q.ModelLimits = append(q.ModelLimits, modelLimit(w, now))
+			continue
+		}
 		// The same rule as for the figures a Codex run reports: a
 		// length a few minutes off is still that window. No length at
 		// all is a limit of another kind.
@@ -151,11 +165,73 @@ func accountQuota(st HarnessState, source string, now int64) (quota, bool) {
 		}
 		q.Window = named
 	}
+	for _, w := range st.ModelWindows {
+		if w.Observed == 0 {
+			w.Observed = st.AskedAt
+		}
+		q.ModelLimits = append(q.ModelLimits, modelLimit(w, now))
+	}
 	if q.OK && st.Plan != "" {
 		p := st.Plan
 		q.PlanType = &p
 	}
 	return q, q.OK
+}
+
+// ModelLimit is a limit a plan puts on some of its models alone.
+type ModelLimit struct {
+	// Model names the models, as the vendor does ("Fable").
+	Model string `json:"model"`
+	// Window is "5h", "weekly", "other" for another length, or "" when
+	// the CLI gave no length.
+	Window string `json:"window,omitempty"`
+	// UsedPct is how much of it is used; nil once the window has reset
+	// since the reading (the figure no longer holds).
+	UsedPct  *float64 `json:"used_pct"`
+	ResetsAt *string  `json:"resets_at,omitempty"`
+	// RoutedAround says routing keeps off a model of the plan's CLI
+	// scoped to this limit until it resets (it is 90% or more used).
+	RoutedAround bool `json:"routed_around,omitempty"`
+	// observed is when the limit was read: between two readings of the
+	// same limit, the newer one holds.
+	observed int64
+}
+
+// scopedLimitFull is the share of a model's own limit at which routing
+// keeps off it.
+const scopedLimitFull = 90
+
+// ModelLimitOf turns a CLI's per-model window into a ModelLimit, as of
+// now (unix seconds).
+func ModelLimitOf(w harness.Window, now int64) ModelLimit { return modelLimit(w, now) }
+
+// WindowKind names a window by its length: "5h", "weekly", "other" for
+// another length, or "" for none.
+func WindowKind(minutes int) string { return codexWindow(float64(minutes)) }
+
+// modelLimit turns a CLI's per-model window into a ModelLimit.
+func modelLimit(w harness.Window, now int64) ModelLimit {
+	m := ModelLimit{Model: w.Model, Window: codexWindow(float64(w.Minutes)), observed: w.Observed}
+	if w.ResetsAt != 0 {
+		r := time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339)
+		m.ResetsAt = &r
+	}
+	if w.ResetsAt == 0 || w.ResetsAt > now {
+		m.UsedPct = f64(math.Max(0, math.Min(100, math.Round(w.UsedPct))))
+	}
+	return m
+}
+
+// ModelLimitFor is the fullest limit the pool reports on the models
+// named model (any window), and whether there is one with a figure.
+func (p Pool) ModelLimitFor(model string) (float64, bool) {
+	best, ok := 0.0, false
+	for _, m := range p.ModelLimits {
+		if m.UsedPct != nil && harness.ModelKey(m.Model) == harness.ModelKey(model) && (!ok || *m.UsedPct > best) {
+			best, ok = *m.UsedPct, true
+		}
+	}
+	return best, ok
 }
 
 // epochOf is a reset time as a quota carries it: nil for unknown.

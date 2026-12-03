@@ -30,6 +30,11 @@ type Account struct {
 	DefaultModel string   `json:"default_model,omitempty"`
 	// Windows are the plan's usage windows (5-hour, weekly, ...).
 	Windows []Window `json:"windows,omitempty"`
+	// ModelWindows are the limits the plan puts on some of its models
+	// alone (each has Model set): Claude's weekly Fable limit. They are
+	// kept apart from Windows so that nothing reading Windows, an older
+	// AFK included, takes one for the plan's own figure.
+	ModelWindows []Window `json:"model_windows,omitempty"`
 	// Extra is usage beyond the plan's windows: credits, overage.
 	Extra *Extra `json:"extra,omitempty"`
 	// UsageNote says, in a few words for the person, why Windows is
@@ -57,6 +62,14 @@ type Window struct {
 	// Scope names the models the window is for, when the CLI splits its
 	// plan into groups ("Gemini Models"); "" for the whole plan.
 	Scope string `json:"scope,omitempty"`
+	// Model names the models a limit of their own covers, as the vendor
+	// names them ("Fable", "Opus"): such a window caps only those models,
+	// on top of the plan's own windows, and never stands for the whole
+	// plan. "" for a window over the plan (or a Scope group).
+	Model string `json:"model,omitempty"`
+	// Observed is when a kept limit was read (unix seconds), where it is
+	// kept apart from the report it came in; 0 means as of the report.
+	Observed int64 `json:"observed,omitempty"`
 }
 
 // Extra is usage a plan allows beyond its windows.
@@ -72,6 +85,10 @@ type Extra struct {
 	Spent    string `json:"spent,omitempty"`
 	Limit    string `json:"limit,omitempty"`
 	Currency string `json:"currency,omitempty"`
+	// FreeResets is how many free full resets of the plan's limits the
+	// account holds and can spend in its CLI (Codex grants them); 0 when
+	// none or not reported.
+	FreeResets int `json:"free_resets,omitempty"`
 }
 
 // Reporter is one harness's own way of saying what the account has. Each
@@ -253,3 +270,30 @@ func ParseModelList(format string, out []byte) []string {
 // modelNameRE is what a model name looks like; anything else on a line
 // (a heading, a notice, an error) is not taken for one.
 var modelNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,119}$`)
+
+// splitModelWindows parts reported windows into the plan's own and those
+// on some models alone (Window.Model set).
+func splitModelWindows(ws []Window) (plan, models []Window) {
+	for _, w := range ws {
+		if w.Model != "" {
+			models = append(models, w)
+		} else {
+			plan = append(plan, w)
+		}
+	}
+	return plan, models
+}
+
+// ModelKey is how a model limit's name is compared: lower case, without
+// a leading "Claude" and anything after the first word, so "Fable",
+// "Claude Fable" and "Fable 5" are all "fable".
+func ModelKey(name string) string {
+	f := strings.Fields(strings.ToLower(name))
+	if len(f) > 1 && f[0] == "claude" {
+		f = f[1:]
+	}
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
+}
