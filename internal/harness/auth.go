@@ -82,7 +82,7 @@ func LoginMark(e Env, a Adapter) string {
 		// Grok's status command can say its saved login has expired, so
 		// a kept answer must not outlive a new login written by grok
 		// login: the file's size and time change.
-		path = e.home(".grok", "auth.json")
+		path = grokLoginFile(e)
 	default:
 		if a.auth == nil {
 			return ""
@@ -507,11 +507,7 @@ func APIKeyReason(name string, getenv func(string) string, savedLogin bool) stri
 // object). Grok's saved sign-in wins over XAI_API_KEY. The file is never
 // opened.
 func GrokLoginSaved(e Env) bool {
-	p := e.getenv("AFK_GROK_AUTH_FILE")
-	if p == "" {
-		p = e.home(".grok", "auth.json")
-	}
-	fi, err := os.Stat(p)
+	fi, err := os.Stat(grokLoginFile(e))
 	return err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize
 }
 
@@ -583,4 +579,13 @@ func classifyCodexLogin(s string) (mode string, known bool) {
 		return "chatgpt", true
 	}
 	return "", false
+}
+
+// grokLoginFile is where Grok's saved sign-in is: AFK_GROK_AUTH_FILE, else
+// ~/.grok/auth.json.
+func grokLoginFile(e Env) string {
+	if p := e.getenv("AFK_GROK_AUTH_FILE"); p != "" {
+		return p
+	}
+	return e.home(".grok", "auth.json")
 }
