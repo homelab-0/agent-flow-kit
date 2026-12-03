@@ -298,7 +298,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `result` | `synced` (at least one leaderboard read), `feeds_unavailable` (none reachable) or `error` (then only `reason`, `catalog_path` and possibly `synced_at` are given) |
 | `candidates_count`, `live_scores` | candidates in the catalog now, and how many of their scores are measured |
 | `unmatched` | general candidates the agent board did not list under their `arena_match` name |
-| `feeds` | each feed: `live_synced` (with the board's date), `offline`, or `not_scored`/`not_used` for feeds AFK does not read. Artificial Analysis needs an API key, and AFK never sends one |
+| `feeds` | each feed: `live_synced` (with the board's date), `offline`, or `not_scored`/`not_used` for feeds AFK does not read. Artificial Analysis needs an API key, and AFK never sends one. `why` says why an LMArena board is offline, by the same key (`"lmarena_agent": "HTTP 503"`); the dataset server answers 503 for a while after LMArena updates a board |
 
 The catalog it writes also carries the same figures under `sync_receipt`, plus `estimated_scores` and `capped_scores`.
 
