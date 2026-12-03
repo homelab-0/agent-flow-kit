@@ -78,17 +78,18 @@ afk mcp serve [--mode …] [--from …]   AFK itself as an MCP server (see AFK i
 
 `test` reads the token from its variable and sends it only to that server. Its result (up or down, how many tools) is kept for the MCP tab.
 
-`add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with the variable holding its token, a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
+`add` takes the same line as `a` in the [MCP tab](#the-mcp-tab): the server's name, then an address with where its token is (`afk:mcp.<server>` after `afk secret set mcp.<server>`, or `op://`, `vault://`, `env:NAME`), a command, or `via:<gateway>`. Everything after the name belongs to the server, so a command keeps its own flags:
 
 `afk mcp add <server> -- <command>` works too, as `claude mcp add` takes it. To give every CLI AFK itself, see [AFK inside your CLI](mcp-serve.md): `afk mcp add afk -- afk mcp serve`.
 
 ```sh
-afk mcp add github https://api.example/mcp env:GITHUB_MCP_TOKEN
+afk secret set mcp.github          # paste the token; it goes to your keychain
+afk mcp add github https://api.example/mcp afk:mcp.github
 afk mcp add playwright npx -y @playwright/mcp@latest
 afk mcp add tools via:work
 ```
 
-The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. AFK refuses a token after an address, a password in it, and a query string or `#fragment` (either may hold a key). It can't tell a token passed to a command as an argument, so give a command its secrets with `env` in `mcp.toml` instead. Either way, type the variable's name, never the token: your shell saves the line in its history. Then `afk mcp sync` writes the server into your CLIs.
+The same checks apply as in the tab, and a refused line leaves `mcp.toml` alone. AFK refuses a token after an address, a password in it, and a query string or `#fragment` (either may hold a key). It can't tell a token passed to a command as an argument, so give a command its secrets with `env` in `mcp.toml` instead. Either way, type where the token is, never the token: your shell saves the line in its history. Then `afk mcp sync` writes the server into your CLIs.
 
 ### Tokens
 

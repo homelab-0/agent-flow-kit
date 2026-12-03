@@ -97,8 +97,12 @@ func TestSecretCLI(t *testing.T) {
 	if _, _, code = run("", false, "ls", "the", "places"); code != 2 {
 		t.Error("ls took names")
 	}
-	// rm deletes it and says what still points at it.
-	out, _, code = run("", false, "rm", "gateway.ai-api")
+	// rm keeps a key a setting uses unless forced, then says what still
+	// points at it.
+	if _, errs, code := run("", false, "rm", "gateway.ai-api"); code != 1 || !strings.Contains(errs, "--force") {
+		t.Errorf("rm of a used key: %d %q", code, errs)
+	}
+	out, _, code = run("", false, "rm", "gateway.ai-api", "--force")
 	if code != 0 || !strings.Contains(out, "deleted") || !strings.Contains(out, "Still referenced by gateway.ai-api.key") {
 		t.Errorf("rm: %d %q", code, out)
 	}
@@ -107,6 +111,19 @@ func TestSecretCLI(t *testing.T) {
 	}
 	if out, _, _ = run("", false, "rm", "gateway.ai-api"); !strings.Contains(out, "nothing stored") {
 		t.Errorf("second rm: %q", out)
+	}
+	// An MCP server's bearer counts as a user too.
+	if err := os.WriteFile(filepath.Join(paths.Dir, "mcp.toml"), []byte("[[server]]\nname = \"gh\"\nurl = \"https://gh.example/mcp\"\nbearer = \"afk:mcp.gh\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := run("tok-gh-123", false, "set", "mcp.gh"); code != 0 {
+		t.Fatal("set mcp.gh")
+	}
+	if _, errs, code := run("", false, "rm", "mcp.gh"); code != 1 || !strings.Contains(errs, "mcp server gh") {
+		t.Errorf("rm of an MCP token: %d %q", code, errs)
+	}
+	if _, errs, code := run("", false, "ls", "--force"); code != 2 || !strings.Contains(errs, "goes with rm") {
+		t.Errorf("--force on ls: %d %q", code, errs)
 	}
 }
 

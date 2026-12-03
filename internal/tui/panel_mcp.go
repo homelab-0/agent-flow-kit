@@ -158,7 +158,7 @@ func (p *Panel) mcpKey(k string) tea.Cmd {
 	switch k {
 	case "a":
 		p.ask = &panelAsk{tab: TabMCP, label: "new server",
-			hint: "A name, then where it is. An address: github https://api.example/mcp env:GITHUB_MCP_TOKEN (the last part names the variable holding its token; leave it out for none). A command: playwright npx @playwright/mcp@latest. Through a gateway: tools via:work. AFK itself, so each CLI can hand work to your other plans: afk afk mcp serve.",
+			hint: "A name, then where it is. An address: github https://api.example/mcp afk:mcp.github (the last part says where its token is: afk:mcp.github after afk secret set mcp.github, or op://..., env:NAME; leave it out for none). A command: playwright npx @playwright/mcp@latest. Through a gateway: tools via:work. AFK itself, so each CLI can hand work to your other plans: afk afk mcp serve.",
 			done: func(text string) tea.Cmd { return p.mcpDo("add", text) }}
 		return nil
 	case "e":

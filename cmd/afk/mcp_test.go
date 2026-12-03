@@ -172,7 +172,7 @@ func TestMCPImportCommand(t *testing.T) {
 
 // afk mcp add takes the same line as the tab's a, split by the shell: a
 // command keeps its own flags and an argument with a space in it, and a
-// token in place of env:NAME is refused.
+// token in place of a reference to it is refused.
 func TestMCPAddCommand(t *testing.T) {
 	d, _ := testMCP(t, "")
 	if out, code := mcpRun(d, "add", "conn", "https://c.example/mcp", "env:CONN_TOKEN"); code != 0 || !strings.Contains(out, "afk mcp sync") {
@@ -184,14 +184,16 @@ func TestMCPAddCommand(t *testing.T) {
 	if out, code := mcpRun(d, "add", "gh", "https://api.example/mcp", "ghp_secret123"); code != 1 || !strings.Contains(out, "never the token") {
 		t.Errorf("a token was not refused: %d %s", code, out)
 	}
+	if out, code := mcpRun(d, "add", "kept", "https://k.example/mcp", "afk:mcp.kept"); code != 0 {
+		t.Fatalf("afk: reference: %d %s", code, out)
+	}
 	if _, code := mcpRun(d, "add", "lonely"); code != 1 {
 		t.Errorf("a name alone: %d", code)
 	}
 	for _, bad := range [][]string{
-		{"q", "https://x.example/mcp?token=ghp_secret"},          // a key in the query string
-		{"u", "echo", "bad\xffutf"},                              // not UTF-8
-		{"hh", "--help"},                                         // help, not a command
-		{"op", "https://x.example/mcp", "op://Vault/item/field"}, // only env:NAME names a token
+		{"q", "https://x.example/mcp?token=ghp_secret"}, // a key in the query string
+		{"u", "echo", "bad\xffutf"},                     // not UTF-8
+		{"hh", "--help"},                                // help, not a command
 	} {
 		if out, code := mcpRun(d, append([]string{"add"}, bad...)...); code != 1 {
 			t.Errorf("%q was accepted: %d %s", bad, code, out)
@@ -204,10 +206,13 @@ func TestMCPAddCommand(t *testing.T) {
 		t.Errorf("help: %d %s", code, out)
 	}
 	got, err := mcp.Load(d.env.Config, d.env.Gateways)
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != 3 {
 		t.Fatalf("%d servers, %v", len(got), err)
 	}
-	conn, pw := got[0], got[1]
+	conn, kept, pw := got[0], got[1], got[2]
+	if kept.BearerRef != "afk:mcp.kept" {
+		t.Errorf("kept: %+v", kept)
+	}
 	if conn.URL != "https://c.example/mcp" || conn.BearerEnv != "CONN_TOKEN" {
 		t.Errorf("conn: %+v", conn)
 	}

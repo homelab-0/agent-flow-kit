@@ -366,10 +366,6 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 	done := make(chan result, 1)
 	var state atomic.Int32 // 0 running, 1 committed, 2 abandoned
 	go func() {
-		defer func() { <-writing }()
-		if lock != nil {
-			defer lock.Release()
-		}
 		beat := make(chan struct{})
 		if lock != nil {
 			go func() {
@@ -386,8 +382,22 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 			}()
 		}
 		// The lock stays fresh through op and whatever follows it (an
-		// undo can wait on the keychain too); it is released after.
-		defer close(beat)
+		// undo can wait on the keychain too). It is released before the
+		// result is handed back: a CLI that exits as soon as it has the
+		// result must not leave the lock file behind.
+		finished := false
+		finish := func() {
+			if finished {
+				return
+			}
+			finished = true
+			close(beat)
+			if lock != nil {
+				lock.Release()
+			}
+			<-writing
+		}
+		defer finish() // a panic in op still lets go of the lock
 		had, err := op()
 		if !state.CompareAndSwap(0, 1) {
 			switch {
@@ -397,6 +407,7 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 			default:
 				_ = s.editLocked(idx)
 			}
+			finish()
 			return
 		}
 		if err == nil {
@@ -404,6 +415,7 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 				err = fmt.Errorf("%w: the keychain was changed, but AFK's list of stored names wasn't (%v)", ErrUnlisted, ierr)
 			}
 		}
+		finish()
 		done <- result{had, err}
 	}()
 	select {

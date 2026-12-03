@@ -74,7 +74,7 @@ AFK asks for the value without showing it, or reads it from stdin when you pipe 
 | `afk secret` or `afk secret ls` | the names AFK stored, where, when they changed and which settings use them; `--json` for scripts. Never a value |
 | `afk secret set <name>` | stores a value, replacing one already there |
 | `afk secret rotate <name>` | replaces a value AFK already has (refused when it has none) |
-| `afk secret rm <name>` | deletes it, and names any setting that still points at it |
+| `afk secret rm <name> [--force]` | deletes it. A key a setting or an MCP server (`bearer`) still points at is kept unless you add `--force`, and the message names what uses it |
 | `afk secret test <name or reference>` | reads it the way AFK will and says whether that worked, without printing it. Takes any reference: `afk:...`, `op://...`, `env:...` |
 | `afk secret import [<setting>]` | moves each key you keep in a variable or a file (`env:`, `file:`) into the keychain and points its setting at `afk:<name>`; then delete the variable from your `.env` or profile |
 | `afk secret doctor` | lists every key setting and MCP token: which are still in a plain variable or file, which files others can read, which references don't resolve |

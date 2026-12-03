@@ -30,7 +30,7 @@ const mcpHelp = `Usage: afk mcp [status] [--json]
        afk mcp import [--all | <server>...] [--json]
        afk mcp keep|restore <server> <cli> [--project]
        afk mcp enable|disable <server> <cli> [--project]
-       afk mcp add <server> <url> [env:NAME] | <command>... | via:<gateway>
+       afk mcp add <server> <url> [afk:mcp.<server>|op://...|env:NAME] | <command>... | via:<gateway>
        afk mcp remove <server>
        afk mcp scope <server> project|global
        afk mcp edit|path
@@ -62,8 +62,9 @@ AFK only changes entries it wrote. A server you added to a CLI yourself is
 shown as a conflict and left alone, and an edit made in a CLI is never
 overwritten without "restore". Each file is backed up under
 ~/.local/state/afk/backups/mcp first, and every file is put back if any
-write fails. Tokens never pass through AFK: mcp.toml names the variable
-(bearer = "env:NAME"), and each CLI is told to read that variable.
+write fails. Tokens never land in a file: mcp.toml says where the token is
+(bearer = "afk:mcp.<server>" after afk secret set, op://, env:NAME), and
+each CLI is told to read it from a variable AFK sets when it starts it.
 
 A repository's own servers live in its .mcp.json, which Claude Code and
 Copilot CLI read themselves. For the other CLIs AFK copies each server into
@@ -596,7 +597,7 @@ const mcpTemplate = `# MCP servers AFK writes into each agent CLI (afk mcp sync)
 `
 
 // addMCPServer appends one server to mcp.toml from a line typed in the
-// MCP tab: a name, then an address (with an optional env:NAME for its
+// MCP tab: a name, then an address (with an optional reference to its
 // token), a command, or via:<gateway>. The file is checked as a whole
 // before it is written; a line that doesn't make a valid server changes
 // nothing.
@@ -649,19 +650,24 @@ func addMCPServerFields(d mcpDeps, f []string) (string, error) {
 			return "", errors.New("that address doesn't parse")
 		}
 		if u.User != nil {
-			return "", errors.New("leave the password out of the address; name the variable holding the token after it (env:NAME)")
+			return "", errors.New("leave the password out of the address; say where the token is after it (afk:mcp.<name>, env:NAME)")
 		}
 		if u.RawQuery != "" || u.Fragment != "" {
 			// A query string often holds a key, and mcp.toml must not.
-			return "", errors.New("leave the query string out of the address (it may hold a key); name the variable holding the token after it (env:NAME)")
+			return "", errors.New("leave the query string out of the address (it may hold a key); say where the token is after it (afk:mcp.<name>, env:NAME)")
 		}
 		b.WriteString("url = " + q(rest[0]) + "\n")
 		switch {
 		case len(rest) == 1:
-		case len(rest) == 2 && strings.HasPrefix(rest[1], "env:") && len(rest[1]) > 4:
+		case len(rest) == 2:
+			// Where the token is, never the token: afk:mcp.<name> after
+			// afk secret set, op://, vault://, env:NAME and the rest.
+			if _, err := config.ParseSecretRef(rest[1]); err != nil {
+				return "", errors.New("after the address comes only where its token is (afk:mcp." + name + " after afk secret set mcp." + name + ", op://..., env:NAME), never the token")
+			}
 			b.WriteString("bearer = " + q(rest[1]) + "\n")
 		default:
-			return "", errors.New("after the address comes only env:NAME, the variable holding its token (never the token)")
+			return "", errors.New("after the address comes only where its token is (afk:mcp." + name + ", op://..., env:NAME), never the token")
 		}
 	default:
 		parts := make([]string, len(rest))
