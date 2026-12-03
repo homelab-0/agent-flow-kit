@@ -303,6 +303,10 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 The catalog it writes also carries the same figures under `sync_receipt`, plus `estimated_scores` and `capped_scores`.
 
+## Sessions (`afk-sessions/1`)
+
+`afk sessions --json`: `{"schema": "afk-sessions/1", "sessions": [...]}`, each as [sessions](../guides/sessions.md) lists the fields.
+
 ## Run record (`afk-run/1`)
 
 See [run records](../guides/runs.md#whats-in-a-record).

@@ -43,5 +43,4 @@ One-shot runs (`-p`) are not recorded.
 ## Planned
 
 - `afk runs` to list and show records. Today `afk runs` only handles a run's [worktree](worktrees.md): `diff`, `apply` and `discard`.
-- `afk ps` and `afk watch` to see sessions that are running now and follow what the CLI is doing, read from its own transcript.
-- `afk attach` to open a running session from another terminal, and background runs.
+- Following a running session live, step by step, from another terminal. Today [`afk attach`](sessions.md) waits for a background run to end and then opens its session.

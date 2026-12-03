@@ -157,6 +157,11 @@ type Decision struct {
 	// first.
 	Switch        string
 	SwitchSummary bool
+	// OpenWhich is the session /open <session> named: a number in the
+	// list /sessions showed, or an id ("" for the last run's).
+	OpenWhich string
+	// Sessions: /sessions was asked, for the list of sessions AFK started.
+	Sessions bool
 	// Rollover: /rollover was asked. The conversation goes on in a fresh
 	// session of the same CLI and model, from a note.
 	Rollover bool
@@ -235,9 +240,12 @@ type Model struct {
 	// switchTo is set by /switch: the composer ends with Decision.Switch.
 	switchTo      string
 	switchSummary bool
-	// rollover is set by /rollover.
-	rollover    bool
-	dropHandoff bool
+	// rollover is set by /rollover, listSessions by /sessions, and
+	// openWhich by /open <session>.
+	rollover     bool
+	listSessions bool
+	openWhich    string
+	dropHandoff  bool
 	// fresh is set by /new: the conversation the composer opened with is
 	// over.
 	fresh  bool

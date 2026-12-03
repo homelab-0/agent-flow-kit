@@ -39,6 +39,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [Packs](guides/packs.md): `afk pack add <git url>` brings in someone else's route rules and leaderboards, pinned by commit and hash, shown before they are installed and before every update
 - [The plan report](guides/report.md): `afk report` looks back over a month on your plans: runs, how much of each window was used by its reset, tokens, and the plans you barely touched
 - [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
+- [Sessions](guides/sessions.md): `afk sessions` lists every CLI session AFK started, and `afk attach` opens one again, background runs included
 - [Run records and receipts](guides/runs.md): what is saved after each session
 - [Scripting AFK](guides/scripting.md): `--explain --json` and `--launch-plan` for scripts and front ends
 

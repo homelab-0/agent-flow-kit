@@ -98,7 +98,7 @@ Added --since to afk report.
 › now add a test for it
 ```
 
-`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen. The line above the input shows how full the session's context window is, from the CLI's own figures (`/context` says where they came from), and AFK turns Claude Code's auto-compaction off for every session it starts or reopens (`session.no_compact`). When a session passes 70% of its window, the next task starts a fresh session of the same CLI after a note that carries the context over (`session.rollover_at`, `/rollover`). And `/second` has a CLI from another vendor review the last answer and its changes, read-only. See [the composer and conversations](docs/guides/route-card.md).
+`/new` starts a fresh conversation, `/route` routes the next task again, `/switch <cli>` carries the conversation on with another CLI from a handoff note (when a plan runs out, say), and `/harness`, `/model` and `/effort` pin a choice. `/open` reopens the last run's session in the CLI's own screen, and `/sessions` lists every session AFK started ([`afk sessions`, `afk attach`](docs/guides/sessions.md)). The line above the input shows how full the session's context window is, from the CLI's own figures (`/context` says where they came from), and AFK turns Claude Code's auto-compaction off for every session it starts or reopens (`session.no_compact`). When a session passes 70% of its window, the next task starts a fresh session of the same CLI after a note that carries the context over (`session.rollover_at`, `/rollover`). And `/second` has a CLI from another vendor review the last answer and its changes, read-only. See [the composer and conversations](docs/guides/route-card.md).
 
 Give the task on the command line and AFK shows the route card first. `↵` opens the pick in its own screen:
 
@@ -335,7 +335,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Worktrees: a served call that edits a git checkout works on its own branch, and `afk runs apply` or `discard` decides what reaches your working copy
 - [x] Context awareness: each conversation's context window, from the CLI's own figures (Claude Code's stream, Codex's session file), and Claude Code's auto-compaction turned off for every session AFK starts
 - [x] Long-lived sessions: a fresh session at a threshold you set (`session.rollover_at`, the Config tab), with the context carried over in a note and the outgoing session's summary (`/rollover` any time)
-- [ ] Every session AFK started listed and opened from AFK (`afk sessions`, `afk attach`)
+- [x] Every session AFK started listed and opened again, background runs included (`afk sessions`, `afk attach`, `/sessions` and `/open #` in AFK)
 - [ ] The rest of real sessions: approvals answered in AFK
 - [x] Races: `afk race` gives a task to two vendors at once, each in its own worktree, with an optional check command, and you keep one side or neither
 - [x] Second opinion: `/second` has a CLI from another vendor review the last answer and its changes, read-only

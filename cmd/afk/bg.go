@@ -347,7 +347,7 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		}
 		if runs != "" {
 			rec := runrec.Record{
-				ID: j.ID, Where: "bg", Route: j.Route.Redacted(), Exit: j.Exit, Worktree: j.Branch,
+				ID: j.ID, Where: "bg", Route: j.Route.Redacted(), Exit: j.Exit, Worktree: j.Branch, Dir: j.Dir,
 				StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 				DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 				PromptHash: runrec.HashPrompt(j.Prompt),
