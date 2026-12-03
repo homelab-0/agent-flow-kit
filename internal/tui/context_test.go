@@ -80,3 +80,19 @@ func TestRolloverCommand(t *testing.T) {
 		t.Errorf("a note waits: %q", m.notice)
 	}
 }
+
+// /sessions ends the composer asking for the list; /open <#> for one of it.
+func TestSessionsAndOpenCommands(t *testing.T) {
+	m, _ := pinnedCompose(t, nil, nil)
+	typeText(m, "/sessions")
+	m.Update(key("enter"))
+	if d := m.Decision(); !d.Sessions || !d.Cancelled {
+		t.Errorf("/sessions: %+v", d)
+	}
+	m, _ = pinnedCompose(t, nil, nil)
+	typeText(m, "/open 3")
+	m.Update(key("enter"))
+	if d := m.Decision(); !d.Open || d.OpenWhich != "3" {
+		t.Errorf("/open 3: %+v", d)
+	}
+}

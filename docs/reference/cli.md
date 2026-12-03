@@ -52,6 +52,8 @@ afk bg [options] prompt            send a task to the background
 afk bg list|show|stop|remove       the background runs
 afk queue add [--when reset] prompt hold a task until a plan has room
 afk queue [list]                   the runs waiting to start, and why
+afk sessions [--all] [--json]      the CLI sessions AFK started, to open again
+afk attach <session>               open one in its CLI's own screen
 afk --help
 ```
 
@@ -248,6 +250,10 @@ AFK keeps run records, background runs, sign-in answers and the like in one [sta
 ## `afk bg`
 
 `afk bg [options] "<prompt>"` queues the task as a background run in a worktree of its own and returns at once. Options: `--mode` (default `edits`, or the repository's own `permissions.default` when that is stricter; in `edits`, a CLI that has no `edits` mode but has `auto`, such as Codex, runs in `auto` inside the run's worktree; other modes never step up), `--task`, `--harness`, `--model` (with `--harness`), `--effort`. `afk bg list [--json]` (schema `afk-bg/1`), `afk bg show <run> [--json]` (schema `afk-bg-run/1`), `afk bg stop <run>` and `afk bg remove <run>` follow them. Exit status: 0 done, 1 the run couldn't be queued (not a git checkout, for one) or the command failed, 2 a usage error. A run starts when a plan has room for it under `limits.plan.*`; until then it is queued, and its `waiting` field says why. See [background runs](../guides/background.md).
+
+## `afk sessions`, `afk attach`
+
+`afk sessions [--all] [--json]` lists the CLI sessions AFK started, the most recent first (20 without `--all`; `--json` is schema `afk-sessions/1`). `afk attach <session>` opens one in its CLI's own screen, in the folder it ran in, and waits first for a background run that is still queued or running (ctrl+c stops waiting). Exit status: the CLI's own, or 1 when nothing matches or the session can't be opened, 2 a usage error or no terminal, 130 when you stopped waiting. See [sessions](../guides/sessions.md).
 
 ## `afk queue`
 

@@ -243,7 +243,14 @@ func (m *Model) submit(here bool) tea.Cmd {
 		if m.openLast {
 			m.openLast = false
 			m.cin.Blur()
-			return m.finish(Decision{Open: true})
+			which := m.openWhich
+			m.openWhich = ""
+			return m.finish(Decision{Open: true, OpenWhich: which})
+		}
+		if m.listSessions {
+			m.listSessions = false
+			m.cin.Blur()
+			return m.finish(Decision{Cancelled: true, Sessions: true})
 		}
 		if m.switchTo != "" || m.rollover {
 			m.cin.Blur()
@@ -371,7 +378,20 @@ func (m *Model) command(text string) string {
 			return "rate the last run: /rate 1 (solved), 2 (partly) or 3 (wrong pick)"
 		}
 		return m.opt.Rate(o)
+	case "sessions":
+		if !m.opt.RunHere {
+			return "afk sessions lists them"
+		}
+		m.listSessions = true
+		return ""
 	case "open":
+		if arg != "" {
+			if !m.opt.RunHere {
+				return "afk attach " + arg + " opens it"
+			}
+			m.openWhich, m.openLast = arg, true
+			return ""
+		}
 		if m.opt.CanOpen == nil {
 			return "nothing to open yet: run a task first"
 		}

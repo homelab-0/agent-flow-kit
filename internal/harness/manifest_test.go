@@ -425,3 +425,19 @@ func TestABuiltInFilesSectionIsChecked(t *testing.T) {
 		t.Errorf("a bad format got through: %v", err)
 	}
 }
+
+// A session id that could read as an option is never handed to a CLI.
+func TestResumeArgvRefusesBadIDs(t *testing.T) {
+	m, ok := ManifestFor("claude")
+	if !ok {
+		t.Fatal("no claude manifest")
+	}
+	if a := m.ResumeArgv("3f6c1a52-9d0e-4b7a-8c11-5e2f7a9b0c44"); len(a) != 2 || a[0] != "--resume" {
+		t.Errorf("a good id: %q", a)
+	}
+	for _, bad := range []string{"", "--dangerously-skip-permissions", "-x", "../../etc", "a b"} {
+		if a := m.ResumeArgv(bad); a != nil {
+			t.Errorf("%q gave %q", bad, a)
+		}
+	}
+}

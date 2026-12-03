@@ -519,6 +519,9 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 		n := len(s.Files)
 		s.rec.FilesChanged = &n
 	}
+	if s.tree != nil {
+		s.rec.Dir = s.tree.Dir()
+	}
 }
 
 // check runs the check command in the side's worktree, and says which

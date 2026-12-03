@@ -92,11 +92,12 @@ A session AFK manages should never be compacted by its CLI. AFK keeps each CLI s
 
 **Shipped (step 2).** Rollover, described in [starting afresh when the session fills](guides/route-card.md#starting-afresh-when-the-session-fills): `session.rollover` (`auto`, `ask`, `off`), `session.rollover_at` (70% of the reported window by default), `session.rollover_tokens` and `session.rollover_summary` on the Config tab; the summary, the note and the fresh session on the same CLI, model and effort; a full session rolled over at once with the refused task sent again; `/rollover`; `link` and `rolled_from` in run records. Not yet: per-CLI thresholds, rollover for gateway and local conversations, and raising Codex's own compaction limit for each launch (Codex compacts at its own limit, which its default puts above 70%; whether it caps a higher value is unchecked).
 
+**Shipped (step 3).** [Sessions](guides/sessions.md): `afk sessions` and `afk attach`, `/sessions` and `/open #`, every session AFK started (turns here, background runs, race sides) opened in its CLI's own screen from the folder it ran in, and a background run waited for until it ends. Run records of background runs and race sides now keep `dir`. Not yet: following a running session step by step, sessions opened from the route card (AFK doesn't learn their id), and a full Sessions view with keys.
+
 **Next.**
 
-1. **Sessions and attach.** A Sessions view, `/open <n>`, `afk sessions` and `afk attach`: every session AFK started, background runs included, opened in the CLI's own screen from the folder it ran in, or followed live and taken over between turns.
-2. **Follow-ups for more CLIs.** Grok, OpenCode (with `--standalone`, where its compaction can be turned off for one launch), Antigravity and Pi, each resume flag checked on an install first, so the meter and rollover cover them.
-3. **With `afk host`.** Live attach, `context`, `compacted` and `rollover` run events, and rollover for background runs.
+1. **Follow-ups for more CLIs.** Grok, OpenCode (with `--standalone`, where its compaction can be turned off for one launch), Antigravity and Pi, each resume flag checked on an install first, so the meter and rollover cover them.
+2. **With `afk host`.** Live attach, `context`, `compacted` and `rollover` run events, and rollover for background runs.
 
 What each CLI can't do: Grok has no switch for one launch (only a global threshold in its own config, which AFK leaves alone unless you opt in), and the context figure in its session files doesn't match what it sends. Antigravity has no documented setting. Neither OpenCode nor Antigravity reports a window size.
 

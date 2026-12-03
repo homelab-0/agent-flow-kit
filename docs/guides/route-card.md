@@ -17,7 +17,8 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/rate 1\|2\|3` | rate the last run: solved, partly, wrong pick |
 | `/update [all\|<cli>\|afk]` | update the agent CLIs: every installed one with something newer (asks once), one of them, or AFK itself. AFK hands the terminal to `afk harness update` (or `afk update`) and comes back when it's done |
 | `/exit` | exit AFK |
-| `/open` | reopen the last run's session in its CLI's own screen; exit the CLI to come back |
+| `/open [#]` | reopen the last run's session in its CLI's own screen, or the one numbered `#` in `/sessions`; exit the CLI to come back |
+| `/sessions` | every session AFK started, numbered for `/open #` ([sessions](sessions.md)) |
 | `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
 | `/context` | how full the conversation's context window is, by the CLI's own figures, and where they came from |
 | `?` | shortcuts (on an empty input) |

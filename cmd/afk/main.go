@@ -134,6 +134,10 @@ func run(argv []string) int {
 			return bgCmd(argv[1:], os.Stdout, os.Stderr)
 		case "queue":
 			return queueCmd(argv[1:], os.Stdout, os.Stderr)
+		case "sessions":
+			return sessionsCmd(argv[1:], os.Stdout, os.Stderr)
+		case "attach":
+			return attachCmd(argv[1:], os.Stdout, os.Stderr)
 		case "version", "--version":
 			return versionCmd(argv[1:], os.Stdout, os.Stderr)
 		case "logos":
@@ -208,6 +212,8 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	reroute := false
 	// A handoff note /switch wrote, waiting for the next task.
 	var pend *tui.Handoff
+	// The list /sessions last printed, which /open <#> numbers by.
+	var shownSessions []sessionRow
 	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
@@ -326,7 +332,28 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 			// The transcript carries on under the header already printed.
 			opt.Header = nil
 		}
-		if dec.Open && ran != nil {
+		if dec.Sessions && isCore {
+			next, shownSessions = printSessions()
+			opt.Header = nil
+		}
+		if dec.Open && dec.OpenWhich != "" {
+			theme := tui.NewTheme(dark).WithLogos(logos)
+			s, why := sessionToOpen(dec.OpenWhich, shownSessions)
+			if why != "" {
+				next = why
+			} else {
+				status.Report(progstat.Clear, "")
+				code := openIn(eng, c.Harness, s.Route, s.Session, s.Dir, s.Repo, theme)
+				status.Report(progstat.Idle, "")
+				if conv != nil && s.Session == conv.session {
+					conv.reopened(c.Home, c.Getenv)
+				}
+				sessions++
+				opt.Header = hdr
+				next = resumeNote(s.Route, code)
+			}
+		}
+		if dec.Open && dec.OpenWhich == "" && ran != nil {
 			status.Report(progstat.Clear, "")
 			code := openSession(eng, c.Harness, ran, tui.NewTheme(dark).WithLogos(logos))
 			status.Report(progstat.Idle, "")
@@ -375,7 +402,7 @@ func afterCard(dec tui.Decision, composer bool, sessions, last int) (notice stri
 	switch {
 	case dec.Err != nil:
 		return "", true, 4
-	case dec.Launch, dec.RunHere, dec.Open, dec.Switch != "", dec.Second:
+	case dec.Launch, dec.RunHere, dec.Open, dec.Switch != "", dec.Second, dec.Rollover, dec.Sessions:
 		return "", false, 0
 	case !dec.Cancelled:
 		return "", true, 1
@@ -1311,7 +1338,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // helpCommands are the commands afk help <command> and <command> ...
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
-	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "logos",
+	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "sessions", "attach", "logos",
 	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
