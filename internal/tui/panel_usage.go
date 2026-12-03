@@ -125,7 +125,9 @@ func (p *Panel) planCards(w int) ([]line, line) {
 	per := max(1, min(3, (w-1)/35))
 	cw := min((w-1)/per-1, 44)
 	sel := min(p.sel[TabRuns], len(v.Plans)-1)
-	lastRow := sel >= (len(v.Plans)-1)/per*per
+	// On the last row of cards the window also takes what follows them,
+	// as far as fits; with one row the top shows first anyway.
+	lastRow := len(v.Plans) > per && sel >= (len(v.Plans)-1)/per*per
 	var out []line
 	for at := 0; at < len(v.Plans); at += per {
 		var cards [][]line
@@ -156,9 +158,13 @@ func (p *Panel) planCards(w int) ([]line, line) {
 			}
 			rows[tall+1] = append(rows[tall+1], sg(t.Plain, " "), sg(border, "╰"+strings.Repeat("─", cw-2)+"╯"))
 		}
-		if sel >= at && sel < at+per && !lastRow {
-			// The window scrolls to keep the selected card's foot in view.
-			rows[tall+1] = append(rows[tall+1], scrollAnchor())
+		if sel >= at && sel < at+per {
+			// The window scrolls to keep the selected card in view: its
+			// title first, then as much of it as fits.
+			rows[0] = append(rows[0], scrollAnchor())
+			if !lastRow {
+				rows[tall+1] = append(rows[tall+1], scrollAnchor())
+			}
 		}
 		out = append(out, rows...)
 	}
@@ -188,7 +194,6 @@ func (p *Panel) planCards(w int) ([]line, line) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	if lastRow {
-		// On the last row of cards, what follows them is in view too.
 		out[len(out)-1] = append(out[len(out)-1], scrollAnchor())
 	}
 	return out, append(line{sg(t.Key, "←→"), sg(t.Dim, " plan  ")}, hint...)

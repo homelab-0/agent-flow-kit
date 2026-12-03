@@ -1540,3 +1540,74 @@ func TestPlanBarsSayLeft(t *testing.T) {
 		}
 	}
 }
+
+// The selected card's title stays on screen whatever the window's size,
+// and a single row of cards opens at the top.
+func TestPlanCardsKeepTheSelectedTitleInView(t *testing.T) {
+	card := func(h string) PlanRow {
+		return PlanRow{Harness: h, Plan: "Card " + h, Week: f(50), FiveHour: f(70), Pace: "on track", Note: "a note that takes a line or two to say",
+			Limits: []LimitRow{{Label: "Fable", Window: "weekly", Left: f(0), Resets: time.Now().Add(30 * time.Hour), Avoided: true}}, SignIn: "signed in"}
+	}
+	for _, c := range []struct {
+		w, h  int
+		plans []string
+	}{
+		{80, 24, []string{"claude", "codex"}},
+		{120, 24, []string{"claude", "codex", "grok"}},
+		{80, 24, []string{"claude", "codex", "grok", "agy", "devin"}},
+		{60, 20, []string{"claude", "codex", "grok", "agy", "devin"}},
+		{120, 40, []string{"claude", "codex", "grok", "agy", "opencode", "copilot", "cursor", "qwen", "kimi", "pi", "devin"}},
+	} {
+		p := NewPanel(context.Background(), &fakePanel{}, NewTheme(true), TabRuns, "", nil)
+		p.width, p.height = c.w, c.h
+		var plans []PlanRow
+		for _, h := range c.plans {
+			plans = append(plans, card(h))
+		}
+		p.data.status = &StatusView{Plans: plans, SignedOut: []string{"Kiro CLI"}}
+		for sel, h := range c.plans {
+			p.sel[TabRuns] = sel
+			var s []string
+			for _, l := range p.Lines() {
+				s = append(s, l.plain())
+			}
+			text := strings.Join(s, "\n")
+			if !strings.Contains(text, "Card "+h) {
+				t.Errorf("%dx%d, %s selected: its title is off screen:\n%s", c.w, c.h, h, text)
+			}
+			if sel == 0 && !strings.Contains(text, "Plans") {
+				t.Errorf("%dx%d, first card: the view's heading is off screen:\n%s", c.w, c.h, text)
+			}
+		}
+	}
+}
+
+func TestScrollToKeepsAnAnchoredSpan(t *testing.T) {
+	var body []line
+	for i := range 30 {
+		body = append(body, line{sg(Theme{}.Plain, fmt.Sprint(i))})
+	}
+	body[12] = append(body[12], scrollAnchor())
+	body[25] = append(body[25], scrollAnchor())
+	got := scrollTo(body, 8)
+	if got[0].plain() != "10" {
+		t.Errorf("a span taller than the window starts %q, not two rows above its top", got[0].plain())
+	}
+	body[25] = body[25][:1]
+	body[15] = append(body[15], scrollAnchor())
+	if got = scrollTo(body, 8); got[0].plain() != "9" || got[len(got)-1].plain() != "16" {
+		t.Errorf("a span that fits: %q..%q", got[0].plain(), got[len(got)-1].plain())
+	}
+	// ▌ rows alone scroll as before.
+	plain := []line{}
+	for i := range 30 {
+		mark := " "
+		if i == 20 {
+			mark = "▌"
+		}
+		plain = append(plain, line{sg(Theme{}.Plain, mark), sg(Theme{}.Plain, fmt.Sprint(i))})
+	}
+	if got = scrollTo(plain, 8); got[len(got)-2].plain() != "▌20" {
+		t.Errorf("▌ row: %q", got[len(got)-2].plain())
+	}
+}

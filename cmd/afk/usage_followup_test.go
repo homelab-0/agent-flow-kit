@@ -16,8 +16,15 @@ func TestSignedOutIsTheCLIsWord(t *testing.T) {
 	if got := signInText(harness.Info{Auth: harness.AuthSignedOut, AuthChecked: harness.AuthByStatus}); got != "signed out" {
 		t.Errorf("status said out: %q", got)
 	}
-	if got := signInText(harness.Info{Auth: harness.AuthSignedOut, AuthChecked: harness.AuthByFile}); got != "no login on disk" {
+	if got := signInText(harness.Info{Name: "pi", Auth: harness.AuthSignedOut, AuthChecked: harness.AuthByFile}); got != "no login on disk" {
 		t.Errorf("no file: %q", got)
+	}
+	// Grok and Antigravity keep their login only in that file: the router
+	// counts them signed out, and so does every tab.
+	for _, h := range []string{"grok", "agy"} {
+		if got := signInText(harness.Info{Name: h, Auth: harness.AuthSignedOut, AuthChecked: harness.AuthByFile}); got != "signed out" {
+			t.Errorf("%s with no file: %q", h, got)
+		}
 	}
 }
 
@@ -48,8 +55,8 @@ func TestOneGroupIsThePlan(t *testing.T) {
 
 func TestModelLimitTextGivesTheReset(t *testing.T) {
 	used, at := 100.0, "2026-12-04T21:00:00Z"
-	got := modelLimitText(router.ModelLimit{Model: "Fable", Window: "weekly", UsedPct: &used, ResetsAt: &at, RoutedAround: true})
-	if !strings.Contains(got, "resets "+time.Date(2026, 12, 4, 21, 0, 0, 0, time.UTC).Local().Format("Mon Jan 2 15:04")) || !strings.Contains(got, "doesn't route to Fable") {
+	got := modelLimitText(router.ModelLimit{Model: "Fable", Window: "weekly", UsedPct: &used, ResetsAt: &at, RoutedAround: true}, time.UTC)
+	if !strings.Contains(got, "resets Fri Dec 4 21:00") || !strings.Contains(got, "doesn't route to Fable") {
 		t.Errorf("%q", got)
 	}
 }

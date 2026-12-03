@@ -486,6 +486,17 @@ const (
 // from what that CLI keeps on disk, and that CLI.
 var signInPools = map[string]string{"xai-grok": "grok", "antigravity-pool": "agy"}
 
+// LoginFileIsSignIn says the CLI keeps its login only in the file AFK
+// checks, so no file there is signed out (Grok, Antigravity).
+func LoginFileIsSignIn(harness string) bool {
+	for _, h := range signInPools {
+		if h == harness {
+			return true
+		}
+	}
+	return false
+}
+
 // calc works out one pool. The used and headroom figures are set only
 // from a reading the plan's own CLI reported (live); without one they are
 // nil and the source says why. Nothing here is estimated.

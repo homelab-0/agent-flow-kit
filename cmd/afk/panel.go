@@ -138,7 +138,7 @@ func signInText(h harness.Info) string {
 		return "signed in"
 	case h.Auth == harness.AuthOK:
 		return "login on disk"
-	case h.Auth == harness.AuthSignedOut && h.AuthChecked == harness.AuthByStatus:
+	case h.Auth == harness.AuthSignedOut && (h.AuthChecked == harness.AuthByStatus || router.LoginFileIsSignIn(h.Name)):
 		return "signed out"
 	case h.Auth == harness.AuthSignedOut:
 		// No login file where AFK looks; the CLI may keep it elsewhere

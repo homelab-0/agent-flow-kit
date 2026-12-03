@@ -484,7 +484,7 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 			basis += " · " + x
 		}
 		for _, m := range pl.ModelLimits {
-			basis += " · " + modelLimitText(m)
+			basis += " · " + modelLimitText(m, loc)
 		}
 		// A spent plan with extra usage left: billed beyond the plan,
 		// so routing uses it only as a last resort.
@@ -505,7 +505,7 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 
 // modelLimitText is one of a plan's limits on some models alone, for afk
 // pools: "Fable's own weekly limit 100% used".
-func modelLimitText(m router.ModelLimit) string {
+func modelLimitText(m router.ModelLimit, loc *time.Location) string {
 	win := "own limit"
 	switch m.Window {
 	case "weekly":
@@ -519,7 +519,7 @@ func modelLimitText(m router.ModelLimit) string {
 	t := fmt.Sprintf("%s's %s %.0f%% used", m.Model, win, *m.UsedPct)
 	if m.ResetsAt != nil {
 		if at, err := time.Parse(time.RFC3339, *m.ResetsAt); err == nil {
-			t += " (resets " + at.Local().Format("Mon Jan 2 15:04") + ")"
+			t += " (resets " + at.In(loc).Format("Mon Jan 2 15:04") + ")"
 		}
 	}
 	if m.RoutedAround {
