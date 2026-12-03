@@ -248,11 +248,12 @@ func (p *Panel) configDetail(w int) []line {
 	if len(e.Choices) > 0 {
 		out = append(out, nil)
 		l := line{}
+		cur := e.current(val)
 		for i, c := range e.Choices {
 			if i > 0 {
 				l = append(l, sg(t.Dim, " · "))
 			}
-			if c == val || strings.HasPrefix(val, c+" ") {
+			if c == cur || strings.HasPrefix(cur, c+" ") {
 				l = append(l, sg(t.Accent.Bold(true), c))
 			} else {
 				l = append(l, sg(t.Dim, c))

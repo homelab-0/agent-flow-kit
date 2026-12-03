@@ -1426,3 +1426,25 @@ func TestConfigFilterMatchesTheLabel(t *testing.T) {
 		t.Errorf("rows %v", v.Rows)
 	}
 }
+
+// A gateway model's cost reads "unknown" while "as reported" is in effect;
+// enter steps on from "as reported" to "free", not to "as reported" again.
+func TestConfigChoiceInEffect(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabConfig, "", time.Now)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	p.Update(p.Init()())
+	key := `gateway.g.models."m".cost`
+	p.raw.config = &ConfigView{Path: "c", Exists: true,
+		Rows: [][2]string{{key, "unknown · not routed: AFK can't tell what it costs"}},
+		Edit: map[string]ConfigEdit{key: {Choices: []string{"free", "metered", "subscription", "unknown", "as reported"}, Value: "as reported"}}}
+	p.data.config = p.raw.config
+	cmd := p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("enter did nothing")
+	}
+	cmd()
+	if got := src.ran[len(src.ran)-1]; got[1] != key || got[2] != "free" {
+		t.Fatalf("saved %v", got)
+	}
+}

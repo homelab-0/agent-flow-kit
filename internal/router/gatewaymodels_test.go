@@ -364,3 +364,42 @@ func TestAGatewayModelTakesLeaderboardScores(t *testing.T) {
 		t.Errorf("a task kind the boards scored: %+v", got)
 	}
 }
+
+// A board lists a dated release with an effort suffix ("DeepSeek-V4.1-
+// Flash-20261017 (Max)"); a gateway names the model without either. The
+// model takes the newest dated release's scores, by the name the boards
+// were matched on, and a listed name never takes another entry's id.
+func TestBoardIndex(t *testing.T) {
+	s := func(v float64) map[string]Benchmark {
+		return map[string]Benchmark{"coding_complex": {Score: &v, Basis: "measured"}}
+	}
+	ix := indexBoards([]ScoredModel{
+		{ID: "board:deepseek v4.1 flash 20260910", Name: "DeepSeek-V4.1-Flash-20260910 (Max)", Benchmarks: s(70)},
+		{ID: "board:deepseek v4.1 flash 20261017", Name: "DeepSeek-V4.1-Flash-20261017 (Max)", Benchmarks: s(80)},
+		{ID: "board:gpt 5 2025 08 07", Name: "gpt-5-2025-08-07", Benchmarks: s(81)},
+		{ID: "board:claude sonnet 4 20250514", Name: "claude-sonnet-4-20250514", Benchmarks: s(82)},
+		{ID: "board:kimi k2", Name: "Kimi K2 (Thinking)", Benchmarks: s(50)},
+		{ID: "board:kimi k2 thinking", Name: "Kimi-K2-Thinking", Benchmarks: s(90)},
+		{Name: "Older Model", Benchmarks: s(60)},
+		{ID: "board:x 2048 16 32", Name: "x-2048-16-32", Benchmarks: s(10)},
+	})
+	for id, want := range map[string]float64{
+		"openai/deepseek-v4.1-flash":   80,
+		"deepseek-v4.1-flash-20260910": 70,
+		"openai/gpt-5":                 81,
+		"anthropic/claude-sonnet-4":    82,
+		"moonshot/kimi-k2-thinking":    90,
+		"kimi-k2":                      50,
+		"older-model":                  60,
+	} {
+		sm, ok := ix.find(modelKey(id))
+		if !ok || *sm.Benchmarks["coding_complex"].Score != want {
+			t.Errorf("%s: %v %+v, want %v", id, ok, sm, want)
+		}
+	}
+	for _, id := range []string{"deepseek-v4.1", "gpt-5-mini", "claude-sonnet", "x"} {
+		if sm, ok := ix.find(modelKey(id)); ok {
+			t.Errorf("%s took %s's scores", id, sm.Name)
+		}
+	}
+}

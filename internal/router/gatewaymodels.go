@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -165,15 +166,9 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 			}
 		}
 	}
-	boards := map[string]ScoredModel{}
+	var boards boardIndex
 	if r.Catalog != nil {
-		for _, sm := range r.Catalog.Models {
-			if k := modelKey(sm.Name); k != "" && len(sm.Benchmarks) > 0 {
-				if _, dup := boards[k]; !dup {
-					boards[k] = sm
-				}
-			}
-		}
+		boards = indexBoards(r.Catalog.Models)
 	}
 	var out []GatewayModel
 	for _, m := range gw.Models {
@@ -199,7 +194,7 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 		if g.Is != "" {
 			if c, ok := byKey[modelKey(g.Is)]; ok && len(c.Benchmarks) > 0 {
 				g.scores, g.family, g.Scored, g.ScoresFrom = c.Benchmarks, c.ModelFamily, true, FromCatalog
-			} else if sm, ok := boards[modelKey(g.Is)]; ok {
+			} else if sm, ok := boards.find(modelKey(g.Is)); ok {
 				g.scores, g.Scored, g.ScoresFrom = sm.Benchmarks, true, FromLeaderboards
 			}
 			if g.family == "" {
@@ -665,4 +660,68 @@ func gatewayCacheKey(u string) string {
 		return strings.TrimRight(p.String(), "/")
 	}
 	return ""
+}
+
+// reDated is a board id's release date at its end: "deepseek v4.1 flash
+// 20261017" or "gpt 5 2025 08 07". The id keeps its spaces, so a name that
+// ends in a digit ("gpt 5") still parts from its date.
+var reDated = regexp.MustCompile(`^(.*?) (20\d{2} ?(?:0[1-9]|1[0-2]) ?(?:0[1-9]|[12]\d|3[01]))$`)
+
+// boardIndex finds the board entry for a model key: the same name, or else
+// the newest dated release of it, since boards list "DeepSeek-V4.1-Flash-
+// 20261017" where a gateway names "deepseek-v4.1-flash".
+type boardIndex struct {
+	byKey  map[string]ScoredModel
+	newest map[string]datedBoard
+}
+
+type datedBoard struct {
+	date string
+	sm   ScoredModel
+}
+
+func indexBoards(models []ScoredModel) boardIndex {
+	ix := boardIndex{byKey: map[string]ScoredModel{}, newest: map[string]datedBoard{}}
+	var scored []ScoredModel
+	for _, sm := range models {
+		if len(sm.Benchmarks) > 0 {
+			scored = append(scored, sm)
+		}
+	}
+	// Every id first, by the name the boards were matched on; then the
+	// names as listed, for a catalog synced before ids. A listed name never
+	// takes another entry's id ("Kimi K2 (Thinking)" is not "Kimi K2
+	// Thinking").
+	for _, sm := range scored {
+		id := strings.TrimPrefix(sm.ID, "board:")
+		if k := modelKey(id); k != "" {
+			if _, dup := ix.byKey[k]; !dup {
+				ix.byKey[k] = sm
+			}
+		}
+		if m := reDated.FindStringSubmatch(id); m != nil {
+			base, date := modelKey(m[1]), strings.ReplaceAll(m[2], " ", "")
+			if cur, ok := ix.newest[base]; base != "" && (!ok || date > cur.date) {
+				ix.newest[base] = datedBoard{date, sm}
+			}
+		}
+	}
+	for _, sm := range scored {
+		if k := modelKey(sm.Name); k != "" {
+			if _, dup := ix.byKey[k]; !dup {
+				ix.byKey[k] = sm
+			}
+		}
+	}
+	return ix
+}
+
+func (ix boardIndex) find(key string) (ScoredModel, bool) {
+	if sm, ok := ix.byKey[key]; ok {
+		return sm, true
+	}
+	if d, ok := ix.newest[key]; ok {
+		return d.sm, true
+	}
+	return ScoredModel{}, false
 }

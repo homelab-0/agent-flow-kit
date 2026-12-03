@@ -125,7 +125,7 @@ func gatewaySetModel(c *core.Core, model, field, value string) (string, error) {
 		return "", err
 	}
 	if value == "" {
-		return fmt.Sprintf("gateway %s: %s's %s is back to what the gateway reports", name, model, field), nil
+		return fmt.Sprintf("gateway %s: %s's %s is back to what the gateway reports", name, model, gatewayFieldNoun(field)), nil
 	}
 	return fmt.Sprintf("gateway %s: %s %s = %s · saved", name, model, field, value), nil
 }
@@ -156,7 +156,11 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "The gateway at %s is down: %s.\n", redactHost(s.GatewayURL), note)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Gateway %s: %d models listed.\n\n", redactHost(s.GatewayURL), len(gw.Models))
+	listed := fmt.Sprintf("%d models", len(gw.Models))
+	if len(gw.Models) == 1 {
+		listed = "1 model"
+	}
+	fmt.Fprintf(stdout, "Gateway %s: %s listed.\n\n", redactHost(s.GatewayURL), listed)
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "MODEL\tIS\tCOST\tSCORES\tROUTING")
 	unscored := 0
@@ -214,4 +218,13 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "\nSet what a model is or costs: afk gateway set <model> is <name> | cost <free|metered|subscription|unknown>")
 	return 0
+}
+
+// gatewayFieldNoun names a gateway model field in a sentence: "is" reads as
+// "identity", so a message never says "the model's is is back".
+func gatewayFieldNoun(field string) string {
+	if field == "is" {
+		return "identity"
+	}
+	return field
 }

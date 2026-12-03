@@ -265,7 +265,9 @@ type ConfigEdit struct {
 	// typed.
 	Choices []string
 	// Value is what the input starts with when the value is typed, and
-	// Hint what is said beside it.
+	// Hint what is said beside it. On a row with Choices, a Value is the
+	// choice in effect when the row's text doesn't start with one (a
+	// gateway model's cost reads "unknown" while "as reported" is chosen).
 	Value, Hint string
 	// Remove, when set, is the section x takes out of the file (the
 	// gateway this row belongs to).
@@ -1653,6 +1655,7 @@ func (p *Panel) configChange(step int) tea.Cmd {
 		return nil
 	}
 	at := 0
+	value = e.current(value)
 	for i, c := range e.Choices {
 		// A value may say where it came from after the choice
 		// ("metered (gateway)").
@@ -1768,4 +1771,13 @@ func (p *Panel) openNext() {
 			return
 		}
 	}
+}
+
+// current is the choice a row's text stands for: Value when set, else the
+// text itself.
+func (e ConfigEdit) current(text string) string {
+	if len(e.Choices) > 0 && e.Value != "" {
+		return e.Value
+	}
+	return text
 }
