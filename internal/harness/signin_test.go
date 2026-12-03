@@ -2,8 +2,10 @@ package harness
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,6 +81,28 @@ func TestStatusWordsOnlyAYes(t *testing.T) {
 	writeExe(t, p, `echo "please sign in" >&2; exit 1`)
 	if got := check(t, e, "grok"); got.Known {
 		t.Fatalf("grok said no known words: %+v", got)
+	}
+	writeExe(t, p, `printf 'You are not authenticated.\n\nDefault model: default\n'`)
+	if got := check(t, e, "grok"); got.State != AuthSignedOut || !got.Known {
+		t.Fatalf("signed-out grok: %+v", got)
+	}
+}
+
+// A saved login the CLI says it can't use has expired or was revoked,
+// and discovery says so (Grok 2.0.9 with a run-out token).
+func TestExpiredSavedLogin(t *testing.T) {
+	e, bin := signInEnv(t)
+	writeExe(t, filepath.Join(bin, "grok"), `case "$1" in --version) echo "grok 2.0.9";; models) echo "You are not authenticated.";; esac`)
+	writeFile(t, filepath.Join(e.Home, ".grok", "auth.json"), `{"https://auth.x.ai::x":{"key":"k"}}`)
+	r := Discover(context.Background(), e, Options{VersionTimeout: time.Second, StatusTimeout: 3 * time.Second})
+	g := find(r, "grok")
+	if g.Auth != AuthSignedOut || !g.AuthExpired || !strings.Contains(g.AuthNote, "expired") {
+		t.Fatalf("grok with a run-out login: %+v", g)
+	}
+	_ = os.Remove(filepath.Join(e.Home, ".grok", "auth.json"))
+	r = Discover(context.Background(), e, Options{VersionTimeout: time.Second, StatusTimeout: 3 * time.Second})
+	if g := find(r, "grok"); g.Auth != AuthSignedOut || g.AuthExpired {
+		t.Fatalf("grok never signed in isn't expired: %+v", g)
 	}
 }
 
@@ -261,7 +285,7 @@ func TestOpenCodeAndAgyChecks(t *testing.T) {
 func TestCanSayNo(t *testing.T) {
 	for name, want := range map[string]bool{
 		"claude": true, "codex": true, "kiro": true, "cursor": true, "devin": true, "opencode": true,
-		"grok": false, "agy": false, "copilot": false, "pi": false,
+		"grok": true, "agy": false, "copilot": false, "pi": false,
 	} {
 		if got := mustLookup(t, name).CanSayNo(); got != want {
 			t.Errorf("%s: CanSayNo = %v, want %v", name, got, want)

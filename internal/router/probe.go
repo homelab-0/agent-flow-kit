@@ -700,7 +700,9 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	if h["agy"].Installed && dirHasEntries(filepath.Join(e.Home, ".gemini", "antigravity-cli")) {
 		add("antigravity-pool", "agy")
 	}
-	if keyed["grok"] == "" && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
+	// A saved Grok login that Grok itself says it can't use (it ran out)
+	// binds nothing: the plan is offline until Grok signs in again.
+	if keyed["grok"] == "" && !signedOut["grok"] && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
 		add("xai-grok", "grok")
 	}
 	if h["opencode"].Installed || exists(e.path("AFK_OPENCODE_AUTH_FILE", ".local/share/opencode/auth.json")) {

@@ -67,7 +67,7 @@ Every supported CLI has a sign-in check; a test fails when a new one is added wi
 | GitHub Copilot CLI | `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` set, else `gh auth status` (exit code) | Copilot has no status command. It uses those variables first, then its own keychain login, then the GitHub CLI's login. A yes from gh shows as `signed in via gh`. A no from gh shows `not reported`, because Copilot may still have a keychain login AFK doesn't read |
 | Cursor Agent | `cursor-agent status --format json`, its `isAuthenticated` field | the command exits 0 either way |
 | Devin | `devin auth status --process-model in-process`, `Logged in` or `Not logged in` | the command exits 0 either way |
-| Grok | `grok models`, which starts with `You are logged in` | Grok has no status command and sends any unknown word as a prompt, so only `models` is run. Without that line, its login file decides (`login on disk`) |
+| Grok | `grok models`: `You are logged in` or `You are not authenticated` | Grok sends any unknown word as a prompt (and `whoami` only exists in 2.x), so only `models` is run. It says `You are not authenticated` when its saved login has run out too, which AFK shows as `login expired` |
 | Antigravity | `agy usage --json` answering `SUCCESS` | agy keeps its login in the system keyring and has no status command. Without that answer, its state folder decides |
 | Kiro | `kiro-cli whoami` (exit code) | |
 | OpenCode | `opencode auth list`; `No authenticated integrations` is signed out | its free models work signed out. With providers listed, the answer stays `not reported` until the signed-in wording is checked |
@@ -75,6 +75,8 @@ Every supported CLI has a sign-in check; a test fails when a new one is added wi
 | Qwen Code | `DASHSCOPE_API_KEY`, `~/.qwen/oauth_creds.json`, or an auth type in `~/.qwen/settings.json` (`security.auth.selectedType`) | `qwen auth` was removed in 0.29 and `/doctor` is interactive only. Only that one settings field is kept (older settings name it `selectedAuthType`). With none of these but `OPENAI_API_KEY` set, the answer is `not reported`, since Qwen can run on that key alone |
 | Pi | `~/.pi/agent/auth.json` larger than an empty `{}` | `pi auth check` needs a provider name, so AFK doesn't run it |
 | Gemini CLI | `~/.gemini/oauth_creds.json`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` | |
+
+A CLI whose saved login is still on disk but whose own check says it isn't signed in shows `login expired`: the login has run out or was revoked, and the CLI's own sign-in renews it. `afk harness --json` marks it `auth_expired`, and `afk harness` prints the sign-in command under the table.
 
 Where a status command's output is read (Cursor, Devin, Grok, Antigravity, OpenCode), only the words above are looked for, and the output is dropped. Commands that print secrets, such as `opencode auth export` or `pi auth print-api-key`, are never run.
 

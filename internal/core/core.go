@@ -167,7 +167,7 @@ func (c *Core) signedIn(auto bool) func(ctx context.Context, h string) (bool, bo
 			return false, false
 		}
 		// The pool probe keeps only a "signed out". A check that can't
-		// give one (Grok's and Antigravity's only read a yes) isn't
+		// give one (Antigravity's only reads a yes) isn't
 		// worth starting.
 		if !a.CanSayNo() {
 			return false, false

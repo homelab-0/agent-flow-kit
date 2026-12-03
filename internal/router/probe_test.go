@@ -358,3 +358,28 @@ func TestStatusCommandSignsAPoolOut(t *testing.T) {
 		t.Fatalf("claude with no status answer: %+v", g)
 	}
 }
+
+// Grok with a saved login it says it can't use (it ran out) is not a
+// signed-in plan: the plan is offline with a sign-in alert, not bound
+// because the file is there.
+func TestExpiredGrokLoginSignsThePoolOut(t *testing.T) {
+	home := t.TempDir()
+	put(t, home, ".grok/auth.json", `{"https://auth.x.ai::x":{"key":"k"}}`, 0)
+	probe := func(answer map[string]bool) *Probe {
+		return ProbePools(context.Background(), DefaultCatalog(), ProbeEnv{
+			Home: home, Installed: func(h string) bool { return h == "grok" },
+			SignedIn: func(_ context.Context, h string) (bool, bool) {
+				in, known := answer[h]
+				return in, known
+			},
+		})
+	}
+	p := probe(map[string]bool{"grok": false})
+	if g := p.Pools["xai-grok"]; g.State != "offline" || g.QuotaSource != SourceSignedOut || len(p.Bindings["xai-grok"]) != 0 {
+		t.Fatalf("grok with a run-out login: %+v, bound %v", g, p.Bindings)
+	}
+	p = probe(map[string]bool{"grok": true})
+	if !contains(p.Bindings["xai-grok"], "grok") {
+		t.Fatalf("grok signed in isn't bound: %v", p.Bindings)
+	}
+}

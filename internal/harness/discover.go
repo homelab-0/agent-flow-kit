@@ -41,7 +41,11 @@ type Info struct {
 	// that program's own status command reported it ("gh" for Copilot on
 	// the GitHub CLI's login). "" when the CLI answered for itself.
 	AuthVia string `json:"auth_via,omitempty"`
-	Login   string `json:"login,omitempty"`
+	// AuthExpired: a login is saved on disk, but the CLI's own check says
+	// it isn't signed in, so the saved login has run out or was revoked.
+	// Auth is signed_out.
+	AuthExpired bool   `json:"auth_expired,omitempty"`
+	Login       string `json:"login,omitempty"`
 	// APIKey, when set, says why the CLI's runs are billed per token to
 	// an API key and not to its plan ("ANTHROPIC_API_KEY is set"). Auth
 	// still says whether the CLI itself is signed in. Filled by
@@ -162,9 +166,17 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	// no login of its own that AFK can see: its own one wins.
 	if !o.SkipVersion && (a.Manifest.Auth.StatusVia == "" || in.Auth != AuthOK) {
 		if ans := StatusCheck(ctx, e, a, o.StatusTimeout); ans.Known {
+			savedLogin := in.Auth == AuthOK && in.AuthChecked == AuthByFile
 			in.Auth, in.AuthChecked, in.AuthNote, in.AuthVia = ans.State, AuthByStatus, "", ans.Via
 			if ans.State == AuthSignedOut {
 				in.AuthNote = strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in"
+				if savedLogin {
+					// A login is saved, but the CLI won't use it: it
+					// has run out or was revoked. Renewing it is the
+					// CLI's job.
+					in.AuthExpired = true
+					in.AuthNote = a.Manifest.Display + "'s saved login has expired or was revoked (" + strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in); sign in again with " + a.Login
+				}
 			}
 		} else if via := a.Manifest.Auth.StatusVia; via != "" && in.Auth != AuthOK && in.AuthNote == "" {
 			in.AuthNote = "no " + a.Manifest.Display + " login AFK can see, and " + via + " didn't say it is signed in"

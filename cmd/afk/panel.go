@@ -139,6 +139,8 @@ func signInText(h harness.Info) string {
 		return "token in env"
 	case h.Auth == harness.AuthOK:
 		return "login on disk"
+	case h.Auth == harness.AuthSignedOut && h.AuthExpired:
+		return "login expired"
 	case h.Auth == harness.AuthSignedOut:
 		return "signed out"
 	}
