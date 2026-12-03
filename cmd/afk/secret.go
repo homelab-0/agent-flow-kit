@@ -17,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const secretUsage = `afk secret — AFK's own secret store
@@ -170,6 +171,10 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		fmt.Fprintf(stderr, "afk secret %s: %v\n", sub, err)
 		return 1
 	}
+	if force && sub != "rm" {
+		fmt.Fprintf(stderr, "afk secret %s: --force goes with rm\n", sub)
+		return 2
+	}
 	one := func() (string, bool) {
 		if len(args) != 1 {
 			fmt.Fprintf(stderr, "afk secret %s: name one secret (afk secret --help)\n", sub)
@@ -278,7 +283,9 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 		}
 		// A key a setting still uses isn't deleted by accident: that
 		// setting would stop working.
-		if users := secretUsers(paths, name); len(users) > 0 && !force {
+		has, herr := st.Has(ctx, name)
+		stored := has || herr != nil // can't tell: guard it
+		if users := secretUsers(paths, name); stored && len(users) > 0 && !force {
 			return fail(fmt.Errorf("%s still uses %s; point it elsewhere first, or afk secret rm %s --force deletes it anyway", strings.Join(users, ", "), name, name))
 		}
 		from := secrets.NameOf(st.B, name)
@@ -598,12 +605,23 @@ func readSecretValue(sio secretIO, name string, stderr io.Writer) (string, error
 
 // secretUsers is the settings in config.toml that reference afk:<name>.
 func secretUsers(paths config.Paths, name string) []string {
-	cf, err := config.Load(paths.Config)
-	if err != nil || !cf.Exists {
-		return nil
-	}
 	ref := "afk:" + name
 	var out []string
+	// mcp.toml's bearers, read as written (no gateway needed to see them).
+	if b, err := os.ReadFile(filepath.Join(paths.Dir, "mcp.toml")); err == nil {
+		var f mcp.File
+		if toml.Unmarshal(b, &f) == nil {
+			for _, s := range f.Servers {
+				if s.Bearer == ref {
+					out = append(out, "mcp server "+s.Name+" (bearer)")
+				}
+			}
+		}
+	}
+	cf, err := config.Load(paths.Config)
+	if err != nil || !cf.Exists {
+		return out
+	}
 	for _, n := range sortedNames(cf.Config.Gateway) {
 		if cf.Config.Gateway[n].Key == ref {
 			out = append(out, "gateway."+n+".key")

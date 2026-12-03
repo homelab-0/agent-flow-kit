@@ -385,13 +385,19 @@ func (s *Store) mutate(ctx context.Context, op func() (bool, error), undo func()
 		// undo can wait on the keychain too). It is released before the
 		// result is handed back: a CLI that exits as soon as it has the
 		// result must not leave the lock file behind.
+		finished := false
 		finish := func() {
+			if finished {
+				return
+			}
+			finished = true
 			close(beat)
 			if lock != nil {
 				lock.Release()
 			}
 			<-writing
 		}
+		defer finish() // a panic in op still lets go of the lock
 		had, err := op()
 		if !state.CompareAndSwap(0, 1) {
 			switch {
