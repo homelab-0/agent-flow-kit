@@ -7,9 +7,11 @@ self_update = "update"
 login_note = "cursor-agent login"
 
 [auth]
-# cursor-agent login; status says "Not logged in" but exits 0, so it
-# isn't a sign-in check (2026.12.01).
 login = ["cursor-agent", "login"]
+# cursor-agent status exits 0 signed in or not, so its JSON is read:
+# {"isAuthenticated": false, ...} (2026.12.02).
+status = ["cursor-agent", "status", "--format", "json"]
+status_json = "isAuthenticated"
 
 # Cursor's user folders, checked on an install (cursor-agent
 # 2026.12.01): ~/.cursor holds skills, mcp.json and hooks.json, and the

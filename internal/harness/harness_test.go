@@ -126,7 +126,9 @@ func TestBrokenAndHangingBinaries(t *testing.T) {
 		t.Fatalf("grok %+v", g)
 	}
 	k := find(r, "kimi")
-	if k.Healthy || k.Problem == "" || k.Auth != AuthUnknown {
+	// A CLI that hangs gives no yes: Kimi's answer is its credentials
+	// folder, which this test home doesn't have.
+	if k.Healthy || k.Problem == "" || k.Auth == AuthOK {
 		t.Fatalf("kimi %+v", k)
 	}
 }
@@ -393,14 +395,14 @@ func TestCapWriterBoundsOutput(t *testing.T) {
 	}
 }
 
-// Gemini and Qwen follow the same file rule: an empty {} is not a login,
-// an API key variable still is, and nothing found is unknown.
+// Gemini follows the file rule: an empty {} is not a login, an API key
+// variable still is, and nothing found is unknown. (Qwen has its own
+// check, TestQwenSignIn.)
 func TestFileOrEnvUsesTheLoginSizeRule(t *testing.T) {
 	e, _ := testEnv(t)
 	e.OS = "linux"
 	for _, c := range []struct{ name, file, key string }{
 		{"gemini", filepath.Join(".gemini", "oauth_creds.json"), "GEMINI_API_KEY"},
-		{"qwen", filepath.Join(".qwen", "oauth_creds.json"), "DASHSCOPE_API_KEY"},
 	} {
 		a := mustLookup(t, c.name)
 		p := filepath.Join(e.Home, c.file)

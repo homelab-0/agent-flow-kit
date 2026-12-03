@@ -10,6 +10,11 @@ self_update = "upgrade"
 
 [auth]
 login = ["opencode", "auth", "login"]
+# opencode auth list exits 0 either way; with no provider signed in it
+# says "No authenticated integrations" (2.4.4). Its free models work
+# signed in or not. Never opencode auth export: it prints the secrets.
+status = ["opencode", "auth", "list"]
+signed_out = ["No authenticated integrations"]
 
 # One "provider/model" line per model.
 [model_list]

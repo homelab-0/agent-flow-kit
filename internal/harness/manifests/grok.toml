@@ -9,6 +9,13 @@ self_update = "update"
 
 [auth]
 login = ["grok", "login"]
+# Grok has no status or whoami command, and any word that isn't one of
+# its commands is sent as a prompt, so only "models" is ever run: it
+# starts with "You are logged in with grok.com." when signed in (1.0.100).
+# What it says signed out isn't known, so only a yes is read; otherwise
+# the login file on disk decides.
+status = ["grok", "models"]
+signed_in = ["You are logged in"]
 # From Grok's documentation: XAI_API_KEY is used when no session token is
 # active; a saved sign-in takes precedence over it.
 api_key_env = ["XAI_API_KEY"]

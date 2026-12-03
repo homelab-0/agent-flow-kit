@@ -536,8 +536,24 @@ var ModelListFormats = []string{"codex-json", "grok-text", "tsv", "lines"}
 type Auth struct {
 	Login       []string `toml:"login"`
 	DeviceLogin []string `toml:"device_login"`
-	// Status exits 0 when signed in. Only the exit code counts.
-	Status []string `toml:"status"`
+	// Status is the CLI's own sign-in check. With nothing else set it
+	// exits 0 when signed in and non-zero when not: only the exit code
+	// counts. Some CLIs exit 0 either way; then their answer is read:
+	// StatusJSON names a true/false field of the JSON it prints, or
+	// SignedIn and SignedOut are words that mean each answer (SignedOut is
+	// tried first, since "Not logged in" holds "logged in"). Output that
+	// matches neither is no answer. The output is dropped once read.
+	Status     []string `toml:"status"`
+	StatusJSON string   `toml:"status_json"`
+	SignedIn   []string `toml:"signed_in"`
+	SignedOut  []string `toml:"signed_out"`
+	// StatusVia, when set, says Status is another program's check of a
+	// login the CLI falls back to (Copilot uses the GitHub CLI's login
+	// when it has none of its own): "gh". It is asked only when the CLI
+	// has no login of its own that AFK can see, a yes reads "signed in
+	// via gh", and a no is no answer, since the CLI may have a login AFK
+	// can't see.
+	StatusVia string `toml:"status_via"`
 	// Expiry is a command of the harness that reports when its login
 	// expires, when it has one.
 	Expiry []string `toml:"expiry"`
@@ -969,6 +985,17 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: an auth command needs a program", path)
 		}
 	}
+	if (m.Auth.StatusJSON != "" || len(m.Auth.SignedIn)+len(m.Auth.SignedOut) > 0 || m.Auth.StatusVia != "") && len(m.Auth.Status) < 2 {
+		return fmt.Errorf("%s: auth.status_json, signed_in, signed_out and status_via need auth.status", path)
+	}
+	if m.Auth.StatusJSON != "" && len(m.Auth.SignedIn)+len(m.Auth.SignedOut) > 0 {
+		return fmt.Errorf("%s: auth.status_json and signed_in/signed_out are two ways to read one answer; use one", path)
+	}
+	for _, w := range append(append([]string{}, m.Auth.SignedIn...), m.Auth.SignedOut...) {
+		if strings.TrimSpace(w) == "" {
+			return fmt.Errorf("%s: auth.signed_in and signed_out take words, not empty strings", path)
+		}
+	}
 	if w := m.Auth.APIKeyWhen; w != "" && w != "always" && w != "signed-out" {
 		return fmt.Errorf("%s: auth.api_key_when is always or signed-out", path)
 	}
@@ -1150,6 +1177,10 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Auth.Login, over.Auth.Login)
 	list(&base.Auth.DeviceLogin, over.Auth.DeviceLogin)
 	list(&base.Auth.Status, over.Auth.Status)
+	set(&base.Auth.StatusJSON, over.Auth.StatusJSON)
+	list(&base.Auth.SignedIn, over.Auth.SignedIn)
+	list(&base.Auth.SignedOut, over.Auth.SignedOut)
+	set(&base.Auth.StatusVia, over.Auth.StatusVia)
 	list(&base.Auth.Expiry, over.Auth.Expiry)
 	list(&base.Auth.Errors, over.Auth.Errors)
 	// An empty list is a list: api_key_env = [] says no variable puts

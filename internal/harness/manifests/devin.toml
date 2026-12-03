@@ -8,6 +8,12 @@ effort_flag = "--model <id>-<level>"
 
 [auth]
 login = ["devin", "auth", "login"]
+# devin auth status exits 0 signed in or not, so its words are read:
+# "Logged in (via Devin)" or "Not logged in" (3000.16.11). in-process
+# keeps it from starting Devin's background service.
+status = ["devin", "auth", "status", "--process-model", "in-process"]
+signed_in = ["Logged in"]
+signed_out = ["Not logged in"]
 
 # How Cognition says to install it, in its order (docs.devin.ai/cli).
 # Devin CLI's own files, from docs.devin.ai (cli/reference/configuration,

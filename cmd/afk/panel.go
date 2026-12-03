@@ -129,6 +129,8 @@ func joinNotes(notes ...string) string {
 // there is "login on disk".
 func signInText(h harness.Info) string {
 	switch {
+	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByStatus && h.AuthVia != "":
+		return "signed in via " + h.AuthVia
 	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByStatus:
 		return "signed in"
 	case h.Auth == harness.AuthOK:
@@ -203,7 +205,11 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		}
 		row.SignIn = signInText(h)
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
-			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
+			why := " has no status command"
+			if a, ok := harness.Lookup(h.Name); ok && len(a.Manifest.Auth.Status) > 1 {
+				why = "'s own check didn't confirm it"
+			}
+			row.Note = "a login is on disk; " + h.Name + why + ", so AFK can't confirm it still works"
 		}
 		// A CLI whose runs an API key pays for says so, in place of
 		// anything about a plan.

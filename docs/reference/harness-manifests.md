@@ -30,7 +30,10 @@ auto = ["--permission-mode", "auto"]
 | `login_note` | shown instead of a login command when signing in has no single command |
 | `policy_url`, `models` | reserved: a link to the vendor's usage policy, and model hints |
 | `auth.login`, `auth.device_login` | the sign-in command, and one that works without a local browser |
-| `auth.status` | a command that exits 0 when signed in; only the exit code counts |
+| `auth.status` | the CLI's sign-in check. On its own, a command that exits 0 when signed in and non-zero when not; only the exit code counts |
+| `auth.status_json` | for a status command that exits 0 either way: the true/false field of the JSON it prints that says it is signed in (`isAuthenticated` for Cursor) |
+| `auth.signed_in`, `auth.signed_out` | for a status command that exits 0 either way: words in its output that mean each answer, matched ignoring case, signed-out words first (`"Not logged in"` holds `"logged in"`). Output matching neither is no answer. Use these or `status_json`, not both |
+| `auth.status_via` | the status command is another program's check of a login the CLI falls back to: `"gh"` for Copilot. It is run only when the CLI has no login of its own AFK can see; a yes shows `signed in via gh`, and a no is no answer |
 | `auth.expiry` | a command that reports when the login expires, if the CLI has one |
 | `auth.errors` | words in a failed run's output that mean the login is gone |
 | `auth.api_key_env`, `auth.api_key_when`, `auth.api_key_runs`, `auth.api_key_checked` | the variables that put a run of the CLI on an API key in place of its plan (an empty list in a manifest of your own: none), when they do (left out or `"always"`: whenever one is set; `"signed-out"`: only when the CLI has no saved sign-in, because the saved one wins), the command that reads the variable when not every run of the CLI does (`"codex exec"`), and what that was checked against. AFK looks only at whether a variable is set, and then counts the CLI as [pay-per-token](../guides/pools.md#a-cli-on-an-api-key) |
@@ -150,6 +153,6 @@ See [Skills](../guides/skills.md).
 
 See [MCP servers](../guides/mcp.md).
 
-AFK only ever runs the `auth` commands and reads their exit code or output words. It never reads the credentials a CLI writes.
+AFK only ever runs the `auth` commands and reads their exit code, or the one JSON field or words named above, then drops the output. It never reads the credentials a CLI writes.
 
 `afk harness login` runs `auth.login` (or `auth.device_login` with `--device`) in your terminal, and `afk harness doctor` and `login` run `auth.status`. `auth.expiry` and `auth.errors` are recorded but not used yet.

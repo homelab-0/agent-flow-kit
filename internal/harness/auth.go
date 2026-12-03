@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -150,20 +151,129 @@ func fileOrEnv(file []string, vars ...string) func(Env) (AuthState, string) {
 	}
 }
 
+// copilotAuth: Copilot CLI takes a token from COPILOT_GITHUB_TOKEN,
+// GH_TOKEN or GITHUB_TOKEN first, then its own login in the system
+// keychain, then the GitHub CLI's login (GitHub's Copilot CLI docs,
+// "Authenticating GitHub Copilot CLI"). A set variable is a yes. AFK
+// doesn't read the keychain, so without one the answer is unknown here,
+// and the manifest's status_via asks gh about the fallback.
+func copilotAuth(e Env) (AuthState, string) {
+	for _, k := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} {
+		if e.getenv(k) != "" {
+			return AuthOK, k + " is set, which Copilot uses first"
+		}
+	}
+	return AuthUnknown, ""
+}
+
+// kimiAuth: Kimi Code keeps every login, the device-code one and each
+// provider's key, as credentials/<name>.json in its data folder
+// ($KIMI_CODE_HOME, ~/.kimi-code by default; Kimi Code's "Data
+// locations" docs). An empty or missing credentials folder is no login.
+// Only the folder's names are listed; no file in it is opened.
+func kimiAuth(e Env) (AuthState, string) {
+	root := e.getenv("KIMI_CODE_HOME")
+	if root == "" {
+		root = e.home(".kimi-code")
+	}
+	ents, err := os.ReadDir(filepath.Join(root, "credentials"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return AuthSignedOut, "no Kimi Code login found"
+	case err != nil:
+		return AuthUnknown, "could not read Kimi Code's credentials folder"
+	}
+	for _, en := range ents {
+		if !en.IsDir() && strings.HasSuffix(en.Name(), ".json") {
+			return AuthOK, ""
+		}
+	}
+	return AuthSignedOut, "no Kimi Code login found"
+}
+
+// qwenAuth: Qwen Code has no status command (qwen auth was removed in
+// 0.29). It is signed in with Qwen OAuth when ~/.qwen/oauth_creds.json
+// is there, or set up for another provider when its settings name an
+// auth type (security.auth.selectedType) or DASHSCOPE_API_KEY is set.
+// With none of those it can't run at all. Only that one settings field
+// is read; the credentials file is never opened.
+func qwenAuth(e Env) (AuthState, string) {
+	if e.getenv("DASHSCOPE_API_KEY") != "" {
+		return AuthOK, "DASHSCOPE_API_KEY is set"
+	}
+	if fi, err := os.Stat(e.home(".qwen", "oauth_creds.json")); err == nil && fi.Mode().IsRegular() && fi.Size() > MinLoginSize {
+		return AuthOK, ""
+	}
+	b, err := os.ReadFile(e.home(".qwen", "settings.json"))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return AuthSignedOut, "Qwen Code has no sign-in or provider set up"
+	case err != nil:
+		return AuthUnknown, "could not read Qwen Code's settings"
+	}
+	var st struct {
+		Security struct {
+			Auth struct {
+				SelectedType string `json:"selectedType"`
+			} `json:"auth"`
+		} `json:"security"`
+	}
+	if json.Unmarshal(b, &st) != nil {
+		return AuthUnknown, "could not read Qwen Code's settings"
+	}
+	if t := strings.TrimSpace(st.Security.Auth.SelectedType); t != "" {
+		if t == "qwen-oauth" {
+			// Qwen OAuth chosen, but its login file isn't there.
+			return AuthSignedOut, "Qwen OAuth is chosen but no Qwen login was found"
+		}
+		return AuthOK, "set up for " + t + " in Qwen Code's settings"
+	}
+	return AuthSignedOut, "Qwen Code has no sign-in or provider set up"
+}
+
 // StatusSignIn asks a CLI's own sign-in status command (auth.status in
-// its manifest) whether it is signed in. Only the exit code counts: 0 is
-// signed in, anything else signed out. The output is dropped unread, so
-// no account detail is kept. known is false when the CLI has no status
-// command, isn't installed, or didn't answer in time: the caller then
-// falls back to what it can tell from the login on disk.
+// its manifest) whether it is signed in. known is false when the CLI has
+// no status command, isn't installed, didn't answer in time, or said
+// something AFK can't read: the caller then falls back to what it can
+// tell from the login on disk.
 func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (state AuthState, known bool) {
-	argv := a.Manifest.Auth.Status
+	st := StatusCheck(ctx, e, a, limit)
+	return st.State, st.Known
+}
+
+// SignInAnswer is what a CLI's sign-in check said.
+type SignInAnswer struct {
+	State AuthState
+	Known bool
+	// Via names the other program whose login the CLI falls back to and
+	// that answered ("gh"), "" when the CLI answered for itself.
+	Via string
+}
+
+// statusOutputCap is the most output of a status command that is read.
+const statusOutputCap = 64 << 10
+
+// StatusCheck runs a CLI's sign-in check (auth.status) and reads its
+// answer the way the manifest says: the exit code, a true/false JSON
+// field, or the words that mean each answer. What the command prints is
+// only matched against those words, then dropped: no account detail is
+// kept, logged or shown.
+func StatusCheck(ctx context.Context, e Env, a Adapter, limit time.Duration) SignInAnswer {
+	au := a.Manifest.Auth
+	argv := au.Status
 	if len(argv) < 2 {
-		return AuthUnknown, false
+		return SignInAnswer{State: AuthUnknown}
 	}
 	bin := Locate(e, a)
 	if bin == "" {
-		return AuthNotInstalled, false
+		return SignInAnswer{State: AuthNotInstalled}
+	}
+	if au.StatusVia != "" {
+		// Another program's check: find that program, not the CLI.
+		bin = Locate(e, Adapter{Bins: []string{argv[0]}})
+		if bin == "" {
+			return SignInAnswer{State: AuthUnknown}
+		}
 	}
 	if limit <= 0 {
 		limit = 5 * time.Second
@@ -172,18 +282,78 @@ func StatusSignIn(ctx context.Context, e Env, a Adapter, limit time.Duration) (s
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
 	cmd.Env = QuietEnv()
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	cmd.Stdin = nil
+	reads := au.StatusJSON != "" || len(au.SignedIn)+len(au.SignedOut) > 0
+	out := &capWriter{}
+	if reads {
+		out.max = statusOutputCap
+		cmd.Stdout, cmd.Stderr = out, out
+		if au.StatusJSON != "" {
+			// Only stdout holds the JSON.
+			cmd.Stderr = nil
+		}
+	}
 	// Node CLIs can leave children holding the pipe; don't wait on them.
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	var exit *exec.ExitError
+	exited := err == nil || (errors.As(err, &exit) && exit.ExitCode() > 0)
+	if ctx.Err() != nil || !exited {
+		return SignInAnswer{State: AuthUnknown}
+	}
+	state, known := AuthUnknown, false
 	switch {
-	case ctx.Err() != nil:
-		return AuthUnknown, false
+	case au.StatusJSON != "":
+		state, known = jsonSignIn(out.buf.Bytes(), au.StatusJSON)
+	case reads:
+		state, known = wordsSignIn(out.buf.String(), au.SignedIn, au.SignedOut)
 	case err == nil:
+		state, known = AuthOK, true
+	default:
+		state, known = AuthSignedOut, true
+	}
+	out.buf.Reset()
+	if au.StatusVia != "" {
+		// A no from the fallback's own check says nothing about the
+		// CLI's own login, which AFK may not see.
+		if state != AuthOK {
+			return SignInAnswer{State: AuthUnknown}
+		}
+		return SignInAnswer{State: AuthOK, Known: true, Via: au.StatusVia}
+	}
+	return SignInAnswer{State: state, Known: known}
+}
+
+// jsonSignIn reads a true/false field from a status command's JSON. Any
+// other shape is no answer.
+func jsonSignIn(b []byte, field string) (AuthState, bool) {
+	var m map[string]any
+	if json.Unmarshal(bytes.TrimSpace(b), &m) != nil {
+		return AuthUnknown, false
+	}
+	v, ok := m[field].(bool)
+	switch {
+	case !ok:
+		return AuthUnknown, false
+	case v:
 		return AuthOK, true
-	case errors.As(err, &exit) && exit.ExitCode() > 0:
-		return AuthSignedOut, true
+	}
+	return AuthSignedOut, true
+}
+
+// wordsSignIn reads a status command's words: the signed-out words first,
+// since "Not logged in" holds "logged in". Case is ignored.
+func wordsSignIn(s string, in, out []string) (AuthState, bool) {
+	l := strings.ToLower(s)
+	for _, w := range out {
+		if strings.Contains(l, strings.ToLower(w)) {
+			return AuthSignedOut, true
+		}
+	}
+	for _, w := range in {
+		if strings.Contains(l, strings.ToLower(w)) {
+			return AuthOK, true
+		}
 	}
 	return AuthUnknown, false
 }

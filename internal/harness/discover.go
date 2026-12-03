@@ -36,7 +36,11 @@ type Info struct {
 	// status command said so) or "login_file" (a login is, or isn't, on
 	// disk, which says nothing about whether it still works).
 	AuthChecked string `json:"auth_checked,omitempty"`
-	Login       string `json:"login,omitempty"`
+	// AuthVia names the other program whose login the CLI is using, as
+	// that program's own status command reported it ("gh" for Copilot on
+	// the GitHub CLI's login). "" when the CLI answered for itself.
+	AuthVia string `json:"auth_via,omitempty"`
+	Login   string `json:"login,omitempty"`
 	// APIKey, when set, says why the CLI's runs are billed per token to
 	// an API key and not to its plan ("ANTHROPIC_API_KEY is set"). Auth
 	// still says whether the CLI itself is signed in. Filled by
@@ -144,12 +148,16 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	// The CLI's own word wins over what is on disk: it knows about logins
 	// AFK can't see (a keychain) and about a login file that is no longer
 	// one.
-	if !o.SkipVersion {
-		if st, known := StatusSignIn(ctx, e, a, o.StatusTimeout); known {
-			in.Auth, in.AuthChecked, in.AuthNote = st, AuthByStatus, ""
-			if st == AuthSignedOut {
+	// A fallback login (status_via) is only asked about when the CLI has
+	// no login of its own that AFK can see: its own one wins.
+	if !o.SkipVersion && (a.Manifest.Auth.StatusVia == "" || in.Auth != AuthOK) {
+		if ans := StatusCheck(ctx, e, a, o.StatusTimeout); ans.Known {
+			in.Auth, in.AuthChecked, in.AuthNote, in.AuthVia = ans.State, AuthByStatus, "", ans.Via
+			if ans.State == AuthSignedOut {
 				in.AuthNote = strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in"
 			}
+		} else if via := a.Manifest.Auth.StatusVia; via != "" && in.Auth != AuthOK && in.AuthNote == "" {
+			in.AuthNote = "no " + a.Manifest.Display + " login AFK can see, and " + via + " didn't say it is signed in"
 		}
 	}
 

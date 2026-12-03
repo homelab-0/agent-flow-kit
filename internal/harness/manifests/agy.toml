@@ -11,6 +11,12 @@ self_update = "update"
 # agy has no login subcommand ("unknown subcommand: login", 1.5.22);
 # agy acp --login signs in with Google interactively, then exits.
 login = ["agy", "acp", "--login"]
+# agy has no status command and keeps its login in the system keyring.
+# agy usage --json answers "status": "SUCCESS" with the plan's quota only
+# when signed in (1.5.22), so that is read as a yes; anything else is no
+# answer.
+status = ["agy", "usage", "--json"]
+signed_in = ["\"SUCCESS\""]
 
 [session]
 resume = ["agy", "--resume", "{id}"]
