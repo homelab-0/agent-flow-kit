@@ -61,6 +61,7 @@ func run(argv []string) int {
 			fmt.Fprintln(os.Stderr, "afk: warning:", w)
 		}
 	}
+	argv = helpArgs(argv)
 	// Subcommands the Go front end answers itself, without the engine.
 	// A prompt that starts with one of these words needs "--" first.
 	if isUpdateCommand(argv) {
@@ -1297,4 +1298,39 @@ func yoloBlock(eng tui.Backend, repo string) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// helpCommands are the commands afk help <command> and <command> ...
+// --help show the help of.
+var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
+	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "logos",
+	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "advise"}
+
+// helpArgs turns "afk help <command>", and a -h or --help anywhere after a
+// command's subcommand ("afk keys add --help"), into "afk <command>
+// --help". Without this, "help keys" was a prompt of two words and started
+// a run, and a subcommand's --help was an unknown option. A --help after
+// "--" is left alone, and so is one after the server's name in "afk mcp
+// add" or after the event in "afk hooks add": it belongs to the command
+// they run.
+func helpArgs(argv []string) []string {
+	if len(argv) == 2 && argv[0] == "help" && slices.Contains(helpCommands, argv[1]) {
+		return []string{argv[1], "--help"}
+	}
+	if len(argv) < 3 || !slices.Contains(helpCommands, argv[0]) {
+		return argv
+	}
+	limit := len(argv)
+	if (argv[0] == "mcp" || argv[0] == "hooks") && argv[1] == "add" {
+		limit = 3 // afk mcp add --help, afk hooks add --help
+	}
+	for _, a := range argv[1:limit] {
+		if a == "--" {
+			break
+		}
+		if a == "-h" || a == "--help" {
+			return []string{argv[0], "--help"}
+		}
+	}
+	return argv
 }
