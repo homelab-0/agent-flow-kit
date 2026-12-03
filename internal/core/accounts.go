@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
@@ -29,7 +30,14 @@ type accountEntry struct {
 	// Vendor is whether the vendor usage lookup was on for this report.
 	// Switching it makes the report stale.
 	Vendor bool `json:"vendor,omitempty"`
+	// Format is accountFormat when the report was taken; a report in an
+	// older format lacks fields a newer AFK reads, and is asked again.
+	Format int `json:"format,omitempty"`
 }
+
+// accountFormat is the format of a kept report: 2 since reports carry
+// the limits on some models alone (Account.ModelWindows).
+const accountFormat = 2
 
 // accountsPath is where account reports are kept between runs:
 // AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds
@@ -76,7 +84,7 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 			if !e.Account.ModelsKnown && len(e.Account.Windows) == 0 && e.Account.Plan == "" {
 				ttl = accountEmptyTTL
 			}
-			if e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
+			if e.Format < accountFormat || e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
 				return false
 			}
 			return !auto || now-e.Account.At < int64(ttl/time.Second)
@@ -97,7 +105,7 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 		}
 		acct.At = now
 		c.acctMu.Lock()
-		c.acctMemo[h] = accountEntry{Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h]}
+		c.acctMemo[h] = accountEntry{Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h], Format: accountFormat}
 		if b, err := json.Marshal(c.acctMemo); err == nil {
 			p := c.accountsPath()
 			if os.MkdirAll(filepath.Dir(p), 0o700) == nil {
@@ -152,4 +160,18 @@ func (c *Core) ForgetAccounts() error {
 		return err
 	}
 	return statefile.WriteJSON(p, b)
+}
+
+// AccountOf is what an installed CLI says about this account (plan,
+// models, usage), through the same cache and the same switches the pool
+// probe uses: its vendor usage lookup only when the person turned it on.
+// The Usage tab asks it for the CLIs the router doesn't probe, so each of
+// them still gets a plan card. ok is false when the CLI isn't installed
+// or AFK can't ask it here.
+func (c *Core) AccountOf(ctx context.Context, s config.Settings, name string) (harness.Account, bool) {
+	ask := c.account(s.VendorUsage, s.AutoDiscover)
+	if ask == nil {
+		return harness.Account{}, false
+	}
+	return ask(ctx, name)
 }

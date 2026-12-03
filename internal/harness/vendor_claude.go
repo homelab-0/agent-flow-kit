@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -60,19 +62,25 @@ func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 		return
 	}
 	windows, extra := ParseClaudeUsage(body)
-	if len(windows) == 0 {
+	if plan, _ := splitModelWindows(windows); len(plan) == 0 {
 		rep.UsageNote = "Anthropic's usage service gave no figure (nothing in its answer)"
 		return
 	}
-	rep.Windows, rep.UsageNote, rep.UsageSource = windows, "", SourceVendor
+	rep.Windows, rep.ModelWindows = splitModelWindows(windows)
+	rep.UsageNote, rep.UsageSource = "", SourceVendor
 	if extra != nil {
 		rep.Extra = extra
 	}
 }
 
 // ParseClaudeUsage reads Anthropic's usage answer: the 5-hour and weekly
-// windows, and extra usage when the answer has it. Windows scoped to one
-// model are left out; Window has no place for them yet.
+// windows, every limit the plan puts on some models alone
+// ("seven_day_opus", "seven_day_fable", ...), and extra usage when the
+// answer has it.
+//
+// A plan lists only the limits it has: a key that is missing or null is
+// a limit this plan doesn't have (a plan without Fable has no Fable
+// figure), so nothing is assumed from the plan's name.
 func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 	type window struct {
 		Utilization    *float64        `json:"utilization"`
@@ -80,22 +88,35 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 		ResetsAt       json.RawMessage `json:"resets_at"`
 	}
 	var d struct {
-		FiveHour *window `json:"five_hour"`
-		SevenDay *window `json:"seven_day"`
-		Extra    *struct {
+		Extra *struct {
 			IsEnabled     bool     `json:"is_enabled"`
 			MonthlyLimit  *float64 `json:"monthly_limit"`
 			UsedCredits   *float64 `json:"used_credits"`
 			Currency      string   `json:"currency"`
 			DecimalPlaces *int     `json:"decimal_places"`
 		} `json:"extra_usage"`
+		Limits []struct {
+			Kind           string          `json:"kind"`
+			Group          string          `json:"group"`
+			Percent        *float64        `json:"percent"`
+			PercentPrecise *float64        `json:"percent_precise"`
+			ResetsAt       json.RawMessage `json:"resets_at"`
+			Scope          *struct {
+				Model *struct {
+					ID          string `json:"id"`
+					DisplayName string `json:"display_name"`
+				} `json:"model"`
+			} `json:"scope"`
+		} `json:"limits"`
 	}
-	if json.Unmarshal(body, &d) != nil {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(body, &d) != nil || json.Unmarshal(body, &keys) != nil {
 		return nil, nil
 	}
 	var out []Window
-	add := func(w *window, minutes int) {
-		if w == nil {
+	add := func(key string, minutes int, model string) {
+		var w *window
+		if json.Unmarshal(keys[key], &w) != nil || w == nil {
 			return
 		}
 		used := w.Utilization
@@ -105,10 +126,49 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 		if used == nil {
 			return
 		}
-		out = append(out, Window{Minutes: minutes, UsedPct: pct(*used), ResetsAt: flexTime(w.ResetsAt)})
+		out = append(out, Window{Minutes: minutes, UsedPct: pct(*used), ResetsAt: flexTime(w.ResetsAt), Model: model})
 	}
-	add(d.FiveHour, 300)
-	add(d.SevenDay, 10080)
+	add("five_hour", 300, "")
+	add("seven_day", 10080, "")
+	// The limits on some models alone, in a steady order.
+	var scoped []string
+	for k := range keys {
+		if model, _, ok := claudeScopedKey(k); ok && model != "" {
+			scoped = append(scoped, k)
+		}
+	}
+	sort.Strings(scoped)
+	for _, k := range scoped {
+		model, minutes, _ := claudeScopedKey(k)
+		add(k, minutes, model)
+	}
+	// Newer answers list every limit in "limits", the ones on some models
+	// alone as "*_scoped" with the model's name (the weekly Fable limit is
+	// only there). One already read from a key above isn't read twice.
+	for _, l := range d.Limits {
+		if !strings.HasSuffix(l.Kind, "_scoped") || l.Scope == nil || l.Scope.Model == nil {
+			continue
+		}
+		model := strings.TrimSpace(l.Scope.Model.DisplayName)
+		if model == "" {
+			model = strings.TrimSpace(l.Scope.Model.ID)
+		}
+		used := l.PercentPrecise
+		if used == nil {
+			used = l.Percent
+		}
+		minutes := 0
+		switch l.Group {
+		case "weekly":
+			minutes = 10080
+		case "five_hour", "5h", "session":
+			minutes = 300
+		}
+		if model == "" || used == nil || hasModelWindow(out, model, minutes) {
+			continue
+		}
+		out = append(out, Window{Minutes: minutes, UsedPct: pct(*used), ResetsAt: flexTime(l.ResetsAt), Model: model})
+	}
 	if d.Extra == nil {
 		return out, nil
 	}
@@ -132,4 +192,70 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 		}
 	}
 	return out, x
+}
+
+// claudeScopedKey reads a key of Anthropic's usage answer that names a
+// limit on some models alone: "seven_day_<name>" or "five_hour_<name>".
+// model is how the models are named for people ("Fable", "Opus"); ""
+// for keys that aren't a model limit (the plan's own windows, and the
+// limits on other apps signed in to the same plan). ok is false for any
+// other key.
+func claudeScopedKey(k string) (model string, minutes int, ok bool) {
+	var rest string
+	switch {
+	case strings.HasPrefix(k, "seven_day_"):
+		rest, minutes = strings.TrimPrefix(k, "seven_day_"), 10080
+	case strings.HasPrefix(k, "five_hour_"):
+		rest, minutes = strings.TrimPrefix(k, "five_hour_"), 300
+	default:
+		return "", 0, false
+	}
+	if rest == "" {
+		return "", 0, false
+	}
+	if name, known := claudeLimitNames[rest]; known {
+		return name, minutes, true
+	}
+	// Other suffixes are Anthropic's own code names (seven_day_omelette)
+	// and say nothing of which models they cap: they are not read. A
+	// limit on a model is also listed in "limits", with the model's name.
+	return "", 0, false
+}
+
+// claudeLimitNames are the limit keys AFK knows, by their suffix. ""
+// marks a limit that isn't on models (a share of the plan used by other
+// apps): it is left out, since no route of AFK's runs under it.
+var claudeLimitNames = map[string]string{
+	"opus":       "Opus",
+	"sonnet":     "Sonnet",
+	"haiku":      "Haiku",
+	"fable":      "Fable",
+	"oauth_apps": "",
+	"cowork":     "",
+}
+
+// hasModelWindow reports a window on model's models of that length.
+func hasModelWindow(ws []Window, model string, minutes int) bool {
+	for _, w := range ws {
+		if w.Model != "" && ModelKey(w.Model) == ModelKey(model) && w.Minutes == minutes {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaudeLimitKey reports whether key is one of Anthropic's limit keys
+// beyond the plan's own windows that AFK knows: a model's limit (model
+// set) or a share of the plan used elsewhere (model "", such as
+// seven_day_oauth_apps).
+func ClaudeLimitKey(key string) (model string, minutes int, known bool) {
+	return claudeScopedKey(key)
+}
+
+// ClaudeLimitModel names the models a Claude limit key caps alone
+// ("seven_day_fable" is "Fable", 10080 minutes). ok is false for the
+// plan's own windows and any key that isn't a known model limit.
+func ClaudeLimitModel(key string) (model string, minutes int, ok bool) {
+	model, minutes, ok = claudeScopedKey(key)
+	return model, minutes, ok && model != ""
 }

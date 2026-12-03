@@ -99,7 +99,7 @@ func TestTheUsageTabDoesNotCallAPlanHeadingToRunOutOnTrack(t *testing.T) {
 // not hold for Claude's kept reading once its fullest window has reset:
 // readPlanUsage then promotes the other named window to main figure, and
 // the unnamed window's figure was never kept. A limit Claude doesn't name
-// (here seven_day_opus, reported without a reset time) is at 90% all
+// (here seven_day_omelette, reported without a reset time) is at 90% all
 // along. Its alert is raised at 12:00, its record is dropped at 14:01 when
 // the 5-hour window resets and the weekly 51% becomes the "upper bound",
 // and the same 90% of the same window is raised again at 15:00.
@@ -111,7 +111,7 @@ func TestAnUnnamedLimitIsRaisedOnceInItsWindow(t *testing.T) {
 	usage := c.Getenv("AFK_PLAN_USAGE_FILE")
 	run := func(fiveHour float64, fiveReset time.Time) {
 		t.Helper()
-		ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":%.2f,"resetsAt":%d},"seven_day":{"utilization":0.51,"resetsAt":%d},"seven_day_opus":{"utilization":0.90}}}}`,
+		ev := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":%.2f,"resetsAt":%d},"seven_day":{"utilization":0.51,"resetsAt":%d},"seven_day_omelette":{"utilization":0.90}}}}`,
 			fiveHour, fiveReset.Unix(), t0.Add(100*time.Hour).Unix())
 		u, ok := router.ParseClaudeUsage([]byte(ev), now)
 		if !ok {

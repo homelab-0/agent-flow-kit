@@ -183,6 +183,27 @@ type StatusView struct {
 	Gateway *GatewayRow
 	Engines []EngineRow
 	Runs    []RunRow
+	// SignedOut are the installed CLIs that say they are signed out: they
+	// get no plan card, only a line under the cards.
+	SignedOut []string
+}
+
+// LimitRow is one limit a plan card shows beyond the plan's 5-hour and
+// weekly windows: a limit on some models alone (Claude's Fable weekly),
+// or one group's window (Antigravity's groups).
+type LimitRow struct {
+	// Label names the models ("Fable", "Gemini Models").
+	Label string
+	// Window is "5h", "weekly", "other" for another length, or "" when
+	// the CLI gave no length.
+	Window string
+	// Left is the headroom %; nil when the figure no longer holds (its
+	// window reset since the reading).
+	Left   *float64
+	Resets time.Time
+	// Avoided says routing keeps off these models until the limit
+	// resets.
+	Avoided bool
 }
 
 // PlanRow is one plan pool.
@@ -209,6 +230,9 @@ type PlanRow struct {
 	Leans bool
 	// RunsToday is how many recorded runs used this plan today.
 	RunsToday int
+	// Limits are the plan's other limits, as its CLI or vendor reported
+	// them.
+	Limits []LimitRow
 }
 
 // GatewayRow is the model gateway.
