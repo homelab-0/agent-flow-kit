@@ -6,7 +6,10 @@
 //
 // Older versions kept state in three places: ~/.config/afk/state (or
 // under XDG_CONFIG_HOME), ~/.local/state/agent-flow-kit, and
-// ~/.local/state/afk. Migrate moves the others into the one folder.
+// ~/.local/state/afk. Migrate moves the others into the one folder on
+// every start, but only while AFK_STATE_DIR isn't set: a state folder of
+// your choosing starts empty, and MoveHere moves your state into it when
+// you ask (afk state move).
 package statedir
 
 import (
@@ -153,14 +156,53 @@ var records = map[string]bool{
 // removed. A file written to in the last two minutes is left for a later
 // start, and so is the folder holding it. It does nothing when no old folder exists, so it is cheap
 // to call on every start.
+//
+// With AFK_STATE_DIR set it moves nothing: that folder may be a scratch
+// one (a test, a throwaway run), and moving your state into it could
+// lose it with the folder. MoveHere moves it when you ask.
 func Migrate(home string, getenv func(string) string) []Moved {
 	return migrate(home, getenv, time.Now())
 }
 
+// MoveHere moves every old folder, and the default state folder when
+// AFK_STATE_DIR moves the state folder elsewhere, into the state folder
+// now, as Migrate would: for afk state move.
+func MoveHere(home string, getenv func(string) string) []Moved {
+	return moveFrom(home, getenv, time.Now(), Old(home, getenv))
+}
+
+// Custom reports whether AFK_STATE_DIR names the state folder.
+func Custom(getenv func(string) string) bool {
+	if getenv == nil {
+		return false
+	}
+	d := getenv("AFK_STATE_DIR")
+	return d != "" && filepath.IsAbs(d)
+}
+
+// Waiting are the old folders that still hold something while
+// AFK_STATE_DIR keeps Migrate from moving them: what MoveHere would move.
+func Waiting(home string, getenv func(string) string) []string {
+	var out []string
+	for _, o := range Old(home, getenv) {
+		if ents, err := os.ReadDir(o); err == nil && len(ents) > 0 {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 func migrate(home string, getenv func(string) string, now time.Time) []Moved {
+	if Custom(getenv) {
+		return nil
+	}
+	return moveFrom(home, getenv, now, Old(home, getenv))
+}
+
+func moveFrom(home string, getenv func(string) string, now time.Time, from []string) []Moved {
 	dst := Dir(home, getenv)
 	var olds []string
-	for _, o := range Old(home, getenv) {
+	for _, o := range from {
 		fi, err := os.Stat(o) // an old folder that is a link is followed
 		if err != nil || !fi.IsDir() || related(o, dst) {
 			continue

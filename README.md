@@ -183,6 +183,7 @@ afk acp                                 AFK as an agent for an editor that speak
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
+afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--check cmd] prompt           the task on two vendors at once; keep one

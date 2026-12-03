@@ -9,34 +9,52 @@ import (
 	"time"
 )
 
-func TestMigrateStateSaysWhatItMoved(t *testing.T) {
+// With AFK_STATE_DIR set, starting afk moves nothing and says where the
+// state is; afk state move moves it in when asked.
+func TestAFKStateDirMovesOnlyOnAfkStateMove(t *testing.T) {
 	home := t.TempDir()
-	env := func(string) string { return "" }
-	old := filepath.Join(home, ".config", "afk", "state", "runs", "r-1.json")
-	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+	dst := filepath.Join(t.TempDir(), "scratch")
+	run := filepath.Join(home, ".local", "state", "afk", "runs", "r.json")
+	if err := os.MkdirAll(filepath.Dir(run), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(old, []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(run, []byte("run"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Written an hour ago: a folder written in the last two minutes waits.
 	settled := time.Now().Add(-time.Hour)
-	for _, p := range []string{old, filepath.Dir(old)} {
-		if err := os.Chtimes(p, settled, settled); err != nil {
-			t.Fatal(err)
+	for p := run; strings.HasPrefix(p, home+string(filepath.Separator)); p = filepath.Dir(p) {
+		_ = os.Chtimes(p, settled, settled)
+	}
+	getenv := func(k string) string {
+		if k == "AFK_STATE_DIR" {
+			return dst
 		}
+		return ""
 	}
-	var b bytes.Buffer
-	migrateState(home, env, &b)
-	if !strings.Contains(b.String(), "moved AFK's state from "+filepath.Join(home, ".config", "afk", "state")) {
-		t.Fatalf("said %q", b.String())
+	var errb bytes.Buffer
+	migrateState(home, getenv, &errb)
+	if _, err := os.Stat(run); err != nil {
+		t.Fatalf("the run moved: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(home, ".local", "state", "afk", "runs", "r-1.json")); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(errb.String(), "afk state move") {
+		t.Errorf("no hint: %q", errb.String())
 	}
-	b.Reset()
-	migrateState(home, env, &b)
-	if b.Len() != 0 {
-		t.Fatalf("second start said %q", b.String())
+	var out bytes.Buffer
+	if rc := stateCmd(home, getenv, nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), "still holding state") {
+		t.Errorf("afk state: %d %q", rc, out.String())
+	}
+	out.Reset()
+	if rc := stateCmd(home, getenv, []string{"move"}, &out, &errb); rc != 0 || !strings.Contains(out.String(), "moved AFK's state") {
+		t.Fatalf("afk state move: %d %q", rc, out.String())
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "runs", "r.json")); err != nil || string(b) != "run" {
+		t.Fatalf("not moved in: %v %q", err, b)
+	}
+	out.Reset()
+	if rc := stateCmd(home, getenv, []string{"move"}, &out, &errb); rc != 0 || !strings.Contains(out.String(), "Nothing to move") {
+		t.Errorf("second move: %d %q", rc, out.String())
+	}
+	if !isStateCommand([]string{"state"}) || !isStateCommand([]string{"state", "move"}) || isStateCommand([]string{"state", "of", "the", "union"}) {
+		t.Error("isStateCommand")
 	}
 }

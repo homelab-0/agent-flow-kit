@@ -39,7 +39,8 @@ import (
 )
 
 func main() {
-	if home, err := os.UserHomeDir(); err == nil {
+	// afk state says itself where the state is.
+	if home, err := os.UserHomeDir(); err == nil && !isStateCommand(os.Args[1:]) {
 		migrateState(home, os.Getenv, os.Stderr)
 	}
 	code := run(os.Args[1:])
@@ -90,6 +91,10 @@ func run(argv []string) int {
 	}
 	if isGatewayCommand(argv) {
 		return gatewayCmd(argv[1:], os.Stdout, os.Stderr)
+	}
+	if isStateCommand(argv) {
+		home, _ := os.UserHomeDir()
+		return stateCmd(home, os.Getenv, argv[1:], os.Stdout, os.Stderr)
 	}
 	if len(argv) > 0 {
 		switch argv[0] {
@@ -1307,7 +1312,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
 	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "logos",
-	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway"}
+	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
 // a --help after one of their subcommands shows the command's. Others

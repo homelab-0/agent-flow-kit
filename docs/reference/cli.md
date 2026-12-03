@@ -35,6 +35,7 @@ afk trust add|list|remove [dir]    where yolo may run
 afk rules [add|set|remove|test]    rules routing can't break
 afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
 afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
+afk state [move]                   where AFK keeps its state, and moving it into AFK_STATE_DIR
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
 afk pools --line | --waybar        every plan on one line, for a status bar
@@ -224,6 +225,15 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 `afk gateway models` asks the gateway in use (and only it) for its models and prints, for each one it doesn't know from the catalog, what model it is and who said so (you, the gateway), what it costs, where its scores come from (the catalog, the leaderboards by name, or none), and whether routing can pick it or why not. `--json` prints the same as `{"gateway", "online", "note", "models": [...]}`, each model with `name`, `is`, `is_from`, `suggested`, `cost`, `cost_from`, `scored`, `scores_from`, `routable`, `why` and `info` (what the gateway reported: `upstream`, `provider`, `mode`, `in_per_mtok`, `out_per_mtok`, `context`, `tools`, `source`). It exits 1 when the gateway is down. `set` and `unset` write `[gateway.<name>.models."<model>"]` for the gateway in use; one set only by `AFK_GATEWAY_URL` has no table to write to. See [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model).
 
 `afk gateway` alone, or followed by `models`, `set`, `unset` or an option, is the command; a prompt that starts with "gateway" and something else stays a prompt.
+
+## `afk state`
+
+```
+afk state                               the state folder, and any older folder that still holds state
+afk state move                          move that state into the state folder
+```
+
+AFK keeps run records, background runs, sign-in answers and the like in one [state folder](configuration.md#environment-variables). It moves an older AFK's folders there on its own, except while `AFK_STATE_DIR` is set: the folder it names starts empty, so pointing it at a scratch folder for a test never takes your state with it. `afk state move` moves your state into that folder when you mean to keep it there. A file written in the last two minutes waits (an older afk may still be using it), and the command exits 1 and says to run it again; a file the state folder already has is kept beside it as `<name>.old`.
 
 ## `afk worktrees` and `afk runs`
 
