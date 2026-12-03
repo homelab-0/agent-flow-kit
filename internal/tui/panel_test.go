@@ -1590,8 +1590,8 @@ func TestScrollToKeepsAnAnchoredSpan(t *testing.T) {
 	body[12] = append(body[12], scrollAnchor())
 	body[25] = append(body[25], scrollAnchor())
 	got := scrollTo(body, 8)
-	if got[0].plain() != "10" {
-		t.Errorf("a span taller than the window starts %q, not two rows above its top", got[0].plain())
+	if got[0].plain() != "12" {
+		t.Errorf("a span taller than the window starts %q, not at its top", got[0].plain())
 	}
 	body[25] = body[25][:1]
 	body[15] = append(body[15], scrollAnchor())
@@ -1609,5 +1609,19 @@ func TestScrollToKeepsAnAnchoredSpan(t *testing.T) {
 	}
 	if got = scrollTo(plain, 8); got[len(got)-2].plain() != "▌20" {
 		t.Errorf("▌ row: %q", got[len(got)-2].plain())
+	}
+}
+
+// A span that fits only without the rows above it is shown whole.
+func TestScrollToShowsASpanThatFitsWhole(t *testing.T) {
+	var body []line
+	for i := range 30 {
+		body = append(body, line{sg(Theme{}.Plain, fmt.Sprint(i))})
+	}
+	body[12] = append(body[12], scrollAnchor())
+	body[19] = append(body[19], scrollAnchor()) // 8 rows, the window's height
+	got := scrollTo(body, 8)
+	if got[0].plain() != "12" || got[7].plain() != "19" {
+		t.Errorf("%q..%q", got[0].plain(), got[7].plain())
 	}
 }

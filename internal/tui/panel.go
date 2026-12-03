@@ -1293,6 +1293,10 @@ func scrollTo(body []line, n int) []line {
 		// Up to two rows of what comes before stay in view with it (the
 		// heading above the first row of cards).
 		start = max(0, min(start, top-2))
+		if sel >= start+n {
+			// Those rows above would cut its foot: give them up first.
+			start = max(start, min(top, sel-n+1))
+		}
 	}
 	return body[start : start+n]
 }
