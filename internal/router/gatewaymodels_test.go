@@ -88,9 +88,9 @@ func TestGatewayModelsFromLiteLLM(t *testing.T) {
 	if m := ms["chatgpt-gpt-6-astra"]; m.Is != "chatgpt/gpt-6-astra" || !m.Scored || m.Cost != CostUnknown || m.Routable || !strings.Contains(m.Why, "costs") {
 		t.Errorf("chatgpt-gpt-6-astra: %+v", m)
 	}
-	// Two deployments that send the name to different models: neither
-	// what it is nor what it costs can be told.
-	if m := ms["split"]; m.Is != "" || m.Cost != CostUnknown || m.Routable {
+	// Two deployments that send the name to different models: what it
+	// is can't be told, and since one of them is paid, a call may be.
+	if m := ms["split"]; m.Is != "" || m.Cost != GatewayCostMetered || m.Routable {
 		t.Errorf("split: %+v", m)
 	}
 	if m := ms["mystery-model"]; m.Is != "" || m.Routable || !strings.Contains(m.Why, "can't tell what model") {
@@ -264,8 +264,16 @@ func TestLiteLLMDeploymentsThatDisagreeOnPrice(t *testing.T) {
 	e.GatewayKey = nil
 	p := ProbeGateway(context.Background(), e)
 	ms := byName((&Router{Catalog: DefaultCatalog(), Probe: p}).GatewayModels())
-	if m := ms["qwen"]; m.Is != "qwen3" || m.Cost != CostUnknown || m.Routable {
+	// One of them is paid: metered, even with the gateway's cost = free.
+	if m := ms["qwen"]; m.Is != "qwen3" || m.Cost != GatewayCostMetered || m.CostFrom != FromGateway {
 		t.Errorf("qwen: %+v", m)
+	}
+	r := &Router{Catalog: DefaultCatalog(), Probe: p, Gateway: GatewaySettings{Cost: "free"}}
+	if m := byName(r.GatewayModels())["qwen"]; m.Cost != GatewayCostMetered {
+		t.Errorf("qwen with the gateway's cost = free: %+v", m)
+	}
+	if m := byName(r.GatewayModels())["odd"]; m.Cost != CostUnknown {
+		t.Errorf("odd with the gateway's cost = free: %+v", m)
 	}
 	// One entry AFK can't read leaves that name unknown, not the rest.
 	if m := ms["odd"]; m.Is != "" || m.Cost != CostUnknown {

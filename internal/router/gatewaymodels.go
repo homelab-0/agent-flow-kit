@@ -51,6 +51,11 @@ type ModelInfo struct {
 	Context int `json:"context,omitempty"`
 	// Tools says whether it can call tools, nil unknown.
 	Tools *bool `json:"tools,omitempty"`
+	// Split is set when the name's deployments disagree (on the model,
+	// its price or its host), so what a call costs depends on which one
+	// it reaches; AnyPaid when one of them is priced above zero.
+	Split   bool `json:"split,omitempty"`
+	AnyPaid bool `json:"any_paid,omitempty"`
 	// Source is where the answer came from ("LiteLLM /model/info").
 	Source string `json:"source,omitempty"`
 }
@@ -231,6 +236,14 @@ func gatewayCost(set GatewayModelSetting, info *ModelInfo, gwCost string) (cost,
 		priced := info.InPerMTok != nil || info.OutPerMTok != nil
 		paid := (info.InPerMTok != nil && *info.InPerMTok > 0) || (info.OutPerMTok != nil && *info.OutPerMTok > 0)
 		switch {
+		case info.AnyPaid:
+			// Some of its deployments bill per token, and a call may
+			// reach one of them.
+			return GatewayCostMetered, FromGateway
+		case info.Split:
+			// Deployments that disagree: the gateway's own cost = says
+			// nothing about which one a call reaches.
+			return CostUnknown, ""
 		case paid:
 			return GatewayCostMetered, FromGateway
 		case priced && info.Source == sourceOpenRouter:
@@ -390,7 +403,8 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		return nil, true
+		// A refused key may be fixed soon: that is asked again sooner.
+		return nil, resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden
 	}
 	var bad []string
 	type deployment struct {
@@ -432,7 +446,7 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 		deps = append(deps, d)
 	}
 	out := map[string]ModelInfo{}
-	mixed, unpriced := map[string]bool{}, map[string]bool{}
+	mixed, unpriced, paid := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, d := range deps {
 		if d.ModelName == "" {
 			continue
@@ -456,6 +470,9 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 			i.OutPerMTok = f64(math.Round(*mi.OutputCost*1e6*1e4) / 1e4)
 		}
 		i.SelfHosted = slices.Contains(selfHostedProviders, prov)
+		if (i.InPerMTok != nil && *i.InPerMTok > 0) || (i.OutPerMTok != nil && *i.OutPerMTok > 0) {
+			paid[d.ModelName] = true
+		}
 		if have, ok := out[d.ModelName]; ok {
 			if have.Upstream != i.Upstream {
 				mixed[d.ModelName] = true
@@ -473,11 +490,14 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 	for n := range mixed {
 		i, ok := out[n]
 		if !ok {
-			continue
+			// Only entries AFK couldn't read: nothing is known of it,
+			// and the gateway's own cost = can't speak for it either.
+			i = ModelInfo{Source: sourceLiteLLM}
 		}
 		// Deployments that send the name to different models: what it
 		// is and what it costs depend on which one a call reaches.
 		i.Upstream, i.InPerMTok, i.OutPerMTok, i.SelfHosted, i.Provider = "", nil, nil, false, ""
+		i.Split, i.AnyPaid = true, paid[n]
 		out[n] = i
 	}
 	for n := range unpriced {
@@ -486,6 +506,7 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 		// differently: LiteLLM spreads calls over them, so what a call
 		// costs depends on which one it reaches.
 		i.InPerMTok, i.OutPerMTok, i.SelfHosted, i.Provider = nil, nil, false, ""
+		i.Split, i.AnyPaid = true, paid[n]
 		out[n] = i
 	}
 	return out, true
@@ -539,11 +560,11 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		case info != nil:
 			cache.put(e.GatewayURL, names, info, now, gatewayInfoTTL)
 		case answered:
-			// Not LiteLLM, or the key can't read it: don't ask again
-			// for an hour either.
+			// Not LiteLLM: don't ask again for an hour either.
 			cache.put(e.GatewayURL, names, nil, now, gatewayInfoTTL)
 		default:
-			// No answer in time: ask again in a few minutes.
+			// No answer in time, or the key was refused: ask again in
+			// a few minutes.
 			cache.put(e.GatewayURL, names, nil, now, gatewayInfoRetry)
 		}
 	}
