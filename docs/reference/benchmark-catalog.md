@@ -140,7 +140,7 @@ A synced catalog also has `models`: every model a reachable leaderboard lists (L
 ]
 ```
 
-AFK uses them for [gateway models](../guides/gateways.md#what-afk-knows-about-each-gateway-model) whose identity it knows but the catalog has no candidate for. The name is compared whole (lower case, punctuation and the provider prefix left out), so `deepseek/deepseek-v4.1-flash` matches `DeepSeek-V4.1-Flash` and never `deepseek-v4.1`.
+AFK uses them for [gateway models](../guides/gateways.md#what-afk-knows-about-each-gateway-model) whose identity it knows but the catalog has no candidate for. The name is compared whole (lower case, punctuation and the provider prefix left out), so `deepseek/deepseek-v4.1-flash` matches `DeepSeek-V4.1-Flash` and never `deepseek-v4.1`. A board's effort suffix such as ` (Max)` is left out too (the `id` keeps the name without it). When a board lists only dated releases (`DeepSeek-V4.1-Flash-20261017`), a model named without the date takes the newest one's scores.
 
 ### Task classes
 

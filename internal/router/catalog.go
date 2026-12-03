@@ -122,6 +122,9 @@ type Catalog struct {
 
 // ScoredModel is a model a leaderboard lists, by its name there.
 type ScoredModel struct {
+	// ID is "board:" and the name as the boards were matched on, with an
+	// effort suffix such as " (Max)" taken off.
+	ID         string               `json:"id,omitempty"`
 	Name       string               `json:"name"`
 	Benchmarks map[string]Benchmark `json:"benchmarks"`
 }

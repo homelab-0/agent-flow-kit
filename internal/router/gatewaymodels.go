@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -168,9 +169,16 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 	boards := map[string]ScoredModel{}
 	if r.Catalog != nil {
 		for _, sm := range r.Catalog.Models {
-			if k := modelKey(sm.Name); k != "" && len(sm.Benchmarks) > 0 {
-				if _, dup := boards[k]; !dup {
-					boards[k] = sm
+			if len(sm.Benchmarks) == 0 {
+				continue
+			}
+			// By the name the boards were matched on ("DeepSeek-V4.1-Flash-
+			// 20261017", its effort suffix off), and by the name as listed.
+			for _, n := range []string{strings.TrimPrefix(sm.ID, "board:"), sm.Name} {
+				if k := modelKey(n); k != "" {
+					if _, dup := boards[k]; !dup {
+						boards[k] = sm
+					}
 				}
 			}
 		}
@@ -199,7 +207,7 @@ func (r *Router) gatewayModels(probe *Probe) []GatewayModel {
 		if g.Is != "" {
 			if c, ok := byKey[modelKey(g.Is)]; ok && len(c.Benchmarks) > 0 {
 				g.scores, g.family, g.Scored, g.ScoresFrom = c.Benchmarks, c.ModelFamily, true, FromCatalog
-			} else if sm, ok := boards[modelKey(g.Is)]; ok {
+			} else if sm, ok := boardFor(boards, modelKey(g.Is)); ok {
 				g.scores, g.Scored, g.ScoresFrom = sm.Benchmarks, true, FromLeaderboards
 			}
 			if g.family == "" {
@@ -665,4 +673,26 @@ func gatewayCacheKey(u string) string {
 		return strings.TrimRight(p.String(), "/")
 	}
 	return ""
+}
+
+// reDated is a board name's release date at its end ("...flash20261017").
+var reDated = regexp.MustCompile(`^(.*\D)(20\d{6})$`)
+
+// boardFor is the board entry for a model key: the same name, or else the
+// newest dated release of it, since boards list "DeepSeek-V4.1-Flash-
+// 20261017" where a gateway names "deepseek-v4.1-flash".
+func boardFor(boards map[string]ScoredModel, key string) (ScoredModel, bool) {
+	if sm, ok := boards[key]; ok {
+		return sm, true
+	}
+	best, bestDate := "", ""
+	for k := range boards {
+		if m := reDated.FindStringSubmatch(k); m != nil && m[1] == key && m[2] > bestDate {
+			best, bestDate = k, m[2]
+		}
+	}
+	if best == "" {
+		return ScoredModel{}, false
+	}
+	return boards[best], true
 }

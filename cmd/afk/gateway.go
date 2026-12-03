@@ -156,7 +156,11 @@ func gatewayModels(c *core.Core, asJSON bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "The gateway at %s is down: %s.\n", redactHost(s.GatewayURL), note)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Gateway %s: %d models listed.\n\n", redactHost(s.GatewayURL), len(gw.Models))
+	listed := fmt.Sprintf("%d models", len(gw.Models))
+	if len(gw.Models) == 1 {
+		listed = "1 model"
+	}
+	fmt.Fprintf(stdout, "Gateway %s: %s listed.\n\n", redactHost(s.GatewayURL), listed)
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "MODEL\tIS\tCOST\tSCORES\tROUTING")
 	unscored := 0

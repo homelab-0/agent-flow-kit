@@ -364,3 +364,31 @@ func TestAGatewayModelTakesLeaderboardScores(t *testing.T) {
 		t.Errorf("a task kind the boards scored: %+v", got)
 	}
 }
+
+// A board lists a dated release with an effort suffix ("DeepSeek-V4.1-
+// Flash-20261017 (Max)"); a gateway names the model without either. The
+// model takes the newest dated release's scores, by the name the boards
+// were matched on.
+func TestBoardForDatedRelease(t *testing.T) {
+	s := func(v float64) map[string]Benchmark {
+		return map[string]Benchmark{"coding_complex": {Score: &v, Basis: "measured"}}
+	}
+	boards := map[string]ScoredModel{}
+	for _, sm := range []ScoredModel{
+		{ID: "board:deepseek v4.1 flash 20260910", Name: "DeepSeek-V4.1-Flash-20260910 (Max)", Benchmarks: s(70)},
+		{ID: "board:deepseek v4.1 flash 20261017", Name: "DeepSeek-V4.1-Flash-20261017 (Max)", Benchmarks: s(80)},
+	} {
+		for _, n := range []string{strings.TrimPrefix(sm.ID, "board:"), sm.Name} {
+			boards[modelKey(n)] = sm
+		}
+	}
+	for _, id := range []string{"openai/deepseek-v4.1-flash", "deepseek-v4.1-flash-20261017"} {
+		sm, ok := boardFor(boards, modelKey(id))
+		if !ok || *sm.Benchmarks["coding_complex"].Score != 80 {
+			t.Errorf("%s: %v %+v", id, ok, sm)
+		}
+	}
+	if _, ok := boardFor(boards, modelKey("deepseek-v4.1")); ok {
+		t.Error("a shorter name took a longer model's scores")
+	}
+}
