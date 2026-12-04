@@ -36,6 +36,16 @@ format = "claude-events"
 # waiting on afk serve needs the refusal sooner, to try somewhere else.
 env = { CLAUDE_CODE_MAX_RETRIES = "2" }
 
+# Claude Code sets these for the programs it starts. When an agent in a
+# Claude Code session runs afk, a claude that AFK starts headless must not
+# inherit that session: its id, its messaging socket and token, its
+# account. The names kept are settings a person sets themselves. Names
+# seen in a 2.1.337 session's environment.
+[nested]
+marker = "CLAUDECODE"
+drop = ["CLAUDECODE", "CLAUDE_*"]
+keep = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_MAX_RETRIES"]
+
 # Claude Code's auto-compaction off for every session AFK starts or
 # reopens, while session.no_compact is on. Checked on 2.1.334: with
 # compaction forced early (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=2) a resumed
@@ -60,7 +70,10 @@ verified = "2.1.332"
 # answer: no built-in tools (no file reads, shell or web fetch), no MCP
 # servers, no skills or commands, and no settings files, so none of their
 # hooks or plugins. The sign-in still works (checked on 2.1.332).
-answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
+# With its tools gone and nothing said, Claude wrote tool calls out as
+# text and went on doing so for minutes (2.1.337, "List the files in the
+# current directory"), so it is told.
+answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--append-system-prompt", "You have no tools in this conversation: you cannot read files, run commands, search or browse, and there is no folder to look at. Never write a tool call or pretend to have run one. Answer from the conversation alone. If the request can only be done with a tool, say so in one or two sentences and stop."]
 read-only = ["--permission-mode", "plan"]
 # ask is pinned, so a defaultMode in Claude's settings can't loosen it.
 ask = ["--permission-mode", "manual"]

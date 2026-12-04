@@ -441,3 +441,25 @@ func TestResumeArgvRefusesBadIDs(t *testing.T) {
 		}
 	}
 }
+
+// A claude that AFK starts from inside a Claude Code session doesn't take
+// that session for its own; outside one, the environment is left alone.
+func TestScrubNestedDropsAParentSession(t *testing.T) {
+	m, ok := ManifestFor("claude")
+	if !ok {
+		t.Fatal("no claude manifest")
+	}
+	env := []string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=abc", "CLAUDE_CODE_MESSAGING_TOKEN=t", "CLAUDE_PID=7",
+		"CLAUDE_CONFIG_DIR=/x", "CLAUDE_CODE_USE_BEDROCK=1", "ANTHROPIC_BASE_URL=http://gw"}
+	got := strings.Join(m.ScrubNested(env), " ")
+	if got != "PATH=/bin CLAUDE_CONFIG_DIR=/x CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_BASE_URL=http://gw" {
+		t.Errorf("inside a session: %s", got)
+	}
+	plain := []string{"PATH=/bin", "CLAUDE_CODE_SESSION_ID=abc"}
+	if got := m.ScrubNested(plain); len(got) != 2 {
+		t.Errorf("outside a session: %v", got)
+	}
+	if cx, _ := ManifestFor("codex"); len(cx.ScrubNested(env)) != len(env) {
+		t.Error("codex has no nested section and changed the environment")
+	}
+}
