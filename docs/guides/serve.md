@@ -147,7 +147,9 @@ Only some CLIs can be run with their tools off:
 | CLI | How AFK switches its tools off |
 |---|---|
 | Claude Code | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""` |
-| Codex | `--ignore-user-config`, and every feature that runs or reads something disabled (`shell_tool`, `unified_exec`, `code_mode_host`, `view_image`, and others) |
+| Codex | `--ignore-user-config`, `--ephemeral`, and every feature that runs or reads something disabled (`shell_tool`, `unified_exec`, `code_mode_host`, `view_image`, the agent tools, and others) |
+
+Codex still hands its model one tool, `exec`, because every model in its catalog is built around it. With `code_mode_host` off that tool fails closed: on Codex 0.174.0 a model that tried it got "code-mode host is disabled" and no command ran. A served Codex run saves no session in `~/.codex/sessions`.
 
 Codex's flags switch named tools off, so a newer Codex could bring a tool they don't name. Answer mode is therefore refused on any Codex version but the one it was checked on (`modes.answer_only` in its manifest), until AFK is updated for the new one. Until then a key with no folder reaches Claude Code only. If you have checked a newer Codex yourself, an override in `~/.config/afk/harnesses/codex.toml` can set `modes.answer_only` to it.
 
