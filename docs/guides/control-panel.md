@@ -9,7 +9,7 @@ Open it from the composer (plain `afk`): on an empty input press `2` to `8`, or 
 | `1`–`8`, `tab` / `shift+tab` | switch tabs (`1` is Route) |
 | `↑` `↓` or `j` `k` | pick a row |
 | `/` | filter the tab's rows by name: type, then `↵` to keep the filter or `esc` to clear it. Each tab keeps its own filter, and `esc` clears it before it leaves the panel. |
-| `ctrl+p` or `:` | the command palette: go to a tab, update every CLI or one, sign in to one, update AFK, sync benchmarks, edit `config.toml`, see [insights](insights.md) or [the assist model](assist.md). Type to narrow it, `↑` `↓` to pick, `↵` to run, `esc` to close |
+| `ctrl+p` or `:` | the command palette: go to a tab, update every CLI or one, sign in to one, update AFK, sync benchmarks, edit `config.toml`, see [insights](insights.md), [the account safety report](safety.md) or [the assist model](assist.md). Type to narrow it, `↑` `↓` to pick, `↵` to run, `esc` to close |
 | `r` | load the tab again |
 | `q` | quit |
 

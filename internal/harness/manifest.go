@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	toml "github.com/pelletier/go-toml/v2"
@@ -37,12 +38,16 @@ type Manifest struct {
 	SelfUpdate string   `toml:"self_update"`
 	// LoginNote is shown instead of a login command when signing in has
 	// no single command ("pi (then /login)").
-	LoginNote string    `toml:"login_note"`
-	PolicyURL string    `toml:"policy_url"`
-	Models    []string  `toml:"models"` // hints, not a list AFK routes from
-	Auth      Auth      `toml:"auth"`
-	ModelList ModelList `toml:"model_list"`
-	Stream    Stream    `toml:"stream"`
+	LoginNote string `toml:"login_note"`
+	// PolicyURL is the vendor's own page on what its plan may be used
+	// for, which afk safety links; PolicyChecked says when the link was
+	// last checked.
+	PolicyURL     string    `toml:"policy_url"`
+	PolicyChecked string    `toml:"policy_checked"`
+	Models        []string  `toml:"models"` // hints, not a list AFK routes from
+	Auth          Auth      `toml:"auth"`
+	ModelList     ModelList `toml:"model_list"`
+	Stream        Stream    `toml:"stream"`
 	// Nested is what to take out of the environment when AFK itself was
 	// started by this harness (an agent running afk in its shell).
 	Nested Nested `toml:"nested"`
@@ -1058,6 +1063,22 @@ func (m Manifest) validate(path string) error {
 	if err := m.validateInstall(path); err != nil {
 		return err
 	}
+	if m.PolicyURL != "" {
+		// It is printed for people to open, so it is a plain https
+		// address of a sensible length, in printable ASCII: nothing a
+		// terminal would act on, and no letter that only looks like
+		// another.
+		u, err := url.Parse(m.PolicyURL)
+		plain := !strings.ContainsFunc(m.PolicyURL, func(r rune) bool { return r <= ' ' || r >= 0x7f })
+		if err != nil || !plain || len(m.PolicyURL) > 300 || !strings.HasPrefix(m.PolicyURL, "https://") || u.Host == "" || u.User != nil {
+			return fmt.Errorf("%s: policy_url must be an https address (printable ASCII, at most 300 characters)", path)
+		}
+	}
+	if m.PolicyChecked != "" {
+		if _, err := time.Parse("2006-01-02", m.PolicyChecked); err != nil {
+			return fmt.Errorf("%s: policy_checked is a day (2026-12-04)", path)
+		}
+	}
 	for _, f := range [][]string{m.Auth.Login, m.Auth.DeviceLogin, m.Auth.Status, m.Auth.Expiry} {
 		if len(f) > 0 && strings.TrimSpace(f[0]) == "" {
 			return fmt.Errorf("%s: an auth command needs a program", path)
@@ -1239,7 +1260,13 @@ func merge(base, over Manifest) Manifest {
 	set(&base.EffortFlag, over.EffortFlag)
 	set(&base.SelfUpdate, over.SelfUpdate)
 	set(&base.LoginNote, over.LoginNote)
-	set(&base.PolicyURL, over.PolicyURL)
+	if over.PolicyURL != "" {
+		// The day a link was checked is that link's: another link
+		// brings its own, or none.
+		base.PolicyURL, base.PolicyChecked = over.PolicyURL, over.PolicyChecked
+	} else {
+		set(&base.PolicyChecked, over.PolicyChecked)
+	}
 	list(&base.Models, over.Models)
 	list(&base.Auth.Login, over.Auth.Login)
 	list(&base.Auth.DeviceLogin, over.Auth.DeviceLogin)
