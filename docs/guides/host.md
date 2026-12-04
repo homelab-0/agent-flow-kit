@@ -57,7 +57,7 @@ The API is plain JSON under `/v1/afk/`, the namespace `afk serve` already uses f
 | `GET /v1/afk/plans` | the plans as `afk pools --json` shows them, from the host's last reading, and when it was read |
 | `GET /v1/afk/usage/history?from=&to=` | the usage readings kept between two times |
 | `GET /v1/afk/audit?limit=` | the newest changes made through the API |
-| `GET /v1/afk/events` | a stream of [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): `run.event` (a run's event), `runs.changed` (a background job was queued, started or ended), `plans.changed` (the plans were read again) and `audit`. `?run=<run>` and `?kinds=a,b` narrow it. A client that reconnects with `Last-Event-ID` gets what it missed, from the last thousand |
+| `GET /v1/afk/events` | a stream of [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): `run.event` (a run's event), `runs.changed` (a background job was queued, started or ended), `plans.changed` (the plans were read again) and `audit`. `?run=<run>` and `?kinds=a,b` narrow it. A client that reconnects with `Last-Event-ID` gets what it missed, from the last thousand; when it missed more than that, a `gap` event comes first, to say it should read again what it shows. A client too slow to keep up is disconnected, so it reconnects and catches up rather than missing events without knowing |
 
 From a shell:
 
@@ -72,5 +72,6 @@ An error is `{"error": "..."}` with a status: 400 for a request that doesn't mak
 | File | What |
 |---|---|
 | `~/.local/state/afk/host.json` | the running host: its process, socket and version. Removed when it stops |
-| `~/.local/state/afk/host.log` | what the host started in the background wrote. Begins again past 1 MB |
+| `~/.local/state/afk/host.lock` | held by the running host for its whole life. One host runs at a time: a second one started (by the service at login and by hand, say) sees the lock, says so and exits cleanly. A host that was killed lets it go, so its old pid never counts as running |
+| `~/.local/state/afk/host.log` | what the host started in the background wrote (on macOS, the service's too). Begins again past 1 MB. On Linux the service logs to the journal: `journalctl --user -u afk-host.service` |
 | `~/.local/state/afk/audit.ndjson` | every change made through the API: when, who (`cli`, `tui`, `web`), what, to what, and whether it worked. Never a secret or a prompt. Moved to `audit.ndjson.1` past 4 MB |

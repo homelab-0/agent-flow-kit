@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -106,7 +107,7 @@ func (s hostService) definition(exe string) string {
 			"Description=AFK host: background runs, plan usage readings and AFK's local API\n" +
 			"Documentation=https://github.com/homelab-0/agent-flow-kit/blob/master/docs/guides/host.md\n\n" +
 			"[Service]\n" +
-			"ExecStart=" + q(exe) + " host\n" +
+			"ExecStart=" + strings.ReplaceAll(q(exe), "$", "$$") + " host\n" +
 			"Restart=on-failure\n" +
 			"RestartSec=5\n" +
 			"Environment=" + q("PATH="+path) + "\n\n" +
@@ -157,6 +158,12 @@ func (s hostService) install() (string, error) {
 		if err := stopProcess(st.PID); err != nil {
 			return "", err
 		}
+		if !waitHostGone(s.paths, 15*time.Second) {
+			return "", fmt.Errorf("afk host (pid %d) is still stopping its runs; try again in a moment", st.PID)
+		}
+	}
+	if strings.ContainsAny(exe+s.getenv("PATH"), "\n\r\x00") {
+		return "", errors.New("afk's path or your PATH holds a line break, which a service definition can't carry")
 	}
 	if err := statefile.WriteFile(f, []byte(s.definition(exe))); err != nil {
 		return "", err

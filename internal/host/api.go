@@ -221,6 +221,11 @@ func (a *API) events(w http.ResponseWriter, hr *http.Request) {
 		b, _ := json.Marshal(e)
 		fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.ID, e.Kind, b)
 	}
+	// Events older than the bus keeps are gone: say so, so the client
+	// reads again what it shows rather than trusting it is up to date.
+	if after != "" && from > 0 && (len(past) == 0 && a.Bus.Last() > from || len(past) > 0 && past[0].ID > from+1) {
+		fmt.Fprintf(w, "event: %s\ndata: {}\n\n", Gap)
+	}
 	for _, e := range past {
 		write(e)
 	}

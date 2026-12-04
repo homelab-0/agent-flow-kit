@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -45,6 +46,10 @@ func TestNextReadComesBeforeAndAfterAReset(t *testing.T) {
 	// Inside the window before it: the next one is just after it.
 	if d := NextRead(now, 10*time.Minute, []time.Time{now.Add(time.Minute)}); d != 2*time.Minute {
 		t.Errorf("after: %v", d)
+	}
+	// Just too near for the reading before it: as soon as allowed.
+	if d := NextRead(now, 10*time.Minute, []time.Time{now.Add(2*time.Minute + 10*time.Second)}); d != 30*time.Second {
+		t.Errorf("near: %v", d)
 	}
 	if d := NextRead(now, 10*time.Minute, []time.Time{now.Add(-50 * time.Second)}); d != 10*time.Minute {
 		t.Errorf("long past: %v", d)
@@ -171,5 +176,47 @@ func TestSocketPath(t *testing.T) {
 	}
 	if p := SocketPath(env(nil), "/s"); p != filepath.Join("/s", "host.sock") {
 		t.Error(p)
+	}
+}
+
+// A follower too slow to keep up is let go, and comes back for what it
+// missed: none is lost without its knowing.
+func TestASlowFollowerIsLetGo(t *testing.T) {
+	b := NewBus(2000)
+	_, live := b.Follow(context.Background(), 0)
+	for i := 0; i < 600; i++ {
+		b.Publish(RunsChanged, "", nil)
+	}
+	n := 0
+	for range live {
+		n++
+	}
+	if n == 0 || n >= 600 {
+		t.Fatalf("got %d before it was let go", n)
+	}
+	past, _ := b.Follow(context.Background(), uint64(n))
+	if len(past) != 600-n {
+		t.Errorf("came back to %d of the %d it missed", len(past), 600-n)
+	}
+}
+
+func TestOneHostHoldsTheLock(t *testing.T) {
+	dir := t.TempDir()
+	if Held(dir) {
+		t.Fatal("held before anyone took it")
+	}
+	f, err := Lock(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Held(dir) {
+		t.Error("not held while a host holds it")
+	}
+	if _, err := Lock(dir); !errors.Is(err, ErrRunning) {
+		t.Errorf("a second host took it: %v", err)
+	}
+	Unlock(f)
+	if Held(dir) {
+		t.Error("held after it was let go")
 	}
 }

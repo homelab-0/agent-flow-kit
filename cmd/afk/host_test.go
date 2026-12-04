@@ -220,3 +220,30 @@ func hostHTTP(sock string) *http.Client {
 	c := host.NewClient(sock, "")
 	return c.HTTP()
 }
+
+// A host.json left by a host that was killed says nothing runs, even when
+// its pid now belongs to a live process: only the host's lock says one
+// runs.
+func TestAStaleHostFileIsNotAHost(t *testing.T) {
+	state := t.TempDir()
+	paths := config.Paths{State: state}
+	b, _ := json.Marshal(hostState{PID: os.Getpid(), Socket: filepath.Join(state, "host.sock")})
+	if err := os.WriteFile(hostStatePath(paths), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readHostState(paths); ok {
+		t.Fatal("a stale host.json read as a running host")
+	}
+	if _, err := os.Stat(hostStatePath(paths)); err == nil {
+		t.Error("the stale file was left")
+	}
+	lock, err := host.Lock(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Unlock(lock)
+	_ = os.WriteFile(hostStatePath(paths), b, 0o600)
+	if st, ok := readHostState(paths); !ok || st.PID != os.Getpid() {
+		t.Error("a host holding its lock didn't read as running")
+	}
+}

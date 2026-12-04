@@ -23,6 +23,9 @@ const (
 	PlansChanged = "plans.changed"
 	// ConfigChanged: a setting was changed through the API.
 	ConfigChanged = "config.changed"
+	// Gap: the stream couldn't give a reconnecting client everything it
+	// missed; it should read again what it shows.
+	Gap = "gap"
 	// AuditEvent: a change was made through the API (Data is an Entry).
 	AuditEvent = "audit"
 )
@@ -57,8 +60,9 @@ func NewBus(keep int) *Bus {
 }
 
 // Publish numbers an event and passes it on. A follower too slow to take
-// it misses it rather than holding up the rest; it can ask again from
-// the last ID it saw.
+// it is let go (its channel closes) rather than holding up the rest or
+// missing events without knowing: it follows again from the last ID it
+// saw, and gets what it missed from the events the bus keeps.
 func (b *Bus) Publish(kind, run string, data any) {
 	var raw json.RawMessage
 	if data != nil {
@@ -71,13 +75,17 @@ func (b *Bus) Publish(kind, run string, data any) {
 	b.next++
 	e := Event{ID: b.next, Kind: kind, At: b.now().UTC().Format(time.RFC3339Nano), Run: run, Data: raw}
 	b.ring = append(b.ring, e)
-	if len(b.ring) > b.keep {
+	// Trimmed once it holds twice what it keeps, so a publish copies
+	// nothing most of the time.
+	if len(b.ring) >= 2*b.keep {
 		b.ring = append(b.ring[:0:0], b.ring[len(b.ring)-b.keep:]...)
 	}
 	for c := range b.subs {
 		select {
 		case c <- e:
 		default:
+			delete(b.subs, c)
+			close(c)
 		}
 	}
 }
@@ -95,7 +103,11 @@ func (b *Bus) Follow(ctx context.Context, after uint64) ([]Event, <-chan Event) 
 	c := make(chan Event, 256)
 	b.mu.Lock()
 	var past []Event
-	for _, e := range b.ring {
+	ring := b.ring
+	if len(ring) > b.keep {
+		ring = ring[len(ring)-b.keep:]
+	}
+	for _, e := range ring {
 		if e.ID > after {
 			past = append(past, e)
 		}
@@ -105,9 +117,11 @@ func (b *Bus) Follow(ctx context.Context, after uint64) ([]Event, <-chan Event) 
 	go func() {
 		<-ctx.Done()
 		b.mu.Lock()
-		delete(b.subs, c)
+		if _, ok := b.subs[c]; ok {
+			delete(b.subs, c)
+			close(c)
+		}
 		b.mu.Unlock()
-		close(c)
 	}()
 	return past, c
 }

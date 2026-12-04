@@ -532,7 +532,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/backups/assist/` | each file `afk assist shorten` replaced, as it was |
 | `~/.local/state/afk/secrets.vault` | [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain), when you made one (mode 600): each value sealed, never the key. `secrets.vault.key.cred` beside it is the key sealed by systemd-creds. Deleting the vault deletes every key in it |
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops (`host: true` when [`afk host`](../guides/host.md) answers the API) |
-| `~/.local/state/afk/host.json`, `host.log` | the running [`afk host`](../guides/host.md): its process, socket and version, removed when it stops; and what a host started in the background wrote |
+| `~/.local/state/afk/host.json`, `host.lock`, `host.log` | the running [`afk host`](../guides/host.md): its process, socket and version, removed when it stops; the lock it holds while it runs; and what a host started in the background wrote |
 | `~/.local/state/afk/audit.ndjson` | each change made through `afk host`'s API: when, who, what and whether it worked, never a secret or a prompt (mode 600). Moved to `audit.ndjson.1` past 4 MB |
 | `$XDG_RUNTIME_DIR/afk/host.sock` | `afk host`'s socket (mode 600), in the state folder when `XDG_RUNTIME_DIR` isn't set |
 

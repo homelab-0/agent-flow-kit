@@ -68,7 +68,13 @@ func NextRead(now time.Time, every time.Duration, resets []time.Time) time.Durat
 	wait := every
 	for _, r := range resets {
 		for _, at := range []time.Time{r.Add(-Before), r.Add(After)} {
-			if d := at.Sub(now); d >= 30*time.Second && d < wait {
+			d := at.Sub(now)
+			if d > 0 && d < 30*time.Second && at.Before(r) && r.Sub(now) > 30*time.Second {
+				// Too close to read before the reset at Before: read as
+				// soon as the minimum allows, while it's still before.
+				d = 30 * time.Second
+			}
+			if d >= 30*time.Second && d < wait {
 				wait = d
 			}
 		}

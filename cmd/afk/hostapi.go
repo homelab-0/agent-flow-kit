@@ -183,25 +183,24 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 			}
 		}
 		out = append(out, it)
-		if len(out) >= limit {
-			break
-		}
 	}
-	// Runs going on in AFK have events and no record yet.
+	// Runs going on in AFK have events and no record yet. All are listed
+	// before the newest are kept: they are often the newest of all.
 	for _, id := range runevents.Runs(evDir) {
-		if seen[id] || len(out) >= limit {
+		if seen[id] {
 			continue
 		}
-		evs, err := runevents.Read(evDir, id, 0)
-		if err != nil || len(evs) == 0 {
+		last, ok := runevents.Last(evDir, id)
+		head := runevents.Head(evDir, id)
+		if !ok || len(head) == 0 {
 			continue
 		}
-		first, last := evs[0], evs[len(evs)-1]
+		first := head[0]
 		if t, err := time.Parse(time.RFC3339Nano, last.At); err != nil || t.Before(since) {
 			continue
 		}
 		it := runItem{ID: id, Where: first.Where, Started: first.At, Events: true, Status: "running"}
-		for _, e := range evs {
+		for _, e := range head {
 			if e.Kind == runevents.Route {
 				it.Harness, it.Model = e.Harness, e.Model
 			}

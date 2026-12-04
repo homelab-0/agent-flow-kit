@@ -592,3 +592,30 @@ func Last(dir, id string) (Event, bool) {
 	}
 	return Event{}, false
 }
+
+// Head is a run's first events: those in the file's first 16 KB, which
+// hold its start and its route.
+func Head(dir, id string) []Event {
+	if !ValidID(id) {
+		return nil
+	}
+	f, err := os.Open(Path(dir, id))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	buf := make([]byte, 16<<10)
+	n, _ := io.ReadFull(f, buf)
+	lines := bytes.Split(buf[:n], []byte{'\n'})
+	if n == len(buf) && len(lines) > 0 {
+		lines = lines[:len(lines)-1] // cut off in the middle
+	}
+	var out []Event
+	for _, l := range lines {
+		var e Event
+		if json.Unmarshal(bytes.TrimSpace(l), &e) == nil && e.Schema == Schema {
+			out = append(out, e)
+		}
+	}
+	return out
+}

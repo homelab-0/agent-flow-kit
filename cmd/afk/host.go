@@ -96,18 +96,39 @@ type hostState struct {
 func hostStatePath(paths config.Paths) string { return filepath.Join(paths.State, "host.json") }
 func hostLogPath(paths config.Paths) string   { return filepath.Join(paths.State, "host.log") }
 
+// hostLogWhere is where the host's log is: systemd keeps a service's in
+// its journal.
+func hostLogWhere(paths config.Paths, svc hostService) string {
+	if svc.installed() && svc.goos == "linux" {
+		return "journalctl --user -u " + hostUnit
+	}
+	return hostLogPath(paths)
+}
+
 // readHostState is the running host's state; ok is false when none runs.
+// A host runs while it holds its lock: a pid alone can't say, since a
+// host that was killed leaves its pid to whatever process gets it next.
 func readHostState(paths config.Paths) (hostState, bool) {
 	var st hostState
 	b, err := os.ReadFile(hostStatePath(paths))
 	if err != nil || json.Unmarshal(b, &st) != nil || st.PID <= 0 {
 		return hostState{}, false
 	}
-	if !processAlive(st.PID) {
+	if !host.Held(paths.State) {
 		_ = os.Remove(hostStatePath(paths))
 		return hostState{}, false
 	}
 	return st, true
+}
+
+// waitHostGone waits up to d for the running host to let its lock go.
+func waitHostGone(paths config.Paths, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if !host.Held(paths.State) {
+			return true
+		}
+	}
+	return !host.Held(paths.State)
 }
 
 func hostPaths() (string, config.Paths) {
@@ -169,7 +190,7 @@ func hostCmd(argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "afk host:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "afk host is running (pid %d). Log: %s\nStop it with: afk host stop\n", st.PID, hostLogPath(paths))
+		fmt.Fprintf(stdout, "afk host is running (pid %d). Log: %s\nStop it with: afk host stop\n", st.PID, hostLogWhere(paths, svc))
 		return 0
 	case "stop":
 		msg, err := stopHost(paths, svc)
@@ -262,7 +283,7 @@ func startHost(paths config.Paths, svc hostService) (hostState, error) {
 			return st, nil
 		}
 	}
-	return hostState{}, errors.New("afk host did not start within 10 seconds; see " + hostLogPath(paths))
+	return hostState{}, errors.New("afk host did not start within 10 seconds; see " + hostLogWhere(paths, svc))
 }
 
 func openHostLog(paths config.Paths) (*os.File, error) {
@@ -288,20 +309,22 @@ func stopHost(paths config.Paths, svc hostService) (string, error) {
 	if !ok {
 		return "afk host is not running.", nil
 	}
-	var err error
-	if svc.installed() {
-		err = svc.stop()
-	} else {
-		err = stopProcess(st.PID)
-	}
-	if err != nil {
-		return "", err
-	}
 	// Running jobs are stopped and saved first, which can take a moment.
-	for i := 0; i < 150 && processAlive(st.PID); i++ {
-		time.Sleep(100 * time.Millisecond)
+	if svc.installed() {
+		if err := svc.stop(); err != nil {
+			return "", err
+		}
+		if waitHostGone(paths, 15*time.Second) {
+			return "Stopped afk host.", nil
+		}
+		// The service stopped, but a host you started by hand runs on.
 	}
-	if processAlive(st.PID) {
+	if host.Held(paths.State) {
+		if err := stopProcess(st.PID); err != nil {
+			return "", err
+		}
+	}
+	if !waitHostGone(paths, 15*time.Second) {
 		return "", fmt.Errorf("pid %d is still stopping its runs", st.PID)
 	}
 	return "Stopped afk host.", nil
@@ -327,16 +350,32 @@ func hostRun(ctx context.Context, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk host:", err)
 		return 1
 	}
-	if st, ok := readHostState(paths); ok {
+	// One host at a time: the lock decides, so two started at once (the
+	// service at login and afk host start) can't both take the socket.
+	lock, err := host.Lock(paths.State)
+	if errors.Is(err, host.ErrRunning) {
+		// Not a failure: a service manager mustn't start it again and again.
+		st, _ := readHostState(paths)
 		fmt.Fprintf(stderr, "afk host: already running (pid %d); stop it with: afk host stop\n", st.PID)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "afk host:", err)
 		return 1
 	}
+	defer host.Unlock(lock)
+	// What a host that was killed left is stale now.
+	_ = os.Remove(hostStatePath(paths))
 	sock := host.SocketPath(os.Getenv, paths.State)
 	ln, err := host.Listen(sock)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk host:", err)
 		return 1
 	}
+	// These go last, after everything below has stopped and saved: until
+	// then afk host status still says it runs.
+	defer os.Remove(sock)
+	defer os.Remove(hostStatePath(paths))
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 
@@ -372,8 +411,6 @@ func hostRun(ctx context.Context, stderr io.Writer) int {
 	if b, err := json.Marshal(state); err == nil {
 		_ = statefile.WriteFile(hostStatePath(paths), b)
 	}
-	defer os.Remove(hostStatePath(paths))
-	defer os.Remove(sock)
 
 	// Background runs.
 	wg.Add(1)
@@ -551,6 +588,9 @@ type hostDeps struct {
 	mu     sync.Mutex
 	probe  *router.Probe
 	readAt time.Time
+	// reading lets one probe run at a time: a second asker waits for it
+	// and takes what it read.
+	reading sync.Mutex
 }
 
 // readPlans reads the plans' usage once: the probe keeps what it read in
@@ -591,6 +631,14 @@ func probeResets(p *router.Probe) []time.Time {
 func (h *hostDeps) plans(ctx context.Context) (*router.Probe, time.Time, error) {
 	h.mu.Lock()
 	p, at := h.probe, h.readAt
+	h.mu.Unlock()
+	if p != nil && time.Since(at) < 15*time.Minute {
+		return p, at, nil
+	}
+	h.reading.Lock()
+	defer h.reading.Unlock()
+	h.mu.Lock()
+	p, at = h.probe, h.readAt
 	h.mu.Unlock()
 	if p != nil && time.Since(at) < 15*time.Minute {
 		return p, at, nil
