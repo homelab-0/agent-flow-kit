@@ -91,6 +91,18 @@ func TestLoadSkipsPlaceholdersOldAndForeignRecords(t *testing.T) {
 	if Load(filepath.Join(dir, "missing"), now) != nil {
 		t.Error("a missing dir should be no records")
 	}
+	// The ones left out are counted: the other schema's and one that
+	// isn't JSON. A placeholder and a record from before aren't.
+	if err := os.WriteFile(filepath.Join(dir, "r-torn.json"), []byte(`{"schema":"afk-run/1",`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	all, skipped := LoadAllCounted(dir, now.Add(-180*24*time.Hour))
+	if len(all) != 1 || all[0].ID != "r-new1" || skipped != 2 {
+		t.Errorf("loaded %+v, skipped %d", all, skipped)
+	}
+	if all, skipped := LoadAllCounted(filepath.Join(dir, "missing"), now); all != nil || skipped != 0 {
+		t.Errorf("a missing dir: %+v, %d", all, skipped)
+	}
 }
 
 func TestLoadOrdersBySessionEndNotFileTime(t *testing.T) {

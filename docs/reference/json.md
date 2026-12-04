@@ -174,7 +174,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `plans` | per plan: `pool`, `cli`, `display`, `vendor`, `policy` (the vendor's own policy page) and `policy_checked` (the day the link was last opened, `""` when it wasn't), `runs` (the runs the lines rest on) and `lines` |
 | `plans[].lines` | `id` (`at-once`, `hours`, `unattended`, `keys`, `address`, or `runs` alone for a plan with no runs), `title`, `verdict` (`fine`, `worth a look` or `nothing to go on`), `what` (the figure, in words) and `evidence` (what it rests on) |
 | `unseen` | what the report can't see, such as one-shot runs, anything started in a CLI outside AFK, and a proxy in front of `afk serve` |
-| `problems` | what AFK couldn't read: its settings, its keys, a run record's start time |
+| `problems` | what AFK couldn't read: its settings, its keys, `afk serve`'s state file, a run record or its start time |
 
 ## Assist (`afk-assist/1`)
 

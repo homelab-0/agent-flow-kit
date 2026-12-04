@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,7 +70,7 @@ func TestSafetyReport(t *testing.T) {
 		"runs                nothing to go on  AFK recorded no runs on this plan in the last 30 days",
 		"more than 4 sessions at once",
 		"more\nthan 16 hours of one day or in a row, more than 200 unattended runs in a day",
-		"\"fine\" means under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.",
+		"\"fine\" means at or under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.",
 		"What this can't see:",
 		"one-shot runs (afk -p)",
 		"! run records: boom",
@@ -354,5 +355,61 @@ func TestSafetyLeavesOutACLITurnedOffInAFK(t *testing.T) {
 		if p.Installed != (p.CLI == "claude") {
 			t.Errorf("%+v", p)
 		}
+	}
+}
+
+type brokenPipe struct{}
+
+func (brokenPipe) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A report that couldn't be written is not a report: the exit code says so.
+func TestSafetyFailsWhenTheReportCantBeWritten(t *testing.T) {
+	for _, argv := range [][]string{nil, {"--json"}} {
+		var errb strings.Builder
+		if code := runSafety(testSafety(t, nil), argv, brokenPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "afk safety: can't write the report: broken pipe") {
+			t.Errorf("%v: %d %q", argv, code, errb.String())
+		}
+	}
+}
+
+// A state file that is there and can't be read is not the same as no
+// server running, and a run record that can't be read is not no run.
+func TestSafetySaysWhatItCouldntRead(t *testing.T) {
+	paths, now := safetyMachine(t, "[serve]\nplan_runs = true\n")
+	if err := os.WriteFile(serveStatePath(paths), []byte("{\"pid\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := runrec.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "r-torn.json"), []byte("{\"schema\":"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := gatherSafety(now.AddDate(0, 0, -30))
+	if in.Running != "" || !strings.HasPrefix(in.RunningErr, "not a state file AFK can read") || in.RunsSkipped != 1 || len(in.Runs) != 2 {
+		t.Fatalf("%+v", in)
+	}
+	var out, errb strings.Builder
+	if code := safetyCmd(nil, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	for _, want := range []string{
+		"sessions at once    nothing to go on  1 at most",
+		"; AFK couldn't count 1 run record, so it may be more",
+		"network address     nothing to go on  afk serve is set to listen on 127.0.0.1:8484, a loopback address; AFK couldn't read afk serve's state file, so it can't tell whether one is listening somewhere else",
+		"! 1 run record AFK couldn't read, not counted",
+		"! afk serve's state file: not a state file AFK can read",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	// No state file at all is no server, and nothing to report.
+	if err := os.Remove(serveStatePath(paths)); err != nil {
+		t.Fatal(err)
+	}
+	if in, _ := gatherSafety(now.AddDate(0, 0, -30)); in.Running != "" || in.RunningErr != "" {
+		t.Errorf("%+v", in)
 	}
 }

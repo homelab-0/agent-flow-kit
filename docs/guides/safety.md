@@ -24,13 +24,13 @@ Codex CLI (openai-plus), no runs
   ...
 ```
 
-`--days <n>` changes how far back it looks (30 days by default) and `--json` prints [`afk-safety/1`](../reference/json.md#safety-afk-safety1). It is also in the control panel's command palette (`ctrl+p`, then type "safety").
+`--days <n>` changes how far back it looks (30 days by default) and `--json` prints [`afk-safety/1`](../reference/json.md#safety-afk-safety1). It is also in the control panel's command palette (`ctrl+p`, then type "safety"). The command exits with 0 when it wrote the report, whatever the lines read, and with 1 when it couldn't write it.
 
 ## What a line reads
 
-A line reads `fine`, `worth a look` or `nothing to go on`. It never reads "safe", and `fine` doesn't mean it. No vendor publishes the thresholds it acts on, so AFK can't know them. The lines between `fine` and `worth a look` are AFK's own, the report prints them, and `fine` means only that a figure is under AFK's line.
+A line reads `fine`, `worth a look` or `nothing to go on`. It never reads "safe", and `fine` doesn't mean it. No vendor publishes the thresholds it acts on, so AFK can't know them. The lines between `fine` and `worth a look` are AFK's own, the report prints them, and `fine` means only that a figure is at or under AFK's line.
 
-A line reads `nothing to go on` when AFK can't tell: it recorded no runs on the plan in the period, or it couldn't read its settings or its keys.
+A line reads `nothing to go on` when AFK can't tell: it recorded no runs on the plan in the period, or it couldn't read its settings, its keys, `afk serve`'s state file or one of the period's run records. A run record AFK can't read may belong to any plan, so a count that came out under the line reads `nothing to go on` on every plan, with the figure it did reach. A count already over the line still reads `worth a look`. What AFK couldn't read is listed at the end of the report.
 
 `worth a look` is not a warning that something will happen to the account, and AFK doesn't stop anything on the strength of it. It marks the figures to look at first.
 
@@ -48,11 +48,11 @@ Why these numbers: four sessions is a few terminals' worth of work for one perso
 
 Some detail on each:
 
-- **Sessions at once.** Run records keep their times to the second, so two runs count as at once only when the records say for certain that they overlapped. Quick calls one after another in the same second don't.
-- **Hours with traffic.** Hours are clock hours in this machine's time zone. A run AFK ran itself counts in every hour it ran. A session you worked in yourself (AFK handed the terminal to the CLI) counts for the hour it began, because AFK can't see when anything was sent in it.
+- **Sessions at once.** Run records keep their times to the second, so two runs count as at once only when the records say for certain that they overlapped. Quick calls one after another in the same second don't. A run that began before the period counts as under way from the period's first second.
+- **Hours with traffic.** Hours are clock hours in this machine's time zone, also across a change of the clocks. A run AFK ran itself counts in every hour it ran. A session you worked in yourself (AFK handed the terminal to the CLI) counts for the hour it began, because AFK can't see when anything was sent in it.
 - **Unattended runs.** Runs that came from another tool with AFK inside it (an editor over [ACP](acp.md), an agent over [MCP](mcp-serve.md)) are listed beside the figure and not counted in it: AFK can't tell whether anyone was driving that tool. Runs through keys are listed by key.
 - **Keys.** With `serve.plan_runs` off (the default) no key can run a plan at all, whatever keys exist. With it on, a router key reaches every plan and a harness key its own CLI's. A key with no folder reaches only a CLI that can run with its tools off (Claude Code and Codex). See [using your subscriptions](serve.md#using-your-subscriptions). The line shows what is set up. A call can still be refused when it is made: Codex with its tools off is only run on the version AFK checked, a CLI on an API key bills the key and not the plan, and a key's folder may be gone.
-- **Network address.** The line uses `serve.listen`, and, when an `afk serve` is running (in the foreground, the background or inside `afk host`), the address in its state file as well. Either one beyond this machine counts. An address beyond this machine reads `fine` while no key can run the plan. A loopback address says nothing about a gateway, proxy or tunnel you put in front of it: AFK sees only the address it listens on.
+- **Network address.** The line uses `serve.listen`, and, when an `afk serve` is running (in the foreground, the background or inside `afk host`), the address in its state file as well. Either one beyond this machine counts. An address beyond this machine reads `fine` while no key can run the plan. With a key that can, a loopback address reads `nothing to go on` when AFK couldn't read the other one: the setting is where the next `afk serve` listens, and a state file AFK can't read may be a server on another address. A loopback address says nothing about a gateway, proxy or tunnel you put in front of it: AFK sees only the address it listens on.
 
 ## Which runs are on a plan
 

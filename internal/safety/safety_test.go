@@ -567,8 +567,9 @@ func TestUnreadableSettingsAreNotCalledFine(t *testing.T) {
 	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != NoData || l.What != "afk serve's state file says it is listening on 0.0.0.0:8484, which other machines can reach, and AFK can't tell which keys can run this plan" {
 		t.Errorf("%+v", l)
 	}
+	// A loopback address now says nothing of where the next one listens.
 	in.Running = "127.0.0.1:8484"
-	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Fine {
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != NoData || l.What != "afk serve's state file says it is listening on 127.0.0.1:8484, a loopback address; AFK couldn't read its settings, so it can't tell where the next afk serve will listen" {
 		t.Errorf("%+v", l)
 	}
 }
@@ -634,5 +635,133 @@ func TestNoVerdictReadsSafe(t *testing.T) {
 		if strings.Contains(v, "safe") {
 			t.Errorf("%q", v)
 		}
+	}
+}
+
+// A run that began before the period was under way when it began, so
+// it overlaps a quick run in the period's first second for certain.
+func TestRunsUnderWayWhenThePeriodBegan(t *testing.T) {
+	// The period is the last day: from 12-03 12:00.
+	long := func() runrec.Record { return run("bg", max, "12-01 09:00", "12-03 18:00") }
+	in := inputs(long(), run("bg", max, "12-03 12:00", "12-03 12:00"))
+	in.Days = 1
+	if l := line(t, Build(in, DefaultLines), max, "at-once"); l.What != "2 at most, on 2026-12-03 12:00" {
+		t.Errorf("%+v", l)
+	}
+	in = inputs(long(), long(), long(), long(), run("bg", max, "12-03 12:00", "12-03 12:00"))
+	in.Days = 1
+	if l := line(t, Build(in, DefaultLines), max, "at-once"); l.Verdict != Look || l.What != "5 at most, on 2026-12-03 12:00" {
+		t.Errorf("%+v", l)
+	}
+	// One that began in that same second isn't known to overlap it.
+	in = inputs(run("bg", max, "12-03 12:00", "12-03 18:00"), run("bg", max, "12-03 12:00", "12-03 12:00"))
+	in.Days = 1
+	if l := line(t, Build(in, DefaultLines), max, "at-once"); l.What != "1 at most, on 2026-12-03 12:00" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// Where the clocks move by a half hour, a run across the change is in
+// every clock hour it touched.
+func TestClockHoursAcrossAHalfHourChange(t *testing.T) {
+	lh, err := time.LoadLocation("Australia/Lord_Howe")
+	if err != nil {
+		t.Skip("no time zone database here")
+	}
+	// 01:55 at +10:30 to 03:05 at +11:00 on 2026-10-04: the clocks go
+	// from 02:00 to 02:30 in between.
+	in := inputs(run("bg", max, "10-03 15:25", "10-03 16:05"))
+	in.Now, in.Loc = time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC), lh
+	l := line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "3 hours of a day's 24 at most (2026-10-04), 3 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 01-03" {
+		t.Errorf("%+v", l)
+	}
+	// And back, from 02:00 at +11:00 to 01:30 at +10:30 on 2027-04-04:
+	// 01:10 to 02:10 passes through hour 01 twice.
+	in = inputs()
+	in.Runs = []runrec.Record{{Where: "bg", StartedAt: "2027-04-03T14:10:00Z", EndedAt: "2027-04-03T15:40:00Z",
+		Route: engine.Route{Harness: "claude", CostClass: "subscription", EntitlementPool: max}}}
+	in.Now, in.Loc = time.Date(2027, 4, 20, 12, 0, 0, 0, time.UTC), lh
+	l = line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "2 hours of a day's 24 at most (2027-04-04), 3 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 01-02" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// A clock hour ends early where the clocks change inside it.
+func TestAClockHourCutShortByAChange(t *testing.T) {
+	nf, err := time.LoadLocation("America/St_Johns")
+	if err != nil {
+		t.Skip("no time zone database here")
+	}
+	// Newfoundland changed its clocks a minute after midnight then:
+	// 00:01 at -03:30 became 01:01 at -02:30 on 2010-03-14. A run from
+	// 00:00 to 02:05 touched hours 00 (a minute of it), 01 and 02.
+	in := inputs()
+	in.Runs = []runrec.Record{{Where: "bg", StartedAt: "2010-03-14T03:30:00Z", EndedAt: "2010-03-14T04:35:00Z",
+		Route: engine.Route{Harness: "claude", CostClass: "subscription", EntitlementPool: max}}}
+	in.Now, in.Loc = time.Date(2010, 3, 20, 12, 0, 0, 0, time.UTC), nf
+	l := line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "3 hours of a day's 24 at most (2010-03-14), 3 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 00-02" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// A count that may be short of records AFK couldn't read isn't called
+// fine. One already over the line still is.
+func TestRecordsAFKCouldntReadLeaveFineUnsaid(t *testing.T) {
+	in := inputs(run("bg", max, "12-02 09:00", "12-02 09:05"))
+	in.RunsSkipped = 2
+	r := Build(in, DefaultLines)
+	for _, id := range []string{"at-once", "hours", "unattended"} {
+		if l := line(t, r, max, id); l.Verdict != NoData || !strings.HasSuffix(l.What, "; AFK couldn't count 2 run records, so it may be more") {
+			t.Errorf("%+v", l)
+		}
+	}
+	if l := line(t, r, max, "address"); l.Verdict != Fine {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Problems) != 1 || r.Problems[0] != "2 run records AFK couldn't read, not counted" {
+		t.Errorf("%v", r.Problems)
+	}
+	var runs []runrec.Record
+	for i := 0; i < 5; i++ {
+		runs = append(runs, run("bg", max, "12-02 09:00", "12-02 09:30"))
+	}
+	in = inputs(runs...)
+	in.RunsSkipped = 1
+	if l := line(t, Build(in, DefaultLines), max, "at-once"); l.Verdict != Look || l.What != "5 at most, on 2026-12-02 09:00" {
+		t.Errorf("%+v", l)
+	}
+	// One with no start time AFK can read counts the same way.
+	bad := run("bg", max, "12-02 09:00", "12-02 09:05")
+	bad.StartedAt = "yesterday"
+	in = inputs(run("bg", max, "12-02 09:00", "12-02 09:05"), bad)
+	if l := line(t, Build(in, DefaultLines), max, "at-once"); l.Verdict != NoData || l.What != "1 at most, on 2026-12-02 09:00; AFK couldn't count 1 run record, so it may be more" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// A state file AFK can't read may be a server on another address.
+func TestAStateFileAFKCantReadIsNotCalledFine(t *testing.T) {
+	in := inputs()
+	in.PlanRuns, in.Keys = true, []apikey.Key{key("gateway", apikey.KindRouter, "")}
+	in.RunningErr = "permission denied"
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "address"); l.Verdict != NoData || l.What != "afk serve is set to listen on 127.0.0.1:8484, a loopback address; AFK couldn't read afk serve's state file, so it can't tell whether one is listening somewhere else" {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Problems) != 1 || r.Problems[0] != "afk serve's state file: permission denied" {
+		t.Errorf("%v", r.Problems)
+	}
+	// What is known to be beyond this machine still is.
+	in.Listen = "0.0.0.0:8484"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Look {
+		t.Errorf("%+v", l)
+	}
+	// With no key that can run the plan, no address matters.
+	in.Listen, in.PlanRuns = "127.0.0.1:8484", false
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Fine {
+		t.Errorf("%+v", l)
 	}
 }

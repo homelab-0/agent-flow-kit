@@ -92,6 +92,12 @@ type Inputs struct {
 	// from the setting.
 	Listen  string
 	Running string
+	// RunningErr is why the state file couldn't be read, when it is
+	// there and AFK can't tell what it says.
+	RunningErr string
+	// RunsSkipped is how many run records of the period couldn't be
+	// read, so the counts may be short of them.
+	RunsSkipped int
 }
 
 // Line is one figure about how a plan was used or what can reach it.
@@ -187,11 +193,20 @@ func Build(in Inputs, lines Lines) Report {
 	if unread > 0 {
 		r.Problems = append(r.Problems, fmt.Sprintf("%s with no start time AFK can read, not counted", plural(unread, "run record")))
 	}
+	if in.RunsSkipped > 0 {
+		r.Problems = append(r.Problems, fmt.Sprintf("%s AFK couldn't read, not counted", plural(in.RunsSkipped, "run record")))
+	}
+	// Records AFK couldn't count may be on any plan, so a count that
+	// came out under the line isn't known to be under it.
+	missing := unread + in.RunsSkipped
 	if in.SettingsErr != "" {
 		r.Problems = append(r.Problems, "settings: "+in.SettingsErr)
 	}
 	if in.KeysErr != "" {
 		r.Problems = append(r.Problems, "API keys: "+in.KeysErr)
+	}
+	if in.RunningErr != "" {
+		r.Problems = append(r.Problems, "afk serve's state file: "+in.RunningErr)
 	}
 	plans := append([]Plan(nil), in.Plans...)
 	for pool := range byPool {
@@ -212,6 +227,12 @@ func Build(in Inputs, lines Lines) Report {
 				What: fmt.Sprintf("AFK recorded no runs on this plan in the last %s", daysText(in.Days))})
 		} else {
 			pr.Lines = append(pr.Lines, atOnce(spans, lines, in.Loc, from), hours(spans, lines, in.Loc, from, in.Now), unattended(spans, lines, in.Loc, from))
+			for i := range pr.Lines {
+				if l := &pr.Lines[i]; missing > 0 && l.Verdict == Fine {
+					l.Verdict = NoData
+					l.What += fmt.Sprintf("; AFK couldn't count %s, so it may be more", plural(missing, "run record"))
+				}
+			}
 		}
 		reach, keyLine := keys(p, in)
 		pr.Lines = append(pr.Lines, keyLine, address(in, reach))
@@ -275,10 +296,12 @@ const (
 // that ends in the second another starts doesn't overlap it, and runs
 // that began and ended within one second don't overlap each other.
 func atOnce(spans []span, lines Lines, loc *time.Location, from time.Time) Line {
-	// At one instant: the runs that ended, then those with no length,
-	// then the ones that began.
+	// At one instant: the runs already under way when the period began,
+	// then the runs that ended, then those with no length, then the
+	// ones that began.
 	const (
-		ended = iota
+		carried = iota
+		ended
 		instant
 		began
 	)
@@ -288,12 +311,14 @@ func atOnce(spans []span, lines Lines, loc *time.Location, from time.Time) Line 
 	}
 	var edges []edge
 	for _, s := range spans {
-		start := s.start
+		start, kind := s.start, began
 		if start.Before(from) {
-			start = from
+			// It began before anything in the period did, so it was
+			// under way for certain at the period's first second.
+			start, kind = from, carried
 		}
 		if s.end.After(start) {
-			edges = append(edges, edge{start, began}, edge{s.end, ended})
+			edges = append(edges, edge{start, kind}, edge{s.end, ended})
 		} else {
 			edges = append(edges, edge{start, instant})
 		}
@@ -312,7 +337,7 @@ func atOnce(spans []span, lines Lines, loc *time.Location, from time.Time) Line 
 		case ended:
 			n--
 			continue
-		case began:
+		case began, carried:
 			n++
 		}
 		if at > peak {
@@ -327,12 +352,21 @@ func atOnce(spans []span, lines Lines, loc *time.Location, from time.Time) Line 
 	return l
 }
 
-// hourShift is how far the zone's clock hours sit from UTC's at t, in
-// seconds (1800 for +05:30, -1800 for -03:30), so an hour is counted
-// from one o'clock on the wall to the next.
-func hourShift(t time.Time, loc *time.Location) int64 {
-	_, off := t.In(loc).Zone()
-	return int64(off) % 3600
+// clockHour is the clock hour t falls in, from one o'clock on the wall
+// to the next: when it began and ended. The two are less than an hour
+// apart where the zone's clocks changed inside it.
+func clockHour(t time.Time, loc *time.Location) (begin, end time.Time) {
+	lt := t.In(loc)
+	begin = lt.Add(-time.Duration(lt.Minute())*time.Minute - time.Duration(lt.Second())*time.Second - time.Duration(lt.Nanosecond()))
+	end = begin.Add(time.Hour)
+	since, until := lt.ZoneBounds()
+	if !since.IsZero() && since.After(begin) {
+		begin = since
+	}
+	if !until.IsZero() && until.Before(end) {
+		end = until
+	}
+	return begin, end
 }
 
 // hours is the hours with traffic: the most of one day's 24, and the
@@ -341,8 +375,8 @@ func hourShift(t time.Time, loc *time.Location) int64 {
 // for the hour it began, since AFK can't see when anything was sent in
 // it, and not at all when it began before the period.
 func hours(spans []span, lines Lines, loc *time.Location, from, to time.Time) Line {
-	// The clock hours with traffic, each by the moment it began.
-	busy := map[int64]bool{}
+	// The clock hours with traffic: when each began, and when it ended.
+	busy := map[int64]int64{}
 	for _, s := range spans {
 		start, end := s.start, s.end
 		if s.handed {
@@ -357,9 +391,13 @@ func hours(spans []span, lines Lines, loc *time.Location, from, to time.Time) Li
 		if end.After(to) {
 			end = to
 		}
-		a := hourShift(start, loc)
-		for h := (start.Unix() + a) / 3600; h <= (end.Unix()+a)/3600; h++ {
-			busy[h*3600-a] = true
+		for t := start; ; {
+			b, e := clockHour(t, loc)
+			busy[b.Unix()] = e.Unix()
+			if e.After(end) || !e.After(t) {
+				break
+			}
+			t = e
 		}
 	}
 	l := Line{ID: "hours", Title: "hours with traffic", Evidence: []string{}}
@@ -385,7 +423,7 @@ func hours(spans []span, lines Lines, loc *time.Location, from, to time.Time) Li
 		}
 		perDay[d][t.Hour()] = true
 		ofDay[t.Hour()] = true
-		if i > 0 && hs[i-1] == h-3600 {
+		if i > 0 && busy[hs[i-1]] == h {
 			row++
 		} else {
 			row = 1
@@ -641,18 +679,26 @@ func address(in Inputs, reach int) Line {
 	}
 	l.What = strings.Join(parts, "; ")
 	switch {
-	case !wide:
-		l.Verdict = Fine
-	case reach == 0:
-		l.Verdict = Fine
-		l.What += ", and no key can run this plan from there"
-	case reach < 0:
-		l.Verdict = NoData
-		l.What += ", and AFK can't tell which keys can run this plan"
-	default:
+	case wide && reach > 0:
 		l.Verdict = Look
 		l.What += fmt.Sprintf(", and %s can run this plan from there", plural(reach, "key"))
 		l.Evidence = append(l.Evidence, "the API is plain HTTP: keys and prompts cross the network in the clear unless a private network or TLS is in front")
+	case wide && reach == 0:
+		l.Verdict = Fine
+		l.What += ", and no key can run this plan from there"
+	case wide:
+		l.Verdict = NoData
+		l.What += ", and AFK can't tell which keys can run this plan"
+	case in.SettingsErr != "":
+		// The state file is where one listens now. The setting is
+		// where the next one will, and that isn't known.
+		l.Verdict = NoData
+		l.What += "; AFK couldn't read its settings, so it can't tell where the next afk serve will listen"
+	case in.RunningErr != "" && reach != 0:
+		l.Verdict = NoData
+		l.What += "; AFK couldn't read afk serve's state file, so it can't tell whether one is listening somewhere else"
+	default:
+		l.Verdict = Fine
 	}
 	return l
 }

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -94,10 +96,20 @@ func runSafety(d safetyDeps, argv []string, stdout, stderr io.Writer) int {
 	in.Now, in.Days, in.Loc = now, days, d.loc
 	r := safety.Build(in, safety.DefaultLines)
 	r.Problems = append(r.Problems, problems...)
+	out := renderSafety(r)
 	if asJSON {
-		return printJSON(stdout, stderr, r)
+		b, err := json.Marshal(r)
+		if err != nil {
+			fmt.Fprintln(stderr, "afk safety: can't write the report as JSON:", err)
+			return 1
+		}
+		out = string(b) + "\n"
 	}
-	fmt.Fprint(stdout, renderSafety(r))
+	// A script that reads the report must not take half of one for it.
+	if _, err := io.WriteString(stdout, out); err != nil {
+		fmt.Fprintln(stderr, "afk safety: can't write the report:", err)
+		return 1
+	}
 	return 0
 }
 
@@ -139,7 +151,7 @@ func renderSafety(r safety.Report) string {
 		}
 	}
 	t := r.Thresholds
-	fmt.Fprintf(&b, "\n\"worth a look\" is over one of AFK's own lines: more than %d sessions at once, traffic in more\nthan %d hours of one day or in a row, more than %d unattended runs in a day, a key with a limit\nturned off, or a key that other machines can reach. No vendor publishes the thresholds it acts\non, so \"fine\" means under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.\n", t.AtOnce, t.Hours, t.UnattendedDay)
+	fmt.Fprintf(&b, "\n\"worth a look\" is over one of AFK's own lines: more than %d sessions at once, traffic in more\nthan %d hours of one day or in a row, more than %d unattended runs in a day, a key with a limit\nturned off, or a key that other machines can reach. No vendor publishes the thresholds it acts\non, so \"fine\" means at or under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.\n", t.AtOnce, t.Hours, t.UnattendedDay)
 	if len(r.Unseen) > 0 {
 		b.WriteString("\nWhat this can't see:\n")
 	}
@@ -170,7 +182,7 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 		in.Listen = config.DefaultServeListen
 	}
 	paths := config.PathsFor(c.Home, os.Getenv)
-	in.Running = runningServe(paths)
+	in.Running, in.RunningErr = runningServe(paths)
 	store := &apikey.Store{Path: apikey.PathFor(paths.State, os.Getenv)}
 	if in.Keys, err = store.List(); err != nil {
 		in.KeysErr = err.Error()
@@ -190,7 +202,7 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 	if dir, err := runrec.Dir(); err == nil {
 		// A run is filed when it ends, so one that began before the
 		// window and ended in it is among these.
-		in.Runs = runrec.LoadAll(dir, since)
+		in.Runs, in.RunsSkipped = runrec.LoadAllCounted(dir, since)
 	} else {
 		problems = append(problems, "run records: "+err.Error())
 	}
@@ -198,15 +210,26 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 }
 
 // runningServe is the address a running afk serve left in its state
-// file, or "" when none is running. Unlike readServeState it leaves a
-// dead server's file where it is: this report changes nothing.
-func runningServe(paths config.Paths) string {
-	var st serveState
+// file, or "" when none is running. problem says the file is there and
+// AFK couldn't read it, which is not the same as none running. Unlike
+// readServeState it leaves a dead server's file where it is: this
+// report changes nothing.
+func runningServe(paths config.Paths) (listen, problem string) {
 	b, err := os.ReadFile(serveStatePath(paths))
-	if err != nil || json.Unmarshal(b, &st) != nil || st.PID <= 0 || !processAlive(st.PID) {
-		return ""
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", ""
 	}
-	return st.Listen
+	if err != nil {
+		return "", err.Error()
+	}
+	var st serveState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return "", "not a state file AFK can read: " + err.Error()
+	}
+	if st.PID <= 0 || !processAlive(st.PID) {
+		return "", ""
+	}
+	return st.Listen, ""
 }
 
 // isSafetyCommand says argv is afk safety: the word on its own or with
