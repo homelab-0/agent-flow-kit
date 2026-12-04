@@ -7,3 +7,7 @@ npm/out/
 
 # state written by a test with a relative state folder
 .local/
+
+# the web UI's build is committed (it is built into afk); its tools aren't
+!internal/webui/dist/
+web/node_modules/

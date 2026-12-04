@@ -46,6 +46,7 @@ type Config struct {
 	Session      Session              `toml:"session"`
 	Runs         Runs                 `toml:"runs"`
 	Host         Host                 `toml:"host"`
+	Web          Web                  `toml:"web"`
 	Terminal     Terminal             `toml:"terminal"`
 	Secrets      Secrets              `toml:"secrets"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
@@ -142,6 +143,38 @@ type Host struct {
 	// such as 10m), or off. It also reads shortly before and after each
 	// reset a CLI reported.
 	UsageEvery string `toml:"usage_every,omitempty"`
+}
+
+// Web is AFK's web UI ([web]), which afk host serves.
+type Web struct {
+	// Enabled true has afk host open the web UI's listener.
+	Enabled *bool `toml:"enabled,omitempty"`
+	// Listen is where, as host:port, on this machine only.
+	Listen string `toml:"listen,omitempty"`
+	// Control is what a signed-in browser may do: look, manage or
+	// manage+start-runs.
+	Control string `toml:"control,omitempty"`
+}
+
+// DefaultWebListen is web.listen unless set.
+const DefaultWebListen = "127.0.0.1:8485"
+
+// WebControls are web.control's values.
+var WebControls = []string{"look", "manage", "manage+start-runs"}
+
+// WebListenOK reports whether s is a web.listen AFK takes: a port on this
+// machine's loopback address. The web UI doesn't listen beyond this
+// machine until it has HTTPS and a sign-in that works from elsewhere.
+func WebListenOK(s string) bool {
+	if !ServeListenOK(s) {
+		return false
+	}
+	host, _, _ := net.SplitHostPort(s)
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // DefaultUsageEvery is host.usage_every unless set.
@@ -723,6 +756,10 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	if _, err := UsageEvery(c.Host.UsageEvery); err != nil {
 		bad("host.usage_every", "%s", err)
 	}
+	if c.Web.Listen != "" && !WebListenOK(c.Web.Listen) {
+		bad("web.listen", "a port on this machine only, such as 127.0.0.1:8485: the web UI doesn't listen beyond it yet")
+	}
+	oneOf("web.control", c.Web.Control, WebControls)
 	if v := c.Session.RolloverAt; v != nil && (*v < 0 || *v > MaxRolloverAt) {
 		bad("session.rollover_at", "a percent from 0 to %d (0 turns it off)", MaxRolloverAt)
 	}

@@ -67,6 +67,17 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 
 [`afk acp`](guides/acp.md) runs only when an editor of yours starts it, and talks only to that editor, over stdin and stdout. Its turns use your CLIs' own sign-ins, in the session's folder, in the session's mode (at most the `--mode` it was registered with, `edits` by default), and within the rate limits on its command line. It refuses a session at the root of the disk, and runs nothing for a call through `afk serve` or from inside a run `afk mcp serve` started, found the same way.
 
+## `afk host` and the web UI
+
+[`afk host`](guides/host.md) offers AFK's local API on a socket only you can open (mode 600, in a folder only you can open). The [web UI](guides/web.md) is off until you turn it on, and then listens on a loopback address only: AFK refuses any other `web.listen`.
+
+- A browser signs in only with a one-time link that only you can ask the host for, over the socket. A link is 256 random bits, works once, and runs out after 2 minutes. Links that don't work lock nothing, so no other program on the computer can keep you from signing in.
+- The session cookie is `HttpOnly` and `SameSite=Strict` and lasts 30 days. The host keeps a hash of each session, never the session (`web-sessions.json`, mode 600). `afk web signout` ends them all.
+- Every change needs the page's own token (`X-AFK-CSRF`) and the page's own `Origin`. The `Host` header must be the listener's own, so a page that rebinds a DNS name to 127.0.0.1 gets nowhere. The page runs under a strict content security policy and loads nothing from elsewhere. A request a page elsewhere starts (`Sec-Fetch-Site` other than `same-origin`) gets nothing, even a read. Each signed-in browser has its own rate limit, apart from requests without a session, so another program can't use up yours.
+- `web.control` sets what a browser may do (`look`, `manage`, `manage+start-runs`). At every level the web UI leaves to the TUI what costs money, widens access or runs code: metered routes, the web UI's own settings, making or rotating keys (revoking one is allowed at `manage`), secrets, gateways, hooks, packs, permissions, trust, new API keys, MCP server commands, switching a server or skill on, and auto or yolo runs. It never shows a secret, a command that fetches one (`cmd:`), a hook's command, an MCP server's address or command, or the variables passed to it. Syncing from the web UI is refused while the sync would switch a server or skill on.
+- A browser keeps its session in a cookie, and browsers send a cookie to every port of a host. So another server you run on 127.0.0.1 gets the cookie whenever your browser visits it. Don't run servers you don't trust on this computer's loopback ports while signed in, or sign out with `afk web signout` first.
+- Every change through the socket or a browser is written to `audit.ndjson`, with who made it.
+
 ## What AFK reads
 
 | What | Why | How much |

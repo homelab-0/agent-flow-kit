@@ -40,7 +40,11 @@ var nearReset = map[string]time.Duration{"5h": time.Hour, "weekly": 12 * time.Ho
 const barelyUsed = 25.0
 
 type reportWindow struct {
-	Window   string `json:"window"`
+	Window string `json:"window"`
+	// Limit names the models, for a limit the plan puts on some of its
+	// models alone (Claude's weekly Fable limit); empty for the plan's
+	// own windows.
+	Limit    string `json:"limit,omitempty"`
 	ResetsAt string `json:"resets_at"`
 	// UsedPct is how much was used at the last reading before the reset,
 	// when that reading was near it (null: unknown). LastReading is when
@@ -51,17 +55,30 @@ type reportWindow struct {
 }
 
 type reportPlan struct {
-	Pool     string         `json:"pool"`
-	Plan     string         `json:"plan,omitempty"`
-	Runs     int            `json:"runs"`
-	Seconds  int64          `json:"seconds"`
-	Windows  []reportWindow `json:"windows"`
+	Pool    string         `json:"pool"`
+	Plan    string         `json:"plan,omitempty"`
+	Runs    int            `json:"runs"`
+	Seconds int64          `json:"seconds"`
+	Windows []reportWindow `json:"windows"`
+	// Days are, for each limit and each day of the month AFK read it,
+	// the share used at that day's last reading: what the month's chart
+	// draws. A window that hasn't reset yet is here, not in Windows.
+	Days     []reportDay    `json:"days"`
 	Tokens   *runrec.Tokens `json:"tokens"`
 	TokenRun int            `json:"token_runs"`
 	// Barely is set when the plan's weekly windows read near their reset
 	// averaged under barelyUsed percent, or when it has windows this month
 	// but no recorded runs and no usage figure (weekly, or a 5-hour one of 25% or more).
 	Barely string `json:"barely_touched,omitempty"`
+}
+
+// reportDay is one limit's last reading on one day of the month.
+type reportDay struct {
+	Date        string  `json:"date"` // YYYY-MM-DD, in the report's time zone
+	Window      string  `json:"window"`
+	Limit       string  `json:"limit,omitempty"`
+	UsedPct     float64 `json:"used_pct"`
+	LastReading string  `json:"last_reading"`
 }
 
 type report struct {
@@ -142,7 +159,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 	get := func(pool string) *reportPlan {
 		p := plans[pool]
 		if p == nil {
-			p = &reportPlan{Pool: pool, Windows: []reportWindow{}}
+			p = &reportPlan{Pool: pool, Windows: []reportWindow{}, Days: []reportDay{}}
 			plans[pool] = p
 		}
 		return p
@@ -170,16 +187,28 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 			p.TokenRun++
 		}
 	}
-	type pw struct{ pool, window string }
+	type pw struct{ pool, window, limit string }
+	type pwd struct {
+		pw
+		date string
+	}
 	byKind := map[pw][]timedReading{}
+	lastOfDay := map[pwd]timedReading{}
+	loc := from.Location()
 	for _, rd := range readings {
 		reset, err1 := time.Parse(time.RFC3339, rd.ResetsAt)
 		at, err2 := time.Parse(time.RFC3339, rd.ObservedAt)
 		if err1 != nil || err2 != nil || at.After(reset) {
 			continue
 		}
-		k := pw{rd.Pool, rd.Window}
+		k := pw{rd.Pool, rd.Window, rd.Limit}
 		byKind[k] = append(byKind[k], timedReading{rd, reset, at})
+		if !at.Before(from) && at.Before(to) && !at.After(now) {
+			d := pwd{k, at.In(loc).Format("2006-01-02")}
+			if prev, ok := lastOfDay[d]; !ok || !at.Before(prev.at) {
+				lastOfDay[d] = timedReading{rd, reset, at}
+			}
+		}
 		if rd.Plan != "" && plans[rd.Pool] != nil {
 			plans[rd.Pool].Plan = rd.Plan
 		}
@@ -196,7 +225,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 					last = r
 				}
 			}
-			w := reportWindow{Window: k.window, ResetsAt: runrec.Stamp(reset), LastReading: last.ObservedAt, BeforeResetS: int64(reset.Sub(last.at) / time.Second)}
+			w := reportWindow{Window: k.window, Limit: k.limit, ResetsAt: runrec.Stamp(reset), LastReading: last.ObservedAt, BeforeResetS: int64(reset.Sub(last.at) / time.Second)}
 			if near, ok := nearReset[k.window]; ok && reset.Sub(last.at) <= near {
 				u := last.UsedPct
 				w.UsedPct = &u
@@ -208,8 +237,28 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 			p.Windows = append(p.Windows, w)
 		}
 	}
+	for d, r := range lastOfDay {
+		p := get(d.pool)
+		if r.Plan != "" && p.Plan == "" {
+			p.Plan = r.Plan
+		}
+		p.Days = append(p.Days, reportDay{Date: d.date, Window: d.window, Limit: d.limit, UsedPct: r.UsedPct, LastReading: r.ObservedAt})
+	}
 	for _, p := range plans {
+		sort.Slice(p.Days, func(i, j int) bool {
+			a, b := p.Days[i], p.Days[j]
+			if a.Limit != b.Limit {
+				return a.Limit < b.Limit
+			}
+			if a.Window != b.Window {
+				return a.Window > b.Window
+			}
+			return a.Date < b.Date
+		})
 		sort.Slice(p.Windows, func(i, j int) bool {
+			if p.Windows[i].Limit != p.Windows[j].Limit {
+				return p.Windows[i].Limit < p.Windows[j].Limit // the plan's own first
+			}
 			if p.Windows[i].Window != p.Windows[j].Window {
 				return p.Windows[i].Window > p.Windows[j].Window // weekly first
 			}
@@ -217,7 +266,8 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		})
 		sum, n, fiveBusy := 0.0, 0, false
 		for _, w := range p.Windows {
-			if w.UsedPct == nil {
+			// A limit on some models alone says nothing of the plan's room.
+			if w.UsedPct == nil || w.Limit != "" {
 				continue
 			}
 			if w.Window == "weekly" {
@@ -230,7 +280,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		switch {
 		case n > 0 && sum/float64(n) < barelyUsed:
 			p.Barely = fmt.Sprintf("its weekly windows were %.0f%% used on average at the last reading before their reset", sum/float64(n))
-		case p.Runs == 0 && n == 0 && len(p.Windows) > 0 && !fiveBusy:
+		case p.Runs == 0 && n == 0 && len(p.Windows) > 0 && !fiveBusy && !busyDay(p.Days):
 			p.Barely = "no recorded runs this month, and no usage figure to say otherwise"
 		}
 		rep.Plans = append(rep.Plans, *p)
@@ -285,10 +335,19 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		}
 		fmt.Fprintf(w, "\n%s\n", name)
 		fmt.Fprintf(w, "  runs      %d, %s\n", p.Runs, durText(p.Seconds))
-		var weekly []string
+		var weekly, limits []string
 		five, fiveKnown, fiveSum, fiveLow := 0, 0, 0.0, 0
 		for _, win := range p.Windows {
 			reset, _ := time.Parse(time.RFC3339, win.ResetsAt)
+			if win.Limit != "" {
+				when := reset.In(loc).Format("Jan 2 15:04")
+				if win.UsedPct != nil {
+					limits = append(limits, fmt.Sprintf("%s (%s) %s %.0f%% used", win.Limit, win.Window, when, *win.UsedPct))
+				} else {
+					limits = append(limits, fmt.Sprintf("%s (%s) %s unknown (last reading %s before)", win.Limit, win.Window, when, durText(win.BeforeResetS)))
+				}
+				continue
+			}
 			switch win.Window {
 			case "weekly":
 				when := reset.In(loc).Format("Jan 2 15:04")
@@ -315,6 +374,13 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 			}
 			fmt.Fprintf(w, "%s%s\n", lab, s)
 		}
+		for i, s := range limits {
+			lab := "            "
+			if i == 0 {
+				lab = "  model     "
+			}
+			fmt.Fprintf(w, "%s%s\n", lab, s)
+		}
 		if five > 0 {
 			line := fmt.Sprintf("%d seen to reset this month", five)
 			if fiveKnown > 0 {
@@ -327,8 +393,13 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		}
 		if len(p.Windows) == 0 && p.Pool == antigravityPool {
 			fmt.Fprintln(w, "  windows   not kept: Antigravity's figures are its fullest model group's, not one window's")
+		} else if len(p.Windows) == 0 && len(p.Days) > 0 {
+			fmt.Fprintln(w, "  windows   none reset yet this month")
 		} else if len(p.Windows) == 0 {
 			fmt.Fprintln(w, "  windows   unknown: no usage reading this month")
+		}
+		for _, l := range dayLines(p.Days) {
+			fmt.Fprintln(w, "  "+l)
 		}
 		if p.Tokens != nil {
 			fmt.Fprintf(w, "  tokens    %s in, %s out, reported for %d of %d runs\n", tokText(p.Tokens.Input), tokText(p.Tokens.Output), p.TokenRun, p.Runs)
@@ -430,3 +501,48 @@ func reportCmd(argv []string, stdout, stderr io.Writer) int {
 
 // antigravityPool's usage isn't kept in the history (see core.Readings).
 const antigravityPool = "antigravity-pool"
+
+// dayLines say, for each limit, on how many days AFK read it and on how
+// many of those it was used up, as the month's chart shows them.
+func dayLines(days []reportDay) []string {
+	type key struct{ window, limit string }
+	var order []key
+	read, full := map[key]int{}, map[key]int{}
+	for _, d := range days {
+		k := key{d.Window, d.Limit}
+		if read[k] == 0 {
+			order = append(order, k)
+		}
+		read[k]++
+		if d.UsedPct >= 100 {
+			full[k]++
+		}
+	}
+	var out []string
+	for _, k := range order {
+		name := map[string]string{"5h": "5-hour", "weekly": "weekly"}[k.window]
+		if name == "" {
+			name = "other"
+		}
+		if k.limit != "" {
+			name = k.limit + " " + name
+		}
+		at := "never at the limit"
+		if n := full[k]; n > 0 {
+			at = fmt.Sprintf("at the limit on %d", n)
+		}
+		out = append(out, fmt.Sprintf("days      %s: read on %d, %s", name, read[k], at))
+	}
+	return out
+}
+
+// busyDay reports whether a day's reading of the plan's own limits says
+// it was used: then "no usage figure to say otherwise" would be wrong.
+func busyDay(days []reportDay) bool {
+	for _, d := range days {
+		if d.Limit == "" && d.UsedPct >= barelyUsed {
+			return true
+		}
+	}
+	return false
+}

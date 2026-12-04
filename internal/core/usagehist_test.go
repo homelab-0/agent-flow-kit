@@ -28,3 +28,27 @@ func TestReadingsAreMeasuredWindowsOnly(t *testing.T) {
 		t.Errorf("codex: %+v", got[2])
 	}
 }
+
+func TestReadingsKeepModelLimitsApart(t *testing.T) {
+	s := func(v string) *string { return &v }
+	f := func(v float64) *float64 { return &v }
+	p := &router.Probe{Pools: map[string]router.Pool{
+		"anthropic-max": {ObservedAt: s("2026-11-07T10:00:00Z"), WeeklyUsedPct: f(40), WeeklyResetsAt: s("2026-11-08T09:00:00Z"), ModelLimits: []router.ModelLimit{
+			{Model: "Fable", Window: "weekly", UsedPct: f(72), ResetsAt: s("2026-11-08T09:00:00Z")},
+			{Model: "Fable", Window: "weekly", ResetsAt: s("2026-11-08T09:00:00Z")}, // reset since: no figure
+			{Model: "Other", UsedPct: f(5), ResetsAt: s("2026-11-08T09:00:00Z")},    // no length given
+		}},
+		// No time read at all: nothing to keep.
+		"other-pool": {ModelLimits: []router.ModelLimit{{Model: "Big", Window: "weekly", UsedPct: f(9), ResetsAt: s("2026-11-08T09:00:00Z")}}},
+	}}
+	got := Readings(p)
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	if got[0].Limit != "" || got[0].UsedPct != 40 {
+		t.Errorf("plan window: %+v", got[0])
+	}
+	if got[1].Limit != "Fable" || got[1].Window != "weekly" || got[1].UsedPct != 72 || got[1].ObservedAt != "2026-11-07T10:00:00Z" {
+		t.Errorf("Fable: %+v", got[1])
+	}
+}

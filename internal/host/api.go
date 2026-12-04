@@ -26,6 +26,9 @@ const (
 	Manage
 	// StartRuns also starts runs.
 	StartRuns
+	// Socket is for the socket only: what a browser must never reach,
+	// such as making a sign-in link.
+	Socket
 )
 
 // LevelOf reads web.control's value: look, manage or manage+start-runs.
@@ -120,6 +123,10 @@ func (a *API) Handler(max Level, who string, whoFrom func(*http.Request) string)
 				}
 			}
 			if rt.level > max {
+				if rt.level == Socket {
+					a.fail(w, Errorf(http.StatusNotFound, "no such resource: %s %s", hr.Method, hr.URL.Path))
+					return
+				}
 				a.fail(w, Errorf(http.StatusForbidden, "this needs web.control set to %s", levelName(rt.level)))
 				return
 			}
@@ -158,8 +165,10 @@ func levelName(l Level) string {
 		return "look"
 	case Manage:
 		return "manage"
+	case StartRuns:
+		return "manage+start-runs"
 	}
-	return "manage+start-runs"
+	return "a client on afk host's socket"
 }
 
 func (a *API) send(w http.ResponseWriter, status int, v any) {

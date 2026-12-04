@@ -46,6 +46,8 @@ func TestReportMonth(t *testing.T) {
 		r("anthropic-max", "weekly", 20, "2026-11-15T09:00:00Z", "2026-11-12T09:00:00Z"),
 		// Not reset yet: left out.
 		r("anthropic-max", "weekly", 30, "2026-12-06T09:00:00Z", "2026-11-29T11:00:00Z"),
+		// A limit on one model alone: its own line, never the plan's week.
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 100, ResetsAt: "2026-11-08T09:00:00Z", ObservedAt: "2026-11-08T07:30:00Z"},
 		r("anthropic-max", "5h", 90, "2026-11-10T15:00:00Z", "2026-11-10T14:30:00Z"),
 		r("anthropic-max", "5h", 10, "2026-11-11T15:00:00Z", "2026-11-11T14:50:00Z"),
 		r("anthropic-max", "5h", 40, "2026-11-12T15:00:00Z", "2026-11-12T10:00:00Z"),
@@ -59,7 +61,7 @@ func TestReportMonth(t *testing.T) {
 		t.Fatalf("%+v", rep.Plans)
 	}
 	c := rep.Plans[0]
-	if c.Runs != 2 || c.Seconds != 3600 || c.Tokens == nil || c.Tokens.Input != 12000 || c.TokenRun != 1 || len(c.Windows) != 5 {
+	if c.Runs != 2 || c.Seconds != 3600 || c.Tokens == nil || c.Tokens.Input != 12000 || c.TokenRun != 1 || len(c.Windows) != 6 {
 		t.Fatalf("claude %+v", c)
 	}
 	if w := c.Windows[0]; w.Window != "weekly" || w.UsedPct == nil || *w.UsedPct != 71 || w.ResetsAt != "2026-11-08T09:00:00Z" {
@@ -74,7 +76,7 @@ func TestReportMonth(t *testing.T) {
 	var b bytes.Buffer
 	printReport(&b, rep, utc)
 	s := b.String()
-	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
+	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "  model     Fable (weekly) Nov 8 09:00 100% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
 		"  5-hour    3 seen to reset this month; 2 read within an hour of the reset: 50% used on average, 1 under 20%; 1 unknown", "12k in, 800 out, reported for 1 of 2 runs",
 		"openai-plus", "xai-grok", "Not on a plan", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
 		if !strings.Contains(s, want) {
@@ -124,5 +126,43 @@ func TestReportFiveHourOnlyAndAntigravity(t *testing.T) {
 	}
 	if strings.Contains(s, "openai-plus: ") {
 		t.Errorf("busy 5-hour plan listed as barely touched:\n%s", s)
+	}
+}
+
+// Early in a month no window has reset yet, but the days AFK read are
+// in the report, as the web's chart draws them: a model's limit used up
+// on one day is in the JSON and the text too.
+func TestReportDaysBeforeAnyReset(t *testing.T) {
+	utc := time.UTC
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, utc)
+	from, to, _ := monthBounds("2026-12", now, utc)
+	readings := []usagehist.Reading{
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 80, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-03T09:00:00Z"},
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 100, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-03T20:00:00Z"},
+		{Pool: "anthropic-max", Window: "weekly", UsedPct: 40, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-04T10:00:00Z"},
+		// Last month's: not this month's day.
+		{Pool: "anthropic-max", Window: "weekly", UsedPct: 10, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-11-30T10:00:00Z"},
+	}
+	rep := buildReport(nil, readings, from, to, now)
+	if len(rep.Plans) != 1 || len(rep.Plans[0].Windows) != 0 {
+		t.Fatalf("plans %+v", rep.Plans)
+	}
+	want := []reportDay{
+		{Date: "2026-12-04", Window: "weekly", UsedPct: 40, LastReading: "2026-12-04T10:00:00Z"},
+		{Date: "2026-12-03", Window: "weekly", Limit: "Fable", UsedPct: 100, LastReading: "2026-12-03T20:00:00Z"},
+	}
+	if got := rep.Plans[0].Days; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("days %+v", got)
+	}
+	var b bytes.Buffer
+	printReport(&b, rep, utc)
+	s := b.String()
+	for _, w := range []string{"windows   none reset yet this month", "days      weekly: read on 1, never at the limit", "days      Fable weekly: read on 1, at the limit on 1"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	if strings.Contains(s, "no usage reading") {
+		t.Errorf("says no reading:\n%s", s)
 	}
 }

@@ -183,6 +183,7 @@ afk acp                                 AFK as an agent for an editor that speak
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
 afk host [start|stop|status|install]    AFK in the background: queued runs, usage readings, the local API
+afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
@@ -297,7 +298,7 @@ To add a gateway from the Config tab, type or paste its address on the **Add a g
 
 Route logos show as real images in kitty, Ghostty, iTerm2, WezTerm, Warp, VS Code (with `terminal.integrated.enableImages` on), JetBrains IDEs and terminals that draw Sixel (foot, Windows Terminal, Konsole and others), and as brand-coloured tags in terminals that draw no images. `afk logos` shows what your terminal gets ([details](docs/guides/route-card.md#logos)).
 
-The [docs](docs/README.md) cover installing, the route card, how routing works, harnesses, pools, gateways, permissions, scripting, configuration, the JSON formats and security. Running AFK in a terminal that shows each agent's state, such as Orca, is covered in [AFK's state on your terminal tab](docs/guides/terminal-status.md).
+The [docs](docs/README.md) cover installing, the route card, how routing works, harnesses, pools, gateways, permissions, scripting, configuration, the JSON formats and security. Running AFK in a terminal that shows each agent's state, such as Orca, is covered in [AFK's state on your terminal tab](docs/guides/terminal-status.md). The [web UI](docs/guides/web.md) shows the same runs, plans and settings in a browser on this computer.
 
 ## Roadmap
 
@@ -401,6 +402,10 @@ internal/selfupdate/    fetch and check a release for an afk the install script 
 internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
 internal/statefile/ the lock and atomic write for the small state files
 internal/gitstat/   files changed and commits for receipts
+internal/host/      afk host: the local API, its socket, the event stream and the audit log
+internal/web/       the web UI's listener: one-time links, sessions, CSRF and origin checks
+internal/webui/     the web UI's built pages, embedded in the binary
+web/                the web UI's source (React and TypeScript), built into internal/webui/dist
 docs/               reference docs
 ```
 
@@ -413,6 +418,14 @@ CGO_ENABLED=0 go build -o /tmp/afk ./cmd/afk
 ```
 
 Tests run offline and never start a real agent CLI.
+
+The web UI's build is committed, so building afk needs no Node. After changing anything under `web/`, rebuild it (Node 22):
+
+```sh
+cd web && npm ci && npm run build
+```
+
+CI checks that the committed build matches the sources.
 
 ## Contributing
 

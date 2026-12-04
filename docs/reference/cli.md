@@ -45,6 +45,8 @@ afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
 afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in the background: runs, usage readings, the local API
+afk web open [--print]             sign this computer's browser in to the web UI and open it
+afk web status [--json] | signout  is the web UI on, and where; sign every browser out
 afk worktrees [--json]             runs whose changes wait in a worktree
 afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
@@ -217,6 +219,19 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 
 `afk serve status` exits 0 and prints the address when one is running, 1 when none is (`--json`: `afk-serve-status/1`). `afk serve stop` asks it to finish.
 
+## `afk web`
+
+The [web UI](../guides/web.md), which `afk host` serves when `web.enabled` is on.
+
+| Command | |
+|---|---|
+| `afk web open` | starts `afk host` if it isn't running, asks it for a one-time sign-in link and opens your browser on it. The link works once, on this computer, for 2 minutes |
+| `afk web open --print` | prints the link instead, for a browser you open yourself |
+| `afk web status [--json]` | whether the web UI is on, its address and `web.control` (`--json`: `afk-web-status/1`) |
+| `afk web signout` | signs every browser out, in the sessions file when the host isn't running |
+
+Exit status: 0; 1 when `open` finds the web UI off or can't get a link; 2 an unknown command.
+
 ## `afk gateway`
 
 ```
@@ -324,12 +339,12 @@ Prints what your run records say about each CLI and model, per task class: your 
 
 ## `afk report`
 
-A month on your plans: runs and time per plan, how much of each window that reset was used at the last reading near its reset (`unknown` otherwise), the tokens CLIs reported, and the plans you barely touched. See [the plan report](../guides/report.md).
+A month on your plans: runs and time per plan, how much of each window that reset was used at the last reading near its reset (`unknown` otherwise), on how many days AFK read each limit and how many of those it was used up (windows that haven't reset yet count here), the tokens CLIs reported, and the plans you barely touched. See [the plan report](../guides/report.md).
 
 | Option | |
 |---|---|
 | `--month YYYY-MM` | which month, in local time; this one unless you give another |
-| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
+| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `limit` for a limit on some models alone such as Claude's weekly Fable limit, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `days` (each day of the month a limit was read: `date`, `window`, `limit`, `used_pct` at that day's last reading, `last_reading`; the web UI's month chart draws these), `tokens` (or null), `token_runs` and `barely_touched` |
 
 Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
 

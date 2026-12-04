@@ -91,6 +91,8 @@ type hostState struct {
 	Version string `json:"version"`
 	// Serve is where it answers the model API ("" when it doesn't).
 	Serve string `json:"serve,omitempty"`
+	// Web is where it serves the web UI ("" when it doesn't).
+	Web string `json:"web,omitempty"`
 }
 
 func hostStatePath(paths config.Paths) string { return filepath.Join(paths.State, "host.json") }
@@ -406,11 +408,32 @@ func hostRun(ctx context.Context, stderr io.Writer) int {
 		}
 	}
 	hostRoutes(api, h)
+	webRoutes(api, h)
 
+	var stateMu sync.Mutex
 	state := hostState{PID: os.Getpid(), Socket: sock, Started: h.started.Format(time.RFC3339), Version: afkVersion(), Serve: h.serve}
-	if b, err := json.Marshal(state); err == nil {
-		_ = statefile.WriteFile(hostStatePath(paths), b)
+	writeState := func() {
+		stateMu.Lock()
+		defer stateMu.Unlock()
+		if b, err := json.Marshal(state); err == nil {
+			_ = statefile.WriteFile(hostStatePath(paths), b)
+		}
 	}
+	// The web UI, when web.enabled is on (or later, when a sign-in link
+	// is asked for after it was turned on).
+	hw := &hostWeb{ctx: ctx, api: api, paths: paths, logf: logf, wg: &wg, onListen: func(addr string) {
+		stateMu.Lock()
+		state.Web = addr
+		stateMu.Unlock()
+		writeState()
+	}}
+	hw.routes()
+	if settings.WebEnabled {
+		if _, err := hw.start(); err != nil {
+			logf("web UI: %v", err)
+		}
+	}
+	writeState()
 
 	// Background runs.
 	wg.Add(1)
@@ -433,7 +456,7 @@ func hostRun(ctx context.Context, stderr io.Writer) int {
 	}()
 
 	srv := &http.Server{
-		Handler:           api.Handler(host.StartRuns, "cli", host.SocketWho),
+		Handler:           api.Handler(host.Socket, "cli", host.SocketWho),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

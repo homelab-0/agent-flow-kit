@@ -1,0 +1,384 @@
+// The web UI's way to afk host: the session, the API (every change with
+// its CSRF token) and the live stream of events.
+
+export type Control = "look" | "manage" | "manage+start-runs";
+
+export interface SessionInfo {
+  signed_in: boolean;
+  csrf?: string;
+  expires?: string;
+  control?: Control;
+  listen: string;
+  machine: string;
+}
+
+let csrf = "";
+
+export class APIError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function session(): Promise<SessionInfo> {
+  const r = await fetch("/v1/afk/web/session", { credentials: "same-origin", cache: "no-store" });
+  const s = (await r.json()) as SessionInfo;
+  csrf = s.csrf ?? "";
+  return s;
+}
+
+let onSignedOut: () => void = () => {};
+export function whenSignedOut(f: () => void) {
+  onSignedOut = f;
+}
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (method !== "GET") headers["X-AFK-CSRF"] = csrf;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const r = await fetch(path, {
+    method,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  let data: any = null;
+  try {
+    data = await r.json();
+  } catch {
+    data = null;
+  }
+  if (r.status === 401) onSignedOut();
+  if (!r.ok) throw new APIError(r.status, (data && (data.error || data.message)) || r.statusText);
+  return data as T;
+}
+
+export const get = <T,>(path: string) => call<T>("GET", path);
+export const post = <T,>(path: string, body?: unknown) => call<T>("POST", path, body ?? {});
+
+// ---- The resources' shapes, as the host writes them.
+
+export interface Route {
+  harness: string;
+  model: string;
+  effort?: string;
+  entitlement_pool?: string;
+  pool_headroom_pct?: number | null;
+  cost_class?: string;
+  effective_score?: number | null;
+  benchmark_name?: string;
+  benchmark_basis?: string;
+  is_local?: boolean;
+  engine?: string;
+  gateway_kind?: string;
+}
+
+export interface RunRecord {
+  id: string;
+  started_at: string;
+  ended_at: string;
+  where: string;
+  route: Route;
+  exit: number;
+  duration_s: number;
+  pool_before: number | null;
+  pool_after: number | null;
+  files_changed: number | null;
+  commits: number | null;
+  outcome: string | null;
+  worktree?: string;
+  key?: string;
+  race?: { id: string; side: string; other?: string; check?: number | null; kept?: boolean | null };
+  reviews?: string;
+  title?: string;
+  pick?: string;
+  passed_over?: { harness: string; model: string };
+  headless?: boolean;
+  tokens?: { input: number; output: number; context?: number; window?: number };
+  dir?: string;
+  conversation?: string;
+  turn?: number;
+}
+
+export interface RunItem {
+  id: string;
+  status: string;
+  where?: string;
+  title?: string;
+  harness?: string;
+  model?: string;
+  pool?: string;
+  started?: string;
+  ended?: string;
+  waiting?: string;
+  events: boolean;
+  changes: boolean;
+  record?: RunRecord;
+}
+
+export interface Job {
+  id: string;
+  prompt: string;
+  status: string;
+  error?: string;
+  answer?: string;
+  mode?: string;
+  repo?: string;
+}
+
+export interface RunView {
+  machine: string;
+  run: RunItem;
+  record?: RunRecord;
+  job?: Job;
+}
+
+export interface StepInfo {
+  id?: string;
+  name: string;
+  detail?: string;
+  op?: string;
+  status: string;
+}
+
+export interface RunEvent {
+  seq: number;
+  at: string;
+  run: string;
+  kind: string;
+  where?: string;
+  harness?: string;
+  model?: string;
+  step?: StepInfo;
+  input?: number;
+  output?: number;
+  used?: number;
+  window?: number;
+  status?: string;
+  exit?: number;
+  error?: string;
+}
+
+export interface LimitRow {
+  Label: string;
+  Window: string;
+  Left: number | null;
+  Resets: string;
+  Avoided: boolean;
+}
+
+export interface PlanRow {
+  Harness: string;
+  Plan: string;
+  FiveHour: number | null;
+  Week: number | null;
+  NoFiveHour: boolean;
+  NoWeek: boolean;
+  SignIn: string;
+  Note: string;
+  SetAside: boolean;
+  Resets: string;
+  ResetsWindow: string;
+  Pace: string;
+  Leans: boolean;
+  RunsToday: number;
+  Limits: LimitRow[] | null;
+}
+
+export interface StatusView {
+  Updated: string;
+  Plans: PlanRow[] | null;
+  SignedOut: string[] | null;
+}
+
+export interface Reading {
+  pool: string;
+  plan?: string;
+  window: string;
+  limit?: string;
+  used_pct: number;
+  resets_at: string;
+  observed_at: string;
+}
+
+export interface HarnessRow {
+  Name: string;
+  Display: string;
+  Version: string;
+  Installed: boolean;
+  SignIn: string;
+  Routes: string;
+  Update: string;
+  Install: string;
+  Path: string;
+  Method: string;
+  Models: string[] | null;
+  Usage: string;
+  Note: string;
+  Login: string;
+  LoginNote: string;
+}
+
+export interface KeyRow {
+  Name: string;
+  Hint: string;
+  Kind: string;
+  Harness: string;
+  Display: string;
+  Models: string[] | null;
+  PerMinute: number;
+  PerDay: number;
+  Concurrent: number;
+  Dir: string;
+  Mode: string;
+  Revoked: boolean;
+  Kept: boolean;
+  Created: string;
+  Runs: number;
+  LastRun: string;
+  Asks: string;
+}
+
+export interface APIView {
+  KeysPath: string;
+  Server: { Running: boolean; Addr: string; PID: number; Since: string; Listen: string; Open: boolean };
+  PlanRuns: boolean;
+  Keys: KeyRow[] | null;
+}
+
+export interface ConfigRow {
+  key: string;
+  value: string;
+  group: string;
+  label: string;
+  desc?: string;
+  choices?: string[];
+  input?: string;
+  hint?: string;
+  editable: boolean;
+  locked?: string;
+  removable?: string;
+}
+
+export interface ConfigData {
+  path: string;
+  groups: string[];
+  rows: ConfigRow[];
+  warnings: string[];
+}
+
+export interface Rule {
+  name: string;
+  task?: string[];
+  repo?: string;
+  use?: string[];
+  never?: string[];
+  project?: boolean;
+  pack?: string;
+}
+
+export interface RuleInfo {
+  name: string;
+  source: string;
+  pack?: string;
+  applies: boolean;
+  task?: string[];
+  repo?: string;
+  use?: string[];
+  never?: string[];
+  removed: number;
+  unsure?: number;
+  note?: string;
+}
+
+export interface HostEvent {
+  id: number;
+  kind: string;
+  at: string;
+  run?: string;
+  data?: any;
+}
+
+// follow streams the host's events; it reconnects by itself (the
+// browser's EventSource does), carrying on from the last event seen.
+// When the browser gives up (the host said 503, web.enabled was off),
+// follow opens a new stream with a backoff and tells its caller "gap",
+// so the page reads what it missed. A stream that drops asks whether
+// the session still holds, so a sign-out elsewhere shows the sign-in
+// page at once.
+export function follow(params: { kinds?: string[]; run?: string }, on: (e: HostEvent) => void): () => void {
+  const q = new URLSearchParams();
+  if (params.kinds?.length) q.set("kinds", params.kinds.join(","));
+  if (params.run) q.set("run", params.run);
+  const handler = (m: MessageEvent) => {
+    try {
+      const e = JSON.parse(m.data) as HostEvent;
+      if (!e.kind) e.kind = m.type;
+      on(e);
+    } catch {
+      /* a line that isn't an event */
+    }
+  };
+  let es: EventSource | null = null;
+  let stopped = false;
+  let asking = false;
+  let retry = 0;
+  let wait = 5000;
+  const open = (reopened: boolean) => {
+    if (stopped) return;
+    const cur = new EventSource("/v1/afk/events?" + q.toString(), { withCredentials: true });
+    es = cur;
+    cur.onmessage = handler;
+    for (const k of ["run.event", "runs.changed", "plans.changed", "config.changed", "audit", "gap"]) cur.addEventListener(k, handler as EventListener);
+    cur.onopen = () => {
+      wait = 5000;
+      if (reopened) {
+        reopened = false;
+        on({ id: 0, kind: "gap", at: new Date().toISOString() });
+      }
+    };
+    cur.onerror = () => {
+      if (asking || stopped) return;
+      asking = true;
+      fetch("/v1/afk/web/session", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => {
+          if (stopped) return;
+          if (r.status === 401) {
+            stopped = true;
+            cur.close();
+            onSignedOut();
+            return;
+          }
+          // The browser gave up on this stream: open another later.
+          if (cur.readyState === EventSource.CLOSED && !retry) {
+            retry = window.setTimeout(() => {
+              retry = 0;
+              open(true);
+            }, wait);
+            wait = Math.min(wait * 2, 60000);
+          }
+        })
+        .catch(() => {
+          if (!stopped && cur.readyState === EventSource.CLOSED && !retry) {
+            retry = window.setTimeout(() => {
+              retry = 0;
+              open(true);
+            }, wait);
+            wait = Math.min(wait * 2, 60000);
+          }
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
+  };
+  open(false);
+  return () => {
+    stopped = true;
+    if (retry) window.clearTimeout(retry);
+    es?.close();
+  };
+}

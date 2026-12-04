@@ -263,6 +263,14 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 
 Whether `afk host` starts at login isn't a setting: `afk host install` and `uninstall` (or the Config tab's switch) add and remove its service.
 
+### `[web]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `enabled` | bool | `false` | [`afk host`](../guides/host.md) serves the [web UI](../guides/web.md) on `web.listen`. The Config tab asks before it turns it on. A project file can't set it |
+| `listen` | string | `127.0.0.1:8485` | where the web UI listens: `host:port` on this computer only (a loopback address or `localhost`). Any other address is refused and the default is used. A listener that isn't open yet uses the new address with the next `afk web open`; one already open moves only when the host starts again |
+| `control` | string | `manage` | what a signed-in browser may do: `look` (nothing changes), `manage` (apply or throw away a run's changes, stop and rate runs, everyday settings and route rules, revoke an API key) or `manage+start-runs` (also start read-only and edits runs). Costly settings, permissions, secrets and making or rotating a key stay in the TUI at every level. The web UI can't change any `web.*` key |
+
 ### `[terminal]`
 
 | Key | Type | Default | Meaning |
@@ -525,7 +533,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/bg/` | the [background runs](../guides/background.md): one private file per run with its prompt and answer, the supervisor's lock and log, and `starts.json`, the runs started on each plan in the last hour, for `limits.plan.per_hour` |
 | `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |
-| `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md). Moved to `usage-history.ndjson.1` past 8 MB. Deleting it forgets the history |
+| `~/.local/state/afk/usage-history.ndjson` | the usage readings each plan's CLI reported, one line each, for the [plan report](../guides/report.md) and the web UI's timeline: each plan's windows, and each limit a plan puts on some models alone (Claude's weekly Fable limit) as a line of its own with `limit` naming the models. Moved to `usage-history.ndjson.1` past 8 MB. Deleting both files forgets the history |
 | `~/.local/share/afk/packs/<name>` | each installed [pack](../guides/packs.md), a git checkout (`$XDG_DATA_HOME/afk/packs` when that is set). Removing one by hand makes it bring nothing; `afk pack remove` also takes its line out of `afk.lock` |
 | `~/.local/state/afk/hooks.log` | what each [hook](../guides/hooks.md) printed and how it ended. Moved to `hooks.log.1` past 1 MB |
 | `~/.local/state/afk/assist/metered.json` | the tokens a metered gateway reported for the [assist model](../guides/assist.md) this month, and how many answers came without their usage |
@@ -534,6 +542,8 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops (`host: true` when [`afk host`](../guides/host.md) answers the API) |
 | `~/.local/state/afk/host.json`, `host.lock`, `host.log` | the running [`afk host`](../guides/host.md): its process, socket and version, removed when it stops; the lock it holds while it runs; and what a host started in the background wrote |
 | `~/.local/state/afk/audit.ndjson` | each change made through `afk host`'s API: when, who, what and whether it worked, never a secret or a prompt (mode 600). Moved to `audit.ndjson.1` past 4 MB |
+| `~/.local/state/afk/web-sessions.json` | the [web UI](../guides/web.md)'s signed-in browsers: a hash of each session and when it runs out, never the session itself (mode 600). `afk web signout` empties it |
+| `~/.local/state/afk/web/open.html` | the page `afk web open` hands the browser, holding the one-time link (mode 600). The link works once and runs out after 2 minutes |
 | `$XDG_RUNTIME_DIR/afk/host.sock` | `afk host`'s socket (mode 600), in the state folder when `XDG_RUNTIME_DIR` isn't set |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.

@@ -197,6 +197,9 @@ type ModelLimit struct {
 	observed int64
 }
 
+// Observed is when the limit was read (unix seconds), or 0 when unknown.
+func (m ModelLimit) Observed() int64 { return m.observed }
+
 // scopedLimitFull is the share of a model's own limit at which routing
 // keeps off it.
 const scopedLimitFull = 90

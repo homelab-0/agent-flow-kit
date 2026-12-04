@@ -13,6 +13,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 // hostRoutes adds AFK's resources to the host's API. Every handler calls
@@ -141,8 +142,11 @@ type runItem struct {
 	// Waiting is why a queued background run hasn't started.
 	Waiting string `json:"waiting,omitempty"`
 	// Events is whether the run has an events file to follow or read.
-	Events bool           `json:"events"`
-	Record *runrec.Record `json:"record,omitempty"`
+	Events bool `json:"events"`
+	// Changes is whether the run's changes wait in a worktree of its own,
+	// to be applied or discarded.
+	Changes bool           `json:"changes"`
+	Record  *runrec.Record `json:"record,omitempty"`
 }
 
 // listRuns is the runs since since, newest first: background jobs that
@@ -151,6 +155,12 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 	evDir := eventsDir()
 	seen := map[string]bool{}
 	out := []runItem{}
+	waiting := map[string]bool{}
+	if trees, err := worktree.List(worktreeRoot()); err == nil {
+		for _, t := range trees {
+			waiting[t.Run] = !t.Running
+		}
+	}
 	jobs, _ := bg.List(bgDir())
 	for _, j := range jobs {
 		j = bg.Shown(bgDir(), j)
@@ -213,6 +223,7 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 	}
 	// A record's events are read only for the runs kept.
 	for i := range out {
+		out[i].Changes = waiting[out[i].ID]
 		if out[i].Record == nil {
 			continue
 		}
@@ -250,6 +261,9 @@ func runDetail(home, id string) (runView, bool) {
 		return v, false
 	}
 	v.Run = runItem{ID: id, Events: hasEvents, Record: v.Record}
+	if t, err := worktree.Load(worktreeRoot(), id); err == nil && !t.Running {
+		v.Run.Changes = true
+	}
 	switch {
 	case v.Record != nil:
 		r := v.Record
