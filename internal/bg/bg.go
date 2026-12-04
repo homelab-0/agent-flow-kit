@@ -318,13 +318,16 @@ type Supervisor struct {
 	// how long the supervisor stays once there is nothing to do (default
 	// 2s).
 	Poll, Idle time.Duration
-	Log        func(format string, a ...any)
-	Now        func() time.Time
+	// Stay keeps the supervisor running when there is nothing to do, as
+	// afk host does: it lets go of the folder only when ctx ends.
+	Stay bool
+	Log  func(format string, a ...any)
+	Now  func() time.Time
 }
 
-// Serve claims the folder and runs its jobs until none is left, or ctx
-// ends (which stops the running ones). It returns false at once when
-// another supervisor holds the folder.
+// Serve claims the folder and runs its jobs until none is left (unless
+// Stay is set), or ctx ends (which stops the running ones). It returns
+// false at once when another supervisor holds the folder.
 func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 	token := newToken()
 	held, err := claim(s.Dir, token)
@@ -548,7 +551,7 @@ func (s *Supervisor) Serve(ctx context.Context) (bool, error) {
 			delete(asked, decided.j.ID)
 			admitting = false
 		}
-		if busy {
+		if busy || s.Stay {
 			quiet = time.Time{}
 		} else if quiet.IsZero() {
 			quiet = now()

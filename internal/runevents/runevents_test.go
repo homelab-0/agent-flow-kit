@@ -307,3 +307,53 @@ func TestInvalidUTF8StaysInItsLimit(t *testing.T) {
 		t.Errorf("%d bytes", len(got))
 	}
 }
+
+func TestTailerPassesOnOnlyWhatIsNew(t *testing.T) {
+	dir := t.TempDir()
+	old, _ := Open(dir, "r-0a")
+	old.Add(Event{Kind: Started})
+	tl := &Tailer{Dir: dir}
+	if evs := tl.Poll(); len(evs) != 0 {
+		t.Fatalf("the first look passed on %+v", evs)
+	}
+	old.Add(Event{Kind: Step, Step: &StepInfo{Name: "Read", Status: "done"}})
+	w, _ := Open(dir, "r-0b")
+	w.Add(Event{Kind: Started, Where: "bg"})
+	evs := tl.Poll()
+	got := map[string][]int{}
+	for _, e := range evs {
+		got[e.Run] = append(got[e.Run], e.Seq)
+	}
+	if len(evs) != 2 || len(got["r-0a"]) != 1 || got["r-0a"][0] != 2 || len(got["r-0b"]) != 1 {
+		t.Fatalf("%+v", evs)
+	}
+	if evs := tl.Poll(); len(evs) != 0 {
+		t.Errorf("passed on twice: %+v", evs)
+	}
+	// A file begun again is read from its start.
+	w.Close()
+	_ = os.Remove(Path(dir, "r-0b"))
+	tl.Poll()
+	w, _ = Open(dir, "r-0b")
+	w.End(Done, 0, "")
+	if evs := tl.Poll(); len(evs) != 1 || evs[0].Kind != Ended {
+		t.Errorf("after a new file: %+v", evs)
+	}
+	old.Close()
+}
+
+func TestLastReadsTheNewestEvent(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := Last(dir, "r-0c"); ok {
+		t.Error("no file, an event")
+	}
+	w, _ := Open(dir, "r-0c")
+	for i := 0; i < 200; i++ {
+		w.Add(Event{Kind: Step, Step: &StepInfo{Name: "Read", Detail: strings.Repeat("x", 300), Status: "done"}})
+	}
+	w.End(Stopped, 130, "")
+	e, ok := Last(dir, "r-0c")
+	if !ok || e.Kind != Ended || e.Status != Stopped || e.Seq != 201 {
+		t.Errorf("%+v %v", e, ok)
+	}
+}

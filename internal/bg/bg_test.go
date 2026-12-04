@@ -227,3 +227,37 @@ func mustLoad(t *testing.T, dir, id string) Job {
 	}
 	return j
 }
+
+func TestAStayingSupervisorTakesJobsQueuedLater(t *testing.T) {
+	dir := t.TempDir()
+	ran := make(chan string, 2)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Supervisor{Dir: dir, Stay: true, Poll: 10 * time.Millisecond, Idle: 20 * time.Millisecond, Run: func(_ context.Context, j Job) Job {
+		ran <- j.ID
+		j.Status = Done
+		return j
+	}}
+	done := make(chan bool, 1)
+	go func() {
+		ok, _ := s.Serve(ctx)
+		done <- ok
+	}()
+	// Well past Idle with nothing to do: it is still there.
+	time.Sleep(100 * time.Millisecond)
+	if _, ok := SupervisorPID(dir); !ok {
+		t.Fatal("it left while idle")
+	}
+	queue(t, dir, "r-1")
+	select {
+	case id := <-ran:
+		if id != "r-1" {
+			t.Errorf("ran %s", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the job queued later never ran")
+	}
+	cancel()
+	if !wait(t, done) {
+		t.Error("it didn't hold the folder")
+	}
+}

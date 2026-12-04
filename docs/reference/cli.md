@@ -44,6 +44,7 @@ afk pools clear [pool...]          forget recorded pool failures
 afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
+afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in the background: runs, usage readings, the local API
 afk worktrees [--json]             runs whose changes wait in a worktree
 afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes

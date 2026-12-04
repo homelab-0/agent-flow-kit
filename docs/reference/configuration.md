@@ -254,6 +254,15 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 |---|---|---|---|
 | `titles` | bool | `true` | a run's record keeps the [first line of its task](../guides/runs.md#task-titles), up to 80 characters, so lists of runs say what each was for. `false` keeps only a hash of it. Served calls never keep one. A project file can't set it |
 
+### `[host]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `serve` | bool | `false` | [`afk host`](../guides/host.md) also answers the model API (`afk serve`) on `serve.listen`. Applies from the host's next start. A project file can't set it |
+| `usage_every` | string | `10m` | how often `afk host` reads each plan's usage, from `2m` up to `1d`, or `off`. It also reads shortly before and after each reset a CLI reported. Applies from the host's next start |
+
+Whether `afk host` starts at login isn't a setting: `afk host install` and `uninstall` (or the Config tab's switch) add and remove its service.
+
 ### `[terminal]`
 
 | Key | Type | Default | Meaning |
@@ -522,6 +531,9 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/assist/metered.json` | the tokens a metered gateway reported for the [assist model](../guides/assist.md) this month, and how many answers came without their usage |
 | `~/.local/state/afk/backups/assist/` | each file `afk assist shorten` replaced, as it was |
 | `~/.local/state/afk/secrets.vault` | [AFK's encrypted vault](../guides/secrets.md#on-a-machine-with-no-keychain), when you made one (mode 600): each value sealed, never the key. `secrets.vault.key.cred` beside it is the key sealed by systemd-creds. Deleting the vault deletes every key in it |
-| `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops |
+| `~/.local/state/afk/serve.json` | the running `afk serve`: its process id and address, removed when it stops (`host: true` when [`afk host`](../guides/host.md) answers the API) |
+| `~/.local/state/afk/host.json`, `host.log` | the running [`afk host`](../guides/host.md): its process, socket and version, removed when it stops; and what a host started in the background wrote |
+| `~/.local/state/afk/audit.ndjson` | each change made through `afk host`'s API: when, who, what and whether it worked, never a secret or a prompt (mode 600). Moved to `audit.ndjson.1` past 4 MB |
+| `$XDG_RUNTIME_DIR/afk/host.sock` | `afk host`'s socket (mode 600), in the state folder when `XDG_RUNTIME_DIR` isn't set |
 
 All of them can be deleted; AFK recreates what it needs. Without `state/skills.json` or `state/mcp.json`, AFK no longer knows which copies it wrote, so it treats them as yours and leaves them alone.

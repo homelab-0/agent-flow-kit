@@ -489,3 +489,106 @@ func Runs(dir string) []string {
 	}
 	return out
 }
+
+// Tailer reads what the runs in a folder wrote since it last looked, for
+// a process that passes every run's events on as they come (afk host).
+// It is not safe for use from several goroutines.
+type Tailer struct {
+	Dir  string
+	pos  map[string]tailPos
+	init bool
+}
+
+type tailPos struct {
+	off  int64
+	seq  int
+	size int64
+}
+
+// Poll returns the events written since the last call, each run's in
+// order. The first call only notes where each file ends: it returns what
+// runs write from then on. A file that appears later is read from its
+// start, and one that shrank (removed and begun again) is read afresh.
+func (t *Tailer) Poll() []Event {
+	ents, err := os.ReadDir(t.Dir)
+	if err != nil {
+		if !t.init {
+			t.init, t.pos = true, map[string]tailPos{}
+		}
+		return nil
+	}
+	if t.pos == nil {
+		t.pos = map[string]tailPos{}
+	}
+	var out []Event
+	live := map[string]bool{}
+	for _, e := range ents {
+		name := e.Name()
+		id := strings.TrimSuffix(name, ".ndjson")
+		if e.IsDir() || id == name || !ValidID(id) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		live[id] = true
+		p, known := t.pos[id]
+		if known && info.Size() == p.size {
+			continue
+		}
+		if known && info.Size() < p.size {
+			p = tailPos{}
+		}
+		evs, off, err := readFrom(t.Dir, id, p.seq, p.off)
+		if err != nil {
+			continue
+		}
+		p.off, p.size = off, off
+		if len(evs) > 0 {
+			p.seq = evs[len(evs)-1].Seq
+		}
+		t.pos[id] = p
+		if t.init {
+			out = append(out, evs...)
+		}
+	}
+	for id := range t.pos {
+		if !live[id] {
+			delete(t.pos, id)
+		}
+	}
+	t.init = true
+	return out
+}
+
+// Last returns a run's newest event, reading only the end of its file,
+// for lists that show many runs. ok is false when it has none.
+func Last(dir, id string) (Event, bool) {
+	if !ValidID(id) {
+		return Event{}, false
+	}
+	f, err := os.Open(Path(dir, id))
+	if err != nil {
+		return Event{}, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Event{}, false
+	}
+	const tail = 16 << 10
+	off := max(info.Size()-tail, 0)
+	buf := make([]byte, info.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+		return Event{}, false
+	}
+	lines := bytes.Split(buf, []byte{'\n'})
+	for i := len(lines) - 1; i >= 0; i-- {
+		var e Event
+		if json.Unmarshal(bytes.TrimSpace(lines[i]), &e) == nil && e.Schema == Schema {
+			return e, true
+		}
+	}
+	return Event{}, false
+}
