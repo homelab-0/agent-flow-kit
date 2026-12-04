@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
@@ -59,5 +61,17 @@ func TestOnlyWhatTheCLIDidIsRecorded(t *testing.T) {
 	}
 	if strings.Join(kinds, ",") != "session,step,usage" {
 		t.Errorf("%v", kinds)
+	}
+}
+
+type settingsErr struct{}
+
+func (settingsErr) LoadSettings(string) (config.Settings, error) {
+	return config.Settings{}, errors.New("config.toml: bad")
+}
+
+func TestNoTitleWhenSettingsCantBeRead(t *testing.T) {
+	if got := runTitle(settingsErr{}, "", "fix the parser"); got != "" {
+		t.Errorf("kept %q", got)
 	}
 }

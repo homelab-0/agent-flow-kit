@@ -512,7 +512,9 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 func runTitle(c interface {
 	LoadSettings(string) (config.Settings, error)
 }, repo, prompt string) string {
-	if s, err := c.LoadSettings(repo); err == nil && !s.RunTitles {
+	// Settings that can't be read may be the ones that turned titles
+	// off: nothing is kept then.
+	if s, err := c.LoadSettings(repo); err != nil || !s.RunTitles {
 		return ""
 	}
 	return runrec.TitleOf(prompt)

@@ -30,9 +30,24 @@ func eventsDir() string {
 // change: the run record stays, the step by step view goes.
 const eventsKept = 30 * 24 * time.Hour
 
-// pruneEvents clears old events files once per process, when the first
-// run starts.
-var pruneEvents sync.Once
+// pruned is when this process last cleared old events files: once a
+// day at most, when a run starts.
+var (
+	pruneMu sync.Mutex
+	pruned  time.Time
+)
+
+// pruneEvents clears events files older than eventsKept, unless that was
+// done less than a day ago.
+func pruneEvents(dir string, now time.Time) {
+	pruneMu.Lock()
+	defer pruneMu.Unlock()
+	if !pruned.IsZero() && now.Sub(pruned) < 24*time.Hour {
+		return
+	}
+	pruned = now
+	runevents.Prune(dir, now.Add(-eventsKept))
+}
 
 // openRunEvents starts run id's events file with a Started event. It
 // returns nil (which records nothing) when the file can't be opened, or
@@ -42,12 +57,12 @@ func openRunEvents(id, where string) *runevents.Writer {
 		return nil
 	}
 	dir := eventsDir()
-	pruneEvents.Do(func() { runevents.Prune(dir, time.Now().Add(-eventsKept)) })
+	pruneEvents(dir, time.Now())
 	w, err := runevents.Open(dir, id)
 	if err != nil {
 		return nil
 	}
-	w.Add(runevents.Event{Kind: runevents.Started, Where: where})
+	w.Add(runevents.Event{Kind: runevents.Started, Where: where, PID: os.Getpid()})
 	return w
 }
 
@@ -187,11 +202,17 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	// A writer that died without an end (its process was killed) is
-	// given up on once its job no longer says it runs and nothing new
-	// came for a while.
+	// given up on once nothing says the run goes on (its job, or the
+	// process that wrote its start) and nothing new came for a while.
 	quiet := time.Time{}
+	writer := 0
 	gone := func() bool {
-		if runLive(id) {
+		if writer == 0 {
+			if evs, _ := runevents.Read(dir, id, 0); len(evs) > 0 && evs[0].Kind == runevents.Started {
+				writer = evs[0].PID
+			}
+		}
+		if runLive(id) || (writer > 0 && processAlive(writer)) {
 			quiet = time.Time{}
 			return false
 		}
@@ -200,7 +221,11 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 		}
 		return time.Since(quiet) > 10*time.Second
 	}
-	_, err := runevents.Follow(ctx, dir, id, 0, 250*time.Millisecond, gone, show)
+	shown := func(e runevents.Event) {
+		quiet = time.Time{}
+		show(e)
+	}
+	_, err := runevents.Follow(ctx, dir, id, 0, 250*time.Millisecond, gone, shown)
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(stderr, "afk runs follow: %v\n", err)
 		return 1

@@ -73,8 +73,11 @@ type Event struct {
 	At   string `json:"at"`
 	Run  string `json:"run"`
 	Kind string `json:"kind"`
-	// Where is set on Started.
+	// Where and PID are set on Started: what kind of run, and the
+	// process that writes its events (which, once gone without an end,
+	// was killed).
 	Where string `json:"where,omitempty"`
+	PID   int    `json:"pid,omitempty"`
 	// Harness and Model are set on Route.
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -152,9 +155,18 @@ func Open(dir, id string) (*Writer, error) {
 	path := Path(dir, id)
 	// A file left by an earlier attempt under the same id (none is
 	// expected: ids are reserved) is carried on, its numbering too.
-	seq, size := 0, int64(0)
-	if evs, err := Read(dir, id, 0); err == nil && len(evs) > 0 {
-		seq = evs[len(evs)-1].Seq
+	// A half-written last line (its writer was killed mid-write) is cut
+	// off, so the next event starts a line of its own. A file that ended
+	// takes nothing more.
+	seq, size, ended := 0, int64(0), false
+	evs, whole, err := readFrom(dir, id, 0, 0)
+	if err == nil && len(evs) > 0 {
+		seq, ended = evs[len(evs)-1].Seq, Over(evs)
+	}
+	if fi, err := os.Stat(path); err == nil && fi.Size() > whole {
+		if err := os.Truncate(path, whole); err != nil {
+			return nil, err
+		}
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
@@ -163,7 +175,7 @@ func Open(dir, id string) (*Writer, error) {
 	if info, err := f.Stat(); err == nil {
 		size = info.Size()
 	}
-	return &Writer{f: f, run: id, seq: seq, size: size, now: time.Now, maxSize: MaxBytes}, nil
+	return &Writer{f: f, run: id, seq: seq, size: size, ended: ended, now: time.Now, maxSize: MaxBytes}, nil
 }
 
 // Add writes one event: it is numbered, dated and tagged with the run.
@@ -247,7 +259,8 @@ func oneLine(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	cut := max
+	// The mark is counted in max.
+	cut := max - len("…")
 	for cut > 0 && (s[cut]&0xC0) == 0x80 {
 		cut--
 	}

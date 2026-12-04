@@ -60,7 +60,7 @@ afk runs events r-7f3c --json
 15:22:40  done
 ```
 
-A tool call shows once it ends (✓ or ✗); a file change shows when it happens. `follow` on a background run that is still queued waits for it to start.
+A tool call shows once it ends (✓ or ✗); a file change shows when it happens. `follow` on a background run that is still queued waits for it to start. If the process that ran it was killed before it could write how the run ended, `follow` stops about ten seconds after it notices.
 
 The events are in `~/.local/state/afk/events/<id>.ndjson`, one JSON object a line (schema `afk-event/1`, see [JSON output](../reference/json.md#run-events-afk-event1)), readable only by you. They hold what the CLI's stream said each step was about (the command, the path, the query), cut to one line, with keys hidden as everywhere else AFK passes a CLI's output on. They never hold the task or the answer. A file stops growing at 4 MB, keeping the run's end, and goes 30 days after its last change; the run record stays.
 

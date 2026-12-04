@@ -107,13 +107,13 @@ func TestLongTextIsCut(t *testing.T) {
 	w.Add(Event{Kind: Step, Step: &StepInfo{Name: "Bash", Detail: strings.Repeat("é", 1000), Status: "done"}})
 	w.End(Failed, 2, strings.Repeat("e", 5000))
 	evs, _ := Read(dir, "r-02", 0)
-	if len(evs[0].Step.Detail) > maxDetail+len("…") || !strings.HasSuffix(evs[0].Step.Detail, "…") {
+	if len(evs[0].Step.Detail) > maxDetail || !strings.HasSuffix(evs[0].Step.Detail, "…") {
 		t.Errorf("detail %d bytes", len(evs[0].Step.Detail))
 	}
 	if !strings.HasSuffix(evs[0].Step.Detail, "é…") {
 		t.Error("a cut split a character")
 	}
-	if len(evs[1].Error) > maxError+len("…") {
+	if len(evs[1].Error) > maxError {
 		t.Errorf("error %d bytes", len(evs[1].Error))
 	}
 }
@@ -129,6 +129,28 @@ func TestARunCarriesOnItsNumbering(t *testing.T) {
 	evs, _ := Read(dir, "r-03", 0)
 	if len(evs) != 2 || evs[1].Seq != 2 {
 		t.Errorf("%+v", evs)
+	}
+}
+
+func TestReopeningMendsAHalfLineAndKeepsAnEnd(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := Open(dir, "r-0d")
+	w.Add(Event{Kind: Started})
+	w.Close()
+	f, _ := os.OpenFile(Path(dir, "r-0d"), os.O_WRONLY|os.O_APPEND, 0o600)
+	f.WriteString(`{"schema":"afk-event/1","seq":2,"ki`)
+	f.Close()
+	w, _ = Open(dir, "r-0d")
+	w.End(Done, 0, "")
+	evs, _ := Read(dir, "r-0d", 0)
+	if len(evs) != 2 || evs[1].Kind != Ended || evs[1].Seq != 2 {
+		t.Fatalf("%+v", evs)
+	}
+	w, _ = Open(dir, "r-0d")
+	w.Add(Event{Kind: Step, Step: &StepInfo{Name: "late", Status: "done"}})
+	w.Close()
+	if evs, _ := Read(dir, "r-0d", 0); len(evs) != 2 {
+		t.Errorf("written after its end: %+v", evs)
 	}
 }
 
