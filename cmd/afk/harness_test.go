@@ -42,6 +42,15 @@ func TestRenderHarnessesPlain(t *testing.T) {
 	}
 }
 
+// A CLI on another program's login says so in the table.
+func TestRenderHarnessesVia(t *testing.T) {
+	r := sampleReport()
+	r.Harnesses[0].AuthVia = "gh"
+	if out := renderHarnesses(r, false, false, true); !strings.Contains(out, "authenticated via gh") {
+		t.Errorf("no via in\n%s", out)
+	}
+}
+
 func TestHarnessCmdRejectsUnknownArgs(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := harnessCmd([]string{"--bogus"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), `unknown argument "--bogus"`) {

@@ -146,6 +146,13 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 			ver, method, effort, update = "", "", "", ""
 		}
 		signIn := string(h.Auth)
+		if h.AuthExpired {
+			signIn = "expired"
+		}
+		if h.Auth == harness.AuthOK && h.AuthVia != "" {
+			// Copilot on the GitHub CLI's login says whose login it is.
+			signIn += " via " + h.AuthVia
+		}
 		if h.APIKey != "" {
 			signIn = "API key"
 		}
@@ -213,7 +220,9 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		if h.APIKey != "" {
 			problems = append(problems, fmt.Sprintf("%s: runs on an API key, billed per token (%s)", h.Name, h.APIKey))
 		}
-		if h.Auth == harness.AuthSignedOut && h.Login != "" {
+		if h.AuthExpired && h.Login != "" {
+			problems = append(problems, fmt.Sprintf("%s: its saved login has expired; sign in again with: %s", h.Name, h.Login))
+		} else if h.Auth == harness.AuthSignedOut && h.Login != "" {
 			problems = append(problems, fmt.Sprintf("%s: not signed in; sign in with: %s", h.Name, h.Login))
 		}
 	}

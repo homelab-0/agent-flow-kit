@@ -53,14 +53,20 @@ func (a Adapter) SupportsEffort() bool { return len(a.Efforts) > 0 }
 var authChecks = map[string]func(e Env) (AuthState, string){
 	"claude": claudeAuth,
 	"codex":  codexAuth,
-	// OpenCode always has its free models, signed in or not.
-	"opencode": func(Env) (AuthState, string) { return AuthOK, "" },
-	"grok":     nonEmptyFile(".grok", "auth.json"),
-	"agy":      nonEmptyDir(".gemini", "antigravity-cli"),
-	"gemini":   fileOrEnv([]string{".gemini", "oauth_creds.json"}, "GEMINI_API_KEY", "GOOGLE_API_KEY"),
-	"qwen":     fileOrEnv([]string{".qwen", "oauth_creds.json"}, "DASHSCOPE_API_KEY"),
-	"pi":       nonEmptyFile(".pi", "agent", "auth.json"),
-	"devin":    nonEmptyFile(".local", "share", "devin", "credentials.toml"),
+	// OpenCode's free models work signed in or not. Whether a provider is
+	// signed in is opencode auth list's answer (its manifest); with none,
+	// nothing on disk says, since OpenCode 2 keeps logins in its database.
+	"opencode": func(Env) (AuthState, string) {
+		return AuthUnknown, "OpenCode's free models work without a sign-in"
+	},
+	"copilot": copilotAuth,
+	"kimi":    kimiAuth,
+	"grok":    nonEmptyFile(".grok", "auth.json"),
+	"agy":     nonEmptyDir(".gemini", "antigravity-cli"),
+	"gemini":  fileOrEnv([]string{".gemini", "oauth_creds.json"}, "GEMINI_API_KEY", "GOOGLE_API_KEY"),
+	"qwen":    qwenAuth,
+	"pi":      nonEmptyFile(".pi", "agent", "auth.json"),
+	"devin":   nonEmptyFile(".local", "share", "devin", "credentials.toml"),
 }
 
 var registry []Adapter

@@ -60,3 +60,11 @@ func TestModelLimitTextGivesTheReset(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A saved login its CLI says it can't use reads "login expired".
+func TestSignInTextExpired(t *testing.T) {
+	h := harness.Info{Name: "grok", Auth: harness.AuthSignedOut, AuthChecked: harness.AuthByStatus, AuthExpired: true}
+	if got := signInText(h); got != "login expired" {
+		t.Fatalf("expired login: %q", got)
+	}
+}

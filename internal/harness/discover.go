@@ -33,9 +33,18 @@ type Info struct {
 	Auth          AuthState `json:"auth"`
 	AuthNote      string    `json:"auth_note,omitempty"`
 	// AuthChecked is how Auth was found: "status_command" (the CLI's own
-	// status command said so) or "login_file" (a login is, or isn't, on
-	// disk, which says nothing about whether it still works).
+	// status command said so), "login_file" (a login is, or isn't, on
+	// disk) or "env_variable" (a variable the CLI takes a token from is
+	// set); neither says whether it still works.
 	AuthChecked string `json:"auth_checked,omitempty"`
+	// AuthVia names the other program whose login the CLI is using, as
+	// that program's own status command reported it ("gh" for Copilot on
+	// the GitHub CLI's login). "" when the CLI answered for itself.
+	AuthVia string `json:"auth_via,omitempty"`
+	// AuthExpired: a login is saved on disk, but the CLI's own check says
+	// it isn't signed in, so the saved login has run out or was revoked.
+	// Auth is signed_out.
+	AuthExpired bool   `json:"auth_expired,omitempty"`
 	Login       string `json:"login,omitempty"`
 	// APIKey, when set, says why the CLI's runs are billed per token to
 	// an API key and not to its plan ("ANTHROPIC_API_KEY is set"). Auth
@@ -50,7 +59,13 @@ type Info struct {
 const (
 	AuthByStatus = "status_command"
 	AuthByFile   = "login_file"
+	// AuthByEnv: a variable the CLI takes a token or key from is set.
+	AuthByEnv = "env_variable"
 )
+
+// envNoteRE matches the note a login check gives when the answer is a
+// variable being set ("GH_TOKEN is set, ...").
+var envNoteRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]* is set`)
 
 // Report is the result of discovering every known CLI.
 type Report struct {
@@ -138,18 +153,36 @@ func Inspect(ctx context.Context, e Env, a Adapter, o Options) Info {
 	if a.auth != nil {
 		in.Auth, in.AuthNote = a.auth(e)
 		in.AuthChecked = AuthByFile
+		if in.Auth == AuthOK && envNoteRE.MatchString(in.AuthNote) {
+			in.AuthChecked = AuthByEnv
+		}
 	} else {
 		in.Auth = AuthUnknown
 	}
 	// The CLI's own word wins over what is on disk: it knows about logins
 	// AFK can't see (a keychain) and about a login file that is no longer
 	// one.
-	if !o.SkipVersion {
-		if st, known := StatusSignIn(ctx, e, a, o.StatusTimeout); known {
-			in.Auth, in.AuthChecked, in.AuthNote = st, AuthByStatus, ""
-			if st == AuthSignedOut {
+	// A fallback login (status_via) is only asked about when the CLI has
+	// no login of its own that AFK can see: its own one wins.
+	if !o.SkipVersion && (a.Manifest.Auth.StatusVia == "" || in.Auth != AuthOK) {
+		if ans := StatusCheck(ctx, e, a, o.StatusTimeout); ans.Known {
+			savedLogin := in.Auth == AuthOK && in.AuthChecked == AuthByFile
+			in.Auth, in.AuthChecked, in.AuthNote, in.AuthVia = ans.State, AuthByStatus, "", ans.Via
+			if ans.State == AuthSignedOut {
 				in.AuthNote = strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in"
+				// Only a CLI that said in words or JSON that it isn't
+				// signed in is believed about an expired login: a bare
+				// non-zero exit can be any failure.
+				if savedLogin && a.Manifest.Auth.ReadsAnswer() {
+					// A login is saved, but the CLI won't use it: it
+					// has run out or was revoked. Renewing it is the
+					// CLI's job.
+					in.AuthExpired = true
+					in.AuthNote = a.Manifest.Display + "'s saved login has expired or was revoked (" + strings.Join(a.Manifest.Auth.Status, " ") + " says it isn't signed in); sign in again with " + a.Login
+				}
 			}
+		} else if via := a.Manifest.Auth.StatusVia; via != "" && in.Auth != AuthOK && in.AuthNote == "" {
+			in.AuthNote = "no " + a.Manifest.Display + " login AFK can see, and " + via + " didn't say it is signed in"
 		}
 	}
 

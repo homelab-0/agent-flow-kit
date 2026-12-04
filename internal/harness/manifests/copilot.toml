@@ -11,6 +11,14 @@ login_note = "copilot login"
 # over SSH or with no display (copilot 1.0.118 --help).
 login = ["copilot", "login"]
 device_login = ["copilot", "login", "--device-code"]
+# Copilot has no sign-in status command (copilot 1.0.119: auth status,
+# whoami and user are not commands; /user is interactive only). It uses
+# COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN, then its own keychain
+# login, then the GitHub CLI's login (GitHub's Copilot CLI docs). AFK
+# checks the variables itself and asks gh about the last; a yes reads
+# "signed in via gh". gh auth status exits 0 when signed in.
+status = ["gh", "auth", "status"]
+status_via = "gh"
 
 [skills]
 # From Copilot CLI's documentation, not checked against an install.

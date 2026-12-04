@@ -134,10 +134,18 @@ func joinNotes(notes ...string) string {
 // there is "login on disk".
 func signInText(h harness.Info) string {
 	switch {
+	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByStatus && h.AuthVia != "":
+		return "signed in via " + h.AuthVia
 	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByStatus:
 		return "signed in"
+	case h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByEnv:
+		// A token in the environment: the CLI will use it, but nothing
+		// says it still works.
+		return "token in env"
 	case h.Auth == harness.AuthOK:
 		return "login on disk"
+	case h.Auth == harness.AuthSignedOut && h.AuthExpired:
+		return "login expired"
 	case h.Auth == harness.AuthSignedOut && (h.AuthChecked == harness.AuthByStatus || router.LoginFileIsSignIn(h.Name)):
 		return "signed out"
 	case h.Auth == harness.AuthSignedOut:
@@ -212,7 +220,11 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		}
 		row.SignIn = signInText(h)
 		if h.Auth == harness.AuthOK && h.AuthChecked == harness.AuthByFile && row.Note == "" {
-			row.Note = "a login is on disk; " + h.Name + " has no status command, so AFK can't confirm it still works"
+			why := " has no status command"
+			if a, ok := harness.Lookup(h.Name); ok && len(a.Manifest.Auth.Status) > 1 {
+				why = "'s own check didn't confirm it"
+			}
+			row.Note = "a login is on disk; " + h.Name + why + ", so AFK can't confirm it still works"
 		}
 		// A CLI whose runs an API key pays for says so, in place of
 		// anything about a plan.
@@ -273,6 +285,10 @@ func harnessRoutes(r *router.Router, h string) (string, []string) {
 	case r.OnAPIKey(h) != "":
 		// The CLI's own models, billed to an API key.
 		kinds = append(kinds, "pay-per-token")
+	case r.Probe.Pools[planPool[h]].QuotaSource == router.SourceSignedOut:
+		// Its plan is there, but the CLI isn't signed in to it, so
+		// nothing is routed to it until it is.
+		kinds = append(kinds, "plan (offline)")
 	default:
 		kinds = append(kinds, "plan")
 	}
@@ -721,6 +737,11 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		switch p.QuotaSource {
 		case router.SourceSignedOut:
 			row.SignIn = "signed out"
+			if fh := found[h]; fh.AuthExpired {
+				// Its CLI has a saved login it says it can't use.
+				row.SignIn = "login expired"
+				row.Note = "offline: the saved login has expired; sign in again with " + harnessLogin(h) + ", and AFK routes here again"
+			}
 		case router.SourceUnknown:
 			row.Note = h + " hasn't reported its plan usage, so AFK shows none"
 			if p.UsageNote != "" {
@@ -2776,4 +2797,12 @@ func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// harnessLogin is the command that signs a CLI in, or its name.
+func harnessLogin(h string) string {
+	if a, ok := harness.Lookup(h); ok && a.Login != "" {
+		return a.Login
+	}
+	return h
 }

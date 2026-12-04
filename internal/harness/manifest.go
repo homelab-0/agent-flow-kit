@@ -531,13 +531,35 @@ func (m Manifest) ContinueArgv(id string) []string {
 // ModelListFormats are the model list outputs AFK can read.
 var ModelListFormats = []string{"codex-json", "grok-text", "tsv", "lines"}
 
+// ReadsAnswer reports whether the status command's answer is read from
+// what it prints (a JSON field or words) rather than its exit code alone.
+func (a Auth) ReadsAnswer() bool {
+	return a.StatusJSON != "" || len(a.SignedIn) > 0 || len(a.SignedOut) > 0
+}
+
 // Auth is how a harness signs in. AFK only runs these commands and reads
 // their exit code; it never reads the credentials they write.
 type Auth struct {
 	Login       []string `toml:"login"`
 	DeviceLogin []string `toml:"device_login"`
-	// Status exits 0 when signed in. Only the exit code counts.
-	Status []string `toml:"status"`
+	// Status is the CLI's own sign-in check. With nothing else set it
+	// exits 0 when signed in and non-zero when not: only the exit code
+	// counts. Some CLIs exit 0 either way; then their answer is read:
+	// StatusJSON names a true/false field of the JSON it prints, or
+	// SignedIn and SignedOut are words that mean each answer (SignedOut is
+	// tried first, since "Not logged in" holds "logged in"). Output that
+	// matches neither is no answer. The output is dropped once read.
+	Status     []string `toml:"status"`
+	StatusJSON string   `toml:"status_json"`
+	SignedIn   []string `toml:"signed_in"`
+	SignedOut  []string `toml:"signed_out"`
+	// StatusVia, when set, says Status is another program's check of a
+	// login the CLI falls back to (Copilot uses the GitHub CLI's login
+	// when it has none of its own): "gh". It is asked only when the CLI
+	// has no login of its own that AFK can see, a yes reads "signed in
+	// via gh", and a no is no answer, since the CLI may have a login AFK
+	// can't see.
+	StatusVia string `toml:"status_via"`
 	// Expiry is a command of the harness that reports when its login
 	// expires, when it has one.
 	Expiry []string `toml:"expiry"`
@@ -919,6 +941,9 @@ func loadEmbedded() map[string]Manifest {
 		}
 		m, err := parseManifest("manifests/"+n+".toml", b, true)
 		if err == nil {
+			err = m.Auth.validateStatus("manifests/" + n + ".toml")
+		}
+		if err == nil {
 			err = m.Files.validate("manifests/" + n + ".toml")
 		}
 		if err == nil {
@@ -955,6 +980,24 @@ func parseManifest(path string, b []byte, strict bool) (Manifest, error) {
 	// it is laid over the default (it may add only a setting to the
 	// default's file), a built-in module's as it loads.
 	return m, m.validate(path)
+}
+
+// validateStatus checks how a status command's answer is read. It runs on
+// a built-in manifest and on an override once it is laid over its
+// default, since an override may change only part of it.
+func (a Auth) validateStatus(path string) error {
+	if (a.StatusJSON != "" || len(a.SignedIn)+len(a.SignedOut) > 0 || a.StatusVia != "") && len(a.Status) < 2 {
+		return fmt.Errorf("%s: auth.status_json, signed_in, signed_out and status_via need auth.status", path)
+	}
+	if a.StatusJSON != "" && len(a.SignedIn)+len(a.SignedOut) > 0 {
+		return fmt.Errorf("%s: auth.status_json and signed_in/signed_out are two ways to read one answer; use one", path)
+	}
+	for _, w := range append(append([]string{}, a.SignedIn...), a.SignedOut...) {
+		if strings.TrimSpace(w) == "" {
+			return fmt.Errorf("%s: auth.signed_in and signed_out take words, not empty strings", path)
+		}
+	}
+	return nil
 }
 
 func (m Manifest) validate(path string) error {
@@ -1149,7 +1192,18 @@ func merge(base, over Manifest) Manifest {
 	list(&base.Models, over.Models)
 	list(&base.Auth.Login, over.Auth.Login)
 	list(&base.Auth.DeviceLogin, over.Auth.DeviceLogin)
-	list(&base.Auth.Status, over.Auth.Status)
+	if over.Auth.Status != nil {
+		// A new status command comes with its own way of being read:
+		// the default's JSON field, words or fallback program don't
+		// carry over to it.
+		base.Auth.Status = over.Auth.Status
+		base.Auth.StatusJSON, base.Auth.SignedIn, base.Auth.SignedOut, base.Auth.StatusVia = over.Auth.StatusJSON, over.Auth.SignedIn, over.Auth.SignedOut, over.Auth.StatusVia
+	} else {
+		set(&base.Auth.StatusJSON, over.Auth.StatusJSON)
+		list(&base.Auth.SignedIn, over.Auth.SignedIn)
+		list(&base.Auth.SignedOut, over.Auth.SignedOut)
+		set(&base.Auth.StatusVia, over.Auth.StatusVia)
+	}
 	list(&base.Auth.Expiry, over.Auth.Expiry)
 	list(&base.Auth.Errors, over.Auth.Errors)
 	// An empty list is a list: api_key_env = [] says no variable puts
@@ -1321,6 +1375,9 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 			continue
 		}
 		merged := merge(base, over)
+		if err := merged.Auth.validateStatus(path); err != nil {
+			return nil, err
+		}
 		if err := merged.Files.validate(path); err != nil {
 			return nil, err
 		}

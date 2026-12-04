@@ -1419,9 +1419,9 @@ func signInState(h HarnessRow) (string, string) {
 		return "", "not reported"
 	case strings.Contains(s, "signed out") || strings.Contains(s, "expired"):
 		return "bad", s
-	case s == "login on disk" || s == "no login on disk":
-		// The CLI has no status command: a login file is or isn't where
-		// AFK looks, which says nothing sure either way.
+	case s == "login on disk" || s == "no login on disk" || s == "token in env":
+		// A login file or token is or isn't there, but the CLI hasn't
+		// said whether it works.
 		return "partly", s
 	}
 	return "ok", s
@@ -1475,13 +1475,14 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 	}
 	state, text := signInState(h)
 	out = append(out, t.field("Sign-in", t.dot(state), sg(t.Plain, " "+text)))
-	if h.Routes != "" {
-		out = append(out, t.field("Routes", sg(t.Plain, h.Routes)))
-	}
+	// The note says more about the sign-in, so it sits under it.
 	if h.Note != "" {
 		for _, l := range wrap(h.Note, max(w-10, 20)) {
 			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)+l)})
 		}
+	}
+	if h.Routes != "" {
+		out = append(out, t.field("Routes", sg(t.Plain, h.Routes)))
 	}
 	out = append(out, nil)
 	usage := strings.TrimPrefix(h.Usage, "usage ")

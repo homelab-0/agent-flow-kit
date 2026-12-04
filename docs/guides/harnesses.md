@@ -31,7 +31,7 @@ afk harness --json    # machine-readable (schema afk-harnesses/3)
 For each installed CLI it shows:
 
 - **Version**, from `<cli> --version` (for a mise shim, from mise's own list instead; see below). All CLIs are asked at once, five seconds each at most, so one that hangs can't stall the rest. A CLI that fails or hangs is reported as unhealthy with the first line of its error.
-- **Sign-in**: `signed in` or `signed out` when the CLI's own status command says so (`claude auth status`, `codex login status`; only the exit code counts). A CLI with no status command shows `login on disk` when a login file is there, which AFK can't confirm still works, `no login on disk` when none is (the login may be in a keyring, or the CLI may run on an API key), or `unknown`. Grok and Antigravity keep their login only in that file, so for them no file is `signed out`. The same state is in `afk harness --json` as `auth` and `auth_checked` (`status_command` or `login_file`).
+- **Sign-in**: the [sign-in state](#sign-in-states): `authenticated` (with `via gh` for Copilot on the GitHub CLI's login), `signed_out` or `unknown`. The Harnesses tab says the same in words: `signed in` or `signed out` when the CLI's own check says so (see [how each CLI is checked](#how-each-cli-is-checked)), `login on disk` when only a login file shows it, which AFK can't confirm still works, `no login on disk` when none is where AFK looks (it may be in a keyring, or the CLI may run on an API key), `token in env` for a token variable, and `not reported` for `unknown`. The same state is in `afk harness --json` as `auth`, `auth_checked` (`status_command`, `login_file` or `env_variable`) and, for a CLI using another program's login, `auth_via`.
 - **Installed with**: mise, npm, bun, pnpm, Homebrew, uv, pipx, cargo or self-managed, and the package name.
 - **Effort**: the effort levels it accepts.
 - **Update with**: the command that updates it. For a CLI mise installed, that is `mise upgrade <tool>` with the tool's name as mise knows it (`http:kiro-cli`, not the folder name `http-kiro-cli`). A CLI npm installed under mise's node updates with npm, since upgrading node would leave it behind. When mise can't say which tool backs a shim, AFK says "via mise" instead of suggesting a bare `mise upgrade`, which would upgrade everything.
@@ -52,9 +52,33 @@ mise puts a shim on your `PATH` for every tool its config asks for, including "l
 |---|---|
 | `authenticated` | the CLI's own status command says it is signed in; for a CLI without one, its login file exists and is larger than 4 bytes (`login on disk`) |
 | `signed_out` | the status command says it isn't, or the login file is missing, or 4 bytes or less (an empty `{}` left by signing out); AFK shows the command to sign in |
-| `unknown` | AFK can't tell: the CLI has no status command and no reliable on-disk check, the file can't be checked, or, for a CLI with no status command, the login is in the macOS Keychain |
+| `unknown` | AFK can't tell: the CLI's check gave no answer it can read, the file can't be checked, or the login is somewhere AFK doesn't look (the macOS Keychain for Claude Code, the system keychain for Copilot). The Harnesses tab shows `not reported` |
 | `not_installed` | the CLI isn't here |
 | `API key` | the CLI's runs are billed per token to an API key, not to its plan: a variable it takes a key from is set (`ANTHROPIC_API_KEY`, `CODEX_API_KEY`, or `XAI_API_KEY` with no saved Grok sign-in), or `codex login status` says Codex is signed in with one. The line under the table says which. See [a CLI on an API key](pools.md#a-cli-on-an-api-key) |
+
+### How each CLI is checked
+
+Every supported CLI has a sign-in check; a test fails when a new one is added without one. AFK uses the CLI's own answer where it gives one, and never sends a prompt to find out.
+
+| CLI | Check | Notes |
+|---|---|---|
+| Claude Code | `claude auth status` (exit code) | |
+| Codex | `codex login status` (exit code) | also says whether it's a ChatGPT plan or an API key |
+| GitHub Copilot CLI | `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN` set, else `gh auth status` (exit code) | Copilot has no status command. It uses those variables first, then its own keychain login, then the GitHub CLI's login. A yes from gh shows as `signed in via gh`. A no from gh shows `not reported`, because Copilot may still have a keychain login AFK doesn't read |
+| Cursor Agent | `cursor-agent status --format json`, its `isAuthenticated` field | the command exits 0 either way |
+| Devin | `devin auth status --process-model in-process`, `Logged in` or `Not logged in` | the command exits 0 either way |
+| Grok | `grok models`: `You are logged in` or `You are not authenticated` | Grok sends any unknown word as a prompt (and `whoami` only exists in 2.x), so only `models` is run. It says `You are not authenticated` when its saved login has run out too, which AFK shows as `login expired` |
+| Antigravity | `agy usage --json` answering `SUCCESS` | agy keeps its login in the system keyring and has no status command. Without that answer, its state folder decides |
+| Kiro | `kiro-cli whoami` (exit code) | |
+| OpenCode | `opencode auth list`; `No authenticated integrations` is signed out | its free models work signed out. With providers listed, the answer stays `not reported` until the signed-in wording is checked |
+| Kimi Code | a login file in `$KIMI_CODE_HOME/credentials` (`~/.kimi-code/credentials`) | Kimi has no status command. Its device-code login and each provider's key are kept there. A provider whose key comes from a variable (`api_key_env` in `config.toml`) leaves the answer `not reported` |
+| Qwen Code | `DASHSCOPE_API_KEY`, `~/.qwen/oauth_creds.json`, or an auth type in `~/.qwen/settings.json` (`security.auth.selectedType`) | `qwen auth` was removed in 0.29 and `/doctor` is interactive only. Only that one settings field is kept (older settings name it `selectedAuthType`). With none of these but `OPENAI_API_KEY` set, the answer is `not reported`, since Qwen can run on that key alone |
+| Pi | `~/.pi/agent/auth.json` larger than an empty `{}` | `pi auth check` needs a provider name, so AFK doesn't run it |
+| Gemini CLI | `~/.gemini/oauth_creds.json`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` | |
+
+A CLI whose saved login is still on disk but whose own check says it isn't signed in shows `login expired`: the login has run out or was revoked, and the CLI's own sign-in renews it. AFK only says this when the check answered in words or JSON (today Grok and Devin, the CLIs whose login file AFK can also see); a bare non-zero exit can be any failure, so for Claude Code and Codex it stays `signed out`. `afk harness --json` and `afk harness doctor --json` mark it `auth_expired`, `afk harness` and `afk harness doctor` print the sign-in command, the plan's card on the Usage tab says `login expired` and offline, and the CLI's Routes read `plan (offline)`: nothing is routed to that plan until you sign in again. AFK notices a new Grok, Claude Code or Codex login file and asks the CLI again; `afk harness scan` asks every CLI right away.
+
+Where a status command's output is read (Cursor, Devin, Grok, Antigravity, OpenCode), only the words above are looked for, and the output is dropped. Commands that print secrets, such as `opencode auth export` or `pi auth print-api-key`, are never run.
 
 Without a status command, the check only looks at whether the login file is there. AFK never opens it, so it never reads, prints or stores a token, and it can't prove the login still works; only a real request proves that. Claude's login is read from `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`; Codex's from `CODEX_HOME` when set.
 
