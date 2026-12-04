@@ -189,7 +189,50 @@ func TestAModelNamedAloneDoesNotPickACLIOnAnAPIKey(t *testing.T) {
 			t.Errorf("the error doesn't say %q:\n%v", want, err)
 		}
 	}
+	// A model nobody serves is not put down to the key.
+	_, err = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Model: "no-such-model"}}, nil)
+	if !errors.As(err, &ue) || strings.Contains(err.Error(), "API key") || len(*ran) != 0 {
+		t.Errorf("a model nobody serves: %v (ran %d)", err, len(*ran))
+	}
+	// Nor does one CLI's key stop a model another CLI serves on its plan.
+	both := map[string]string{"ANTHROPIC_API_KEY": "k"}
+	bc, bran := keyedCoreWith(t, &both, "", talks, "claude", "codex")
+	bres, err := bc.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Model: "gpt-6-astra"}}, nil)
+	if err != nil || len(*bran) != 1 || bres.Route.Harness != "codex" || bres.Route.PoolQuotaSource == router.SourceAPIKey {
+		t.Errorf("a model codex serves, with claude on a key: %+v, %v (ran %d)", bres.Route, err, len(*bran))
+	}
+	// A model the catalog has on that CLI through a gateway, with no
+	// gateway here, would run on the CLI's own sign-in, which is the key.
+	// Named alone, the CLI is still AFK's pick, and it isn't started.
+	gw := engine.RouteFlags{Model: "qwen36-27b"}
+	_, err = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: gw}, nil)
+	var nr *NoRouteError
+	if !errors.As(err, &nr) || len(*ran) != 0 {
+		t.Fatalf("--model alone of a gateway model on a keyed CLI: %v (ran %d)", err, len(*ran))
+	}
+	for _, want := range []string{"qwen36-27b would run on claude here", "claude runs on an API key (ANTHROPIC_API_KEY is set)", "route.allow_metered", "--harness claude"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error doesn't say %q:\n%v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "k)") {
+		t.Errorf("the error prints the key: %v", err)
+	}
+	// Named with its CLI it runs, on the key, and the route says so.
+	gres, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "qwen36-27b"}}, nil)
+	if err != nil || len(*ran) != 1 || gres.Route.PoolQuotaSource != router.SourceAPIKey {
+		t.Errorf("the same model with --harness claude: %+v, %v (ran %d)", gres.Route, err, len(*ran))
+	}
 	// With pay-per-token routes on it is picked, as what it is.
+	c, ran = keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "[route]\nallow_metered = true\n")
+	if gres, err = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: gw}, nil); err != nil || len(*ran) != 1 || gres.Route.CostClass != router.MeteredPool {
+		t.Errorf("the gateway model alone with them on: %+v, %v (ran %d)", gres.Route, err, len(*ran))
+	}
+	// Without the key the same model alone is started as before.
+	c, ran = keyedCore(t, nil, "")
+	if gres, err = c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: gw}, nil); err != nil || len(*ran) != 1 || gres.Route.PoolQuotaSource == router.SourceAPIKey {
+		t.Errorf("the gateway model alone with no key: %+v, %v (ran %d)", gres.Route, err, len(*ran))
+	}
 	c, ran = keyedCore(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "[route]\nallow_metered = true\n")
 	res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: model}, nil)
 	if err != nil || len(*ran) != 1 || res.Route.Harness != "claude" || res.Route.CostClass != router.MeteredPool {
