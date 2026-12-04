@@ -123,9 +123,12 @@ function track(rs: Reading[], t0: number, t1: number, now: number): Track {
         cur = [];
         gaps.push([prev.t, p.t]);
       } else if (prev.reset && prev.reset <= p.t && p.reset > prev.reset + 60_000) {
-        // The window reset between the two readings: the line drops
-        // there.
-        cur.push([prev.reset, prev.u], [prev.reset, 0]);
+        // The window reset between the two readings: the line stops at
+        // the reset and starts again at the next reading. No CLI said
+        // what was used right after it, so nothing is drawn there.
+        cur.push([prev.reset, prev.u]);
+        segs.push(cur);
+        cur = [];
         resets.push(prev.reset);
       }
     }
@@ -231,19 +234,22 @@ function Timeline() {
   const groups = plans.map((p) => {
     const pool = pools[p.Harness] ?? p.Harness;
     const g = linesOf(p, pool);
-    if (!g.reported) {
-      // The CLI reports nothing now, but AFK kept what it reported
-      // before: draw those lines, with no figure for now.
-      const seen = new Map<string, Line>();
-      for (const r of readings) {
-        if (r.pool !== pool) continue;
-        const key = `${pool}/${r.window}/${r.limit ?? ""}`;
-        if (!seen.has(key))
-          seen.set(key, { key, pool, name: r.limit || "All models", sub: r.limit ? `${windowText(r.window)} · scoped to these models` : windowText(r.window), window: r.window, limit: r.limit, left: null, resets: "" });
-      }
-      if (seen.size) return { p, pool, lines: [...seen.values()].sort((a, b) => (a.limit ?? "").localeCompare(b.limit ?? "") || b.window.localeCompare(a.window)), none: [], reported: true, now: false };
+    // A limit AFK kept readings of, which the CLI doesn't report now (or
+    // reports nothing at all), still gets its line: its history, with
+    // no figure for now.
+    const has = new Set(g.reported ? g.lines.map((l) => `${l.window}/${l.limit ?? ""}`) : []);
+    const old = new Map<string, Line>();
+    for (const r of readings) {
+      const k = `${r.window}/${r.limit ?? ""}`;
+      if (r.pool !== pool || has.has(k) || old.has(k)) continue;
+      old.set(k, { key: `${pool}/${k}`, pool, name: r.limit || "All models", sub: r.limit ? `${windowText(r.window)} · scoped to these models` : windowText(r.window), window: r.window, limit: r.limit, left: null, resets: "" });
     }
-    return { p, pool, ...g, now: true };
+    const extra = [...old.values()].sort((a, b) => (a.limit ?? "").localeCompare(b.limit ?? "") || b.window.localeCompare(a.window));
+    if (!g.reported) {
+      if (extra.length) return { p, pool, lines: extra, none: [], reported: true, now: false };
+      return { p, pool, ...g, now: true };
+    }
+    return { p, pool, ...g, lines: [...g.lines, ...extra], now: true };
   });
   const all = groups.flatMap((g) => g.lines.map((l) => ({ l, p: g.p })));
   const axis = ticks(t0, t1, hours);
@@ -438,8 +444,11 @@ function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): stri
   }
   const aside = plans.find((p) => p.SetAside);
   if (aside) return `${cliName(aside.Harness)}'s plan is set aside${aside.Note ? `: ${aside.Note}` : "."}`;
-  const known = all.filter(({ l }) => l.left != null);
-  if (!known.length) return all.length ? "No CLI reports a figure right now. The lines are what they reported before." : "No CLI has reported its usage yet.";
+  // Room on a plan is said from its own windows only: a limit on some
+  // models alone says nothing about the rest of the plan.
+  const known = all.filter(({ l }) => l.left != null && !l.limit);
+  if (!known.length) return all.some(({ l }) => l.left != null) ? "No CLI reports a plan-wide figure right now, only limits on some models." : all.length ? "No CLI reports a figure right now. The lines are what they reported before." : "No CLI has reported its usage yet.";
   const fullest = known.reduce((a, b) => ((b.l.left ?? 100) < (a.l.left ?? 100) ? b : a));
-  return `Every plan has room. The fullest limit is ${fullest.l.pool} · ${fullest.l.name.toLowerCase() === "all models" ? fullest.l.sub : fullest.l.name}, with ${Math.round(fullest.l.left ?? 0)}% left.`;
+  const every = new Set(known.map(({ p }) => p.Harness)).size === plans.length ? "Every plan has room." : "The plans that report a figure have room.";
+  return `${every} The fullest limit is ${fullest.l.pool} · ${fullest.l.name.toLowerCase() === "all models" ? fullest.l.sub : fullest.l.name}, with ${Math.round(fullest.l.left ?? 0)}% left.`;
 }

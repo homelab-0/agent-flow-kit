@@ -152,7 +152,8 @@ export function MonthReport() {
   const tIn = rep ? rep.plans.reduce((a, p) => a + (p.tokens?.input ?? 0), 0) : 0;
   const tOut = rep ? rep.plans.reduce((a, p) => a + (p.tokens?.output ?? 0), 0) : 0;
   const tRuns = rep ? rep.plans.reduce((a, p) => a + p.token_runs, 0) : 0;
-  const hitDays = lanes.reduce((a, l) => a + l.cells.filter((c) => c.st === "hit").length, 0);
+  // Days, not limits: two limits at 100% on one day is one day.
+  const hitDays = new Set(lanes.flatMap((l) => l.cells.flatMap((c, i) => (c.st === "hit" ? [i] : [])))).size;
   const hitWho = lanes.filter((l) => l.cells.some((c) => c.st === "hit"));
 
   const download = () => {

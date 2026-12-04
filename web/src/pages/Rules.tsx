@@ -87,7 +87,7 @@ export function RouteRules() {
                 editing={open === x.name}
                 onEdit={canManage ? () => { setOpen(x.name); setAdding(false); } : undefined}
                 onRemove={canManage ? () => remove(x.name) : undefined}
-                onDone={() => { setOpen(null); r.reload(); }}
+                onDone={() => { setOpen((o) => (o === x.name ? null : o)); r.reload(); }}
               />
             ))}
           {others.length > 0 && <div className="sec" style={{ padding: "10px 2px 0" }}>From the project and packs · {others.length}</div>}
@@ -270,14 +270,18 @@ function TestTask({ tasks, theme }: { tasks: string[]; theme: "dark" | "light" }
   const [task, setTask] = useState("");
   const [res, setRes] = useState<TestResp | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const run = async () => {
-    if (!prompt.trim() && !task) return;
+    // One test at a time, from the button or Ctrl+Enter alike.
+    if ((!prompt.trim() && !task) || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       setRes(await post<TestResp>("/v1/afk/rules/test", { prompt, task }));
     } catch (e) {
       say(String((e as Error).message ?? e), true);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };

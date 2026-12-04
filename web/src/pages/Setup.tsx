@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
 import type { APIView, ConfigData, ConfigRow, HarnessRow } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
@@ -316,8 +316,8 @@ function Keys() {
             </div>
             <div className="kpi">
               <div className="faint">Calls today</div>
-              <div className="mono big">{servedToday.length}</div>
-              <div className="faint sm">that reached a model, from the run records</div>
+              <div className="mono big">{servedToday.length}{(runs?.length ?? 0) >= 500 ? "+" : ""}</div>
+              <div className="faint sm">{(runs?.length ?? 0) >= 500 ? "at least: counted in the last 500 runs AFK keeps" : "that reached a model, from the run records"}</div>
             </div>
             <div className="kpi">
               <div className="faint">Your subscriptions</div>
@@ -413,7 +413,9 @@ function Keys() {
                 {served.slice(0, 20).map((r) => (
                   <tr key={r.id} onClick={() => navigate(`/runs/${encodeURIComponent(r.id)}`)} style={{ cursor: "pointer" }}>
                     <td className="mono muted" style={{ fontSize: 12 }}>{dayClock(r.started)}</td>
-                    <td>{r.record?.key || <span className="faint">unknown</span>}</td>
+                    <td>
+                      <Link to={`/runs/${encodeURIComponent(r.id)}`} className="rowlink">{r.record?.key || <span className="faint">unknown key</span>}</Link>
+                    </td>
                     <td>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                         <Logo h={r.harness} theme={theme} size="sm" />
@@ -460,12 +462,16 @@ function Settings() {
   const want = new URLSearchParams(location.search).get("key") ?? "";
   const [group, setGroup] = useState("");
   const [q, setQ] = useState("");
+  const shownWant = useRef("");
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const rows = useMemo(() => (c.data?.rows ?? []).filter((r) => !isRuleKey(r.key)), [c.data]);
   const groups = useMemo(() => (c.data?.groups ?? []).filter((g) => rows.some((r) => r.group === g)), [c.data, rows]);
   useEffect(() => {
     if (!c.data) return;
+    // A setting asked for by its key is shown, whatever the search says.
+    if (want && shownWant.current !== want) setQ("");
+    shownWant.current = want;
     const g = want ? rows.find((r) => r.key === want)?.group : "";
     setGroup((cur) => g || cur || groups[0] || "");
     if (want) setTimeout(() => document.getElementById("set-" + want)?.scrollIntoView({ block: "center" }), 50);
@@ -485,17 +491,20 @@ function Settings() {
     });
   const save = async () => {
     setSaving(true);
+    // What Save sends; an edit made while it saves stays unsaved.
+    const sent = { ...edits };
     const done: string[] = [];
+    const keepUnsaved = () => setEdits((cur) => Object.fromEntries(Object.entries(cur).filter(([k, v]) => !(done.includes(k) && sent[k] === v))));
     try {
-      for (const k of changed) {
-        await post(`/v1/afk/config/${k.split(".").map(encodeURIComponent).join(".")}`, { value: edits[k] });
+      for (const k of Object.keys(sent)) {
+        await post(`/v1/afk/config/${k.split(".").map(encodeURIComponent).join(".")}`, { value: sent[k] });
         done.push(k);
       }
       say(`Saved ${done.length} setting${done.length === 1 ? "" : "s"} to config.toml.`);
-      setEdits({});
+      keepUnsaved();
     } catch (e) {
       say(`${done.length ? `Saved ${done.join(", ")}, then: ` : ""}${String((e as Error).message ?? e)}`, true);
-      setEdits((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !done.includes(k))));
+      keepUnsaved();
     } finally {
       setSaving(false);
       c.reload();
@@ -561,7 +570,7 @@ function Settings() {
           <span className="dot" style={{ background: "var(--warn)" }} />
           <b style={{ fontWeight: 500 }}>{changed.length} unsaved change{changed.length === 1 ? "" : "s"}</b>
           <span className="faint mono hide-phone" style={{ fontSize: 12 }}>
-            {changed.map((k) => `${k} ${current(byKey[k]) || "∅"} → ${edits[k] || "∅"}`).join(" · ")}
+            {changed.map((k) => `${k} ${(byKey[k] ? current(byKey[k]) : "gone") || "∅"} → ${edits[k] || "∅"}`).join(" · ")}
           </span>
           <span style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
             <span className="faint hide-phone" style={{ fontSize: 12 }}>Saved to config.toml, the same as the TUI. The audit log notes it came from the web.</span>

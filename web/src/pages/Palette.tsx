@@ -47,6 +47,8 @@ export function Palette({ close }: { close: () => void }) {
   }, [q, runs, cfg.data, close]);
 
   useEffect(() => setOn(0), [q]);
+  // Results that arrive later keep a choice on the list.
+  useEffect(() => setOn((n) => Math.max(0, Math.min(n, items.length - 1))), [items]);
 
   return (
     <div className="pal-back" onMouseDown={(e) => e.target === e.currentTarget && close()}>
@@ -61,7 +63,7 @@ export function Palette({ close }: { close: () => void }) {
             if (e.key === "Escape") close();
             else if (e.key === "ArrowDown") {
               e.preventDefault();
-              setOn((n) => Math.min(items.length - 1, n + 1));
+              setOn((n) => Math.max(0, Math.min(items.length - 1, n + 1)));
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setOn((n) => Math.max(0, n - 1));
