@@ -72,6 +72,9 @@ The settings in effect and the path of `config.toml`, in groups (Routing, Route 
 | `assist.fast`, `assist.reasoning` | steps through `off`, `local`, `gateway:<name>` for each gateway and (reasoning only) `plan:<cli>` for each CLI with an answer mode, and saves it. A row under each says where its text goes. See [the assist model](assist.md) |
 | `assist.fast_model`, `assist.reasoning_model`, `assist.monthly_tokens` | opens an input with the current value; `↵` saves, `esc` cancels |
 | `assist.allow_metered` | switches it on or off; on shows the warning first |
+| `host.service` | on installs [`afk host`](host.md) as a user service and starts it, after saying what it does; off removes the service and stops it. The row shows whether it runs |
+| `host.serve` | switches it on or off; on says what it does first |
+| `host.usage_every` | opens an input with the current value (`10m`); `off` turns the readings off |
 
 AFK writes `config.toml` itself (creating it the first time) and keeps the file's comments and order, exactly as `afk config set` does. A value the file can't take is refused and nothing is written. The row then shows the setting in effect; when an `AFK_*` variable or the project's `.afk/config.json` still decides it, the save says so.
 

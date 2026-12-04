@@ -97,7 +97,7 @@ A session AFK manages should never be compacted by its CLI. AFK keeps each CLI s
 **Next.**
 
 1. **Follow-ups for more CLIs.** Grok, OpenCode (with `--standalone`, where its compaction can be turned off for one launch), Antigravity and Pi, each resume flag checked on an install first, so the meter and rollover cover them.
-2. **With `afk host`.** Live attach, `context`, `compacted` and `rollover` run events, and rollover for background runs.
+2. **With `afk host`** ([shipped](guides/host.md): the host passes every run's events on). Live attach, `context`, `compacted` and `rollover` run events, and rollover for background runs.
 
 What each CLI can't do: Grok has no switch for one launch (only a global threshold in its own config, which AFK leaves alone unless you opt in), and the context figure in its session files doesn't match what it sends. Antigravity has no documented setting. Neither OpenCode nor Antigravity reports a window size.
 

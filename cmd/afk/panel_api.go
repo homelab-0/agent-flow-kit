@@ -374,6 +374,9 @@ func stopServe(paths config.Paths) (string, error) {
 	if !ok {
 		return "afk serve is not running.", nil
 	}
+	if st.Host {
+		return "", errors.New("the model API runs inside afk host (host.serve is on); turn host.serve off, or stop afk host")
+	}
 	if err := stopProcess(st.PID); err != nil {
 		return "", err
 	}

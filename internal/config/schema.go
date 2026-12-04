@@ -45,6 +45,7 @@ type Config struct {
 	Instructions Instructions         `toml:"instructions"`
 	Session      Session              `toml:"session"`
 	Runs         Runs                 `toml:"runs"`
+	Host         Host                 `toml:"host"`
 	Terminal     Terminal             `toml:"terminal"`
 	Secrets      Secrets              `toml:"secrets"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
@@ -130,6 +131,39 @@ type Runs struct {
 	// can say what each was for. It stays on this machine, in the state
 	// folder. Served calls never keep one.
 	Titles *bool `toml:"titles,omitempty"`
+}
+
+// Host is afk host, the AFK that runs in the background ([host]).
+type Host struct {
+	// Serve true has afk host also answer the model API (afk serve) on
+	// serve.listen, so one process does both.
+	Serve *bool `toml:"serve,omitempty"`
+	// UsageEvery is how often afk host reads the plans' usage (a span
+	// such as 10m), or off. It also reads shortly before and after each
+	// reset a CLI reported.
+	UsageEvery string `toml:"usage_every,omitempty"`
+}
+
+// DefaultUsageEvery is host.usage_every unless set.
+const DefaultUsageEvery = 10 * time.Minute
+
+// MinUsageEvery is the shortest host.usage_every: each reading starts
+// every CLI's status command.
+const MinUsageEvery = 2 * time.Minute
+
+// UsageEvery reads host.usage_every: off is 0.
+func UsageEvery(v string) (time.Duration, error) {
+	switch strings.TrimSpace(v) {
+	case "":
+		return DefaultUsageEvery, nil
+	case "off", "0":
+		return 0, nil
+	}
+	d, err := ParseSpan(v)
+	if err != nil || d < MinUsageEvery || d > 24*time.Hour {
+		return 0, fmt.Errorf("a span from %s to 1d, such as 10m or 1h, or off", FormatSpan(MinUsageEvery))
+	}
+	return d, nil
 }
 
 // Rollover defaults and bounds.
@@ -686,6 +720,9 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("route.failover", c.Route.Failover, Failovers)
 	oneOf("terminal.status", c.Terminal.Status, TerminalStatuses)
 	oneOf("session.rollover", c.Session.Rollover, Rollovers)
+	if _, err := UsageEvery(c.Host.UsageEvery); err != nil {
+		bad("host.usage_every", "%s", err)
+	}
 	if v := c.Session.RolloverAt; v != nil && (*v < 0 || *v > MaxRolloverAt) {
 		bad("session.rollover_at", "a percent from 0 to %d (0 turns it off)", MaxRolloverAt)
 	}

@@ -276,7 +276,7 @@ afk serve status                 # is it running, and where
 afk serve stop
 ```
 
-`afk serve start` runs the same server detached from the terminal and returns once it is listening. Its output goes to `~/.local/state/afk/serve.log`, which is replaced at each start. The API tab's `s` key does the same. Neither one starts it again after a reboot; for that, run `afk serve` from your init system (a systemd user unit, launchd).
+`afk serve start` runs the same server detached from the terminal and returns once it is listening. Its output goes to `~/.local/state/afk/serve.log`, which is replaced at each start. The API tab's `s` key does the same. Neither one starts it again after a reboot. For that, turn on `host.serve` and install [`afk host`](host.md) (`afk host install`): the host answers the same API, starts when you log in, and `afk serve status` shows it there.
 
 `afk serve` logs one line per call to stderr: the key's name, the model asked for, the route that answered, the status and the time. It never logs a prompt or an answer. Each call that ran is also a [run record](runs.md) with `where: "serve"` and the key's name.
 

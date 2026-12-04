@@ -67,6 +67,8 @@ type serveState struct {
 	Listen  string `json:"listen"`
 	Started string `json:"started"`
 	Version string `json:"version"`
+	// Host is set when afk host answers the API (host.serve).
+	Host bool `json:"host,omitempty"`
 }
 
 func serveStatePath(paths config.Paths) string { return filepath.Join(paths.State, "serve.json") }
@@ -184,24 +186,10 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	addr := ln.Addr().String()
 
-	store := &apikey.Store{Path: apikey.PathFor(paths.State, os.Getenv)}
-	runs := runrec.DirFor(home, os.Getenv)
-	limiter := &apikey.Limiter{}
-	serve.SeedLimiter(limiter, runs, time.Now())
 	logLine := func(s string) {
 		fmt.Fprintln(stderr, time.Now().Format("15:04:05"), s)
 	}
-	// A served call's CLI may have afk mcp serve among its MCP servers;
-	// this tells it the call came through afk serve, so it doesn't hand
-	// the caller your plans.
-	c.Environ = func() []string { return append(os.Environ(), mcpServedEnv+"=1") }
-	// A call with tools starts this binary as the MCP server that offers
-	// them; without its path, such a call is refused.
-	self, _ := os.Executable()
-	srv := &serve.Server{
-		Keys: store, Limiter: limiter, Version: afkVersion(), Log: logLine,
-		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv), Self: self},
-	}
+	srv, store := newServeServer(c, paths, home, logLine)
 	// Runs end with the server: their context is the server's.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -237,6 +225,26 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	_ = hs.Shutdown(shut)
 	return 0
+}
+
+// newServeServer is the model API as afk serve and afk host run it.
+func newServeServer(c *core.Core, paths config.Paths, home string, logLine func(string)) (*serve.Server, *apikey.Store) {
+	store := &apikey.Store{Path: apikey.PathFor(paths.State, os.Getenv)}
+	runs := runrec.DirFor(home, os.Getenv)
+	limiter := &apikey.Limiter{}
+	serve.SeedLimiter(limiter, runs, time.Now())
+	// A served call's CLI may have afk mcp serve among its MCP servers;
+	// this tells it the call came through afk serve, so it doesn't hand
+	// the caller your plans.
+	c.Environ = func() []string { return append(os.Environ(), mcpServedEnv+"=1") }
+	// A call with tools starts this binary as the MCP server that offers
+	// them; without its path, such a call is refused.
+	self, _ := os.Executable()
+	srv := &serve.Server{
+		Keys: store, Limiter: limiter, Version: afkVersion(), Log: logLine,
+		Backend: &serve.CoreBackend{Core: c, RunsDir: runs, Worktrees: worktree.Root(home, os.Getenv), Self: self},
+	}
+	return srv, store
 }
 
 // serveBanner is what afk serve prints when it starts.

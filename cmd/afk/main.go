@@ -66,6 +66,9 @@ func run(argv []string) int {
 	argv = helpArgs(argv)
 	// Subcommands the Go front end answers itself, without the engine.
 	// A prompt that starts with one of these words needs "--" first.
+	if isHostCommand(argv) {
+		return hostCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if isUpdateCommand(argv) {
 		return updateCmd(argv[1:], os.Stdout, os.Stderr)
 	}
@@ -1361,7 +1364,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // helpCommands are the commands afk help <command> and <command> ...
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
-	"skills", "mcp", "acp", "status", "keys", "serve", "worktrees", "runs", "race", "bg", "queue", "sessions", "attach", "logos",
+	"skills", "mcp", "acp", "status", "keys", "serve", "host", "worktrees", "runs", "race", "bg", "queue", "sessions", "attach", "logos",
 	"update", "report", "insights", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
@@ -1369,7 +1372,7 @@ var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", 
 // (bench mine, harness adopt, mcp serve, ...) print their own, more
 // specific help, and are left to.
 var flatHelp = []string{"keys", "secret", "secrets", "queue", "instructions", "runs", "pools", "trust",
-	"rules", "config", "pack", "packs", "hooks", "mcp"}
+	"rules", "config", "pack", "packs", "hooks", "mcp", "host"}
 
 // helpArgs turns "afk help <command>", and a -h or --help anywhere after a
 // command's subcommand ("afk keys add --help"), into "afk <command>

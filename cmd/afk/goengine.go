@@ -99,8 +99,9 @@ A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
 "worktrees", "runs", "race", "bg", "queue", "sessions", "attach" or "version" needs "--" before
 it, and so do the prompts "update", "report" and "insights" on their own
-(or with only their options), "secret" alone or followed by one of its
-commands (ls, set, rotate, rm, test), and "assist" alone or with "status";
+(or with only their options), "host" alone or followed by one of its
+commands (start, stop, restart, status, install, uninstall), "secret"
+alone or followed by one of its commands (ls, set, rotate, rm, test), and "assist" alone or with "status";
 "assist shorten ..." is always the command. "afk hooks add <event> ..." is always the command, and so
 is "afk pack add" followed by a url, a path or a flag: a mistake in one is
 an error, not a prompt (afk -- pack add ... sends it as a prompt).

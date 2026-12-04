@@ -395,3 +395,17 @@ func Get(dir, id string) (Record, error) {
 
 // Stamp formats a time for the record.
 func Stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// StatusOf is how a recorded run ended, as the lists of runs say it:
+// done when it exited 0, stopped when it was interrupted (exit 130, or
+// a turn stopped in AFK), failed otherwise. A session AFK handed the
+// terminal to ends however you quit its CLI, so its exit says less.
+func StatusOf(r Record) string {
+	switch r.Exit {
+	case 0:
+		return "done"
+	case 130:
+		return "stopped"
+	}
+	return "failed"
+}

@@ -182,6 +182,7 @@ afk mcp serve                           AFK as an MCP server: your other plans, 
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
+afk host [start|stop|status|install]    AFK in the background: queued runs, usage readings, the local API
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
