@@ -253,7 +253,7 @@ export function MonthReport() {
                         <span className="faint"> left at a typical reset</span>
                       </div>
                       <div className="faint" style={{ fontSize: 12 }}>
-                        {read} days read · {unknown} unknown · {hits ? `${hits} at the limit` : "never at the limit"}
+                        {read} {read === 1 ? "day" : "days"} read · {unknown} unknown · {hits ? `${hits} at the limit` : "never at the limit"}
                       </div>
                     </div>
                   </div>

@@ -304,11 +304,15 @@ export interface HostEvent {
 
 // follow streams the host's events; it reconnects by itself (the
 // browser's EventSource does), carrying on from the last event seen.
+// When the browser gives up (the host said 503, web.enabled was off),
+// follow opens a new stream with a backoff and tells its caller "gap",
+// so the page reads what it missed. A stream that drops asks whether
+// the session still holds, so a sign-out elsewhere shows the sign-in
+// page at once.
 export function follow(params: { kinds?: string[]; run?: string }, on: (e: HostEvent) => void): () => void {
   const q = new URLSearchParams();
   if (params.kinds?.length) q.set("kinds", params.kinds.join(","));
   if (params.run) q.set("run", params.run);
-  const es = new EventSource("/v1/afk/events?" + q.toString(), { withCredentials: true });
   const handler = (m: MessageEvent) => {
     try {
       const e = JSON.parse(m.data) as HostEvent;
@@ -318,27 +322,63 @@ export function follow(params: { kinds?: string[]; run?: string }, on: (e: HostE
       /* a line that isn't an event */
     }
   };
-  es.onmessage = handler;
-  // An EventSource never says why it failed: a stream that drops asks
-  // whether the session still holds, so a sign-out elsewhere shows the
-  // sign-in page at once.
+  let es: EventSource | null = null;
+  let stopped = false;
   let asking = false;
-  es.onerror = () => {
-    if (asking) return;
-    asking = true;
-    fetch("/v1/afk/web/session", { credentials: "same-origin", cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((s: SessionInfo | null) => {
-        if (s && !s.signed_in) {
-          es.close();
-          onSignedOut();
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        asking = false;
-      });
+  let retry = 0;
+  let wait = 5000;
+  const open = (reopened: boolean) => {
+    if (stopped) return;
+    const cur = new EventSource("/v1/afk/events?" + q.toString(), { withCredentials: true });
+    es = cur;
+    cur.onmessage = handler;
+    for (const k of ["run.event", "runs.changed", "plans.changed", "config.changed", "audit", "gap"]) cur.addEventListener(k, handler as EventListener);
+    cur.onopen = () => {
+      wait = 5000;
+      if (reopened) {
+        reopened = false;
+        on({ id: 0, kind: "gap", at: new Date().toISOString() });
+      }
+    };
+    cur.onerror = () => {
+      if (asking || stopped) return;
+      asking = true;
+      fetch("/v1/afk/web/session", { credentials: "same-origin", cache: "no-store" })
+        .then((r) => {
+          if (stopped) return;
+          if (r.status === 401) {
+            stopped = true;
+            cur.close();
+            onSignedOut();
+            return;
+          }
+          // The browser gave up on this stream: open another later.
+          if (cur.readyState === EventSource.CLOSED && !retry) {
+            retry = window.setTimeout(() => {
+              retry = 0;
+              open(true);
+            }, wait);
+            wait = Math.min(wait * 2, 60000);
+          }
+        })
+        .catch(() => {
+          if (!stopped && cur.readyState === EventSource.CLOSED && !retry) {
+            retry = window.setTimeout(() => {
+              retry = 0;
+              open(true);
+            }, wait);
+            wait = Math.min(wait * 2, 60000);
+          }
+        })
+        .finally(() => {
+          asking = false;
+        });
+    };
   };
-  for (const k of ["run.event", "runs.changed", "plans.changed", "config.changed", "audit", "gap"]) es.addEventListener(k, handler as EventListener);
-  return () => es.close();
+  open(false);
+  return () => {
+    stopped = true;
+    if (retry) window.clearTimeout(retry);
+    es?.close();
+  };
 }

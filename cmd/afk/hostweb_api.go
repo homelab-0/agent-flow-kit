@@ -701,15 +701,18 @@ func recentRepos(home string, n int) []string {
 	}
 	// A background run names its checkout in its job, which outlives a
 	// worktree removed because the run changed nothing.
+	inTree := func(dir string) bool {
+		return strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator))
+	}
 	jobs, _ := bg.List(bgDir())
 	for _, j := range jobs {
-		if at, err := time.Parse(time.RFC3339, j.Created); err == nil && j.Repo != "" && filepath.IsAbs(j.Repo) {
+		if at, err := time.Parse(time.RFC3339, j.Created); err == nil && j.Repo != "" && filepath.IsAbs(j.Repo) && !inTree(j.Repo) {
 			cands = append(cands, seenAt{j.Repo, at})
 		}
 	}
 	for _, rec := range runrec.Load(runrec.DirFor(home, os.Getenv), cutoff) {
 		dir := rec.Dir
-		if dir == "" || !filepath.IsAbs(dir) || strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+		if dir == "" || !filepath.IsAbs(dir) || inTree(dir) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339, rec.StartedAt)
@@ -726,14 +729,28 @@ func recentRepos(home string, n int) []string {
 		if len(out) >= n || c.at.Before(cutoff) {
 			break
 		}
-		if seen[c.dir] {
+		// A run started in a subfolder names the subfolder: the
+		// checkout is the nearest folder above it with a .git.
+		top, ok := checkoutTop(c.dir)
+		if !ok || seen[top] {
 			continue
 		}
-		seen[c.dir] = true
-		if st, err := os.Stat(filepath.Join(c.dir, ".git")); err != nil || st == nil {
-			continue
-		}
-		out = append(out, c.dir)
+		seen[top] = true
+		out = append(out, top)
 	}
 	return out
+}
+
+// checkoutTop is the nearest folder at or above dir that holds a .git.
+func checkoutTop(dir string) (string, bool) {
+	for d := filepath.Clean(dir); ; {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return d, true
+		}
+		up := filepath.Dir(d)
+		if up == d {
+			return "", false
+		}
+		d = up
+	}
 }

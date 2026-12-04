@@ -280,7 +280,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		switch {
 		case n > 0 && sum/float64(n) < barelyUsed:
 			p.Barely = fmt.Sprintf("its weekly windows were %.0f%% used on average at the last reading before their reset", sum/float64(n))
-		case p.Runs == 0 && n == 0 && len(p.Windows) > 0 && !fiveBusy:
+		case p.Runs == 0 && n == 0 && len(p.Windows) > 0 && !fiveBusy && !busyDay(p.Days):
 			p.Barely = "no recorded runs this month, and no usage figure to say otherwise"
 		}
 		rep.Plans = append(rep.Plans, *p)
@@ -534,4 +534,15 @@ func dayLines(days []reportDay) []string {
 		out = append(out, fmt.Sprintf("days      %s: read on %d, %s", name, read[k], at))
 	}
 	return out
+}
+
+// busyDay reports whether a day's reading of the plan's own limits says
+// it was used: then "no usage figure to say otherwise" would be wrong.
+func busyDay(days []reportDay) bool {
+	for _, d := range days {
+		if d.Limit == "" && d.UsedPct >= barelyUsed {
+			return true
+		}
+	}
+	return false
 }
