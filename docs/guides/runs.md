@@ -27,7 +27,8 @@ Schema `afk-run/1`:
 | `worktree` | for a run that worked in a [worktree](worktrees.md) of its own and changed something: the branch its changes wait on (`afk/<id>`). It stays in the record after you apply or discard them. Absent otherwise |
 | `race` | for a side of an [`afk race`](race.md): the race id, which side (`a` or `b`), the other side's run id, the check command's exit status, and once you chose, `kept` (`true` on the side you kept). Absent otherwise |
 | `reviews` | for a `/second` review: the id of the run whose answer it reviewed. Absent otherwise |
-| `prompt_hash` | for a run in AFK, a session you opened, or a race side, when the task is 16 characters or more: `sha256:` and the first 32 hex digits of the SHA-256 of the task, with white space trimmed at either end. AFK uses it to see the [same task sent again](routing.md#your-runs) on another route. The task itself is not kept |
+| `prompt_hash` | for a run in AFK, a session you opened, or a race side, when the task is 16 characters or more: `sha256:` and the first 32 hex digits of the SHA-256 of the task, with white space trimmed at either end. AFK uses it to see the [same task sent again](routing.md#your-runs) on another route. The whole task is not kept |
+| `title` | for a run in AFK, a background run or a race side: the task's first line that isn't blank, with its spaces squeezed, cut to 80 characters (an ellipsis marks the cut). It is what lists of runs show the run as. Absent when `runs.titles` is off, for served calls, MCP and ACP runs, and for records written before this field existed |
 | `pick`, `passed_over` | for a session you launched from the route card: `pick` is `afk` when you launched AFK's own pick, `yours` when you picked another row; then `passed_over` names AFK's pick (`harness`, and `model`, the canonical model id when there is one). Absent for a run with no card, a card with one row, a pick you pinned (`--harness`, `--model` or `/model`), and AFK's row at an effort you changed |
 | `headless` | `true` for a run in AFK that AFK ran itself and read the answer of; its exit status is a [signal](routing.md#your-runs). Absent for a session AFK handed the terminal to, whose exit status is however you left the CLI, and for records written before this field existed, so neither counts |
 | `tokens` | the tokens the CLI reported for the run (`input`, `output`), when it reported them. Today served calls record them. Absent otherwise. The [plan report](report.md) adds them up |
@@ -40,7 +41,35 @@ Values AFK couldn't know are `null`, never zero.
 
 One-shot runs (`-p`) are not recorded.
 
+## Following a run
+
+A run in AFK, a [background run](background.md) and each side of an [`afk race`](race.md) also keep what they do as they do it: a line for the run starting, the route each attempt runs on, the session the CLI names, each tool call and file change its CLI reports, the tokens and context it reports, and how the run ended.
+
+```
+afk runs follow r-7f3c     # live, until the run ends
+afk runs events r-7f3c     # all at once, for a run that is over
+afk runs events r-7f3c --json
+```
+
+```
+15:12:04  started (bg)
+15:12:04  on claude / opus
+15:12:31  ✓ Grep  gateway in internal/config
+15:16:52  ✓ edit  internal/config/gateways.go
+15:19:02  ✗ Bash  go test ./internal/config/...
+15:22:40  done
+```
+
+A tool call shows once it ends (✓ or ✗); a file change shows when it happens. `follow` on a background run that is still queued waits for it to start. While a run goes on, the process running it holds a lock on `events/<run>.lock`. If that process was killed before it could write how the run ended, `follow` stops about ten seconds later and exits 1, as it does when a run's events are removed because it keeps no record.
+
+The events are in `~/.local/state/afk/events/<id>.ndjson`, one JSON object a line (schema `afk-event/1`, see [JSON output](../reference/json.md#run-events-afk-event1)), readable only by you. They hold what the CLI's stream said each step was about (the command, the path, the query), cut to one line, with keys hidden as everywhere else AFK passes a CLI's output on. They never hold the task or the answer. A file stops growing at 4 MB, keeping the run's end, and goes 30 days after its last change; the run record stays.
+
+A session AFK hands the terminal to (the route card's open) reports nothing to AFK while it runs, so it has no events. Nor do one-shot runs (`-p`), served calls, MCP runs and ACP turns.
+
+## Task titles
+
+With `runs.titles` on (the default), a run's record keeps the first line of its task, up to 80 characters, so a list of runs says what each was for. It stays in AFK's state folder on this machine, like the rest of the record. Switch it off on the Config tab (Conversations, "Keep each task's first line") or with `afk config set runs.titles false`; records then keep only the hash. A background run's job file keeps its whole prompt either way, as `afk bg show` needs it.
+
 ## Planned
 
-- `afk runs` to list and show records. Today `afk runs` only handles a run's [worktree](worktrees.md): `diff`, `apply` and `discard`.
-- Following a running session live, step by step, from another terminal. Today [`afk attach`](sessions.md) waits for a background run to end and then opens its session.
+- `afk runs` to list and show records. Today `afk runs` follows a run and handles its [worktree](worktrees.md): `follow`, `events`, `diff`, `apply` and `discard`.

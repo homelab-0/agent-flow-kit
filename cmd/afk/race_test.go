@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -126,6 +127,15 @@ func TestARaceKeepsTheSideYouChoose(t *testing.T) {
 	}
 	if recB.Race.Check == nil || *recB.Race.Check != 1 || recB.Worktree != "afk/"+recB.ID {
 		t.Fatalf("side b's record %+v %+v", recB, recB.Race)
+	}
+	if recA.Title != "add a report" || recB.Title != "add a report" {
+		t.Errorf("titles %q %q", recA.Title, recB.Title)
+	}
+	for _, rec := range []runrec.Record{recA, recB} {
+		evs, err := runevents.Read(eventsDir(), rec.ID, 0)
+		if err != nil || len(evs) < 3 || evs[0].Where != "race" || evs[1].Harness != rec.Route.Harness || !runevents.Over(evs) {
+			t.Errorf("side %s's events %+v %v", rec.ID, evs, err)
+		}
 	}
 
 	var o, e bytes.Buffer

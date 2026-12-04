@@ -44,6 +44,7 @@ type Config struct {
 	Alerts       Alerts               `toml:"alerts"`
 	Instructions Instructions         `toml:"instructions"`
 	Session      Session              `toml:"session"`
+	Runs         Runs                 `toml:"runs"`
 	Terminal     Terminal             `toml:"terminal"`
 	Secrets      Secrets              `toml:"secrets"`
 	Telemetry    map[string]Telemetry `toml:"telemetry"`
@@ -119,6 +120,16 @@ type Session struct {
 	// RolloverSummary asks the outgoing session for a summary for the
 	// note (default true).
 	RolloverSummary *bool `toml:"rollover_summary,omitempty"`
+}
+
+// Runs is what AFK keeps about each run ([runs]).
+type Runs struct {
+	// Titles false keeps only a hash of each task in its run record. On
+	// (the default), the record also keeps the task's first line, cut to
+	// TitleMax characters, so the lists of runs (the web UI's, afk runs)
+	// can say what each was for. It stays on this machine, in the state
+	// folder. Served calls never keep one.
+	Titles *bool `toml:"titles,omitempty"`
 }
 
 // Rollover defaults and bounds.

@@ -33,6 +33,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/progstat"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
@@ -505,6 +506,20 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 		Context: cv.ctx, Compactions: cv.compactions}
 }
 
+// runTitle is the title a run's record keeps for its task: its first
+// line, unless runs.titles is off ("" then). Settings that can't be read
+// leave it on, its default.
+func runTitle(c interface {
+	LoadSettings(string) (config.Settings, error)
+}, repo, prompt string) string {
+	// Settings that can't be read may be the ones that turned titles
+	// off: nothing is kept then.
+	if s, err := c.LoadSettings(repo); err != nil || !s.RunTitles {
+		return ""
+	}
+	return runrec.TitleOf(prompt)
+}
+
 // follows reports whether a task run here carries on the conversation
 // (session.follow). Settings that can't be read leave it on, its default.
 func follows(c *core.Core, repo string) bool {
@@ -597,10 +612,17 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if err != nil {
 		dir, id = "", runrec.Fallback()
 	}
+	// What the turn does, as it does it, for afk runs follow and the web
+	// UI. A turn that keeps no record keeps no events either.
+	var evs *runevents.Writer
+	if dir != "" {
+		evs = openRunEvents(id, "here")
+	}
 	unreserve := func() {
 		if dir != "" {
 			_ = os.Remove(filepath.Join(dir, id+".json"))
 		}
+		dropRunEvents(evs, id)
 	}
 	cwd, _ := os.Getwd()
 	snap := gitstat.Take(cwd)
@@ -671,15 +693,15 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
 		defer close(done)
 		req := core.PrintRequest{Where: "here", Flags: flags, Prompt: prompt, Pass: h.pass,
-			Started: func(r engine.Route) {
+			Started: eventsStarted(evs, func(r engine.Route) {
 				at = r
 				log.Reset()
 				ev(tui.RunEvent{Label: tui.RouteLabel(r), Reset: true})
-			},
-			Events: func(_ engine.Route, e session.Event) {
+			}),
+			Events: eventsOf(evs, func(_ engine.Route, e session.Event) {
 				log.Add(e)
 				ev(tui.RunEvent{Event: &e})
-			}}
+			})}
 		if follow != nil {
 			req.Continue = &core.Conversation{Route: follow.route, Session: follow.session, Reroute: dec.Reroute}
 		}
@@ -928,6 +950,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if stopped {
 		exit = 130
 	}
+	endRunEvents(evs, res.OK, stopped, exit, res.ErrorText)
 	pre := dec.Pools.Headroom(ranOn.EntitlementPool)
 	rc := tui.Receipt{Route: ranOn, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -943,7 +966,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
 		PoolBefore: tui.PctInt(pre), PoolAfter: tui.PctInt(rc.PoolAfter), FilesChanged: ch.Files, Commits: ch.Commits,
-		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Headless: true,
+		Handoff: notePath, PromptHash: runrec.HashPrompt(dec.Prompt), Title: runTitle(c, dec.Flags.Repo, dec.Prompt), Headless: true,
 		Dir: cwd, Context: recordContext(cx, compactions),
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {

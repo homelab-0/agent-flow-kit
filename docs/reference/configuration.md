@@ -248,6 +248,12 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | `rollover_summary` | bool | `true` | ask the outgoing session for a summary for the note: one more turn on it, read-only |
 | `no_compact` | bool | `true` | turn a CLI's own auto-compaction off for every session AFK starts or reopens, where the CLI can do that for one launch (Claude Code today: [context and compaction](../guides/route-card.md#context-and-compaction)). `false` lets each CLI compact as its own settings say. A project file can't set it |
 
+### `[runs]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `titles` | bool | `true` | a run's record keeps the [first line of its task](../guides/runs.md#task-titles), up to 80 characters, so lists of runs say what each was for. `false` keeps only a hash of it. Served calls never keep one. A project file can't set it |
+
 ### `[terminal]`
 
 | Key | Type | Default | Meaning |
@@ -506,6 +512,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/gateway-models.json` | what LiteLLM's `/model/info` last said about each gateway model (upstream model names and prices, never a key), kept an hour while the model list is the same; see [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model) |
 | `~/.local/state/afk/keys.json` | your [API keys](../guides/serve.md#keys): names, limits and a hash of each key, never a key itself (mode 600); `AFK_KEYS_FILE` names another file. Deleting it deletes every key |
 | `~/.local/state/afk/alerts.json` | which [limit alerts](../guides/pools.md#limit-alerts) were shown, and for which window, so each is raised once. Deleting it makes every current alert new again |
+| `~/.local/state/afk/events/<run>.ndjson` | what each run did, step by step ([run events](../guides/runs.md#following-a-run)): never the task or the answer (mode 600). `<run>.lock` beside it is held while the run writes. Removed 30 days after the run's last event |
 | `~/.local/state/afk/bg/` | the [background runs](../guides/background.md): one private file per run with its prompt and answer, the supervisor's lock and log, and `starts.json`, the runs started on each plan in the last hour, for `limits.plan.per_hour` |
 | `~/.local/state/afk/cli-versions.json` | the version each CLI answered with, kept for a day or until its executable changes (ten minutes when it didn't answer), for [project instructions](../guides/instructions.md) (an older Claude Code doesn't read `AGENTS.md`) |
 | `~/.local/state/afk/install` | the [install script](../getting-started/install.md#with-the-install-script)'s receipt: the path it installed `afk` to and that file's SHA-256. `afk update` replaces an afk only when this file names it and the file is still the one that was installed, and rewrites the receipt afterwards. Deleting it makes `afk update` leave that afk alone |

@@ -31,8 +31,13 @@ A worktree keeps changes out of your working copy. It is not a sandbox:
 the CLI in it can still read and write anything you can.
 `
 
-const runsUsage = `afk runs — what to do with a run's changes
+const runsUsage = `afk runs — follow a run, and what to do with its changes
 
+  afk runs follow <run>             what the run does, as it does it: each
+                                    tool call and file change its CLI
+                                    reports, until it ends
+  afk runs events <run> [--json]    the same for a run that is over, all
+                                    at once; --json prints one event a line
   afk runs diff <run>               the changes the run made, as a patch
   afk runs apply <run> [--discard]  bring them into the checkout the run
                                     was started from, as uncommitted
@@ -123,6 +128,9 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	sub := argv[0]
+	if sub == "follow" || sub == "events" {
+		return runsEventsCmd(sub, argv[1:], stdout, stderr)
+	}
 	var ids []string
 	discard := false
 	for _, a := range argv[1:] {
@@ -139,7 +147,7 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "diff", "apply", "discard":
 	default:
-		fmt.Fprintf(stderr, "afk runs: unknown command %q (diff, apply or discard)\n", sub)
+		fmt.Fprintf(stderr, "afk runs: unknown command %q (follow, events, diff, apply or discard)\n", sub)
 		return 2
 	}
 	if len(ids) != 1 {

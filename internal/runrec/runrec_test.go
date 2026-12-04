@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
@@ -134,5 +135,25 @@ func TestAStalePlaceholderIsCleared(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, fresh+".json")); err != nil {
 		t.Error("a live run's id was cleared")
+	}
+}
+
+func TestTitleOf(t *testing.T) {
+	long := strings.Repeat("word ", 30)
+	for in, want := range map[string]string{
+		"":                                "",
+		"\n\n  \n":                        "",
+		"fix the  flaky\ttest":            "fix the flaky test",
+		"\n\n  first line\nsecond line\n": "first line",
+		long:                              strings.TrimRight(string([]rune(strings.TrimSpace(long))[:TitleMax-1]), " ") + "…",
+		strings.Repeat("é", TitleMax):     strings.Repeat("é", TitleMax),
+		strings.Repeat("é", TitleMax+1):   strings.Repeat("é", TitleMax-1) + "…",
+	} {
+		if got := TitleOf(in); got != want {
+			t.Errorf("TitleOf(%q) = %q, want %q", in, got, want)
+		}
+		if n := utf8.RuneCountInString(TitleOf(in)); n > TitleMax {
+			t.Errorf("TitleOf(%q) is %d characters", in, n)
+		}
 	}
 }
