@@ -134,6 +134,10 @@ func renderSafety(r safety.Report) string {
 		} else if p.Runs > 1 {
 			runs = fmt.Sprintf("%d runs", p.Runs)
 		}
+		if p.Incomplete {
+			// Not "no runs": only none that AFK could read.
+			runs += " AFK could read"
+		}
 		fmt.Fprintf(&b, "\n%s (%s), %s\n", name, p.Pool, runs)
 		switch {
 		case p.Policy == "":
@@ -202,9 +206,11 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 	if dir, err := runrec.Dir(); err == nil {
 		// A run is filed when it ends, so one that began before the
 		// window and ended in it is among these.
-		in.Runs, in.RunsSkipped = runrec.LoadAllCounted(dir, since)
+		if in.Runs, in.RunsSkipped, err = runrec.LoadAllCounted(dir, since); err != nil {
+			in.RunsErr = err.Error()
+		}
 	} else {
-		problems = append(problems, "run records: "+err.Error())
+		in.RunsErr = err.Error()
 	}
 	return in, problems
 }

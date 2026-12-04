@@ -395,6 +395,7 @@ func TestSafetySaysWhatItCouldntRead(t *testing.T) {
 		t.Fatalf("%d %s", code, errb.String())
 	}
 	for _, want := range []string{
+		"Claude Code (anthropic-max), 2 runs AFK could read\n",
 		"sessions at once    nothing to go on  1 at most",
 		"; AFK couldn't count 1 run record, so it may be more",
 		"network address     nothing to go on  afk serve is set to listen on 127.0.0.1:8484, a loopback address; AFK couldn't read afk serve's state file, so it can't tell whether one is listening somewhere else",
@@ -411,5 +412,37 @@ func TestSafetySaysWhatItCouldntRead(t *testing.T) {
 	}
 	if in, _ := gatherSafety(now.AddDate(0, 0, -30)); in.Running != "" || in.RunningErr != "" {
 		t.Errorf("%+v", in)
+	}
+}
+
+// A runs folder AFK can't list is not a machine with no runs.
+func TestSafetySaysWhenRunRecordsCantBeRead(t *testing.T) {
+	_, now := safetyMachine(t, "")
+	dir, err := runrec.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := gatherSafety(now.AddDate(0, 0, -30))
+	if in.RunsErr == "" || len(in.Runs) != 0 {
+		t.Fatalf("%+v", in)
+	}
+	var out, errb strings.Builder
+	if code := safetyCmd(nil, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	for _, want := range []string{
+		"Claude Code (anthropic-max), no runs AFK could read\n",
+		"runs                nothing to go on  AFK couldn't read its run records, so it can't tell what ran on this plan",
+		"! run records: ",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
 	}
 }

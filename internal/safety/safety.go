@@ -98,6 +98,8 @@ type Inputs struct {
 	// RunsSkipped is how many run records of the period couldn't be
 	// read, so the counts may be short of them.
 	RunsSkipped int
+	// RunsErr is why the run records couldn't be read at all.
+	RunsErr string
 }
 
 // Line is one figure about how a plan was used or what can reach it.
@@ -119,8 +121,11 @@ type PlanReport struct {
 	Policy        string `json:"policy"`
 	PolicyChecked string `json:"policy_checked"`
 	// Runs is how many of AFK's runs on the plan the lines rest on.
-	Runs  int    `json:"runs"`
-	Lines []Line `json:"lines"`
+	Runs int `json:"runs"`
+	// Incomplete says AFK couldn't read every run record that may be
+	// this plan's, so Runs and the counts may be short.
+	Incomplete bool   `json:"incomplete"`
+	Lines      []Line `json:"lines"`
 }
 
 // Report is the whole report.
@@ -170,7 +175,8 @@ func Build(in Inputs, lines Lines) Report {
 		}
 	}
 	byPool := map[string][]span{}
-	unread := 0
+	// The records of each plan with no start time AFK can read.
+	unread, unreadBy := 0, map[string]int{}
 	for _, rec := range in.Runs {
 		pool := planOf(rec, own)
 		if pool == "" {
@@ -179,6 +185,7 @@ func Build(in Inputs, lines Lines) Report {
 		start, err := time.Parse(time.RFC3339, rec.StartedAt)
 		if err != nil {
 			unread++
+			unreadBy[pool]++
 			continue
 		}
 		end, err := time.Parse(time.RFC3339, rec.EndedAt)
@@ -196,9 +203,9 @@ func Build(in Inputs, lines Lines) Report {
 	if in.RunsSkipped > 0 {
 		r.Problems = append(r.Problems, fmt.Sprintf("%s AFK couldn't read, not counted", plural(in.RunsSkipped, "run record")))
 	}
-	// Records AFK couldn't count may be on any plan, so a count that
-	// came out under the line isn't known to be under it.
-	missing := unread + in.RunsSkipped
+	if in.RunsErr != "" {
+		r.Problems = append(r.Problems, "run records: "+in.RunsErr)
+	}
 	if in.SettingsErr != "" {
 		r.Problems = append(r.Problems, "settings: "+in.SettingsErr)
 	}
@@ -209,23 +216,39 @@ func Build(in Inputs, lines Lines) Report {
 		r.Problems = append(r.Problems, "afk serve's state file: "+in.RunningErr)
 	}
 	plans := append([]Plan(nil), in.Plans...)
-	for pool := range byPool {
-		if !hasPool(plans, pool) {
-			// Runs on a plan AFK has no CLI for: still its traffic.
-			plans = append(plans, Plan{Pool: pool})
+	for _, pools := range []map[string]bool{poolsOf(byPool), poolsOf(unreadBy)} {
+		for pool := range pools {
+			if !hasPool(plans, pool) {
+				// Runs on a plan AFK has no CLI for: still its traffic.
+				plans = append(plans, Plan{Pool: pool})
+			}
 		}
 	}
 	sort.SliceStable(plans, func(i, j int) bool { return plans[i].Pool < plans[j].Pool })
 	for _, p := range plans {
 		spans := byPool[p.Pool]
-		if len(spans) == 0 && !p.Installed {
+		// A record AFK couldn't open may be on any plan; one it opened
+		// and couldn't place in time is on the plan it names. Either
+		// way a count that came out under the line isn't known to be.
+		missing := unreadBy[p.Pool] + in.RunsSkipped
+		if len(spans) == 0 && !p.Installed && unreadBy[p.Pool] == 0 {
 			continue
 		}
-		pr := PlanReport{Pool: p.Pool, CLI: p.CLI, Display: p.Display, Vendor: p.Vendor, Policy: p.Policy, PolicyChecked: p.PolicyChecked, Runs: len(spans)}
-		if len(spans) == 0 {
+		pr := PlanReport{Pool: p.Pool, CLI: p.CLI, Display: p.Display, Vendor: p.Vendor, Policy: p.Policy, PolicyChecked: p.PolicyChecked,
+			Runs: len(spans), Incomplete: missing > 0 || in.RunsErr != ""}
+		switch {
+		case len(spans) > 0:
+		case in.RunsErr != "":
+			pr.Lines = append(pr.Lines, Line{ID: "runs", Title: "runs", Verdict: NoData, Evidence: []string{},
+				What: "AFK couldn't read its run records, so it can't tell what ran on this plan"})
+		case missing > 0:
+			pr.Lines = append(pr.Lines, Line{ID: "runs", Title: "runs", Verdict: NoData, Evidence: []string{},
+				What: fmt.Sprintf("AFK could read no runs on this plan in the last %s; it couldn't count %s, so there may be some", daysText(in.Days), plural(missing, "run record"))})
+		default:
 			pr.Lines = append(pr.Lines, Line{ID: "runs", Title: "runs", Verdict: NoData, Evidence: []string{},
 				What: fmt.Sprintf("AFK recorded no runs on this plan in the last %s", daysText(in.Days))})
-		} else {
+		}
+		if len(spans) > 0 {
 			pr.Lines = append(pr.Lines, atOnce(spans, lines, in.Loc, from), hours(spans, lines, in.Loc, from, in.Now), unattended(spans, lines, in.Loc, from))
 			for i := range pr.Lines {
 				if l := &pr.Lines[i]; missing > 0 && l.Verdict == Fine {
@@ -259,6 +282,14 @@ func planOf(r runrec.Record, own map[string]string) string {
 		return own[rt.Harness]
 	}
 	return ""
+}
+
+func poolsOf[V any](m map[string]V) map[string]bool {
+	out := map[string]bool{}
+	for k := range m {
+		out[k] = true
+	}
+	return out
 }
 
 func hasPool(ps []Plan, pool string) bool {

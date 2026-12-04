@@ -128,6 +128,16 @@ func TestHoursWithTrafficCountsADayAndARow(t *testing.T) {
 	if len(l.Evidence) != 1 || l.Evidence[0] != "hours of the day with runs: 00-01, 09-11, 15, 23" {
 		t.Errorf("%v", l.Evidence)
 	}
+	// A record's times are whole seconds, so a run that ended at 10:00
+	// was still going in the first second of hour 10.
+	l = line(t, Build(inputs(run("bg", max, "12-02 09:00", "12-02 10:00")), DefaultLines), max, "hours")
+	if l.What != "2 hours of a day's 24 at most (2026-12-02), 2 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 09-10" {
+		t.Errorf("%+v", l)
+	}
+	l = line(t, Build(inputs(run("bg", max, "12-02 09:00", "12-02 09:59")), DefaultLines), max, "hours")
+	if l.What != "1 hour of a day's 24 at most (2026-12-02), 1 hour in a row at most" {
+		t.Errorf("%+v", l)
+	}
 }
 
 func TestHoursAreCountedInTheLocalDay(t *testing.T) {
@@ -763,5 +773,56 @@ func TestAStateFileAFKCantReadIsNotCalledFine(t *testing.T) {
 	in.Listen, in.PlanRuns = "127.0.0.1:8484", false
 	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Fine {
 		t.Errorf("%+v", l)
+	}
+}
+
+// A record AFK opened and couldn't place in time is on the plan it
+// names, and leaves the other plans' counts as they are.
+func TestARecordWithNoStartTimeCountsAgainstItsOwnPlan(t *testing.T) {
+	bad := run("bg", "xai-grok", "12-02 09:00", "12-02 09:05")
+	bad.StartedAt = "yesterday"
+	in := inputs(run("bg", max, "12-02 09:00", "12-02 09:05"), bad)
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "at-once"); l.Verdict != Fine || l.What != "1 at most, on 2026-12-02 09:00" {
+		t.Errorf("%+v", l)
+	}
+	// Its plan is shown, though its CLI isn't here and no run was counted.
+	if l := line(t, r, "xai-grok", "runs"); l.Verdict != NoData || l.What != "AFK could read no runs on this plan in the last 30 days; it couldn't count 1 run record, so there may be some" {
+		t.Errorf("%+v", l)
+	}
+	for _, p := range r.Plans {
+		if want := p.Pool == "xai-grok"; p.Incomplete != want {
+			t.Errorf("%s incomplete %v", p.Pool, p.Incomplete)
+		}
+	}
+	if len(r.Problems) != 1 || r.Problems[0] != "1 run record with no start time AFK can read, not counted" {
+		t.Errorf("%v", r.Problems)
+	}
+}
+
+// With records AFK couldn't read, a plan with none it could read isn't
+// said to have no runs.
+func TestNoReadableRunsIsNotNoRuns(t *testing.T) {
+	in := inputs()
+	in.RunsSkipped = 3
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "runs"); l.Verdict != NoData || l.What != "AFK could read no runs on this plan in the last 30 days; it couldn't count 3 run records, so there may be some" {
+		t.Errorf("%+v", l)
+	}
+	if !r.Plans[0].Incomplete {
+		t.Errorf("%+v", r.Plans[0])
+	}
+	in = inputs()
+	in.RunsErr = "open runs: permission denied"
+	r = Build(in, DefaultLines)
+	if l := line(t, r, max, "runs"); l.Verdict != NoData || l.What != "AFK couldn't read its run records, so it can't tell what ran on this plan" {
+		t.Errorf("%+v", l)
+	}
+	if !r.Plans[0].Incomplete || len(r.Problems) != 1 || r.Problems[0] != "run records: open runs: permission denied" {
+		t.Errorf("%+v %v", r.Plans[0], r.Problems)
+	}
+	// And with nothing unread, a plan with no runs is just that.
+	if r := Build(inputs(), DefaultLines); r.Plans[0].Incomplete || line(t, r, max, "runs").What != "AFK recorded no runs on this plan in the last 30 days" {
+		t.Errorf("%+v", r.Plans[0])
 	}
 }

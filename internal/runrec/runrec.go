@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -219,28 +220,33 @@ const MaxLoad = 5000
 // first (by when the session ended). Placeholders, records of another schema and files
 // that don't decode are skipped. A missing dir is no records.
 func Load(dir string, since time.Time) []Record {
-	recs, _ := load(dir, since, MaxLoad)
+	recs, _, _ := load(dir, since, MaxLoad)
 	return recs
 }
 
 // LoadAll is Load without the MaxLoad cap, for a look back over a period
 // that newer records must not crowd out.
 func LoadAll(dir string, since time.Time) []Record {
-	recs, _ := load(dir, since, 0)
+	recs, _, _ := load(dir, since, 0)
 	return recs
 }
 
-// LoadAllCounted is LoadAll, and how many record files touched at or
+// LoadAllCounted is LoadAll for a count that must not come out short
+// without saying so. skipped is how many record files touched at or
 // after since it had to leave out: ones it couldn't read or decode, or
-// of another schema. A count that must not come out short can say so.
-func LoadAllCounted(dir string, since time.Time) (recs []Record, skipped int) {
+// of another schema. err is why dir couldn't be listed at all; a
+// missing dir is no records and no error.
+func LoadAllCounted(dir string, since time.Time) (recs []Record, skipped int, err error) {
 	return load(dir, since, 0)
 }
 
-func load(dir string, since time.Time, max int) (recs []Record, skipped int) {
+func load(dir string, since time.Time, max int) (recs []Record, skipped int, err error) {
 	ents, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, nil
+	}
 	if err != nil {
-		return nil, 0
+		return nil, 0, err
 	}
 	type file struct {
 		name string
@@ -276,7 +282,10 @@ func load(dir string, since time.Time, max int) (recs []Record, skipped int) {
 	for _, f := range files {
 		b, err := os.ReadFile(filepath.Join(dir, f.name))
 		if err != nil {
-			skipped++
+			// One removed since the listing is no longer a record.
+			if !errors.Is(err, fs.ErrNotExist) {
+				skipped++
+			}
 			continue
 		}
 		var r Record
@@ -301,9 +310,9 @@ func load(dir string, since time.Time, max int) (recs []Record, skipped int) {
 		out = append(out, g.r)
 	}
 	if len(out) == 0 {
-		return nil, skipped
+		return nil, skipped, nil
 	}
-	return out, skipped
+	return out, skipped, nil
 }
 
 // StalePlaceholder is how old an empty reserved record must be before

@@ -171,10 +171,10 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 |---|---|
 | `days`, `from`, `to` | the number of days of runs looked at, and the period |
 | `thresholds` | AFK's own lines between `fine` and `worth a look`: `at_once` (sessions at once), `hours` (hours with traffic, of one day or in a row), `unattended_day` (unattended runs in one day). A figure over one reads `worth a look` |
-| `plans` | per plan: `pool`, `cli`, `display`, `vendor`, `policy` (the vendor's own policy page) and `policy_checked` (the day the link was last opened, `""` when it wasn't), `runs` (the runs the lines rest on) and `lines` |
+| `plans` | per plan: `pool`, `cli`, `display`, `vendor`, `policy` (the vendor's own policy page) and `policy_checked` (the day the link was last opened, `""` when it wasn't), `runs` (the runs the lines rest on), `incomplete` (true when AFK couldn't read every run record that may be this plan's, so `runs` and the counts may be short) and `lines` |
 | `plans[].lines` | `id` (`at-once`, `hours`, `unattended`, `keys`, `address`, or `runs` alone for a plan with no runs), `title`, `verdict` (`fine`, `worth a look` or `nothing to go on`), `what` (the figure, in words) and `evidence` (what it rests on) |
 | `unseen` | what the report can't see, such as one-shot runs, anything started in a CLI outside AFK, and a proxy in front of `afk serve` |
-| `problems` | what AFK couldn't read: its settings, its keys, `afk serve`'s state file, a run record or its start time |
+| `problems` | what AFK couldn't read: its settings, its keys, `afk serve`'s state file, the run records, one of them or its start time |
 
 ## Assist (`afk-assist/1`)
 
