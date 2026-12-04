@@ -309,15 +309,18 @@ func OwnPlan(harness string) string {
 // (--model, a harness key's call, an editor's model over ACP) runs the
 // CLI on its own sign-in, and its route carries no pool or price unless
 // that sign-in is an API key or the plan's extra usage, so it drew on
-// the CLI's own plan.
+// the CLI's own plan. A catalog whose pools give no cost class can leave
+// such a route naming that plan with no price, which is the same thing.
 func RunPlan(rt engine.Route) string {
 	switch {
 	case rt.ExtraUsage:
 		return ""
 	case rt.CostClass == "subscription":
 		return rt.EntitlementPool
-	case rt.Pinned && rt.CostClass == "" && rt.EntitlementPool == "" && !rt.IsGateway() && !rt.IsLocal():
-		return OwnPlan(rt.Harness)
+	case rt.Pinned && rt.CostClass == "" && !rt.IsGateway() && !rt.IsLocal():
+		if own := OwnPlan(rt.Harness); rt.EntitlementPool == "" || rt.EntitlementPool == own {
+			return own
+		}
 	}
 	return ""
 }

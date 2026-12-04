@@ -27,9 +27,31 @@ func TestRunPlan(t *testing.T) {
 		{"a free route", engine.Route{Harness: "claude", CostClass: "free"}, ""},
 		{"a route that isn't a pin and names no plan", engine.Route{Harness: "claude"}, ""},
 		{"a pin that names another pool", engine.Route{Harness: "claude", Pinned: true, EntitlementPool: "some-pool"}, ""},
+		{"a pin that names the CLI's own plan and no price", engine.Route{Harness: "claude", Pinned: true, EntitlementPool: "anthropic-max"}, "anthropic-max"},
+		{"a free model you named", engine.Route{Harness: "claude", Pinned: true, CostClass: "free"}, ""},
+		{"a model you named, billed per token, with no pool", engine.Route{Harness: "claude", Pinned: true, CostClass: MeteredPool}, ""},
+		{"a pin on a CLI with no plan of its own that names a plan", engine.Route{Harness: "opencode", Pinned: true, EntitlementPool: "openai-plus"}, ""},
 	} {
 		if got := RunPlan(c.rt); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Every plan is the own plan of the CLI that is its home, so a run on a
+// model you named lands on a plan the reports list.
+func TestEveryPlanIsItsCLIsOwn(t *testing.T) {
+	if len(PlanPools()) == 0 {
+		t.Fatal("no plans")
+	}
+	for _, p := range PlanPools() {
+		if got := OwnPlan(PlanCLI(p)); got != p {
+			t.Errorf("%s is the plan of %s, whose own plan is %q", p, PlanCLI(p), got)
+		}
+	}
+	for _, h := range PlanCLIs() {
+		if PlanCLI(OwnPlan(h)) != h {
+			t.Errorf("%s: its own plan %q is the plan of %q", h, OwnPlan(h), PlanCLI(OwnPlan(h)))
 		}
 	}
 }

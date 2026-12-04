@@ -89,7 +89,8 @@ type report struct {
 	To     string       `json:"to"`
 	Plans  []reportPlan `json:"plans"`
 	// Outside is the runs that weren't on a plan: a CLI on an API key,
-	// extra usage, a gateway or a local model.
+	// extra usage, a gateway, a local or free model, or a model you
+	// named on a CLI with no plan of its own.
 	Outside struct {
 		Runs    int   `json:"runs"`
 		Seconds int64 `json:"seconds"`
@@ -399,7 +400,7 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		}
 	}
 	if rep.Outside.Runs > 0 {
-		fmt.Fprintf(w, "\nNot on a plan (API key, extra usage, gateway or local model)\n  runs      %d, %s\n", rep.Outside.Runs, durText(rep.Outside.Seconds))
+		fmt.Fprintf(w, "\nNot on a plan (API key, extra usage, gateway, local or free model, or a CLI with no plan of its own)\n  runs      %d, %s\n", rep.Outside.Runs, durText(rep.Outside.Seconds))
 	}
 	var barely []string
 	for _, p := range rep.Plans {

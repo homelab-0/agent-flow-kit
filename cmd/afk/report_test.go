@@ -78,7 +78,7 @@ func TestReportMonth(t *testing.T) {
 	s := b.String()
 	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "  model     Fable (weekly) Nov 8 09:00 100% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
 		"  5-hour    3 seen to reset this month; 2 read within an hour of the reset: 50% used on average, 1 under 20%; 1 unknown", "12k in, 800 out, reported for 1 of 2 runs",
-		"openai-plus", "xai-grok", "Not on a plan", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
+		"openai-plus", "xai-grok", "Not on a plan (API key, extra usage, gateway, local or free model, or a CLI with no plan of its own)\n", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}
