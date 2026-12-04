@@ -61,6 +61,10 @@ func openRunEvents(id, where string) *runevents.Writer {
 	}
 	dir := eventsDir()
 	pruneEvents(dir, time.Now())
+	// The id was just reserved, so a file under it is left from a run
+	// whose record went (a record that couldn't be written frees its id
+	// again): it isn't this run's.
+	_ = os.Remove(runevents.Path(dir, id))
 	w, err := runevents.Open(dir, id)
 	if err != nil {
 		return nil
