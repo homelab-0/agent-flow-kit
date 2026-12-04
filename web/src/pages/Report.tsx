@@ -80,15 +80,20 @@ const median = (xs: number[]) => {
 };
 const tok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
+// dayIndex is which day of the month t falls on, counted in calendar
+// days from the month's first, so a day of 23 or 25 hours (a clock
+// change) is still one day.
+function dayIndex(from: Date, t: number): number {
+  const d = new Date(t);
+  return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime()) / 86400_000);
+}
+
 // lanesOf turns the month's readings into one lane per limit: for each
 // day, the share used at that day's last reading, or unknown.
 function lanesOf(rep: Report, rs: Reading[], harnessOf: Record<string, string>, now: number): Lane[] {
   const from = parseTime(rep.from)!;
   const days = Math.round((parseTime(rep.to)!.getTime() - from.getTime()) / 86400_000);
-  const dayOf = (t: number) => {
-    const d = new Date(t);
-    return Math.floor((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime()) / 86400_000 + 0.5);
-  };
+  const dayOf = (t: number) => dayIndex(from, t);
   // Days after today have no reading yet: they are left empty, not
   // striped.
   const today = dayOf(now);
@@ -130,7 +135,8 @@ export function MonthReport() {
   const st = useLoad<StatusResp>("/v1/afk/status", []);
   const pools = st.data?.pools ?? {};
   const harnessOf: Record<string, string> = Object.fromEntries(Object.entries(pools).map(([h, p]) => [p, h]));
-  const rep = r.data?.report;
+  // Only the month asked for: never another month's figures under its name.
+  const rep = r.data?.report?.month === month ? r.data.report : undefined;
   const now = parseTime(r.data?.now)?.getTime() ?? Date.now();
   const lanes = rep && r.data ? lanesOf(rep, r.data.readings, harnessOf, now) : [];
   // A plan whose CLI is installed but has no reading this month still
@@ -139,7 +145,7 @@ export function MonthReport() {
   const silent = (st.data?.view.Plans ?? []).map((p) => ({ p, pool: pools[p.Harness] ?? p.Harness })).filter((x) => !shown.has(x.pool));
   const days = lanes[0]?.cells.length ?? (rep ? Math.round((parseTime(rep.to)!.getTime() - parseTime(rep.from)!.getTime()) / 86400_000) : 30);
   const from = rep ? parseTime(rep.from)! : new Date();
-  const todayIdx = Math.floor((now - from.getTime()) / 86400_000);
+  const todayIdx = dayIndex(from, now);
 
   const runs = rep ? rep.plans.reduce((a, p) => a + p.runs, 0) : 0;
   const secs = rep ? rep.plans.reduce((a, p) => a + p.seconds, 0) : 0;

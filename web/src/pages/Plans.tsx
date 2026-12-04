@@ -159,7 +159,9 @@ function track(rs: Reading[], t0: number, t1: number, now: number): Track {
 // leftAtLastReset is how much of a limit was left at its last reset in
 // the readings, when a reading came close enough before it.
 export function leftAtLastReset(rs: Reading[], window: string, now: number): number | null {
-  const near = NEAR_MS[window] ?? NEAR_MS.weekly;
+  // A window of no known length has no "close enough": say nothing.
+  const near = NEAR_MS[window];
+  if (near == null) return null;
   let best: { reset: number; at: number; u: number } | null = null;
   for (const r of rs) {
     const reset = parseTime(r.resets_at)?.getTime() ?? 0;
@@ -335,7 +337,7 @@ function Timeline() {
                       <div className="lstat">
                         <span className="num faint">unknown</span>
                         {p.RunsToday > 0 && <span className="lbl">{p.RunsToday} runs today</span>}
-                        {p.SetAside && <span className="note bad">{p.Note}</span>}
+                        {p.Note && <span className={p.SetAside ? "note bad" : "lbl"}>{p.Note}</span>}
                       </div>
                     </div>
                   ) : (
@@ -409,8 +411,9 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
           <span className={"num" + (l.left == null ? " faint" : out ? " bad" : "")}>{pct(l.left)}</span>
           <span className="lbl">{l.left == null ? "now" : "left"}{nextReset ? ` · resets ${until(nextReset)}` : ""}</span>
         </div>
-        {l.avoided && <span className="note warn">AFK keeps off these models until it resets.</span>}
+        {l.avoided && <span className="note warn">90% or more used: AFK keeps off these models until it resets.</span>}
         {p?.SetAside && <span className="note bad">{p.Note || "Set aside after a failed run"}</span>}
+        {p && !p.SetAside && p.Note && <span className="lbl">{p.Note}</span>}
         {p && !p.SetAside && p.Pace && <span className="lbl">{p.Pace}</span>}
         {was != null && <span className="lbl">{Math.round(was)}% was left at the last reset</span>}
       </div>
@@ -421,12 +424,17 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
 // headline says the one thing worth knowing about the plans now.
 function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): string {
   if (!plans) return "Plans";
-  const atLimit = all.filter(({ l }) => l.avoided || (l.left != null && l.left <= 0));
-  if (atLimit.length) {
-    const { l } = atLimit[0];
+  const atLimit = all.filter(({ l }) => l.left != null && l.left <= 0);
+  const kept = all.filter(({ l }) => l.avoided && !(l.left != null && l.left <= 0));
+  const first = atLimit[0] ?? kept[0];
+  if (first) {
+    const { l } = first;
     const when = l.resets ? ` Until it resets ${until(l.resets)},` : " Until it resets,";
-    if (l.limit) return `${l.name} is at its ${windowText(l.window)} limit.${when} AFK sends ${l.name} work to another model.`;
-    return `${l.pool} has used its ${windowText(l.window)} limit.${when} AFK routes around it.`;
+    const what = l.limit ? `${l.name} work goes to another model` : "AFK routes around it";
+    if (atLimit.length && l.limit) return `${l.name} has used its ${windowText(l.window)} limit.${when} ${what}.`;
+    if (atLimit.length) return `${l.pool} has used its ${windowText(l.window)} limit.${when} ${what}.`;
+    const name = l.limit ? l.name : l.pool;
+    return `${name} has 10% or less left of its ${windowText(l.window)} limit.${when} ${what}.`;
   }
   const aside = plans.find((p) => p.SetAside);
   if (aside) return `${cliName(aside.Harness)}'s plan is set aside${aside.Note ? `: ${aside.Note}` : "."}`;

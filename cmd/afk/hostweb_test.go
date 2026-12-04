@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,7 +30,10 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "s"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "c"))
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "r"))
+	t.Setenv("AFK_CONFIG", "") // a developer's own config stays out of it
 	paths := config.PathsFor(home, os.Getenv)
+	// web.listen takes no port 0: pick a free port (another process could
+	// take it before the host binds it, which fails the test loudly).
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,10 +46,18 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var logs bytes.Buffer
+	logs := &lockedBuffer{}
 	done := make(chan int, 1)
-	go func() { done <- hostRun(ctx, &logs) }()
+	go func() { done <- hostRun(ctx, logs) }()
+	// However the test ends, the host stops before its folder goes.
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the host didn't stop")
+		}
+	})
 	var st hostState
 	for i := 0; i < 200; i++ {
 		var ok bool
@@ -69,7 +81,7 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	base := "http://" + addr
+	base := "http://" + st.Web
 	var sess struct {
 		SignedIn bool   `json:"signed_in"`
 		CSRF     string `json:"csrf"`
@@ -162,12 +174,32 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 		t.Errorf("the audit log has %d saved route.prefer changes from the web: %+v", web, audit.Entries)
 	}
 
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the host didn't stop")
+	// Turned off, the host makes no more links for it.
+	if _, err := config.SetKey(paths, "web.enabled", "false", false); err != nil {
+		t.Fatal(err)
 	}
+	if err := sock.Call(ctx, http.MethodPost, "/v1/afk/web/link", nil, &link); err == nil {
+		t.Errorf("a link with the web UI off: %v", link)
+	}
+
+}
+
+// lockedBuffer is a log the host writes while the test reads it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 func getJSON(t *testing.T, c *http.Client, url string, v any) {

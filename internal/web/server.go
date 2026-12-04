@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"net"
@@ -38,10 +39,20 @@ type Server struct {
 	Level func() host.Level
 	// Extra answers the routes only the browser has (Esc, the session).
 	Extra map[string]http.HandlerFunc
+	// On reports whether the web UI is switched on (web.enabled), read
+	// on each request: once it is off, every request is refused.
+	On func() bool
 
-	once     sync.Once
-	byLevel  map[host.Level]http.Handler
-	limitMu  sync.Mutex
+	once    sync.Once
+	byLevel map[host.Level]http.Handler
+	limitMu sync.Mutex
+	buckets map[string]*bucket
+}
+
+// bucket is one rate limit: each signed-in session has its own, and
+// everything without a session shares one, so no other process on this
+// computer can use up the owner's.
+type bucket struct {
 	tokens   float64
 	lastFill time.Time
 }
@@ -52,7 +63,7 @@ func (s *Server) handlers() {
 		for _, l := range []host.Level{host.Look, host.Manage, host.StartRuns} {
 			s.byLevel[l] = s.API.Handler(l, "web", nil)
 		}
-		s.tokens = burst
+		s.buckets = map[string]*bucket{}
 	})
 }
 
@@ -62,18 +73,29 @@ const (
 	burst = 200.0
 )
 
-func (s *Server) allow() bool {
+func (s *Server) allow(r *http.Request) bool {
+	key := ""
+	if _, id, ok := s.signedIn(r); ok {
+		key = hash(id)
+	}
 	s.limitMu.Lock()
 	defer s.limitMu.Unlock()
 	now := time.Now()
-	if !s.lastFill.IsZero() {
-		s.tokens = min(burst, s.tokens+now.Sub(s.lastFill).Seconds()*rate)
+	b := s.buckets[key]
+	if b == nil {
+		if len(s.buckets) > 1000 {
+			// Sessions that ended leave their buckets: start afresh.
+			s.buckets = map[string]*bucket{}
+		}
+		b = &bucket{tokens: burst, lastFill: now}
+		s.buckets[key] = b
 	}
-	s.lastFill = now
-	if s.tokens < 1 {
+	b.tokens = min(burst, b.tokens+now.Sub(b.lastFill).Seconds()*rate)
+	b.lastFill = now
+	if b.tokens < 1 {
 		return false
 	}
-	s.tokens--
+	b.tokens--
 	return true
 }
 
@@ -116,7 +138,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this address isn't AFK's", http.StatusMisdirectedRequest)
 		return
 	}
-	if !s.allow() {
+	if s.On != nil && !s.On() {
+		http.Error(w, "the web UI is off (web.enabled)", http.StatusServiceUnavailable)
+		return
+	}
+	if !s.allow(r) {
 		w.Header().Set("Retry-After", "1")
 		jsonOut(w, http.StatusTooManyRequests, map[string]string{"error": "too many requests; slow down"})
 		return
@@ -139,6 +165,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, http.StatusUnauthorized, map[string]string{"error": "sign in first: run afk web open"})
 			return
 		}
+		// A page elsewhere (another port on this computer counts as the
+		// same site) can't read what a GET returns, but some GETs start
+		// a CLI or git: only this listener's own page, or a link typed
+		// in, may ask.
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			jsonOut(w, http.StatusForbidden, map[string]string{"error": "this request came from another page"})
+			return
+		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if !s.sameOrigin(r) {
 				jsonOut(w, http.StatusForbidden, map[string]string{"error": "this change came from another page"})
@@ -149,8 +183,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if p == "/v1/afk/web/signout" && r.Method == http.MethodPost {
-				s.Auth.End(id)
+				err := s.Auth.End(id)
 				http.SetCookie(w, &http.Cookie{Name: Cookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+				if err != nil {
+					jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "signed out until afk host stops, but the sessions file wasn't saved: " + err.Error()})
+					return
+				}
 				jsonOut(w, http.StatusOK, map[string]bool{"signed_out": true})
 				return
 			}
@@ -163,10 +201,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if h == nil {
 			h = s.byLevel[host.Look]
 		}
+		if p == "/v1/afk/events" {
+			// A stream stays open: it ends when its session does.
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			go s.watch(ctx, cancel, id)
+			r = r.WithContext(ctx)
+		}
 		h.ServeHTTP(w, r)
 		return
 	}
 	s.files(w, r)
+}
+
+// watch ends a stream once its session is signed out or runs out.
+func (s *Server) watch(ctx context.Context, cancel func(), id string) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		ended := s.Auth.Ended()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ended:
+		case <-t.C:
+		}
+		if _, ok := s.Auth.Session(id); !ok {
+			cancel()
+			return
+		}
+	}
 }
 
 func (s *Server) signedIn(r *http.Request) (Session, string, bool) {
@@ -196,18 +260,11 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	// A page on another site can send a browser here too, but not without
-	// saying so (Sec-Fetch-Site): its bad links don't count towards the
-	// lock, or any page could lock you out. The link itself is 256 random
-	// bits, which no page guesses.
-	site := r.Header.Get("Sec-Fetch-Site")
-	id, ok := s.Auth.Redeem(r.URL.Query().Get("t"), site != "cross-site" && site != "same-site")
+	// The link is 256 random bits, which no one guesses: a bad one just
+	// opens nothing.
+	id, ok := s.Auth.Redeem(r.URL.Query().Get("t"))
 	if !ok {
-		why := "used"
-		if s.Auth.Locked() {
-			why = "locked"
-		}
-		http.Redirect(w, r, "/?signin="+why, http.StatusSeeOther)
+		http.Redirect(w, r, "/?signin=used", http.StatusSeeOther)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: Cookie, Value: id, Path: "/", MaxAge: int(SessionLife.Seconds()), HttpOnly: true, SameSite: http.SameSiteStrictMode})
@@ -218,7 +275,6 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	sess, _, ok := s.signedIn(r)
 	out := map[string]any{"signed_in": ok, "listen": s.Addr, "machine": s.API.Machine}
 	if !ok {
-		out["locked"] = s.Auth.Locked()
 		jsonOut(w, http.StatusUnauthorized, out)
 		return
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,9 @@ type webDeps struct {
 	statusAt time.Time
 	harn     *tui.HarnessesView
 	harnAt   time.Time
+	// gen counts forget calls: a view read before a change isn't kept
+	// after it.
+	gen int
 }
 
 // webKeep is how long a slow view is served again.
@@ -50,13 +54,16 @@ func (d *webDeps) statusView(ctx context.Context, fresh bool) (*tui.StatusView, 
 		d.mu.Unlock()
 		return v, nil
 	}
+	gen := d.gen
 	d.mu.Unlock()
 	v, err := d.panel().Status(ctx)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
-	d.status, d.statusAt = v, time.Now()
+	if d.gen == gen {
+		d.status, d.statusAt = v, time.Now()
+	}
 	d.mu.Unlock()
 	return v, nil
 }
@@ -68,13 +75,16 @@ func (d *webDeps) harnesses(ctx context.Context, fresh bool) (*tui.HarnessesView
 		d.mu.Unlock()
 		return v, nil
 	}
+	gen := d.gen
 	d.mu.Unlock()
 	v, err := d.panel().Harnesses(ctx)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
-	d.harn, d.harnAt = v, time.Now()
+	if d.gen == gen {
+		d.harn, d.harnAt = v, time.Now()
+	}
 	d.mu.Unlock()
 	return v, nil
 }
@@ -83,6 +93,7 @@ func (d *webDeps) harnesses(ctx context.Context, fresh bool) (*tui.HarnessesView
 func (d *webDeps) forget() {
 	d.mu.Lock()
 	d.status, d.harn = nil, nil
+	d.gen++
 	d.mu.Unlock()
 }
 
@@ -136,6 +147,64 @@ func webLock(key, group string, e tui.ConfigEdit) string {
 	return ""
 }
 
+// capWriter keeps the first max bytes written to it, then refuses the
+// rest, which stops the writer feeding it.
+type capWriter struct {
+	max int
+	b   bytes.Buffer
+	cut bool
+}
+
+var errCut = errors.New("cut")
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.b.Len(); len(p) > room {
+		w.b.Write(p[:max(room, 0)])
+		w.cut = true
+		return max(room, 0), errCut
+	}
+	return w.b.Write(p)
+}
+
+// webHidden reports whether a setting's value is a command: a hook's,
+// or the command that fetches a secret (cmd:...). The web UI names it
+// but leaves what it runs to the TUI.
+func webHidden(key, val string) bool {
+	return strings.HasPrefix(key, "hook.") || strings.HasPrefix(strings.TrimSpace(val), "cmd:")
+}
+
+// pendingOn names what the next sync would switch on: a server or skill
+// waiting to be written into a CLI, as "name (cli)".
+func (d *webDeps) pendingOn(ctx context.Context, kind string) ([]string, error) {
+	var out []string
+	add := func(name string, cells map[string]string) {
+		for cli, c := range cells {
+			if c == "pending" {
+				out = append(out, name+" ("+cli+")")
+			}
+		}
+	}
+	if kind == "skills" {
+		v, err := d.panel().Skills(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range v.Rows {
+			add(r.Name, r.Cells)
+		}
+	} else {
+		v, err := d.panel().MCP(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range v.Rows {
+			add(r.Name, r.Cells)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (d *webDeps) configRows(ctx context.Context) (map[string]any, map[string]webConfigRow, error) {
 	v, err := d.panel().Config(ctx)
 	if err != nil {
@@ -148,6 +217,10 @@ func (d *webDeps) configRows(ctx context.Context) (map[string]any, map[string]we
 		key, val := kv[0], kv[1]
 		group, label, desc := tui.ConfigInfo(key)
 		row := webConfigRow{Key: key, Value: val, Group: group, Label: strings.TrimSpace(label), Desc: desc}
+		if webHidden(key, val) {
+			// What runs on this computer stays in the TUI, shown too.
+			row.Value = "set (shown in the TUI)"
+		}
 		if e, ok := v.Edit[key]; ok {
 			row.Editable = true
 			row.Choices, row.Input, row.Hint = e.Choices, e.Value, e.Hint
@@ -158,6 +231,12 @@ func (d *webDeps) configRows(ctx context.Context) (map[string]any, map[string]we
 			}
 			if e.Secret || e.MaskAfterAddress {
 				row.Input = ""
+			}
+			if webHidden(key, val) {
+				row.Input, row.Removable = "", ""
+				if row.Locked == "" {
+					row.Locked = "it runs a command on this computer: change it in the TUI"
+				}
 			}
 		}
 		rows = append(rows, row)
@@ -360,6 +439,18 @@ func webRoutes(api *host.API, h *hostDeps) {
 			}
 			var msg string
 			var err error
+			if op == "sync" || op == "disable" {
+				// A sync writes every change waiting, and one that
+				// switches a server or skill on runs its code: those
+				// wait for the TUI.
+				on, perr := d.pendingOn(ctx, kind)
+				if perr != nil {
+					return nil, perr
+				}
+				if len(on) > 0 {
+					return nil, host.Errorf(http.StatusConflict, "a sync now would also switch on %s, which runs code: sync in the TUI (afk, %s tab, s)", strings.Join(on, ", "), map[string]string{"skills": "Skills", "mcp": "MCP"}[kind])
+				}
+			}
 			switch op {
 			case "sync":
 				msg, err = do(ctx, "sync")
@@ -370,9 +461,12 @@ func webRoutes(api *host.API, h *hostDeps) {
 				msg, err = do(ctx, op, in.Name, in.CLI)
 				if err == nil && op == "disable" {
 					// The TUI waits for s; here the change is written at once.
-					if _, err = do(ctx, "sync"); err == nil {
-						msg = fmt.Sprintf("%s is off for %s now.", in.Name, in.CLI)
+					if _, serr := do(ctx, "sync"); serr != nil {
+						// The setting is saved; only the CLI's file lags.
+						api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": kind})
+						return nil, host.Errorf(http.StatusConflict, "%s is off for %s in AFK, but writing that into %s failed: %v. Sync again once that's fixed", in.Name, in.CLI, in.CLI, serr)
 					}
+					msg = fmt.Sprintf("%s is off for %s now.", in.Name, in.CLI)
 				}
 			default:
 				return nil, host.Errorf(http.StatusNotFound, "%s %s is done in the TUI (afk, %s tab)", kind, op, map[string]string{"skills": "Skills", "mcp": "MCP"}[kind])
@@ -396,6 +490,21 @@ func webRoutes(api *host.API, h *hostDeps) {
 
 	// A run's changes: the diff, and bringing them in or throwing them
 	// away, as afk runs diff, apply and discard do.
+	// One change at a time to a run's worktree: an apply that reads it
+	// while a discard removes it could bring deletions in.
+	var runMu sync.Mutex
+	busyRuns := map[string]*sync.Mutex{}
+	lockRun := func(id string) func() {
+		runMu.Lock()
+		m := busyRuns[id]
+		if m == nil {
+			m = &sync.Mutex{}
+			busyRuns[id] = m
+		}
+		runMu.Unlock()
+		m.Lock()
+		return m.Unlock
+	}
 	tree := func(id string) (worktree.Tree, error) {
 		if st, busy := bgBusy(id); busy {
 			return worktree.Tree{}, host.Errorf(http.StatusConflict, "%s is still %s in the background; stop it first", id, st)
@@ -426,16 +535,13 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		var b bytes.Buffer
-		if err := worktree.Patch(ctx, t, &b); err != nil {
+		// The patch is cut at 2 MiB as it comes, not after: a huge diff
+		// isn't held in memory.
+		w := &capWriter{max: 2 << 20}
+		if err := worktree.Patch(ctx, t, w); err != nil && !w.cut {
 			return nil, err
 		}
-		const max = 2 << 20
-		cut := b.Len() > max
-		patch := b.String()
-		if cut {
-			patch = patch[:max]
-		}
+		cut, patch := w.cut, w.b.String()
 		return map[string]any{"run": id, "waiting": !t.Running, "repo": t.Repo, "branch": t.Branch, "where": t.Where, "patch": patch, "cut": cut}, nil
 	})
 	api.Do(http.MethodPost, "/v1/afk/runs/{id}/apply", "run.apply", host.Manage, nil, func(ctx context.Context, r *host.Request) (any, error) {
@@ -448,6 +554,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 				return nil, err
 			}
 		}
+		defer lockRun(id)()
 		t, err := tree(id)
 		if err != nil {
 			return nil, err
@@ -469,6 +576,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 	})
 	api.Do(http.MethodPost, "/v1/afk/runs/{id}/discard", "run.discard", host.Manage, nil, func(ctx context.Context, r *host.Request) (any, error) {
 		id := r.PathValue("id")
+		defer lockRun(id)()
 		t, err := tree(id)
 		if err != nil {
 			return nil, err
@@ -555,7 +663,10 @@ func webRoutes(api *host.API, h *hostDeps) {
 		if in.Prompt == "" {
 			return nil, host.Errorf(http.StatusBadRequest, "needs a task")
 		}
-		if in.Mode == "" {
+		// No mode picked is afk bg without --mode: edits, narrowed by
+		// the checkout's own permissions.default.
+		given := in.Mode != ""
+		if !given {
 			in.Mode = "edits"
 		}
 		if in.Mode != "read-only" && in.Mode != "edits" {
@@ -564,7 +675,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		if !slices.Contains(recentRepos(h.home, 50), in.Repo) {
 			return nil, host.Errorf(http.StatusBadRequest, "%s isn't a checkout your runs have used; start the first run there from the terminal", in.Repo)
 		}
-		j, err := queueBG(in.Repo, bg.Job{Prompt: in.Prompt, Mode: in.Mode, ModeGiven: true})
+		j, err := queueBG(in.Repo, bg.Job{Prompt: in.Prompt, Mode: in.Mode, ModeGiven: given})
 		if err != nil {
 			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
 		}
@@ -576,29 +687,45 @@ func webRoutes(api *host.API, h *hostDeps) {
 // recentRepos are the checkouts the last month's runs started from,
 // most recent first.
 func recentRepos(home string, n int) []string {
-	out := []string{}
-	seen := map[string]bool{}
-	root := worktreeRoot()
-	trees, _ := worktree.List(root)
-	for i := len(trees) - 1; i >= 0 && len(out) < n; i-- {
-		if r := trees[i].Repo; r != "" && !seen[r] {
-			seen[r] = true
-			out = append(out, r)
+	type seenAt struct {
+		dir string
+		at  time.Time
+	}
+	cutoff := time.Now().Add(-30 * 24 * time.Hour)
+	var cands []seenAt
+	trees, _ := worktree.List(worktreeRoot())
+	for _, t := range trees {
+		if at, err := time.Parse(time.RFC3339, t.Created); err == nil && t.Repo != "" {
+			cands = append(cands, seenAt{t.Repo, at})
 		}
 	}
-	for _, rec := range runrec.Load(runrec.DirFor(home, os.Getenv), time.Now().Add(-30*24*time.Hour)) {
-		if len(out) >= n {
+	for _, rec := range runrec.Load(runrec.DirFor(home, os.Getenv), cutoff) {
+		dir := rec.Dir
+		if dir == "" || !filepath.IsAbs(dir) || strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, rec.StartedAt)
+		if err != nil {
+			continue
+		}
+		cands = append(cands, seenAt{dir, at})
+	}
+	// Newest first, each checkout once, the last month only.
+	sort.SliceStable(cands, func(i, j int) bool { return cands[i].at.After(cands[j].at) })
+	out := []string{}
+	seen := map[string]bool{}
+	for _, c := range cands {
+		if len(out) >= n || c.at.Before(cutoff) {
 			break
 		}
-		dir := rec.Dir
-		if dir == "" || !filepath.IsAbs(dir) || seen[dir] || strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+		if seen[c.dir] {
 			continue
 		}
-		if st, err := os.Stat(filepath.Join(dir, ".git")); err != nil || st == nil {
+		seen[c.dir] = true
+		if st, err := os.Stat(filepath.Join(c.dir, ".git")); err != nil || st == nil {
 			continue
 		}
-		seen[dir] = true
-		out = append(out, dir)
+		out = append(out, c.dir)
 	}
 	return out
 }

@@ -228,9 +228,9 @@ The [web UI](../guides/web.md), which `afk host` serves when `web.enabled` is on
 | `afk web open` | starts `afk host` if it isn't running, asks it for a one-time sign-in link and opens your browser on it. The link works once, on this computer, for 2 minutes |
 | `afk web open --print` | prints the link instead, for a browser you open yourself |
 | `afk web status [--json]` | whether the web UI is on, its address and `web.control` (`--json`: `afk-web-status/1`) |
-| `afk web signout` | signs every browser out |
+| `afk web signout` | signs every browser out, in the sessions file when the host isn't running |
 
-Exit status: 0; 1 when `open` finds the web UI off or can't get a link, or `signout` finds no host running; 2 an unknown command.
+Exit status: 0; 1 when `open` finds the web UI off or can't get a link; 2 an unknown command.
 
 ## `afk gateway`
 

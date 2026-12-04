@@ -50,6 +50,9 @@ export function Inbox() {
   const status = useLoad<{ view: StatusView }>("/v1/afk/status", [tick.plans]);
   const [sel, setSel] = useState<Sel>(null);
   const [phoneDetail, setPhoneDetail] = useState(false);
+  // picked is whether you chose the item shown (a click, j or k): a or d
+  // act only on an item you chose, never on the one the page opened on.
+  const [picked, setPicked] = useState(false);
 
   const changes = useMemo(() => (runs ? waitingChanges(runs).sort((a, b) => (b.ended ?? "").localeCompare(a.ended ?? "")) : []), [runs]);
   const raceList = useMemo(() => (runs ? races(runs) : []), [runs]);
@@ -66,6 +69,8 @@ export function Inbox() {
   const lookedAt = lastLooked || Date.now() - 24 * 3600 * 1000;
   const ended = (runs ?? []).filter((r) => r.ended && (parseTime(r.ended)?.getTime() ?? 0) > lookedAt);
   const failed = ended.filter((r) => r.status === "failed");
+  const clean = ended.filter((r) => r.status === "done");
+  const stopped = ended.filter((r) => r.status === "stopped");
   const unrated = ended.filter((r) => r.record && !r.record.outcome && r.where !== "serve");
 
   const needList: Sel[] = [...changes.map((r) => ({ kind: "run", id: r.id }) as Sel), ...raceList.map((r) => ({ kind: "race", id: r.id }) as Sel), ...aside.map((p) => ({ kind: "plan", id: p.Harness }) as Sel)];
@@ -84,11 +89,15 @@ export function Inbox() {
       if (e.target instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const i = needList.findIndex((n) => n && sel && n.kind === sel.kind && n.id === sel.id);
-      if (e.key === "j" || e.key === "e") setSel(needList[Math.min(i + 1, needList.length - 1)] ?? null);
-      else if (e.key === "k") setSel(needList[Math.max(i - 1, 0)] ?? null);
-      else if (e.key === "a" && selRun && canManage) act("apply");
-      else if (e.key === "d" && selRun && canManage) act("discard");
-      else if (e.key === "Enter" && selRun) navigate("/runs/" + selRun.id);
+      if (e.key === "j" || e.key === "e") {
+        setSel(needList[Math.min(i + 1, needList.length - 1)] ?? null);
+        setPicked(true);
+      } else if (e.key === "k") {
+        setSel(needList[Math.max(i - 1, 0)] ?? null);
+        setPicked(true);
+      } else if (e.key === "a" && selRun && canManage && picked) act("apply");
+      else if (e.key === "d" && selRun && canManage && picked) act("discard");
+      else if (e.key === "Enter" && selRun && !(e.target instanceof HTMLElement && e.target.closest("button, a"))) navigate("/runs/" + selRun.id);
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
@@ -97,6 +106,7 @@ export function Inbox() {
   const looked = lastLooked ? `since you last looked, ${dayClock(new Date(lastLooked))}` : "everything that needs you";
   const pick = (s: Sel) => {
     setSel(s);
+    setPicked(true);
     setPhoneDetail(true);
   };
 
@@ -180,8 +190,8 @@ export function Inbox() {
             <div key={i} className="item still">
               <span className="mark" style={{ background: "var(--mint-bg)", color: "var(--mint-ink)" }}><Icon name="swap" size={13} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: "flex" }}><span className="ititle">{a.label} is at its {a.window === "5h" ? "5-hour" : a.window === "weekly" ? "weekly" : ""} limit</span></span>
-                <span className="imeta"><span>AFK routes around it on {a.plan.Plan || a.plan.Harness}{parseTime(a.resets) ? <> until <b style={{ color: "var(--fg)", fontWeight: 600 }}>{until(a.resets)}</b></> : null}</span></span>
+                <span style={{ display: "flex" }}><span className="ititle">{a.label} has used 90% or more of its {a.window === "5h" ? "5-hour" : a.window === "weekly" ? "weekly" : ""} limit</span></span>
+                <span className="imeta"><span>AFK keeps off it on {a.plan.Plan || a.plan.Harness}{parseTime(a.resets) ? <> until <b style={{ color: "var(--fg)", fontWeight: 600 }}>{until(a.resets)}</b></> : null}</span></span>
               </span>
             </div>
           ))}
@@ -193,7 +203,7 @@ export function Inbox() {
                   <span className="ititle">{ended.length} {ended.length === 1 ? "run" : "runs"} finished</span>
                   <span className="itime mono">{clock(ended[ended.length - 1]?.ended)}–{clock(ended[0]?.ended)}</span>
                 </span>
-                <span className="imeta"><span>{ended.length - failed.length} ended cleanly{failed.length ? `, ${failed.length} failed` : ""}.{unrated.length ? ` ${unrated.length} still unrated` : ""}</span></span>
+                <span className="imeta"><span>{clean.length} ended cleanly{failed.length ? `, ${failed.length} failed` : ""}{stopped.length ? `, ${stopped.length} stopped` : ""}.{unrated.length ? ` ${unrated.length} still unrated` : ""}</span></span>
               </span>
             </Link>
           ) : (
@@ -206,7 +216,7 @@ export function Inbox() {
           <button type="button" className="btn ghost sm phone-only" onClick={() => setPhoneDetail(false)}>
             <Icon name="back" size={14} /> Inbox
           </button>
-          {sel?.kind === "run" && selRun && <ReviewRun run={selRun} />}
+          {sel?.kind === "run" && selRun && <ReviewRun key={selRun.id} run={selRun} />}
           {sel?.kind === "race" && raceList.find((r) => r.id === sel.id) && <ReviewRace race={raceList.find((r) => r.id === sel.id)!} />}
           {sel?.kind === "plan" && aside.find((p) => p.Harness === sel.id) && <ReviewPlan plan={aside.find((p) => p.Harness === sel.id)!} reload={status.reload} />}
           {!sel && <div className="empty" style={{ marginTop: 60 }}>Pick something on the left. Nothing waits for you now.</div>}
@@ -215,6 +225,7 @@ export function Inbox() {
             <span><Kbd>A</Kbd> apply</span>
             <span><Kbd>D</Kbd> discard</span>
             <span><Kbd>E</Kbd> done</span>
+            <span><Kbd>1</Kbd>–<Kbd>3</Kbd> rate</span>
             <span style={{ marginLeft: "auto" }}>Same actions as the TUI, recorded in the audit log</span>
           </div>
         </section>
@@ -279,7 +290,7 @@ function ReviewRun({ run }: { run: RunItem }) {
       {tab === "changes" && <Changes files={diff.files} cut={diff.data?.cut} loading={diff.loading} error={diff.error} />}
       {tab === "timeline" && (ev.error ? <div className="err">{ev.error}</div> : <Steps events={ev.events} />)}
       {tab === "record" && <RecordKV run={run} repo={diff.data?.repo} />}
-      <Rating run={run} />
+      <Rating run={run} keys />
     </div>
   );
 }

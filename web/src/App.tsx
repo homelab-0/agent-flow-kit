@@ -18,14 +18,16 @@ export function navigate(to: string) {
   window.scrollTo(0, 0);
 }
 
+// usePath is the page's path. It follows the query too (?key= on the
+// settings), so Back and Forward between two queries draw the page again.
 function usePath(): string {
-  const [p, setP] = useState(location.pathname);
+  const [p, setP] = useState(location.pathname + location.search);
   useEffect(() => {
-    const on = () => setP(location.pathname);
+    const on = () => setP(location.pathname + location.search);
     window.addEventListener("popstate", on);
     return () => window.removeEventListener("popstate", on);
   }, []);
-  return p;
+  return p.split("?")[0];
 }
 
 export function Link({ to, className, children, title, onClick }: { to: string; className?: string; children: ReactNode; title?: string; onClick?: () => void }) {
@@ -84,9 +86,17 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []): { data: T
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [n, setN] = useState(0);
+  const loaded = useRef<string | null>(null);
   useEffect(() => {
     if (!path) return;
     let live = true;
+    if (loaded.current !== path) {
+      // Another path (another month, another run): what the last one
+      // said is not this one's, so show nothing until it loads.
+      loaded.current = path;
+      setData(null);
+      setError("");
+    }
     setLoading(true);
     get<T>(path)
       .then((d) => {
@@ -170,7 +180,9 @@ function Shell({ sess, theme, toggleTheme }: { sess: SessionInfo; theme: Theme; 
   const [palette, setPalette] = useState(false);
   const [host, setHost] = useState<HostInfo | null>(null);
   const [hostUp, setHostUp] = useState(true);
-  const [lastLooked] = useState(lastLookedAt());
+  // lastLooked is fixed while you are in the inbox, and moves to when you
+  // left it, so coming back shows only what ended since.
+  const [lastLooked, setLastLooked] = useState(lastLookedAt());
   const toastTimer = useRef<number>(0);
 
   const say = useCallback((msg: string, bad?: boolean) => {
@@ -242,6 +254,7 @@ function Shell({ sess, theme, toggleTheme }: { sess: SessionInfo; theme: Theme; 
     window.addEventListener("beforeunload", mark);
     return () => {
       mark();
+      setLastLooked(Date.now());
       window.removeEventListener("beforeunload", mark);
     };
   }, [path]);
@@ -298,7 +311,7 @@ function Shell({ sess, theme, toggleTheme }: { sess: SessionInfo; theme: Theme; 
   let title: ReactNode = null;
   if (path === "/") page = <Inbox />;
   else if (path === "/runs") page = <Runs />;
-  else if (path.startsWith("/runs/")) page = <RunDetail id={decodeURIComponent(path.slice(6))} />;
+  else if (path.startsWith("/runs/")) page = <RunDetail key={path} id={decodeURIComponent(path.slice(6))} />;
   else if (path.startsWith("/plans")) page = <Plans view={path.split("/")[2] ?? ""} />;
   else if (path.startsWith("/setup")) page = <Setup view={path.split("/")[2] ?? ""} />;
   else {

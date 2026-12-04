@@ -21,6 +21,20 @@ function logos(): Plugin {
   };
 }
 
+// In development the page comes from Vite, so a change carries Vite's
+// Origin, which the host refuses. The proxy says the host's own Origin
+// instead, and only for a page Vite served.
+const target = "http://127.0.0.1:8485";
+const host = {
+  target,
+  changeOrigin: true,
+  configure: (proxy: { on: (ev: "proxyReq", fn: (req: { getHeader: (k: string) => unknown; setHeader: (k: string, v: string) => void }) => void) => void }) =>
+    proxy.on("proxyReq", (req) => {
+      const o = String(req.getHeader("origin") ?? "");
+      if (/^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(o)) req.setHeader("origin", target);
+    }),
+};
+
 export default defineConfig({
   plugins: [react(), logos()],
   build: {
@@ -33,6 +47,6 @@ export default defineConfig({
     rollupOptions: { output: { entryFileNames: "assets/app-[hash].js", chunkFileNames: "assets/[name]-[hash].js", assetFileNames: "assets/[name]-[hash][extname]" } },
   },
   server: {
-    proxy: { "/v1": "http://127.0.0.1:8485", "/signin": "http://127.0.0.1:8485", "/logos": "http://127.0.0.1:8485" },
+    proxy: { "/v1": host, "/signin": host, "/logos": host },
   },
 });

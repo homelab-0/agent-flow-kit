@@ -108,6 +108,7 @@ func TestTheHostServesItsAPI(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "s"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "c"))
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "r"))
+	t.Setenv("AFK_CONFIG", "")
 	paths := config.PathsFor(home, os.Getenv)
 	if _, err := config.SetKey(paths, "host.usage_every", "off", false); err != nil {
 		t.Fatal(err)

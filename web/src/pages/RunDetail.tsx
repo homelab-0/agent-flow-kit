@@ -136,10 +136,14 @@ export function RunDetail({ id }: { id: string }) {
               <div><b>{route.entitlement_pool}</b></div>
               {rec?.pool_before != null || rec?.pool_after != null ? (
                 <>
-                  <div className="bar2">
-                    <span className="b1" style={{ width: `${Math.max(0, 100 - (rec?.pool_before ?? 0))}%` }} />
-                    <span className="b2" style={{ width: `${Math.max(0, (rec?.pool_before ?? 0) - (rec?.pool_after ?? rec?.pool_before ?? 0))}%` }} />
-                  </div>
+                  {rec?.pool_before != null && (
+                    // Drawn only from figures the CLI gave: without the
+                    // start there is nothing to draw.
+                    <div className="bar2">
+                      <span className="b1" style={{ width: `${Math.max(0, 100 - rec.pool_before)}%` }} />
+                      {rec.pool_after != null && <span className="b2" style={{ width: `${Math.max(0, rec.pool_before - rec.pool_after)}%` }} />}
+                    </div>
+                  )}
                   <div style={{ display: "flex", fontSize: 12.5 }}>
                     <span>{pct(rec?.pool_before)} left at the start</span>
                     <span style={{ marginLeft: "auto" }}>{pct(rec?.pool_after)} left at the end</span>
@@ -156,9 +160,9 @@ export function RunDetail({ id }: { id: string }) {
             {rec?.tokens || lastTokens ? (
               <dl className="rkv">
                 <dt>Input</dt>
-                <dd className="mono">{(rec?.tokens?.input ?? lastTokens?.input ?? 0).toLocaleString()}</dd>
+                <dd className="mono">{num(rec?.tokens?.input ?? lastTokens?.input)}</dd>
                 <dt>Output</dt>
-                <dd className="mono">{(rec?.tokens?.output ?? lastTokens?.output ?? 0).toLocaleString()}</dd>
+                <dd className="mono">{num(rec?.tokens?.output ?? lastTokens?.output)}</dd>
                 {lastTokens?.used ? (
                   <>
                     <dt>Context</dt>
@@ -186,4 +190,9 @@ export function RunDetail({ id }: { id: string }) {
       </div>
     </>
   );
+}
+
+// num is a count the CLI gave, or "unknown" when it gave none.
+function num(n: number | null | undefined): string {
+  return n == null ? "unknown" : n.toLocaleString();
 }

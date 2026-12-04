@@ -1,8 +1,8 @@
 // Parts more than one page draws: a run's changes, its steps, its rating
 // and the actions on its changes.
-import { useEffect, useMemo, useState, type JSX } from "react";
-import { get, post, type RunEvent, type RunItem } from "./api";
-import { useLoad, useShared } from "./App";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { follow, get, post, type RunEvent, type RunItem } from "./api";
+import { Link, useLoad, useShared } from "./App";
 import { clock, Icon, Kbd, parsePatch, span, type DiffFile } from "./ui";
 
 interface DiffData {
@@ -115,7 +115,8 @@ export function Changes({ files, cut, loading, error }: { files: DiffFile[]; cut
 }
 
 // Rating: did it solve the task? It moves future routing.
-export function Rating({ run, onRated }: { run: RunItem; onRated?: () => void }) {
+// keys: 1, 2 and 3 rate the run too (the inbox's review).
+export function Rating({ run, onRated, keys }: { run: RunItem; onRated?: () => void; keys?: boolean }) {
   const { canManage, say, reloadRuns } = useShared();
   const [val, setVal] = useState(run.record?.outcome ?? "");
   useEffect(() => setVal(run.record?.outcome ?? ""), [run.record?.outcome]);
@@ -137,6 +138,20 @@ export function Rating({ run, onRated }: { run: RunItem; onRated?: () => void })
     ["partly", "Partly", "2"],
     ["wrong-pick", "Wrong pick", "3"],
   ];
+  const latest = useRef(rate);
+  latest.current = rate;
+  useEffect(() => {
+    if (!keys || !canManage) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+      const o = opts.find(([, , k]) => k === e.key);
+      if (o) latest.current(o[0]);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keys, canManage]);
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", borderTop: "1px solid var(--line)", paddingTop: 16 }}>
       <span className="muted">Did it solve the task?</span>
@@ -154,13 +169,18 @@ export function Rating({ run, onRated }: { run: RunItem; onRated?: () => void })
 
 // ChangeActions: apply the run's changes to its checkout, or throw them
 // away, as afk runs apply and discard do.
+// inFlight are the runs with an apply or discard on its way, whichever
+// button or key sent it: a second one waits for it to finish.
+const inFlight = new Set<string>();
+
 export function useChangeActions(run: RunItem | null, after?: () => void) {
   const { say, reloadRuns, canManage } = useShared();
   const [busy, setBusy] = useState("");
   const act = async (what: "apply" | "discard") => {
-    if (!run || busy) return;
+    if (!run || busy || inFlight.has(run.id)) return;
     if (what === "discard" && !window.confirm(`Throw away ${run.id}'s changes? Its worktree and branch are removed.`)) return;
     setBusy(what);
+    inFlight.add(run.id);
     try {
       const r = await post<{ applied?: string[]; repo?: string; warning?: string }>(`/v1/afk/runs/${encodeURIComponent(run.id)}/${what}`);
       if (what === "apply") {
@@ -172,6 +192,7 @@ export function useChangeActions(run: RunItem | null, after?: () => void) {
     } catch (e: any) {
       say(e.message, true);
     } finally {
+      inFlight.delete(run.id);
       setBusy("");
     }
   };
@@ -181,6 +202,14 @@ export function useChangeActions(run: RunItem | null, after?: () => void) {
 export function ChangeButtons({ run, after }: { run: RunItem; after?: () => void }) {
   const { busy, act, canManage } = useChangeActions(run, after);
   if (!run.changes) return null;
+  // A race side's changes are kept by picking its side, not one by one.
+  if (run.where === "race") {
+    return (
+      <Link to="/" className="btn">
+        Pick a side in the Inbox
+      </Link>
+    );
+  }
   const tip = canManage ? undefined : "web.control is look: changes are made in the TUI";
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -197,25 +226,45 @@ export function ChangeButtons({ run, after }: { run: RunItem; after?: () => void
 // ---- Steps, from the run's events.
 
 export function useEvents(id: string | null, live: boolean) {
-  const { lastEvent } = useShared();
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [error, setError] = useState("");
+  const shown = useRef<string | null>(null);
   useEffect(() => {
     if (!id) return;
-    let liveFlag = true;
-    setEvents([]);
-    get<{ events: RunEvent[] }>(`/v1/afk/runs/${encodeURIComponent(id)}/events`)
-      .then((d) => liveFlag && setEvents(d.events))
-      .catch((e) => liveFlag && setError(String(e.message ?? e)));
+    let on = true;
+    if (shown.current !== id) {
+      // Another run: start empty. The same run going from live to ended
+      // keeps its steps while the last of them load.
+      shown.current = id;
+      setEvents([]);
+    }
+    setError("");
+    // Every event is merged by its seq, as it comes: a burst loses none,
+    // and the snapshot keeps what the stream brought while it loaded.
+    const add = (more: RunEvent[]) =>
+      setEvents((evs) => {
+        const by = new Map(evs.map((e) => [e.seq, e]));
+        for (const e of more) by.set(e.seq, e);
+        return [...by.values()].sort((a, b) => a.seq - b.seq);
+      });
+    const load = () =>
+      get<{ events: RunEvent[] }>(`/v1/afk/runs/${encodeURIComponent(id)}/events`)
+        .then((d) => on && add(d.events ?? []))
+        .catch((e) => on && setError(String(e.message ?? e)));
+    const stop = live
+      ? follow({ kinds: ["run.event"], run: id }, (e) => {
+          if (!on) return;
+          // The stream missed some: read the file again, merged by seq.
+          if (e.kind === "gap") load();
+          else if (e.kind === "run.event" && e.run === id && e.data) add([e.data as RunEvent]);
+        })
+      : () => {};
+    load();
     return () => {
-      liveFlag = false;
+      on = false;
+      stop();
     };
-  }, [id]);
-  useEffect(() => {
-    if (!live || !id || !lastEvent || lastEvent.kind !== "run.event" || lastEvent.run !== id) return;
-    const e = lastEvent.data as RunEvent;
-    setEvents((evs) => (evs.some((x) => x.seq === e.seq) ? evs : [...evs, e].sort((a, b) => a.seq - b.seq)));
-  }, [lastEvent, id, live]);
+  }, [id, live]);
   return { events, error };
 }
 

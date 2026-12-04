@@ -37,8 +37,26 @@ type Auth struct {
 	links    map[string]time.Time
 	sessions map[string]session
 	loaded   bool
-	// fails are the times of recent bad sign-in attempts.
-	fails []time.Time
+	// ended is closed, and replaced, whenever a session is signed out:
+	// an open event stream checks its own session again then.
+	ended chan struct{}
+}
+
+// Ended is closed the next time a session is signed out.
+func (a *Auth) Ended() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ended == nil {
+		a.ended = make(chan struct{})
+	}
+	return a.ended
+}
+
+func (a *Auth) signalEnded() {
+	if a.ended != nil {
+		close(a.ended)
+	}
+	a.ended = make(chan struct{})
 }
 
 type session struct {
@@ -99,15 +117,15 @@ func (a *Auth) load() {
 	}
 }
 
-func (a *Auth) save() {
+func (a *Auth) save() error {
 	if a.Path == "" {
-		return
+		return nil
 	}
 	b, err := json.Marshal(a.sessions)
 	if err != nil {
-		return
+		return err
 	}
-	_ = statefile.WriteFile(a.Path, b)
+	return statefile.WriteFile(a.Path, b)
 }
 
 // NewLink makes a sign-in link's token: it works once, within LinkLife.
@@ -127,48 +145,24 @@ func (a *Auth) NewLink() (string, time.Time) {
 	return t, exp
 }
 
-// Locked reports whether sign-ins are refused for now: after 10 bad
-// links within 10 minutes, until the oldest of them is 10 minutes old.
-func (a *Auth) Locked() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.locked(a.now())
-}
-
-func (a *Auth) locked(now time.Time) bool {
-	kept := a.fails[:0]
-	for _, t := range a.fails {
-		if now.Sub(t) < 10*time.Minute {
-			kept = append(kept, t)
-		}
-	}
-	a.fails = kept
-	return len(a.fails) >= 10
-}
-
 // Redeem turns a link's token into a session: it returns the session's
-// cookie value. A token that is unknown, used or expired opens nothing,
-// and counts towards the lock when count is true.
-func (a *Auth) Redeem(t string, count bool) (string, bool) {
+// cookie value. A token that is unknown, used or expired opens nothing.
+// Bad tokens lock nothing: a link is 256 random bits that no one
+// guesses, and a lock would let any local process keep you out.
+func (a *Auth) Redeem(t string) (string, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.load()
 	now := a.now()
-	if a.locked(now) {
-		return "", false
-	}
 	h := hash(t)
 	exp, ok := a.links[h]
 	delete(a.links, h)
 	if !ok || !exp.After(now) || len(t) != 64 {
-		if count {
-			a.fails = append(a.fails, now)
-		}
 		return "", false
 	}
 	id := token()
 	a.sessions[hash(id)] = session{Expires: now.Add(SessionLife), CSRF: token(), Created: now}
-	a.save()
+	_ = a.save() // unsaved, it still works until the host stops
 	return id, true
 }
 
@@ -187,24 +181,26 @@ func (a *Auth) Session(id string) (Session, bool) {
 	return Session{CSRF: s.CSRF, Expires: s.Expires}, true
 }
 
-// End signs a session out.
-func (a *Auth) End(id string) {
+// End signs a session out. It is out at once; the error says the file
+// wasn't saved, so a host that starts again would let it back in.
+func (a *Auth) End(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.load()
 	delete(a.sessions, hash(id))
-	a.save()
+	a.signalEnded()
+	return a.save()
 }
 
-// EndAll signs every browser out.
-func (a *Auth) EndAll() int {
+// EndAll signs every browser out, as End does each.
+func (a *Auth) EndAll() (int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.load()
 	n := len(a.sessions)
 	a.sessions = map[string]session{}
-	a.save()
-	return n
+	a.signalEnded()
+	return n, a.save()
 }
 
 // sameToken compares two tokens in constant time.

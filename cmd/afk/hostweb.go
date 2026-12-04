@@ -42,45 +42,62 @@ type hostWeb struct {
 
 	lvlMu   sync.Mutex
 	lvl     host.Level
+	on      bool
 	lvlRead time.Time
 }
 
-// level is web.control now, read again every few seconds, so a change
-// on the Config tab applies without a restart.
-func (w *hostWeb) level() host.Level {
+// read reads web.control and web.enabled again when the last read is a
+// few seconds old, so a change on the Config tab applies without a
+// restart. A config that doesn't load leaves the web UI on but at look.
+func (w *hostWeb) read() (host.Level, bool) {
 	w.lvlMu.Lock()
 	defer w.lvlMu.Unlock()
 	if !w.lvlRead.IsZero() && time.Since(w.lvlRead) < 3*time.Second {
-		return w.lvl
+		return w.lvl, w.on
 	}
 	w.lvlRead = time.Now()
-	w.lvl = host.Look
+	w.lvl, w.on = host.Look, true
 	if st, err := core.New().LoadSettings(""); err == nil {
+		w.on = st.WebEnabled
 		if l, ok := host.LevelOf(st.WebControl); ok {
 			w.lvl = l
 		}
 	}
-	return w.lvl
+	return w.lvl, w.on
 }
+
+// level is what a browser may do now (web.control).
+func (w *hostWeb) level() host.Level { l, _ := w.read(); return l }
+
+// enabled is web.enabled now: turned off, the listener refuses every
+// request until it is turned on again.
+func (w *hostWeb) enabled() bool { _, on := w.read(); return on }
 
 // start opens the listener when web.enabled is on and it isn't open yet.
 func (w *hostWeb) start() (string, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.addr != "" {
-		return w.addr, nil
-	}
 	st, err := core.New().LoadSettings("")
 	if err != nil {
 		return "", err
 	}
+	// Off is off, even with the listener still open: it refuses every
+	// request, and no new link is made for it.
 	if !st.WebEnabled {
 		return "", errWebOff
+	}
+	if w.addr != "" {
+		return w.addr, nil
 	}
 	if !config.WebListenOK(st.WebListen) {
 		return "", fmt.Errorf("web.listen %q is not a port on this machine", st.WebListen)
 	}
-	ln, err := net.Listen("tcp", st.WebListen)
+	listen := st.WebListen
+	// localhost is bound as 127.0.0.1: a resolver could say otherwise.
+	if h, port, err := net.SplitHostPort(listen); err == nil && strings.EqualFold(h, "localhost") {
+		listen = net.JoinHostPort("127.0.0.1", port)
+	}
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return "", err
 	}
@@ -89,7 +106,7 @@ func (w *hostWeb) start() (string, error) {
 		w.auth = &web.Auth{Path: filepath.Join(w.paths.State, "web-sessions.json")}
 	}
 	srv := &web.Server{
-		API: w.api, Auth: w.auth, Files: webui.Files(), Addr: addr, Level: w.level,
+		API: w.api, Auth: w.auth, Files: webui.Files(), Addr: addr, Level: w.level, On: w.enabled,
 		Extra: map[string]http.HandlerFunc{"/v1/afk/web/esc": escFrames},
 	}
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
@@ -98,14 +115,30 @@ func (w *hostWeb) start() (string, error) {
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		go func() {
-			<-w.ctx.Done()
+		served := make(chan error, 1)
+		go func() { served <- hs.Serve(ln) }()
+		select {
+		case <-w.ctx.Done():
+			// The host waits for the browsers' requests to finish, for
+			// a few seconds at most, before it lets go of its state.
 			shut, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			_ = hs.Shutdown(shut)
-		}()
-		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			w.logf("web UI: %v", err)
+			<-served
+		case err := <-served:
+			// The listener stopped by itself: forget it, so the next
+			// link opens it again.
+			if err != nil && !errors.Is(err, http.ErrServerClosed) {
+				w.logf("web UI: %v", err)
+			}
+			w.mu.Lock()
+			if w.addr == addr {
+				w.addr = ""
+			}
+			w.mu.Unlock()
+			if w.onListen != nil {
+				w.onListen("")
+			}
 		}
 	}()
 	w.logf("web UI on http://%s (afk web open signs a browser in)", addr)
@@ -138,7 +171,11 @@ func (w *hostWeb) routes() {
 		if a == nil {
 			a = &web.Auth{Path: filepath.Join(w.paths.State, "web-sessions.json")}
 		}
-		return map[string]int{"signed_out": a.EndAll()}, nil
+		n, err := a.EndAll()
+		if err != nil {
+			return nil, fmt.Errorf("signed out %d browsers until the host stops, but couldn't save that: %w", n, err)
+		}
+		return map[string]int{"signed_out": n}, nil
 	})
 }
 
@@ -210,24 +247,31 @@ func webCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	print, asJSON := false, false
 	for _, a := range argv[1:] {
-		switch a {
-		case "--print":
-			print = true
-		case "--json":
-			asJSON = true
-		case "-h", "--help":
+		switch {
+		case a == "-h" || a == "--help":
 			fmt.Fprint(stdout, webUsage)
 			return 0
+		case a == "--print" && argv[0] == "open":
+			print = true
+		case a == "--json" && argv[0] == "status":
+			asJSON = true
+		default:
+			fmt.Fprintf(stderr, "afk web %s: unknown option %s\n\n%s", argv[0], a, webUsage)
+			return 2
 		}
 	}
 	_, paths := hostPaths()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if argv[0] == "signout" {
+		// Signing out needs no settings: it works with a broken config.
+		return webSignout(ctx, paths, stdout, stderr)
+	}
 	st, err := core.New().LoadSettings("")
 	if err != nil {
 		fmt.Fprintln(stderr, "afk web:", err)
 		return 1
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	switch argv[0] {
 	case "status":
 		hs, running := readHostState(paths)
@@ -244,19 +288,6 @@ func webCmd(argv []string, stdout, stderr io.Writer) int {
 		default:
 			fmt.Fprintf(stdout, "The web UI is on http://%s (control %s). afk web open signs a browser in.\n", hs.Web, st.WebControl)
 		}
-		return 0
-	case "signout":
-		c := hostClient(ctx)
-		if c == nil {
-			fmt.Fprintln(stderr, "afk web: afk host isn't running, so no browser is signed in to it now; afk web signout works while it runs")
-			return 1
-		}
-		var out map[string]int
-		if err := c.Call(ctx, http.MethodPost, "/v1/afk/web/signout-all", nil, &out); err != nil {
-			fmt.Fprintln(stderr, "afk web:", err)
-			return 1
-		}
-		fmt.Fprintf(stdout, "Signed out %d browser sessions.\n", out["signed_out"])
 		return 0
 	case "open":
 		if !st.WebEnabled {
@@ -326,6 +357,35 @@ func webLink(ctx context.Context, paths config.Paths) (string, error) {
 	return out["url"], nil
 }
 
+// webSignout signs every browser out: through the host when it runs, or
+// in its sessions file, holding the host's lock so it can't start
+// meanwhile, when it doesn't. Sessions outlive the host, so none comes
+// back when it starts again.
+func webSignout(ctx context.Context, paths config.Paths, stdout, stderr io.Writer) int {
+	if c := hostClient(ctx); c != nil {
+		var out map[string]int
+		if err := c.Call(ctx, http.MethodPost, "/v1/afk/web/signout-all", nil, &out); err != nil {
+			fmt.Fprintln(stderr, "afk web:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Signed out %d browser sessions.\n", out["signed_out"])
+		return 0
+	}
+	lock, err := host.Lock(paths.State)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk web: afk host is starting; run afk web signout again in a moment:", err)
+		return 1
+	}
+	defer host.Unlock(lock)
+	n, err := (&web.Auth{Path: filepath.Join(paths.State, "web-sessions.json")}).EndAll()
+	if err != nil {
+		fmt.Fprintln(stderr, "afk web: couldn't save the signed-out sessions file:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Signed out %d browser sessions.\n", n)
+	return 0
+}
+
 // openBrowser opens the link through a page only you can read, so the
 // one-time link never shows in the process list, where another user on
 // this computer could read it first.
@@ -351,7 +411,18 @@ func openBrowser(paths config.Paths, url string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
+	// The opener hands the page to the browser and exits: one that fails
+	// says so here, so the caller can give the link another way. One
+	// still running after a few seconds is left to it.
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return fmt.Errorf("%s couldn't open a browser: %w", filepath.Base(cmd.Path), err)
+		}
+	case <-time.After(3 * time.Second):
+	}
 	return nil
 }
 

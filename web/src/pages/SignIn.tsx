@@ -13,7 +13,6 @@ export function SignIn({ s }: { s: SessionInfo }) {
         </div>
         <h1>Open AFK from this computer</h1>
         {why === "used" && <p className="warn">That link was already used or has run out. Ask AFK for a new one.</p>}
-        {(why === "locked" || s.locked) && <p className="bad">Too many links that didn't work. Sign-in is paused for a few minutes.</p>}
         <p className="muted">This page needs a one-time link from AFK. A link works once, only from this computer, and runs out after 2 minutes.</p>
         <div className="ways">
           <div className="way">

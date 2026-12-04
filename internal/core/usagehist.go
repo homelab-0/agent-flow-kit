@@ -31,11 +31,13 @@ func Readings(p *router.Probe) []usagehist.Reading {
 		// Antigravity's figures are its fullest model group's, and which
 		// group that is can change between readings: they aren't one
 		// window's history.
-		if pl.ObservedAt == nil || id == "antigravity-pool" {
+		if id == "antigravity-pool" {
 			continue
 		}
+		// The plan's own windows need the pool's reading time; a model
+		// limit can carry its own.
 		add := func(window string, used *float64, resets *string) {
-			if used != nil && resets != nil {
+			if pl.ObservedAt != nil && used != nil && resets != nil {
 				out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: window, UsedPct: *used, ResetsAt: *resets, ObservedAt: *pl.ObservedAt})
 			}
 		}
@@ -55,9 +57,15 @@ func Readings(p *router.Probe) []usagehist.Reading {
 			if ml.Model == "" || ml.Window == "" || ml.UsedPct == nil || ml.ResetsAt == nil {
 				continue
 			}
-			at := *pl.ObservedAt
+			at := ""
+			if pl.ObservedAt != nil {
+				at = *pl.ObservedAt
+			}
 			if o := ml.Observed(); o > 0 {
 				at = time.Unix(o, 0).UTC().Format(time.RFC3339)
+			}
+			if at == "" {
+				continue // no time it was read: not history
 			}
 			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: ml.Window, Limit: ml.Model, UsedPct: *ml.UsedPct, ResetsAt: *ml.ResetsAt, ObservedAt: at})
 		}

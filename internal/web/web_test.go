@@ -85,7 +85,7 @@ func TestALinkWorksOnceAndOpensASession(t *testing.T) {
 		t.Errorf("signed in: %d %s", w.Code, w.Body)
 	}
 	// The first link, unused, still works once; then not again.
-	if _, ok := a.Redeem(tok, true); !ok {
+	if _, ok := a.Redeem(tok); !ok {
 		t.Error("an unused link didn't work")
 	}
 	w := do(s, http.MethodGet, "/signin?t="+tok, nil)
@@ -103,7 +103,7 @@ func TestALinkWorksOnceAndOpensASession(t *testing.T) {
 	// Signing out ends it.
 	_, csrf := signIn(t, s, a)
 	_ = csrf
-	if n := a.EndAll(); n < 2 {
+	if n, err := a.EndAll(); err != nil || n < 2 {
 		t.Errorf("signed out %d", n)
 	}
 	if w := do(s, http.MethodGet, "/v1/afk/thing", map[string]string{"Cookie": Cookie + "=" + cookie}); w.Code != http.StatusUnauthorized {
@@ -116,25 +116,20 @@ func TestALinkExpires(t *testing.T) {
 	a := &Auth{Now: func() time.Time { return now }}
 	tok, _ := a.NewLink()
 	now = now.Add(LinkLife + time.Second)
-	if _, ok := a.Redeem(tok, true); ok {
+	if _, ok := a.Redeem(tok); ok {
 		t.Error("an expired link worked")
 	}
 }
 
-func TestBadLinksLockSignInButNotFromAnotherSite(t *testing.T) {
+// Bad links lock nothing: a local process can't keep the owner out.
+func TestBadLinksDontLockTheOwnerOut(t *testing.T) {
 	s, a := testServer(t, host.Manage)
-	for i := 0; i < 20; i++ {
-		do(s, http.MethodGet, "/signin?t=nope", map[string]string{"Sec-Fetch-Site": "cross-site"})
-	}
-	if a.Locked() {
-		t.Fatal("another site's bad links locked sign-in")
-	}
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 50; i++ {
 		do(s, http.MethodGet, "/signin?t=nope", nil)
 	}
 	tok, _ := a.NewLink()
-	if w := do(s, http.MethodGet, "/signin?t="+tok, nil); w.Header().Get("Location") != "/?signin=locked" {
-		t.Errorf("locked: %s", w.Header().Get("Location"))
+	if w := do(s, http.MethodGet, "/signin?t="+tok, nil); w.Header().Get("Location") != "/" {
+		t.Errorf("a good link after bad ones: %s", w.Header().Get("Location"))
 	}
 }
 
@@ -223,4 +218,52 @@ func TestTheRateLimit(t *testing.T) {
 func readFile(p string) (string, error) {
 	b, err := os.ReadFile(p)
 	return string(b), err
+}
+
+// A page elsewhere can't even read, and once web.enabled is off nothing
+// answers.
+func TestOtherPagesAndOffAreRefused(t *testing.T) {
+	s, a := testServer(t, host.Manage)
+	cookie, _ := signIn(t, s, a)
+	ck := Cookie + "=" + cookie
+	for site, want := range map[string]int{"same-site": http.StatusForbidden, "cross-site": http.StatusForbidden, "same-origin": http.StatusOK, "none": http.StatusOK, "": http.StatusOK} {
+		hdr := map[string]string{"Cookie": ck}
+		if site != "" {
+			hdr["Sec-Fetch-Site"] = site
+		}
+		if w := do(s, http.MethodGet, "/v1/afk/thing", hdr); w.Code != want {
+			t.Errorf("a read from %q: %d", site, w.Code)
+		}
+	}
+	s.On = func() bool { return false }
+	if w := do(s, http.MethodGet, "/v1/afk/thing", map[string]string{"Cookie": ck}); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("web.enabled off: %d", w.Code)
+	}
+}
+
+// An event stream opened before a sign-out ends with it.
+func TestAStreamEndsWithItsSession(t *testing.T) {
+	s, a := testServer(t, host.Manage)
+	cookie, _ := signIn(t, s, a)
+	r := httptest.NewRequest(http.MethodGet, "http://"+addr+"/v1/afk/events", nil)
+	r.Header.Set("Cookie", Cookie+"="+cookie)
+	done := make(chan struct{})
+	go func() {
+		s.ServeHTTP(httptest.NewRecorder(), r)
+		close(done)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("the stream ended before the sign-out")
+	default:
+	}
+	if _, err := a.EndAll(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream outlived its session")
+	}
 }

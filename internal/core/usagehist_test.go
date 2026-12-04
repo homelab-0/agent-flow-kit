@@ -38,6 +38,8 @@ func TestReadingsKeepModelLimitsApart(t *testing.T) {
 			{Model: "Fable", Window: "weekly", ResetsAt: s("2026-11-08T09:00:00Z")}, // reset since: no figure
 			{Model: "Other", UsedPct: f(5), ResetsAt: s("2026-11-08T09:00:00Z")},    // no length given
 		}},
+		// No time read at all: nothing to keep.
+		"other-pool": {ModelLimits: []router.ModelLimit{{Model: "Big", Window: "weekly", UsedPct: f(9), ResetsAt: s("2026-11-08T09:00:00Z")}}},
 	}}
 	got := Readings(p)
 	if len(got) != 2 {

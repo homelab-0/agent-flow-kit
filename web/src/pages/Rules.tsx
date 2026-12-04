@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call, post } from "../api";
 import type { Route, Rule, RuleInfo } from "../api";
 import { Bar, useLoad, useShared } from "../App";
@@ -132,6 +132,9 @@ function RuleCard({
   const [use, setUse] = useState((rule.use ?? []).join(", "));
   const [never, setNever] = useState((rule.never ?? []).join(", "));
   const [busy, setBusy] = useState(false);
+  // created is the new rule's name once it exists: a retry after a
+  // field failed to save goes on from there instead of adding it again.
+  const created = useRef("");
   const readOnly = rule.project || rule.pack;
   // The form starts from the rule as it is when editing starts: the list
   // may have reloaded since this card first drew it.
@@ -155,15 +158,19 @@ function RuleCard({
     try {
       let at = rule.name;
       if (fresh) {
-        await post("/v1/afk/rules", { name: n });
-        at = n;
+        if (!created.current) {
+          await post("/v1/afk/rules", { name: n });
+          created.current = n;
+        }
+        at = created.current;
       }
       const set = (field: string, value: string, was: string) => (fresh || value !== was ? post(cfgPath(at, field), { value }) : Promise.resolve());
       await set("task", task.join(", "), (rule.task ?? []).join(", "));
       await set("repo", repo.trim(), rule.repo ?? "");
       await set("use", list(use).join(", "), (rule.use ?? []).join(", "));
       await set("never", list(never).join(", "), (rule.never ?? []).join(", "));
-      if (!fresh && n !== rule.name) await post(cfgPath(rule.name, "name"), { value: n });
+      if (n !== at) await post(cfgPath(at, "name"), { value: n });
+      created.current = "";
       say(fresh ? `Added the rule "${n}".` : `Saved the rule "${n}".`);
       onDone?.();
     } catch (e) {

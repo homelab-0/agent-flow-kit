@@ -36,7 +36,7 @@ afk web open
 | **Setup → Keys and serve** | whether `afk serve` answers, your API keys (with **Revoke**) and the served calls AFK has records of |
 | **Setup → Settings** | the everyday settings, grouped as on the TUI's Config tab, with a search |
 
-Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to a page. In the Inbox, `j` and `k` move, `a` applies a run's changes, `d` throws them away, and `1` to `3` rate a run.
+Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to a page. In the Inbox, `j` and `k` move, `a` applies the changes of the run you picked (by click, `j` or `k`), `d` throws them away, and `1` to `3` rate a run.
 
 ## What a browser may do
 
@@ -46,7 +46,7 @@ Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to 
 |---|---|
 | `look` | shows everything, changes nothing |
 | `manage` (default) | also applies or throws away a run's changes, stops runs, rates them, picks a race's side, clears marks on plans, changes everyday settings and route rules, syncs MCP servers and skills, and revokes API keys |
-| `manage+start-runs` | also starts background runs, read-only or in edits mode, in a checkout your runs have used before |
+| `manage+start-runs` | also starts background runs, read-only or in edits mode, in a checkout your runs have used before. Without a mode picked, a run takes the checkout's own default, as `afk bg` does without `--mode` |
 
 Some things stay in the TUI or the terminal at every level, because they cost money, widen what can reach AFK, or run code on this computer:
 
@@ -63,13 +63,15 @@ The host reads `web.control` again every few seconds, so lowering it takes effec
 ## How it's kept to you
 
 - It listens on a loopback address only (`web.listen`, `127.0.0.1:8485` by default). An address that isn't on this computer is refused.
-- A browser gets in only with a one-time link from `afk web open` or the TUI, which only you can ask the host for, over its socket. A link works once and runs out after 2 minutes. After 10 links that didn't work in 10 minutes, sign-in pauses for a while. Links a page on another site sends a browser to don't count, so another site can't lock you out.
+- A browser gets in only with a one-time link from `afk web open` or the TUI, which only you can ask the host for, over its socket. A link works once and runs out after 2 minutes. It is 256 random bits, so links that don't work lock nothing, and nothing else on the computer can keep you from signing in.
 - The session cookie is `HttpOnly` and `SameSite=Strict`. The host keeps only a hash of each session, in `~/.local/state/afk/web-sessions.json`.
-- Every change carries a token only the page has, and must come from the page's own origin. The host checks the `Host` header, so a DNS rebinding page can't reach it, and the page runs under a strict content security policy. Requests are rate limited.
+- Every change carries a token only the page has, and must come from the page's own origin. The host checks the `Host` header, so a DNS rebinding page can't reach it, and the page runs under a strict content security policy. A request another page starts gets nothing, not even a read, since some reads start a CLI. Each signed-in browser has its own rate limit.
+- The settings page shows that a hook or a `cmd:` key is set, never the command. A sync from the browser is refused while it would switch a server or skill on, since that runs its code.
+- The session cookie goes to every port on 127.0.0.1, as all cookies do. Another server you run there sees it when your browser visits it, so don't run one you don't trust while signed in.
 - The routes only the socket offers (making a sign-in link, signing everyone out) aren't on the web listener at all.
 - Every change made in a browser is written to `audit.ndjson`, with `web` as who made it.
 
-`afk web signout` signs every browser out. Turning `web.enabled` off closes the listener.
+`afk web signout` signs every browser out, whether or not the host runs. Turning `web.enabled` off makes the host refuse every request within a few seconds, without a restart.
 
 ## Settings
 

@@ -29,6 +29,8 @@ export function Runs() {
   const [cli, setCli] = useState("");
   const [where, setWhere] = useState("");
   const [starting, setStarting] = useState(false);
+  // The table draws 300 rows at a time; Show more draws the next 300.
+  const [rows, setRows] = useState(300);
 
   const list = runs ?? [];
   const running = list.filter((r) => r.status === "running");
@@ -139,7 +141,7 @@ export function Runs() {
                 </tr>
               </thead>
               <tbody>
-                {shown.slice(0, 300).map((r) => {
+                {shown.slice(0, rows).map((r) => {
                   const st = statusOf(r);
                   const rec = r.record;
                   return (
@@ -152,7 +154,9 @@ export function Runs() {
                           {r.status === "failed" && rec && rec.exit > 0 && <span className="x">{rec.exit}</span>}
                         </span>
                       </td>
-                      <td style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis" }} title={runTitle(r)}>{runTitle(r)}</td>
+                      <td style={{ maxWidth: 380, overflow: "hidden", textOverflow: "ellipsis" }} title={runTitle(r)}>
+                        <Link to={"/runs/" + r.id} className="rowlink">{runTitle(r)}</Link>
+                      </td>
                       <td>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                           <Logo h={r.harness} theme={theme} size="sm" />
@@ -170,6 +174,13 @@ export function Runs() {
               </tbody>
             </table>
             {shown.length === 0 && <div className="empty">{runs ? "No runs match." : "Loading…"}</div>}
+            {shown.length > rows && (
+              <div style={{ padding: 12, textAlign: "center" }}>
+                <button className="btn sm" type="button" onClick={() => setRows((n) => n + 300)}>
+                  Show more ({shown.length - rows} left)
+                </button>
+              </div>
+            )}
           </div>
           <p className="faint" style={{ fontSize: 12.5 }}>
             A task's name is its first line, kept on this computer while runs.titles is on. Served calls never keep one.
@@ -247,8 +258,11 @@ function PlanCard({ run, plans }: { run: RunItem; plans: PlanRow[] }) {
   const { theme } = useShared();
   const plan = useMemo(() => plans.find((p) => p.Harness === run.harness), [plans, run.harness]);
   if (!plan) return null;
-  const left = plan.Week ?? plan.FiveHour;
-  const win = plan.Week != null ? "week" : plan.FiveHour != null ? "5h" : "";
+  // The run's figure is the plan's headroom, which is its tightest
+  // window: compare it with the same.
+  const fiveTighter = plan.FiveHour != null && (plan.Week == null || plan.FiveHour < plan.Week);
+  const left = fiveTighter ? plan.FiveHour : plan.Week;
+  const win = fiveTighter ? "5h" : plan.Week != null ? "week" : "";
   const before = run.record?.pool_before;
   return (
     <div className="mini">
@@ -262,8 +276,9 @@ function PlanCard({ run, plans }: { run: RunItem; plans: PlanRow[] }) {
         <span className="faint" style={{ fontSize: 12.5 }}>{left == null ? "unknown: the CLI reports no figure" : "left" + (before != null ? ` · was ${before}% when ${shortID(run.id)} started at ${clock(run.started)}` : "")}</span>
       </div>
       {left != null && <div className={"meter" + (left < 10 ? " out" : left < 25 ? " low" : "")} style={{ marginTop: 10 }}><span style={{ width: `${left}%` }} /></div>}
+      {plan.Note && <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>{plan.Note}</div>}
       {(plan.Limits ?? []).filter((l) => l.Avoided).map((l, i) => (
-        <div key={i} className="warn" style={{ fontSize: 12.5, marginTop: 10 }}>{l.Label} is at its limit, so AFK routes around it</div>
+        <div key={i} className="warn" style={{ fontSize: 12.5, marginTop: 10 }}>{l.Label} is 90% or more used, so AFK keeps off it</div>
       ))}
     </div>
   );
@@ -274,9 +289,12 @@ function StartRun({ close }: { close: () => void }) {
   const repos = useLoad<{ repos: string[] }>("/v1/afk/repos");
   const [prompt, setPrompt] = useState("");
   const [repo, setRepo] = useState("");
-  const [mode, setMode] = useState("edits");
+  // "" is no mode picked: edits, unless the checkout's own
+  // permissions.default is narrower (as afk bg without --mode).
+  const [mode, setMode] = useState("");
   const [busy, setBusy] = useState(false);
   const list = repos.data?.repos ?? [];
+  const lookupFailed = !!repos.error && !repos.data;
   const chosen = repo || list[0] || "";
   const go = async () => {
     setBusy(true);
@@ -297,16 +315,21 @@ function StartRun({ close }: { close: () => void }) {
       <textarea className="input" rows={4} placeholder="What should it do?" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
         <select className="input" value={chosen} onChange={(e) => setRepo(e.target.value)} aria-label="Checkout" style={{ flex: "1 1 280px" }}>
-          {list.length === 0 && <option value="">No checkout yet: start the first run in one from the terminal</option>}
+          {list.length === 0 && <option value="">{lookupFailed ? "Couldn't list the checkouts" : repos.loading && !repos.data ? "Reading the checkouts…" : "No checkout yet: start the first run in one from the terminal"}</option>}
           {list.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
+        {lookupFailed && (
+          <button className="btn sm ghost" type="button" onClick={repos.reload} title={repos.error}>
+            Try again
+          </button>
+        )}
         <div className="seg">
-          {["read-only", "edits"].map((m) => (
-            <button key={m} type="button" className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{m}</button>
+          {[["", "checkout's default"], ["read-only", "read-only"], ["edits", "edits"]].map(([m, label]) => (
+            <button key={m} type="button" className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{label}</button>
           ))}
         </div>
       </div>
-      <div className="faint" style={{ fontSize: 12.5 }}>It runs in a worktree of its own, from your last commit; its changes wait here for you. AFK picks the route.</div>
+      <div className="faint" style={{ fontSize: 12.5 }}>The checkout's default is edits, or read-only where the checkout's permissions say so. It runs in a worktree of its own, from your last commit; its changes wait here for you. AFK picks the route.</div>
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn pri" type="button" disabled={busy || !prompt.trim() || !chosen} onClick={go}>{busy ? "Queueing…" : "Queue it"}</button>
         <button className="btn ghost" type="button" onClick={close}>Cancel</button>

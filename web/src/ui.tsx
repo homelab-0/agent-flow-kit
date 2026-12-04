@@ -334,42 +334,66 @@ export function parsePatch(patch: string): DiffFile[] {
   let cur: DiffFile | null = null;
   let o = 0;
   let n = 0;
+  // oldLeft and newLeft are the lines the hunk header says are still to
+  // come: inside a hunk, a line is the file's own, even one that starts
+  // with "--- " or "+++ " (a deleted "-- comment", an added "++ x").
+  let oldLeft = 0;
+  let newLeft = 0;
+  let inHunks = false;
   for (const line of patch.split("\n")) {
+    if (cur && (oldLeft > 0 || newLeft > 0)) {
+      let body = true;
+      if (line.startsWith("+")) {
+        cur.add++;
+        newLeft--;
+        cur.lines.push({ kind: "a", new: n++, text: line.slice(1) });
+      } else if (line.startsWith("-")) {
+        cur.del++;
+        oldLeft--;
+        cur.lines.push({ kind: "d", old: o++, text: line.slice(1) });
+      } else if (line.startsWith(" ") || line === "") {
+        oldLeft--;
+        newLeft--;
+        cur.lines.push({ kind: "c", old: o++, new: n++, text: line.slice(1) });
+      } else if (line.startsWith("\\")) {
+        cur.lines.push({ kind: "h", text: line });
+      } else {
+        // A hunk cut short: stop counting and read this line as a header.
+        oldLeft = newLeft = 0;
+        body = false;
+      }
+      if (body) continue;
+    }
     if (line.startsWith("diff --git ")) {
       const m = / b\/(.*)$/.exec(line);
       cur = { path: m ? m[1] : line.slice(11), add: 0, del: 0, lines: [] };
       files.push(cur);
+      inHunks = false;
       continue;
     }
     if (!cur) continue;
-    if (line.startsWith("+++ ") || line.startsWith("--- ") || line.startsWith("index ") || line.startsWith("new file") || line.startsWith("deleted file") || line.startsWith("similarity") || line.startsWith("rename ") || line.startsWith("old mode") || line.startsWith("new mode")) {
-      if (line.startsWith("+++ b/")) cur.path = line.slice(6);
-      continue;
-    }
-    if (line.startsWith("Binary files")) {
-      cur.binary = true;
+    if (line.startsWith("\\")) {
+      cur.lines.push({ kind: "h", text: line });
       continue;
     }
     if (line.startsWith("@@")) {
-      const m = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (m) {
         o = +m[1];
-        n = +m[2];
+        n = +m[3];
+        oldLeft = m[2] == null ? 1 : +m[2];
+        newLeft = m[4] == null ? 1 : +m[4];
+        inHunks = true;
       }
       cur.lines.push({ kind: "h", text: line });
       continue;
     }
-    if (line.startsWith("+")) {
-      cur.add++;
-      cur.lines.push({ kind: "a", new: n++, text: line.slice(1) });
-    } else if (line.startsWith("-")) {
-      cur.del++;
-      cur.lines.push({ kind: "d", old: o++, text: line.slice(1) });
-    } else if (line.startsWith(" ")) {
-      cur.lines.push({ kind: "c", old: o++, new: n++, text: line.slice(1) });
-    } else if (line.startsWith("\\")) {
-      cur.lines.push({ kind: "h", text: line });
+    if (inHunks) continue;
+    if (line.startsWith("Binary files")) {
+      cur.binary = true;
+      continue;
     }
+    if (line.startsWith("+++ b/")) cur.path = line.slice(6);
   }
   return files;
 }

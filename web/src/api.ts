@@ -10,7 +10,6 @@ export interface SessionInfo {
   control?: Control;
   listen: string;
   machine: string;
-  locked?: boolean;
 }
 
 let csrf = "";
