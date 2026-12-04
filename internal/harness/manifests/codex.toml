@@ -3,6 +3,10 @@
 name = "codex"
 display = "Codex CLI"
 vendor = "OpenAI"
+# OpenAI's terms for ChatGPT plans, which Codex signs in with. afk safety
+# links it.
+policy_url = "https://openai.com/policies/terms-of-use/"
+policy_checked = "2026-12-04"
 bins = ["codex"]
 npm_package = "@openai/codex"
 efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]

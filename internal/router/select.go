@@ -377,6 +377,16 @@ var planHome = map[string]string{
 	"anthropic-max": "claude", "openai-plus": "codex", "xai-grok": "grok", "antigravity-pool": "agy",
 }
 
+// PlanPools are the plan pools that are a CLI's own login, sorted.
+func PlanPools() []string {
+	out := make([]string, 0, len(planHome))
+	for p := range planHome {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // PlanCLIs are the CLIs whose own login is a plan pool, sorted.
 func PlanCLIs() []string {
 	out := make([]string, 0, len(planHome))

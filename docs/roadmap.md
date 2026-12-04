@@ -26,9 +26,9 @@ Small, visible pieces first. Then the working loop, because two later features w
 | 2 | [Real sessions](#real-sessions), [the conversation that survives a limit](#the-conversation-that-survives-a-limit), [long-lived sessions](#long-lived-sessions) | in progress |
 | 3 | [Worktrees](#worktrees), [second opinion and race](#second-opinion-and-race), [your own leaderboard](#your-own-leaderboard), [plan report](#plan-report) | shipped, with the follow-ups each section names |
 | 4 | [Hooks](#hooks), [packs](#packs), [AFK inside other tools](#afk-inside-other-tools) | in progress: hooks shipped; packs shipped with route rules and leaderboards |
-| 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs), [account safety report](#account-safety-report) | planned |
+| 5 | [`afk serve` for agent clients](#afk-serve-for-agent-clients), [background runs](#background-runs) | in progress: tool calling through Claude Code shipped; `afk bg` and `afk queue` shipped |
 
-Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), route rules, now in [how routing works](guides/routing.md#route-rules), and one set of [project instructions](guides/instructions.md).
+Shipped from this list so far: limit forecasts and alerts, now described in [subscription pools](guides/pools.md#in-your-status-bar), route rules, now in [how routing works](guides/routing.md#route-rules), one set of [project instructions](guides/instructions.md), and the [account safety report](guides/safety.md).
 
 Also planned, from the earlier list: routing for every discovered CLI (arrives with [real sessions](#real-sessions) and [packs](#packs)), work sources (issue trackers and webhooks), OpenTelemetry traces, and `afk flow`.
 
@@ -214,10 +214,6 @@ Both are limited like an [API key](guides/serve.md): rate limits and the permiss
 **Done when.** Two queued tasks on one plan run one after the other; a queue stops at the reserve and says so; closing and reopening AFK shows the same list; a needs-you run resumes when answered.
 
 **Shipped so far.** `afk bg "<prompt>"`, with `list`, `show`, `stop` and `remove`: each run in a worktree of its own, kept by a supervisor that is started on demand, outlives the terminal and ends when idle. Runs are recorded with `where: "bg"` and fire `run.start` and `run.end`. `afk queue add`, with `--when reset`, and the `limits.plan.*` settings, on the Config tab too: a plan with no room is left out of a run's route, and a run with nowhere left to go waits and says why. See [Background runs](guides/background.md). Not yet: the Runs view and `ctrl+b`, needs-you runs, and alerts for done and failed runs.
-
-## Account safety report
-
-`afk safety` shows, for each plan, the patterns vendors are known to look at: the most sessions at once, the hours with traffic, how much ran unattended, and whether a key or a network address exposes the plan to anything but you. Each line links the vendor's own policy page. Lines read "fine" or "worth a look", never "safe": no vendor publishes its thresholds, so AFK can't know them.
 
 ## The secret store, continued
 

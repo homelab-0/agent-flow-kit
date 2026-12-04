@@ -1,0 +1,454 @@
+package safety
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/apikey"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+)
+
+var now = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+const max = "anthropic-max"
+
+// run is a run on a plan: start and end as "12-02 14:05".
+func run(where, pool, start, end string) runrec.Record {
+	at := func(s string) string {
+		t, err := time.Parse("2006-01-02 15:04", "2026-"+s)
+		if err != nil {
+			panic(err)
+		}
+		return runrec.Stamp(t)
+	}
+	return runrec.Record{Where: where, Headless: where == "here", StartedAt: at(start), EndedAt: at(end),
+		Route: engine.Route{Harness: "claude", CostClass: "subscription", EntitlementPool: pool}}
+}
+
+func claude() Plan {
+	return Plan{Pool: max, CLI: "claude", Display: "Claude Code", Vendor: "Anthropic", Policy: "https://example.com/policy", PolicyChecked: "2026-12-04", Answers: true, Installed: true}
+}
+
+func inputs(runs ...runrec.Record) Inputs {
+	return Inputs{Now: now, Days: 30, Loc: time.UTC, Plans: []Plan{claude()}, Runs: runs, Listen: "127.0.0.1:8484"}
+}
+
+func line(t *testing.T, r Report, pool, id string) Line {
+	t.Helper()
+	for _, p := range r.Plans {
+		if p.Pool != pool {
+			continue
+		}
+		for _, l := range p.Lines {
+			if l.ID == id {
+				return l
+			}
+		}
+	}
+	t.Fatalf("no %s line for %s in %+v", id, pool, r.Plans)
+	return Line{}
+}
+
+func TestSessionsAtOnceIsThePeakOverlap(t *testing.T) {
+	r := Build(inputs(
+		run("here", max, "12-02 14:00", "12-02 14:30"),
+		run("bg", max, "12-02 14:05", "12-02 14:20"),
+		run("bg", max, "12-02 14:10", "12-02 14:15"),
+		// Starts the instant another ends: no overlap with it.
+		run("here", max, "12-02 14:15", "12-02 14:16"),
+		run("here", max, "12-03 09:00", "12-03 09:10"),
+	), DefaultLines)
+	l := line(t, r, max, "at-once")
+	if l.Verdict != Fine || !strings.HasPrefix(l.What, "3 at most, on 2026-12-02 14:10") {
+		t.Errorf("%+v", l)
+	}
+	if r.Plans[0].Runs != 5 {
+		t.Errorf("runs: %d", r.Plans[0].Runs)
+	}
+}
+
+func TestSessionsAtOnceOverAFKsLineIsWorthALook(t *testing.T) {
+	var runs []runrec.Record
+	for i := 0; i < DefaultLines.AtOnce; i++ {
+		runs = append(runs, run("bg", max, "12-02 14:00", "12-02 14:30"))
+	}
+	if l := line(t, Build(inputs(runs...), DefaultLines), max, "at-once"); l.Verdict != Fine {
+		t.Errorf("at the line: %+v", l)
+	}
+	runs = append(runs, run("bg", max, "12-02 14:29", "12-02 14:40"))
+	l := line(t, Build(inputs(runs...), DefaultLines), max, "at-once")
+	if l.Verdict != Look || !strings.HasPrefix(l.What, "5 at most") || len(l.Evidence) != 1 || !strings.Contains(l.Evidence[0], "AFK's line is 4") {
+		t.Errorf("over the line: %+v", l)
+	}
+}
+
+// Times are kept to the second, so only an overlap the records are sure
+// of counts: quick calls one after another in the same second are not
+// "at once".
+func TestOnlyACertainOverlapCountsAsAtOnce(t *testing.T) {
+	quick := func(at string) runrec.Record { return run("serve", max, at, at) }
+	for _, c := range []struct {
+		name string
+		runs []runrec.Record
+		want string
+	}{
+		{"one quick run", []runrec.Record{quick("12-02 14:00")}, "1 at most, on 2026-12-02 14:00"},
+		{"quick runs in the same second", []runrec.Record{quick("12-02 14:00"), quick("12-02 14:00"), quick("12-02 14:00")}, "1 at most"},
+		{"a quick run inside a long one", []runrec.Record{run("bg", max, "12-02 13:00", "12-02 15:00"), quick("12-02 14:00"), quick("12-02 14:00")}, "2 at most, on 2026-12-02 14:00"},
+		{"a quick run in the second a long one began", []runrec.Record{run("bg", max, "12-02 14:00", "12-02 15:00"), quick("12-02 14:00")}, "1 at most"},
+		{"a quick run in the second a long one ended", []runrec.Record{run("bg", max, "12-02 13:00", "12-02 14:00"), quick("12-02 14:00")}, "1 at most"},
+		{"one ends as the next begins", []runrec.Record{run("bg", max, "12-02 13:00", "12-02 14:00"), run("bg", max, "12-02 14:00", "12-02 15:00")}, "1 at most"},
+	} {
+		if l := line(t, Build(inputs(c.runs...), DefaultLines), max, "at-once"); !strings.HasPrefix(l.What, c.want) {
+			t.Errorf("%s: %+v", c.name, l)
+		}
+	}
+	// A record with no end AFK can read counts as a run with no length.
+	a, b := run("bg", max, "12-02 13:00", "12-02 15:00"), run("bg", max, "12-02 14:00", "12-02 14:30")
+	b.EndedAt = ""
+	if l := line(t, Build(inputs(a, b), DefaultLines), max, "at-once"); !strings.HasPrefix(l.What, "2 at most, on 2026-12-02 14:00") {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestHoursWithTrafficCountsADayAndARow(t *testing.T) {
+	r := Build(inputs(
+		// 09, 10 and 11 on the 2nd.
+		run("bg", max, "12-02 09:10", "12-02 11:05"),
+		run("here", max, "12-02 15:00", "12-02 15:01"),
+		// 23 on the 2nd through 01 on the 3rd: three in a row, over midnight.
+		run("serve", max, "12-02 23:30", "12-03 01:10"),
+	), DefaultLines)
+	l := line(t, r, max, "hours")
+	if l.Verdict != Fine || l.What != "5 hours of a day's 24 at most (2026-12-02), 3 hours in a row at most" {
+		t.Errorf("%+v", l)
+	}
+	if len(l.Evidence) != 1 || l.Evidence[0] != "hours of the day with runs: 00-01, 09-11, 15, 23" {
+		t.Errorf("%v", l.Evidence)
+	}
+}
+
+func TestHoursAreCountedInTheLocalDay(t *testing.T) {
+	in := inputs(run("bg", max, "12-02 23:10", "12-03 00:50"))
+	in.Loc = time.FixedZone("west", -5*3600)
+	l := line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "2 hours of a day's 24 at most (2026-12-02), 2 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 18-19" {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestASessionYouWorkedInCountsForTheHourItBegan(t *testing.T) {
+	// Left open for a day: AFK can't see when anything was sent in it.
+	s := run("here", max, "12-01 08:30", "12-02 08:30")
+	s.Headless = false
+	l := line(t, Build(inputs(s), DefaultLines), max, "hours")
+	if l.Verdict != Fine || !strings.HasPrefix(l.What, "1 hour of a day's 24 at most (2026-12-01), 1 hour in a row") {
+		t.Errorf("%+v", l)
+	}
+	// A run in AFK that AFK ran itself is traffic in every hour of it.
+	s.Headless = true
+	if l := line(t, Build(inputs(s), DefaultLines), max, "hours"); l.Verdict != Look || !strings.Contains(l.What, "25 hours in a row at most") {
+		t.Errorf("%+v", l)
+	}
+	// So is a background run.
+	s.Where, s.Headless = "bg", false
+	l = line(t, Build(inputs(s), DefaultLines), max, "hours")
+	if l.Verdict != Look || !strings.Contains(l.What, "25 hours in a row at most") || !strings.Contains(l.What, "16 hours of a day's 24 at most (2026-12-01)") {
+		t.Errorf("%+v", l)
+	}
+	if len(l.Evidence) != 2 || !strings.Contains(l.Evidence[1], "AFK's line is 16 hours") {
+		t.Errorf("%v", l.Evidence)
+	}
+}
+
+func TestHoursOfOneDayOverTheLineWithNoLongRow(t *testing.T) {
+	// Every hour but 03, 07, 11, 15, 19 and 23: 18 hours, 3 in a row.
+	var runs []runrec.Record
+	for h := 0; h < 24; h++ {
+		if h%4 == 3 {
+			continue
+		}
+		hh := time.Date(2026, 12, 2, h, 5, 0, 0, time.UTC).Format("01-02 15:04")
+		runs = append(runs, run("serve", max, hh, hh))
+	}
+	l := line(t, Build(inputs(runs...), DefaultLines), max, "hours")
+	if l.Verdict != Look || l.What != "18 hours of a day's 24 at most (2026-12-02), 3 hours in a row at most" {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestSixteenHoursIsAtTheLine(t *testing.T) {
+	l := line(t, Build(inputs(run("bg", max, "12-02 00:05", "12-02 15:55")), DefaultLines), max, "hours")
+	if l.Verdict != Fine || !strings.HasPrefix(l.What, "16 hours of a day's 24 at most") {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestUnattendedRunsAreBackgroundAndKeyCalls(t *testing.T) {
+	k := run("serve", max, "12-02 10:00", "12-02 10:01")
+	k.Key = "gateway"
+	k2 := run("serve", max, "12-02 11:00", "12-02 11:01")
+	k2.Key = "gateway"
+	r := Build(inputs(
+		run("here", max, "12-01 09:00", "12-01 09:05"),
+		run("race", max, "12-01 09:10", "12-01 09:15"),
+		run("second", max, "12-01 09:20", "12-01 09:25"),
+		run("mcp", max, "12-01 10:00", "12-01 10:05"),
+		run("acp", max, "12-01 11:00", "12-01 11:05"),
+		run("acp", max, "12-01 11:10", "12-01 11:15"),
+		run("bg", max, "12-02 09:00", "12-02 09:05"),
+		run("bg", max, "12-03 09:00", "12-03 09:05"),
+		k, k2,
+	), DefaultLines)
+	l := line(t, r, max, "unattended")
+	if l.Verdict != Fine || l.What != "4 of 10 runs (2 in the background, 2 through keys), 3 in a day at most (2026-12-02)" {
+		t.Errorf("%+v", l)
+	}
+	want := []string{"3 runs from another tool with AFK inside it (1 over MCP, 2 over ACP)", "key gateway: 2 runs"}
+	if strings.Join(l.Evidence, "|") != strings.Join(want, "|") {
+		t.Errorf("%v", l.Evidence)
+	}
+}
+
+func TestNoUnattendedRunsSaysSo(t *testing.T) {
+	l := line(t, Build(inputs(run("here", max, "12-01 09:00", "12-01 09:05")), DefaultLines), max, "unattended")
+	if l.Verdict != Fine || l.What != "0 of 1 run" || len(l.Evidence) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestUnattendedRunsOverAFKsLineInOneDay(t *testing.T) {
+	lines := Lines{AtOnce: 4, Hours: 16, UnattendedDay: 3}
+	var runs []runrec.Record
+	for i := 0; i < 3; i++ {
+		runs = append(runs, run("bg", max, "12-02 09:00", "12-02 09:01"))
+	}
+	// Another day's don't add to the busiest day.
+	runs = append(runs, run("bg", max, "12-03 09:00", "12-03 09:01"))
+	if l := line(t, Build(inputs(runs...), lines), max, "unattended"); l.Verdict != Fine {
+		t.Errorf("at the line: %+v", l)
+	}
+	runs = append(runs, run("serve", max, "12-02 19:00", "12-02 19:01"))
+	l := line(t, Build(inputs(runs...), lines), max, "unattended")
+	if l.Verdict != Look || !strings.Contains(l.What, "4 in a day at most (2026-12-02)") || !strings.Contains(strings.Join(l.Evidence, "|"), "AFK's line is 3 unattended runs in a day") {
+		t.Errorf("over: %+v", l)
+	}
+}
+
+func TestUnattendedRunsAreCountedInTheLocalDay(t *testing.T) {
+	// 23:00 on the 2nd and 02:00 on the 3rd, UTC: the same evening five
+	// hours west.
+	in := inputs(run("bg", max, "12-02 23:00", "12-02 23:05"), run("bg", max, "12-03 02:00", "12-03 02:05"))
+	in.Loc = time.FixedZone("west", -5*3600)
+	if l := line(t, Build(in, DefaultLines), max, "unattended"); !strings.HasSuffix(l.What, "2 in a day at most (2026-12-02)") {
+		t.Errorf("%+v", l)
+	}
+	in.Loc = time.UTC
+	if l := line(t, Build(in, DefaultLines), max, "unattended"); !strings.HasSuffix(l.What, "1 in a day at most (2026-12-02)") {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestOnlyPlanRunsInTheWindowCount(t *testing.T) {
+	metered := run("bg", max, "12-02 09:00", "12-02 09:05")
+	metered.Route.CostClass = "metered"
+	extra := run("bg", max, "12-02 09:00", "12-02 09:05")
+	extra.Route.ExtraUsage = true
+	old := run("bg", max, "11-01 09:00", "11-01 09:05")
+	// Began before the window and ended in it: still traffic in it.
+	edge := run("bg", max, "11-04 10:00", "11-04 12:30")
+	bad := run("bg", max, "12-02 09:00", "12-02 09:05")
+	bad.StartedAt = "yesterday"
+	r := Build(inputs(metered, extra, old, edge, bad), DefaultLines)
+	if r.Plans[0].Runs != 1 {
+		t.Errorf("runs: %d", r.Plans[0].Runs)
+	}
+	// Only the hour inside the window is counted.
+	if l := line(t, r, max, "hours"); !strings.HasPrefix(l.What, "1 hour of a day's 24 at most (2026-11-04)") {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "1 run records have no start time") {
+		t.Errorf("%v", r.Problems)
+	}
+	if r.From != "2026-11-04T12:00:00Z" || r.To != "2026-12-04T12:00:00Z" || r.Days != 30 || r.Schema != Schema {
+		t.Errorf("%s %s", r.From, r.To)
+	}
+}
+
+func TestAPlanWithNoRunsHasNothingToGoOn(t *testing.T) {
+	in := inputs()
+	in.Plans = append(in.Plans, Plan{Pool: "openai-plus", CLI: "codex"}) // not installed
+	r := Build(in, DefaultLines)
+	if len(r.Plans) != 1 || r.Plans[0].Pool != max {
+		t.Fatalf("%+v", r.Plans)
+	}
+	l := line(t, r, max, "runs")
+	if l.Verdict != NoData || !strings.Contains(l.What, "no runs on this plan in the last 30 days") {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Plans[0].Lines) != 3 {
+		t.Errorf("%+v", r.Plans[0].Lines)
+	}
+}
+
+func TestRunsOnAPlanWhoseCLIIsGoneAreStillShown(t *testing.T) {
+	in := inputs(run("bg", "xai-grok", "12-02 09:00", "12-02 09:05"), run("bg", "team-pool", "12-02 09:00", "12-02 09:05"))
+	in.Plans = append(in.Plans, Plan{Pool: "xai-grok", CLI: "grok", Display: "Grok CLI"})
+	r := Build(in, DefaultLines)
+	var got []string
+	for _, p := range r.Plans {
+		got = append(got, p.Pool+"/"+p.Display)
+	}
+	if strings.Join(got, " ") != "anthropic-max/Claude Code team-pool/ xai-grok/Grok CLI" {
+		t.Errorf("%v", got)
+	}
+}
+
+func key(name, kind, cli string) apikey.Key {
+	return apikey.Key{Name: name, Kind: kind, Harness: cli, Limits: apikey.DefaultLimits(kind)}
+}
+
+func TestKeysReachAPlanOnlyWithPlanRunsOn(t *testing.T) {
+	in := inputs()
+	in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, "")}
+	l := line(t, Build(in, DefaultLines), max, "keys")
+	if l.Verdict != Fine || l.What != "serve.plan_runs is off, so no AFK key can run this plan (1 active key)" {
+		t.Errorf("%+v", l)
+	}
+	in.PlanRuns = true
+	l = line(t, Build(in, DefaultLines), max, "keys")
+	if l.Verdict != Fine || l.What != "1 key can run this plan, each with every limit set" || len(l.Evidence) != 1 || !strings.HasPrefix(l.Evidence[0], "gateway (router key): 10 /min") {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestWhichKeysReachAPlan(t *testing.T) {
+	revoked := key("old", apikey.KindRouter, "")
+	at := now
+	revoked.Revoked = &at
+	folder := key("grok-work", apikey.KindHarness, "grok")
+	folder.Dir = "/work"
+	grok := Plan{Pool: "xai-grok", CLI: "grok", Installed: true}
+	for _, c := range []struct {
+		k    apikey.Key
+		p    Plan
+		want bool
+	}{
+		{key("r", apikey.KindRouter, ""), claude(), true},
+		{key("c", apikey.KindHarness, "claude"), claude(), true},
+		{key("x", apikey.KindHarness, "codex"), claude(), false},
+		{revoked, claude(), false},
+		// No folder: only a CLI that runs with its tools off.
+		{key("r", apikey.KindRouter, ""), grok, false},
+		{key("g", apikey.KindHarness, "grok"), grok, false},
+		{folder, grok, true},
+		{key("r", apikey.KindRouter, ""), Plan{Pool: "team-pool"}, false},
+	} {
+		if got := Reaches(c.k, c.p); got != c.want {
+			t.Errorf("%s -> %s: %v", c.k.Name, c.p.Pool, got)
+		}
+	}
+	in := inputs()
+	in.PlanRuns = true
+	in.Keys = []apikey.Key{key("x", apikey.KindHarness, "codex"), revoked}
+	if l := line(t, Build(in, DefaultLines), max, "keys"); l.Verdict != Fine || l.What != "serve.plan_runs is on, and no active key reaches this plan (1 active key)" {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestAKeyWithALimitOffIsWorthALook(t *testing.T) {
+	for _, off := range []func(*apikey.Limits){
+		func(l *apikey.Limits) { l.PerMinute = 0 },
+		func(l *apikey.Limits) { l.PerDay = 0 },
+		func(l *apikey.Limits) { l.Concurrent = 0 },
+	} {
+		in := inputs()
+		in.PlanRuns = true
+		open := key("open", apikey.KindHarness, "claude")
+		off(&open.Limits)
+		in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, ""), open}
+		l := line(t, Build(in, DefaultLines), max, "keys")
+		if l.Verdict != Look || l.What != "2 keys can run this plan, 1 with a limit turned off" || len(l.Evidence) != 2 {
+			t.Errorf("%+v", l)
+		}
+	}
+}
+
+func TestKeysThatCantBeReadAreNotCalledFine(t *testing.T) {
+	in := inputs()
+	in.PlanRuns, in.KeysErr, in.Listen = true, "keys.json: permission denied", "0.0.0.0:8484"
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "keys"); l.Verdict != NoData {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, max, "address"); l.Verdict != NoData || !strings.Contains(l.What, "other machines can reach") {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "permission denied") {
+		t.Errorf("%v", r.Problems)
+	}
+	// With plan runs off no key can run a plan, readable or not.
+	in.PlanRuns = false
+	r = Build(in, DefaultLines)
+	if k, a := line(t, r, max, "keys"), line(t, r, max, "address"); k.Verdict != Fine || a.Verdict != Fine {
+		t.Errorf("%+v %+v", k, a)
+	}
+}
+
+func TestTheAddressMattersWhenAKeyCanRunThePlanFromThere(t *testing.T) {
+	in := inputs()
+	in.PlanRuns = true
+	in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, "")}
+	l := line(t, Build(in, DefaultLines), max, "address")
+	if l.Verdict != Fine || l.What != "afk serve is set to listen on 127.0.0.1:8484, which only this machine can reach" {
+		t.Errorf("%+v", l)
+	}
+	in.Listen, in.Running = "0.0.0.0:8484", true
+	l = line(t, Build(in, DefaultLines), max, "address")
+	if l.Verdict != Look || l.What != "afk serve is listening on 0.0.0.0:8484, which other machines can reach, and 1 key can run this plan from there" || len(l.Evidence) != 1 {
+		t.Errorf("%+v", l)
+	}
+	in.PlanRuns = false
+	l = line(t, Build(in, DefaultLines), max, "address")
+	if l.Verdict != Fine || !strings.HasSuffix(l.What, "which other machines can reach, and no key can run this plan from there") {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestWhichAddressesReachBeyondThisMachine(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:8484":   false,
+		"127.0.0.9:8484":   false,
+		"localhost:8484":   false,
+		"[::1]:8484":       false,
+		"0.0.0.0:8484":     true,
+		":8484":            true,
+		"[::]:8484":        true,
+		"192.168.1.5:8484": true,
+		"not an address":   false,
+	} {
+		if got := Beyond(addr); got != want {
+			t.Errorf("%s: %v", addr, got)
+		}
+	}
+}
+
+func TestHourRanges(t *testing.T) {
+	var h [24]bool
+	for _, i := range []int{0, 8, 9, 10, 14, 22, 23} {
+		h[i] = true
+	}
+	if got := hourRanges(h); got != "00, 08-10, 14, 22-23" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestNoVerdictReadsSafe(t *testing.T) {
+	for _, v := range []string{Fine, Look, NoData} {
+		if strings.Contains(v, "safe") {
+			t.Errorf("%q", v)
+		}
+	}
+}

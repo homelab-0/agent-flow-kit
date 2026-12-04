@@ -198,6 +198,7 @@ afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens
 afk insights [checks|usage]             your setup against best practices, and runs by kind of task and model
+afk safety [--days n]                   how each plan is being used: sessions at once, hours with traffic, keys
 afk assist [shorten <file>]             the optional assist model: where its text goes, a shorter instruction file as a diff
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
@@ -374,7 +375,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
 - [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`). In a race or background run in `edits`, a CLI that has no `edits` mode but has `auto` (Codex) works in `auto` inside the run's worktree instead of a read-only sandbox. A repository's own stricter `permissions.default` caps the default mode of races and background runs, as it does any mode you didn't pass with `--mode`
 - [ ] The run queue and per-plan limits for unattended runs, and the Runs view in the TUI
-- [ ] An account safety report
+- [x] An account safety report: `afk safety` shows, for each plan, the most sessions at once, the hours with traffic, the unattended runs, the keys that can run it and whether `afk serve` can be reached from other machines. Each line reads "fine" or "worth a look" against AFK's own lines, never "safe", and each plan links its vendor's policy page
 
 ## Project layout
 
@@ -395,6 +396,7 @@ internal/engine/    route, explain, launch-plan and pool types
 internal/launch/    foreground launch of the chosen CLI
 internal/runrec/    run records
 internal/alerts/    limit alerts and the status line
+internal/safety/    the account safety report: how each plan was used, against AFK's own lines
 internal/instructions/  which instruction files reach which CLI
 internal/skills/    one copy of every skill, synced into each CLI
 internal/mcp/       one list of MCP servers, written into each CLI's config

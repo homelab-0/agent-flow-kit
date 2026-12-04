@@ -163,6 +163,19 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 | `problems` | what AFK couldn't read |
 | `saw_clis` | whether AFK found any installed CLI to check; with `false` and no findings, nothing was checked |
 
+## Safety (`afk-safety/1`)
+
+`afk safety --json`: the [account safety report](../guides/safety.md).
+
+| Field | Meaning |
+|---|---|
+| `days`, `from`, `to` | the number of days of runs looked at, and the period |
+| `thresholds` | AFK's own lines between `fine` and `worth a look`: `at_once` (sessions at once), `hours` (hours with traffic, of one day or in a row), `unattended_day` (unattended runs in one day). A figure over one reads `worth a look` |
+| `plans` | per plan: `pool`, `cli`, `display`, `vendor`, `policy` (the vendor's own policy page) and `policy_checked` (when the link was last checked), `runs` (the runs the lines rest on) and `lines` |
+| `plans[].lines` | `id` (`at-once`, `hours`, `unattended`, `keys`, `address`, or `runs` alone for a plan with no runs), `title`, `verdict` (`fine`, `worth a look` or `nothing to go on`), `what` (the figure, in words) and `evidence` (what it rests on) |
+| `unseen` | what the report can't count, such as one-shot runs and anything started in a CLI outside AFK |
+| `problems` | what AFK couldn't read |
+
 ## Assist (`afk-assist/1`)
 
 `afk assist --json`: the [assist model](../guides/assist.md)'s slots.

@@ -24,6 +24,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [The assist model](guides/assist.md): `afk assist`, an optional local, gateway or plan model that proposes (a shorter instruction file, as a diff) while AFK's code decides
 - [Hooks, plugins and commands in each CLI](guides/extensions.md): every CLI's hooks, plugins, commands, output styles and status line, with what each hook runs, turned off and on in place
 - [Best practices and usage](guides/insights.md): `afk insights` checks your CLIs' setup against AFK's best practices, with the evidence and source for each, and sums your runs by kind of task and model
+- [Account safety report](guides/safety.md): `afk safety` shows, for each plan, the sessions at once, the hours with traffic, the unattended runs, the keys that can run it and where `afk serve` listens, each reading "fine" or "worth a look", with a link to the vendor's own policy page
 - [A CLI's own files and settings](guides/harness-files.md): each CLI's global instructions, sub-agents and settings, shown and edited where the CLI keeps them, and adopting what your CLIs already have
 - [Agent CLIs (harnesses)](guides/harnesses.md): which CLIs AFK supports, what `afk harness` shows, and installing one the way its vendor says to
 - [Subscription pools](guides/pools.md): how AFK knows how much of each plan is left, and a CLI that runs on an API key in place of its plan

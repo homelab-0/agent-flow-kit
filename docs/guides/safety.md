@@ -1,0 +1,69 @@
+# Account safety report: `afk safety`
+
+`afk safety` shows, for each subscription plan, the patterns of use that vendors are known to look at: how many sessions ran at once, in which hours there was traffic, how much ran with nobody at the keyboard, which of AFK's API keys can run the plan, and whether `afk serve` can be reached from other machines. It works from AFK's own run records, its keys and its settings. Nothing runs, nothing is sent anywhere and nothing changes.
+
+```text
+$ afk safety
+Account safety: AFK's own runs over the last 30 days
+
+Claude Code (anthropic-max), 217 runs
+  policy: https://code.claude.com/docs/en/legal-and-compliance (link checked 2026-12-04)
+  sessions at once    worth a look      6 at most, on 2026-12-01 10:05
+                                          AFK's line is 4 at once
+  hours with traffic  fine              9 hours of a day's 24 at most (2026-11-30), 5 hours in a row at most
+                                          hours of the day with runs: 08-17, 21
+  unattended runs     fine              12 of 217 runs (9 in the background, 3 through keys), 4 in a day at most (2026-12-04)
+                                          key gateway: 3 runs
+  keys                fine              1 key can run this plan, each with every limit set
+                                          gateway (router key): 10 /min · 500 /day · 2 at once
+  network address     fine              afk serve is listening on 127.0.0.1:8484, which only this machine can reach
+
+Codex (openai-plus), no runs
+  policy: https://openai.com/policies/terms-of-use/ (link checked 2026-12-04)
+  runs                nothing to go on  AFK recorded no runs on this plan in the last 30 days
+  ...
+```
+
+`--days <n>` changes how far back it looks (30 days by default) and `--json` prints [`afk-safety/1`](../reference/json.md#safety-afk-safety1). It is also in the control panel's command palette (`ctrl+p`, then type "safety").
+
+## What a line reads
+
+A line reads `fine` or `worth a look`. It never reads "safe", and `fine` doesn't mean it. No vendor publishes the thresholds it acts on, so AFK can't know them. The lines between `fine` and `worth a look` are AFK's own, the report prints them, and `fine` means only that a figure is under AFK's line.
+
+A line reads `nothing to go on` when AFK has nothing to judge by: it recorded no runs on the plan in the period, or it couldn't read its keys.
+
+`worth a look` is not a warning that something will happen to the account. It is the place to look first if you want to know what your use of a plan looks like from the outside. AFK doesn't stop anything on the strength of it.
+
+## The lines
+
+| Line | What it counts | Reads `worth a look` when |
+|---|---|---|
+| sessions at once | the most runs on the plan under way at the same moment | more than 4 |
+| hours with traffic | the most hours of one day with runs, and the most hours in a row | more than 16, either way |
+| unattended runs | background runs (`afk bg`, `afk queue`) and calls through AFK's keys (`afk serve`) | more than 200 in one day |
+| keys | the active keys that can run the plan, with their limits | one of them has a limit turned off |
+| network address | where `afk serve` listens | other machines can reach it while a key can run the plan |
+
+Why these numbers: four sessions is a few terminals' worth of work for one person; a day with traffic in more than 16 hours has no stretch long enough to sleep in; and 200 a day is the limit a new harness key starts with ([keys](serve.md#keys)). They are AFK's own lines and nothing more.
+
+Some detail on each:
+
+- **Sessions at once.** Run records keep their times to the second, so two runs count as at once only when the records say for certain that they overlapped. Quick calls one after another in the same second don't.
+- **Hours with traffic.** A run AFK ran itself counts in every hour it ran. A session you worked in yourself (AFK handed the terminal to the CLI) counts for the hour it began, because AFK can't see when anything was sent in it. Days and hours of the day are in this machine's time zone.
+- **Unattended runs.** Runs that came from another tool with AFK inside it (an editor over [ACP](acp.md), an agent over [MCP](mcp-serve.md)) are listed beside the figure and not counted as unattended, since someone is driving that tool. Runs through keys are listed by key.
+- **Keys.** With `serve.plan_runs` off (the default) no key can run a plan at all, whatever keys exist. With it on, a router key reaches every plan and a harness key its own CLI's. A key with no folder reaches only a CLI that can run with its tools off (Claude Code and Codex). See [using your subscriptions](serve.md#using-your-subscriptions).
+- **Network address.** When an `afk serve` is running, in the foreground, the background or inside `afk host`, the report uses the address it is listening on. Otherwise it uses `serve.listen`. An address beyond this machine reads `fine` while no key can run the plan.
+
+## The policy link
+
+Each plan links its vendor's own policy page. That page, and not AFK, says what the plan may be used for, and AFK doesn't summarise it. The link and the day it was last checked come from the CLI's [manifest](../reference/harness-manifests.md) (`policy_url`, `policy_checked`), so an override can point at another page, such as the terms for your country.
+
+## What it can't see
+
+The report rests on the runs AFK recorded, so it leaves out:
+
+- one-shot runs (`afk -p`), which keep no record
+- anything you start in a CLI outside AFK
+- a run that hasn't ended yet
+
+Runs billed per token (an API key, a gateway, a plan's extra usage) and runs on local models are not on a plan, so they aren't counted either. A plan whose CLI isn't installed is left out unless AFK recorded runs on it.
