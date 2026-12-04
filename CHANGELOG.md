@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.0...v0.11.1) (2026-12-04)
+
+
+### Fixes
+
+* **web:** make short stretches of readings visible on the Plans timeline ([#328](https://github.com/homelab-0/agent-flow-kit/issues/328)) ([3c36f6e](https://github.com/homelab-0/agent-flow-kit/commit/3c36f6edbbbb8e05df2f5678bfdc53cff2e68499))
+
 ## [0.11.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.10.0...v0.11.0) (2026-12-04)
 
 
