@@ -73,11 +73,8 @@ type Event struct {
 	At   string `json:"at"`
 	Run  string `json:"run"`
 	Kind string `json:"kind"`
-	// Where and PID are set on Started: what kind of run, and the
-	// process that writes its events (which, once gone without an end,
-	// was killed).
+	// Where is set on Started.
 	Where string `json:"where,omitempty"`
-	PID   int    `json:"pid,omitempty"`
 	// Harness and Model are set on Route.
 	Harness string `json:"harness,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -142,6 +139,31 @@ type Writer struct {
 	ended   bool
 	now     func() time.Time
 	maxSize int64
+	// lock is held while the writer is open, so a reader can tell a
+	// writer that is still there from one that was killed (Writing).
+	lock *os.File
+}
+
+// lockPath is the file a writer holds a lock on while it writes.
+func lockPath(dir, id string) string { return filepath.Join(dir, id+".lock") }
+
+// Writing reports whether a writer has run id's file open now: false
+// once it closed, or its process ended in any way. Where locks don't
+// work it says true while the lock file is there.
+func Writing(dir, id string) bool {
+	if !ValidID(id) {
+		return false
+	}
+	f, err := os.OpenFile(lockPath(dir, id), os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if tryLock(f) {
+		unlock(f)
+		return false
+	}
+	return true
 }
 
 // Open creates (or carries on) the events file of run id in dir.
@@ -158,10 +180,16 @@ func Open(dir, id string) (*Writer, error) {
 	// A half-written last line (its writer was killed mid-write) is cut
 	// off, so the next event starts a line of its own. A file that ended
 	// takes nothing more.
-	seq, size, ended := 0, int64(0), false
+	seq, size, ended, cut := 0, int64(0), false, false
 	evs, whole, err := readFrom(dir, id, 0, 0)
-	if err == nil && len(evs) > 0 {
+	if err != nil {
+		return nil, err
+	}
+	if len(evs) > 0 {
 		seq, ended = evs[len(evs)-1].Seq, Over(evs)
+		for _, e := range evs {
+			cut = cut || e.Kind == Truncated
+		}
 	}
 	if fi, err := os.Stat(path); err == nil && fi.Size() > whole {
 		if err := os.Truncate(path, whole); err != nil {
@@ -175,7 +203,17 @@ func Open(dir, id string) (*Writer, error) {
 	if info, err := f.Stat(); err == nil {
 		size = info.Size()
 	}
-	return &Writer{f: f, run: id, seq: seq, size: size, ended: ended, now: time.Now, maxSize: MaxBytes}, nil
+	lk, err := os.OpenFile(lockPath(dir, id), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !tryLock(lk) {
+		lk.Close()
+		f.Close()
+		return nil, fmt.Errorf("run %s's events are being written by another process", id)
+	}
+	return &Writer{f: f, run: id, seq: seq, size: size, ended: ended, cut: cut, now: time.Now, maxSize: MaxBytes, lock: lk}, nil
 }
 
 // Add writes one event: it is numbered, dated and tagged with the run.
@@ -205,7 +243,16 @@ func (w *Writer) Add(e Event) {
 		return
 	}
 	b = append(b, '\n')
-	n, _ := w.f.Write(b)
+	n, err := w.f.Write(b)
+	if err != nil {
+		// A line written in part (a full disk) is taken back, so the
+		// next one starts a line of its own.
+		if n > 0 && w.f.Truncate(w.size) != nil {
+			w.size += int64(n)
+		}
+		w.seq--
+		return
+	}
 	w.size += int64(n)
 	if e.Kind == Ended {
 		w.ended = true
@@ -233,6 +280,12 @@ func (w *Writer) Close() {
 		_ = w.f.Close()
 		w.f = nil
 	}
+	if w.lock != nil {
+		unlock(w.lock)
+		_ = w.lock.Close()
+		_ = os.Remove(w.lock.Name())
+		w.lock = nil
+	}
 }
 
 // clean keeps an event's text to one short line each.
@@ -255,7 +308,7 @@ func oneLine(s string, max int) string {
 	if s == "" {
 		return s
 	}
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Join(strings.Fields(strings.ToValidUTF8(s, "?")), " ")
 	if len(s) <= max {
 		return s
 	}
@@ -306,6 +359,9 @@ func readFrom(dir, id string, from int, off int64) ([]Event, int64, error) {
 			}
 		}
 		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return out, off, err
+			}
 			break
 		}
 	}
@@ -317,17 +373,23 @@ func Over(evs []Event) bool {
 	return len(evs) > 0 && evs[len(evs)-1].Kind == Ended
 }
 
+// ErrGone is what Follow returns when the run stopped without an end:
+// its file was removed, or gone said its writer is no more.
+var ErrGone = errors.New("the run stopped without saying how it ended")
+
 // Follow calls fn with each event of the run numbered after from, as they
 // are written, until the run ends, gone stops returning true, or ctx ends.
 // gone is asked while nothing new comes: a run whose writer died without
 // an end (its process was killed) would otherwise be followed for good.
-// It returns the number of the last event passed on.
+// It returns the number of the last event passed on, and ErrGone when
+// the run stopped without an end.
 func Follow(ctx context.Context, dir, id string, from int, poll time.Duration, gone func() bool, fn func(Event)) (int, error) {
 	if poll <= 0 {
 		poll = 250 * time.Millisecond
 	}
 	var off int64
 	last := from
+	seen := false
 	t := time.NewTicker(poll)
 	defer t.Stop()
 	for {
@@ -336,6 +398,9 @@ func Follow(ctx context.Context, dir, id string, from int, poll time.Duration, g
 			return last, err
 		}
 		off = next
+		if off > 0 {
+			seen = true
+		}
 		for _, e := range evs {
 			fn(e)
 			last = e.Seq
@@ -343,8 +408,14 @@ func Follow(ctx context.Context, dir, id string, from int, poll time.Duration, g
 				return last, nil
 			}
 		}
+		if len(evs) == 0 && seen {
+			// Removed: the run keeps no record, and nothing more comes.
+			if _, err := os.Stat(Path(dir, id)); errors.Is(err, os.ErrNotExist) {
+				return last, ErrGone
+			}
+		}
 		if len(evs) == 0 && gone != nil && gone() {
-			return last, nil
+			return last, ErrGone
 		}
 		select {
 		case <-ctx.Done():
@@ -364,14 +435,20 @@ func Prune(dir string, cutoff time.Time) int {
 	n := 0
 	for _, e := range ents {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".ndjson") || !ValidID(strings.TrimSuffix(name, ".ndjson")) {
+		id, ok := strings.CutSuffix(name, ".ndjson")
+		lock := false
+		if !ok {
+			// A lock left by a writer that was killed.
+			id, lock = strings.CutSuffix(name, ".lock")
+		}
+		if e.IsDir() || (!ok && !lock) || !ValidID(id) || (lock && Writing(dir, id)) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil || !info.ModTime().Before(cutoff) {
 			continue
 		}
-		if os.Remove(filepath.Join(dir, name)) == nil {
+		if os.Remove(filepath.Join(dir, name)) == nil && !lock {
 			n++
 		}
 	}

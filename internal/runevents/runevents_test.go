@@ -195,7 +195,7 @@ func TestFollowGivesUpOnAGoneRun(t *testing.T) {
 	w.Close()
 	n := 0
 	last, err := Follow(context.Background(), dir, "r-05", 0, time.Millisecond, func() bool { n++; return n > 3 }, func(Event) {})
-	if err != nil || last != 1 {
+	if err != ErrGone || last != 1 {
 		t.Errorf("%d %v", last, err)
 	}
 }
@@ -233,5 +233,77 @@ func TestPruneAndRuns(t *testing.T) {
 	}
 	if _, err := os.Stat(dir + "/notes.ndjson"); err != nil {
 		t.Error("prune took a file that isn't a run's")
+	}
+}
+
+func TestAWriterIsSeenOnlyWhileItWrites(t *testing.T) {
+	dir := t.TempDir()
+	if Writing(dir, "r-0e") {
+		t.Error("writing before it opened")
+	}
+	w, err := Open(dir, "r-0e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Writing(dir, "r-0e") {
+		t.Error("not writing while open")
+	}
+	if _, err := Open(dir, "r-0e"); err == nil {
+		t.Error("two writers for one run")
+	}
+	w.End(Done, 0, "")
+	if Writing(dir, "r-0e") {
+		t.Error("writing after its end")
+	}
+	if _, err := os.Stat(lockPath(dir, "r-0e")); err == nil {
+		t.Error("the lock file outlived the writer")
+	}
+}
+
+func TestFollowEndsWhenTheFileGoes(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := Open(dir, "r-10")
+	w.Add(Event{Kind: Started})
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		w.Close()
+		os.Remove(Path(dir, "r-10"))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := Follow(ctx, dir, "r-10", 0, 5*time.Millisecond, nil, func(Event) {}); err != ErrGone {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestAFullFileStaysCutWhenReopened(t *testing.T) {
+	dir := t.TempDir()
+	w, _ := Open(dir, "r-11")
+	w.maxSize = 300
+	for i := 0; i < 10; i++ {
+		w.Add(Event{Kind: Step, Step: &StepInfo{Name: "Read", Detail: strings.Repeat("x", 100), Status: "done"}})
+	}
+	w.Close()
+	w, _ = Open(dir, "r-11")
+	w.Add(Event{Kind: Step, Step: &StepInfo{Name: "Read", Status: "done"}})
+	w.End(Done, 0, "")
+	evs, _ := Read(dir, "r-11", 0)
+	cut := 0
+	for _, e := range evs {
+		if e.Kind == Truncated {
+			cut++
+		}
+		if e.Kind == Step && e.Step.Detail == "" {
+			t.Error("a step after the cut was kept")
+		}
+	}
+	if cut != 1 || !Over(evs) {
+		t.Errorf("%d marks: %+v", cut, evs)
+	}
+}
+
+func TestInvalidUTF8StaysInItsLimit(t *testing.T) {
+	if got := oneLine(strings.Repeat("\xff", 500), maxDetail); len(got) > maxDetail {
+		t.Errorf("%d bytes", len(got))
 	}
 }

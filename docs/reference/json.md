@@ -325,7 +325,8 @@ One object a line, in `events/<run>.ndjson` in the state folder and from `afk ru
 | `seq` | the event's number in the run, from 1. A reader that has seen up to n reads what comes after |
 | `at` | when it was written, UTC |
 | `run` | the run id |
-| `kind` | `started` (`where`: `here`, `bg`, `race`; `pid`: the process writing the file, so a reader can tell a run whose process was killed), `route` (`harness`, `model`: an attempt began there; a run that fails over has one per attempt), `session` (`session`: the CLI's id for it), `step` (`step`), `usage` (`input`, `output`: tokens the CLI reported), `context` (`used`, and `window` when the CLI reported one), `compacted`, `truncated` (the file reached 4 MB: later steps aren't kept), `ended` (`status`: `done`, `failed` or `stopped`; `exit`; `error` on a failure). Nothing follows `ended` |
+| `kind` | `started` (`where`: `here`, `bg`, `race`), `route` (`harness`, `model`: an attempt began there; a run that fails over has one per attempt), `session` (`session`: the CLI's id for it), `step` (`step`), `usage` (`input`, `output`: tokens the CLI reported), `context` (`used`, and `window` when the CLI reported one), `compacted`, `truncated` (the file reached 4 MB: later steps aren't kept), `ended` (`status`: `done`, `failed` or `stopped`; `exit`; `error` on a failure). Nothing follows `ended` |
+| `error` | on a failed `ended`: what kind of failure it was (not signed in, the usage limit, the provider refused the model, or the CLI failed), or AFK's own reason. Never the CLI's output, which can carry the task or the answer |
 | `step` | `name` (the CLI's own name for the tool), `detail` (what it was about, on one line), `op` for a file change (`edit`, `write`, `add`, `delete`), `status` (`started`, `done`, `failed`), and `id`, the CLI's id for the call when it gave one |
 
 A reader skips a kind it doesn't know: new kinds may come within `afk-event/1`.

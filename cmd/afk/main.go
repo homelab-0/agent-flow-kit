@@ -950,7 +950,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if stopped {
 		exit = 130
 	}
-	endRunEvents(evs, res.OK, stopped, exit, res.Error)
+	endRunEvents(evs, res.OK, stopped, exit, res.ErrorText)
 	pre := dec.Pools.Headroom(ranOn.EntitlementPool)
 	rc := tui.Receipt{Route: ranOn, ExitCode: exit, Duration: ended.Sub(started), PoolBefore: pre, InRepo: snap.OK()}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

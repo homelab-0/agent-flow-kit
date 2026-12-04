@@ -348,12 +348,16 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 			j.Route = res.Route
 			j.Answer = tui.CleanOutput(res.Output)
 		}
-		switch j.Status {
-		case bg.Done:
+		switch {
+		case j.Status == bg.Done:
 			evs.End(runevents.Done, j.Exit, "")
-		case bg.Stopped:
+		case j.Status == bg.Stopped:
 			evs.End(runevents.Stopped, j.Exit, "")
+		case err == nil && !res.Interrupted:
+			// The CLI's own failure: only its kind (see endRunEvents).
+			evs.End(runevents.Failed, j.Exit, failureKind(res.ErrorText))
 		default:
+			// AFK's own words: an error before the run, or the time limit.
 			evs.End(runevents.Failed, j.Exit, j.Error)
 		}
 		if runs != "" {

@@ -402,6 +402,7 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 		for _, s := range rs.Sides {
 			if s.record {
 				_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+				_ = os.Remove(runevents.Path(eventsDir(), s.Run))
 				s.record = false
 			}
 		}
@@ -467,6 +468,8 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	var evs *runevents.Writer
 	if s.record {
 		evs = openRunEvents(t.Run, "race")
+		// A side that panics closes its file all the same.
+		defer evs.Close()
 	}
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
 	label := s.Side + " " + s.Route.Harness
@@ -480,7 +483,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	case res.Interrupted:
 		evs.End(runevents.Stopped, res.Exit, "")
 	default:
-		endRunEvents(evs, res.OK, false, res.Exit, res.Error)
+		endRunEvents(evs, res.OK, false, res.Exit, res.ErrorText)
 	}
 	switch {
 	case err != nil:
@@ -633,6 +636,7 @@ func (rc *racer) save(rs *race, s *raceSide) {
 	if _, err := runrec.Write(rc.runs, s.rec); err != nil {
 		rc.say("side %s's run record couldn't be saved: %v", s.Side, err)
 		_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+		_ = os.Remove(runevents.Path(eventsDir(), s.Run))
 		s.record = false
 	}
 }

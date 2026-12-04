@@ -75,3 +75,24 @@ func TestNoTitleWhenSettingsCantBeRead(t *testing.T) {
 		t.Errorf("kept %q", got)
 	}
 }
+
+func TestAFailureKeepsOnlyItsKind(t *testing.T) {
+	secret := "Here is the refactor you asked for: rename foo to bar"
+	for _, c := range []struct{ text, want string }{
+		{secret, "the CLI failed"},
+		{"Error: 429 usage limit reached. " + secret, "the plan's usage limit was reached"},
+		{"", "the CLI failed"},
+	} {
+		got := failureKind(c.text)
+		if got != c.want || strings.Contains(got, "refactor") {
+			t.Errorf("%q: %q", c.text, got)
+		}
+	}
+	dir := t.TempDir()
+	w, _ := runevents.Open(dir, "r-12")
+	endRunEvents(w, false, false, 1, secret)
+	evs, _ := runevents.Read(dir, "r-12", 0)
+	if len(evs) != 1 || strings.Contains(evs[0].Error, "refactor") || evs[0].Error == "" {
+		t.Errorf("%+v", evs)
+	}
+}

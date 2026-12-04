@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/failsig"
+	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
@@ -62,7 +65,7 @@ func openRunEvents(id, where string) *runevents.Writer {
 	if err != nil {
 		return nil
 	}
-	w.Add(runevents.Event{Kind: runevents.Started, Where: where, PID: os.Getpid()})
+	w.Add(runevents.Event{Kind: runevents.Started, Where: where})
 	return w
 }
 
@@ -121,15 +124,36 @@ func addSessionEvent(w *runevents.Writer, ev session.Event) {
 }
 
 // endRunEvents writes how a run ended and closes its events file.
-func endRunEvents(w *runevents.Writer, ok, stopped bool, exit int, errText string) {
+// cliErr is the CLI's own error text (oneshot's ErrorText): only what kind
+// of failure it was is written, since a CLI's output can carry the task
+// or the answer.
+func endRunEvents(w *runevents.Writer, ok, stopped bool, exit int, cliErr string) {
 	switch {
 	case stopped:
 		w.End(runevents.Stopped, exit, "")
 	case ok:
 		w.End(runevents.Done, exit, "")
 	default:
-		w.End(runevents.Failed, exit, strings.TrimSpace(errText))
+		w.End(runevents.Failed, exit, failureKind(cliErr))
 	}
+}
+
+// failureKind says what kind of failure a CLI's error text is, in words
+// that never repeat the text.
+func failureKind(cliErr string) string {
+	switch {
+	case strings.TrimSpace(cliErr) == "":
+		return "the CLI failed"
+	case failsig.Auth(cliErr):
+		return "the CLI isn't signed in"
+	case failsig.Quota(cliErr):
+		return "the plan's usage limit was reached"
+	case failsig.Overloaded(cliErr):
+		return "the provider was overloaded or rate limited"
+	case oneshot.Classify(cliErr) == oneshot.KindModel:
+		return "the provider refused the model"
+	}
+	return "the CLI failed"
 }
 
 // dropRunEvents closes and removes the events file of a run that keeps
@@ -205,14 +229,8 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 	// given up on once nothing says the run goes on (its job, or the
 	// process that wrote its start) and nothing new came for a while.
 	quiet := time.Time{}
-	writer := 0
 	gone := func() bool {
-		if writer == 0 {
-			if evs, _ := runevents.Read(dir, id, 0); len(evs) > 0 && evs[0].Kind == runevents.Started {
-				writer = evs[0].PID
-			}
-		}
-		if runLive(id) || (writer > 0 && processAlive(writer)) {
+		if runLive(id) || runevents.Writing(dir, id) {
 			quiet = time.Time{}
 			return false
 		}
@@ -226,6 +244,10 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 		show(e)
 	}
 	_, err := runevents.Follow(ctx, dir, id, 0, 250*time.Millisecond, gone, shown)
+	if errors.Is(err, runevents.ErrGone) {
+		fmt.Fprintf(stderr, "afk runs follow: %s stopped without saying how it ended (its process was stopped or killed, or it keeps no record)\n", id)
+		return 1
+	}
 	if err != nil && ctx.Err() == nil {
 		fmt.Fprintf(stderr, "afk runs follow: %v\n", err)
 		return 1
@@ -234,14 +256,20 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 }
 
 // runLive reports whether a background run of this id is queued or
-// running. Runs in AFK and race sides end with their terminal, so their
-// files say when they end.
+// running. A queued one with no supervisor to start it gets one. Runs in
+// AFK and race sides hold their events file while they write it, which
+// runevents.Writing checks.
 func runLive(id string) bool {
 	j, err := bg.Load(bgDir(), id)
 	if err != nil {
 		return false
 	}
 	j = bg.Shown(bgDir(), j)
+	if j.Status == bg.Queued {
+		if _, ok := bg.SupervisorPID(bgDir()); !ok {
+			_ = ensureSupervisor()
+		}
+	}
 	return !j.Status.Ended()
 }
 
