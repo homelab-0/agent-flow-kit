@@ -245,6 +245,23 @@ func (r *Router) servedBy(cands []Candidate, model string, installed []string, a
 	return out
 }
 
+// KeyedServing returns, sorted, the installed CLIs on an API key whose own
+// models include this one: the CLIs ServedBy leaves out for the key alone,
+// because pay-per-token routes are off or a failed run set the key aside.
+func (r *Router) KeyedServing(model string, installed []string) []string {
+	var out []string
+	for _, c := range withReported(r.candidates(true), r.Probe) {
+		if !keyedNative(c, r.Probe) || !r.launchable(c) || !contains(installed, c.Harness) || contains(out, c.Harness) {
+			continue
+		}
+		if c.Model == model || c.CanonicalModel == model {
+			out = append(out, c.Harness)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // PoolFor is the pool a CLI draws on to run a model natively, from the
 // catalog ("" when the catalog doesn't list it). A pinned route carries no
 // pool of its own; this is the pool its failures are recorded against.

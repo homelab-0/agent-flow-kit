@@ -901,7 +901,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			// A CLI on an API key is not AFK's to pick for a model named
 			// alone; the reason is said, since it may be why none serves it.
 			if ue, ok := err.(*UsageError); ok && len(served) == 0 {
-				ue.Msg += apiKeyHint(st.r, installed, st.settings.AllowMetered)
+				// Only of a CLI that would serve it on its key: a model
+				// nobody serves is not put down to a key.
+				ue.Msg += apiKeyHint(st.r, st.r.KeyedServing(f.Model, installed), st.settings.AllowMetered)
 				if !st.settings.AllowMetered {
 					ue.Msg += extraServeHint(st.r, f.Model, installed)
 				}
@@ -1068,6 +1070,16 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// routes off.
 		if why := st.r.OnAPIKey(pinH); why != "" && f.NotYourPin && !st.settings.AllowMetered {
 			return nil, &NoRouteError{fmt.Sprintf("%s runs on an API key (%s), which is billed per token, and pay-per-token routes are off, so a route named through afk serve or afk acp doesn't go there (turn on route.allow_metered to allow it, or take the key away from the environment AFK runs in, to run on the plan)", pinH, why)}
+		}
+		// A model named with no CLI: the CLI is AFK's pick, whatever
+		// entry of the catalog matched the model (one the CLI reaches
+		// through a gateway that isn't there runs on the CLI's own
+		// sign-in). With pay-per-token routes off AFK doesn't pick a CLI
+		// that bills a key; naming the CLI is how you say so. (A
+		// follow-up that keeps its route names its CLI, and a served
+		// call was refused above.)
+		if why := st.r.OnAPIKey(pinH); why != "" && f.Harness == "" && !st.settings.AllowMetered {
+			return nil, &NoRouteError{fmt.Sprintf("%s would run on %s here, and %s runs on an API key (%s), which is billed per token, and pay-per-token routes are off (turn on route.allow_metered to route there, name the CLI with --harness %s to run it on the key, or take the key away to run on the plan)", pinM, pinH, pinH, why, pinH)}
 		}
 		// A rule holds for a route pinned by hand too.
 		if name, unsure := st.r.RuledOut(pinH, pinM, st.rulesFor(task)); unsure {
@@ -1558,9 +1570,6 @@ func apiKeyHint(r *router.Router, list []string, allowed bool) string {
 	return out
 }
 
-// signInHint says which of the CLIs asked for needs a sign-in, with the
-// command, when that is why nothing could be routed.
-
 // poolHint says, for each pool that the given CLIs draw on and that the
 // router set aside, why and what to do about it. A sign-in failure is left
 // to signInHint.
@@ -1632,6 +1641,8 @@ func cutHint(s string, n int) string {
 	return s[:n] + "…"
 }
 
+// signInHint says which of the CLIs asked for needs a sign-in, with the
+// command, when that is why nothing could be routed.
 func signInHint(p *router.Probe, list []string) string {
 	if p == nil {
 		return ""

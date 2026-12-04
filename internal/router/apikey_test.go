@@ -267,6 +267,56 @@ func TestServedByLeavesOutACLIOnAnAPIKey(t *testing.T) {
 	}
 }
 
+// KeyedServing names the CLIs a key alone keeps a model from: the keyed
+// CLI for its own models, and no CLI for a model nobody serves, another
+// CLI's model, or a gateway model that only runs on the keyed CLI.
+func TestKeyedServing(t *testing.T) {
+	inst := []string{"claude", "codex"}
+	cat := DefaultCatalog()
+	var gwModel string
+	for _, c := range cat.Candidates {
+		if c.RequiresGateway && c.Harness == "claude" {
+			gwModel = c.Model
+		}
+	}
+	if gwModel == "" {
+		t.Fatal("the catalog has no gateway model on claude")
+	}
+	r := &Router{Catalog: cat, Probe: keyedProbe(t, map[string]string{"ANTHROPIC_API_KEY": "k"}, "chatgpt", inst...)}
+	if got := r.KeyedServing("sonnet", inst); len(got) != 1 || got[0] != "claude" {
+		t.Errorf("claude's own model: %v", got)
+	}
+	if got := r.KeyedServing("sonnet", []string{"codex"}); len(got) != 0 {
+		t.Errorf("claude not installed: %v", got)
+	}
+	// By the model's canonical name too, as ServedBy takes it.
+	canon := ""
+	for _, c := range cat.Candidates {
+		if c.Harness == "claude" && !c.RequiresGateway && c.CanonicalModel != "" && c.CanonicalModel != c.Model {
+			canon = c.CanonicalModel
+		}
+	}
+	if canon == "" {
+		t.Fatal("the catalog has no claude model with a canonical name of its own")
+	}
+	if got := r.KeyedServing(canon, inst); len(got) != 1 || got[0] != "claude" {
+		t.Errorf("by canonical name %s: %v", canon, got)
+	}
+	for _, m := range []string{"no-such-model", "gpt-6-astra", gwModel} {
+		if got := r.KeyedServing(m, inst); len(got) != 0 {
+			t.Errorf("%s: %v", m, got)
+		}
+	}
+	both := &Router{Catalog: cat, Probe: keyedProbe(t, map[string]string{"ANTHROPIC_API_KEY": "k", "CODEX_API_KEY": "k"}, "chatgpt", inst...)}
+	if got := both.KeyedServing("gpt-6-astra", inst); len(got) != 1 || got[0] != "codex" {
+		t.Errorf("codex's own model, both on keys: %v", got)
+	}
+	plan := &Router{Catalog: cat, Probe: keyedProbe(t, nil, "chatgpt", inst...)}
+	if got := plan.KeyedServing("sonnet", inst); len(got) != 0 {
+		t.Errorf("on the plan: %v", got)
+	}
+}
+
 // A gateway or local route on Claude Code is not the CLI's own sign-in,
 // so a key in ANTHROPIC_API_KEY leaves it as it was: routed with
 // pay-per-token off, and not pay-per-token to a rule.
