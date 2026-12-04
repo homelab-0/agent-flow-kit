@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
 )
@@ -114,16 +115,6 @@ func monthBounds(month string, now time.Time, loc *time.Location) (time.Time, ti
 	return from, from.AddDate(0, 1, 0), nil
 }
 
-// subscriptionPool is the subscription pool a run drew on, or "" for a run that
-// wasn't on a plan: a CLI on an API key, extra usage past the plan's
-// windows, a gateway or a local model.
-func subscriptionPool(r runrec.Record) string {
-	if r.Route.CostClass != "subscription" || r.Route.ExtraUsage {
-		return ""
-	}
-	return r.Route.EntitlementPool
-}
-
 // windowSlack is how far apart two readings' reset times may be and still
 // be the same window: two sources of one CLI can round its reset
 // differently.
@@ -169,7 +160,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		if err != nil || end.Before(from) || !end.Before(to) || r.Route.Harness == "" {
 			continue
 		}
-		pool := subscriptionPool(r)
+		pool := router.RunPlan(r.Route)
 		if pool == "" {
 			rep.Outside.Runs++
 			rep.Outside.Seconds += r.DurationS
