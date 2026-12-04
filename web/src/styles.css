@@ -212,11 +212,17 @@ select.input { padding-right: 26px; }
 .lt { position: relative; height: 64px; border-radius: 6px; background: var(--bg2); box-shadow: inset 0 0 0 1px var(--line); }
 .lt svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .lt .ln { fill: none; stroke: var(--use); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.lt .ar { fill: var(--use); opacity: .13; }
+.lt .ar { fill: var(--use); opacity: .22; }
 .lt .hit { fill: none; stroke: var(--bad); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .lt .band { position: absolute; left: 0; right: 0; top: 0; height: 9.2%; background: repeating-linear-gradient(90deg, var(--del) 0 6px, transparent 6px 10px); border-bottom: 1px dashed color-mix(in srgb, var(--bad) 45%, transparent); border-radius: 6px 6px 0 0; }
 .lt .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--h1) 0 4px, var(--h2) 4px 8px); box-shadow: inset 0 0 0 1px var(--line2); }
-.lt .rs { position: absolute; bottom: 3px; font-size: 10.5px; color: var(--fg3); white-space: nowrap; padding-left: 4px; }
+.lt .rs { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--fg3); font-size: 10.5px; line-height: 1; color: var(--fg3); white-space: nowrap; padding: 0 0 3px 4px; display: flex; align-items: flex-end; box-sizing: border-box; }
+.lt .rs.next { padding: 0; }
+.lt .rs.end { border-left: 0; border-right: 1px dashed var(--fg3); transform: translateX(-100%); padding: 0 4px 3px 0; }
+.lt .blip { position: absolute; bottom: 0; background: color-mix(in srgb, var(--use) 55%, transparent); border-top: 2px solid var(--use); box-sizing: border-box; }
+.lt .blip.full { border-top-color: var(--bad); }
+.lt .nowv { position: absolute; width: 9px; height: 9px; margin: 0 0 -4.5px -4.5px; border-radius: 50%; background: var(--use); box-shadow: 0 0 0 2px var(--bg2); }
+.lt .nowv.full { background: var(--bad); }
 .lt .day { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 .lt .now { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1.5px solid var(--fg); }
 .lt .future { position: absolute; top: 0; bottom: 0; right: 0; background: var(--future); border-left: 1px dashed var(--line2); }

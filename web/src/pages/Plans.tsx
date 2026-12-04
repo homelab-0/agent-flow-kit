@@ -96,6 +96,10 @@ interface Track {
   hit: string;
   gaps: [number, number][];
   resets: number[];
+  // Stretches of readings too short to see at this range (a few
+  // minutes in a week): each is drawn as a mark at least a few pixels
+  // wide, as high as the most used it read.
+  short: { a: number; b: number; u: number }[];
 }
 
 // track draws one limit's readings over [t0, t1] as a path in a
@@ -144,7 +148,11 @@ function track(rs: Reading[], t0: number, t1: number, now: number): Track {
   let line = "",
     area = "",
     hit = "";
+  const short: Track["short"] = [];
   for (const s of segs) {
+    if (s[s.length - 1][0] - s[0][0] < (t1 - t0) * 0.01 && s[s.length - 1][0] >= t0) {
+      short.push({ a: Math.max(t0, s[0][0]), b: s[s.length - 1][0], u: Math.max(...s.map((q) => q[1])) });
+    }
     if (s.length === 1) s.push([Math.min(now, s[0][0] + 60_000), s[0][1]]);
     line += s.map((q, i) => (i ? "L" : "M") + X(q[0]) + " " + Y(q[1])).join("");
     area += "M" + X(s[0][0]) + " 100" + s.map((q) => "L" + X(q[0]) + " " + Y(q[1])).join("") + "L" + X(s[s.length - 1][0]) + " 100Z";
@@ -156,7 +164,7 @@ function track(rs: Reading[], t0: number, t1: number, now: number): Track {
       } else on = false;
     }
   }
-  return { line, area, hit, gaps, resets: resets.filter((r) => r >= t0 && r <= t1) };
+  return { line, area, hit, gaps, resets: resets.filter((r) => r >= t0 && r <= t1), short };
 }
 
 // leftAtLastReset is how much of a limit was left at its last reset in
@@ -283,6 +291,7 @@ function Timeline() {
               <span><span className="sw" style={{ background: "repeating-linear-gradient(90deg,var(--del) 0 4px,transparent 4px 7px)", boxShadow: "inset 0 -1px 0 var(--bad)" }} />over 90%</span>
               <span><span className="sw" style={{ background: "var(--bad)", height: 4, verticalAlign: 2 }} />at the limit</span>
               <span><span className="sw" style={{ background: "repeating-linear-gradient(135deg,var(--h1) 0 3px,var(--h2) 3px 6px)", boxShadow: "inset 0 0 0 1px var(--line2)" }} />no reading</span>
+              <span><span className="sw" style={{ width: 0, borderLeft: "1px dashed var(--fg3)", borderRadius: 0 }} />reset</span>
             </div>
           </div>
         </div>
@@ -406,11 +415,22 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
           <path className="ln" d={tr.line || "M0 0"} />
           <path className="hit" d={tr.hit || "M0 0"} />
         </svg>
-        {tr.resets.map((r) => (
-          <span key={r} className="rs" style={{ left: at(r) }}>reset</span>
+        {tr.short.map((m) => (
+          <span key={m.a} className={"blip" + (m.u >= 100 ? " full" : "")} style={{ left: at(m.a), width: `max(3px, calc(${at(m.b)} - ${at(m.a)}))`, height: `${Math.max(2, Math.min(100, m.u) * 0.92)}%` }} title={`${Math.round(m.u)}% used`} />
         ))}
-        {nextAt > now && nextAt <= t1 && <span className="rs" style={{ left: at(nextAt) }}>reset</span>}
+        {tr.resets.map((r) => (
+          // A label near the right edge sits to the left of its mark, so
+          // it stays inside the chart.
+          <span key={r} className={"rs" + ((r - t0) / (t1 - t0) > 0.9 ? " end" : "")} style={{ left: at(r) }}>reset</span>
+        ))}
+        {/* The next reset, past now: only its mark, since the figure
+            beside the chart says when. */}
+        {nextAt > now && nextAt <= t1 && <span className="rs next" style={{ left: at(nextAt) }} title={`resets ${until(nextReset)}`} />}
         <span className="now" style={{ left: at(now) }} />
+        {l.left != null && (
+          // The figure the CLI reports now, on the now line.
+          <span className={"nowv" + (l.left <= 0 ? " full" : "")} style={{ left: at(now), bottom: `${Math.max(0, Math.min(100, 100 - l.left)) * 0.92}%` }} title={`${Math.round(100 - l.left)}% used now`} />
+        )}
       </div>
       <div className="lstat">
         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
