@@ -332,7 +332,7 @@ function Timeline() {
                           ))}
                         </>
                       ) : hasNow ? (
-                        <>{cliName(p.Harness)} reports no usage here, so AFK shows none</>
+                        <>{/expired|signed out/.test(p.SignIn) ? `${cliName(p.Harness)}'s login ${p.SignIn === "signed out" ? "is signed out" : "has expired"}, so it reports no usage now, and AFK has no reading of it in this range.` : `${cliName(p.Harness)} reports no usage here, so AFK shows none`}</>
                       ) : (
                         <>{cliName(p.Harness)} reports no figure now. The lines are what it reported before.</>
                       )}
