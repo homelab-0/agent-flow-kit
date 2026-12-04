@@ -43,6 +43,9 @@ type Manifest struct {
 	Auth      Auth      `toml:"auth"`
 	ModelList ModelList `toml:"model_list"`
 	Stream    Stream    `toml:"stream"`
+	// Nested is what to take out of the environment when AFK itself was
+	// started by this harness (an agent running afk in its shell).
+	Nested Nested `toml:"nested"`
 	// Context is what AFK can set so the CLI keeps a session whole.
 	Context ContextCtl `toml:"context"`
 	// Completion is how afk serve offers a caller's own tools to the CLI.
@@ -67,6 +70,54 @@ type Manifest struct {
 	// Install are the vendor's own ways to install the harness, in the
 	// order the vendor's documentation gives them.
 	Install []Install `toml:"install"`
+}
+
+// Nested describes the variables a harness sets for the programs it
+// starts. A CLI that AFK runs from inside such a session would take them
+// for its own: the parent's session id, its messaging socket, its account.
+type Nested struct {
+	// Marker is the variable that says AFK was started by the harness.
+	Marker string `toml:"marker"`
+	// Drop are the variables to take out then: names, or a prefix ending
+	// in *. Keep are the names left in whatever Drop says: settings a
+	// person sets themselves, such as where the CLI's config is.
+	Drop []string `toml:"drop"`
+	Keep []string `toml:"keep"`
+}
+
+// ScrubNested is env without the variables a parent session of this
+// harness set, when there is one. It returns env itself otherwise.
+func (m Manifest) ScrubNested(env []string) []string {
+	n := m.Nested
+	if n.Marker == "" || len(n.Drop) == 0 {
+		return env
+	}
+	inside := false
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k == n.Marker && v != "" {
+			inside = true
+		}
+	}
+	if !inside {
+		return env
+	}
+	match := func(names []string, k string) bool {
+		for _, n := range names {
+			if p, ok := strings.CutSuffix(n, "*"); ok && strings.HasPrefix(k, p) || n == k {
+				return true
+			}
+		}
+		return false
+	}
+	out := env[:0:0]
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if match(n.Drop, k) && !match(n.Keep, k) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // Install is one way a vendor says to install its CLI.
@@ -1228,6 +1279,9 @@ func merge(base, over Manifest) Manifest {
 		base.Stream.Env[k] = v
 	}
 	set(&base.Stream.Verified, over.Stream.Verified)
+	set(&base.Nested.Marker, over.Nested.Marker)
+	list(&base.Nested.Drop, over.Nested.Drop)
+	list(&base.Nested.Keep, over.Nested.Keep)
 	for k, v := range over.Context.NoCompactEnv {
 		if base.Context.NoCompactEnv == nil {
 			base.Context.NoCompactEnv = map[string]string{}
@@ -1389,6 +1443,26 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 	manifests = next
 	rebuild()
 	return warnings, nil
+}
+
+// LeaveParentSessions drops from this process's own environment what a
+// parent session of any harness set (see Nested), so nothing AFK starts
+// inherits it: not a run, and not a model list or sign-in check of
+// another vendor's CLI. A long-lived server calls it once at startup.
+func LeaveParentSessions() {
+	env := os.Environ()
+	for _, n := range order {
+		left := map[string]bool{}
+		for _, kv := range manifests[n].ScrubNested(env) {
+			k, _, _ := strings.Cut(kv, "=")
+			left[k] = true
+		}
+		for _, kv := range env {
+			if k, _, _ := strings.Cut(kv, "="); !left[k] {
+				os.Unsetenv(k)
+			}
+		}
+	}
 }
 
 // manifests is the loaded set, by name.

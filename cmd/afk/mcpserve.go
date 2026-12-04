@@ -216,6 +216,8 @@ type mcpServer struct {
 }
 
 func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
+	// Usually started by another CLI: its session stays out of what runs here.
+	harness.LeaveParentSessions()
 	f, err := parseMCPServe(argv)
 	if errors.Is(err, errMCPServeHelp) {
 		fmt.Fprint(stdout, mcpServeUsage)

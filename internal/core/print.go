@@ -452,7 +452,12 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 	}()
 	// A headless CLI's hooks must not report into the terminal tab AFK
 	// runs in as if the tab were that CLI's (progstat.ScrubPane).
-	env, err := launch.BuildEnv(progstat.ScrubPane(c.environ()), plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
+	// Nor may it take an agent session AFK was started from for its own.
+	base := progstat.ScrubPane(c.environ())
+	if man, ok := harness.ManifestFor(r.Harness); ok {
+		base = man.ScrubNested(base)
+	}
+	env, err := launch.BuildEnv(base, plan.EnvSet, plan.EnvFrom, plan.EnvUnset)
 	if err == nil {
 		env, err = launch.ResolveRefs(ctx, env, plan.EnvRef, c.Home)
 	}

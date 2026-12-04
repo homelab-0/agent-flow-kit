@@ -613,8 +613,14 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit
+		// An answer-only run was in a folder that is gone now, and its
+		// CLI was told to save nothing: there is no session to reopen.
+		reopen := out.Session
+		if mode == "answer" {
+			reopen = ""
+		}
 		rec := runrec.Record{
-			ID: id, Where: b.where(), Key: k.Name, Route: out.Route.Redacted(), Exit: exit, Session: out.Session, Worktree: branch,
+			ID: id, Where: b.where(), Key: k.Name, Route: out.Route.Redacted(), Exit: exit, Session: reopen, Worktree: branch,
 			StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 			DurationS: int64(ended.Sub(started).Round(time.Second) / time.Second),
 		}
