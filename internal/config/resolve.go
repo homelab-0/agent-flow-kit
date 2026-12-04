@@ -281,6 +281,8 @@ type Settings struct {
 	// is instructions.commit: leave AFK's files for a CLI out of
 	// .git/info/exclude.
 	InstructionsWarn, InstructionsCommit bool
+	// RunTitles is runs.titles: run records keep each task's first line.
+	RunTitles bool
 	// SessionFollow is session.follow: a prompt after an answer carries
 	// on the conversation with the CLI that gave it.
 	SessionFollow bool
@@ -404,7 +406,7 @@ func Resolve(e Env) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, SessionNoCompact: true, Rollover: "auto", RolloverAt: DefaultRolloverAt, RolloverSummary: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
+	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, RunTitles: true, SessionNoCompact: true, Rollover: "auto", RolloverAt: DefaultRolloverAt, RolloverSummary: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
 	s.Warnings = append(s.Warnings, f.Warnings...)
 	c := f.Config
 
@@ -582,6 +584,9 @@ func Resolve(e Env) (Settings, error) {
 	s.InstructionsCommit = c.Instructions.Commit != nil && *c.Instructions.Commit
 	if c.Session.Follow != nil {
 		s.SessionFollow = *c.Session.Follow
+	}
+	if c.Runs.Titles != nil {
+		s.RunTitles = *c.Runs.Titles
 	}
 	if c.Session.NoCompact != nil {
 		s.SessionNoCompact = *c.Session.NoCompact

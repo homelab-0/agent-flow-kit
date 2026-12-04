@@ -13,6 +13,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -69,6 +70,19 @@ func TestABackgroundRunWorksInItsOwnWorktree(t *testing.T) {
 	rec, err := runrec.Get(runs, j.ID)
 	if err != nil || rec.Where != "bg" || rec.Worktree != got.Branch || rec.FilesChanged == nil || *rec.FilesChanged != 1 || rec.PromptHash == "" {
 		t.Errorf("record %+v %v", rec, err)
+	}
+	if rec.Title != "write the release notes for v1" {
+		t.Errorf("title %q", rec.Title)
+	}
+	// What the run did, as it did it, for afk runs follow and the web UI.
+	evs, err := runevents.Read(eventsDir(), j.ID, 0)
+	if err != nil || len(evs) < 3 || evs[0].Kind != runevents.Started || evs[0].Where != "bg" ||
+		evs[1].Kind != runevents.Route || evs[1].Harness != "claude" || !runevents.Over(evs) || evs[len(evs)-1].Status != runevents.Done {
+		t.Errorf("events %+v %v", evs, err)
+	}
+	out0, errb0 := bytes.Buffer{}, bytes.Buffer{}
+	if code := runsCmd([]string{"follow", j.ID}, &out0, &errb0); code != 0 || !strings.Contains(out0.String(), "started (bg)") || !strings.Contains(out0.String(), "on claude") || !strings.Contains(out0.String(), "done") {
+		t.Errorf("follow %d %q %q", code, out0.String(), errb0.String())
 	}
 	tr, err := worktree.Load(worktreeRoot(), j.ID)
 	if err != nil || tr.Busy() {

@@ -31,7 +31,7 @@ The run starts from your checkout's last commit, in a worktree on `afk/<run>`, a
 | `afk bg stop <run>` | stop one that is queued or running; it ends as stopped within a second or so |
 | `afk bg remove <run>` | forget one that has ended |
 
-`afk attach <run>` opens the run's session in its CLI's own screen, in its worktree, once it ends ([sessions](sessions.md)).
+`afk runs follow <run>` shows what the run does while it runs, each tool call and file change as its CLI reports it ([following a run](runs.md#following-a-run)). `afk attach <run>` opens the run's session in its CLI's own screen, in its worktree, once it ends ([sessions](sessions.md)).
 
 Its changes wait on its branch. `afk runs diff <run>` shows them, `afk runs apply <run>` brings them into your checkout as uncommitted changes, and `afk runs discard <run>` removes them. Removing a run from `afk bg` leaves its branch as it is.
 

@@ -1,0 +1,63 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
+)
+
+func TestEventLines(t *testing.T) {
+	at := "2026-12-04T10:00:00Z"
+	step := func(name, op, status, detail string) runevents.Event {
+		return runevents.Event{At: at, Kind: runevents.Step, Step: &runevents.StepInfo{Name: name, Op: op, Status: status, Detail: detail}}
+	}
+	for _, c := range []struct {
+		e    runevents.Event
+		want string
+	}{
+		{step("Bash", "", session.StepStarted, "go test"), ""},
+		{step("Bash", "", session.StepDone, "go test"), "✓ Bash  go test"},
+		{step("Bash", "", session.StepFailed, "go vet"), "✗ Bash  go vet"},
+		{step("Edit", "edit", session.StepDone, "main.go"), "✓ edit  main.go"},
+		{runevents.Event{At: at, Kind: runevents.Route, Harness: "codex", Model: "gpt-5.5"}, "on codex / gpt-5.5"},
+		{runevents.Event{At: at, Kind: runevents.Ended, Status: runevents.Failed, Exit: 5, Error: "429"}, "failed (exit 5): 429"},
+		{runevents.Event{At: at, Kind: runevents.Context, Used: 10, Window: 200}, "context: 10 of 200"},
+		{runevents.Event{At: at, Kind: "something new"}, ""},
+	} {
+		got := eventLine(c.e)
+		if (c.want == "") != (got == "") || !strings.HasSuffix(got, c.want) {
+			t.Errorf("%+v: %q, want …%q", c.e, got, c.want)
+		}
+	}
+}
+
+func TestOnlyWhatTheCLIDidIsRecorded(t *testing.T) {
+	dir := t.TempDir()
+	w, err := runevents.Open(dir, "r-0a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []session.Event{
+		{Kind: session.Started, Session: "abc-123"},
+		{Kind: session.Text, Text: "the answer, which is never kept"},
+		{Kind: session.Tool, Step: &session.Step{Name: "Bash", Detail: "ls", Status: session.StepDone}},
+		{Kind: session.Used, Usage: &session.Usage{Input: 10, Output: 2}},
+		{Kind: session.Done},
+	} {
+		addSessionEvent(w, ev)
+	}
+	w.Close()
+	evs, _ := runevents.Read(dir, "r-0a", 0)
+	var kinds []string
+	for _, e := range evs {
+		kinds = append(kinds, e.Kind)
+		if strings.Contains(e.Error+e.SessionID, "answer") {
+			t.Errorf("text kept: %+v", e)
+		}
+	}
+	if strings.Join(kinds, ",") != "session,step,usage" {
+		t.Errorf("%v", kinds)
+	}
+}

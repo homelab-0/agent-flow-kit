@@ -248,6 +248,12 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | `rollover_summary` | bool | `true` | ask the outgoing session for a summary for the note: one more turn on it, read-only |
 | `no_compact` | bool | `true` | turn a CLI's own auto-compaction off for every session AFK starts or reopens, where the CLI can do that for one launch (Claude Code today: [context and compaction](../guides/route-card.md#context-and-compaction)). `false` lets each CLI compact as its own settings say. A project file can't set it |
 
+### `[runs]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `titles` | bool | `true` | a run's record keeps the [first line of its task](../guides/runs.md#task-titles), up to 80 characters, so lists of runs say what each was for. `false` keeps only a hash of it. Served calls never keep one. A project file can't set it |
+
 ### `[terminal]`
 
 | Key | Type | Default | Meaning |

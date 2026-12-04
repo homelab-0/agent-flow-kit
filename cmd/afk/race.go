@@ -22,6 +22,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
@@ -463,12 +464,24 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	c.TrustDir = rc.repo
 	c.OwnWorktree = true
 	f := engine.RouteFlags{Repo: t.Dir(), Perm: o.Mode, PermIsDefault: !o.ModeGiven, Task: o.Task, Harness: s.Route.Harness, Model: s.Route.Model, Effort: pinnable(s.Route.Effort), NotYourPin: true}
-	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt}
+	var evs *runevents.Writer
+	if s.record {
+		evs = openRunEvents(t.Run, "race")
+	}
+	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()
 	res, err := c.Print(ctx, req, func(line string) { rc.say("%s: %s", label, line) })
 	ended := time.Now()
 	s.Seconds = int64(ended.Sub(started).Round(time.Second) / time.Second)
+	switch {
+	case err != nil:
+		evs.End(runevents.Failed, core.ExitCode(err), err.Error())
+	case res.Interrupted:
+		evs.End(runevents.Stopped, res.Exit, "")
+	default:
+		endRunEvents(evs, res.OK, false, res.Exit, res.Error)
+	}
 	switch {
 	case err != nil:
 		s.Exit, s.Error = core.ExitCode(err), err.Error()
@@ -513,7 +526,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	s.rec = runrec.Record{
 		ID: s.Run, Where: "race", Route: s.Route.Redacted(), Exit: s.Exit, Session: res.Session, Worktree: s.Branch,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended), DurationS: s.Seconds,
-		PromptHash: runrec.HashPrompt(o.Prompt),
+		PromptHash: runrec.HashPrompt(o.Prompt), Title: runTitle(rc.c, rc.repo, o.Prompt),
 	}
 	if s.Files != nil {
 		n := len(s.Files)

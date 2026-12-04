@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
@@ -326,7 +327,9 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		rctx, cancel := context.WithTimeout(ctx, bgTimeout)
 		defer cancel()
 		started := time.Now()
-		res, err := c.Print(rctx, core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt}, func(line string) { logf("%s: %s", j.ID, line) })
+		evs := openRunEvents(j.ID, "bg")
+		req := core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
+		res, err := c.Print(rctx, req, func(line string) { logf("%s: %s", j.ID, line) })
 		ended := time.Now()
 		settle()
 		switch {
@@ -345,12 +348,20 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 			j.Route = res.Route
 			j.Answer = tui.CleanOutput(res.Output)
 		}
+		switch j.Status {
+		case bg.Done:
+			evs.End(runevents.Done, j.Exit, "")
+		case bg.Stopped:
+			evs.End(runevents.Stopped, j.Exit, "")
+		default:
+			evs.End(runevents.Failed, j.Exit, j.Error)
+		}
 		if runs != "" {
 			rec := runrec.Record{
 				ID: j.ID, Where: "bg", Route: j.Route.Redacted(), Exit: j.Exit, Worktree: j.Branch, Dir: j.Dir,
 				StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 				DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
-				PromptHash: runrec.HashPrompt(j.Prompt),
+				PromptHash: runrec.HashPrompt(j.Prompt), Title: runTitle(c, j.Repo, j.Prompt),
 			}
 			if err == nil {
 				rec.Session = res.Session

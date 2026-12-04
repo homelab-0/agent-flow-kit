@@ -1,0 +1,398 @@
+// Package runevents keeps what each run does as it does it: one
+// events.ndjson file per run, in the state folder's events folder, with a
+// line for the run starting, each tool call and file change its CLI
+// reports, its token and context figures, and how it ended. The process
+// that runs the work writes it; anything else (afk runs follow, afk host,
+// the web UI) reads it, during the run or after.
+//
+// A file holds what the CLI's stream said a step was about (a command,
+// a path, a query), cut to one line, with keys already hidden by the
+// launcher. It never holds the task or the answer: those stay where they
+// are kept today (a background run's job file), or nowhere.
+package runevents
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Schema is the version each line carries.
+const Schema = "afk-event/1"
+
+// Kinds of event.
+const (
+	// Started: the run began. Where says what kind of run (bg, here,
+	// print, race, second).
+	Started = "started"
+	// Route: an attempt began on a route. A run that fails over to
+	// another route has one per attempt.
+	Route = "route"
+	// Session: the CLI named its session.
+	Session = "session"
+	// Step: a tool call or a file change started, ended or failed.
+	Step = "step"
+	// Usage: the tokens the CLI reported for the turn.
+	Usage = "usage"
+	// Context: how full the session's window is, as the CLI reported.
+	Context = "context"
+	// Compacted: the CLI compacted the session during the turn.
+	Compacted = "compacted"
+	// Truncated: the file reached MaxBytes; steps after this aren't kept,
+	// only how the run ended.
+	Truncated = "truncated"
+	// Ended: the run is over. Status is done, failed or stopped. Nothing
+	// follows it.
+	Ended = "ended"
+)
+
+// Statuses an Ended event may carry.
+const (
+	Done    = "done"
+	Failed  = "failed"
+	Stopped = "stopped"
+)
+
+// Event is one line of a run's events file.
+type Event struct {
+	Schema string `json:"schema"`
+	// Seq counts the run's events from 1, so a reader that has seen up to
+	// n asks for what came after.
+	Seq  int    `json:"seq"`
+	At   string `json:"at"`
+	Run  string `json:"run"`
+	Kind string `json:"kind"`
+	// Where is set on Started.
+	Where string `json:"where,omitempty"`
+	// Harness and Model are set on Route.
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+	// SessionID is set on Session.
+	SessionID string `json:"session,omitempty"`
+	// Step is set on Step.
+	Step *StepInfo `json:"step,omitempty"`
+	// Input and Output are set on Usage.
+	Input  int `json:"input,omitempty"`
+	Output int `json:"output,omitempty"`
+	// Used and Window are set on Context (Window 0: not reported).
+	Used   int `json:"used,omitempty"`
+	Window int `json:"window,omitempty"`
+	// Status, Exit and Error are set on Ended.
+	Status string `json:"status,omitempty"`
+	Exit   int    `json:"exit,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// StepInfo is a tool call or a file change, as the CLI reported it.
+type StepInfo struct {
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name"`
+	Detail string `json:"detail,omitempty"`
+	Op     string `json:"op,omitempty"`
+	// Status is started, done or failed.
+	Status string `json:"status"`
+}
+
+// MaxBytes is the most one run's file grows to. A run past it keeps its
+// steps so far and how it ended.
+const MaxBytes = 4 << 20
+
+// maxDetail is the longest step detail kept, in bytes.
+const maxDetail = 400
+
+// maxError is the longest error kept on Ended, in bytes.
+const maxError = 2000
+
+// idRE is a run id: r- and hex digits, as runrec.Reserve makes them.
+var idRE = regexp.MustCompile(`^r-[0-9a-f]{2,32}$`)
+
+// ValidID reports whether id can name an events file.
+func ValidID(id string) bool { return idRE.MatchString(id) }
+
+// Dir is the events folder in a state folder.
+func Dir(state string) string { return filepath.Join(state, "events") }
+
+// Path is a run's events file.
+func Path(dir, id string) string { return filepath.Join(dir, id+".ndjson") }
+
+// Writer appends a run's events. It is safe to use from several
+// goroutines. A nil *Writer does nothing, so a run whose file couldn't be
+// opened goes on without one.
+type Writer struct {
+	mu      sync.Mutex
+	f       *os.File
+	run     string
+	seq     int
+	size    int64
+	cut     bool
+	ended   bool
+	now     func() time.Time
+	maxSize int64
+}
+
+// Open creates (or carries on) the events file of run id in dir.
+func Open(dir, id string) (*Writer, error) {
+	if !ValidID(id) {
+		return nil, fmt.Errorf("%q is not a run id", id)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	path := Path(dir, id)
+	// A file left by an earlier attempt under the same id (none is
+	// expected: ids are reserved) is carried on, its numbering too.
+	seq, size := 0, int64(0)
+	if evs, err := Read(dir, id, 0); err == nil && len(evs) > 0 {
+		seq = evs[len(evs)-1].Seq
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := f.Stat(); err == nil {
+		size = info.Size()
+	}
+	return &Writer{f: f, run: id, seq: seq, size: size, now: time.Now, maxSize: MaxBytes}, nil
+}
+
+// Add writes one event: it is numbered, dated and tagged with the run.
+// Errors are dropped: the events are a view of the run, never a reason
+// for it to fail.
+func (w *Writer) Add(e Event) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f == nil || w.ended {
+		return
+	}
+	if e.Kind != Ended && w.cut {
+		return
+	}
+	e = clean(e)
+	if e.Kind != Ended && w.size >= w.maxSize {
+		w.cut = true
+		e = Event{Kind: Truncated}
+	}
+	w.seq++
+	e.Schema, e.Seq, e.Run, e.At = Schema, w.seq, w.run, w.now().UTC().Format(time.RFC3339Nano)
+	b, err := json.Marshal(e)
+	if err != nil {
+		return
+	}
+	b = append(b, '\n')
+	n, _ := w.f.Write(b)
+	w.size += int64(n)
+	if e.Kind == Ended {
+		w.ended = true
+	}
+}
+
+// End writes the Ended event (unless one was written) and closes the
+// file.
+func (w *Writer) End(status string, exit int, errText string) {
+	if w == nil {
+		return
+	}
+	w.Add(Event{Kind: Ended, Status: status, Exit: exit, Error: errText})
+	w.Close()
+}
+
+// Close closes the file without writing an end.
+func (w *Writer) Close() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f != nil {
+		_ = w.f.Close()
+		w.f = nil
+	}
+}
+
+// clean keeps an event's text to one short line each.
+func clean(e Event) Event {
+	if e.Step != nil {
+		s := *e.Step
+		s.Detail = oneLine(s.Detail, maxDetail)
+		s.Name = oneLine(s.Name, 80)
+		s.ID = oneLine(s.ID, 128)
+		e.Step = &s
+	}
+	e.Error = oneLine(e.Error, maxError)
+	e.Model = oneLine(e.Model, 200)
+	e.Harness = oneLine(e.Harness, 80)
+	e.SessionID = oneLine(e.SessionID, 128)
+	return e
+}
+
+func oneLine(s string, max int) string {
+	if s == "" {
+		return s
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && (s[cut]&0xC0) == 0x80 {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// Read returns the run's events numbered after from, in order. A run with
+// no file has none (and no error). A line that doesn't decode, such as
+// the half-written last one of a run still going, is skipped.
+func Read(dir, id string, from int) ([]Event, error) {
+	evs, _, err := readFrom(dir, id, from, 0)
+	return evs, err
+}
+
+// readFrom reads from byte offset off and returns the events after seq
+// from and the offset of the first byte not yet read as a whole line.
+func readFrom(dir, id string, from int, off int64) ([]Event, int64, error) {
+	if !ValidID(id) {
+		return nil, off, fmt.Errorf("%q is not a run id", id)
+	}
+	f, err := os.Open(Path(dir, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, off, nil
+	}
+	if err != nil {
+		return nil, off, err
+	}
+	defer f.Close()
+	if off > 0 {
+		if _, err := f.Seek(off, io.SeekStart); err != nil {
+			return nil, off, err
+		}
+	}
+	var out []Event
+	r := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			off += int64(len(line))
+			var e Event
+			if json.Unmarshal(bytes.TrimSpace(line), &e) == nil && e.Schema == Schema && e.Seq > from {
+				out = append(out, e)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return out, off, nil
+}
+
+// Over reports whether the events end the run.
+func Over(evs []Event) bool {
+	return len(evs) > 0 && evs[len(evs)-1].Kind == Ended
+}
+
+// Follow calls fn with each event of the run numbered after from, as they
+// are written, until the run ends, gone stops returning true, or ctx ends.
+// gone is asked while nothing new comes: a run whose writer died without
+// an end (its process was killed) would otherwise be followed for good.
+// It returns the number of the last event passed on.
+func Follow(ctx context.Context, dir, id string, from int, poll time.Duration, gone func() bool, fn func(Event)) (int, error) {
+	if poll <= 0 {
+		poll = 250 * time.Millisecond
+	}
+	var off int64
+	last := from
+	t := time.NewTicker(poll)
+	defer t.Stop()
+	for {
+		evs, next, err := readFrom(dir, id, last, off)
+		if err != nil {
+			return last, err
+		}
+		off = next
+		for _, e := range evs {
+			fn(e)
+			last = e.Seq
+			if e.Kind == Ended {
+				return last, nil
+			}
+		}
+		if len(evs) == 0 && gone != nil && gone() {
+			return last, nil
+		}
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// Prune removes the events files of runs that ended before cutoff (by the
+// file's last change), and returns how many it removed.
+func Prune(dir string, cutoff time.Time) int {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".ndjson") || !ValidID(strings.TrimSuffix(name, ".ndjson")) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if os.Remove(filepath.Join(dir, name)) == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// Runs lists the ids of the runs with an events file in dir, newest
+// change first.
+func Runs(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	type f struct {
+		id  string
+		mod time.Time
+	}
+	var fs []f
+	for _, e := range ents {
+		name := e.Name()
+		id := strings.TrimSuffix(name, ".ndjson")
+		if e.IsDir() || id == name || !ValidID(id) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		fs = append(fs, f{id, info.ModTime()})
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].mod.After(fs[j].mod) })
+	out := make([]string, len(fs))
+	for i, x := range fs {
+		out[i] = x.id
+	}
+	return out
+}

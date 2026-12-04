@@ -22,6 +22,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/oneshot"
+	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -392,6 +393,16 @@ func TestAStoppedTurnHasARecord(t *testing.T) {
 	if !strings.Contains(out, "stopped") || !strings.Contains(out, "the conversation is kept") || !strings.Contains(out, "exited 130") {
 		t.Errorf("transcript:\n%s", out)
 	}
+	if ran.rec.Title != "add a flag" {
+		t.Errorf("title %q", ran.rec.Title)
+	}
+	evs, err := runevents.Read(runevents.Dir(filepath.Join(home, ".local", "state", "afk")), ran.rec.ID, 0)
+	if err != nil || len(evs) < 4 || evs[0].Where != "here" || !runevents.Over(evs) || evs[len(evs)-1].Status != runevents.Stopped {
+		t.Errorf("events %+v %v", evs, err)
+	}
+	if !slices.ContainsFunc(evs, func(e runevents.Event) bool { return e.Kind == runevents.Session && e.SessionID == stubClaudeSession }) {
+		t.Errorf("no session event: %+v", evs)
+	}
 	began := conv.first
 	// A follow-up that answers, one that is stopped, one that answers.
 	stubs.stop = nil
@@ -437,6 +448,10 @@ func TestATurnStoppedBeforeItsSessionLeavesNothing(t *testing.T) {
 	}
 	if recs := runrec.Load(runrec.DirFor(home, nil), time.Time{}); len(recs) != 0 {
 		t.Errorf("records: %+v", recs)
+	}
+	// No record, no events.
+	if ids := runevents.Runs(runevents.Dir(filepath.Join(home, ".local", "state", "afk"))); len(ids) != 0 {
+		t.Errorf("events kept for %v", ids)
 	}
 }
 

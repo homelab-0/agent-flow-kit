@@ -90,7 +90,7 @@ func sessionSettings(c interface {
 }, repo string) config.Settings {
 	s, err := c.LoadSettings(repo)
 	if err != nil {
-		return config.Settings{Rollover: "auto", RolloverAt: config.DefaultRolloverAt, RolloverSummary: true, SessionFollow: true, SessionNoCompact: true}
+		return config.Settings{Rollover: "auto", RolloverAt: config.DefaultRolloverAt, RolloverSummary: true, SessionFollow: true, RunTitles: true, SessionNoCompact: true}
 	}
 	return s
 }

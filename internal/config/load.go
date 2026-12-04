@@ -186,6 +186,7 @@ var Defaults = map[string]any{
 	"session.rollover_at":        DefaultRolloverAt,
 	"session.rollover_tokens":    0,
 	"session.rollover_summary":   true,
+	"runs.titles":                true,
 	"terminal.status":            "auto",
 	"secrets.backend":            "auto",
 	"secrets.vault.auth":         "token",

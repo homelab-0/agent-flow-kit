@@ -45,6 +45,7 @@ afk keys [add|set|rotate|revoke|rm ...]   AFK's own API keys
 afk serve [--listen host:port]     AFK as a model API for gateways
 afk serve start|status|stop        run it in the background, or ask about the running one
 afk worktrees [--json]             runs whose changes wait in a worktree
+afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
 afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
@@ -243,6 +244,8 @@ AFK keeps run records, background runs, sign-in answers and the like in one [sta
 
 | Command | What it does |
 |---|---|
+| `afk runs follow <run>` | print what the run does as it does it (each tool call and file change its CLI reports) until it ends. A background run still queued is waited for. See [following a run](../guides/runs.md#following-a-run) |
+| `afk runs events <run> [--json]` | the same for a run that is over, all at once; `--json` prints the `afk-event/1` lines |
 | `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |
 | `afk runs apply <run> [--discard]` | bring them into the checkout the run started from, as uncommitted changes. All or nothing: when a file doesn't apply, nothing is written and the error names it. `--discard` then removes the worktree and its branch |
 | `afk runs discard <run>` | remove the run's worktree and its `afk/<run>` branch |

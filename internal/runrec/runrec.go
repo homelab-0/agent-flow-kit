@@ -74,6 +74,10 @@ type Record struct {
 	// so the same task sent again can be told apart from a new one. The
 	// task itself is not kept.
 	PromptHash string `json:"prompt_hash,omitempty"`
+	// Title is the task's first line, cut to TitleMax characters, when
+	// runs.titles is on (see TitleOf): what the lists of runs show the
+	// run as. Absent when the setting is off, and for served calls.
+	Title string `json:"title,omitempty"`
 	// Pick is set for a run you launched from the route card: "afk" when
 	// it was AFK's own pick, "yours" when you picked another row; then
 	// PassedOver is the route AFK had picked.
@@ -148,6 +152,27 @@ func HashPrompt(prompt string) string {
 	}
 	sum := sha256.Sum256([]byte(p))
 	return "sha256:" + hex.EncodeToString(sum[:16])
+}
+
+// TitleMax is the most characters a record's title keeps.
+const TitleMax = 80
+
+// TitleOf is the title a record keeps for a task: its first line that
+// isn't blank, with its white space squeezed, cut to TitleMax characters
+// (an ellipsis marks a cut). "" for an empty task.
+func TitleOf(prompt string) string {
+	for _, line := range strings.Split(prompt, "\n") {
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" {
+			continue
+		}
+		if utf8.RuneCountInString(line) <= TitleMax {
+			return line
+		}
+		r := []rune(line)
+		return strings.TrimRight(string(r[:TitleMax-1]), " ") + "…"
+	}
+	return ""
 }
 
 // Race is one side of a race between two routes on the same task.

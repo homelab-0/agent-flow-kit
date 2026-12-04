@@ -12,6 +12,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-adopt/1` | `afk harness adopt --json` ([below](#adopt-afk-adopt1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
+| `afk-event/1` | each line of a run's events file, and `afk runs events --json` ([below](#run-events-afk-event1)) |
 | `afk-benchmark-catalog/3` | the [benchmark catalog](benchmark-catalog.md) |
 | `afk-benchmark-sync/3` | `afk bench sync --json` |
 | `afk-instructions/1`, `afk-instructions-sync/1` | `afk instructions --json`, `afk instructions sync --json` ([below](#instructions-afk-instructions1)) |
@@ -310,3 +311,21 @@ The catalog it writes also carries the same figures under `sync_receipt`, plus `
 ## Run record (`afk-run/1`)
 
 See [run records](../guides/runs.md#whats-in-a-record).
+
+## Run events (`afk-event/1`)
+
+One object a line, in `events/<run>.ndjson` in the state folder and from `afk runs events --json`. See [following a run](../guides/runs.md#following-a-run).
+
+```json
+{"schema":"afk-event/1","seq":5,"at":"2026-12-04T15:16:52.118Z","run":"r-7f3c","kind":"step","step":{"id":"toolu_01","name":"Edit","detail":"internal/config/gateways.go","op":"edit","status":"done"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `seq` | the event's number in the run, from 1. A reader that has seen up to n reads what comes after |
+| `at` | when it was written, UTC |
+| `run` | the run id |
+| `kind` | `started` (`where`: `here`, `bg`, `race`), `route` (`harness`, `model`: an attempt began there; a run that fails over has one per attempt), `session` (`session`: the CLI's id for it), `step` (`step`), `usage` (`input`, `output`: tokens the CLI reported), `context` (`used`, and `window` when the CLI reported one), `compacted`, `truncated` (the file reached 4 MB: later steps aren't kept), `ended` (`status`: `done`, `failed` or `stopped`; `exit`; `error` on a failure). Nothing follows `ended` |
+| `step` | `name` (the CLI's own name for the tool), `detail` (what it was about, on one line), `op` for a file change (`edit`, `write`, `add`, `delete`), `status` (`started`, `done`, `failed`), and `id`, the CLI's id for the call when it gave one |
+
+A reader skips a kind it doesn't know: new kinds may come within `afk-event/1`.
