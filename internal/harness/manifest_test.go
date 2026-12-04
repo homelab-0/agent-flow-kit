@@ -450,9 +450,9 @@ func TestScrubNestedDropsAParentSession(t *testing.T) {
 		t.Fatal("no claude manifest")
 	}
 	env := []string{"PATH=/bin", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=abc", "CLAUDE_CODE_MESSAGING_TOKEN=t", "CLAUDE_PID=7",
-		"CLAUDE_CONFIG_DIR=/x", "CLAUDE_CODE_USE_BEDROCK=1", "ANTHROPIC_BASE_URL=http://gw"}
+		"CLAUDE_CONFIG_DIR=/x", "CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_SKIP_BEDROCK_AUTH=1", "ANTHROPIC_BASE_URL=http://gw"}
 	got := strings.Join(m.ScrubNested(env), " ")
-	if got != "PATH=/bin CLAUDE_CONFIG_DIR=/x CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_BASE_URL=http://gw" {
+	if got != "PATH=/bin CLAUDE_CONFIG_DIR=/x CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 ANTHROPIC_BASE_URL=http://gw" {
 		t.Errorf("inside a session: %s", got)
 	}
 	plain := []string{"PATH=/bin", "CLAUDE_CODE_SESSION_ID=abc"}
@@ -465,6 +465,12 @@ func TestScrubNestedDropsAParentSession(t *testing.T) {
 }
 
 func TestLeaveParentSessions(t *testing.T) {
+	// Whatever the test's own environment holds comes back afterwards.
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "CLAUDE") {
+			t.Setenv(k, v)
+		}
+	}
 	t.Setenv("CLAUDECODE", "1")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "abc")
 	t.Setenv("CLAUDE_CONFIG_DIR", "/x")

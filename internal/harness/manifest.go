@@ -101,22 +101,18 @@ func (m Manifest) ScrubNested(env []string) []string {
 	if !inside {
 		return env
 	}
-	keep := map[string]bool{}
-	for _, k := range n.Keep {
-		keep[k] = true
+	match := func(names []string, k string) bool {
+		for _, n := range names {
+			if p, ok := strings.CutSuffix(n, "*"); ok && strings.HasPrefix(k, p) || n == k {
+				return true
+			}
+		}
+		return false
 	}
 	out := env[:0:0]
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		drop := false
-		for _, d := range n.Drop {
-			if p, ok := strings.CutSuffix(d, "*"); ok {
-				drop = drop || strings.HasPrefix(k, p)
-			} else {
-				drop = drop || k == d
-			}
-		}
-		if drop && !keep[k] {
+		if match(n.Drop, k) && !match(n.Keep, k) {
 			continue
 		}
 		out = append(out, kv)
@@ -1455,14 +1451,14 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 // another vendor's CLI. A long-lived server calls it once at startup.
 func LeaveParentSessions() {
 	env := os.Environ()
-	left := map[string]bool{}
 	for _, n := range order {
+		left := map[string]bool{}
 		for _, kv := range manifests[n].ScrubNested(env) {
 			k, _, _ := strings.Cut(kv, "=")
-			left[n+"\x00"+k] = true
+			left[k] = true
 		}
 		for _, kv := range env {
-			if k, _, _ := strings.Cut(kv, "="); !left[n+"\x00"+k] {
+			if k, _, _ := strings.Cut(kv, "="); !left[k] {
 				os.Unsetenv(k)
 			}
 		}
