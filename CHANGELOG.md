@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* **host:** afk host runs AFK in the background: queued runs, usage readings and a local API ([#326](https://github.com/homelab-0/agent-flow-kit/issues/326)) ([54a1c62](https://github.com/homelab-0/agent-flow-kit/commit/54a1c62ae685447b6e289a691bd303621af5cdb9))
+* **runs:** every run keeps its steps as it goes, and afk runs follow shows them live ([#325](https://github.com/homelab-0/agent-flow-kit/issues/325)) ([cd65d98](https://github.com/homelab-0/agent-flow-kit/commit/cd65d98dcc90f72a764cbea97f52e7e13ab12a5e))
+* **usage:** a plan card for every signed-in CLI, and per-model limits like Claude's weekly Fable one ([#321](https://github.com/homelab-0/agent-flow-kit/issues/321)) ([4ab4a0c](https://github.com/homelab-0/agent-flow-kit/commit/4ab4a0c1a800640fc5f8c5ce4ac93a0f1ac9f9d8))
+* **web:** a web UI for runs, plan limits and settings, served by afk host ([#327](https://github.com/homelab-0/agent-flow-kit/issues/327)) ([9b26c3d](https://github.com/homelab-0/agent-flow-kit/commit/9b26c3dfe25c25853a6dd50c396cda300bab9c42))
+
+
+### Fixes
+
+* **harness:** real sign-in checks for every CLI, Copilot through gh ([#320](https://github.com/homelab-0/agent-flow-kit/issues/320)) ([6db8ef3](https://github.com/homelab-0/agent-flow-kit/commit/6db8ef36de637ce651945f71702a2ddd69c07702))
+* **router:** quick tasks run light and low, and a prompt naming an MCP server goes where it is ([#324](https://github.com/homelab-0/agent-flow-kit/issues/324)) ([c3cfc57](https://github.com/homelab-0/agent-flow-kit/commit/c3cfc574433b5996db77dcafd7926cfac348b9ac))
+* **usage:** Plans view scrolls with the chosen card, plus small fixes from the forge test ([#323](https://github.com/homelab-0/agent-flow-kit/issues/323)) ([7c71768](https://github.com/homelab-0/agent-flow-kit/commit/7c7176867bbd7d1fd86afce4a0d1f4443e8d1b25))
+
 ## [0.10.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.9.4...v0.10.0) (2026-12-03)
 
 
