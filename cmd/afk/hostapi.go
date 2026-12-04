@@ -176,12 +176,6 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 		r := r
 		it := runItem{ID: r.ID, Where: r.Where, Title: r.Title, Harness: r.Route.Harness, Model: r.Route.Model, Started: r.StartedAt, Ended: r.EndedAt, Record: &r}
 		it.Status = runrec.StatusOf(r)
-		if last, ok := runevents.Last(evDir, r.ID); ok {
-			it.Events = true
-			if last.Kind == runevents.Ended && last.Status != "" {
-				it.Status = last.Status
-			}
-		}
 		out = append(out, it)
 	}
 	// Runs going on in AFK have events and no record yet. All are listed
@@ -216,6 +210,18 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Started > out[j].Started })
 	if len(out) > limit {
 		out = out[:limit]
+	}
+	// A record's events are read only for the runs kept.
+	for i := range out {
+		if out[i].Record == nil {
+			continue
+		}
+		if last, ok := runevents.Last(evDir, out[i].ID); ok {
+			out[i].Events = true
+			if last.Kind == runevents.Ended && last.Status != "" {
+				out[i].Status = last.Status
+			}
+		}
 	}
 	return out
 }

@@ -154,6 +154,9 @@ func (s hostService) install() (string, error) {
 	if err := os.MkdirAll(s.paths.State, 0o700); err != nil {
 		return "", err
 	}
+	if strings.ContainsAny(exe+s.getenv("PATH"), "\n\r\x00") {
+		return "", errors.New("afk's path or your PATH holds a line break, which a service definition can't carry")
+	}
 	if st, ok := readHostState(s.paths); ok && !s.installed() {
 		if err := stopProcess(st.PID); err != nil {
 			return "", err
@@ -161,9 +164,6 @@ func (s hostService) install() (string, error) {
 		if !waitHostGone(s.paths, 15*time.Second) {
 			return "", fmt.Errorf("afk host (pid %d) is still stopping its runs; try again in a moment", st.PID)
 		}
-	}
-	if strings.ContainsAny(exe+s.getenv("PATH"), "\n\r\x00") {
-		return "", errors.New("afk's path or your PATH holds a line break, which a service definition can't carry")
 	}
 	if err := statefile.WriteFile(f, []byte(s.definition(exe))); err != nil {
 		return "", err
