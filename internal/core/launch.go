@@ -624,7 +624,7 @@ func (c *Core) answerVersionOK(ctx context.Context, h, want string) error {
 		if v == "" {
 			v = "a version it wouldn't say"
 		}
-		return fmt.Errorf("%s is %s, and AFK checked how to run it with its tools off on %s only; a newer one could have a tool AFK doesn't switch off. Until AFK is updated for it, a key with no folder can't reach %s (an override can set modes.answer_only)", h, v, want, h)
+		return fmt.Errorf("%s is %s, and AFK checked how to run it with its tools off on %s only; another version could have a tool AFK doesn't switch off. Until %s is %s, or AFK is updated for a newer one, a key with no folder can't reach it (an override can set modes.answer_only)", h, v, want, h, want)
 	}
 	return nil
 }

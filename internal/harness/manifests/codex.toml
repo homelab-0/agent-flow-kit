@@ -41,7 +41,7 @@ format = "codex-items"
 [modes]
 verified = "0.172.0"
 older_before = "0.172.0"
-answer_only = "0.172.0"
+answer_only = "0.174.0"
 read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # ask: a read-only sandbox that asks before anything beyond reading
 # (writes, commands outside the sandbox). Pinned, so a sandbox_mode or
@@ -79,13 +79,25 @@ config_keys = ["sandbox_mode", "approval_policy", "approvals_reviewer", "sandbox
 # nothing to anyone: only MCP tools their server marks read-only run.
 [modes.print]
 # answer: no user config (so no MCP servers, profiles or hooks from
-# ~/.codex/config.toml) and every tool that runs or reads something
-# switched off. On 0.172.0 a call that tried exec was refused with
-# "code-mode host is disabled". Web search stays: it runs at OpenAI.
+# ~/.codex/config.toml), nothing saved to ~/.codex/sessions, and every
+# feature that runs or reads something switched off. Checked on 0.174.0
+# with a real sign-in and with `codex debug prompt-input`, which prints
+# the tools a run is given without sending anything:
+# - Every model in Codex's catalog is code-mode only, so the model is
+#   still handed `exec`. With code_mode_host off it fails closed: a call
+#   that tried it twice got "code-mode host is disabled" and no command
+#   ran. Each run opens with an error item saying so, which is skipped.
+# - --disable multi_agent alone left the agent tools (spawn_agent and
+#   the rest); multi_agent_v2.disable_native_tools takes them away.
+# - What stays: exec (dead), wait, and the tools that put a question to
+#   the user, which codex exec turns down. Web search runs at OpenAI.
+# - The skills list is left out of the prompt (skills.*).
+# --disable refuses to start on a name Codex doesn't know, so the newer
+# names are -c features.<name>=false, which an unknown name passes.
 # These name the tools to switch off, so a newer Codex could add one they
 # miss: answer mode is refused on any other version (modes.answer_only)
 # until it is checked again.
-answer = ["--sandbox", "read-only", "--ignore-user-config", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation"]
+answer = ["--sandbox", "read-only", "--ignore-user-config", "--ephemeral", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation", "-c", "features.browser_use_external=false", "-c", "features.browser_use_full_cdp_access=false", "-c", "features.in_app_browser=false", "-c", "features.unified_exec_tty=false", "-c", "features.sleep_tool=false", "-c", "features.remote_plugin=false", "-c", "features.plugin_sharing=false", "-c", "features.skill_mcp_dependency_install=false", "-c", "features.workspace_dependencies=false", "-c", "features.tool_suggest=false", "-c", "features.daemon_auto_start=false", "-c", "features.multi_agent_v2.disable_native_tools=true", "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false"]
 read-only = ["--sandbox", "read-only"]
 ask = ["--sandbox", "read-only", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
 auto = ["--sandbox", "workspace-write", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]

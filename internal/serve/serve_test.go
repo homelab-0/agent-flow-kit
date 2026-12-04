@@ -643,7 +643,7 @@ func TestCodexWithNoFolderRunsWithItsToolsOff(t *testing.T) {
 	}
 	argv, _ := r.lastRun()
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{"--ignore-user-config", "--disable shell_tool", "--disable unified_exec", "--disable code_mode_host", "--sandbox read-only"} {
+	for _, want := range []string{"--ignore-user-config", "--disable shell_tool", "--disable unified_exec", "--disable code_mode_host", "--sandbox read-only", "--ephemeral", "features.multi_agent_v2.disable_native_tools=true", "skills.include_instructions=false"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("codex ran without %q: %s", want, joined)
 		}
