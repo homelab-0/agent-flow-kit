@@ -463,3 +463,17 @@ func TestScrubNestedDropsAParentSession(t *testing.T) {
 		t.Error("codex has no nested section and changed the environment")
 	}
 }
+
+func TestLeaveParentSessions(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "abc")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/x")
+	t.Setenv("AFK_UNRELATED", "y")
+	LeaveParentSessions()
+	if os.Getenv("CLAUDECODE") != "" || os.Getenv("CLAUDE_CODE_SESSION_ID") != "" {
+		t.Error("a parent session's variables are still set")
+	}
+	if os.Getenv("CLAUDE_CONFIG_DIR") != "/x" || os.Getenv("AFK_UNRELATED") != "y" {
+		t.Error("dropped a variable it should keep")
+	}
+}

@@ -138,6 +138,8 @@ Which CLIs take tools is in each CLI's manifest (its [`completion` block](../ref
 
 By default a call can only answer. The CLI runs in a new empty folder that is deleted when the run ends, with its tools switched off: no file reads, no shell, no web fetch, no MCP servers, no skills and no hooks. It cannot see or change your files, wherever they are.
 
+Claude Code is told it has no tools, so a request that needs one ("list the files here") gets a short answer saying so, and the run leaves no transcript in `~/.claude/projects`. A server started from inside a CLI's own session, such as a terminal Claude Code opened, drops that session's variables first, so nothing it runs is mistaken for part of that session.
+
 Read-only mode alone would not do this. A read-only CLI can still read any file you can, by its full path, and send it back to the caller.
 
 Only some CLIs can be run with their tools off:

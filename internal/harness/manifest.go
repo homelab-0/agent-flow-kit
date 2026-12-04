@@ -1449,6 +1449,26 @@ func LoadOverrides(dir string) (warnings []string, err error) {
 	return warnings, nil
 }
 
+// LeaveParentSessions drops from this process's own environment what a
+// parent session of any harness set (see Nested), so nothing AFK starts
+// inherits it: not a run, and not a model list or sign-in check of
+// another vendor's CLI. A long-lived server calls it once at startup.
+func LeaveParentSessions() {
+	env := os.Environ()
+	left := map[string]bool{}
+	for _, n := range order {
+		for _, kv := range manifests[n].ScrubNested(env) {
+			k, _, _ := strings.Cut(kv, "=")
+			left[n+"\x00"+k] = true
+		}
+		for _, kv := range env {
+			if k, _, _ := strings.Cut(kv, "="); !left[n+"\x00"+k] {
+				os.Unsetenv(k)
+			}
+		}
+	}
+}
+
 // manifests is the loaded set, by name.
 var manifests = loadEmbedded()
 

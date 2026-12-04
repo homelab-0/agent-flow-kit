@@ -72,8 +72,9 @@ verified = "2.1.332"
 # hooks or plugins. The sign-in still works (checked on 2.1.332).
 # With its tools gone and nothing said, Claude wrote tool calls out as
 # text and went on doing so for minutes (2.1.337, "List the files in the
-# current directory"), so it is told.
-answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--append-system-prompt", "You have no tools in this conversation: you cannot read files, run commands, search or browse, and there is no folder to look at. Never write a tool call or pretend to have run one. Answer from the conversation alone. If the request can only be done with a tool, say so in one or two sentences and stop."]
+# current directory"), so it is told. --no-session-persistence keeps the
+# run's transcript out of ~/.claude/projects: nothing carries such a run on.
+answer = ["--permission-mode", "plan", "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence", "--append-system-prompt", "You have no tools in this conversation: you cannot read files, run commands, search or browse, and there is no folder to look at. Never write a tool call or pretend to have run one. Answer from the conversation alone. If the request can only be done with a tool, say so in one or two sentences and stop."]
 read-only = ["--permission-mode", "plan"]
 # ask is pinned, so a defaultMode in Claude's settings can't loosen it.
 ask = ["--permission-mode", "manual"]
