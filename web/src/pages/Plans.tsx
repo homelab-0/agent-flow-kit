@@ -96,6 +96,8 @@ interface Track {
   hit: string;
   gaps: [number, number][];
   resets: number[];
+  // On the same scale as track's Y: 4% above the bottom is 0% used,
+  // 4% below the top is 100%.
   // Stretches of readings too short to see at this range (a few
   // minutes in a week): each is drawn as a mark at least a few pixels
   // wide, as high as the most used it read.
@@ -416,7 +418,7 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
           <path className="hit" d={tr.hit || "M0 0"} />
         </svg>
         {tr.short.map((m) => (
-          <span key={m.a} className={"blip" + (m.u >= 100 ? " full" : "")} style={{ left: at(m.a), width: `max(3px, calc(${at(m.b)} - ${at(m.a)}))`, height: `${Math.max(2, Math.min(100, m.u) * 0.92)}%` }} title={`${Math.round(m.u)}% used`} />
+          <span key={m.a} className={"blip" + (m.u >= 100 ? " full" : "")} style={{ left: at(m.a), width: `max(3px, calc(${at(m.b)} - ${at(m.a)}))`, height: `${4 + Math.max(0, Math.min(100, m.u)) * 0.92}%` }} title={`${Math.round(m.u)}% used`} />
         ))}
         {tr.resets.map((r) => (
           // A label near the right edge sits to the left of its mark, so
@@ -429,7 +431,7 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
         <span className="now" style={{ left: at(now) }} />
         {l.left != null && (
           // The figure the CLI reports now, on the now line.
-          <span className={"nowv" + (l.left <= 0 ? " full" : "")} style={{ left: at(now), bottom: `${Math.max(0, Math.min(100, 100 - l.left)) * 0.92}%` }} title={`${Math.round(100 - l.left)}% used now`} />
+          <span className={"nowv" + (l.left <= 0 ? " full" : "")} style={{ left: at(now), bottom: `${4 + Math.max(0, Math.min(100, 100 - l.left)) * 0.92}%` }} title={`${Math.round(100 - l.left)}% used now`} />
         )}
       </div>
       <div className="lstat">
