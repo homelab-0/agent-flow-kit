@@ -46,6 +46,10 @@ var cfgKnown = map[string]cfgMeta{
 	"host.service":                     {"Background runs", "Run afk host in the background", "afk host is one AFK process that runs in the background for you: it runs your background work as soon as it is queued, reads your plans' usage on a schedule and near each reset (each CLI's status command, never a prompt), passes every run's steps on as they happen, and offers AFK's local API on a socket only you can open. On installs it as a user service (systemd on Linux, launchd on macOS) that starts when you log in. Off removes the service and stops it. AFK works as it always has without it."},
 	"host.serve":                       {"Background runs", "afk host answers the model API", "On, afk host also answers the model API that afk serve offers, on serve.listen, so one process does both. Takes effect when afk host next starts (afk host restart)."},
 	"host.usage_every":                 {"Background runs", "Read plan usage every", "How often afk host reads each plan's usage, such as 10m or 1h (2m at the least), or off. It also reads shortly before and after each reset a CLI reported, so the usage history and afk report have a reading near the end of every window. Takes effect when afk host next starts."},
+	"web.enabled":                      {"Web UI", "Serve the web UI", "On, afk host serves AFK's web UI on web.listen, on this computer only: your runs as they happen, their changes to apply or throw away, your plans' usage and limits, and your settings. A browser gets in only with a one-time link (afk web open, or Open below) and stays signed in for 30 days; afk web signout signs every browser out."},
+	"web.listen":                       {"Web UI", "Web UI address", "Where the web UI listens: an address on this computer only, such as 127.0.0.1:8485. Takes effect when afk host next starts."},
+	"web.control":                      {"Web UI", "What the web UI may do", "look shows everything and changes nothing. manage (the default) also applies or throws away a run's changes, stops runs, rates them and changes everyday settings. manage+start-runs can also start runs. Costly settings, trust, permissions, keys and secrets stay on this tab whatever you pick. Every change made in a browser is written to audit.ndjson."},
+	"web.open":                         {"Web UI", "Open the web UI", "Signs this computer's browser in with a one-time link and opens the web UI, starting afk host if it isn't running."},
 	"session.follow":                   {"Conversations", "Follow-ups continue the conversation", "On, a prompt you type after an answer goes to the same CLI and carries on its session, so it remembers what came before. /new starts a fresh conversation and /route routes the next prompt again. Off, every prompt is routed on its own."},
 	"runs.titles":                      {"Conversations", "Keep each task's first line", "On, a run's record keeps the first line of its task (up to 80 characters), so the lists of runs, in afk runs and the web UI, say what each run was for. It stays in AFK's state folder on this machine. Off, a record keeps only a hash of the task, and lists show the CLI and the time instead. Served calls never keep one."},
 	"terminal.status":                  {"Conversations", "Tell the terminal what AFK is doing", "AFK reports idle, working, done or error to the terminal it runs in (the Program Status Protocol, OSC 7501), so a terminal such as Orca shows it on AFK's tab the way it does for agent CLIs. auto reports in a terminal known to read it, which today is Orca; on reports in any terminal (one that doesn't read it ignores it); off never reports. Nothing is reported when AFK's output isn't a terminal."},
@@ -270,8 +274,21 @@ func (p *Panel) configDetail(w int) []line {
 	return out
 }
 
+// ConfigInfo is how the Config tab presents a setting: its group, its
+// plain name and what it does. The web UI shows settings the same way.
+func ConfigInfo(key string) (group, label, desc string) {
+	m := cfgInfo(key)
+	return m.group, m.label, m.desc
+}
+
+// ConfigGroups are the Config tab's groups, in order.
+func ConfigGroups() []string { return append([]string(nil), cfgGroups...) }
+
+// SortConfig puts a view's rows in group order, as the tab lists them.
+func SortConfig(v *ConfigView) { sortConfig(v) }
+
 // cfgGroups is the order the groups are listed in.
-var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Context", "Project instructions", "Alerts", "Background runs", "Hooks", "Packs", "Permissions", "Secrets", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
+var cfgGroups = []string{"Routing", "Route rules", "Conversations", "Context", "Project instructions", "Alerts", "Background runs", "Web UI", "Hooks", "Packs", "Permissions", "Secrets", "Gateways", "Local models", "Agent CLIs", "Benchmarks", "Other"}
 
 // sortConfig puts the rows in group order, keeping their order within a
 // group, so each group is listed once.

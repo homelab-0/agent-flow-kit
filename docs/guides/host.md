@@ -16,6 +16,7 @@ Or turn it on from the TUI: **Config → Background runs → Run afk host in the
 - **Reads your plans' usage on a schedule.** Every `host.usage_every` (10 minutes by default), and again shortly before and after each reset a CLI reported. That puts a reading near the end of every window in the [usage history](report.md), so `afk report` has fewer windows it can't say anything about. It reads what AFK always reads: each CLI's status command, and the vendor lookups you turned on. It never sends a prompt to find out.
 - **Passes every run's steps on as they happen.** Each run writes its [events](runs.md#following-a-run); the host follows all of them and passes them on to whatever listens (`afk runs follow` reads the files itself and doesn't need the host).
 - **Answers the model API too**, when `host.serve` is on: the same API as [`afk serve`](serve.md), on `serve.listen`, so you run one process instead of two. A standalone `afk serve` that is already running keeps the port, and the host leaves the API to it.
+- **Serves the [web UI](web.md)**, when `web.enabled` is on: your runs, their changes, your plans' limits and your settings in a browser on this computer.
 - **Offers AFK's local API on a socket only you can open**: `$XDG_RUNTIME_DIR/afk/host.sock` (mode 600), or `host.sock` in the state folder when `XDG_RUNTIME_DIR` isn't set. Every change made through it is written to `audit.ndjson` in the state folder, with who made it.
 
 ## Starting it
@@ -45,7 +46,7 @@ Both apply from the host's next start. See [`[host]`](../reference/configuration
 
 ## The API
 
-The API is plain JSON under `/v1/afk/`, the namespace `afk serve` already uses for `/v1/afk/advise`. Every answer carries the machine's name, so a later hub can tell hosts apart. Over the socket, anything you can do in AFK can be done; the web UI's listener (coming next) will check its own `web.control` level.
+The API is plain JSON under `/v1/afk/`, the namespace `afk serve` already uses for `/v1/afk/advise`. Every answer carries the machine's name, so a later hub can tell hosts apart. Over the socket, anything you can do in AFK can be done. The [web UI](web.md) has a listener of its own, on this computer only, which checks its `web.control` level and adds the routes the web UI needs.
 
 | Method and path | What |
 |---|---|

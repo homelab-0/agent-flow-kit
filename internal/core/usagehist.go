@@ -2,6 +2,7 @@ package core
 
 import (
 	"sort"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -47,6 +48,18 @@ func Readings(p *router.Probe) []usagehist.Reading {
 			case "5h", "weekly":
 				add(pl.Window, pl.UsedPct, pl.ResetsAt)
 			}
+		}
+		// A limit on some models alone is its own line: kept beside the
+		// plan's windows, never as one of them.
+		for _, ml := range pl.ModelLimits {
+			if ml.Model == "" || ml.Window == "" || ml.UsedPct == nil || ml.ResetsAt == nil {
+				continue
+			}
+			at := *pl.ObservedAt
+			if o := ml.Observed(); o > 0 {
+				at = time.Unix(o, 0).UTC().Format(time.RFC3339)
+			}
+			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: ml.Window, Limit: ml.Model, UsedPct: *ml.UsedPct, ResetsAt: *ml.ResetsAt, ObservedAt: at})
 		}
 	}
 	return out

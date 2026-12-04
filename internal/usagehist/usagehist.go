@@ -38,8 +38,13 @@ type Reading struct {
 	// the plan name the CLI reported with it, when it did.
 	Pool string `json:"pool"`
 	Plan string `json:"plan,omitempty"`
-	// Window is "5h" or "weekly".
+	// Window is "5h" or "weekly" ("other" for a model's limit of another
+	// length).
 	Window string `json:"window"`
+	// Limit names the models a limit is on, when it is a limit the plan
+	// puts on some of its models alone (Claude's weekly Fable limit);
+	// empty for the plan's own windows.
+	Limit string `json:"limit,omitempty"`
 	// UsedPct is how much of the window was used, ResetsAt when it
 	// resets (RFC 3339), and ObservedAt when the CLI reported it.
 	UsedPct    float64 `json:"used_pct"`
@@ -50,7 +55,7 @@ type Reading struct {
 // id is one observation of one window: the same id twice is the same
 // reading.
 func (r Reading) id() string {
-	return r.Pool + "\x00" + r.Window + "\x00" + r.ResetsAt + "\x00" + r.ObservedAt + "\x00" + strconv.FormatFloat(r.UsedPct, 'f', -1, 64)
+	return r.Pool + "\x00" + r.Window + "\x00" + r.Limit + "\x00" + r.ResetsAt + "\x00" + r.ObservedAt + "\x00" + strconv.FormatFloat(r.UsedPct, 'f', -1, 64)
 }
 
 // Path is the history's path in the state directory.

@@ -40,7 +40,11 @@ var nearReset = map[string]time.Duration{"5h": time.Hour, "weekly": 12 * time.Ho
 const barelyUsed = 25.0
 
 type reportWindow struct {
-	Window   string `json:"window"`
+	Window string `json:"window"`
+	// Limit names the models, for a limit the plan puts on some of its
+	// models alone (Claude's weekly Fable limit); empty for the plan's
+	// own windows.
+	Limit    string `json:"limit,omitempty"`
 	ResetsAt string `json:"resets_at"`
 	// UsedPct is how much was used at the last reading before the reset,
 	// when that reading was near it (null: unknown). LastReading is when
@@ -170,7 +174,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 			p.TokenRun++
 		}
 	}
-	type pw struct{ pool, window string }
+	type pw struct{ pool, window, limit string }
 	byKind := map[pw][]timedReading{}
 	for _, rd := range readings {
 		reset, err1 := time.Parse(time.RFC3339, rd.ResetsAt)
@@ -178,7 +182,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		if err1 != nil || err2 != nil || at.After(reset) {
 			continue
 		}
-		k := pw{rd.Pool, rd.Window}
+		k := pw{rd.Pool, rd.Window, rd.Limit}
 		byKind[k] = append(byKind[k], timedReading{rd, reset, at})
 		if rd.Plan != "" && plans[rd.Pool] != nil {
 			plans[rd.Pool].Plan = rd.Plan
@@ -196,7 +200,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 					last = r
 				}
 			}
-			w := reportWindow{Window: k.window, ResetsAt: runrec.Stamp(reset), LastReading: last.ObservedAt, BeforeResetS: int64(reset.Sub(last.at) / time.Second)}
+			w := reportWindow{Window: k.window, Limit: k.limit, ResetsAt: runrec.Stamp(reset), LastReading: last.ObservedAt, BeforeResetS: int64(reset.Sub(last.at) / time.Second)}
 			if near, ok := nearReset[k.window]; ok && reset.Sub(last.at) <= near {
 				u := last.UsedPct
 				w.UsedPct = &u
@@ -210,6 +214,9 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 	}
 	for _, p := range plans {
 		sort.Slice(p.Windows, func(i, j int) bool {
+			if p.Windows[i].Limit != p.Windows[j].Limit {
+				return p.Windows[i].Limit < p.Windows[j].Limit // the plan's own first
+			}
 			if p.Windows[i].Window != p.Windows[j].Window {
 				return p.Windows[i].Window > p.Windows[j].Window // weekly first
 			}
@@ -217,7 +224,8 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		})
 		sum, n, fiveBusy := 0.0, 0, false
 		for _, w := range p.Windows {
-			if w.UsedPct == nil {
+			// A limit on some models alone says nothing of the plan's room.
+			if w.UsedPct == nil || w.Limit != "" {
 				continue
 			}
 			if w.Window == "weekly" {
@@ -285,10 +293,19 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		}
 		fmt.Fprintf(w, "\n%s\n", name)
 		fmt.Fprintf(w, "  runs      %d, %s\n", p.Runs, durText(p.Seconds))
-		var weekly []string
+		var weekly, limits []string
 		five, fiveKnown, fiveSum, fiveLow := 0, 0, 0.0, 0
 		for _, win := range p.Windows {
 			reset, _ := time.Parse(time.RFC3339, win.ResetsAt)
+			if win.Limit != "" {
+				when := reset.In(loc).Format("Jan 2 15:04")
+				if win.UsedPct != nil {
+					limits = append(limits, fmt.Sprintf("%s (%s) %s %.0f%% used", win.Limit, win.Window, when, *win.UsedPct))
+				} else {
+					limits = append(limits, fmt.Sprintf("%s (%s) %s unknown (last reading %s before)", win.Limit, win.Window, when, durText(win.BeforeResetS)))
+				}
+				continue
+			}
 			switch win.Window {
 			case "weekly":
 				when := reset.In(loc).Format("Jan 2 15:04")
@@ -312,6 +329,13 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 			lab := "            "
 			if i == 0 {
 				lab = "  weekly    "
+			}
+			fmt.Fprintf(w, "%s%s\n", lab, s)
+		}
+		for i, s := range limits {
+			lab := "            "
+			if i == 0 {
+				lab = "  model     "
 			}
 			fmt.Fprintf(w, "%s%s\n", lab, s)
 		}

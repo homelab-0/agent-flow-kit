@@ -46,6 +46,8 @@ func TestReportMonth(t *testing.T) {
 		r("anthropic-max", "weekly", 20, "2026-11-15T09:00:00Z", "2026-11-12T09:00:00Z"),
 		// Not reset yet: left out.
 		r("anthropic-max", "weekly", 30, "2026-12-06T09:00:00Z", "2026-11-29T11:00:00Z"),
+		// A limit on one model alone: its own line, never the plan's week.
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 100, ResetsAt: "2026-11-08T09:00:00Z", ObservedAt: "2026-11-08T07:30:00Z"},
 		r("anthropic-max", "5h", 90, "2026-11-10T15:00:00Z", "2026-11-10T14:30:00Z"),
 		r("anthropic-max", "5h", 10, "2026-11-11T15:00:00Z", "2026-11-11T14:50:00Z"),
 		r("anthropic-max", "5h", 40, "2026-11-12T15:00:00Z", "2026-11-12T10:00:00Z"),
@@ -59,7 +61,7 @@ func TestReportMonth(t *testing.T) {
 		t.Fatalf("%+v", rep.Plans)
 	}
 	c := rep.Plans[0]
-	if c.Runs != 2 || c.Seconds != 3600 || c.Tokens == nil || c.Tokens.Input != 12000 || c.TokenRun != 1 || len(c.Windows) != 5 {
+	if c.Runs != 2 || c.Seconds != 3600 || c.Tokens == nil || c.Tokens.Input != 12000 || c.TokenRun != 1 || len(c.Windows) != 6 {
 		t.Fatalf("claude %+v", c)
 	}
 	if w := c.Windows[0]; w.Window != "weekly" || w.UsedPct == nil || *w.UsedPct != 71 || w.ResetsAt != "2026-11-08T09:00:00Z" {
@@ -74,7 +76,7 @@ func TestReportMonth(t *testing.T) {
 	var b bytes.Buffer
 	printReport(&b, rep, utc)
 	s := b.String()
-	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
+	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "  model     Fable (weekly) Nov 8 09:00 100% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
 		"  5-hour    3 seen to reset this month; 2 read within an hour of the reset: 50% used on average, 1 under 20%; 1 unknown", "12k in, 800 out, reported for 1 of 2 runs",
 		"openai-plus", "xai-grok", "Not on a plan", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
 		if !strings.Contains(s, want) {

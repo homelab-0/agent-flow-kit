@@ -1,0 +1,437 @@
+import { useMemo, useState } from "react";
+import type { LimitRow, PlanRow, Reading, StatusView } from "../api";
+import { Bar, Link, useLoad, useShared } from "../App";
+import { cliName, dayClock, Logo, parseTime, pct, until } from "../ui";
+import { MonthReport } from "./Report";
+import { RouteRules } from "./Rules";
+
+export interface StatusResp {
+  view: StatusView;
+  pools: Record<string, string>;
+}
+
+// The Plans page: the timeline of every limit, the month's report and
+// the route rules.
+export function Plans({ view }: { view: string }) {
+  if (view === "report") return <MonthReport />;
+  if (view === "rules") return <RouteRules />;
+  return <Timeline />;
+}
+
+export function PlansTabs({ on }: { on: "timeline" | "report" | "rules" }) {
+  const tabs: [string, string, string][] = [
+    ["timeline", "/plans", "Timeline"],
+    ["report", "/plans/report", "Month report"],
+    ["rules", "/plans/rules", "Route rules"],
+  ];
+  return (
+    <nav className="subtabs" aria-label="Sections">
+      {tabs.map(([k, to, label]) => (
+        <Link key={k} to={to} className={k === on ? "on" : ""}>
+          {label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+// ---- One line per limit.
+
+export interface Line {
+  key: string;
+  pool: string;
+  name: string;
+  sub: string;
+  window: string;
+  limit?: string;
+  left: number | null;
+  resets: string;
+  avoided?: boolean;
+}
+
+const windowText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "other" ? "another length" : "length not given");
+
+// linesOf is a plan's limits as its CLI reports them: the plan's own
+// windows, unless the CLI said the plan has none of that kind, then each
+// limit on some models alone.
+export function linesOf(p: PlanRow, pool: string): { lines: Line[]; none: string[]; reported: boolean } {
+  const lines: Line[] = [];
+  const none: string[] = [];
+  const reset = (w: string) => (p.ResetsWindow === w && parseTime(p.Resets) ? p.Resets : "");
+  if (!p.NoWeek) lines.push({ key: `${pool}/weekly`, pool, name: "All models", sub: "weekly", window: "weekly", left: p.Week, resets: reset("weekly") });
+  else none.push("No weekly limit reported on this plan");
+  if (!p.NoFiveHour) lines.push({ key: `${pool}/5h`, pool, name: "All models", sub: "5-hour", window: "5h", left: p.FiveHour, resets: reset("5h") });
+  else none.push("No 5-hour limit reported on this plan");
+  for (const l of p.Limits ?? []) lines.push(limitLine(pool, l));
+  const reported = lines.some((l) => l.left != null) || p.NoWeek || p.NoFiveHour;
+  return { lines, none, reported };
+}
+
+function limitLine(pool: string, l: LimitRow): Line {
+  return {
+    key: `${pool}/${l.Window}/${l.Label}`,
+    pool,
+    name: l.Label,
+    sub: `${windowText(l.Window)} · scoped to these models`,
+    window: l.Window,
+    limit: l.Label,
+    left: l.Left,
+    resets: parseTime(l.Resets) ? l.Resets : "",
+    avoided: l.Avoided,
+  };
+}
+
+export const readingsOf = (rs: Reading[], l: Line) =>
+  rs.filter((r) => r.pool === l.pool && r.window === l.window && (r.limit ?? "") === (l.limit ?? ""));
+
+const RANGES: Record<string, number> = { "24h": 24, "7d": 24 * 7, "30d": 24 * 30 };
+// A stretch longer than this with no reading is shown as unknown.
+const GAP_MS = 2 * 3600_000;
+// How close to a reset the last reading must be to say what was left.
+const NEAR_MS: Record<string, number> = { "5h": 3600_000, weekly: 12 * 3600_000 };
+
+interface Track {
+  line: string;
+  area: string;
+  hit: string;
+  gaps: [number, number][];
+  resets: number[];
+}
+
+// track draws one limit's readings over [t0, t1] as a path in a
+// 1000 x 100 box. Nothing between two readings further apart than
+// GAP_MS is drawn: that stretch is unknown.
+function track(rs: Reading[], t0: number, t1: number, now: number): Track {
+  const X = (t: number) => (((Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0)) * 1000).toFixed(1);
+  const Y = (u: number) => (4 + (100 - Math.max(0, Math.min(100, u))) * 0.92).toFixed(1);
+  const pts = rs
+    .map((r) => ({ t: parseTime(r.observed_at)?.getTime() ?? 0, u: r.used_pct, reset: parseTime(r.resets_at)?.getTime() ?? 0 }))
+    .filter((p) => p.t > 0)
+    .sort((a, b) => a.t - b.t);
+  // Keep the last reading before t0 so the line starts at the edge.
+  const first = pts.findIndex((p) => p.t >= t0);
+  const use = first < 0 ? pts.slice(-1) : pts.slice(Math.max(0, first - 1));
+  const segs: [number, number][][] = [];
+  const gaps: [number, number][] = [];
+  const resets: number[] = [];
+  let cur: [number, number][] = [];
+  let prev: (typeof use)[number] | null = null;
+  for (const p of use) {
+    if (prev) {
+      if (p.t - prev.t > GAP_MS) {
+        if (cur.length) segs.push(cur);
+        cur = [];
+        gaps.push([prev.t, p.t]);
+      } else if (prev.reset && prev.reset <= p.t && p.reset > prev.reset + 60_000) {
+        // The window reset between the two readings: the line drops
+        // there.
+        cur.push([prev.reset, prev.u], [prev.reset, 0]);
+        resets.push(prev.reset);
+      }
+    }
+    cur.push([p.t, p.u]);
+    prev = p;
+  }
+  if (cur.length) segs.push(cur);
+  if (!use.length) gaps.push([t0, now]);
+  else {
+    if (use[0].t > t0 + GAP_MS) gaps.unshift([t0, use[0].t]);
+    if (now - use[use.length - 1].t > GAP_MS) gaps.push([use[use.length - 1].t, now]);
+  }
+  let line = "",
+    area = "",
+    hit = "";
+  for (const s of segs) {
+    if (s.length === 1) s.push([Math.min(now, s[0][0] + 60_000), s[0][1]]);
+    line += s.map((q, i) => (i ? "L" : "M") + X(q[0]) + " " + Y(q[1])).join("");
+    area += "M" + X(s[0][0]) + " 100" + s.map((q) => "L" + X(q[0]) + " " + Y(q[1])).join("") + "L" + X(s[s.length - 1][0]) + " 100Z";
+    let on = false;
+    for (const q of s) {
+      if (q[1] >= 100) {
+        hit += (on ? "L" : "M") + X(q[0]) + " " + Y(100);
+        on = true;
+      } else on = false;
+    }
+  }
+  return { line, area, hit, gaps, resets: resets.filter((r) => r >= t0 && r <= t1) };
+}
+
+// leftAtLastReset is how much of a limit was left at its last reset in
+// the readings, when a reading came close enough before it.
+export function leftAtLastReset(rs: Reading[], window: string, now: number): number | null {
+  const near = NEAR_MS[window] ?? NEAR_MS.weekly;
+  let best: { reset: number; at: number; u: number } | null = null;
+  for (const r of rs) {
+    const reset = parseTime(r.resets_at)?.getTime() ?? 0;
+    const at = parseTime(r.observed_at)?.getTime() ?? 0;
+    if (!reset || !at || reset > now || at > reset) continue;
+    if (!best || reset > best.reset + 60_000 || (Math.abs(reset - best.reset) <= 60_000 && at > best.at)) best = { reset, at, u: r.used_pct };
+  }
+  if (!best || best.reset - best.at > near) return null;
+  return Math.max(0, 100 - best.u);
+}
+
+function ticks(t0: number, t1: number, hours: number): { t: number; label: string }[] {
+  const out: { t: number; label: string }[] = [];
+  if (hours <= 24) {
+    const d = new Date(t0);
+    d.setMinutes(0, 0, 0);
+    d.setHours(Math.ceil(d.getHours() / 3) * 3);
+    for (let t = d.getTime(); t < t1; t += 3 * 3600_000) out.push({ t, label: new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) });
+    return out;
+  }
+  const d = new Date(t0);
+  d.setHours(24, 0, 0, 0);
+  const every = hours > 24 * 8 ? 5 : 1;
+  for (let i = 0, t = d.getTime(); t < t1; i++) {
+    const dt = new Date(t);
+    out.push({ t, label: i % every === 0 ? `${dt.toLocaleDateString([], { weekday: "short" })} ${dt.getDate()}` : "" });
+    dt.setDate(dt.getDate() + 1);
+    t = dt.getTime();
+  }
+  return out;
+}
+
+// ---- The timeline.
+
+function Timeline() {
+  const { theme, tick } = useShared();
+  const [range, setRange] = useState<string>(() => {
+    try {
+      return localStorage.getItem("afk.plans.range") || "7d";
+    } catch {
+      return "7d";
+    }
+  });
+  const hours = RANGES[range] ?? RANGES["7d"];
+  const st = useLoad<StatusResp>("/v1/afk/status", [tick.plans]);
+  // The window is fixed when the range or the plans change, so the
+  // history request stays the same between renders.
+  const [now, t0, t1] = useMemo(() => {
+    const n = Date.now();
+    return [n, n - hours * 3600_000, n + hours * 3600_000 * 0.06];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hours, tick.plans]);
+  const from = new Date(t0 - GAP_MS).toISOString().replace(/\.\d+Z$/, "Z");
+  const hist = useLoad<{ readings: Reading[] }>(`/v1/afk/usage/history?from=${encodeURIComponent(from)}`, [tick.plans]);
+  const readings = hist.data?.readings ?? [];
+  const pick = (r: string) => {
+    setRange(r);
+    try {
+      localStorage.setItem("afk.plans.range", r);
+    } catch {
+      /* a convenience only */
+    }
+  };
+
+  const plans = st.data?.view.Plans ?? [];
+  const pools = st.data?.pools ?? {};
+  const groups = plans.map((p) => {
+    const pool = pools[p.Harness] ?? p.Harness;
+    const g = linesOf(p, pool);
+    if (!g.reported) {
+      // The CLI reports nothing now, but AFK kept what it reported
+      // before: draw those lines, with no figure for now.
+      const seen = new Map<string, Line>();
+      for (const r of readings) {
+        if (r.pool !== pool) continue;
+        const key = `${pool}/${r.window}/${r.limit ?? ""}`;
+        if (!seen.has(key))
+          seen.set(key, { key, pool, name: r.limit || "All models", sub: r.limit ? `${windowText(r.window)} · scoped to these models` : windowText(r.window), window: r.window, limit: r.limit, left: null, resets: "" });
+      }
+      if (seen.size) return { p, pool, lines: [...seen.values()].sort((a, b) => (a.limit ?? "").localeCompare(b.limit ?? "") || b.window.localeCompare(a.window)), none: [], reported: true, now: false };
+    }
+    return { p, pool, ...g, now: true };
+  });
+  const all = groups.flatMap((g) => g.lines.map((l) => ({ l, p: g.p })));
+  const axis = ticks(t0, t1, hours);
+  const at = (t: number) => `${(((t - t0) / (t1 - t0)) * 100).toFixed(3)}%`;
+  const nowLeft = at(now);
+
+  return (
+    <>
+      <Bar>
+        <span style={{ fontWeight: 600, fontSize: 15 }}>Plans</span>
+        <PlansTabs on="timeline" />
+      </Bar>
+      <main className="main">
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 24, flexWrap: "wrap" }}>
+          <div style={{ flex: 1, minWidth: 280 }}>
+            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-.015em", lineHeight: 1.25 }}>{headline(all, st.data ? plans : null)}</h1>
+            <p className="muted" style={{ margin: "8px 0 0", maxWidth: 720 }}>
+              One line per limit, exactly as each CLI reports it, kept by afk host as it reads them. A drop is a reset. A plan shows only the limits its CLI reports, and a stretch with no reading stays striped: AFK never fills it in.
+            </p>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-end" }}>
+            <div className="subtabs" role="group" aria-label="Range">
+              {Object.keys(RANGES).map((r) => (
+                <button key={r} type="button" className={r === range ? "on" : ""} onClick={() => pick(r)}>
+                  {r === "24h" ? "24 hours" : r === "7d" ? "7 days" : "30 days"}
+                </button>
+              ))}
+            </div>
+            <div className="legend">
+              <span><span className="sw" style={{ background: "var(--win)", boxShadow: "inset 0 -2px 0 var(--use)" }} />used</span>
+              <span><span className="sw" style={{ background: "repeating-linear-gradient(90deg,var(--del) 0 4px,transparent 4px 7px)", boxShadow: "inset 0 -1px 0 var(--bad)" }} />over 90%</span>
+              <span><span className="sw" style={{ background: "var(--bad)", height: 4, verticalAlign: 2 }} />at the limit</span>
+              <span><span className="sw" style={{ background: "repeating-linear-gradient(135deg,var(--h1) 0 3px,var(--h2) 3px 6px)", boxShadow: "inset 0 0 0 1px var(--line2)" }} />no reading</span>
+            </div>
+          </div>
+        </div>
+        {st.error && <div className="err">{st.error}</div>}
+        {hist.error && <div className="err">Usage history: {hist.error}</div>}
+        {!st.data && !st.error && <div className="empty">Reading the plans…</div>}
+        {st.data && groups.length === 0 && <div className="empty">No CLI with a plan is installed, so there is nothing to show.</div>}
+        {groups.length > 0 && (
+          <div>
+            <div className="lim" style={{ padding: "0 0 4px" }}>
+              <span />
+              <div className="axis">
+                {axis.map((d) => d.label && <span key={d.t} style={{ left: at(d.t) }}>{d.label}</span>)}
+              </div>
+              <span />
+            </div>
+            {groups.map(({ p, pool, lines, none, reported, now: hasNow }) => {
+              const named = !hasNow ? [] : lines.filter((l) => l.left != null);
+              return (
+                <div className="plan" key={pool}>
+                  <div className="phead">
+                    <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                      <Logo h={p.Harness} theme={theme} size="md" />
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{pool}</div>
+                        <div className="lbl">{[p.Plan, p.SignIn].filter(Boolean).join(" · ")}</div>
+                      </div>
+                    </div>
+                    <div className="reports">
+                      {named.length ? (
+                        <>
+                          {cliName(p.Harness)} reports{" "}
+                          {named.map((l, i) => (
+                            <span key={l.key}>
+                              {i > 0 && (i === named.length - 1 ? " and " : ", ")}
+                              <b>{l.sub.split(" · ")[0]} · {l.name.toLowerCase() === "all models" ? "all models" : l.name}</b>
+                            </span>
+                          ))}
+                        </>
+                      ) : hasNow ? (
+                        <>{cliName(p.Harness)} reports no usage here, so AFK shows none</>
+                      ) : (
+                        <>{cliName(p.Harness)} reports no figure now. The lines are what it reported before.</>
+                      )}
+                    </div>
+                    <span />
+                  </div>
+                  {!reported ? (
+                    <div className="lim">
+                      <div className="lname">
+                        <span className="n">Limits</span>
+                        <span className="lbl">not reported</span>
+                      </div>
+                      <div className="lt" role="img" aria-label={`${pool}: no usage reported`}>
+                        <span className="gap" style={{ left: 0, right: 0, borderRadius: 6 }} />
+                        <span className="now" style={{ left: nowLeft }} />
+                      </div>
+                      <div className="lstat">
+                        <span className="num faint">unknown</span>
+                        {p.RunsToday > 0 && <span className="lbl">{p.RunsToday} runs today</span>}
+                        {p.SetAside && <span className="note bad">{p.Note}</span>}
+                      </div>
+                    </div>
+                  ) : (
+                    lines.map((l, i) => (
+                      <LimitLine key={l.key} l={l} p={i === 0 ? p : null} rs={readingsOf(readings, l)} t0={t0} t1={t1} now={now} axis={axis} at={at} />
+                    ))
+                  )}
+                  {none.map((n) => (
+                    <div className="none" key={n}>
+                      <span className="ic">
+                        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="var(--fg3)" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+                          <path d="M5 12h14" />
+                        </svg>
+                      </span>
+                      {n}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {st.data && (
+          <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>
+            The plans were read {dayClock(st.data.view.Updated)}. The month's view is in the <Link to="/plans/report">month report</Link>.
+          </p>
+        )}
+      </main>
+    </>
+  );
+}
+
+function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | null; rs: Reading[]; t0: number; t1: number; now: number; axis: { t: number }[]; at: (t: number) => string }) {
+  const tr = useMemo(() => track(rs, t0, t1, now), [rs, t0, t1, now]);
+  const was = leftAtLastReset(rs, l.window, now);
+  // The next reset: the one the CLI gave with the figure, else the one
+  // its latest reading gave, while it is still ahead.
+  const latest = rs.length ? rs[rs.length - 1] : null;
+  const nextReset = l.resets || (latest && (parseTime(latest.resets_at)?.getTime() ?? 0) > now ? latest.resets_at : "");
+  const nextAt = parseTime(nextReset)?.getTime() ?? 0;
+  const aria = `${l.pool} ${l.name} ${l.sub}: ${l.left == null ? "unknown" : `${Math.round(l.left)}% left`}${rs.length ? `, ${rs.length} readings shown` : ", no readings in this range"}`;
+  const out = l.left != null && l.left <= 0;
+  return (
+    <div className="lim">
+      <div className="lname">
+        <span className="n">{l.name}</span>
+        <span className="lbl">{l.sub}</span>
+      </div>
+      <div className="lt" role="img" aria-label={aria}>
+        {axis.map((d) => (
+          <span key={d.t} className="day" style={{ left: at(d.t) }} />
+        ))}
+        <span className="band" title="over 90% used" />
+        {tr.gaps.map(([a, b]) => (
+          <span key={a} className="gap" style={{ left: at(Math.max(a, t0)), width: `calc(${at(Math.min(b, now))} - ${at(Math.max(a, t0))})` }} title="no reading in this stretch" />
+        ))}
+        <span className="future" style={{ left: at(now) }} />
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          <path className="ar" d={tr.area || "M0 0"} />
+          <path className="ln" d={tr.line || "M0 0"} />
+          <path className="hit" d={tr.hit || "M0 0"} />
+        </svg>
+        {tr.resets.map((r) => (
+          <span key={r} className="rs" style={{ left: at(r) }}>reset</span>
+        ))}
+        {nextAt > now && nextAt <= t1 && <span className="rs" style={{ left: at(nextAt) }}>reset</span>}
+        <span className="now" style={{ left: at(now) }} />
+      </div>
+      <div className="lstat">
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+          <span className={"num" + (l.left == null ? " faint" : out ? " bad" : "")}>{pct(l.left)}</span>
+          <span className="lbl">{l.left == null ? "now" : "left"}{nextReset ? ` · resets ${until(nextReset)}` : ""}</span>
+        </div>
+        {l.avoided && <span className="note warn">AFK keeps off these models until it resets.</span>}
+        {p?.SetAside && <span className="note bad">{p.Note || "Set aside after a failed run"}</span>}
+        {p && !p.SetAside && p.Pace && <span className="lbl">{p.Pace}</span>}
+        {was != null && <span className="lbl">{Math.round(was)}% was left at the last reset</span>}
+      </div>
+    </div>
+  );
+}
+
+// headline says the one thing worth knowing about the plans now.
+function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): string {
+  if (!plans) return "Plans";
+  const atLimit = all.filter(({ l }) => l.avoided || (l.left != null && l.left <= 0));
+  if (atLimit.length) {
+    const { l } = atLimit[0];
+    const when = l.resets ? ` Until it resets ${until(l.resets)},` : " Until it resets,";
+    if (l.limit) return `${l.name} is at its ${windowText(l.window)} limit.${when} AFK sends ${l.name} work to another model.`;
+    return `${l.pool} has used its ${windowText(l.window)} limit.${when} AFK routes around it.`;
+  }
+  const aside = plans.find((p) => p.SetAside);
+  if (aside) return `${cliName(aside.Harness)}'s plan is set aside${aside.Note ? `: ${aside.Note}` : "."}`;
+  const known = all.filter(({ l }) => l.left != null);
+  if (!known.length) return all.length ? "No CLI reports a figure right now. The lines are what they reported before." : "No CLI has reported its usage yet.";
+  const fullest = known.reduce((a, b) => ((b.l.left ?? 100) < (a.l.left ?? 100) ? b : a));
+  return `Every plan has room. The fullest limit is ${fullest.l.pool} · ${fullest.l.name.toLowerCase() === "all models" ? fullest.l.sub : fullest.l.name}, with ${Math.round(fullest.l.left ?? 0)}% left.`;
+}

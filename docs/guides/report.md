@@ -38,13 +38,14 @@ Each plan is named by its pool, as `afk pools` names it, with the plan name afte
 - **runs**: the [run records](runs.md) that ended this month on the plan's own sign-in: runs in AFK, sessions you opened, served calls, race sides and `/second` reviews, with their total time. One-shot runs (`-p`) leave no record, so they aren't counted. Runs that weren't on a plan (a CLI on an API key, extra usage past the plan's windows, a gateway or a local model) are counted on their own line, never as a plan's.
 - **weekly** and **5-hour**: each window of the plan AFK saw reset this month, before now. The figure is the share used at the last reading AFK has before the reset, and only when that reading was close to it: within 12 hours for a weekly window, within an hour for a 5-hour one. Otherwise the window says `unknown`, with how long before the reset the last reading was. A window AFK never read at all isn't listed, which is why the 5-hour line says how many were seen. AFK never fills in a figure the CLI didn't report. Readings whose reset times differ by a few minutes (an hour for weekly windows) are one window: two sources of one CLI can round a reset differently. Weekly windows are listed one by one; 5-hour windows are summed up.
 - **tokens**: the tokens the CLI reported, added up, and for how many of the runs. Today only served calls record them. A plan whose runs reported none says `not reported`.
+- **model**: each limit the plan puts on some of its models alone, such as Claude's weekly Fable limit, read the same way as the plan's windows: `Fable (weekly) Nov 8 09:00 100% used`. It is listed on its own and never counts towards the plan's room, since a plan can have room left while one of its models is at its limit.
 - **Barely touched**: a plan whose weekly windows, at the last reading near their reset, were under 25% used on average, or a plan with windows this month but no recorded runs, no weekly figure and no 5-hour window read at 25% or more. Antigravity's windows say `not kept` rather than `unknown`, since AFK leaves its readings out on purpose (see below).
 
 There is no price comparison yet. The roadmap's version compares only models whose list price is in the catalog and whose tokens were reported, labelled as list price, and the catalog has no list prices so far.
 
 ## Where the readings come from
 
-Every time AFK reads usage (the route card, `afk status`, `afk pools`, routing a task), it adds each window the plan's CLI reported to `~/.local/state/afk/usage-history.ndjson` (`$XDG_STATE_HOME/afk` when that is set to a full path), one line per reading, with the share used, the reset time and when the CLI reported it. A reading already among the last 256 KB of the file isn't added again. Only measured readings are kept: a plan whose CLI reports no usage has none, and its windows are `unknown`. Antigravity's are left out too: its figures are its fullest model group's, and which group that is can change from one reading to the next.
+Every time AFK reads usage (the route card, `afk status`, `afk pools`, routing a task), it adds each window the plan's CLI reported, and each limit on some models alone, to `~/.local/state/afk/usage-history.ndjson` (`$XDG_STATE_HOME/afk` when that is set to a full path), one line per reading, with the share used, the reset time and when the CLI reported it. A reading already among the last 256 KB of the file isn't added again. Only measured readings are kept: a plan whose CLI reports no usage has none, and its windows are `unknown`. Antigravity's are left out too: its figures are its fullest model group's, and which group that is can change from one reading to the next.
 
 When the file passes 8 MB it is moved to `usage-history.ndjson.1`, replacing the one before, and a new one starts. The report reads both. It only knows the months since AFK started keeping readings, and a window AFK never read near its reset stays `unknown`. If you run AFK rarely, more windows will be unknown.
 
@@ -54,7 +55,8 @@ Each line of the file is one JSON object, schema `afk-usage-reading/1`:
 |---|---|
 | `pool` | the entitlement pool (`anthropic-max`, `openai-plus`, `xai-grok`, ...) |
 | `plan` | the plan name the CLI reported with the reading, when it did |
-| `window` | `5h` or `weekly` |
+| `window` | `5h` or `weekly` (`other` for a model's limit of another length) |
+| `limit` | for a limit on some models alone, the models it is on (`Fable`); absent for the plan's own windows |
 | `used_pct` | the share of the window used |
 | `resets_at` | when the window resets |
 | `observed_at` | when the CLI reported the figure |

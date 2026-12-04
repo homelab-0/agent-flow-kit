@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/host"
+)
+
+// A browser signed in to the web UI changes the everyday settings and
+// nothing past them: costly settings, the web UI's own, and anything that
+// runs code stay with the TUI, and every change needs the page's token and
+// its own origin.
+func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
+	home := shortTemp(t)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "s"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "c"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "r"))
+	paths := config.PathsFor(home, os.Getenv)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	for k, v := range map[string]string{"host.usage_every": "off", "web.enabled": "true", "web.listen": addr} {
+		if _, err := config.SetKey(paths, k, v, false); err != nil {
+			t.Fatal(k, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var logs bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- hostRun(ctx, &logs) }()
+	var st hostState
+	for i := 0; i < 200; i++ {
+		var ok bool
+		if st, ok = readHostState(paths); ok && st.Web != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st.Web == "" {
+		t.Fatalf("no web UI: %+v\n%s", st, logs.String())
+	}
+	sock := host.NewClient(st.Socket, "tui")
+	var link map[string]string
+	if err := sock.Call(ctx, http.MethodPost, "/v1/afk/web/link", nil, &link); err != nil || !strings.Contains(link["url"], "/signin?t=") {
+		t.Fatalf("%v %v", link, err)
+	}
+	jar, _ := cookiejar.New(nil)
+	br := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := br.Get(link["url"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	base := "http://" + addr
+	var sess struct {
+		SignedIn bool   `json:"signed_in"`
+		CSRF     string `json:"csrf"`
+	}
+	getJSON(t, br, base+"/v1/afk/web/session", &sess)
+	if !sess.SignedIn || sess.CSRF == "" {
+		t.Fatalf("not signed in: %+v", sess)
+	}
+	send := func(method, path, body string, csrf bool) (int, string) {
+		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", base)
+		if csrf {
+			req.Header.Set("X-AFK-CSRF", sess.CSRF)
+		}
+		res, err := br.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+
+	if code, _ := send(http.MethodPost, "/v1/afk/config/route.prefer", `{"value":"cheap"}`, false); code != http.StatusForbidden {
+		t.Errorf("a change without the page's token: %d", code)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/config/route.prefer", `{"value":"cheap"}`, true); code != http.StatusOK {
+		t.Errorf("route.prefer: %d %s", code, b)
+	}
+	if s, err := core.New().LoadSettings(""); err != nil || s.Prefer != "cheap" {
+		t.Errorf("route.prefer wasn't saved: %q %v", s.Prefer, err)
+	}
+	if code, _ := send(http.MethodPost, "/v1/afk/config/route.prefer", `{"value":"most"}`, true); code != http.StatusBadRequest {
+		t.Errorf("a value that isn't a choice: %d", code)
+	}
+	for _, key := range []string{"route.allow_metered", "web.control", "web.enabled", "host.serve"} {
+		if code, b := send(http.MethodPost, "/v1/afk/config/"+key, `{"value":"on"}`, true); code != http.StatusForbidden && code != http.StatusNotFound {
+			t.Errorf("%s changed from the web: %d %s", key, code, b)
+		}
+	}
+	// Switching an MCP server or a skill on runs its code again: not here.
+	for _, op := range []string{"mcp/enable", "skills/enable", "mcp/test", "mcp/add"} {
+		if code, _ := send(http.MethodPost, "/v1/afk/"+op, `{"name":"x","cli":"claude"}`, true); code != http.StatusNotFound {
+			t.Errorf("%s from the web: %d", op, code)
+		}
+	}
+	// The socket's own routes aren't on the web listener.
+	if code, _ := send(http.MethodPost, "/v1/afk/web/link", `{}`, true); code != http.StatusNotFound {
+		t.Errorf("a sign-in link from the web: %d", code)
+	}
+	// A rule: added, its fields set, removed.
+	if code, b := send(http.MethodPost, "/v1/afk/rules", `{"name":"reviews stay local"}`, true); code != http.StatusOK {
+		t.Fatalf("rule add: %d %s", code, b)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/config/route.rule.reviews%20stay%20local.task", `{"value":"review"}`, true); code != http.StatusOK {
+		t.Errorf("rule task: %d %s", code, b)
+	}
+	var rules struct {
+		Rules []config.Rule `json:"rules"`
+	}
+	getJSON(t, br, base+"/v1/afk/rules", &rules)
+	if len(rules.Rules) != 1 || rules.Rules[0].Name != "reviews stay local" || len(rules.Rules[0].Task) != 1 || rules.Rules[0].Task[0] != "review" {
+		t.Errorf("rules %+v", rules.Rules)
+	}
+	if code, b := send(http.MethodDelete, "/v1/afk/rules/reviews%20stay%20local", ``, true); code != http.StatusOK {
+		t.Errorf("rule remove: %d %s", code, b)
+	}
+	var rep struct {
+		Schema string `json:"schema"`
+		Report report `json:"report"`
+	}
+	getJSON(t, br, base+"/v1/afk/report", &rep)
+	if rep.Schema != "afk-web-report/1" || rep.Report.Schema != "afk-report/1" {
+		t.Errorf("report %+v", rep)
+	}
+	var audit struct {
+		Entries []host.Entry `json:"entries"`
+	}
+	if err := sock.Call(ctx, http.MethodGet, "/v1/afk/audit?limit=50", nil, &audit); err != nil {
+		t.Fatal(err)
+	}
+	web := 0
+	for _, e := range audit.Entries {
+		if e.Who == "web" && e.Action == "config.set" && e.Target == "route.prefer" && e.OK {
+			web++
+		}
+	}
+	if web != 1 {
+		t.Errorf("the audit log has %d saved route.prefer changes from the web: %+v", web, audit.Entries)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the host didn't stop")
+	}
+}
+
+func getJSON(t *testing.T, c *http.Client, url string, v any) {
+	t.Helper()
+	res, err := c.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("%s: %d %s", url, res.StatusCode, b)
+	}
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}

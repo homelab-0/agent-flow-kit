@@ -1,0 +1,105 @@
+# The web UI
+
+AFK has a web UI that [`afk host`](host.md) serves on this computer. It shows your runs as they happen, the changes they made (which you can apply or throw away), how much of every limit your plans have used, and your settings. It works in a phone-sized window too.
+
+It is off until you turn it on, and it only listens on this computer.
+
+```
+afk web open          sign this computer's browser in and open the web UI
+afk web open --print  print the one-time link instead of opening a browser
+afk web status        is it on, where, and what a browser may do there
+afk web signout       sign every browser out
+```
+
+## Turning it on
+
+In the TUI: **Config → Web UI → Serve the web UI**, then **Open the web UI** on the same tab. Or from a shell:
+
+```sh
+afk config set web.enabled true
+afk host install      # or afk host start, if you don't want it at login
+afk web open
+```
+
+`afk web open` starts `afk host` when it isn't running, asks it for a one-time link and opens your browser on it. The link works once, only on this computer, and runs out after 2 minutes. The browser then stays signed in for 30 days. `afk web open` hands the link to the browser through a page only you can read, so the link never shows in the list of running processes.
+
+## What's in it
+
+| Page | What |
+|---|---|
+| **Inbox** | what needs you: runs whose changes wait, races to pick a side of, plans set aside after a failed run. Below that, what happened since you last looked |
+| **Runs** | the run going on, with its steps as they happen, the queue, and every run kept, with filters. A run's page has its changes as a diff, its steps, its final message, the route AFK took (and the one it passed over), the plan it used and the tokens its CLI reported |
+| **Plans → Timeline** | one line per limit, exactly as each CLI reports it: the plan's 5-hour and weekly windows and limits on some models alone, such as Claude's weekly Fable limit. A drop is a reset. A stretch with no reading is striped, and a CLI that reports no usage shows "unknown": the web UI never draws a figure no CLI gave |
+| **Plans → Month report** | the month day by day: how much of each limit was used at each day's last reading, and what was left at each reset. The same figures as [`afk report`](report.md) |
+| **Plans → Route rules** | your [route rules](routing.md#route-rules), to add, change and remove, and the project's and packs' rules to read. **Test a task** shows what the rules do to a task without starting it |
+| **Setup → CLIs and tools** | each CLI: sign-in, models, version and usage. The MCP servers and skills AFK syncs into each one, what drifted, and the buttons to sync, keep a CLI's edit, restore AFK's copy, or switch one off for a CLI |
+| **Setup → Keys and serve** | whether `afk serve` answers, your API keys (with **Revoke**) and the served calls AFK has records of |
+| **Setup → Settings** | the everyday settings, grouped as on the TUI's Config tab, with a search |
+
+Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to a page. In the Inbox, `j` and `k` move, `a` applies a run's changes, `d` throws them away, and `1` to `3` rate a run.
+
+## What a browser may do
+
+`web.control` sets it:
+
+| Level | What |
+|---|---|
+| `look` | shows everything, changes nothing |
+| `manage` (default) | also applies or throws away a run's changes, stops runs, rates them, picks a race's side, clears marks on plans, changes everyday settings and route rules, syncs MCP servers and skills, and revokes API keys |
+| `manage+start-runs` | also starts background runs, read-only or in edits mode, in a checkout your runs have used before |
+
+Some things stay in the TUI or the terminal at every level, because they cost money, widen what can reach AFK, or run code on this computer:
+
+- the web UI's own settings (`web.*`), `route.allow_metered`, `assist.allow_metered`, `host.serve` and `host.service`
+- keys, secrets, gateways, local models, hooks, packs, permissions and trust
+- settings that ask before they turn on
+- making or rotating an API key (its secret is shown once, so it never passes through a browser)
+- adding an MCP server, changing its command, or switching a server or skill back on
+- installing, updating or signing in to a CLI
+- auto and yolo runs
+
+The host reads `web.control` again every few seconds, so lowering it takes effect at once.
+
+## How it's kept to you
+
+- It listens on a loopback address only (`web.listen`, `127.0.0.1:8485` by default). An address that isn't on this computer is refused.
+- A browser gets in only with a one-time link from `afk web open` or the TUI, which only you can ask the host for, over its socket. A link works once and runs out after 2 minutes. After 10 links that didn't work in 10 minutes, sign-in pauses for a while. Links a page on another site sends a browser to don't count, so another site can't lock you out.
+- The session cookie is `HttpOnly` and `SameSite=Strict`. The host keeps only a hash of each session, in `~/.local/state/afk/web-sessions.json`.
+- Every change carries a token only the page has, and must come from the page's own origin. The host checks the `Host` header, so a DNS rebinding page can't reach it, and the page runs under a strict content security policy. Requests are rate limited.
+- The routes only the socket offers (making a sign-in link, signing everyone out) aren't on the web listener at all.
+- Every change made in a browser is written to `audit.ndjson`, with `web` as who made it.
+
+`afk web signout` signs every browser out. Turning `web.enabled` off closes the listener.
+
+## Settings
+
+| Key | Default | |
+|---|---|---|
+| `web.enabled` | `false` | `afk host` serves the web UI |
+| `web.listen` | `127.0.0.1:8485` | where: an address on this computer only. Applies when the host next starts |
+| `web.control` | `manage` | `look`, `manage` or `manage+start-runs` |
+
+See [`[web]`](../reference/configuration.md#web).
+
+## The API it uses
+
+The web UI uses the [host's API](host.md#the-api) through its own listener, at the `web.control` level, plus these:
+
+| Method and path | What |
+|---|---|
+| `GET /v1/afk/status` | the plans as the TUI's Usage tab shows them, and each CLI's plan pool |
+| `GET /v1/afk/harnesses` | the CLIs, as the TUI's CLIs tab shows them |
+| `GET /v1/afk/skills`, `GET /v1/afk/mcp` | the skills and MCP servers and where each is synced. MCP servers come without their addresses, commands or variables |
+| `POST /v1/afk/skills/<op>`, `POST /v1/afk/mcp/<op>` | `sync`, or `keep`, `restore` and `disable` with `{"name", "cli"}` |
+| `GET /v1/afk/keys` | the API keys and `afk serve`, never a secret |
+| `POST /v1/afk/keys/<name>/revoke` | revoke a key |
+| `GET /v1/afk/config` | the settings, each with whether the web UI may change it and why not |
+| `POST /v1/afk/config/<key>` | `{"value": ...}`: change a setting the web UI may change |
+| `GET /v1/afk/rules`, `POST /v1/afk/rules`, `DELETE /v1/afk/rules/<name>` | your route rules: list, add (`{"name"}`) and remove. A rule's fields are the settings `route.rule.<name>.task`, `.repo`, `.use` and `.never` |
+| `POST /v1/afk/rules/test` | `{"prompt", "task"}`: what the rules do to a task, as `afk rules test` says it, for the folder the host runs in |
+| `GET /v1/afk/report?month=YYYY-MM` | the month as `afk report --json` gives it, with the usage readings it was built from |
+| `GET /v1/afk/runs/<run>/diff` | a run's changes as a patch |
+| `POST /v1/afk/runs/<run>/apply`, `.../discard`, `.../rate` | bring a run's changes in, throw them away, rate the run |
+| `POST /v1/afk/races/<race>/keep` | `{"side": "a" \| "b" \| "none"}` |
+| `POST /v1/afk/plans/clear-marks` | clear the marks failed runs left on plans |
+| `GET /v1/afk/repos`, `POST /v1/afk/runs` | the checkouts your runs used, and start a run (`manage+start-runs` only) |

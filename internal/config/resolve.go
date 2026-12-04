@@ -289,6 +289,11 @@ type Settings struct {
 	// HostUsageEvery is host.usage_every: how often afk host reads the
 	// plans' usage (0: it doesn't).
 	HostUsageEvery time.Duration
+	// WebEnabled, WebListen and WebControl are [web]: whether afk host
+	// serves the web UI, where, and what a browser may do there.
+	WebEnabled bool
+	WebListen  string
+	WebControl string
 	// SessionFollow is session.follow: a prompt after an answer carries
 	// on the conversation with the CLI that gave it.
 	SessionFollow bool
@@ -412,7 +417,7 @@ func Resolve(e Env) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, RunTitles: true, HostUsageEvery: DefaultUsageEvery, SessionNoCompact: true, Rollover: "auto", RolloverAt: DefaultRolloverAt, RolloverSummary: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
+	s := Settings{Prefer: "balanced", BenchAutosync: true, AutoDiscover: true, InstructionsWarn: true, SessionFollow: true, RunTitles: true, HostUsageEvery: DefaultUsageEvery, WebListen: DefaultWebListen, WebControl: "manage", SessionNoCompact: true, Rollover: "auto", RolloverAt: DefaultRolloverAt, RolloverSummary: true, TerminalStatus: "auto", SecretsBackend: "auto", FromTOML: f.Exists, Disabled: map[string]bool{}, BenchSources: map[string]bool{}}
 	s.Warnings = append(s.Warnings, f.Warnings...)
 	c := f.Config
 
@@ -599,6 +604,15 @@ func Resolve(e Env) (Settings, error) {
 	}
 	if d, err := UsageEvery(c.Host.UsageEvery); err == nil {
 		s.HostUsageEvery = d
+	}
+	if c.Web.Enabled != nil {
+		s.WebEnabled = *c.Web.Enabled
+	}
+	if WebListenOK(c.Web.Listen) {
+		s.WebListen = c.Web.Listen
+	}
+	if contains(WebControls, c.Web.Control) {
+		s.WebControl = c.Web.Control
 	}
 	if c.Session.NoCompact != nil {
 		s.SessionNoCompact = *c.Session.NoCompact

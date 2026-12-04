@@ -1,0 +1,604 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/bg"
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/host"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/tui"
+	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
+)
+
+// webDeps are what the web UI's resources read through the TUI's own
+// code (panelSource), with the slow views kept for a little while, so a
+// page that reloads doesn't ask every CLI again.
+type webDeps struct {
+	h *hostDeps
+
+	mu       sync.Mutex
+	status   *tui.StatusView
+	statusAt time.Time
+	harn     *tui.HarnessesView
+	harnAt   time.Time
+}
+
+// webKeep is how long a slow view is served again.
+const webKeep = 30 * time.Second
+
+func (d *webDeps) panel() panelSource {
+	return newPanelSource(d.h.newCore(), "")
+}
+
+func (d *webDeps) statusView(ctx context.Context, fresh bool) (*tui.StatusView, error) {
+	d.mu.Lock()
+	if !fresh && d.status != nil && time.Since(d.statusAt) < webKeep {
+		v := d.status
+		d.mu.Unlock()
+		return v, nil
+	}
+	d.mu.Unlock()
+	v, err := d.panel().Status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.status, d.statusAt = v, time.Now()
+	d.mu.Unlock()
+	return v, nil
+}
+
+func (d *webDeps) harnesses(ctx context.Context, fresh bool) (*tui.HarnessesView, error) {
+	d.mu.Lock()
+	if !fresh && d.harn != nil && time.Since(d.harnAt) < webKeep {
+		v := d.harn
+		d.mu.Unlock()
+		return v, nil
+	}
+	d.mu.Unlock()
+	v, err := d.panel().Harnesses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.harn, d.harnAt = v, time.Now()
+	d.mu.Unlock()
+	return v, nil
+}
+
+// forget drops the kept views after a change.
+func (d *webDeps) forget() {
+	d.mu.Lock()
+	d.status, d.harn = nil, nil
+	d.mu.Unlock()
+}
+
+// webConfigRow is one setting as the web UI's settings show it.
+type webConfigRow struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	Group string `json:"group"`
+	Label string `json:"label"`
+	Desc  string `json:"desc,omitempty"`
+	// Choices are the values it takes (none when it's typed); Input is
+	// what a typed value starts with, Hint what is said beside it.
+	Choices []string `json:"choices,omitempty"`
+	Input   string   `json:"input,omitempty"`
+	Hint    string   `json:"hint,omitempty"`
+	// Editable is whether it can be changed here at all; Locked, when
+	// set, is why the web UI leaves it to the TUI.
+	Editable bool   `json:"editable"`
+	Locked   string `json:"locked,omitempty"`
+	// Removable is the section x takes out (a route rule).
+	Removable string `json:"removable,omitempty"`
+}
+
+// webGroups are the settings the web UI may change: the everyday ones.
+// The rest (keys, secrets, gateways, hooks, packs, permissions, the
+// CLIs' own files) are changed in the TUI, where you are at the computer.
+var webGroups = []string{"Routing", "Route rules", "Conversations", "Context", "Alerts", "Background runs", "Benchmarks"}
+
+// webNever are settings the web UI never changes, whatever their group:
+// they cost money, widen what can reach AFK, or run things.
+var webNever = []string{"route.allow_metered", "assist.allow_metered", "host.service", "host.serve", webOpenKey}
+
+// webLock says why the web UI leaves a row to the TUI ("" when it may
+// change it).
+func webLock(key, group string, e tui.ConfigEdit) string {
+	const tuiOnly = "change it in the TUI (afk, Config tab)"
+	switch {
+	case strings.HasPrefix(key, "web."):
+		return "the web UI's own settings are changed only in the TUI or with afk config"
+	case slices.Contains(webNever, key):
+		return "it can cost money or widen access: " + tuiOnly
+	case !slices.Contains(webGroups, group):
+		return tuiOnly
+	case strings.HasPrefix(key, ruleProject), strings.HasPrefix(key, rulePack):
+		return "it isn't yours to change here"
+	case e.Secret || e.MaskAfterAddress || e.Action != "":
+		return tuiOnly
+	case e.Confirm != "":
+		return "it asks before it turns on: " + tuiOnly
+	}
+	return ""
+}
+
+func (d *webDeps) configRows(ctx context.Context) (map[string]any, map[string]webConfigRow, error) {
+	v, err := d.panel().Config(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	tui.SortConfig(v)
+	rows := []webConfigRow{}
+	byKey := map[string]webConfigRow{}
+	for _, kv := range v.Rows {
+		key, val := kv[0], kv[1]
+		group, label, desc := tui.ConfigInfo(key)
+		row := webConfigRow{Key: key, Value: val, Group: group, Label: strings.TrimSpace(label), Desc: desc}
+		if e, ok := v.Edit[key]; ok {
+			row.Editable = true
+			row.Choices, row.Input, row.Hint = e.Choices, e.Value, e.Hint
+			if lock := webLock(key, group, e); lock != "" {
+				row.Locked = lock
+			} else if strings.HasPrefix(e.Remove, ruleKey) {
+				row.Removable = e.Remove
+			}
+			if e.Secret || e.MaskAfterAddress {
+				row.Input = ""
+			}
+		}
+		rows = append(rows, row)
+		byKey[key] = row
+	}
+	return map[string]any{"schema": "afk-config/1", "path": v.Path, "groups": tui.ConfigGroups(), "rows": rows, "warnings": emptyIfNil(v.Warnings)}, byKey, nil
+}
+
+func emptyIfNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// webRoutes adds what the web UI reads and does beyond the host's own
+// resources. Each calls the code the TUI and the commands call.
+func webRoutes(api *host.API, h *hostDeps) {
+	d := &webDeps{h: h}
+	fresh := func(r *host.Request) bool { return r.URL.Query().Get("fresh") == "1" }
+
+	api.Get("/v1/afk/status", func(ctx context.Context, r *host.Request) (any, error) {
+		v, err := d.statusView(ctx, fresh(r))
+		if err != nil {
+			return nil, err
+		}
+		// pools names each CLI's plan pool, the name usage readings carry.
+		return map[string]any{"schema": "afk-status-view/1", "machine": h.machine, "view": v, "pools": planPool}, nil
+	})
+	// The month's report, as afk report --json gives it, with the usage
+	// readings it was built from so the page can draw each day.
+	api.Get("/v1/afk/report", func(_ context.Context, r *host.Request) (any, error) {
+		now := time.Now()
+		from, to, err := monthBounds(r.URL.Query().Get("month"), now, time.Local)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%s", err.Error())
+		}
+		readings, err := usagehist.Load(h.newCore().UsageHistoryPath(), from.Add(-8*24*time.Hour), to)
+		if err != nil {
+			return nil, err
+		}
+		if readings == nil {
+			readings = []usagehist.Reading{}
+		}
+		rep := buildReport(runrec.LoadAll(runrec.DirFor(h.home, os.Getenv), from), readings, from, to, now)
+		return map[string]any{"schema": "afk-web-report/1", "machine": h.machine, "report": rep, "readings": readings, "now": runrec.Stamp(now)}, nil
+	})
+	api.Get("/v1/afk/harnesses", func(ctx context.Context, r *host.Request) (any, error) {
+		v, err := d.harnesses(ctx, fresh(r))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"schema": "afk-harnesses-view/1", "machine": h.machine, "view": v}, nil
+	})
+	api.Get("/v1/afk/keys", func(ctx context.Context, _ *host.Request) (any, error) {
+		v, err := d.panel().API(ctx)
+		if err != nil {
+			return nil, err
+		}
+		v.PlanWarning = ""
+		return map[string]any{"schema": "afk-keys-view/1", "machine": h.machine, "view": v}, nil
+	})
+	// Revoking only takes access away, so the web UI may do it. Making or
+	// rotating a key shows its secret once: that stays in the TUI.
+	api.Do(http.MethodPost, "/v1/afk/keys/{name}/revoke", "key.revoke", host.Manage, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
+		res, err := d.panel().APIDo(ctx, "revoke", r.PathValue("name"))
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": "keys"})
+		return map[string]string{"said": res.Text}, nil
+	})
+	api.Get("/v1/afk/config", func(ctx context.Context, _ *host.Request) (any, error) {
+		out, _, err := d.configRows(ctx)
+		return out, err
+	})
+	api.Do(http.MethodPost, "/v1/afk/config/{key...}", "config.set", host.Manage, func(r *host.Request) string { return r.PathValue("key") }, func(ctx context.Context, r *host.Request) (any, error) {
+		key := r.PathValue("key")
+		var in struct {
+			Value string `json:"value"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		_, byKey, err := d.configRows(ctx)
+		if err != nil {
+			return nil, err
+		}
+		row, ok := byKey[key]
+		if !ok || !row.Editable {
+			return nil, host.Errorf(http.StatusNotFound, "%s is not a setting that can be changed", key)
+		}
+		if row.Locked != "" {
+			return nil, host.Errorf(http.StatusForbidden, "%s: %s", key, row.Locked)
+		}
+		if row.Choices != nil && !slices.Contains(row.Choices, in.Value) {
+			return nil, host.Errorf(http.StatusBadRequest, "%s is one of %s", key, strings.Join(row.Choices, ", "))
+		}
+		msg, err := d.panel().ConfigSet(ctx, key, in.Value)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		d.forget()
+		api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": key})
+		return map[string]string{"key": key, "said": msg}, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/rules", "rule.add", host.Manage, func(*host.Request) string { return "" }, func(ctx context.Context, r *host.Request) (any, error) {
+		var in struct {
+			Name string `json:"name"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		msg, err := d.panel().ConfigSet(ctx, ruleNew, in.Name)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": ruleKey + strings.TrimSpace(in.Name)})
+		return map[string]string{"said": msg}, nil
+	})
+	api.Do(http.MethodDelete, "/v1/afk/rules/{name}", "rule.remove", host.Manage, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
+		name := r.PathValue("name")
+		msg, err := d.panel().ConfigRemove(ctx, ruleKey+name)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": ruleKey + name})
+		return map[string]string{"said": msg}, nil
+	})
+	api.Get("/v1/afk/rules", func(ctx context.Context, _ *host.Request) (any, error) {
+		st, err := h.newCore().LoadSettings("")
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"schema": "afk-rules/1", "rules": emptyIfNil(st.Rules), "tasks": config.RuleTasks, "classes": config.RuleClasses}, nil
+	})
+	// Test a task: what the rules do to it and the route left. Nothing
+	// is sent to a CLI.
+	api.Do(http.MethodPost, "/v1/afk/rules/test", "rules.test", host.Look, func(*host.Request) string { return "" }, func(ctx context.Context, r *host.Request) (any, error) {
+		var in struct {
+			Prompt string `json:"prompt"`
+			Task   string `json:"task"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(in.Prompt) == "" && in.Task == "" {
+			return nil, host.Errorf(http.StatusBadRequest, "needs a task to test")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		ex, err := h.newCore().Explain(ctx, engine.RouteFlags{Task: in.Task}, in.Prompt)
+		if err != nil {
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		}
+		return map[string]any{"task": ex.Task, "task_guessed": ex.TaskGuessed, "rules": ex.Rules, "choice": ex.Choice, "by_harness": ex.ByHarness, "mcp_note": ex.MCPNote}, nil
+	})
+	// The CLIs' skills and MCP servers, as the TUI's tabs show them. What
+	// an entry runs or where it points stays out: the web UI shows names
+	// and states, and leaves commands and addresses to the TUI.
+	api.Get("/v1/afk/skills", func(ctx context.Context, _ *host.Request) (any, error) {
+		v, err := d.panel().Skills(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"schema": "afk-skills-view/1", "view": v}, nil
+	})
+	api.Get("/v1/afk/mcp", func(ctx context.Context, _ *host.Request) (any, error) {
+		v, err := d.panel().MCP(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range v.Rows {
+			v.Rows[i].Where, v.Rows[i].Token, v.Rows[i].Env, v.Rows[i].Files = "", "", nil, nil
+		}
+		for i := range v.Found {
+			v.Found[i].Where = ""
+		}
+		return map[string]any{"schema": "afk-mcp-view/1", "view": v}, nil
+	})
+	// Syncing writes what AFK already keeps into each CLI's own files;
+	// keeping a CLI's edit or restoring AFK's copy settles a drift, and
+	// switching an entry off for one CLI stops it. Switching one on runs
+	// its code again, so that stays in the TUI.
+	for _, kind := range []string{"skills", "mcp"} {
+		do := func(ctx context.Context, op string, args ...string) (string, error) {
+			if kind == "skills" {
+				return d.panel().SkillsDo(ctx, op, args...)
+			}
+			return d.panel().MCPDo(ctx, op, args...)
+		}
+		api.Do(http.MethodPost, "/v1/afk/"+kind+"/{op}", kind+".do", host.Manage, func(r *host.Request) string { return r.PathValue("op") }, func(ctx context.Context, r *host.Request) (any, error) {
+			op := r.PathValue("op")
+			var in struct {
+				Name string `json:"name"`
+				CLI  string `json:"cli"`
+			}
+			if err := r.Decode(&in); err != nil {
+				return nil, err
+			}
+			var msg string
+			var err error
+			switch op {
+			case "sync":
+				msg, err = do(ctx, "sync")
+			case "keep", "restore", "disable":
+				if in.Name == "" || in.CLI == "" {
+					return nil, host.Errorf(http.StatusBadRequest, "%s needs a name and a CLI", op)
+				}
+				msg, err = do(ctx, op, in.Name, in.CLI)
+				if err == nil && op == "disable" {
+					// The TUI waits for s; here the change is written at once.
+					if _, err = do(ctx, "sync"); err == nil {
+						msg = fmt.Sprintf("%s is off for %s now.", in.Name, in.CLI)
+					}
+				}
+			default:
+				return nil, host.Errorf(http.StatusNotFound, "%s %s is done in the TUI (afk, %s tab)", kind, op, map[string]string{"skills": "Skills", "mcp": "MCP"}[kind])
+			}
+			if err != nil {
+				return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+			}
+			api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": kind})
+			return map[string]string{"said": msg}, nil
+		})
+	}
+	api.Do(http.MethodPost, "/v1/afk/plans/clear-marks", "plans.clear_marks", host.Manage, func(*host.Request) string { return "" }, func(ctx context.Context, _ *host.Request) (any, error) {
+		msg, err := d.panel().ClearMarks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d.forget()
+		api.Bus.Publish(host.PlansChanged, "", nil)
+		return map[string]string{"said": msg}, nil
+	})
+
+	// A run's changes: the diff, and bringing them in or throwing them
+	// away, as afk runs diff, apply and discard do.
+	tree := func(id string) (worktree.Tree, error) {
+		if st, busy := bgBusy(id); busy {
+			return worktree.Tree{}, host.Errorf(http.StatusConflict, "%s is still %s in the background; stop it first", id, st)
+		}
+		t, err := worktree.Load(worktreeRoot(), id)
+		if errors.Is(err, worktree.ErrNoWorktree) {
+			return t, host.Errorf(http.StatusNotFound, "%s has no changes waiting: they were applied or discarded, or it changed nothing", id)
+		}
+		if err != nil {
+			return t, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		if t.Running {
+			return t, host.Errorf(http.StatusConflict, "%s is still running", id)
+		}
+		if t.Where == "race" {
+			return t, host.Errorf(http.StatusConflict, "%s is a side of a race: pick a side instead", id)
+		}
+		return t, nil
+	}
+	api.Get("/v1/afk/runs/{id}/diff", func(ctx context.Context, r *host.Request) (any, error) {
+		id := r.PathValue("id")
+		t, err := worktree.Load(worktreeRoot(), id)
+		if errors.Is(err, worktree.ErrNoWorktree) {
+			return map[string]any{"run": id, "waiting": false, "patch": ""}, nil
+		}
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		var b bytes.Buffer
+		if err := worktree.Patch(ctx, t, &b); err != nil {
+			return nil, err
+		}
+		const max = 2 << 20
+		cut := b.Len() > max
+		patch := b.String()
+		if cut {
+			patch = patch[:max]
+		}
+		return map[string]any{"run": id, "waiting": !t.Running, "repo": t.Repo, "branch": t.Branch, "where": t.Where, "patch": patch, "cut": cut}, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/runs/{id}/apply", "run.apply", host.Manage, nil, func(ctx context.Context, r *host.Request) (any, error) {
+		id := r.PathValue("id")
+		var in struct {
+			Keep bool `json:"keep"`
+		}
+		if r.ContentLength != 0 {
+			if err := r.Decode(&in); err != nil {
+				return nil, err
+			}
+		}
+		t, err := tree(id)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		files, err := worktree.Apply(ctx, t)
+		if err != nil {
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		}
+		out := map[string]any{"run": id, "applied": emptyIfNil(files), "repo": t.Repo}
+		if !in.Keep {
+			if err := worktree.Discard(ctx, worktreeRoot(), t); err != nil {
+				out["warning"] = "applied, but the worktree couldn't be removed: " + err.Error()
+			}
+		}
+		api.Bus.Publish(host.RunsChanged, id, nil)
+		return out, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/runs/{id}/discard", "run.discard", host.Manage, nil, func(ctx context.Context, r *host.Request) (any, error) {
+		id := r.PathValue("id")
+		t, err := tree(id)
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if err := worktree.Discard(ctx, worktreeRoot(), t); err != nil {
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		}
+		api.Bus.Publish(host.RunsChanged, id, nil)
+		return map[string]any{"run": id, "discarded": true}, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/runs/{id}/rate", "run.rate", host.Manage, nil, func(_ context.Context, r *host.Request) (any, error) {
+		id := r.PathValue("id")
+		var in struct {
+			Outcome string `json:"outcome"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		switch in.Outcome {
+		case "", runrec.Solved, runrec.Partly, runrec.WrongPick:
+		default:
+			return nil, host.Errorf(http.StatusBadRequest, "outcome is solved, partly, wrong-pick or empty")
+		}
+		dir := runrec.DirFor(h.home, os.Getenv)
+		rec, err := runrec.Get(dir, id)
+		if err != nil {
+			return nil, host.Errorf(http.StatusNotFound, "no run record %s", id)
+		}
+		rec.Outcome = nil
+		if in.Outcome != "" {
+			o := in.Outcome
+			rec.Outcome = &o
+		}
+		if _, err := runrec.Write(dir, rec); err != nil {
+			return nil, err
+		}
+		api.Bus.Publish(host.RunsChanged, id, nil)
+		return map[string]string{"run": id, "outcome": in.Outcome}, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/races/{id}/keep", "race.keep", host.Manage, nil, func(ctx context.Context, r *host.Request) (any, error) {
+		id := r.PathValue("id")
+		var in struct {
+			Side string `json:"side"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		if in.Side != "a" && in.Side != "b" && in.Side != "none" {
+			return nil, host.Errorf(http.StatusBadRequest, "side is a, b or none")
+		}
+		runs := runrec.DirFor(h.home, os.Getenv)
+		sides, err := raceSides(runs, id)
+		if err != nil {
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		applied, warn, err := keep(ctx, worktreeRoot(), runs, sides, in.Side)
+		if err != nil {
+			return nil, host.Errorf(http.StatusConflict, "side %s not kept: %v", in.Side, err)
+		}
+		api.Bus.Publish(host.RunsChanged, id, nil)
+		return map[string]any{"race": id, "kept": in.Side, "applied": emptyIfNil(applied), "warnings": emptyIfNil(warn)}, nil
+	})
+
+	// Start a background run, as afk bg does, in a checkout the runs
+	// have used. Only with web.control manage+start-runs, and never in a
+	// mode beyond edits.
+	api.Get("/v1/afk/repos", func(context.Context, *host.Request) (any, error) {
+		return map[string]any{"repos": recentRepos(h.home, 12)}, nil
+	})
+	api.Do(http.MethodPost, "/v1/afk/runs", "run.start", host.StartRuns, func(*host.Request) string { return "" }, func(_ context.Context, r *host.Request) (any, error) {
+		var in struct {
+			Prompt string `json:"prompt"`
+			Repo   string `json:"repo"`
+			Mode   string `json:"mode"`
+		}
+		if err := r.Decode(&in); err != nil {
+			return nil, err
+		}
+		in.Prompt = strings.TrimSpace(in.Prompt)
+		if in.Prompt == "" {
+			return nil, host.Errorf(http.StatusBadRequest, "needs a task")
+		}
+		if in.Mode == "" {
+			in.Mode = "edits"
+		}
+		if in.Mode != "read-only" && in.Mode != "edits" {
+			return nil, host.Errorf(http.StatusBadRequest, "a run started from the web UI is read-only or edits; auto and yolo are started from the terminal")
+		}
+		if !slices.Contains(recentRepos(h.home, 50), in.Repo) {
+			return nil, host.Errorf(http.StatusBadRequest, "%s isn't a checkout your runs have used; start the first run there from the terminal", in.Repo)
+		}
+		j, err := queueBG(in.Repo, bg.Job{Prompt: in.Prompt, Mode: in.Mode, ModeGiven: true})
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+		}
+		api.Bus.Publish(host.RunsChanged, j.ID, nil)
+		return map[string]string{"run": j.ID, "status": string(j.Status)}, nil
+	})
+}
+
+// recentRepos are the checkouts the last month's runs started from,
+// most recent first.
+func recentRepos(home string, n int) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	root := worktreeRoot()
+	trees, _ := worktree.List(root)
+	for i := len(trees) - 1; i >= 0 && len(out) < n; i-- {
+		if r := trees[i].Repo; r != "" && !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	for _, rec := range runrec.Load(runrec.DirFor(home, os.Getenv), time.Now().Add(-30*24*time.Hour)) {
+		if len(out) >= n {
+			break
+		}
+		dir := rec.Dir
+		if dir == "" || !filepath.IsAbs(dir) || seen[dir] || strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, ".git")); err != nil || st == nil {
+			continue
+		}
+		seen[dir] = true
+		out = append(out, dir)
+	}
+	return out
+}

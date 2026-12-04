@@ -976,6 +976,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("limits.plan.reserve", offOr(pl.Reserve, "% kept for you"))
 	v.Edit["limits.plan.reserve"] = tui.ConfigEdit{Value: strconv.Itoa(pl.Reserve), Hint: fmt.Sprintf("percent of each window background runs leave for you, up to %d; 0 or off for none", config.MaxPlanReserve)}
 	s.hostRows(st, add, v.Edit)
+	s.webRows(st, add, v.Edit)
 	add("session.follow", yes[st.SessionFollow])
 	v.Edit["session.follow"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("runs.titles", yes[st.RunTitles])
@@ -1747,6 +1748,9 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	}
 	if key == hostServiceKey {
 		return s.setHostService(value)
+	}
+	if key == webOpenKey {
+		return s.openWeb(ctx)
 	}
 	if msg, ok, err := s.instructionDo(ctx, key, value); ok {
 		return msg, err
