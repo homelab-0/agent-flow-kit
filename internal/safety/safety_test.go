@@ -206,7 +206,7 @@ func TestUnattendedRunsAreBackgroundAndKeyCalls(t *testing.T) {
 	if l.Verdict != Fine || l.What != "4 of 10 runs (2 in the background, 2 through keys), 3 in a day at most (2026-12-02)" {
 		t.Errorf("%+v", l)
 	}
-	want := []string{"3 runs from another tool with AFK inside it (1 over MCP, 2 over ACP)", "key gateway: 2 runs"}
+	want := []string{"3 runs from another tool with AFK inside it (1 over MCP, 2 over ACP), not counted as unattended", "key gateway: 2 runs"}
 	if strings.Join(l.Evidence, "|") != strings.Join(want, "|") {
 		t.Errorf("%v", l.Evidence)
 	}
@@ -251,6 +251,111 @@ func TestUnattendedRunsAreCountedInTheLocalDay(t *testing.T) {
 	}
 }
 
+// A run on a model you named is recorded with no pool or price when it
+// ran on the CLI's own sign-in. It still drew on that CLI's plan.
+func TestARunOnAModelYouNamedCountsOnTheCLIsPlan(t *testing.T) {
+	pinned := func(where, cli string) runrec.Record {
+		r := run(where, "", "12-02 09:00", "12-02 09:05")
+		r.Route = engine.Route{Harness: cli, Model: "m", Pinned: true}
+		return r
+	}
+	served := pinned("serve", "claude")
+	served.Key = "claude-key"
+	keyed := pinned("serve", "claude") // the CLI was on an API key
+	keyed.Route.CostClass, keyed.Route.EntitlementPool = "api-metered", "api-metered"
+	extra := pinned("bg", "claude") // the plan was spent
+	extra.Route.CostClass, extra.Route.EntitlementPool, extra.Route.ExtraUsage = "api-metered", max, true
+	gateway := pinned("bg", "claude")
+	gateway.Route.LaunchClass = "claude-gateway"
+	local := pinned("bg", "claude")
+	local.Route.LaunchClass = "claude-local"
+	notPinned := pinned("bg", "claude") // no pool and not a pin: not known
+	notPinned.Route.Pinned = false
+	r := Build(inputs(served, pinned("acp", "claude"), pinned("assist", "claude"), pinned("bg", "opencode"), keyed, extra, gateway, local, notPinned), DefaultLines)
+	if len(r.Plans) != 1 || r.Plans[0].Runs != 3 {
+		t.Fatalf("%+v", r.Plans)
+	}
+	l := line(t, r, max, "unattended")
+	if l.What != "1 of 3 runs (0 in the background, 1 through keys), 1 in a day at most (2026-12-02)" || strings.Join(l.Evidence, "|") != "1 run from another tool with AFK inside it (0 over MCP, 1 over ACP), not counted as unattended|key claude-key: 1 run" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// Hours are clock hours of the time zone, where the zone's hours don't
+// begin on UTC's too.
+func TestHoursAreClockHoursInAHalfHourZone(t *testing.T) {
+	// 11:10 to 11:20 on the 2nd and 00:10 to 00:12 on the 3rd, at +05:30.
+	in := inputs(run("bg", max, "12-02 05:40", "12-02 05:50"), run("bg", max, "12-02 18:40", "12-02 18:42"))
+	in.Loc = time.FixedZone("ist", 5*3600+1800)
+	l := line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "1 hour of a day's 24 at most (2026-12-02), 1 hour in a row at most" || l.Evidence[0] != "hours of the day with runs: 00, 11" {
+		t.Errorf("%+v", l)
+	}
+	// 10:40 to 11:20 there is two clock hours, in a row.
+	in = inputs(run("bg", max, "12-02 05:10", "12-02 05:50"))
+	in.Loc = time.FixedZone("ist", 5*3600+1800)
+	if l := line(t, Build(in, DefaultLines), max, "hours"); l.What != "2 hours of a day's 24 at most (2026-12-02), 2 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 10-11" {
+		t.Errorf("%+v", l)
+	}
+	// And west of UTC by a half hour.
+	in = inputs(run("bg", max, "12-02 05:10", "12-02 05:50"))
+	in.Loc = time.FixedZone("nst", -(3*3600 + 1800))
+	if l := line(t, Build(in, DefaultLines), max, "hours"); l.What != "2 hours of a day's 24 at most (2026-12-02), 2 hours in a row at most" || l.Evidence[0] != "hours of the day with runs: 01-02" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// The day the clocks go back has 25 hours; a day's clock still has 24.
+func TestADayTheClocksGoBackHasTwentyFourClockHours(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no time zone database here")
+	}
+	// The whole of 2026-11-01 in New York: 04:00 UTC to 05:00 UTC the next day.
+	in := inputs(run("bg", max, "11-01 04:00", "11-02 04:59"))
+	in.Now, in.Loc = time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC), ny
+	l := line(t, Build(in, DefaultLines), max, "hours")
+	if l.What != "24 hours of a day's 24 at most (2026-11-01), 25 hours in a row at most" {
+		t.Errorf("%+v", l)
+	}
+}
+
+// What began before the period is counted from the period's start.
+func TestRunsThatBeganBeforeThePeriod(t *testing.T) {
+	// The period is the last day: from 12-03 12:00.
+	handed := run("here", max, "12-01 09:00", "12-04 10:00")
+	handed.Headless = false
+	in := inputs(handed)
+	in.Days = 1
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "hours"); l.Verdict != NoData || !strings.HasPrefix(l.What, "the runs in this period are sessions you worked in yourself that began before it") || len(l.Evidence) != 0 {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, max, "at-once"); l.What != "1 at most, on 2026-12-03 12:00" {
+		t.Errorf("%+v", l)
+	}
+	// Nor in the hour the period begins in, when it began earlier in that hour.
+	handed = run("here", max, "12-03 12:10", "12-04 10:00")
+	handed.Headless = false
+	in = inputs(handed)
+	in.Now, in.Days = now.Add(30*time.Minute), 1
+	if l := line(t, Build(in, DefaultLines), max, "hours"); l.Verdict != NoData || len(l.Evidence) != 0 {
+		t.Errorf("%+v", l)
+	}
+	in = inputs(run("bg", max, "12-01 09:00", "12-03 13:10"), run("bg", max, "12-03 13:00", "12-03 13:30"))
+	in.Days = 1
+	r = Build(in, DefaultLines)
+	if l := line(t, r, max, "at-once"); l.What != "2 at most, on 2026-12-03 13:00" {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, max, "unattended"); l.What != "2 of 2 runs (2 in the background, 0 through keys), 2 in a day at most (2026-12-03)" {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, max, "hours"); l.What != "2 hours of a day's 24 at most (2026-12-03), 2 hours in a row at most" {
+		t.Errorf("%+v", l)
+	}
+}
+
 func TestOnlyPlanRunsInTheWindowCount(t *testing.T) {
 	metered := run("bg", max, "12-02 09:00", "12-02 09:05")
 	metered.Route.CostClass = "metered"
@@ -269,7 +374,7 @@ func TestOnlyPlanRunsInTheWindowCount(t *testing.T) {
 	if l := line(t, r, max, "hours"); !strings.HasPrefix(l.What, "1 hour of a day's 24 at most (2026-11-04)") {
 		t.Errorf("%+v", l)
 	}
-	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "1 run records have no start time") {
+	if len(r.Problems) != 1 || r.Problems[0] != "1 run record with no start time AFK can read, not counted" {
 		t.Errorf("%v", r.Problems)
 	}
 	if r.From != "2026-11-04T12:00:00Z" || r.To != "2026-12-04T12:00:00Z" || r.Days != 30 || r.Schema != Schema {
@@ -383,16 +488,16 @@ func TestKeysThatCantBeReadAreNotCalledFine(t *testing.T) {
 	if l := line(t, r, max, "keys"); l.Verdict != NoData {
 		t.Errorf("%+v", l)
 	}
-	if l := line(t, r, max, "address"); l.Verdict != NoData || !strings.Contains(l.What, "other machines can reach") {
+	if l := line(t, r, max, "address"); l.Verdict != NoData || l.What != "afk serve is set to listen on 0.0.0.0:8484, which other machines can reach, and AFK can't tell which keys can run this plan" {
 		t.Errorf("%+v", l)
 	}
-	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "permission denied") {
+	if len(r.Problems) != 1 || r.Problems[0] != "API keys: keys.json: permission denied" {
 		t.Errorf("%v", r.Problems)
 	}
 	// With plan runs off no key can run a plan, readable or not.
 	in.PlanRuns = false
 	r = Build(in, DefaultLines)
-	if k, a := line(t, r, max, "keys"), line(t, r, max, "address"); k.Verdict != Fine || a.Verdict != Fine {
+	if k, a := line(t, r, max, "keys"), line(t, r, max, "address"); k.Verdict != Fine || a.Verdict != Fine || k.What != "serve.plan_runs is off, so no AFK key can run this plan" {
 		t.Errorf("%+v %+v", k, a)
 	}
 }
@@ -402,12 +507,12 @@ func TestTheAddressMattersWhenAKeyCanRunThePlanFromThere(t *testing.T) {
 	in.PlanRuns = true
 	in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, "")}
 	l := line(t, Build(in, DefaultLines), max, "address")
-	if l.Verdict != Fine || l.What != "afk serve is set to listen on 127.0.0.1:8484, which only this machine can reach" {
+	if l.Verdict != Fine || l.What != "afk serve is set to listen on 127.0.0.1:8484, a loopback address" {
 		t.Errorf("%+v", l)
 	}
-	in.Listen, in.Running = "0.0.0.0:8484", true
+	in.Listen = "0.0.0.0:8484"
 	l = line(t, Build(in, DefaultLines), max, "address")
-	if l.Verdict != Look || l.What != "afk serve is listening on 0.0.0.0:8484, which other machines can reach, and 1 key can run this plan from there" || len(l.Evidence) != 1 {
+	if l.Verdict != Look || l.What != "afk serve is set to listen on 0.0.0.0:8484, which other machines can reach, and 1 key can run this plan from there" || len(l.Evidence) != 1 {
 		t.Errorf("%+v", l)
 	}
 	in.PlanRuns = false
@@ -417,20 +522,99 @@ func TestTheAddressMattersWhenAKeyCanRunThePlanFromThere(t *testing.T) {
 	}
 }
 
+// A running afk serve's address counts, and so does the setting: it is
+// where the next one listens, and a state file can be out of date.
+func TestARunningServeAndTheSettingBothCount(t *testing.T) {
+	in := inputs()
+	in.PlanRuns = true
+	in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, "")}
+	in.Running = "127.0.0.1:8484"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Fine || l.What != "afk serve's state file says it is listening on 127.0.0.1:8484, a loopback address" {
+		t.Errorf("the same as the setting: %+v", l)
+	}
+	in.Running = "0.0.0.0:9999"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Look || l.What != "afk serve's state file says it is listening on 0.0.0.0:9999, which other machines can reach; serve.listen is set to 127.0.0.1:8484, a loopback address, and 1 key can run this plan from there" {
+		t.Errorf("a wider one running: %+v", l)
+	}
+	in.Running, in.Listen = "127.0.0.1:9999", "0.0.0.0:8484"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Look || l.What != "afk serve's state file says it is listening on 127.0.0.1:9999, a loopback address; serve.listen is set to 0.0.0.0:8484, which other machines can reach, and 1 key can run this plan from there" {
+		t.Errorf("a wider setting: %+v", l)
+	}
+	// An address AFK can't read is not called loopback.
+	in.Running = "0.0.0.0"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != NoData || l.What != `afk serve's state file says it is listening on "0.0.0.0", which AFK can't read as an address` {
+		t.Errorf("%+v", l)
+	}
+}
+
+// Settings AFK couldn't read are not read as the defaults.
+func TestUnreadableSettingsAreNotCalledFine(t *testing.T) {
+	in := inputs()
+	in.SettingsErr = "config.toml: line 3: bad"
+	in.Keys = []apikey.Key{key("gateway", apikey.KindRouter, "")}
+	r := Build(in, DefaultLines)
+	if l := line(t, r, max, "keys"); l.Verdict != NoData || l.What != "AFK couldn't read its settings, so it can't tell whether a key can run this plan" {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, max, "address"); l.Verdict != NoData || l.What != "AFK couldn't read its settings, so it can't tell where afk serve listens" {
+		t.Errorf("%+v", l)
+	}
+	if len(r.Problems) != 1 || r.Problems[0] != "settings: config.toml: line 3: bad" {
+		t.Errorf("%v", r.Problems)
+	}
+	// What a running one says is still known; which keys reach isn't.
+	in.Running = "0.0.0.0:8484"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != NoData || l.What != "afk serve's state file says it is listening on 0.0.0.0:8484, which other machines can reach, and AFK can't tell which keys can run this plan" {
+		t.Errorf("%+v", l)
+	}
+	in.Running = "127.0.0.1:8484"
+	if l := line(t, Build(in, DefaultLines), max, "address"); l.Verdict != Fine {
+		t.Errorf("%+v", l)
+	}
+}
+
+func TestKeysOfAPlanWithNoCLIHere(t *testing.T) {
+	in := inputs(run("bg", "xai-grok", "12-02 09:00", "12-02 09:05"), run("bg", "team-pool", "12-02 09:00", "12-02 09:05"))
+	in.Plans = append(in.Plans, Plan{Pool: "xai-grok", CLI: "grok", Display: "Grok CLI"})
+	in.PlanRuns = true
+	folder := key("grok-work", apikey.KindHarness, "grok")
+	folder.Dir = "/work"
+	in.Keys = []apikey.Key{folder, key("gateway", apikey.KindRouter, "")}
+	r := Build(in, DefaultLines)
+	if l := line(t, r, "xai-grok", "keys"); l.Verdict != Fine || l.What != "its CLI isn't installed here, or is turned off in AFK, so no key can run this plan (2 active keys)" {
+		t.Errorf("%+v", l)
+	}
+	if l := line(t, r, "team-pool", "keys"); l.Verdict != NoData || l.What != "AFK doesn't know which CLI this plan belongs to, so it can't tell which keys reach it" {
+		t.Errorf("%+v", l)
+	}
+	in.Listen = "0.0.0.0:8484"
+	r = Build(in, DefaultLines)
+	if a, b := line(t, r, "xai-grok", "address"), line(t, r, "team-pool", "address"); a.Verdict != Fine || b.Verdict != NoData {
+		t.Errorf("%+v %+v", a, b)
+	}
+}
+
 func TestWhichAddressesReachBeyondThisMachine(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"127.0.0.1:8484":   false,
-		"127.0.0.9:8484":   false,
-		"localhost:8484":   false,
-		"[::1]:8484":       false,
-		"0.0.0.0:8484":     true,
-		":8484":            true,
-		"[::]:8484":        true,
-		"192.168.1.5:8484": true,
-		"not an address":   false,
+	for addr, want := range map[string][2]bool{
+		"127.0.0.1:8484":        {false, true},
+		"127.0.0.9:8484":        {false, true},
+		"localhost:8484":        {false, true},
+		"[::1]:8484":            {false, true},
+		"[::ffff:127.0.0.1]:80": {false, true},
+		"0.0.0.0:8484":          {true, true},
+		":8484":                 {true, true},
+		"[::]:8484":             {true, true},
+		"192.168.1.5:8484":      {true, true},
+		// Not an address AFK can read: neither loopback nor beyond.
+		"0.0.0.0":        {false, false},
+		"192.168.1.5":    {false, false},
+		"not an address": {false, false},
+		"somehost:8484":  {false, false},
+		"127.0.0.1:":     {false, false},
+		"":               {false, false},
 	} {
-		if got := Beyond(addr); got != want {
-			t.Errorf("%s: %v", addr, got)
+		if beyond, ok := Beyond(addr); beyond != want[0] || ok != want[1] {
+			t.Errorf("%q: %v %v", addr, beyond, ok)
 		}
 	}
 }

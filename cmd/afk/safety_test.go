@@ -41,7 +41,7 @@ func testSafety(t *testing.T, since *time.Time) safetyDeps {
 				rec("bg", "2026-12-02T09:02:00Z", "2026-12-02T09:30:00Z"),
 			},
 			Keys: []apikey.Key{open}, PlanRuns: true, Listen: "0.0.0.0:8484",
-		}, []string{"settings: boom"}
+		}, []string{"run records: boom"}
 	}}
 }
 
@@ -69,10 +69,10 @@ func TestSafetyReport(t *testing.T) {
 		"runs                nothing to go on  AFK recorded no runs on this plan in the last 30 days",
 		"more than 4 sessions at once",
 		"more\nthan 16 hours of one day or in a row, more than 200 unattended runs in a day",
-		"\"fine\" means under AFK's lines and nothing more",
+		"\"fine\" means under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.",
 		"What this can't see:",
 		"one-shot runs (afk -p)",
-		"! settings: boom",
+		"! run records: boom",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
@@ -102,7 +102,7 @@ func TestSafetyJSONAndDays(t *testing.T) {
 	if r.Schema != "afk-safety/1" || r.Days != 7 || r.From != "2026-11-27T12:00:00Z" || len(r.Plans) != 2 || r.Thresholds != safety.DefaultLines || len(r.Unseen) == 0 {
 		t.Errorf("%+v", r)
 	}
-	if len(r.Problems) != 1 || r.Problems[0] != "settings: boom" {
+	if len(r.Problems) != 1 || r.Problems[0] != "run records: boom" {
 		t.Errorf("%v", r.Problems)
 	}
 	for _, want := range []string{`"verdict":"worth a look"`, `"id":"at-once"`, `"policy":"https://example.com/claude"`, `"policy_checked":"2026-12-04"`, `"evidence":[]`, `"thresholds":{"at_once":4,"hours":16,"unattended_day":200}`} {
@@ -153,7 +153,7 @@ func TestSafetyUsageErrorsAndHelp(t *testing.T) {
 	}
 	for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}, {"--json", "-h"}} {
 		var out, errb strings.Builder
-		if code := runSafety(d, args, &out, &errb); code != 0 || !strings.Contains(out.String(), "Usage: afk safety") || !strings.Contains(out.String(), "never \"safe\"") {
+		if code := runSafety(d, args, &out, &errb); code != 0 || !strings.Contains(out.String(), "Usage: afk safety") || !strings.Contains(out.String(), "never \"safe\"") || !strings.Contains(out.String(), "\"nothing to\ngo on\"") {
 			t.Errorf("%v: %d %s", args, code, out.String())
 		}
 	}
@@ -191,21 +191,25 @@ func TestEveryPlanHasAPolicyLink(t *testing.T) {
 	}
 	for _, pool := range pools {
 		m, ok := harness.ManifestFor(router.PlanCLI(pool))
-		if !ok || m.PolicyURL == "" || m.PolicyChecked == "" || m.Vendor == "" {
+		if !ok || m.PolicyURL == "" || m.Vendor == "" {
 			t.Errorf("%s: %+v", pool, m.PolicyURL)
 		}
 	}
 }
 
-// gatherSafety reads this machine: the plans' CLIs, the settings, the
-// keys, a running afk serve's address and the run records.
-func TestGatherSafetyReadsThisMachine(t *testing.T) {
+// safetyMachine is a temp home with claude and grok installed as
+// stand-ins, config as its config.toml, a router key and two background
+// runs on the Claude plan.
+func safetyMachine(t *testing.T, conf string) (config.Paths, time.Time) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in CLIs are shell scripts")
 	}
 	home, bin := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", bin)
+	// Only this folder is looked in, whatever CLIs the machine has.
+	t.Setenv("AFK_HARNESS_BIN_DIR", bin)
 	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "AFK_STATE_DIR", "AFK_CONFIG", "AFK_KEYS_FILE"} {
 		t.Setenv(v, "")
 	}
@@ -219,7 +223,7 @@ func TestGatherSafetyReadsThisMachine(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfg, []byte("[serve]\nplan_runs = true\nlisten = \"0.0.0.0:8484\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	paths := config.PathsFor(home, os.Getenv)
@@ -232,7 +236,7 @@ func TestGatherSafetyReadsThisMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	put := func(age time.Duration) {
+	for _, age := range []time.Duration{time.Hour, 2 * time.Hour} {
 		id, err := runrec.Reserve(dir)
 		if err != nil {
 			t.Fatal(err)
@@ -244,14 +248,18 @@ func TestGatherSafetyReadsThisMachine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put(time.Hour)
-	put(2 * time.Hour)
+	return paths, now
+}
 
+// gatherSafety reads this machine: the plans' CLIs, the settings, the
+// keys, a running afk serve's address and the run records.
+func TestGatherSafetyReadsThisMachine(t *testing.T) {
+	paths, now := safetyMachine(t, "[serve]\nplan_runs = true\nlisten = \"0.0.0.0:8484\"\n")
 	in, problems := gatherSafety(now.AddDate(0, 0, -30))
 	if len(problems) != 0 {
 		t.Errorf("problems: %v", problems)
 	}
-	if !in.PlanRuns || in.Listen != "0.0.0.0:8484" || in.Running || in.KeysErr != "" || len(in.Keys) != 1 || in.Keys[0].Name != "gateway" || len(in.Runs) != 2 {
+	if !in.PlanRuns || in.Listen != "0.0.0.0:8484" || in.Running != "" || in.SettingsErr != "" || in.KeysErr != "" || len(in.Keys) != 1 || in.Keys[0].Name != "gateway" || len(in.Runs) != 2 {
 		t.Errorf("%+v", in)
 	}
 	got := map[string]safety.Plan{}
@@ -269,13 +277,13 @@ func TestGatherSafetyReadsThisMachine(t *testing.T) {
 		t.Errorf("%+v", got["grok"])
 	}
 
-	// A running afk serve's own address is the one that counts.
+	// A running afk serve's own address is reported beside the setting.
 	b, _ := json.Marshal(serveState{PID: os.Getpid(), Listen: "127.0.0.1:9999", Started: runrec.Stamp(now)})
 	if err := os.WriteFile(serveStatePath(paths), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if in, _ = gatherSafety(now.AddDate(0, 0, -30)); in.Listen != "127.0.0.1:9999" || !in.Running {
-		t.Errorf("%s %v", in.Listen, in.Running)
+	if in, _ = gatherSafety(now.AddDate(0, 0, -30)); in.Listen != "0.0.0.0:8484" || in.Running != "127.0.0.1:9999" {
+		t.Errorf("%s %s", in.Listen, in.Running)
 	}
 
 	// The whole command on the same machine.
@@ -283,12 +291,68 @@ func TestGatherSafetyReadsThisMachine(t *testing.T) {
 	if code := safetyCmd(nil, &out, &errb); code != 0 {
 		t.Fatalf("%d %s", code, errb.String())
 	}
-	for _, want := range []string{"Claude Code (anthropic-max), 2 runs", "unattended runs     fine              2 of 2 runs", "1 key can run this plan, each with every limit set", "afk serve is listening on 127.0.0.1:9999", "Grok CLI (xai-grok), no runs", "serve.plan_runs is on, and no active key reaches this plan (1 active key)"} {
+	for _, want := range []string{"Claude Code (anthropic-max), 2 runs", "unattended runs     fine              2 of 2 runs", "1 key can run this plan, each with every limit set",
+		"network address     worth a look      afk serve's state file says it is listening on 127.0.0.1:9999, a loopback address; serve.listen is set to 0.0.0.0:8484, which other machines can reach, and 1 key can run this plan from there",
+		"Grok CLI (xai-grok), no runs", "policy: https://x.ai/legal/terms-of-service\n", "serve.plan_runs is on, and no active key reaches this plan (1 active key)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
 		}
 	}
 	if strings.Contains(out.String(), "Codex") {
 		t.Errorf("a plan with no CLI and no runs is listed:\n%s", out.String())
+	}
+}
+
+// The report changes nothing: a dead server's state file stays where it
+// is, and is not believed.
+func TestSafetyLeavesADeadServersStateFile(t *testing.T) {
+	paths, now := safetyMachine(t, "")
+	// A pid no process has: far above any pid_max.
+	b, _ := json.Marshal(serveState{PID: 1 << 30, Listen: "0.0.0.0:9999", Started: runrec.Stamp(now)})
+	if err := os.WriteFile(serveStatePath(paths), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := gatherSafety(now.AddDate(0, 0, -30))
+	if in.Running != "" || in.Listen != "127.0.0.1:8484" || in.PlanRuns {
+		t.Errorf("%+v", in)
+	}
+	if _, err := os.Stat(serveStatePath(paths)); err != nil {
+		t.Errorf("the state file was removed: %v", err)
+	}
+}
+
+// Settings AFK can't read are not reported as the defaults, and a CLI
+// turned off in AFK is not listed as one AFK runs.
+func TestSafetySaysWhenSettingsCantBeRead(t *testing.T) {
+	_, now := safetyMachine(t, "[serve]\nplan_runs = true\nlisten = \"0.0.0.0:8484\"\n[route\n")
+	in, _ := gatherSafety(now.AddDate(0, 0, -30))
+	if in.SettingsErr == "" {
+		t.Fatalf("%+v", in)
+	}
+	var out, errb strings.Builder
+	if code := safetyCmd(nil, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	for _, want := range []string{
+		"keys                nothing to go on  AFK couldn't read its settings, so it can't tell whether a key can run this plan",
+		"network address     nothing to go on  AFK couldn't read its settings, so it can't tell where afk serve listens",
+		"! settings: ",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "serve.plan_runs is off") || strings.Contains(out.String(), "127.0.0.1:8484") {
+		t.Errorf("the defaults are shown as the settings:\n%s", out.String())
+	}
+}
+
+func TestSafetyLeavesOutACLITurnedOffInAFK(t *testing.T) {
+	_, now := safetyMachine(t, "[harness.grok]\nenabled = false\n")
+	in, _ := gatherSafety(now.AddDate(0, 0, -30))
+	for _, p := range in.Plans {
+		if p.Installed != (p.CLI == "claude") {
+			t.Errorf("%+v", p)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -20,9 +21,10 @@ import (
 
 const safetyHelp = `Usage: afk safety [--days <n>] [--json]
 
-Shows, for each subscription plan, the patterns of use vendors are known
-to look at, from AFK's own run records, its API keys and where afk serve
-listens:
+Shows, for each subscription plan, how it was used through AFK and what
+can reach it besides you, from AFK's own run records, its API keys and
+where afk serve listens. The first three are patterns of use vendors
+are known to look at; the last two are what AFK itself exposes:
 
   sessions at once     the most runs on the plan at the same moment
   hours with traffic   the most hours of one day with runs, and the most
@@ -32,14 +34,15 @@ listens:
   network address      whether afk serve can be reached from other
                        machines while a key can run the plan
 
-Each line reads "fine" or "worth a look", never "safe". No vendor
-publishes the thresholds it acts on, so the lines between the two are
-AFK's own, and the report prints them. Each plan links its vendor's own
-policy page: that page, not AFK, says what the plan may be used for.
+Each line reads "fine" or "worth a look", never "safe", or "nothing to
+go on" where AFK can't tell. No vendor publishes the thresholds it acts
+on, so the lines between "fine" and "worth a look" are AFK's own, and
+the report prints them. Each plan links its vendor's own policy page:
+that page, not AFK, says what the plan may be used for.
 
 AFK counts only the runs it recorded. One-shot runs (afk -p) and anything
 you start in a CLI outside AFK aren't in it. Nothing runs, nothing is
-sent anywhere and nothing changes.
+sent anywhere, and none of your settings, keys or run records change.
 
   --days <n>  look at the last n days of runs (default 30)
   --json      the report as afk-safety/1
@@ -136,7 +139,7 @@ func renderSafety(r safety.Report) string {
 		}
 	}
 	t := r.Thresholds
-	fmt.Fprintf(&b, "\n\"worth a look\" is over one of AFK's own lines: more than %d sessions at once, traffic in more\nthan %d hours of one day or in a row, more than %d unattended runs in a day, a key with a limit\nturned off, or a key that other machines can reach. No vendor publishes the thresholds it acts\non, so \"fine\" means under AFK's lines and nothing more.\n", t.AtOnce, t.Hours, t.UnattendedDay)
+	fmt.Fprintf(&b, "\n\"worth a look\" is over one of AFK's own lines: more than %d sessions at once, traffic in more\nthan %d hours of one day or in a row, more than %d unattended runs in a day, a key with a limit\nturned off, or a key that other machines can reach. No vendor publishes the thresholds it acts\non, so \"fine\" means under AFK's lines and nothing more. \"nothing to go on\" means AFK can't tell.\n", t.AtOnce, t.Hours, t.UnattendedDay)
 	if len(r.Unseen) > 0 {
 		b.WriteString("\nWhat this can't see:\n")
 	}
@@ -158,18 +161,16 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 	c := core.New()
 	st, err := c.LoadSettings("")
 	if err != nil {
-		problems = append(problems, "settings: "+err.Error())
+		// What the settings would have said is not known: the lines
+		// that rest on them say so, rather than read as the defaults.
+		in.SettingsErr = err.Error()
 	}
 	in.PlanRuns, in.Listen = st.ServePlanRuns, st.ServeListen
 	if in.Listen == "" {
 		in.Listen = config.DefaultServeListen
 	}
 	paths := config.PathsFor(c.Home, os.Getenv)
-	if ss, ok := readServeState(paths); ok && ss.Listen != "" {
-		// One is running: where it listens is what counts (afk serve
-		// --listen can differ from the setting).
-		in.Listen, in.Running = ss.Listen, true
-	}
+	in.Running = runningServe(paths)
 	store := &apikey.Store{Path: apikey.PathFor(paths.State, os.Getenv)}
 	if in.Keys, err = store.List(); err != nil {
 		in.KeysErr = err.Error()
@@ -180,7 +181,7 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 	}
 	for _, pool := range router.PlanPools() {
 		p := safety.Plan{Pool: pool, CLI: router.PlanCLI(pool)}
-		p.Installed = installed[p.CLI]
+		p.Installed = installed[p.CLI] && !st.Disabled[p.CLI]
 		if m, ok := harness.ManifestFor(p.CLI); ok {
 			p.Display, p.Vendor, p.Policy, p.PolicyChecked, p.Answers = m.Display, m.Vendor, m.PolicyURL, m.PolicyChecked, m.CanAnswer(true)
 		}
@@ -194,6 +195,18 @@ func gatherSafety(since time.Time) (safety.Inputs, []string) {
 		problems = append(problems, "run records: "+err.Error())
 	}
 	return in, problems
+}
+
+// runningServe is the address a running afk serve left in its state
+// file, or "" when none is running. Unlike readServeState it leaves a
+// dead server's file where it is: this report changes nothing.
+func runningServe(paths config.Paths) string {
+	var st serveState
+	b, err := os.ReadFile(serveStatePath(paths))
+	if err != nil || json.Unmarshal(b, &st) != nil || st.PID <= 0 || !processAlive(st.PID) {
+		return ""
+	}
+	return st.Listen
 }
 
 // isSafetyCommand says argv is afk safety: the word on its own or with

@@ -28,7 +28,7 @@ auto = ["--permission-mode", "auto"]
 | `efforts`, `effort_flag` | the effort levels it takes, weakest first, and how they're passed (for display) |
 | `self_update` | the argument that makes a self-managed install update itself |
 | `login_note` | shown instead of a login command when signing in has no single command |
-| `policy_url`, `policy_checked` | the vendor's own page on what its plan may be used for (an https address), and the day the link was last checked. [`afk safety`](../guides/safety.md) links it beside the plan |
+| `policy_url`, `policy_checked` | the vendor's own page on what its plan may be used for (an https address in printable ASCII, at most 300 characters), and the day someone last opened it, as `2026-12-04`. [`afk safety`](../guides/safety.md) links it beside the plan. An override that sets `policy_url` brings its own `policy_checked`, or none |
 | `models` | reserved: model hints |
 | `auth.login`, `auth.device_login` | the sign-in command, and one that works without a local browser |
 | `auth.status` | the CLI's sign-in check. On its own, a command that exits 0 when signed in and non-zero when not; only the exit code counts |

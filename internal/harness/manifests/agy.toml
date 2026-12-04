@@ -2,8 +2,7 @@
 name = "agy"
 display = "Antigravity CLI"
 vendor = "Google"
-# Google's terms for Antigravity; section 6 covers use from other tools.
-# afk safety links it.
+# Google's terms for Antigravity. afk safety links it.
 policy_url = "https://antigravity.google/terms/"
 policy_checked = "2026-12-04"
 bins = ["agy"]

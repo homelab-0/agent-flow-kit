@@ -2,11 +2,10 @@
 name = "grok"
 display = "Grok CLI"
 vendor = "xAI"
-# xAI's consumer terms. afk safety links it. The address was checked to
-# be xAI's "Terms of Service - Consumer" page; the page itself refused
-# to be fetched, so nothing in AFK rests on its text.
+# xAI's consumer terms page, which afk safety links. No policy_checked:
+# the page refused to be fetched when this was written, so it was not
+# read. Add the day once someone has opened it.
 policy_url = "https://x.ai/legal/terms-of-service"
-policy_checked = "2026-12-04"
 bins = ["grok"]
 efforts = ["low", "medium", "high", "xhigh"]
 effort_flag = "--effort <level>"

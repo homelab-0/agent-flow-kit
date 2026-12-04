@@ -185,7 +185,7 @@ It is off by default because it changes what your sign-ins are used for. Each ve
 - traffic no single person would produce: around the clock, or many runs at once
 - reselling access, or putting the sign-in behind a public service
 
-Making a harness key prints the same warning. [`afk safety`](safety.md) shows how each plan has been used through AFK: the most runs at once, the hours with traffic, how much came through keys, and which keys can run it.
+Making a harness key prints the same warning. [`afk safety`](safety.md) shows how each plan has been used through AFK: the most runs at once, the hours with traffic, how much came through keys, and which keys can run it. It reads "fine" or "worth a look" against AFK's own lines, never "safe".
 
 ## Embeddings
 
