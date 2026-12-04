@@ -9,7 +9,7 @@
   --fg:#ececee;--fg2:#a4a7af;--fg3:#7f838c;--mint:#5fe3c0;--mint-ink:#5fe3c0;--mint-bg:rgba(95,227,192,.12);
   --good:#45d08e;--good-bg:rgba(69,208,142,.12);--warn:#f0a73a;--warn-bg:rgba(240,167,58,.12);--bad:#f27070;--bad-bg:rgba(242,112,112,.12);
   --kbd:#1a1c21;--add:rgba(69,208,142,.10);--addn:rgba(69,208,142,.55);--del:rgba(242,112,112,.10);--deln:rgba(242,112,112,.55);
-  --kw:#b9a6ff;--str:#f2c37a;--fn:#7cc7ff;--h1:#262930;--h2:#15171a;--win:rgba(95,227,192,.16);--use:#5fe3c0;--future:rgba(255,255,255,.025);--hatch:rgba(255,255,255,.07);
+  --kw:#b9a6ff;--str:#f2c37a;--fn:#7cc7ff;--h1:#262930;--h2:#15171a;--win:rgba(95,227,192,.16);--use:#5fe3c0;--usefill:.22;--future:rgba(255,255,255,.025);--hatch:rgba(255,255,255,.07);
   --lgbg:#17191d;--shadow:rgba(0,0,0,.35);
 }
 :root[data-theme="light"] {
@@ -18,7 +18,7 @@
   --fg:#111214;--fg2:#53565d;--fg3:#696c73;--mint:#17a685;--mint-ink:#0b7a61;--mint-bg:rgba(23,166,133,.10);
   --good:#0f7f45;--good-bg:rgba(15,127,69,.09);--warn:#9a5a00;--warn-bg:rgba(154,90,0,.09);--bad:#c93636;--bad-bg:rgba(201,54,54,.08);
   --kbd:#ffffff;--add:rgba(19,145,79,.08);--addn:rgba(19,145,79,.6);--del:rgba(201,54,54,.07);--deln:rgba(201,54,54,.6);
-  --kw:#6d3fd6;--str:#9a5b00;--fn:#0a63b8;--h1:#dcdcd8;--h2:#f3f3f1;--win:rgba(23,166,133,.13);--use:#17a685;--future:rgba(0,0,0,.022);--hatch:rgba(0,0,0,.07);
+  --kw:#6d3fd6;--str:#9a5b00;--fn:#0a63b8;--h1:#dcdcd8;--h2:#f3f3f1;--win:rgba(23,166,133,.13);--use:#17a685;--usefill:.34;--future:rgba(0,0,0,.022);--hatch:rgba(0,0,0,.07);
   --lgbg:#17191d;--shadow:rgba(0,0,0,.12);
 }
 
@@ -212,11 +212,17 @@ select.input { padding-right: 26px; }
 .lt { position: relative; height: 64px; border-radius: 6px; background: var(--bg2); box-shadow: inset 0 0 0 1px var(--line); }
 .lt svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .lt .ln { fill: none; stroke: var(--use); stroke-width: 1.6; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
-.lt .ar { fill: var(--use); opacity: .13; }
+.lt .ar { fill: var(--use); opacity: var(--usefill); }
 .lt .hit { fill: none; stroke: var(--bad); stroke-width: 3; vector-effect: non-scaling-stroke; }
 .lt .band { position: absolute; left: 0; right: 0; top: 0; height: 9.2%; background: repeating-linear-gradient(90deg, var(--del) 0 6px, transparent 6px 10px); border-bottom: 1px dashed color-mix(in srgb, var(--bad) 45%, transparent); border-radius: 6px 6px 0 0; }
 .lt .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, var(--h1) 0 4px, var(--h2) 4px 8px); box-shadow: inset 0 0 0 1px var(--line2); }
-.lt .rs { position: absolute; bottom: 3px; font-size: 10.5px; color: var(--fg3); white-space: nowrap; padding-left: 4px; }
+.lt .rs { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--fg3); font-size: 10.5px; line-height: 1; color: var(--fg3); white-space: nowrap; padding: 0 0 3px 4px; display: flex; align-items: flex-end; box-sizing: border-box; }
+.lt .rs.next { padding: 0; }
+.lt .rs.end { border-left: 0; border-right: 1px dashed var(--fg3); transform: translateX(-100%); padding: 0 4px 3px 0; }
+.lt .blip { position: absolute; bottom: 0; background: color-mix(in srgb, var(--use) 55%, transparent); border-top: 2px solid var(--use); box-sizing: border-box; }
+.lt .blip.full { border-top-color: var(--bad); }
+.lt .nowv { position: absolute; width: 9px; height: 9px; margin: 0 0 -4.5px -4.5px; border-radius: 50%; background: var(--use); box-shadow: 0 0 0 2px var(--bg2); }
+.lt .nowv.full { background: var(--bad); }
 .lt .day { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 .lt .now { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 1.5px solid var(--fg); }
 .lt .future { position: absolute; top: 0; bottom: 0; right: 0; background: var(--future); border-left: 1px dashed var(--line2); }
