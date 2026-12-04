@@ -264,6 +264,20 @@ func runsEventsCmd(sub string, argv []string, stdout, stderr io.Writer) int {
 // AFK and race sides hold their events file while they write it, which
 // runevents.Writing checks.
 func runLive(id string) bool {
+	return runLiveAt(id, time.Now())
+}
+
+// supervisorTried is when a follow last started a supervisor: at most one
+// every supervisorRetry, so one that dies at start isn't started 4 times a
+// second.
+var (
+	supervisorMu    sync.Mutex
+	supervisorTried time.Time
+)
+
+const supervisorRetry = 15 * time.Second
+
+func runLiveAt(id string, now time.Time) bool {
 	j, err := bg.Load(bgDir(), id)
 	if err != nil {
 		return false
@@ -271,7 +285,12 @@ func runLive(id string) bool {
 	j = bg.Shown(bgDir(), j)
 	if j.Status == bg.Queued {
 		if _, ok := bg.SupervisorPID(bgDir()); !ok {
-			_ = ensureSupervisor()
+			supervisorMu.Lock()
+			if now.Sub(supervisorTried) >= supervisorRetry {
+				supervisorTried = now
+				_ = ensureSupervisor()
+			}
+			supervisorMu.Unlock()
 		}
 	}
 	return !j.Status.Ended()

@@ -11,6 +11,9 @@ import (
 // lockAt is the byte the lock is on (the lock file holds nothing).
 const lockAt = 0
 
+// locksWork is true: a held lock tells a live writer from a dead one.
+const locksWork = true
+
 // tryLock takes an exclusive lock on f without waiting. The system drops
 // it when the process ends, however it ends, so a writer that was killed
 // never looks alive.

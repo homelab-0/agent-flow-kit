@@ -159,6 +159,9 @@ func Writing(dir, id string) bool {
 		return false
 	}
 	defer f.Close()
+	if !locksWork {
+		return true
+	}
 	if tryLock(f) {
 		unlock(f)
 		return false
