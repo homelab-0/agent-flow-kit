@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
 	"github.com/homelab-0/agent-flow-kit/internal/serve"
@@ -159,6 +160,9 @@ func serveCmd(argv []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	// Started from inside a CLI's session, the server would hand that
+	// session's variables to everything it runs.
+	harness.LeaveParentSessions()
 	c := core.New()
 	settings, err := c.LoadSettings("")
 	if err != nil {

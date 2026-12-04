@@ -131,6 +131,8 @@ func acpModeRank(mode string) int {
 }
 
 func acpCmd(argv []string, stdout, stderr io.Writer) int {
+	// Usually started by another CLI: its session stays out of what runs here.
+	harness.LeaveParentSessions()
 	f, err := parseACP(argv)
 	if errors.Is(err, errACPHelp) {
 		fmt.Fprint(stdout, acpUsage)
