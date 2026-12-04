@@ -78,7 +78,7 @@ func TestReportMonth(t *testing.T) {
 	s := b.String()
 	for _, want := range []string{"Your plans in November 2026", "anthropic-max\n", "  runs      2, 1h 0m", "  weekly    Nov 8 09:00 71% used", "  model     Fable (weekly) Nov 8 09:00 100% used", "            Nov 15 09:00 unknown (last reading 3d 0h before)",
 		"  5-hour    3 seen to reset this month; 2 read within an hour of the reset: 50% used on average, 1 under 20%; 1 unknown", "12k in, 800 out, reported for 1 of 2 runs",
-		"openai-plus", "xai-grok", "Not on a plan", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
+		"openai-plus", "xai-grok", "Not on a plan (API key, extra usage, gateway, local or free model, or a CLI with no plan of its own)\n", "  runs      4, 2m", "Barely touched", "xai-grok: its weekly windows were 8% used on average", "No price comparison"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}
@@ -164,5 +164,32 @@ func TestReportDaysBeforeAnyReset(t *testing.T) {
 	}
 	if strings.Contains(s, "no usage reading") {
 		t.Errorf("says no reading:\n%s", s)
+	}
+}
+
+// A run on a model you named carries no plan in its record. It ran the
+// CLI on its own sign-in, so it is one of that plan's runs, not one
+// that wasn't on a plan.
+func TestReportCountsARunOnAModelYouNamed(t *testing.T) {
+	utc := time.UTC
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, utc)
+	from, to, _ := monthBounds("2026-11", now, utc)
+	pin := func(h string, secs int64) runrec.Record {
+		return runrec.Record{Route: engine.Route{Harness: h, Pinned: true}, EndedAt: "2026-11-10T10:00:00Z", DurationS: secs}
+	}
+	keyed := pin("claude", 7)
+	keyed.Route.CostClass, keyed.Route.EntitlementPool = "api-metered", "api-metered"
+	gateway := pin("claude", 11)
+	gateway.Route.LaunchClass = "claude-gateway"
+	rep := buildReport([]runrec.Record{
+		{Route: engine.Route{Harness: "claude", CostClass: "subscription", EntitlementPool: "anthropic-max"}, EndedAt: "2026-11-09T10:00:00Z", DurationS: 60},
+		pin("claude", 30), pin("codex", 40), pin("opencode", 5), keyed, gateway,
+	}, nil, from, to, now)
+	if len(rep.Plans) != 2 || rep.Plans[0].Pool != "anthropic-max" || rep.Plans[0].Runs != 2 || rep.Plans[0].Seconds != 90 ||
+		rep.Plans[1].Pool != "openai-plus" || rep.Plans[1].Runs != 1 || rep.Plans[1].Seconds != 40 {
+		t.Errorf("%+v", rep.Plans)
+	}
+	if rep.Outside.Runs != 3 || rep.Outside.Seconds != 23 {
+		t.Errorf("outside plans %+v", rep.Outside)
 	}
 }

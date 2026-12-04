@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 // Input is one routing question.
@@ -295,6 +297,30 @@ func (r *Router) PoolFor(harness, model string) string {
 func OwnPlan(harness string) string {
 	if p := planPool[harness]; planHome[p] == harness {
 		return p
+	}
+	return ""
+}
+
+// RunPlan is the subscription plan a run on this route drew on, or ""
+// for one that wasn't on a plan: billed per token, on a plan's extra
+// usage, through a gateway or on a local model.
+//
+// A routed run says its plan itself. A run on a model you named
+// (--model, a harness key's call, an editor's model over ACP) runs the
+// CLI on its own sign-in, and its route carries no pool or price unless
+// that sign-in is an API key or the plan's extra usage, so it drew on
+// the CLI's own plan. A catalog whose pools give no cost class can leave
+// such a route naming that plan with no price, which is the same thing.
+func RunPlan(rt engine.Route) string {
+	switch {
+	case rt.ExtraUsage:
+		return ""
+	case rt.CostClass == "subscription":
+		return rt.EntitlementPool
+	case rt.Pinned && rt.CostClass == "" && !rt.IsGateway() && !rt.IsLocal():
+		if own := OwnPlan(rt.Harness); rt.EntitlementPool == "" || rt.EntitlementPool == own {
+			return own
+		}
 	}
 	return ""
 }

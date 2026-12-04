@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
 )
@@ -88,7 +89,8 @@ type report struct {
 	To     string       `json:"to"`
 	Plans  []reportPlan `json:"plans"`
 	// Outside is the runs that weren't on a plan: a CLI on an API key,
-	// extra usage, a gateway or a local model.
+	// extra usage, a gateway, a local or free model, or a model you
+	// named on a CLI with no plan of its own.
 	Outside struct {
 		Runs    int   `json:"runs"`
 		Seconds int64 `json:"seconds"`
@@ -112,16 +114,6 @@ func monthBounds(month string, now time.Time, loc *time.Location) (time.Time, ti
 		from = t
 	}
 	return from, from.AddDate(0, 1, 0), nil
-}
-
-// subscriptionPool is the subscription pool a run drew on, or "" for a run that
-// wasn't on a plan: a CLI on an API key, extra usage past the plan's
-// windows, a gateway or a local model.
-func subscriptionPool(r runrec.Record) string {
-	if r.Route.CostClass != "subscription" || r.Route.ExtraUsage {
-		return ""
-	}
-	return r.Route.EntitlementPool
 }
 
 // windowSlack is how far apart two readings' reset times may be and still
@@ -169,7 +161,7 @@ func buildReport(recs []runrec.Record, readings []usagehist.Reading, from, to, n
 		if err != nil || end.Before(from) || !end.Before(to) || r.Route.Harness == "" {
 			continue
 		}
-		pool := subscriptionPool(r)
+		pool := router.RunPlan(r.Route)
 		if pool == "" {
 			rep.Outside.Runs++
 			rep.Outside.Seconds += r.DurationS
@@ -408,7 +400,7 @@ func printReport(w io.Writer, rep report, loc *time.Location) {
 		}
 	}
 	if rep.Outside.Runs > 0 {
-		fmt.Fprintf(w, "\nNot on a plan (API key, extra usage, gateway or local model)\n  runs      %d, %s\n", rep.Outside.Runs, durText(rep.Outside.Seconds))
+		fmt.Fprintf(w, "\nNot on a plan (API key, extra usage, gateway, local or free model, or a CLI with no plan of its own)\n  runs      %d, %s\n", rep.Outside.Runs, durText(rep.Outside.Seconds))
 	}
 	var barely []string
 	for _, p := range rep.Plans {

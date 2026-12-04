@@ -8,10 +8,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
 // keyedCore is printCore with only Claude Code installed, the given
@@ -432,5 +434,40 @@ func TestKeyNote(t *testing.T) {
 	}
 	if n := KeyNote(engine.Route{Harness: "claude", PoolQuotaSource: "claude_rate_limit_event"}); n != "" {
 		t.Error(n)
+	}
+}
+
+// The record of a run on a model you named says which plan it drew on,
+// as router.RunPlan reads it back: the CLI's own on its sign-in, and
+// none when the CLI bills an API key.
+func TestTheRecordOfAPinSaysWhichPlanItDrewOn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	pin := engine.RouteFlags{Harness: "claude", Model: "sonnet"}
+	for _, tc := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{}, "anthropic-max"},
+		{map[string]string{"ANTHROPIC_API_KEY": "k"}, ""},
+	} {
+		c, _ := keyedCore(t, tc.env, "")
+		res, err := c.Print(context.Background(), PrintRequest{Prompt: "hi", Flags: pin}, nil)
+		if err != nil || !res.OK || !res.Route.Pinned {
+			t.Fatalf("the pin didn't run: %+v, %v", res, err)
+		}
+		dir := t.TempDir()
+		now := time.Now()
+		if _, err := runrec.Write(dir, runrec.Record{ID: "r-pin1", Route: res.Route.Redacted(), EndedAt: runrec.Stamp(now)}); err != nil {
+			t.Fatal(err)
+		}
+		recs := runrec.LoadAll(dir, now.Add(-time.Hour))
+		if len(recs) != 1 {
+			t.Fatalf("%+v", recs)
+		}
+		if got := router.RunPlan(recs[0].Route); got != tc.want {
+			t.Errorf("with %v the record's plan is %q, want %q (%+v)", tc.env, got, tc.want, recs[0].Route)
+		}
 	}
 }

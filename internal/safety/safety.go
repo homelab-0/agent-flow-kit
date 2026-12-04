@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/apikey"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
@@ -168,17 +169,11 @@ func Build(in Inputs, lines Lines) Report {
 	from := in.Now.AddDate(0, 0, -in.Days)
 	r := Report{Schema: Schema, Days: in.Days, From: runrec.Stamp(from), To: runrec.Stamp(in.Now), Thresholds: lines,
 		Plans: []PlanReport{}, Unseen: Unseen, Problems: []string{}}
-	own := map[string]string{}
-	for _, p := range in.Plans {
-		if p.CLI != "" {
-			own[p.CLI] = p.Pool
-		}
-	}
 	byPool := map[string][]span{}
 	// The records of each plan with no start time AFK can read.
 	unread, unreadBy := 0, map[string]int{}
 	for _, rec := range in.Runs {
-		pool := planOf(rec, own)
+		pool := router.RunPlan(rec.Route)
 		if pool == "" {
 			continue
 		}
@@ -262,26 +257,6 @@ func Build(in Inputs, lines Lines) Report {
 		r.Plans = append(r.Plans, pr)
 	}
 	return r
-}
-
-// planOf is the subscription plan a run drew on: "" for a run billed per
-// token, on a gateway, a local model or a plan's extra usage. own is the
-// plan of each CLI's own sign-in.
-func planOf(r runrec.Record, own map[string]string) string {
-	rt := r.Route
-	switch {
-	case rt.ExtraUsage:
-		return ""
-	case rt.CostClass == "subscription":
-		return rt.EntitlementPool
-	case rt.Pinned && rt.CostClass == "" && rt.EntitlementPool == "" && !rt.IsGateway() && !rt.IsLocal():
-		// A model you named (--model, a harness key's call, an editor's
-		// model over ACP) runs the CLI on its own sign-in, and its
-		// record carries no pool or price unless that sign-in is an API
-		// key or the plan's extra usage. So it drew on the CLI's plan.
-		return own[rt.Harness]
-	}
-	return ""
 }
 
 func poolsOf[V any](m map[string]V) map[string]bool {
