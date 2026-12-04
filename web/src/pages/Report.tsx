@@ -24,6 +24,7 @@ interface ReportPlan {
   runs: number;
   seconds: number;
   windows: ReportWindow[];
+  days: { date: string; window: string; limit?: string; used_pct: number; last_reading: string }[];
   tokens: Tokens | null;
   token_runs: number;
   barely_touched?: string;
@@ -107,23 +108,25 @@ function lanesOf(rep: Report, rs: Reading[], harnessOf: Record<string, string>, 
     }
     return l;
   };
-  const last = new Map<string, number>();
+  // The readings give only where each window reset; each day's figure
+  // is the report's own, so the page and its JSON say the same.
   for (const r of rs) {
-    const at = parseTime(r.observed_at)?.getTime() ?? 0;
     const reset = parseTime(r.resets_at)?.getTime() ?? 0;
     const l = lane(r.pool, r.window, r.limit);
     if (reset && reset <= now) {
       const rd = dayOf(reset);
       if (rd >= 0 && rd < days) l.resetDays.add(rd);
     }
-    const d = dayOf(at);
-    if (d < 0 || d >= days) continue;
-    const k = `${l.key}#${d}`;
-    if ((last.get(k) ?? 0) > at) continue;
-    last.set(k, at);
-    l.cells[d] = r.used_pct >= 100 ? { st: "hit", v: 100 } : { st: "m", v: r.used_pct };
   }
-  for (const p of rep.plans) for (const w of p.windows) lane(p.pool, w.window, w.limit).windows.push(w);
+  for (const p of rep.plans) {
+    for (const x of p.days ?? []) {
+      const [y, m, dd] = x.date.split("-").map(Number);
+      const d = dayOf(new Date(y, m - 1, dd).getTime());
+      if (d < 0 || d >= days) continue;
+      lane(p.pool, x.window, x.limit || undefined).cells[d] = x.used_pct >= 100 ? { st: "hit", v: 100 } : { st: "m", v: x.used_pct };
+    }
+    for (const w of p.windows) lane(p.pool, w.window, w.limit).windows.push(w);
+  }
   // The plan's own limits first, the weekly before the 5-hour.
   return [...byKey.values()].sort((a, b) => a.pool.localeCompare(b.pool) || (a.limit ?? "").localeCompare(b.limit ?? "") || b.window.localeCompare(a.window));
 }

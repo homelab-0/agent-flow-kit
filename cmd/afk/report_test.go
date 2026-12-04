@@ -128,3 +128,41 @@ func TestReportFiveHourOnlyAndAntigravity(t *testing.T) {
 		t.Errorf("busy 5-hour plan listed as barely touched:\n%s", s)
 	}
 }
+
+// Early in a month no window has reset yet, but the days AFK read are
+// in the report, as the web's chart draws them: a model's limit used up
+// on one day is in the JSON and the text too.
+func TestReportDaysBeforeAnyReset(t *testing.T) {
+	utc := time.UTC
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, utc)
+	from, to, _ := monthBounds("2026-12", now, utc)
+	readings := []usagehist.Reading{
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 80, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-03T09:00:00Z"},
+		{Pool: "anthropic-max", Window: "weekly", Limit: "Fable", UsedPct: 100, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-03T20:00:00Z"},
+		{Pool: "anthropic-max", Window: "weekly", UsedPct: 40, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-12-04T10:00:00Z"},
+		// Last month's: not this month's day.
+		{Pool: "anthropic-max", Window: "weekly", UsedPct: 10, ResetsAt: "2026-12-08T00:00:00Z", ObservedAt: "2026-11-30T10:00:00Z"},
+	}
+	rep := buildReport(nil, readings, from, to, now)
+	if len(rep.Plans) != 1 || len(rep.Plans[0].Windows) != 0 {
+		t.Fatalf("plans %+v", rep.Plans)
+	}
+	want := []reportDay{
+		{Date: "2026-12-04", Window: "weekly", UsedPct: 40, LastReading: "2026-12-04T10:00:00Z"},
+		{Date: "2026-12-03", Window: "weekly", Limit: "Fable", UsedPct: 100, LastReading: "2026-12-03T20:00:00Z"},
+	}
+	if got := rep.Plans[0].Days; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("days %+v", got)
+	}
+	var b bytes.Buffer
+	printReport(&b, rep, utc)
+	s := b.String()
+	for _, w := range []string{"windows   none reset yet this month", "days      weekly: read on 1, never at the limit", "days      Fable weekly: read on 1, at the limit on 1"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	if strings.Contains(s, "no usage reading") {
+		t.Errorf("says no reading:\n%s", s)
+	}
+}

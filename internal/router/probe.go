@@ -169,6 +169,18 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		codexQ = q
 	} else {
 		codexQ.ModelLimits = mergeModelLimits(codexQ.ModelLimits, q.ModelLimits)
+		// Which limits the plan has is only in the report: a session
+		// file's newer figure keeps that list, with any window the file
+		// itself gave a figure for.
+		if codexQ.OK && codexQ.Limits == nil && q.Limits != nil {
+			codexQ.Limits = append([]string(nil), q.Limits...)
+			if codexQ.FiveHourPct != nil && !contains(codexQ.Limits, "5h") {
+				codexQ.Limits = append(codexQ.Limits, "5h")
+			}
+			if codexQ.SevenDayPct != nil && !contains(codexQ.Limits, "weekly") {
+				codexQ.Limits = append(codexQ.Limits, "weekly")
+			}
+		}
 	}
 
 	keyed := apiKeys(e, harnesses, codexMode)

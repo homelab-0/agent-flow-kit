@@ -112,7 +112,7 @@ export function Runs() {
                   ["failed", "Failed", counts.failed],
                 ] as const
               ).map(([k, label, n]) => (
-                <button key={k} type="button" className={"f" + (filter === k ? " on" : "")} onClick={() => setFilter(k)}>
+                <button key={k} type="button" className={"f" + (filter === k ? " on" : "")} aria-pressed={filter === k} onClick={() => setFilter(k)}>
                   {label} {k !== "all" && <span className="faint">{n}</span>}
                 </button>
               ))}
@@ -323,9 +323,9 @@ function StartRun({ close }: { close: () => void }) {
             Try again
           </button>
         )}
-        <div className="seg">
+        <div className="seg" role="group" aria-label="Mode">
           {[["", "checkout's default"], ["read-only", "read-only"], ["edits", "edits"]].map(([m, label]) => (
-            <button key={m} type="button" className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{label}</button>
+            <button key={m} type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => setMode(m)}>{label}</button>
           ))}
         </div>
       </div>

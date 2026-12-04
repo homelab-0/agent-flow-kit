@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -259,5 +260,32 @@ func TestCodexModelLimitsReachThePoolPastANewerRun(t *testing.T) {
 	}
 	if used, ok := pool.ModelLimitFor("GPT-Spark"); !ok || used != 60 {
 		t.Fatalf("model limits %+v (source %s)", pool.ModelLimits, pool.QuotaSource)
+	}
+}
+
+// Which limits Codex's plan has comes only from its report: a newer
+// run's session file keeps the report's list, so a plan with no 5-hour
+// limit doesn't grow one after a run.
+func TestCodexLimitListOutlivesANewerRun(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now()
+	line := fmt.Sprintf(`{"timestamp":%q,"payload":{"rate_limits":{"primary":{"used_percent":20,"window_minutes":10080,"resets_at":%d}}}}`, now.UTC().Format(time.RFC3339), now.Unix()+86400)
+	put(t, home, ".codex/sessions/rollout-2026-12-03T01.jsonl", line, 0)
+	acct := func(_ context.Context, h string) (harness.Account, bool) {
+		if h != "codex" {
+			return harness.Account{}, false
+		}
+		return harness.Account{Plan: "plus", At: now.Unix() - 3600,
+			Windows: []harness.Window{{Minutes: 10080, UsedPct: 10, ResetsAt: now.Unix() + 86400}}}, true
+	}
+	env := map[string]string{"AFK_ROUTER_SIGNALS_FILE": filepath.Join(home, "sig.json"), "AFK_LOCAL_ENGINES": "off"}
+	p := ProbePools(t.Context(), DefaultCatalog(), ProbeEnv{Home: home, Now: now, Getenv: func(k string) string { return env[k] },
+		Installed: func(h string) bool { return h == "codex" }, Account: acct})
+	pool := p.Pools["openai-plus"]
+	if pool.QuotaSource == "codex_app_server" {
+		t.Fatalf("the run's newer reading should give the figure; source %q", pool.QuotaSource)
+	}
+	if !slices.Equal(pool.LimitWindows, []string{"weekly"}) {
+		t.Errorf("limit windows %v, want the report's [weekly]", pool.LimitWindows)
 	}
 }

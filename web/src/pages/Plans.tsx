@@ -273,7 +273,7 @@ function Timeline() {
           <div style={{ display: "flex", flexDirection: "column", gap: 10, alignItems: "flex-end" }}>
             <div className="subtabs" role="group" aria-label="Range">
               {Object.keys(RANGES).map((r) => (
-                <button key={r} type="button" className={r === range ? "on" : ""} onClick={() => pick(r)}>
+                <button key={r} type="button" className={r === range ? "on" : ""} aria-pressed={r === range} onClick={() => pick(r)}>
                   {r === "24h" ? "24 hours" : r === "7d" ? "7 days" : "30 days"}
                 </button>
               ))}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { RunView } from "../api";
 import { Bar, Link, useLoad, useShared } from "../App";
-import { ChangeButtons, Changes, diffTotals, Rating, Steps, useDiff, useEvents } from "../parts";
+import { ChangeButtons, Changes, diffTotals, Rating, stepLines, Steps, useDiff, useEvents } from "../parts";
 import { cliName, dayClock, Logo, pct, routeText, runTitle, shortID, span } from "../ui";
 import { statusOf } from "./Runs";
 
@@ -37,6 +37,11 @@ export function RunDetail({ id }: { id: string }) {
   const t = diffTotals(diff.files);
   const route = rec?.route;
   const lastTokens = [...ev.events].reverse().find((e) => e.kind === "tokens");
+  // A running run has no record yet: its route is the one its events
+  // say it was routed to.
+  const routed = [...ev.events].reverse().find((e) => e.harness);
+  const harness = run.harness || routed?.harness || "";
+  const model = run.model || routed?.model || "";
 
   return (
     <>
@@ -62,10 +67,12 @@ export function RunDetail({ id }: { id: string }) {
           <div>
             <h1>{runTitle(run)}</h1>
             <div className="meta">
-              <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                <Logo h={run.harness} theme={theme} size="sm" />
-                {routeText(run.harness, run.model, route?.effort)}
-              </span>
+              {harness && (
+                <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+                  <Logo h={harness} theme={theme} size="sm" />
+                  {routeText(harness, model, route?.effort)}
+                </span>
+              )}
               <span>{run.where === "bg" ? "background" : run.where}</span>
               <span>{run.ended ? `finished ${dayClock(run.ended)}` : `started ${dayClock(run.started)}`}{rec?.duration_s ? ` · ${span(rec.duration_s)}` : ""}</span>
               {diff.files.length > 0 && (
@@ -79,14 +86,14 @@ export function RunDetail({ id }: { id: string }) {
           </div>
           <div className="tabs" role="tablist">
             {run.changes && (
-              <button className={"tab" + (tab === "changes" ? " on" : "")} type="button" onClick={() => setTab("changes")}>
+              <button className={"tab" + (tab === "changes" ? " on" : "")} type="button" role="tab" aria-selected={tab === "changes"} onClick={() => setTab("changes")}>
                 Changes <span className="faint">{diff.files.length || ""}</span>
               </button>
             )}
-            <button className={"tab" + (tab === "steps" ? " on" : "")} type="button" onClick={() => setTab("steps")} disabled={!run.events}>
-              Steps <span className="faint">{ev.events.filter((e) => e.kind === "step").length || ""}</span>
+            <button className={"tab" + (tab === "steps" ? " on" : "")} type="button" role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} disabled={!run.events}>
+              Steps <span className="faint">{stepLines(ev.events).length || ""}</span>
             </button>
-            <button className={"tab" + (tab === "answer" ? " on" : "")} type="button" onClick={() => setTab("answer")}>
+            <button className={"tab" + (tab === "answer" ? " on" : "")} type="button" role="tab" aria-selected={tab === "answer"} onClick={() => setTab("answer")}>
               Final message
             </button>
           </div>
@@ -113,9 +120,9 @@ export function RunDetail({ id }: { id: string }) {
           <div className="sbox">
             <div className="sh">Route</div>
             <div className="rt">
-              <Logo h={run.harness} theme={theme} size="md" />
+              {harness && <Logo h={harness} theme={theme} size="md" />}
               <div>
-                <div style={{ fontWeight: 600 }}>{routeText(run.harness, run.model, route?.effort)}</div>
+                <div style={{ fontWeight: 600 }}>{harness ? routeText(harness, model, route?.effort) : "Not routed yet"}</div>
                 <div className="faint" style={{ fontSize: 12 }}>{rec?.pick === "afk" ? "AFK's pick" : rec?.pick === "yours" ? "your pick" : route?.cost_class ? route.cost_class : ""}</div>
               </div>
             </div>
@@ -156,7 +163,7 @@ export function RunDetail({ id }: { id: string }) {
             </div>
           )}
           <div className="sbox">
-            <div className="sh">Tokens and context {rec?.tokens || lastTokens ? <span className="basis">reported by {cliName(run.harness)}</span> : null}</div>
+            <div className="sh">Tokens and context {rec?.tokens || lastTokens ? <span className="basis">reported by {cliName(harness)}</span> : null}</div>
             {rec?.tokens || lastTokens ? (
               <dl className="rkv">
                 <dt>Input</dt>
@@ -171,7 +178,7 @@ export function RunDetail({ id }: { id: string }) {
                 ) : null}
               </dl>
             ) : (
-              <div className="faint" style={{ fontSize: 12.5 }}>{cliName(run.harness) || "The CLI"} reported no token counts for this run.</div>
+              <div className="faint" style={{ fontSize: 12.5 }}>{cliName(harness) || "The CLI"} reported no token counts for this run.</div>
             )}
           </div>
           <div className="sbox">

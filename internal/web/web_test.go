@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -265,5 +266,36 @@ func TestAStreamEndsWithItsSession(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream outlived its session")
+	}
+}
+
+// Turning web.enabled off ends a stream that was already open.
+func TestAStreamEndsWhenTheWebIsOff(t *testing.T) {
+	old := watchEvery
+	watchEvery = 20 * time.Millisecond
+	t.Cleanup(func() { watchEvery = old })
+	s, a := testServer(t, host.Manage)
+	cookie, _ := signIn(t, s, a)
+	var on atomic.Bool
+	on.Store(true)
+	s.On = on.Load
+	r := httptest.NewRequest(http.MethodGet, "http://"+addr+"/v1/afk/events", nil)
+	r.Header.Set("Cookie", Cookie+"="+cookie)
+	done := make(chan struct{})
+	go func() {
+		s.ServeHTTP(httptest.NewRecorder(), r)
+		close(done)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-done:
+		t.Fatal("the stream ended while the web was on")
+	default:
+	}
+	on.Store(false)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream outlived web.enabled")
 	}
 }

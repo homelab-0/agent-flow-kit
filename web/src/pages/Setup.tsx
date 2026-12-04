@@ -359,6 +359,7 @@ function Keys() {
                         <span className="keyic"><Icon name="key" size={13} /></span>
                         <b style={{ fontWeight: 500 }}>{key.Name}</b>
                         <span className="mono faint" style={{ fontSize: 11.5 }}>{key.Hint}</span>
+                        {key.Revoked && <span className="chip plain">revoked</span>}
                       </span>
                     </td>
                     <td>
@@ -373,7 +374,7 @@ function Keys() {
                       )}
                     </td>
                     <td className="muted">{[limit(key.PerMinute, "minute"), limit(key.PerDay, "day"), key.Concurrent > 0 ? `${key.Concurrent} at once` : ""].filter(Boolean).join(" · ") || "none"}</td>
-                    <td className="muted">{key.Revoked ? "revoked" : key.LastRun && new Date(key.LastRun).getFullYear() > 2000 ? dayClock(key.LastRun) : "not in the last day"}</td>
+                    <td className="muted">{key.LastRun && new Date(key.LastRun).getFullYear() > 2000 ? dayClock(key.LastRun) : "not in the last day"}</td>
                     <td className="mono" style={{ textAlign: "right" }}>{key.Runs}</td>
                     <td style={{ textAlign: "right" }}>
                       {canManage && !key.Revoked && (

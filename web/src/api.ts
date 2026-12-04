@@ -319,6 +319,26 @@ export function follow(params: { kinds?: string[]; run?: string }, on: (e: HostE
     }
   };
   es.onmessage = handler;
+  // An EventSource never says why it failed: a stream that drops asks
+  // whether the session still holds, so a sign-out elsewhere shows the
+  // sign-in page at once.
+  let asking = false;
+  es.onerror = () => {
+    if (asking) return;
+    asking = true;
+    fetch("/v1/afk/web/session", { credentials: "same-origin", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s: SessionInfo | null) => {
+        if (s && !s.signed_in) {
+          es.close();
+          onSignedOut();
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        asking = false;
+      });
+  };
   for (const k of ["run.event", "runs.changed", "plans.changed", "config.changed", "audit", "gap"]) es.addEventListener(k, handler as EventListener);
   return () => es.close();
 }

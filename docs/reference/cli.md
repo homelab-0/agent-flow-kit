@@ -339,12 +339,12 @@ Prints what your run records say about each CLI and model, per task class: your 
 
 ## `afk report`
 
-A month on your plans: runs and time per plan, how much of each window that reset was used at the last reading near its reset (`unknown` otherwise), the tokens CLIs reported, and the plans you barely touched. See [the plan report](../guides/report.md).
+A month on your plans: runs and time per plan, how much of each window that reset was used at the last reading near its reset (`unknown` otherwise), on how many days AFK read each limit and how many of those it was used up (windows that haven't reset yet count here), the tokens CLIs reported, and the plans you barely touched. See [the plan report](../guides/report.md).
 
 | Option | |
 |---|---|
 | `--month YYYY-MM` | which month, in local time; this one unless you give another |
-| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `limit` for a limit on some models alone such as Claude's weekly Fable limit, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `tokens` (or null), `token_runs` and `barely_touched` |
+| `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `limit` for a limit on some models alone such as Claude's weekly Fable limit, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `days` (each day of the month a limit was read: `date`, `window`, `limit`, `used_pct` at that day's last reading, `last_reading`; the web UI's month chart draws these), `tokens` (or null), `token_runs` and `barely_touched` |
 
 Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
 

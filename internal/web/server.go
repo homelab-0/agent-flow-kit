@@ -215,8 +215,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // watch ends a stream once its session is signed out or runs out.
+// watchEvery is how often an open stream checks its session and
+// web.enabled; a sign-out also wakes it at once.
+var watchEvery = 5 * time.Second
+
 func (s *Server) watch(ctx context.Context, cancel func(), id string) {
-	t := time.NewTicker(30 * time.Second)
+	t := time.NewTicker(watchEvery)
 	defer t.Stop()
 	for {
 		ended := s.Auth.Ended()
@@ -226,7 +230,7 @@ func (s *Server) watch(ctx context.Context, cancel func(), id string) {
 		case <-ended:
 		case <-t.C:
 		}
-		if _, ok := s.Auth.Session(id); !ok {
+		if _, ok := s.Auth.Session(id); !ok || (s.On != nil && !s.On()) {
 			cancel()
 			return
 		}

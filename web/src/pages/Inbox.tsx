@@ -191,7 +191,7 @@ export function Inbox() {
               <span className="mark" style={{ background: "var(--mint-bg)", color: "var(--mint-ink)" }}><Icon name="swap" size={13} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "flex" }}><span className="ititle">{a.label} has used 90% or more of its {a.window === "5h" ? "5-hour" : a.window === "weekly" ? "weekly" : ""} limit</span></span>
-                <span className="imeta"><span>AFK keeps off it on {a.plan.Plan || a.plan.Harness}{parseTime(a.resets) ? <> until <b style={{ color: "var(--fg)", fontWeight: 600 }}>{until(a.resets)}</b></> : null}</span></span>
+                <span className="imeta"><span>AFK keeps off it on {a.plan.Plan || a.plan.Harness}{parseTime(a.resets) ? <>; it resets <b style={{ color: "var(--fg)", fontWeight: 600 }}>{until(a.resets)}</b></> : null}</span></span>
               </span>
             </div>
           ))}

@@ -699,6 +699,14 @@ func recentRepos(home string, n int) []string {
 			cands = append(cands, seenAt{t.Repo, at})
 		}
 	}
+	// A background run names its checkout in its job, which outlives a
+	// worktree removed because the run changed nothing.
+	jobs, _ := bg.List(bgDir())
+	for _, j := range jobs {
+		if at, err := time.Parse(time.RFC3339, j.Created); err == nil && j.Repo != "" && filepath.IsAbs(j.Repo) {
+			cands = append(cands, seenAt{j.Repo, at})
+		}
+	}
 	for _, rec := range runrec.Load(runrec.DirFor(home, os.Getenv), cutoff) {
 		dir := rec.Dir
 		if dir == "" || !filepath.IsAbs(dir) || strings.Contains(dir, string(filepath.Separator)+"worktrees"+string(filepath.Separator)) {

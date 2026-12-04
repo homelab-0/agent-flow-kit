@@ -16,6 +16,8 @@ anthropic-max
   weekly    Nov 8 09:00 71% used
             Nov 15 09:00 unknown (last reading 3d 0h before)
   5-hour    31 seen to reset this month; 18 read within an hour of the reset: 44% used on average, 6 under 20%; 13 unknown
+  days      weekly: read on 27, never at the limit
+  days      5-hour: read on 27, at the limit on 2
   tokens    1.2M in, 80k out, reported for 12 of 42 runs
 
 xai-grok
@@ -39,6 +41,7 @@ Each plan is named by its pool, as `afk pools` names it, with the plan name afte
 - **weekly** and **5-hour**: each window of the plan AFK saw reset this month, before now. The figure is the share used at the last reading AFK has before the reset, and only when that reading was close to it: within 12 hours for a weekly window, within an hour for a 5-hour one. Otherwise the window says `unknown`, with how long before the reset the last reading was. A window AFK never read at all isn't listed, which is why the 5-hour line says how many were seen. AFK never fills in a figure the CLI didn't report. Readings whose reset times differ by a few minutes (an hour for weekly windows) are one window: two sources of one CLI can round a reset differently. Weekly windows are listed one by one; 5-hour windows are summed up.
 - **tokens**: the tokens the CLI reported, added up, and for how many of the runs. Today only served calls record them. A plan whose runs reported none says `not reported`.
 - **model**: each limit the plan puts on some of its models alone, such as Claude's weekly Fable limit, read the same way as the plan's windows: `Fable (weekly) Nov 8 09:00 100% used`. It is listed on its own and never counts towards the plan's room, since a plan can have room left while one of its models is at its limit.
+- **days**: for each limit, on how many days of the month AFK read it, and on how many of those the day's last reading said it was used up. Unlike the windows above, this counts windows that haven't reset yet, so early in a month a plan has days but no windows (`windows   none reset yet this month`). The web UI's month chart draws the same days, and `--json` lists them under `days`.
 - **Barely touched**: a plan whose weekly windows, at the last reading near their reset, were under 25% used on average, or a plan with windows this month but no recorded runs, no weekly figure and no 5-hour window read at 25% or more. Antigravity's windows say `not kept` rather than `unknown`, since AFK leaves its readings out on purpose (see below).
 
 There is no price comparison yet. The roadmap's version compares only models whose list price is in the catalog and whose tokens were reported, labelled as list price, and the catalog has no list prices so far.

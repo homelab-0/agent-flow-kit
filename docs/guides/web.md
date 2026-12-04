@@ -46,7 +46,7 @@ Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to 
 |---|---|
 | `look` | shows everything, changes nothing |
 | `manage` (default) | also applies or throws away a run's changes, stops runs, rates them, picks a race's side, clears marks on plans, changes everyday settings and route rules, syncs MCP servers and skills, and revokes API keys |
-| `manage+start-runs` | also starts background runs, read-only or in edits mode, in a checkout your runs have used before. Without a mode picked, a run takes the checkout's own default, as `afk bg` does without `--mode` |
+| `manage+start-runs` | also starts background runs, read-only or in edits mode, in a checkout your runs have used in the last month (a background run there counts, even one that changed nothing). Without a mode picked, a run takes the checkout's own default, as `afk bg` does without `--mode` |
 
 Some things stay in the TUI or the terminal at every level, because they cost money, widen what can reach AFK, or run code on this computer:
 
@@ -71,7 +71,7 @@ The host reads `web.control` again every few seconds, so lowering it takes effec
 - The routes only the socket offers (making a sign-in link, signing everyone out) aren't on the web listener at all.
 - Every change made in a browser is written to `audit.ndjson`, with `web` as who made it.
 
-`afk web signout` signs every browser out, whether or not the host runs. Turning `web.enabled` off makes the host refuse every request within a few seconds, without a restart.
+`afk web signout` signs every browser out, whether or not the host runs. Turning `web.enabled` off makes the host refuse every request within a few seconds, without a restart, and closes the live streams pages already had open.
 
 ## Settings
 

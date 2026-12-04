@@ -368,7 +368,7 @@ func webSignout(ctx context.Context, paths config.Paths, stdout, stderr io.Write
 			fmt.Fprintln(stderr, "afk web:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "Signed out %d browser sessions.\n", out["signed_out"])
+		fmt.Fprintln(stdout, signedOutText(out["signed_out"]))
 		return 0
 	}
 	lock, err := host.Lock(paths.State)
@@ -382,7 +382,7 @@ func webSignout(ctx context.Context, paths config.Paths, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "afk web: couldn't save the signed-out sessions file:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "Signed out %d browser sessions.\n", n)
+	fmt.Fprintln(stdout, signedOutText(n))
 	return 0
 }
 
@@ -458,4 +458,14 @@ func (s panelSource) openWeb(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("couldn't open a browser here: afk web open --print prints a link to open")
 	}
 	return "opened AFK in your browser", nil
+}
+
+func signedOutText(n int) string {
+	switch n {
+	case 0:
+		return "No browser was signed in."
+	case 1:
+		return "Signed out 1 browser session."
+	}
+	return fmt.Sprintf("Signed out %d browser sessions.", n)
 }
