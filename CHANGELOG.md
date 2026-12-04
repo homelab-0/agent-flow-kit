@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.1...v0.12.0) (2026-12-04)
+
+
+### Features
+
+* **safety:** afk safety, the account safety report ([#334](https://github.com/homelab-0/agent-flow-kit/issues/334)) ([f35c58e](https://github.com/homelab-0/agent-flow-kit/commit/f35c58e1fcd54eb0f6438a3f135e8f815b855f06))
+
+
+### Fixes
+
+* **report:** count a run on a model you named on its CLI's plan ([#335](https://github.com/homelab-0/agent-flow-kit/issues/335)) ([fbb16cc](https://github.com/homelab-0/agent-flow-kit/commit/fbb16cccf493e92416ed1a8c3652947873cd617a))
+* **route:** a model named alone doesn't start a CLI on its API key ([#330](https://github.com/homelab-0/agent-flow-kit/issues/330)) ([a41eb84](https://github.com/homelab-0/agent-flow-kit/commit/a41eb847a5d153246814fc07edc7d08a4992463f))
+* **serve:** answer-only Claude runs no longer stall on requests that need tools ([#331](https://github.com/homelab-0/agent-flow-kit/issues/331)) ([9d8ec81](https://github.com/homelab-0/agent-flow-kit/commit/9d8ec812a0334babe96c0d68e6c42b2fee0c9738))
+
 ## [0.11.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.0...v0.11.1) (2026-12-04)
 
 
