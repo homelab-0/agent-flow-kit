@@ -48,7 +48,8 @@ there: afk runs diff|apply|discard <run> looks at them, brings them in or
 removes them.
 
 The runs are kept by a small supervisor process that afk bg starts when
-none is running and that ends when there is nothing left to do. Closing
+none is running and that ends when there is nothing left to do (while
+afk host runs, it runs them instead). Closing
 AFK, or the terminal, doesn't stop them. A run starts as soon as a plan has room
 for it under limits.plan (afk queue --help), with the environment of the
 afk command that started the supervisor. A run may go on for two hours.
