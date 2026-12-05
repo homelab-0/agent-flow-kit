@@ -13,7 +13,7 @@ func (anthropic) parse(body []byte) (*request, error) { return parseAnthropic(bo
 var anthropicTypes = map[string]string{
 	KindInvalid: "invalid_request_error", KindNotFound: "not_found_error", KindNoPath: "not_found_error", KindTooLarge: "request_too_large",
 	KindAuth: "authentication_error", KindPermission: "permission_error", KindRateLimit: "rate_limit_error",
-	KindOverloaded: "overloaded_error", KindUpstream: "api_error",
+	KindOverloaded: "overloaded_error", KindUpstream: "api_error", KindCancelled: "api_error",
 }
 
 func anthropicError(o Outcome) map[string]any {

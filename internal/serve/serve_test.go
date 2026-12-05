@@ -283,6 +283,11 @@ func TestHarnessKeyRunsTheNamedModel(t *testing.T) {
 			t.Errorf("%s ran %v", model, argv)
 		}
 	}
+	// No model at all is the CLI's default, and the answer names it.
+	resp, body := r.post("/v1/chat/completions", token, `{"messages":[{"role":"user","content":"hi"}]}`)
+	if argv, _ := r.lastRun(); resp.StatusCode != 200 || !strings.Contains(body, `"model":"grok/default"`) || !strings.Contains(strings.Join(argv, " "), "-m grok-5 ") {
+		t.Errorf("no model: %d %s %v", resp.StatusCode, cutText(body, 300), argv)
+	}
 	n := r.runCount()
 	for _, model := range []string{"grok/grok-9", "afk/auto", "claude/sonnet", "--yolo"} {
 		if resp, body := ask(model); resp.StatusCode != 404 && resp.StatusCode != 400 {

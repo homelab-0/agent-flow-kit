@@ -16,7 +16,7 @@ func (openAI) parse(body []byte) (*request, error) { return parseOpenAI(body) }
 var openAITypes = map[string]string{
 	KindInvalid: "invalid_request_error", KindNotFound: "invalid_request_error", KindNoPath: "invalid_request_error", KindTooLarge: "invalid_request_error",
 	KindAuth: "authentication_error", KindPermission: "permission_error", KindRateLimit: "rate_limit_error",
-	KindOverloaded: "server_error", KindUpstream: "server_error",
+	KindOverloaded: "server_error", KindUpstream: "server_error", KindCancelled: "server_error",
 }
 
 var openAICodes = map[string]string{

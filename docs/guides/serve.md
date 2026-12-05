@@ -140,7 +140,7 @@ Which CLIs take tools is in each CLI's manifest (its [`completion` block](../ref
 
 By default a call can only answer. The CLI runs in a new empty folder that is deleted when the run ends, with its tools switched off: no file reads, no shell, no web fetch, no MCP servers, no skills and no hooks. It cannot see or change your files, wherever they are.
 
-Claude Code is told it has no tools, so a request that needs one ("list the files here") gets a short answer saying so, and the run saves no transcript in `~/.claude/projects` (nor does a call that uses your tools). The empty folder Claude Code still makes there for the run's throwaway folder is removed when the run ends. A server started from inside a CLI's own session, such as a terminal Claude Code opened, drops that session's variables first, so nothing it runs is mistaken for part of that session.
+Claude Code is told it has no tools, so a request that needs one ("list the files here") gets a short answer saying so, and the run saves no transcript in `~/.claude/projects` (nor does a call that uses your tools). The empty folder Claude Code still makes there (or in the Claude config AFK gives gateway and local routes) for the run's throwaway folder is removed when the run ends. A run stopped by AFK's own time limit is recorded with exit 124, as a failure. A server started from inside a CLI's own session, such as a terminal Claude Code opened, drops that session's variables first, so nothing it runs is mistaken for part of that session.
 
 Read-only mode alone would not do this. A read-only CLI can still read any file you can, by its full path, and send it back to the caller.
 

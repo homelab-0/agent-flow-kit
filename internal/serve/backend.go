@@ -623,6 +623,11 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit
+		// A run stopped by AFK's time limit failed; 130 is kept for one
+		// whose caller went away. 124 is what timeout(1) exits with.
+		if res.Interrupted && ctx.Err() == context.DeadlineExceeded {
+			exit = 124
+		}
 		// An answer-only run was in a folder that is gone now, and its
 		// CLI was told to save nothing: there is no session to reopen.
 		reopen := out.Session

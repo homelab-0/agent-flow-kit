@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 var claudeProjectKey = regexp.MustCompile(`[^A-Za-z0-9]`)
@@ -15,29 +17,27 @@ var claudeProjectKey = regexp.MustCompile(`[^A-Za-z0-9]`)
 // empty folders: Claude makes projects/<key>/memory even with session
 // persistence off. A folder holding any file is left alone.
 func dropClaudeLeftovers(home string, getenv func(string) string, dirs ...string) {
-	conf := ""
-	if getenv != nil {
-		conf = getenv("CLAUDE_CONFIG_DIR")
+	// Claude's own config folder, and the ones AFK gives it for gateway
+	// and local routes.
+	var confs []string
+	if getenv != nil && getenv("CLAUDE_CONFIG_DIR") != "" {
+		confs = append(confs, getenv("CLAUDE_CONFIG_DIR"))
+	} else if home != "" {
+		confs = append(confs, filepath.Join(home, ".claude"))
 	}
-	if conf == "" {
-		if home == "" {
-			return
-		}
-		conf = filepath.Join(home, ".claude")
+	if home != "" {
+		st := statedir.Dir(home, getenv)
+		confs = append(confs, filepath.Join(st, "gateway-claude"), filepath.Join(st, "local-claude"))
 	}
-	seen := map[string]bool{}
-	for _, d := range dirs {
-		if d == "" {
-			continue
-		}
-		key := claudeProjectKey.ReplaceAllString(d, "-")
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		p := filepath.Join(conf, "projects", key)
-		if onlyEmptyDirs(p) {
-			_ = os.RemoveAll(p)
+	for _, conf := range confs {
+		for _, d := range dirs {
+			if d == "" {
+				continue
+			}
+			p := filepath.Join(conf, "projects", claudeProjectKey.ReplaceAllString(d, "-"))
+			if onlyEmptyDirs(p) {
+				_ = os.RemoveAll(p)
+			}
 		}
 	}
 }
