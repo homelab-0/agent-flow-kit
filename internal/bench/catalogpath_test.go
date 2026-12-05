@@ -23,3 +23,30 @@ func TestCatalogPathFollowsAFKConfig(t *testing.T) {
 		t.Errorf("with AFK_CONFIG: %s, want %s", got, want)
 	}
 }
+
+// A relative AFK_CONFIG is read from the current folder, so its catalog
+// goes beside it there; a folder AFK can't write to keeps the usual one.
+func TestCatalogPathRelativeAndReadOnly(t *testing.T) {
+	home := t.TempDir()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	rel := func(k string) string {
+		if k == "AFK_CONFIG" {
+			return "afk.toml"
+		}
+		return ""
+	}
+	real, _ := filepath.EvalSymlinks(dir)
+	if got := CatalogPath(home, rel); got != filepath.Join(dir, "benchmarks.json") && got != filepath.Join(real, "benchmarks.json") {
+		t.Errorf("relative AFK_CONFIG: %s", got)
+	}
+	gone := func(k string) string {
+		if k == "AFK_CONFIG" {
+			return filepath.Join(home, "no", "such", "afk.toml")
+		}
+		return ""
+	}
+	if got, want := CatalogPath(home, gone), filepath.Join(home, ".config", "afk", "benchmarks.json"); got != want {
+		t.Errorf("unwritable folder: %s, want %s", got, want)
+	}
+}

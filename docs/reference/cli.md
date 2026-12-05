@@ -305,7 +305,7 @@ See [afk config](configuration.md#afk-config): `path`, `get`, `set`, `edit` and 
 
 ## `afk bench sync`
 
-Refreshes `~/.config/afk/benchmarks.json` from the public leaderboards; see [refreshing the catalog](benchmark-catalog.md#refreshing-it).
+Refreshes `~/.config/afk/benchmarks.json` (beside the file `AFK_CONFIG` names, when that is set and its folder can be written) from the public leaderboards; see [refreshing the catalog](benchmark-catalog.md#refreshing-it).
 
 | Option | Meaning |
 |---|---|

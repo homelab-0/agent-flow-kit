@@ -5,7 +5,7 @@ The router scores models from a catalog of candidates: each model a CLI can run,
 ## Which catalog is used
 
 1. `AFK_ROUTER_BENCHMARKS_FILE`, when set.
-2. `~/.config/afk/benchmarks.json`, when it exists with the current schema. With `AFK_CONFIG` set, the one beside that file comes first, and `afk bench sync` writes there, so an AFK with a config of its own never rewrites the usual catalog. [`afk bench sync`](#refreshing-it) writes it from public leaderboards.
+2. `~/.config/afk/benchmarks.json`, when it exists with the current schema. With `AFK_CONFIG` set, the one beside that file comes first, and `afk bench sync` writes there, so an AFK with a config of its own never rewrites the usual catalog. A relative `AFK_CONFIG` counts from the current folder, as the config itself does. When that folder can't be written to (a read-only mount), the usual `~/.config/afk` is used. A config that has not synced yet routes on the usual catalog, which another config's sources built, until its own first sync. [`afk bench sync`](#refreshing-it) writes it from public leaderboards.
 3. The catalog built into `afk` ([`internal/router/benchmarks.json`](../../internal/router/benchmarks.json)).
 
 > **Planned:** overriding a model's score for a task, and tuning how much headroom and cost weigh.
