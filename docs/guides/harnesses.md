@@ -154,7 +154,7 @@ Two rules follow from the model list:
 
 A CLI that lists nothing (its command failed, or it has none) is routed from the catalog, as before.
 
-AFK keeps each answer for five minutes. `afk harness scan` asks every installed CLI again at once and prints what each said: its sign-in, how many models it listed, its plan and which limits the plan has. `discovery.auto = false` (the `discovery.auto` row on the Config tab) stops AFK asking by itself: the last answers are then used until you scan.
+AFK keeps each answer for five minutes. `afk harness scan` asks every installed CLI again at once and prints what each said: its sign-in, how many models it listed, its plan and which limits the plan has. `discovery.auto = false` (the `discovery.auto` row on the Config tab) stops AFK asking by itself: the last answers are then used until you scan. One exception: a "signed in" kept from before the saved login's token ran out (Grok writes when its token expires) is not reused after that time, so AFK asks the CLI again instead of routing to a login that may have expired.
 
 A plan whose CLI lists its limits and has no 5-hour one is shown as `no 5-hour limit` (`no limit on this plan` on the Usage tab), which is different from `unknown`: AFK says it only when the CLI's own report lists the plan's windows and that one isn't there.
 

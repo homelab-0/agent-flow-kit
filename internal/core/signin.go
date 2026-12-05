@@ -142,6 +142,15 @@ func (c *Core) keptSignIn(key string, a harness.Adapter, auto bool) (signInEntry
 	if auto && now-e.At >= int64(signInTTL/time.Second) {
 		return signInEntry{}, false
 	}
+	// A "signed in" given before the saved login's token ran out says
+	// nothing about now: the CLI is asked again. With discovery.auto off
+	// the answer was otherwise reused for as long as the file stayed
+	// the same, so an expired Grok login stayed "available".
+	if e.In {
+		if exp := harness.LoginExpires(c.Harness, a.Name); exp > 0 && exp <= now && e.At < exp {
+			return signInEntry{}, false
+		}
+	}
 	return e, true
 }
 
