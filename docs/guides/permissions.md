@@ -87,7 +87,7 @@ afk trust list
 afk trust remove ~/repos
 ```
 
-`afk trust add` refuses your home directory and anything above it, and a folder with no git repository in it, and prints the repositories it now covers. A directory inside a repository trusts that repository (its root is what is saved). `afk trust remove` says so when another entry, such as a parent folder, still covers the directory, because yolo then stays allowed there. Entries in `trust.repos` must be absolute paths or start with `~`. When yolo is refused, the message gives the exact `afk trust add` command that would allow it. The list is `trust.repos` in config.toml.
+`afk trust add` refuses your home directory and anything above it, and a folder with no git repository in it, and prints the repositories it now covers. A directory inside a repository trusts that repository (its root is what is saved). `afk trust remove` says so when another entry, such as a parent folder, still covers the directory, because yolo then stays allowed there. Entries in `trust.repos` must be absolute paths or start with `~`. When yolo is refused, the message gives the exact `afk trust add` command that would allow it. The list is `trust.repos` in config.toml. The Config tab's Trusted folders row makes the same checks for each folder you add there.
 
 On the route card, `y` twice turns yolo on (a red `yolo` tag shows it; `y` again turns it off, and it stays off when you edit the prompt and the card reroutes). Outside a trusted repository, `y` says why it can't. Trust is checked again each time a yolo launch is built, so removing trust while a card is open, or between a one-shot run's retries, stops the next yolo launch.
 

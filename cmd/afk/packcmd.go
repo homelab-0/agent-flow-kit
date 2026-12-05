@@ -161,7 +161,11 @@ func packRun(ctx context.Context, m *pack.Manager, c *core.Core, argv []string, 
 		fmt.Fprint(stdout, packHelp)
 		return 0
 	case "list", "--json":
-		for _, a := range argv[1:] {
+		var opts []string
+		if len(argv) > 1 {
+			opts = argv[1:]
+		}
+		for _, a := range opts {
 			if a != "--json" {
 				fmt.Fprintf(stderr, "afk pack list: unknown option %s (afk pack --help; to send the line to a CLI as a prompt: afk -- pack ...)\n", a)
 				return 2

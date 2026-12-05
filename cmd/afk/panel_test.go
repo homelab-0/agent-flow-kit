@@ -212,6 +212,11 @@ func TestConfigSetFromTheTab(t *testing.T) {
 		}
 		return ""
 	}
+	for _, r := range []string{"src/app/.git", "src/api/.git"} {
+		if err := os.MkdirAll(filepath.Join(c.Home, r), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, c := range []struct{ key, value, want string }{
 		{"route.prefer", "cheap", "cheap"},
 		{"route.pacing", "on", "on"},
@@ -231,6 +236,14 @@ func TestConfigSetFromTheTab(t *testing.T) {
 	before, _ := os.ReadFile(path)
 	if _, err := s.ConfigSet(ctx, "trust.repos", "relative/path"); err == nil {
 		t.Error("a relative trusted folder was saved")
+	}
+	// The checks afk trust add makes: a folder that doesn't exist, or
+	// holds no repository, is refused, and saved entries stay.
+	if _, err := s.ConfigSet(ctx, "trust.repos", "~/src/app, /nonexistent/x"); err == nil {
+		t.Error("a folder that doesn't exist was saved")
+	}
+	if _, err := s.ConfigSet(ctx, "trust.repos", "~/src/app, "+t.TempDir()); err == nil {
+		t.Error("a folder with no repository was saved")
 	}
 	if _, err := s.ConfigSet(ctx, "no.such.key", "x"); err == nil {
 		t.Error("an unknown key was saved")

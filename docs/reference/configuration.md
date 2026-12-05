@@ -137,7 +137,7 @@ A rule with neither `use` nor `never` is valid and does nothing. `afk rules` and
 
 ### `[gateway.<name>]`
 
-A model gateway; see [gateways](../guides/gateways.md). The one with `default = true` (or the only one) is used.
+A model gateway; see [gateways](../guides/gateways.md). The one with `default = true` (or the only one) is used. Setting `default = true` on one gateway, from the Config tab or with `afk config set gateway.<name>.default true`, takes it from the gateway that had it.
 
 | Key | Type | Meaning |
 |---|---|---|

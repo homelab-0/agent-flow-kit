@@ -68,7 +68,7 @@ The settings in effect and the path of `config.toml`, in groups (Routing, Route 
 | `route.rule.<name>.*`, `route rule (add)` | see [route rules](#route-rules) below |
 | `instructions.warn`, `instructions.commit` and the rows under them | see [project instructions](#project-instructions) below |
 | `gateway.<name>.*`, `gateway (add)` | see [gateways](#gateways) below |
-| `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels |
+| `trust.repos` | opens an input with the current folders, separated by commas; `↵` saves, `esc` cancels. A new folder gets the checks `afk trust add` makes (it must exist, hold a git repository and sit below your home directory), and a folder inside a repository saves the repository's root |
 | `assist.fast`, `assist.reasoning` | steps through `off`, `local`, `gateway:<name>` for each gateway and (reasoning only) `plan:<cli>` for each CLI with an answer mode, and saves it. A row under each says where its text goes. See [the assist model](assist.md) |
 | `assist.fast_model`, `assist.reasoning_model`, `assist.monthly_tokens` | opens an input with the current value; `↵` saves, `esc` cancels |
 | `assist.allow_metered` | switches it on or off; on shows the warning first |

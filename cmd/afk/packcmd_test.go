@@ -243,3 +243,14 @@ func TestAMistypedPackAddIsNotAPrompt(t *testing.T) {
 		}
 	}
 }
+
+// Bare "afk pack" lists the packs; it used to slice argv[1:] on an
+// empty list and panic.
+func TestBarePackListsWithoutPanic(t *testing.T) {
+	c := panelCore(t)
+	m := newPanelSource(c, "").packManager()
+	var out, errb bytes.Buffer
+	if code := packRun(context.Background(), m, c, nil, &out, &errb, false, nil); code != 0 {
+		t.Fatalf("bare afk pack: exit %d, %s", code, errb.String())
+	}
+}

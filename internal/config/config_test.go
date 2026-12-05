@@ -746,3 +746,21 @@ func TestAssistValidation(t *testing.T) {
 		}
 	}
 }
+
+// Making a gateway the default takes it from the one that had it; it used
+// to fail with "more than one gateway has default = true".
+func TestSetGatewayDefaultMovesIt(t *testing.T) {
+	f := newEnv(t)
+	f.config(t, "version = 1\n\n[gateway.a]\nurl = \"https://a.example\"\ndefault = true\n\n[gateway.b]\nurl = \"https://b.example\"\n")
+	p := f.paths()
+	if _, err := SetKey(p, "gateway.b.default", "true", false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Gateway["a"].Default || !got.Gateway["b"].Default {
+		t.Errorf("defaults after the move: a %v, b %v\n%s", got.Gateway["a"].Default, got.Gateway["b"].Default, got.Raw)
+	}
+}

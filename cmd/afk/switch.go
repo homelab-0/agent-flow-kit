@@ -39,7 +39,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 		return nil, "no conversation to move: /harness " + to + " sends the next task there"
 	}
 	if installed := h.c.InstalledRoutable(); !slices.Contains(installed, to) {
-		return nil, fmt.Sprintf("%s is not installed here (found: %s); the conversation stays with %s", to, strings.Join(installed, ","), conv.route.Harness)
+		return nil, fmt.Sprintf("%s (found: %s); the conversation stays with %s", h.c.NotRoutableReason(to), strings.Join(installed, ","), conv.route.Harness)
 	}
 	sum := ""
 	if dec.SwitchSummary {
