@@ -579,10 +579,14 @@ func TestPaceText(t *testing.T) {
 		{&router.Pacing{UnusedAtResetPct: f(2)}, "on track", false},
 		{&router.Pacing{RunsOutAt: &out}, "may run out ", false},
 	} {
-		got, leans := paceText(c.pc, time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC))
+		got, leans := paceText(c.pc, time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), true)
 		if !strings.HasPrefix(got, c.want) || (c.want == "" && got != "") || leans != c.leans {
 			t.Errorf("paceText(%+v) = %q, %v; want %q, %v", c.pc, got, leans, c.want, c.leans)
 		}
+	}
+	// route.pacing off: the projection is still shown, but nothing leans.
+	if got, leans := paceText(&router.Pacing{UnusedAtResetPct: f(40), Adjustment: 1.2}, time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), false); got != "~40% may go unused" || leans {
+		t.Errorf("pacing off: %q, %v", got, leans)
 	}
 }
 
@@ -593,7 +597,7 @@ func TestPaceTextNamesNoTimeThatHasPassed(t *testing.T) {
 	pc := &router.Pacing{RunsOutAt: &out, RunsOut: true}
 	for _, at := range []string{"2026-11-30T14:00:00Z", "2026-11-30T14:10:00Z"} {
 		now, _ := time.Parse(time.RFC3339, at)
-		if got, _ := paceText(pc, now); got != "was heading to run out before the reset" {
+		if got, _ := paceText(pc, now, true); got != "was heading to run out before the reset" {
 			t.Errorf("at %s: %q", at, got)
 		}
 	}

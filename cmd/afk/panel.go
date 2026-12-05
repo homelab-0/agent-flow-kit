@@ -775,7 +775,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		}
 		row.Limits = modelLimitRows(p.ModelLimits)
 		row.Limits = append(row.Limits, groupLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
-		row.Pace, row.Leans = paceText(p.Pacing, v.Updated)
+		row.Pace, row.Leans = paceText(p.Pacing, v.Updated, settings.Pacing)
 		row.RunsToday = runsToday[h]
 		v.Plans = append(v.Plans, row)
 	}
@@ -2468,7 +2468,8 @@ func balanceText(b string) string {
 
 // paceText says where a plan's window is heading at the rate so far, and
 // whether route.pacing leans toward it. "" when AFK has no measured pace.
-func paceText(pc *router.Pacing, now time.Time) (string, bool) {
+// With route.pacing off nothing leans, whatever the projection says.
+func paceText(pc *router.Pacing, now time.Time, pacing bool) (string, bool) {
 	if pc == nil {
 		return "", false
 	}
@@ -2484,7 +2485,7 @@ func paceText(pc *router.Pacing, now time.Time) (string, bool) {
 		return "was heading to run out before the reset", false
 	case pc.UnusedAtResetPct != nil && *pc.UnusedAtResetPct >= 5:
 		txt := fmt.Sprintf("~%.0f%% may go unused", *pc.UnusedAtResetPct)
-		if pc.Adjustment > 0 {
+		if pacing && pc.Adjustment > 0 {
 			return txt + ", so AFK leans to it", true
 		}
 		return txt, false
