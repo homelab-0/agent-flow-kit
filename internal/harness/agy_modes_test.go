@@ -20,6 +20,9 @@ func TestAgyOneShotModes(t *testing.T) {
 			t.Errorf("%s: %v %s %v", req, flags, mode, ok)
 		}
 	}
+	if _, _, note, _ := m.ModeFlags("ask", true); !strings.Contains(note, "can't read your files") {
+		t.Errorf("one-shot ask doesn't say agy can't read files: %q", note)
+	}
 	if flags, mode, _, _ := m.ModeFlags("edits", true); mode != "edits" || !slices.Contains(flags, "accept-edits") {
 		t.Errorf("edits: %v %s", flags, mode)
 	}

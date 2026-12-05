@@ -10,7 +10,7 @@ AFK has five permission modes of its own. You pick one, and AFK turns it into th
 | `auto` | edit and run commands inside its sandbox |
 | `yolo` | anything, with no prompts and no sandbox |
 
-`ask` pins each CLI's own asking mode where the CLI has a flag for it (Claude `--permission-mode manual`, Grok `--permission-mode default`, Codex `--sandbox read-only --ask-for-approval on-request`, which asks before any write or command beyond reading), so a looser default in that CLI's settings can't turn it into something else. Agy and OpenCode have no such flag, so with them a default you set in their own settings still applies.
+`ask` pins each CLI's own asking mode where the CLI has a flag for it (Claude `--permission-mode manual`, Grok `--permission-mode default`, Codex `--sandbox read-only --ask-for-approval on-request`, which asks before any write or command beyond reading), so a looser default in that CLI's settings can't turn it into something else. Agy and OpenCode have no such flag, so in their own screens a default you set in their own settings still applies. A one-shot agy run in `ask` runs as `read-only` with its tools off instead (below).
 
 ## What each CLI gets
 
@@ -95,7 +95,7 @@ A CLI's own skip-permissions flag given through `--pass` (for example `--pass --
 
 Trust also decides whether a one-shot run loads a repository's own CLI settings (hooks, permission rules, MCP servers): see [security](../security.md#a-repositorys-own-cli-settings).
 
-AFK sets the mode, so `--pass` refuses any other flag of the CLI's that would change it: Claude's `--permission-mode`, `--settings`, `--setting-sources` and `--allowedTools`; Codex's `--sandbox`, `--ask-for-approval`, `--full-auto`, `--profile` and a `-c` that sets `sandbox_mode`, `approval_policy` or `approvals_reviewer`; Grok's `--permission-mode`; Antigravity's `--mode`; Pi's `--tools`. Such a flag would run after AFK's own and win, while the plan and the receipt still named the stricter mode. Use `--mode` instead. A yolo run in a trusted repository takes them. The lists are `modes.mode_flags`, `modes.config_flags` and `modes.config_keys` in each [manifest](../reference/harness-manifests.md).
+AFK sets the mode, so `--pass` refuses any other flag of the CLI's that would change it: Claude's `--permission-mode`, `--settings`, `--setting-sources` and `--allowedTools`; Codex's `--sandbox`, `--ask-for-approval`, `--full-auto`, `--profile` and a `-c` that sets `sandbox_mode`, `approval_policy` or `approvals_reviewer`; Grok's `--permission-mode`; Antigravity's `--mode` and `--settings`; Pi's `--tools`. Such a flag would run after AFK's own and win, while the plan and the receipt still named the stricter mode. Use `--mode` instead. A yolo run in a trusted repository takes them. The lists are `modes.mode_flags`, `modes.config_flags` and `modes.config_keys` in each [manifest](../reference/harness-manifests.md).
 
 AFK passes the mode on each launch only. It never writes a mode into a CLI's own settings.
 
