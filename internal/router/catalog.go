@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // CatalogSchema is the catalog version the router reads.
@@ -148,8 +150,8 @@ func DefaultCatalog() *Catalog {
 }
 
 // LoadCatalog finds the catalog to route with: AFK_ROUTER_BENCHMARKS_FILE,
-// then the synced one at ~/.config/afk/benchmarks.json when it has the
-// current schema, then the built-in one.
+// then the synced one (beside AFK_CONFIG's file, else
+// ~/.config/afk/benchmarks.json) when it has the current schema, then the built-in one.
 func LoadCatalog(home string, getenv func(string) string) (*Catalog, error) {
 	if p := getenv("AFK_ROUTER_BENCHMARKS_FILE"); p != "" {
 		if b, err := os.ReadFile(p); err == nil {
@@ -162,11 +164,16 @@ func LoadCatalog(home string, getenv func(string) string) (*Catalog, error) {
 		}
 	}
 	if home != "" {
-		p := filepath.Join(home, ".config", "afk", "benchmarks.json")
-		if b, err := os.ReadFile(p); err == nil {
-			if c, err := ParseCatalog(b); err == nil && c.Schema == CatalogSchema {
-				c.Path = p
-				return c, nil
+		// The one beside AFK_CONFIG's file first, then the usual one.
+		for _, p := range []string{
+			filepath.Join(statedir.CacheDir(home, getenv), "benchmarks.json"),
+			filepath.Join(home, ".config", "afk", "benchmarks.json"),
+		} {
+			if b, err := os.ReadFile(p); err == nil {
+				if c, err := ParseCatalog(b); err == nil && c.Schema == CatalogSchema {
+					c.Path = p
+					return c, nil
+				}
 			}
 		}
 	}

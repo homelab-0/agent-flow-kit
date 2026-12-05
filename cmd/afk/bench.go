@@ -25,7 +25,8 @@ const benchUsage = `afk bench — the benchmark catalog the router scores models
 
 The sync reads the LMArena agent, webdev and text leaderboards, models.dev
 and every other source that is on (SWE-bench Verified and Aider Polyglot
-by default; see afk bench source), and writes ~/.config/afk/benchmarks.json.
+by default; see afk bench source), and writes ~/.config/afk/benchmarks.json
+(beside the config.toml AFK_CONFIG names, when that is set).
 Where several boards score the same model for the same kind of task, the
 score is their weighted average. A score no board measures keeps its fixed
 estimate. afk also refreshes the catalog in the
@@ -103,7 +104,7 @@ func runSync(ctx context.Context, home string) (bench.Receipt, int) {
 	// one you turned off.
 	s, err := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
 	if err != nil {
-		return bench.Receipt{Schema: bench.SchemaReceipt, Result: "error", CatalogPath: bench.CatalogPath(home),
+		return bench.Receipt{Schema: bench.SchemaReceipt, Result: "error", CatalogPath: bench.CatalogPath(home, os.Getenv),
 			Reason: "config.toml doesn't validate, so nothing was synced: " + err.Error()}, bench.ExitError
 	}
 	feeds = onlyEnabled{feeds, s}
@@ -118,7 +119,7 @@ func runSync(ctx context.Context, home string) (bench.Receipt, int) {
 		}
 	}
 	return bench.Sync(ctx, bench.Options{
-		Base: router.DefaultCatalogJSON(), Out: bench.CatalogPath(home), Now: time.Now(), Carry: carry, Feeds: feeds,
+		Base: router.DefaultCatalogJSON(), Out: bench.CatalogPath(home, os.Getenv), Now: time.Now(), Carry: carry, Feeds: feeds,
 		Sources: srcs, Weights: s.BenchWeights,
 	})
 }
