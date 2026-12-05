@@ -69,7 +69,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
 	mux.HandleFunc("POST /v1/afk/advise", s.advise)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		apiFor(r).fail(w, Outcome{Status: 404, Kind: KindNotFound, Error: "AFK serves /v1/chat/completions, /v1/messages, /v1/embeddings, /v1/models and /v1/afk/advise"})
+		apiFor(r).fail(w, Outcome{Status: 404, Kind: KindNoPath, Error: r.Method + " " + r.URL.Path + " isn't served here: AFK serves /v1/chat/completions, /v1/messages, /v1/embeddings, /v1/models and /v1/afk/advise"})
 	})
 	return mux
 }
@@ -214,6 +214,14 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 		s.log(k.Name, "-", o, started)
 		return
 	}
+	// No model is the key's default: the router's afk/auto, or the CLI's
+	// own default model. The answer names it, never "".
+	if req.Model == "" {
+		req.Model = "afk/auto"
+		if k.Kind != apikey.KindRouter {
+			req.Model = k.Harness + "/default"
+		}
+	}
 	if len(text) > MaxPrompt {
 		o := failure(413, KindTooLarge, "the conversation is %d KiB as a prompt; AFK passes at most %d KiB to a CLI. Send fewer or shorter messages", len(text)>>10, MaxPrompt>>10)
 		a.fail(w, o)
@@ -326,7 +334,7 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 			o := <-result
 			wg.Wait()
 			if o.OK || o.Status == 0 {
-				o = Outcome{Status: 499, Kind: KindUpstream, Error: "the caller went away", Route: o.Route, Run: o.Run, Branch: o.Branch}
+				o = Outcome{Status: 499, Kind: KindCancelled, Error: "the caller went away", Route: o.Route, Run: o.Run, Branch: o.Branch}
 			}
 			s.log(k.Name, req.Model, o, started)
 			return

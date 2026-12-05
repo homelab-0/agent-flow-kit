@@ -707,3 +707,18 @@ func TestHarnessKeyKeepsAListedModelThatLooksLikeAnotherCLI(t *testing.T) {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 }
+
+// A call with no model runs on the key's default and names it; an
+// unknown path is not reported as a missing model.
+func TestNoModelAndUnknownPath(t *testing.T) {
+	r := newRig(t, true)
+	token := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	resp, body := r.post("/v1/chat/completions", token, `{"messages":[{"role":"user","content":"say hi"}]}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"model":"afk/auto"`) {
+		t.Errorf("no model: %d %s", resp.StatusCode, cutText(body, 300))
+	}
+	resp, body = r.post("/v1/nope", token, `{}`)
+	if resp.StatusCode != 404 || strings.Contains(body, "model_not_found") || !strings.Contains(body, "/v1/nope") {
+		t.Errorf("unknown path: %d %s", resp.StatusCode, body)
+	}
+}
