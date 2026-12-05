@@ -24,7 +24,7 @@ Each flag was checked against the CLI's own `--help`; the version is in its [man
 | `auto` | `--permission-mode auto` | `--sandbox workspace-write`, MCP calls to Codex's reviewer (below) | `--permission-mode auto` | `--mode auto` | can't: runs `ask` | can't: runs `edits` |
 | `yolo` | `--dangerously-skip-permissions` | `--dangerously-bypass-approvals-and-sandbox` | `--always-approve` | `--dangerously-skip-permissions` | one-shot runs only: `--auto` | none (all tools) |
 
-One-shot runs (`-p`, and every turn run inside AFK's own screen) use the same table, except Codex and OpenCode. `opencode run` takes `--auto` for `yolo`. `codex exec` can't put a question to anyone, so for Codex:
+One-shot runs (`-p`, and every turn run inside AFK's own screen) use the same table, except Codex, Antigravity and OpenCode. `opencode run` takes `--auto` for `yolo`. `agy -p` puts no question to anyone either: with no `--mode` it wrote a file it was asked to write, and `--mode plan` wrote a plan file instead of answering (checked on agy 1.5.25). So a one-shot `read-only` on agy runs with `--settings '{"toolPermission":"strict"}'`, which answers with its tools off (it can't read your files either), and `ask` runs as that `read-only`. `edits`, `auto` and `yolo` are as in the table. `codex exec` can't put a question to anyone, so for Codex:
 
 - `read-only` is `--sandbox read-only`. Nothing is put to anyone: only MCP tools their server marks read-only run.
 - `ask` keeps the read-only sandbox, and an MCP tool call goes to Codex's own automatic reviewer in your place (see below).
