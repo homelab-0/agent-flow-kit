@@ -23,8 +23,54 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+// CacheDir is where AFK keeps the caches it has always kept beside
+// config.toml that depend on its settings (the synced benchmark catalog):
+// ~/.config/afk, or the folder of the file AFK_CONFIG names (a relative
+// one from the current folder, as config.toml itself is read), so an AFK
+// run with a config of its own doesn't rewrite another one's caches. A
+// folder AFK can't write to (a read-only mount) keeps ~/.config/afk, so
+// the catalog is still refreshed.
+func CacheDir(home string, getenv func(string) string) string {
+	def := filepath.Join(home, ".config", "afk")
+	if getenv == nil {
+		return def
+	}
+	p := getenv("AFK_CONFIG")
+	if p == "" {
+		return def
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return def
+	}
+	dir := filepath.Dir(abs)
+	if !writable(dir) {
+		return def
+	}
+	return dir
+}
+
+var writableDirs sync.Map // dir -> bool, once per process
+
+// writable is whether AFK can make a file in dir, asked once per process.
+func writable(dir string) bool {
+	if v, ok := writableDirs.Load(dir); ok {
+		return v.(bool)
+	}
+	ok := false
+	if f, err := os.CreateTemp(dir, ".afk-write-check-*"); err == nil {
+		name := f.Name()
+		f.Close()
+		os.Remove(name)
+		ok = true
+	}
+	writableDirs.Store(dir, ok)
+	return ok
+}
 
 // Dir is the state folder for a home directory and environment.
 func Dir(home string, getenv func(string) string) string {

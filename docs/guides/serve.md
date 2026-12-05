@@ -114,6 +114,8 @@ If a run fails after part of its answer was already streamed, the stream ends wi
 
 Every response says which CLI and model answered: the `X-AFK-Route` and `X-AFK-Run` headers, and an `afk` object beside the standard fields (`{"harness": "claude", "model": "sonnet", "run": "r-1c04"}`).
 
+A request with no `model` runs on the key's default: `afk/auto` on a router key, the CLI's own default model on a CLI's key, and the response names that (`afk/auto`, `claude/default`). A caller that goes away mid-run stops the run; its record and the serve log say it was stopped (`error=cancelled`, exit 130), not that it failed. A path AFK doesn't serve answers 404 naming the path, not a missing model.
+
 ### Tool calling
 
 A request that lists `tools` has them offered to the model, the way a model API would. The model answers in text, or calls one or more of them (several when it calls them at the same time), and a call comes back in the caller's own format: `tool_calls` with `finish_reason: "tool_calls"` (OpenAI), or `tool_use` blocks with `stop_reason: "tool_use"` (Anthropic), streamed or whole. Any words the model said before the call come with it. The caller runs the tool and sends the result in its next request, with the conversation so far, as it would to any model.
@@ -138,7 +140,7 @@ Which CLIs take tools is in each CLI's manifest (its [`completion` block](../ref
 
 By default a call can only answer. The CLI runs in a new empty folder that is deleted when the run ends, with its tools switched off: no file reads, no shell, no web fetch, no MCP servers, no skills and no hooks. It cannot see or change your files, wherever they are.
 
-Claude Code is told it has no tools, so a request that needs one ("list the files here") gets a short answer saying so, and the run saves no transcript in `~/.claude/projects` (nor does a call that uses your tools). A server started from inside a CLI's own session, such as a terminal Claude Code opened, drops that session's variables first, so nothing it runs is mistaken for part of that session.
+Claude Code is told it has no tools, so a request that needs one ("list the files here") gets a short answer saying so, and the run saves no transcript in `~/.claude/projects` (nor does a call that uses your tools). The empty folder Claude Code still makes there (or in the Claude config AFK gives gateway and local routes) for the run's throwaway folder is removed when the run ends. A run stopped by AFK's own time limit is recorded with exit 124, as a failure. A server started from inside a CLI's own session, such as a terminal Claude Code opened, drops that session's variables first, so nothing it runs is mistaken for part of that session.
 
 Read-only mode alone would not do this. A read-only CLI can still read any file you can, by its full path, and send it back to the caller.
 

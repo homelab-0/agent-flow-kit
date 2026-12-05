@@ -79,6 +79,18 @@ func (e ProbeEnv) path(env, def string) string {
 	return filepath.Join(e.Home, def)
 }
 
+// grokAuthFile is Grok's saved login: AFK_GROK_AUTH_FILE, else
+// auth.json in GROK_HOME, else ~/.grok/auth.json.
+func (e ProbeEnv) grokAuthFile() string {
+	if p := e.getenv("AFK_GROK_AUTH_FILE"); p != "" {
+		return p
+	}
+	if d := e.getenv("GROK_HOME"); d != "" {
+		return filepath.Join(d, "auth.json")
+	}
+	return filepath.Join(e.Home, ".grok", "auth.json")
+}
+
 // SignalsPath is where pool and model failure signals are kept.
 func (e ProbeEnv) SignalsPath() string {
 	return e.path("AFK_ROUTER_SIGNALS_FILE", ".config/afk/pool-signals.json")
@@ -211,7 +223,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	// A newer login file clears a sign-in failure signal for its pool.
 	openaiMt := mtime(codexAuthPath(e))
 	claudeMt := mtime(claudeCredsPath(e))
-	grokMt := mtime(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+	grokMt := mtime(e.grokAuthFile())
 
 	pc := poolCalc{cat: cat, sig: sig, now: e.Now.Unix(), gatewayOn: gw.Online, harnesses: harnesses, binds: binds, signedOut: signedOut, keyed: keyed}
 	pools := map[string]Pool{
@@ -760,7 +772,7 @@ func accountBindings(e ProbeEnv, h map[string]HarnessState, codexMode string, si
 	}
 	// A saved Grok login that Grok itself says it can't use (it ran out)
 	// binds nothing: the plan is offline until Grok signs in again.
-	if keyed["grok"] == "" && !signedOut["grok"] && nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json")) {
+	if keyed["grok"] == "" && !signedOut["grok"] && nonEmpty(e.grokAuthFile()) {
 		add("xai-grok", "grok")
 	}
 	if h["opencode"].Installed || exists(e.path("AFK_OPENCODE_AUTH_FILE", ".local/share/opencode/auth.json")) {
@@ -792,7 +804,7 @@ func apiKeys(e ProbeEnv, h map[string]HarnessState, codexMode string) map[string
 		saved := false
 		switch name {
 		case "grok":
-			saved = nonEmpty(e.path("AFK_GROK_AUTH_FILE", ".grok/auth.json"))
+			saved = nonEmpty(e.grokAuthFile())
 		case "claude":
 			saved = exists(claudeCredsPath(e))
 		case "codex":

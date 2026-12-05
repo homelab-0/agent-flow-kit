@@ -283,6 +283,11 @@ func TestHarnessKeyRunsTheNamedModel(t *testing.T) {
 			t.Errorf("%s ran %v", model, argv)
 		}
 	}
+	// No model at all is the CLI's default, and the answer names it.
+	resp, body := r.post("/v1/chat/completions", token, `{"messages":[{"role":"user","content":"hi"}]}`)
+	if argv, _ := r.lastRun(); resp.StatusCode != 200 || !strings.Contains(body, `"model":"grok/default"`) || !strings.Contains(strings.Join(argv, " "), "-m grok-5 ") {
+		t.Errorf("no model: %d %s %v", resp.StatusCode, cutText(body, 300), argv)
+	}
 	n := r.runCount()
 	for _, model := range []string{"grok/grok-9", "afk/auto", "claude/sonnet", "--yolo"} {
 		if resp, body := ask(model); resp.StatusCode != 404 && resp.StatusCode != 400 {
@@ -705,5 +710,20 @@ func TestHarnessKeyKeepsAListedModelThatLooksLikeAnotherCLI(t *testing.T) {
 	token := r.key(apikey.New{Name: "cx", Kind: apikey.KindHarness, Harness: "codex", Models: []string{"qwen/qwen3-coder"}, Limits: &apikey.Limits{}, Dir: t.TempDir()})
 	if resp, body := r.post("/v1/chat/completions", token, `{"model":"codex/qwen/qwen3-coder","messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != 200 {
 		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
+// A call with no model runs on the key's default and names it; an
+// unknown path is not reported as a missing model.
+func TestNoModelAndUnknownPath(t *testing.T) {
+	r := newRig(t, true)
+	token := r.key(apikey.New{Name: "gw", Kind: apikey.KindRouter})
+	resp, body := r.post("/v1/chat/completions", token, `{"messages":[{"role":"user","content":"say hi"}]}`)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"model":"afk/auto"`) {
+		t.Errorf("no model: %d %s", resp.StatusCode, cutText(body, 300))
+	}
+	resp, body = r.post("/v1/nope", token, `{}`)
+	if resp.StatusCode != 404 || strings.Contains(body, "model_not_found") || !strings.Contains(body, "/v1/nope") {
+		t.Errorf("unknown path: %d %s", resp.StatusCode, body)
 	}
 }
