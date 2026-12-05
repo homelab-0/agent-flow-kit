@@ -620,13 +620,24 @@ func (c *Core) answerVersionOK(ctx context.Context, h, want string) error {
 		return fmt.Errorf("no launch for %s here (is it installed?)", h)
 	}
 	v := c.versionFor(ctx, h, bin)
-	if v == "" || !versionIs(v, want) {
+	if !answerVersionIn(v, want) {
 		if v == "" {
 			v = "a version it wouldn't say"
 		}
-		return fmt.Errorf("%s is %s, and AFK checked how to run it with its tools off on %s only; a newer one could have a tool AFK doesn't switch off. Until AFK is updated for it, a key with no folder can't reach %s (an override can set modes.answer_only)", h, v, want, h)
+		return fmt.Errorf("%s is %s, and AFK checked how to run it with its tools off on %s only; a newer one could have a tool AFK doesn't switch off. Until AFK is updated for it, a key with no folder can't reach %s (an override can set modes.answer_only)", h, v, strings.Join(strings.Fields(strings.ReplaceAll(want, ",", " ")), " and "), h)
 	}
 	return nil
+}
+
+// answerVersionIn is whether version text v names one of the versions
+// in want, a list separated by spaces or commas.
+func answerVersionIn(v, want string) bool {
+	for _, w := range strings.Fields(strings.ReplaceAll(want, ",", " ")) {
+		if v != "" && versionIs(v, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // versionIs: the version text names want as a whole version, so 0.172.0

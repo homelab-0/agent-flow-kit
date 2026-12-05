@@ -85,7 +85,7 @@ func TestTheUsageTabDoesNotCallAPlanHeadingToRunOutOnTrack(t *testing.T) {
 	if !strings.Contains(report, "was heading to run out") {
 		t.Fatalf("afk pools: %s", report)
 	}
-	tab, leans := paceText(pc, now)
+	tab, leans := paceText(pc, now, true)
 	t.Logf("Usage tab pace line: %q (leans %v), adjustment %.1f", tab, leans, pc.Adjustment)
 	if tab == "on track" {
 		t.Errorf("the Usage tab says %q for a plan afk pools says was heading to run out, with routing at %.1f", tab, pc.Adjustment)

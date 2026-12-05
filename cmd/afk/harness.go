@@ -148,6 +148,8 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		signIn := string(h.Auth)
 		if h.AuthExpired {
 			signIn = "expired"
+		} else if noLoginOnDisk(h) {
+			signIn = "no login on disk"
 		}
 		if h.Auth == harness.AuthOK && h.AuthVia != "" {
 			// Copilot on the GitHub CLI's login says whose login it is.
@@ -222,6 +224,8 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		}
 		if h.AuthExpired && h.Login != "" {
 			problems = append(problems, fmt.Sprintf("%s: its saved login has expired; sign in again with: %s", h.Name, h.Login))
+		} else if noLoginOnDisk(h) && h.Login != "" {
+			problems = append(problems, fmt.Sprintf("%s: no login where AFK looks (it may keep one elsewhere); if it isn't signed in: %s", h.Name, h.Login))
 		} else if h.Auth == harness.AuthSignedOut && h.Login != "" {
 			problems = append(problems, fmt.Sprintf("%s: not signed in; sign in with: %s", h.Name, h.Login))
 		}
@@ -233,4 +237,12 @@ func renderHarnesses(r harness.Report, all, color, dark bool) string {
 		}
 	}
 	return b.String()
+}
+
+// noLoginOnDisk is a CLI AFK found no login file for, where that isn't the
+// CLI's own word that it is signed out: it may keep its login in a keyring
+// or elsewhere. The control panel says the same ("no login on disk").
+func noLoginOnDisk(h harness.Info) bool {
+	return h.Auth == harness.AuthSignedOut && !h.AuthExpired &&
+		h.AuthChecked != harness.AuthByStatus && !router.LoginFileIsSignIn(h.Name)
 }

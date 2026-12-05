@@ -185,13 +185,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		// file's newer figure keeps that list, with any window the file
 		// itself gave a figure for.
 		if codexQ.OK && codexQ.Limits == nil && q.Limits != nil {
-			codexQ.Limits = append([]string(nil), q.Limits...)
-			if codexQ.FiveHourPct != nil && !contains(codexQ.Limits, "5h") {
-				codexQ.Limits = append(codexQ.Limits, "5h")
-			}
-			if codexQ.SevenDayPct != nil && !contains(codexQ.Limits, "weekly") {
-				codexQ.Limits = append(codexQ.Limits, "weekly")
-			}
+			codexQ.Limits = withFigureWindows(q.Limits, codexQ)
 		}
 	}
 
@@ -210,6 +204,11 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		runQ := claudeQ
 		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {
 			claudeQ = vq
+		} else if vok && claudeQ.OK && claudeQ.Limits == nil && vq.Limits != nil {
+			// A run's newer figure names only the window it was about;
+			// which limits the plan has is only in the usage service's
+			// list, as for Codex above.
+			claudeQ.Limits = withFigureWindows(vq.Limits, claudeQ)
 		}
 		claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
 	}
@@ -868,6 +867,19 @@ func mergeModelLimits(a, b []ModelLimit) []ModelLimit {
 		if !dup {
 			out = append(out, o)
 		}
+	}
+	return out
+}
+
+// withFigureWindows is a report's list of the plan's limits, plus any
+// window the newer reading q itself gave a figure for.
+func withFigureWindows(limits []string, q quota) []string {
+	out := append([]string(nil), limits...)
+	if (q.FiveHourPct != nil || q.Window == "5h") && !contains(out, "5h") {
+		out = append(out, "5h")
+	}
+	if (q.SevenDayPct != nil || q.Window == "weekly") && !contains(out, "weekly") {
+		out = append(out, "weekly")
 	}
 	return out
 }

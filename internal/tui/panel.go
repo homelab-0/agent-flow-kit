@@ -811,11 +811,16 @@ func (p *Panel) key(k string) tea.Cmd {
 		}
 		fallthrough
 	case "up":
+		// A list that shrank (a row removed, a reload) can leave the
+		// cursor past its end, where it's drawn on the last row; start
+		// from there so one press moves it.
+		p.clampSel()
 		if p.sel[p.tab] > 0 {
 			p.sel[p.tab]--
 		}
 		return nil
 	case "down", "j":
+		p.clampSel()
 		if p.sel[p.tab] < p.rows()-1 {
 			p.sel[p.tab]++
 		}
@@ -1038,6 +1043,13 @@ func (p *Panel) loaded(t Tab) bool {
 
 // rows is how many selectable rows the tab has.
 func (p *Panel) rows() int { return p.rowsOf(p.tab) }
+
+// clampSel keeps the current tab's cursor on a row that exists.
+func (p *Panel) clampSel() {
+	if n := p.rows(); p.sel[p.tab] > n-1 {
+		p.sel[p.tab] = max(n-1, 0)
+	}
+}
 
 func (p *Panel) rowsOf(t Tab) int {
 	switch t {
