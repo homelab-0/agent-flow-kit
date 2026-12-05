@@ -37,7 +37,25 @@ ask = []
 edits = ["--mode", "accept-edits"]
 auto = ["--mode", "auto"]
 yolo = ["--dangerously-skip-permissions"]
-mode_flags = ["--mode"]
+mode_flags = ["--mode", "--settings"]
+
+# One-shot runs (agy -p), checked on agy 1.5.25. agy -p puts no question
+# to anyone: with no --mode it wrote a file it was asked to ("ask" did
+# what auto does), and --mode plan either wrote implementation_plan.md
+# and answered with a link to it, or answered nothing once a tool was
+# refused. --sandbox still let it write. toolPermission "strict" (passed
+# per run with --settings) answered and refused the edit; it refuses
+# reading files and running commands too, and allow rules passed the
+# same way didn't let a read through. So read-only here answers with no
+# tools at all, and ask (nobody to ask) runs as read-only.
+[modes.print]
+read-only = ["--settings", "{\"toolPermission\":\"strict\"}"]
+edits = ["--mode", "accept-edits"]
+auto = ["--mode", "auto"]
+yolo = ["--dangerously-skip-permissions"]
+
+[modes.print.notes]
+read-only = "with nobody to ask, agy answers with its tools off, so it can't read your files either"
 
 [instructions]
 # From Antigravity's documentation (antigravity.google/docs/rules): rules

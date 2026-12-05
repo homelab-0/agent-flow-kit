@@ -973,6 +973,10 @@ func (m Manifest) ModeFlags(requested string, print bool) (flags []string, mode,
 			mode = PermissionModes[i]
 			if mode != requested {
 				note = fmt.Sprintf("%s: can't run in %s, running in %s", m.Name, requested, mode)
+				// What that mode does differently matters as much here.
+				if n := t.Notes[mode]; n != "" {
+					note += " (" + n + ")"
+				}
 			} else if n := t.Notes[mode]; n != "" {
 				note = m.Name + ": " + n
 			}
