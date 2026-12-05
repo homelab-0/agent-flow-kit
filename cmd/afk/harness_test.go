@@ -88,3 +88,21 @@ func TestHarnessSubcommandHelp(t *testing.T) {
 		}
 	}
 }
+
+// A CLI with no login file where AFK looks, and no status command to ask,
+// reads "no login on disk" as on the control panel, not "signed_out".
+func TestHarnessTableNoLoginOnDisk(t *testing.T) {
+	r := harness.Report{Schema: harness.Schema, OS: "linux", Harnesses: []harness.Info{
+		{Name: "qwen", Installed: true, Healthy: true, Version: "0.29.4", Auth: harness.AuthSignedOut,
+			Login: "qwen", InstallMethod: "npm", Efforts: []string{}},
+	}}
+	out := renderHarnesses(r, false, false, true)
+	for _, want := range []string{"no login on disk", "qwen: no login where AFK looks"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "signed_out") || strings.Contains(out, "not signed in") {
+		t.Errorf("says signed out without the CLI's word:\n%s", out)
+	}
+}

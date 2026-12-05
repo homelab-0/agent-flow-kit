@@ -99,6 +99,11 @@ func TestAVendorModelLimitOutlivesANewerRun(t *testing.T) {
 	if pool.QuotaSource != "claude_rate_limit_event" || pool.UsedPct == nil || *pool.UsedPct != 60 {
 		t.Fatalf("pool figure %+v", pool)
 	}
+	// Which limits the plan has is the usage service's list (a weekly one
+	// and no 5-hour one), which the run's reading doesn't carry.
+	if !slices.Equal(pool.LimitWindows, []string{"weekly"}) {
+		t.Errorf("limit windows %v, want the vendor's [weekly]", pool.LimitWindows)
+	}
 	if used, ok := pool.ModelLimitFor("fable"); !ok || used != 100 || pool.FableWeeklyUsedPct == nil || *pool.FableWeeklyUsedPct != 100 {
 		t.Fatalf("model limits %+v", pool.ModelLimits)
 	}

@@ -1625,3 +1625,22 @@ func TestScrollToShowsASpanThatFitsWhole(t *testing.T) {
 		t.Errorf("%q..%q", got[0].plain(), got[7].plain())
 	}
 }
+
+// After the list shrinks under the cursor (the last row removed), one up
+// press moves it; the cursor doesn't sit past the end where it's drawn
+// on the last row anyway.
+func TestUpAfterTheListShrank(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabMCP, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	p.Update(p.Init()())
+	n := p.rows()
+	if n < 2 {
+		t.Fatalf("need two rows, have %d", n)
+	}
+	p.sel[TabMCP] = n + 1 // a row past the end, as after a removal
+	p.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	if p.sel[TabMCP] != n-2 {
+		t.Errorf("one up from past the end: sel %d, want %d", p.sel[TabMCP], n-2)
+	}
+}
