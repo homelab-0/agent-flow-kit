@@ -1885,6 +1885,11 @@ func (s panelSource) trustReposValue(raw string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// The row is saved as a comma-separated list: a folder whose
+		// real path has a comma would be split into two others.
+		if strings.Contains(d, ",") {
+			return "", fmt.Errorf("%s has a comma in its path, which the Trusted folders row can't hold; use afk trust add", d)
+		}
 		if !slices.Contains(out, d) {
 			out = append(out, d)
 		}

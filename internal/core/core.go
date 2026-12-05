@@ -251,7 +251,7 @@ func (c *Core) NotRoutableReason(h string) string {
 	switch {
 	case found && contains(Routable, a.Name):
 		if s, err := c.LoadSettings(""); err == nil && s.Disabled[a.Name] {
-			return h + " is turned off (turn it on again on the Harnesses tab, or afk config set harness." + a.Name + ".enabled true)"
+			return h + " is turned off (turn it on again with afk config set harness." + a.Name + ".enabled true)"
 		}
 	case found:
 		return h + " is installed, but AFK can't run it yet: it finds it and shows its plan, and routes only to " + strings.Join(Routable, ", ")
@@ -866,6 +866,15 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		return nil, &UsageError{"unknown --task " + task}
 	}
 	installed := c.InstalledRoutable()
+	// A CLI asked for by name that can't run says why, even when nothing
+	// else can either.
+	if f.Harness != "" && !contains(installed, f.Harness) {
+		found := strings.Join(installed, ",")
+		if found == "" {
+			found = "none AFK can run"
+		}
+		return nil, &NotInstalledError{fmt.Sprintf("%s (found: %s)", c.NotRoutableReason(f.Harness), found)}
+	}
 	if len(installed) == 0 {
 		return nil, &NotInstalledError{"none of " + strings.Join(Routable, " ") + " is installed"}
 	}
