@@ -1814,6 +1814,16 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 			raw = "0"
 		}
 	}
+	if key == "trust.repos" {
+		// The same checks as afk trust add, for each folder that wasn't
+		// already trusted: it must exist, be a repository or hold some,
+		// and be below home. Entries already saved are kept as they are.
+		v, err := s.trustReposValue(raw)
+		if err != nil {
+			return "", err
+		}
+		raw = v
+	}
 	if strings.HasPrefix(key, "harness.") && strings.HasSuffix(key, ".vendor_usage") {
 		h := strings.TrimSuffix(strings.TrimPrefix(key, "harness."), ".vendor_usage")
 		if !harness.HasVendorLookup(h) {
@@ -1844,6 +1854,47 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 		msg += ", but AFK_LOCAL_ENGINES=off still turns them off here"
 	}
 	return msg, nil
+}
+
+// trustReposValue checks a comma-separated trust.repos value from the
+// Config tab the way afk trust add checks one folder, and returns it with
+// each new folder replaced by what afk trust add would save (the
+// repository root for a folder inside one).
+func (s panelSource) trustReposValue(raw string) (string, error) {
+	repo := s.repo
+	if repo == "" {
+		repo = s.c.Cwd
+	}
+	saved := map[string]bool{}
+	if st, err := s.c.LoadSettings(repo); err == nil {
+		for _, t := range st.TrustedDirs {
+			saved[t] = true
+		}
+	}
+	var out []string
+	for _, e := range strings.Split(raw, ",") {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if saved[e] {
+			out = append(out, e)
+			continue
+		}
+		d, _, err := config.CheckTrustable(s.c.Home, e)
+		if err != nil {
+			return "", err
+		}
+		// The row is saved as a comma-separated list: a folder whose
+		// real path has a comma would be split into two others.
+		if strings.Contains(d, ",") {
+			return "", fmt.Errorf("%s has a comma in its path, which the Trusted folders row can't hold; use afk trust add", d)
+		}
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return strings.Join(out, ", "), nil
 }
 
 func (s panelSource) Command(args ...string) []string {

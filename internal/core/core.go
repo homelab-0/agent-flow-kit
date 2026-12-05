@@ -243,6 +243,24 @@ func (c *Core) InstalledRoutable() []string {
 	return out
 }
 
+// NotRoutableReason says why h is not among InstalledRoutable: turned
+// off, found but not one AFK runs yet, or not installed.
+func (c *Core) NotRoutableReason(h string) string {
+	a, ok := harness.Lookup(h)
+	found := ok && harness.Locate(c.Harness, a) != ""
+	switch {
+	case found && contains(Routable, a.Name):
+		if s, err := c.LoadSettings(""); err == nil && s.Disabled[a.Name] {
+			return h + " is turned off (turn it on again with afk config set harness." + a.Name + ".enabled true)"
+		}
+	case found:
+		return h + " is installed, but AFK can't run it yet: it finds it and shows its plan, and routes only to " + strings.Join(Routable, ", ")
+	case ok && !contains(Routable, a.Name):
+		return h + " is not installed here, and AFK can't run it yet (it routes to " + strings.Join(Routable, ", ") + ")"
+	}
+	return h + " is not installed here"
+}
+
 // state is what one routing session reads once: catalog, pools, models.
 type state struct {
 	r        *router.Router
@@ -848,6 +866,15 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		return nil, &UsageError{"unknown --task " + task}
 	}
 	installed := c.InstalledRoutable()
+	// A CLI asked for by name that can't run says why, even when nothing
+	// else can either.
+	if f.Harness != "" && !contains(installed, f.Harness) {
+		found := strings.Join(installed, ",")
+		if found == "" {
+			found = "none AFK can run"
+		}
+		return nil, &NotInstalledError{fmt.Sprintf("%s (found: %s)", c.NotRoutableReason(f.Harness), found)}
+	}
 	if len(installed) == 0 {
 		return nil, &NotInstalledError{"none of " + strings.Join(Routable, " ") + " is installed"}
 	}
@@ -883,7 +910,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	pinH, pinM := f.Harness, f.Model
 	if pinH != "" && !contains(installed, pinH) {
-		return nil, &NotInstalledError{fmt.Sprintf("%s is not installed here (found: %s)", pinH, strings.Join(installed, ","))}
+		return nil, &NotInstalledError{fmt.Sprintf("%s (found: %s)", c.NotRoutableReason(pinH), strings.Join(installed, ","))}
 	}
 	cands := installed
 	if pinH != "" {

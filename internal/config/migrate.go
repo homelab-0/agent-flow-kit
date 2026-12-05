@@ -274,6 +274,22 @@ func SetKeys(paths Paths, kv [][2]string, dryRun bool) (string, error) {
 				return err
 			}
 		}
+		// Only one gateway can be the default: making one the default
+		// takes it from the others, instead of failing validation.
+		for i, p := range kv {
+			name, ok := strings.CutSuffix(strings.TrimPrefix(p[0], "gateway."), ".default")
+			if !ok || !strings.HasPrefix(p[0], "gateway.") || lits[i] != "true" {
+				continue
+			}
+			for other, g := range f.Config.Gateway {
+				if other == name || !g.Default {
+					continue
+				}
+				if after, err = SetValue(after, "gateway."+other+".default", "false"); err != nil {
+					return err
+				}
+			}
+		}
 		if _, err := Parse(paths.Config, after); err != nil {
 			return err
 		}
