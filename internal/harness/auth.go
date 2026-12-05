@@ -587,5 +587,9 @@ func grokLoginFile(e Env) string {
 	if p := e.getenv("AFK_GROK_AUTH_FILE"); p != "" {
 		return p
 	}
+	// Grok keeps its files in GROK_HOME when that is set.
+	if d := e.getenv("GROK_HOME"); d != "" {
+		return filepath.Join(d, "auth.json")
+	}
 	return e.home(".grok", "auth.json")
 }
