@@ -45,7 +45,7 @@ format = "codex-items"
 [modes]
 verified = "0.172.0"
 older_before = "0.172.0"
-answer_only = "0.172.0"
+answer_only = "0.172.0 0.174.0"
 read-only = ["--sandbox", "read-only", "--ask-for-approval", "never"]
 # ask: a read-only sandbox that asks before anything beyond reading
 # (writes, commands outside the sandbox). Pinned, so a sandbox_mode or
@@ -86,6 +86,11 @@ config_keys = ["sandbox_mode", "approval_policy", "approvals_reviewer", "sandbox
 # ~/.codex/config.toml) and every tool that runs or reads something
 # switched off. On 0.172.0 a call that tried exec was refused with
 # "code-mode host is disabled". Web search stays: it runs at OpenAI.
+# Checked again on 0.174.0: a shell command and a file read were both
+# refused the same way. skill_search no longer exists there (Codex takes
+# --disable for it and ignores it), and --disable multi_agent no longer
+# stops sub-agents, but a sub-agent has the same tools switched off, so
+# it can't run or read anything either.
 # These name the tools to switch off, so a newer Codex could add one they
 # miss: answer mode is refused on any other version (modes.answer_only)
 # until it is checked again.

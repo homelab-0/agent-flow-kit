@@ -645,10 +645,10 @@ type Modes struct {
 	// of your files. afk serve runs a key that has no folder this way. A
 	// CLI without it can't take such a call.
 	Answer *[]string `toml:"answer"`
-	// AnswerOnly, when set, is the one version of the CLI its answer
-	// flags hold for: they switch named tools off, so a later version
-	// could bring a new tool they don't name. Another version is refused
-	// answer mode until AFK (or an override) names it.
+	// AnswerOnly, when set, is the versions of the CLI its answer flags
+	// hold for, separated by spaces: they switch named tools off, so a
+	// later version could bring a new tool they don't name. Another
+	// version is refused answer mode until AFK (or an override) names it.
 	AnswerOnly string `toml:"answer_only"`
 	// OlderBefore, when set, is the first version the tables above hold
 	// for. An installed CLI older than it runs with Older (and OlderPrint
