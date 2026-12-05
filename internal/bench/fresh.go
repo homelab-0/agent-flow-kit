@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // Env is what the freshness check reads.
@@ -30,9 +32,10 @@ func (e Env) now() time.Time {
 	return e.Now
 }
 
-// CatalogPath is the synced catalog: ~/.config/afk/benchmarks.json.
-func CatalogPath(home string) string {
-	return filepath.Join(home, ".config", "afk", "benchmarks.json")
+// CatalogPath is the synced catalog: ~/.config/afk/benchmarks.json, or
+// beside the config.toml AFK_CONFIG names.
+func CatalogPath(home string, getenv func(string) string) string {
+	return filepath.Join(statedir.CacheDir(home, getenv), "benchmarks.json")
 }
 
 func (e Env) seconds(key string, def int64) time.Duration {
@@ -59,7 +62,7 @@ func Due(e Env) bool {
 	now := e.now()
 	ttl := e.seconds("AFK_BENCHMARK_TTL_SEC", 86400)
 	retry := e.seconds("AFK_BENCHMARK_RETRY_SEC", 900)
-	cat := CatalogPath(e.Home)
+	cat := CatalogPath(e.Home, e.getenv)
 	if fi, err := os.Stat(cat); err == nil {
 		// A file dated in the future (a volume restored from a skewed
 		// clock) is stale, not fresh until the clock catches up.
@@ -101,7 +104,7 @@ func AutoSync(ctx context.Context, e Env, sync func(context.Context) int) bool {
 	if !Due(e) {
 		return false
 	}
-	cat := CatalogPath(e.Home)
+	cat := CatalogPath(e.Home, e.getenv)
 	marker := cat + ".sync-attempt"
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		return false

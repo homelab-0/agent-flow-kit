@@ -508,7 +508,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_VAULT_K8S_TOKEN_FILE` | the service account token file for Vault's Kubernetes sign-in (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 | `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
 | `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
-| `AFK_CONFIG` | use this config.toml instead |
+| `AFK_CONFIG` | use this config.toml instead; the synced benchmark catalog is kept beside it too. The CLI version cache and pool failure signals stay in `~/.config/afk`, because they are about the CLIs and plans on this machine, which every config shares |
 
 ## Files AFK keeps
 
@@ -522,7 +522,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | `~/.local/state/afk/signin.json` | what each CLI's status command last said about being signed in (yes or no, and for Codex whether it is on its plan or an API key; never a login), with the path, size and time of the login file it was about, which is how AFK knows the answer is for another login. The [status line](../guides/pools.md#in-your-status-bar) and `afk pools check` reuse it for five minutes, and everything does while `discovery.auto` is off. `afk harness scan` and `afk harness login` clear it; `AFK_SIGNIN_FILE` names another file |
 | `~/.local/state/afk/plan-usage.json` | the last plan usage a CLI reported in AFK's own runs (Claude's `rate_limit_event`), see [how usage is measured](../guides/pools.md#how-usage-is-measured); `AFK_PLAN_USAGE_FILE` names another file |
 | `~/.config/afk/harness-bin-cache.json` | which CLIs answered `--version`, five minutes |
-| `~/.config/afk/benchmarks.json` | the [synced benchmark catalog](benchmark-catalog.md#refreshing-it), used when present and current; `.sync-attempt` beside it marks the last attempt |
+| `~/.config/afk/benchmarks.json` | the [synced benchmark catalog](benchmark-catalog.md#refreshing-it), used when present and current; `.sync-attempt` beside it marks the last attempt. With `AFK_CONFIG` set, it is kept beside that file instead |
 | `~/.config/afk/discovered-models.json` | models the CLIs reported, written by older AFK versions; read while it is less than 7 days old and ignored (with a note) after that, since nothing updates it now. `AFK_DISCOVERED_MODELS_FILE` names a file that is always read |
 | `~/.local/state/afk/skills.json`, `~/.local/state/afk/mcp.json` | which skill copies and MCP entries AFK wrote, so it never touches yours; backups of what a sync replaced are under `~/.local/state/afk/backups/` (the last 20 of each) |
 | `~/.local/state/afk/gateway-claude/` | the separate Claude config for gateway routes |

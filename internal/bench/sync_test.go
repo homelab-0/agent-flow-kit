@@ -378,7 +378,7 @@ func TestDueAndAutoSync(t *testing.T) {
 	e := Env{Home: home, Getenv: func(k string) string { return env[k] }}
 	calls := 0
 	run := func(context.Context) int { calls++; return ExitUnavailable }
-	cat := CatalogPath(home)
+	cat := CatalogPath(home, nil)
 
 	// A missing catalog: one attempt, then the retry window holds.
 	for i := 0; i < 3; i++ {

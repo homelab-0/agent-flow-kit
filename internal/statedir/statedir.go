@@ -26,6 +26,19 @@ import (
 	"time"
 )
 
+// CacheDir is where AFK keeps the caches it has always kept beside
+// config.toml that depend on its settings (the synced benchmark catalog):
+// ~/.config/afk, or the folder of the file AFK_CONFIG names, so an AFK
+// run with a config of its own doesn't rewrite another one's caches.
+func CacheDir(home string, getenv func(string) string) string {
+	if getenv != nil {
+		if p := getenv("AFK_CONFIG"); p != "" && filepath.IsAbs(p) {
+			return filepath.Dir(p)
+		}
+	}
+	return filepath.Join(home, ".config", "afk")
+}
+
 // Dir is the state folder for a home directory and environment.
 func Dir(home string, getenv func(string) string) string {
 	if getenv == nil {
