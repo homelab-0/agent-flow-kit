@@ -454,6 +454,11 @@ func (p *Panel) runWithWorktree() (RunRow, bool) {
 }
 
 func runResult(t Theme, r RunRow) (string, lipgloss.Style) {
+	if r.Exit == 130 {
+		// 130 is a run that was stopped (ctrl+c, or a caller that went
+		// away), not one that failed.
+		return "■ stopped", t.Dim
+	}
 	if r.Exit != 0 {
 		return fmt.Sprintf("! exit %d", r.Exit), t.Bad
 	}

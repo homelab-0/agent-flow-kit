@@ -74,7 +74,7 @@ func (b *CoreBackend) Advise(ctx context.Context, k apikey.Key, req AdviseReques
 		o = failure(503, KindOverloaded, "%v", err)
 	}
 	if errors.Is(err, context.Canceled) {
-		o = failure(499, KindUpstream, "the caller hung up")
+		o = failure(499, KindCancelled, "the caller hung up")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		o = failure(504, KindUpstream, "the advice took longer than %s", adviseTimeout)

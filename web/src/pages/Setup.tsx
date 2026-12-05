@@ -427,7 +427,7 @@ function Keys() {
                       {r.record?.tokens ? `${r.record.tokens.input.toLocaleString()} in · ${r.record.tokens.output.toLocaleString()} out` : "—"}
                     </td>
                     <td className="mono" style={{ fontSize: 12 }}>{r.record?.duration_s ? span(r.record.duration_s) : "—"}</td>
-                    <td className={r.record && r.record.exit !== 0 ? "bad" : "good"}>{r.status === "running" ? "running" : r.record ? (r.record.exit === 0 ? "answered" : `failed (${r.record.exit})`) : r.status}</td>
+                    <td className={r.record && r.record.exit !== 0 && r.record.exit !== 130 ? "bad" : r.record?.exit === 130 ? "faint" : "good"}>{r.status === "running" ? "running" : r.record ? (r.record.exit === 0 ? "answered" : r.record.exit === 130 ? "stopped (the caller went away)" : `failed (${r.record.exit})`) : r.status}</td>
                   </tr>
                 ))}
                 {served.length === 0 && (

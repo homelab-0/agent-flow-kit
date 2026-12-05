@@ -116,8 +116,12 @@ type Outcome struct {
 
 // The kinds of failure.
 const (
-	KindInvalid    = "invalid_request"
-	KindNotFound   = "not_found"
+	KindInvalid  = "invalid_request"
+	KindNotFound = "not_found"
+	// KindNoPath is a path AFK doesn't serve: not found, but not a model.
+	KindNoPath = "no_path"
+	// KindCancelled is a run stopped because its caller went away.
+	KindCancelled  = "cancelled"
 	KindPermission = "permission"
 	KindRateLimit  = "rate_limit"
 	KindOverloaded = "overloaded"
@@ -399,7 +403,13 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 		if err != nil {
 			return failure(500, KindUpstream, "no working folder for the run: %v", err)
 		}
-		defer os.RemoveAll(d)
+		real, _ := filepath.EvalSymlinks(d)
+		defer func() {
+			os.RemoveAll(d)
+			if b.Core != nil {
+				dropClaudeLeftovers(b.Core.Home, b.Core.Getenv, d, real)
+			}
+		}()
 		dir = d
 	} else if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		if b.where() == "mcp" {
@@ -613,6 +623,11 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	mu.Unlock()
 	if id != "" {
 		exit := res.Exit
+		// A run stopped by AFK's time limit failed; 130 is kept for one
+		// whose caller went away. 124 is what timeout(1) exits with.
+		if res.Interrupted && ctx.Err() == context.DeadlineExceeded {
+			exit = 124
+		}
 		// An answer-only run was in a folder that is gone now, and its
 		// CLI was told to save nothing: there is no session to reopen.
 		reopen := out.Session
@@ -650,7 +665,7 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	case res.Interrupted && ctx.Err() == context.DeadlineExceeded:
 		out.Status, out.Kind, out.Error = 504, KindUpstream, fmt.Sprintf("the run on %s passed AFK's limit of %s and was stopped", tried, timeout)
 	case res.Interrupted:
-		out.Status, out.Kind, out.Error = 499, KindUpstream, "the caller went away and the run was stopped"
+		out.Status, out.Kind, out.Error = 499, KindCancelled, "the caller went away and the run was stopped"
 	default:
 		why := strings.TrimSpace(res.Error)
 		switch oneshot.Classify(why) {
