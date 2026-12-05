@@ -220,6 +220,22 @@ Options of `add` and `set`: `--per-minute N`, `--per-day N`, `--concurrent N` (0
 
 `afk serve status` exits 0 and prints the address when one is running, 1 when none is (`--json`: `afk-serve-status/1`). `afk serve stop` asks it to finish.
 
+## `afk host`
+
+The [background AFK](../guides/host.md): one process per user that runs queued background work, reads every plan's usage on a timer (`host.usage_every`, 10m) and near each reset, passes run events on, answers the model API when `host.serve` is on, serves the [web UI](../guides/web.md) when `web.enabled` is on, and offers AFK's local API on a socket only you can open (`$XDG_RUNTIME_DIR/afk/host.sock`, else the state folder). Every change made through that API is written to `audit.ndjson`.
+
+| Command | |
+|---|---|
+| `afk host` | runs it in this terminal until ctrl+c |
+| `afk host start` | runs it in the background (as its service, when installed); it logs to `host.log` in the state folder |
+| `afk host stop` | stops it |
+| `afk host restart` | stops it and starts it again, after an update |
+| `afk host status [--json]` | whether it runs, and what it does |
+| `afk host install` | starts it at login as a user service (systemd on Linux, launchd on macOS), and starts it now |
+| `afk host uninstall` | removes the service and stops it |
+
+Nothing changes when it isn't running: `afk bg` and `afk queue` start their own supervisor, and the other commands read usage as they always have.
+
 ## `afk web`
 
 The [web UI](../guides/web.md), which `afk host` serves when `web.enabled` is on.
@@ -348,6 +364,18 @@ A month on your plans: runs and time per plan, how much of each window that rese
 | `--json` | one object, schema `afk-report/1`: `month`, `from`, `to`, `prices`, `outside_plans` (`runs`, `seconds`), and `plans`, each with `pool`, `plan`, `runs`, `seconds`, `windows` (`window`, `limit` for a limit on some models alone such as Claude's weekly Fable limit, `resets_at`, `used_pct` or null, `last_reading`, `before_reset_s`), `days` (each day of the month a limit was read: `date`, `window`, `limit`, `used_pct` at that day's last reading, `last_reading`; the web UI's month chart draws these), `tokens` (or null), `token_runs` and `barely_touched` |
 
 Exit status: 0, 1 when there is no place for run records or the usage history can't be read, 2 a usage error.
+
+## `afk insights`
+
+`afk insights [checks|usage] [--days <n>] [--repo <dir>] [--json]` checks how your agent CLIs are set up and used against AFK's list of best practices (`checks`), and sums AFK's own run records by kind of task, CLI and model (`usage`); with neither, both. It reads only what AFK already sees: each CLI's files, the project's instruction files (the current folder, or `--repo`), skills, MCP servers and run records. No conversation is read, nothing runs and nothing changes; a figure a CLI didn't report is unknown. `--days` is the window of runs (default 30); `--json` prints `afk-insights/1`. See [insights](../guides/insights.md).
+
+## `afk safety`
+
+`afk safety [--days <n>] [--json]` shows, for each subscription plan, how it was used through AFK and what besides you can reach it: the most sessions at once, the most hours with traffic in a day and in a row, unattended runs (background runs and calls through AFK's keys), which AFK keys can run the plan, and whether `afk serve` can be reached from other machines while such a key exists. Each line reads "fine", "worth a look" or "nothing to go on"; the thresholds are AFK's own and are printed, and each plan links its vendor's policy page. Only runs AFK recorded count (not `afk -p`, nor anything started outside AFK). Nothing runs or changes. See [safety](../guides/safety.md).
+
+## `afk assist`
+
+`afk assist [--json]` shows what each assist slot uses and where its text goes. `afk assist shorten <file> [-y] [--json]` sends an instruction file to the reasoning slot and shows a shorter version as a diff, written after a yes (or with `-y`, keeping a backup first); AFK refuses a proposal that isn't shorter or keeps less than a fifth of the file. The assist model is off until you set a slot (`assist.fast`, `assist.reasoning`). See [assist](../guides/assist.md).
 
 ## `afk hooks`
 

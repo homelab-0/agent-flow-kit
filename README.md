@@ -201,6 +201,9 @@ afk insights [checks|usage]             your setup against best practices, and r
 afk safety [--days n]                   how each plan is being used: sessions at once, hours with traffic, keys
 afk assist [shorten <file>]             the optional assist model: where its text goes, a shorter instruction file as a diff
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
+afk secret [ls|set|rm|doctor ...]       AFK's own secret store: your keychain, or its encrypted vault
+afk sessions / afk attach <session>     the CLI sessions AFK started, and opening one again
+afk logos                               how this terminal draws AFK's logos
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
 afk update [--check] [-y]               update afk itself
 afk version
