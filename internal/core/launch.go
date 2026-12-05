@@ -629,8 +629,6 @@ func (c *Core) answerVersionOK(ctx context.Context, h, want string) error {
 	return nil
 }
 
-// versionIs: the version text names want as a whole version, so 0.172.0
-// is not 0.172.01 or 10.172.0.
 // answerVersionIn is whether version text v names one of the versions
 // in want, a list separated by spaces or commas.
 func answerVersionIn(v, want string) bool {
@@ -642,6 +640,8 @@ func answerVersionIn(v, want string) bool {
 	return false
 }
 
+// versionIs: the version text names want as a whole version, so 0.172.0
+// is not 0.172.01 or 10.172.0.
 func versionIs(text, want string) bool {
 	for i := 0; ; {
 		j := strings.Index(text[i:], want)
