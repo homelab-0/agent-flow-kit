@@ -246,3 +246,20 @@ func grokWritesZeros(vals ...*grokVal) bool {
 	}
 	return false
 }
+
+// LoginExpires is when the CLI's saved login says its token runs out, in
+// Unix seconds, or 0 when AFK can't tell (no file, no expiry in it, or a
+// CLI whose login AFK doesn't read). Only Grok's is read today. The CLI
+// may renew its token by itself, so this is never taken as "signed out":
+// it only says when an earlier "signed in" stops being worth reusing.
+func LoginExpires(e Env, name string) int64 {
+	if name != "grok" {
+		return 0
+	}
+	raw, ok := readLogin(grokLoginFile(e))
+	if !ok {
+		return 0
+	}
+	_, _, expires := grokLogin(raw)
+	return expires
+}
