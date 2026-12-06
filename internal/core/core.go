@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -632,7 +633,7 @@ func (c *Core) discovered() []router.DiscoveredModel {
 }
 
 func (c *Core) discoveredPath() string {
-	return filepath.Join(c.Home, ".config", "afk", "discovered-models.json")
+	return filepath.Join(statedir.CacheDir(c.Home, c.getenv), "discovered-models.json")
 }
 
 func (c *Core) discoveredStale() bool {

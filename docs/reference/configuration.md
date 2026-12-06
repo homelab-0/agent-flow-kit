@@ -483,7 +483,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_CODEX_SESSIONS_DIR` | read Codex's rate limits from here |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | honoured as the CLIs themselves honour them |
 | `AFK_LOCAL_ENGINES` | `off` looks for no [local engines](../guides/local-models.md) |
-| `AFK_ROUTER_SIGNALS_FILE` | use this [signals file](../guides/pools.md#failure-signals) instead of `~/.config/afk/pool-signals.json` |
+| `AFK_ROUTER_SIGNALS_FILE` | use this [signals file](../guides/pools.md#failure-signals) instead of `~/.config/afk/pool-signals.json` (or the one beside `AFK_CONFIG`) |
 
 ### Benchmark sync
 
@@ -508,7 +508,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_VAULT_K8S_TOKEN_FILE` | the service account token file for Vault's Kubernetes sign-in (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 | `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
 | `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
-| `AFK_CONFIG` | use this config.toml instead; the synced benchmark catalog is kept beside it too. The CLI version cache and pool failure signals stay in `~/.config/afk`, because they are about the CLIs and plans on this machine, which every config shares |
+| `AFK_CONFIG` | use this config.toml instead. The files AFK keeps in `~/.config/afk` (the synced benchmark catalog, pool failure signals, the CLI version cache and `discovered-models.json`) are kept beside it too, so a test config doesn't set aside your own plans after its failed runs. When that folder can't be written to, they stay in `~/.config/afk` |
 
 ## Files AFK keeps
 
@@ -517,7 +517,7 @@ AFK keeps its state in one folder, `~/.local/state/afk/` (`$XDG_STATE_HOME/afk/`
 | File | What |
 |---|---|
 | `~/.local/state/afk/runs/<id>.json` | [run records](../guides/runs.md) |
-| `~/.config/afk/pool-signals.json` | [failure signals](../guides/pools.md#failure-signals) |
+| `~/.config/afk/pool-signals.json` | [failure signals](../guides/pools.md#failure-signals); beside `AFK_CONFIG` when it is set, like the other `~/.config/afk` files below |
 | `~/.local/state/afk/accounts.json` | what each CLI last reported about this account (plan name, model names, usage figures; never a login), reused for five minutes; `AFK_ACCOUNTS_FILE` names another file |
 | `~/.local/state/afk/signin.json` | what each CLI's status command last said about being signed in (yes or no, and for Codex whether it is on its plan or an API key; never a login), with the path, size and time of the login file it was about, which is how AFK knows the answer is for another login. The [status line](../guides/pools.md#in-your-status-bar) and `afk pools check` reuse it for five minutes, and everything does while `discovery.auto` is off. `afk harness scan` and `afk harness login` clear it; `AFK_SIGNIN_FILE` names another file |
 | `~/.local/state/afk/plan-usage.json` | the last plan usage a CLI reported in AFK's own runs (Claude's `rate_limit_event`), see [how usage is measured](../guides/pools.md#how-usage-is-measured); `AFK_PLAN_USAGE_FILE` names another file |
