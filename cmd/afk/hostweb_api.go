@@ -331,7 +331,9 @@ func webRoutes(api *host.API, h *hostDeps) {
 		m := probeMachine(ctx)
 		var view []engineText
 		for _, in := range probeEngines(ctx, e, &m) {
-			view = append(view, describeEngine(in))
+			d := describeEngine(in)
+			d.Checks = engineChecks(e, in)
+			view = append(view, d)
 		}
 		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view}}, nil
 	})

@@ -175,3 +175,18 @@ func probeContainers(e Env) Containers {
 	}
 	return c
 }
+
+// FreeSpace is the bytes free on the filesystem that holds path, or
+// would hold it: a path that doesn't exist yet is read at its nearest
+// existing parent. ok is false where it can't be read.
+func FreeSpace(path string) (free int64, ok bool) {
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if _, err := os.Stat(p); err == nil {
+			f, _, _, err := statfsWithin(statfs, p, 3*time.Second)
+			return f, err == nil
+		}
+		if filepath.Dir(p) == p {
+			return 0, false
+		}
+	}
+}

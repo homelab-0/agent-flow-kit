@@ -105,7 +105,7 @@ Every name and note in the catalog is shown with control characters removed: its
 
 The catalog is downloaded the first time `afk local models` runs, from the registry's GitHub repository or, if that fails, `local.sybilsolutions.ai`, and kept in AFK's cache folder. AFK checks the sha256 the catalog carries before keeping it; one that fails never replaces the one kept. `afk local catalog` says which catalog is kept and `afk local catalog update` downloads it again; `u` on the Models view and **Update catalog** in the web UI do the same. The control panel and the web UI never download it on their own.
 
-Downloading models from these recipes comes next; installing the engines they run on is below.
+To download a recipe's weights, or a model into Ollama or llama.cpp, see [models](#models) below; installing the engines they run on is next.
 
 ## Engines
 
@@ -141,6 +141,31 @@ A server AFK starts, from the CLI, the control panel or the web UI, keeps runnin
 Neither server asks for a key. `llama serve` also answers any web page's request (it allows every origin), so a page open in your browser can reach `127.0.0.1:9931` while it runs (Ollama only lets pages on this machine in by default). Stop the server when you don't use it if that matters to you.
 
 The router finds a running engine on its usual port as before, so a model the engine serves can take routes. `local.installs = off` (or `AFK_LOCAL_INSTALLS=off`) turns installing, updating and removing engines off on a locked-down machine; starting and stopping still work. `--json` prints `afk-local-engines/1` ([JSON](../reference/json.md#local-engines-afk-local-engines1)).
+
+## Models
+
+`afk local pull` downloads a model into an engine AFK found running, then loads it once to see whether it fits. `afk local load` makes that check for a model already there, and `afk local rm` deletes one.
+
+```text
+afk local pull <model> [--engine ollama|llama.cpp] [--ctx N] [--no-check] [-y] [--dry-run] [--json]
+afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [--json]
+afk local rm <model> [--engine ollama|llama.cpp] [-y] [--dry-run] [--json]
+afk local pulled [--json]
+```
+
+`<model>` is an Ollama name (`qwen3:8b`, or `ollama:qwen3:8b` to be sure), a GGUF repository on Hugging Face for llama.cpp (`ggml-org/Qwen3-0.6B-GGUF:Q8_0`; without `:QUANT` llama.cpp takes `Q4_K_M` or the first file), or a recipe key from `afk local models`. `--engine` settles a name that could be either.
+
+**Into an engine.** AFK asks the engine's own server to download: Ollama's `/api/pull`, and llama.cpp's router (`llama serve`), which keeps models in the Hugging Face cache. The engine's server must be running (`afk local engine start <engine>`). AFK shows what it will download and asks once; `-y` skips the question, and without a terminal `-y` is needed.
+
+**The check.** After a pull, and for `afk local load`, AFK loads the model with no prompt, so no tokens are generated, at 64K tokens of context (`--ctx` changes it; a model trained on less gets its own most), reads how much memory went to each GPU and how much to the CPU, and unloads it again (`--keep` leaves it loaded). It says the model **fits on the GPU**, **spills to the CPU** (it runs, but slowly) or **runs on the CPU only**, with the sizes. For Ollama the figures are `size` and `size_vram` from `/api/ps`; for llama.cpp they are the router's per-device memory for the model, its context and its compute buffers. AFK keeps each check in its state folder: the Local tab's Engines view, `afk local engines`, `afk local pulled` and the web UI's **Setup → Engines** show it as "measured on this PC", with the time. `--no-check` skips it.
+
+llama.cpp takes a model's context from a preset. AFK keeps its own preset file (`llama-presets.ini` in AFK's state folder), with one section per model it checked (`ctx-size` and `load-on-startup = false`), and starts `llama serve` with `--models-preset` pointing to it once the file has a preset. When a check changes a preset, AFK restarts the server it started so the server reads it. A llama.cpp server AFK didn't start keeps running as it is; AFK says to start it with `afk local engine start llama.cpp`, or to add `--models-preset <file>` to how you start it.
+
+**A recipe's weights.** For a recipe key, AFK downloads the weights the recipe names, at the revision it pins, from Hugging Face into the Hugging Face cache, in its usual layout (`models--<org>--<name>/blobs` and `snapshots/<revision>`), so vLLM, SGLang and llama.cpp find them there. The cache is the first of `LLAMA_CACHE`, `HF_HUB_CACHE` (or `HUGGINGFACE_HUB_CACHE`), `HF_HOME/hub`, `$XDG_CACHE_HOME/huggingface/hub` and `~/.cache/huggingface/hub`. Before it asks, AFK says how much there is to download and how much is free, and stops when that would leave less than 2 GiB. Each file is checked against the sha256 Hugging Face lists for it; one that doesn't match is deleted, never kept. A download that stops is resumed the next time. `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent for a gated repository. Running a recipe in its engine comes in a later AFK.
+
+**Removing.** `afk local rm <model>` asks the engine to delete it. For a recipe, it deletes only weights AFK pulled (AFK keeps a list in its state folder), and keeps a file another snapshot still uses; weights you downloaded yourself stay.
+
+`afk local pulled` lists each engine's models with AFK's check of each, and the recipe weights AFK pulled. `local.installs = off` turns `pull` and `rm` off; `load` still works. `--json` prints `afk-local-pulled/1` ([JSON](../reference/json.md#local-pulls-afk-local-pulled1)).
 
 ## How they are scored
 

@@ -1,0 +1,259 @@
+// Package localstore downloads model weights and keeps them in AFK's
+// model folder, and talks to engines that keep their own models
+// (Ollama) to pull and load them.
+package localstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// HFBase is where Hugging Face answers; tests point it elsewhere.
+var HFBase = "https://huggingface.co"
+
+// HFFile is one file of a Hugging Face repo at a revision, as its tree
+// lists it. SHA256 is set for files kept in LFS, which model weights
+// are; a small file kept in git has only its git blob id.
+type HFFile struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+type hfEntry struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	LFS  *struct {
+		OID  string `json:"oid"`
+		Size int64  `json:"size"`
+	} `json:"lfs"`
+}
+
+// validRepo is "owner/name" with Hugging Face's characters only, so a
+// repo can't walk out of the URL path or the model folder.
+func validRepo(repo string) bool {
+	parts := strings.Split(repo, "/")
+	if len(parts) != 2 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return false
+		}
+		for _, r := range p {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validRevision(rev string) bool {
+	if rev == "" || len(rev) > 128 || strings.Contains(rev, "..") {
+		return false
+	}
+	for _, r := range rev {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// safeRel reports whether p is a relative path that stays inside the
+// folder it is joined to.
+func safeRel(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.Contains(p, "\\") || strings.ContainsRune(p, 0) {
+		return false
+	}
+	c := path.Clean(p)
+	return c == p && c != "." && c != ".." && !strings.HasPrefix(c, "../")
+}
+
+func hfGet(ctx context.Context, c *http.Client, u, token string, extra http.Header) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "afk")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	for k, v := range extra {
+		req.Header[k] = v
+	}
+	return c.Do(req)
+}
+
+func hfStatusErr(resp *http.Response, what string) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	msg := strings.TrimSpace(string(b))
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Errorf("%s: Hugging Face refused (%s); a gated model needs its terms accepted on huggingface.co and HF_TOKEN set", what, resp.Status)
+	case http.StatusNotFound:
+		return fmt.Errorf("%s: not found on Hugging Face", what)
+	}
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return fmt.Errorf("%s: Hugging Face answered %s %s", what, resp.Status, msg)
+}
+
+// Tree lists the files of repo at rev, recursively.
+func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFile, error) {
+	if !validRepo(repo) {
+		return nil, fmt.Errorf("%q isn't a Hugging Face repo name (owner/name)", repo)
+	}
+	if !validRevision(rev) {
+		return nil, fmt.Errorf("%q isn't a revision", rev)
+	}
+	u := HFBase + "/api/models/" + repo + "/tree/" + url.PathEscape(rev) + "?recursive=true"
+	resp, err := hfGet(ctx, c, u, token, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, hfStatusErr(resp, repo+"@"+rev)
+	}
+	var es []hfEntry
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&es); err != nil {
+		return nil, fmt.Errorf("%s@%s: unreadable file list: %v", repo, rev, err)
+	}
+	var out []HFFile
+	for _, e := range es {
+		if e.Type != "file" || !safeRel(e.Path) {
+			continue
+		}
+		f := HFFile{Path: e.Path, Size: e.Size}
+		if e.LFS != nil {
+			f.SHA256 = strings.ToLower(e.LFS.OID)
+			if e.LFS.Size > 0 {
+				f.Size = e.LFS.Size
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// Progress is told how far a download has come.
+type Progress func(file string, done, total int64)
+
+// ErrHashMismatch is a download whose bytes aren't the ones Hugging
+// Face's tree names.
+var ErrHashMismatch = errors.New("the downloaded file doesn't match its sha256 on Hugging Face")
+
+// Download fetches one file to dest, resuming a dest+".part" left by an
+// earlier try, and checks it against f.SHA256 before moving it into
+// place. A file without a sha256 (kept in git, not LFS) is checked by
+// size only.
+func Download(ctx context.Context, c *http.Client, repo, rev, token string, f HFFile, dest string, progress Progress) error {
+	if !validRepo(repo) || !validRevision(rev) || !safeRel(f.Path) {
+		return fmt.Errorf("refusing to download %s@%s/%s", repo, rev, f.Path)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	part := dest + ".part"
+	h := sha256.New()
+	var have int64
+	if pf, err := os.Open(part); err == nil {
+		n, cerr := io.Copy(h, pf)
+		pf.Close()
+		if cerr == nil && (f.Size == 0 || n <= f.Size) {
+			have = n
+		} else {
+			h.Reset()
+			_ = os.Remove(part)
+		}
+	}
+	segs := strings.Split(f.Path, "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	u := HFBase + "/" + repo + "/resolve/" + url.PathEscape(rev) + "/" + strings.Join(segs, "/")
+	hdr := http.Header{}
+	if have > 0 {
+		hdr.Set("Range", "bytes="+strconv.FormatInt(have, 10)+"-")
+	}
+	if !(f.Size > 0 && have == f.Size) {
+		resp, err := hfGet(ctx, c, u, token, hdr)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		switch {
+		case resp.StatusCode == http.StatusPartialContent && have > 0:
+		case resp.StatusCode == http.StatusOK:
+			// The server sent the whole file: start over.
+			have = 0
+			h.Reset()
+			_ = os.Remove(part)
+		case resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && have > 0:
+			// The part already holds every byte.
+		default:
+			return hfStatusErr(resp, f.Path)
+		}
+		if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
+			out, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+			if err != nil {
+				return err
+			}
+			buf := make([]byte, 1<<20)
+			last := time.Time{}
+			for {
+				n, rerr := resp.Body.Read(buf)
+				if n > 0 {
+					if _, werr := out.Write(buf[:n]); werr != nil {
+						out.Close()
+						return werr
+					}
+					h.Write(buf[:n])
+					have += int64(n)
+					if progress != nil && time.Since(last) > 500*time.Millisecond {
+						progress(f.Path, have, f.Size)
+						last = time.Now()
+					}
+				}
+				if rerr == io.EOF {
+					break
+				}
+				if rerr != nil {
+					out.Close()
+					return fmt.Errorf("%s: download stopped at %d bytes (run it again to resume): %v", f.Path, have, rerr)
+				}
+			}
+			if err := out.Close(); err != nil {
+				return err
+			}
+		}
+	}
+	if progress != nil {
+		progress(f.Path, have, f.Size)
+	}
+	if f.Size > 0 && have != f.Size {
+		return fmt.Errorf("%s: got %d bytes of %d (run it again to resume)", f.Path, have, f.Size)
+	}
+	if f.SHA256 != "" && hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
+		_ = os.Remove(part)
+		return fmt.Errorf("%s: %w", f.Path, ErrHashMismatch)
+	}
+	return os.Rename(part, dest)
+}

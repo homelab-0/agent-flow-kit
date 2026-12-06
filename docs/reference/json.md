@@ -25,6 +25,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
 | `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 | `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
+| `afk-local-pulled/1` | `afk local pulled --json` ([below](#local-pulls-afk-local-pulled1)) |
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
@@ -291,6 +292,10 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 ## Local engines (`afk-local-engines/1`)
 
 `afk local engines --json` prints `engines`, one per engine AFK knows: `name` (`ollama`, `llama.cpp`), `display`, `engine` (the router's name), `docs`, `installed`, `bin` and `path` (the program found), `version` (llama.cpp's as `b13004`), `method` (`script`, `brew`, `winget`, `pacman`, `apt`, `rpm`, `mise`, `app` or `other`) with `method_text`, `by_afk` (AFK installed it), `build` (llama.cpp: `backend` of `cuda`, `rocm`, `vulkan`, `metal` or `cpu`, `why`, `skip` (the installer switches AFK sets) and `installed`, the build the install here got when its files show it), `service` (`scope` `system` or `user`, `unit`, `active`, `enabled`, `file`, `by_afk`), `afk_process` (a server AFK started: `pid`, `port`, `path`, `argv`, `log`, `started`), `url`, `port`, `running`, `messages_api` (absent when not running), `models`, `embedding`, `store` and `store_from` (where it keeps models, and where that was read), and `notes`.
+
+## Local pulls (`afk-local-pulled/1`)
+
+`afk local pulled --json` prints `engines`, one per engine AFK knows, each with `name`, `running`, `note` (why its models aren't listed) and `models`: `name`, `status` (llama.cpp's: `unloaded`, `loading`, `loaded` and so on) and `check`, AFK's last load of it (`engine`, `model`, `ctx` (the context it loaded at), `asked_ctx`, `gpu_bytes`, `cpu_bytes`, `devices`, `at`, `error`). `cache` is the Hugging Face cache, and `weights` the recipe weights AFK pulled into it: `repo`, `revision`, `files`, `bytes`, `fetched_at`, `for` (the recipes) and `dir` (the snapshot folder).
 
 ## Scan (`afk-harness-scan/1`)
 

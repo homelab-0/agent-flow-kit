@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -114,7 +115,7 @@ func localEnginesCmd(argv []string, stdout, stderr io.Writer) int {
 	if asJSON {
 		return printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-engines/1", "engines": infos})
 	}
-	if err := printEngines(stdout, infos); err != nil {
+	if err := printEngines(stdout, e, infos); err != nil {
 		fmt.Fprintln(stderr, "afk:", err)
 		return 1
 	}
@@ -164,7 +165,7 @@ func engineAPI(in localengine.Info) string {
 	return "no Messages API"
 }
 
-func printEngines(out io.Writer, infos []localengine.Info) error {
+func printEngines(out io.Writer, e localengine.Env, infos []localengine.Info) error {
 	w := &errWriter{w: out}
 	for i, in := range infos {
 		if i > 0 {
@@ -187,6 +188,9 @@ func printEngines(out io.Writer, infos []localengine.Info) error {
 		row("models", d.Models)
 		row("embedding", d.Embedding)
 		row("models kept in", d.Store)
+		for _, c := range engineChecks(e, in) {
+			row("checked", c)
+		}
 		for _, n := range d.Notes {
 			row("note", n)
 		}
@@ -1047,6 +1051,9 @@ type engineText struct {
 	UpdateHint    string   `json:"update_hint,omitempty"`
 	RemoveHint    string   `json:"remove_hint,omitempty"`
 	Notes         []string `json:"notes,omitempty"`
+	// Checks are the loads AFK made of this engine's models (afk local
+	// load), measured on this PC.
+	Checks        []string `json:"checks,omitempty"`
 	CanStop       bool     `json:"can_stop"`
 	SystemService bool     `json:"system_service"`
 	UserService   bool     `json:"user_service"`
@@ -1117,14 +1124,28 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 	return t
 }
 
-func engineRows(infos []localengine.Info) []tui.LocalEngineRow {
+// engineChecks are the checks AFK kept for the engine's models, in words.
+func engineChecks(e localengine.Env, in localengine.Info) []string {
+	var out []string
+	for _, c := range readChecks(e) {
+		if c.Engine != in.Name || c.Model == "" {
+			continue
+		}
+		out = append(out, c.Model+": "+c.text()+"; measured on this PC "+c.At.Local().Format("2006-01-02 15:04"))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func engineRows(e localengine.Env, infos []localengine.Info) []tui.LocalEngineRow {
 	out := make([]tui.LocalEngineRow, 0, len(infos))
 	for _, in := range infos {
 		d := describeEngine(in)
+		d.Checks = engineChecks(e, in)
 		out = append(out, tui.LocalEngineRow{Name: d.Name, Display: d.Display, Installed: d.Installed, Running: d.Running,
 			InstalledText: d.InstalledText, Program: d.Program, Build: d.Build, Service: d.Service, Server: d.Server,
 			API: d.API, Models: d.Models, Embedding: d.Embedding, Store: d.Store, Next: d.Next, Notes: d.Notes, CanStop: d.CanStop,
-			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn})
+			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn, Checks: d.Checks})
 	}
 	return out
 }

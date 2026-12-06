@@ -34,6 +34,8 @@ type LocalEngineRow struct {
 	// whether that service is there.
 	UserService   bool
 	UserServiceOn bool
+	// Checks are AFK's loads of this engine's models, measured on this PC.
+	Checks []string
 }
 
 func (p *Panel) enginesKey(k string) tea.Cmd {
@@ -164,6 +166,9 @@ func (p *Panel) engineDetail(e LocalEngineRow, w int) []line {
 	add("models", e.Models)
 	add("embedding", e.Embedding)
 	add("models in", e.Store)
+	for _, c := range e.Checks {
+		add("checked", c)
+	}
 	for _, n := range e.Notes {
 		add("note", n)
 	}

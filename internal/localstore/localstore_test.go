@@ -1,0 +1,393 @@
+package localstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+
+// fakeHF serves one repo at one revision.
+func fakeHF(t *testing.T, files map[string][]byte, bad map[string]bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/models/org/model/tree/abc123":
+			var es []map[string]any
+			for p, b := range files {
+				es = append(es, map[string]any{"type": "file", "path": p, "size": len(b), "lfs": map[string]any{"oid": sum(b), "size": len(b)}})
+			}
+			es = append(es, map[string]any{"type": "directory", "path": "sub"}, map[string]any{"type": "file", "path": "../evil", "size": 1})
+			_ = json.NewEncoder(w).Encode(es)
+		case strings.HasPrefix(r.URL.Path, "/org/model/resolve/abc123/"):
+			p := strings.TrimPrefix(r.URL.Path, "/org/model/resolve/abc123/")
+			b, ok := files[p]
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			if bad[p] {
+				b = append([]byte("X"), b[1:]...)
+			}
+			if rg := r.Header.Get("Range"); rg != "" {
+				from, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+				if from >= len(b) {
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					return
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(b)-1, len(b)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(b[from:])
+				return
+			}
+			_, _ = w.Write(b)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := HFBase
+	HFBase = srv.URL
+	t.Cleanup(func() { HFBase = old })
+	return srv
+}
+
+func TestTreeAndDownloadResume(t *testing.T) {
+	weights := []byte(strings.Repeat("w", 5000))
+	fakeHF(t, map[string][]byte{"model.gguf": weights, "sub/mmproj.gguf": []byte("mm")}, nil)
+	tree, err := Tree(context.Background(), http.DefaultClient, "org/model", "abc123", "")
+	if err != nil || len(tree) != 2 {
+		t.Fatalf("tree %v %v", tree, err)
+	}
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "model.gguf")
+	// An earlier try left the first 1200 bytes.
+	if err := os.WriteFile(dest+".part", weights[:1200], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var f HFFile
+	for _, x := range tree {
+		if x.Path == "model.gguf" {
+			f = x
+		}
+	}
+	var last int64
+	if err := Download(context.Background(), http.DefaultClient, "org/model", "abc123", "", f, dest, func(_ string, done, _ int64) { last = done }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(dest)
+	if string(got) != string(weights) || last != 5000 {
+		t.Errorf("got %d bytes, progress %d", len(got), last)
+	}
+	if _, err := os.Stat(dest + ".part"); !os.IsNotExist(err) {
+		t.Error("the part outlived the download")
+	}
+}
+
+func TestDownloadHashMismatch(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("real bytes")}, map[string]bool{"model.gguf": true})
+	tree, _ := Tree(context.Background(), http.DefaultClient, "org/model", "abc123", "")
+	dest := filepath.Join(t.TempDir(), "model.gguf")
+	err := Download(context.Background(), http.DefaultClient, "org/model", "abc123", "", tree[0], dest, nil)
+	if !errors.Is(err, ErrHashMismatch) {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Error("a file with the wrong bytes was kept")
+	}
+}
+
+func TestRefusesBadNames(t *testing.T) {
+	for _, repo := range []string{"../x", "a/b/c", "a", "a/..", "a/b c"} {
+		if _, err := Tree(context.Background(), http.DefaultClient, repo, "main", ""); err == nil {
+			t.Errorf("%q accepted", repo)
+		}
+	}
+	if _, err := ParseWeights(json.RawMessage(`[{"repo":"a/b","revision":"r","files":["../../etc/passwd"]}]`)); err == nil {
+		t.Error("a file outside the repo accepted")
+	}
+}
+
+func TestParseWeights(t *testing.T) {
+	cases := map[string]int{
+		`[{"repo":"a/b","revision":"r1","files":["x.gguf","y.gguf"],"at":"models","layout":"dir"}]`: 2,
+		`[{"repo":"a/b","revision":"r1","files":"x.gguf, y.gguf","layout":"dir"}]`:                  2,
+		`{"repo":"a/b","revision":"r1","at":"/models/x"}`:                                           0,
+		`[{"repo":"a/b","revision":"r1","layout":"hub"}]`:                                           0,
+	}
+	for raw, n := range cases {
+		ws, err := ParseWeights(json.RawMessage(raw))
+		if err != nil || len(ws) != 1 || len(ws[0].Files) != n || ws[0].Repo != "a/b" {
+			t.Errorf("%s: %+v %v", raw, ws, err)
+		}
+	}
+	if ws, err := ParseWeights(nil); err != nil || ws != nil {
+		t.Errorf("none: %v %v", ws, err)
+	}
+}
+
+func TestStorePullListRemove(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights"), "README.md": []byte("readme")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "local-models.json")}
+	set := WeightSet{Repo: "org/model", Revision: "abc123", Files: []string{"model.gguf"}}
+	p, err := s.PlanPull(context.Background(), http.DefaultClient, set, "")
+	if err != nil || len(p.Files) != 1 || p.Need() != 7 {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	e, err := s.Pull(context.Background(), http.DefaultClient, p, "", "recipe-1", time.Now(), nil)
+	if err != nil || e.Bytes != 7 || len(e.For) != 1 {
+		t.Fatalf("pull %+v %v", e, err)
+	}
+	if p, _ = s.PlanPull(context.Background(), http.DefaultClient, set, ""); p.Need() != 0 {
+		t.Errorf("a pulled file still needs %d bytes", p.Need())
+	}
+	// The whole repo, for another recipe: the entry grows.
+	p, _ = s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: "abc123"}, "")
+	if e, err = s.Pull(context.Background(), http.DefaultClient, p, "", "recipe-2", time.Now(), nil); err != nil || len(e.Files) != 2 || len(e.For) != 2 {
+		t.Fatalf("second pull %+v %v", e, err)
+	}
+	es, _ := s.List()
+	if len(es) != 1 {
+		t.Fatalf("list %+v", es)
+	}
+	// The hub layout: the snapshot links to a blob named by its sha256.
+	link := filepath.Join(s.SnapshotDir("org/model", "abc123"), "model.gguf")
+	if b, err := os.ReadFile(link); err != nil || string(b) != "weights" {
+		t.Fatalf("snapshot file: %q %v", b, err)
+	}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	if _, err := os.Stat(blob); err != nil {
+		t.Fatal(err)
+	}
+	// Another tool's snapshot of the same repo shares the blob.
+	other := filepath.Join(s.Dir, "models--org--model", "snapshots", "zzz999")
+	_ = os.MkdirAll(other, 0o755)
+	if err := os.Symlink(filepath.Join("..", "..", "blobs", sum([]byte("weights"))), filepath.Join(other, "model.gguf")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := s.Remove("org/model", ""); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ = s.List(); len(es) != 0 {
+		t.Errorf("after remove %+v", es)
+	}
+	if _, err := os.Stat(s.SnapshotDir("org/model", "abc123")); !os.IsNotExist(err) {
+		t.Error("the snapshot outlived the remove")
+	}
+	if _, err := os.Stat(blob); err != nil {
+		t.Error("a blob another snapshot uses was removed")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("readme")))); !os.IsNotExist(err) {
+		t.Error("a blob nothing uses outlived the remove")
+	}
+	if _, err := s.Remove("org/model", ""); err == nil {
+		t.Error("removed a repo AFK has no record of")
+	}
+}
+
+func TestOllama(t *testing.T) {
+	loaded := false
+	var gotCtx float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &body)
+		switch r.URL.Path {
+		case "/api/pull":
+			if body["model"] == "nope" {
+				fmt.Fprintln(w, `{"error":"pull model manifest: file does not exist"}`)
+				return
+			}
+			fmt.Fprintln(w, `{"status":"pulling manifest"}`)
+			fmt.Fprintln(w, `{"status":"pulling abc","digest":"sha256:abcdef0123456789abcdef","total":100,"completed":50}`)
+			fmt.Fprintln(w, `{"status":"success"}`)
+		case "/api/generate":
+			if o, ok := body["options"].(map[string]any); ok {
+				gotCtx, _ = o["num_ctx"].(float64)
+			}
+			loaded = true
+			fmt.Fprintln(w, `{"model":"qwen3:0.6b","response":"","done":true,"done_reason":"load"}`)
+		case "/api/ps":
+			if !loaded {
+				fmt.Fprintln(w, `{"models":[]}`)
+				return
+			}
+			fmt.Fprintln(w, `{"models":[{"name":"qwen3:0.6b","model":"qwen3:0.6b","size":1000,"size_vram":1000,"context_length":65536}]}`)
+		case "/api/delete":
+			if body["model"] != "qwen3:0.6b" {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprintln(w, `{"error":"model 'x' not found"}`)
+			}
+		}
+	}))
+	defer srv.Close()
+	o := Ollama{Base: srv.URL}
+	var seen int64
+	if err := o.Pull(context.Background(), "qwen3:0.6b", func(_ string, done, _ int64) { seen = done }); err != nil || seen != 50 {
+		t.Fatalf("pull %v %d", err, seen)
+	}
+	if err := o.Pull(context.Background(), "nope", nil); err == nil || !strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("bad pull: %v", err)
+	}
+	l, err := o.Load(context.Background(), "qwen3:0.6b", 65536, "2m")
+	if err != nil || l.SizeVRAM != 1000 || l.Context != 65536 || gotCtx != 65536 {
+		t.Fatalf("load %+v %v ctx %v", l, err, gotCtx)
+	}
+	if err := o.Delete(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Errorf("delete: %v", err)
+	}
+}
+
+func TestHubDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the cases are Unix paths")
+	}
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	cases := []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{}, "/h/.cache/huggingface/hub"},
+		{map[string]string{"XDG_CACHE_HOME": "/x"}, "/x/huggingface/hub"},
+		{map[string]string{"HF_HOME": "/hf", "XDG_CACHE_HOME": "/x"}, "/hf/hub"},
+		{map[string]string{"HF_HUB_CACHE": "/hub", "HF_HOME": "/hf"}, "/hub"},
+		{map[string]string{"LLAMA_CACHE": "/ll", "HF_HUB_CACHE": "/hub"}, "/ll"},
+		{map[string]string{"HF_HOME": "relative"}, "/h/.cache/huggingface/hub"},
+	}
+	for _, c := range cases {
+		if got := HubDir("/h", env(c.env)); filepath.ToSlash(got) != c.want {
+			t.Errorf("%v: %s", c.env, got)
+		}
+	}
+}
+
+// fakeRouter is `llama serve` in router mode: /models, the event
+// stream, download, load, unload, delete.
+func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
+	t.Helper()
+	status := map[string]string{"org/cached:Q4_K_M": "unloaded"}
+	events := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		id := body["model"]
+		switch {
+		case r.URL.Path == "/models" && r.Method == http.MethodGet:
+			var data []map[string]any
+			for k, v := range status {
+				data = append(data, map[string]any{"id": k, "status": map[string]any{"value": v}, "source": "cache", "can_remove": true, "context_length": 40960})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+		case r.URL.Path == "/models/sse":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case ev := <-events:
+					fmt.Fprintf(w, "data: %s\n\n", ev)
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
+		case r.URL.Path == "/models" && r.Method == http.MethodPost:
+			if !strings.Contains(id, "/") {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":{"message":"invalid HF repo format, expected <user>/<model>[:quant]"}}`)
+				return
+			}
+			status[id] = "downloading"
+			fmt.Fprint(w, `{"success":true}`)
+			events <- fmt.Sprintf(`{"model":%q,"event":"download_progress","data":{"progress":{"https://huggingface.co/x/resolve/sha/m.gguf":{"done":50,"total":100}}}}`, id)
+			status[id] = "unloaded"
+			events <- fmt.Sprintf(`{"model":%q,"event":"download_finished"}`, id)
+		case r.URL.Path == "/models/load":
+			if _, ok := status[id]; !ok {
+				w.WriteHeader(http.StatusNotFound)
+				fmt.Fprint(w, `{"error":{"message":"File Not Found","type":"not_found_error","code":404}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":true}`)
+			events <- `{"model":"other","event":"status_change","data":{"status":"loaded"}}`
+			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loading"}}`, id)
+			if loadFails {
+				events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"unloaded","exit_code":1}}`, id)
+				return
+			}
+			status[id] = "loaded"
+			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded","memory":{"n_ctx":40960,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}}}`, id)
+		case r.URL.Path == "/models/unload":
+			if status[id] != "loaded" {
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprint(w, `{"error":"model is not running"}`)
+				return
+			}
+			status[id] = "unloaded"
+			fmt.Fprint(w, `{"success":true}`)
+		case r.URL.Path == "/models" && r.Method == http.MethodDelete:
+			delete(status, r.URL.Query().Get("model"))
+			fmt.Fprint(w, `{"success":true}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestLlamaRouter(t *testing.T) {
+	srv := fakeRouter(t, false)
+	l := LlamaRouter{Base: srv.URL}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var seen int64
+	if err := l.Pull(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", func(_ string, done, _ int64) { seen = done }); err != nil || seen != 50 {
+		t.Fatalf("pull %v %d", err, seen)
+	}
+	if err := l.Pull(ctx, "nonsense", nil); err == nil || !strings.Contains(err.Error(), "invalid HF repo format") {
+		t.Errorf("bad pull: %v", err)
+	}
+	info, err := l.Load(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0")
+	if err != nil || info.Ctx != 40960 || len(info.Devices) != 1 || info.Devices[0].Name != "CUDA0" {
+		t.Fatalf("load %+v %v", info, err)
+	}
+	if err := l.Unload(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unload(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("second unload: %v", err)
+	}
+	if _, err := l.Load(ctx, "nope/x"); err == nil || !strings.Contains(err.Error(), "File Not Found") {
+		t.Errorf("unknown load: %v", err)
+	}
+	if err := l.Delete(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := l.Find(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); ok {
+		t.Error("deleted model still listed")
+	}
+}
+
+func TestLlamaRouterLoadFails(t *testing.T) {
+	l := LlamaRouter{Base: fakeRouter(t, true).URL}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := l.Load(ctx, "org/cached:Q4_K_M"); err == nil || !strings.Contains(err.Error(), "exit 1") {
+		t.Errorf("failed load: %v", err)
+	}
+}

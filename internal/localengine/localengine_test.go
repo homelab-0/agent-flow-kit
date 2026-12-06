@@ -462,3 +462,34 @@ func TestStopFailureKeepsRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestPresets(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	llama := man.Bins[0]
+	if a := presetArgs(e, man, llama); a != nil {
+		t.Errorf("no presets yet, but %v", a)
+	}
+	if ch, err := SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 40960); err != nil || !ch {
+		t.Fatal(ch, err)
+	}
+	if ch, _ := SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 40960); ch {
+		t.Error("the same preset changed the file")
+	}
+	_, _ = SetPreset(e, "unsloth/Other-GGUF:Q4_K_M", 65536)
+	ps, err := Presets(e)
+	if err != nil || len(ps) != 2 || ps[0].ID != "ggml-org/Qwen3-0.6B-GGUF:Q8_0" || ps[0].Ctx != 40960 || ps[1].Ctx != 65536 {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	if a := presetArgs(e, man, llama); len(a) != 2 || a[0] != "--models-preset" {
+		t.Errorf("args %v", a)
+	}
+	if _, err := SetPreset(e, "x]\n[evil", 1); err == nil {
+		t.Error("an id that breaks the file was accepted")
+	}
+	_, _ = SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 0)
+	_, _ = SetPreset(e, "unsloth/Other-GGUF:Q4_K_M", 0)
+	if _, err := os.Stat(PresetFile(e)); !os.IsNotExist(err) {
+		t.Error("an empty preset file was kept")
+	}
+}

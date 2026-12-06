@@ -126,7 +126,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if path == "" {
 		path = in.Path
 	}
-	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
 		// Started from a systemd unit (afk host as a user service): a
@@ -334,7 +334,7 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 	if path == "" {
 		path = in.Path
 	}
-	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	if on && strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return ServicePlan{}, fmt.Errorf("%s's path has a control character in it, which AFK won't write into a service: %q", man.Display, path)
 	}
@@ -464,4 +464,20 @@ func systemdQuote(argv []string) string {
 
 func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}
+
+// PresetFile is where AFK keeps llama.cpp's model presets: one section
+// per model AFK set up, with the context it loads at.
+func PresetFile(e Env) string { return filepath.Join(e.State, "llama-presets.ini") }
+
+// presetArgs points llama.cpp's router at AFK's presets, when there are
+// any. Only `llama serve` runs as a router.
+func presetArgs(e Env, man Manifest, bin Bin) []string {
+	if man.Name != "llama.cpp" || bin.Name != "llama" {
+		return nil
+	}
+	if st, err := os.Stat(PresetFile(e)); err != nil || st.Size() == 0 {
+		return nil
+	}
+	return []string{"--models-preset", PresetFile(e)}
 }

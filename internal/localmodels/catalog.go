@@ -157,6 +157,10 @@ type Launch struct {
 	MinCUDA *float64        `json:"min_cuda,omitempty"`
 	Needs   *Needs          `json:"needs,omitempty"`
 	Vision  bool            `json:"vision"`
+	// Weights is what the recipe downloads: a list of sets (or one
+	// set), each a Hugging Face repo at a pinned revision, read by
+	// localstore.ParseWeights.
+	Weights json.RawMessage `json:"weights,omitempty"`
 	Source  string          `json:"source,omitempty"`
 	Setup   string          `json:"setup,omitempty"`
 }
