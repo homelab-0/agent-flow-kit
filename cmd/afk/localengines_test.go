@@ -344,3 +344,16 @@ func TestDescribeEngineHints(t *testing.T) {
 		t.Errorf("Homebrew llama.cpp hints: %+v", d)
 	}
 }
+
+func TestLocalEngineServiceNeedsUserManager(t *testing.T) {
+	in := llamaMissing()
+	in.Installed, in.Path, in.Bin = true, "/home/me/.local/bin/llama", "llama"
+	f := setupEngines(t, in)
+	_, errs, code := runLocal("engine", "service", "llama.cpp", "on", "-y")
+	if code != 1 || !strings.Contains(errs, "systemd doesn't answer") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if m, _ := filepath.Glob(filepath.Join(f.e.Home, ".config", "systemd", "user", "*")); len(m) != 0 {
+		t.Errorf("left %v", m)
+	}
+}

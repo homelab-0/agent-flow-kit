@@ -295,7 +295,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 ## Local pulls (`afk-local-pulled/1`)
 
-`afk local pulled --json` prints `engines`, one per engine AFK knows, each with `name`, `running`, `note` (why its models aren't listed) and `models`: `name`, `status` (llama.cpp's: `unloaded`, `loading`, `loaded` and so on) and `check`, AFK's last load of it (`engine`, `model`, `ctx` (the context it loaded at), `asked_ctx`, `gpu_bytes`, `cpu_bytes`, `devices`, `at`, `error`). `cache` is the Hugging Face cache, and `weights` the recipe weights AFK pulled into it: `repo`, `revision`, `files`, `bytes`, `fetched_at`, `ref` (the branch the recipe named, when not a commit), `for` (the recipes), `dir` (the snapshot folder), and `blobs` and `wrote`, the blobs and snapshot files AFK itself put there.
+`afk local pulled --json` prints `engines`, one per engine AFK knows, each with `name`, `running`, `note` (why its models aren't listed) and `models`: `name`, `status` (llama.cpp's: `unloaded`, `loading`, `loaded` and so on) and `check`, AFK's last load of it (`engine`, `model`, `ctx` (the context it loaded at), `asked_ctx`, `gpu_bytes`, `cpu_bytes`, `host_bytes` (llama.cpp's own share of system memory, not a spill), `devices`, `at`, `error`). `cache` is the Hugging Face cache, and `weights` the recipe weights AFK pulled into it: `repo`, `revision`, `files`, `bytes`, `fetched_at`, `ref` (the branch the recipe named, when not a commit), `for` (the recipes), `dir` (the snapshot folder), and `blobs` and `wrote`, the blobs and snapshot files AFK itself put there.
 
 ## Scan (`afk-harness-scan/1`)
 

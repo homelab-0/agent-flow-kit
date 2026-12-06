@@ -412,14 +412,30 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 
 // ApplyService carries out a ServicePlan. The file is written before
 // the commands run and removed after them.
-func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
+func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 	if !p.Remove {
+		old, readErr := os.ReadFile(p.File)
 		if err := os.MkdirAll(filepath.Dir(p.File), 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(p.File, []byte(p.Content), 0o644); err != nil {
 			return err
 		}
+		// A service that didn't come on leaves no file behind (or the
+		// one that was there before).
+		defer func() {
+			if err == nil {
+				return
+			}
+			if readErr == nil {
+				_ = os.WriteFile(p.File, old, 0o644)
+			} else {
+				_ = os.Remove(p.File)
+			}
+			if strings.HasSuffix(p.File, ".service") {
+				_, _, _ = e.Run(ctx, "systemctl", "--user", "daemon-reload")
+			}
+		}()
 	}
 	for _, argv := range p.Before {
 		_, _, _ = e.Run(ctx, argv...)
@@ -443,6 +459,10 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
 
 // userManagerUp reports whether this user's systemd manager answers,
 // which systemd-run --user needs.
+// UserManagerUp reports whether this user's systemd manager answers,
+// which a user service needs.
+func UserManagerUp(ctx context.Context, e Env) bool { return userManagerUp(ctx, e) }
+
 func userManagerUp(ctx context.Context, e Env) bool {
 	if e.Run == nil {
 		return false

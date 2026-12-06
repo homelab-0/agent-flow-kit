@@ -208,12 +208,16 @@ var modelStore = func(e localengine.Env) localstore.Store {
 
 // Check is one load AFK made, kept as "measured on this PC".
 type modelCheck struct {
-	Engine  string    `json:"engine"`
-	Model   string    `json:"model"`
-	Ctx     int       `json:"ctx"`
-	Asked   int       `json:"asked_ctx"`
-	GPU     int64     `json:"gpu_bytes"`
-	CPU     int64     `json:"cpu_bytes"`
+	Engine string `json:"engine"`
+	Model  string `json:"model"`
+	Ctx    int    `json:"ctx"`
+	Asked  int    `json:"asked_ctx"`
+	GPU    int64  `json:"gpu_bytes"`
+	CPU    int64  `json:"cpu_bytes"`
+	// Host is memory llama.cpp keeps in system memory even with every
+	// layer on the GPU (the token embeddings, a host buffer); CPU is
+	// what spilled there because the GPU had no room.
+	Host    int64     `json:"host_bytes,omitempty"`
 	Devices []string  `json:"devices,omitempty"`
 	At      time.Time `json:"at"`
 	Error   string    `json:"error,omitempty"`
@@ -263,9 +267,13 @@ func (c modelCheck) text() string {
 	if c.Asked > 0 && c.Ctx > 0 && c.Ctx < c.Asked {
 		note = " (the most it takes; " + ctxLabel(c.Asked) + " was asked)"
 	}
+	host := ""
+	if c.Host > 0 {
+		host = fmt.Sprintf(", plus %s llama.cpp keeps in system memory", gib(c.Host))
+	}
 	switch {
 	case c.GPU > 0 && c.CPU == 0:
-		return fmt.Sprintf("fits on the GPU at %s: %s%s", ctx, gib(c.GPU), note)
+		return fmt.Sprintf("fits on the GPU at %s: %s%s%s", ctx, gib(c.GPU), host, note)
 	case c.GPU > 0:
 		return fmt.Sprintf("spills to the CPU at %s: %s on the GPU, %s on the CPU, so it runs slowly%s", ctx, gib(c.GPU), gib(c.CPU), note)
 	case c.CPU > 0:
@@ -524,7 +532,8 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 	defer func() {
 		if err != nil && c.Error == "" {
 			var ue usageError
-			if !errors.As(err, &ue) {
+			var nt notThere
+			if !errors.As(err, &ue) && !errors.As(err, &nt) {
 				c.Error = err.Error()
 			}
 		}
@@ -553,6 +562,9 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		}
 		l, err := o.Load(lctx, model, want, keepAlive)
 		if err != nil {
+			if strings.Contains(err.Error(), "not found") {
+				return c, notThere{err}
+			}
 			return c, err
 		}
 		c.Ctx, c.GPU, c.CPU = l.Context, l.SizeVRAM, l.Size-l.SizeVRAM
@@ -569,7 +581,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			return c, err
 		}
 		if !ok {
-			return c, fmt.Errorf("llama.cpp doesn't have %s; afk local pull %s downloads it", model, model)
+			return c, notThere{fmt.Errorf("llama.cpp doesn't have %s; afk local pull %s downloads it", model, model)}
 		}
 		ctxN := want
 		if m.TrainCtx > 0 && m.TrainCtx < ctxN {
@@ -609,15 +621,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			return c, err
 		}
 		c.Ctx = info.Ctx
-		for _, d := range info.Devices {
-			used := d.Model + d.Context + d.Compute
-			if d.Kind == "host" {
-				c.CPU += used
-				continue
-			}
-			c.GPU += used
-			c.Devices = append(c.Devices, fmt.Sprintf("%s %s", d.Name, gib(used)))
-		}
+		c.GPU, c.CPU, c.Host, c.Devices = splitLlamaMemory(info.Devices)
 		if !keep && !was {
 			_ = r.Unload(lctx, model)
 		}
@@ -626,6 +630,44 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 	}
 	return c, nil
 }
+
+// splitLlamaMemory sums where a llama.cpp load went. llama.cpp keeps
+// some weights (the token embeddings) and a compute buffer in system
+// memory even with every layer on the GPU. That counts as spilled only
+// when the GPU had no room left for it: with room to spare, llama.cpp
+// would have put it there.
+func splitLlamaMemory(devs []localstore.Device) (gpu, cpu, host int64, names []string) {
+	var onHost, hostModel int64
+	gpuFree := int64(-1)
+	for _, d := range devs {
+		used := d.Model + d.Context + d.Compute
+		if d.Kind == "host" {
+			onHost += used
+			hostModel += d.Model
+			continue
+		}
+		gpu += used
+		if gpuFree < 0 || d.Free > gpuFree {
+			gpuFree = d.Free
+		}
+		names = append(names, fmt.Sprintf("%s %s", d.Name, gib(used)))
+	}
+	switch {
+	case gpu == 0:
+		cpu = onHost
+	case hostModel > 0 && gpuFree >= 0 && gpuFree < hostModel+512<<20:
+		cpu = onHost
+	default:
+		host = onHost
+	}
+	return gpu, cpu, host, names
+}
+
+// notThere is a load of a model the engine doesn't have: no check to
+// keep.
+type notThere struct{ error }
+
+func (n notThere) Unwrap() error { return n.error }
 
 func presetHas(ps []localengine.Preset, id string, ctx int) bool {
 	for _, p := range ps {
@@ -698,7 +740,17 @@ func waitRouter(ctx context.Context, url string) error {
 func deleteFrom(ctx context.Context, e localengine.Env, t pullTarget, in localengine.Info) error {
 	switch t.Engine {
 	case "ollama":
-		return localstore.Ollama{Base: in.URL, Client: pullHTTP}.Delete(ctx, t.Model)
+		o := localstore.Ollama{Base: in.URL, Client: loadHTTP}
+		// Unload first: once deleted, a loaded model can't be unloaded
+		// by name and holds its memory until Ollama restarts.
+		if ps, err := o.PS(ctx); err == nil {
+			for _, l := range ps {
+				if l.Name == t.Model || l.Model == t.Model || l.Name == t.Model+":latest" {
+					_ = o.Unload(ctx, l.Name)
+				}
+			}
+		}
+		return o.Delete(ctx, t.Model)
 	case "llama.cpp":
 		r := localstore.LlamaRouter{Base: in.URL, Client: pullHTTP}
 		m, ok, err := r.Find(ctx, t.Model)
@@ -871,7 +923,7 @@ func removeRecipe(e localengine.Env, key string, f pflags, stdout, stderr io.Wri
 		case kept:
 			said = append(said, fmt.Sprintf("%s@%s stays: another recipe AFK pulled uses it", x.Repo, shortRev(x.Revision)))
 		default:
-			said = append(said, fmt.Sprintf("deleted %s@%s", x.Repo, shortRev(x.Revision)))
+			said = append(said, fmt.Sprintf("Deleted %s@%s", x.Repo, shortRev(x.Revision)))
 		}
 	}
 	if f.json {
@@ -947,6 +999,14 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	s := modelStore(e)
 	v.Cache = s.Dir
 	v.Weights, _ = s.List()
+	if v.Weights == nil {
+		v.Weights = []localstore.Entry{}
+	}
+	for i := range v.Engines {
+		if v.Engines[i].Models == nil {
+			v.Engines[i].Models = []pulledModel{}
+		}
+	}
 	return v
 }
 

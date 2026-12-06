@@ -931,16 +931,28 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		fmt.Fprintf(stderr, "afk local engine %s: %v\n", p.Verb, err)
 		return 1
 	}
+	if p.Service != nil && !p.Service.Remove && e.GOOS == "linux" && !localengine.UserManagerUp(ctx, e) {
+		return fail(errors.New("your user's systemd doesn't answer (systemctl --user show-environment failed), so a user service can't run here; nothing was changed"))
+	}
+	stopped := false
 	if p.stop {
 		in := localengine.DetectOne(ctx, e, man, nil)
 		if in.Proc != nil {
 			if _, err := localengine.Stop(ctx, e, man, in); err != nil {
 				return fail(err)
 			}
+			stopped = true
 		}
 	}
 	if p.Service != nil {
 		if err := localengine.ApplyService(ctx, e, *p.Service); err != nil {
+			if stopped {
+				// Put the server that was running back.
+				in := localengine.DetectOne(ctx, e, man, nil)
+				if _, serr := localengine.Start(ctx, e, man, in); serr != nil {
+					fmt.Fprintf(stderr, "afk local engine %s: the server AFK stopped didn't start again: %v\n", p.Verb, serr)
+				}
+			}
 			return fail(err)
 		}
 	}
