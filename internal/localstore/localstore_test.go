@@ -477,6 +477,30 @@ func TestPullReplacesCorruptBlob(t *testing.T) {
 	}
 }
 
+// A blob that changes between the plan and the pull is hashed again,
+// so the snapshot never points at bytes nobody checked.
+func TestPullRechecksBlobChangedAfterPlan(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	_ = os.MkdirAll(filepath.Dir(blob), 0o755)
+	_ = os.WriteFile(blob, []byte("weights"), 0o644)
+	p, err := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if err != nil || p.Need() != 0 {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	_ = os.WriteFile(blob, []byte("WEIGHTS"), 0o644) // same size, other bytes
+	later := time.Now().Add(time.Minute)
+	_ = os.Chtimes(blob, later, later)
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(blob); string(b) != "weights" {
+		t.Errorf("blob %q", b)
+	}
+}
+
 func TestInterruptedPullStillOwnsItsFiles(t *testing.T) {
 	files := map[string][]byte{"a.gguf": []byte("aaaa"), "b.gguf": []byte("bbbb")}
 	srv := fakeHF(t, files, map[string]bool{"b.gguf": true}) // b fails its hash
@@ -749,15 +773,28 @@ func TestLlamaRouterQuietStreamEnds(t *testing.T) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
-			<-r.Context().Done() // open, and silent
-			return
+			// Open, and silent about this model: another model's
+			// download goes on, which mustn't keep this pull waiting.
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-tick.C:
+					fmt.Fprint(w, `data: {"model":"org/other:Q8","event":"download_progress","data":{"progress":{"u/o.gguf":{"done":1,"total":9}}}}`+"\n\n")
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
 		}
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // runs before srv.Close, so a failing test doesn't hang
 	l := LlamaRouter{Base: srv.URL, Client: http.DefaultClient}
 	done := make(chan error, 1)
-	go func() { done <- l.Pull(context.Background(), "org/m:Q4", nil) }()
+	go func() { done <- l.Pull(ctx, "org/m:Q4", nil) }()
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "sent no word") {

@@ -297,7 +297,7 @@ func TestPlanServiceLinux(t *testing.T) {
 	if !strings.Contains(p.Content, `ExecStart="/home/me/my models/llama" serve --host 127.0.0.1 --port 9931`) || !strings.Contains(p.Content, "WantedBy=default.target") {
 		t.Errorf("unit:\n%s", p.Content)
 	}
-	if strings.Join(p.Commands[1], " ") != "systemctl --user enable --now afk-llama-cpp.service" {
+	if len(p.Commands) != 3 || strings.Join(p.Commands[1], " ") != "systemctl --user enable afk-llama-cpp.service" || strings.Join(p.Commands[2], " ") != "systemctl --user restart afk-llama-cpp.service" {
 		t.Errorf("commands %v", p.Commands)
 	}
 	var ran []string

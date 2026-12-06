@@ -191,9 +191,10 @@ type Plan struct {
 	// where links can't be made, each is copied there, so it needs room
 	// even when its blob is already in the cache.
 	Unlinked int64 `json:"unlinked_bytes"`
-	// verified is the blobs PlanPull hashed and found right, so Pull
-	// doesn't read them twice.
-	verified map[string]bool
+	// verified is the blobs PlanPull hashed and found right, each with
+	// its modification time then, so Pull doesn't read them twice; a
+	// blob changed since is hashed again.
+	verified map[string]time.Time
 }
 
 // Need is the bytes still to download.
@@ -245,9 +246,9 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 			p.Have += f.Size
 			if f.SHA256 != "" {
 				if p.verified == nil {
-					p.verified = map[string]bool{}
+					p.verified = map[string]time.Time{}
 				}
-				p.verified[dest] = true
+				p.verified[dest] = st.ModTime()
 			}
 		} else if st, err := os.Stat(dest + ".part"); err == nil && st.Size() <= f.Size {
 			p.Have += st.Size()
@@ -310,7 +311,8 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 		blob := s.blobPath(p.Set.Repo, p.Commit, f)
 		have := false
 		if st, err := os.Stat(blob); err == nil && st.Size() == f.Size {
-			have = f.SHA256 == "" || p.verified[blob] || fileSHA256(blob) == f.SHA256
+			at, ok := p.verified[blob]
+			have = f.SHA256 == "" || (ok && at.Equal(st.ModTime())) || fileSHA256(blob) == f.SHA256
 		}
 		if !have {
 			// Recorded before the first byte, so a pull stopped in its

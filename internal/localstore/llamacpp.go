@@ -266,7 +266,8 @@ var RouterIdle = 5 * time.Minute
 // cache, telling progress as it goes.
 func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) error {
 	// A stream that stays open but goes quiet would hold the pull for
-	// ever: any event keeps it going, and RouterIdle without one ends it.
+	// ever: any event about id keeps it going, and RouterIdle without one
+	// ends it.
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -300,10 +301,11 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 			}
 			return quiet(l.settled(ctx, id, "downloaded"))
 		}
-		idle.Reset(RouterIdle)
 		if !ev.mine(id) {
+			// Another model's progress says nothing about this one.
 			continue
 		}
+		idle.Reset(RouterIdle)
 		switch ev.Event {
 		case "download_progress":
 			var files map[string]struct {

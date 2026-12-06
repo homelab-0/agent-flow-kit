@@ -401,8 +401,13 @@ func TestFailedSetupKeepsLastCheck(t *testing.T) {
 // GET /models?reload=1 (0: unchanged).
 type fakeRouter struct {
 	nctx, preset, reloadTo, loads, unloads, reloads, loaded atomic.Int64
-	mu                                                      sync.Mutex
-	stream                                                  chan string
+	// cache: the router found the model in the cache, and says so even
+	// after a reload gives it AFK's preset (as llama.cpp does).
+	cache atomic.Bool
+	// other: another model, loaded, holding a preset at this context.
+	other  atomic.Int64
+	mu     sync.Mutex
+	stream chan string
 }
 
 func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
@@ -426,7 +431,15 @@ func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
 			if n := f.preset.Load(); n > 0 {
 				status = fmt.Sprintf(`{"value":%q,"args":[],"preset":"[%s]\nhf-repo = %s\nctx-size = %d\n\n"}`, value, id, id, n)
 			}
-			fmt.Fprintf(w, `{"data":[{"id":%q,"status":%s,"source":"preset","can_remove":false,"context_length":131072}]}`, id, status)
+			source := "preset"
+			if f.cache.Load() {
+				source = "cache"
+			}
+			other := ""
+			if n := f.other.Load(); n > 0 {
+				other = fmt.Sprintf(`,{"id":"org/other-GGUF:Q4","status":{"value":"loaded","args":[],"preset":"[org/other-GGUF:Q4]\nctx-size = %d\n"},"source":"preset"}`, n)
+			}
+			fmt.Fprintf(w, `{"data":[{"id":%q,"status":%s,"source":%q,"can_remove":false,"context_length":131072}%s]}`, id, status, source, other)
 		case "/models/sse":
 			ch := make(chan string, 4)
 			f.mu.Lock()
@@ -599,5 +612,57 @@ func TestLocalLoadHeldPresetRestoresAndAdvises(t *testing.T) {
 	_, errb, _ = runLocal("load", id, "-y")
 	if !strings.Contains(errb, "holds ctx-size 262144") || strings.Contains(errb, "--ctx 262144") {
 		t.Errorf("advice past training: %q", errb)
+	}
+}
+
+// A model llama.cpp first found in its cache keeps source "cache" after
+// a reload gives it AFK's preset: the context it holds is the proof.
+func TestLocalLoadCacheModelTakesPresetOnReload(t *testing.T) {
+	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
+	fr, url := newFakeRouter(t, id)
+	fr.cache.Store(true)
+	fr.reloadTo.Store(65536)
+	fr.nctx.Store(65536)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, url
+	f := setupPull(t, in)
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
+		t.Fatalf("%d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 65536 || localengine.PresetPending(f.e, id) || fr.reloads.Load() != 1 {
+		t.Errorf("checks %+v pending %v reloads %d", cs, localengine.PresetPending(f.e, id), fr.reloads.Load())
+	}
+}
+
+// Reading presets again unloads other loaded models whose preset
+// changed: AFK asks before it does that.
+func TestLocalLoadAsksBeforeReloadUnloadsOthers(t *testing.T) {
+	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
+	fr, url := newFakeRouter(t, id)
+	fr.cache.Store(true)
+	fr.reloadTo.Store(65536)
+	fr.nctx.Store(65536)
+	fr.other.Store(16384)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, url
+	f := setupPull(t, in)
+	if _, err := localengine.SetPreset(f.e, "org/other-GGUF:Q4", 32768); err != nil {
+		t.Fatal(err)
+	}
+	// Not in a terminal: it needs -y.
+	f.tty = false
+	_, errb, code := runLocal("load", id)
+	if code != 2 || !strings.Contains(errb, "needs a yes") || fr.reloads.Load() != 0 || fr.loads.Load() != 0 {
+		t.Fatalf("no tty: %d %q reloads %d", code, errb, fr.reloads.Load())
+	}
+	// In one, the user says no: nothing is reloaded or checked.
+	f.tty, f.yes = true, false
+	_, errb, code = runLocal("load", id)
+	if code != 1 || !strings.Contains(errb, "didn't read its presets again") || fr.reloads.Load() != 0 || len(readChecks(f.e)) != 0 {
+		t.Fatalf("said no: %d %q reloads %d", code, errb, fr.reloads.Load())
+	}
+	f.tty = false
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 || fr.reloads.Load() != 1 {
+		t.Fatalf("with -y: %d %q reloads %d", code, errb, fr.reloads.Load())
 	}
 }

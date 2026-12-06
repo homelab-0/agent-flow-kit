@@ -129,10 +129,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	// The marks this start clears are the ones there now, and only if
 	// it gets the preset file.
 	readsPresets := len(presetArgs(e, man, bin)) > 0
-	var wasPending []string
-	if b, err := os.ReadFile(pendingFile(e)); err == nil {
-		_ = json.Unmarshal(b, &wasPending)
-	}
+	wasPending := readPending(e)
 	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
@@ -176,7 +173,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
 	if readsPresets {
-		for _, id := range wasPending {
+		for id := range wasPending {
 			_ = setPending(e, id, false, 0)
 		}
 	}
@@ -377,7 +374,11 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			"[Install]\nWantedBy=default.target\n"
 		return ServicePlan{File: file, Content: content, Commands: [][]string{
 			{"systemctl", "--user", "daemon-reload"},
-			{"systemctl", "--user", "enable", "--now", unit}}}, nil
+			{"systemctl", "--user", "enable", unit},
+			// restart starts a stopped unit and restarts a running one,
+			// so the server always runs the command line just written
+			// and reads the preset file as it is now.
+			{"systemctl", "--user", "restart", unit}}}, nil
 	case "darwin":
 		label := LaunchdLabel(man)
 		file := launchdFile(e, man)

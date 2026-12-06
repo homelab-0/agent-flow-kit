@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
@@ -148,7 +149,25 @@ func PresetPendingFrom(e Env, id string) (int, bool) {
 	return was, ok
 }
 
+// lockPending serializes changes to the pending file, so two AFK
+// processes never drop each other's marks.
+func lockPending(e Env) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(pendingFile(e)), 0o700); err != nil {
+		return nil, err
+	}
+	l, err := statefile.Acquire(pendingFile(e)+".lock", 10*time.Second, time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	return l.Release, nil
+}
+
 func setPending(e Env, id string, on bool, was int) error {
+	unlock, err := lockPending(e)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m := readPending(e)
 	_, have := m[id]
 	if on == have {
@@ -172,5 +191,8 @@ func PresetApplied(e Env, id string) { _ = setPending(e, id, false, 0) }
 // PresetsRead marks every preset as read: llama.cpp (re)started with the
 // file as it is now.
 func PresetsRead(e Env) {
+	if unlock, err := lockPending(e); err == nil {
+		defer unlock()
+	}
 	_ = os.Remove(pendingFile(e))
 }

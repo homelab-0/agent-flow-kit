@@ -439,7 +439,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			}
 			return ask("To check "+t.Model+" at "+ctxLabel(want)+" context, AFK restarts the llama.cpp server it started so it reads the model's preset; that unloads its other models. Restart it?", "restarting llama.cpp")
 		}
-		c, err := checkLoad(ctx, e, man, in, t.Model, want, f.keep, restart, stderr)
+		c, err := checkLoad(ctx, e, man, in, t.Model, want, f.keep, restart, ask, stderr)
 		if c.Error != "" || err == nil {
 			saveCheck(e, c)
 		}
@@ -559,7 +559,7 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 // it went. A model that was loaded before stays loaded afterwards, as
 // does one with keep; any other is unloaded. restart is asked before
 // AFK restarts llama.cpp to read a changed preset.
-func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, model string, want int, keep bool, restart func() (bool, error), stderr io.Writer) (c modelCheck, err error) {
+func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, model string, want int, keep bool, restart func() (bool, error), ask func(q, what string) (bool, error), stderr io.Writer) (c modelCheck, err error) {
 	c = modelCheck{Engine: man.Name, Model: model, Asked: want, At: time.Now().UTC()}
 	// Only a load that ran and failed is a check worth keeping (it says
 	// the model didn't load here). A failure before the load (the server
@@ -653,11 +653,46 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				_, _ = r.Load(lctx, model)
 			}
 		}
+		// reload has the router read its presets again. That unloads
+		// every loaded model whose preset changed, so when that is
+		// another model than this one, the user says yes first. done is
+		// whether the router read them; err is a no (or no way to ask),
+		// which ends the check.
+		reload := func() (done bool, err error) {
+			ps, _ := localengine.Presets(e)
+			if ms, err := r.Models(lctx); err == nil {
+				var others []string
+				for _, o := range ms {
+					if o.ID == model || (o.Status != "loaded" && o.Status != "loading") || !o.HasPreset {
+						continue
+					}
+					for _, p := range ps {
+						if p.ID == o.ID && p.Ctx != o.PresetCtx {
+							others = append(others, o.ID)
+						}
+					}
+				}
+				if len(others) > 0 {
+					ok, err := ask("For llama.cpp to read "+model+"'s preset, it reads all of AFK's presets again, which unloads "+strings.Join(others, ", ")+" (their presets changed too). Go on?", "reading llama.cpp's presets again")
+					if err != nil {
+						return false, err
+					}
+					if !ok {
+						return false, errors.New("nothing checked: llama.cpp didn't read its presets again")
+					}
+				}
+			}
+			return r.ReloadPresets(lctx) == nil, nil
+		}
 		if unread && held && m.Source == "preset" && presetHas(have, model, ctxN) {
-			if m.PresetCtx != ctxN && r.ReloadPresets(lctx) == nil {
+			if m.PresetCtx != ctxN {
+				done, err := reload()
+				if err != nil {
+					return c, err
+				}
 				// A reload unloads the model if its preset changed; was
 				// keeps whether it was loaded, so it's loaded again after.
-				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 {
+				if m2, ok2, err2 := r.Find(lctx, model); done && err2 == nil && ok2 {
 					m = m2
 				}
 			}
@@ -674,15 +709,22 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		if hand && (!presetHas(have, model, ctxN) || m.Source != "preset") {
 			// Write the preset anyway, so the file the advice names has
 			// the model in it; a newer router reads it again on request.
-			_, _ = localengine.SetPreset(e, model, ctxN)
-			if r.ReloadPresets(lctx) == nil {
-				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 {
-					m = m2
-				}
+			if _, err := localengine.SetPreset(e, model, ctxN); err != nil {
+				return c, err
+			}
+			done, err := reload()
+			if err != nil {
+				return c, err
+			}
+			if m2, ok2, err2 := r.Find(lctx, model); done && err2 == nil && ok2 {
+				m = m2
 			}
 			held = m.HasPreset
 			switch {
-			case m.Source == "preset" && held && m.PresetCtx == ctxN:
+			case held && m.PresetCtx == ctxN:
+				// The router holds AFK's context for it. A model it
+				// first found in the cache keeps source "cache" after a
+				// reload, though the preset it holds is AFK's.
 				localengine.PresetApplied(e, model)
 				unread, reread = false, true
 			case m.Source == "preset" && held:
@@ -825,13 +867,8 @@ func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manife
 		if err := localengine.ApplyService(ctx, e, plan); err != nil {
 			return err
 		}
-		// enable --now starts it if stopped; restart picks up the new
-		// command line if it was running.
-		if e.GOOS == "linux" {
-			if out, code, err := e.Run(ctx, "systemctl", "--user", "restart", localengine.UserUnit(man)+".service"); err != nil || code != 0 {
-				return fmt.Errorf("systemctl --user restart failed (exit %d): %s", code, strings.TrimSpace(string(out)))
-			}
-		}
+		// On Linux the plan ends in systemctl restart, so a running
+		// server comes back with the preset file as it is now.
 		if err := waitRouter(ctx, in.URL); err != nil {
 			return err
 		}
