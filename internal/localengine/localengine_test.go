@@ -297,7 +297,7 @@ func TestPlanServiceLinux(t *testing.T) {
 	if !strings.Contains(p.Content, `ExecStart="/home/me/my models/llama" serve --host 127.0.0.1 --port 9931`) || !strings.Contains(p.Content, "WantedBy=default.target") {
 		t.Errorf("unit:\n%s", p.Content)
 	}
-	if strings.Join(p.Commands[1], " ") != "systemctl --user enable --now afk-llama-cpp.service" {
+	if len(p.Commands) != 3 || strings.Join(p.Commands[1], " ") != "systemctl --user enable afk-llama-cpp.service" || strings.Join(p.Commands[2], " ") != "systemctl --user restart afk-llama-cpp.service" {
 		t.Errorf("commands %v", p.Commands)
 	}
 	var ran []string
@@ -460,5 +460,136 @@ func TestStopFailureKeepsRecord(t *testing.T) {
 		if _, ok := readProc(e, man); !ok {
 			t.Errorf("kill error %v: the record went with a failed stop: %v", killErr, err)
 		}
+	}
+}
+
+func TestPresets(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	llama := man.Bins[0]
+	if a := presetArgs(e, man, llama); a != nil {
+		t.Errorf("no presets yet, but %v", a)
+	}
+	if ch, err := SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 40960); err != nil || !ch {
+		t.Fatal(ch, err)
+	}
+	if ch, _ := SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 40960); ch {
+		t.Error("the same preset changed the file")
+	}
+	_, _ = SetPreset(e, "unsloth/Other-GGUF:Q4_K_M", 65536)
+	ps, err := Presets(e)
+	if err != nil || len(ps) != 2 || ps[0].ID != "ggml-org/Qwen3-0.6B-GGUF:Q8_0" || ps[0].Ctx != 40960 || ps[1].Ctx != 65536 {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	if a := presetArgs(e, man, llama); len(a) != 2 || a[0] != "--models-preset" {
+		t.Errorf("args %v", a)
+	}
+	if _, err := SetPreset(e, "x]\n[evil", 1); err == nil {
+		t.Error("an id that breaks the file was accepted")
+	}
+	_, _ = SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 0)
+	_, _ = SetPreset(e, "unsloth/Other-GGUF:Q4_K_M", 0)
+	// The file stays, empty of models, so a service started with the
+	// flag still starts.
+	if ps, _ := Presets(e); len(ps) != 0 || presetArgs(e, man, llama) == nil {
+		t.Errorf("after removing both: %+v", ps)
+	}
+	if a := presetArgs(e, man, man.Bins[1]); len(a) != 2 {
+		t.Errorf("llama-server gets no presets: %v", a)
+	}
+}
+
+func TestLaunchdFailedBootstrapReloadsTheOldAgent(t *testing.T) {
+	e := fakeEnv(t)
+	file := filepath.Join(e.Home, "Library", "LaunchAgents", "afk.llama.plist")
+	_ = os.MkdirAll(filepath.Dir(file), 0o755)
+	_ = os.WriteFile(file, []byte("old"), 0o644)
+	p := ServicePlan{File: file, Content: "new",
+		Before:   [][]string{{"launchctl", "bootout", "gui/501/afk.llama"}},
+		Commands: [][]string{{"launchctl", "bootstrap", "gui/501", file}}}
+	var ran []string
+	boots := 0
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		ran = append(ran, strings.Join(argv, " "))
+		if argv[1] == "bootstrap" {
+			boots++
+			if boots == 1 {
+				return []byte("bad plist"), 5, nil
+			}
+		}
+		return nil, 0, nil
+	}
+	if err := ApplyService(context.Background(), e, p); err == nil {
+		t.Fatal("a failed bootstrap passed")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "old" {
+		t.Errorf("plist %q", b)
+	}
+	if boots != 2 {
+		t.Errorf("the old agent wasn't loaded again: %v", ran)
+	}
+	// An agent that wasn't running (bootout failed) stays unloaded.
+	boots = 0
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		if argv[1] == "bootout" {
+			return nil, 3, nil
+		}
+		boots++
+		return nil, 5, nil
+	}
+	_ = ApplyService(context.Background(), e, p)
+	if boots != 1 {
+		t.Errorf("an agent that wasn't loaded was loaded: %d bootstraps", boots)
+	}
+}
+
+func TestPresetPendingUntilRead(t *testing.T) {
+	e := fakeEnv(t)
+	if _, err := SetPreset(e, "org/m:Q4", 65536); err != nil {
+		t.Fatal(err)
+	}
+	if !PresetPending(e, "org/m:Q4") {
+		t.Error("a new preset isn't pending")
+	}
+	PresetsRead(e)
+	if PresetPending(e, "org/m:Q4") {
+		t.Error("still pending after a restart")
+	}
+	if changed, _ := SetPreset(e, "org/m:Q4", 65536); changed || PresetPending(e, "org/m:Q4") {
+		t.Error("an unchanged preset became pending")
+	}
+	// Two changes before the router reads the file: it still has the
+	// context from before the first.
+	_, _ = SetPreset(e, "org/m:Q4", 32768)
+	_, _ = SetPreset(e, "org/m:Q4", 40960)
+	if was, ok := PresetPendingFrom(e, "org/m:Q4"); !ok || was != 65536 {
+		t.Errorf("old context %d %v", was, ok)
+	}
+	PresetApplied(e, "org/m:Q4")
+	if PresetPending(e, "org/m:Q4") {
+		t.Error("still pending after it was seen applied")
+	}
+	// Older AFK wrote a plain list of ids.
+	if err := os.WriteFile(pendingFile(e), []byte(`["org/m:Q4"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if was, ok := PresetPendingFrom(e, "org/m:Q4"); !ok || was != 0 {
+		t.Errorf("old list: %d %v", was, ok)
+	}
+}
+
+func TestPendingKnown(t *testing.T) {
+	e := Env{State: t.TempDir()}
+	if !PendingKnown(e) {
+		t.Error("no file should count as known")
+	}
+	_ = os.MkdirAll(filepath.Dir(pendingFile(e)), 0o700)
+	_ = os.WriteFile(pendingFile(e), []byte("{not json"), 0o600)
+	if PendingKnown(e) {
+		t.Error("a broken file should count as unknown")
+	}
+	_ = os.WriteFile(pendingFile(e), []byte(`["a/b:Q4"]`), 0o600)
+	if !PendingKnown(e) {
+		t.Error("the old list format should count as known")
 	}
 }

@@ -2892,7 +2892,7 @@ func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 		v.Models.Report = &r
 	}
 	_, e := engineOps()
-	v.Engines = engineRows(probeEngines(ctx, e, &m))
+	v.Engines = engineRows(e, probeEngines(ctx, e, &m))
 	return v, nil
 }
 
