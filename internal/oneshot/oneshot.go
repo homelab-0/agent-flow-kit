@@ -108,6 +108,13 @@ func Answer(stdout, answerFile []byte) (string, bool) {
 		if msg, ok := lastCodexMessage(vals); ok {
 			return msg, true
 		}
+		// A Codex turn that ended with no message has no answer: its
+		// events (an error item among them) are not one.
+		for _, v := range vals {
+			if m, ok := v.(map[string]any); ok && m["type"] == "turn.completed" {
+				return "", true
+			}
+		}
 		// A stream (claude's stream-json) carries status events too; when
 		// it has a result document, that is the answer.
 		hasResult := false

@@ -514,3 +514,17 @@ func TestAnErrorResultsErrorsAreTheReason(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswerSkipsCodexErrorItem(t *testing.T) {
+	lead := `{"type":"thread.started","thread_id":"t"}` + "\n" +
+		`{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Code Mode is unavailable because code-mode host is disabled."}}` + "\n" +
+		`{"type":"turn.started"}` + "\n"
+	done := `{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}` + "\n"
+	got, ok := Answer([]byte(lead+`{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"pong"}}`+"\n"+done), nil)
+	if !ok || got != "pong" {
+		t.Errorf("with a message: %q %v", got, ok)
+	}
+	if got, ok := Answer([]byte(lead+done), nil); !ok || got != "" {
+		t.Errorf("a turn with no message: %q %v", got, ok)
+	}
+}
