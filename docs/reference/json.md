@@ -24,6 +24,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
 | `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
 | `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
+| `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
@@ -286,6 +287,10 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 - `gpu`, `count` (how many of it), `card` and `card_name` (the registry's card it matched), `near` (the cards an estimate borrowed from, when none matched), `ambiguous` (the cards the GPU's name fits equally, when it matched none for that), `by_memory` (the card was picked by memory from several the driver's name lists), `why` (why it has no recipes), and `fits`.
 - Each fit: `key` (the recipe), `model`, `model_name`, `good_for`, `engine`, `card`, `setup`, `cards`, `weights` (repo@revision), `format`, `size_gb`, `ctx`, `seqs`, `tps` (the decode speed of the recipe's run; absent when none) with `speed_from` (where that figure comes from), `tools` (tool calls passed the registry's check; a publisher's report doesn't count), `reasoning`, `vision`, `runs` (`container` or `host`), `basis` (`tested`, `sibling`, `reported`, `loadchat` or `estimate`) with `basis_text`, `pick` (one of the registry's picks), `status` (`fits`, `busy`, `setup` or `no`), `agent` (`tools` and a `ctx` of at least `target_ctx`), `unchecked` (the checks AFK couldn't make here) and `checks`, each with `name`, `state` (`ok`, `warn`, `busy`, `setup`, `fail` or `unknown`) and `text`.
+
+## Local engines (`afk-local-engines/1`)
+
+`afk local engines --json` prints `engines`, one per engine AFK knows: `name` (`ollama`, `llama.cpp`), `display`, `engine` (the router's name), `docs`, `installed`, `bin` and `path` (the program found), `version` (llama.cpp's as `b13004`), `method` (`script`, `brew`, `winget`, `pacman`, `apt`, `rpm`, `mise`, `app` or `other`) with `method_text`, `by_afk` (AFK installed it), `build` (llama.cpp: `backend` of `cuda`, `rocm`, `vulkan`, `metal` or `cpu`, `why`, `skip` (the installer switches AFK sets) and `installed`, the build the install here got when its files show it), `service` (`scope` `system` or `user`, `unit`, `active`, `enabled`, `file`, `by_afk`), `afk_process` (a server AFK started: `pid`, `port`, `path`, `argv`, `log`, `started`), `url`, `port`, `running`, `messages_api` (absent when not running), `models`, `embedding`, `store` and `store_from` (where it keeps models, and where that was read), and `notes`.
 
 ## Scan (`afk-harness-scan/1`)
 

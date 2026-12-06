@@ -532,3 +532,22 @@ func (r *Router) AllCandidates(allowMetered bool) []Candidate {
 
 // EngineURL is the local engine a local candidate runs on.
 func (c Candidate) EngineURL() string { return c.engineURL }
+
+// ProbeAt asks the one address base what serves there, for the Local
+// tab's Engines view: found is false when nothing answers as an engine,
+// and messages says whether it has the Anthropic Messages API. Unlike
+// ProbeLocal it keeps an engine that has no models yet.
+func ProbeAt(ctx context.Context, c *http.Client, base string) (le LocalEngine, found, messages bool) {
+	if c == nil {
+		c = &http.Client{Timeout: 4 * time.Second}
+	}
+	base = strings.TrimRight(base, "/")
+	if !IsLoopbackURL(base) {
+		return LocalEngine{}, false, false
+	}
+	f := probeEngine(ctx, c, base)
+	if f == nil {
+		return LocalEngine{}, false, false
+	}
+	return *f, true, !f.noMessages
+}

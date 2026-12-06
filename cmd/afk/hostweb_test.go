@@ -197,6 +197,22 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	if lm.View.NoCatalog || lm.View.Report == nil || len(lm.View.Report.Groups) != 1 || lm.View.Report.Groups[0].Card != "rtx-5090-32gb" {
 		t.Errorf("after a download: %+v", lm.View)
 	}
+	// The engines, read when asked; a system service isn't started from here.
+	fe := setupEngines(t, ollamaPacman(), llamaMissing())
+	fe.infos[0].Running = false
+	var le struct {
+		Schema string `json:"schema"`
+		View   struct {
+			Engines []engineText `json:"engines"`
+		} `json:"view"`
+	}
+	getJSON(t, br, base+"/v1/afk/local/engines", &le)
+	if le.Schema != "afk-local-engines-view/1" || len(le.View.Engines) != 2 || !le.View.Engines[0].SystemService || le.View.Engines[1].Installed {
+		t.Errorf("engines: %+v", le)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/local/engines/nope/start", `{}`, true); code != http.StatusNotFound {
+		t.Errorf("unknown engine: %d %s", code, b)
+	}
 
 	// Turned off, the host makes no more links for it.
 	if _, err := config.SetKey(paths, "web.enabled", "false", false); err != nil {

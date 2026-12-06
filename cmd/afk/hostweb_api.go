@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
@@ -321,6 +322,40 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		return map[string]string{"said": fmt.Sprintf("Downloaded the model catalog: %d cards, %d recipes.", len(cat.Cards), len(cat.Recipes))}, nil
 	})
+	// The engines here, read afresh. Installing, updating and removing
+	// one can need root or a script to be read first, so the web UI
+	// shows the command to run in a terminal; starting and stopping a
+	// server AFK runs on 127.0.0.1 is done here.
+	api.Get("/v1/afk/local/engines", func(ctx context.Context, _ *host.Request) (any, error) {
+		_, e := engineOps()
+		m := probeMachine(ctx)
+		var view []engineText
+		for _, in := range probeEngines(ctx, e, &m) {
+			view = append(view, describeEngine(in))
+		}
+		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view}}, nil
+	})
+	for _, verb := range []string{"start", "stop"} {
+		api.Do(http.MethodPost, "/v1/afk/local/engines/{name}/"+verb, "local.engine."+verb, host.Manage, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
+			man, ok := localengine.Lookup(r.PathValue("name"))
+			if !ok {
+				return nil, host.Errorf(http.StatusNotFound, "AFK doesn't know an engine %q", r.PathValue("name"))
+			}
+			_, e := engineOps()
+			in := localengine.DetectOne(ctx, e, man, nil)
+			var msg string
+			var err error
+			if verb == "start" {
+				msg, err = localengine.Start(ctx, e, man, in)
+			} else {
+				msg, err = localengine.Stop(ctx, e, man, in)
+			}
+			if err != nil {
+				return nil, host.Errorf(http.StatusConflict, "%v", err)
+			}
+			return map[string]string{"said": msg}, nil
+		})
+	}
 	api.Get("/v1/afk/keys", func(ctx context.Context, _ *host.Request) (any, error) {
 		v, err := d.panel().API(ctx)
 		if err != nil {

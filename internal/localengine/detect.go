@@ -1,0 +1,463 @@
+package localengine
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+)
+
+// Env is how the engines are read and run; tests replace it.
+type Env struct {
+	GOOS   string
+	Home   string
+	Getenv func(string) string
+	Look   func(string) (string, error)
+	// Run runs a command and returns its standard output and exit code;
+	// it never asks anything (no terminal).
+	Run  func(ctx context.Context, argv ...string) (out []byte, exit int, err error)
+	HTTP *http.Client
+	// State is AFK's folder for the engines it runs (pid and log files).
+	State string
+	Now   func() time.Time
+	// Start starts a server in the background (nil: the real one).
+	Start func(argv, env []string, log string) (pid int, err error)
+	// Alive reports whether a process AFK started still runs (nil: the
+	// real check); Signal stops it.
+	Alive  func(p Proc) bool
+	Signal func(pid int, kill bool) error
+}
+
+// DefaultEnv reads and runs on the real machine; state is AFK's state
+// folder.
+func DefaultEnv(state string) Env {
+	home, _ := os.UserHomeDir()
+	return Env{
+		GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Look: exec.LookPath,
+		Run: func(ctx context.Context, argv ...string) ([]byte, int, error) {
+			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.WaitDelay = time.Second
+			out, err := cmd.Output()
+			if ee, ok := err.(*exec.ExitError); ok {
+				return out, ee.ExitCode(), nil
+			}
+			if err != nil {
+				return out, 127, err
+			}
+			return out, 0, nil
+		},
+		HTTP:  &http.Client{Timeout: 3 * time.Second},
+		State: filepath.Join(state, "local-engines"),
+		Now:   time.Now,
+	}
+}
+
+// Info is one engine as found on this machine.
+type Info struct {
+	Name    string `json:"name"`
+	Display string `json:"display"`
+	Engine  string `json:"engine"`
+	Docs    string `json:"docs,omitempty"`
+
+	Installed bool `json:"installed"`
+	// Bin is the program found and Path where it resolves to.
+	Bin     string `json:"bin,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Version string `json:"version,omitempty"`
+	// Method is how it was installed (script, brew, winget, pacman, apt,
+	// rpm, mise, app, other) and MethodText that in words.
+	Method     string `json:"method,omitempty"`
+	MethodText string `json:"method_text,omitempty"`
+	// ByAFK says afk.lock records AFK installing it (filled in by the
+	// caller, which reads afk.lock).
+	ByAFK bool `json:"by_afk"`
+
+	// Build is the build for this machine's GPU (llama.cpp).
+	Build *Build `json:"build,omitempty"`
+
+	// Service is the system or user service that runs it, if any.
+	Service *Service `json:"service,omitempty"`
+	// Proc is a server AFK started and is still running.
+	Proc *Proc `json:"afk_process,omitempty"`
+
+	URL     string `json:"url"`
+	Port    int    `json:"port"`
+	Running bool   `json:"running"`
+	// Messages says whether the running server has the Anthropic
+	// Messages API (nil: not running, so not known).
+	Messages *bool `json:"messages_api,omitempty"`
+	// Models are the chat models it serves, Embedding its embedding ones.
+	Models    []string `json:"models,omitempty"`
+	Embedding []string `json:"embedding,omitempty"`
+	// Store is where it keeps models and StoreFrom where that was read.
+	Store     string   `json:"store,omitempty"`
+	StoreFrom string   `json:"store_from,omitempty"`
+	Notes     []string `json:"notes,omitempty"`
+}
+
+// Service is a service that runs an engine.
+type Service struct {
+	// Scope is "system" (the vendor's or the distro's, never changed by
+	// AFK) or "user" (one AFK wrote: systemd --user or launchd).
+	Scope  string `json:"scope"`
+	Unit   string `json:"unit"`
+	Active bool   `json:"active"`
+	// Enabled says it starts on its own (at boot or log-in).
+	Enabled bool   `json:"enabled"`
+	File    string `json:"file,omitempty"`
+	ByAFK   bool   `json:"by_afk"`
+	env     map[string]string
+}
+
+// Proc is a server AFK started in the background.
+type Proc struct {
+	PID     int       `json:"pid"`
+	Port    int       `json:"port"`
+	Path    string    `json:"path"`
+	Argv    []string  `json:"argv"`
+	Log     string    `json:"log"`
+	Started time.Time `json:"started"`
+	// Ticks is when it started, as the system counts (Linux), so a pid
+	// reused by another program isn't taken for it.
+	Ticks uint64 `json:"start_ticks,omitempty"`
+}
+
+// Detect finds every engine AFK knows. m is the machine as read (for the
+// build each engine would get); nil skips that.
+func Detect(ctx context.Context, e Env, m *hw.Machine) []Info {
+	var out []Info
+	for _, man := range All() {
+		out = append(out, DetectOne(ctx, e, man, m))
+	}
+	return out
+}
+
+// DetectOne finds one engine.
+func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: 3 * time.Second}
+	}
+	in := Info{Name: man.Name, Display: man.Display, Engine: man.Engine, Docs: man.Docs, Port: man.Port}
+	for _, b := range man.Bins {
+		p, err := e.Look(b.Name)
+		if err != nil {
+			p = fallbackPath(e, man, b.Name)
+			if p == "" {
+				continue
+			}
+		}
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			p = r
+		}
+		in.Installed, in.Bin, in.Path = true, b.Name, p
+		in.Version = version(ctx, e, p, b)
+		break
+	}
+	if in.Installed {
+		in.Method, in.MethodText = method(ctx, e, man, in.Path)
+	}
+	if man.Name == "llama.cpp" && m != nil {
+		b := ChooseBuild(*m, e.GOOS)
+		if in.Installed && in.Method == "script" {
+			b.Installed = installedBackend(e)
+		}
+		in.Build = &b
+	}
+	in.Service = service(ctx, e, man)
+	if p, ok := readProc(e, man); ok {
+		in.Proc = &p
+	}
+	in.Port = port(e, man, in)
+	in.URL = "http://127.0.0.1:" + strconv.Itoa(in.Port)
+	in.Store, in.StoreFrom = store(e, man, in)
+	probe(ctx, e, man, &in)
+	return in
+}
+
+// fallbackPath finds a program in the folders its installers use when
+// PATH doesn't have them (llama.app's ~/.local/bin is often not on it).
+func fallbackPath(e Env, man Manifest, bin string) string {
+	var cands []string
+	switch {
+	case man.Name == "llama.cpp" && bin == "llama":
+		cands = []string{filepath.Join(e.Home, ".local", "bin", "llama")}
+	case man.Name == "ollama" && e.GOOS == "darwin":
+		cands = []string{"/Applications/Ollama.app/Contents/Resources/ollama"}
+	case man.Name == "ollama" && e.GOOS == "windows":
+		if la := e.Getenv("LOCALAPPDATA"); la != "" {
+			cands = []string{filepath.Join(la, "Programs", "Ollama", "ollama.exe")}
+		}
+	}
+	for _, c := range cands {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+var (
+	semverRE = regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
+	buildRE  = regexp.MustCompile(`(?:build|version:)\s*b?(\d{3,})`)
+)
+
+func version(ctx context.Context, e Env, path string, b Bin) string {
+	if len(b.Version) == 0 {
+		return ""
+	}
+	out, _, err := e.Run(ctx, append([]string{path}, b.Version...)...)
+	if err != nil {
+		return ""
+	}
+	s := string(out)
+	// llama.cpp's builds are numbered: "build 13004", "version: 13004".
+	if m := buildRE.FindStringSubmatch(s); m != nil {
+		return "b" + m[1]
+	}
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(strings.ToLower(l), "version") {
+			if m := semverRE.FindStringSubmatch(l); m != nil {
+				return m[1]
+			}
+		}
+	}
+	if m := semverRE.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// method reads how the program at path was installed.
+func method(ctx context.Context, e Env, man Manifest, path string) (string, string) {
+	slash := filepath.ToSlash(path)
+	home := filepath.ToSlash(e.Home)
+	switch {
+	case man.Name == "llama.cpp" && slash == home+"/.local/bin/llama":
+		if st, err := os.Stat(filepath.Join(e.Home, ".llama-app")); err == nil && st.IsDir() {
+			return "script", "llama.app install script"
+		}
+		return "other", "in ~/.local/bin, from no installer AFK knows"
+	case strings.Contains(slash, "/Cellar/") || strings.HasPrefix(slash, "/opt/homebrew/") || strings.HasPrefix(slash, "/home/linuxbrew/"):
+		return "brew", "Homebrew"
+	case strings.Contains(slash, "/mise/installs/"):
+		return "mise", "mise"
+	case e.GOOS == "windows" && strings.Contains(strings.ToLower(slash), "/winget/"):
+		return "winget", "winget"
+	case e.GOOS == "windows" && man.Name == "ollama" && strings.Contains(strings.ToLower(slash), "/programs/ollama/"):
+		return "app", "Ollama's Windows installer"
+	case e.GOOS == "darwin" && strings.HasPrefix(slash, "/Applications/"):
+		return "app", "the macOS app"
+	}
+	if e.GOOS == "linux" {
+		for _, pm := range []struct {
+			tool, name string
+			argv       []string
+		}{
+			{"pacman", "pacman", []string{"pacman", "-Qqo", path}},
+			{"dpkg-query", "apt", []string{"dpkg-query", "-S", path}},
+			{"rpm", "rpm", []string{"rpm", "-qf", path}},
+		} {
+			if _, err := e.Look(pm.tool); err != nil {
+				continue
+			}
+			if out, code, err := e.Run(ctx, pm.argv...); err == nil && code == 0 && len(strings.TrimSpace(string(out))) > 0 {
+				pkg := strings.Fields(strings.TrimSpace(string(out)))[0]
+				pkg = strings.TrimSuffix(pkg, ":")
+				return pm.name, "system package " + pkg + " (" + pm.name + ")"
+			}
+		}
+		if man.Name == "ollama" && strings.HasPrefix(slash, "/usr/local/bin/") {
+			if _, err := os.Stat("/etc/systemd/system/ollama.service"); err == nil {
+				return "script", "ollama.com install script"
+			}
+		}
+	}
+	return "other", "installed some way AFK can't tell"
+}
+
+// UserUnit is the name of the user service AFK writes for an engine.
+func UserUnit(man Manifest) string {
+	return "afk-" + strings.ReplaceAll(man.Name, ".", "-")
+}
+
+func service(ctx context.Context, e Env, man Manifest) *Service {
+	switch e.GOOS {
+	case "linux":
+		if _, err := e.Look("systemctl"); err != nil {
+			return nil
+		}
+		if man.Service != "" {
+			if s := systemdShow(ctx, e, false, man.Service); s != nil {
+				s.Scope = "system"
+				return s
+			}
+			if s := systemdShow(ctx, e, true, man.Service); s != nil {
+				s.Scope = "user"
+				return s
+			}
+		}
+		if man.UserService {
+			if s := systemdShow(ctx, e, true, UserUnit(man)+".service"); s != nil {
+				s.Scope, s.ByAFK = "user", true
+				return s
+			}
+		}
+	case "darwin":
+		if !man.UserService {
+			return nil
+		}
+		label := LaunchdLabel(man)
+		file := filepath.Join(e.Home, "Library", "LaunchAgents", label+".plist")
+		if _, err := os.Stat(file); err != nil {
+			return nil
+		}
+		s := &Service{Scope: "user", Unit: label, File: file, ByAFK: true, Enabled: true}
+		if _, code, err := e.Run(ctx, "launchctl", "print", "gui/"+strconv.Itoa(os.Getuid())+"/"+label); err == nil && code == 0 {
+			s.Active = true
+		}
+		return s
+	}
+	return nil
+}
+
+func systemdShow(ctx context.Context, e Env, user bool, unit string) *Service {
+	argv := []string{"systemctl"}
+	if user {
+		argv = append(argv, "--user")
+	}
+	argv = append(argv, "show", unit, "--no-pager", "--property=LoadState,ActiveState,UnitFileState,FragmentPath,Environment")
+	out, code, err := e.Run(ctx, argv...)
+	if err != nil || code != 0 {
+		return nil
+	}
+	props := map[string]string{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			props[k] = v
+		}
+	}
+	if props["LoadState"] != "loaded" {
+		return nil
+	}
+	s := &Service{Unit: unit, Active: props["ActiveState"] == "active", File: props["FragmentPath"],
+		Enabled: strings.HasPrefix(props["UnitFileState"], "enabled"), env: map[string]string{}}
+	for _, kv := range strings.Fields(props["Environment"]) {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			s.env[k] = strings.Trim(v, `"`)
+		}
+	}
+	return s
+}
+
+// LaunchdLabel is the launchd agent's label for an engine.
+func LaunchdLabel(man Manifest) string {
+	return "com.afk." + strings.ReplaceAll(man.Name, ".", "-")
+}
+
+func port(e Env, man Manifest, in Info) int {
+	if in.Proc != nil && in.Proc.Port > 0 {
+		return in.Proc.Port
+	}
+	host := ""
+	if man.Name == "ollama" {
+		if in.Service != nil {
+			host = in.Service.env["OLLAMA_HOST"]
+		}
+		if host == "" && in.Service == nil {
+			host = e.Getenv("OLLAMA_HOST")
+		}
+	}
+	if host != "" {
+		if !strings.Contains(host, "://") {
+			host = "http://" + host
+		}
+		if u, err := url.Parse(host); err == nil {
+			if p, err := strconv.Atoi(u.Port()); err == nil && p > 0 {
+				return p
+			}
+		}
+	}
+	return man.Port
+}
+
+func store(e Env, man Manifest, in Info) (string, string) {
+	if man.Name != "ollama" || !in.Installed {
+		return "", ""
+	}
+	if in.Service != nil {
+		if d := in.Service.env["OLLAMA_MODELS"]; d != "" {
+			return d, "OLLAMA_MODELS in " + in.Service.Unit
+		}
+		if h := in.Service.env["HOME"]; h != "" {
+			return filepath.Join(h, ".ollama", "models"), "HOME in " + in.Service.Unit
+		}
+		if in.Service.Scope == "system" && in.Method == "script" {
+			return "/usr/share/ollama/.ollama/models", "the ollama user's home (its install script)"
+		}
+	}
+	if d := e.Getenv("OLLAMA_MODELS"); d != "" {
+		return d, "OLLAMA_MODELS"
+	}
+	if in.Service == nil || in.Service.Scope == "user" {
+		return filepath.Join(e.Home, ".ollama", "models"), "Ollama's default"
+	}
+	return "", ""
+}
+
+// probe asks the engine's port what serves there.
+func probe(ctx context.Context, e Env, man Manifest, in *Info) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	health := "/health"
+	if man.Name == "ollama" {
+		health = "/api/version"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL+health, nil)
+	if err != nil {
+		return
+	}
+	resp, err := e.HTTP.Do(req)
+	if err != nil {
+		return
+	}
+	var body map[string]any
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		// llama serve answers 503 while it loads a model.
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			in.Running = true
+			in.Notes = append(in.Notes, "the server is loading")
+		}
+		return
+	}
+	in.Running = true
+	le, found, msgs := router.ProbeAt(ctx, e.HTTP, in.URL)
+	if !found {
+		return
+	}
+	if le.Engine != "" && le.Engine != man.Engine {
+		in.Running = false
+		in.Notes = append(in.Notes, "port "+strconv.Itoa(in.Port)+" is held by another engine ("+le.Engine+")")
+		return
+	}
+	in.Messages = &msgs
+	in.Models = le.Models
+	in.Embedding = le.Embedding
+	sort.Strings(in.Models)
+}

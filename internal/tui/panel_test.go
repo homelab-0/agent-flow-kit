@@ -109,7 +109,13 @@ func (p *fakePanel) ConfigRemove(_ context.Context, section string) (string, err
 
 func (fakePanel) Local(ctx context.Context) (*LocalView, error) {
 	m := fakeMachine()
-	return &LocalView{Machine: m, Models: LocalModels{Report: fakeModels(m)}}, nil
+	return &LocalView{Machine: m, Models: LocalModels{Report: fakeModels(m)}, Engines: []LocalEngineRow{
+		{Name: "ollama", Display: "Ollama", Installed: true, Running: true, InstalledText: "0.40.19 · system package ollama (pacman)",
+			Program: "/usr/bin/ollama", Service: "system ollama.service (active, starts on its own, the system's; AFK leaves it alone)",
+			Server: "running at http://127.0.0.1:11434 (system service ollama.service)", API: "Messages API", Models: "1: qwen3:8b", SystemService: true},
+		{Name: "llama.cpp", Display: "llama.cpp", InstalledText: "not installed", Server: "—", UserService: true,
+			Build: "CUDA build: the RTX 5090 is an NVIDIA GPU (compute 12.0; its driver supports CUDA 13.5)", Next: "afk local engine add llama.cpp installs it"},
+	}}, nil
 }
 
 func (p *fakePanel) LocalCatalogUpdate(context.Context) (string, error) {
@@ -1828,4 +1834,43 @@ func (manyModels) Local(context.Context) (*LocalView, error) {
 	}
 	r.Groups[0].Fits = fits
 	return &LocalView{Machine: m, Models: LocalModels{Report: r}}, nil
+}
+
+func TestPanelLocalEngines(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 110, Height: 50})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	p.Update(key("]"))
+	s := panelText(p)
+	for _, w := range []string{"Engines", "Ollama", "running", "0.40.19 · system package ollama (pacman)", "AFK leaves it alone",
+		"Messages API", "1: qwen3:8b", "llama.cpp", "not installed", "i install", "s start/stop", "S user service"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	// Ollama's system service is left alone: s says so and runs nothing.
+	if cmd := p.Update(key("s")); cmd != nil || !strings.Contains(p.notice, "system service") {
+		t.Errorf("s on a system service: cmd %v notice %q", cmd != nil, p.notice)
+	}
+	if cmd := p.Update(key("S")); cmd != nil || !strings.Contains(p.notice, "brings its own service") {
+		t.Errorf("S on Ollama: notice %q", p.notice)
+	}
+	if cmd := p.Update(key("i")); cmd != nil || !strings.Contains(p.notice, "already installed") {
+		t.Errorf("i on an installed engine: notice %q", p.notice)
+	}
+	p.Update(key("down"))
+	if s = panelText(p); !strings.Contains(s, "CUDA build: the RTX 5090") {
+		t.Errorf("llama.cpp's detail should show its build in\n%s", s)
+	}
+	if cmd := p.Update(key("i")); cmd == nil {
+		t.Fatal("i on llama.cpp should run afk local engine add")
+	}
+	if got := strings.Join(src.cmds[len(src.cmds)-1], " "); got != "local engine add llama.cpp" {
+		t.Errorf("ran %q", got)
+	}
+	if cmd := p.Update(key("s")); cmd != nil || !strings.Contains(p.notice, "isn't installed") {
+		t.Errorf("s on a missing engine: notice %q", p.notice)
+	}
 }

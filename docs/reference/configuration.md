@@ -170,9 +170,10 @@ Inference engines on this machine; see [local models](../guides/local-models.md)
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `engines` | string | `auto` | `auto` looks on the usual ports (11434, 1234, 8080, 8000, 30000, 5000, 5001, 9997, 12434, 13305, 23333); `off` looks only at `urls` |
+| `engines` | string | `auto` | `auto` looks on the usual ports (11434, 1234, 8080, 8000, 30000, 5000, 5001, 9997, 12434, 13305, 23333, 9931); `off` looks only at `urls` |
 | `urls` | list | | more engines to look at; each an `http(s)` address on this machine (`localhost`, `127.0.0.1`, `::1`) with no user info |
 | `gpu` | string | the GPU with the most memory that counts for local models ([`afk local hw`](cli.md#afk-local)) | this machine's GPU, a short label for the route card |
+| `installs` | string | `on` | `off` turns [installing, updating and removing engines](../guides/local-models.md#engines) off; starting and stopping still work |
 
 ### `[harness.<name>]`
 
@@ -483,6 +484,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_CODEX_SESSIONS_DIR` | read Codex's rate limits from here |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | honoured as the CLIs themselves honour them |
 | `AFK_LOCAL_ENGINES` | `off` looks for no [local engines](../guides/local-models.md) |
+| `AFK_LOCAL_INSTALLS` | `off` turns engine installs off, as `local.installs = "off"` |
 | `AFK_ROUTER_SIGNALS_FILE` | use this [signals file](../guides/pools.md#failure-signals) instead of `~/.config/afk/pool-signals.json` (or the one beside `AFK_CONFIG`) |
 
 ### Benchmark sync

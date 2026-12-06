@@ -36,6 +36,7 @@ afk web open
 | **Setup → Keys and serve** | whether `afk serve` answers, your API keys (with **Revoke**) and the served calls AFK has records of |
 | **Setup → Settings** | the everyday settings, grouped as on the TUI's Config tab, with a search |
 | **Setup → This machine** | the GPUs and their memory, the CPU, memory, free disk and container support, as [`afk local hw`](local-models.md#this-machines-hardware) reads them |
+| **Setup → Engines** | Ollama and llama.cpp, as [`afk local engines`](local-models.md#engines) shows them. **Start** and **Stop** run a server AFK runs on `127.0.0.1` (Manage level); installing, updating, removing and the user service show the `afk local engine` command to run in a terminal, since they can need root or a script read first |
 | **Setup → Local models** | [which models fit](local-models.md#which-models-fit) this machine, from the Local AI registry's catalog, as `afk local models` shows them. Select a model for every check. **Update catalog** downloads the catalog (Manage level) |
 
 Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to a page. In the Inbox, `j` and `k` move, `a` applies the changes of the run you picked (by click, `j` or `k`), `d` throws them away, and `1` to `3` rate a run.
@@ -94,6 +95,8 @@ The web UI uses the [host's API](host.md#the-api) through its own listener, at t
 | `GET /v1/afk/status` | the plans as the TUI's Usage tab shows them, and each CLI's plan pool |
 | `GET /v1/afk/harnesses` | the CLIs, as the TUI's CLIs tab shows them |
 | `GET /v1/afk/machine` | this machine's hardware, read when asked: `afk local hw --json`'s record under `view` |
+| `GET /v1/afk/local/engines` | the engines here, read when asked: `view.engines`, each in words (`name`, `display`, `installed`, `running`, `installed_text`, `program`, `build`, `service`, `server`, `api`, `models`, `store`, `next`, `notes`, `can_stop`, `system_service`, `user_service`, `user_service_on`) |
+| `POST /v1/afk/local/engines/{name}/start`, `.../stop` | start or stop an engine's server, as `afk local engine start` and `stop` (Manage level); a system service is refused with the command to run |
 | `GET /v1/afk/local/models` | the kept catalog checked against this machine: `view` has `report` (as `afk local models --json`), `no_catalog` when none is downloaded yet, or `error`. It never downloads the catalog |
 | `POST /v1/afk/local/catalog/update` | download the catalog again (Manage level) |
 | `GET /v1/afk/skills`, `GET /v1/afk/mcp` | the skills and MCP servers and where each is synced. MCP servers come without their addresses, commands or variables |

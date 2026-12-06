@@ -1,0 +1,341 @@
+package localengine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+// Starting and stopping engines. AFK starts an engine's server on demand
+// in the background, on loopback, and keeps its pid and log in its state
+// folder; it stops only a server it started. A system service (Ollama's)
+// is the system's: AFK says the command and never runs it. A user service
+// AFK wrote is started and stopped through systemd --user or launchd.
+
+func procFile(e Env, man Manifest) string {
+	return filepath.Join(e.State, strings.ReplaceAll(man.Name, ".", "-")+".json")
+}
+
+// LogFile is where the server AFK starts for man writes its output.
+func LogFile(e Env, man Manifest) string {
+	return filepath.Join(e.State, strings.ReplaceAll(man.Name, ".", "-")+".log")
+}
+
+// readProc reads the server AFK started for man, if it still runs. A pid
+// file left by a server that is gone is removed.
+func readProc(e Env, man Manifest) (Proc, bool) {
+	var p Proc
+	f := procFile(e, man)
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return p, false
+	}
+	if err := jsonUnmarshal(b, &p); err != nil || p.PID <= 0 {
+		_ = os.Remove(f)
+		return p, false
+	}
+	alive := e.Alive
+	if alive == nil {
+		alive = processAlive
+	}
+	if !alive(p) {
+		_ = os.Remove(f)
+		return p, false
+	}
+	return p, true
+}
+
+// ErrSystemService is returned for a server that a system service runs:
+// AFK doesn't start or stop it.
+type ErrSystemService struct {
+	Unit, Command string
+}
+
+func (e ErrSystemService) Error() string {
+	return fmt.Sprintf("%s is run by the system service %s, which AFK leaves alone; run: %s", strings.TrimSuffix(e.Unit, ".service"), e.Unit, e.Command)
+}
+
+// Start starts in's server: through the user service AFK wrote, or as a
+// background process on loopback. It waits until the server answers.
+func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
+	switch {
+	case !in.Installed:
+		return "", fmt.Errorf("%s isn't installed; afk local engine add %s installs it", man.Display, man.Name)
+	case in.Running:
+		return "", fmt.Errorf("%s is already running at %s", man.Display, in.URL)
+	case in.Service != nil && in.Service.Scope == "system":
+		return "", ErrSystemService{Unit: in.Service.Unit, Command: "sudo systemctl start " + in.Service.Unit}
+	case in.Service != nil && !in.Service.ByAFK:
+		return "", fmt.Errorf("%s has a user service, %s, that AFK didn't write; run: systemctl --user start %s", man.Display, in.Service.Unit, in.Service.Unit)
+	case in.Service != nil:
+		if err := serviceCtl(ctx, e, man, "start"); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Started %s's user service %s; it listens on %s.", man.Display, in.Service.Unit, in.URL), waitUp(ctx, e, man, in.URL, 30*time.Second)
+	}
+	var bin Bin
+	for _, b := range man.Bins {
+		if b.Name == in.Bin {
+			bin = b
+		}
+	}
+	if len(bin.Serve) == 0 {
+		return "", fmt.Errorf("AFK doesn't know how to start %s's %s", man.Display, in.Bin)
+	}
+	if err := os.MkdirAll(e.State, 0o700); err != nil {
+		return "", err
+	}
+	argv := append([]string{in.Path}, bin.ServeArgs(man.Port)...)
+	env := bin.ServeEnvFor(man.Port)
+	log := LogFile(e, man)
+	start := e.Start
+	if start == nil {
+		start = startDetached
+	}
+	pid, err := start(argv, env, log)
+	if err != nil {
+		return "", fmt.Errorf("couldn't start %s: %v", man.Display, err)
+	}
+	p := Proc{PID: pid, Port: man.Port, Path: in.Path, Argv: argv, Log: log, Started: e.Now().UTC(), Ticks: startTicks(pid)}
+	b, _ := json.Marshal(p)
+	if err := statefile.WriteJSON(procFile(e, man), b); err != nil {
+		return "", err
+	}
+	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
+	if err := waitUp(ctx, e, man, url, 30*time.Second); err != nil {
+		return "", fmt.Errorf("%v; its log is %s", err, log)
+	}
+	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
+}
+
+func waitUp(ctx context.Context, e Env, man Manifest, url string, limit time.Duration) error {
+	if e.HTTP == nil {
+		e.HTTP = &http.Client{Timeout: 3 * time.Second}
+	}
+	health := url + "/health"
+	if man.Name == "ollama" {
+		health = url + "/api/version"
+	}
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, health, nil)
+		if err != nil {
+			return err
+		}
+		if resp, err := e.HTTP.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode < 500 {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("%s didn't answer at %s within %s", man.Display, url, limit)
+}
+
+// Stop stops a server AFK started, or AFK's user service.
+func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
+	switch {
+	case in.Proc != nil:
+		sig := e.Signal
+		if sig == nil {
+			sig = signalProcess
+		}
+		alive := e.Alive
+		if alive == nil {
+			alive = processAlive
+		}
+		if err := sig(in.Proc.PID, false); err != nil {
+			return "", fmt.Errorf("couldn't stop %s (pid %d): %v", man.Display, in.Proc.PID, err)
+		}
+		for i := 0; i < 40 && alive(*in.Proc); i++ {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if alive(*in.Proc) {
+			_ = sig(in.Proc.PID, true)
+		}
+		_ = os.Remove(procFile(e, man))
+		return fmt.Sprintf("Stopped %s (pid %d).", man.Display, in.Proc.PID), nil
+	case in.Service != nil && in.Service.Scope == "system":
+		return "", ErrSystemService{Unit: in.Service.Unit, Command: "sudo systemctl stop " + in.Service.Unit}
+	case in.Service != nil && in.Service.ByAFK && in.Service.Active:
+		if err := serviceCtl(ctx, e, man, "stop"); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Stopped %s's user service %s.", man.Display, in.Service.Unit), nil
+	case in.Running:
+		return "", fmt.Errorf("%s at %s wasn't started by AFK, so AFK leaves it running", man.Display, in.URL)
+	}
+	return "", fmt.Errorf("%s isn't running", man.Display)
+}
+
+func serviceCtl(ctx context.Context, e Env, man Manifest, verb string) error {
+	var argv []string
+	switch e.GOOS {
+	case "linux":
+		argv = []string{"systemctl", "--user", verb, UserUnit(man) + ".service"}
+	case "darwin":
+		target := "gui/" + strconv.Itoa(os.Getuid()) + "/" + LaunchdLabel(man)
+		if verb == "start" {
+			argv = []string{"launchctl", "kickstart", target}
+		} else {
+			argv = []string{"launchctl", "kill", "SIGTERM", target}
+		}
+	default:
+		return errors.New("AFK writes user services on Linux and macOS only")
+	}
+	out, code, err := e.Run(ctx, argv...)
+	if err != nil || code != 0 {
+		return fmt.Errorf("%s failed (exit %d): %s", strings.Join(argv, " "), code, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// ServicePlan is what turning an engine's user service on or off does.
+type ServicePlan struct {
+	File     string     `json:"file,omitempty"`
+	Content  string     `json:"content,omitempty"`
+	Commands [][]string `json:"commands"`
+	Remove   bool       `json:"remove"`
+}
+
+// PlanService plans turning man's user service on (it starts the server
+// at log-in and keeps it running) or off (stops it and removes the file).
+func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
+	if !man.UserService {
+		if in.Service != nil {
+			return ServicePlan{}, fmt.Errorf("%s has its own service, %s; AFK leaves it to the system", man.Display, in.Service.Unit)
+		}
+		return ServicePlan{}, fmt.Errorf("%s starts its own service when installed the vendor's way; AFK writes none for it", man.Display)
+	}
+	if on && !in.Installed {
+		return ServicePlan{}, fmt.Errorf("%s isn't installed", man.Display)
+	}
+	if in.Service != nil && !in.Service.ByAFK {
+		return ServicePlan{}, fmt.Errorf("%s already has a service AFK didn't write (%s)", man.Display, in.Service.Unit)
+	}
+	var bin Bin
+	for _, b := range man.Bins {
+		if b.Name == in.Bin {
+			bin = b
+		}
+	}
+	argv := append([]string{in.Path}, bin.ServeArgs(man.Port)...)
+	switch e.GOOS {
+	case "linux":
+		unit := UserUnit(man) + ".service"
+		cfg := e.Getenv("XDG_CONFIG_HOME")
+		if cfg == "" {
+			cfg = filepath.Join(e.Home, ".config")
+		}
+		file := filepath.Join(cfg, "systemd", "user", unit)
+		if !on {
+			if in.Service == nil {
+				return ServicePlan{}, fmt.Errorf("%s has no user service to turn off", man.Display)
+			}
+			return ServicePlan{File: file, Remove: true, Commands: [][]string{
+				{"systemctl", "--user", "disable", "--now", unit},
+				{"systemctl", "--user", "daemon-reload"}}}, nil
+		}
+		var env strings.Builder
+		for _, kv := range bin.ServeEnvFor(man.Port) {
+			env.WriteString("Environment=" + kv + "\n")
+		}
+		content := "# Written by AFK (afk local engine service " + man.Name + " on).\n" +
+			"# afk local engine service " + man.Name + " off removes it.\n" +
+			"[Unit]\nDescription=" + man.Display + " server for AFK\n\n" +
+			"[Service]\n" + env.String() + "ExecStart=" + systemdQuote(argv) + "\nRestart=on-failure\n\n" +
+			"[Install]\nWantedBy=default.target\n"
+		return ServicePlan{File: file, Content: content, Commands: [][]string{
+			{"systemctl", "--user", "daemon-reload"},
+			{"systemctl", "--user", "enable", "--now", unit}}}, nil
+	case "darwin":
+		label := LaunchdLabel(man)
+		file := filepath.Join(e.Home, "Library", "LaunchAgents", label+".plist")
+		domain := "gui/" + strconv.Itoa(os.Getuid())
+		if !on {
+			if in.Service == nil {
+				return ServicePlan{}, fmt.Errorf("%s has no user service to turn off", man.Display)
+			}
+			return ServicePlan{File: file, Remove: true, Commands: [][]string{{"launchctl", "bootout", domain + "/" + label}}}, nil
+		}
+		var args strings.Builder
+		for _, a := range argv {
+			args.WriteString("    <string>" + xmlEscape(a) + "</string>\n")
+		}
+		content := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Written by AFK (afk local engine service ` + man.Name + ` on). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>` + label + `</string>
+  <key>ProgramArguments</key>
+  <array>
+` + args.String() + `  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>` + xmlEscape(LogFile(e, man)) + `</string>
+  <key>StandardErrorPath</key><string>` + xmlEscape(LogFile(e, man)) + `</string>
+</dict>
+</plist>
+`
+		return ServicePlan{File: file, Content: content, Commands: [][]string{{"launchctl", "bootstrap", domain, file}}}, nil
+	}
+	return ServicePlan{}, errors.New("AFK writes user services on Linux (systemd --user) and macOS (launchd) only")
+}
+
+// ApplyService carries out a ServicePlan. The file is written before
+// the commands run and removed after them.
+func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
+	if !p.Remove {
+		if err := os.MkdirAll(filepath.Dir(p.File), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p.File, []byte(p.Content), 0o644); err != nil {
+			return err
+		}
+	}
+	for _, argv := range p.Commands {
+		out, code, err := e.Run(ctx, argv...)
+		if err != nil || code != 0 {
+			return fmt.Errorf("%s failed (exit %d): %s", strings.Join(argv, " "), code, strings.TrimSpace(string(out)))
+		}
+	}
+	if p.Remove {
+		if err := os.Remove(p.File); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if strings.HasSuffix(p.File, ".service") {
+			_, _, _ = e.Run(ctx, "systemctl", "--user", "daemon-reload")
+		}
+	}
+	return nil
+}
+
+func systemdQuote(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.ContainsAny(a, " \t\"'\\$%") {
+			a = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `$$`, `%`, `%%`).Replace(a) + `"`
+		}
+		q[i] = a
+	}
+	return strings.Join(q, " ")
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}
