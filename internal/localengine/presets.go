@@ -47,9 +47,9 @@ func Presets(e Env) ([]Preset, error) {
 	return out, sc.Err()
 }
 
-// validPresetID keeps an id to what a section header and hf-repo value
-// can hold.
-func validPresetID(id string) bool {
+// ValidPresetID keeps an id to what a section header and hf-repo value
+// can hold: owner/repo, with an optional :quant.
+func ValidPresetID(id string) bool {
 	if id == "" || len(id) > 200 {
 		return false
 	}
@@ -64,9 +64,16 @@ func validPresetID(id string) bool {
 // SetPreset adds or changes id's preset (ctx 0 removes it) and reports
 // whether the file changed.
 func SetPreset(e Env, id string, ctx int) (bool, error) {
-	if !validPresetID(id) {
+	if !ValidPresetID(id) {
 		return false, fmt.Errorf("%q isn't a llama.cpp model id (owner/repo:quant)", id)
 	}
+	// One lock for the preset file and its marks, so two AFK processes
+	// never drop each other's sections.
+	unlock, err := lockPending(e)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	ps, err := Presets(e)
 	if err != nil {
 		return false, err
@@ -105,7 +112,7 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 	}
 	// The running router read the file when it started: until it starts
 	// again, this model's live context may still be the old one.
-	if err := setPending(e, id, true, was); err != nil {
+	if err := setPendingLocked(e, id, true, was); err != nil {
 		return false, err
 	}
 	return true, statefile.WriteFile(PresetFile(e), []byte(b.String()))
@@ -168,6 +175,11 @@ func setPending(e Env, id string, on bool, was int) error {
 		return err
 	}
 	defer unlock()
+	return setPendingLocked(e, id, on, was)
+}
+
+// setPendingLocked is setPending for a caller that holds lockPending.
+func setPendingLocked(e Env, id string, on bool, was int) error {
 	m := readPending(e)
 	_, have := m[id]
 	if on == have {

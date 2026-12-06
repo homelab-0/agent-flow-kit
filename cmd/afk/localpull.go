@@ -663,7 +663,10 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			if ms, err := r.Models(lctx); err == nil {
 				var others []string
 				for _, o := range ms {
-					if o.ID == model || (o.Status != "loaded" && o.Status != "loading") || !o.HasPreset {
+					// Running models (llama.cpp counts sleeping ones too)
+					// whose section AFK changed since the router read it.
+					running := o.Status == "loaded" || o.Status == "loading" || o.Status == "sleeping"
+					if o.ID == model || !running || !o.HasPreset || !localengine.PresetPending(e, o.ID) {
 						continue
 					}
 					for _, p := range ps {
@@ -709,6 +712,11 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		if hand && (!presetHas(have, model, ctxN) || m.Source != "preset") {
 			// Write the preset anyway, so the file the advice names has
 			// the model in it; a newer router reads it again on request.
+			if !localengine.ValidPresetID(model) {
+				// Not a model AFK can write a preset for (a models-dir
+				// entry, say): only a restart with the file would do.
+				return c, canReload(e, in)
+			}
 			if _, err := localengine.SetPreset(e, model, ctxN); err != nil {
 				return c, err
 			}

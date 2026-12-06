@@ -450,6 +450,9 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 				if in.Proc != nil {
 					p.Notes = append(p.Notes, fmt.Sprintf("the server AFK started (pid %d) is stopped first", in.Proc.PID))
 				}
+				if in.Service != nil && in.Service.Active {
+					p.Notes = append(p.Notes, "the running service restarts, which unloads its loaded models")
+				}
 			}
 		}
 	}
