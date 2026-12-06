@@ -397,18 +397,24 @@ func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
 	var nctx atomic.Int64
 	nctx.Store(32768)
-	events := make(chan string, 16)
+	var unloads atomic.Int64
+	var mu sync.Mutex
+	var stream chan string // the live /models/sse watcher's
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"` + id + `","status":{"value":"unloaded"},"source":"preset","can_remove":true,"context_length":40960}]}`))
 		case "/models/sse":
+			ch := make(chan string, 4)
+			mu.Lock()
+			stream = ch
+			mu.Unlock()
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
 			for {
 				select {
-				case ev := <-events:
+				case ev := <-ch:
 					fmt.Fprintf(w, "data: %s\n\n", ev)
 					w.(http.Flusher).Flush()
 				case <-r.Context().Done():
@@ -417,8 +423,16 @@ func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 			}
 		case "/models/load":
 			_, _ = w.Write([]byte(`{"success":true}`))
-			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded","memory":{"n_ctx":%d,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}}}`, id, nctx.Load())
+			mem := ""
+			if n := nctx.Load(); n > 0 {
+				mem = fmt.Sprintf(`,"memory":{"n_ctx":%d,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}`, n)
+			}
+			mu.Lock()
+			ch := stream
+			mu.Unlock()
+			ch <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded"%s}}`, id, mem)
 		case "/models/unload":
+			unloads.Add(1)
 			_, _ = w.Write([]byte(`{"success":true}`))
 		default:
 			http.NotFound(w, r)
@@ -428,7 +442,11 @@ func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 	in := llamaMissing()
 	in.Installed, in.Running, in.URL = true, true, srv.URL
 	f := setupPull(t, in)
-	// AFK changed the preset after the router started.
+	// The router started with the preset at 32768; then AFK changed it.
+	if _, err := localengine.SetPreset(f.e, id, 32768); err != nil {
+		t.Fatal(err)
+	}
+	localengine.PresetsRead(f.e)
 	if _, err := localengine.SetPreset(f.e, id, 40960); err != nil {
 		t.Fatal(err)
 	}
@@ -436,23 +454,33 @@ func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 	if code != 1 || !strings.Contains(errb, "hasn't read the preset") || !strings.Contains(errb, "32768") {
 		t.Fatalf("stale context: %d %q", code, errb)
 	}
-	for _, c := range readChecks(f.e) {
-		if c.Model == id && c.Error == "" {
-			t.Errorf("a stale measurement was saved: %+v", c)
-		}
+	if len(readChecks(f.e)) != 0 {
+		t.Errorf("a stale measurement was saved: %+v", readChecks(f.e))
 	}
 	if !localengine.PresetPending(f.e, id) {
 		t.Error("the mark went though the router never ran the preset")
 	}
-	// They restart it; a retry now loads at the preset's context.
-	nctx.Store(40960)
+	if unloads.Load() != 1 {
+		t.Errorf("the refused load wasn't unloaded: %d", unloads.Load())
+	}
+	// A build that doesn't say its context: saved, but nothing proven.
+	nctx.Store(0)
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
+		t.Fatalf("no context said: %d %q", code, errb)
+	}
+	if !localengine.PresetPending(f.e, id) {
+		t.Error("the mark went on a load that said no context")
+	}
+	// They restart it; it loads at the new preset's context (rounded,
+	// as llama.cpp may). Saved, and the mark goes.
+	nctx.Store(40704)
 	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
 		t.Fatalf("after restart: %d %q", code, errb)
 	}
-	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 40960 {
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 40704 {
 		t.Errorf("checks %+v", cs)
 	}
 	if localengine.PresetPending(f.e, id) {
-		t.Error("still marked unread after loading at the preset's context")
+		t.Error("still marked unread after loading at another context than the old one")
 	}
 }

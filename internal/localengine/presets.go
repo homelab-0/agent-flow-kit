@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,9 +73,10 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 	changed := false
 	kept := ps[:0]
 	found := false
+	was := 0
 	for _, p := range ps {
 		if p.ID == id {
-			found = true
+			found, was = true, p.Ctx
 			if ctx == 0 {
 				changed = true
 				continue
@@ -104,7 +104,7 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 	}
 	// The running router read the file when it started: until it starts
 	// again, this model's live context may still be the old one.
-	if err := setPending(e, id, true); err != nil {
+	if err := setPending(e, id, true, was); err != nil {
 		return false, err
 	}
 	return true, statefile.WriteFile(PresetFile(e), []byte(b.String()))
@@ -112,36 +112,62 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 
 func pendingFile(e Env) string { return PresetFile(e) + ".pending.json" }
 
+// readPending reads the unread presets, each with the context the
+// running router last had for it (0: none). Older AFK wrote a plain
+// list of ids, which reads as "context unknown".
+func readPending(e Env) map[string]int {
+	m := map[string]int{}
+	b, err := os.ReadFile(pendingFile(e))
+	if err != nil {
+		return m
+	}
+	if json.Unmarshal(b, &m) == nil {
+		return m
+	}
+	var ids []string
+	if json.Unmarshal(b, &ids) == nil {
+		for _, id := range ids {
+			m[id] = 0
+		}
+	}
+	return m
+}
+
 // PresetPending is whether id's preset changed since llama.cpp last
 // started, so the running router may not hold it yet.
 func PresetPending(e Env, id string) bool {
-	var ids []string
-	if b, err := os.ReadFile(pendingFile(e)); err == nil {
-		_ = json.Unmarshal(b, &ids)
-	}
-	return slices.Contains(ids, id)
+	_, ok := readPending(e)[id]
+	return ok
 }
 
-func setPending(e Env, id string, on bool) error {
-	var ids []string
-	if b, err := os.ReadFile(pendingFile(e)); err == nil {
-		_ = json.Unmarshal(b, &ids)
-	}
-	if on == slices.Contains(ids, id) {
+// PresetPendingFrom is PresetPending plus the context id's preset had
+// before AFK changed it (0 when it had none or AFK doesn't know): a
+// router that hasn't read the file still loads at that one.
+func PresetPendingFrom(e Env, id string) (int, bool) {
+	was, ok := readPending(e)[id]
+	return was, ok
+}
+
+func setPending(e Env, id string, on bool, was int) error {
+	m := readPending(e)
+	_, have := m[id]
+	if on == have {
+		// Already unread: the router still has the context from before
+		// the first change, so that's the one kept.
 		return nil
 	}
 	if on {
-		ids = append(ids, id)
+		m[id] = was
 	} else {
-		ids = slices.DeleteFunc(ids, func(x string) bool { return x == id })
+		delete(m, id)
 	}
-	b, _ := json.Marshal(ids)
+	b, _ := json.Marshal(m)
 	return statefile.WriteFile(pendingFile(e), b)
 }
 
 // PresetApplied marks id's preset as read: llama.cpp was seen running
-// it at the preset's context.
-func PresetApplied(e Env, id string) { _ = setPending(e, id, false) }
+// it at a context other than its old one.
+func PresetApplied(e Env, id string) { _ = setPending(e, id, false, 0) }
 
 // PresetsRead marks every preset as read: llama.cpp (re)started with the
 // file as it is now.

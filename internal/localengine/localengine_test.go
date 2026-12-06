@@ -558,4 +558,22 @@ func TestPresetPendingUntilRead(t *testing.T) {
 	if changed, _ := SetPreset(e, "org/m:Q4", 65536); changed || PresetPending(e, "org/m:Q4") {
 		t.Error("an unchanged preset became pending")
 	}
+	// Two changes before the router reads the file: it still has the
+	// context from before the first.
+	_, _ = SetPreset(e, "org/m:Q4", 32768)
+	_, _ = SetPreset(e, "org/m:Q4", 40960)
+	if was, ok := PresetPendingFrom(e, "org/m:Q4"); !ok || was != 65536 {
+		t.Errorf("old context %d %v", was, ok)
+	}
+	PresetApplied(e, "org/m:Q4")
+	if PresetPending(e, "org/m:Q4") {
+		t.Error("still pending after it was seen applied")
+	}
+	// Older AFK wrote a plain list of ids.
+	if err := os.WriteFile(pendingFile(e), []byte(`["org/m:Q4"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if was, ok := PresetPendingFrom(e, "org/m:Q4"); !ok || was != 0 {
+		t.Errorf("old list: %d %v", was, ok)
+	}
 }

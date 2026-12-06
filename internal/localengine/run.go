@@ -177,7 +177,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	}
 	if readsPresets {
 		for _, id := range wasPending {
-			_ = setPending(e, id, false)
+			_ = setPending(e, id, false, 0)
 		}
 	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
