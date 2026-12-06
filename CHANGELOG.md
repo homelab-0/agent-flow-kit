@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.12.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.1...v0.12.0) (2026-12-06)
+
+
+### Features
+
+* **safety:** afk safety, the account safety report ([#334](https://github.com/homelab-0/agent-flow-kit/issues/334)) ([f35c58e](https://github.com/homelab-0/agent-flow-kit/commit/f35c58e1fcd54eb0f6438a3f135e8f815b855f06))
+
+
+### Fixes
+
+* afk pack panic, Config tab trust checks, moving the default gateway, --harness refusals ([#336](https://github.com/homelab-0/agent-flow-kit/issues/336)) ([8c9c5c7](https://github.com/homelab-0/agent-flow-kit/commit/8c9c5c73f22cc63c491c899a57356280491c2812))
+* **agy:** one-shot ask and read-only no longer edit files or write a plan ([#340](https://github.com/homelab-0/agent-flow-kit/issues/340)) ([2099f05](https://github.com/homelab-0/agent-flow-kit/commit/2099f050ff5d8aa59113e0206fd9f1cc76edcba8))
+* ask Grok again once its saved token has run out ([#337](https://github.com/homelab-0/agent-flow-kit/issues/337)) ([2534fc0](https://github.com/homelab-0/agent-flow-kit/commit/2534fc032e2929c75756426cae6d98d43e9e1398))
+* keep the synced benchmark catalog beside AFK_CONFIG's file ([#338](https://github.com/homelab-0/agent-flow-kit/issues/338)) ([86fa3f9](https://github.com/homelab-0/agent-flow-kit/commit/86fa3f96dc06d11bdcd22eb3239901cc6770a189))
+* remaining caches follow AFK_CONFIG, Claude answer mode without plan mode ([#344](https://github.com/homelab-0/agent-flow-kit/issues/344)) ([e6ba7d0](https://github.com/homelab-0/agent-flow-kit/commit/e6ba7d084b7d61a46c0b207c25857d7b958d7d4b))
+* **report:** count a run on a model you named on its CLI's plan ([#335](https://github.com/homelab-0/agent-flow-kit/issues/335)) ([fbb16cc](https://github.com/homelab-0/agent-flow-kit/commit/fbb16cccf493e92416ed1a8c3652947873cd617a))
+* **route:** a model named alone doesn't start a CLI on its API key ([#330](https://github.com/homelab-0/agent-flow-kit/issues/330)) ([a41eb84](https://github.com/homelab-0/agent-flow-kit/commit/a41eb847a5d153246814fc07edc7d08a4992463f))
+* **serve:** answer-only Claude runs no longer stall on requests that need tools ([#331](https://github.com/homelab-0/agent-flow-kit/issues/331)) ([9d8ec81](https://github.com/homelab-0/agent-flow-kit/commit/9d8ec812a0334babe96c0d68e6c42b2fee0c9738))
+* **serve:** answer-only Codex runs save no session ([#343](https://github.com/homelab-0/agent-flow-kit/issues/343)) ([d2e0ae7](https://github.com/homelab-0/agent-flow-kit/commit/d2e0ae7f526d66885ea8b9d316e9aa5e12ac27df))
+* **serve:** default model name, stopped runs, unknown paths, Claude's empty folders ([#339](https://github.com/homelab-0/agent-flow-kit/issues/339)) ([8c2314c](https://github.com/homelab-0/agent-flow-kit/commit/8c2314c609236b01bd83cffcb73df7faa14904f1))
+* usage display, afk harness sign-in words, MCP cursor, Codex 0.174 answer mode ([#342](https://github.com/homelab-0/agent-flow-kit/issues/342)) ([e2269fa](https://github.com/homelab-0/agent-flow-kit/commit/e2269faf8e8d095048eb3b46ee6772f9e1c687a0))
+
 ## [0.11.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.0...v0.11.1) (2026-12-04)
 
 
