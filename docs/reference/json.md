@@ -22,6 +22,8 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-keys-list/1` | `afk keys --json` |
 | `afk-serve-status/1` | `afk serve status --json` |
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
+| `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
+| `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
@@ -277,6 +279,13 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 - `notes`: what couldn't be read, in words.
 
 A figure with a flag (`vram_known`, `used_known`, `available_known`) is only read when the flag is true; then an absent figure is 0. A figure without a flag is absent when not read.
+
+## Local models (`afk-local-models/1`)
+
+`afk local models --json` prints `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` (the context agent CLIs need, 65536), `read_at` (when the machine was read), `notes`, and `groups`, one per kind of GPU that counts:
+
+- `gpu`, `count` (how many of it), `card` and `card_name` (the registry's card it matched), `near` (the cards an estimate borrowed from, when none matched), `ambiguous` (the cards the GPU's name fits equally, when it matched none for that), `by_memory` (the card was picked by memory from several the driver's name lists), `why` (why it has no recipes), and `fits`.
+- Each fit: `key` (the recipe), `model`, `model_name`, `good_for`, `engine`, `card`, `setup`, `cards`, `weights` (repo@revision), `format`, `size_gb`, `ctx`, `seqs`, `tps` (the decode speed of the recipe's run; absent when none) with `speed_from` (where that figure comes from), `tools` (tool calls passed the registry's check; a publisher's report doesn't count), `reasoning`, `vision`, `runs` (`container` or `host`), `basis` (`tested`, `sibling`, `reported`, `loadchat` or `estimate`) with `basis_text`, `pick` (one of the registry's picks), `status` (`fits`, `busy`, `setup` or `no`), `agent` (`tools` and a `ctx` of at least `target_ctx`), `unchecked` (the checks AFK couldn't make here) and `checks`, each with `name`, `state` (`ok`, `warn`, `busy`, `setup`, `fail` or `unknown`) and `text`.
 
 ## Scan (`afk-harness-scan/1`)
 

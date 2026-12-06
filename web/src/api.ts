@@ -412,3 +412,67 @@ export interface Machine {
   containers: { docker?: string; podman?: string; gpu?: string };
   notes?: string[];
 }
+
+// Which models can run here, as GET /v1/afk/local/models checks them
+// (afk local models --json).
+export interface ModelCheck {
+  name: string;
+  state: "ok" | "warn" | "busy" | "setup" | "fail" | "unknown";
+  text: string;
+}
+
+export interface ModelFit {
+  key: string;
+  model: string;
+  model_name: string;
+  good_for?: string;
+  engine: string;
+  card: string;
+  setup: string;
+  cards: number;
+  weights: string;
+  format?: string;
+  size_gb?: number;
+  ctx: number;
+  seqs: number;
+  tps?: number;
+  speed_from?: string;
+  tools: boolean;
+  reasoning: boolean;
+  vision: boolean;
+  runs: "container" | "host";
+  basis: "tested" | "sibling" | "reported" | "loadchat" | "estimate";
+  basis_text: string;
+  pick: boolean;
+  status: "fits" | "busy" | "setup" | "no";
+  checks: ModelCheck[];
+  agent: boolean;
+  unchecked?: string[];
+}
+
+export interface ModelGroup {
+  gpu: string;
+  count: number;
+  card?: string;
+  card_name?: string;
+  near?: string[];
+  ambiguous?: string[];
+  by_memory?: boolean;
+  why?: string;
+  fits: ModelFit[];
+}
+
+export interface ModelsReport {
+  schema: string;
+  catalog: { url: string; fetched_at: string; sha256: string; bytes: number };
+  target_ctx: number;
+  read_at: string;
+  groups: ModelGroup[];
+  notes?: string[];
+}
+
+export interface LocalModelsView {
+  report?: ModelsReport;
+  no_catalog?: boolean;
+  error?: string;
+}

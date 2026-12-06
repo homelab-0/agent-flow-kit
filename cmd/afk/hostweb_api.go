@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
@@ -295,6 +296,30 @@ func webRoutes(api *host.API, h *hostDeps) {
 	api.Get("/v1/afk/machine", func(ctx context.Context, _ *host.Request) (any, error) {
 		m := probeMachine(ctx)
 		return map[string]any{"schema": "afk-machine-view/1", "machine": h.machine, "view": m}, nil
+	})
+	// Which models can run here: the kept catalog checked against the
+	// machine, read afresh. It never downloads the catalog.
+	api.Get("/v1/afk/local/models", func(ctx context.Context, _ *host.Request) (any, error) {
+		view := map[string]any{}
+		r, err := checkLocalModels(ctx, false, localmodels.Options{})
+		switch {
+		case errors.Is(err, errNoCatalog):
+			view["no_catalog"] = true
+		case err != nil:
+			view["error"] = err.Error()
+		default:
+			view["report"] = r
+		}
+		return map[string]any{"schema": "afk-local-models-view/1", "machine": h.machine, "view": view}, nil
+	})
+	// Downloading the catalog writes only AFK's own cache, from the
+	// registry's fixed addresses.
+	api.Do(http.MethodPost, "/v1/afk/local/catalog/update", "local.catalog.update", host.Manage, func(*host.Request) string { return "catalog" }, func(ctx context.Context, _ *host.Request) (any, error) {
+		cat, _, err := updateCatalog(ctx)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
+		}
+		return map[string]string{"said": fmt.Sprintf("Downloaded the model catalog: %d cards, %d recipes.", len(cat.Cards), len(cat.Recipes))}, nil
 	})
 	api.Get("/v1/afk/keys", func(ctx context.Context, _ *host.Request) (any, error) {
 		v, err := d.panel().API(ctx)

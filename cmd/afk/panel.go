@@ -28,8 +28,8 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
-	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -2870,8 +2870,30 @@ func harnessLogin(h string) string {
 	return h
 }
 
-// Local is this machine's hardware, read afresh each time.
-func (s panelSource) Local(ctx context.Context) (*hw.Machine, error) {
+// Local is this machine's hardware, read afresh each time, and the kept
+// model catalog checked against it. It never downloads the catalog: the
+// Models view's u key does.
+func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 	m := probeMachine(ctx)
-	return &m, nil
+	v := &tui.LocalView{Machine: &m}
+	cat, meta, err := loadCatalog(ctx, false)
+	switch {
+	case errors.Is(err, errNoCatalog):
+		v.Models.NoCatalog = true
+	case err != nil:
+		v.Models.Err = err.Error()
+	default:
+		r := localmodels.CheckMachine(cat, meta, m, localmodels.Options{})
+		v.Models.Report = &r
+	}
+	return v, nil
+}
+
+// LocalCatalogUpdate downloads the model catalog again.
+func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
+	cat, _, err := updateCatalog(ctx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Downloaded the model catalog: %d cards, %d recipes.", len(cat.Cards), len(cat.Recipes)), nil
 }

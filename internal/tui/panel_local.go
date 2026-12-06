@@ -35,7 +35,7 @@ func (p *Panel) localLines(w int) ([]line, line) {
 	m := p.data.local
 	items := localItems(m)
 	sel := min(p.sel[TabLocal], len(items)-1)
-	var out []line
+	out := []line{t.subtabs(localViews, localMachineView), nil}
 	out = append(out, t.groupHead("GPUs", len(m.GPUs)))
 	if len(m.GPUs) == 0 {
 		out = append(out, line{sg(t.Dim, "   none found: nvidia-smi, the kernel's GPU list and sysctl showed none")})
