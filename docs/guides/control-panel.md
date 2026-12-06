@@ -148,5 +148,5 @@ Rotate, revoke, delete, stopping the server and the `yolo` mode each ask before 
 
 ## Local
 
-This machine, for running models on it: the same as [`afk local hw`](local-models.md#this-machines-hardware). The GPUs come first, each with its memory, how much of it is free, and whether it counts for local models; then the CPU, memory, free disk where engines keep models, and whether containers can be given the GPU. `↑` `↓` picks a row and the panel under the list shows it in full, with where each figure was read from. `r` reads the machine again. Nothing on this tab is estimated: a figure no source gave says unknown.
+This machine, for running models on it: the same as [`afk local hw`](local-models.md#this-machines-hardware). The GPUs come first, each with its memory, how much of it is free, and whether it counts for local models; then the CPU, memory, free disk where engines keep models, and whether containers can be given the GPU. `↑` `↓` picks a row and the panel under the list shows it in full, with where each figure was read from. `r` reads the machine again; the line at the bottom gives the time of the last read. Nothing on this tab is estimated: a figure no source gave says unknown.
 

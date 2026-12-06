@@ -107,7 +107,7 @@ func (p *fakePanel) ConfigRemove(_ context.Context, section string) (string, err
 }
 
 func (fakePanel) Local(context.Context) (*hw.Machine, error) {
-	return &hw.Machine{Schema: hw.Schema, OS: "linux",
+	return &hw.Machine{Schema: hw.Schema, OS: "linux", ReadAt: time.Date(2026, 12, 6, 6, 50, 12, 0, time.Local),
 		GPUs: []hw.GPU{
 			{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 5090", VRAMTotal: 32607 << 20, VRAMUsed: 3006 << 20, VRAMKnown: true, UsedKnown: true, Driver: "620.73.04", CUDA: "13.5", Compute: "12.0", Counts: true, Source: "nvidia-smi"},
 			{Vendor: "amd", Name: "AMD Granite Ridge [Radeon 610M]", VRAMTotal: 512 << 20, VRAMKnown: true, Why: "under 4 GiB of memory of its own, so not used for models", Source: "sysfs"},
@@ -245,7 +245,7 @@ func TestPanelTabs(t *testing.T) {
 			"○ untested", "╭─ openconnector", "tested    ● up 2h ago · 312 tools", "CL claude  ✓ written by AFK, in sync", "t test"},
 		TabLocal: {"Local  this machine's GPUs", "GPUS  2", "▌ ● NVIDIA GeForce RTX 5090", "31.8 GiB · 28.9 GiB free", "counts for models", "○ AMD Granite Ridge [Radeon 610M]", "not counted",
 			"THIS MACHINE", "AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads", "91.0 GiB · 76.0 GiB available", "2.2 TiB free of 2.4 TiB  /home/dev", "docker · NVIDIA container support found",
-			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "none is estimated"},
+			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "last at 06:50:12; none is estimated"},
 	} {
 		s := panelText(panelAt(t, tab))
 		for _, w := range want {
