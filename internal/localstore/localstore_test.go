@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -619,5 +620,51 @@ func TestSameCacheThroughALink(t *testing.T) {
 	}
 	if _, _, gone, err := b.Remove("org/model", C, "r"); err != nil || !gone {
 		t.Fatalf("rm through the link: %v %v", gone, err)
+	}
+}
+
+func TestConcurrentPullsIntoTwoCaches(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	stores := []Store{{Dir: filepath.Join(root, "a"), Index: idx}, {Dir: filepath.Join(root, "b"), Index: idx}}
+	ws := WeightSet{Repo: "org/model", Revision: C}
+	var plans []Plan
+	for _, s := range stores {
+		p, err := s.PlanPull(context.Background(), http.DefaultClient, ws, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans = append(plans, p)
+	}
+	// Both plans are made before either pull, so both pass the first check.
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i := range stores {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = stores[i].Pull(context.Background(), http.DefaultClient, plans[i], "", "r", time.Now(), nil)
+		}(i)
+	}
+	wg.Wait()
+	won := -1
+	for i, err := range errs {
+		if err == nil {
+			if won >= 0 {
+				t.Fatal("both caches got the same revision")
+			}
+			won = i
+		}
+	}
+	if won < 0 {
+		t.Fatalf("neither pull went through: %v", errs)
+	}
+	lost := stores[1-won]
+	if _, err := os.Stat(filepath.Join(lost.Dir, "models--org--model")); !os.IsNotExist(err) {
+		t.Error("the refused pull left files in its cache, outside AFK's record")
+	}
+	if es, _ := stores[won].List(); len(es) != 1 || !sameDir(es[0].Dir, stores[won].SnapshotDir("org/model", C)) {
+		t.Errorf("record %+v", es)
 	}
 }

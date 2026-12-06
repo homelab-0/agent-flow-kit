@@ -259,6 +259,19 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	if err := s.CheckCache(p); err != nil {
 		return Entry{}, err
 	}
+	// Pulls of one repo are taken in turn across every cache that shares
+	// this record (the lock is beside the record), then within the cache
+	// (for another AFK state using the same cache).
+	own, err := lockFresh(filepath.Join(filepath.Dir(s.Index), "pull-locks", strings.ReplaceAll(p.Set.Repo, "/", "--")+".lock"), p.Set.Repo)
+	if err != nil {
+		return Entry{}, err
+	}
+	defer own.release()
+	// Again under the lock, for a pull into another cache that raced
+	// this one: it has recorded by now.
+	if err := s.CheckCache(p); err != nil {
+		return Entry{}, err
+	}
 	if err := os.MkdirAll(p.Dir, 0o755); err != nil {
 		return Entry{}, err
 	}
@@ -267,10 +280,6 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 		return Entry{}, err
 	}
 	defer lock.release()
-	// Again under the lock, for a pull that raced this one.
-	if err := s.CheckCache(p); err != nil {
-		return Entry{}, err
-	}
 	// Each file is recorded as soon as it is in place, so a pull that
 	// stops halfway still owns what it finished, and rm can take it.
 	for _, f := range p.Files {
@@ -413,10 +422,14 @@ func (r repoLock) release() {
 // a long hash or a slow download never lets a second pull in; one left
 // by a pull that died goes stale in minutes.
 func (s Store) lockRepo(repo string) (repoLock, error) {
-	if err := os.MkdirAll(s.repoDir(repo), 0o755); err != nil {
+	return lockFresh(filepath.Join(s.repoDir(repo), ".afk-pull.lock"), repo)
+}
+
+func lockFresh(path, repo string) (repoLock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return repoLock{}, err
 	}
-	l, err := statefile.Acquire(filepath.Join(s.repoDir(repo), ".afk-pull.lock"), 5*time.Second, 10*time.Minute)
+	l, err := statefile.Acquire(path, pullWait, 10*time.Minute)
 	if err != nil {
 		return repoLock{}, fmt.Errorf("another pull of %s is running: %v", repo, err)
 	}
@@ -439,6 +452,9 @@ func (s Store) lockRepo(repo string) (repoLock, error) {
 // indexStale is when another update may take an index lock that wasn't
 // touched; indexTouch is how often a held one is touched.
 var indexStale, indexTouch = 2 * time.Minute, 30 * time.Second
+
+// pullWait is how long a pull waits for another pull of the same repo.
+var pullWait = 5 * time.Second
 
 // update changes AFK's record under its own lock, so two pulls at once
 // don't lose each other's entries.
