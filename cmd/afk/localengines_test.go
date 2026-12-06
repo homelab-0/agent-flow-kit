@@ -54,13 +54,20 @@ func setupEngines(t *testing.T, infos ...localengine.Info) *fakeEngines {
 		tty:     func(argv []string) (int, error) { f.ran = append(f.ran, argv); return 0, nil },
 		confirm: func(string) bool { return f.yes },
 	}
-	oldOps, oldProbe, oldMachine, oldAllowed := engineOps, probeEngines, probeMachine, installsAllowed
+	oldOps, oldProbe, oldMachine, oldAllowed, oldDetect := engineOps, probeEngines, probeMachine, installsAllowed, detectOne
+	// What an install left is read from the fake home, never from a
+	// server that happens to run on this machine's engine port.
+	detectOne = func(ctx context.Context, e localengine.Env, m localengine.Manifest, mach *hw.Machine) localengine.Info {
+		in := localengine.DetectOne(ctx, e, m, mach)
+		in.Running, in.Proc, in.Service = false, nil, nil
+		return in
+	}
 	engineOps = func() (hops, localengine.Env) { f.o.isTTY = f.tty; return f.o, f.e }
 	probeEngines = func(context.Context, localengine.Env, *hw.Machine) []localengine.Info { return f.infos }
 	probeMachine = func(context.Context) hw.Machine { return hw.Machine{} }
 	installsAllowed = func() (bool, string) { return true, "" }
 	t.Cleanup(func() {
-		engineOps, probeEngines, probeMachine, installsAllowed = oldOps, oldProbe, oldMachine, oldAllowed
+		engineOps, probeEngines, probeMachine, installsAllowed, detectOne = oldOps, oldProbe, oldMachine, oldAllowed, oldDetect
 	})
 	return f
 }

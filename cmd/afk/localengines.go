@@ -66,6 +66,9 @@ var engineOps = func() (hops, localengine.Env) {
 	return o, e
 }
 
+// detectOne reads one engine after an install; tests replace it.
+var detectOne = localengine.DetectOne
+
 // probeEngines reads every engine; tests replace it.
 var probeEngines = func(ctx context.Context, e localengine.Env, m *hw.Machine) []localengine.Info {
 	return applyRecords(e, localengine.Detect(ctx, e, m))
@@ -987,7 +990,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		}
 	}
 	// What the installer left is read from the machine.
-	after := localengine.DetectOne(ctx, e, man, nil)
+	after := detectOne(ctx, e, man, nil)
 	switch {
 	case p.drop:
 		if err := writeEngineRecord(e, man.Name, nil); err != nil {

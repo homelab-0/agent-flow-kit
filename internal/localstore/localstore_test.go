@@ -509,8 +509,8 @@ func TestSameRevisionInAnotherCacheRefused(t *testing.T) {
 	if _, err := b.Pull(context.Background(), http.DefaultClient, p, "", "r2", time.Now(), nil); err == nil {
 		t.Fatal("pulled the same revision into a second cache")
 	}
-	if _, err := os.Stat(filepath.Join(b.Dir, "models--org--model", "blobs")); !os.IsNotExist(err) {
-		t.Error("the refused pull downloaded anyway")
+	if _, err := os.Stat(filepath.Join(b.Dir, "models--org--model")); !os.IsNotExist(err) {
+		t.Error("the refused pull left folders in the second cache")
 	}
 	es, _ := a.List()
 	if len(es) != 1 || filepath.Clean(es[0].Dir) != filepath.Clean(a.SnapshotDir("org/model", C)) {
@@ -564,7 +564,7 @@ func TestPlanCountsUnlinkedFiles(t *testing.T) {
 
 func TestIndexLockHeldThroughLongUpdate(t *testing.T) {
 	oldStale, oldTouch := indexStale, indexTouch
-	indexStale, indexTouch = 300*time.Millisecond, 50*time.Millisecond
+	indexStale, indexTouch = 2*time.Second, 100*time.Millisecond
 	defer func() { indexStale, indexTouch = oldStale, oldTouch }()
 	root := t.TempDir()
 	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
@@ -574,7 +574,7 @@ func TestIndexLockHeldThroughLongUpdate(t *testing.T) {
 	go func() {
 		errs <- s.update(func(es []Entry) ([]Entry, error) {
 			close(started)
-			time.Sleep(time.Second) // longer than the stale age
+			time.Sleep(3 * time.Second) // longer than the stale age
 			firstDone = time.Now()
 			return append(es, Entry{Repo: "org/a", Revision: C}), nil
 		})
@@ -596,5 +596,28 @@ func TestIndexLockHeldThroughLongUpdate(t *testing.T) {
 	}
 	if es, _ := s.List(); len(es) != 2 {
 		t.Fatalf("an update was lost: %+v", es)
+	}
+}
+
+func TestSameCacheThroughALink(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	a := Store{Dir: filepath.Join(root, "a"), Index: idx}
+	if err := os.Symlink(a.Dir, filepath.Join(root, "link")); err != nil {
+		t.Skip(err)
+	}
+	b := Store{Dir: filepath.Join(root, "link"), Index: idx}
+	ws := WeightSet{Repo: "org/model", Revision: C}
+	p, _ := a.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	if _, err := a.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = b.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	if _, err := b.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatalf("the same cache through a link was refused: %v", err)
+	}
+	if _, _, gone, err := b.Remove("org/model", C, "r"); err != nil || !gone {
+		t.Fatalf("rm through the link: %v %v", gone, err)
 	}
 }

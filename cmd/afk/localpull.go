@@ -823,6 +823,11 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 		if err != nil {
 			return fail(err)
 		}
+		// Refused before any output or question, so no weight set of the
+		// recipe is downloaded only for a later one to be refused.
+		if err := s.CheckCache(p); err != nil {
+			return fail(err)
+		}
 		plans = append(plans, p)
 		need += p.Need()
 		total += p.Total
@@ -848,6 +853,10 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 		b.WriteString("\n")
 	}
 	switch {
+	case need == 0 && room > 0 && freeOK:
+		fmt.Fprintf(&b, "  nothing to download; %s to copy into the snapshot (links can't be made here); %s free there\n", gib(room), gib(free))
+	case need == 0 && room > 0:
+		fmt.Fprintf(&b, "  nothing to download; %s to copy into the snapshot (links can't be made here)\n", gib(room))
 	case need == 0:
 		b.WriteString("  everything is here already\n")
 	case freeOK:
@@ -859,7 +868,7 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 		fmt.Fprint(stdout, b.String())
 	}
 	if freeOK && room > 0 && room+2<<30 > free {
-		return fail(fmt.Errorf("not enough room: %s to download (%s on disk), %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(room), gib(free), s.Dir))
+		return fail(fmt.Errorf("not enough room: %s to download and %s to copy into snapshots, %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(room-need), gib(free), s.Dir))
 	}
 	if f.dry {
 		if f.json {

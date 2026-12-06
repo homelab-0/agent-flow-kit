@@ -254,6 +254,11 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	if !IsCommit(p.Commit) {
 		return Entry{}, fmt.Errorf("%s@%s isn't pinned to a commit", p.Set.Repo, p.Set.Revision)
 	}
+	// Checked before anything is made here, so a refused pull leaves no
+	// empty snapshot folder behind for an offline loader to trip on.
+	if err := s.CheckCache(p); err != nil {
+		return Entry{}, err
+	}
 	if err := os.MkdirAll(p.Dir, 0o755); err != nil {
 		return Entry{}, err
 	}
@@ -262,12 +267,8 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 		return Entry{}, err
 	}
 	defer lock.release()
-	// One record per repo and revision: a pull of the same revision into
-	// another cache would merge two caches' files into one entry, and rm
-	// would then delete in the wrong place.
-	if es, err := s.List(); err != nil {
-		return Entry{}, err
-	} else if err := sameCache(es, p); err != nil {
+	// Again under the lock, for a pull that raced this one.
+	if err := s.CheckCache(p); err != nil {
 		return Entry{}, err
 	}
 	// Each file is recorded as soon as it is in place, so a pull that
@@ -349,15 +350,46 @@ func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blob
 	return out, err
 }
 
-// sameCache refuses a pull of a revision AFK's record already has in
-// another cache folder.
+// CheckCache refuses a pull of a revision AFK's record already has in
+// another cache folder. There is one record per repo and revision: a
+// pull of it into a second cache would merge two caches' files into one
+// entry, and rm would then delete in the wrong place.
+func (s Store) CheckCache(p Plan) error {
+	es, err := s.List()
+	if err != nil {
+		return err
+	}
+	return sameCache(es, p)
+}
+
 func sameCache(es []Entry, p Plan) error {
 	for _, old := range es {
-		if old.Repo == p.Set.Repo && old.Revision == p.Commit && old.Dir != "" && filepath.Clean(old.Dir) != filepath.Clean(p.Dir) {
-			return fmt.Errorf("%s@%s is already pulled into %s; remove it there first (afk local rm) or point the cache back there", p.Set.Repo, shortSHA(p.Commit), old.Dir)
+		if old.Repo == p.Set.Repo && old.Revision == p.Commit && old.Dir != "" && !sameDir(old.Dir, p.Dir) {
+			how := "afk local rm"
+			if len(old.For) > 0 {
+				how += " " + old.For[0]
+			}
+			return fmt.Errorf("%s@%s is already pulled into %s, another cache than this one (%s); keep using that cache, or point the cache back there and run %s first", p.Set.Repo, shortSHA(p.Commit), old.Dir, p.Dir, how)
 		}
 	}
 	return nil
+}
+
+// sameDir is whether a and b are one folder: the same path, or two
+// paths to it (a link, another letter case) once both exist.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	sa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	sb, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(sa, sb)
 }
 
 func shortSHA(c string) string {
@@ -475,7 +507,11 @@ func linkInto(blob, dest, sha string) (bool, error) {
 		if !st.Mode().IsRegular() {
 			return false, fmt.Errorf("%s is already there and isn't a file; AFK leaves it", dest)
 		}
-		if fileSHA256(dest) == sha {
+		got, err := hashFile(dest)
+		if err != nil {
+			return false, fmt.Errorf("%s is already there and AFK couldn't read it to check it: %v", dest, err)
+		}
+		if got == sha {
 			return false, nil
 		}
 		return false, fmt.Errorf("%s is already there with other contents; AFK leaves it (delete it to pull again)", dest)
@@ -556,7 +592,7 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 			}
 			snap := s.SnapshotDir(x.Repo, x.Revision)
-			if x.Dir != "" && filepath.Clean(x.Dir) != filepath.Clean(snap) {
+			if x.Dir != "" && !sameDir(x.Dir, snap) {
 				return nil, fmt.Errorf("AFK pulled %s into %s, not this cache (%s); set the cache back to remove it", repo, x.Dir, s.Dir)
 			}
 			var errs []string
@@ -655,6 +691,20 @@ func (s Store) linkedBlobs(repo string) (map[string]bool, error) {
 		return nil
 	})
 	return used, err
+}
+
+// hashFile is a file's sha256 in hex.
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // fileSHA256 is a file's sha256 in hex, or "" when it can't be read.
