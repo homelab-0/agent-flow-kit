@@ -18,8 +18,13 @@ function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" }) {
     ["settings", "/setup/settings", "Settings"],
     ["machine", "/setup/machine", "This machine"],
   ];
+  // On a narrow screen the strip scrolls; keep the open section in view.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector<HTMLElement>("a.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [on]);
   return (
-    <nav className="subtabs" aria-label="Sections">
+    <nav ref={nav} className="subtabs" aria-label="Sections">
       {tabs.map(([k, to, label]) => (
         <Link key={k} to={to} className={k === on ? "on" : ""}>
           {label}
@@ -697,8 +702,8 @@ function ThisMachine() {
                     <tr key={g.pci || g.name + i}>
                       <td><b style={{ fontWeight: 600 }}>{g.name}</b></td>
                       <td className="mono">{gpuMemory(g)}</td>
-                      <td>{g.counts ? <span className="good">counts</span> : <span className="faint">not counted: {g.why}</span>}</td>
-                      <td className="muted" style={{ fontSize: 12.5 }}>{[g.driver && `driver ${g.driver}`, g.cuda && `CUDA ${g.cuda}`, g.compute && `compute ${g.compute}`].filter(Boolean).join(" · ") || "—"}</td>
+                      <td className="wrap">{g.counts ? <span className="good">counts</span> : <span className="faint">not counted: {g.why}</span>}</td>
+                      <td className="muted wrap" style={{ fontSize: 12.5 }}>{[g.driver && `driver ${g.driver}`, g.cuda && `CUDA ${g.cuda}`, g.compute && `compute ${g.compute}`].filter(Boolean).join(" · ") || "—"}</td>
                       <td className="faint mono" style={{ fontSize: 12 }}>{g.source}</td>
                     </tr>
                   ))}
