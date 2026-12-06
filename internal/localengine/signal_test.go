@@ -1,9 +1,8 @@
-//go:build unix
-
 package localengine
 
 import (
 	"os/exec"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -12,6 +11,9 @@ import (
 // the same pid but another start time alone.
 func TestSignalOwned(t *testing.T) {
 	cmd := exec.Command("sleep", "60")
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("ping", "-n", "60", "127.0.0.1")
+	}
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
