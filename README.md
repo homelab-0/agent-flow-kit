@@ -129,7 +129,7 @@ afk -p --task review "review the last commit"
 | Key | Does |
 |---|---|
 | `↵` | start the selected route |
-| `↑` `↓` / `j` `k` | pick another row |
+| `↑` `↓` / `j` `k` | pick another row (on the MCP and Skills tabs `k` keeps a change instead, so use `↑` there) |
 | `tab` | change the effort, within what that CLI supports |
 | `e` | edit the prompt and route again |
 | `y` `y` | yolo: the CLI acts without asking for permission (press twice; only in a [trusted](docs/guides/permissions.md#yolo-stays-deliberate) git repository) |
