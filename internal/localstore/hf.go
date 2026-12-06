@@ -161,7 +161,11 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 			return nil, fmt.Errorf("%s@%s: unreadable file list: %v", repo, rev, err)
 		}
 		es = append(es, part...)
-		u = nextLink(resp.Header.Get("Link"), HFBase)
+		next, ok := nextLink(resp.Header.Get("Link"), HFBase)
+		if !ok {
+			return nil, fmt.Errorf("%s@%s: the file list's next page isn't on %s, so AFK stopped rather than pull part of it", repo, rev, HFBase)
+		}
+		u = next
 	}
 	var out []HFFile
 	for _, e := range es {
@@ -186,9 +190,10 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 	return out, nil
 }
 
-// nextLink is the rel="next" URL of a Link header, kept only when it is
-// on base, so a page can't send AFK (and its token) elsewhere.
-func nextLink(h, base string) string {
+// nextLink is the rel="next" URL of a Link header ("" when there is no
+// next page); ok is false for a next page that isn't on base, which AFK
+// won't follow with its token.
+func nextLink(h, base string) (string, bool) {
 	for _, part := range strings.Split(h, ",") {
 		segs := strings.Split(part, ";")
 		if len(segs) < 2 {
@@ -205,10 +210,11 @@ func nextLink(h, base string) string {
 		}
 		u := strings.Trim(strings.TrimSpace(segs[0]), "<>")
 		if strings.HasPrefix(u, base+"/") {
-			return u
+			return u, true
 		}
+		return "", false
 	}
-	return ""
+	return "", true
 }
 
 // ResolveRevision turns a branch or tag into the commit it points to

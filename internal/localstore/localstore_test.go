@@ -452,7 +452,7 @@ func TestTreePages(t *testing.T) {
 	if err != nil || len(tree) != 2 {
 		t.Fatalf("%+v %v", tree, err)
 	}
-	if nextLink(`<https://evil.example/x>; rel="next"`, srv.URL) != "" {
+	if _, ok := nextLink(`<https://evil.example/x>; rel="next"`, srv.URL); ok {
 		t.Error("followed a next page on another host")
 	}
 }
@@ -473,5 +473,23 @@ func TestPullReplacesCorruptBlob(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(blob); string(b) != "weights" {
 		t.Errorf("blob %q", b)
+	}
+}
+
+func TestInterruptedPullStillOwnsItsFiles(t *testing.T) {
+	files := map[string][]byte{"a.gguf": []byte("aaaa"), "b.gguf": []byte("bbbb")}
+	srv := fakeHF(t, files, map[string]bool{"b.gguf": true}) // b fails its hash
+	_ = srv
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	p, _ := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C, Files: []string{"a.gguf", "b.gguf"}}, "")
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err == nil {
+		t.Fatal("a bad hash passed")
+	}
+	if _, _, gone, err := s.Remove("org/model", C, "r"); err != nil || !gone {
+		t.Fatalf("rm after a stopped pull: gone %v %v", gone, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("aaaa")))); !os.IsNotExist(err) {
+		t.Error("a blob the stopped pull downloaded outlived rm")
 	}
 }

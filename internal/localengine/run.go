@@ -427,13 +427,19 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 			if err == nil {
 				return
 			}
+			rctx := context.WithoutCancel(ctx)
+			unit := filepath.Base(p.File)
 			if readErr == nil {
 				_ = os.WriteFile(p.File, old, 0o644)
 			} else {
+				if strings.HasSuffix(p.File, ".service") {
+					// enable may have linked it before start failed.
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "disable", unit)
+				}
 				_ = os.Remove(p.File)
 			}
 			if strings.HasSuffix(p.File, ".service") {
-				_, _, _ = e.Run(ctx, "systemctl", "--user", "daemon-reload")
+				_, _, _ = e.Run(rctx, "systemctl", "--user", "daemon-reload")
 			}
 		}()
 	}

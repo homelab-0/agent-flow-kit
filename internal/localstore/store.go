@@ -253,8 +253,10 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 		return Entry{}, err
 	}
 	defer lock.release()
-	var blobs, wrote []string
+	// Each file is recorded as soon as it is in place, so a pull that
+	// stops halfway still owns what it finished, and rm can take it.
 	for _, f := range p.Files {
+		var blobs, wrote []string
 		blob := s.blobPath(p.Set.Repo, p.Commit, f)
 		have := false
 		if st, err := os.Stat(blob); err == nil && st.Size() == f.Size {
@@ -279,6 +281,9 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 				wrote = append(wrote, f.Path)
 			}
 		}
+		if _, err := s.record(p, forKey, now, []HFFile{f}, blobs, wrote); err != nil {
+			return Entry{}, err
+		}
 	}
 	if p.Set.Revision != p.Commit {
 		ref := filepath.Join(s.repoDir(p.Set.Repo), "refs", filepath.FromSlash(p.Set.Revision))
@@ -286,9 +291,15 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 			_ = os.WriteFile(ref, []byte(p.Commit), 0o644)
 		}
 	}
+	return s.record(p, forKey, now, p.Files, nil, nil)
+}
+
+// record merges files, and the blobs and snapshot files AFK wrote for
+// them, into p's entry in AFK's record.
+func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blobs, wrote []string) (Entry, error) {
 	var out Entry
-	err = s.update(func(es []Entry) ([]Entry, error) {
-		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: p.Files, FetchedAt: now.UTC(), Dir: p.Dir, Blobs: blobs, Wrote: wrote}
+	err := s.update(func(es []Entry) ([]Entry, error) {
+		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: files, FetchedAt: now.UTC(), Dir: p.Dir, Blobs: blobs, Wrote: wrote}
 		if p.Set.Revision != p.Commit {
 			e.Ref = p.Set.Revision
 		}
@@ -519,11 +530,27 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				if scanErr != nil {
 					break
 				}
-				if !validSHA256(b) || used[b] {
+				if !validSHA256(b) {
+					continue
+				}
+				if used[b] {
+					// Another snapshot AFK pulled still uses it: that
+					// one owns it now, so removing it takes the blob.
+					for j := range es {
+						if j != i && es[j].Repo == x.Repo && hasBlob(es[j].Files, b) && !contains(es[j].Blobs, b) {
+							es[j].Blobs = append(es[j].Blobs, b)
+						}
+					}
 					continue
 				}
 				if err := os.Remove(filepath.Join(s.repoDir(x.Repo), "blobs", b)); err != nil && !errors.Is(err, os.ErrNotExist) {
 					errs = append(errs, err.Error())
+				}
+			}
+			if x.Ref != "" && safeRel(x.Ref) {
+				ref := filepath.Join(s.repoDir(x.Repo), "refs", filepath.FromSlash(x.Ref))
+				if b, err := os.ReadFile(ref); err == nil && strings.TrimSpace(string(b)) == x.Revision {
+					_ = os.Remove(ref)
 				}
 			}
 			if len(errs) > 0 {
@@ -534,6 +561,15 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 		return es, nil
 	})
 	return e, kept, gone, err
+}
+
+func hasBlob(fs []HFFile, sha string) bool {
+	for _, f := range fs {
+		if f.SHA256 == sha {
+			return true
+		}
+	}
+	return false
 }
 
 // removeEmptyDirs removes dir and the folders under it that are empty

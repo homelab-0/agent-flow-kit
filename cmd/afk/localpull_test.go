@@ -238,8 +238,9 @@ func TestLocalLoadLlamaNotStartedByAFK(t *testing.T) {
 	if code != 1 || !strings.Contains(errb, "wasn't started by AFK") || !strings.Contains(errb, "--models-preset") {
 		t.Errorf("%d %q", code, errb)
 	}
-	if ps, _ := localengine.Presets(f.e); len(ps) != 0 {
-		t.Errorf("wrote a preset for a server AFK can't restart: %+v", ps)
+	// The preset is written, so the file the advice names has it.
+	if ps, _ := localengine.Presets(f.e); len(ps) != 1 || ps[0].Ctx != 40960 {
+		t.Errorf("presets %+v", ps)
 	}
 }
 
@@ -314,24 +315,25 @@ func TestSplitLlamaMemory(t *testing.T) {
 	// The forge's 0.6B load: everything on the GPU, plus the embeddings
 	// llama.cpp keeps on the host. That isn't a spill.
 	full := []localstore.Device{
-		{Kind: "device", Name: "CUDA0", Model: 633495552, Context: 4697620480, Compute: 69875840, Free: 24826413056},
+		{Kind: "device", Name: "CUDA0", Model: 633495552, Context: 4697620480, Compute: 69875840, Total: 33686683648, Free: 24826413056},
 		{Kind: "host", Name: "CPU", Model: 165306368, Compute: 51005472},
 	}
-	gpu, cpu, host, _ := splitLlamaMemory(full)
-	if gpu == 0 || cpu != 0 || host != 165306368+51005472 {
-		t.Errorf("full offload: gpu %d cpu %d host %d", gpu, cpu, host)
+	gpu, cpu, host, isFull, _ := splitLlamaMemory(full)
+	if gpu == 0 || cpu != 0 || host != 165306368+51005472 || isFull {
+		t.Errorf("full offload: gpu %d cpu %d host %d full %v", gpu, cpu, host, isFull)
 	}
 	c := modelCheck{Ctx: 40960, Asked: 65536, GPU: gpu, Host: host}
-	if txt := c.text(); !strings.HasPrefix(txt, "fits on the GPU") || !strings.Contains(txt, "keeps in system memory") {
+	if txt := c.text(); !strings.HasPrefix(txt, "fits on the GPU") || !strings.Contains(txt, "in system memory") {
 		t.Errorf("text %q", txt)
 	}
-	// A GPU with no room left and layers on the host: spilled.
-	full[0].Free = 100 << 20
-	full[1].Model = 8 << 30
-	if _, cpu, _, _ := splitLlamaMemory(full); cpu == 0 {
-		t.Error("a spill wasn't counted")
+	// A GPU with under 1 GiB left: say so, without calling it a spill.
+	full[0].Free = 700 << 20
+	gpu, cpu, host, isFull, _ = splitLlamaMemory(full)
+	c = modelCheck{Ctx: 40960, GPU: gpu, CPU: cpu, Host: host, Full: isFull}
+	if !isFull || cpu != 0 || !strings.HasPrefix(c.text(), "fills the GPU") {
+		t.Errorf("full GPU: %v %d %q", isFull, cpu, c.text())
 	}
-	if _, cpu, _, _ := splitLlamaMemory(full[1:]); cpu == 0 {
+	if _, cpu, _, _, _ := splitLlamaMemory(full[1:]); cpu == 0 {
 		t.Error("a CPU-only load wasn't counted")
 	}
 }

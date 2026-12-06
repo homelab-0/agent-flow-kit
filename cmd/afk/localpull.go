@@ -28,7 +28,7 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
                             once (no tokens are generated) to check how it
                             fits at --ctx tokens of context (default 64K,
                             or less where the model has less)
-  afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [--json]
+  afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [-y] [--json]
                             the same check, for a model already there;
                             --keep leaves it loaded afterwards
   afk local rm <model> [--engine ollama|llama.cpp] [-y] [--dry-run] [--json]
@@ -42,7 +42,7 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
   a GGUF repo on Hugging Face, like ggml-org/Qwen3-0.6B-GGUF:Q8_0
     (engine llama.cpp; without :QUANT llama.cpp picks Q4_K_M or the first)
   a recipe key from afk local models: its weights, at the revision the
-    recipe pins, go into the Hugging Face cache, sha256-checked
+    recipe pins, go into the Hugging Face cache, LFS files sha256-checked
 
 The engine's server must be running (afk local engine start <engine>).
 A check loads the model and reads how much went to each GPU and to the
@@ -214,10 +214,13 @@ type modelCheck struct {
 	Asked  int    `json:"asked_ctx"`
 	GPU    int64  `json:"gpu_bytes"`
 	CPU    int64  `json:"cpu_bytes"`
-	// Host is memory llama.cpp keeps in system memory even with every
-	// layer on the GPU (the token embeddings, a host buffer); CPU is
-	// what spilled there because the GPU had no room.
-	Host    int64     `json:"host_bytes,omitempty"`
+	// Host is what llama.cpp keeps in system memory beside the GPU
+	// (always the token embeddings and a buffer; with a full GPU, maybe
+	// layers too). CPU is a load with no GPU at all.
+	Host int64 `json:"host_bytes,omitempty"`
+	// Full says a GPU had under 1 GiB left after the load: some layers
+	// may have stayed in system memory.
+	Full    bool      `json:"gpu_full,omitempty"`
 	Devices []string  `json:"devices,omitempty"`
 	At      time.Time `json:"at"`
 	Error   string    `json:"error,omitempty"`
@@ -269,9 +272,11 @@ func (c modelCheck) text() string {
 	}
 	host := ""
 	if c.Host > 0 {
-		host = fmt.Sprintf(", plus %s llama.cpp keeps in system memory", gib(c.Host))
+		host = fmt.Sprintf(", plus %s in system memory", gib(c.Host))
 	}
 	switch {
+	case c.GPU > 0 && c.CPU == 0 && c.Full:
+		return fmt.Sprintf("fills the GPU at %s: %s on it%s; with under 1 GiB left, some layers may run on the CPU%s", ctx, gib(c.GPU), host, note)
 	case c.GPU > 0 && c.CPU == 0:
 		return fmt.Sprintf("fits on the GPU at %s: %s%s%s", ctx, gib(c.GPU), host, note)
 	case c.GPU > 0:
@@ -425,6 +430,10 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				out["error"] = err.Error()
 				printHJSON(stdout, stderr, out)
+				var ue usageError
+				if errors.As(err, &ue) {
+					return 2
+				}
 				return 1
 			}
 			return printHJSON(stdout, stderr, out)
@@ -541,26 +550,30 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		was := false
 		if ps, err := o.PS(lctx); err == nil {
 			for _, l := range ps {
-				if l.Name == model || l.Model == model {
+				if l.Name == model || l.Model == model || l.Name == model+":latest" {
 					was = true
 				}
 			}
 		}
 		if was {
-			// Loaded at another context it would be reused as it is:
-			// unload it, so the check loads it at want.
+			// Unload it first, so the check reads a fresh load at want.
 			_ = o.Unload(lctx, model)
 		}
 		keepAlive := "5m"
-		if keep || was {
+		switch {
+		case keep:
 			keepAlive = "-1m" // until unloaded or Ollama stops
+		case was:
+			keepAlive = "" // loaded again, for Ollama's own default time
 		}
 		l, err := o.Load(lctx, model, want, keepAlive)
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
 				return c, notThere{err}
 			}
-			c.Error = err.Error()
+			if lctx.Err() == nil {
+				c.Error = err.Error() // a cancelled check says nothing
+			}
 			return c, err
 		}
 		c.Ctx, c.GPU, c.CPU = l.Context, l.SizeVRAM, l.Size-l.SizeVRAM
@@ -586,12 +599,15 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		was := m.Status == "loaded" || m.Status == "loading"
 		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" {
 			if err := canReload(e, in); err != nil {
+				// Write the preset anyway, so the file the advice names
+				// has the model in it.
+				_, _ = localengine.SetPreset(e, model, ctxN)
 				return c, err
 			}
 			if ok, err := restart(); err != nil {
 				return c, err
 			} else if !ok {
-				return c, usageError{errors.New("nothing checked: llama.cpp wasn't restarted")}
+				return c, errors.New("nothing checked: llama.cpp wasn't restarted")
 			}
 			if _, err := localengine.SetPreset(e, model, ctxN); err != nil {
 				return c, err
@@ -614,11 +630,13 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		}
 		info, err := r.Load(lctx, model)
 		if err != nil {
-			c.Error = err.Error()
+			if lctx.Err() == nil {
+				c.Error = err.Error()
+			}
 			return c, err
 		}
 		c.Ctx = info.Ctx
-		c.GPU, c.CPU, c.Host, c.Devices = splitLlamaMemory(info.Devices)
+		c.GPU, c.CPU, c.Host, c.Full, c.Devices = splitLlamaMemory(info.Devices)
 		if !keep && !was {
 			_ = r.Unload(lctx, model)
 		}
@@ -628,36 +646,30 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 	return c, nil
 }
 
-// splitLlamaMemory sums where a llama.cpp load went. llama.cpp keeps
-// some weights (the token embeddings) and a compute buffer in system
-// memory even with every layer on the GPU. That counts as spilled only
-// when the GPU had no room left for it: with room to spare, llama.cpp
-// would have put it there.
-func splitLlamaMemory(devs []localstore.Device) (gpu, cpu, host int64, names []string) {
-	var onHost, hostModel int64
-	gpuFree := int64(-1)
+// splitLlamaMemory sums where a llama.cpp load went: gpu on the GPUs,
+// host in system memory. llama.cpp always keeps the token embeddings
+// and a buffer in system memory, even with every layer on the GPU, and
+// its event doesn't say how many layers it offloaded, so AFK doesn't
+// call system memory a spill. full says a GPU had less than 1 GiB left
+// after the load, which is where layers would start to stay behind.
+func splitLlamaMemory(devs []localstore.Device) (gpu, cpu, host int64, full bool, names []string) {
+	var onHost int64
 	for _, d := range devs {
 		used := d.Model + d.Context + d.Compute
 		if d.Kind == "host" {
 			onHost += used
-			hostModel += d.Model
 			continue
 		}
 		gpu += used
-		if gpuFree < 0 || d.Free > gpuFree {
-			gpuFree = d.Free
+		if used > 0 && d.Total > 0 && d.Free < 1<<30 {
+			full = true
 		}
 		names = append(names, fmt.Sprintf("%s %s", d.Name, gib(used)))
 	}
-	switch {
-	case gpu == 0:
-		cpu = onHost
-	case hostModel > 0 && gpuFree >= 0 && gpuFree < hostModel+512<<20:
-		cpu = onHost
-	default:
-		host = onHost
+	if gpu == 0 {
+		return 0, onHost, 0, false, names
 	}
-	return gpu, cpu, host, names
+	return gpu, 0, onHost, full, names
 }
 
 // notThere is a load of a model the engine doesn't have: no check to
