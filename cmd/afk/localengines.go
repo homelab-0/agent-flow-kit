@@ -742,8 +742,28 @@ func engineUpdateLeftToYou(man localengine.Manifest, in localengine.Info, goos s
 	return "AFK didn't install " + man.Display + " (" + in.MethodText + "), so it leaves updating it to you; see " + man.Docs, true
 }
 
-// engineRemoveLeftToYou says how to remove an engine AFK didn't install.
+// engineRemoveLeftToYou says why AFK won't remove an engine and how to
+// remove it yourself; "" when AFK removes it. AFK removes only what it
+// installed, and of that only what it can undo: llama.cpp's own script
+// install, or a Homebrew or winget package.
 func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string {
+	pkg := func(method string) string {
+		for _, w := range man.Install {
+			if w.Method == method && w.Package != "" {
+				return w.Package
+			}
+		}
+		return ""
+	}
+	if in.ByAFK {
+		switch {
+		case in.Method == "script" && man.Name == "llama.cpp", in.Method == "brew", in.Method == "winget":
+			return ""
+		case in.Method == "script":
+			return fmt.Sprintf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
+		}
+		return fmt.Sprintf("AFK can't remove a %s install of %s; see %s", in.Method, man.Display, man.Docs)
+	}
 	hint := "see " + man.Docs
 	switch in.Method {
 	case "pacman":
@@ -753,7 +773,15 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 	case "rpm":
 		hint = "sudo dnf remove " + pkgOf(in.MethodText)
 	case "brew":
-		hint = "brew uninstall " + filepath.Base(in.Path)
+		name := pkg("brew")
+		if name == "" {
+			name = filepath.Base(in.Path)
+		}
+		hint = "brew uninstall " + name
+	case "winget":
+		if name := pkg("winget"); name != "" {
+			hint = "winget uninstall --id " + name + " --exact"
+		}
 	}
 	return fmt.Sprintf("AFK didn't install %s (%s, %s), so it doesn't remove it; to remove it yourself: %s", man.Display, in.Path, in.MethodText, hint)
 }
@@ -772,8 +800,8 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 	if !in.Installed {
 		return nil, fmt.Errorf("%s isn't installed", man.Display)
 	}
-	if !in.ByAFK {
-		return nil, errors.New(engineRemoveLeftToYou(man, in))
+	if why := engineRemoveLeftToYou(man, in); why != "" {
+		return nil, errors.New(why)
 	}
 	p := &enginePlan{Verb: "remove", Engine: man.Name, Method: in.Method, drop: true, stop: in.Proc != nil}
 	if in.Service != nil && in.Service.ByAFK {
@@ -788,9 +816,6 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 	}
 	switch in.Method {
 	case "script":
-		if man.Name != "llama.cpp" {
-			return nil, fmt.Errorf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
-		}
 		p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
 		p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
 	case "brew":
@@ -1028,7 +1053,11 @@ type engineText struct {
 	UserServiceOn bool     `json:"user_service_on"`
 }
 
-func describeEngine(in localengine.Info) engineText {
+func describeEngine(in localengine.Info) engineText { return describeEngineOn(in, runtime.GOOS) }
+
+// describeEngineOn is describeEngine for the named OS, which picks the
+// vendor's update command.
+func describeEngineOn(in localengine.Info, goos string) engineText {
 	man, _ := localengine.Lookup(in.Name)
 	t := engineText{Name: in.Name, Display: in.Display, Installed: in.Installed, Running: in.Running,
 		InstalledText: engineInstalled(in), Server: engineRunning(in), Notes: in.Notes,
@@ -1036,12 +1065,10 @@ func describeEngine(in localengine.Info) engineText {
 		SystemService: in.Service != nil && in.Service.Scope == "system"}
 	if in.Installed {
 		t.Program = in.Path
-		if note, ok := engineUpdateLeftToYou(man, in, runtime.GOOS); ok {
+		if note, ok := engineUpdateLeftToYou(man, in, goos); ok {
 			t.UpdateHint = note
 		}
-		if !in.ByAFK {
-			t.RemoveHint = engineRemoveLeftToYou(man, in)
-		}
+		t.RemoveHint = engineRemoveLeftToYou(man, in)
 	}
 	if b := in.Build; b != nil {
 		t.Build = localengine.BackendName(b.Backend) + " build: " + b.Why

@@ -326,12 +326,21 @@ func TestDescribeEngineHints(t *testing.T) {
 	}
 	in := ollamaPacman()
 	in.Method, in.MethodText, in.Path = "script", "Ollama's install script", "/usr/local/bin/ollama"
-	d = describeEngine(in)
+	d = describeEngineOn(in, "linux")
 	if !strings.Contains(d.UpdateHint, "https://ollama.com/install.sh") || !strings.Contains(d.UpdateHint, "AFK didn't install") || d.RemoveHint == "" {
 		t.Errorf("script hints: %+v", d)
 	}
+	// Ollama's script makes a system install AFK can update but not remove.
 	in.ByAFK = true
-	if d = describeEngine(in); d.UpdateHint != "" || d.RemoveHint != "" {
-		t.Errorf("AFK's own install has hints: %+v", d)
+	if d = describeEngineOn(in, "linux"); d.UpdateHint != "" || !strings.Contains(d.RemoveHint, "system install") {
+		t.Errorf("AFK's Ollama script install: %+v", d)
+	}
+	llama := localengine.Info{Name: "llama.cpp", Display: "llama.cpp", Installed: true, ByAFK: true, Method: "script", Path: "/h/.local/bin/llama"}
+	if d = describeEngineOn(llama, "linux"); d.UpdateHint != "" || d.RemoveHint != "" {
+		t.Errorf("AFK's llama.cpp install has hints: %+v", d)
+	}
+	llama.ByAFK, llama.Method, llama.MethodText, llama.Path = false, "brew", "Homebrew", "/opt/homebrew/bin/llama-server"
+	if d = describeEngineOn(llama, "darwin"); !strings.Contains(d.RemoveHint, "brew uninstall llama.cpp") || !strings.Contains(d.UpdateHint, "brew upgrade llama.cpp") {
+		t.Errorf("Homebrew llama.cpp hints: %+v", d)
 	}
 }
