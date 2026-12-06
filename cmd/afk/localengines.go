@@ -185,6 +185,7 @@ func printEngines(out io.Writer, infos []localengine.Info) error {
 		row("server", d.Server)
 		row("api", d.API)
 		row("models", d.Models)
+		row("embedding", d.Embedding)
 		row("models kept in", d.Store)
 		for _, n := range d.Notes {
 			row("note", n)
@@ -297,9 +298,9 @@ type enginePlan struct {
 }
 
 type eflags struct {
-	json, yes, dryRun bool
-	method            string
-	args              []string
+	json, yes, dryRun, help bool
+	method                  string
+	args                    []string
 }
 
 func parseEFlags(argv []string) (eflags, error) {
@@ -312,6 +313,8 @@ func parseEFlags(argv []string) (eflags, error) {
 			f.yes = true
 		case a == "--dry-run":
 			f.dryRun = true
+		case a == "-h" || a == "--help":
+			f.help = true
 		case a == "--method":
 			if i+1 >= len(argv) {
 				return f, errors.New("--method needs a value")
@@ -350,6 +353,10 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "afk local engine %s: %v\n", verb, err)
 		return 2
+	}
+	if f.help {
+		fmt.Fprint(stdout, localEnginesUsage)
+		return 0
 	}
 	want := 1
 	if verb == "service" {
@@ -432,7 +439,7 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 		if err == nil {
 			p = &enginePlan{Verb: "service " + f.args[1], Engine: man.Name, Service: &sp, stop: on && in.Proc != nil}
 			if on {
-				p.Notes = append(p.Notes, "the server listens on 127.0.0.1:"+fmt.Sprint(man.Port)+" only, starts when you log in, and restarts if it stops")
+				p.Notes = append(p.Notes, "the server listens on 127.0.0.1:"+fmt.Sprint(man.Port)+" only, starts when you log in, and restarts if it fails")
 				if in.Proc != nil {
 					p.Notes = append(p.Notes, fmt.Sprintf("the server AFK started (pid %d) is stopped first", in.Proc.PID))
 				}
@@ -526,7 +533,10 @@ func chooseEngineWay(o hops, man localengine.Manifest, method string) (localengi
 
 func planEngineAdd(ctx context.Context, o hops, e localengine.Env, man localengine.Manifest, in localengine.Info, f eflags) (*enginePlan, error) {
 	if in.Installed {
-		return nil, fmt.Errorf("%s is already installed (%s, %s); afk local engine update %s updates it", man.Display, in.Path, in.MethodText, man.Name)
+		if in.ByAFK {
+			return nil, fmt.Errorf("%s is already installed (%s, %s); afk local engine update %s updates it", man.Display, in.Path, in.MethodText, man.Name)
+		}
+		return nil, fmt.Errorf("%s is already installed (%s, %s); AFK uses it where it is", man.Display, in.Path, in.MethodText)
 	}
 	if f.method != "" && !slices.Contains(localengine.Methods, f.method) {
 		return nil, usageError{fmt.Errorf("--method takes one of %s", strings.Join(localengine.Methods, ", "))}
@@ -655,39 +665,12 @@ func planEngineUpdate(ctx context.Context, o hops, e localengine.Env, man locale
 	nothing := func(note string) *enginePlan {
 		return &enginePlan{Verb: "update", Engine: man.Name, Method: in.Method, Nothing: true, Notes: []string{note}}
 	}
-	switch in.Method {
-	case "pacman":
-		return nothing(man.Display + " is a system package (" + in.MethodText + "); update it with your system: sudo pacman -Syu"), nil
-	case "apt":
-		return nothing(man.Display + " is a system package (" + in.MethodText + "); update it with: sudo apt update && sudo apt install --only-upgrade " + pkgOf(in.MethodText)), nil
-	case "rpm":
-		return nothing(man.Display + " is a system package (" + in.MethodText + "); update it with your system's package manager (dnf upgrade " + pkgOf(in.MethodText) + ")"), nil
-	case "mise":
-		return nothing(man.Display + " comes from mise; update it with: mise upgrade"), nil
-	case "app":
-		return nothing(man.Display + "'s app updates itself; open it to update"), nil
-	case "other", "":
-		return nothing("AFK can't tell how " + man.Display + " at " + in.Path + " was installed, so it leaves updating it to you; see " + man.Docs), nil
+	if note, ok := engineUpdateLeftToYou(man, in, o.env.OS); ok {
+		return nothing(note), nil
 	}
 	for _, w := range man.Install {
 		if w.Method != in.Method || !w.On(o.env.OS) {
 			continue
-		}
-		if !in.ByAFK {
-			// Not AFK's to change: the command is said, not run.
-			cmd := engineWayText(w)
-			switch w.Method {
-			case "brew":
-				cmd = "brew upgrade " + w.Package
-			case "winget":
-				cmd = "winget upgrade --id " + w.Package + " --exact"
-			case "script":
-				cmd = "run " + man.Display + "'s install script again: " + w.URL
-				if w.Root {
-					cmd += " (it needs sudo)"
-				}
-			}
-			return nothing("AFK didn't install " + man.Display + " (" + in.MethodText + "), so it leaves updating it to you: " + cmd), nil
 		}
 		if w.Method == "script" && f.yes && !f.dryRun {
 			return nil, usageError{fmt.Errorf("an update runs %s's install script again, and -y doesn't run a downloaded script; run it without -y to read it first", man.Display)}
@@ -716,6 +699,65 @@ func planEngineUpdate(ctx context.Context, o hops, e localengine.Env, man locale
 	return nothing("AFK has no " + in.Method + " way to update " + man.Display + " on this system; see " + man.Docs), nil
 }
 
+// engineUpdateLeftToYou says how to update an engine AFK doesn't update:
+// one a system package, mise or an app keeps, or one AFK didn't install.
+// ok is false when AFK updates it itself.
+func engineUpdateLeftToYou(man localengine.Manifest, in localengine.Info, goos string) (string, bool) {
+	switch in.Method {
+	case "pacman":
+		return man.Display + " comes from the " + in.MethodText + "; update it with your system: sudo pacman -Syu", true
+	case "apt":
+		return man.Display + " comes from the " + in.MethodText + "; update it with: sudo apt update && sudo apt install --only-upgrade " + pkgOf(in.MethodText), true
+	case "rpm":
+		return man.Display + " comes from the " + in.MethodText + "; update it with your system's package manager (dnf upgrade " + pkgOf(in.MethodText) + ")", true
+	case "mise":
+		return man.Display + " comes from mise; update it with: mise upgrade", true
+	case "app":
+		return man.Display + "'s app updates itself; open it to update", true
+	case "other", "":
+		return "AFK can't tell how " + man.Display + " at " + in.Path + " was installed, so it leaves updating it to you; see " + man.Docs, true
+	}
+	if in.ByAFK {
+		return "", false
+	}
+	for _, w := range man.Install {
+		if w.Method != in.Method || !w.On(goos) {
+			continue
+		}
+		// Not AFK's to change: the command is said, not run.
+		cmd := engineWayText(w)
+		switch w.Method {
+		case "brew":
+			cmd = "brew upgrade " + w.Package
+		case "winget":
+			cmd = "winget upgrade --id " + w.Package + " --exact"
+		case "script":
+			cmd = "run " + man.Display + "'s install script again: " + w.URL
+			if w.Root {
+				cmd += " (it needs sudo)"
+			}
+		}
+		return "AFK didn't install " + man.Display + " (" + in.MethodText + "), so it leaves updating it to you: " + cmd, true
+	}
+	return "AFK didn't install " + man.Display + " (" + in.MethodText + "), so it leaves updating it to you; see " + man.Docs, true
+}
+
+// engineRemoveLeftToYou says how to remove an engine AFK didn't install.
+func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string {
+	hint := "see " + man.Docs
+	switch in.Method {
+	case "pacman":
+		hint = "sudo pacman -R " + pkgOf(in.MethodText)
+	case "apt":
+		hint = "sudo apt remove " + pkgOf(in.MethodText)
+	case "rpm":
+		hint = "sudo dnf remove " + pkgOf(in.MethodText)
+	case "brew":
+		hint = "brew uninstall " + filepath.Base(in.Path)
+	}
+	return fmt.Sprintf("AFK didn't install %s (%s, %s), so it doesn't remove it; to remove it yourself: %s", man.Display, in.Path, in.MethodText, hint)
+}
+
 func pkgOf(methodText string) string {
 	f := strings.Fields(strings.TrimPrefix(methodText, "system package "))
 	if len(f) == 0 {
@@ -731,16 +773,7 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 		return nil, fmt.Errorf("%s isn't installed", man.Display)
 	}
 	if !in.ByAFK {
-		hint := "see " + man.Docs
-		switch in.Method {
-		case "pacman":
-			hint = "sudo pacman -R " + pkgOf(in.MethodText)
-		case "apt":
-			hint = "sudo apt remove " + pkgOf(in.MethodText)
-		case "brew":
-			hint = "brew uninstall " + filepath.Base(in.Path)
-		}
-		return nil, fmt.Errorf("AFK didn't install %s (%s, %s), so it doesn't remove it; to remove it yourself: %s", man.Display, in.Path, in.MethodText, hint)
+		return nil, errors.New(engineRemoveLeftToYou(man, in))
 	}
 	p := &enginePlan{Verb: "remove", Engine: man.Name, Method: in.Method, drop: true, stop: in.Proc != nil}
 	if in.Service != nil && in.Service.ByAFK {
@@ -759,7 +792,7 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 			return nil, fmt.Errorf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
 		}
 		p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
-		p.Notes = append(p.Notes, "models it downloaded stay where they are")
+		p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
 	case "brew":
 		p.Command = []string{"brew", "uninstall", filepath.Base(in.Path)}
 		for _, w := range man.Install {
@@ -795,9 +828,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			fmt.Fprintf(w, "%s will:\n", head)
 		}
 		if p.Service != nil {
-			if p.Service.Remove {
-				fmt.Fprintf(w, "  remove %s\n", p.Service.File)
-			} else {
+			if !p.Service.Remove {
 				fmt.Fprintf(w, "  write %s:\n", p.Service.File)
 				for _, l := range strings.Split(strings.TrimRight(p.Service.Content, "\n"), "\n") {
 					fmt.Fprintf(w, "    %s\n", l)
@@ -805,6 +836,9 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			}
 			for _, c := range p.Service.Commands {
 				fmt.Fprintf(w, "  run %s\n", strings.Join(c, " "))
+			}
+			if p.Service.Remove {
+				fmt.Fprintf(w, "  remove %s\n", p.Service.File)
 			}
 		}
 		for _, d := range p.Delete {
@@ -982,8 +1016,11 @@ type engineText struct {
 	Server        string   `json:"server"`
 	API           string   `json:"api,omitempty"`
 	Models        string   `json:"models,omitempty"`
+	Embedding     string   `json:"embedding,omitempty"`
 	Store         string   `json:"store,omitempty"`
 	Next          string   `json:"next,omitempty"`
+	UpdateHint    string   `json:"update_hint,omitempty"`
+	RemoveHint    string   `json:"remove_hint,omitempty"`
 	Notes         []string `json:"notes,omitempty"`
 	CanStop       bool     `json:"can_stop"`
 	SystemService bool     `json:"system_service"`
@@ -999,6 +1036,12 @@ func describeEngine(in localengine.Info) engineText {
 		SystemService: in.Service != nil && in.Service.Scope == "system"}
 	if in.Installed {
 		t.Program = in.Path
+		if note, ok := engineUpdateLeftToYou(man, in, runtime.GOOS); ok {
+			t.UpdateHint = note
+		}
+		if !in.ByAFK {
+			t.RemoveHint = engineRemoveLeftToYou(man, in)
+		}
 	}
 	if b := in.Build; b != nil {
 		t.Build = localengine.BackendName(b.Backend) + " build: " + b.Why
@@ -1013,8 +1056,10 @@ func describeEngine(in localengine.Info) engineText {
 		if s.Active {
 			st = "active"
 		}
-		if s.Enabled {
-			st += ", starts on its own"
+		if s.Enabled && s.Scope == "system" {
+			st += ", starts at boot"
+		} else if s.Enabled {
+			st += ", starts at log-in"
 		}
 		who := "the system's; AFK leaves it alone"
 		if s.ByAFK {
@@ -1029,10 +1074,13 @@ func describeEngine(in localengine.Info) engineText {
 		t.API = engineAPI(in)
 		t.Models = "none yet"
 		if n := len(in.Models); n > 0 {
-			t.Models = fmt.Sprintf("%d: %s", n, strings.Join(firstN(in.Models, 6), ", "))
+			t.Models = strings.Join(firstN(in.Models, 6), ", ")
 			if n > 6 {
-				t.Models += ", …"
+				t.Models += fmt.Sprintf(", … (%d in all)", n)
 			}
+		}
+		if len(in.Embedding) > 0 {
+			t.Embedding = strings.Join(in.Embedding, ", ")
 		}
 	}
 	if in.Store != "" {
@@ -1048,7 +1096,7 @@ func engineRows(infos []localengine.Info) []tui.LocalEngineRow {
 		d := describeEngine(in)
 		out = append(out, tui.LocalEngineRow{Name: d.Name, Display: d.Display, Installed: d.Installed, Running: d.Running,
 			InstalledText: d.InstalledText, Program: d.Program, Build: d.Build, Service: d.Service, Server: d.Server,
-			API: d.API, Models: d.Models, Store: d.Store, Next: d.Next, Notes: d.Notes, CanStop: d.CanStop,
+			API: d.API, Models: d.Models, Embedding: d.Embedding, Store: d.Store, Next: d.Next, Notes: d.Notes, CanStop: d.CanStop,
 			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn})
 	}
 	return out

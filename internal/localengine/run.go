@@ -68,11 +68,11 @@ func lockEngine(e Env, man Manifest) (func(), error) {
 // ErrSystemService is returned for a server that a system service runs:
 // AFK doesn't start or stop it.
 type ErrSystemService struct {
-	Unit, Command string
+	Display, Unit, Command string
 }
 
 func (e ErrSystemService) Error() string {
-	return fmt.Sprintf("%s is run by the system service %s, which AFK leaves alone; run: %s", strings.TrimSuffix(e.Unit, ".service"), e.Unit, e.Command)
+	return fmt.Sprintf("%s is run by the system service %s, which AFK leaves alone; run: %s", e.Display, e.Unit, e.Command)
 }
 
 // Start starts in's server: through the user service AFK wrote, or as a
@@ -98,7 +98,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		// a second one would only fight it for the port.
 		return "", fmt.Errorf("the %s server AFK started (pid %d) is still starting or doesn't answer; see %s, or stop it with afk local engine stop %s", man.Display, in.Proc.PID, in.Proc.Log, man.Name)
 	case in.Service != nil && in.Service.Scope == "system":
-		return "", ErrSystemService{Unit: in.Service.Unit, Command: "sudo systemctl start " + in.Service.Unit}
+		return "", ErrSystemService{Display: man.Display, Unit: in.Service.Unit, Command: "sudo systemctl start " + in.Service.Unit}
 	case in.Service != nil && !in.Service.ByAFK:
 		return "", fmt.Errorf("%s has a user service, %s, that AFK didn't write; run: systemctl --user start %s", man.Display, in.Service.Unit, in.Service.Unit)
 	case in.Service != nil:
@@ -247,7 +247,7 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		_ = os.Remove(procFile(e, man))
 		return fmt.Sprintf("Stopped %s (pid %d).", man.Display, in.Proc.PID), nil
 	case in.Service != nil && in.Service.Scope == "system":
-		return "", ErrSystemService{Unit: in.Service.Unit, Command: "sudo systemctl stop " + in.Service.Unit}
+		return "", ErrSystemService{Display: man.Display, Unit: in.Service.Unit, Command: "sudo systemctl stop " + in.Service.Unit}
 	case in.Service != nil && in.Service.ByAFK && in.Service.Active:
 		if err := serviceCtl(ctx, e, man, "stop"); err != nil {
 			return "", err

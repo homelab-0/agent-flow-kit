@@ -490,8 +490,11 @@ export interface LocalEngine {
   server: string;
   api?: string;
   models?: string;
+  embedding?: string;
   store?: string;
   next?: string;
+  update_hint?: string;
+  remove_hint?: string;
   notes?: string[];
   can_stop: boolean;
   system_service: boolean;

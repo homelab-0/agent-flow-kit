@@ -91,8 +91,8 @@ func TestLocalEnginesList(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	for _, w := range []string{"Ollama", "0.40.19 · system package ollama (pacman)", "system ollama.service (active, starts on its own, the system's; AFK leaves it alone)",
-		"running at http://127.0.0.1:11434 (system service ollama.service)", "Messages API", "1: qwen3:8b", "/var/lib/ollama (OLLAMA_MODELS in ollama.service)",
+	for _, w := range []string{"Ollama", "0.40.19 · system package ollama (pacman)", "system ollama.service (active, starts at boot, the system's; AFK leaves it alone)",
+		"running at http://127.0.0.1:11434 (system service ollama.service)", "Messages API", "qwen3:8b", "/var/lib/ollama (OLLAMA_MODELS in ollama.service)",
 		"llama.cpp", "not installed", "CUDA build: the RTX 5090", "afk local engine add llama.cpp installs it"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in\n%s", w, out)
@@ -251,6 +251,9 @@ func TestLocalEngineUsage(t *testing.T) {
 	if _, errs, code := runLocal("engine", "service", "llama.cpp", "maybe"); code != 2 || !strings.Contains(errs, "on|off") {
 		t.Errorf("%d %q", code, errs)
 	}
+	if out, _, code := runLocal("engine", "add", "--help"); code != 0 || !strings.Contains(out, "afk local engine") {
+		t.Errorf("--help: %d %q", code, out)
+	}
 	if !isLocalCommand([]string{"local", "engines"}) || !isLocalCommand([]string{"local", "engine", "add", "x"}) {
 		t.Error("afk local engines isn't a command")
 	}
@@ -311,5 +314,24 @@ func TestLocalEngineReviewRules(t *testing.T) {
 	in[0].ByAFK = false
 	if applyRecords(f.e, in)[0].ByAFK {
 		t.Error("a program reinstalled by hand taken for AFK's")
+	}
+}
+
+// An engine AFK didn't install shows the vendor's or the system's own
+// way to update and remove it, not an afk command that would refuse.
+func TestDescribeEngineHints(t *testing.T) {
+	d := describeEngine(ollamaPacman())
+	if !strings.Contains(d.UpdateHint, "sudo pacman -Syu") || !strings.Contains(d.RemoveHint, "sudo pacman -R ollama") {
+		t.Errorf("pacman hints: %+v", d)
+	}
+	in := ollamaPacman()
+	in.Method, in.MethodText, in.Path = "script", "Ollama's install script", "/usr/local/bin/ollama"
+	d = describeEngine(in)
+	if !strings.Contains(d.UpdateHint, "https://ollama.com/install.sh") || !strings.Contains(d.UpdateHint, "AFK didn't install") || d.RemoveHint == "" {
+		t.Errorf("script hints: %+v", d)
+	}
+	in.ByAFK = true
+	if d = describeEngine(in); d.UpdateHint != "" || d.RemoveHint != "" {
+		t.Errorf("AFK's own install has hints: %+v", d)
 	}
 }

@@ -22,6 +22,7 @@ type LocalEngineRow struct {
 	Server        string
 	API           string
 	Models        string
+	Embedding     string
 	Store         string
 	Next          string
 	Notes         []string
@@ -161,6 +162,7 @@ func (p *Panel) engineDetail(e LocalEngineRow, w int) []line {
 	add("server", e.Server)
 	add("api", e.API)
 	add("models", e.Models)
+	add("embedding", e.Embedding)
 	add("models in", e.Store)
 	for _, n := range e.Notes {
 		add("note", n)
