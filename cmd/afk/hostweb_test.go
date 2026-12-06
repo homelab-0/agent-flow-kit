@@ -210,8 +210,12 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	if le.Schema != "afk-local-engines-view/1" || len(le.View.Engines) != 2 || !le.View.Engines[0].SystemService || le.View.Engines[1].Installed {
 		t.Errorf("engines: %+v", le)
 	}
-	if code, b := send(http.MethodPost, "/v1/afk/local/engines/nope/start", `{}`, true); code != http.StatusNotFound {
+	if code, b := send(http.MethodPost, "/v1/afk/local/engines/nope/stop", `{}`, true); code != http.StatusNotFound {
 		t.Errorf("unknown engine: %d %s", code, b)
+	}
+	// Starting a server runs a program: that is the start-runs level.
+	if code, b := send(http.MethodPost, "/v1/afk/local/engines/llama.cpp/start", `{}`, true); code != http.StatusForbidden || !strings.Contains(b, "manage+start-runs") {
+		t.Errorf("start at manage: %d %s", code, b)
 	}
 
 	// Turned off, the host makes no more links for it.

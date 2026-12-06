@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,10 +74,18 @@ func TestChooseBuild(t *testing.T) {
 	if b := ChooseBuild(intel, "linux"); b.Backend != "vulkan" || strings.Join(b.Skip, ",") != "SKIP_CUDA,SKIP_ROCM" {
 		t.Errorf("intel: %+v", b)
 	}
-	// The iGPU alone doesn't count: CPU.
-	igpu := hw.Machine{GPUs: []hw.GPU{{Vendor: "amd", Name: "AMD Radeon 610M"}}}
-	if b := ChooseBuild(igpu, "linux"); b.Backend != "cpu" || len(b.Skip) != 3 {
+	// A small iGPU alone: CPU, but the installer still probes AMD.
+	igpu := hw.Machine{GPUs: []hw.GPU{{Vendor: "amd", Name: "AMD Radeon 610M", VRAMKnown: true, VRAMTotal: 512 << 20}}}
+	if b := ChooseBuild(igpu, "linux"); b.Backend != "cpu" || strings.Join(b.Skip, ",") != "SKIP_CUDA" {
 		t.Errorf("igpu: %+v", b)
+	}
+	// An NVIDIA card whose memory couldn't be read is still NVIDIA.
+	unread := hw.Machine{GPUs: []hw.GPU{{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 4090"}}}
+	if b := ChooseBuild(unread, "linux"); b.Backend != "cuda" || strings.Join(b.Skip, ",") != "SKIP_ROCM" {
+		t.Errorf("unread: %+v", b)
+	}
+	if b := ChooseBuild(hw.Machine{}, "linux"); b.Backend != "cpu" || len(b.Skip) != 3 {
+		t.Errorf("none: %+v", b)
 	}
 	mac := hw.Machine{GPUs: []hw.GPU{{Vendor: "apple", Name: "Apple M3 Max", Counts: true, Unified: true}}}
 	if b := ChooseBuild(mac, "darwin"); b.Backend != "metal" {
@@ -330,5 +339,58 @@ func TestVersionParse(t *testing.T) {
 		if got := version(context.Background(), e, "/x", Bin{Version: []string{"--version"}}); got != want {
 			t.Errorf("%q: got %q want %q", out, got, want)
 		}
+	}
+}
+
+func TestStartRefusesWhatIsntIts(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	// AFK's server that doesn't answer yet isn't started twice.
+	in := Info{Installed: true, Bin: "llama", Path: "/x/llama", Proc: &Proc{PID: 7, Log: "/l"}}
+	if _, err := Start(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "still starting") {
+		t.Errorf("second start: %v", err)
+	}
+	// Another engine on the port: the start fails, and says so.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			_, _ = w.Write([]byte(`{"version":"0.40.19"}`))
+			return
+		}
+		if r.URL.Path == "/api/tags" {
+			_, _ = w.Write([]byte(`{"models":[]}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	man.Port, _ = strconv.Atoi(u.Port())
+	var alive atomic.Bool
+	alive.Store(true)
+	e.Start = func([]string, []string, string) (int, error) { return 99, nil }
+	e.Alive = func(Proc) bool { return alive.Load() }
+	e.Ident = func(int) string { return "x" }
+	go func() { time.Sleep(600 * time.Millisecond); alive.Store(false) }()
+	_, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"})
+	if err == nil || !strings.Contains(err.Error(), "held by ollama") {
+		t.Errorf("start onto Ollama's port: %v", err)
+	}
+	if _, ok := readProc(e, man); ok {
+		t.Error("a server that exited kept its pid file")
+	}
+}
+
+func TestSplitQuoted(t *testing.T) {
+	got := splitQuoted(`HOME=/var/lib/ollama "OLLAMA_MODELS=/mnt/my models" "X=a\"b"`)
+	if strings.Join(got, "|") != `HOME=/var/lib/ollama|OLLAMA_MODELS=/mnt/my models|X=a"b` {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestServiceRejectsControlCharacters(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	if _, err := PlanService(e, man, Info{Installed: true, Bin: "llama", Path: "/x\n[Service]\nExecStartPre=/bin/evil/llama"}, true); err == nil {
+		t.Error("a path with a newline went into a unit")
 	}
 }

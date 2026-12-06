@@ -37,7 +37,10 @@ type Env struct {
 	Start func(argv, env []string, log string) (pid int, err error)
 	// Alive reports whether a process AFK started still runs (nil: the
 	// real check); Signal stops it.
-	Alive  func(p Proc) bool
+	Alive func(p Proc) bool
+	// Ident reads what tells a process from a later one with its pid
+	// (nil: the real one).
+	Ident  func(pid int) string
 	Signal func(pid int, kill bool) error
 }
 
@@ -52,7 +55,8 @@ func DefaultEnv(state string) Env {
 			defer cancel()
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.WaitDelay = time.Second
-			out, err := cmd.Output()
+			// Combined: llama-server prints its version on stderr.
+			out, err := cmd.CombinedOutput()
 			if ee, ok := err.(*exec.ExitError); ok {
 				return out, ee.ExitCode(), nil
 			}
@@ -75,9 +79,12 @@ type Info struct {
 	Docs    string `json:"docs,omitempty"`
 
 	Installed bool `json:"installed"`
-	// Bin is the program found and Path where it resolves to.
+	// Bin is the program found and Path where it resolves to; Launch is
+	// where it was found (a Homebrew link, say), which survives an
+	// upgrade and is what AFK runs.
 	Bin     string `json:"bin,omitempty"`
 	Path    string `json:"path,omitempty"`
+	Launch  string `json:"launch,omitempty"`
 	Version string `json:"version,omitempty"`
 	// Method is how it was installed (script, brew, winget, pacman, apt,
 	// rpm, mise, app, other) and MethodText that in words.
@@ -132,9 +139,10 @@ type Proc struct {
 	Argv    []string  `json:"argv"`
 	Log     string    `json:"log"`
 	Started time.Time `json:"started"`
-	// Ticks is when it started, as the system counts (Linux), so a pid
-	// reused by another program isn't taken for it.
-	Ticks uint64 `json:"start_ticks,omitempty"`
+	// Ident is when it started, as the system says (/proc, ps, or
+	// Windows' creation time), so a pid the system later gives to
+	// another program is never taken for it.
+	Ident string `json:"ident,omitempty"`
 }
 
 // Detect finds every engine AFK knows. m is the machine as read (for the
@@ -161,6 +169,7 @@ func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
 				continue
 			}
 		}
+		in.Launch = p
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			p = r
 		}
@@ -245,9 +254,13 @@ func version(ctx context.Context, e Env, path string, b Bin) string {
 // method reads how the program at path was installed.
 func method(ctx context.Context, e Env, man Manifest, path string) (string, string) {
 	slash := filepath.ToSlash(path)
-	home := filepath.ToSlash(e.Home)
+	home := e.Home
+	if r, err := filepath.EvalSymlinks(home); err == nil {
+		home = r
+	}
+	home = filepath.ToSlash(home)
 	switch {
-	case man.Name == "llama.cpp" && slash == home+"/.local/bin/llama":
+	case man.Name == "llama.cpp" && (slash == home+"/.local/bin/llama" || slash == filepath.ToSlash(e.Home)+"/.local/bin/llama"):
 		if st, err := os.Stat(filepath.Join(e.Home, ".llama-app")); err == nil && st.IsDir() {
 			return "script", "llama.app install script"
 		}
@@ -322,7 +335,7 @@ func service(ctx context.Context, e Env, man Manifest) *Service {
 			return nil
 		}
 		label := LaunchdLabel(man)
-		file := filepath.Join(e.Home, "Library", "LaunchAgents", label+".plist")
+		file := launchdFile(e, man)
 		if _, err := os.Stat(file); err != nil {
 			return nil
 		}
@@ -356,9 +369,9 @@ func systemdShow(ctx context.Context, e Env, user bool, unit string) *Service {
 	}
 	s := &Service{Unit: unit, Active: props["ActiveState"] == "active", File: props["FragmentPath"],
 		Enabled: strings.HasPrefix(props["UnitFileState"], "enabled"), env: map[string]string{}}
-	for _, kv := range strings.Fields(props["Environment"]) {
+	for _, kv := range splitQuoted(props["Environment"]) {
 		if k, v, ok := strings.Cut(kv, "="); ok {
-			s.env[k] = strings.Trim(v, `"`)
+			s.env[k] = v
 		}
 	}
 	return s
@@ -460,4 +473,35 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	in.Models = le.Models
 	in.Embedding = le.Embedding
 	sort.Strings(in.Models)
+}
+
+// splitQuoted splits systemctl's Environment= list: assignments apart by
+// spaces, one that holds a space in double quotes with \" and \\ inside.
+func splitQuoted(s string) []string {
+	var out []string
+	var cur strings.Builder
+	in, esc, quoted := false, false, false
+	for _, r := range s {
+		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc = false
+		case r == '\\' && in:
+			esc = true
+		case r == '"':
+			in, quoted = !in, true
+		case (r == ' ' || r == '\t') && !in:
+			if cur.Len() > 0 || quoted {
+				out = append(out, cur.String())
+			}
+			cur.Reset()
+			quoted = false
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 || quoted {
+		out = append(out, cur.String())
+	}
+	return out
 }

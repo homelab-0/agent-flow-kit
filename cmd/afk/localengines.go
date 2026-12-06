@@ -66,11 +66,27 @@ var engineOps = func() (hops, localengine.Env) {
 
 // probeEngines reads every engine; tests replace it.
 var probeEngines = func(ctx context.Context, e localengine.Env, m *hw.Machine) []localengine.Info {
-	out := localengine.Detect(ctx, e, m)
+	return applyRecords(e, localengine.Detect(ctx, e, m))
+}
+
+// applyRecords marks the engines AFK installed, from its records.
+func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info {
 	recs := readEngineRecords(e)
 	for i := range out {
-		if r, ok := recs[out[i].Name]; ok && out[i].Installed {
-			out[i].ByAFK = r.Method == out[i].Method
+		r, ok := recs[out[i].Name]
+		if !ok || !out[i].Installed {
+			continue
+		}
+		switch {
+		case r.Method == out[i].Method:
+			out[i].ByAFK = true
+		case r.Path != "" && r.Path == out[i].Path:
+			// The program AFK installed, where it put it: an installer
+			// whose files read as another way (winget's Ollama lands in
+			// Ollama's own folder) is still the way AFK used.
+			out[i].ByAFK = true
+			out[i].Method = r.Method
+			out[i].MethodText = r.Method + " (installed by AFK)"
 		}
 	}
 	return out
@@ -260,9 +276,10 @@ type enginePlan struct {
 	// Nothing says there is nothing AFK will run: Notes say what to do.
 	Nothing bool `json:"nothing_to_run,omitempty"`
 
-	record *engineRecord
-	drop   bool
-	stop   bool
+	record  *engineRecord
+	drop    bool
+	stop    bool
+	restart bool
 }
 
 type eflags struct {
@@ -356,7 +373,8 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		if err != nil {
 			if f.json {
-				return printHJSON(stdout, stderr, map[string]any{"engine": man.Name, "verb": verb, "done": false, "error": err.Error()})
+				_ = printHJSON(stdout, stderr, map[string]any{"engine": man.Name, "verb": verb, "done": false, "error": err.Error()})
+				return 1
 			}
 			fmt.Fprintf(stderr, "afk local engine %s: %v\n", verb, err)
 			return 1
@@ -408,7 +426,8 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if f.json {
-			return printHJSON(stdout, stderr, map[string]any{"engine": man.Name, "verb": verb, "done": false, "error": err.Error()})
+			_ = printHJSON(stdout, stderr, map[string]any{"engine": man.Name, "verb": verb, "done": false, "error": err.Error()})
+			return 1
 		}
 		fmt.Fprintf(stderr, "afk local engine %s: %v\n", verb, err)
 		return 1
@@ -638,9 +657,17 @@ func planEngineUpdate(ctx context.Context, o hops, e localengine.Env, man locale
 		if err != nil {
 			return nil, err
 		}
-		p.stop = in.Proc != nil && w.Method == "script" && man.Name == "llama.cpp"
-		if p.stop {
-			p.Notes = append(p.Notes, fmt.Sprintf("the server AFK started (pid %d) is stopped first; start it again afterwards", in.Proc.PID))
+		// llama.app's installer deletes and unpacks its folder again:
+		// a server running from it is stopped first.
+		if man.Name == "llama.cpp" {
+			p.stop = in.Proc != nil
+			if p.stop {
+				p.Notes = append(p.Notes, fmt.Sprintf("the server AFK started (pid %d) is stopped first; start it again afterwards", in.Proc.PID))
+			}
+			if in.Service != nil && in.Service.ByAFK && in.Service.Active {
+				p.restart = true
+				p.Notes = append(p.Notes, "AFK's user service "+in.Service.Unit+" is stopped first and started again afterwards")
+			}
 		}
 		return p, nil
 	}
@@ -793,7 +820,8 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	}
 	fail := func(err error) int {
 		if f.json {
-			return printHJSON(stdout, stderr, map[string]any{"plan": p, "done": false, "error": err.Error()})
+			_ = printHJSON(stdout, stderr, map[string]any{"plan": p, "done": false, "error": err.Error()})
+			return 1
 		}
 		fmt.Fprintf(stderr, "afk local engine %s: %v\n", p.Verb, err)
 		return 1
@@ -810,6 +838,18 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		if err := localengine.ApplyService(ctx, e, *p.Service); err != nil {
 			return fail(err)
 		}
+	}
+	if p.restart {
+		in := localengine.DetectOne(ctx, e, man, nil)
+		if _, err := localengine.Stop(ctx, e, man, in); err != nil {
+			return fail(err)
+		}
+		defer func() {
+			in := localengine.DetectOne(ctx, e, man, nil)
+			if _, err := localengine.Start(ctx, e, man, in); err != nil {
+				fmt.Fprintf(stderr, "afk local engine %s: the user service didn't start again: %v\n", p.Verb, err)
+			}
+		}()
 	}
 	if len(p.Command) > 0 {
 		if o.isTTY && !f.json {
@@ -847,9 +887,11 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 				break
 			}
 		}
-		if after.Method != r.Method {
-			// The installer put it somewhere AFK reads as another way
-			// (a PATH that already had another copy): no record.
+		if after.Method != r.Method && slices.Contains([]string{"pacman", "apt", "rpm", "mise"}, after.Method) {
+			// The program found afterwards is a system package's or
+			// mise's (one first on PATH), not what AFK installed: no
+			// record. Another reading (winget's Ollama in its own folder)
+			// is kept by its path.
 			break
 		}
 		if err := writeEngineRecord(e, man.Name, &r); err != nil {
@@ -916,9 +958,9 @@ func describeEngine(in localengine.Info) engineText {
 	if b := in.Build; b != nil {
 		t.Build = localengine.BackendName(b.Backend) + " build: " + b.Why
 		if b.Installed != "" && b.Installed != b.Backend {
-			t.Build += "; the install here is the " + localengine.BackendName(b.Installed) + " build"
+			t.Build += "; the installer's files point to the " + localengine.BackendName(b.Installed) + " build here"
 		} else if b.Installed != "" {
-			t.Build += " (installed)"
+			t.Build += " (the installer's files point to that build here)"
 		}
 	}
 	if s := in.Service; s != nil {

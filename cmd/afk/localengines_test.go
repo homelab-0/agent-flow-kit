@@ -252,3 +252,28 @@ func TestLocalEngineUsage(t *testing.T) {
 		t.Error("afk local engines isn't a command")
 	}
 }
+
+func TestLocalEngineJSONFailureExits1(t *testing.T) {
+	setupEngines(t, ollamaPacman(), llamaMissing())
+	out, _, code := runLocal("engine", "stop", "ollama", "--json")
+	if code != 1 || !strings.Contains(out, `"done":false`) {
+		t.Errorf("%d %s", code, out)
+	}
+	out, _, code = runLocal("engine", "add", "ollama", "--json")
+	if code != 1 || !strings.Contains(out, "already installed") {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
+// winget's Ollama lands in Ollama's own folder, which reads as the app:
+// the install AFK recorded there is still AFK's.
+func TestEngineRecordTrustsItsPath(t *testing.T) {
+	f := setupEngines(t)
+	if err := writeEngineRecord(f.e, "ollama", &engineRecord{Method: "winget", Path: `C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe`}); err != nil {
+		t.Fatal(err)
+	}
+	got := applyRecords(f.e, []localengine.Info{{Name: "ollama", Installed: true, Method: "app", Path: `C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe`}})
+	if !got[0].ByAFK || got[0].Method != "winget" {
+		t.Errorf("%+v", got[0])
+	}
+}

@@ -336,7 +336,12 @@ func webRoutes(api *host.API, h *hostDeps) {
 		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view}}, nil
 	})
 	for _, verb := range []string{"start", "stop"} {
-		api.Do(http.MethodPost, "/v1/afk/local/engines/{name}/"+verb, "local.engine."+verb, host.Manage, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
+		// Starting a server runs a program, as starting a run does.
+		level := host.Manage
+		if verb == "start" {
+			level = host.StartRuns
+		}
+		api.Do(http.MethodPost, "/v1/afk/local/engines/{name}/"+verb, "local.engine."+verb, level, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
 			man, ok := localengine.Lookup(r.PathValue("name"))
 			if !ok {
 				return nil, host.Errorf(http.StatusNotFound, "AFK doesn't know an engine %q", r.PathValue("name"))

@@ -50,10 +50,15 @@ func ChooseBuild(m hw.Machine, goos string) Build {
 		}
 		return Build{Backend: "cpu", Why: "an Intel Mac: llama.app's installer has Metal builds for Apple silicon only", Skip: []string{"SKIP_CUDA", "SKIP_ROCM", "SKIP_VULKAN"}}
 	}
+	// A GPU too small for models still decides nothing alone; one whose
+	// memory couldn't be read is taken as it is (the installer probes it
+	// anyway). Only a vendor that isn't here at all is skipped.
 	var nv, amd, other *hw.GPU
+	has := map[string]bool{}
 	for i := range m.GPUs {
 		g := &m.GPUs[i]
-		if !g.Counts {
+		has[g.Vendor] = true
+		if g.VRAMKnown && !g.Counts && !g.Unified {
 			continue
 		}
 		switch g.Vendor {
@@ -71,6 +76,13 @@ func ChooseBuild(m hw.Machine, goos string) Build {
 			}
 		}
 	}
+	var skip []string
+	if !has["nvidia"] {
+		skip = append(skip, "SKIP_CUDA")
+	}
+	if !has["amd"] {
+		skip = append(skip, "SKIP_ROCM")
+	}
 	switch {
 	case nv != nil:
 		why := "the " + hw.ShortName(nv.Name) + " is an NVIDIA GPU"
@@ -84,16 +96,21 @@ func ChooseBuild(m hw.Machine, goos string) Build {
 		if len(parts) > 0 {
 			why += " (" + strings.Join(parts, "; ") + ")"
 		}
-		return Build{Backend: "cuda", Why: why}
+		return Build{Backend: "cuda", Why: why, Skip: skip}
 	case amd != nil:
-		return Build{Backend: "rocm", Why: "the " + hw.ShortName(amd.Name) + " is an AMD GPU; the installer falls back to Vulkan when ROCm doesn't run", Skip: []string{"SKIP_CUDA"}}
+		return Build{Backend: "rocm", Why: "the " + hw.ShortName(amd.Name) + " is an AMD GPU; the installer falls back to Vulkan when ROCm doesn't run", Skip: skip}
 	case other != nil:
-		return Build{Backend: "vulkan", Why: "the " + hw.ShortName(other.Name) + " runs llama.cpp through Vulkan", Skip: []string{"SKIP_CUDA", "SKIP_ROCM"}}
+		return Build{Backend: "vulkan", Why: "the " + hw.ShortName(other.Name) + " runs llama.cpp through Vulkan", Skip: skip}
+	case len(m.GPUs) > 0:
+		// Only small GPUs: the installer still decides, so nothing of
+		// theirs is skipped.
+		return Build{Backend: "cpu", Why: "no GPU here has 4 GiB or more of its own memory, so models run on the CPU; the installer may still pick a GPU build, which offloads what fits", Skip: skip}
 	}
-	return Build{Backend: "cpu", Why: "no GPU here counts for local models (4 GiB or more of its own memory)", Skip: []string{"SKIP_CUDA", "SKIP_ROCM", "SKIP_VULKAN"}}
+	return Build{Backend: "cpu", Why: "AFK found no GPU here", Skip: append(skip, "SKIP_VULKAN")}
 }
 
-// installedBackend reads which backend llama.app's installer settled on.
+// installedBackend reads which backend llama.app's installer most likely
+// settled on (shown as read from its files, not as certain).
 // It keeps the probe of each backend it tried in ~/.llama-app and stops
 // at the first that runs, so a CUDA probe alone means CUDA, and a ROCm
 // probe beside it (and no Vulkan one) means ROCm. Anything after that

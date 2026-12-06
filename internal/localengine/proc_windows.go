@@ -5,6 +5,7 @@ package localengine
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
@@ -13,19 +14,27 @@ func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess | newProcessGroup, HideWindow: true}
 }
 
-func startTicks(int) uint64 { return 0 }
-
-func processAlive(p Proc) bool {
-	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(p.PID))
+// processIdent is pid's creation time, which tells it from a later
+// process given the same pid ("" when it can't be read).
+func processIdent(pid int) string {
+	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return false
+		return ""
 	}
 	defer syscall.CloseHandle(h)
 	var code uint32
-	if err := syscall.GetExitCodeProcess(h, &code); err != nil {
-		return false
+	if err := syscall.GetExitCodeProcess(h, &code); err != nil || code != 259 { // STILL_ACTIVE
+		return ""
 	}
-	return code == 259 // STILL_ACTIVE
+	var c, e, k, u syscall.Filetime
+	if err := syscall.GetProcessTimes(h, &c, &e, &k, &u); err != nil {
+		return ""
+	}
+	return "created:" + strconv.FormatInt(c.Nanoseconds(), 10)
+}
+
+func processAlive(p Proc) bool {
+	return p.PID > 0 && p.Ident != "" && processIdent(p.PID) == p.Ident
 }
 
 func signalProcess(pid int, _ bool) error {

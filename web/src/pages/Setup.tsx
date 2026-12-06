@@ -894,7 +894,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
 // ---- Engines: Ollama and llama.cpp on this machine (afk local engines).
 
 function LocalEngines() {
-  const { canManage, say } = useShared();
+  const { canManage, canStart: canRun, say } = useShared();
   const m = useLoad<{ view: { engines: LocalEngine[] } }>("/v1/afk/local/engines");
   const [busy, setBusy] = useState("");
   const engines = m.data?.view.engines ?? [];
@@ -923,7 +923,7 @@ function LocalEngines() {
             {m.data ? `${running} of ${engines.length} engines running.` : "Engines"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-            The inference engines local models run on. Installing, updating or removing one can need root or a vendor's script read first, so it runs in a terminal: the command for each is below. Starting and stopping a server AFK runs on 127.0.0.1 can be done here; a system service stays the system's.
+            The inference engines local models run on. Installing, updating or removing one can need root or a vendor's script read first, so it runs in a terminal: the command for each is below. Starting a server AFK runs on 127.0.0.1 can be done here when web.control lets the web UI start runs, and stopping one at the manage level; a system service stays the system's.
           </p>
         </div>
         {m.error && <div className="err">{m.error}</div>}
@@ -936,7 +936,7 @@ function LocalEngines() {
             cmds.push(["Remove", `afk local engine remove ${e.name}`]);
           }
           if (e.user_service && (e.installed || e.user_service_on)) cmds.push(["User service", `afk local engine service ${e.name} ${e.user_service_on ? "off" : "on"}`]);
-          const canStart = canManage && e.installed && !e.running && !e.system_service;
+          const canStart = canRun && e.installed && !e.running && !e.system_service;
           const canStop = canManage && e.running && e.can_stop;
           return (
             <section key={e.name} className="box" style={{ padding: "12px 16px" }}>

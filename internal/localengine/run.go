@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -65,13 +66,18 @@ func (e ErrSystemService) Error() string {
 }
 
 // Start starts in's server: through the user service AFK wrote, or as a
-// background process on loopback. It waits until the server answers.
+// background process on loopback. It waits until the engine itself
+// answers there.
 func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	switch {
 	case !in.Installed:
 		return "", fmt.Errorf("%s isn't installed; afk local engine add %s installs it", man.Display, man.Name)
 	case in.Running:
 		return "", fmt.Errorf("%s is already running at %s", man.Display, in.URL)
+	case in.Proc != nil:
+		// AFK's server is there but doesn't answer yet (a slow start):
+		// a second one would only fight it for the port.
+		return "", fmt.Errorf("the %s server AFK started (pid %d) is still starting or doesn't answer; see %s, or stop it with afk local engine stop %s", man.Display, in.Proc.PID, in.Proc.Log, man.Name)
 	case in.Service != nil && in.Service.Scope == "system":
 		return "", ErrSystemService{Unit: in.Service.Unit, Command: "sudo systemctl start " + in.Service.Unit}
 	case in.Service != nil && !in.Service.ByAFK:
@@ -80,7 +86,10 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		if err := serviceCtl(ctx, e, man, "start"); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Started %s's user service %s; it listens on %s.", man.Display, in.Service.Unit, in.URL), waitUp(ctx, e, man, in.URL, 30*time.Second)
+		if err := waitUp(ctx, e, man, in.URL, nil, 30*time.Second); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Started %s's user service %s; it listens on %s.", man.Display, in.Service.Unit, in.URL), nil
 	}
 	var bin Bin
 	for _, b := range man.Bins {
@@ -94,47 +103,74 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if err := os.MkdirAll(e.State, 0o700); err != nil {
 		return "", err
 	}
-	argv := append([]string{in.Path}, bin.ServeArgs(man.Port)...)
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	run := argv
+	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
+		// Started from a systemd unit (afk host as a user service): a
+		// scope of its own keeps the server alive when that unit stops
+		// or restarts. systemd-run execs the server in place, so the pid
+		// is the server's.
+		if sr, err := e.Look("systemd-run"); err == nil {
+			run = append([]string{sr, "--user", "--scope", "--quiet", "--collect", "--unit=" + UserUnit(man) + "-run-" + strconv.FormatInt(e.Now().Unix(), 10)}, argv...)
+		}
+	}
 	env := bin.ServeEnvFor(man.Port)
 	log := LogFile(e, man)
 	start := e.Start
 	if start == nil {
 		start = startDetached
 	}
-	pid, err := start(argv, env, log)
+	ident := e.Ident
+	if ident == nil {
+		ident = processIdent
+	}
+	pid, err := start(run, env, log)
 	if err != nil {
 		return "", fmt.Errorf("couldn't start %s: %v", man.Display, err)
 	}
-	p := Proc{PID: pid, Port: man.Port, Path: in.Path, Argv: argv, Log: log, Started: e.Now().UTC(), Ticks: startTicks(pid)}
+	p := Proc{PID: pid, Port: man.Port, Path: path, Argv: argv, Log: log, Started: e.Now().UTC(), Ident: ident(pid)}
 	b, _ := json.Marshal(p)
 	if err := statefile.WriteJSON(procFile(e, man), b); err != nil {
 		return "", err
 	}
 	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
-	if err := waitUp(ctx, e, man, url, 30*time.Second); err != nil {
+	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
 
-func waitUp(ctx context.Context, e Env, man Manifest, url string, limit time.Duration) error {
+// waitUp waits until man itself answers at url: something else holding
+// the port doesn't count. p, when AFK started the server, must still run.
+func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit time.Duration) error {
 	if e.HTTP == nil {
 		e.HTTP = &http.Client{Timeout: 3 * time.Second}
 	}
-	health := url + "/health"
-	if man.Name == "ollama" {
-		health = url + "/api/version"
+	alive := e.Alive
+	if alive == nil {
+		alive = processAlive
 	}
 	deadline := time.Now().Add(limit)
+	other := ""
 	for time.Now().Before(deadline) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, health, nil)
-		if err != nil {
-			return err
+		if p != nil && !alive(*p) {
+			_ = os.Remove(procFile(e, man))
+			if other != "" {
+				return fmt.Errorf("%s exited: port %d is held by %s", man.Display, man.Port, other)
+			}
+			return fmt.Errorf("%s exited before it answered", man.Display)
 		}
-		if resp, err := e.HTTP.Do(req); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode < 500 {
+		if le, found, _ := router.ProbeAt(ctx, e.HTTP, url); found {
+			if le.Engine == man.Engine {
 				return nil
+			}
+			other = "another engine"
+			if le.Engine != "" {
+				other = le.Engine
 			}
 		}
 		select {
@@ -142,6 +178,9 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, limit time.Dur
 			return ctx.Err()
 		case <-time.After(250 * time.Millisecond):
 		}
+	}
+	if other != "" {
+		return fmt.Errorf("port %d answers as %s, not %s", man.Port, other, man.Display)
 	}
 	return fmt.Errorf("%s didn't answer at %s within %s", man.Display, url, limit)
 }
@@ -188,11 +227,13 @@ func serviceCtl(ctx context.Context, e Env, man Manifest, verb string) error {
 	case "linux":
 		argv = []string{"systemctl", "--user", verb, UserUnit(man) + ".service"}
 	case "darwin":
-		target := "gui/" + strconv.Itoa(os.Getuid()) + "/" + LaunchdLabel(man)
+		// The agent keeps the server alive, so stopping it is taking
+		// the agent out (bootout) and starting it putting it back.
+		domain := "gui/" + strconv.Itoa(os.Getuid())
 		if verb == "start" {
-			argv = []string{"launchctl", "kickstart", target}
+			argv = []string{"launchctl", "bootstrap", domain, launchdFile(e, man)}
 		} else {
-			argv = []string{"launchctl", "kill", "SIGTERM", target}
+			argv = []string{"launchctl", "bootout", domain + "/" + LaunchdLabel(man)}
 		}
 	default:
 		return errors.New("AFK writes user services on Linux and macOS only")
@@ -206,10 +247,17 @@ func serviceCtl(ctx context.Context, e Env, man Manifest, verb string) error {
 
 // ServicePlan is what turning an engine's user service on or off does.
 type ServicePlan struct {
-	File     string     `json:"file,omitempty"`
-	Content  string     `json:"content,omitempty"`
+	File    string `json:"file,omitempty"`
+	Content string `json:"content,omitempty"`
+	// Before run first, and may fail (taking out an agent that isn't
+	// loaded); Commands must succeed.
+	Before   [][]string `json:"before,omitempty"`
 	Commands [][]string `json:"commands"`
 	Remove   bool       `json:"remove"`
+}
+
+func launchdFile(e Env, man Manifest) string {
+	return filepath.Join(e.Home, "Library", "LaunchAgents", LaunchdLabel(man)+".plist")
 }
 
 // PlanService plans turning man's user service on (it starts the server
@@ -233,7 +281,14 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			bin = b
 		}
 	}
-	argv := append([]string{in.Path}, bin.ServeArgs(man.Port)...)
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	if on && strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return ServicePlan{}, fmt.Errorf("%s's path has a control character in it, which AFK won't write into a service: %q", man.Display, path)
+	}
 	switch e.GOOS {
 	case "linux":
 		unit := UserUnit(man) + ".service"
@@ -264,7 +319,7 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			{"systemctl", "--user", "enable", "--now", unit}}}, nil
 	case "darwin":
 		label := LaunchdLabel(man)
-		file := filepath.Join(e.Home, "Library", "LaunchAgents", label+".plist")
+		file := launchdFile(e, man)
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		if !on {
 			if in.Service == nil {
@@ -272,9 +327,17 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			}
 			return ServicePlan{File: file, Remove: true, Commands: [][]string{{"launchctl", "bootout", domain + "/" + label}}}, nil
 		}
-		var args strings.Builder
+		var args, env strings.Builder
 		for _, a := range argv {
 			args.WriteString("    <string>" + xmlEscape(a) + "</string>\n")
+		}
+		if kvs := bin.ServeEnvFor(man.Port); len(kvs) > 0 {
+			env.WriteString("  <key>EnvironmentVariables</key>\n  <dict>\n")
+			for _, kv := range kvs {
+				k, v, _ := strings.Cut(kv, "=")
+				env.WriteString("    <key>" + xmlEscape(k) + "</key><string>" + xmlEscape(v) + "</string>\n")
+			}
+			env.WriteString("  </dict>\n")
 		}
 		content := `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -285,14 +348,15 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
   <key>ProgramArguments</key>
   <array>
 ` + args.String() + `  </array>
-  <key>RunAtLoad</key><true/>
+` + env.String() + `  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>` + xmlEscape(LogFile(e, man)) + `</string>
   <key>StandardErrorPath</key><string>` + xmlEscape(LogFile(e, man)) + `</string>
 </dict>
 </plist>
 `
-		return ServicePlan{File: file, Content: content, Commands: [][]string{{"launchctl", "bootstrap", domain, file}}}, nil
+		return ServicePlan{File: file, Content: content, Before: [][]string{{"launchctl", "bootout", domain + "/" + label}},
+			Commands: [][]string{{"launchctl", "bootstrap", domain, file}}}, nil
 	}
 	return ServicePlan{}, errors.New("AFK writes user services on Linux (systemd --user) and macOS (launchd) only")
 }
@@ -307,6 +371,9 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
 		if err := os.WriteFile(p.File, []byte(p.Content), 0o644); err != nil {
 			return err
 		}
+	}
+	for _, argv := range p.Before {
+		_, _, _ = e.Run(ctx, argv...)
 	}
 	for _, argv := range p.Commands {
 		out, code, err := e.Run(ctx, argv...)

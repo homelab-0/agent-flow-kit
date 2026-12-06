@@ -9,7 +9,7 @@ import (
 
 func detach(*exec.Cmd) {}
 
-func startTicks(int) uint64 { return 0 }
+func processIdent(int) string { return "" }
 
 func processAlive(Proc) bool { return false }
 
