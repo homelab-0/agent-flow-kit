@@ -1,12 +1,12 @@
 package localengine
 
 import (
-	"slices"
-	"encoding/json"
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
