@@ -22,6 +22,10 @@ func processIdent(pid int) string {
 		return ""
 	}
 	defer syscall.CloseHandle(h)
+	return handleIdent(h)
+}
+
+func handleIdent(h syscall.Handle) string {
 	var code uint32
 	if err := syscall.GetExitCodeProcess(h, &code); err != nil || code != 259 { // STILL_ACTIVE
 		return ""
@@ -43,4 +47,23 @@ func signalProcess(pid int, _ bool) error {
 		return err
 	}
 	return p.Kill()
+}
+
+// ownedSignal ends p through one process handle: its creation time is
+// checked and the process ended through the same handle, so a pid
+// reused in between can't be hit. Windows has no gentle stop for a
+// detached console program, so both steps end it.
+func ownedSignal(p Proc, _ bool) (bool, error) {
+	if p.PID <= 0 || p.Ident == "" {
+		return true, nil
+	}
+	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION|syscall.PROCESS_TERMINATE, false, uint32(p.PID))
+	if err != nil {
+		return true, nil // gone, or not ours to open
+	}
+	defer syscall.CloseHandle(h)
+	if handleIdent(h) != p.Ident {
+		return true, nil
+	}
+	return true, syscall.TerminateProcess(h, 1)
 }

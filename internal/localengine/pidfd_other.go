@@ -1,5 +1,5 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package localengine
 
-func pidfdSignal(Proc, bool) (bool, error) { return false, nil }
+func ownedSignal(Proc, bool) (bool, error) { return false, nil }
