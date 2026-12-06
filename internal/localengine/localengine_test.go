@@ -577,3 +577,19 @@ func TestPresetPendingUntilRead(t *testing.T) {
 		t.Errorf("old list: %d %v", was, ok)
 	}
 }
+
+func TestPendingKnown(t *testing.T) {
+	e := Env{State: t.TempDir()}
+	if !PendingKnown(e) {
+		t.Error("no file should count as known")
+	}
+	_ = os.MkdirAll(filepath.Dir(pendingFile(e)), 0o700)
+	_ = os.WriteFile(pendingFile(e), []byte("{not json"), 0o600)
+	if PendingKnown(e) {
+		t.Error("a broken file should count as unknown")
+	}
+	_ = os.WriteFile(pendingFile(e), []byte(`["a/b:Q4"]`), 0o600)
+	if !PendingKnown(e) {
+		t.Error("the old list format should count as known")
+	}
+}

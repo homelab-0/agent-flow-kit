@@ -141,6 +141,24 @@ func readPending(e Env) map[string]int {
 	return m
 }
 
+// PendingKnown says whether AFK can read its marks: false when the file
+// is there but can't be read or parsed, so any preset may have changed.
+func PendingKnown(e Env) bool {
+	b, err := os.ReadFile(pendingFile(e))
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	var m map[string]int
+	if json.Unmarshal(b, &m) == nil {
+		return true
+	}
+	var ids []string
+	return json.Unmarshal(b, &ids) == nil
+}
+
 // PresetPending is whether id's preset changed since llama.cpp last
 // started, so the running router may not hold it yet.
 func PresetPending(e Env, id string) bool {

@@ -662,7 +662,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			q := ""
 			ps, perr := localengine.Presets(e)
 			ms, merr := r.Models(lctx)
-			if perr != nil || merr != nil {
+			if perr != nil || merr != nil || !localengine.PendingKnown(e) {
 				// AFK can't tell which models would unload: ask anyway.
 				q = "For llama.cpp to read " + model + "'s preset, it reads all of AFK's presets again, which may unload other loaded models. Go on?"
 			} else {
