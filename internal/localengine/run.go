@@ -245,7 +245,15 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 			time.Sleep(250 * time.Millisecond)
 		}
 		if alive(*in.Proc) {
-			_ = sig(in.Proc.PID, true)
+			if err := sig(in.Proc.PID, true); err != nil {
+				return "", fmt.Errorf("couldn't stop %s (pid %d): %v", man.Display, in.Proc.PID, err)
+			}
+			for i := 0; i < 20 && alive(*in.Proc); i++ {
+				time.Sleep(250 * time.Millisecond)
+			}
+			if alive(*in.Proc) {
+				return "", fmt.Errorf("%s (pid %d) is still running after SIGKILL; AFK keeps its record", man.Display, in.Proc.PID)
+			}
 		}
 		_ = os.Remove(procFile(e, man))
 		return fmt.Sprintf("Stopped %s (pid %d).", man.Display, in.Proc.PID), nil

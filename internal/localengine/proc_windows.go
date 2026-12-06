@@ -59,7 +59,10 @@ func ownedSignal(p Proc, _ bool) (bool, error) {
 	}
 	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION|syscall.PROCESS_TERMINATE, false, uint32(p.PID))
 	if err != nil {
-		return true, nil // gone, or not ours to open
+		if err == syscall.Errno(87) { // ERROR_INVALID_PARAMETER: no such process, so gone
+			return true, nil
+		}
+		return true, err
 	}
 	defer syscall.CloseHandle(h)
 	if handleIdent(h) != p.Ident {
