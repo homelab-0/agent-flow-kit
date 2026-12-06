@@ -46,6 +46,10 @@ func TestPlanRefuses(t *testing.T) {
 		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"config":{"at":"/x","sha256":"00","text":"hi"}}`, "doesn't match its sha256"},
 		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"weights":{"repo":"o/m","revision":"abc","at":"../x"}}`, "odd place"},
 		{`{"backend":"nvidia","image":"` + digest + `"}`, "names no port"},
+		{`{"backend":"nvidia","image":"dir:/tmp/x@sha256:` + strings.Repeat("a", 64) + `","port":8000}`, "isn't pinned by digest"},
+		{`{"backend":"nvidia","image":"oci-archive:/tmp/x.tar@sha256:` + strings.Repeat("a", 64) + `","port":8000}`, "isn't pinned by digest"},
+		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"flags":["--gpus device=1"]}`, "passes the GPU itself"},
+		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"flags":["--cap-drop=ALL --privileged"]}`, "doesn't run"},
 	} {
 		if _, err := Plan("r", recipe(t, c.launch), "/hub"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.launch, err, c.want)
@@ -64,14 +68,14 @@ func TestPlanKeepsKnownFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.Name != "afk-nvidia-rtx-5090-32gb-m.vllm.64k" || s.Served != "m-afk" || !s.GPU || s.Shm != "16g" {
+	if !strings.HasPrefix(s.Name, "afk-nvidia-rtx-5090-32gb-m.vllm.64k-") || s.Served != "m-afk" || !s.GPU || s.Shm != "16g" {
 		t.Errorf("%+v", s)
 	}
-	want := []string{"--ipc=host", "--ulimit=memlock=-1", "--ulimit=stack=67108864", "--cap-add=IPC_LOCK", "--security-opt=no-new-privileges", "--cap-drop=ALL"}
+	want := []string{"--ulimit=memlock=-1", "--ulimit=stack=67108864", "--cap-add=IPC_LOCK", "--security-opt=no-new-privileges", "--cap-drop=ALL"}
 	if !slices.Equal(s.Flags, want) {
 		t.Errorf("flags %q", s.Flags)
 	}
-	if len(s.Dropped) != 2 || !strings.Contains(s.Dropped[0], "--network host") {
+	if len(s.Dropped) != 3 || !strings.Contains(s.Dropped[0], "--ipc host") || !strings.Contains(s.Dropped[1], "--network host") {
 		t.Errorf("dropped %q", s.Dropped)
 	}
 	if !slices.Equal(s.TokenEnv, []string{"HF_TOKEN"}) || s.Env["HF_TOKEN"] != "" || s.Env["HF_HUB_OFFLINE"] != "1" {
@@ -187,6 +191,38 @@ func TestRecordsAndReady(t *testing.T) {
 		t.Error(err)
 	}
 	if err := Ready(ctx, srv.Client(), "http://127.0.0.1:1", func() (bool, string) { return false, "exited" }, nil); err == nil || !strings.Contains(err.Error(), "exited") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestContainerNamesDontCollide(t *testing.T) {
+	if a, b := ContainerName("A/b"), ContainerName("a-b"); a == b {
+		t.Errorf("%s == %s", a, b)
+	}
+	if n := ContainerName(strings.Repeat("x", 200)); len(n) > 64 {
+		t.Errorf("%d: %s", len(n), n)
+	}
+	if !digestRE.MatchString("localhost:5000/vllm/vllm-openai:v1@sha256:" + strings.Repeat("a", 64)) {
+		t.Error("a registry with a port should pass")
+	}
+}
+
+func TestArgvRefusesLinksOutOfTheCache(t *testing.T) {
+	dir := t.TempDir()
+	snap := filepath.Join(dir, "models--o--m", "snapshots", "rev")
+	if err := os.MkdirAll(snap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "secret")
+	_ = os.WriteFile(outside, []byte("x"), 0o600)
+	if err := os.Symlink(outside, filepath.Join(snap, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"weights":{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"}}`), "/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Argv(Runtime{Name: "docker"}, 1, func(string, string) string { return snap }, "/f"); err == nil || !strings.Contains(err.Error(), "outside its cache folder") {
 		t.Errorf("%v", err)
 	}
 }

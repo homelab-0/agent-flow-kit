@@ -172,7 +172,7 @@ llama.cpp takes a model's context from a preset. AFK keeps its own preset file (
 `afk local run` starts a catalog recipe the way its publisher tested it: in its container image, with docker or podman.
 
 ```text
-afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run] [--no-wait] [--wait 30m] [--json] [-y]
+afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run] [--no-wait] [--wait 30m] [--hf-token] [--json] [-y]
 afk local stop <recipe>
 afk local ps [--json]
 ```
@@ -181,15 +181,17 @@ Pull the recipe's weights first (`afk local pull <recipe>`); `run` says so when 
 
 AFK runs a recipe only when every part of its launch is one it knows to be safe on a desktop:
 
-- The image is pinned by digest (`name@sha256:...`).
+- The image is pinned by digest (`name@sha256:...`), from a registry (never a podman transport such as `dir:` or `oci-archive:`, which would read a path on this machine).
 - It's for an NVIDIA GPU, on one machine. The GPU is passed with `--gpus all` (docker) or the CDI device `nvidia.com/gpu=all` (podman).
 - Its server's port is published on `127.0.0.1` only: the recipe's own port when it's free, else a free one (`--port` picks one). A recipe's `--network host` is left out for that reason, so the server isn't reachable from the network.
 - The weights are mounted read-only from AFK's Hugging Face cache: the whole hub folder for a recipe that reads a cache, or each file of the pinned snapshot for one that reads a plain folder.
-- Its flags come from a short list: `--ipc host`, `--shm-size`, `--ulimit` (memlock, stack, nofile), `--cap-add IPC_LOCK` or `SYS_NICE`, `--cap-drop`, `--security-opt no-new-privileges`, `--workdir`, `--entrypoint`, `--user root`, `--memory`, `--cpuset-cpus`, `--oom-score-adj`.
+- Its flags come from a short list: `--shm-size`, `--ulimit` (memlock, stack, nofile), `--cap-add IPC_LOCK` or `SYS_NICE`, `--cap-drop`, `--security-opt no-new-privileges`, `--workdir`, `--entrypoint`, `--user root`, `--memory`, `--cpuset-cpus`, `--oom-score-adj`.
 - A file the recipe puts in the container (a patch, say) is written only when it matches the sha256 the recipe gives.
-- `HF_TOKEN` in its environment is filled from yours, through the environment rather than the command line, so it doesn't show in a process list.
+- The host's IPC and `/dev/shm` stay the host's: a recipe's `--ipc host` is left out, and the container gets a `/dev/shm` of its own (the recipe's size, else 16 GiB).
+- A recipe that asks for a Hugging Face token (`HF_TOKEN`) gets yours only with `--hf-token`, since the image is a third party's code with network access. It's passed through the environment rather than the command line, so it doesn't show in a process list.
+- Each weight file mounted for a plain-folder recipe must be a link into its repo's blobs in AFK's cache; one that leads elsewhere stops the run.
 
-Anything else is refused with the reason: `--privileged`, a folder AFK doesn't know, another capability, several machines, an image built from source, preparation steps, or a host run (a recipe that runs on the machine itself). Routing finds the server where AFK published it, also on a port it doesn't look at by default, and `afk local stop` removes the container. The Local tab's Engines view lists the containers AFK started after the engines (`s` stops one), and so does the web UI's **Setup → Engines** (Stop needs the manage level; starting one runs in a terminal, since it pulls an image). `local.installs = off` turns `run` off.
+Anything else is refused with the reason: `--privileged`, a folder AFK doesn't know, another capability, several machines, an image built from source, preparation steps, or a host run (a recipe that runs on the machine itself). The container is named `afk-<recipe>-<hash>`. A container of the recipe that is still running stops a second `run`; a stopped one is removed after you say yes, and `--dry-run` changes nothing. With podman on an SELinux system, the mounted weights may need `container_file_t` labels, which AFK doesn't change. Routing finds the server where AFK published it, also on a port it doesn't look at by default, and `afk local stop` removes the container. The Local tab's Engines view lists the containers AFK started after the engines (`s` stops one), and so does the web UI's **Setup → Engines** (Stop needs the manage level; starting one runs in a terminal, since it pulls an image). `local.installs = off` turns `run` off.
 
 ## How they are scored
 

@@ -66,22 +66,25 @@ type Spec struct {
 var tokenRefRE = regexp.MustCompile(`^\$\{(HF_TOKEN|HUGGING_FACE_HUB_TOKEN)(:-.*)?\}$`)
 
 var (
-	digestRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$`)
+	// A registry (host[:port]/) or none, a path, an optional tag, and the
+	// digest; no transport prefix (podman's dir:, oci-archive: ...).
+	digestRE = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*(?::[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[a-f0-9]{64}$`)
 	envKeyRE = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 	absRE    = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
 	sizeRE   = regexp.MustCompile(`^[0-9]+[kmgKMG]?[bB]?$`)
 	nameRE   = regexp.MustCompile(`[^a-z0-9_.-]+`)
 )
 
-// ContainerName is the name AFK gives a recipe's container.
+// ContainerName is the name AFK gives a recipe's container: readable,
+// with a short hash of the exact key so two keys never share one.
 func ContainerName(recipe string) string {
 	n := nameRE.ReplaceAllString(strings.ToLower(recipe), "-")
 	n = strings.Trim(n, "-.")
-	if len(n) > 60 {
-		h := sha256.Sum256([]byte(recipe))
-		n = n[:50] + "-" + hex.EncodeToString(h[:])[:8]
+	if len(n) > 50 {
+		n = strings.Trim(n[len(n)-50:], "-.")
 	}
-	return "afk-" + n
+	h := sha256.Sum256([]byte(recipe))
+	return "afk-" + n + "-" + hex.EncodeToString(h[:])[:6]
 }
 
 // Plan reads recipe id's launch into a Spec, or says why AFK won't run
@@ -197,6 +200,12 @@ func entrypoint(raw json.RawMessage) ([]string, error) {
 // replaces; any other flag stops the run, since AFK can't tell what it
 // does to the machine.
 func (s *Spec) flags(in []string) error {
+	ipcHost := false
+	defer func() {
+		if ipcHost && s.Shm == "" {
+			s.Shm = "16g"
+		}
+	}()
 	for _, f := range in {
 		f = strings.TrimSpace(f)
 		sep := " "
@@ -207,12 +216,18 @@ func (s *Spec) flags(in []string) error {
 		val = strings.TrimSpace(val)
 		switch name {
 		case "--gpus":
+			if val != "all" {
+				return fmt.Errorf("it asks for %q; AFK passes the GPU itself", f)
+			}
 			s.GPU = true
 		case "--ipc":
 			if val != "host" {
 				return fmt.Errorf("it asks for %q, which AFK doesn't run", f)
 			}
-			s.Flags = append(s.Flags, "--ipc=host")
+			// The host's IPC and /dev/shm stay the host's; a large
+			// /dev/shm of the container's own does the same job.
+			s.Dropped = append(s.Dropped, f+" (the container gets its own /dev/shm instead)")
+			ipcHost = true
 		case "--network", "--net":
 			// AFK publishes the port on loopback instead, so the server
 			// isn't reachable from the network.
@@ -233,6 +248,9 @@ func (s *Spec) flags(in []string) error {
 			}
 			s.Flags = append(s.Flags, "--cap-add="+val)
 		case "--cap-drop":
+			if !regexp.MustCompile(`^[A-Z_]+$`).MatchString(val) {
+				return fmt.Errorf("it asks for %q, which AFK doesn't run", f)
+			}
 			s.Flags = append(s.Flags, "--cap-drop="+val)
 		case "--security-opt":
 			if val != "no-new-privileges" && val != "no-new-privileges:true" {

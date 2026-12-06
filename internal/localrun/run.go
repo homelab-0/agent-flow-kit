@@ -160,6 +160,9 @@ func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
 			continue
 		}
 		dir := snapshot(w.Repo, w.Revision)
+		// The snapshot's files link into the repo's blobs; anything that
+		// leads elsewhere isn't mounted.
+		repoDir, _ := filepath.EvalSymlinks(filepath.Dir(filepath.Dir(dir)))
 		var files []Mount
 		err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -172,6 +175,12 @@ func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
 			real, err := filepath.EvalSymlinks(p)
 			if err != nil {
 				return fmt.Errorf("%s in %s: %v", rel, w.Repo, err)
+			}
+			if repoDir == "" || !strings.HasPrefix(real, repoDir+string(filepath.Separator)) {
+				return fmt.Errorf("%s in %s leads outside its cache folder (%s)", rel, w.Repo, real)
+			}
+			if strings.ContainsAny(real+rel, ":,") {
+				return fmt.Errorf("%s in %s has a name a container mount can't carry", rel, w.Repo)
 			}
 			files = append(files, Mount{Host: real, At: path.Join(m.At, filepath.ToSlash(rel)), RO: true})
 			return nil
@@ -270,13 +279,23 @@ func Records(state string) []Record {
 }
 
 // Status is what the container program says about name: running,
-// exited, created... or "gone" when it has no such container.
+// exited, created... "gone" when it has no such container, and
+// "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
 	out, err := r.Out(ctx, rt.Path, "inspect", "--format", "{{.State.Status}}", name)
 	if err != nil {
-		return "gone"
+		if m := strings.ToLower(err.Error()); strings.Contains(m, "no such") || strings.Contains(m, "no container") {
+			return "gone"
+		}
+		return "unknown"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// Stale says a container in this state is over and may be removed
+// to start afresh.
+func Stale(status string) bool {
+	return status == "exited" || status == "created" || status == "dead" || status == "gone"
 }
 
 // Logs are the last n lines the container wrote.
