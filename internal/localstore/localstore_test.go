@@ -501,6 +501,34 @@ func TestPullRechecksBlobChangedAfterPlan(t *testing.T) {
 	}
 }
 
+// A blob swapped for another file with the same size and time is
+// hashed again too.
+func TestPullRechecksBlobReplacedWithSameTime(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	_ = os.MkdirAll(filepath.Dir(blob), 0o755)
+	_ = os.WriteFile(blob, []byte("weights"), 0o644)
+	st, _ := os.Stat(blob)
+	p, err := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if err != nil || p.Need() != 0 {
+		t.Fatalf("plan %+v %v", p, err)
+	}
+	other := blob + ".swap"
+	_ = os.WriteFile(other, []byte("WEIGHTS"), 0o644)
+	_ = os.Chtimes(other, st.ModTime(), st.ModTime())
+	if err := os.Rename(other, blob); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(blob); string(b) != "weights" {
+		t.Errorf("blob %q", b)
+	}
+}
+
 func TestInterruptedPullStillOwnsItsFiles(t *testing.T) {
 	files := map[string][]byte{"a.gguf": []byte("aaaa"), "b.gguf": []byte("bbbb")}
 	srv := fakeHF(t, files, map[string]bool{"b.gguf": true}) // b fails its hash

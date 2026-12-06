@@ -659,30 +659,43 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		// whether the router read them; err is a no (or no way to ask),
 		// which ends the check.
 		reload := func() (done bool, err error) {
-			ps, _ := localengine.Presets(e)
-			if ms, err := r.Models(lctx); err == nil {
+			q := ""
+			ps, perr := localengine.Presets(e)
+			ms, merr := r.Models(lctx)
+			if perr != nil || merr != nil {
+				// AFK can't tell which models would unload: ask anyway.
+				q = "For llama.cpp to read " + model + "'s preset, it reads all of AFK's presets again, which may unload other loaded models. Go on?"
+			} else {
 				var others []string
 				for _, o := range ms {
 					// Running models (llama.cpp counts sleeping ones too)
-					// whose section AFK changed since the router read it.
+					// whose section AFK changed or removed since the
+					// router read it.
 					running := o.Status == "loaded" || o.Status == "loading" || o.Status == "sleeping"
-					if o.ID == model || !running || !o.HasPreset || !localengine.PresetPending(e, o.ID) {
+					if o.ID == model || !running || !localengine.PresetPending(e, o.ID) {
 						continue
 					}
+					changed := true
 					for _, p := range ps {
-						if p.ID == o.ID && p.Ctx != o.PresetCtx {
-							others = append(others, o.ID)
+						if p.ID == o.ID && o.HasPreset && p.Ctx == o.PresetCtx {
+							changed = false
 						}
+					}
+					if changed {
+						others = append(others, o.ID)
 					}
 				}
 				if len(others) > 0 {
-					ok, err := ask("For llama.cpp to read "+model+"'s preset, it reads all of AFK's presets again, which unloads "+strings.Join(others, ", ")+" (their presets changed too). Go on?", "reading llama.cpp's presets again")
-					if err != nil {
-						return false, err
-					}
-					if !ok {
-						return false, errors.New("nothing checked: llama.cpp didn't read its presets again")
-					}
+					q = "For llama.cpp to read " + model + "'s preset, it reads all of AFK's presets again, which unloads " + strings.Join(others, ", ") + " (their presets changed too). Go on?"
+				}
+			}
+			if q != "" {
+				ok, err := ask(q, "reading llama.cpp's presets again")
+				if err != nil {
+					return false, err
+				}
+				if !ok {
+					return false, errors.New("nothing checked: llama.cpp didn't read its presets again")
 				}
 			}
 			return r.ReloadPresets(lctx) == nil, nil
