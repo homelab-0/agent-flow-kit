@@ -145,7 +145,7 @@ func printMachine(out io.Writer, m hw.Machine) error {
 }
 
 // diskFolders names the folders on a disk: "~/ (home folder), /var/lib/ollama
-// (Ollama's models (its service))".
+// (Ollama service's models)".
 func diskFolders(d hw.Disk) string {
 	var p []string
 	for i, path := range d.Paths {
@@ -167,7 +167,7 @@ func containersText(c hw.Containers) string {
 	}
 	s := strings.Join(p, ", ")
 	if c.GPU != "" {
-		s += " · GPU through the " + c.GPU
+		s += " · NVIDIA container support found: " + c.GPU
 	} else {
 		s += " · no way found to give containers an NVIDIA GPU"
 	}

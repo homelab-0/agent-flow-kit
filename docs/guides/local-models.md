@@ -48,7 +48,7 @@ GPUs
 CPU         AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads · avx2, avx512f, avx_vnni (/proc/cpuinfo)
 Memory      91.0 GiB · 76.2 GiB available (/proc/meminfo)
 Disk        2.2 TiB free of 2.4 TiB · /home/you (home folder), /var/lib/ollama (Ollama service's models) (statfs)
-Containers  docker, podman · GPU through the NVIDIA container toolkit (nvidia-ctk)
+Containers  docker, podman · NVIDIA container support found: NVIDIA container toolkit (nvidia-ctk)
 ```
 
 Every figure is read from the machine, and each names where: `nvidia-smi` for NVIDIA GPUs (with the CUDA version from its table), the kernel's GPU list (`/sys/class/drm`) for AMD and Intel cards, with their names from `lspci`, `sysctl` on a Mac, `/proc` and cgroup files for the CPU and memory, `statfs` for disks. A figure no source gave says unknown; nothing here is estimated. A GPU's free memory is `nvidia-smi`'s own free figure, which leaves out the driver's reserve. Inside a container with a memory limit, available memory is what is left under that limit. Folders on btrfs subvolumes of one pool share a row.

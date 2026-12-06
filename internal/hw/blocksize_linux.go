@@ -7,7 +7,7 @@ import "golang.org/x/sys/unix"
 // the block size (df uses it too).
 func blockSize(s *unix.Statfs_t) int64 {
 	if s.Frsize > 0 {
-		return s.Frsize
+		return int64(s.Frsize) //nolint:unconvert // int32 on 32-bit Linux
 	}
-	return s.Bsize
+	return int64(s.Bsize) //nolint:unconvert // int32 on 32-bit Linux
 }

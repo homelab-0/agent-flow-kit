@@ -66,7 +66,15 @@ func probeDisks(e Env) []Disk {
 	var out []Disk
 	byDev := map[uint64]int{}
 	seen := map[string]bool{}
+	// One budget for every folder: on a stale network home each would
+	// otherwise wait its own turn. After a read gives up, the rest are
+	// skipped.
+	deadline := time.Now().Add(statfsTimeout)
 	for _, d := range modelDirs(e) {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
 		real := d.path
 		if d.system {
 			real = e.path(d.path)
@@ -83,7 +91,10 @@ func probeDisks(e Env) []Disk {
 			}
 			return e.Statfs(p)
 		}
-		free, total, dev, err := statfsWithin(read, real, statfsTimeout)
+		free, total, dev, err := statfsWithin(read, real, left)
+		if errors.Is(err, errStatfsTimeout) {
+			break
+		}
 		if err != nil || total <= 0 {
 			continue
 		}
@@ -111,9 +122,11 @@ func probeDisks(e Env) []Disk {
 	return out
 }
 
-// statfsTimeout bounds one folder's disk read: a stale network mount
+// statfsTimeout bounds the disk reads together: a stale network mount
 // would otherwise hang the Local tab and the machine endpoint.
-const statfsTimeout = 2 * time.Second
+const statfsTimeout = 3 * time.Second
+
+var errStatfsTimeout = errors.New("disk read timed out")
 
 type statfsResult struct {
 	free, total int64
@@ -133,7 +146,7 @@ func statfsWithin(f func(string) (int64, int64, uint64, error), path string, d t
 	case r := <-ch:
 		return r.free, r.total, r.dev, r.err
 	case <-time.After(d):
-		return 0, 0, 0, errors.New("disk read timed out")
+		return 0, 0, 0, errStatfsTimeout
 	}
 }
 

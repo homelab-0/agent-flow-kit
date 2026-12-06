@@ -239,10 +239,11 @@ func TestCgroupLimits(t *testing.T) {
 	w("sys/fs/cgroup/user.slice/cpu.max", "200000 100000\n")
 	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.max", "8589934592\n")
 	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.current", "6442450944\n")
+	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.stat", "anon 4294967296\nfile 2147483648\ninactive_file 1073741824\n")
 	w("sys/fs/cgroup/memory.max", "max\n")
 	m := Probe(context.Background(), e)
-	if !m.Memory.AvailableKnown || m.Memory.Available != 2<<30 {
-		t.Errorf("available is what is left under the limit: %v", m.Memory.Available)
+	if !m.Memory.AvailableKnown || m.Memory.Available != 3<<30 {
+		t.Errorf("available is what is left under the limit, droppable cache counted free: %v", m.Memory.Available)
 	}
 	if m.CPU.Limit != 2 {
 		t.Errorf("the tightest quota wins: %v", m.CPU.Limit)

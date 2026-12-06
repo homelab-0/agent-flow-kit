@@ -177,6 +177,12 @@ func cgroupMem(e Env) (limit, room int64, roomKnown, found bool) {
 			limit, found = n, true
 		}
 		if c, ok := readInt(e, d+"/memory.current"); ok {
+			// Page cache the kernel can drop (a model file just read)
+			// counts in memory.current but is free for the taking, as
+			// in MemAvailable.
+			if st, ok := e.read(d + "/memory.stat"); ok {
+				c -= min(statValue(st, "inactive_file"), c)
+			}
 			r := max(n-c, 0)
 			if !roomKnown || r < room {
 				room, roomKnown = r, true
@@ -291,4 +297,17 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 		name = clean(s) + " GPU"
 	}
 	return []GPU{{Vendor: "apple", Name: name, Index: -1, Unified: true, Source: "sysctl"}}
+}
+
+// statValue is one "key value" line of a cgroup stat file (0 if absent).
+func statValue(s, key string) int64 {
+	for _, ln := range strings.Split(s, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(ln), " "); ok && k == key {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
 }

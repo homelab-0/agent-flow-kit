@@ -244,7 +244,7 @@ func TestPanelTabs(t *testing.T) {
 		TabMCP: {"4 servers · ~/.config/afk/mcp.toml · 360 tools · 1 edited · 1 to sync", "server         how               tools health       CL  CX  GK  PI", "openconnector  gateway homelab   312   ● up 2h ago",
 			"○ untested", "╭─ openconnector", "tested    ● up 2h ago · 312 tools", "CL claude  ✓ written by AFK, in sync", "t test"},
 		TabLocal: {"Local  this machine's GPUs", "GPUS  2", "▌ ● NVIDIA GeForce RTX 5090", "31.8 GiB · 28.9 GiB free", "counts for models", "○ AMD Granite Ridge [Radeon 610M]", "not counted",
-			"THIS MACHINE", "AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads", "91.0 GiB · 76.0 GiB available", "2.2 TiB free of 2.4 TiB  /home/dev", "docker · NVIDIA container toolkit installed",
+			"THIS MACHINE", "AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads", "91.0 GiB · 76.0 GiB available", "2.2 TiB free of 2.4 TiB  /home/dev", "docker · NVIDIA container support found",
 			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "none is estimated"},
 	} {
 		s := panelText(panelAt(t, tab))

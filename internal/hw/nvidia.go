@@ -26,7 +26,7 @@ func probeNVIDIA(ctx context.Context, e Env) ([]GPU, string) {
 	}
 	out, err := e.Run(ctx, "nvidia-smi", "--query-gpu="+nvidiaQuery, "--format=csv,noheader,nounits")
 	if err != nil {
-		return nil, "nvidia-smi is installed but didn't answer (" + firstLine(err.Error()) + "), so NVIDIA GPUs aren't listed"
+		return nil, "nvidia-smi is installed but didn't answer (" + firstLine(err.Error()) + "), so NVIDIA GPUs' memory is unknown"
 	}
 	gpus := parseNVIDIA(string(out))
 	if len(gpus) == 0 {

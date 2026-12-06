@@ -1386,8 +1386,8 @@ func gpuName(label string) func(context.Context) string {
 		if label != "" {
 			return label
 		}
-		// The label only needs a name: one quick nvidia-smi call, no
-		// CUDA lookup or lspci, within the old one-second budget.
+		// The label only needs a name: no CUDA lookup, within the old
+		// one-second budget.
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		e := hw.DefaultEnv()

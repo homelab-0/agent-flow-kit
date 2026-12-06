@@ -276,7 +276,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 - `containers`: `docker` and `podman` (their paths), `gpu` (the toolkit command or CDI spec that lets a container have an NVIDIA GPU).
 - `notes`: what couldn't be read, in words.
 
-A figure is only read when its flag says so (`vram_known`, `used_known`, `available_known`): a zero next to a false flag means unknown, and a figure without a flag is absent when not read.
+A figure with a flag (`vram_known`, `used_known`, `available_known`) is only read when the flag is true; then an absent figure is 0. A figure without a flag is absent when not read.
 
 ## Scan (`afk-harness-scan/1`)
 

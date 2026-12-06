@@ -39,7 +39,7 @@ func (t Theme) navLines(active Tab, w int, right string) []line {
 	// Between the two, the labels stay, the gap between places closes to
 	// one space and Benchmarks is shortened to Bench.
 	tight := full > w
-	short := full-len(tabNames)+1-(len(tabNames[TabBench])-len(navShort(TabBench))) > w
+	short := full-len(tabNames)-(len(tabNames[TabBench])-len(navShort(TabBench))) > w
 	l := line{sg(t.Plain, " ")}
 	rule := line{sg(t.Border, "─")}
 	for i, n := range tabNames {

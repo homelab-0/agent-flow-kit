@@ -80,7 +80,13 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 				continue // nvidia-smi listed it, with its memory
 			}
 			g.Vendor = "nvidia"
-			notes = append(notes, "an NVIDIA GPU is present but nvidia-smi didn't list it (is the NVIDIA driver installed?), so its memory is unknown")
+			if len(nv) > 0 {
+				// The driver works for the others: in a container given
+				// some of the host's GPUs, sysfs still shows them all.
+				notes = append(notes, "an NVIDIA GPU nvidia-smi doesn't list is present (not given to this container?), so its memory is unknown")
+			} else {
+				notes = append(notes, "an NVIDIA GPU is present but nvidia-smi didn't list it (is the NVIDIA driver installed?), so its memory is unknown")
+			}
 		default:
 			continue
 		}
@@ -119,7 +125,7 @@ var vendorWord = map[string]string{"amd": "AMD", "intel": "Intel", "nvidia": "NV
 // [Radeon Graphics]"), or the vendor and slot when lspci isn't there.
 func pciName(ctx context.Context, e Env, slot, vendor string) string {
 	fallback := vendorWord[vendor] + " GPU (" + slot + ")"
-	if e.Quick || e.LookPath == nil || e.Run == nil {
+	if e.LookPath == nil || e.Run == nil {
 		return fallback
 	}
 	if _, err := e.LookPath("lspci"); err != nil {

@@ -665,7 +665,7 @@ function ThisMachine() {
     if (v.disks.length === 0) rows.push(["Disk", "unknown", ""]);
     const c = v.containers;
     const rt = [c.docker && "docker", c.podman && "podman"].filter(Boolean).join(", ");
-    rows.push(["Containers", rt ? `${rt}${c.gpu ? ` · GPU through the ${c.gpu}` : " · no way found to give containers an NVIDIA GPU"}` : "no docker or podman found", ""]);
+    rows.push(["Containers", rt ? `${rt}${c.gpu ? ` · NVIDIA container support found: ${c.gpu}` : " · no way found to give containers an NVIDIA GPU"}` : "no docker or podman found", ""]);
   }
   return (
     <>

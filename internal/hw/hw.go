@@ -133,8 +133,8 @@ type Containers struct {
 // Env is what the probe reads the machine through; tests replace it.
 type Env struct {
 	GOOS, GOARCH string
-	// Quick skips the slower extras (the CUDA version, lspci names) for
-	// callers that only want a GPU's name and memory.
+	// Quick skips nvidia-smi's second call (the CUDA version) for callers
+	// that only want a GPU's name and memory.
 	Quick bool
 	// Root is prefixed to /proc, /sys and /etc paths ("" the real ones).
 	Root string
