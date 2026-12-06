@@ -120,7 +120,7 @@ func (p *Panel) localDetail(m *hw.Machine, it localItem, w int) []line {
 		if c.Cores > 0 {
 			out = append(out, t.field("cores", sg(t.Plain, fmt.Sprint(c.Cores))))
 		}
-		if c.Present > 0 {
+		if c.Present > 0 && c.Online > 0 {
 			out = append(out, t.field("online", sg(t.Plain, fmt.Sprintf("%d of %d CPUs", c.Online, c.Present))))
 		}
 		if c.Limit > 0 {

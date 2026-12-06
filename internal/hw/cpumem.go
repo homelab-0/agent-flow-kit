@@ -28,6 +28,16 @@ func probeCPU(ctx context.Context, e Env) CPU {
 }
 
 func linuxCPU(e Env, c *CPU) {
+	// The kernel's lists and the cgroup quota don't depend on cpuinfo.
+	if s, ok := e.read("/sys/devices/system/cpu/online"); ok {
+		c.Online = countList(s)
+	}
+	if s, ok := e.read("/sys/devices/system/cpu/present"); ok {
+		c.Present = countList(s)
+	}
+	if q, ok := cgroupCPU(e); ok {
+		c.Limit = q
+	}
 	info, ok := e.read("/proc/cpuinfo")
 	if !ok {
 		return
@@ -65,15 +75,6 @@ func linuxCPU(e Env, c *CPU) {
 		if have[f.flag] {
 			c.Features = append(c.Features, f.name)
 		}
-	}
-	if s, ok := e.read("/sys/devices/system/cpu/online"); ok {
-		c.Online = countList(s)
-	}
-	if s, ok := e.read("/sys/devices/system/cpu/present"); ok {
-		c.Present = countList(s)
-	}
-	if q, ok := cgroupCPU(e); ok {
-		c.Limit = q
 	}
 }
 
@@ -189,29 +190,31 @@ func probeMemory(ctx context.Context, e Env) Memory {
 	var m Memory
 	switch e.GOOS {
 	case "linux":
-		info, ok := e.read("/proc/meminfo")
-		if !ok {
-			return m
-		}
-		m.Source = "/proc/meminfo"
-		for _, ln := range strings.Split(info, "\n") {
-			k, v, ok := strings.Cut(ln, ":")
-			if !ok {
-				continue
-			}
-			n, ok := kib(v)
-			if !ok {
-				continue
-			}
-			switch strings.TrimSpace(k) {
-			case "MemTotal":
-				m.Total = n
-			case "MemAvailable":
-				m.Available, m.AvailableKnown = n, true
+		if info, ok := e.read("/proc/meminfo"); ok {
+			m.Source = "/proc/meminfo"
+			for _, ln := range strings.Split(info, "\n") {
+				k, v, ok := strings.Cut(ln, ":")
+				if !ok {
+					continue
+				}
+				n, ok := kib(v)
+				if !ok {
+					continue
+				}
+				switch strings.TrimSpace(k) {
+				case "MemTotal":
+					m.Total = n
+				case "MemAvailable":
+					m.Available, m.AvailableKnown = n, true
+				}
 			}
 		}
+		// A container's limit is read even when meminfo isn't.
 		if l, room, roomOK, ok := cgroupMem(e); ok && (m.Total == 0 || l < m.Total) {
 			m.Limit = l
+			if m.Source == "" {
+				m.Source = "cgroup memory.max"
+			}
 			// The machine's free memory is no use past the limit: what
 			// is left under it is what a model can have.
 			if roomOK && (!m.AvailableKnown || room < m.Available) {

@@ -234,7 +234,7 @@ func probeGPUs(ctx context.Context, e Env) ([]GPU, []string) {
 	}
 	switch e.GOOS {
 	case "linux":
-		pci, n := probeSysfsGPUs(ctx, e, len(nv) > 0)
+		pci, n := probeSysfsGPUs(ctx, e, nv)
 		out = append(out, pci...)
 		// When nvidia-smi itself failed its note already says why the
 		// NVIDIA cards have no memory figure.

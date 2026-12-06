@@ -669,7 +669,7 @@ function ThisMachine() {
   }
   return (
     <>
-      <Bar right={<span style={{ marginLeft: "auto" }}><button className="btn sm" type="button" onClick={() => m.reload()}>Read again</button></span>}>
+      <Bar right={<span style={{ marginLeft: "auto" }}><button className="btn sm" type="button" disabled={m.loading} onClick={() => m.reload()}>{m.loading ? "Reading…" : "Read again"}</button></span>}>
         <span style={{ fontWeight: 600, fontSize: 15 }}>Setup</span>
         <SetupTabs on="machine" />
       </Bar>
@@ -683,6 +683,7 @@ function ThisMachine() {
           </p>
         </div>
         {m.error && <div className="err">{m.error}</div>}
+        {!v && m.loading && <div className="faint">Reading this machine…</div>}
         {v && (
           <section className="box" style={{ overflow: "hidden" }}>
             <div style={{ overflowX: "auto" }}>

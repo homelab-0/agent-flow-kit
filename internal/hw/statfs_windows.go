@@ -19,14 +19,38 @@ func statfs(path string) (free, total int64, dev uint64, err error) {
 	if err = windows.GetDiskFreeSpaceEx(p, &avail, &tot, &all); err != nil {
 		return 0, 0, 0, err
 	}
-	// The volume stands for the filesystem: paths on the same drive
-	// share it.
-	vol := strings.ToUpper(filepath.VolumeName(path))
+	// The volume stands for the filesystem: paths on the same volume
+	// share it. A link or mounted folder can put a path on another
+	// volume than its drive letter says, so the volume is found from
+	// the folder the link leads to.
+	vol := volumeID(path)
 	var h uint64
 	for _, r := range vol {
 		h = h*31 + uint64(r)
 	}
 	return int64(avail), int64(tot), h, nil
+}
+
+// volumeID names the volume holding path: its GUID path when Windows
+// gives one, else the mount folder, else the drive letter.
+func volumeID(path string) string {
+	real := path
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		real = r
+	}
+	p, err := windows.UTF16PtrFromString(real)
+	if err != nil {
+		return strings.ToUpper(filepath.VolumeName(path))
+	}
+	root := make([]uint16, windows.MAX_PATH+1)
+	if err := windows.GetVolumePathName(p, &root[0], uint32(len(root))); err != nil {
+		return strings.ToUpper(filepath.VolumeName(real))
+	}
+	guid := make([]uint16, 64)
+	if err := windows.GetVolumeNameForVolumeMountPoint(&root[0], &guid[0], uint32(len(guid))); err == nil {
+		return windows.UTF16ToString(guid)
+	}
+	return strings.ToUpper(windows.UTF16ToString(root))
 }
 
 type memoryStatusEx struct {

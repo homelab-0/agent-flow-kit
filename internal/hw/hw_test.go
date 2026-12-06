@@ -342,3 +342,45 @@ func TestDiskSubvolumesAndHangs(t *testing.T) {
 		t.Error("a hung disk read gives up")
 	}
 }
+
+func TestSecondNVIDIACardNotListed(t *testing.T) {
+	e, _ := forgeLike(t)
+	// sysfs has a second NVIDIA card that nvidia-smi didn't list.
+	dir := filepath.Join(e.Root, "sys/class/drm/card9/device")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "vendor"), []byte("0x10de\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "uevent"), []byte("PCI_SLOT_NAME=0000:02:00.0\n"), 0o644)
+	m := Probe(context.Background(), e)
+	n := 0
+	for _, g := range m.GPUs {
+		if g.Vendor == "nvidia" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("the 5090 once, and the unlisted card with unknown memory: %+v", m.GPUs)
+	}
+	if pciKey("00000000:01:00.0") != pciKey("0000:01:00.0") {
+		t.Error("PCI domains of both widths match")
+	}
+}
+
+func TestCPUListsWithoutCpuinfo(t *testing.T) {
+	e, _ := forgeLike(t)
+	_ = os.Remove(filepath.Join(e.Root, "proc/cpuinfo"))
+	_ = os.Remove(filepath.Join(e.Root, "proc/meminfo"))
+	for p, v := range map[string]string{"sys/devices/system/cpu/online": "0-3\n", "sys/fs/cgroup/memory.max": "4294967296\n"} {
+		full := filepath.Join(e.Root, p)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.WriteFile(full, []byte(v), 0o644)
+	}
+	m := Probe(context.Background(), e)
+	if m.CPU.Online != 4 {
+		t.Errorf("online without cpuinfo: %+v", m.CPU)
+	}
+	if m.Memory.Limit != 4<<30 {
+		t.Errorf("memory limit without meminfo: %+v", m.Memory)
+	}
+}

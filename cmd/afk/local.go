@@ -69,7 +69,10 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 			}
 			return 0
 		}
-		printMachine(stdout, m)
+		if err := printMachine(stdout, m); err != nil {
+			fmt.Fprintln(stderr, "afk:", err)
+			return 1
+		}
 		return 0
 	}
 	fmt.Fprintf(stderr, "afk local: unknown command %q\n\n", argv[0])
@@ -77,7 +80,24 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 	return 2
 }
 
-func printMachine(w io.Writer, m hw.Machine) {
+// errWriter keeps the first write error, so a report that couldn't be
+// written fails the command.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	n, err := e.w.Write(p)
+	e.err = err
+	return n, err
+}
+
+func printMachine(out io.Writer, m hw.Machine) error {
+	w := &errWriter{w: out}
 	fmt.Fprintln(w, "GPUs")
 	if len(m.GPUs) == 0 {
 		fmt.Fprintln(w, "  none found")
@@ -121,6 +141,7 @@ func printMachine(w io.Writer, m hw.Machine) {
 	for _, n := range m.Notes {
 		fmt.Fprintln(w, "note:", n)
 	}
+	return w.err
 }
 
 // diskFolders names the folders on a disk: "~/ (home folder), /var/lib/ollama

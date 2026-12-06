@@ -2,6 +2,7 @@ package hw
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"regexp"
 	"sort"
@@ -21,7 +22,20 @@ const (
 // probeSysfsGPUs lists the GPUs the Linux kernel has (/sys/class/drm),
 // for AMD and Intel cards and for NVIDIA cards nvidia-smi didn't list.
 // amdgpu gives each card's memory; other drivers leave it unknown.
-func probeSysfsGPUs(ctx context.Context, e Env, haveNVIDIA bool) ([]GPU, []string) {
+//
+// nv is what nvidia-smi listed: a card it listed (matched by PCI
+// address) is skipped. When one of them has no address, every NVIDIA
+// card is taken as listed, since none can be told apart.
+func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
+	listed := map[string]bool{}
+	allListed := false
+	for _, g := range nv {
+		if a := pciKey(g.PCI); a != "" {
+			listed[a] = true
+		} else {
+			allListed = true
+		}
+	}
 	ents, err := os.ReadDir(e.path("/sys/class/drm"))
 	if err != nil {
 		return nil, nil
@@ -62,7 +76,7 @@ func probeSysfsGPUs(ctx context.Context, e Env, haveNVIDIA bool) ([]GPU, []strin
 		case pciIntel:
 			g.Vendor = "intel"
 		case pciNVIDIA:
-			if haveNVIDIA {
+			if allListed || listed[pciKey(slot)] {
 				continue // nvidia-smi listed it, with its memory
 			}
 			g.Vendor = "nvidia"
@@ -140,4 +154,19 @@ func quoted(s string) []string {
 		out = append(out, s[:j])
 		s = s[j+1:]
 	}
+}
+
+// pciKey is a PCI address in one form: nvidia-smi writes the domain
+// with eight digits (00000000:01:00.0), the kernel with four.
+func pciKey(a string) string {
+	a = strings.ToLower(strings.TrimSpace(a))
+	dom, rest, ok := strings.Cut(a, ":")
+	if !ok {
+		return ""
+	}
+	n, err := strconv.ParseUint(dom, 16, 32)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%04x:%s", n, rest)
 }
