@@ -175,18 +175,18 @@ func (s Store) save(es []Entry) error {
 
 // Plan is what a pull will download.
 type Plan struct {
-	Set WeightSet
+	Set WeightSet `json:"set"`
 	// Commit is the commit Set.Revision names.
-	Commit string
-	Files  []HFFile
+	Commit string   `json:"commit"`
+	Files  []HFFile `json:"files"`
 	// Have is the bytes already in place (whole files or parts).
-	Have  int64
-	Total int64
-	Dir   string
+	Have  int64  `json:"have_bytes"`
+	Total int64  `json:"total_bytes"`
+	Dir   string `json:"dir"`
 	// Unlinked is the bytes of hub-kept files with no snapshot file yet:
 	// where links can't be made, each is copied there, so it needs room
 	// even when its blob is already in the cache.
-	Unlinked int64
+	Unlinked int64 `json:"unlinked_bytes"`
 }
 
 // Need is the bytes still to download.
@@ -267,6 +267,11 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	// (for another AFK state using the same cache).
 	own, err := lockFresh(filepath.Join(filepath.Dir(s.Index), "pull-locks", strings.ReplaceAll(p.Set.Repo, "/", "--")+".lock"), p.Set.Repo)
 	if err != nil {
+		// The other pull records each file as it lands: one into another
+		// cache shows by now, and that is the better reason to give.
+		if cerr := s.CheckCache(p); cerr != nil {
+			return Entry{}, cerr
+		}
 		return Entry{}, err
 	}
 	defer own.release()
@@ -329,7 +334,7 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blobs, wrote []string) (Entry, error) {
 	var out Entry
 	err := s.update(func(es []Entry) ([]Entry, error) {
-		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: files, FetchedAt: now.UTC(), Dir: p.Dir, Blobs: blobs, Wrote: wrote}
+		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: files, FetchedAt: now.UTC(), Dir: realDir(p.Dir), Blobs: blobs, Wrote: wrote}
 		if p.Set.Revision != p.Commit {
 			e.Ref = p.Set.Revision
 		}
@@ -385,6 +390,22 @@ func sameCache(es []Entry, p Plan) error {
 		}
 	}
 	return nil
+}
+
+// realDir is dir with its links resolved, so a cache reached through a
+// link is recorded where it really is and stays removable once the
+// link is gone.
+func realDir(dir string) string {
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		return r
+	}
+	return dir
+}
+
+// Owns is whether e was pulled into this cache, so rm can delete it
+// from here.
+func (s Store) Owns(e Entry) bool {
+	return e.Dir == "" || sameDir(e.Dir, s.SnapshotDir(e.Repo, e.Revision))
 }
 
 // sameDir is whether a and b are one folder: the same path, or two
@@ -615,7 +636,7 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 			}
 			snap := s.SnapshotDir(x.Repo, x.Revision)
-			if x.Dir != "" && !sameDir(x.Dir, snap) {
+			if !s.Owns(x) {
 				return nil, fmt.Errorf("AFK pulled %s into %s, not this cache (%s); set the cache back to remove it", repo, x.Dir, s.Dir)
 			}
 			var errs []string
@@ -652,6 +673,18 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 				if err := os.Remove(filepath.Join(s.repoDir(x.Repo), "blobs", b)); err != nil && !errors.Is(err, os.ErrNotExist) {
 					errs = append(errs, err.Error())
+				}
+			}
+			// A pull that stopped halfway leaves <sha256>.part, which only
+			// AFK's downloads write; no pull runs here while rm holds the
+			// repo's lock, so none of them is in use.
+			if parts, err := filepath.Glob(filepath.Join(s.repoDir(x.Repo), "blobs", "*.part")); err == nil {
+				for _, part := range parts {
+					if validSHA256(strings.TrimSuffix(filepath.Base(part), ".part")) {
+						if err := os.Remove(part); err != nil && !errors.Is(err, os.ErrNotExist) {
+							errs = append(errs, err.Error())
+						}
+					}
 				}
 			}
 			if x.Ref != "" && safeRel(x.Ref) {

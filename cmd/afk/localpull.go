@@ -8,10 +8,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -884,9 +886,22 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 			return 1
 		}
 	}
+	// From here Ctrl+C cancels the download rather than killing AFK, so
+	// the pull lets go of its locks on the way out instead of leaving
+	// them for minutes; a second Ctrl+C stops at once.
+	ctx, stopSignals := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	go func() {
+		<-ctx.Done()
+		stopSignals()
+	}()
 	var entries []localstore.Entry
 	for _, p := range plans {
 		en, err := s.Pull(ctx, pullHTTP, p, hfToken(), key, time.Now(), progressPrinter(stderr, f.json))
+		if err != nil && ctx.Err() != nil {
+			fmt.Fprintf(stderr, "\nStopped. What was downloaded stays: run the pull again to go on, or afk local rm %s to delete it.\n", key)
+			return 130
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -915,6 +930,11 @@ func removeRecipe(e localengine.Env, key string, f pflags, stdout, stderr io.Wri
 	}
 	if len(mine) == 0 {
 		return fail(fmt.Errorf("AFK pulled no weights for %s here, so it deletes nothing", key))
+	}
+	for _, x := range mine {
+		if !s.Owns(x) {
+			return fail(fmt.Errorf("AFK pulled %s@%s into %s, not this cache (%s); set the cache back to remove it", x.Repo, shortRev(x.Revision), x.Dir, s.Dir))
+		}
 	}
 	if f.dry {
 		if f.json {

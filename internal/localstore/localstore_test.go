@@ -487,8 +487,14 @@ func TestInterruptedPullStillOwnsItsFiles(t *testing.T) {
 	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err == nil {
 		t.Fatal("a bad hash passed")
 	}
+	// What the stopped download left half-done goes too.
+	part := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("bbbb"))+".part")
+	_ = os.WriteFile(part, []byte("bb"), 0o644)
 	if _, _, gone, err := s.Remove("org/model", C, "r"); err != nil || !gone {
 		t.Fatalf("rm after a stopped pull: gone %v %v", gone, err)
+	}
+	if _, err := os.Stat(part); !os.IsNotExist(err) {
+		t.Error("a half-done download outlived rm")
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("aaaa")))); !os.IsNotExist(err) {
 		t.Error("a blob the stopped pull downloaded outlived rm")
@@ -673,5 +679,63 @@ func TestConcurrentPullsIntoTwoCaches(t *testing.T) {
 	}
 	if es, _ := stores[won].List(); len(es) != 1 || !sameDir(es[0].Dir, stores[won].SnapshotDir("org/model", C)) {
 		t.Errorf("record %+v", es)
+	}
+}
+
+func TestPulledThroughALinkStaysRemovable(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	real := Store{Dir: filepath.Join(root, "real"), Index: idx}
+	_ = os.MkdirAll(real.Dir, 0o755)
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real.Dir, link); err != nil {
+		t.Skip(err)
+	}
+	via := Store{Dir: link, Index: idx}
+	p, _ := via.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if _, err := via.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	es, _ := real.List()
+	if len(es) != 1 || !real.Owns(es[0]) {
+		t.Fatalf("the real cache doesn't own what was pulled through the link: %+v", es)
+	}
+	if _, _, gone, err := real.Remove("org/model", C, "r"); err != nil || !gone {
+		t.Fatalf("rm from the real cache: %v %v", gone, err)
+	}
+}
+
+func TestBusyPullIntoAnotherCacheSaysWhy(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	old := pullWait
+	pullWait = 100 * time.Millisecond
+	defer func() { pullWait = old }()
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	a := Store{Dir: filepath.Join(root, "a"), Index: idx}
+	b := Store{Dir: filepath.Join(root, "b"), Index: idx}
+	ws := WeightSet{Repo: "org/model", Revision: C}
+	pa, _ := a.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	pb, _ := b.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	// A long pull into a holds the lock and has recorded its first file
+	// by the time b gives up waiting.
+	var held repoLock
+	afterFirstCheck = func() {
+		var err error
+		held, err = lockFresh(filepath.Join(root, "state", "pull-locks", "org--model.lock"), "org/model")
+		if err != nil {
+			t.Error(err)
+		}
+		if _, err := a.record(pa, "r", time.Now(), pa.Files, nil, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { afterFirstCheck = nil }()
+	_, err := b.Pull(context.Background(), http.DefaultClient, pb, "", "r", time.Now(), nil)
+	held.release()
+	if err == nil || !strings.Contains(err.Error(), "another cache than this one") {
+		t.Fatalf("got %v", err)
 	}
 }
