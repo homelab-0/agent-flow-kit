@@ -133,7 +133,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		// scope of its own keeps the server alive when that unit stops
 		// or restarts. systemd-run execs the server in place, so the pid
 		// is the server's.
-		if sr, err := e.Look("systemd-run"); err == nil {
+		// The user manager must answer, or systemd-run fails before the
+		// server starts; without it the server starts plainly.
+		if sr, err := e.Look("systemd-run"); err == nil && userManagerUp(ctx, e) {
 			run = append([]string{sr, "--user", "--scope", "--quiet", "--collect", "--unit=" + UserUnit(man) + "-run-" + strconv.FormatInt(e.Now().Unix(), 10)}, argv...)
 		}
 	}
@@ -227,9 +229,10 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	}
 	switch {
 	case in.Proc != nil:
+		proc := *in.Proc
 		sig := e.Signal
 		if sig == nil {
-			sig = signalProcess
+			sig = func(_ int, kill bool) error { return signalOwned(proc, kill) }
 		}
 		alive := e.Alive
 		if alive == nil {
@@ -339,9 +342,9 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			if in.Service == nil {
 				return ServicePlan{}, fmt.Errorf("%s has no user service to turn off", man.Display)
 			}
+			// ApplyService reloads systemd once the file is gone.
 			return ServicePlan{File: file, Remove: true, Commands: [][]string{
-				{"systemctl", "--user", "disable", "--now", unit},
-				{"systemctl", "--user", "daemon-reload"}}}, nil
+				{"systemctl", "--user", "disable", "--now", unit}}}, nil
 		}
 		var env strings.Builder
 		for _, kv := range bin.ServeEnvFor(man.Port) {
@@ -428,6 +431,16 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
 		}
 	}
 	return nil
+}
+
+// userManagerUp reports whether this user's systemd manager answers,
+// which systemd-run --user needs.
+func userManagerUp(ctx context.Context, e Env) bool {
+	if e.Run == nil {
+		return false
+	}
+	_, code, err := e.Run(ctx, "systemctl", "--user", "show-environment")
+	return err == nil && code == 0
 }
 
 func systemdQuote(argv []string) string {

@@ -399,3 +399,37 @@ func TestServiceRejectsControlCharacters(t *testing.T) {
 		t.Error("a path with a newline went into a unit")
 	}
 }
+
+// Under a systemd unit the server gets a scope of its own, but only when
+// the user manager answers; otherwise it starts plainly.
+func TestStartScopeNeedsUserManager(t *testing.T) {
+	for _, up := range []bool{true, false} {
+		e := fakeEnv(t)
+		_, port := llamaServer(t)
+		man, _ := Lookup("llama.cpp")
+		man.Port = port
+		e.GOOS = "linux"
+		e.Getenv = func(k string) string {
+			if k == "INVOCATION_ID" {
+				return "abc"
+			}
+			return ""
+		}
+		e.Look = func(n string) (string, error) { return "/usr/bin/" + n, nil }
+		e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+			if strings.Join(argv, " ") == "systemctl --user show-environment" && !up {
+				return []byte("Failed to connect to bus"), 1, nil
+			}
+			return nil, 0, nil
+		}
+		var started []string
+		e.Start = func(argv, env []string, log string) (int, error) { started = argv; return 4243, nil }
+		e.Alive = func(Proc) bool { return true }
+		if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"}); err != nil {
+			t.Fatal(err)
+		}
+		if scoped := len(started) > 0 && started[0] == "/usr/bin/systemd-run"; scoped != up {
+			t.Errorf("user manager up %v: started %v", up, started)
+		}
+	}
+}
