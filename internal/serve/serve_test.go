@@ -236,7 +236,7 @@ func TestRouterKeyAnswersReadOnlyInAThrowawayFolder(t *testing.T) {
 	if !strings.Contains(line, "Be brief.") || !strings.Contains(line, "say hi") {
 		t.Errorf("the prompt lost a message: %v", argv)
 	}
-	if !strings.Contains(line, "plan") && !strings.Contains(line, "read-only") {
+	if !strings.Contains(line, "dontAsk") && !strings.Contains(line, "read-only") {
 		t.Errorf("the run is not read-only: %v", argv)
 	}
 	if dir == r.home || !strings.Contains(filepath.Base(dir), "afk-serve-") {

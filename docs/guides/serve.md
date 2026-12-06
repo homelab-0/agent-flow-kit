@@ -148,7 +148,7 @@ Only some CLIs can be run with their tools off:
 
 | CLI | How AFK switches its tools off |
 |---|---|
-| Claude Code | `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""` |
+| Claude Code | `--permission-mode dontAsk`, `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""` |
 | Codex | `--ignore-user-config`, and every feature that runs or reads something disabled (`shell_tool`, `unified_exec`, `code_mode_host`, `view_image`, and others) |
 
 Codex's flags switch named tools off, so a newer Codex could bring a tool they don't name. Answer mode is therefore refused on any Codex version but the ones it was checked on (`modes.answer_only` in its manifest, now 0.172.0 and 0.174.0), until AFK is updated for the new one. Until then a key with no folder reaches Claude Code only. If you have checked a newer Codex yourself, an override in `~/.config/afk/harnesses/codex.toml` can set `modes.answer_only` to it (several versions go in one string, separated by spaces; an override replaces AFK's list, so include the versions AFK names too).
