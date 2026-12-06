@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -386,5 +387,72 @@ func TestFailedSetupKeepsLastCheck(t *testing.T) {
 	}
 	if cs := readChecks(f.e); len(cs) != 1 || cs[0].GPU != good.GPU || cs[0].Error != "" {
 		t.Errorf("the last good check went: %+v", cs)
+	}
+}
+
+// A router started by hand with --models-preset, before AFK last changed
+// the preset: it says source=preset but still runs the old context. The
+// load's own context is the proof, so the old measurement isn't saved.
+func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
+	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
+	var nctx atomic.Int64
+	nctx.Store(32768)
+	events := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + id + `","status":{"value":"unloaded"},"source":"preset","can_remove":true,"context_length":40960}]}`))
+		case "/models/sse":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case ev := <-events:
+					fmt.Fprintf(w, "data: %s\n\n", ev)
+					w.(http.Flusher).Flush()
+				case <-r.Context().Done():
+					return
+				}
+			}
+		case "/models/load":
+			_, _ = w.Write([]byte(`{"success":true}`))
+			events <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded","memory":{"n_ctx":%d,"devices":[{"kind":"device","name":"CUDA0","model":633495552,"context":4697620480,"compute":69875840,"total":33686683648,"free":24826413056}]}}}`, id, nctx.Load())
+		case "/models/unload":
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, srv.URL
+	f := setupPull(t, in)
+	// AFK changed the preset after the router started.
+	if _, err := localengine.SetPreset(f.e, id, 40960); err != nil {
+		t.Fatal(err)
+	}
+	_, errb, code := runLocal("load", id, "-y")
+	if code != 1 || !strings.Contains(errb, "hasn't read the preset") || !strings.Contains(errb, "32768") {
+		t.Fatalf("stale context: %d %q", code, errb)
+	}
+	for _, c := range readChecks(f.e) {
+		if c.Model == id && c.Error == "" {
+			t.Errorf("a stale measurement was saved: %+v", c)
+		}
+	}
+	if !localengine.PresetPending(f.e, id) {
+		t.Error("the mark went though the router never ran the preset")
+	}
+	// They restart it; a retry now loads at the preset's context.
+	nctx.Store(40960)
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
+		t.Fatalf("after restart: %d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 40960 {
+		t.Errorf("checks %+v", cs)
+	}
+	if localengine.PresetPending(f.e, id) {
+		t.Error("still marked unread after loading at the preset's context")
 	}
 }

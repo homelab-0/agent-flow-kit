@@ -617,10 +617,11 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		}
 		was := m.Status == "loaded" || m.Status == "loading"
 		// The file alone isn't proof: a router started before AFK last
-		// wrote it still runs the old context.
-		// The pending mark is only AFK's to go by for a server AFK
-		// restarts; one started by hand is trusted to have the file.
-		pending := canReload(e, in) == nil && localengine.PresetPending(e, model)
+		// wrote it still runs the old context. A server AFK restarts is
+		// restarted; one started by hand is loaded, and the context it
+		// loads at is the proof (below).
+		unread := localengine.PresetPending(e, model)
+		pending := canReload(e, in) == nil && unread
 		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" || pending {
 			if err := canReload(e, in); err != nil {
 				// Write the preset anyway, so the file the advice names
@@ -658,6 +659,22 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				c.Error = err.Error()
 			}
 			return c, err
+		}
+		if unread {
+			// The preset changed since this server last started (one AFK
+			// didn't start): only the context it actually loaded at says
+			// whether it read the new one.
+			if info.Ctx != ctxN {
+				if !keep && !was {
+					_ = r.Unload(lctx, model)
+				}
+				got := "an unknown context"
+				if info.Ctx > 0 {
+					got = fmt.Sprintf("%d context", info.Ctx)
+				}
+				return c, fmt.Errorf("llama.cpp loaded %s at %s, not the %d in AFK's preset: it hasn't read the preset since AFK changed it, so nothing was saved; restart it (with --models-preset %s) and check again", model, got, ctxN, localengine.PresetFile(e))
+			}
+			localengine.PresetApplied(e, model)
 		}
 		c.Ctx = info.Ctx
 		c.GPU, c.CPU, c.Host, c.Full, c.Devices = splitLlamaMemory(info.Devices)

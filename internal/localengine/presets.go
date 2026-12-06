@@ -139,6 +139,10 @@ func setPending(e Env, id string, on bool) error {
 	return statefile.WriteFile(pendingFile(e), b)
 }
 
+// PresetApplied marks id's preset as read: llama.cpp was seen running
+// it at the preset's context.
+func PresetApplied(e Env, id string) { _ = setPending(e, id, false) }
+
 // PresetsRead marks every preset as read: llama.cpp (re)started with the
 // file as it is now.
 func PresetsRead(e Env) {
