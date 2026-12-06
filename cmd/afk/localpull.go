@@ -622,10 +622,33 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		// it) and read the file again on request: that's the proof. A
 		// server AFK runs is otherwise restarted; for one started by
 		// hand the load's own context is the proof (after the load).
-		_, unread := localengine.PresetPendingFrom(e, model)
+		old, unread := localengine.PresetPendingFrom(e, model)
 		have, _ := localengine.Presets(e)
 		hand := canReload(e, in) != nil
 		held := m.HasPreset // the router shows what it holds
+		// heldErr says the router holds another context than ctxN even
+		// after reading its presets again, and how to check it anyway.
+		heldErr := func(n int) error {
+			got := "no ctx-size"
+			if n > 0 {
+				got = fmt.Sprintf("ctx-size %d", n)
+			}
+			fix := fmt.Sprintf("restart it with --models-preset %s and no -c of its own", localengine.PresetFile(e))
+			if n > 0 && (m.TrainCtx == 0 || n <= m.TrainCtx) {
+				fix += fmt.Sprintf(", or check it at the context it runs: afk local load %s --ctx %d", model, n)
+			}
+			return fmt.Errorf("llama.cpp holds %s for %s even after reading its presets again, not the %d AFK asks (its own -c wins over the preset, or it can't read the file), so nothing was checked; %s", got, model, ctxN, fix)
+		}
+		// restore loads the model again if the user had it loaded and a
+		// reload unloaded it, before giving up.
+		restore := func() {
+			if !was {
+				return
+			}
+			if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 && m2.Status != "loaded" && m2.Status != "loading" {
+				_, _ = r.Load(lctx, model)
+			}
+		}
 		if unread && held && m.Source == "preset" && presetHas(have, model, ctxN) {
 			if m.PresetCtx != ctxN && r.ReloadPresets(lctx) == nil {
 				// A reload unloads the model if its preset changed; was
@@ -638,15 +661,8 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				localengine.PresetApplied(e, model)
 				unread = false
 			} else if hand {
-				got := "no ctx-size"
-				if m.PresetCtx > 0 {
-					got = fmt.Sprintf("ctx-size %d", m.PresetCtx)
-				}
-				fix := fmt.Sprintf("restart it with --models-preset %s and no -c of its own", localengine.PresetFile(e))
-				if m.PresetCtx > 0 {
-					fix += fmt.Sprintf(", or check it at the context it runs: afk local load %s --ctx %d", model, m.PresetCtx)
-				}
-				return c, fmt.Errorf("llama.cpp holds %s for %s even after reading its presets again, not the %d AFK asks (its own -c wins over the preset, or it can't read the file), so nothing was checked; %s", got, model, ctxN, fix)
+				restore()
+				return c, heldErr(m.PresetCtx)
 			}
 		}
 		pending := canReload(e, in) == nil && unread
@@ -656,13 +672,25 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			// the model in it; a newer router reads it again on request.
 			_, _ = localengine.SetPreset(e, model, ctxN)
 			if r.ReloadPresets(lctx) == nil {
-				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 && m2.Source == "preset" && m2.HasPreset && m2.PresetCtx == ctxN {
-					m, reread = m2, true
-					localengine.PresetApplied(e, model)
-					unread = false
+				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 {
+					m = m2
 				}
 			}
-			if !reread {
+			held = m.HasPreset
+			switch {
+			case m.Source == "preset" && held && m.PresetCtx == ctxN:
+				localengine.PresetApplied(e, model)
+				unread, reread = false, true
+			case m.Source == "preset" && held:
+				restore()
+				return c, heldErr(m.PresetCtx)
+			case m.Source == "preset":
+				// An older build with the model in its preset: the load's
+				// context says whether it reads the new one (below).
+				old, unread = localengine.PresetPendingFrom(e, model)
+				reread = true
+			default:
+				restore()
 				return c, canReload(e, in)
 			}
 		}
@@ -707,7 +735,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			// no context in it, and the mark stays.
 			switch {
 			case info.Ctx <= 0:
-			case info.Ctx <= ctxN && ctxN-info.Ctx < 256:
+			case info.Ctx <= ctxN && ctxN-info.Ctx < 256 && (info.Ctx != old || old == ctxN):
 				localengine.PresetApplied(e, model)
 			default:
 				if !keep && !was {

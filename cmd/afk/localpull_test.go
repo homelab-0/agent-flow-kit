@@ -395,9 +395,9 @@ func TestFailedSetupKeepsLastCheck(t *testing.T) {
 // ctx-size the router shows it holds, and reloadTo what it holds after
 // GET /models?reload=1 (0: unchanged).
 type fakeRouter struct {
-	nctx, preset, reloadTo, loads, unloads, reloads atomic.Int64
-	mu                                              sync.Mutex
-	stream                                          chan string
+	nctx, preset, reloadTo, loads, unloads, reloads, loaded atomic.Int64
+	mu                                                      sync.Mutex
+	stream                                                  chan string
 }
 
 func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
@@ -407,13 +407,19 @@ func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
 		case "/models":
 			if r.URL.Query().Get("reload") != "" {
 				f.reloads.Add(1)
+				// The section in the file changed: the model is unloaded.
+				f.loaded.Store(0)
 				if n := f.reloadTo.Load(); n > 0 {
 					f.preset.Store(n)
 				}
 			}
-			status := `{"value":"unloaded"}`
+			value := "unloaded"
+			if f.loaded.Load() == 1 {
+				value = "loaded"
+			}
+			status := fmt.Sprintf(`{"value":%q}`, value)
 			if n := f.preset.Load(); n > 0 {
-				status = fmt.Sprintf(`{"value":"unloaded","args":[],"preset":"[%s]\nhf-repo = %s\nctx-size = %d\n\n"}`, id, id, n)
+				status = fmt.Sprintf(`{"value":%q,"args":[],"preset":"[%s]\nhf-repo = %s\nctx-size = %d\n\n"}`, value, id, id, n)
 			}
 			fmt.Fprintf(w, `{"data":[{"id":%q,"status":%s,"source":"preset","can_remove":false,"context_length":131072}]}`, id, status)
 		case "/models/sse":
@@ -435,6 +441,7 @@ func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
 			}
 		case "/models/load":
 			f.loads.Add(1)
+			f.loaded.Store(1)
 			_, _ = w.Write([]byte(`{"success":true}`))
 			mem := ""
 			if n := f.nctx.Load(); n > 0 {
@@ -446,6 +453,7 @@ func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
 			ch <- fmt.Sprintf(`{"model":%q,"event":"status_change","data":{"status":"loaded"%s}}`, id, mem)
 		case "/models/unload":
 			f.unloads.Add(1)
+			f.loaded.Store(0)
 			_, _ = w.Write([]byte(`{"success":true}`))
 		default:
 			http.NotFound(w, r)
@@ -497,18 +505,14 @@ func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 65536 || localengine.PresetPending(f.e, id) {
 		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
 	}
-	// Its own -c pins 32768: checking at that context gets through (the
-	// first run writes the preset, which the router can't be asked to
-	// read; the next one finds it loads at the preset's context).
+	// Its own -c pins 32768: checking at that context gets through in
+	// one run (the model is in its preset, so the load decides).
 	fr.nctx.Store(32768)
-	if _, errb, code := runLocal("load", id, "--ctx", "32768", "-y"); code != 1 || !strings.Contains(errb, "wasn't started by AFK") {
-		t.Fatalf("new preset on a hand-started router: %d %q", code, errb)
-	}
 	if _, errb, code := runLocal("load", id, "--ctx", "32768", "-y"); code != 0 {
 		t.Fatalf("at its own context: %d %q", code, errb)
 	}
-	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 32768 {
-		t.Errorf("checks %+v", cs)
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 32768 || localengine.PresetPending(f.e, id) {
+		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
 	}
 }
 
@@ -561,5 +565,34 @@ func TestLocalLoadUnreadPresetRouterShowsPreset(t *testing.T) {
 	_, _ = localengine.SetPreset(f.e, id, 65536) // unread again, file unchanged
 	if _, errb, code := runLocal("load", id, "-y"); code != 0 || fr.reloads.Load() != before {
 		t.Errorf("held already: %d %q reloads %d->%d", code, errb, before, fr.reloads.Load())
+	}
+}
+
+// A reload that doesn't prove the new preset still leaves a model the
+// user had loaded loaded, and the advice never names a context past the
+// model's training.
+func TestLocalLoadHeldPresetRestoresAndAdvises(t *testing.T) {
+	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
+	fr, url := newFakeRouter(t, id)
+	fr.preset.Store(8192) // its own -c 8192
+	fr.loaded.Store(1)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, url
+	f := setupPull(t, in)
+	_, errb, code := runLocal("load", id, "-y")
+	if code != 1 || !strings.Contains(errb, "holds ctx-size 8192") || !strings.Contains(errb, "--ctx 8192") {
+		t.Fatalf("%d %q", code, errb)
+	}
+	if fr.loaded.Load() != 1 {
+		t.Error("the user's loaded model was left unloaded")
+	}
+	if len(readChecks(f.e)) != 0 {
+		t.Errorf("checks %+v", readChecks(f.e))
+	}
+	// -c past the model's training (131072): --ctx can't reach it.
+	fr.preset.Store(262144)
+	_, errb, _ = runLocal("load", id, "-y")
+	if !strings.Contains(errb, "holds ctx-size 262144") || strings.Contains(errb, "--ctx 262144") {
+		t.Errorf("advice past training: %q", errb)
 	}
 }
