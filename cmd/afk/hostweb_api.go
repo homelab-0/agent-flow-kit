@@ -357,6 +357,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 				return nil, host.Errorf(http.StatusConflict, "%v", err)
 			}
 			_ = localrun.Forget(e.State, rec.Name)
+			_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", rec.Name))
 			return map[string]string{"said": "Stopped and removed " + rec.Name + "."}, nil
 		}
 		return nil, host.Errorf(http.StatusNotFound, "AFK started no container %q", r.PathValue("name"))

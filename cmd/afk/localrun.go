@@ -25,7 +25,7 @@ import (
 const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a container
 
   afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run]
-                [--no-wait] [--wait 30m] [--json] [-y]
+                [--no-wait] [--wait 30m] [--hf-token] [--json] [-y]
                             start the recipe's container: its image pinned by
                             digest, the weights AFK pulled mounted read-only,
                             its server on 127.0.0.1 only, the GPU passed in.
@@ -40,7 +40,9 @@ short list (--ipc host, --ulimit, --shm-size, --cap-add IPC_LOCK, ...).
 --network host is replaced by publishing the port on 127.0.0.1, so the
 server isn't reachable from the network. Anything else (--privileged,
 other folders, several machines, an image built from source) is refused
-with the reason. Before it starts, AFK lists what already holds GPU memory.
+with the reason. --ipc host is replaced by a /dev/shm of the container's
+own. A recipe that asks for your Hugging Face token gets it only with
+--hf-token. Before it starts, AFK lists what already holds GPU memory.
 `
 
 type runFlags struct {
@@ -49,6 +51,7 @@ type runFlags struct {
 	port                       int
 	wait                       time.Duration
 	dry, noWait, json, yes, hp bool
+	hfToken                    bool
 }
 
 func parseRunFlags(argv []string) (runFlags, error) {
@@ -73,6 +76,8 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			f.dry = true
 		case "--no-wait":
 			f.noWait = true
+		case "--hf-token":
+			f.hfToken = true
 		case "--json":
 			f.json = true
 		case "-y", "--yes":
@@ -179,24 +184,32 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if err := weightsPulled(store, spec); err != nil {
 		return fail(err)
 	}
+	// The token goes into a third party's image only when asked for.
+	tokenAsk := spec.TokenEnv
+	if !f.hfToken {
+		spec.TokenEnv = nil
+	}
 	rt, err := localrun.FindRuntime(ctx, runRunner, f.runtime, runLookPath)
 	if err != nil {
 		return fail(err)
 	}
+	// A container of this recipe that is still there (a record, or one
+	// left by a run that was stopped midway) is either running, so this
+	// run is refused, or over, and removed once you say yes.
+	stale := false
 	for _, rec := range localrun.Records(e.State) {
-		if rec.Name != spec.Name {
-			continue
+		if rec.Name == spec.Name {
+			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Name); !localrun.Stale(st) {
+				return fail(fmt.Errorf("%s is already there (%s) at %s; afk local stop %s stops it", id, st, rec.URL(), id))
+			}
 		}
-		switch st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Name); st {
-		case "running":
-			return fail(fmt.Errorf("%s is already running at %s; afk local stop %s stops it", id, rec.URL(), id))
-		case "gone":
-			_ = localrun.Forget(e.State, rec.Name)
-		default:
-			// Stopped: its name is taken until it's removed.
-			_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Name)
-			_ = localrun.Forget(e.State, rec.Name)
-		}
+	}
+	switch st := localrun.Status(ctx, runRunner, rt, spec.Name); {
+	case st == "gone":
+	case localrun.Stale(st):
+		stale = true
+	default:
+		return fail(fmt.Errorf("a container %s is already there (%s); afk local stop %s removes it", spec.Name, st, id))
 	}
 	port, err := localrun.FreePort(firstPos(f.port, spec.Port))
 	if err != nil {
@@ -216,10 +229,10 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			printHJSON(stdout, stderr, map[string]any{"verb": "run", "done": false, "dry_run": true, "spec": spec, "runtime": rt, "port": port, "command": append([]string{rt.Path}, argv2...), "gpu_users": users})
 			return 0
 		}
-		printRunPlan(stdout, id, spec, rt, port, argv2, users)
+		printRunPlan(stdout, id, spec, tokenAsk, rt, port, argv2, users, f.hfToken)
 		return 0
 	}
-	printRunPlan(stderr, id, spec, rt, port, argv2, users)
+	printRunPlan(stderr, id, spec, tokenAsk, rt, port, argv2, users, f.hfToken)
 	if !f.yes {
 		if !o.isTTY {
 			return fail(usageError{errors.New("starting a container needs a yes: run it in a terminal, or add -y")})
@@ -227,6 +240,18 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if !o.confirm("Start it?") {
 			fmt.Fprintln(stderr, "Nothing started.")
 			return 1
+		}
+	}
+	if stale {
+		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+	}
+	_ = localrun.Forget(e.State, spec.Name)
+	if len(spec.TokenEnv) > 0 {
+		// Both names reach the container from AFK's environment.
+		if t := hfToken(); t != "" {
+			for _, k := range spec.TokenEnv {
+				_ = os.Setenv(k, t)
+			}
 		}
 	}
 	if err := spec.WriteFiles(filesDir); err != nil {
@@ -240,6 +265,9 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	out, err := runRunner.Out(sctx, rt.Path, argv2...)
 	if err != nil {
+		// Stopped midway, the container may be there without a record.
+		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
 	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
@@ -273,6 +301,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
 		_ = localrun.Forget(e.State, spec.Name)
+		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(fmt.Errorf("%s didn't come up: %v; the container was removed", id, err))
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
@@ -309,7 +338,7 @@ func weightsPulled(s localstore.Store, spec localrun.Spec) error {
 	return nil
 }
 
-func printRunPlan(w io.Writer, id string, s localrun.Spec, rt localrun.Runtime, port int, argv []string, users []localrun.GPUUser) {
+func printRunPlan(w io.Writer, id string, s localrun.Spec, tokenAsk []string, rt localrun.Runtime, port int, argv []string, users []localrun.GPUUser, hfTokenOK bool) {
 	fmt.Fprintf(w, "Recipe %s\n", id)
 	fmt.Fprintf(w, "  image    %s (%s)\n", s.Image, rt.Name)
 	fmt.Fprintf(w, "  server   http://127.0.0.1:%d (port %d in the container)\n", port, s.Port)
@@ -329,12 +358,15 @@ func printRunPlan(w io.Writer, id string, s localrun.Spec, rt localrun.Runtime, 
 	for _, d := range s.Dropped {
 		fmt.Fprintf(w, "  left out %s\n", d)
 	}
-	if len(s.TokenEnv) > 0 {
-		state := "AFK has none (HF_TOKEN isn't set), so gated weights won't load"
-		if hfToken() != "" {
-			state = "from HF_TOKEN, passed through the environment"
+	if len(tokenAsk) > 0 {
+		state := "left out: the image would get your Hugging Face token; --hf-token passes it"
+		switch {
+		case hfTokenOK && hfToken() == "":
+			state = "--hf-token, but HF_TOKEN isn't set, so none is passed"
+		case hfTokenOK:
+			state = "yours, passed through the environment (--hf-token)"
 		}
-		fmt.Fprintf(w, "  token    %s: %s\n", strings.Join(s.TokenEnv, ", "), state)
+		fmt.Fprintf(w, "  token    %s: %s\n", strings.Join(tokenAsk, ", "), state)
 	}
 	if len(users) == 0 {
 		fmt.Fprintln(w, "  GPU      nothing else holds GPU memory (as nvidia-smi says)")

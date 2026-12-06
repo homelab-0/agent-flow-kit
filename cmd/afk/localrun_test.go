@@ -145,12 +145,12 @@ func TestLocalRunRecipe(t *testing.T) {
 		t.Fatalf("run %d %q %q", code, out, errb)
 	}
 	run := strings.Join(c.called("run"), " ")
-	for _, w := range []string{"--gpus all", "--ipc=host", "--env HF_HUB_OFFLINE=1", "--label afk.recipe=model-vllm", "--entrypoint vllm"} {
+	for _, w := range []string{"--gpus all", "--shm-size 16g", "--env HF_HUB_OFFLINE=1", "--label afk.recipe=model-vllm", "--entrypoint vllm"} {
 		if !strings.Contains(run, w) {
 			t.Errorf("missing %q in %s", w, run)
 		}
 	}
-	if strings.Contains(run, "--network") {
+	if strings.Contains(run, "--network") || strings.Contains(run, "--ipc") {
 		t.Errorf("kept --network: %s", run)
 	}
 	if c.called("pull") == nil {
@@ -167,10 +167,10 @@ func TestLocalRunRecipe(t *testing.T) {
 	if !strings.Contains(out, "model-vllm  running") {
 		t.Errorf("ps %q", out)
 	}
-	if _, errb, code := runLocal("run", "model-vllm", "-y"); code != 1 || !strings.Contains(errb, "already running") {
+	if _, errb, code := runLocal("run", "model-vllm", "-y"); code != 1 || !strings.Contains(errb, "already there (running)") {
 		t.Errorf("twice: %d %q", code, errb)
 	}
-	if out, errb, code := runLocal("stop", "model-vllm"); code != 0 || !strings.Contains(out, "Stopped and removed afk-model-vllm") {
+	if out, errb, code := runLocal("stop", "model-vllm"); code != 0 || !strings.Contains(out, "Stopped and removed afk-model-vllm-") {
 		t.Errorf("stop %d %q %q", code, out, errb)
 	}
 	if len(localrun.Records(f.e.State)) != 0 {
@@ -190,5 +190,36 @@ func TestLocalRunRefusesUnsafeRecipe(t *testing.T) {
 	cat.Recipes["model-vllm"] = r
 	if _, errb, code := runLocal("run", "model-vllm", "-y"); code != 1 || !strings.Contains(errb, `AFK won't run model-vllm: it asks for "--privileged"`) {
 		t.Errorf("%d %q", code, errb)
+	}
+}
+
+// A dry run changes nothing, even with a stopped container of the
+// recipe around; the token reaches the image only with --hf-token.
+func TestLocalRunDryRunAndToken(t *testing.T) {
+	f, c := setupRun(t)
+	markPulled(t, f)
+	cat := pullCatalog(context.Background())
+	r := cat.Recipes["model-vllm"]
+	r.Launch.Env = map[string]string{"HF_TOKEN": "${HF_TOKEN:-}"}
+	cat.Recipes["model-vllm"] = r
+	name := localrun.ContainerName("model-vllm")
+	c.running[name] = true // there, as far as inspect says
+	_ = localrun.Save(f.e.State, localrun.Record{Recipe: "model-vllm", Name: name, Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, Port: 8000})
+	if _, errb, code := runLocal("run", "model-vllm", "--dry-run"); code != 1 || !strings.Contains(errb, "already there (running)") {
+		t.Fatalf("%d %q", code, errb)
+	}
+	if c.called("rm") != nil || len(localrun.Records(f.e.State)) != 1 {
+		t.Error("a dry run removed something")
+	}
+	_ = localrun.Forget(f.e.State, name)
+	delete(c.running, name)
+	t.Setenv("HF_TOKEN", "hf_secret")
+	out, _, code := runLocal("run", "model-vllm", "--dry-run")
+	if code != 0 || !strings.Contains(out, "left out: the image would get your Hugging Face token") || strings.Contains(out, "--env HF_TOKEN") {
+		t.Errorf("without --hf-token: %q", out)
+	}
+	out, _, _ = runLocal("run", "model-vllm", "--dry-run", "--hf-token")
+	if !strings.Contains(out, "--env HF_TOKEN") || strings.Contains(out, "hf_secret") {
+		t.Errorf("with --hf-token: %q", out)
 	}
 }
