@@ -51,7 +51,11 @@ func loadCatalog(ctx context.Context, fetch bool) (*localmodels.Catalog, localmo
 func updateCatalog(ctx context.Context) (*localmodels.Catalog, localmodels.Meta, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return localmodels.Fetch(ctx, catalogClient, catalogSources, catalogPath(), catalogNow())
+	c, meta, err := localmodels.Fetch(ctx, catalogClient, catalogSources, catalogPath(), catalogNow())
+	if err != nil {
+		return nil, meta, fmt.Errorf("couldn't download the model catalog from any source (a catalog kept before stays as it was):\n%w", err)
+	}
+	return c, meta, nil
 }
 
 // checkLocalModels reads the machine and checks the catalog against it.
@@ -312,10 +316,7 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 			if f.Agent {
 				agents = "yes"
 			}
-			st := statusText(f.Status)
-			if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
-				st += "?"
-			}
+			st := fitStatus(f)
 			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, f.BasisText)
 		}
 		tw.Flush()
@@ -337,6 +338,9 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 	for _, n := range r.Notes {
 		fmt.Fprintln(w, "note:", n)
 	}
+	if countFits(r) == 0 {
+		return w.err
+	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names")
 	fmt.Fprintf(w, "agents: tool calls checked and at least %s of context · afk local models MODEL shows every check\n", ctxLabel(r.TargetCtx))
@@ -350,7 +354,7 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 			fmt.Fprintf(w, "%s on %s\n", f.ModelName, g.GPU)
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintf(tw, "  recipe\t%s\n", f.Key)
-			fmt.Fprintf(tw, "  status\t%s\n", statusText(f.Status))
+			fmt.Fprintf(tw, "  status\t%s\n", fitStatus(f))
 			fmt.Fprintf(tw, "  basis\t%s\n", f.BasisText)
 			if f.GoodFor != "" {
 				fmt.Fprintf(tw, "  good for\t%s\n", f.GoodFor)
@@ -397,9 +401,14 @@ func checkMark(state string) string {
 	return "?"
 }
 
-func ctxLabel(n int) string {
-	if n >= 1024 && n%1024 == 0 {
-		return fmt.Sprintf("%dK", n/1024)
+func ctxLabel(n int) string { return localmodels.CtxLabel(n) }
+
+// fitStatus is a recipe's status as shown: "fits?" for one that passed
+// every check AFK could make, with one it couldn't.
+func fitStatus(f localmodels.Fit) string {
+	s := statusText(f.Status)
+	if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
+		s += "?"
 	}
-	return fmt.Sprint(n)
+	return s
 }

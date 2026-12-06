@@ -225,7 +225,8 @@ func setupFits(cat *Catalog, card string, n int, g hw.GPU, used []int64, m hw.Ma
 				gg.VRAMUsed = used[min(max(s.Cards, 1), len(used))-1]
 			}
 			f := checkRecipe(cat, k, rec, s, n, gg, m, estimate)
-			f.Pick = picks[k]
+			// A pick is the registry's for its own card, not for this one.
+			f.Pick = picks[k] && !estimate
 			out = append(out, f)
 		}
 	}
@@ -273,6 +274,7 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	// Only a registry run's checks count: a publisher's own list isn't
 	// one, and neither is a gate the run failed.
 	checked := func(gate string) bool { return !p.Reported && contains(gates, gate) && p.Failed != gate }
+	claims := strings.Fields(p.Claims)
 	f.Tools = checked("tools")
 	f.Basis, f.BasisText = basis(p, gates, cardName, estimate)
 
@@ -410,7 +412,9 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		default:
 			add("containers", "ok", what+": "+containerNames(m.Containers))
 		}
-	} else if os := hostOS(l); os == "" {
+	} else if os := hostOS(l); os == "" && fromSource(l.Install) {
+		add("host", "unknown", "runs as a program built from source on this machine; whether it builds here isn't checked")
+	} else if os == "" {
 		add("host", "unknown", "runs as a program on this machine; AFK can't tell which OS its build is for")
 	} else if os != m.OS {
 		add("host", "fail", fmt.Sprintf("runs a program built for %s; this machine runs %s", osName(os), osName(m.OS)))
@@ -421,7 +425,7 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	switch {
 	case f.Tools:
 		add("tools", "ok", "tool calls passed the registry's check")
-	case p.Reported && contains(gates, "tools"):
+	case p.Reported && (contains(gates, "tools") || contains(claims, "tools")):
 		add("tools", "warn", "its publisher reports tool calls work; the registry didn't check, so agent CLIs aren't sent to it")
 	default:
 		add("tools", "warn", "tool calls weren't checked, so agent CLIs aren't sent to it")
@@ -597,6 +601,12 @@ func hostOS(l Launch) string {
 	return ""
 }
 
+// fromSource is an install that clones a repository and builds or
+// installs from it.
+func fromSource(install string) bool {
+	return strings.Contains(install, "git clone") || strings.Contains(install, "github.com/") && strings.Contains(install, "/tree/")
+}
+
 func osName(goos string) string {
 	switch goos {
 	case "darwin":
@@ -635,9 +645,16 @@ func versionLess(v string, want float64) bool {
 
 func trimFloat(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 
-func ctxText(n int) string {
-	if n >= 1024 && n%1024 == 0 {
+func ctxText(n int) string { return CtxLabel(n) }
+
+// CtxLabel is a context window in tokens as people say it: "256K", or
+// "~195K" for one that isn't a whole number of K.
+func CtxLabel(n int) string {
+	switch {
+	case n >= 1024 && n%1024 == 0:
 		return strconv.Itoa(n/1024) + "K"
+	case n >= 1024:
+		return "~" + strconv.Itoa((n+512)/1024) + "K"
 	}
 	return strconv.Itoa(n)
 }

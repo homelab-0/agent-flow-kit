@@ -494,6 +494,7 @@ func TestMatchCardHardNames(t *testing.T) {
 func TestReportedAndFailedRunsAreNotChecks(t *testing.T) {
 	b := testBody()
 	rec := b["recipes"].(map[string]any)
+	rec["nvidia/rtx-5090-32gb/qwen.win.128k"].(map[string]any)["proof"] = []map[string]any{{"at": "2026-11-01", "on": "miaai-lab", "gates": "", "claims": "reasoning tools", "tps": 40, "reported": true}}
 	rec["nvidia/rtx-5090-32gb/tiny.sglang.32k"].(map[string]any)["proof"] = []map[string]any{{"at": "2026-11-01", "on": "owner", "gates": fullGates, "tps": 9.5, "failed": "speed"}}
 	c, err := Parse(rawCatalog(t, b))
 	if err != nil {
@@ -569,5 +570,13 @@ func TestControlCharactersAreDropped(t *testing.T) {
 	r := CheckMachine(c, Meta{}, forge(), Options{})
 	if f := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.vllm.64k"); strings.ContainsAny(f.ModelName, "\x1b\x07") {
 		t.Errorf("fit name %q", f.ModelName)
+	}
+}
+
+func TestCtxLabel(t *testing.T) {
+	for n, want := range map[int]string{262144: "256K", 199936: "~195K", 512: "512"} {
+		if got := CtxLabel(n); got != want {
+			t.Errorf("%d: %s", n, got)
+		}
 	}
 }

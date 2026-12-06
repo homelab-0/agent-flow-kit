@@ -104,12 +104,7 @@ func fitStatusText(s string) string {
 	return "doesn't fit"
 }
 
-func ctxShort(n int) string {
-	if n >= 1024 && n%1024 == 0 {
-		return fmt.Sprintf("%dK", n/1024)
-	}
-	return fmt.Sprint(n)
-}
+func ctxShort(n int) string { return localmodels.CtxLabel(n) }
 
 func (p *Panel) modelsLines(w int) ([]line, line) {
 	t := p.theme
@@ -124,7 +119,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			line{sg(t.Plain, " No model catalog on this machine yet.")},
 			nil,
 			line{sg(t.Plain, " Press "), sg(t.Key, "u"), sg(t.Plain, " to download the Local AI registry's catalog (about 1.5 MB).")})
-		for _, l := range wrap("Each recipe in it is a model, engine and settings that passed the registry's checks on one GPU card. AFK checks each one for this machine's GPU against what it read here.", max(w-4, 20)) {
+		for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, "  "+l)})
 		}
 		return out, line{sg(t.Key, "u"), sg(t.Dim, " download catalog  ")}
@@ -216,6 +211,9 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 	for _, n := range r.Notes {
 		out = append(out, nil)
 		out = append(out, t.wrapField("note", n, w-2)...)
+	}
+	if len(rows) == 0 {
+		return out, keys
 	}
 	out = append(out, nil)
 	for _, l := range wrap("★ the registry's pick · fits? fits, with a check AFK couldn't make here · speed from the run its basis names · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {

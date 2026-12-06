@@ -133,6 +133,9 @@ type Proof struct {
 	// Failed names a check the run failed (the registry keeps some
 	// such runs, marked).
 	Failed string `json:"failed,omitempty"`
+	// Claims are what a publisher says its launch does, for a reported
+	// run; the registry checked none of them.
+	Claims string `json:"claims,omitempty"`
 	Src    string `json:"src,omitempty"`
 }
 

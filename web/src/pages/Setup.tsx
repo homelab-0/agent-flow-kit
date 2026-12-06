@@ -739,7 +739,8 @@ const statusClass: Record<ModelFit["status"], string> = { fits: "good", busy: "w
 const checkClass: Record<string, string> = { ok: "good", warn: "faint", busy: "warn", setup: "warn", fail: "bad", unknown: "faint" };
 
 function ctxLabel(n: number): string {
-  return n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : String(n);
+  if (n >= 1024 && n % 1024 === 0) return `${n / 1024}K`;
+  return n >= 1024 ? `~${Math.round(n / 1024)}K` : String(n);
 }
 
 function LocalModels() {
@@ -780,7 +781,7 @@ function LocalModels() {
             {r ? `${fitting} recipe${fitting === 1 ? "" : "s"} for this machine's GPU fit now.` : "Local models"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-            Recipes from the Local AI registry's catalog (MIT, by Sybil Solutions): each is a model, engine and settings that passed the registry's checks on one GPU card. AFK checks each one for this machine's GPU against what it read here. A GPU the registry doesn't have gets recipes from the nearest card of its kind, marked as AFK's estimate.
+            Recipes from the Local AI registry's catalog (MIT, by Sybil Solutions): each is a model, engine and settings run on one GPU card, with the run behind it (the registry's own checks, an older run, or its publisher's report). AFK checks each one for this machine's GPU against what it read here. A GPU the registry doesn't have gets recipes from the nearest card of its kind, marked as AFK's estimate.
           </p>
           {r && (
             <p className="faint" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
@@ -832,7 +833,7 @@ function LocalModels() {
           </section>
         ))}
         {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
-        {r && (
+        {r && r.groups.some((g) => g.fits.length > 0) && (
           <div className="faint" style={{ fontSize: 12.5 }}>
             ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
           </div>

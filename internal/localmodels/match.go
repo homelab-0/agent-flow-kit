@@ -284,6 +284,10 @@ func nearCards(cat *Catalog, g hw.GPU, m hw.Machine) []string {
 		if a.VRAMGB != b.VRAMGB {
 			return a.VRAMGB > b.VRAMGB
 		}
+		// Of cards as large, the one with the most recipes.
+		if na, nb := len(a.Picks)+len(a.More), len(b.Picks)+len(b.More); na != nb {
+			return na > nb
+		}
 		return ids[i] < ids[j]
 	})
 	if len(ids) > 2 {
