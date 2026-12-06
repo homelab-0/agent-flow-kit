@@ -433,3 +433,32 @@ func TestStartScopeNeedsUserManager(t *testing.T) {
 		}
 	}
 }
+
+// A stop that can't end the server says so and keeps its record.
+func TestStopFailureKeepsRecord(t *testing.T) {
+	for _, killErr := range []bool{true, false} {
+		e := fakeEnv(t)
+		_, port := llamaServer(t)
+		man, _ := Lookup("llama.cpp")
+		man.Port = port
+		e.Start = func([]string, []string, string) (int, error) { return 4244, nil }
+		e.Alive = func(Proc) bool { return true }
+		e.Signal = func(_ int, kill bool) error {
+			if kill && killErr {
+				return errors.New("operation not permitted")
+			}
+			return nil
+		}
+		if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"}); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := readProc(e, man)
+		_, err := Stop(context.Background(), e, man, Info{Installed: true, Running: true, Proc: &p})
+		if err == nil {
+			t.Fatalf("kill error %v: stop said it stopped", killErr)
+		}
+		if _, ok := readProc(e, man); !ok {
+			t.Errorf("kill error %v: the record went with a failed stop: %v", killErr, err)
+		}
+	}
+}
