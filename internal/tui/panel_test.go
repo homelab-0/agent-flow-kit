@@ -1690,3 +1690,15 @@ func TestPanelLocalDetail(t *testing.T) {
 		t.Errorf("9 opens Local, got %v", q.tab)
 	}
 }
+
+// The read time stays in the keys line on a narrow terminal: shorter,
+// not dropped.
+func TestLocalReadTimeNarrow(t *testing.T) {
+	for _, w := range []int{80, 40, 39, 30} {
+		p := panelAt(t, TabLocal)
+		p.Update(tea.WindowSizeMsg{Width: w, Height: 24})
+		if s := panelText(p); !strings.Contains(s, "06:50:12") {
+			t.Errorf("w=%d: read time missing:\n%s", w, s)
+		}
+	}
+}
