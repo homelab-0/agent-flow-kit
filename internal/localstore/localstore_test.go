@@ -637,7 +637,11 @@ func TestConcurrentPullsIntoTwoCaches(t *testing.T) {
 		}
 		plans = append(plans, p)
 	}
-	// Both plans are made before either pull, so both pass the first check.
+	// Both pulls pass the first check before either goes on.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	afterFirstCheck = func() { arrived.Done(); arrived.Wait() }
+	defer func() { afterFirstCheck = nil }()
 	errs := make([]error, 2)
 	var wg sync.WaitGroup
 	for i := range stores {
@@ -659,6 +663,9 @@ func TestConcurrentPullsIntoTwoCaches(t *testing.T) {
 	}
 	if won < 0 {
 		t.Fatalf("neither pull went through: %v", errs)
+	}
+	if err := errs[1-won]; !strings.Contains(err.Error(), "another cache than this one") {
+		t.Fatalf("the losing pull failed for another reason: %v", err)
 	}
 	lost := stores[1-won]
 	if _, err := os.Stat(filepath.Join(lost.Dir, "models--org--model")); !os.IsNotExist(err) {

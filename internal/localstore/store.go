@@ -259,6 +259,9 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	if err := s.CheckCache(p); err != nil {
 		return Entry{}, err
 	}
+	if afterFirstCheck != nil {
+		afterFirstCheck()
+	}
 	// Pulls of one repo are taken in turn across every cache that shares
 	// this record (the lock is beside the record), then within the cache
 	// (for another AFK state using the same cache).
@@ -452,6 +455,10 @@ func lockFresh(path, repo string) (repoLock, error) {
 // indexStale is when another update may take an index lock that wasn't
 // touched; indexTouch is how often a held one is touched.
 var indexStale, indexTouch = 2 * time.Minute, 30 * time.Second
+
+// afterFirstCheck runs between a pull's first record check and its
+// lock; tests set it to line two pulls up there.
+var afterFirstCheck func()
 
 // pullWait is how long a pull waits for another pull of the same repo.
 var pullWait = 5 * time.Second
