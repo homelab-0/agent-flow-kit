@@ -873,14 +873,14 @@ func TestBlobOwnedEvenWhenLinkingFails(t *testing.T) {
 
 func TestRouterShowsHeldPreset(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"id":"o/a:Q4","status":{"value":"unloaded","args":[],"preset":"[o/a:Q4]\nhf-repo = o/a:Q4\nctx-size = 40960\nload-on-startup = false\n\n"},"source":"preset"},{"id":"o/b:Q4","status":{"value":"unloaded"},"source":"cache"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"o/a:Q4","status":{"value":"unloaded","args":[],"preset":"[o/a:Q4]\nhf-repo = o/a:Q4\nctx-size = 40960\nload-on-startup = false\n\n"},"source":"preset"},{"id":"o/b:Q4","status":{"value":"unloaded"},"source":"cache"},{"id":"o/c:Q4","status":{"value":"unloaded","preset":"[o/c:Q4]\nhf-repo = o/c:Q4\n"},"source":"preset"}]}`))
 	}))
 	t.Cleanup(srv.Close)
 	ms, err := LlamaRouter{Base: srv.URL}.Models(context.Background())
-	if err != nil || len(ms) != 2 {
+	if err != nil || len(ms) != 3 {
 		t.Fatal(ms, err)
 	}
-	if !ms[0].HasPreset || ms[0].PresetCtx != 40960 || ms[1].HasPreset {
+	if !ms[0].HasPreset || ms[0].PresetCtx != 40960 || ms[1].HasPreset || !ms[2].HasPreset || ms[2].PresetCtx != 0 {
 		t.Errorf("%+v", ms)
 	}
 }

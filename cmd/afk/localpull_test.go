@@ -457,56 +457,63 @@ func newFakeRouter(t *testing.T, id string) (*fakeRouter, string) {
 
 // A router started by hand with --models-preset, before AFK last changed
 // the preset, that doesn't show the preset it holds: it says
-// source=preset but may still run the old context. Only a load at a new
-// context proves it read the file.
+// source=preset but may still run the old context. Only a load at the
+// preset's context (rounded down) proves it read the file.
 func TestLocalLoadUnreadPresetChecksLiveContext(t *testing.T) {
 	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
 	fr, url := newFakeRouter(t, id)
 	in := llamaMissing()
 	in.Installed, in.Running, in.URL = true, true, url
 	f := setupPull(t, in)
-	// It started with the preset at 40960 and AFK measured 40704 (rounded);
-	// then AFK changed the preset to 64K.
 	if _, err := localengine.SetPreset(f.e, id, 40960); err != nil {
 		t.Fatal(err)
 	}
 	localengine.PresetsRead(f.e)
-	saveCheck(f.e, modelCheck{Engine: "llama.cpp", Model: id, Ctx: 40704, Asked: 40960, GPU: 5 << 30, At: time.Now()})
 	if _, err := localengine.SetPreset(f.e, id, 65536); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []int64{40704, 40960, 0} {
-		fr.nctx.Store(n)
-		before := fr.unloads.Load()
-		_, errb, code := runLocal("load", id, "-y")
-		if code != 1 || !strings.Contains(errb, "nothing shows it read the preset") {
-			t.Fatalf("load at %d: %d %q", n, code, errb)
-		}
-		if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 40704 {
-			t.Errorf("load at %d changed the checks: %+v", n, cs)
-		}
-		if !localengine.PresetPending(f.e, id) {
-			t.Errorf("load at %d cleared the mark", n)
-		}
-		if fr.unloads.Load() != before+1 {
-			t.Errorf("load at %d wasn't unloaded", n)
-		}
+	// Still at the old context (rounded): refused, nothing saved.
+	fr.nctx.Store(40704)
+	_, errb, code := runLocal("load", id, "-y")
+	if code != 1 || !strings.Contains(errb, "not the 65536 in AFK's preset") || !strings.Contains(errb, "--ctx 40704") {
+		t.Fatalf("stale context: %d %q", code, errb)
 	}
-	// Restarted: it loads at the new preset's context (rounded).
-	fr.nctx.Store(65280)
+	if len(readChecks(f.e)) != 0 || !localengine.PresetPending(f.e, id) || fr.unloads.Load() != 1 {
+		t.Errorf("checks %+v pending %v unloads %d", readChecks(f.e), localengine.PresetPending(f.e, id), fr.unloads.Load())
+	}
+	// A build that says no context: kept without one, the mark stays.
+	fr.nctx.Store(0)
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
+		t.Fatalf("no context said: %d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 0 || !localengine.PresetPending(f.e, id) {
+		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
+	}
+	// Restarted: it loads at the new preset's context.
+	fr.nctx.Store(65536)
 	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
 		t.Fatalf("after restart: %d %q", code, errb)
 	}
-	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 65280 {
-		t.Errorf("checks %+v", cs)
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 65536 || localengine.PresetPending(f.e, id) {
+		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
 	}
-	if localengine.PresetPending(f.e, id) {
-		t.Error("still marked unread after a load at a new context")
+	// Its own -c pins 32768: checking at that context gets through (the
+	// first run writes the preset, which the router can't be asked to
+	// read; the next one finds it loads at the preset's context).
+	fr.nctx.Store(32768)
+	if _, errb, code := runLocal("load", id, "--ctx", "32768", "-y"); code != 1 || !strings.Contains(errb, "wasn't started by AFK") {
+		t.Fatalf("new preset on a hand-started router: %d %q", code, errb)
+	}
+	if _, errb, code := runLocal("load", id, "--ctx", "32768", "-y"); code != 0 {
+		t.Fatalf("at its own context: %d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 32768 {
+		t.Errorf("checks %+v", cs)
 	}
 }
 
 // A newer router shows the preset it holds: that decides, and AFK asks
-// it to read the file again before refusing.
+// it to read the file again rather than refusing.
 func TestLocalLoadUnreadPresetRouterShowsPreset(t *testing.T) {
 	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
 	fr, url := newFakeRouter(t, id)
@@ -522,15 +529,24 @@ func TestLocalLoadUnreadPresetRouterShowsPreset(t *testing.T) {
 	if _, err := localengine.SetPreset(f.e, id, 65536); err != nil {
 		t.Fatal(err)
 	}
-	// A reload that doesn't take: refused before any load.
+	// It still holds 40960 after a reload (its own -c): refused before
+	// any load, with the way to check it at that context.
 	_, errb, code := runLocal("load", id, "-y")
-	if code != 1 || !strings.Contains(errb, "still holds ctx-size 40960") {
-		t.Fatalf("stale preset: %d %q", code, errb)
+	if code != 1 || !strings.Contains(errb, "holds ctx-size 40960") || !strings.Contains(errb, "--ctx 40960") {
+		t.Fatalf("held preset: %d %q", code, errb)
 	}
 	if fr.reloads.Load() != 1 || fr.loads.Load() != 0 || len(readChecks(f.e)) != 0 || !localengine.PresetPending(f.e, id) {
 		t.Errorf("reloads %d loads %d checks %+v pending %v", fr.reloads.Load(), fr.loads.Load(), readChecks(f.e), localengine.PresetPending(f.e, id))
 	}
-	// The router reads the file on request: checked at the new context.
+	// Checked at the context it holds: AFK writes that, the router
+	// reads it on request, and the check goes through in one run.
+	if _, errb, code := runLocal("load", id, "--ctx", "40960", "-y"); code != 0 {
+		t.Fatalf("at its context: %d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 40960 || localengine.PresetPending(f.e, id) {
+		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
+	}
+	// A router that does read the file: a new context in one run.
 	fr.reloadTo.Store(65536)
 	fr.nctx.Store(65536)
 	if _, errb, code := runLocal("load", id, "-y"); code != 0 {
@@ -538,5 +554,12 @@ func TestLocalLoadUnreadPresetRouterShowsPreset(t *testing.T) {
 	}
 	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 65536 || localengine.PresetPending(f.e, id) {
 		t.Errorf("checks %+v pending %v", cs, localengine.PresetPending(f.e, id))
+	}
+	// Already holding it: no reload asked for.
+	before := fr.reloads.Load()
+	_, _ = localengine.SetPreset(f.e, id, 40960)
+	_, _ = localengine.SetPreset(f.e, id, 65536) // unread again, file unchanged
+	if _, errb, code := runLocal("load", id, "-y"); code != 0 || fr.reloads.Load() != before {
+		t.Errorf("held already: %d %q reloads %d->%d", code, errb, before, fr.reloads.Load())
 	}
 }

@@ -618,37 +618,55 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		was := m.Status == "loaded" || m.Status == "loading"
 		// The file alone isn't proof: a router started before AFK last
 		// wrote it still runs the old context. Newer routers show the
-		// preset they hold, and read the file again on request; for
-		// those that's the proof. Otherwise a server AFK runs is
-		// restarted, and for one started by hand the load's own context
-		// is the proof (after the load).
-		old, unread := localengine.PresetPendingFrom(e, model)
+		// preset they hold (AFK's file with the router's own flags over
+		// it) and read the file again on request: that's the proof. A
+		// server AFK runs is otherwise restarted; for one started by
+		// hand the load's own context is the proof (after the load).
+		_, unread := localengine.PresetPendingFrom(e, model)
 		have, _ := localengine.Presets(e)
-		if unread && m.HasPreset && m.Source == "preset" && presetHas(have, model, ctxN) {
+		hand := canReload(e, in) != nil
+		held := m.HasPreset // the router shows what it holds
+		if unread && held && m.Source == "preset" && presetHas(have, model, ctxN) {
 			if m.PresetCtx != ctxN && r.ReloadPresets(lctx) == nil {
+				// A reload unloads the model if its preset changed; was
+				// keeps whether it was loaded, so it's loaded again after.
 				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 {
-					m, was = m2, m2.Status == "loaded" || m2.Status == "loading"
+					m = m2
 				}
 			}
 			if m.HasPreset && m.PresetCtx == ctxN {
 				localengine.PresetApplied(e, model)
 				unread = false
-			} else if canReload(e, in) != nil {
+			} else if hand {
 				got := "no ctx-size"
 				if m.PresetCtx > 0 {
 					got = fmt.Sprintf("ctx-size %d", m.PresetCtx)
 				}
-				return c, fmt.Errorf("llama.cpp still holds %s for %s, not the %d in AFK's preset, so nothing was checked; restart it (with --models-preset %s) and check again", got, model, ctxN, localengine.PresetFile(e))
+				fix := fmt.Sprintf("restart it with --models-preset %s and no -c of its own", localengine.PresetFile(e))
+				if m.PresetCtx > 0 {
+					fix += fmt.Sprintf(", or check it at the context it runs: afk local load %s --ctx %d", model, m.PresetCtx)
+				}
+				return c, fmt.Errorf("llama.cpp holds %s for %s even after reading its presets again, not the %d AFK asks (its own -c wins over the preset, or it can't read the file), so nothing was checked; %s", got, model, ctxN, fix)
 			}
 		}
 		pending := canReload(e, in) == nil && unread
-		if !presetHas(have, model, ctxN) || m.Source != "preset" || pending {
-			if err := canReload(e, in); err != nil {
-				// Write the preset anyway, so the file the advice names
-				// has the model in it.
-				_, _ = localengine.SetPreset(e, model, ctxN)
-				return c, err
+		reread := false
+		if hand && (!presetHas(have, model, ctxN) || m.Source != "preset") {
+			// Write the preset anyway, so the file the advice names has
+			// the model in it; a newer router reads it again on request.
+			_, _ = localengine.SetPreset(e, model, ctxN)
+			if r.ReloadPresets(lctx) == nil {
+				if m2, ok2, err2 := r.Find(lctx, model); err2 == nil && ok2 && m2.Source == "preset" && m2.HasPreset && m2.PresetCtx == ctxN {
+					m, reread = m2, true
+					localengine.PresetApplied(e, model)
+					unread = false
+				}
 			}
+			if !reread {
+				return c, canReload(e, in)
+			}
+		}
+		if !reread && (!presetHas(have, model, ctxN) || m.Source != "preset" || pending) {
 			if ok, err := restart(); err != nil {
 				return c, err
 			} else if !ok {
@@ -669,7 +687,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				return c, fmt.Errorf("llama.cpp didn't take AFK's preset for %s after a restart (its build may predate --models-preset); afk local engine update llama.cpp may help", model)
 			}
 			was = false // the restart unloaded it
-		} else if was {
+		} else if m.Status == "loaded" || m.Status == "loading" {
 			if err := r.UnloadWait(lctx, model); err != nil {
 				return c, err
 			}
@@ -681,29 +699,22 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			}
 			return c, err
 		}
-		if unread {
-			// A router started by hand that doesn't show its preset:
-			// the context it loaded at is the only word. The file's old
-			// context, or the one AFK measured last time, means it
-			// hasn't read the new preset; so does no context at all,
-			// since nothing then shows it did.
-			last := 0
-			for _, x := range readChecks(e) {
-				if x.Engine == "llama.cpp" && x.Model == model && x.Error == "" {
-					last = x.Ctx
-				}
-			}
-			if info.Ctx != ctxN && (info.Ctx <= 0 || info.Ctx == old || info.Ctx == last) {
+		if unread && !held {
+			// A router started by hand that doesn't show its preset: the
+			// context it loaded at is the only word. Near the preset's
+			// (llama.cpp rounds down to a multiple of 256) means it read
+			// it. No context said shows nothing: the check is kept, with
+			// no context in it, and the mark stays.
+			switch {
+			case info.Ctx <= 0:
+			case info.Ctx <= ctxN && ctxN-info.Ctx < 256:
+				localengine.PresetApplied(e, model)
+			default:
 				if !keep && !was {
 					_ = r.Unload(lctx, model)
 				}
-				got := "a context it didn't say"
-				if info.Ctx > 0 {
-					got = fmt.Sprintf("%d context, as before AFK changed the preset", info.Ctx)
-				}
-				return c, fmt.Errorf("llama.cpp loaded %s at %s, and AFK's preset asks %d: nothing shows it read the preset since AFK changed it, so nothing was saved; restart it (with --models-preset %s) and check again, or let AFK run it (afk local engine start llama.cpp)", model, got, ctxN, localengine.PresetFile(e))
+				return c, fmt.Errorf("llama.cpp loaded %s at %d context, not the %d in AFK's preset (it hasn't read the preset since AFK changed it, or its own -c wins), so nothing was saved; restart it with --models-preset %s and no -c of its own, or check it at the context it runs: afk local load %s --ctx %d", model, info.Ctx, ctxN, localengine.PresetFile(e), model, info.Ctx)
 			}
-			localengine.PresetApplied(e, model)
 		}
 		c.Ctx = info.Ctx
 		c.GPU, c.CPU, c.Host, c.Full, c.Devices = splitLlamaMemory(info.Devices)
