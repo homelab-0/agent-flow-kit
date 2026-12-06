@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,6 +33,12 @@ type RouterModel struct {
 	// TrainCtx is the context the model was trained for, not what a
 	// load gives it.
 	TrainCtx int `json:"context_length,omitempty"`
+	// HasPreset says the router showed the preset section it holds for
+	// the model (newer builds), and PresetCtx is that section's
+	// ctx-size (0: none set). This is what the running router read,
+	// not what the file says now.
+	HasPreset bool `json:"has_preset,omitempty"`
+	PresetCtx int  `json:"preset_ctx,omitempty"`
 }
 
 func (l LlamaRouter) client() *http.Client {
@@ -98,7 +105,8 @@ func (l LlamaRouter) Models(ctx context.Context) ([]RouterModel, error) {
 		Data []struct {
 			ID     string `json:"id"`
 			Status struct {
-				Value string `json:"value"`
+				Value  string `json:"value"`
+				Preset string `json:"preset"`
 			} `json:"status"`
 			Source    string `json:"source"`
 			CanRemove bool   `json:"can_remove"`
@@ -110,9 +118,44 @@ func (l LlamaRouter) Models(ctx context.Context) ([]RouterModel, error) {
 	}
 	out := make([]RouterModel, 0, len(v.Data))
 	for _, d := range v.Data {
-		out = append(out, RouterModel{ID: d.ID, Status: d.Status.Value, Source: d.Source, CanRemove: d.CanRemove, TrainCtx: d.Ctx})
+		rm := RouterModel{ID: d.ID, Status: d.Status.Value, Source: d.Source, CanRemove: d.CanRemove, TrainCtx: d.Ctx}
+		if d.Status.Preset != "" {
+			rm.HasPreset, rm.PresetCtx = true, iniCtx(d.Status.Preset)
+		}
+		out = append(out, rm)
 	}
 	return out, nil
+}
+
+// iniCtx reads ctx-size from the preset section a router shows.
+func iniCtx(ini string) int {
+	for _, line := range strings.Split(ini, "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if k = strings.TrimSpace(k); k == "ctx-size" || k == "c" || k == "LLAMA_ARG_CTX_SIZE" {
+			n, _ := strconv.Atoi(strings.TrimSpace(v))
+			return n
+		}
+	}
+	return 0
+}
+
+// ReloadPresets has the router read its model sources again
+// (GET /models?reload=1) without a restart. A model whose preset
+// changed is unloaded. Builds without it ignore the parameter.
+func (l LlamaRouter) ReloadPresets(ctx context.Context) error {
+	resp, err := l.do(ctx, http.MethodGet, "/models?reload=1", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != http.StatusOK {
+		return routerErr(resp, "reload models")
+	}
+	return nil
 }
 
 // Find is the model id among the router's ("" not found).
