@@ -19,6 +19,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 )
 
 // A browser signed in to the web UI changes the everyday settings and
@@ -216,6 +217,29 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	// Starting a server runs a program: that is the start-runs level.
 	if code, b := send(http.MethodPost, "/v1/afk/local/engines/llama.cpp/start", `{}`, true); code != http.StatusForbidden || !strings.Contains(b, "manage+start-runs") {
 		t.Errorf("start at manage: %d %s", code, b)
+	}
+	// A container AFK started is listed, and stopping it is a manage step.
+	fc := &fakeContainers{running: map[string]bool{"afk-m": true}}
+	oldRunner := runRunner
+	runRunner = fc.runner()
+	t.Cleanup(func() { runRunner = oldRunner })
+	if err := localrun.Save(fe.e.State, localrun.Record{Recipe: "m", Name: "afk-m", Runtime: localrun.Runtime{Name: "docker", Path: "docker"}, Port: 18000}); err != nil {
+		t.Fatal(err)
+	}
+	var lr struct {
+		View struct {
+			Runs []localrun.Record `json:"runs"`
+		} `json:"view"`
+	}
+	getJSON(t, br, base+"/v1/afk/local/engines", &lr)
+	if len(lr.View.Runs) != 1 || lr.View.Runs[0].Status != "running" {
+		t.Errorf("runs: %+v", lr.View.Runs)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/local/runs/afk-m/stop", `{}`, true); code != http.StatusOK || !strings.Contains(b, "Stopped and removed afk-m") || fc.running["afk-m"] {
+		t.Errorf("stop run: %d %s", code, b)
+	}
+	if code, _ := send(http.MethodPost, "/v1/afk/local/runs/afk-m/stop", `{}`, true); code != http.StatusNotFound {
+		t.Errorf("stop again: %d", code)
 	}
 
 	// Turned off, the host makes no more links for it.

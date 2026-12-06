@@ -95,8 +95,9 @@ The web UI uses the [host's API](host.md#the-api) through its own listener, at t
 | `GET /v1/afk/status` | the plans as the TUI's Usage tab shows them, and each CLI's plan pool |
 | `GET /v1/afk/harnesses` | the CLIs, as the TUI's CLIs tab shows them |
 | `GET /v1/afk/machine` | this machine's hardware, read when asked: `afk local hw --json`'s record under `view` |
-| `GET /v1/afk/local/engines` | the engines here, read when asked: `view.engines`, each in words (`name`, `display`, `installed`, `running`, `installed_text`, `program`, `build`, `service`, `server`, `api`, `models`, `store`, `next`, `notes`, `can_stop`, `system_service`, `user_service`, `user_service_on`) |
+| `GET /v1/afk/local/engines` | the engines here, read when asked: `view.engines`, each in words (`name`, `display`, `installed`, `running`, `installed_text`, `program`, `build`, `service`, `server`, `api`, `models`, `store`, `next`, `notes`, `can_stop`, `system_service`, `user_service`, `user_service_on`), and `view.runs`, the containers AFK started (`afk local ps --json`'s records, with `status`) |
 | `POST /v1/afk/local/engines/{name}/start`, `.../stop` | start or stop an engine's server, as `afk local engine start` and `stop`: start needs `manage+start-runs` (it runs a program), stop the manage level; a system service is refused with the command to run |
+| `POST /v1/afk/local/runs/{name}/stop` | stop and remove a container AFK started, as `afk local stop` (manage level). Starting one pulls an image, so it stays in a terminal (`afk local run <recipe>`) |
 | `GET /v1/afk/local/models` | the kept catalog checked against this machine: `view` has `report` (as `afk local models --json`), `no_catalog` when none is downloaded yet, or `error`. It never downloads the catalog |
 | `POST /v1/afk/local/catalog/update` | download the catalog again (Manage level) |
 | `GET /v1/afk/skills`, `GET /v1/afk/mcp` | the skills and MCP servers and where each is synced. MCP servers come without their addresses, commands or variables |

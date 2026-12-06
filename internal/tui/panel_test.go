@@ -115,6 +115,8 @@ func (fakePanel) Local(ctx context.Context) (*LocalView, error) {
 			Server: "running at http://127.0.0.1:11434 (system service ollama.service)", API: "Messages API", Models: "1: qwen3:8b", SystemService: true},
 		{Name: "llama.cpp", Display: "llama.cpp", InstalledText: "not installed", Server: "—", UserService: true,
 			Build: "CUDA build: the RTX 5090 is an NVIDIA GPU (compute 12.0; its driver supports CUDA 13.5)", Next: "afk local engine add llama.cpp installs it"},
+		{Name: "afk-m-vllm", Display: "m.vllm.64k", Container: "nvidia/rtx-5090-32gb/m.vllm.64k", Installed: true, Running: true, CanStop: true,
+			InstalledText: "container afk-m-vllm (docker), running", Server: "http://127.0.0.1:8000 on 127.0.0.1 only", Models: "m-afk"},
 	}}, nil
 }
 
@@ -1872,5 +1874,19 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if cmd := p.Update(key("s")); cmd != nil || !strings.Contains(p.notice, "isn't installed") {
 		t.Errorf("s on a missing engine: notice %q", p.notice)
+	}
+	// A container AFK started: s stops it, i says what it is.
+	p.Update(key("down"))
+	if s = panelText(p); !strings.Contains(s, "m.vllm.64k") || !strings.Contains(s, "container afk-m-vllm (docker), running") {
+		t.Errorf("the container row in\n%s", s)
+	}
+	if cmd := p.Update(key("i")); cmd != nil || !strings.Contains(p.notice, "is a container AFK started") {
+		t.Errorf("i on a container: notice %q", p.notice)
+	}
+	if cmd := p.Update(key("s")); cmd == nil {
+		t.Fatal("s on a container should run afk local stop")
+	}
+	if got := strings.Join(src.cmds[len(src.cmds)-1], " "); got != "local stop nvidia/rtx-5090-32gb/m.vllm.64k" {
+		t.Errorf("ran %q", got)
 	}
 }
