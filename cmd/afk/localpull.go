@@ -529,15 +529,10 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 // AFK restarts llama.cpp to read a changed preset.
 func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, model string, want int, keep bool, restart func() (bool, error), stderr io.Writer) (c modelCheck, err error) {
 	c = modelCheck{Engine: man.Name, Model: model, Asked: want, At: time.Now().UTC()}
-	defer func() {
-		if err != nil && c.Error == "" {
-			var ue usageError
-			var nt notThere
-			if !errors.As(err, &ue) && !errors.As(err, &nt) {
-				c.Error = err.Error()
-			}
-		}
-	}()
+	// Only a load that ran and failed is a check worth keeping (it says
+	// the model didn't load here). A failure before the load (the server
+	// can't be restarted, a preset can't be written) leaves c.Error
+	// empty, so the last good check stays.
 	lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	switch man.Name {
@@ -565,6 +560,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			if strings.Contains(err.Error(), "not found") {
 				return c, notThere{err}
 			}
+			c.Error = err.Error()
 			return c, err
 		}
 		c.Ctx, c.GPU, c.CPU = l.Context, l.SizeVRAM, l.Size-l.SizeVRAM
@@ -618,6 +614,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		}
 		info, err := r.Load(lctx, model)
 		if err != nil {
+			c.Error = err.Error()
 			return c, err
 		}
 		c.Ctx = info.Ctx

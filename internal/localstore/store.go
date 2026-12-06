@@ -366,6 +366,22 @@ func (s Store) update(change func([]Entry) ([]Entry, error)) error {
 		return err
 	}
 	defer l.Release()
+	// Removing files under the lock can take a while on a slow disk:
+	// keep it fresh so it never looks stale to another update.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				l.Touch()
+			}
+		}
+	}()
 	es, err := s.List()
 	if err != nil {
 		return err

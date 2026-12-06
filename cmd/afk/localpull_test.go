@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
@@ -353,5 +354,24 @@ func TestLocalRmUnloadsOllamaFirst(t *testing.T) {
 	}
 	if cs := readChecks(f.e); len(cs) != 0 {
 		t.Errorf("checks %+v", cs)
+	}
+}
+
+func TestFailedSetupKeepsLastCheck(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"org/m-GGUF:Q4_K_M","status":{"value":"unloaded"},"source":"cache","context_length":40960}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, srv.URL
+	f := setupPull(t, in)
+	good := modelCheck{Engine: "llama.cpp", Model: "org/m-GGUF:Q4_K_M", Ctx: 40960, Asked: 65536, GPU: 5 << 30, At: time.Now()}
+	saveCheck(f.e, good)
+	// The server wasn't started by AFK, so nothing is loaded or measured.
+	if _, _, code := runLocal("load", "org/m-GGUF:Q4_K_M", "-y"); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].GPU != good.GPU || cs[0].Error != "" {
+		t.Errorf("the last good check went: %+v", cs)
 	}
 }
