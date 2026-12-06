@@ -728,7 +728,7 @@ func TestBusyPullIntoAnotherCacheSaysWhy(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		if _, err := a.record(pa, "r", time.Now(), pa.Files, nil, nil); err != nil {
+		if _, err := a.record(pa, "r", time.Now(), recordIn{Files: pa.Files}); err != nil {
 			t.Error(err)
 		}
 	}
@@ -737,5 +737,136 @@ func TestBusyPullIntoAnotherCacheSaysWhy(t *testing.T) {
 	held.release()
 	if err == nil || !strings.Contains(err.Error(), "another cache than this one") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestLlamaRouterQuietStreamEnds(t *testing.T) {
+	old := RouterIdle
+	RouterIdle = 200 * time.Millisecond
+	defer func() { RouterIdle = old }()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/sse" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done() // open, and silent
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	l := LlamaRouter{Base: srv.URL, Client: http.DefaultClient}
+	done := make(chan error, 1)
+	go func() { done <- l.Pull(context.Background(), "org/m:Q4", nil) }()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "sent no word") {
+			t.Fatalf("got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a silent stream held the pull")
+	}
+}
+
+func TestStoppedFirstFileIsRemovable(t *testing.T) {
+	files := map[string][]byte{"a.gguf": []byte("aaaa")}
+	fakeHF(t, files, map[string]bool{"a.gguf": true}) // the only file fails
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	p, _ := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err == nil {
+		t.Fatal("a bad hash passed")
+	}
+	part := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("aaaa"))+".part")
+	_ = os.WriteFile(part, []byte("aa"), 0o644) // as a stopped download leaves it
+	es, _ := s.List()
+	if len(es) != 1 || len(es[0].Pending) != 1 || !contains(es[0].For, "r") {
+		t.Fatalf("the started download isn't recorded: %+v", es)
+	}
+	if _, _, gone, err := s.Remove("org/model", C, "r"); err != nil || !gone {
+		t.Fatalf("rm: %v %v", gone, err)
+	}
+	if _, err := os.Stat(part); !os.IsNotExist(err) {
+		t.Error("the part file outlived rm")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "models--org--model", "blobs")); !os.IsNotExist(err) {
+		t.Error("an empty blobs folder was left")
+	}
+}
+
+func TestRemoveKeepsAnotherRevisionsPart(t *testing.T) {
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	const C2 = "1123456789abcdef0123456789abcdef01234567"
+	fa := HFFile{Path: "a.gguf", Size: 4, SHA256: sum([]byte("aaaa"))}
+	fb := HFFile{Path: "b.gguf", Size: 4, SHA256: sum([]byte("bbbb"))}
+	pa := Plan{Set: WeightSet{Repo: "org/model", Revision: C}, Commit: C, Dir: s.SnapshotDir("org/model", C)}
+	pb := Plan{Set: WeightSet{Repo: "org/model", Revision: C2}, Commit: C2, Dir: s.SnapshotDir("org/model", C2)}
+	_, _ = s.record(pa, "r1", time.Now(), recordIn{Pending: &fa})
+	_, _ = s.record(pb, "r2", time.Now(), recordIn{Pending: &fb})
+	blobs := filepath.Join(s.Dir, "models--org--model", "blobs")
+	_ = os.MkdirAll(blobs, 0o755)
+	_ = os.WriteFile(filepath.Join(blobs, fa.SHA256+".part"), []byte("a"), 0o644)
+	_ = os.WriteFile(filepath.Join(blobs, fb.SHA256+".part"), []byte("b"), 0o644)
+	if _, _, _, err := s.Remove("org/model", C, "r1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(blobs, fa.SHA256+".part")); !os.IsNotExist(err) {
+		t.Error("the removed revision's part stayed")
+	}
+	if _, err := os.Stat(filepath.Join(blobs, fb.SHA256+".part")); err != nil {
+		t.Error("another revision's part was deleted")
+	}
+}
+
+func TestRemoveThroughAnotherCacheChangesNothing(t *testing.T) {
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	a := Store{Dir: filepath.Join(root, "a"), Index: idx}
+	b := Store{Dir: filepath.Join(root, "b"), Index: idx}
+	f := HFFile{Path: "a.gguf", Size: 4, SHA256: sum([]byte("aaaa"))}
+	p := Plan{Set: WeightSet{Repo: "org/model", Revision: C}, Commit: C, Dir: a.SnapshotDir("org/model", C)}
+	_, _ = a.record(p, "r1", time.Now(), recordIn{Files: []HFFile{f}})
+	_, _ = a.record(p, "r2", time.Now(), recordIn{Files: []HFFile{f}})
+	if _, _, _, err := b.Remove("org/model", C, "r1"); err == nil {
+		t.Fatal("rm through another cache went ahead")
+	}
+	if es, _ := a.List(); len(es) != 1 || len(es[0].For) != 2 {
+		t.Fatalf("the refused rm changed the record: %+v", es)
+	}
+}
+
+func TestPlanCountsCorruptBlobAsDownload(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	_ = os.MkdirAll(filepath.Dir(blob), 0o755)
+	_ = os.WriteFile(blob, []byte("WEIGHTS"), 0o644)
+	p, _ := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if p.Need() != 7 {
+		t.Fatalf("a corrupt blob counted as here: need %d", p.Need())
+	}
+	_ = os.WriteFile(blob, []byte("weights"), 0o644)
+	p, _ = s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if p.Need() != 0 {
+		t.Fatalf("a right blob counted as missing: need %d", p.Need())
+	}
+}
+
+func TestBlobOwnedEvenWhenLinkingFails(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	snap := filepath.Join(s.SnapshotDir("org/model", C), "model.gguf")
+	_ = os.MkdirAll(filepath.Dir(snap), 0o755)
+	_ = os.WriteFile(snap, []byte("WEIGHTS"), 0o644)
+	p, _ := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err == nil {
+		t.Fatal("a conflicting snapshot file passed")
+	}
+	es, _ := s.List()
+	if len(es) != 1 || !contains(es[0].Blobs, sum([]byte("weights"))) {
+		t.Fatalf("the downloaded blob isn't AFK's: %+v", es)
 	}
 }

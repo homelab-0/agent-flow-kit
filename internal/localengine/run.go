@@ -168,6 +168,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
+	if len(presetArgs(e, man, bin)) > 0 {
+		PresetsRead(e)
+	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
 
@@ -413,6 +416,9 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 // ApplyService carries out a ServicePlan. The file is written before
 // the commands run and removed after them.
 func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
+	// bootedOut is a launchd agent that was running and that p's Before
+	// unloaded: a failed plan loads it again.
+	bootedOut := false
 	if !p.Remove {
 		old, readErr := os.ReadFile(p.File)
 		if err := os.MkdirAll(filepath.Dir(p.File), 0o755); err != nil {
@@ -431,6 +437,15 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 			unit := filepath.Base(p.File)
 			if readErr == nil {
 				_ = os.WriteFile(p.File, old, 0o644)
+				if bootedOut {
+					for _, argv := range p.Commands {
+						if len(argv) >= 3 && argv[0] == "launchctl" && argv[1] == "bootstrap" {
+							if out, code, rerr := e.Run(rctx, argv...); rerr != nil || code != 0 {
+								err = fmt.Errorf("%v; the service as it was couldn't be started again either (exit %d): %s", err, code, strings.TrimSpace(string(out)))
+							}
+						}
+					}
+				}
 			} else {
 				if strings.HasSuffix(p.File, ".service") {
 					// enable may have linked it before start failed.
@@ -444,7 +459,9 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 		}()
 	}
 	for _, argv := range p.Before {
-		_, _, _ = e.Run(ctx, argv...)
+		if _, code, rerr := e.Run(ctx, argv...); rerr == nil && code == 0 && len(argv) >= 2 && argv[0] == "launchctl" && argv[1] == "bootout" {
+			bootedOut = true
+		}
 	}
 	for _, argv := range p.Commands {
 		out, code, err := e.Run(ctx, argv...)

@@ -130,6 +130,10 @@ func hfStatusErr(resp *http.Response, what string) error {
 	return fmt.Errorf("%s: Hugging Face answered %s %s", what, resp.Status, msg)
 }
 
+// MetaTimeout bounds one request for a repo's metadata (a file-list
+// page, a revision): unlike a weight download, it is small.
+var MetaTimeout = 2 * time.Minute
+
 // Tree lists the files of repo at rev, recursively.
 func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFile, error) {
 	if !validRepo(repo) {
@@ -145,18 +149,24 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		if page >= 200 {
 			return nil, fmt.Errorf("%s@%s: the file list runs past 200 pages", repo, rev)
 		}
-		resp, err := hfGet(ctx, c, u, token, nil)
+		// Each page within its own deadline: a server that sends the
+		// headers and then stalls mid-list never holds the pull.
+		pctx, cancel := context.WithTimeout(ctx, MetaTimeout)
+		resp, err := hfGet(pctx, c, u, token, nil)
 		if err != nil {
+			cancel()
 			return nil, err
 		}
 		if resp.StatusCode != http.StatusOK {
 			err := hfStatusErr(resp, repo+"@"+rev)
 			resp.Body.Close()
+			cancel()
 			return nil, err
 		}
 		var part []hfEntry
 		err = json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&part)
 		resp.Body.Close()
+		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("%s@%s: unreadable file list: %v", repo, rev, err)
 		}
@@ -226,6 +236,8 @@ func ResolveRevision(ctx context.Context, c *http.Client, repo, rev, token strin
 	if !validRepo(repo) || !validRevision(rev) {
 		return "", fmt.Errorf("%s@%s isn't a repo and revision AFK can read", repo, rev)
 	}
+	ctx, cancel := context.WithTimeout(ctx, MetaTimeout)
+	defer cancel()
 	resp, err := hfGet(ctx, c, HFBase+"/api/models/"+repo+"/revision/"+url.PathEscape(rev), token, nil)
 	if err != nil {
 		return "", err

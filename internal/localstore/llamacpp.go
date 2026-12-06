@@ -216,9 +216,25 @@ func (e sseEvent) mine(id string) bool {
 	return e.Model == id || (e.Model == "" && strings.HasPrefix(e.Event, "download"))
 }
 
+// RouterIdle is how long a router pull waits without any event.
+var RouterIdle = 5 * time.Minute
+
 // Pull has the router download id ("owner/repo[:quant]") into the hub
 // cache, telling progress as it goes.
 func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) error {
+	// A stream that stays open but goes quiet would hold the pull for
+	// ever: any event keeps it going, and RouterIdle without one ends it.
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.AfterFunc(RouterIdle, cancel)
+	defer idle.Stop()
+	quiet := func(err error) error {
+		if parent.Err() == nil && ctx.Err() != nil {
+			return fmt.Errorf("download %s: llama.cpp sent no word for %s; it may still be downloading (afk local pulled shows it)", id, RouterIdle)
+		}
+		return err
+	}
 	sc, closer, err := l.watch(ctx)
 	if err != nil {
 		return err
@@ -237,10 +253,11 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 		ev, ok := nextEvent(sc)
 		if !ok {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return quiet(ctx.Err())
 			}
-			return l.settled(ctx, id, "downloaded")
+			return quiet(l.settled(ctx, id, "downloaded"))
 		}
+		idle.Reset(RouterIdle)
 		if !ev.mine(id) {
 			continue
 		}

@@ -498,3 +498,64 @@ func TestPresets(t *testing.T) {
 		t.Errorf("llama-server gets no presets: %v", a)
 	}
 }
+
+func TestLaunchdFailedBootstrapReloadsTheOldAgent(t *testing.T) {
+	e := fakeEnv(t)
+	file := filepath.Join(e.Home, "Library", "LaunchAgents", "afk.llama.plist")
+	_ = os.MkdirAll(filepath.Dir(file), 0o755)
+	_ = os.WriteFile(file, []byte("old"), 0o644)
+	p := ServicePlan{File: file, Content: "new",
+		Before:   [][]string{{"launchctl", "bootout", "gui/501/afk.llama"}},
+		Commands: [][]string{{"launchctl", "bootstrap", "gui/501", file}}}
+	var ran []string
+	boots := 0
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		ran = append(ran, strings.Join(argv, " "))
+		if argv[1] == "bootstrap" {
+			boots++
+			if boots == 1 {
+				return []byte("bad plist"), 5, nil
+			}
+		}
+		return nil, 0, nil
+	}
+	if err := ApplyService(context.Background(), e, p); err == nil {
+		t.Fatal("a failed bootstrap passed")
+	}
+	if b, _ := os.ReadFile(file); string(b) != "old" {
+		t.Errorf("plist %q", b)
+	}
+	if boots != 2 {
+		t.Errorf("the old agent wasn't loaded again: %v", ran)
+	}
+	// An agent that wasn't running (bootout failed) stays unloaded.
+	boots = 0
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		if argv[1] == "bootout" {
+			return nil, 3, nil
+		}
+		boots++
+		return nil, 5, nil
+	}
+	_ = ApplyService(context.Background(), e, p)
+	if boots != 1 {
+		t.Errorf("an agent that wasn't loaded was loaded: %d bootstraps", boots)
+	}
+}
+
+func TestPresetPendingUntilRead(t *testing.T) {
+	e := fakeEnv(t)
+	if _, err := SetPreset(e, "org/m:Q4", 65536); err != nil {
+		t.Fatal(err)
+	}
+	if !PresetPending(e, "org/m:Q4") {
+		t.Error("a new preset isn't pending")
+	}
+	PresetsRead(e)
+	if PresetPending(e, "org/m:Q4") {
+		t.Error("still pending after a restart")
+	}
+	if changed, _ := SetPreset(e, "org/m:Q4", 65536); changed || PresetPending(e, "org/m:Q4") {
+		t.Error("an unchanged preset became pending")
+	}
+}

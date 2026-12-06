@@ -184,8 +184,16 @@ func FreeSpace(path string) (free int64, ok bool) {
 	// mount just as statfs can, so both run within the one wait.
 	f, _, _, err := statfsWithin(func(string) (int64, int64, uint64, error) {
 		for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-			if _, err := os.Stat(p); err == nil {
+			_, err := os.Stat(p)
+			if err == nil {
 				return statfs(p)
+			}
+			// Only a folder that isn't there yet is read at its parent:
+			// one that fails to answer (a mount with an I/O error, no
+			// permission) may be another filesystem, so the reading is
+			// unknown rather than the parent's.
+			if !errors.Is(err, os.ErrNotExist) {
+				return 0, 0, 0, err
 			}
 			if filepath.Dir(p) == p {
 				return 0, 0, 0, os.ErrNotExist

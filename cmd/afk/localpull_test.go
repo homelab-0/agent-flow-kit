@@ -303,6 +303,8 @@ func TestLocalPullRecipeWeights(t *testing.T) {
 	if out, errb, code := runLocal("load", "model-awq"); code != 2 || !strings.Contains(errb, "is a recipe") {
 		t.Errorf("load recipe %d %q %q", code, out, errb)
 	}
+	// The catalog drops the recipe: rm still finds it by AFK's record.
+	pullCatalog = func(context.Context) *localmodels.Catalog { return &localmodels.Catalog{} }
 	if _, errb, code := runLocal("rm", "model-awq", "-y"); code != 0 {
 		t.Fatalf("rm %d %q", code, errb)
 	}

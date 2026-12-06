@@ -1,6 +1,8 @@
 package localengine
 
 import (
+	"slices"
+	"encoding/json"
 	"bufio"
 	"fmt"
 	"os"
@@ -100,5 +102,45 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(PresetFile(e)), 0o700); err != nil {
 		return false, err
 	}
+	// The running router read the file when it started: until it starts
+	// again, this model's live context may still be the old one.
+	if err := setPending(e, id, true); err != nil {
+		return false, err
+	}
 	return true, statefile.WriteFile(PresetFile(e), []byte(b.String()))
+}
+
+func pendingFile(e Env) string { return PresetFile(e) + ".pending.json" }
+
+// PresetPending is whether id's preset changed since llama.cpp last
+// started, so the running router may not hold it yet.
+func PresetPending(e Env, id string) bool {
+	var ids []string
+	if b, err := os.ReadFile(pendingFile(e)); err == nil {
+		_ = json.Unmarshal(b, &ids)
+	}
+	return slices.Contains(ids, id)
+}
+
+func setPending(e Env, id string, on bool) error {
+	var ids []string
+	if b, err := os.ReadFile(pendingFile(e)); err == nil {
+		_ = json.Unmarshal(b, &ids)
+	}
+	if on == slices.Contains(ids, id) {
+		return nil
+	}
+	if on {
+		ids = append(ids, id)
+	} else {
+		ids = slices.DeleteFunc(ids, func(x string) bool { return x == id })
+	}
+	b, _ := json.Marshal(ids)
+	return statefile.WriteFile(pendingFile(e), b)
+}
+
+// PresetsRead marks every preset as read: llama.cpp (re)started with the
+// file as it is now.
+func PresetsRead(e Env) {
+	_ = os.Remove(pendingFile(e))
 }

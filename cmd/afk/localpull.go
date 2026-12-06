@@ -338,11 +338,23 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if cat == nil {
 			cat = pullCatalog(ctx)
 		}
-		if cat == nil {
-			return false
+		if cat != nil {
+			if _, ok := cat.Recipes[k]; ok {
+				return true
+			}
 		}
-		_, ok := cat.Recipes[k]
-		return ok
+		// A recipe AFK pulled weights for is still one to rm after the
+		// catalog drops it.
+		if verb == "rm" {
+			if es, err := modelStore(e).List(); err == nil {
+				for _, x := range es {
+					if slices.Contains(x.For, k) {
+						return true
+					}
+				}
+			}
+		}
+		return false
 	}
 	t, err := resolvePullTarget(f.args[0], f.engine, isRecipe)
 	if err != nil {
@@ -460,7 +472,12 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Nothing deleted.")
 			return 1
 		}
-		if err := deleteFrom(ctx, e, t, in); err != nil {
+		// An engine that answers but then hangs mustn't hold rm: each
+		// step (unload, delete) is quick when the engine is well.
+		dctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := deleteFrom(dctx, e, t, in)
+		cancel()
+		if err != nil {
 			return fail(err)
 		}
 		dropCheck(e, t.Engine, t.Model)
@@ -599,7 +616,9 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			ctxN = m.TrainCtx
 		}
 		was := m.Status == "loaded" || m.Status == "loading"
-		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" {
+		// The file alone isn't proof: a router started before AFK last
+		// wrote it still runs the old context.
+		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" || localengine.PresetPending(e, model) {
 			if err := canReload(e, in); err != nil {
 				// Write the preset anyway, so the file the advice names
 				// has the model in it.
@@ -721,7 +740,11 @@ func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manife
 				return fmt.Errorf("systemctl --user restart failed (exit %d): %s", code, strings.TrimSpace(string(out)))
 			}
 		}
-		return waitRouter(ctx, in.URL)
+		if err := waitRouter(ctx, in.URL); err != nil {
+			return err
+		}
+		localengine.PresetsRead(e)
+		return nil
 	}
 	if _, err := localengine.Stop(ctx, e, man, in); err != nil {
 		return err

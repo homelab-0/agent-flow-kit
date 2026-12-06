@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -105,6 +106,9 @@ type Entry struct {
 	// path) AFK itself put there: removing deletes those and nothing else.
 	Blobs []string `json:"blobs,omitempty"`
 	Wrote []string `json:"wrote,omitempty"`
+	// Pending are files whose download started and didn't finish: their
+	// part files are AFK's, for the next pull to resume or rm to delete.
+	Pending []HFFile `json:"pending,omitempty"`
 }
 
 // Store is a Hugging Face hub cache (models--owner--name/blobs,
@@ -187,6 +191,9 @@ type Plan struct {
 	// where links can't be made, each is copied there, so it needs room
 	// even when its blob is already in the cache.
 	Unlinked int64 `json:"unlinked_bytes"`
+	// verified is the blobs PlanPull hashed and found right, so Pull
+	// doesn't read them twice.
+	verified map[string]bool
 }
 
 // Need is the bytes still to download.
@@ -232,8 +239,16 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 	for _, f := range p.Files {
 		p.Total += f.Size
 		dest := s.blobPath(set.Repo, commit, f)
-		if st, err := os.Stat(dest); err == nil && st.Size() == f.Size {
+		// A blob of the right size counts only if its bytes are right:
+		// a corrupt one is downloaded again, and needs the room.
+		if st, err := os.Stat(dest); err == nil && st.Size() == f.Size && (f.SHA256 == "" || fileSHA256(dest) == f.SHA256) {
 			p.Have += f.Size
+			if f.SHA256 != "" {
+				if p.verified == nil {
+					p.verified = map[string]bool{}
+				}
+				p.verified[dest] = true
+			}
 		} else if st, err := os.Stat(dest + ".part"); err == nil && st.Size() <= f.Size {
 			p.Have += st.Size()
 		}
@@ -291,22 +306,34 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	// Each file is recorded as soon as it is in place, so a pull that
 	// stops halfway still owns what it finished, and rm can take it.
 	for _, f := range p.Files {
-		var blobs, wrote []string
+		f := f
 		blob := s.blobPath(p.Set.Repo, p.Commit, f)
 		have := false
 		if st, err := os.Stat(blob); err == nil && st.Size() == f.Size {
-			have = f.SHA256 == "" || fileSHA256(blob) == f.SHA256
+			have = f.SHA256 == "" || p.verified[blob] || fileSHA256(blob) == f.SHA256
 		}
 		if !have {
+			// Recorded before the first byte, so a pull stopped in its
+			// first file is still the recipe's, and rm can take its part.
+			if _, err := s.record(p, forKey, now, recordIn{Pending: &f}); err != nil {
+				return Entry{}, err
+			}
 			if err := Download(ctx, c, p.Set.Repo, p.Commit, token, f, blob, progress); err != nil {
 				return Entry{}, err
 			}
+			// The bytes are AFK's the moment they land, whatever the
+			// snapshot link below then makes of them.
+			in := recordIn{Landed: &f}
 			if f.SHA256 != "" {
-				blobs = append(blobs, f.SHA256)
+				in.Blobs = []string{f.SHA256}
 			} else {
-				wrote = append(wrote, f.Path)
+				in.Wrote = []string{f.Path}
+			}
+			if _, err := s.record(p, forKey, now, in); err != nil {
+				return Entry{}, err
 			}
 		}
+		var wrote []string
 		if f.SHA256 != "" {
 			made, err := linkInto(blob, filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256)
 			if err != nil {
@@ -316,7 +343,7 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 				wrote = append(wrote, f.Path)
 			}
 		}
-		if _, err := s.record(p, forKey, now, []HFFile{f}, blobs, wrote); err != nil {
+		if _, err := s.record(p, forKey, now, recordIn{Files: []HFFile{f}, Wrote: wrote}); err != nil {
 			return Entry{}, err
 		}
 	}
@@ -326,15 +353,24 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 			_ = os.WriteFile(ref, []byte(p.Commit), 0o644)
 		}
 	}
-	return s.record(p, forKey, now, p.Files, nil, nil)
+	return s.record(p, forKey, now, recordIn{Files: p.Files})
+}
+
+// recordIn is what one step of a pull adds to its entry: Files are in
+// place in the snapshot; Blobs and Wrote AFK put in the cache; Pending
+// is a file whose download starts now, Landed one whose download ended.
+type recordIn struct {
+	Files           []HFFile
+	Blobs, Wrote    []string
+	Pending, Landed *HFFile
 }
 
 // record merges files, and the blobs and snapshot files AFK wrote for
 // them, into p's entry in AFK's record.
-func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blobs, wrote []string) (Entry, error) {
+func (s Store) record(p Plan, forKey string, now time.Time, in recordIn) (Entry, error) {
 	var out Entry
 	err := s.update(func(es []Entry) ([]Entry, error) {
-		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: files, FetchedAt: now.UTC(), Dir: realDir(p.Dir), Blobs: blobs, Wrote: wrote}
+		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: in.Files, FetchedAt: now.UTC(), Dir: realDir(p.Dir), Blobs: in.Blobs, Wrote: in.Wrote}
 		if p.Set.Revision != p.Commit {
 			e.Ref = p.Set.Revision
 		}
@@ -348,6 +384,7 @@ func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blob
 				e.Files = mergeFiles(old.Files, e.Files)
 				e.Blobs = union(old.Blobs, e.Blobs)
 				e.Wrote = union(old.Wrote, e.Wrote)
+				e.Pending = old.Pending
 				if e.Ref == "" {
 					e.Ref = old.Ref
 				}
@@ -357,6 +394,16 @@ func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blob
 		}
 		if forKey != "" && !contains(e.For, forKey) {
 			e.For = append(e.For, forKey)
+		}
+		done := append([]HFFile{}, in.Files...)
+		if in.Landed != nil {
+			done = append(done, *in.Landed)
+		}
+		e.Pending = slices.DeleteFunc(e.Pending, func(x HFFile) bool {
+			return slices.ContainsFunc(done, func(d HFFile) bool { return d.Path == x.Path })
+		})
+		if in.Pending != nil && !slices.ContainsFunc(e.Pending, func(x HFFile) bool { return x.Path == in.Pending.Path }) {
+			e.Pending = append(e.Pending, *in.Pending)
 		}
 		for _, f := range e.Files {
 			e.Bytes += f.Size
@@ -623,6 +670,11 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				continue
 			}
 			e, gone = x, true
+			// Checked first: a removal through another cache changes
+			// nothing, not even which recipes the entry is for.
+			if !s.Owns(x) {
+				return nil, fmt.Errorf("AFK pulled %s into %s, not this cache (%s); set the cache back to remove it", repo, x.Dir, s.Dir)
+			}
 			if forKey != "" {
 				var left []string
 				for _, k := range x.For {
@@ -636,9 +688,6 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 			}
 			snap := s.SnapshotDir(x.Repo, x.Revision)
-			if !s.Owns(x) {
-				return nil, fmt.Errorf("AFK pulled %s into %s, not this cache (%s); set the cache back to remove it", repo, x.Dir, s.Dir)
-			}
 			var errs []string
 			for _, p := range x.Wrote {
 				if !safeRel(p) {
@@ -665,7 +714,7 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 					// Another snapshot AFK pulled still uses it: that
 					// one owns it now, so removing it takes the blob.
 					for j := range es {
-						if j != i && es[j].Repo == x.Repo && hasBlob(es[j].Files, b) && !contains(es[j].Blobs, b) {
+						if j != i && es[j].Repo == x.Repo && s.Owns(es[j]) && hasBlob(es[j].Files, b) && !contains(es[j].Blobs, b) {
 							es[j].Blobs = append(es[j].Blobs, b)
 						}
 					}
@@ -675,23 +724,39 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 					errs = append(errs, err.Error())
 				}
 			}
-			// A pull that stopped halfway leaves <sha256>.part, which only
-			// AFK's downloads write; no pull runs here while rm holds the
-			// repo's lock, so none of them is in use.
-			if parts, err := filepath.Glob(filepath.Join(s.repoDir(x.Repo), "blobs", "*.part")); err == nil {
-				for _, part := range parts {
-					if validSHA256(strings.TrimSuffix(filepath.Base(part), ".part")) {
-						if err := os.Remove(part); err != nil && !errors.Is(err, os.ErrNotExist) {
-							errs = append(errs, err.Error())
-						}
+			// The part files of downloads this entry started and didn't
+			// finish, unless another pull AFK recorded in this cache is
+			// waiting to resume the same one. No pull runs here while rm
+			// holds the repo's lock.
+			for _, f := range x.Pending {
+				if !safeRel(f.Path) {
+					continue
+				}
+				shared := false
+				for j := range es {
+					if j != i && es[j].Repo == x.Repo && s.Owns(es[j]) && slices.ContainsFunc(es[j].Pending, func(o HFFile) bool {
+						return s.blobPath(x.Repo, es[j].Revision, o) == s.blobPath(x.Repo, x.Revision, f)
+					}) {
+						shared = true
 					}
 				}
+				if shared {
+					continue
+				}
+				if err := os.Remove(s.blobPath(x.Repo, x.Revision, f) + ".part"); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err.Error())
+				}
 			}
+			removeEmptyDirs(snap)
 			if x.Ref != "" && safeRel(x.Ref) {
 				ref := filepath.Join(s.repoDir(x.Repo), "refs", filepath.FromSlash(x.Ref))
 				if b, err := os.ReadFile(ref); err == nil && strings.TrimSpace(string(b)) == x.Revision {
 					_ = os.Remove(ref)
 				}
+			}
+			// Empty folders left in the repo's cache folder go too.
+			for _, d := range []string{"snapshots", "blobs", "refs"} {
+				_ = os.Remove(filepath.Join(s.repoDir(x.Repo), d))
 			}
 			if len(errs) > 0 {
 				return nil, fmt.Errorf("some of %s's files couldn't be deleted (an engine may have them open); run it again once it's stopped: %s", repo, strings.Join(errs, "; "))
@@ -780,13 +845,32 @@ func fileSHA256(path string) string {
 // CanLink says whether dir (or the folder it will be made in) takes
 // symbolic links; where it doesn't, each file is copied into its
 // snapshot, which takes its size again.
+//
+// A cache that doesn't answer within a few seconds (a stale network
+// mount) counts as one without links, so the free-space check budgets
+// for copies rather than assume links work.
 func CanLink(dir string) bool {
+	res := make(chan bool, 1)
+	go func() { res <- canLink(dir) }()
+	select {
+	case ok := <-res:
+		return ok
+	case <-time.After(linkProbeWait):
+		return false
+	}
+}
+
+// linkProbeWait is how long CanLink waits for the cache's disk.
+var linkProbeWait = 3 * time.Second
+
+func canLink(dir string) bool {
 	p := dir
 	for {
-		if _, err := os.Stat(p); err == nil {
+		_, err := os.Stat(p)
+		if err == nil {
 			break
 		}
-		if filepath.Dir(p) == p {
+		if !errors.Is(err, os.ErrNotExist) || filepath.Dir(p) == p {
 			return false
 		}
 		p = filepath.Dir(p)
