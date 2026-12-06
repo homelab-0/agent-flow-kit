@@ -348,6 +348,11 @@ func TestSplitLlamaMemory(t *testing.T) {
 	if _, cpu, _, _, _ := splitLlamaMemory(full[1:]); cpu == 0 {
 		t.Error("a CPU-only load wasn't counted")
 	}
+	// An engine that didn't report its context: say so, not "0 context".
+	c = modelCheck{GPU: gpu}
+	if txt := c.text(); strings.Contains(txt, "0 context") || !strings.Contains(txt, "an unreported context") {
+		t.Errorf("unknown ctx: %q", txt)
+	}
 }
 
 func TestLocalRmUnloadsOllamaFirst(t *testing.T) {

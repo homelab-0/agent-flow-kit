@@ -268,6 +268,10 @@ func (c modelCheck) text() string {
 		return "didn't load: " + c.Error
 	}
 	ctx := ctxLabel(c.Ctx) + " context"
+	if c.Ctx <= 0 {
+		// The engine didn't say what context it loaded at.
+		ctx = "an unreported context"
+	}
 	note := ""
 	if c.Asked > 0 && c.Ctx > 0 && c.Ctx < c.Asked {
 		note = " (the most it takes; " + ctxLabel(c.Asked) + " was asked)"
