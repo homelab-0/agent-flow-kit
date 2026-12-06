@@ -30,7 +30,7 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
   afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [--json]
                             the same check, for a model already there;
                             --keep leaves it loaded afterwards
-  afk local rm <model> [--engine ollama|llama.cpp] [-y] [--json]
+  afk local rm <model> [--engine ollama|llama.cpp] [-y] [--dry-run] [--json]
                             delete a model from an engine, or weights AFK
                             pulled for a recipe
   afk local pulled [--json] the models each engine has, the checks AFK made,
@@ -185,8 +185,19 @@ var pullCatalog = func(ctx context.Context) *localmodels.Catalog {
 }
 
 // pullHTTP is the client for downloads: no overall timeout, as weights
-// take as long as they take.
-var pullHTTP = &http.Client{}
+// take as long as they take, but a server that doesn't start answering
+// within a minute is given up on (a download that stalls midway stops
+// after localstore.IdleTimeout).
+var pullHTTP = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	ResponseHeaderTimeout: time.Minute,
+	TLSHandshakeTimeout:   30 * time.Second,
+	IdleConnTimeout:       90 * time.Second,
+}}
+
+// loadHTTP is for loads: Ollama answers a load only once the model is
+// in memory, which takes minutes for a big one. checkLoad bounds it.
+var loadHTTP = &http.Client{}
 
 // modelStore is the Hugging Face cache AFK pulls recipe weights into.
 var modelStore = func(e localengine.Env) localstore.Store {
@@ -277,14 +288,25 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		if f.json {
 			printHJSON(stdout, stderr, map[string]any{"verb": verb, "done": false, "error": err.Error()})
-			return 1
+		} else {
+			fmt.Fprintf(stderr, "afk local %s: %v\n", verb, err)
 		}
-		fmt.Fprintf(stderr, "afk local %s: %v\n", verb, err)
 		var ue usageError
 		if errors.As(err, &ue) {
 			return 2
 		}
 		return 1
+	}
+	// ask asks once; -y answers yes. --json never does, and with nobody
+	// to ask the answer is a usage error, as for afk local engine.
+	ask := func(q, what string) (bool, error) {
+		if f.yes {
+			return true, nil
+		}
+		if f.json || !o.isTTY {
+			return false, usageError{fmt.Errorf("%s needs a yes: run it in a terminal, or add -y", what)}
+		}
+		return o.confirm(q), nil
 	}
 	if verb == "pulled" {
 		if len(f.args) > 0 {
@@ -318,9 +340,9 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if t.Recipe != "" {
 		switch verb {
 		case "pull":
-			return pullRecipe(ctx, o, e, cat, t.Recipe, f, stdout, stderr, fail)
+			return pullRecipe(ctx, e, cat, t.Recipe, f, stdout, stderr, fail, ask)
 		case "rm":
-			return removeRecipe(o, e, cat, t.Recipe, f, stdout, fail)
+			return removeRecipe(e, cat, t.Recipe, f, stdout, stderr, fail, ask)
 		}
 		return fail(usageError{fmt.Errorf("%s is a recipe: AFK loads its weights with the recipe's own engine, which a later AFK runs", t.Recipe)})
 	}
@@ -346,18 +368,24 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if t.Engine == "ollama" && in.Store != "" {
 			q += " (it keeps models in " + in.Store + ")"
 		}
+		if !f.noCheck {
+			q += ", then load it once at " + ctxLabel(want) + " context to check it"
+			if t.Engine == "llama.cpp" {
+				q += " (AFK may restart the llama.cpp server it started, so it reads the model's preset; that unloads its other models)"
+			}
+		}
 		if f.dry {
-			fmt.Fprintln(stdout, "afk local pull would: "+q+", then load it once at "+ctxLabel(want)+" context to check it.")
+			if f.json {
+				return printHJSON(stdout, stderr, map[string]any{"verb": verb, "dry_run": true, "engine": man.Name, "model": t.Model, "plan": q})
+			}
+			fmt.Fprintln(stdout, "afk local pull would: "+q+".")
 			return 0
 		}
-		if !f.yes && !f.json {
-			if !o.isTTY {
-				return fail(errors.New("downloading a model needs a yes: run it in a terminal, or add -y"))
-			}
-			if !o.confirm(q + "?") {
-				fmt.Fprintln(stdout, "Nothing downloaded.")
-				return 1
-			}
+		if ok, err := ask(q+"?", "downloading a model"); err != nil {
+			return fail(err)
+		} else if !ok {
+			fmt.Fprintln(stdout, "Nothing downloaded.")
+			return 1
 		}
 		if err := pullInto(ctx, t, in, stderr, f.json); err != nil {
 			return fail(err)
@@ -373,8 +401,16 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		fallthrough
 	case "load":
-		c, err := checkLoad(ctx, e, man, in, t.Model, want, f.keep, stderr)
-		saveCheck(e, c)
+		restart := func() (bool, error) {
+			if verb == "pull" {
+				return true, nil // asked with the pull
+			}
+			return ask("To check "+t.Model+" at "+ctxLabel(want)+" context, AFK restarts the llama.cpp server it started so it reads the model's preset; that unloads its other models. Restart it?", "restarting llama.cpp")
+		}
+		c, err := checkLoad(ctx, e, man, in, t.Model, want, f.keep, restart, stderr)
+		if c.Error != "" || err == nil {
+			saveCheck(e, c)
+		}
 		if f.json {
 			out := map[string]any{"verb": verb, "done": err == nil, "engine": man.Name, "model": t.Model, "check": c}
 			if err != nil {
@@ -392,17 +428,17 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	case "rm":
 		q := fmt.Sprintf("Delete %s from %s", t.Model, man.Display)
 		if f.dry {
+			if f.json {
+				return printHJSON(stdout, stderr, map[string]any{"verb": verb, "dry_run": true, "engine": man.Name, "model": t.Model, "plan": q})
+			}
 			fmt.Fprintln(stdout, "afk local rm would: "+q+".")
 			return 0
 		}
-		if !f.yes && !f.json {
-			if !o.isTTY {
-				return fail(errors.New("deleting a model needs a yes: run it in a terminal, or add -y"))
-			}
-			if !o.confirm(q + "?") {
-				fmt.Fprintln(stdout, "Nothing deleted.")
-				return 1
-			}
+		if ok, err := ask(q+"?", "deleting a model"); err != nil {
+			return fail(err)
+		} else if !ok {
+			fmt.Fprintln(stdout, "Nothing deleted.")
+			return 1
 		}
 		if err := deleteFrom(ctx, e, t, in); err != nil {
 			return fail(err)
@@ -470,7 +506,7 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 		return localstore.Ollama{Base: in.URL, Client: pullHTTP}.Pull(ctx, t.Model, p)
 	case "llama.cpp":
 		r := localstore.LlamaRouter{Base: in.URL, Client: pullHTTP}
-		if m, ok, err := r.Find(ctx, t.Model); err == nil && ok && m.Status != "downloading" {
+		if m, ok, err := r.Find(ctx, t.Model); err == nil && ok && localstore.Downloaded(m.Status) {
 			return nil // already in the cache
 		}
 		return r.Pull(ctx, t.Model, p)
@@ -479,28 +515,54 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 }
 
 // checkLoad loads model once at want tokens of context and reads where
-// it went, then unloads it unless keep.
-func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, model string, want int, keep bool, stderr io.Writer) (modelCheck, error) {
-	c := modelCheck{Engine: man.Name, Model: model, Asked: want, At: time.Now().UTC()}
+// it went. A model that was loaded before stays loaded afterwards, as
+// does one with keep; any other is unloaded. restart is asked before
+// AFK restarts llama.cpp to read a changed preset.
+func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, model string, want int, keep bool, restart func() (bool, error), stderr io.Writer) (c modelCheck, err error) {
+	c = modelCheck{Engine: man.Name, Model: model, Asked: want, At: time.Now().UTC()}
+	defer func() {
+		if err != nil && c.Error == "" {
+			var ue usageError
+			if !errors.As(err, &ue) {
+				c.Error = err.Error()
+			}
+		}
+	}()
 	lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	switch man.Name {
 	case "ollama":
-		o := localstore.Ollama{Base: in.URL, Client: pullHTTP}
-		l, err := o.Load(lctx, model, want, "5m")
+		o := localstore.Ollama{Base: in.URL, Client: loadHTTP}
+		was := false
+		if ps, err := o.PS(lctx); err == nil {
+			for _, l := range ps {
+				if l.Name == model || l.Model == model {
+					was = true
+				}
+			}
+		}
+		if was {
+			// Loaded at another context it would be reused as it is:
+			// unload it, so the check loads it at want.
+			_ = o.Unload(lctx, model)
+		}
+		keepAlive := "5m"
+		if keep || was {
+			keepAlive = "-1m" // until unloaded or Ollama stops
+		}
+		l, err := o.Load(lctx, model, want, keepAlive)
 		if err != nil {
-			c.Error = err.Error()
 			return c, err
 		}
 		c.Ctx, c.GPU, c.CPU = l.Context, l.SizeVRAM, l.Size-l.SizeVRAM
 		if c.CPU < 0 {
 			c.CPU = 0
 		}
-		if !keep {
+		if !keep && !was {
 			_ = o.Unload(lctx, model)
 		}
 	case "llama.cpp":
-		r := localstore.LlamaRouter{Base: in.URL, Client: pullHTTP}
+		r := localstore.LlamaRouter{Base: in.URL, Client: loadHTTP}
 		m, ok, err := r.Find(lctx, model)
 		if err != nil {
 			return c, err
@@ -512,21 +574,37 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		if m.TrainCtx > 0 && m.TrainCtx < ctxN {
 			ctxN = m.TrainCtx
 		}
-		changed, err := localengine.SetPreset(e, model, ctxN)
-		if err != nil {
-			return c, err
-		}
-		if changed || m.Source != "preset" {
+		was := m.Status == "loaded" || m.Status == "loading"
+		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" {
+			if err := canReload(e, in); err != nil {
+				return c, err
+			}
+			if ok, err := restart(); err != nil {
+				return c, err
+			} else if !ok {
+				return c, usageError{errors.New("nothing checked: llama.cpp wasn't restarted")}
+			}
+			if _, err := localengine.SetPreset(e, model, ctxN); err != nil {
+				return c, err
+			}
 			if err := reloadRouter(lctx, e, man, in, stderr); err != nil {
 				return c, err
 			}
-		}
-		if m.Status == "loaded" {
-			_ = r.Unload(lctx, model)
+			m, ok, err = r.Find(lctx, model)
+			if err != nil {
+				return c, err
+			}
+			if !ok || m.Source != "preset" {
+				return c, fmt.Errorf("llama.cpp didn't take AFK's preset for %s after a restart (its build may predate --models-preset); afk local engine update llama.cpp may help", model)
+			}
+			was = false // the restart unloaded it
+		} else if was {
+			if err := r.UnloadWait(lctx, model); err != nil {
+				return c, err
+			}
 		}
 		info, err := r.Load(lctx, model)
 		if err != nil {
-			c.Error = err.Error()
 			return c, err
 		}
 		c.Ctx = info.Ctx
@@ -539,7 +617,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			c.GPU += used
 			c.Devices = append(c.Devices, fmt.Sprintf("%s %s", d.Name, gib(used)))
 		}
-		if !keep {
+		if !keep && !was {
 			_ = r.Unload(lctx, model)
 		}
 	default:
@@ -548,19 +626,72 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 	return c, nil
 }
 
-// reloadRouter restarts the llama.cpp server AFK started, so it reads
-// AFK's presets; one AFK didn't start is left running, with word.
-func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, stderr io.Writer) error {
+func presetHas(ps []localengine.Preset, id string, ctx int) bool {
+	for _, p := range ps {
+		if p.ID == id {
+			return p.Ctx == ctx
+		}
+	}
+	return false
+}
+
+// canReload says whether AFK may restart this llama.cpp server: only
+// one it started, as a process or as its user service.
+func canReload(e localengine.Env, in localengine.Info) error {
 	if in.Proc == nil && !(in.Service != nil && in.Service.ByAFK) {
 		return fmt.Errorf("llama.cpp at %s wasn't started by AFK, so AFK can't have it read its presets (%s); start it with afk local engine start llama.cpp, or add --models-preset %s to how you start it", in.URL, localengine.PresetFile(e), localengine.PresetFile(e))
 	}
+	return nil
+}
+
+// reloadRouter restarts the llama.cpp server AFK started, so it reads
+// AFK's presets. AFK's user service is written again first, so its
+// command line has the preset file too.
+func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manifest, in localengine.Info, stderr io.Writer) error {
+	if err := canReload(e, in); err != nil {
+		return err
+	}
 	fmt.Fprintln(stderr, "  restarting llama.cpp so it reads AFK's presets")
+	if in.Service != nil && in.Service.ByAFK {
+		plan, err := localengine.PlanService(e, man, in, true)
+		if err != nil {
+			return err
+		}
+		if err := localengine.ApplyService(ctx, e, plan); err != nil {
+			return err
+		}
+		// enable --now starts it if stopped; restart picks up the new
+		// command line if it was running.
+		if e.GOOS == "linux" {
+			if out, code, err := e.Run(ctx, "systemctl", "--user", "restart", localengine.UserUnit(man)+".service"); err != nil || code != 0 {
+				return fmt.Errorf("systemctl --user restart failed (exit %d): %s", code, strings.TrimSpace(string(out)))
+			}
+		}
+		return waitRouter(ctx, in.URL)
+	}
 	if _, err := localengine.Stop(ctx, e, man, in); err != nil {
 		return err
 	}
 	fresh := detectEngine(ctx, e, man)
 	_, err := localengine.Start(ctx, e, man, fresh)
 	return err
+}
+
+// waitRouter waits for the router at url to answer again.
+func waitRouter(ctx context.Context, url string) error {
+	r := localstore.LlamaRouter{Base: url, Client: &http.Client{Timeout: 3 * time.Second}}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := r.Models(ctx); err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("llama.cpp didn't answer at %s within a minute of its restart", url)
 }
 
 func deleteFrom(ctx context.Context, e localengine.Env, t pullTarget, in localengine.Info) error {
@@ -579,6 +710,9 @@ func deleteFrom(ctx context.Context, e localengine.Env, t pullTarget, in localen
 		if m.Source == "preset" {
 			// A model under AFK's preset can't be removed by the router:
 			// drop the preset, let the router read that, then delete.
+			if err := canReload(e, in); err != nil {
+				return err
+			}
 			if _, err := localengine.SetPreset(e, t.Model, 0); err != nil {
 				return err
 			}
@@ -614,7 +748,7 @@ func hfToken() string {
 	return os.Getenv("HUGGING_FACE_HUB_TOKEN")
 }
 
-func pullRecipe(ctx context.Context, o hops, e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout, stderr io.Writer, fail func(error) int) int {
+func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout, stderr io.Writer, fail func(error) int, ask func(q, what string) (bool, error)) int {
 	ws, err := recipeWeights(cat, key)
 	if err != nil {
 		return fail(err)
@@ -635,9 +769,12 @@ func pullRecipe(ctx context.Context, o hops, e localengine.Env, cat *localmodels
 	var b strings.Builder
 	fmt.Fprintf(&b, "afk local pull %s: the recipe's weights, into the Hugging Face cache %s\n", key, s.Dir)
 	for _, p := range plans {
-		fmt.Fprintf(&b, "  %s@%s: %d files, %s", p.Set.Repo, shortRev(p.Set.Revision), len(p.Files), gib(p.Total))
+		fmt.Fprintf(&b, "  %s@%s: %d files, %s", p.Set.Repo, shortRev(p.Commit), len(p.Files), gib(p.Total))
+		if p.Set.Revision != p.Commit {
+			fmt.Fprintf(&b, " (%s now)", p.Set.Revision)
+		}
 		if p.Have > 0 {
-			fmt.Fprintf(&b, " (%s already here)", gib(p.Have))
+			fmt.Fprintf(&b, ", %s already here", gib(p.Have))
 		}
 		b.WriteString("\n")
 	}
@@ -656,13 +793,15 @@ func pullRecipe(ctx context.Context, o hops, e localengine.Env, cat *localmodels
 		return fail(fmt.Errorf("not enough room: %s to download, %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(free), s.Dir))
 	}
 	if f.dry {
+		if f.json {
+			return printHJSON(stdout, stderr, map[string]any{"verb": "pull", "dry_run": true, "recipe": key, "cache": s.Dir, "plans": plans, "need_bytes": need, "total_bytes": total})
+		}
 		return 0
 	}
-	if need > 0 && !f.yes && !f.json {
-		if !o.isTTY {
-			return fail(errors.New("downloading weights needs a yes: run it in a terminal, or add -y"))
-		}
-		if !o.confirm("Download " + gib(need) + "?") {
+	if need > 0 {
+		if ok, err := ask("Download "+gib(need)+"?", "downloading weights"); err != nil {
+			return fail(err)
+		} else if !ok {
 			fmt.Fprintln(stdout, "Nothing downloaded.")
 			return 1
 		}
@@ -678,40 +817,51 @@ func pullRecipe(ctx context.Context, o hops, e localengine.Env, cat *localmodels
 	if f.json {
 		return printHJSON(stdout, stderr, map[string]any{"verb": "pull", "done": true, "recipe": key, "pulled": entries})
 	}
-	fmt.Fprintf(stdout, "Done: %s's weights are in %s, sha256-checked.\n", key, s.Dir)
+	fmt.Fprintf(stdout, "Done: %s's weights are in %s.\n", key, s.Dir)
 	return 0
 }
 
-func removeRecipe(o hops, e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout io.Writer, fail func(error) int) int {
+func removeRecipe(e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout, stderr io.Writer, fail func(error) int, ask func(q, what string) (bool, error)) int {
 	ws, err := recipeWeights(cat, key)
 	if err != nil {
 		return fail(err)
 	}
 	s := modelStore(e)
 	if f.dry {
+		if f.json {
+			return printHJSON(stdout, stderr, map[string]any{"verb": "rm", "dry_run": true, "recipe": key, "cache": s.Dir, "weights": ws})
+		}
 		for _, w := range ws {
-			fmt.Fprintf(stdout, "afk local rm would delete %s@%s from %s\n", w.Repo, shortRev(w.Revision), s.Dir)
+			fmt.Fprintf(stdout, "afk local rm would delete the files AFK pulled for %s@%s from %s, unless another recipe uses them\n", w.Repo, shortRev(w.Revision), s.Dir)
 		}
 		return 0
 	}
-	if !f.yes && !f.json {
-		if !o.isTTY {
-			return fail(errors.New("deleting weights needs a yes: run it in a terminal, or add -y"))
-		}
-		if !o.confirm("Delete " + key + "'s weights from " + s.Dir + "?") {
-			fmt.Fprintln(stdout, "Nothing deleted.")
-			return 1
-		}
+	if ok, err := ask("Delete the weights AFK pulled for "+key+" from "+s.Dir+"?", "deleting weights"); err != nil {
+		return fail(err)
+	} else if !ok {
+		fmt.Fprintln(stdout, "Nothing deleted.")
+		return 1
 	}
+	var said []string
 	for _, w := range ws {
-		if _, err := s.Remove(w.Repo, w.Revision); err != nil {
+		_, kept, gone, err := s.Remove(w.Repo, w.Revision, key)
+		switch {
+		case err != nil:
 			return fail(err)
+		case !gone:
+			said = append(said, fmt.Sprintf("AFK didn't pull %s@%s, so it stays", w.Repo, shortRev(w.Revision)))
+		case kept:
+			said = append(said, fmt.Sprintf("%s@%s stays: another recipe AFK pulled uses it", w.Repo, shortRev(w.Revision)))
+		default:
+			said = append(said, fmt.Sprintf("deleted %s@%s", w.Repo, shortRev(w.Revision)))
 		}
 	}
 	if f.json {
-		return printHJSON(stdout, io.Discard, map[string]any{"verb": "rm", "done": true, "recipe": key})
+		return printHJSON(stdout, stderr, map[string]any{"verb": "rm", "done": true, "recipe": key, "said": said})
 	}
-	fmt.Fprintf(stdout, "Deleted %s's weights.\n", key)
+	for _, l := range said {
+		fmt.Fprintln(stdout, l+".")
+	}
 	return 0
 }
 

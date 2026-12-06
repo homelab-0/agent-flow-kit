@@ -91,10 +91,17 @@ type Entry struct {
 	Files     []HFFile  `json:"files"`
 	Bytes     int64     `json:"bytes"`
 	FetchedAt time.Time `json:"fetched_at"`
+	// Ref is the branch or tag the recipe named, when it named one
+	// rather than a commit; Revision is then the commit it pointed to.
+	Ref string `json:"ref,omitempty"`
 	// For names the recipes this was pulled for.
 	For []string `json:"for,omitempty"`
 	// Dir is the snapshot folder the files are in.
 	Dir string `json:"dir"`
+	// Blobs are the blobs (by sha256) and Wrote the snapshot files (by
+	// path) AFK itself put there: removing deletes those and nothing else.
+	Blobs []string `json:"blobs,omitempty"`
+	Wrote []string `json:"wrote,omitempty"`
 }
 
 // Store is a Hugging Face hub cache (models--owner--name/blobs,
@@ -165,8 +172,10 @@ func (s Store) save(es []Entry) error {
 
 // Plan is what a pull will download.
 type Plan struct {
-	Set   WeightSet
-	Files []HFFile
+	Set WeightSet
+	// Commit is the commit Set.Revision names.
+	Commit string
+	Files  []HFFile
 	// Have is the bytes already in place (whole files or parts).
 	Have  int64
 	Total int64
@@ -180,7 +189,7 @@ func (p Plan) Need() int64 { return p.Total - p.Have }
 // in LFS, as the hub does; a file without one is written straight into
 // the snapshot.
 func (s Store) blobPath(repo, rev string, f HFFile) string {
-	if f.SHA256 != "" {
+	if validSHA256(f.SHA256) {
 		return filepath.Join(s.repoDir(repo), "blobs", f.SHA256)
 	}
 	return filepath.Join(s.SnapshotDir(repo, rev), filepath.FromSlash(f.Path))
@@ -189,11 +198,15 @@ func (s Store) blobPath(repo, rev string, f HFFile) string {
 // PlanPull lists what pulling set needs, from the repo's tree at the
 // pinned revision.
 func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, token string) (Plan, error) {
-	tree, err := Tree(ctx, c, set.Repo, set.Revision, token)
+	commit, err := ResolveRevision(ctx, c, set.Repo, set.Revision, token)
 	if err != nil {
 		return Plan{}, err
 	}
-	p := Plan{Set: set, Dir: s.SnapshotDir(set.Repo, set.Revision)}
+	tree, err := Tree(ctx, c, set.Repo, commit, token)
+	if err != nil {
+		return Plan{}, err
+	}
+	p := Plan{Set: set, Commit: commit, Dir: s.SnapshotDir(set.Repo, commit)}
 	byPath := map[string]HFFile{}
 	for _, f := range tree {
 		byPath[f.Path] = f
@@ -211,7 +224,7 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 	}
 	for _, f := range p.Files {
 		p.Total += f.Size
-		dest := s.blobPath(set.Repo, set.Revision, f)
+		dest := s.blobPath(set.Repo, commit, f)
 		if st, err := os.Stat(dest); err == nil && st.Size() == f.Size {
 			p.Have += f.Size
 		} else if st, err := os.Stat(dest + ".part"); err == nil && st.Size() <= f.Size {
@@ -222,91 +235,179 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 }
 
 // Pull downloads what p lists, links each file into its snapshot and
-// records it. A blob already in place at its size is kept: the hub
-// names blobs by their sha256, and AFK checked its own when it wrote
-// them.
+// records it. A blob already in the cache under its sha256 name is used
+// as it is: the hub names blobs by their content, and whoever wrote it
+// (AFK, or a Hugging Face tool) checked it then.
 func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey string, now time.Time, progress Progress) (Entry, error) {
+	if !IsCommit(p.Commit) {
+		return Entry{}, fmt.Errorf("%s@%s isn't pinned to a commit", p.Set.Repo, p.Set.Revision)
+	}
 	if err := os.MkdirAll(p.Dir, 0o755); err != nil {
 		return Entry{}, err
 	}
-	// The lock is touched as bytes arrive, so a pull that died leaves a
-	// lock that goes stale in minutes.
-	lock, err := statefile.Acquire(filepath.Join(s.repoDir(p.Set.Repo), ".afk-pull.lock"), 5*time.Second, 10*time.Minute)
+	lock, err := s.lockRepo(p.Set.Repo)
 	if err != nil {
-		return Entry{}, fmt.Errorf("another pull of %s is running: %v", p.Set.Repo, err)
+		return Entry{}, err
 	}
-	defer lock.Release()
-	inner := progress
-	progress = func(file string, done, total int64) {
-		lock.Touch()
-		if inner != nil {
-			inner(file, done, total)
-		}
-	}
+	defer lock.release()
+	var blobs, wrote []string
 	for _, f := range p.Files {
-		blob := s.blobPath(p.Set.Repo, p.Set.Revision, f)
+		blob := s.blobPath(p.Set.Repo, p.Commit, f)
 		if st, err := os.Stat(blob); !(err == nil && st.Size() == f.Size) {
-			if err := Download(ctx, c, p.Set.Repo, p.Set.Revision, token, f, blob, progress); err != nil {
+			if err := Download(ctx, c, p.Set.Repo, p.Commit, token, f, blob, progress); err != nil {
 				return Entry{}, err
+			}
+			if f.SHA256 != "" {
+				blobs = append(blobs, f.SHA256)
+			} else {
+				wrote = append(wrote, f.Path)
 			}
 		}
 		if f.SHA256 != "" {
-			if err := linkInto(blob, filepath.Join(p.Dir, filepath.FromSlash(f.Path))); err != nil {
+			made, err := linkInto(blob, filepath.Join(p.Dir, filepath.FromSlash(f.Path)))
+			if err != nil {
 				return Entry{}, err
+			}
+			if made {
+				wrote = append(wrote, f.Path)
 			}
 		}
 	}
+	if p.Set.Revision != p.Commit {
+		ref := filepath.Join(s.repoDir(p.Set.Repo), "refs", filepath.FromSlash(p.Set.Revision))
+		if err := os.MkdirAll(filepath.Dir(ref), 0o755); err == nil {
+			_ = os.WriteFile(ref, []byte(p.Commit), 0o644)
+		}
+	}
+	var out Entry
+	err = s.update(func(es []Entry) ([]Entry, error) {
+		e := Entry{Repo: p.Set.Repo, Revision: p.Commit, Files: p.Files, FetchedAt: now.UTC(), Dir: p.Dir, Blobs: blobs, Wrote: wrote}
+		if p.Set.Revision != p.Commit {
+			e.Ref = p.Set.Revision
+		}
+		kept := es[:0]
+		for _, old := range es {
+			if old.Repo == e.Repo && old.Revision == e.Revision {
+				e.For = old.For
+				e.Files = mergeFiles(old.Files, e.Files)
+				e.Blobs = union(old.Blobs, e.Blobs)
+				e.Wrote = union(old.Wrote, e.Wrote)
+				if e.Ref == "" {
+					e.Ref = old.Ref
+				}
+				continue
+			}
+			kept = append(kept, old)
+		}
+		if forKey != "" && !contains(e.For, forKey) {
+			e.For = append(e.For, forKey)
+		}
+		for _, f := range e.Files {
+			e.Bytes += f.Size
+		}
+		out = e
+		return append(kept, e), nil
+	})
+	return out, err
+}
+
+type repoLock struct {
+	l    *statefile.Lock
+	stop chan struct{}
+}
+
+func (r repoLock) release() {
+	close(r.stop)
+	r.l.Release()
+}
+
+// lockRepo takes the repo's pull lock and keeps it fresh while held, so
+// a long hash or a slow download never lets a second pull in; one left
+// by a pull that died goes stale in minutes.
+func (s Store) lockRepo(repo string) (repoLock, error) {
+	if err := os.MkdirAll(s.repoDir(repo), 0o755); err != nil {
+		return repoLock{}, err
+	}
+	l, err := statefile.Acquire(filepath.Join(s.repoDir(repo), ".afk-pull.lock"), 5*time.Second, 10*time.Minute)
+	if err != nil {
+		return repoLock{}, fmt.Errorf("another pull of %s is running: %v", repo, err)
+	}
+	r := repoLock{l: l, stop: make(chan struct{})}
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-r.stop:
+				return
+			case <-t.C:
+				l.Touch()
+			}
+		}
+	}()
+	return r, nil
+}
+
+// update changes AFK's record under its own lock, so two pulls at once
+// don't lose each other's entries.
+func (s Store) update(change func([]Entry) ([]Entry, error)) error {
+	if err := os.MkdirAll(filepath.Dir(s.Index), 0o755); err != nil {
+		return err
+	}
+	l, err := statefile.Acquire(s.Index+".lock", 30*time.Second, 2*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer l.Release()
 	es, err := s.List()
 	if err != nil {
-		return Entry{}, err
+		return err
 	}
-	e := Entry{Repo: p.Set.Repo, Revision: p.Set.Revision, Files: p.Files, FetchedAt: now.UTC(), Dir: p.Dir}
-	kept := es[:0]
-	for _, old := range es {
-		if old.Repo == e.Repo && old.Revision == e.Revision {
-			e.For = old.For
-			e.Files = mergeFiles(old.Files, e.Files)
-			continue
+	es, err = change(es)
+	if err != nil {
+		return err
+	}
+	return s.save(es)
+}
+
+func union(a, b []string) []string {
+	out := append([]string{}, a...)
+	for _, x := range b {
+		if !contains(out, x) {
+			out = append(out, x)
 		}
-		kept = append(kept, old)
 	}
-	if forKey != "" && !contains(e.For, forKey) {
-		e.For = append(e.For, forKey)
-	}
-	for _, f := range e.Files {
-		e.Bytes += f.Size
-	}
-	if err := s.save(append(kept, e)); err != nil {
-		return Entry{}, err
-	}
-	return e, nil
+	sort.Strings(out)
+	return out
 }
 
 // linkInto puts blob at dest as the hub does: a relative symbolic link,
 // or, where links can't be made (Windows without the right), a copy.
-func linkInto(blob, dest string) error {
+// It reports whether it put something there; a file already in place
+// is someone's and stays.
+func linkInto(blob, dest string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	if t, err := os.Readlink(dest); err == nil {
 		if filepath.Clean(filepath.Join(filepath.Dir(dest), t)) == filepath.Clean(blob) {
-			return nil
+			return false, nil
 		}
-		_ = os.Remove(dest)
+		return false, fmt.Errorf("%s already links to something else; AFK leaves it", dest)
 	} else if st, err := os.Stat(dest); err == nil {
 		if bst, berr := os.Stat(blob); berr == nil && st.Size() == bst.Size() {
-			return nil
+			return false, nil
 		}
-		_ = os.Remove(dest)
+		return false, fmt.Errorf("%s is already there with other contents; AFK leaves it", dest)
 	}
 	rel, err := filepath.Rel(filepath.Dir(dest), blob)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := os.Symlink(rel, dest); err == nil {
-		return nil
+		return true, nil
 	}
-	return copyFile(blob, dest)
+	return true, copyFile(blob, dest)
 }
 
 func copyFile(src, dest string) error {
@@ -342,35 +443,79 @@ func mergeFiles(a, b []HFFile) []HFFile {
 	return out
 }
 
-// Remove deletes a snapshot AFK pulled, and each blob no other snapshot
-// of the repo still links to. A repo AFK has no record of is left
-// alone: other tools share the cache.
-func (s Store) Remove(repo, rev string) (Entry, error) {
-	es, err := s.List()
+// Remove takes forKey off repo@rev's record (rev may be the commit or
+// the branch the recipe named) and, when no recipe still needs it,
+// deletes the snapshot files and blobs AFK itself put there, keeping a
+// blob some other snapshot file still links to. Files other tools put in
+// the cache stay. kept says other recipes still use it; gone is false
+// when AFK has no record of it.
+func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err error) {
+	lock, err := s.lockRepo(repo)
 	if err != nil {
-		return Entry{}, err
+		return Entry{}, false, false, err
 	}
-	for i, e := range es {
-		if e.Repo != repo || (rev != "" && e.Revision != rev) {
-			continue
-		}
-		snap := s.SnapshotDir(e.Repo, e.Revision)
-		if err := os.RemoveAll(snap); err != nil {
-			return Entry{}, err
-		}
-		used := s.linkedBlobs(e.Repo)
-		for _, f := range e.Files {
-			if f.SHA256 == "" || used[f.SHA256] {
+	defer lock.release()
+	err = s.update(func(es []Entry) ([]Entry, error) {
+		for i, x := range es {
+			if x.Repo != repo || (rev != "" && x.Revision != rev && x.Ref != rev) {
 				continue
 			}
-			_ = os.Remove(s.blobPath(e.Repo, e.Revision, f))
+			e, gone = x, true
+			if forKey != "" {
+				var left []string
+				for _, k := range x.For {
+					if k != forKey {
+						left = append(left, k)
+					}
+				}
+				if len(left) > 0 {
+					es[i].For, kept = left, true
+					return es, nil
+				}
+			}
+			snap := s.SnapshotDir(x.Repo, x.Revision)
+			var errs []string
+			for _, p := range x.Wrote {
+				if !safeRel(p) {
+					continue
+				}
+				if err := os.Remove(filepath.Join(snap, filepath.FromSlash(p))); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err.Error())
+				}
+			}
+			removeEmptyDirs(snap)
+			used := s.linkedBlobs(x.Repo)
+			for _, b := range x.Blobs {
+				if !validSHA256(b) || used[b] {
+					continue
+				}
+				if err := os.Remove(filepath.Join(s.repoDir(x.Repo), "blobs", b)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err.Error())
+				}
+			}
+			if len(errs) > 0 {
+				return nil, fmt.Errorf("some of %s's files couldn't be deleted (an engine may have them open); run it again once it's stopped: %s", repo, strings.Join(errs, "; "))
+			}
+			return append(es[:i:i], es[i+1:]...), nil
 		}
-		if err := s.save(append(es[:i:i], es[i+1:]...)); err != nil {
-			return Entry{}, err
+		return es, nil
+	})
+	return e, kept, gone, err
+}
+
+// removeEmptyDirs removes dir and the folders under it that are empty
+// now, and nothing else.
+func removeEmptyDirs(dir string) {
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			dirs = append(dirs, p)
 		}
-		return e, nil
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i]) // fails, and so stays, unless empty
 	}
-	return Entry{}, fmt.Errorf("AFK didn't pull %s, so it leaves it in the cache (%s)", repo, s.Dir)
 }
 
 // linkedBlobs are the blobs some snapshot of repo still uses.

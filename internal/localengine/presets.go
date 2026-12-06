@@ -97,12 +97,6 @@ func SetPreset(e Env, id string, ctx int) (bool, error) {
 	for _, p := range kept {
 		fmt.Fprintf(&b, "\n[%s]\nhf-repo = %s\nctx-size = %d\nload-on-startup = false\n", p.ID, p.ID, p.Ctx)
 	}
-	if len(kept) == 0 {
-		if err := os.Remove(PresetFile(e)); err != nil && !os.IsNotExist(err) {
-			return false, err
-		}
-		return true, nil
-	}
 	if err := os.MkdirAll(filepath.Dir(PresetFile(e)), 0o700); err != nil {
 		return false, err
 	}

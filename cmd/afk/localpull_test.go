@@ -201,8 +201,14 @@ func TestLocalPullNeedsRunningEngineAndYes(t *testing.T) {
 	f.infos[0].Running, f.infos[0].URL = true, url
 	f.tty = false
 	_, errb, code = runLocal("pull", "qwen3:0.6b")
-	if code != 1 || !strings.Contains(errb, "add -y") {
+	if code != 2 || !strings.Contains(errb, "add -y") {
 		t.Errorf("no terminal: %d %q", code, errb)
+	}
+	// --json is no yes either.
+	f.tty = true
+	out, _, code := runLocal("rm", "qwen3:0.6b", "--json")
+	if code != 2 || !strings.Contains(out, "needs a yes") {
+		t.Errorf("rm --json without -y: %d %q", code, out)
 	}
 	installsAllowed = func() (bool, string) { return false, "local.installs is off" }
 	_, errb, code = runLocal("pull", "qwen3:0.6b", "-y")
@@ -231,9 +237,8 @@ func TestLocalLoadLlamaNotStartedByAFK(t *testing.T) {
 	if code != 1 || !strings.Contains(errb, "wasn't started by AFK") || !strings.Contains(errb, "--models-preset") {
 		t.Errorf("%d %q", code, errb)
 	}
-	ps, _ := localengine.Presets(f.e)
-	if len(ps) != 1 || ps[0].Ctx != 40960 {
-		t.Errorf("presets %+v", ps)
+	if ps, _ := localengine.Presets(f.e); len(ps) != 0 {
+		t.Errorf("wrote a preset for a server AFK can't restart: %+v", ps)
 	}
 }
 
@@ -241,15 +246,15 @@ func TestLocalPullRecipeWeights(t *testing.T) {
 	files := map[string][]byte{"config.json": []byte(`{"a":1}`), "model.safetensors": []byte(strings.Repeat("w", 3000)), "README.md": []byte("readme")}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/models/org/model/tree/abc123":
+		case r.URL.Path == "/api/models/org/model/tree/0123456789abcdef0123456789abcdef01234567":
 			var es []map[string]any
 			for p, b := range files {
 				h := sha256.Sum256(b)
 				es = append(es, map[string]any{"type": "file", "path": p, "size": len(b), "lfs": map[string]any{"oid": hex.EncodeToString(h[:]), "size": len(b)}})
 			}
 			_ = json.NewEncoder(w).Encode(es)
-		case strings.HasPrefix(r.URL.Path, "/org/model/resolve/abc123/"):
-			b, ok := files[strings.TrimPrefix(r.URL.Path, "/org/model/resolve/abc123/")]
+		case strings.HasPrefix(r.URL.Path, "/org/model/resolve/0123456789abcdef0123456789abcdef01234567/"):
+			b, ok := files[strings.TrimPrefix(r.URL.Path, "/org/model/resolve/0123456789abcdef0123456789abcdef01234567/")]
 			if !ok {
 				http.NotFound(w, r)
 				return
@@ -266,12 +271,12 @@ func TestLocalPullRecipeWeights(t *testing.T) {
 
 	f := setupPull(t)
 	cat := &localmodels.Catalog{Recipes: map[string]localmodels.Recipe{
-		"model-awq": {Engine: "vllm", Launch: localmodels.Launch{Weights: json.RawMessage(`{"repo":"org/model","revision":"abc123","files":["config.json","model.safetensors"]}`)}},
+		"model-awq": {Engine: "vllm", Launch: localmodels.Launch{Weights: json.RawMessage(`{"repo":"org/model","revision":"0123456789abcdef0123456789abcdef01234567","files":["config.json","model.safetensors"]}`)}},
 	}}
 	pullCatalog = func(context.Context) *localmodels.Catalog { return cat }
 
 	out, errb, code := runLocal("pull", "model-awq", "--dry-run")
-	if code != 0 || !strings.Contains(out, "org/model@abc123: 2 files") {
+	if code != 0 || !strings.Contains(out, "org/model@0123456789ab: 2 files") {
 		t.Fatalf("dry run %d %q %q", code, out, errb)
 	}
 	cache := modelStore(f.e).Dir
@@ -279,18 +284,18 @@ func TestLocalPullRecipeWeights(t *testing.T) {
 		t.Error("a dry run wrote the cache")
 	}
 	out, errb, code = runLocal("pull", "model-awq", "-y")
-	if code != 0 || !strings.Contains(out, "sha256-checked") {
+	if code != 0 || !strings.Contains(out, "Done: model-awq") {
 		t.Fatalf("pull %d %q %q", code, out, errb)
 	}
-	got, err := os.ReadFile(filepath.Join(cache, "models--org--model", "snapshots", "abc123", "model.safetensors"))
+	got, err := os.ReadFile(filepath.Join(cache, "models--org--model", "snapshots", "0123456789abcdef0123456789abcdef01234567", "model.safetensors"))
 	if err != nil || len(got) != 3000 {
 		t.Fatalf("snapshot file: %d %v", len(got), err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "models--org--model", "snapshots", "abc123", "README.md")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cache, "models--org--model", "snapshots", "0123456789abcdef0123456789abcdef01234567", "README.md")); !os.IsNotExist(err) {
 		t.Error("pulled a file the recipe didn't name")
 	}
 	out, _, _ = runLocal("pulled")
-	if !strings.Contains(out, "org/model@abc123") || !strings.Contains(out, "model-awq") {
+	if !strings.Contains(out, "org/model@0123456789ab:") || !strings.Contains(out, "model-awq") {
 		t.Errorf("pulled %q", out)
 	}
 	if out, errb, code := runLocal("load", "model-awq"); code != 2 || !strings.Contains(errb, "is a recipe") {
@@ -299,7 +304,7 @@ func TestLocalPullRecipeWeights(t *testing.T) {
 	if _, errb, code := runLocal("rm", "model-awq", "-y"); code != 0 {
 		t.Fatalf("rm %d %q", code, errb)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "models--org--model", "snapshots", "abc123")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cache, "models--org--model", "snapshots", "0123456789abcdef0123456789abcdef01234567")); !os.IsNotExist(err) {
 		t.Error("rm left the snapshot")
 	}
 }

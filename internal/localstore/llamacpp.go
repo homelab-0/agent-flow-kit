@@ -209,9 +209,12 @@ func nextEvent(sc *bufio.Scanner) (sseEvent, bool) {
 	return sseEvent{}, false
 }
 
-// mine reports whether an event is about id (an event naming no model
-// is taken as about the one being waited on).
-func (e sseEvent) mine(id string) bool { return e.Model == "" || e.Model == id }
+// mine reports whether an event is about id. A download event that
+// names no model is taken as about the one being downloaded; any other
+// must name it.
+func (e sseEvent) mine(id string) bool {
+	return e.Model == id || (e.Model == "" && strings.HasPrefix(e.Event, "download"))
+}
 
 // Pull has the router download id ("owner/repo[:quant]") into the hub
 // cache, telling progress as it goes.
@@ -236,7 +239,7 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return l.settled(ctx, id, "unloaded")
+			return l.settled(ctx, id, "downloaded")
 		}
 		if !ev.mine(id) {
 			continue
@@ -257,7 +260,7 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 				}
 			}
 		case "download_finished":
-			return l.settled(ctx, id, "unloaded")
+			return l.settled(ctx, id, "downloaded")
 		case "model_status", "status_change":
 			if ev.Data.Status == "failed" {
 				return fmt.Errorf("download %s failed; the router's log says why", id)
@@ -266,14 +269,28 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 	}
 }
 
-// settled waits briefly for id to show with the wanted status.
+// Downloaded says a router model's status means its files are all
+// there.
+func Downloaded(status string) bool {
+	switch status {
+	case "unloaded", "sleeping", "loaded", "loading":
+		return true
+	}
+	return false
+}
+
+// settled waits briefly for id to show with the wanted status
+// ("downloaded" is any status that says its files are there).
 func (l LlamaRouter) settled(ctx context.Context, id, want string) error {
 	for i := 0; i < 20; i++ {
 		m, ok, err := l.Find(ctx, id)
 		if err != nil {
 			return err
 		}
-		if ok && (m.Status == want || (want == "unloaded" && m.Status != "downloading")) {
+		if ok && m.Status == "failed" {
+			return fmt.Errorf("%s shows as failed on the router; its log says why", id)
+		}
+		if ok && (m.Status == want || (want == "downloaded" && Downloaded(m.Status))) {
 			return nil
 		}
 		select {
@@ -328,6 +345,15 @@ func (l LlamaRouter) Load(ctx context.Context, id string) (LoadInfo, error) {
 			return LoadInfo{}, fmt.Errorf("%s didn't load%s; it may not fit, and the router's log says why", id, code)
 		}
 	}
+}
+
+// UnloadWait unloads id and waits until the router shows it unloaded,
+// so a load after it doesn't see the unload's own events.
+func (l LlamaRouter) UnloadWait(ctx context.Context, id string) error {
+	if err := l.Unload(ctx, id); err != nil {
+		return err
+	}
+	return l.settled(ctx, id, "unloaded")
 }
 
 // Unload stops id's child process.

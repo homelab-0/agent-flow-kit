@@ -75,6 +75,21 @@ func validRevision(rev string) bool {
 	return true
 }
 
+// validSHA256 is a lowercase hex sha256, the only name AFK gives a blob.
+func validSHA256(s string) bool { return len(s) == 64 && isHex(s) }
+
+// IsCommit is a full 40-hex git commit id.
+func IsCommit(s string) bool { return len(s) == 40 && isHex(s) }
+
+func isHex(s string) bool {
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // safeRel reports whether p is a relative path that stays inside the
 // folder it is joined to.
 func safeRel(p string) bool {
@@ -144,17 +159,52 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		f := HFFile{Path: e.Path, Size: e.Size}
 		if e.LFS != nil {
 			f.SHA256 = strings.ToLower(e.LFS.OID)
+			if !validSHA256(f.SHA256) {
+				return nil, fmt.Errorf("%s@%s: %s has a sha256 %q that isn't one", repo, rev, e.Path, e.LFS.OID)
+			}
 			if e.LFS.Size > 0 {
 				f.Size = e.LFS.Size
 			}
+		}
+		if f.Size < 0 {
+			return nil, fmt.Errorf("%s@%s: %s has a size of %d", repo, rev, e.Path, f.Size)
 		}
 		out = append(out, f)
 	}
 	return out, nil
 }
 
+// ResolveRevision turns a branch or tag into the commit it points to
+// now, so what AFK downloads is pinned. A full commit id is returned as is.
+func ResolveRevision(ctx context.Context, c *http.Client, repo, rev, token string) (string, error) {
+	if IsCommit(rev) {
+		return rev, nil
+	}
+	if !validRepo(repo) || !validRevision(rev) {
+		return "", fmt.Errorf("%s@%s isn't a repo and revision AFK can read", repo, rev)
+	}
+	resp, err := hfGet(ctx, c, HFBase+"/api/models/"+repo+"/revision/"+url.PathEscape(rev), token, nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", hfStatusErr(resp, repo+"@"+rev)
+	}
+	var v struct {
+		SHA string `json:"sha"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&v); err != nil || !IsCommit(v.SHA) {
+		return "", fmt.Errorf("%s@%s: Hugging Face didn't say which commit that is", repo, rev)
+	}
+	return v.SHA, nil
+}
+
 // Progress is told how far a download has come.
 type Progress func(file string, done, total int64)
+
+// IdleTimeout is how long a download may go without a byte.
+var IdleTimeout = 2 * time.Minute
 
 // ErrHashMismatch is a download whose bytes aren't the ones Hugging
 // Face's tree names.
@@ -194,6 +244,12 @@ func Download(ctx context.Context, c *http.Client, repo, rev, token string, f HF
 		hdr.Set("Range", "bytes="+strconv.FormatInt(have, 10)+"-")
 	}
 	if !(f.Size > 0 && have == f.Size) {
+		// A download that stalls is stopped after IdleTimeout without a
+		// byte, so it can be resumed rather than hang.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		idle := time.AfterFunc(IdleTimeout, cancel)
+		defer idle.Stop()
 		resp, err := hfGet(ctx, c, u, token, hdr)
 		if err != nil {
 			return err
@@ -220,6 +276,7 @@ func Download(ctx context.Context, c *http.Client, repo, rev, token string, f HF
 			last := time.Time{}
 			for {
 				n, rerr := resp.Body.Read(buf)
+				idle.Reset(IdleTimeout)
 				if n > 0 {
 					if _, werr := out.Write(buf[:n]); werr != nil {
 						out.Close()

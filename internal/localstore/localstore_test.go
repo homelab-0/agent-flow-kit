@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+const C = "0123456789abcdef0123456789abcdef01234567"
+
 func sum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 // fakeHF serves one repo at one revision.
@@ -26,15 +28,17 @@ func fakeHF(t *testing.T, files map[string][]byte, bad map[string]bool) *httptes
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/models/org/model/tree/abc123":
+		case r.URL.Path == "/api/models/org/model/revision/main":
+			_ = json.NewEncoder(w).Encode(map[string]string{"sha": "0123456789abcdef0123456789abcdef01234567"})
+		case r.URL.Path == "/api/models/org/model/tree/0123456789abcdef0123456789abcdef01234567":
 			var es []map[string]any
 			for p, b := range files {
 				es = append(es, map[string]any{"type": "file", "path": p, "size": len(b), "lfs": map[string]any{"oid": sum(b), "size": len(b)}})
 			}
 			es = append(es, map[string]any{"type": "directory", "path": "sub"}, map[string]any{"type": "file", "path": "../evil", "size": 1})
 			_ = json.NewEncoder(w).Encode(es)
-		case strings.HasPrefix(r.URL.Path, "/org/model/resolve/abc123/"):
-			p := strings.TrimPrefix(r.URL.Path, "/org/model/resolve/abc123/")
+		case strings.HasPrefix(r.URL.Path, "/org/model/resolve/0123456789abcdef0123456789abcdef01234567/"):
+			p := strings.TrimPrefix(r.URL.Path, "/org/model/resolve/0123456789abcdef0123456789abcdef01234567/")
 			b, ok := files[p]
 			if !ok {
 				http.NotFound(w, r)
@@ -69,7 +73,7 @@ func fakeHF(t *testing.T, files map[string][]byte, bad map[string]bool) *httptes
 func TestTreeAndDownloadResume(t *testing.T) {
 	weights := []byte(strings.Repeat("w", 5000))
 	fakeHF(t, map[string][]byte{"model.gguf": weights, "sub/mmproj.gguf": []byte("mm")}, nil)
-	tree, err := Tree(context.Background(), http.DefaultClient, "org/model", "abc123", "")
+	tree, err := Tree(context.Background(), http.DefaultClient, "org/model", "0123456789abcdef0123456789abcdef01234567", "")
 	if err != nil || len(tree) != 2 {
 		t.Fatalf("tree %v %v", tree, err)
 	}
@@ -86,7 +90,7 @@ func TestTreeAndDownloadResume(t *testing.T) {
 		}
 	}
 	var last int64
-	if err := Download(context.Background(), http.DefaultClient, "org/model", "abc123", "", f, dest, func(_ string, done, _ int64) { last = done }); err != nil {
+	if err := Download(context.Background(), http.DefaultClient, "org/model", "0123456789abcdef0123456789abcdef01234567", "", f, dest, func(_ string, done, _ int64) { last = done }); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(dest)
@@ -100,9 +104,9 @@ func TestTreeAndDownloadResume(t *testing.T) {
 
 func TestDownloadHashMismatch(t *testing.T) {
 	fakeHF(t, map[string][]byte{"model.gguf": []byte("real bytes")}, map[string]bool{"model.gguf": true})
-	tree, _ := Tree(context.Background(), http.DefaultClient, "org/model", "abc123", "")
+	tree, _ := Tree(context.Background(), http.DefaultClient, "org/model", "0123456789abcdef0123456789abcdef01234567", "")
 	dest := filepath.Join(t.TempDir(), "model.gguf")
-	err := Download(context.Background(), http.DefaultClient, "org/model", "abc123", "", tree[0], dest, nil)
+	err := Download(context.Background(), http.DefaultClient, "org/model", "0123456789abcdef0123456789abcdef01234567", "", tree[0], dest, nil)
 	if !errors.Is(err, ErrHashMismatch) {
 		t.Fatalf("err %v", err)
 	}
@@ -144,7 +148,7 @@ func TestStorePullListRemove(t *testing.T) {
 	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights"), "README.md": []byte("readme")}, nil)
 	root := t.TempDir()
 	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "local-models.json")}
-	set := WeightSet{Repo: "org/model", Revision: "abc123", Files: []string{"model.gguf"}}
+	set := WeightSet{Repo: "org/model", Revision: "main", Files: []string{"model.gguf"}}
 	p, err := s.PlanPull(context.Background(), http.DefaultClient, set, "")
 	if err != nil || len(p.Files) != 1 || p.Need() != 7 {
 		t.Fatalf("plan %+v %v", p, err)
@@ -157,7 +161,7 @@ func TestStorePullListRemove(t *testing.T) {
 		t.Errorf("a pulled file still needs %d bytes", p.Need())
 	}
 	// The whole repo, for another recipe: the entry grows.
-	p, _ = s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: "abc123"}, "")
+	p, _ = s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: "0123456789abcdef0123456789abcdef01234567"}, "")
 	if e, err = s.Pull(context.Background(), http.DefaultClient, p, "", "recipe-2", time.Now(), nil); err != nil || len(e.Files) != 2 || len(e.For) != 2 {
 		t.Fatalf("second pull %+v %v", e, err)
 	}
@@ -166,7 +170,7 @@ func TestStorePullListRemove(t *testing.T) {
 		t.Fatalf("list %+v", es)
 	}
 	// The hub layout: the snapshot links to a blob named by its sha256.
-	link := filepath.Join(s.SnapshotDir("org/model", "abc123"), "model.gguf")
+	link := filepath.Join(s.SnapshotDir("org/model", "0123456789abcdef0123456789abcdef01234567"), "model.gguf")
 	if b, err := os.ReadFile(link); err != nil || string(b) != "weights" {
 		t.Fatalf("snapshot file: %q %v", b, err)
 	}
@@ -180,14 +184,27 @@ func TestStorePullListRemove(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..", "..", "blobs", sum([]byte("weights"))), filepath.Join(other, "model.gguf")); err != nil {
 		t.Skip(err)
 	}
-	if _, err := s.Remove("org/model", ""); err != nil {
+	// recipe-1 still needs it after recipe-2 lets go.
+	if _, kept, gone, err := s.Remove("org/model", "", "recipe-2"); err != nil || !kept || !gone {
+		t.Fatalf("remove for recipe-2: kept %v gone %v %v", kept, gone, err)
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatal("removed weights another recipe uses")
+	}
+	// A file another tool put in the snapshot stays.
+	theirs := filepath.Join(s.SnapshotDir("org/model", C), "theirs.json")
+	_ = os.WriteFile(theirs, []byte("{}"), 0o644)
+	if _, kept, _, err := s.Remove("org/model", "main", "recipe-1"); err != nil || kept {
 		t.Fatal(err)
 	}
 	if es, _ = s.List(); len(es) != 0 {
 		t.Errorf("after remove %+v", es)
 	}
-	if _, err := os.Stat(s.SnapshotDir("org/model", "abc123")); !os.IsNotExist(err) {
-		t.Error("the snapshot outlived the remove")
+	if _, err := os.Stat(link); !os.IsNotExist(err) {
+		t.Error("AFK's link outlived the remove")
+	}
+	if _, err := os.Stat(theirs); err != nil {
+		t.Error("removed a file AFK didn't put there")
 	}
 	if _, err := os.Stat(blob); err != nil {
 		t.Error("a blob another snapshot uses was removed")
@@ -195,8 +212,21 @@ func TestStorePullListRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("readme")))); !os.IsNotExist(err) {
 		t.Error("a blob nothing uses outlived the remove")
 	}
-	if _, err := s.Remove("org/model", ""); err == nil {
+	if _, _, gone, _ := s.Remove("org/model", "", ""); gone {
 		t.Error("removed a repo AFK has no record of")
+	}
+}
+
+func TestTreeRefusesBadHashes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"type":"file","path":"model.gguf","size":3,"lfs":{"oid":"../../../victim","size":3}}]`))
+	}))
+	t.Cleanup(srv.Close)
+	old := HFBase
+	HFBase = srv.URL
+	t.Cleanup(func() { HFBase = old })
+	if _, err := Tree(context.Background(), http.DefaultClient, "org/model", C, ""); err == nil {
+		t.Fatal("took a sha256 that is a path")
 	}
 }
 
@@ -315,6 +345,9 @@ func fakeRouter(t *testing.T, loadFails bool) *httptest.Server {
 			fmt.Fprint(w, `{"success":true}`)
 			events <- fmt.Sprintf(`{"model":%q,"event":"download_progress","data":{"progress":{"https://huggingface.co/x/resolve/sha/m.gguf":{"done":50,"total":100}}}}`, id)
 			status[id] = "unloaded"
+			if strings.Contains(id, "broken") {
+				status[id] = "failed"
+			}
 			events <- fmt.Sprintf(`{"model":%q,"event":"download_finished"}`, id)
 		case r.URL.Path == "/models/load":
 			if _, ok := status[id]; !ok {
@@ -380,6 +413,15 @@ func TestLlamaRouter(t *testing.T) {
 	}
 	if _, ok, _ := l.Find(ctx, "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); ok {
 		t.Error("deleted model still listed")
+	}
+}
+
+func TestLlamaRouterFailedDownload(t *testing.T) {
+	l := LlamaRouter{Base: fakeRouter(t, false).URL}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := l.Pull(ctx, "org/broken:Q4_K_M", nil); err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Errorf("a failed download passed: %v", err)
 	}
 }
 

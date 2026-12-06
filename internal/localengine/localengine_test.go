@@ -489,7 +489,12 @@ func TestPresets(t *testing.T) {
 	}
 	_, _ = SetPreset(e, "ggml-org/Qwen3-0.6B-GGUF:Q8_0", 0)
 	_, _ = SetPreset(e, "unsloth/Other-GGUF:Q4_K_M", 0)
-	if _, err := os.Stat(PresetFile(e)); !os.IsNotExist(err) {
-		t.Error("an empty preset file was kept")
+	// The file stays, empty of models, so a service started with the
+	// flag still starts.
+	if ps, _ := Presets(e); len(ps) != 0 || presetArgs(e, man, llama) == nil {
+		t.Errorf("after removing both: %+v", ps)
+	}
+	if a := presetArgs(e, man, man.Bins[1]); len(a) != 2 {
+		t.Errorf("llama-server gets no presets: %v", a)
 	}
 }

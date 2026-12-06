@@ -473,10 +473,12 @@ func PresetFile(e Env) string { return filepath.Join(e.State, "llama-presets.ini
 // presetArgs points llama.cpp's router at AFK's presets, when there are
 // any. Only `llama serve` runs as a router.
 func presetArgs(e Env, man Manifest, bin Bin) []string {
-	if man.Name != "llama.cpp" || bin.Name != "llama" {
+	if man.Name != "llama.cpp" || (bin.Name != "llama" && bin.Name != "llama-server") {
 		return nil
 	}
-	if st, err := os.Stat(PresetFile(e)); err != nil || st.Size() == 0 {
+	// Once there, the file stays (with no models in it at worst), so a
+	// user service written with the flag keeps starting.
+	if _, err := os.Stat(PresetFile(e)); err != nil {
 		return nil
 	}
 	return []string{"--models-preset", PresetFile(e)}
