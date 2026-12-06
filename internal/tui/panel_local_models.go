@@ -1,0 +1,249 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+)
+
+// The Local tab's Models view: which models the Local AI registry's
+// catalog says can run on this machine, each recipe checked against what
+// was read from it.
+
+const (
+	localMachineView = iota
+	localModelsView
+)
+
+var localViews = []string{"This machine", "Models"}
+
+// LocalView is the Local tab: the machine as read, and the models.
+type LocalView struct {
+	Machine *hw.Machine
+	Models  LocalModels
+}
+
+// LocalModels is the catalog checked against the machine.
+type LocalModels struct {
+	Report *localmodels.Report
+	// NoCatalog is a machine with no catalog downloaded yet; Err a
+	// catalog that couldn't be read.
+	NoCatalog bool
+	Err       string
+}
+
+// catalogDoneMsg is a catalog download that finished.
+type catalogDoneMsg struct {
+	panel int
+	text  string
+	err   error
+}
+
+// modelRow is one recipe in the list, under its GPU.
+type modelRow struct {
+	group int
+	fit   localmodels.Fit
+}
+
+func (m *LocalModels) rows() []modelRow {
+	if m == nil || m.Report == nil {
+		return nil
+	}
+	var out []modelRow
+	for gi, g := range m.Report.Groups {
+		for _, f := range g.Fits {
+			out = append(out, modelRow{gi, f})
+		}
+	}
+	return out
+}
+
+func (p *Panel) localKey(k string) tea.Cmd {
+	if k == "u" && p.viewOf(TabLocal) == localModelsView {
+		return p.catalogUpdate()
+	}
+	return nil
+}
+
+func (p *Panel) catalogUpdate() tea.Cmd {
+	src, ctx, id := p.src, p.ctx, p.id
+	if src == nil {
+		return nil
+	}
+	p.notice = "Downloading the model catalog…"
+	return func() tea.Msg {
+		text, err := src.LocalCatalogUpdate(ctx)
+		return catalogDoneMsg{panel: id, text: text, err: err}
+	}
+}
+
+func fitDot(t Theme, status string) seg {
+	switch status {
+	case localmodels.Fits:
+		return t.dot("ok")
+	case localmodels.Busy, localmodels.NeedsSetup:
+		return t.dot("partly")
+	}
+	return t.dot("bad")
+}
+
+func fitStatusText(s string) string {
+	switch s {
+	case localmodels.Fits:
+		return "fits"
+	case localmodels.Busy:
+		return "GPU busy"
+	case localmodels.NeedsSetup:
+		return "needs setup"
+	}
+	return "doesn't fit"
+}
+
+func ctxShort(n int) string {
+	if n >= 1024 && n%1024 == 0 {
+		return fmt.Sprintf("%dK", n/1024)
+	}
+	return fmt.Sprint(n)
+}
+
+func (p *Panel) modelsLines(w int) ([]line, line) {
+	t := p.theme
+	out := []line{t.subtabs(localViews, localModelsView), nil}
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  ")}
+	m := p.data.models
+	switch {
+	case m == nil:
+		return append(out, line{sg(t.Dim, " loading…")}), keys
+	case m.NoCatalog:
+		out = append(out,
+			line{sg(t.Plain, " No model catalog on this machine yet.")},
+			nil,
+			line{sg(t.Plain, " Press "), sg(t.Key, "u"), sg(t.Plain, " to download the Local AI registry's catalog (about 1.5 MB).")})
+		for _, l := range wrap("Each recipe in it is a model, engine and settings that passed the registry's checks on one GPU card. AFK checks each one for this machine's GPU against what it read here.", max(w-4, 20)) {
+			out = append(out, line{sg(t.Dim, "  "+l)})
+		}
+		return out, line{sg(t.Key, "u"), sg(t.Dim, " download catalog  ")}
+	case m.Err != "":
+		out = append(out, line{sg(t.Warn, " ! "+m.Err)}, nil, line{sg(t.Dim, " u downloads it again")})
+		return out, keys
+	}
+	r := m.Report
+	cat := "Local AI registry catalog"
+	if !r.Catalog.FetchedAt.IsZero() {
+		cat += " · downloaded " + r.Catalog.FetchedAt.Local().Format("2006-01-02 15:04")
+	}
+	out = append(out, line{sg(t.Dim, " "+cat)}, nil)
+	rows := m.rows()
+	sel := min(p.sel[TabLocal], len(rows)-1)
+	nameW := 14
+	for _, row := range rows {
+		nameW = max(nameW, min(len(row.fit.ModelName)+4, 32))
+	}
+	i := 0
+	for gi, g := range r.Groups {
+		name := g.GPU
+		if g.Count > 1 {
+			name = fmt.Sprintf("%d × %s", g.Count, g.GPU)
+		}
+		head := t.groupHead(name, len(g.Fits))
+		switch {
+		case g.Card != "":
+			head = append(head, sg(t.Dim, "  the registry's "+g.CardName))
+		case len(g.Near) > 0:
+			head = append(head, sg(t.Warn, "  not in the registry: AFK's estimate"))
+		default:
+			head = append(head, sg(t.Dim, "  not in the registry"))
+		}
+		out = append(out, head)
+		if g.Why != "" {
+			for _, l := range wrap(g.Why, max(w-4, 20)) {
+				out = append(out, line{sg(t.Dim, "   "+l)})
+			}
+		}
+		for _, f := range g.Fits {
+			label := f.ModelName
+			if f.Pick {
+				label += " ★"
+			}
+			if f.Cards > 1 {
+				label += fmt.Sprintf(" ×%d", f.Cards)
+			}
+			speed := "-"
+			if f.TPS > 0 {
+				speed = fmt.Sprintf("%.0f tok/s", f.TPS)
+			}
+			tail := fitStatusText(f.Status)
+			if f.Agent {
+				tail += " · agents"
+			}
+			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW)), sg(t.Plain, col(f.Engine, 14)),
+				sg(t.Plain, col(ctxShort(f.Ctx), 7)), sg(t.Plain, col(speed, 11)), sg(t.Dim, tail)}
+			out = append(out, p.selRow(row, i, w))
+			i++
+		}
+		if gi < len(r.Groups)-1 {
+			out = append(out, nil)
+		}
+	}
+	for _, n := range r.Notes {
+		out = append(out, nil)
+		out = append(out, t.wrapField("note", n, w-2)...)
+	}
+	if sel >= 0 && sel < len(rows) {
+		out = append(out, nil)
+		out = append(out, p.fitDetail(r.Groups[rows[sel].group], rows[sel].fit, w-2)...)
+	}
+	out = append(out, nil)
+	for _, l := range wrap("★ the registry's pick · speed as its run measured · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
+		out = append(out, line{sg(t.Dim, " "+l)})
+	}
+	return out, keys
+}
+
+// fitDetail is one recipe in full: what it rests on and every check.
+func (p *Panel) fitDetail(g localmodels.Group, f localmodels.Fit, w int) []line {
+	t := p.theme
+	var out []line
+	out = append(out, t.field("model", sg(t.Plain.Bold(true), f.ModelName), sg(t.Dim, "  on "+g.GPU)))
+	out = append(out, t.field("status", fitDot(t, f.Status), sg(t.Plain, " "+fitStatusText(f.Status))))
+	out = append(out, t.wrapField("basis", f.BasisText, w)...)
+	if f.GoodFor != "" {
+		out = append(out, t.wrapField("good for", f.GoodFor, w)...)
+	}
+	runs := "in a container"
+	if f.Runs == "host" {
+		runs = "as a program on this machine"
+	}
+	out = append(out, t.field("engine", sg(t.Plain, f.Engine+", "+runs)))
+	weights := f.Weights
+	if f.Format != "" {
+		weights += " · " + f.Format
+	}
+	if f.SizeGB > 0 {
+		weights += fmt.Sprintf(" · %.1f GB", f.SizeGB)
+	}
+	out = append(out, t.wrapField("weights", weights, w)...)
+	out = append(out, t.field("context", sg(t.Plain, fmt.Sprintf("%s, %d at once", ctxShort(f.Ctx), max(f.Seqs, 1)))))
+	out = append(out, t.field("recipe", sg(t.Dim, f.Key)))
+	for i, c := range f.Checks {
+		label := ""
+		if i == 0 {
+			label = "checks"
+		}
+		st := map[string]string{"ok": "ok", "warn": "partly", "busy": "partly", "setup": "partly", "fail": "bad"}[c.State]
+		text := c.Name + ": " + c.Text
+		lw := max(10, len(label)+1) + 2
+		for j, l := range wrap(text, max(w-lw, 10)) {
+			if j == 0 {
+				out = append(out, t.field(label, t.dot(st), sg(t.Plain, " "+l)))
+			} else {
+				out = append(out, line{sg(t.Plain, strings.Repeat(" ", lw)+l)})
+			}
+		}
+	}
+	return out
+}

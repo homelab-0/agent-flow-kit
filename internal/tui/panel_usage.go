@@ -27,6 +27,8 @@ func tabViews(t Tab) []string {
 		return usageViews
 	case TabBench:
 		return benchViews
+	case TabLocal:
+		return localViews
 	}
 	return nil
 }

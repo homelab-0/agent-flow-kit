@@ -37,6 +37,8 @@ afk rules [add|set|remove|test]    rules routing can't break
 afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
 afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
 afk local hw [--json]              this machine's GPUs, CPU, memory and disk, for local models
+afk local models [--all] [--json] [model]   which models can run here, each recipe checked
+afk local catalog [update] [--json]  the model catalog kept here, or download it again
 afk state [move]                   where AFK keeps its state, and moving it into AFK_STATE_DIR
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
@@ -267,11 +269,17 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 
 ```
 afk local hw [--json]                   this machine's hardware, for running models on it
+afk local models [--all] [--json] [MODEL|RECIPE]   which models can run here
+afk local catalog [update] [--json]     the model catalog kept here, or download it again
 ```
 
 `afk local hw` reads the GPUs (from `nvidia-smi`, the kernel's GPU list under `/sys/class/drm` with `lspci` for names, or `sysctl` on a Mac), the CPU (`/proc/cpuinfo` and the kernel's lists of online and present CPUs), memory (`/proc/meminfo`, or `sysctl` and Windows' own call), a container's CPU and memory limits (cgroup v2), the free space on each filesystem that holds your home folder or a folder an engine keeps models in, and whether Docker or Podman and the NVIDIA container toolkit (or a CDI spec) are installed. Each figure names where it was read; one nothing gave is unknown, never guessed. `--json` prints the record as `afk-machine/1` ([JSON](json.md#this-machine-afk-machine1)). Exit status: 0; 2 for an unknown command or option.
 
-`afk local` alone, or followed by `hw` or an option, is the command; a prompt that starts with "local" and something else stays a prompt.
+`afk local models` checks each recipe the Local AI registry's catalog has for this machine's GPUs against what `afk local hw` reads, and prints them by status, best first; see [which models fit](../guides/local-models.md#which-models-fit). Name a model (its id or name) or a recipe to print every check of it. `--all` adds the recipes for more cards than this machine has. `--json` prints the report as `afk-local-models/1` ([JSON](json.md#local-models-afk-local-models1)). The first run downloads the catalog. Exit status: 0; 1 when the catalog can't be downloaded or read, or nothing matches the model named; 2 for an unknown option.
+
+`afk local catalog` prints which catalog is kept (when it was downloaded, its sha256, how many cards, models and recipes) and where; `--json` prints `afk-local-catalog/1` with `path`, `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `cards`, `models` and `recipes`. `afk local catalog update` downloads it again, from `local.sybilsolutions.ai` or else the registry's GitHub repository, and keeps it only when its sha256 checks out. Exit status: 0; 1 when there is no catalog yet, or the download failed (the kept one stays).
+
+`afk local` alone, or followed by `hw`, `models`, `catalog` or an option, is the command; a prompt that starts with "local" and something else stays a prompt.
 
 ## `afk state`
 

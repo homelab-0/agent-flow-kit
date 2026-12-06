@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 )
 
 type fakePanel struct {
@@ -106,7 +107,33 @@ func (p *fakePanel) ConfigRemove(_ context.Context, section string) (string, err
 	return section + " removed", nil
 }
 
-func (fakePanel) Local(context.Context) (*hw.Machine, error) {
+func (fakePanel) Local(ctx context.Context) (*LocalView, error) {
+	m := fakeMachine()
+	return &LocalView{Machine: m, Models: LocalModels{Report: fakeModels(m)}}, nil
+}
+
+func (p *fakePanel) LocalCatalogUpdate(context.Context) (string, error) {
+	p.ran = append(p.ran, []string{"catalog-update"})
+	return "Downloaded the model catalog: 94 cards, 525 recipes.", nil
+}
+
+func fakeModels(m *hw.Machine) *localmodels.Report {
+	at := time.Date(2026, 12, 6, 7, 21, 0, 0, time.Local)
+	return &localmodels.Report{Schema: localmodels.Schema, TargetCtx: localmodels.TargetCtx, ReadAt: m.ReadAt,
+		Catalog: localmodels.Meta{URL: "https://example.test/catalog.json", FetchedAt: at, SHA256: "5fdf04bcf76e88174a6d"},
+		Groups: []localmodels.Group{{GPU: "NVIDIA GeForce RTX 5090", Count: 1, Card: "rtx-5090-32gb", CardName: "GeForce RTX 5090", Fits: []localmodels.Fit{
+			{Key: "nvidia/rtx-5090-32gb/qwen3.8-27b.tabbyapi.256k", Model: "qwen3.8-27b", ModelName: "Qwen3.8-27B", GoodFor: "Coding agents", Engine: "tabbyapi", Card: "rtx-5090-32gb", Cards: 1,
+				Weights: "turboderp/Qwen3.8-27B-exl3@f33f26d9", Format: "EXL3", SizeGB: 18.2, Ctx: 262144, Seqs: 1, TPS: 155, Tools: true, Runs: "container",
+				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-09-25", Status: localmodels.Fits, Agent: true,
+				Checks: []localmodels.Check{{Name: "card", State: "ok", Text: "matches the registry's GeForce RTX 5090"}, {Name: "disk", State: "ok", Text: "needs 18.2 GiB for the weights; 2.2 TiB free in /home/dev"}}},
+			{Key: "nvidia/rtx-5090-32gb/inkling-2-mini.sglang.128k", Model: "inkling-2-mini", ModelName: "Inkling-2-Mini", Engine: "sglang", Card: "rtx-5090-32gb", Cards: 1, Pick: true,
+				Weights: "thinkingmachines/Inkling-2-Mini@ed40e7da", Ctx: 131072, Seqs: 1, TPS: 163.8, Tools: true, Runs: "container",
+				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-11-23", Status: localmodels.Busy, Agent: true,
+				Checks: []localmodels.Check{{Name: "gpu memory", State: "busy", Text: "needs 30.3 GiB of the card free (--mem-fraction-static 0.95); 28.9 GiB free now"}}},
+		}}}}
+}
+
+func fakeMachine() *hw.Machine {
 	return &hw.Machine{Schema: hw.Schema, OS: "linux", ReadAt: time.Date(2026, 12, 6, 6, 50, 12, 0, time.Local),
 		GPUs: []hw.GPU{
 			{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 5090", VRAMTotal: 32607 << 20, VRAMUsed: 3006 << 20, VRAMKnown: true, UsedKnown: true, Driver: "620.73.04", CUDA: "13.5", Compute: "12.0", Counts: true, Source: "nvidia-smi"},
@@ -116,7 +143,7 @@ func (fakePanel) Local(context.Context) (*hw.Machine, error) {
 		Memory:     hw.Memory{Total: 91 << 30, Available: 76 << 30, AvailableKnown: true, Source: "/proc/meminfo"},
 		Disks:      []hw.Disk{{Paths: []string{"/home/dev", "/var/lib/ollama"}, Labels: []string{"home folder", "Ollama's models (its service)"}, Free: 2300 << 30, Total: 2500 << 30, Source: "statfs"}},
 		Containers: hw.Containers{Docker: "/usr/bin/docker", GPU: "CDI spec /etc/cdi/nvidia.yaml"},
-	}, nil
+	}
 }
 
 func (fakePanel) API(context.Context) (*APIView, error) {
@@ -1699,6 +1726,63 @@ func TestLocalReadTimeNarrow(t *testing.T) {
 		p.Update(tea.WindowSizeMsg{Width: w, Height: 24})
 		if s := panelText(p); !strings.Contains(s, "06:50:12") {
 			t.Errorf("w=%d: read time missing:\n%s", w, s)
+		}
+	}
+}
+
+// The Local tab's Models view lists each recipe with its status, and the
+// selected one's checks; u downloads the catalog again.
+func TestPanelLocalModels(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 60})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	s := panelText(p)
+	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
+		"Qwen3.8-27B", "tabbyapi", "256K", "155 tok/s", "fits · agents", "Inkling-2-Mini ★", "GPU busy · agents",
+		"basis     tested on this card, 2026-09-25", "checks    ● card: matches the registry's GeForce RTX 5090", "u update catalog"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	p.Update(key("down"))
+	if s = panelText(p); !strings.Contains(s, "gpu memory: needs 30.3 GiB of the card free") {
+		t.Errorf("second recipe's checks missing in\n%s", s)
+	}
+	cmd := p.Update(key("u"))
+	if cmd == nil {
+		t.Fatal("u should download the catalog")
+	}
+	p.Update(cmd())
+	if len(src.ran) == 0 || src.ran[len(src.ran)-1][0] != "catalog-update" {
+		t.Errorf("ran %v", src.ran)
+	}
+	if !strings.Contains(p.notice, "Downloaded the model catalog") {
+		t.Errorf("notice %q", p.notice)
+	}
+	// On the machine view u does nothing.
+	p.Update(key("["))
+	if cmd := p.Update(key("u")); cmd != nil {
+		t.Error("u on This machine should do nothing")
+	}
+}
+
+type noCatalogPanel struct{ fakePanel }
+
+func (noCatalogPanel) Local(context.Context) (*LocalView, error) {
+	return &LocalView{Machine: fakeMachine(), Models: LocalModels{NoCatalog: true}}, nil
+}
+
+func TestPanelLocalModelsNoCatalog(t *testing.T) {
+	p := NewPanel(context.Background(), &noCatalogPanel{}, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	s := panelText(p)
+	for _, w := range []string{"No model catalog on this machine yet.", "Press u to download", "u download catalog"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
 		}
 	}
 }

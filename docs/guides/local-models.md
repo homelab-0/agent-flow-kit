@@ -61,6 +61,47 @@ Every figure is read from the machine, and each names where: `nvidia-smi` for NV
 
 `afk local hw --json` prints the same record ([JSON](../reference/json.md#this-machine-afk-machine1)); the web UI shows it under Setup → This machine.
 
+## Which models fit
+
+`afk local models`, the Local tab's Models view (`]` on the Local tab) and the web UI's Setup → Local models show which models can run on this machine:
+
+```
+Catalog: Local AI registry (MIT, by Sybil Solutions) · downloaded 2026-12-06 07:21 · sha256 5fdf04bcf76e
+
+NVIDIA GeForce RTX 5090: the registry's GeForce RTX 5090 (rtx-5090-32gb)
+  STATUS    MODEL              ENGINE       CONTEXT  SPEED      AGENTS  BASIS
+  fits      Qwen3.8-27B        tabbyapi     256K     155 tok/s  yes     tested on this card, 2026-09-25
+  fits      Qwen4-35B-A3B      llama.cpp    128K     235 tok/s  yes     tested on this card, 2026-12-04
+  fits      Gemma 4 12B        sglang       128K     -          no      an older run checked load, chat
+  GPU busy  Qwen3.8-27B ★      sglang-exl3  256K     174 tok/s  yes     tested on this card, 2026-09-28
+  GPU busy: needs 29.3 GiB of the card free (--mem-fraction-static 0.92); 28.9 GiB free now, other programs use 2.9 GiB
+```
+
+The models come from the [Local AI registry](https://github.com/sybil-solutions/local-ai-registry)'s catalog (MIT). Each of its recipes is one model on one GPU card with the exact engine image, weights revision and settings it ran with, and the run behind it: the registry's own run that checked it loads, chats, reasons, calls tools, holds its context and decodes at 15 tok/s or more; an older run that checked loading and chat only; or numbers its publisher reported. The basis column says which.
+
+AFK matches each GPU that counts to one of the registry's cards the way the registry's own SDK does: by name, a laptop GPU only to a laptop card, and memory within 2 GB. Then it checks each of that card's recipes against what [`afk local hw`](#this-machines-hardware) read:
+
+| Check | Passes when |
+|---|---|
+| card | the GPU matched the recipe's card, and the machine has as many as the recipe needs |
+| gpu memory | for vLLM and SGLang, the share of the card the recipe takes at start (`--gpu-memory-utilization`, `--mem-fraction-static`) is free now. Other engines get a note when other programs use more than 1 GiB of the card |
+| cuda | the driver supports the CUDA version the recipe's image needs |
+| memory | the free system memory the recipe needs, for one that keeps weights in RAM |
+| cpus | the CPUs the recipe needs, when it says |
+| disk | the free space in your home folder covers the weights |
+| storage | the recipe needs its weights on an NVMe drive: shown, not checked yet |
+| containers | Docker or Podman, and a way to give containers the NVIDIA GPU, for a recipe that runs in a container |
+| host | a recipe that runs as a program is built for this OS |
+| tools, context | tool calls passed the registry's check, and the context is 64K or more: what agent CLIs need |
+
+A recipe **fits**, has its **GPU busy** (it fits the machine, but other programs use the card's memory now), **needs setup** (a newer driver, or container support), or **doesn't fit**. The agents column is yes when the recipe passed the tool-call check and has 64K or more of context; AFK only sends agent CLIs to those. `★` marks the registry's picks for the card. `afk local models <model or recipe>` shows every check of one; `--all` adds recipes for more cards than this machine has; `--json` prints the report ([JSON](../reference/json.md#local-models-afk-local-models1)).
+
+A GPU the registry has no card for gets the recipes of up to two cards of its kind: the same vendor, the same NVIDIA generation (from its compute capability), a laptop card only for a laptop GPU, and no more memory than it has. Each says "AFK estimate from <card>": it ran there, not on yours. A GPU whose generation isn't known borrows nothing.
+
+The catalog is downloaded the first time `afk local models` runs, from `local.sybilsolutions.ai` or, if that fails, the registry's GitHub repository, and kept in AFK's cache folder. AFK checks the sha256 the catalog carries before keeping it; one that fails never replaces the one kept. `afk local catalog` says which catalog is kept and `afk local catalog update` downloads it again; `u` on the Models view and **Update catalog** in the web UI do the same. The control panel and the web UI never download it on their own.
+
+Installing engines and models from these recipes comes next.
+
 ## How they are scored
 
 A model the [benchmark catalog](../reference/benchmark-catalog.md) knows by its open-weights name takes the catalog's scores: `qwen3.6:27b` (Ollama), `Qwen/Qwen3.6-27B` (vLLM) and `qwen3.6-27b-instruct-q4_k_m.gguf` (llama.cpp) are all the catalog's Qwen3.6 27B. Any other model gets a flat estimate of 45, below every plan model, so it is picked only when you ask for it or `prefer = "cheap"` leans that way. The rules in [routing](routing.md) apply as they do to a free gateway model: low-risk work leans toward them, and reviews never go to one unless you allow free reviewers.

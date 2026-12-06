@@ -106,8 +106,11 @@ type PanelSource interface {
 	// HarnessFilesDo changes one in place (set, unset, adopt, forget;
 	// the CLI first) and returns what to tell the user.
 	HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error)
-	// Local is this machine's hardware, for running models on it.
-	Local(ctx context.Context) (*hw.Machine, error)
+	// Local is this machine's hardware, for running models on it, and
+	// which models the kept catalog says can run here.
+	Local(ctx context.Context) (*LocalView, error)
+	// LocalCatalogUpdate downloads the model catalog again.
+	LocalCatalogUpdate(ctx context.Context) (string, error)
 	// Command is the argv that runs an afk subcommand (an update, a
 	// login, a sync) in the terminal, for the tabs' action keys.
 	Command(args ...string) []string
@@ -333,6 +336,7 @@ type panelData struct {
 	mcp    *MCPView
 	api    *APIView
 	local  *hw.Machine
+	models *LocalModels
 	err    map[Tab]string
 }
 
@@ -362,6 +366,7 @@ type panelResult interface{ panelResult() }
 func (panelMsg) panelResult()        {}
 func (panelExecMsg) panelResult()    {}
 func (mcpToolsMsg) panelResult()     {}
+func (catalogDoneMsg) panelResult()  {}
 func (mcpDoneMsg) panelResult()      {}
 func (filesMsg) panelResult()        {}
 func (filesDoneMsg) panelResult()    {}
@@ -535,11 +540,10 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			if len(v.Cols) > 0 {
 				p.mcpCol = min(p.mcpCol, len(v.Cols)-1)
 			}
-		case *hw.Machine:
-			p.data.local = v
-			if n := len(localItems(v)); p.sel[TabLocal] >= n {
-				p.sel[TabLocal] = max(n-1, 0)
-			}
+		case *LocalView:
+			p.data.local = v.Machine
+			p.data.models = &v.Models
+			p.clampTab(TabLocal)
 		case *APIView:
 			p.raw.api, p.data.api = v, v
 			if p.sel[TabAPI] >= len(v.Keys) {
@@ -622,6 +626,15 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			p.notice = msg.res.Text
 		}
 		return p.load(TabAPI)
+	case catalogDoneMsg:
+		if msg.panel != p.id {
+			return nil
+		}
+		p.notice = msg.text
+		if msg.err != nil {
+			p.notice = "catalog not downloaded: " + msg.err.Error()
+		}
+		return p.load(TabLocal)
 	case marksClearedMsg:
 		p.notice = msg.text
 		if msg.err != nil {
@@ -862,6 +875,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	if p.tab == TabMCP {
 		return p.mcpKey(k)
 	}
+	if p.tab == TabLocal {
+		return p.localKey(k)
+	}
 	switch p.tab {
 	case TabHarnesses:
 		if p.data.harn == nil || len(p.data.harn.Rows) == 0 {
@@ -1060,6 +1076,13 @@ func (p *Panel) loaded(t Tab) bool {
 // rows is how many selectable rows the tab has.
 func (p *Panel) rows() int { return p.rowsOf(p.tab) }
 
+// clampTab keeps a tab's cursor on a row that exists.
+func (p *Panel) clampTab(t Tab) {
+	if n := p.rowsOf(t); p.sel[t] > n-1 {
+		p.sel[t] = max(n-1, 0)
+	}
+}
+
 // clampSel keeps the current tab's cursor on a row that exists.
 func (p *Panel) clampSel() {
 	if n := p.rows(); p.sel[p.tab] > n-1 {
@@ -1112,6 +1135,12 @@ func (p *Panel) rowsOf(t Tab) int {
 			return len(p.data.api.Keys)
 		}
 	case TabLocal:
+		if p.viewOf(TabLocal) == localModelsView {
+			if p.data.models != nil {
+				return len(p.data.models.rows())
+			}
+			return 0
+		}
 		if p.data.local != nil {
 			return len(localItems(p.data.local))
 		}
@@ -1162,7 +1191,11 @@ func (p *Panel) Lines() []line {
 		case TabAPI:
 			body, hint = p.apiLines(w)
 		case TabLocal:
-			body, hint = p.localLines(w)
+			if p.viewOf(TabLocal) == localModelsView {
+				body, hint = p.modelsLines(w)
+			} else {
+				body, hint = p.localLines(w)
+			}
 		}
 	}
 	if p.pal != nil {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, HarnessRow, Machine, MachineGPU } from "../api";
+import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalModelsView, Machine, MachineGPU, ModelFit } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -8,15 +8,17 @@ export function Setup({ view }: { view: string }) {
   if (view === "keys") return <Keys />;
   if (view === "settings") return <Settings />;
   if (view === "machine") return <ThisMachine />;
+  if (view === "models") return <LocalModels />;
   return <Tools />;
 }
 
-function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" }) {
+function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" | "models" }) {
   const tabs: [string, string, string][] = [
     ["tools", "/setup", "CLIs and tools"],
     ["keys", "/setup/keys", "Keys and serve"],
     ["settings", "/setup/settings", "Settings"],
     ["machine", "/setup/machine", "This machine"],
+    ["models", "/setup/models", "Local models"],
   ];
   // On a narrow screen the strip scrolls; keep the open section in view.
   const nav = useRef<HTMLElement>(null);
@@ -726,6 +728,152 @@ function ThisMachine() {
         )}
         {v?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
       </main>
+    </>
+  );
+}
+
+// ---- Local models: the Local AI registry's recipes checked against this machine (afk local models).
+
+const statusLabel: Record<ModelFit["status"], string> = { fits: "fits", busy: "GPU busy", setup: "needs setup", no: "doesn't fit" };
+const statusClass: Record<ModelFit["status"], string> = { fits: "good", busy: "warn", setup: "warn", no: "bad" };
+const checkClass: Record<string, string> = { ok: "good", warn: "faint", busy: "warn", setup: "warn", fail: "bad", unknown: "faint" };
+
+function ctxLabel(n: number): string {
+  return n >= 1024 && n % 1024 === 0 ? `${n / 1024}K` : String(n);
+}
+
+function LocalModels() {
+  const { canManage, say } = useShared();
+  const m = useLoad<{ view: LocalModelsView }>("/v1/afk/local/models");
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<string>("");
+  const v = m.data?.view;
+  const r = v?.report;
+  const update = async () => {
+    setBusy(true);
+    try {
+      const res = await post<{ said: string }>("/v1/afk/local/catalog/update");
+      say(res.said);
+      m.reload();
+    } catch (e) {
+      say(String((e as Error).message ?? e), true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fitting = r ? r.groups.reduce((n, g) => n + g.fits.filter((f) => f.status === "fits").length, 0) : 0;
+  const updateBtn = canManage ? (
+    <button className="btn sm" type="button" disabled={busy} onClick={update}>
+      {busy ? "Downloading…" : v?.no_catalog ? "Download catalog" : "Update catalog"}
+    </button>
+  ) : null;
+  return (
+    <>
+      <Bar right={<span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>{updateBtn}<button className="btn sm" type="button" disabled={m.loading} onClick={() => m.reload()}>{m.loading ? "Checking…" : "Check again"}</button></span>}>
+        <span style={{ fontWeight: 600, fontSize: 15 }}>Setup</span>
+        <SetupTabs on="models" />
+      </Bar>
+      <main className="main">
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-.015em" }}>
+            {r ? `${fitting} recipe${fitting === 1 ? "" : "s"} fit this machine now.` : "Local models"}
+          </h1>
+          <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
+            Recipes from the Local AI registry's catalog (MIT, by Sybil Solutions): each is a model, engine and settings that passed the registry's checks on one GPU card. AFK checks each one for this machine's GPU against what it read here. A GPU the registry doesn't have gets recipes from the nearest card of its kind, marked as AFK's estimate.
+          </p>
+          {r && (
+            <p className="faint" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
+              Catalog downloaded {dayClock(r.catalog.fetched_at)}{r.catalog.sha256 ? ` · sha256 ${r.catalog.sha256.slice(0, 12)}` : ""}
+            </p>
+          )}
+        </div>
+        {m.error && <div className="err">{m.error}</div>}
+        {!v && m.loading && <div className="faint">Checking…</div>}
+        {v?.error && <div className="err">{v.error}</div>}
+        {v?.no_catalog && (
+          <section className="box" style={{ padding: "14px 16px" }}>
+            <b style={{ fontWeight: 600 }}>No model catalog on this machine yet.</b>
+            <div className="muted" style={{ marginTop: 6 }}>
+              {canManage ? "Download catalog fetches it (about 1.5 MB) from the registry." : "Run afk local catalog update on this machine to download it."}
+            </div>
+          </section>
+        )}
+        {r?.groups.map((g) => (
+          <section key={g.gpu + g.card} className="box" style={{ overflow: "hidden" }}>
+            <div style={{ padding: "12px 16px 4px" }}>
+              <b style={{ fontWeight: 600 }}>{g.count > 1 ? `${g.count} × ${g.gpu}` : g.gpu}</b>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {g.card ? ` · the registry's ${g.card_name}` : g.near?.length ? ` · not in the registry: AFK's estimate from ${g.near.join(", ")}` : " · not in the registry"}
+              </span>
+              {g.why && <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>{g.why}</div>}
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table className="tbl">
+                <thead>
+                  <tr><th>Model</th><th>Status</th><th>Engine</th><th>Context</th><th>Speed</th><th>Agents</th><th>Basis</th></tr>
+                </thead>
+                <tbody>
+                  {g.fits.length === 0 && <tr><td colSpan={7} className="faint">No recipes.</td></tr>}
+                  {g.fits.map((f) => (
+                    <FitRow key={f.key} f={f} open={open === f.key} onToggle={() => setOpen(open === f.key ? "" : f.key)} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ))}
+        {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
+        {r && (
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            ★ the registry's pick for the card · speed is the decode speed its run measured · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+          </div>
+        )}
+      </main>
+    </>
+  );
+}
+
+function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <tr className="click" onClick={onToggle} aria-expanded={open}>
+        <td>
+          <button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}>
+            <b style={{ fontWeight: 600 }}>{f.model_name}</b>
+          </button>
+          {f.pick ? " ★" : ""}
+          {f.cards > 1 ? <span className="faint"> ×{f.cards}</span> : null}
+        </td>
+        <td><span className={statusClass[f.status]}>{statusLabel[f.status]}</span></td>
+        <td className="mono">{f.engine}</td>
+        <td className="mono">{ctxLabel(f.ctx)}</td>
+        <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s` : "—"}</td>
+        <td>{f.agent ? "yes" : <span className="faint">no</span>}</td>
+        <td className="muted wrap" style={{ fontSize: 12.5 }}>{f.basis_text}</td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={7} style={{ background: "var(--bg2)" }}>
+            <dl className="kv" style={{ margin: "4px 0" }}>
+              {f.good_for && (<><dt>Good for</dt><dd>{f.good_for}</dd></>)}
+              <dt>Runs</dt>
+              <dd>{f.engine}, {f.runs === "host" ? "as a program on this machine" : "in a container"} · {ctxLabel(f.ctx)} context, {Math.max(f.seqs, 1)} at once</dd>
+              <dt>Weights</dt>
+              <dd className="wrap"><span className="mono">{f.weights}</span>{f.format ? ` · ${f.format}` : ""}{f.size_gb ? ` · ${f.size_gb.toFixed(1)} GB` : ""}</dd>
+              <dt>Recipe</dt>
+              <dd className="mono faint">{f.key}</dd>
+              <dt>Checks</dt>
+              <dd>
+                {f.checks.map((c) => (
+                  <div key={c.name + c.text}>
+                    <span className={checkClass[c.state] ?? "faint"}>{c.state === "warn" ? "note" : c.state}</span> · <b style={{ fontWeight: 600 }}>{c.name}</b>: {c.text}
+                  </div>
+                ))}
+              </dd>
+            </dl>
+          </td>
+        </tr>
+      )}
     </>
   );
 }

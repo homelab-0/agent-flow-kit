@@ -16,12 +16,23 @@ const localUsage = `afk local: this machine, for running models on it
 
   afk local hw [--json]     the GPUs and their memory, the CPU, memory, free
                             disk where models are kept, and container support
+  afk local models [--all] [--json] [MODEL]
+                            which models can run here: the Local AI
+                            registry's recipes for this GPU, each checked
+                            against this machine
+  afk local catalog [update] [--json]
+                            the model catalog kept here, or download it again
 
 Every figure is read from the machine (nvidia-smi, sysfs, /proc, sysctl,
 statfs) and says where; one nothing could read shows as unknown. A GPU
 counts for local models when it has 4 GiB or more of its own memory, or
 uses the machine's memory as its own (Apple silicon). The control panel's
 Local tab (afk status --tab local) shows the same.
+
+The model catalog is the Local AI registry's (MIT, by Sybil Solutions):
+each recipe is a model, engine and settings that passed the registry's
+checks on one GPU card. A recipe from another card, for a GPU the registry
+doesn't have, is marked as AFK's estimate.
 `
 
 // isLocalCommand is "afk local" alone or with one of its commands. A
@@ -33,7 +44,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -45,6 +56,10 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch argv[0] {
+	case "models":
+		return localModelsCmd(argv[1:], stdout, stderr)
+	case "catalog":
+		return localCatalogCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
 		asJSON := false
 		for _, a := range argv[1:] {

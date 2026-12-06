@@ -18,6 +18,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 )
 
 // A browser signed in to the web UI changes the everyday settings and
@@ -172,6 +173,29 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	}
 	if web != 1 {
 		t.Errorf("the audit log has %d saved route.prefer changes from the web: %+v", web, audit.Entries)
+	}
+
+	// Local models: none until the catalog is downloaded, which the page
+	// may do.
+	testRegistry(t)
+	var lm struct {
+		Schema string `json:"schema"`
+		View   struct {
+			NoCatalog bool                `json:"no_catalog"`
+			Report    *localmodels.Report `json:"report"`
+		} `json:"view"`
+	}
+	getJSON(t, br, base+"/v1/afk/local/models", &lm)
+	if lm.Schema != "afk-local-models-view/1" || !lm.View.NoCatalog || lm.View.Report != nil {
+		t.Errorf("before a download: %+v", lm)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/local/catalog/update", `{}`, true); code != http.StatusOK || !strings.Contains(b, "Downloaded the model catalog: 1 cards, 2 recipes.") {
+		t.Errorf("catalog update: %d %s", code, b)
+	}
+	lm.View.NoCatalog = false
+	getJSON(t, br, base+"/v1/afk/local/models", &lm)
+	if lm.View.NoCatalog || lm.View.Report == nil || len(lm.View.Report.Groups) != 1 || lm.View.Report.Groups[0].Card != "rtx-5090-32gb" {
+		t.Errorf("after a download: %+v", lm.View)
 	}
 
 	// Turned off, the host makes no more links for it.
