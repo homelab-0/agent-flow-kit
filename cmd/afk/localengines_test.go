@@ -58,7 +58,7 @@ func setupEngines(t *testing.T, infos ...localengine.Info) *fakeEngines {
 	engineOps = func() (hops, localengine.Env) { f.o.isTTY = f.tty; return f.o, f.e }
 	probeEngines = func(context.Context, localengine.Env, *hw.Machine) []localengine.Info { return f.infos }
 	probeMachine = func(context.Context) hw.Machine { return hw.Machine{} }
-	installsAllowed = func() bool { return true }
+	installsAllowed = func() (bool, string) { return true, "" }
 	t.Cleanup(func() {
 		engineOps, probeEngines, probeMachine, installsAllowed = oldOps, oldProbe, oldMachine, oldAllowed
 	})
@@ -203,7 +203,7 @@ func TestLocalEngineRootScriptNeedsTerminal(t *testing.T) {
 
 func TestLocalEngineInstallsOff(t *testing.T) {
 	f := setupEngines(t, llamaMissing())
-	installsAllowed = func() bool { return false }
+	installsAllowed = func() (bool, string) { return false, "engine installs are off on this machine (local.installs = off)" }
 	_, errs, code := runLocal("engine", "add", "llama.cpp", "-y", "--method", "script")
 	if code != 1 || !strings.Contains(errs, "installs are off") || len(f.ran) != 0 {
 		t.Errorf("%d %q", code, errs)
@@ -278,5 +278,38 @@ func TestEngineRecordTrustsItsPath(t *testing.T) {
 	got := applyRecords(f.e, []localengine.Info{{Name: "ollama", Installed: true, Method: "app", Path: `C:\Users\me\AppData\Local\Programs\Ollama\ollama.exe`}})
 	if !got[0].ByAFK || got[0].Method != "winget" {
 		t.Errorf("%+v", got[0])
+	}
+}
+
+func TestLocalEngineReviewRules(t *testing.T) {
+	f := setupEngines(t, llamaMissing())
+	if _, errs, code := runLocal("engine", "start", "llama.cpp", "--dry-run"); code != 2 || !strings.Contains(errs, "takes only --json") {
+		t.Errorf("start --dry-run: %d %q", code, errs)
+	}
+	// A brew install AFK didn't make: update says the command, runs nothing.
+	f.infos = []localengine.Info{{Name: "llama.cpp", Display: "llama.cpp", Installed: true, Method: "brew", MethodText: "Homebrew", Path: "/opt/homebrew/bin/llama-server"}}
+	out, _, code := runLocal("engine", "update", "llama.cpp", "-y")
+	if code != 0 || !strings.Contains(out, "runs nothing") || !strings.Contains(out, "brew upgrade llama.cpp") || len(f.ran) != 0 {
+		t.Errorf("update of another's brew install: %d %q %v", code, out, f.ran)
+	}
+	// A program replaced since AFK installed it isn't AFK's.
+	bin := filepath.Join(f.e.Home, "llama")
+	if err := os.WriteFile(bin, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(bin)
+	if err := writeEngineRecord(f.e, "llama.cpp", &engineRecord{Method: "script", Path: bin, Size: st.Size(), Mod: st.ModTime()}); err != nil {
+		t.Fatal(err)
+	}
+	in := []localengine.Info{{Name: "llama.cpp", Installed: true, Method: "script", Path: bin}}
+	if !applyRecords(f.e, in)[0].ByAFK {
+		t.Error("AFK's own install not taken for AFK's")
+	}
+	if err := os.WriteFile(bin, []byte("another build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in[0].ByAFK = false
+	if applyRecords(f.e, in)[0].ByAFK {
+		t.Error("a program reinstalled by hand taken for AFK's")
 	}
 }

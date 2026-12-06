@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -74,7 +75,7 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 	recs := readEngineRecords(e)
 	for i := range out {
 		r, ok := recs[out[i].Name]
-		if !ok || !out[i].Installed {
+		if !ok || !out[i].Installed || !r.sameProgram(out[i].Path) {
 			continue
 		}
 		switch {
@@ -227,6 +228,19 @@ type engineRecord struct {
 	Integrity   string    `json:"integrity,omitempty"`
 	Path        string    `json:"path,omitempty"`
 	InstalledAt time.Time `json:"installed_at"`
+	// Size and Mod are the program's as AFK left it: one put there by
+	// something else since (a reinstall by hand) isn't AFK's any more.
+	Size int64     `json:"size,omitempty"`
+	Mod  time.Time `json:"modified,omitempty"`
+}
+
+// sameProgram reports whether path is still the program r recorded.
+func (r engineRecord) sameProgram(path string) bool {
+	if r.Size == 0 && r.Mod.IsZero() {
+		return true
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Size() == r.Size && st.ModTime().Equal(r.Mod)
 }
 
 func engineRecordsFile(e localengine.Env) string { return filepath.Join(e.State, "installed.json") }
@@ -365,6 +379,10 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	switch verb {
 	case "start", "stop":
+		if f.dryRun || f.yes || f.method != "" {
+			fmt.Fprintf(stderr, "afk local engine %s: takes only --json; it asks nothing and has nothing to preview\n", verb)
+			return 2
+		}
 		var msg string
 		if verb == "start" {
 			msg, err = localengine.Start(ctx, e, man, in)
@@ -385,9 +403,11 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, msg)
 		return 0
 	}
-	if verb != "service" && !installsAllowed() {
-		fmt.Fprintf(stderr, "afk local engine %s: engine installs are off on this machine (local.installs = off or AFK_LOCAL_INSTALLS=off)\n", verb)
-		return 1
+	if verb != "service" {
+		if ok, why := installsAllowed(); !ok {
+			fmt.Fprintf(stderr, "afk local engine %s: %s\n", verb, why)
+			return 1
+		}
 	}
 	var p *enginePlan
 	switch verb {
@@ -436,15 +456,21 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 }
 
 // installsAllowed reads local.installs; tests replace it.
-var installsAllowed = func() bool {
+var installsAllowed = func() (bool, string) {
+	if os.Getenv("AFK_LOCAL_INSTALLS") == "off" {
+		return false, "engine installs are off here (AFK_LOCAL_INSTALLS=off)"
+	}
 	home, _ := os.UserHomeDir()
 	s, err := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
 	if err != nil {
-		// A config that can't be read doesn't turn installs off, but the
-		// environment switch still does.
-		return os.Getenv("AFK_LOCAL_INSTALLS") != "off"
+		// A config that can't be read may be the one that turns
+		// installs off: nothing is installed until it reads again.
+		return false, "AFK's config can't be read, so it can't tell whether local.installs is off; fix it first (afk config edit): " + err.Error()
 	}
-	return s.LocalInstalls
+	if !s.LocalInstalls {
+		return false, "engine installs are off on this machine (local.installs = off)"
+	}
+	return true, ""
 }
 
 func engineWayText(w localengine.Install) string {
@@ -465,7 +491,7 @@ func chooseEngineWay(o hops, man localengine.Manifest, method string) (localengi
 	var others, why []string
 	listed := map[string]bool{}
 	for _, w := range man.Install {
-		if !w.On(o.env.OS) {
+		if !w.On(o.env.OS) || slices.Contains(w.NotOn, o.env.OS+"/"+runtime.GOARCH) {
 			continue
 		}
 		listed[w.Method] = true
@@ -646,6 +672,22 @@ func planEngineUpdate(ctx context.Context, o hops, e localengine.Env, man locale
 	for _, w := range man.Install {
 		if w.Method != in.Method || !w.On(o.env.OS) {
 			continue
+		}
+		if !in.ByAFK {
+			// Not AFK's to change: the command is said, not run.
+			cmd := engineWayText(w)
+			switch w.Method {
+			case "brew":
+				cmd = "brew upgrade " + w.Package
+			case "winget":
+				cmd = "winget upgrade --id " + w.Package + " --exact"
+			case "script":
+				cmd = "run " + man.Display + "'s install script again: " + w.URL
+				if w.Root {
+					cmd += " (it needs sudo)"
+				}
+			}
+			return nothing("AFK didn't install " + man.Display + " (" + in.MethodText + "), so it leaves updating it to you: " + cmd), nil
 		}
 		if w.Method == "script" && f.yes && !f.dryRun {
 			return nil, usageError{fmt.Errorf("an update runs %s's install script again, and -y doesn't run a downloaded script; run it without -y to read it first", man.Display)}
@@ -879,6 +921,9 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	case p.record != nil && after.Installed:
 		r := *p.record
 		r.Path, r.InstalledAt = after.Path, time.Now().UTC()
+		if st, err := os.Stat(after.Path); err == nil {
+			r.Size, r.Mod = st.Size(), st.ModTime()
+		}
 		if p.Verb == "update" {
 			// An update keeps the record of who installed it.
 			if old, ok := readEngineRecords(e)[man.Name]; ok {

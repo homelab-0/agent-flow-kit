@@ -41,18 +41,28 @@ func readProc(e Env, man Manifest) (Proc, bool) {
 		return p, false
 	}
 	if err := jsonUnmarshal(b, &p); err != nil || p.PID <= 0 {
-		_ = os.Remove(f)
 		return p, false
 	}
 	alive := e.Alive
 	if alive == nil {
 		alive = processAlive
 	}
-	if !alive(p) {
-		_ = os.Remove(f)
-		return p, false
+	// A stale record is only read here: Start and Stop, under the
+	// engine's lock, are what replace or remove it.
+	return p, alive(p)
+}
+
+// lockEngine serializes starting and stopping one engine, so two of them
+// (the CLI and the web UI) never race over its server or its record.
+func lockEngine(e Env, man Manifest) (func(), error) {
+	if err := os.MkdirAll(e.State, 0o700); err != nil {
+		return nil, err
 	}
-	return p, true
+	l, err := statefile.Acquire(procFile(e, man)+".lock", 90*time.Second, 5*time.Minute)
+	if err != nil {
+		return nil, fmt.Errorf("another start or stop of %s is under way: %v", man.Display, err)
+	}
+	return l.Release, nil
 }
 
 // ErrSystemService is returned for a server that a system service runs:
@@ -69,6 +79,15 @@ func (e ErrSystemService) Error() string {
 // background process on loopback. It waits until the engine itself
 // answers there.
 func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
+	unlock, err := lockEngine(e, man)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	// Read again under the lock: another start may have just run.
+	if p, ok := readProc(e, man); ok {
+		in.Proc = &p
+	}
 	switch {
 	case !in.Installed:
 		return "", fmt.Errorf("%s isn't installed; afk local engine add %s installs it", man.Display, man.Name)
@@ -135,7 +154,13 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	p := Proc{PID: pid, Port: man.Port, Path: path, Argv: argv, Log: log, Started: e.Now().UTC(), Ident: ident(pid)}
 	b, _ := json.Marshal(p)
 	if err := statefile.WriteJSON(procFile(e, man), b); err != nil {
-		return "", err
+		// Without its record AFK could never stop it: it goes now.
+		sig := e.Signal
+		if sig == nil {
+			sig = signalProcess
+		}
+		_ = sig(pid, true)
+		return "", fmt.Errorf("couldn't keep the record of %s's server, so it was stopped again: %v", man.Display, err)
 	}
 	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
@@ -187,6 +212,19 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 
 // Stop stops a server AFK started, or AFK's user service.
 func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
+	unlock, err := lockEngine(e, man)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	// The record is read again right before any signal: the process
+	// read a moment ago may have exited, and its pid gone to another.
+	if p, ok := readProc(e, man); ok {
+		in.Proc = &p
+	} else if in.Proc != nil {
+		in.Proc = nil
+		_ = os.Remove(procFile(e, man))
+	}
 	switch {
 	case in.Proc != nil:
 		sig := e.Signal

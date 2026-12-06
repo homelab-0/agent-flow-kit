@@ -57,9 +57,11 @@ type Install struct {
 	// and shows before it is run), brew or winget.
 	Method string   `toml:"method"`
 	OS     []string `toml:"os"`
-	URL    string   `toml:"url"`
-	Shell  string   `toml:"shell"`
-	Args   []string `toml:"args"`
+	// NotOn are os/arch pairs the way doesn't work on ("darwin/amd64").
+	NotOn []string `toml:"not_on"`
+	URL   string   `toml:"url"`
+	Shell string   `toml:"shell"`
+	Args  []string `toml:"args"`
 	// Package is the formula or winget id.
 	Package string `toml:"package"`
 	// Root says the way needs root (Ollama's Linux script): it runs in

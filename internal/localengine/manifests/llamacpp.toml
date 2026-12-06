@@ -28,6 +28,8 @@ serve = ["--host", "127.0.0.1", "--port", "{port}"]
 [[install]]
 method = "script"
 os = ["linux", "darwin", "freebsd"]
+# On a Mac it installs only the Metal build for Apple silicon.
+not_on = ["darwin/amd64"]
 url = "https://llama.app/install.sh"
 shell = "sh"
 checked = "forge 2026-12-06"
