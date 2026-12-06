@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -499,6 +500,15 @@ func Resolve(e Env) (Settings, error) {
 		s.LocalURLs = append(s.LocalURLs, c.Local.URLs...)
 	default:
 		s.LocalURLs = append(DefaultLocalURLs(), c.Local.URLs...)
+		// The containers AFK started (afk local run) listen where it
+		// put them, which may be no usual port.
+		if ExtraLocalURLs != nil {
+			for _, u := range ExtraLocalURLs() {
+				if !slices.Contains(s.LocalURLs, u) {
+					s.LocalURLs = append(s.LocalURLs, u)
+				}
+			}
+		}
 	}
 	s.LocalGPU = c.Local.GPU
 	s.LocalInstalls = c.Local.Installs != "off" && e.getenv("AFK_LOCAL_INSTALLS") != "off"
@@ -755,6 +765,10 @@ func hostOf(raw string) string {
 // KoboldCpp, Xinference, Docker Model Runner, Lemonade, LMDeploy, and
 // llama.cpp's own llama serve (9931 since its 1.x builds).
 var DefaultLocalPorts = []string{"11434", "1234", "8080", "8000", "30000", "5000", "5001", "9997", "12434", "13305", "23333", "9931"}
+
+// ExtraLocalURLs, when set, are more addresses of local engines AFK
+// itself started; the afk command sets it.
+var ExtraLocalURLs func() []string
 
 // DefaultLocalURLs are the addresses AFK looks at for local engines.
 func DefaultLocalURLs() []string {

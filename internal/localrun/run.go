@@ -1,0 +1,372 @@
+package localrun
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+// Runtime is the container program AFK drives: docker or podman.
+type Runtime struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// Runner runs the container program. Out is the program's output; Stream
+// runs it with its output going to w (an image pull's progress).
+type Runner struct {
+	Out    func(ctx context.Context, bin string, args ...string) ([]byte, error)
+	Stream func(ctx context.Context, w io.Writer, bin string, args ...string) error
+}
+
+// OS runs programs for real.
+var OS = Runner{
+	Out: func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, bin, args...)
+		var errb strings.Builder
+		cmd.Stderr = &errb
+		out, err := cmd.Output()
+		if err != nil {
+			if msg := strings.TrimSpace(errb.String()); msg != "" {
+				return out, fmt.Errorf("%s %s: %s", filepath.Base(bin), args[0], lastLine(msg))
+			}
+			return out, fmt.Errorf("%s %s: %v", filepath.Base(bin), args[0], err)
+		}
+		return out, nil
+	},
+	Stream: func(ctx context.Context, w io.Writer, bin string, args ...string) error {
+		cmd := exec.CommandContext(ctx, bin, args...)
+		cmd.Stdout, cmd.Stderr = w, w
+		return cmd.Run()
+	},
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// FindRuntime picks the container program: the one named, else docker
+// if its daemon answers, else podman. lookPath is exec.LookPath.
+func FindRuntime(ctx context.Context, r Runner, want string, lookPath func(string) (string, error)) (Runtime, error) {
+	names := []string{"docker", "podman"}
+	if want != "" {
+		if want != "docker" && want != "podman" {
+			return Runtime{}, fmt.Errorf("--runtime is docker or podman, not %q", want)
+		}
+		names = []string{want}
+	}
+	var why []string
+	for _, n := range names {
+		p, err := lookPath(n)
+		if err != nil {
+			why = append(why, n+" isn't installed")
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err = r.Out(cctx, p, "info", "--format", "{{.ServerVersion}}")
+		if n == "podman" && err != nil {
+			_, err = r.Out(cctx, p, "info", "--format", "{{.Version.Version}}")
+		}
+		cancel()
+		if err != nil {
+			why = append(why, fmt.Sprintf("%s doesn't answer (%v)", n, err))
+			continue
+		}
+		return Runtime{Name: n, Path: p}, nil
+	}
+	return Runtime{}, fmt.Errorf("no container program to run it: %s", strings.Join(why, "; "))
+}
+
+// Argv is the run command for s on rt, publishing the server on
+// 127.0.0.1:hostPort. snapshot is where a pinned weight set's files are
+// (AFK's hub snapshot); filesDir is where the recipe's files are written.
+func (s Spec) Argv(rt Runtime, hostPort int, snapshot func(repo, rev string) string, filesDir string) ([]string, error) {
+	a := []string{"run", "--detach", "--name", s.Name,
+		"--label", "afk.recipe=" + s.Recipe, "--label", "afk.port=" + strconv.Itoa(hostPort),
+		"--publish", fmt.Sprintf("127.0.0.1:%d:%d", hostPort, s.Port)}
+	if s.GPU {
+		if rt.Name == "podman" {
+			a = append(a, "--device", "nvidia.com/gpu=all")
+		} else {
+			a = append(a, "--gpus", "all")
+		}
+	}
+	if s.Shm != "" {
+		a = append(a, "--shm-size", s.Shm)
+	}
+	a = append(a, s.Flags...)
+	for _, e := range s.SortedEnv() {
+		a = append(a, "--env", e)
+	}
+	sort.Strings(s.TokenEnv)
+	for _, k := range s.TokenEnv {
+		a = append(a, "--env", k) // its value comes from AFK's environment
+	}
+	mounts, err := s.mounts(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range s.Files {
+		mounts = append(mounts, Mount{Host: filepath.Join(filesDir, s.Name, filepath.FromSlash(strings.TrimPrefix(f.At, "/"))), At: f.At, RO: true})
+	}
+	for _, m := range mounts {
+		v := m.Host + ":" + m.At
+		if m.RO {
+			v += ":ro"
+		}
+		a = append(a, "--volume", v)
+	}
+	if len(s.Entrypoint) > 0 {
+		a = append(a, "--entrypoint", s.Entrypoint[0])
+	}
+	a = append(a, s.Image)
+	if len(s.Entrypoint) > 1 {
+		a = append(a, s.Entrypoint[1:]...)
+	}
+	return append(a, s.Args...), nil
+}
+
+// mounts are the weight mounts: hub mounts as they are, dir-layout ones
+// file by file from the snapshot, each file's blob behind its link.
+func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
+	var out []Mount
+	for _, m := range s.Mounts {
+		if m.Host != "" {
+			out = append(out, m)
+		}
+	}
+	for _, w := range s.Weights {
+		m, err := mountFor(w, "")
+		if err != nil {
+			return nil, err
+		}
+		if m.At == "" || layoutOf(w) == "hub" {
+			continue
+		}
+		dir := snapshot(w.Repo, w.Revision)
+		var files []Mount
+		err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, _ := filepath.Rel(dir, p)
+			real, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return fmt.Errorf("%s in %s: %v", rel, w.Repo, err)
+			}
+			files = append(files, Mount{Host: real, At: path.Join(m.At, filepath.ToSlash(rel)), RO: true})
+			return nil
+		})
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && len(files) == 0) {
+			return nil, fmt.Errorf("the weights %s@%s aren't pulled; afk local pull %s downloads them", w.Repo, short(w.Revision), s.Recipe)
+		}
+		if err != nil {
+			return nil, err
+		}
+		sort.Slice(files, func(i, j int) bool { return files[i].At < files[j].At })
+		out = append(out, files...)
+	}
+	return out, nil
+}
+
+func short(rev string) string {
+	if len(rev) > 12 {
+		return rev[:12]
+	}
+	return rev
+}
+
+// WriteFiles writes the recipe's files under filesDir, checked again.
+func (s Spec) WriteFiles(filesDir string) error {
+	for _, f := range s.Files {
+		p := filepath.Join(filesDir, s.Name, filepath.FromSlash(strings.TrimPrefix(f.At, "/")))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(p, []byte(f.Text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Record is a container AFK started, kept in its state.
+type Record struct {
+	Recipe    string    `json:"recipe"`
+	Name      string    `json:"name"`
+	Runtime   Runtime   `json:"runtime"`
+	Image     string    `json:"image"`
+	ID        string    `json:"id"`
+	Port      int       `json:"port"` // on 127.0.0.1
+	Served    string    `json:"served,omitempty"`
+	Ctx       int       `json:"ctx,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	// Status is what the container program says now (filled by List).
+	Status string `json:"status,omitempty"`
+}
+
+// URL is where the server answers.
+func (r Record) URL() string { return "http://127.0.0.1:" + strconv.Itoa(r.Port) }
+
+// Dir is where the records are.
+func Dir(state string) string { return filepath.Join(state, "local-runs") }
+
+// Save keeps r.
+func Save(state string, r Record) error {
+	if err := os.MkdirAll(Dir(state), 0o700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(r, "", "  ")
+	return statefile.WriteFile(filepath.Join(Dir(state), r.Name+".json"), b)
+}
+
+// Forget drops r's record.
+func Forget(state, name string) error {
+	err := os.Remove(filepath.Join(Dir(state), name+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Records are the containers AFK started, as recorded.
+func Records(state string) []Record {
+	es, _ := os.ReadDir(Dir(state))
+	var out []Record
+	for _, e := range es {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(Dir(state), e.Name()))
+		if err != nil {
+			continue
+		}
+		var r Record
+		if json.Unmarshal(b, &r) == nil && r.Name != "" {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Status is what the container program says about name: running,
+// exited, created... or "gone" when it has no such container.
+func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
+	out, err := r.Out(ctx, rt.Path, "inspect", "--format", "{{.State.Status}}", name)
+	if err != nil {
+		return "gone"
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Logs are the last n lines the container wrote.
+func Logs(ctx context.Context, r Runner, rt Runtime, name string, n int) string {
+	out, _ := r.Out(ctx, rt.Path, "logs", "--tail", strconv.Itoa(n), name)
+	return strings.TrimRight(string(out), "\n")
+}
+
+// Remove stops and removes the container.
+func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
+	_, err := r.Out(ctx, rt.Path, "rm", "--force", name)
+	return err
+}
+
+// FreePort is port if nothing listens on 127.0.0.1:port, else a free one.
+func FreePort(port int) (int, error) {
+	if port > 0 {
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			_ = l.Close()
+			return port, nil
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// Ready waits until the server at url answers GET /v1/models, the
+// container stops, or ctx ends. tick is called every poll with the time
+// spent.
+func Ready(ctx context.Context, c *http.Client, url string, alive func() (bool, string), tick func(time.Duration)) error {
+	start := time.Now()
+	for {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/v1/models", nil)
+		if resp, err := c.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		if ok, why := alive(); !ok {
+			return fmt.Errorf("the container stopped (%s)", why)
+		}
+		if tick != nil {
+			tick(time.Since(start))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// GPUUser is a process holding GPU memory.
+type GPUUser struct {
+	PID  int    `json:"pid"`
+	Name string `json:"name"`
+	MiB  int    `json:"mib"`
+}
+
+// GPUUsers are the processes holding NVIDIA GPU memory, as nvidia-smi
+// says (none when it can't be read).
+func GPUUsers(ctx context.Context, r Runner, lookPath func(string) (string, error)) []GPUUser {
+	p, err := lookPath("nvidia-smi")
+	if err != nil {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := r.Out(cctx, p, "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits")
+	if err != nil {
+		return nil
+	}
+	var us []GPUUser
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Split(line, ",")
+		if len(f) != 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(strings.TrimSpace(f[0]))
+		mib, err2 := strconv.Atoi(strings.TrimSpace(f[2]))
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		us = append(us, GPUUser{PID: pid, Name: filepath.Base(strings.TrimSpace(f[1])), MiB: mib})
+	}
+	return us
+}

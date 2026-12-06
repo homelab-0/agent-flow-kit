@@ -502,3 +502,16 @@ export interface LocalEngine {
   user_service: boolean;
   user_service_on: boolean;
 }
+
+// A container AFK started (afk local run), in the same view.
+export interface LocalRun {
+  recipe: string;
+  name: string;
+  runtime: { name: string; path: string };
+  image: string;
+  port: number;
+  served?: string;
+  ctx?: number;
+  started_at: string;
+  status?: string;
+}

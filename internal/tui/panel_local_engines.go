@@ -36,6 +36,9 @@ type LocalEngineRow struct {
 	UserServiceOn bool
 	// Checks are AFK's loads of this engine's models, measured on this PC.
 	Checks []string
+	// Container is the recipe, for a container AFK started (afk local
+	// run): s stops and removes it, and nothing else applies.
+	Container string
 }
 
 func (p *Panel) enginesKey(k string) tea.Cmd {
@@ -44,6 +47,15 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 		return nil
 	}
 	e := rows[min(p.sel[TabLocal], len(rows)-1)]
+	if e.Container != "" {
+		switch k {
+		case "s", "x":
+			return p.run("local", "stop", e.Container)
+		case "i", "u", "S":
+			p.notice = e.Container + " is a container AFK started; s stops and removes it"
+		}
+		return nil
+	}
 	switch k {
 	case "i":
 		if e.Installed {
@@ -119,6 +131,8 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 		state := "not installed"
 		switch {
+		case e.Container != "" && !e.Running:
+			state = "not running"
 		case e.Running:
 			state = "running"
 		case e.Installed:
@@ -143,7 +157,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys
