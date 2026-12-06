@@ -520,7 +520,7 @@ func TestSameRevisionInAnotherCacheRefused(t *testing.T) {
 		t.Error("the refused pull left folders in the second cache")
 	}
 	es, _ := a.List()
-	if len(es) != 1 || filepath.Clean(es[0].Dir) != filepath.Clean(a.SnapshotDir("org/model", C)) {
+	if len(es) != 1 || !sameDir(es[0].Dir, a.SnapshotDir("org/model", C)) {
 		t.Fatalf("record moved: %+v", es)
 	}
 	// rm from the second cache leaves the first one's files.
