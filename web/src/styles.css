@@ -370,6 +370,7 @@ select.input { padding-right: 26px; }
   .btn { height: 40px; }
   .kv { grid-template-columns: 100px minmax(0, 1fr); }
   .subtabs { max-width: 100%; min-width: 0; overflow-x: auto; }
+  .subtabs a:focus-visible, .subtabs button:focus-visible { outline-offset: -2px; }
   .phone-only { display: inline-flex !important; align-self: flex-start; }
 }
 

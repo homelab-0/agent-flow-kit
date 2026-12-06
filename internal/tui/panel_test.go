@@ -245,7 +245,7 @@ func TestPanelTabs(t *testing.T) {
 			"○ untested", "╭─ openconnector", "tested    ● up 2h ago · 312 tools", "CL claude  ✓ written by AFK, in sync", "t test"},
 		TabLocal: {"Local  this machine's GPUs", "GPUS  2", "▌ ● NVIDIA GeForce RTX 5090", "31.8 GiB · 28.9 GiB free", "counts for models", "○ AMD Granite Ridge [Radeon 610M]", "not counted",
 			"THIS MACHINE", "AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads", "91.0 GiB · 76.0 GiB available", "2.2 TiB free of 2.4 TiB  /home/dev", "docker · NVIDIA container support found",
-			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "last at 06:50:12; none is estimated"},
+			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "read 06:50:12"},
 	} {
 		s := panelText(panelAt(t, tab))
 		for _, w := range want {

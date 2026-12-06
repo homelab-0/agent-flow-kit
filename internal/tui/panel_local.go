@@ -82,12 +82,7 @@ func (p *Panel) localLines(w int) ([]line, line) {
 		out = append(out, nil)
 		out = append(out, t.wrapField("note", n, w-2)...)
 	}
-	// The time of the read shows that r read again.
-	read := " Every figure is read from this machine"
-	if !m.ReadAt.IsZero() {
-		read += ", last at " + m.ReadAt.Local().Format("15:04:05")
-	}
-	out = append(out, nil, line{sg(t.Dim, read+"; none is estimated.")})
+	out = append(out, nil, line{sg(t.Dim, " Every figure is read from this machine; none is estimated.")})
 	return out, line{sg(t.Key, "↑↓"), sg(t.Dim, " move  ")}
 }
 

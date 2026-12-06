@@ -1201,7 +1201,13 @@ func (p *Panel) Lines() []line {
 		if filter {
 			hints = append(hints, [2]string{"/", "filter"})
 		}
-		hints = append(hints, [2]string{"r", "refresh"})
+		refresh := "refresh"
+		// The Local tab's time of the read sits in the keys line, which
+		// never scrolls away, so r visibly reads again on any terminal.
+		if p.tab == TabLocal && p.data.local != nil && !p.data.local.ReadAt.IsZero() {
+			refresh += " · read " + p.data.local.ReadAt.Local().Format("15:04:05")
+		}
+		hints = append(hints, [2]string{"r", refresh})
 		right = [][2]string{{"ctrl+p", "commands"}, {"esc", p.escLabel()}, {"q", "quit"}}
 	}
 	footer := p.theme.keyBars(hints, right, w)

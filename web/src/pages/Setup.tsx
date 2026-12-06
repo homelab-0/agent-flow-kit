@@ -18,8 +18,13 @@ function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" }) {
     ["settings", "/setup/settings", "Settings"],
     ["machine", "/setup/machine", "This machine"],
   ];
+  // On a narrow screen the strip scrolls; keep the open section in view.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    nav.current?.querySelector<HTMLElement>("a.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [on]);
   return (
-    <nav className="subtabs" aria-label="Sections">
+    <nav ref={nav} className="subtabs" aria-label="Sections">
       {tabs.map(([k, to, label]) => (
         <Link key={k} to={to} className={k === on ? "on" : ""}>
           {label}
