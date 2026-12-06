@@ -658,7 +658,7 @@ function ThisMachine() {
     const off = cpu.present && cpu.online && cpu.present > cpu.online ? ` · ${cpu.online} of ${cpu.present} CPUs online` : "";
     const lim = cpu.limit ? ` · limited to ${cpu.limit.toFixed(1)} CPUs` : "";
     rows.push(["CPU", <>{cpu.model ? <b style={{ fontWeight: 600 }}>{cpu.model}</b> : null}{cpu.model ? " · " : ""}{cores}{off}{lim}{cpu.features?.length ? ` · ${cpu.features.join(", ")}` : ""}</>, cpu.source]);
-    rows.push(["Memory", <>{mem.total ? gib(mem.total) : "unknown"}{mem.available_known ? ` · ${gib(mem.available)} available` : ""}{mem.limit ? ` · limited to ${gib(mem.limit)}` : ""}</>, mem.source || "not read"]);
+    rows.push(["Memory", <>{mem.total ? gib(mem.total) : "unknown"}{mem.available_known ? ` · ${gib(mem.available ?? 0)} available` : ""}{mem.limit ? ` · limited to ${gib(mem.limit)}` : ""}</>, mem.source || "not read"]);
     v.disks.forEach((d, i) =>
       rows.push([i === 0 ? "Disk" : "", <>{gib(d.free)} free of {gib(d.total)}<div className="faint" style={{ fontSize: 12 }}>{d.paths.map((p, j) => <div key={p}><span className="mono">{p}</span> · {d.labels[j]}</div>)}</div></>, d.source]),
     );

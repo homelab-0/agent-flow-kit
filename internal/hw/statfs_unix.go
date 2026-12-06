@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin || freebsd
 
 package hw
 
@@ -13,8 +13,8 @@ func statfs(path string) (free, total int64, dev uint64, err error) {
 	if err = unix.Stat(path, &st); err != nil {
 		return 0, 0, 0, err
 	}
-	bs := int64(s.Bsize) //nolint:unconvert // its type differs by OS
-	return int64(s.Bavail) * bs, int64(s.Blocks) * bs, uint64(st.Dev), nil
+	bs := blockSize(&s)
+	return int64(s.Bavail) * bs, int64(s.Blocks) * bs, uint64(st.Dev), nil //nolint:unconvert // types differ by OS
 }
 
 // sysMem is for systems without /proc/meminfo or sysctl's figure.

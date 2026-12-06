@@ -47,11 +47,11 @@ GPUs
 
 CPU         AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads · avx2, avx512f, avx_vnni (/proc/cpuinfo)
 Memory      91.0 GiB · 76.2 GiB available (/proc/meminfo)
-Disk        2.2 TiB free of 2.4 TiB · /home/you (home folder), /var/lib/ollama (Ollama's models (its service)) (statfs)
+Disk        2.2 TiB free of 2.4 TiB · /home/you (home folder), /var/lib/ollama (Ollama service's models) (statfs)
 Containers  docker, podman · GPU through the NVIDIA container toolkit (nvidia-ctk)
 ```
 
-Every figure is read from the machine, and each names where: `nvidia-smi` for NVIDIA GPUs (with the CUDA version from its table), the kernel's GPU list (`/sys/class/drm`) for AMD and Intel cards, with their names from `lspci`, `sysctl` on a Mac, `/proc` and cgroup files for the CPU and memory, `statfs` for disks. A figure no source gave says unknown; nothing here is estimated.
+Every figure is read from the machine, and each names where: `nvidia-smi` for NVIDIA GPUs (with the CUDA version from its table), the kernel's GPU list (`/sys/class/drm`) for AMD and Intel cards, with their names from `lspci`, `sysctl` on a Mac, `/proc` and cgroup files for the CPU and memory, `statfs` for disks. A figure no source gave says unknown; nothing here is estimated. A GPU's free memory is `nvidia-smi`'s own free figure, which leaves out the driver's reserve. Inside a container with a memory limit, available memory is what is left under that limit. Folders on btrfs subvolumes of one pool share a row.
 
 - **Which GPUs count.** A GPU counts for local models when it has 4 GiB or more of its own memory, or uses the machine's memory as its own (Apple silicon, NVIDIA GB10). An integrated GPU with a small carve-out is listed but not counted, and so is a card whose memory can't be read (an Intel card, or an NVIDIA card without `nvidia-smi`, which also gets a note).
 - **CPUs.** The threads are the ones AFK may run on. When the kernel lists more CPUs than are online, or a container limits them (cgroup `cpu.max`), it says so: both slow a model that spills onto the CPU.

@@ -45,7 +45,11 @@ func (t Theme) navLines(active Tab, w int, right string) []line {
 	for i, n := range tabNames {
 		num := fmt.Sprint(i + 1)
 		var cell line
-		if Tab(i) == active {
+		if Tab(i) == active && tight && !short {
+			// Same width as the other tight cells, so the strip fits and
+			// doesn't shift when the open tab changes.
+			cell = line{sg(t.Dim.Background(t.selbg), " "+num+" "), sg(t.Accent.Bold(true).Background(t.selbg), navShort(Tab(i)))}
+		} else if Tab(i) == active {
 			cell = line{sg(t.Dim.Background(t.selbg), " "+num+" "), sg(t.Accent.Bold(true).Background(t.selbg), n+" ")}
 		} else if short {
 			cell = line{sg(t.Dim, " "+num+" ")}

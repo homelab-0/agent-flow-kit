@@ -269,14 +269,14 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 `afk local hw --json` prints `os`, `arch`, `read_at`, and:
 
-- `gpus`: each GPU, those that count for local models first and then by memory: `vendor` (`nvidia`, `amd`, `intel`, `apple`), `name`, `index` (`nvidia-smi`'s, -1 otherwise), `pci`, `vram_known`, `vram_total` and `vram_used` in bytes (absent when not read; `used_known` says whether `vram_used` was), `unified` (the GPU uses the machine's memory), `driver`, `cuda`, `compute`, `counts` (whether it counts for local models), `why` (why not) and `source`.
+- `gpus`: each GPU, those that count for local models first and then by memory: `vendor` (`nvidia`, `amd`, `intel`, `apple`), `name`, `index` (`nvidia-smi`'s, -1 otherwise), `pci`, `vram_known`, `vram_total` and `vram_used` in bytes (`used_known` says whether `vram_used` was read; for NVIDIA it is the total less `nvidia-smi`'s free figure, so it includes the driver's reserve), `unified` (the GPU uses the machine's memory; only set for parts known to, such as GB10 and Jetson), `driver`, `cuda`, `compute`, `counts` (whether it counts for local models), `why` (why not) and `source`.
 - `cpu`: `model`, `threads` (CPUs AFK may run on), `cores`, `online` and `present` (from the kernel's lists), `limit` (a container's CPU quota), `features` (of `avx2`, `avx512f`, `avx_vnni`, `amx`) and `source`.
-- `memory`: `total`, `available` with `available_known`, `limit` (a container's `memory.max`, when lower) and `source`.
-- `disks`: one per filesystem, `paths` and `labels` (the folders on it and what each is for), `free`, `total`, `source`.
+- `memory`: `total`, `available` with `available_known` (in a container with a `memory.max`, what is left under that limit when it is less), `limit` (a container's `memory.max`, when lower) and `source`.
+- `disks`: one per filesystem (btrfs subvolumes with the same free and total space are one), `paths` and `labels` (the folders on it and what each is for), `free`, `total`, `source`.
 - `containers`: `docker` and `podman` (their paths), `gpu` (the toolkit command or CDI spec that lets a container have an NVIDIA GPU).
 - `notes`: what couldn't be read, in words.
 
-A figure not read is absent, never zero.
+A figure is only read when its flag says so (`vram_known`, `used_known`, `available_known`): a zero next to a false flag means unknown, and a figure without a flag is absent when not read.
 
 ## Scan (`afk-harness-scan/1`)
 

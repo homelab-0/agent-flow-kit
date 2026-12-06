@@ -133,6 +133,9 @@ type Containers struct {
 // Env is what the probe reads the machine through; tests replace it.
 type Env struct {
 	GOOS, GOARCH string
+	// Quick skips the slower extras (the CUDA version, lspci names) for
+	// callers that only want a GPU's name and memory.
+	Quick bool
 	// Root is prefixed to /proc, /sys and /etc paths ("" the real ones).
 	Root string
 	Home string
@@ -172,6 +175,8 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin = nil
+	// A child that keeps the pipe open must not outlive the timeout.
+	cmd.WaitDelay = time.Second
 	return cmd.Output()
 }
 
@@ -231,13 +236,18 @@ func probeGPUs(ctx context.Context, e Env) ([]GPU, []string) {
 	case "linux":
 		pci, n := probeSysfsGPUs(ctx, e, len(nv) > 0)
 		out = append(out, pci...)
-		notes = append(notes, n...)
+		// When nvidia-smi itself failed its note already says why the
+		// NVIDIA cards have no memory figure.
+		if note == "" {
+			notes = append(notes, n...)
+		}
 	case "darwin":
 		out = append(out, probeAppleGPU(ctx, e)...)
 	}
 	for i := range out {
 		judge(&out[i])
 	}
+	notes = uniq(notes)
 	// The GPUs that count first, the most memory first.
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Counts != out[j].Counts {
@@ -283,4 +293,17 @@ func ShortName(s string) string {
 		s = strings.TrimPrefix(s, p)
 	}
 	return s
+}
+
+// uniq keeps the first of each note, in order.
+func uniq(ss []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range ss {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }

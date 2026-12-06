@@ -105,7 +105,7 @@ var vendorWord = map[string]string{"amd": "AMD", "intel": "Intel", "nvidia": "NV
 // [Radeon Graphics]"), or the vendor and slot when lspci isn't there.
 func pciName(ctx context.Context, e Env, slot, vendor string) string {
 	fallback := vendorWord[vendor] + " GPU (" + slot + ")"
-	if e.LookPath == nil || e.Run == nil {
+	if e.Quick || e.LookPath == nil || e.Run == nil {
 		return fallback
 	}
 	if _, err := e.LookPath("lspci"); err != nil {

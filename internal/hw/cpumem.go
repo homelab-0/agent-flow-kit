@@ -156,10 +156,9 @@ func cgroupCPU(e Env) (float64, bool) {
 	return best, found
 }
 
-// cgroupMem is the tightest memory.max on this process, in bytes.
-func cgroupMem(e Env) (int64, bool) {
-	var best int64
-	found := false
+// cgroupMem is the tightest memory.max above this process, and the
+// tightest room left under any limit (memory.max less memory.current).
+func cgroupMem(e Env) (limit, room int64, roomKnown, found bool) {
 	for _, d := range cgroupDirs(e) {
 		s, ok := e.read(d + "/memory.max")
 		if !ok {
@@ -173,11 +172,17 @@ func cgroupMem(e Env) (int64, bool) {
 		if err != nil || n <= 0 {
 			continue
 		}
-		if !found || n < best {
-			best, found = n, true
+		if !found || n < limit {
+			limit, found = n, true
+		}
+		if c, ok := readInt(e, d+"/memory.current"); ok {
+			r := max(n-c, 0)
+			if !roomKnown || r < room {
+				room, roomKnown = r, true
+			}
 		}
 	}
-	return best, found
+	return limit, room, roomKnown, found
 }
 
 func probeMemory(ctx context.Context, e Env) Memory {
@@ -205,8 +210,13 @@ func probeMemory(ctx context.Context, e Env) Memory {
 				m.Available, m.AvailableKnown = n, true
 			}
 		}
-		if l, ok := cgroupMem(e); ok && (m.Total == 0 || l < m.Total) {
+		if l, room, roomOK, ok := cgroupMem(e); ok && (m.Total == 0 || l < m.Total) {
 			m.Limit = l
+			// The machine's free memory is no use past the limit: what
+			// is left under it is what a model can have.
+			if roomOK && (!m.AvailableKnown || room < m.Available) {
+				m.Available, m.AvailableKnown = room, true
+			}
 		}
 	case "darwin":
 		if n, ok := sysctlInt(ctx, e, "hw.memsize"); ok {

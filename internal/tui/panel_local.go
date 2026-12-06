@@ -193,7 +193,7 @@ func containersLine(c hw.Containers) string {
 	}
 	s := strings.Join(p, ", ")
 	if c.GPU != "" {
-		s += " · can reach the NVIDIA GPU"
+		s += " · NVIDIA container toolkit installed"
 	}
 	return s
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // forgeLike is a Linux machine with one RTX 5090 and an AMD integrated
@@ -181,8 +182,8 @@ func TestNVIDIASmiFails(t *testing.T) {
 		return run(ctx, name, args...)
 	}
 	m := Probe(context.Background(), e)
-	if len(m.Notes) == 0 || !strings.Contains(m.Notes[0], "didn't answer (exit status 9)") {
-		t.Errorf("notes: %v", m.Notes)
+	if len(m.Notes) != 1 || !strings.Contains(m.Notes[0], "didn't answer (exit status 9)") {
+		t.Errorf("one note, nvidia-smi's own: %v", m.Notes)
 	}
 }
 
@@ -200,6 +201,21 @@ func TestParseNVIDIA(t *testing.T) {
 	}
 	if gs[1].VRAMTotal != 15360<<20 || gs[1].PCI != "" {
 		t.Errorf("T4: %+v", gs[1])
+	}
+	// memory.free, when given, sets used so the free figure is the
+	// driver's own (it holds back a reserve neither figure counts).
+	g := parseNVIDIA("0, NVIDIA GeForce RTX 5090, 32607, 2772, 620.73.04, 12.0, 00000000:01:00.0, 29355\n")
+	if g[0].VRAMTotal-g[0].VRAMUsed != 29355<<20 {
+		t.Errorf("free from memory.free: %d", (g[0].VRAMTotal-g[0].VRAMUsed)>>20)
+	}
+	// An [N/A] total on a part not known to share memory stays unknown.
+	g = parseNVIDIA("0, NVIDIA RTX A6000, [N/A], [N/A], 550.1, 8.6, 0000:01:00.0\n")
+	judge(&g[0])
+	if g[0].Unified || g[0].VRAMKnown || g[0].Counts {
+		t.Errorf("an unknown [N/A] card isn't guessed as unified: %+v", g[0])
+	}
+	if c := clean(strings.Repeat("é", 100)); utf8.RuneCountInString(c) != 80 || !utf8.ValidString(c) {
+		t.Errorf("clean cuts by character: %q", c)
 	}
 	if parseCUDA("| NVIDIA-SMI 550.1  Driver Version: 550.1  CUDA Version: 12.4 |") != "12.4" {
 		t.Error("old header")
@@ -222,8 +238,12 @@ func TestCgroupLimits(t *testing.T) {
 	w("sys/fs/cgroup/user.slice/user-1000.slice/cpu.max", "400000 100000\n")
 	w("sys/fs/cgroup/user.slice/cpu.max", "200000 100000\n")
 	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.max", "8589934592\n")
+	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.current", "6442450944\n")
 	w("sys/fs/cgroup/memory.max", "max\n")
 	m := Probe(context.Background(), e)
+	if !m.Memory.AvailableKnown || m.Memory.Available != 2<<30 {
+		t.Errorf("available is what is left under the limit: %v", m.Memory.Available)
+	}
 	if m.CPU.Limit != 2 {
 		t.Errorf("the tightest quota wins: %v", m.CPU.Limit)
 	}
@@ -299,5 +319,26 @@ func TestFormat(t *testing.T) {
 	}
 	if ShortName("NVIDIA GeForce RTX 5090") != "RTX 5090" {
 		t.Error("short name")
+	}
+}
+
+func TestDiskSubvolumesAndHangs(t *testing.T) {
+	e, _ := forgeLike(t)
+	// btrfs subvolumes: different device ids, same pool.
+	e.Statfs = func(p string) (int64, int64, uint64, error) {
+		if strings.HasSuffix(p, "ollama") {
+			return 2300 << 30, 2500 << 30, 2, nil
+		}
+		return 2300 << 30, 2500 << 30, 1, nil
+	}
+	if d := Probe(context.Background(), e).Disks; len(d) != 1 {
+		t.Errorf("one pool is one row: %+v", d)
+	}
+	_, _, _, err := statfsWithin(func(string) (int64, int64, uint64, error) {
+		time.Sleep(time.Second)
+		return 0, 0, 0, nil
+	}, "/x", 20*time.Millisecond)
+	if err == nil {
+		t.Error("a hung disk read gives up")
 	}
 }

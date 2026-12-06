@@ -537,6 +537,9 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			}
 		case *hw.Machine:
 			p.data.local = v
+			if n := len(localItems(v)); p.sel[TabLocal] >= n {
+				p.sel[TabLocal] = max(n-1, 0)
+			}
 		case *APIView:
 			p.raw.api, p.data.api = v, v
 			if p.sel[TabAPI] >= len(v.Keys) {

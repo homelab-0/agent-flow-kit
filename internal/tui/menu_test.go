@@ -13,7 +13,7 @@ func TestComposerShowsTheTabs(t *testing.T) {
 	m, _ := composeModel(t, 80, false)
 	m.opt.Panel = &fakePanel{}
 	s := ansi.Strip(m.Render())
-	if !strings.Contains(s, "1 Route  2 Harnesses 3 Bench 4 Skills 5 MCP 6 Usage 7 Config 8 API 9 Local") {
+	if !strings.Contains(s, "1 Route 2 Harnesses 3 Bench 4 Skills 5 MCP 6 Usage 7 Config 8 API 9 Local") {
 		t.Fatalf("the tabs aren't in sight on the composer:\n%s", s)
 	}
 	// Without the panel (afk "task" mode) there is nothing to switch to.

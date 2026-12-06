@@ -8,7 +8,10 @@ import (
 )
 
 // nvidiaQuery is what nvidia-smi is asked for each GPU, in this order.
-var nvidiaQuery = "index,name,memory.total,memory.used,driver_version,compute_cap,pci.bus_id"
+// memory.free comes last so older parsers of the first seven fields
+// still line up. Free, not total minus used, is what a model can have:
+// the driver keeps a reserve that neither figure counts as used.
+var nvidiaQuery = "index,name,memory.total,memory.used,driver_version,compute_cap,pci.bus_id,memory.free"
 
 // probeNVIDIA asks nvidia-smi for each NVIDIA GPU. A machine without
 // nvidia-smi has no NVIDIA GPUs as far as this goes (sysfs may still
@@ -30,7 +33,10 @@ func probeNVIDIA(ctx context.Context, e Env) ([]GPU, string) {
 		return nil, ""
 	}
 	// The CUDA version the driver supports is only in nvidia-smi's own
-	// table.
+	// table. Quick probes (the route card's label) skip the second call.
+	if e.Quick {
+		return gpus, ""
+	}
 	if head, err := e.Run(ctx, "nvidia-smi"); err == nil {
 		if v := parseCUDA(string(head)); v != "" {
 			for i := range gpus {
@@ -42,7 +48,9 @@ func probeNVIDIA(ctx context.Context, e Env) ([]GPU, string) {
 }
 
 // parseNVIDIA reads nvidia-smi's CSV answer to nvidiaQuery (memory in
-// MiB). A GPU whose memory reads [N/A] uses system memory (GB10).
+// MiB). A GPU whose memory reads [N/A] is only taken as sharing system
+// memory when it is a part known to do so (GB10, Jetson, Thor);
+// otherwise its memory is unknown.
 func parseNVIDIA(s string) []GPU {
 	var out []GPU
 	for _, ln := range strings.Split(s, "\n") {
@@ -69,10 +77,17 @@ func parseNVIDIA(s string) []GPU {
 		switch {
 		case okT:
 			g.VRAMTotal, g.VRAMKnown = total, true
-			if okU {
+			// Used is what isn't free when nvidia-smi gives free, so the
+			// free figure shown is the driver's own.
+			if len(f) > 7 {
+				if free, ok := mib(f[7]); ok && free <= total {
+					g.VRAMUsed, g.UsedKnown = total-free, true
+				}
+			}
+			if !g.UsedKnown && okU {
 				g.VRAMUsed, g.UsedKnown = used, true
 			}
-		case na(f[2]):
+		case na(f[2]) && unifiedPart(g.Name):
 			g.Unified = true
 		}
 		if len(f) > 4 && !na(f[4]) {
@@ -87,6 +102,18 @@ func parseNVIDIA(s string) []GPU {
 		out = append(out, g)
 	}
 	return out
+}
+
+// unifiedPart says whether an NVIDIA part is one that has no memory of
+// its own and uses the machine's (DGX Spark's GB10, Jetson, Thor).
+func unifiedPart(name string) bool {
+	n := strings.ToLower(name)
+	for _, k := range []string{"gb10", "jetson", "thor", "orin", "dgx spark"} {
+		if strings.Contains(n, k) {
+			return true
+		}
+	}
+	return false
 }
 
 var cudaRe = regexp.MustCompile(`CUDA (?:UMD )?Version:\s*([0-9]+(?:\.[0-9]+)*)`)
@@ -114,7 +141,7 @@ func na(s string) bool {
 }
 
 // clean keeps a name printable: no control characters, at most 80
-// characters.
+// characters (runes, so a name never ends in half a character).
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
@@ -122,8 +149,8 @@ func clean(s string) string {
 		}
 		return r
 	}, strings.TrimSpace(s))
-	if len(s) > 80 {
-		s = s[:80]
+	if r := []rune(s); len(r) > 80 {
+		s = string(r[:80])
 	}
 	return s
 }
