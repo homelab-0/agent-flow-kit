@@ -29,7 +29,10 @@ type fakeEngines struct {
 
 func setupEngines(t *testing.T, infos ...localengine.Info) *fakeEngines {
 	t.Helper()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fakeEngines{infos: infos, tty: true, yes: true, script: "#!/bin/sh\necho installing\n"}
 	f.e = localengine.Env{GOOS: "linux", Home: dir, Getenv: func(string) string { return "" }, State: filepath.Join(dir, "state"),
 		Look: func(string) (string, error) { return "", os.ErrNotExist },

@@ -96,7 +96,12 @@ func TestChooseBuild(t *testing.T) {
 // fakeEnv is a machine with nothing on it but what a test puts there.
 func fakeEnv(t *testing.T) Env {
 	t.Helper()
-	home := t.TempDir()
+	// Resolved: macOS's temp folder is behind a link (/var is
+	// /private/var), and AFK reports where programs really are.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := Env{
 		GOOS: "linux", Home: home, Getenv: func(string) string { return "" },
 		Look: func(n string) (string, error) {
