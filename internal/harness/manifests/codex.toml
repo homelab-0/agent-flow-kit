@@ -91,10 +91,15 @@ config_keys = ["sandbox_mode", "approval_policy", "approvals_reviewer", "sandbox
 # --disable for it and ignores it), and --disable multi_agent no longer
 # stops sub-agents, but a sub-agent has the same tools switched off, so
 # it can't run or read anything either.
+# --ephemeral keeps the run out of ~/.codex/sessions (checked on 0.174.0:
+# the folder did not grow over three served calls). The features 0.174.0
+# switched on since are -c features.<name>=false, because --disable
+# refuses to start on a name a Codex doesn't know and -c passes one by.
+# skills.* keep the skills list out of the prompt.
 # These name the tools to switch off, so a newer Codex could add one they
 # miss: answer mode is refused on any other version (modes.answer_only)
 # until it is checked again.
-answer = ["--sandbox", "read-only", "--ignore-user-config", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation"]
+answer = ["--sandbox", "read-only", "--ignore-user-config", "--ephemeral", "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "hooks", "--disable", "view_image", "--disable", "image_generation", "--disable", "apps", "--disable", "plugins", "--disable", "browser_use", "--disable", "computer_use", "--disable", "skill_search", "--disable", "goals", "--disable", "in_app_local_automation", "-c", "features.browser_use_external=false", "-c", "features.browser_use_full_cdp_access=false", "-c", "features.in_app_browser=false", "-c", "features.unified_exec_tty=false", "-c", "features.sleep_tool=false", "-c", "features.remote_plugin=false", "-c", "features.plugin_sharing=false", "-c", "features.skill_mcp_dependency_install=false", "-c", "features.workspace_dependencies=false", "-c", "features.tool_suggest=false", "-c", "features.daemon_auto_start=false", "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false"]
 read-only = ["--sandbox", "read-only"]
 ask = ["--sandbox", "read-only", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
 auto = ["--sandbox", "workspace-write", "-c", "approval_policy={granular={sandbox_approval=false,rules=false,skill_approval=false,request_permissions=false,mcp_elicitations=true}}", "-c", "approvals_reviewer=\"auto_review\""]
