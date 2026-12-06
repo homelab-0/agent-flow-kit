@@ -493,3 +493,108 @@ func TestInterruptedPullStillOwnsItsFiles(t *testing.T) {
 		t.Error("a blob the stopped pull downloaded outlived rm")
 	}
 }
+
+func TestSameRevisionInAnotherCacheRefused(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	idx := filepath.Join(root, "state", "pulled.json")
+	a := Store{Dir: filepath.Join(root, "a"), Index: idx}
+	b := Store{Dir: filepath.Join(root, "b"), Index: idx}
+	ws := WeightSet{Repo: "org/model", Revision: C}
+	p, _ := a.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	if _, err := a.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = b.PlanPull(context.Background(), http.DefaultClient, ws, "")
+	if _, err := b.Pull(context.Background(), http.DefaultClient, p, "", "r2", time.Now(), nil); err == nil {
+		t.Fatal("pulled the same revision into a second cache")
+	}
+	if _, err := os.Stat(filepath.Join(b.Dir, "models--org--model", "blobs")); !os.IsNotExist(err) {
+		t.Error("the refused pull downloaded anyway")
+	}
+	es, _ := a.List()
+	if len(es) != 1 || filepath.Clean(es[0].Dir) != filepath.Clean(a.SnapshotDir("org/model", C)) {
+		t.Fatalf("record moved: %+v", es)
+	}
+	// rm from the second cache leaves the first one's files.
+	if _, _, _, err := b.Remove("org/model", C, "r"); err == nil {
+		t.Error("rm through another cache went ahead")
+	}
+	if _, err := os.Stat(filepath.Join(a.SnapshotDir("org/model", C), "model.gguf")); err != nil {
+		t.Errorf("first cache lost its file: %v", err)
+	}
+}
+
+func TestSnapshotFileWithOtherContentsRefused(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	snap := filepath.Join(s.SnapshotDir("org/model", C), "model.gguf")
+	_ = os.MkdirAll(filepath.Dir(snap), 0o755)
+	_ = os.WriteFile(snap, []byte("WEIGHTS"), 0o644) // same size, other bytes
+	p, _ := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err == nil {
+		t.Fatal("kept a snapshot file whose bytes don't match")
+	}
+	if b, _ := os.ReadFile(snap); string(b) != "WEIGHTS" {
+		t.Errorf("AFK overwrote someone's file: %q", b)
+	}
+	// The right bytes copied in by hand are taken as they are.
+	_ = os.WriteFile(snap, []byte("weights"), 0o644)
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanCountsUnlinkedFiles(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	_ = os.MkdirAll(filepath.Dir(blob), 0o755)
+	_ = os.WriteFile(blob, []byte("weights"), 0o644)
+	p, err := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Need() != 0 || p.Unlinked != 7 {
+		t.Fatalf("need %d unlinked %d, want 0 and 7", p.Need(), p.Unlinked)
+	}
+}
+
+func TestIndexLockHeldThroughLongUpdate(t *testing.T) {
+	oldStale, oldTouch := indexStale, indexTouch
+	indexStale, indexTouch = 300*time.Millisecond, 50*time.Millisecond
+	defer func() { indexStale, indexTouch = oldStale, oldTouch }()
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	var firstDone, secondIn time.Time
+	started := make(chan struct{})
+	errs := make(chan error, 2)
+	go func() {
+		errs <- s.update(func(es []Entry) ([]Entry, error) {
+			close(started)
+			time.Sleep(time.Second) // longer than the stale age
+			firstDone = time.Now()
+			return append(es, Entry{Repo: "org/a", Revision: C}), nil
+		})
+	}()
+	<-started
+	go func() {
+		errs <- s.update(func(es []Entry) ([]Entry, error) {
+			secondIn = time.Now()
+			return append(es, Entry{Repo: "org/b", Revision: C}), nil
+		})
+	}()
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if secondIn.Before(firstDone) {
+		t.Fatal("a second update got the index lock while the first still held it")
+	}
+	if es, _ := s.List(); len(es) != 2 {
+		t.Fatalf("an update was lost: %+v", es)
+	}
+}

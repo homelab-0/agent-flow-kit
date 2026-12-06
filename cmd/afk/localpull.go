@@ -817,7 +817,7 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 	}
 	s := modelStore(e)
 	var plans []localstore.Plan
-	var need, total int64
+	var need, total, unlinked int64
 	for _, w := range ws {
 		p, err := s.PlanPull(ctx, pullHTTP, w, hfToken())
 		if err != nil {
@@ -826,13 +826,14 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 		plans = append(plans, p)
 		need += p.Need()
 		total += p.Total
+		unlinked += p.Unlinked
 	}
 	free, freeOK := hw.FreeSpace(s.Dir)
 	// Where links can't be made, each file is also copied into its
-	// snapshot: room for it twice.
+	// snapshot, including ones whose blob is already here.
 	room := need
-	if need > 0 && !localstore.CanLink(s.Dir) {
-		room = 2 * need
+	if unlinked > 0 && !localstore.CanLink(s.Dir) {
+		room += unlinked
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "afk local pull %s: the recipe's weights, into the Hugging Face cache %s\n", key, s.Dir)
@@ -857,7 +858,7 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 	if !f.json {
 		fmt.Fprint(stdout, b.String())
 	}
-	if freeOK && need > 0 && room+2<<30 > free {
+	if freeOK && room > 0 && room+2<<30 > free {
 		return fail(fmt.Errorf("not enough room: %s to download (%s on disk), %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(room), gib(free), s.Dir))
 	}
 	if f.dry {

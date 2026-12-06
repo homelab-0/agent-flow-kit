@@ -183,6 +183,10 @@ type Plan struct {
 	Have  int64
 	Total int64
 	Dir   string
+	// Unlinked is the bytes of hub-kept files with no snapshot file yet:
+	// where links can't be made, each is copied there, so it needs room
+	// even when its blob is already in the cache.
+	Unlinked int64
 }
 
 // Need is the bytes still to download.
@@ -233,6 +237,11 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 		} else if st, err := os.Stat(dest + ".part"); err == nil && st.Size() <= f.Size {
 			p.Have += st.Size()
 		}
+		if validSHA256(f.SHA256) {
+			if _, err := os.Lstat(filepath.Join(p.Dir, filepath.FromSlash(f.Path))); err != nil {
+				p.Unlinked += f.Size
+			}
+		}
 	}
 	return p, nil
 }
@@ -253,6 +262,14 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 		return Entry{}, err
 	}
 	defer lock.release()
+	// One record per repo and revision: a pull of the same revision into
+	// another cache would merge two caches' files into one entry, and rm
+	// would then delete in the wrong place.
+	if es, err := s.List(); err != nil {
+		return Entry{}, err
+	} else if err := sameCache(es, p); err != nil {
+		return Entry{}, err
+	}
 	// Each file is recorded as soon as it is in place, so a pull that
 	// stops halfway still owns what it finished, and rm can take it.
 	for _, f := range p.Files {
@@ -273,7 +290,7 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 			}
 		}
 		if f.SHA256 != "" {
-			made, err := linkInto(blob, filepath.Join(p.Dir, filepath.FromSlash(f.Path)))
+			made, err := linkInto(blob, filepath.Join(p.Dir, filepath.FromSlash(f.Path)), f.SHA256)
 			if err != nil {
 				return Entry{}, err
 			}
@@ -303,6 +320,9 @@ func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blob
 		if p.Set.Revision != p.Commit {
 			e.Ref = p.Set.Revision
 		}
+		if err := sameCache(es, p); err != nil {
+			return nil, err
+		}
 		kept := es[:0]
 		for _, old := range es {
 			if old.Repo == e.Repo && old.Revision == e.Revision {
@@ -327,6 +347,24 @@ func (s Store) record(p Plan, forKey string, now time.Time, files []HFFile, blob
 		return append(kept, e), nil
 	})
 	return out, err
+}
+
+// sameCache refuses a pull of a revision AFK's record already has in
+// another cache folder.
+func sameCache(es []Entry, p Plan) error {
+	for _, old := range es {
+		if old.Repo == p.Set.Repo && old.Revision == p.Commit && old.Dir != "" && filepath.Clean(old.Dir) != filepath.Clean(p.Dir) {
+			return fmt.Errorf("%s@%s is already pulled into %s; remove it there first (afk local rm) or point the cache back there", p.Set.Repo, shortSHA(p.Commit), old.Dir)
+		}
+	}
+	return nil
+}
+
+func shortSHA(c string) string {
+	if len(c) > 12 {
+		return c[:12]
+	}
+	return c
 }
 
 type repoLock struct {
@@ -366,13 +404,17 @@ func (s Store) lockRepo(repo string) (repoLock, error) {
 	return r, nil
 }
 
+// indexStale is when another update may take an index lock that wasn't
+// touched; indexTouch is how often a held one is touched.
+var indexStale, indexTouch = 2 * time.Minute, 30 * time.Second
+
 // update changes AFK's record under its own lock, so two pulls at once
 // don't lose each other's entries.
 func (s Store) update(change func([]Entry) ([]Entry, error)) error {
 	if err := os.MkdirAll(filepath.Dir(s.Index), 0o755); err != nil {
 		return err
 	}
-	l, err := statefile.Acquire(s.Index+".lock", 30*time.Second, 2*time.Minute)
+	l, err := statefile.Acquire(s.Index+".lock", 30*time.Second, indexStale)
 	if err != nil {
 		return err
 	}
@@ -381,8 +423,9 @@ func (s Store) update(change func([]Entry) ([]Entry, error)) error {
 	// keep it fresh so it never looks stale to another update.
 	stop := make(chan struct{})
 	defer close(stop)
+	every := indexTouch
 	go func() {
-		t := time.NewTicker(30 * time.Second)
+		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
 			select {
@@ -418,8 +461,8 @@ func union(a, b []string) []string {
 // linkInto puts blob at dest as the hub does: a relative symbolic link,
 // or, where links can't be made (Windows without the right), a copy.
 // It reports whether it put something there; a file already in place
-// is someone's and stays.
-func linkInto(blob, dest string) (bool, error) {
+// is someone's and stays, but only if its contents hash to sha.
+func linkInto(blob, dest, sha string) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return false, err
 	}
@@ -429,10 +472,15 @@ func linkInto(blob, dest string) (bool, error) {
 		}
 		return false, fmt.Errorf("%s already links to something else; AFK leaves it", dest)
 	} else if st, err := os.Stat(dest); err == nil {
-		if bst, berr := os.Stat(blob); berr == nil && st.Size() == bst.Size() {
+		if !st.Mode().IsRegular() {
+			return false, fmt.Errorf("%s is already there and isn't a file; AFK leaves it", dest)
+		}
+		if fileSHA256(dest) == sha {
 			return false, nil
 		}
-		return false, fmt.Errorf("%s is already there with other contents; AFK leaves it", dest)
+		return false, fmt.Errorf("%s is already there with other contents; AFK leaves it (delete it to pull again)", dest)
+	} else if !os.IsNotExist(err) {
+		return false, err
 	}
 	rel, err := filepath.Rel(filepath.Dir(dest), blob)
 	if err != nil {
