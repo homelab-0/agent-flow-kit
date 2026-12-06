@@ -22,8 +22,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
@@ -32,10 +35,11 @@ import (
 const CatalogSchema = "local-ai-registry/catalog/4"
 
 // Sources are where the catalog is downloaded from, tried in order: the
-// registry's own API, then the file in its GitHub repository.
+// file in the registry's GitHub repository (what its CI checks), then
+// the registry's own API.
 var Sources = []string{
-	"https://local.sybilsolutions.ai/api/v2/catalog.json",
 	"https://raw.githubusercontent.com/sybil-solutions/local-ai-registry/main/dist/catalog.json",
+	"https://local.sybilsolutions.ai/api/v2/catalog.json",
 }
 
 // maxCatalog caps a download (the catalog is about 1.5 MB).
@@ -87,7 +91,8 @@ type Card struct {
 	VRAMGB    float64 `json:"vram_gb"`
 	Bandwidth float64 `json:"bandwidth_gb_s"`
 	Match     struct {
-		Names []string `json:"names"`
+		Names         []string `json:"names"`
+		UnifiedMemory bool     `json:"unifiedMemory,omitempty"`
 	} `json:"match"`
 	Picks  []string `json:"picks"`
 	More   []string `json:"more"`
@@ -125,26 +130,37 @@ type Proof struct {
 	Legacy   bool     `json:"legacy,omitempty"`
 	Reported bool     `json:"reported,omitempty"`
 	Proxy    string   `json:"proxy,omitempty"`
-	Src      string   `json:"src,omitempty"`
+	// Failed names a check the run failed (the registry keeps some
+	// such runs, marked).
+	Failed string `json:"failed,omitempty"`
+	Src    string `json:"src,omitempty"`
 }
 
 // Launch is the rendered launch: how the recipe is started.
 type Launch struct {
-	Backend  string   `json:"backend"`
-	Kind     string   `json:"kind,omitempty"` // "host" runs on the machine; otherwise a container
-	Cards    int      `json:"cards,omitempty"`
-	Machines int      `json:"machines,omitempty"`
-	Ctx      int      `json:"ctx"`
-	Seqs     int      `json:"seqs"`
-	Image    *string  `json:"image"`
-	Args     []string `json:"args,omitempty"`
-	Command  []string `json:"command,omitempty"`
-	Install  string   `json:"install,omitempty"`
-	MinCUDA  *float64 `json:"min_cuda,omitempty"`
-	Needs    *Needs   `json:"needs,omitempty"`
-	Vision   bool     `json:"vision"`
-	Source   string   `json:"source,omitempty"`
-	Setup    string   `json:"setup,omitempty"`
+	Backend  string  `json:"backend"`
+	Kind     string  `json:"kind,omitempty"` // "host" runs on the machine; otherwise a container
+	Cards    int     `json:"cards,omitempty"`
+	Machines int     `json:"machines,omitempty"`
+	Ctx      int     `json:"ctx"`
+	Seqs     int     `json:"seqs"`
+	Image    *string `json:"image"`
+	// Build is an image built from source at a pinned commit, for a
+	// recipe with no image to pull.
+	Build   json.RawMessage `json:"build,omitempty"`
+	Args    []string        `json:"args,omitempty"`
+	Command []string        `json:"command,omitempty"`
+	Install string          `json:"install,omitempty"`
+	MinCUDA *float64        `json:"min_cuda,omitempty"`
+	Needs   *Needs          `json:"needs,omitempty"`
+	Vision  bool            `json:"vision"`
+	Source  string          `json:"source,omitempty"`
+	Setup   string          `json:"setup,omitempty"`
+}
+
+func (l Launch) built() bool {
+	b := bytes.TrimSpace(l.Build)
+	return len(b) > 0 && !bytes.Equal(b, []byte("null"))
 }
 
 // Needs is what a recipe needs of the machine besides the card.
@@ -163,8 +179,9 @@ type Meta struct {
 	Bytes     int       `json:"bytes"`
 }
 
-// CachePath is where the downloaded catalog is kept, in AFK's cache
-// folder; its Meta sits beside it.
+// CachePath is where the downloaded catalog is kept, in the folder AFK
+// keeps its caches in (statedir.CacheDir, beside config.toml); its Meta
+// sits beside it.
 func CachePath(cacheDir string) string { return filepath.Join(cacheDir, "local-ai-catalog.json") }
 
 func metaPath(p string) string { return p + ".meta" }
@@ -192,8 +209,11 @@ func Parse(raw []byte) (*Catalog, error) {
 		return nil, fmt.Errorf("reading the catalog: %w", err)
 	}
 	if c.Schema != CatalogSchema {
-		return nil, fmt.Errorf("catalog schema %q: AFK reads %s", c.Schema, CatalogSchema)
+		return nil, fmt.Errorf("catalog schema %q: AFK reads %s", clean(c.Schema), CatalogSchema)
 	}
+	// The sha256 shows the file is whole, not who wrote it: nothing from
+	// it reaches a terminal or page with control characters in it.
+	sanitize(reflect.ValueOf(&c).Elem())
 	return &c, nil
 }
 
@@ -275,4 +295,65 @@ func get(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 		return nil, fmt.Errorf("larger than %d MiB", maxCatalog>>20)
 	}
 	return raw, nil
+}
+
+// clean drops control characters (C0, C1, DEL) and Unicode format
+// characters (bidi overrides) from a string.
+func clean(s string) string {
+	if strings.IndexFunc(s, unsafeRune) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if unsafeRune(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func unsafeRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+}
+
+// sanitize cleans every string in v, map keys included.
+func sanitize(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.String:
+		if v.CanSet() {
+			v.SetString(clean(v.String()))
+		}
+	case reflect.Pointer, reflect.Interface:
+		if !v.IsNil() {
+			sanitize(v.Elem())
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				sanitize(v.Field(i))
+			}
+		}
+	case reflect.Slice:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return // raw JSON, never shown
+		}
+		for i := range v.Len() {
+			sanitize(v.Index(i))
+		}
+	case reflect.Map:
+		if v.IsNil() {
+			return
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			k := reflect.New(v.Type().Key()).Elem()
+			k.Set(iter.Key())
+			sanitize(k)
+			e := reflect.New(v.Type().Elem()).Elem()
+			e.Set(iter.Value())
+			sanitize(e)
+			out.SetMapIndex(k, e)
+		}
+		v.Set(out)
+	}
 }

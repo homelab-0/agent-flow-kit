@@ -55,6 +55,12 @@ type Group struct {
 	Card     string   `json:"card,omitempty"`
 	CardName string   `json:"card_name,omitempty"`
 	Near     []string `json:"near,omitempty"`
+	// Ambiguous are the cards the GPU's name fits equally well, when it
+	// fits more than one (and so matched none).
+	Ambiguous []string `json:"ambiguous,omitempty"`
+	// ByMemory is a card picked by its memory from the several the
+	// driver's name lists ("Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]").
+	ByMemory bool `json:"by_memory,omitempty"`
 	// Why says, in words, why the GPU has no recipes ("" when it has).
 	Why  string `json:"why,omitempty"`
 	Fits []Fit  `json:"fits"`
@@ -75,8 +81,10 @@ type Fit struct {
 	SizeGB    float64 `json:"size_gb,omitempty"`
 	Ctx       int     `json:"ctx"`
 	Seqs      int     `json:"seqs"`
-	// TPS is the decode speed the proof measured (0 none).
+	// TPS is the decode speed of the recipe's run (0 none), and SpeedFrom
+	// where that figure comes from.
 	TPS       float64 `json:"tps,omitempty"`
+	SpeedFrom string  `json:"speed_from,omitempty"`
 	Tools     bool    `json:"tools"`
 	Reasoning bool    `json:"reasoning"`
 	Vision    bool    `json:"vision"`
@@ -91,6 +99,9 @@ type Fit struct {
 	// Agent is a recipe fit for agent CLIs: tool calls checked and a
 	// context of at least TargetCtx.
 	Agent bool `json:"agent"`
+	// Unchecked names the checks AFK couldn't make here: a status of
+	// fits is only as good as these.
+	Unchecked []string `json:"unchecked,omitempty"`
 }
 
 // Check is one thing checked against this machine.
@@ -110,54 +121,72 @@ type Options struct {
 func CheckMachine(cat *Catalog, meta Meta, m hw.Machine, o Options) Report {
 	r := Report{Schema: Schema, Catalog: meta, TargetCtx: TargetCtx, ReadAt: m.ReadAt}
 	type key struct{ name, card string }
+	type acc struct {
+		g     hw.GPU
+		used  []int64 // each card's used memory, least first; nil when unread
+		known bool
+	}
 	var order []key
 	groups := map[key]*Group{}
-	used := map[key]int64{}
+	cards := map[key]*acc{}
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
 		}
-		card := MatchCard(cat, g, m)
+		card, amb := MatchCard(cat, g, m)
 		k := key{g.Name, card}
 		gr := groups[k]
 		if gr == nil {
-			gr = &Group{GPU: g.Name, Card: card}
+			gr = &Group{GPU: g.Name, Card: card, Ambiguous: amb, ByMemory: card != "" && len(gpuNames(g.Name)) > 1}
 			if card != "" {
 				gr.CardName = cat.Cards[card].Name
 			}
 			groups[k] = gr
+			cards[k] = &acc{g: g, known: true}
 			order = append(order, k)
 		}
 		gr.Count++
-		// The busiest card decides whether a recipe has room now.
-		if g.UsedKnown {
-			used[k] = max(used[k], g.VRAMUsed)
-		}
+		a := cards[k]
+		a.known = a.known && g.UsedKnown
+		a.used = append(a.used, g.VRAMUsed)
 	}
 	for _, k := range order {
-		gr := groups[k]
-		var g hw.GPU
-		for _, x := range m.GPUs {
-			if x.Name == k.name && x.Counts {
-				g = x
-				if x.VRAMUsed == used[k] {
-					break
+		gr, a := groups[k], cards[k]
+		sort.Slice(a.used, func(i, j int) bool { return a.used[i] < a.used[j] })
+		g := a.g
+		g.UsedKnown = a.known
+		if gr.Card != "" {
+			gr.Fits = setupFits(cat, gr.Card, gr.Count, g, a.used, m, o, false)
+			if gr.ByMemory {
+				for i := range gr.Fits {
+					for j, c := range gr.Fits[i].Checks {
+						if c.Name == "card" && c.State == "ok" {
+							gr.Fits[i].Checks[j] = Check{"card", "warn", fmt.Sprintf("the driver's name, %s, lists several cards; AFK takes it for the registry's %s by its memory", g.Name, gr.CardName)}
+						}
+					}
 				}
 			}
-		}
-		if gr.Card != "" {
-			gr.Fits = setupFits(cat, gr.Card, gr.Count, g, m, o, false)
 		} else {
 			gr.Near = nearCards(cat, g, m)
 			for _, id := range gr.Near {
-				gr.Fits = append(gr.Fits, setupFits(cat, id, 1, g, m, Options{}, true)...)
+				gr.Fits = append(gr.Fits, setupFits(cat, id, 1, g, a.used, m, Options{}, true)...)
 			}
 			gr.Fits = dedupe(gr.Fits)
+			var why []string
+			if len(gr.Ambiguous) > 0 {
+				why = append(why, "the name the driver gives fits more than one of the registry's cards ("+strings.Join(gr.Ambiguous, ", ")+"), so AFK can't tell which this is")
+			}
 			switch {
-			case len(gr.Near) == 0 && g.Vendor == "nvidia" && computeArch(g.Compute) == "":
-				gr.Why = "the registry has no card named like it, and its generation is unknown, so AFK can't borrow recipes from a card like it"
-			case len(gr.Near) == 0:
-				gr.Why = "the registry has no card named like it, and no card of its kind with as little memory"
+			case len(gr.Near) > 0:
+			case g.Vendor == "nvidia" && computeArch(g.Compute) == "":
+				why = append(why, "its generation is unknown, so AFK can't borrow recipes from a card like it")
+			case g.Vendor != "nvidia" && g.Vendor != "apple":
+				why = append(why, "AFK doesn't read the generation of "+strings.ToUpper(g.Vendor)+" GPUs yet, so it borrows no recipes from cards like it")
+			case len(gr.Ambiguous) == 0:
+				why = append(why, "the registry has no card named like it, and no card of its kind with as little memory")
+			}
+			if len(why) > 0 {
+				gr.Why = strings.Join(why, "; ")
 			}
 		}
 		sortFits(gr.Fits)
@@ -170,8 +199,9 @@ func CheckMachine(cat *Catalog, meta Meta, m hw.Machine, o Options) Report {
 }
 
 // setupFits are the recipes of a card's setups that a machine with n of
-// the card can use (all of them with All), checked.
-func setupFits(cat *Catalog, card string, n int, g hw.GPU, m hw.Machine, o Options, estimate bool) []Fit {
+// the card can use (all of them with All), checked. used is each card's
+// used memory, least first.
+func setupFits(cat *Catalog, card string, n int, g hw.GPU, used []int64, m hw.Machine, o Options, estimate bool) []Fit {
 	c := cat.Cards[card]
 	var out []Fit
 	for _, s := range c.Setups {
@@ -188,13 +218,21 @@ func setupFits(cat *Catalog, card string, n int, g hw.GPU, m hw.Machine, o Optio
 			if !ok {
 				continue
 			}
-			f := checkRecipe(cat, k, rec, s, n, g, m, estimate)
+			// A recipe for c cards runs on the c least used; the busiest
+			// of those decides whether it has room now.
+			gg := g
+			if gg.UsedKnown && len(used) > 0 {
+				gg.VRAMUsed = used[min(max(s.Cards, 1), len(used))-1]
+			}
+			f := checkRecipe(cat, k, rec, s, n, gg, m, estimate)
 			f.Pick = picks[k]
 			out = append(out, f)
 		}
 	}
 	return out
 }
+
+func gbText(gb float64) string { return strconv.FormatFloat(gb, 'f', 1, 64) + " GB" }
 
 func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU, m hw.Machine, estimate bool) Fit {
 	l := rec.Launch
@@ -210,33 +248,67 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	if b, ok := cat.Builds[rec.Weights]; ok {
 		f.Format, f.SizeGB = b.Format, b.SizeGB
 	}
-	if l.Kind == "host" || l.Image == nil {
+	if l.Kind == "host" || (l.Image == nil && !l.built()) {
 		f.Runs = "host"
 	}
 	var p Proof
 	if len(rec.Proof) > 0 {
 		p = rec.Proof[0]
 	}
+	cardName := cat.Cards[rec.Card].Name
 	if p.TPS != nil {
 		f.TPS = *p.TPS
+		switch {
+		case p.Reported:
+			f.SpeedFrom = "reported by " + orPublisher(p.On)
+		case estimate:
+			f.SpeedFrom = "measured on " + cardName
+		case p.Proxy != "":
+			f.SpeedFrom = "measured on " + p.Proxy
+		default:
+			f.SpeedFrom = "measured in the registry's run on this card"
+		}
 	}
 	gates := strings.Fields(p.Gates)
-	f.Tools = contains(gates, "tools")
-	f.Basis, f.BasisText = basis(p, gates, cat.Cards[rec.Card].Name, estimate)
+	// Only a registry run's checks count: a publisher's own list isn't
+	// one, and neither is a gate the run failed.
+	checked := func(gate string) bool { return !p.Reported && contains(gates, gate) && p.Failed != gate }
+	f.Tools = checked("tools")
+	f.Basis, f.BasisText = basis(p, gates, cardName, estimate)
 
 	add := func(name, state, text string) { f.Checks = append(f.Checks, Check{name, state, text}) }
 	// The card.
-	cardName := cat.Cards[rec.Card].Name
 	switch {
 	case estimate:
-		add("card", "warn", fmt.Sprintf("tested on %s (%.0f GB), not on %s: AFK's estimate", cardName, cat.Cards[rec.Card].VRAMGB, g.Name))
+		add("card", "warn", fmt.Sprintf("ran on %s (%.0f GB), not on %s: AFK's estimate", cardName, cat.Cards[rec.Card].VRAMGB, g.Name))
 	case f.Cards > n:
 		add("cards", "fail", fmt.Sprintf("needs %d × %s; this machine has %d", f.Cards, cardName, n))
 	default:
 		add("card", "ok", fmt.Sprintf("%s matches the registry's %s", g.Name, cardName))
 	}
+	if p.Failed != "" {
+		add("run", "warn", fmt.Sprintf("its run failed the registry's %s check", p.Failed))
+	}
 	// Room on the GPU now.
-	if g.UsedKnown && g.VRAMTotal > 0 {
+	switch {
+	case g.Unified:
+		// The GPU's memory is the machine's: the weights alone need that
+		// much of it free.
+		if f.SizeGB > 0 && m.Memory.AvailableKnown {
+			want := int64(f.SizeGB * (1 << 30))
+			if m.Memory.Available < want {
+				state := "busy"
+				if m.Memory.Total < want {
+					state = "fail"
+				}
+				add("memory", state, fmt.Sprintf("the weights alone take %s of the machine's memory; %s is free", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
+			} else {
+				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s is free (the context needs more on top)", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
+			}
+		} else {
+			add("memory", "unknown", "how much of the machine's memory the GPU can use now wasn't read")
+		}
+	case g.UsedKnown && g.VRAMTotal > 0:
 		free := g.VRAMTotal - g.VRAMUsed
 		if frac, flag := memFraction(l.Args); frac > 0 {
 			need := int64(frac * float64(g.VRAMTotal))
@@ -250,12 +322,13 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		} else {
 			add("gpu memory", "ok", fmt.Sprintf("%s free", hw.Bytes(free)))
 		}
+	default:
+		add("gpu memory", "unknown", "how much of the card is in use wasn't read")
 	}
 	// The CUDA driver.
-	if l.MinCUDA != nil {
+	if l.MinCUDA != nil && g.Vendor == "nvidia" {
 		want := *l.MinCUDA
 		switch {
-		case g.Vendor != "nvidia":
 		case g.CUDA == "":
 			add("cuda", "unknown", fmt.Sprintf("needs a driver for CUDA %s or newer; the driver's CUDA version wasn't read", trimFloat(want)))
 		case versionLess(g.CUDA, want):
@@ -272,20 +345,21 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	if needs.HostRAMGB > 0 {
 		want := int64(needs.HostRAMGB * (1 << 30))
 		have, known := m.Memory.Available, m.Memory.AvailableKnown
-		if m.Memory.Limit > 0 && (!known || m.Memory.Limit < have) {
+		limited := m.Memory.Limit > 0 && (!known || m.Memory.Limit < have)
+		if limited {
 			have, known = m.Memory.Limit, true
 		}
 		switch {
 		case !known:
-			add("memory", "unknown", fmt.Sprintf("needs %s of free memory; how much is free wasn't read", hw.Bytes(want)))
+			add("memory", "unknown", fmt.Sprintf("needs %s of free memory; how much is free wasn't read", gbText(needs.HostRAMGB)))
 		case have < want:
 			state := "busy"
-			if m.Memory.Total > 0 && m.Memory.Total < want {
+			if (m.Memory.Total > 0 && m.Memory.Total < want) || (m.Memory.Limit > 0 && m.Memory.Limit < want) {
 				state = "fail"
 			}
-			add("memory", state, fmt.Sprintf("needs %s of free memory; %s is free", hw.Bytes(want), hw.Bytes(have)))
+			add("memory", state, fmt.Sprintf("needs %s of free memory; %s is free", gbText(needs.HostRAMGB), hw.Bytes(have)))
 		default:
-			add("memory", "ok", fmt.Sprintf("needs %s of free memory; %s is free", hw.Bytes(want), hw.Bytes(have)))
+			add("memory", "ok", fmt.Sprintf("needs %s of free memory; %s is free", gbText(needs.HostRAMGB), hw.Bytes(have)))
 		}
 	}
 	if needs.CPUs > 0 {
@@ -293,9 +367,12 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		if m.CPU.Limit > 0 {
 			have = min(have, int(m.CPU.Limit))
 		}
-		if have > 0 && have < needs.CPUs {
+		switch {
+		case have <= 0:
+			add("cpus", "unknown", fmt.Sprintf("needs %d CPUs; how many this machine has wasn't read", needs.CPUs))
+		case have < needs.CPUs:
 			add("cpus", "fail", fmt.Sprintf("needs %d CPUs; %d here", needs.CPUs, have))
-		} else if have > 0 {
+		default:
 			add("cpus", "ok", fmt.Sprintf("needs %d CPUs; %d here", needs.CPUs, have))
 		}
 	}
@@ -307,11 +384,11 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	if diskGB > 0 {
 		want := int64(diskGB * (1 << 30))
 		if d, ok := homeDisk(m); !ok {
-			add("disk", "unknown", fmt.Sprintf("needs %s for the weights; free space in the home folder wasn't read", hw.Bytes(want)))
+			add("disk", "unknown", fmt.Sprintf("needs %s for the weights; free space in the home folder wasn't read", gbText(diskGB)))
 		} else if d.Free < want {
-			add("disk", "fail", fmt.Sprintf("needs %s for the weights; %s free in %s", hw.Bytes(want), hw.Bytes(d.Free), d.Paths[0]))
+			add("disk", "fail", fmt.Sprintf("needs %s for the weights; %s free in %s", gbText(diskGB), hw.Bytes(d.Free), d.Paths[0]))
 		} else {
-			add("disk", "ok", fmt.Sprintf("needs %s for the weights; %s free in %s", hw.Bytes(want), hw.Bytes(d.Free), d.Paths[0]))
+			add("disk", "ok", fmt.Sprintf("needs %s for the weights; %s free in %s", gbText(diskGB), hw.Bytes(d.Free), d.Paths[0]))
 		}
 	} else {
 		add("disk", "unknown", "the registry gives no size for these weights")
@@ -321,23 +398,32 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	}
 	// How it runs.
 	if f.Runs == "container" {
+		what := "runs in a container"
+		if l.Image == nil {
+			what = "runs in a container built from source"
+		}
 		switch {
 		case m.Containers.Docker == "" && m.Containers.Podman == "":
-			add("containers", "setup", "runs in a container; no docker or podman found")
+			add("containers", "setup", what+"; no docker or podman found")
 		case l.Backend == "nvidia" && m.Containers.GPU == "":
-			add("containers", "setup", "runs in a container; no way found to give containers the GPU (NVIDIA container toolkit)")
+			add("containers", "setup", what+"; no way found to give containers the GPU (NVIDIA container toolkit)")
 		default:
-			add("containers", "ok", "runs in a container: "+containerNames(m.Containers))
+			add("containers", "ok", what+": "+containerNames(m.Containers))
 		}
-	} else if os := hostOS(l); os != "" && os != m.OS {
+	} else if os := hostOS(l); os == "" {
+		add("host", "unknown", "runs as a program on this machine; AFK can't tell which OS its build is for")
+	} else if os != m.OS {
 		add("host", "fail", fmt.Sprintf("runs a program built for %s; this machine runs %s", osName(os), osName(m.OS)))
 	} else {
-		add("host", "ok", "runs a program on this machine")
+		add("host", "ok", "runs as a program built for "+osName(os))
 	}
 	// What agent CLIs need.
-	if f.Tools {
+	switch {
+	case f.Tools:
 		add("tools", "ok", "tool calls passed the registry's check")
-	} else {
+	case p.Reported && contains(gates, "tools"):
+		add("tools", "warn", "its publisher reports tool calls work; the registry didn't check, so agent CLIs aren't sent to it")
+	default:
 		add("tools", "warn", "tool calls weren't checked, so agent CLIs aren't sent to it")
 	}
 	if l.Ctx < TargetCtx {
@@ -347,7 +433,19 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	}
 	f.Agent = f.Tools && l.Ctx >= TargetCtx
 	f.Status = status(f.Checks)
+	for _, c := range f.Checks {
+		if c.State == "unknown" {
+			f.Unchecked = append(f.Unchecked, c.Name)
+		}
+	}
 	return f
+}
+
+func orPublisher(on string) string {
+	if on == "" {
+		return "its publisher"
+	}
+	return on
 }
 
 func status(cs []Check) string {
@@ -381,11 +479,7 @@ func basis(p Proof, gates []string, card string, estimate bool) (string, string)
 	var b, text string
 	switch {
 	case p.Reported:
-		src := p.On
-		if src == "" {
-			src = "its publisher"
-		}
-		b, text = Reported, "reported by "+src+"; no registry run"
+		b, text = Reported, "reported by "+orPublisher(p.On)+"; no registry run"
 	case p.Legacy || !full:
 		checked := "nothing"
 		if len(gates) > 0 {

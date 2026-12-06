@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
@@ -139,10 +140,13 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 	out = append(out, line{sg(t.Dim, " "+cat)}, nil)
 	rows := m.rows()
 	sel := min(p.sel[TabLocal], len(rows)-1)
+	// The name column gives way first on a narrow terminal, so the
+	// status always shows.
 	nameW := 14
 	for _, row := range rows {
-		nameW = max(nameW, min(len(row.fit.ModelName)+4, 32))
+		nameW = max(nameW, min(ansiWidth(row.fit.ModelName)+4, 32))
 	}
+	nameW = max(min(nameW, w-4-13-6-10), 10)
 	i := 0
 	for gi, g := range r.Groups {
 		name := g.GPU
@@ -151,6 +155,8 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		}
 		head := t.groupHead(name, len(g.Fits))
 		switch {
+		case g.Card != "" && g.ByMemory:
+			head = append(head, sg(t.Warn, "  taken for the registry's "+g.CardName+" by its memory"))
 		case g.Card != "":
 			head = append(head, sg(t.Dim, "  the registry's "+g.CardName))
 		case len(g.Near) > 0:
@@ -176,13 +182,31 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			if f.TPS > 0 {
 				speed = fmt.Sprintf("%.0f tok/s", f.TPS)
 			}
-			tail := fitStatusText(f.Status)
+			st := fitStatusText(f.Status)
+			if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
+				st += "?"
+			}
+			tail := basisShort(f.Basis) + " · " + f.Engine
 			if f.Agent {
 				tail += " · agents"
 			}
-			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW)), sg(t.Plain, col(f.Engine, 14)),
-				sg(t.Plain, col(ctxShort(f.Ctx), 7)), sg(t.Plain, col(speed, 11)), sg(t.Dim, tail)}
-			out = append(out, p.selRow(row, i, w))
+			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
+				sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
+			if i == sel {
+				// The selected recipe opens in place, under its row, and
+				// the window keeps all of it in view.
+				out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
+				d := p.fitDetail(g, f, w-4)
+				for k, l := range d {
+					l = append(line{sg(t.Plain, "    ")}, l...)
+					if k == len(d)-1 {
+						l = append(l, scrollAnchor())
+					}
+					out = append(out, l)
+				}
+			} else {
+				out = append(out, p.selRow(row, i, w))
+			}
 			i++
 		}
 		if gi < len(r.Groups)-1 {
@@ -193,24 +217,54 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		out = append(out, nil)
 		out = append(out, t.wrapField("note", n, w-2)...)
 	}
-	if sel >= 0 && sel < len(rows) {
-		out = append(out, nil)
-		out = append(out, p.fitDetail(r.Groups[rows[sel].group], rows[sel].fit, w-2)...)
-	}
 	out = append(out, nil)
-	for _, l := range wrap("★ the registry's pick · speed as its run measured · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
+	for _, l := range wrap("★ the registry's pick · fits? fits, with a check AFK couldn't make here · speed from the run its basis names · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys
 }
 
-// fitDetail is one recipe in full: what it rests on and every check.
+func basisShort(b string) string {
+	switch b {
+	case localmodels.Tested:
+		return "tested"
+	case localmodels.Sibling:
+		return "tested on a sibling"
+	case localmodels.Reported:
+		return "reported"
+	case localmodels.LoadChat:
+		return "older run"
+	case localmodels.Estimate:
+		return "estimate"
+	}
+	return b
+}
+
+// fitDetail is one recipe in full: what it rests on and every check,
+// the checks first so they are in view.
 func (p *Panel) fitDetail(g localmodels.Group, f localmodels.Fit, w int) []line {
 	t := p.theme
 	var out []line
-	out = append(out, t.field("model", sg(t.Plain.Bold(true), f.ModelName), sg(t.Dim, "  on "+g.GPU)))
-	out = append(out, t.field("status", fitDot(t, f.Status), sg(t.Plain, " "+fitStatusText(f.Status))))
 	out = append(out, t.wrapField("basis", f.BasisText, w)...)
+	for i, c := range f.Checks {
+		label := ""
+		if i == 0 {
+			label = "checks"
+		}
+		st := map[string]string{"ok": "ok", "warn": "partly", "busy": "partly", "setup": "partly", "fail": "bad"}[c.State]
+		text := c.Name + ": " + c.Text
+		if c.State == "unknown" {
+			text = c.Name + " (not checked): " + c.Text
+		}
+		lw := max(10, len(label)+1) + 2
+		for j, l := range wrap(text, max(w-lw, 10)) {
+			if j == 0 {
+				out = append(out, t.field(label, t.dot(st), sg(t.Plain, " "+l)))
+			} else {
+				out = append(out, line{sg(t.Plain, strings.Repeat(" ", lw)+l)})
+			}
+		}
+	}
 	if f.GoodFor != "" {
 		out = append(out, t.wrapField("good for", f.GoodFor, w)...)
 	}
@@ -228,22 +282,16 @@ func (p *Panel) fitDetail(g localmodels.Group, f localmodels.Fit, w int) []line 
 	}
 	out = append(out, t.wrapField("weights", weights, w)...)
 	out = append(out, t.field("context", sg(t.Plain, fmt.Sprintf("%s, %d at once", ctxShort(f.Ctx), max(f.Seqs, 1)))))
-	out = append(out, t.field("recipe", sg(t.Dim, f.Key)))
-	for i, c := range f.Checks {
-		label := ""
-		if i == 0 {
-			label = "checks"
+	if f.TPS > 0 {
+		sp := fmt.Sprintf("%.0f tok/s decode", f.TPS)
+		if f.SpeedFrom != "" {
+			sp += ", " + f.SpeedFrom
 		}
-		st := map[string]string{"ok": "ok", "warn": "partly", "busy": "partly", "setup": "partly", "fail": "bad"}[c.State]
-		text := c.Name + ": " + c.Text
-		lw := max(10, len(label)+1) + 2
-		for j, l := range wrap(text, max(w-lw, 10)) {
-			if j == 0 {
-				out = append(out, t.field(label, t.dot(st), sg(t.Plain, " "+l)))
-			} else {
-				out = append(out, line{sg(t.Plain, strings.Repeat(" ", lw)+l)})
-			}
-		}
+		out = append(out, t.wrapField("speed", sp, w)...)
 	}
+	out = append(out, t.wrapField("recipe", f.Key, w)...)
+	_ = g
 	return out
 }
+
+func ansiWidth(s string) int { return ansi.StringWidth(s) }

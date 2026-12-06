@@ -761,7 +761,8 @@ function LocalModels() {
       setBusy(false);
     }
   };
-  const fitting = r ? r.groups.reduce((n, g) => n + g.fits.filter((f) => f.status === "fits").length, 0) : 0;
+  // Recipes tested for this card that fit; AFK's estimates aren't counted.
+  const fitting = r ? new Set(r.groups.flatMap((g) => g.fits.filter((f) => f.status === "fits" && f.basis !== "estimate").map((f) => f.key))).size : 0;
   const updateBtn = canManage ? (
     <button className="btn sm" type="button" disabled={busy} onClick={update}>
       {busy ? "Downloading…" : v?.no_catalog ? "Download catalog" : "Update catalog"}
@@ -776,14 +777,14 @@ function LocalModels() {
       <main className="main">
         <div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-.015em" }}>
-            {r ? `${fitting} recipe${fitting === 1 ? "" : "s"} fit this machine now.` : "Local models"}
+            {r ? `${fitting} recipe${fitting === 1 ? "" : "s"} for this machine's GPU fit now.` : "Local models"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
             Recipes from the Local AI registry's catalog (MIT, by Sybil Solutions): each is a model, engine and settings that passed the registry's checks on one GPU card. AFK checks each one for this machine's GPU against what it read here. A GPU the registry doesn't have gets recipes from the nearest card of its kind, marked as AFK's estimate.
           </p>
           {r && (
             <p className="faint" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
-              Catalog downloaded {dayClock(r.catalog.fetched_at)}{r.catalog.sha256 ? ` · sha256 ${r.catalog.sha256.slice(0, 12)}` : ""}
+              Catalog downloaded {r.catalog.fetched_at ? new Date(r.catalog.fetched_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "at an unknown time"}{r.catalog.sha256 ? ` · sha256 ${r.catalog.sha256.slice(0, 12)}` : ""}
             </p>
           )}
         </div>
@@ -798,12 +799,20 @@ function LocalModels() {
             </div>
           </section>
         )}
-        {r?.groups.map((g) => (
-          <section key={g.gpu + g.card} className="box" style={{ overflow: "hidden" }}>
+        {r?.groups.map((g, gi) => (
+          <section key={g.gpu + (g.card ?? "") + gi} className="box" style={{ overflow: "hidden" }}>
             <div style={{ padding: "12px 16px 4px" }}>
               <b style={{ fontWeight: 600 }}>{g.count > 1 ? `${g.count} × ${g.gpu}` : g.gpu}</b>
               <span className="faint" style={{ fontSize: 12.5 }}>
-                {g.card ? ` · the registry's ${g.card_name}` : g.near?.length ? ` · not in the registry: AFK's estimate from ${g.near.join(", ")}` : " · not in the registry"}
+                {g.card
+                  ? g.by_memory
+                    ? ` · taken for the registry's ${g.card_name} by its memory (the driver's name lists several cards)`
+                    : ` · the registry's ${g.card_name}`
+                  : g.near?.length
+                    ? ` · not in the registry: AFK's estimate from ${g.near.join(", ")}`
+                    : g.ambiguous?.length
+                      ? ` · could be any of ${g.ambiguous.join(", ")}`
+                      : " · not in the registry"}
               </span>
               {g.why && <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>{g.why}</div>}
             </div>
@@ -815,7 +824,7 @@ function LocalModels() {
                 <tbody>
                   {g.fits.length === 0 && <tr><td colSpan={7} className="faint">No recipes.</td></tr>}
                   {g.fits.map((f) => (
-                    <FitRow key={f.key} f={f} open={open === f.key} onToggle={() => setOpen(open === f.key ? "" : f.key)} />
+                    <FitRow key={f.key} f={f} open={open === gi + "|" + f.key} onToggle={() => setOpen(open === gi + "|" + f.key ? "" : gi + "|" + f.key)} />
                   ))}
                 </tbody>
               </table>
@@ -825,7 +834,7 @@ function LocalModels() {
         {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
         {r && (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            ★ the registry's pick for the card · speed is the decode speed its run measured · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
           </div>
         )}
       </main>
@@ -844,7 +853,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
           {f.pick ? " ★" : ""}
           {f.cards > 1 ? <span className="faint"> ×{f.cards}</span> : null}
         </td>
-        <td><span className={statusClass[f.status]}>{statusLabel[f.status]}</span></td>
+        <td><span className={statusClass[f.status]}>{statusLabel[f.status]}{f.status === "fits" && f.unchecked?.length ? "?" : ""}</span></td>
         <td className="mono">{f.engine}</td>
         <td className="mono">{ctxLabel(f.ctx)}</td>
         <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s` : "—"}</td>
@@ -858,6 +867,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
               {f.good_for && (<><dt>Good for</dt><dd>{f.good_for}</dd></>)}
               <dt>Runs</dt>
               <dd>{f.engine}, {f.runs === "host" ? "as a program on this machine" : "in a container"} · {ctxLabel(f.ctx)} context, {Math.max(f.seqs, 1)} at once</dd>
+              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
               <dt>Weights</dt>
               <dd className="wrap"><span className="mono">{f.weights}</span>{f.format ? ` · ${f.format}` : ""}{f.size_gb ? ` · ${f.size_gb.toFixed(1)} GB` : ""}</dd>
               <dt>Recipe</dt>
@@ -866,7 +876,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
               <dd>
                 {f.checks.map((c) => (
                   <div key={c.name + c.text}>
-                    <span className={checkClass[c.state] ?? "faint"}>{c.state === "warn" ? "note" : c.state}</span> · <b style={{ fontWeight: 600 }}>{c.name}</b>: {c.text}
+                    <span className={checkClass[c.state] ?? "faint"}>{c.state === "warn" ? "note" : c.state === "unknown" ? "not checked" : c.state}</span> · <b style={{ fontWeight: 600 }}>{c.name}</b>: {c.text}
                   </div>
                 ))}
               </dd>

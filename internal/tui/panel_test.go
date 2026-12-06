@@ -1740,15 +1740,15 @@ func TestPanelLocalModels(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
-		"Qwen3.8-27B", "tabbyapi", "256K", "155 tok/s", "fits · agents", "Inkling-2-Mini ★", "GPU busy · agents",
+		"Qwen3.8-27B", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
 		"basis     tested on this card, 2026-09-25", "checks    ● card: matches the registry's GeForce RTX 5090", "u update catalog"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
 	}
 	p.Update(key("down"))
-	if s = panelText(p); !strings.Contains(s, "gpu memory: needs 30.3 GiB of the card free") {
-		t.Errorf("second recipe's checks missing in\n%s", s)
+	if s = panelText(p); !strings.Contains(s, "gpu memory: needs 30.3 GiB of the card free") || strings.Contains(s, "disk: needs 18.2 GiB") {
+		t.Errorf("only the second recipe's checks should show in\n%s", s)
 	}
 	cmd := p.Update(key("u"))
 	if cmd == nil {
@@ -1785,4 +1785,47 @@ func TestPanelLocalModelsNoCatalog(t *testing.T) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
 	}
+}
+
+// With many recipes on a short terminal, the selected one's checks stay
+// in view, and a narrow one still shows each status.
+func TestPanelLocalModelsDetailInView(t *testing.T) {
+	src := &manyModels{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	for i := range 30 {
+		s := panelText(p)
+		want := fmt.Sprintf("disk: needs %d.0 GB", i+1)
+		if !strings.Contains(s, "checks") || !strings.Contains(s, want) {
+			t.Fatalf("row %d: checks not in view:\n%s", i, s)
+		}
+		p.Update(key("down"))
+	}
+	q := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	q.Update(tea.WindowSizeMsg{Width: 60, Height: 30})
+	q.Update(q.Init()())
+	q.Update(key("]"))
+	if s := panelText(q); !strings.Contains(s, "GPU busy") || !strings.Contains(s, "fits") {
+		t.Errorf("60 columns lost the status:\n%s", s)
+	}
+}
+
+type manyModels struct{ fakePanel }
+
+func (manyModels) Local(context.Context) (*LocalView, error) {
+	m := fakeMachine()
+	r := fakeModels(m)
+	var fits []localmodels.Fit
+	for i := range 30 {
+		f := r.Groups[0].Fits[i%2]
+		f.Key = fmt.Sprintf("k%d", i)
+		f.ModelName = fmt.Sprintf("A Rather Long Model Name %d", i)
+		f.Checks = append([]localmodels.Check{}, f.Checks...)
+		f.Checks = append(f.Checks, localmodels.Check{Name: "disk", State: "ok", Text: fmt.Sprintf("needs %d.0 GB for the weights", i+1)})
+		fits = append(fits, f)
+	}
+	r.Groups[0].Fits = fits
+	return &LocalView{Machine: m, Models: LocalModels{Report: r}}, nil
 }

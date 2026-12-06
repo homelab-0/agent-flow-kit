@@ -436,6 +436,7 @@ export interface ModelFit {
   ctx: number;
   seqs: number;
   tps?: number;
+  speed_from?: string;
   tools: boolean;
   reasoning: boolean;
   vision: boolean;
@@ -446,6 +447,7 @@ export interface ModelFit {
   status: "fits" | "busy" | "setup" | "no";
   checks: ModelCheck[];
   agent: boolean;
+  unchecked?: string[];
 }
 
 export interface ModelGroup {
@@ -454,6 +456,8 @@ export interface ModelGroup {
   card?: string;
   card_name?: string;
   near?: string[];
+  ambiguous?: string[];
+  by_memory?: boolean;
   why?: string;
   fits: ModelFit[];
 }

@@ -29,12 +29,65 @@ func cardNames(id string, c Card) []string {
 	return append([]string{norm(c.Name), norm(id)}, c.Match.Names...)
 }
 
-// matchLen is the longest of the card's names found in n (0 none).
+// variants are words that make a different card when they follow a
+// card's name: an "RTX 2080 SUPER" is not the registry's RTX 2080.
+var variants = []string{"ti", "super", "xtx", "xt", "gre", "laptop", "mobile", "maxq", "d"}
+
+// gpuNames are the names a GPU may be. lspci names AMD cards by chip with
+// the cards it is sold as: "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]" is
+// any of three, each tried in full.
+func gpuNames(name string) []string {
+	open, close := strings.Index(name, "["), strings.LastIndex(name, "]")
+	if open < 0 || close < open {
+		return []string{norm(name)}
+	}
+	alts := strings.Split(name[open+1:close], "/")
+	// The words before the first alternative's number ("Radeon RX") go in
+	// front of the ones that left them out ("9070 XT").
+	prefix := ""
+	if f := strings.Fields(alts[0]); len(f) > 0 {
+		for i, w := range f {
+			if w != "" && w[0] >= '0' && w[0] <= '9' {
+				prefix = strings.Join(f[:i], " ")
+				break
+			}
+		}
+	}
+	var out []string
+	for i, a := range alts {
+		a = strings.TrimSpace(a)
+		if i > 0 && prefix != "" && a != "" && a[0] >= '0' && a[0] <= '9' {
+			a = prefix + " " + a
+		}
+		if n := norm(a); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// matchLen is the longest of the card's names found in n with no
+// variant word after it (0 none).
 func matchLen(id string, c Card, n string) int {
 	mob := mobileWord.MatchString(n)
 	best := 0
 	for _, x := range cardNames(id, c) {
-		if x != "" && mobileWord.MatchString(x) == mob && strings.Contains(n, x) {
+		if x == "" || mobileWord.MatchString(x) != mob {
+			continue
+		}
+		at := strings.Index(n, x)
+		if at < 0 {
+			continue
+		}
+		rest := n[at+len(x):]
+		variant := false
+		for _, v := range variants {
+			if strings.HasPrefix(rest, v) && !strings.HasSuffix(x, v) {
+				variant = true
+				break
+			}
+		}
+		if !variant {
 			best = max(best, len(x))
 		}
 	}
@@ -52,29 +105,56 @@ func gpuGB(g hw.GPU, m hw.Machine) float64 {
 	return 0
 }
 
-// MatchCard is the catalog card for a GPU, or "".
-func MatchCard(cat *Catalog, g hw.GPU, m hw.Machine) string {
-	n := norm(g.Name)
+// memoryClose is whether a GPU's memory is the card's. A card that uses
+// the machine's memory as its own shows less than its size (firmware
+// and the GPU keep some), so it gets a tenth of slack.
+func memoryClose(c Card, gb float64) bool {
+	if gb == 0 {
+		return false
+	}
+	slack := 2.0
+	if c.Match.UnifiedMemory {
+		slack = max(slack, c.VRAMGB/10)
+	}
+	return math.Abs(c.VRAMGB-gb) <= slack
+}
+
+// MatchCard is the catalog card for a GPU, or "". Ambiguous lists the
+// cards it could be when its name fits more than one equally well (an
+// AMD chip sold as several cards), and then the card is "".
+func MatchCard(cat *Catalog, g hw.GPU, m hw.Machine) (card string, ambiguous []string) {
 	gb := gpuGB(g, m)
 	type hit struct {
 		id   string
 		l    int
 		diff float64
 	}
+	names := gpuNames(g.Name)
 	var hits []hit
 	for id, c := range cat.Cards {
-		if !sameVendor(g.Vendor, c) {
+		if !sameVendor(g.Vendor, c) || !memoryClose(c, gb) {
 			continue
 		}
-		l := matchLen(id, c, n)
+		l := 0
+		for _, n := range names {
+			if len(names) > 1 {
+				// One of several cards: only a whole name counts.
+				for _, x := range cardNames(id, c) {
+					if x == n {
+						l = max(l, len(x))
+					}
+				}
+				continue
+			}
+			l = max(l, matchLen(id, c, n))
+		}
 		if l == 0 {
 			continue
 		}
-		diff := math.Abs(c.VRAMGB - gb)
-		if gb == 0 || diff > 2 {
-			continue
-		}
-		hits = append(hits, hit{id, l, diff})
+		hits = append(hits, hit{id, l, math.Abs(c.VRAMGB - gb)})
+	}
+	if len(hits) == 0 {
+		return "", nil
 	}
 	sort.Slice(hits, func(i, j int) bool {
 		if hits[i].l != hits[j].l {
@@ -85,10 +165,28 @@ func MatchCard(cat *Catalog, g hw.GPU, m hw.Machine) string {
 		}
 		return hits[i].id < hits[j].id
 	})
-	if len(hits) == 0 {
-		return ""
+	if len(names) > 1 {
+		// Several names fit: the closest memory decides, and a tie stays
+		// unknown rather than guessed.
+		best := hits[0].diff
+		for _, h := range hits {
+			if h.diff < best {
+				best = h.diff
+			}
+		}
+		var same []string
+		for _, h := range hits {
+			if h.diff == best {
+				same = append(same, h.id)
+			}
+		}
+		if len(same) > 1 {
+			sort.Strings(same)
+			return "", same
+		}
+		return same[0], nil
 	}
-	return hits[0].id
+	return hits[0].id, nil
 }
 
 func sameVendor(v string, c Card) bool {
@@ -154,10 +252,16 @@ func nearCards(cat *Catalog, g hw.GPU, m hw.Machine) []string {
 	}
 	mob := mobileWord.MatchString(norm(g.Name))
 	arch := ""
-	if g.Vendor == "nvidia" {
+	switch g.Vendor {
+	case "nvidia":
 		if arch = computeArch(g.Compute); arch == "" {
 			return nil
 		}
+	case "apple":
+	default:
+		// AMD and Intel images are built per GPU generation, which AFK
+		// doesn't read yet: no estimate rather than a wrong one.
+		return nil
 	}
 	var ids []string
 	for id, c := range cat.Cards {
@@ -191,5 +295,5 @@ func nearCards(cat *Catalog, g hw.GPU, m hw.Machine) []string {
 // cardUnified is a card whose memory is the machine's (Apple silicon,
 // the GB10 Spark boxes).
 func cardUnified(id string, c Card) bool {
-	return c.Vendor == "apple" || c.Backend == "metal" || strings.Contains(id, "spark")
+	return c.Match.UnifiedMemory || c.Vendor == "apple" || c.Backend == "metal" || strings.Contains(id, "spark")
 }

@@ -81,7 +81,7 @@ func TestLocalModelsCommand(t *testing.T) {
 	}
 	s := out.String()
 	for _, w := range []string{"Catalog: Local AI registry (MIT, by Sybil Solutions) · downloaded", "NVIDIA GeForce RTX 5090: the registry's GeForce RTX 5090 (rtx-5090-32gb)",
-		"fits", "Qwen-27B ★", "tabbyapi", "256K", "155 tok/s", "tested on this card, 2026-09-25", "GPU busy", "GPU busy: needs 30.3 GiB of the card free (--gpu-memory-utilization 0.95)"} {
+		"fits", "Qwen-27B ★", "tabbyapi", "256K", "155 tok/s", "tested on this card, 2026-09-25", "GPU busy", "Qwen-27B (vllm, 64K): needs 30.3 GiB of the card free (--gpu-memory-utilization 0.95)"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}

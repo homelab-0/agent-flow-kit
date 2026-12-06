@@ -267,9 +267,14 @@ func groupHead(g localmodels.Group) string {
 	}
 	switch {
 	case g.Card != "":
+		if g.ByMemory {
+			return fmt.Sprintf("%s: taken for the registry's %s (%s) by its memory", n, g.CardName, g.Card)
+		}
 		return fmt.Sprintf("%s: the registry's %s (%s)", n, g.CardName, g.Card)
 	case len(g.Near) > 0:
 		return fmt.Sprintf("%s: not in the registry; AFK's estimate from %s", n, strings.Join(g.Near, ", "))
+	case len(g.Ambiguous) > 0:
+		return fmt.Sprintf("%s: could be any of %s", n, strings.Join(g.Ambiguous, ", "))
 	}
 	return n + ": not in the registry"
 }
@@ -307,28 +312,33 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 			if f.Agent {
 				agents = "yes"
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", statusText(f.Status), name, f.Engine, ctxLabel(f.Ctx), speed, agents, f.BasisText)
+			st := statusText(f.Status)
+			if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
+				st += "?"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, f.BasisText)
 		}
 		tw.Flush()
-		// Why the ones that don't simply fit don't.
-		seen := map[string]bool{}
+		// Why each one that doesn't simply fit doesn't, by name.
 		for _, f := range g.Fits {
-			if f.Status == localmodels.Fits {
-				continue
-			}
 			c := firstConcern(f)
-			if c == "" || seen[f.Status+c] {
+			if f.Status == localmodels.Fits && len(f.Unchecked) == 0 {
 				continue
 			}
-			seen[f.Status+c] = true
-			fmt.Fprintf(w, "  %s: %s\n", statusText(f.Status), c)
+			if f.Status == localmodels.Fits {
+				c = "not checked here: " + strings.Join(f.Unchecked, ", ")
+			}
+			if c == "" {
+				continue
+			}
+			fmt.Fprintf(w, "  %s (%s, %s): %s\n", f.ModelName, f.Engine, ctxLabel(f.Ctx), c)
 		}
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintln(w, "note:", n)
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "★ the registry's pick for the card · speed is the decode speed its run measured")
+	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names")
 	fmt.Fprintf(w, "agents: tool calls checked and at least %s of context · afk local models MODEL shows every check\n", ctxLabel(r.TargetCtx))
 	return w.err
 }
@@ -345,7 +355,7 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 			if f.GoodFor != "" {
 				fmt.Fprintf(tw, "  good for\t%s\n", f.GoodFor)
 			}
-			fmt.Fprintf(tw, "  engine\t%s, in %s\n", f.Engine, map[string]string{"container": "a container", "host": "a program on the machine"}[f.Runs])
+			fmt.Fprintf(tw, "  engine\t%s, %s\n", f.Engine, map[string]string{"container": "in a container", "host": "as a program on this machine"}[f.Runs])
 			weights := f.Weights
 			if f.Format != "" {
 				weights += " · " + f.Format
@@ -356,7 +366,7 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 			fmt.Fprintf(tw, "  weights\t%s\n", weights)
 			fmt.Fprintf(tw, "  context\t%s, %d at once\n", ctxLabel(f.Ctx), max(f.Seqs, 1))
 			if f.TPS > 0 {
-				fmt.Fprintf(tw, "  speed\t%.0f tok/s decode, measured in the registry's run\n", f.TPS)
+				fmt.Fprintf(tw, "  speed\t%.0f tok/s decode, %s\n", f.TPS, f.SpeedFrom)
 			}
 			tw.Flush()
 			fmt.Fprintln(w, "  checks")

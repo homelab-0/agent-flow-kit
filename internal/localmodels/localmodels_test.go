@@ -163,7 +163,7 @@ func TestParseRealCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if MatchCard(c, forge().GPUs[0], forge()) != "rtx-5090-32gb" {
+	if card, _ := MatchCard(c, forge().GPUs[0], forge()); card != "rtx-5090-32gb" {
 		t.Error("the RTX 5090 should match rtx-5090-32gb")
 	}
 }
@@ -226,11 +226,11 @@ func TestMatchCard(t *testing.T) {
 	}
 	for _, tc := range cases {
 		g := hw.GPU{Vendor: "nvidia", Name: tc.name, VRAMTotal: tc.vram, VRAMKnown: true, Counts: true}
-		if got := MatchCard(c, g, m); got != tc.want {
+		if got, _ := MatchCard(c, g, m); got != tc.want {
 			t.Errorf("%s %d: %q, want %q", tc.name, tc.vram>>30, got, tc.want)
 		}
 	}
-	if got := MatchCard(c, hw.GPU{Vendor: "amd", Name: "RTX 5090", VRAMTotal: 32 << 30, VRAMKnown: true}, m); got != "" {
+	if got, _ := MatchCard(c, hw.GPU{Vendor: "amd", Name: "RTX 5090", VRAMTotal: 32 << 30, VRAMKnown: true}, m); got != "" {
 		t.Errorf("another vendor's card matched %q", got)
 	}
 }
@@ -299,7 +299,7 @@ func TestCheckMachineOnForge(t *testing.T) {
 	if c := check(big, "storage"); c.State != "unknown" || !strings.Contains(c.Text, "NVME") {
 		t.Errorf("storage: %+v", c)
 	}
-	if c := check(big, "disk"); c.State != "ok" || !strings.Contains(c.Text, "90.0 GiB") {
+	if c := check(big, "disk"); c.State != "ok" || !strings.Contains(c.Text, "90.0 GB") {
 		t.Errorf("disk from needs: %+v", c)
 	}
 	win := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.win.128k")
@@ -359,7 +359,7 @@ func TestEstimateForUnknownCard(t *testing.T) {
 		t.Fatalf("near %+v", g)
 	}
 	f := g.Fits[0]
-	if f.Basis != Estimate || !strings.HasPrefix(f.BasisText, "AFK estimate from GeForce RTX 5060 Ti (tested on it") || check(f, "card").State != "warn" {
+	if f.Basis != Estimate || !strings.HasPrefix(f.BasisText, "AFK estimate from GeForce RTX 5060 Ti (tested on it") || f.SpeedFrom != "measured on GeForce RTX 5060 Ti" || check(f, "card").State != "warn" {
 		t.Errorf("estimate: %+v", f)
 	}
 	// An unknown generation borrows nothing.
@@ -402,5 +402,172 @@ func TestSmallHelpers(t *testing.T) {
 	}
 	if hostOS(Launch{Install: "https://x/llama-b1-bin-ubuntu-x64.tar.gz"}) != "linux" || hostOS(Launch{Backend: "metal"}) != "darwin" {
 		t.Error("hostOS")
+	}
+}
+
+// moreCards adds cards that trip naive name matching: AMD cards named by
+// chip, variants, and a Spark.
+func moreCards(b map[string]any) {
+	cards := b["cards"].(map[string]any)
+	recipes := b["recipes"].(map[string]any)
+	add := func(id, vendor, name string, vram int, names []string, unified bool) {
+		key := vendor + "/" + id + "/tiny.x.64k"
+		m := map[string]any{"names": names}
+		if unified {
+			m["unifiedMemory"] = true
+		}
+		cards[id] = map[string]any{"name": name, "vendor": vendor, "backend": vendor, "vram_gb": vram, "bandwidth_gb_s": 500, "match": m,
+			"picks": []string{key}, "more": []string{},
+			"setups": []map[string]any{{"cards": 1, "machines": 1, "label": name, "vram_gb": vram, "picks": []string{key}, "more": []string{}}}}
+		recipes[key] = map[string]any{"card": id, "model": "tiny", "engine": "vllm@1", "weights": "org/tiny@1", "profile": "x", "set": map[string]any{},
+			"proof":  proof("owner", fullGates, 50),
+			"launch": map[string]any{"backend": vendor, "ctx": 65536, "seqs": 1, "image": "img@sha256:1", "vision": false}}
+	}
+	add("rx-9070-xt-16gb", "amd", "AMD Radeon RX 9070 XT", 16, []string{"rx9070xt"}, false)
+	add("rx-9070-16gb", "amd", "AMD Radeon RX 9070", 16, []string{"rx9070"}, false)
+	add("rx-7900-xt-20gb", "amd", "AMD Radeon RX 7900 XT", 20, []string{"rx7900xt"}, false)
+	add("rx-7900-xtx-24gb", "amd", "AMD Radeon RX 7900 XTX", 24, []string{"rx7900xtx"}, false)
+	add("gtx-1050-laptop-3gb", "nvidia", "GTX 1050 Laptop", 3, []string{"gtx1050"}, false)
+	add("rtx-2080-8gb", "nvidia", "GeForce RTX 2080", 8, []string{"rtx2080"}, false)
+	add("dgx-spark-gb10-128gb", "nvidia", "DGX Spark", 128, []string{"gb10", "dgxspark"}, true)
+}
+
+func TestMatchCardHardNames(t *testing.T) {
+	b := testBody()
+	moreCards(b)
+	c, err := Parse(rawCatalog(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := forge()
+	gpu := func(vendor, name string, gib int64) hw.GPU {
+		return hw.GPU{Vendor: vendor, Name: name, VRAMTotal: gib << 30, VRAMKnown: true, Counts: true}
+	}
+	for _, tc := range []struct {
+		g    hw.GPU
+		want string
+		amb  int
+	}{
+		// lspci names the chip and every card it is sold as.
+		{gpu("amd", "AMD Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]", 24), "rx-7900-xtx-24gb", 0},
+		{gpu("amd", "AMD Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]", 20), "rx-7900-xt-20gb", 0},
+		{gpu("amd", "AMD Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]", 16), "", 2},
+		// A variant is another card.
+		{gpu("nvidia", "NVIDIA GeForce RTX 2080 SUPER", 8), "", 0},
+		{gpu("nvidia", "NVIDIA GeForce RTX 2080", 8), "rtx-2080-8gb", 0},
+		{gpu("nvidia", "NVIDIA GeForce GTX 1050 Ti", 4), "", 0},
+	} {
+		got, amb := MatchCard(c, tc.g, m)
+		if got != tc.want || len(amb) != tc.amb {
+			t.Errorf("%s %d GiB: %q %v, want %q and %d ambiguous", tc.g.Name, tc.g.VRAMTotal>>30, got, amb, tc.want, tc.amb)
+		}
+	}
+	// A Spark shows less memory than its 128 GB.
+	spark := m
+	spark.Memory = hw.Memory{Total: 119 << 30, Available: 100 << 30, AvailableKnown: true}
+	g := hw.GPU{Vendor: "nvidia", Name: "NVIDIA GB10", Unified: true, Compute: "12.1", Counts: true}
+	if got, _ := MatchCard(c, g, spark); got != "dgx-spark-gb10-128gb" {
+		t.Errorf("spark: %q", got)
+	}
+	spark.GPUs = []hw.GPU{g}
+	r := CheckMachine(c, Meta{}, spark, Options{})
+	f := r.Groups[0].Fits[0]
+	if ch := check(f, "memory"); ch.State != "ok" || !strings.Contains(ch.Text, "5.0 GB of the machine's memory") {
+		t.Errorf("unified memory check: %+v", f.Checks)
+	}
+	// A card picked by memory from the driver's list says so.
+	xtx := m
+	xtx.GPUs = []hw.GPU{gpu("amd", "AMD Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]", 24)}
+	r = CheckMachine(c, Meta{}, xtx, Options{})
+	if gr := r.Groups[0]; !gr.ByMemory || check(gr.Fits[0], "card").State != "warn" || !strings.Contains(check(gr.Fits[0], "card").Text, "by its memory") {
+		t.Errorf("by memory: %+v", gr)
+	}
+	// The ambiguous AMD card says why it has no recipes, and borrows none.
+	amd := m
+	amd.GPUs = []hw.GPU{gpu("amd", "AMD Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]", 16)}
+	r = CheckMachine(c, Meta{}, amd, Options{})
+	if gr := r.Groups[0]; len(gr.Fits) != 0 || !strings.Contains(gr.Why, "rx-9070-16gb, rx-9070-xt-16gb") || !strings.Contains(gr.Why, "generation of AMD") {
+		t.Errorf("ambiguous: %+v", gr)
+	}
+}
+
+func TestReportedAndFailedRunsAreNotChecks(t *testing.T) {
+	b := testBody()
+	rec := b["recipes"].(map[string]any)
+	rec["nvidia/rtx-5090-32gb/tiny.sglang.32k"].(map[string]any)["proof"] = []map[string]any{{"at": "2026-11-01", "on": "owner", "gates": fullGates, "tps": 9.5, "failed": "speed"}}
+	c, err := Parse(rawCatalog(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := CheckMachine(c, Meta{}, forge(), Options{})
+	win := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.win.128k")
+	if win.Tools || win.Agent || win.SpeedFrom != "reported by miaai-lab" || !strings.Contains(check(win, "tools").Text, "publisher reports") {
+		t.Errorf("reported: %+v", win)
+	}
+	tiny := fitByKey(t, r, "nvidia/rtx-5090-32gb/tiny.sglang.32k")
+	if ch := check(tiny, "run"); ch.State != "warn" || !strings.Contains(ch.Text, "failed the registry's speed check") {
+		t.Errorf("failed run: %+v", tiny.Checks)
+	}
+	if tiny.SpeedFrom != "measured in the registry's run on this card" {
+		t.Errorf("speed from %q", tiny.SpeedFrom)
+	}
+}
+
+func TestBusiestOfTheCardsUsed(t *testing.T) {
+	c := testCatalog(t)
+	m := forge()
+	idle, busy := m.GPUs[0], m.GPUs[0]
+	idle.VRAMUsed, busy.VRAMUsed = 100<<20, 20<<30
+	m.GPUs = []hw.GPU{busy, idle}
+	r := CheckMachine(c, Meta{}, m, Options{})
+	if f := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.vllm.64k"); check(f, "gpu memory").State != "ok" {
+		t.Errorf("one card: the idle one has room: %+v", f.Checks)
+	}
+	if f := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.vllm.128k.2x"); f.Status != Fits {
+		t.Errorf("two cards, no fraction: %+v", f)
+	}
+}
+
+func TestUncheckedAndHostAndBuild(t *testing.T) {
+	b := testBody()
+	rec := b["recipes"].(map[string]any)
+	l := rec["nvidia/rtx-5090-32gb/qwen.win.128k"].(map[string]any)["launch"].(map[string]any)
+	l["command"] = []string{"llama-server"} // no OS to tell
+	l2 := rec["nvidia/rtx-5090-32gb/qwen.cuda.128k"].(map[string]any)["launch"].(map[string]any)
+	l2["image"] = nil
+	l2["build"] = map[string]any{"repo": "x/y", "commit": "abc"}
+	c, err := Parse(rawCatalog(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := forge()
+	m.GPUs[0].CUDA = ""
+	r := CheckMachine(c, Meta{}, m, Options{})
+	win := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.win.128k")
+	if check(win, "host").State != "unknown" || len(win.Unchecked) == 0 {
+		t.Errorf("host of no known OS: %+v", win)
+	}
+	built := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.cuda.128k")
+	if built.Runs != "container" || !strings.Contains(check(built, "containers").Text, "built from source") {
+		t.Errorf("built image: %+v", built)
+	}
+	if check(built, "cuda").State != "unknown" || built.Status != Fits || built.Unchecked[0] != "cuda" {
+		t.Errorf("CUDA unread: %+v", built)
+	}
+}
+
+func TestControlCharactersAreDropped(t *testing.T) {
+	b := testBody()
+	b["models"].(map[string]any)["qwen"].(map[string]any)["name"] = "Qwen\x1b]0;pwned\x07\x1b[2J\u202e-27B"
+	c, err := Parse(rawCatalog(t, b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Models["qwen"].Name; got != "Qwen]0;pwned[2J-27B" {
+		t.Errorf("name %q", got)
+	}
+	r := CheckMachine(c, Meta{}, forge(), Options{})
+	if f := fitByKey(t, r, "nvidia/rtx-5090-32gb/qwen.vllm.64k"); strings.ContainsAny(f.ModelName, "\x1b\x07") {
+		t.Errorf("fit name %q", f.ModelName)
 	}
 }
