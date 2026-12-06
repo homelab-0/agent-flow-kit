@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.12.0...v0.13.0) (2026-12-06)
+
+
+### Features
+
+* **local:** install and run Ollama and llama.cpp engines ([#349](https://github.com/homelab-0/agent-flow-kit/issues/349)) ([7bfeec7](https://github.com/homelab-0/agent-flow-kit/commit/7bfeec72f4a525ba631251b48d3f73b775206f35))
+* **local:** read this machine's hardware for local models ([#345](https://github.com/homelab-0/agent-flow-kit/issues/345)) ([25015eb](https://github.com/homelab-0/agent-flow-kit/commit/25015ebee26fe121c718fe5df34ec6b6c0e49c9f))
+* **local:** show which models fit this machine, from the Local AI registry's recipes ([#348](https://github.com/homelab-0/agent-flow-kit/issues/348)) ([bd7187f](https://github.com/homelab-0/agent-flow-kit/commit/bd7187fe154d32ab9acce342ac3b995822cef4f6))
+
+
+### Fixes
+
+* **local:** show when the machine was read, and fit This machine on narrow screens ([#347](https://github.com/homelab-0/agent-flow-kit/issues/347)) ([b1b1eed](https://github.com/homelab-0/agent-flow-kit/commit/b1b1eed903adb01a9abfb3ff067e0ca74b4629ac))
+
 ## [0.12.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.1...v0.12.0) (2026-12-06)
 
 
