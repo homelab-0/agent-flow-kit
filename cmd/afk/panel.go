@@ -28,6 +28,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -2867,4 +2868,10 @@ func harnessLogin(h string) string {
 		return a.Login
 	}
 	return h
+}
+
+// Local is this machine's hardware, read afresh each time.
+func (s panelSource) Local(ctx context.Context) (*hw.Machine, error) {
+	m := probeMachine(ctx)
+	return &m, nil
 }

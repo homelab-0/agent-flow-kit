@@ -1,0 +1,303 @@
+package hw
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// forgeLike is a Linux machine with one RTX 5090 and an AMD integrated
+// GPU, as Josh's PC reads.
+func forgeLike(t *testing.T) (Env, *[]string) {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home", "dev")
+	w := func(p, s string) {
+		t.Helper()
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("proc/cpuinfo", strings.Repeat("processor\t: 0\nmodel name\t: AMD Ryzen 9 9950X3D 16-Core Processor\nflags\t\t: fpu sse avx2 avx512f avx_vnni\nphysical id\t: 0\ncore id\t\t: 0\n\n", 1)+
+		"processor\t: 1\nmodel name\t: AMD Ryzen 9 9950X3D 16-Core Processor\nphysical id\t: 0\ncore id\t\t: 1\n\n")
+	w("sys/devices/system/cpu/online", "0-7\n")
+	w("sys/devices/system/cpu/present", "0-7\n")
+	w("proc/meminfo", "MemTotal:       95420000 kB\nMemFree:        52000000 kB\nMemAvailable:   79900000 kB\n")
+	w("proc/self/cgroup", "0::/user.slice/user-1000.slice/session-1.scope\n")
+	w("sys/fs/cgroup/user.slice/cpu.max", "max 100000\n")
+	// card0: simpledrm (no PCI slot); card1: the NVIDIA card; card2: the
+	// AMD iGPU with 512 MiB of its own.
+	w("sys/class/drm/card0/device/vendor", "0x0000\n")
+	w("sys/class/drm/card0/device/uevent", "DRIVER=simple-framebuffer\n")
+	w("sys/class/drm/card1/device/vendor", "0x10de\n")
+	w("sys/class/drm/card1/device/uevent", "DRIVER=nvidia\nPCI_SLOT_NAME=0000:01:00.0\n")
+	w("sys/class/drm/card2/device/vendor", "0x1002\n")
+	w("sys/class/drm/card2/device/uevent", "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:78:00.0\n")
+	w("sys/class/drm/card2/device/mem_info_vram_total", "536870912\n")
+	w("sys/class/drm/card2/device/mem_info_vram_used", "41943040\n")
+	w("sys/class/drm/card2-DP-1/status", "connected\n")
+	w("var/lib/ollama/blobs/x", "")
+	w("etc/cdi/nvidia.yaml", "cdiVersion: 0.6.0\n")
+	if err := os.MkdirAll(filepath.Join(home, ".cache", "huggingface"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	tools := map[string]bool{"nvidia-smi": true, "lspci": true, "docker": true, "podman": true}
+	e := Env{
+		GOOS: "linux", GOARCH: "amd64", Root: root, Home: home,
+		Getenv: func(string) string { return "" },
+		LookPath: func(n string) (string, error) {
+			if tools[n] {
+				return "/usr/bin/" + n, nil
+			}
+			return "", errors.New("not found")
+		},
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			ran = append(ran, name+" "+strings.Join(args, " "))
+			switch {
+			case name == "nvidia-smi" && len(args) == 0:
+				return []byte("+---\n| NVIDIA-SMI 620.73.04   KMD Version: 620.73.04   CUDA UMD Version: 13.5 |\n"), nil
+			case name == "nvidia-smi":
+				return []byte("0, NVIDIA GeForce RTX 5090, 32607, 3006, 620.73.04, 12.0, 00000000:01:00.0\n"), nil
+			case name == "lspci" && args[len(args)-1] == "0000:78:00.0":
+				return []byte(`78:00.0 "VGA compatible controller" "Advanced Micro Devices, Inc. [AMD/ATI]" "Granite Ridge [Radeon 610M]" -rc5 "Micro-Star" "Device 7e51"` + "\n"), nil
+			}
+			return nil, errors.New("unexpected " + name)
+		},
+		Statfs: func(p string) (int64, int64, uint64, error) {
+			return 2300 << 30, 2500 << 30, 1, nil
+		},
+		Now: func() time.Time { return time.Date(2026, 12, 6, 5, 0, 0, 0, time.UTC) },
+	}
+	return e, &ran
+}
+
+func TestProbeForgeLike(t *testing.T) {
+	e, _ := forgeLike(t)
+	m := Probe(context.Background(), e)
+	if m.Schema != Schema || m.OS != "linux" {
+		t.Fatalf("header: %+v", m)
+	}
+	if len(m.GPUs) != 2 {
+		t.Fatalf("want 2 GPUs (the NVIDIA card once, the AMD iGPU), got %+v", m.GPUs)
+	}
+	nv := m.GPUs[0]
+	if nv.Vendor != "nvidia" || nv.Name != "NVIDIA GeForce RTX 5090" || nv.VRAMTotal != 32607<<20 || nv.VRAMUsed != 3006<<20 || !nv.Counts {
+		t.Errorf("nvidia: %+v", nv)
+	}
+	if nv.CUDA != "13.5" || nv.Driver != "620.73.04" || nv.Compute != "12.0" || nv.Index != 0 {
+		t.Errorf("nvidia details: %+v", nv)
+	}
+	amd := m.GPUs[1]
+	if amd.Vendor != "amd" || amd.Name != "AMD Granite Ridge [Radeon 610M]" || amd.Counts || amd.VRAMTotal != 512<<20 || !strings.Contains(amd.Why, "under 4 GiB") {
+		t.Errorf("amd iGPU should be listed and not counted: %+v", amd)
+	}
+	if best, ok := Best(m.GPUs); !ok || best.Name != nv.Name {
+		t.Errorf("best: %+v %v", best, ok)
+	}
+	if m.CPU.Model != "AMD Ryzen 9 9950X3D 16-Core Processor" || m.CPU.Cores != 2 || m.CPU.Online != 8 || m.CPU.Present != 8 {
+		t.Errorf("cpu: %+v", m.CPU)
+	}
+	if strings.Join(m.CPU.Features, ",") != "avx2,avx512f,avx_vnni" {
+		t.Errorf("features: %v", m.CPU.Features)
+	}
+	if m.CPU.Limit != 0 {
+		t.Errorf("cpu.max of max is no limit: %v", m.CPU.Limit)
+	}
+	if m.Memory.Total != 95420000<<10 || !m.Memory.AvailableKnown || m.Memory.Available != 79900000<<10 || m.Memory.Source != "/proc/meminfo" {
+		t.Errorf("memory: %+v", m.Memory)
+	}
+	// Every folder sits on the one filesystem (Statfs says so), so one
+	// disk, its folders named.
+	if len(m.Disks) != 1 {
+		t.Fatalf("disks: %+v", m.Disks)
+	}
+	d := m.Disks[0]
+	if d.Paths[0] != e.Home || !contains(d.Paths, "/var/lib/ollama") || !contains(d.Labels, "Hugging Face cache") {
+		t.Errorf("disk: %+v", d)
+	}
+	if contains(d.Paths, filepath.Join(e.Home, ".ollama", "models")) {
+		t.Errorf("a folder that doesn't exist is listed: %+v", d)
+	}
+	if m.Containers.Docker == "" || m.Containers.Podman == "" || m.Containers.GPU != "CDI spec /etc/cdi/nvidia.yaml" {
+		t.Errorf("containers: %+v", m.Containers)
+	}
+	if len(m.Notes) != 0 {
+		t.Errorf("notes: %v", m.Notes)
+	}
+}
+
+func contains(s []string, v string) bool {
+	for _, x := range s {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNVIDIACardWithoutTool(t *testing.T) {
+	e, _ := forgeLike(t)
+	look := e.LookPath
+	e.LookPath = func(n string) (string, error) {
+		if n == "nvidia-smi" {
+			return "", errors.New("not found")
+		}
+		return look(n)
+	}
+	m := Probe(context.Background(), e)
+	var nv *GPU
+	for i := range m.GPUs {
+		if m.GPUs[i].Vendor == "nvidia" {
+			nv = &m.GPUs[i]
+		}
+	}
+	if nv == nil || nv.VRAMKnown || nv.Counts || nv.Why != "its memory is unknown" {
+		t.Fatalf("an NVIDIA card nvidia-smi can't read is listed with its memory unknown: %+v", m.GPUs)
+	}
+	if len(m.Notes) != 1 || !strings.Contains(m.Notes[0], "nvidia-smi") {
+		t.Errorf("notes: %v", m.Notes)
+	}
+	if !strings.HasPrefix(nv.Name, "NVIDIA GPU (") {
+		t.Errorf("name without lspci's answer: %q", nv.Name)
+	}
+}
+
+func TestNVIDIASmiFails(t *testing.T) {
+	e, _ := forgeLike(t)
+	run := e.Run
+	e.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "nvidia-smi" {
+			return nil, errors.New("exit status 9\nNVIDIA-SMI has failed")
+		}
+		return run(ctx, name, args...)
+	}
+	m := Probe(context.Background(), e)
+	if len(m.Notes) == 0 || !strings.Contains(m.Notes[0], "didn't answer (exit status 9)") {
+		t.Errorf("notes: %v", m.Notes)
+	}
+}
+
+func TestParseNVIDIA(t *testing.T) {
+	gs := parseNVIDIA("0, NVIDIA GB10, [N/A], [N/A], 580.95, 12.1, 0000000F:01:00.0\n1, Tesla T4, 15360, 0, 550.1, 7.5, [N/A]\n\ngarbage\n")
+	if len(gs) != 2 {
+		t.Fatalf("%+v", gs)
+	}
+	if !gs[0].Unified || gs[0].VRAMKnown {
+		t.Errorf("GB10 shares system memory: %+v", gs[0])
+	}
+	judge(&gs[0])
+	if !gs[0].Counts {
+		t.Errorf("a unified GPU counts")
+	}
+	if gs[1].VRAMTotal != 15360<<20 || gs[1].PCI != "" {
+		t.Errorf("T4: %+v", gs[1])
+	}
+	if parseCUDA("| NVIDIA-SMI 550.1  Driver Version: 550.1  CUDA Version: 12.4 |") != "12.4" {
+		t.Error("old header")
+	}
+	if g := parseNVIDIA("0, \x1b[31mEvil\x07, 100, 1\n"); g[0].Name != "[31mEvil" {
+		t.Errorf("control characters are dropped: %q", g[0].Name)
+	}
+}
+
+func TestCgroupLimits(t *testing.T) {
+	e, _ := forgeLike(t)
+	w := func(p, s string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(e.Root, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(e.Root, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("sys/fs/cgroup/user.slice/user-1000.slice/cpu.max", "400000 100000\n")
+	w("sys/fs/cgroup/user.slice/cpu.max", "200000 100000\n")
+	w("sys/fs/cgroup/user.slice/user-1000.slice/session-1.scope/memory.max", "8589934592\n")
+	w("sys/fs/cgroup/memory.max", "max\n")
+	m := Probe(context.Background(), e)
+	if m.CPU.Limit != 2 {
+		t.Errorf("the tightest quota wins: %v", m.CPU.Limit)
+	}
+	if m.Memory.Limit != 8<<30 {
+		t.Errorf("memory limit: %v", m.Memory.Limit)
+	}
+	if !strings.Contains(m.Memory.Summary(), "limited to 8.0 GiB") || !strings.Contains(m.CPU.Summary(), "limited to 2.0 CPUs") {
+		t.Errorf("summaries: %q / %q", m.Memory.Summary(), m.CPU.Summary())
+	}
+}
+
+func TestCountList(t *testing.T) {
+	for in, want := range map[string]int{"0-7": 8, "0-7,16-23\n": 16, "0": 1, "": 0, "3-1": 0, "x": 0} {
+		if got := countList(in); got != want {
+			t.Errorf("%q: %d, want %d", in, got, want)
+		}
+	}
+}
+
+func TestDarwin(t *testing.T) {
+	e := Env{GOOS: "darwin", GOARCH: "arm64",
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch args[len(args)-1] {
+			case "hw.memsize":
+				return []byte("68719476736\n"), nil
+			case "machdep.cpu.brand_string":
+				return []byte("Apple M3 Max\n"), nil
+			case "hw.physicalcpu":
+				return []byte("16\n"), nil
+			}
+			return nil, errors.New("no")
+		},
+		LookPath: func(string) (string, error) { return "", errors.New("no") },
+	}
+	m := Probe(context.Background(), e)
+	if len(m.GPUs) != 1 || m.GPUs[0].Name != "Apple M3 Max GPU" || !m.GPUs[0].Unified || !m.GPUs[0].Counts {
+		t.Fatalf("gpus: %+v", m.GPUs)
+	}
+	if m.GPUs[0].Memory() != "shares the machine's memory" {
+		t.Errorf("memory: %q", m.GPUs[0].Memory())
+	}
+	if m.Memory.Total != 64<<30 || m.Memory.AvailableKnown {
+		t.Errorf("macOS gives total only: %+v", m.Memory)
+	}
+	if m.CPU.Model != "Apple M3 Max" || m.CPU.Cores != 16 {
+		t.Errorf("cpu: %+v", m.CPU)
+	}
+}
+
+func TestNoGPU(t *testing.T) {
+	e := Env{GOOS: "linux", Root: t.TempDir(), LookPath: func(string) (string, error) { return "", errors.New("no") }}
+	m := Probe(context.Background(), e)
+	if m.GPUs == nil || len(m.GPUs) != 0 || m.Disks == nil {
+		t.Errorf("empty lists, not null: %+v", m)
+	}
+	if _, ok := Best(m.GPUs); ok {
+		t.Error("no best GPU")
+	}
+	if m.Memory.Summary() != "unknown" {
+		t.Errorf("memory with nothing read: %q", m.Memory.Summary())
+	}
+}
+
+func TestFormat(t *testing.T) {
+	for n, want := range map[int64]string{512 << 20: "512 MiB", 32607 << 20: "31.8 GiB", 2300 << 30: "2.2 TiB", 100: "100 B"} {
+		if got := Bytes(n); got != want {
+			t.Errorf("%d: %q want %q", n, got, want)
+		}
+	}
+	g := GPU{VRAMTotal: 32 << 30, VRAMUsed: 3 << 30, VRAMKnown: true, UsedKnown: true, Driver: "1", CUDA: "13.5", Compute: "12.0"}
+	if g.Memory() != "32.0 GiB · 29.0 GiB free" || g.Detail() != "driver 1 · CUDA 13.5 · compute 12.0" {
+		t.Errorf("%q %q", g.Memory(), g.Detail())
+	}
+	if ShortName("NVIDIA GeForce RTX 5090") != "RTX 5090" {
+		t.Error("short name")
+	}
+}

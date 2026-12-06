@@ -36,6 +36,7 @@ afk trust add|list|remove [dir]    where yolo may run
 afk rules [add|set|remove|test]    rules routing can't break
 afk advise --cli <cli> task        which of that CLI's models a sub-agent should use
 afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
+afk local hw [--json]              this machine's GPUs, CPU, memory and disk, for local models
 afk state [move]                   where AFK keeps its state, and moving it into AFK_STATE_DIR
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
@@ -261,6 +262,16 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 `afk gateway models` asks the gateway in use (and only it) for its models and prints, for each one it doesn't know from the catalog, what model it is and who said so (you, the gateway), what it costs, where its scores come from (the catalog, the leaderboards by name, or none), and whether routing can pick it or why not. `--json` prints the same as `{"gateway", "online", "note", "models": [...]}`, each model with `name`, `is`, `is_from`, `suggested`, `cost`, `cost_from`, `scored`, `scores_from`, `routable`, `why` and `info` (what the gateway reported: `upstream`, `provider`, `mode`, `in_per_mtok`, `out_per_mtok`, `context`, `tools`, `source`). It exits 1 when the gateway is down. `set` and `unset` write `[gateway.<name>.models."<model>"]` for the gateway in use; one set only by `AFK_GATEWAY_URL` has no table to write to. See [what AFK knows about each gateway model](../guides/gateways.md#what-afk-knows-about-each-gateway-model).
 
 `afk gateway` alone, or followed by `models`, `set`, `unset` or an option, is the command; a prompt that starts with "gateway" and something else stays a prompt.
+
+## `afk local`
+
+```
+afk local hw [--json]                   this machine's hardware, for running models on it
+```
+
+`afk local hw` reads the GPUs (from `nvidia-smi`, the kernel's GPU list under `/sys/class/drm` with `lspci` for names, or `sysctl` on a Mac), the CPU (`/proc/cpuinfo` and the kernel's lists of online and present CPUs), memory (`/proc/meminfo`, or `sysctl` and Windows' own call), a container's CPU and memory limits (cgroup v2), the free space on each filesystem that holds your home folder or a folder an engine keeps models in, and whether Docker or Podman and the NVIDIA container toolkit (or a CDI spec) are installed. Each figure names where it was read; one nothing gave is unknown, never guessed. `--json` prints the record as `afk-machine/1` ([JSON](json.md#this-machine-afk-machine1)). Exit status: 0; 2 for an unknown command or option.
+
+`afk local` alone, or followed by `hw` or an option, is the command; a prompt that starts with "local" and something else stays a prompt.
 
 ## `afk state`
 

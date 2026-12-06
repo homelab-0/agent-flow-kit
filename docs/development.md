@@ -25,6 +25,7 @@ internal/skills/    one copy of every skill, synced into each CLI
 internal/mcp/       one list of MCP servers, written into each CLI's config
 internal/selfupdate/    fetch and check a release for an afk the install script installed
 internal/gitstat/   files changed and commits for the receipt
+internal/hw/        this machine: GPUs and their memory, CPU, memory, disk, container support
 internal/engine/    route, explain, launch-plan and pool types (the JSON contract)
 ```
 

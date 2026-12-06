@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, HarnessRow } from "../api";
+import type { APIView, ConfigData, ConfigRow, HarnessRow, Machine, MachineGPU } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
 export function Setup({ view }: { view: string }) {
   if (view === "keys") return <Keys />;
   if (view === "settings") return <Settings />;
+  if (view === "machine") return <ThisMachine />;
   return <Tools />;
 }
 
-function SetupTabs({ on }: { on: "tools" | "keys" | "settings" }) {
+function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" }) {
   const tabs: [string, string, string][] = [
     ["tools", "/setup", "CLIs and tools"],
     ["keys", "/setup/keys", "Keys and serve"],
     ["settings", "/setup/settings", "Settings"],
+    ["machine", "/setup/machine", "This machine"],
   ];
   return (
     <nav className="subtabs" aria-label="Sections">
@@ -625,5 +627,99 @@ function SettingRow({ r, value, changed, canManage, hi, onChange }: { r: ConfigR
         </div>
       </div>
     </div>
+  );
+}
+
+// ---- This machine: what afk local hw reads.
+
+function gib(n?: number): string {
+  if (n == null) return "unknown";
+  const units: [number, string][] = [[2 ** 40, "TiB"], [2 ** 30, "GiB"], [2 ** 20, "MiB"]];
+  for (const [u, name] of units) if (n >= u) return name === "MiB" ? `${Math.floor(n / u)} ${name}` : `${(n / u).toFixed(1)} ${name}`;
+  return `${n} B`;
+}
+
+function gpuMemory(g: MachineGPU): string {
+  if (g.vram_known && g.used_known) return `${gib(g.vram_total)} · ${gib(Math.max((g.vram_total ?? 0) - (g.vram_used ?? 0), 0))} free`;
+  if (g.vram_known) return gib(g.vram_total);
+  if (g.unified) return "shares the machine's memory";
+  return "unknown";
+}
+
+function ThisMachine() {
+  const m = useLoad<{ view: Machine }>("/v1/afk/machine");
+  const v = m.data?.view;
+  const counted = v ? v.gpus.filter((g) => g.counts) : [];
+  const cpu = v?.cpu;
+  const mem = v?.memory;
+  const rows: [string, React.ReactNode, string][] = [];
+  if (v && cpu && mem) {
+    const cores = cpu.cores ? `${cpu.cores} cores, ${cpu.threads} threads` : `${cpu.threads} threads`;
+    const off = cpu.present && cpu.online && cpu.present > cpu.online ? ` · ${cpu.online} of ${cpu.present} CPUs online` : "";
+    const lim = cpu.limit ? ` · limited to ${cpu.limit.toFixed(1)} CPUs` : "";
+    rows.push(["CPU", <>{cpu.model ? <b style={{ fontWeight: 600 }}>{cpu.model}</b> : null}{cpu.model ? " · " : ""}{cores}{off}{lim}{cpu.features?.length ? ` · ${cpu.features.join(", ")}` : ""}</>, cpu.source]);
+    rows.push(["Memory", <>{mem.total ? gib(mem.total) : "unknown"}{mem.available_known ? ` · ${gib(mem.available)} available` : ""}{mem.limit ? ` · limited to ${gib(mem.limit)}` : ""}</>, mem.source || "not read"]);
+    v.disks.forEach((d, i) =>
+      rows.push([i === 0 ? "Disk" : "", <>{gib(d.free)} free of {gib(d.total)}<div className="faint" style={{ fontSize: 12 }}>{d.paths.map((p, j) => <div key={p}><span className="mono">{p}</span> · {d.labels[j]}</div>)}</div></>, d.source]),
+    );
+    if (v.disks.length === 0) rows.push(["Disk", "unknown", ""]);
+    const c = v.containers;
+    const rt = [c.docker && "docker", c.podman && "podman"].filter(Boolean).join(", ");
+    rows.push(["Containers", rt ? `${rt}${c.gpu ? ` · GPU through the ${c.gpu}` : " · no way found to give containers an NVIDIA GPU"}` : "no docker or podman found", ""]);
+  }
+  return (
+    <>
+      <Bar right={<span style={{ marginLeft: "auto" }}><button className="btn sm" type="button" onClick={() => m.reload()}>Read again</button></span>}>
+        <span style={{ fontWeight: 600, fontSize: 15 }}>Setup</span>
+        <SetupTabs on="machine" />
+      </Bar>
+      <main className="main">
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-.015em" }}>
+            {v ? (counted.length ? `${counted.length} GPU${counted.length === 1 ? "" : "s"} for local models.` : "No GPU for local models.") : "This machine"}
+          </h1>
+          <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
+            The hardware AFK runs on, read from the machine just now. Each figure names where it came from; one nothing could read says unknown. Nothing here is estimated.
+          </p>
+        </div>
+        {m.error && <div className="err">{m.error}</div>}
+        {v && (
+          <section className="box" style={{ overflow: "hidden" }}>
+            <div style={{ overflowX: "auto" }}>
+              <table className="tbl">
+                <thead>
+                  <tr><th>GPU</th><th>Memory</th><th>For models</th><th>Details</th><th>Read from</th></tr>
+                </thead>
+                <tbody>
+                  {v.gpus.length === 0 && <tr><td colSpan={5} className="faint">None found.</td></tr>}
+                  {v.gpus.map((g, i) => (
+                    <tr key={g.pci || g.name + i}>
+                      <td><b style={{ fontWeight: 600 }}>{g.name}</b></td>
+                      <td className="mono">{gpuMemory(g)}</td>
+                      <td>{g.counts ? <span className="good">counts</span> : <span className="faint">not counted: {g.why}</span>}</td>
+                      <td className="muted" style={{ fontSize: 12.5 }}>{[g.driver && `driver ${g.driver}`, g.cuda && `CUDA ${g.cuda}`, g.compute && `compute ${g.compute}`].filter(Boolean).join(" · ") || "—"}</td>
+                      <td className="faint mono" style={{ fontSize: 12 }}>{g.source}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+        {v && (
+          <section className="box" style={{ padding: "6px 16px" }}>
+            <dl className="kv">
+              {rows.map(([k, val, src], i) => (
+                <div key={k + i} style={{ display: "contents" }}>
+                  <dt>{k}</dt>
+                  <dd>{val}{src ? <span className="faint mono" style={{ fontSize: 12 }}> ({src})</span> : null}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {v?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
+      </main>
+    </>
   );
 }

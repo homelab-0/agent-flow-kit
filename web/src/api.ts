@@ -382,3 +382,33 @@ export function follow(params: { kinds?: string[]; run?: string }, on: (e: HostE
     es?.close();
   };
 }
+
+// This machine, as GET /v1/afk/machine reads it (afk local hw --json).
+export interface MachineGPU {
+  vendor: string;
+  name: string;
+  pci?: string;
+  vram_total?: number;
+  vram_used?: number;
+  vram_known: boolean;
+  used_known: boolean;
+  unified?: boolean;
+  driver?: string;
+  cuda?: string;
+  compute?: string;
+  counts: boolean;
+  why?: string;
+  source: string;
+}
+
+export interface Machine {
+  os: string;
+  arch: string;
+  read_at: string;
+  gpus: MachineGPU[];
+  cpu: { model?: string; threads: number; cores?: number; online?: number; present?: number; limit?: number; features?: string[]; source: string };
+  memory: { total?: number; available?: number; available_known: boolean; limit?: number; source: string };
+  disks: { paths: string[]; labels: string[]; free: number; total: number; source: string }[];
+  containers: { docker?: string; podman?: string; gpu?: string };
+  notes?: string[];
+}

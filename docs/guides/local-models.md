@@ -36,6 +36,31 @@ gpu = "RTX 5090"                          # label for the route card
 
 `AFK_LOCAL_ENGINES=off` turns the search off for one run.
 
+## This machine's hardware
+
+`afk local hw`, and the control panel's Local tab (`9`, or `afk status --tab local`), show the hardware AFK runs on: what decides which models this machine can run.
+
+```
+GPUs
+  NVIDIA GeForce RTX 5090          31.8 GiB · 28.9 GiB free  counts for models · driver 620.73.04 · CUDA 13.5 · compute 12.0 (nvidia-smi)
+  AMD Granite Ridge [Radeon 610M]  512 MiB · 472 MiB free    not counted: under 4 GiB of memory of its own, so not used for models (sysfs)
+
+CPU         AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads · avx2, avx512f, avx_vnni (/proc/cpuinfo)
+Memory      91.0 GiB · 76.2 GiB available (/proc/meminfo)
+Disk        2.2 TiB free of 2.4 TiB · /home/you (home folder), /var/lib/ollama (Ollama's models (its service)) (statfs)
+Containers  docker, podman · GPU through the NVIDIA container toolkit (nvidia-ctk)
+```
+
+Every figure is read from the machine, and each names where: `nvidia-smi` for NVIDIA GPUs (with the CUDA version from its table), the kernel's GPU list (`/sys/class/drm`) for AMD and Intel cards, with their names from `lspci`, `sysctl` on a Mac, `/proc` and cgroup files for the CPU and memory, `statfs` for disks. A figure no source gave says unknown; nothing here is estimated.
+
+- **Which GPUs count.** A GPU counts for local models when it has 4 GiB or more of its own memory, or uses the machine's memory as its own (Apple silicon, NVIDIA GB10). An integrated GPU with a small carve-out is listed but not counted, and so is a card whose memory can't be read (an Intel card, or an NVIDIA card without `nvidia-smi`, which also gets a note).
+- **CPUs.** The threads are the ones AFK may run on. When the kernel lists more CPUs than are online, or a container limits them (cgroup `cpu.max`), it says so: both slow a model that spills onto the CPU.
+- **Memory.** Linux and Windows give what's available as well as the total; a Mac gives the total only. A container's `memory.max` is shown when it is lower.
+- **Disk.** The free space on each filesystem that holds your home folder or a folder an engine keeps models in that exists here (`OLLAMA_MODELS`, `~/.ollama/models`, Ollama's service folders, the Hugging Face cache, llama.cpp's and LM Studio's), each folder named once under its filesystem.
+- **Containers.** Docker or Podman, and whether a container can be given an NVIDIA GPU (the NVIDIA container toolkit, or a CDI spec in `/etc/cdi` or `/var/run/cdi`).
+
+`afk local hw --json` prints the same record ([JSON](../reference/json.md#this-machine-afk-machine1)); the web UI shows it under Setup → This machine.
+
 ## How they are scored
 
 A model the [benchmark catalog](../reference/benchmark-catalog.md) knows by its open-weights name takes the catalog's scores: `qwen3.6:27b` (Ollama), `Qwen/Qwen3.6-27B` (vLLM) and `qwen3.6-27b-instruct-q4_k_m.gguf` (llama.cpp) are all the catalog's Qwen3.6 27B. Any other model gets a flat estimate of 45, below every plan model, so it is picked only when you ask for it or `prefer = "cheap"` leans that way. The rules in [routing](routing.md) apply as they do to a free gateway model: low-risk work leans toward them, and reviews never go to one unless you allow free reviewers.
@@ -50,7 +75,7 @@ Each engine found is a row of its own, beside the CLIs on their plans, named aft
    OL ollama       qwen36-14b       —      51.0   OL this PC · 5090 free
 ```
 
-The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is the first one `nvidia-smi` lists, or `local.gpu`; without either the card says `this PC`. Ollama says whether a model is loaded (`idle` or `loaded`); other engines show `state n/e`.
+The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is `local.gpu` when set, else the one with the most memory that counts for local models (see [this machine's hardware](#this-machines-hardware)); without either the card says `this PC`. Ollama says whether a model is loaded (`idle` or `loaded`); other engines show `state n/e`.
 
 ## How it launches
 

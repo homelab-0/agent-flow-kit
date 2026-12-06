@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-// The navigation strip: the eight places AFK has, shown the same way on
+// The navigation strip: the nine places AFK has, shown the same way on
 // the composer and on every tab, so they can always be seen and reached.
 //
-//	 1 Route  2 Harnesses  3 Benchmarks  4 Skills  5 MCP  6 Usage  7 Config  8 API
+//	 1 Route  2 Harnesses  3 Benchmarks  4 Skills  5 MCP  6 Usage  7 Config  8 API  9 Local
 //	─━━━━━━━━━────────────────────────────────────────────────────────────────────────────
 //
 // The open place is bright on the selection background with an accent
@@ -25,6 +25,7 @@ var tabBlurbs = []string{
 	"what is left on each plan, gateways and local models, and what ran",
 	"every setting, changed in place",
 	"keys for a gateway or an app to call AFK with, and its server",
+	"this machine's GPUs, memory and disk, for running models on it",
 }
 
 // navLines is the strip and the rule under it, w cells wide.
@@ -35,10 +36,10 @@ func (t Theme) navLines(active Tab, w int, right string) []line {
 	for i, n := range tabNames {
 		full += lenCells(fmt.Sprintf(" %d %s ", i+1, n))
 	}
-	// Between the two, the labels stay and the gap between places closes
-	// to one space.
+	// Between the two, the labels stay, the gap between places closes to
+	// one space and Benchmarks is shortened to Bench.
 	tight := full > w
-	short := full-len(tabNames)+1 > w
+	short := full-len(tabNames)+1-(len(tabNames[TabBench])-len(navShort(TabBench))) > w
 	l := line{sg(t.Plain, " ")}
 	rule := line{sg(t.Border, "─")}
 	for i, n := range tabNames {
@@ -49,7 +50,7 @@ func (t Theme) navLines(active Tab, w int, right string) []line {
 		} else if short {
 			cell = line{sg(t.Dim, " "+num+" ")}
 		} else if tight {
-			cell = line{sg(t.Dim, " "+num+" "), sg(t.Plain, n)}
+			cell = line{sg(t.Dim, " "+num+" "), sg(t.Plain, navShort(Tab(i)))}
 		} else {
 			cell = line{sg(t.Dim, " "+num+" "), sg(t.Plain, n+" ")}
 		}
@@ -119,4 +120,12 @@ func hintPairs(l line) [][2]string {
 		out = append(out, [2]string{k, v})
 	}
 	return out
+}
+
+// navShort is a place's label where the strip is tight.
+func navShort(tab Tab) string {
+	if tab == TabBench {
+		return "Bench"
+	}
+	return tabNames[tab]
 }

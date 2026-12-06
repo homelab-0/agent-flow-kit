@@ -35,6 +35,7 @@ afk web open
 | **Setup → CLIs and tools** | each CLI: sign-in, models, version and usage. The MCP servers and skills AFK syncs into each one, what drifted, and the buttons to sync, keep a CLI's edit, restore AFK's copy, or switch one off for a CLI |
 | **Setup → Keys and serve** | whether `afk serve` answers, your API keys (with **Revoke**) and the served calls AFK has records of |
 | **Setup → Settings** | the everyday settings, grouped as on the TUI's Config tab, with a search |
+| **Setup → This machine** | the GPUs and their memory, the CPU, memory, free disk and container support, as [`afk local hw`](local-models.md#this-machines-hardware) reads them |
 
 Ctrl+K searches pages, runs and settings. `g` then `i`, `r`, `p` or `s` goes to a page. In the Inbox, `j` and `k` move, `a` applies the changes of the run you picked (by click, `j` or `k`), `d` throws them away, and `1` to `3` rate a run.
 
@@ -91,6 +92,7 @@ The web UI uses the [host's API](host.md#the-api) through its own listener, at t
 |---|---|
 | `GET /v1/afk/status` | the plans as the TUI's Usage tab shows them, and each CLI's plan pool |
 | `GET /v1/afk/harnesses` | the CLIs, as the TUI's CLIs tab shows them |
+| `GET /v1/afk/machine` | this machine's hardware, read when asked: `afk local hw --json`'s record under `view` |
 | `GET /v1/afk/skills`, `GET /v1/afk/mcp` | the skills and MCP servers and where each is synced. MCP servers come without their addresses, commands or variables |
 | `POST /v1/afk/skills/<op>`, `POST /v1/afk/mcp/<op>` | `sync`, or `keep`, `restore` and `disable` with `{"name", "cli"}` |
 | `GET /v1/afk/keys` | the API keys and `afk serve`, never a secret |

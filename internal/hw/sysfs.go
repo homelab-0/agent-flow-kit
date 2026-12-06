@@ -1,0 +1,143 @@
+package hw
+
+import (
+	"context"
+	"os"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+var cardRe = regexp.MustCompile(`^card[0-9]+$`)
+
+// PCI vendor ids.
+const (
+	pciAMD    = "0x1002"
+	pciIntel  = "0x8086"
+	pciNVIDIA = "0x10de"
+)
+
+// probeSysfsGPUs lists the GPUs the Linux kernel has (/sys/class/drm),
+// for AMD and Intel cards and for NVIDIA cards nvidia-smi didn't list.
+// amdgpu gives each card's memory; other drivers leave it unknown.
+func probeSysfsGPUs(ctx context.Context, e Env, haveNVIDIA bool) ([]GPU, []string) {
+	ents, err := os.ReadDir(e.path("/sys/class/drm"))
+	if err != nil {
+		return nil, nil
+	}
+	var names []string
+	for _, d := range ents {
+		if cardRe.MatchString(d.Name()) {
+			names = append(names, d.Name())
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return cardNum(names[i]) < cardNum(names[j]) })
+	var out []GPU
+	var notes []string
+	seen := map[string]bool{}
+	for _, c := range names {
+		dev := "/sys/class/drm/" + c + "/device/"
+		vendor, ok := e.read(dev + "vendor")
+		if !ok {
+			continue
+		}
+		vendor = strings.ToLower(strings.TrimSpace(vendor))
+		ue, _ := e.read(dev + "uevent")
+		slot := ueventValue(ue, "PCI_SLOT_NAME")
+		if slot == "" || seen[slot] {
+			continue // not a PCI card (simpledrm), or a second node of one
+		}
+		seen[slot] = true
+		g := GPU{Index: -1, PCI: strings.ToLower(slot), Source: "sysfs"}
+		switch vendor {
+		case pciAMD:
+			g.Vendor = "amd"
+			if t, ok := readInt(e, dev+"mem_info_vram_total"); ok && t > 0 {
+				g.VRAMTotal, g.VRAMKnown = t, true
+				if u, ok := readInt(e, dev+"mem_info_vram_used"); ok {
+					g.VRAMUsed, g.UsedKnown = u, true
+				}
+			}
+		case pciIntel:
+			g.Vendor = "intel"
+		case pciNVIDIA:
+			if haveNVIDIA {
+				continue // nvidia-smi listed it, with its memory
+			}
+			g.Vendor = "nvidia"
+			notes = append(notes, "an NVIDIA GPU is present but nvidia-smi didn't list it (is the NVIDIA driver installed?), so its memory is unknown")
+		default:
+			continue
+		}
+		g.Name = pciName(ctx, e, slot, g.Vendor)
+		out = append(out, g)
+	}
+	return out, notes
+}
+
+func cardNum(s string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(s, "card"))
+	return n
+}
+
+func ueventValue(s, key string) string {
+	for _, ln := range strings.Split(s, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(ln), key+"="); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func readInt(e Env, p string) (int64, bool) {
+	s, ok := e.read(p)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n, err == nil && n >= 0
+}
+
+var vendorWord = map[string]string{"amd": "AMD", "intel": "Intel", "nvidia": "NVIDIA"}
+
+// pciName is the card's name from lspci's database ("AMD Granite Ridge
+// [Radeon Graphics]"), or the vendor and slot when lspci isn't there.
+func pciName(ctx context.Context, e Env, slot, vendor string) string {
+	fallback := vendorWord[vendor] + " GPU (" + slot + ")"
+	if e.LookPath == nil || e.Run == nil {
+		return fallback
+	}
+	if _, err := e.LookPath("lspci"); err != nil {
+		return fallback
+	}
+	out, err := e.Run(ctx, "lspci", "-mm", "-s", slot)
+	if err != nil {
+		return fallback
+	}
+	f := quoted(string(out))
+	// slot "class" "vendor" "device" ...
+	if len(f) < 3 || f[2] == "" {
+		return fallback
+	}
+	return clean(vendorWord[vendor] + " " + f[2])
+}
+
+// quoted returns the quoted fields of lspci -mm's line, in order.
+func quoted(s string) []string {
+	s, _, _ = strings.Cut(s, "\n")
+	var out []string
+	for {
+		i := strings.IndexByte(s, '"')
+		if i < 0 {
+			return out
+		}
+		s = s[i+1:]
+		j := strings.IndexByte(s, '"')
+		if j < 0 {
+			return out
+		}
+		out = append(out, s[:j])
+		s = s[j+1:]
+	}
+}
