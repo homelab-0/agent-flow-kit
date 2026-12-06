@@ -13,10 +13,11 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
 )
 
 // The control panel: full-screen management tabs across the top (Route,
-// Harnesses, Benchmarks, Skills, MCP, Runs, Config, API). 1–8 switch tabs; Route
+// Harnesses, Benchmarks, Skills, MCP, Runs, Config, API, Local). 1–9 switch tabs; Route
 // goes back to the composer.
 
 // Tab is one of the panel's tabs.
@@ -32,11 +33,12 @@ const (
 	TabRuns
 	TabConfig
 	TabAPI
+	TabLocal
 )
 
 // TabRuns is shown as Usage: what is left on each plan, gateways and local models, and
 // what ran.
-var tabNames = []string{"Route", "Harnesses", "Benchmarks", "Skills", "MCP", "Usage", "Config", "API"}
+var tabNames = []string{"Route", "Harnesses", "Benchmarks", "Skills", "MCP", "Usage", "Config", "API", "Local"}
 
 // TabFor is the tab a slash command or `afk <command>` names.
 func TabFor(name string) (Tab, bool) {
@@ -57,6 +59,8 @@ func TabFor(name string) (Tab, bool) {
 		return TabConfig, true
 	case "api", "keys", "serve":
 		return TabAPI, true
+	case "local", "hw", "hardware", "machine":
+		return TabLocal, true
 	}
 	return 0, false
 }
@@ -102,6 +106,8 @@ type PanelSource interface {
 	// HarnessFilesDo changes one in place (set, unset, adopt, forget;
 	// the CLI first) and returns what to tell the user.
 	HarnessFilesDo(ctx context.Context, op string, args ...string) (string, error)
+	// Local is this machine's hardware, for running models on it.
+	Local(ctx context.Context) (*hw.Machine, error)
 	// Command is the argv that runs an afk subcommand (an update, a
 	// login, a sync) in the terminal, for the tabs' action keys.
 	Command(args ...string) []string
@@ -326,6 +332,7 @@ type panelData struct {
 	skills *SkillsView
 	mcp    *MCPView
 	api    *APIView
+	local  *hw.Machine
 	err    map[Tab]string
 }
 
@@ -481,6 +488,8 @@ func (p *Panel) load(tab Tab) tea.Cmd {
 			v, err = src.MCP(ctx)
 		case TabAPI:
 			v, err = src.API(ctx)
+		case TabLocal:
+			v, err = src.Local(ctx)
 		default:
 			return panelMsg{panel: id, tab: tab, gen: gen}
 		}
@@ -525,6 +534,11 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			p.raw.mcp = v
 			if len(v.Cols) > 0 {
 				p.mcpCol = min(p.mcpCol, len(v.Cols)-1)
+			}
+		case *hw.Machine:
+			p.data.local = v
+			if n := len(localItems(v)); p.sel[TabLocal] >= n {
+				p.sel[TabLocal] = max(n-1, 0)
 			}
 		case *APIView:
 			p.raw.api, p.data.api = v, v
@@ -739,7 +753,7 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.tools != nil && p.tab == TabMCP {
 		switch k {
-		case "1", "2", "3", "4", "5", "6", "7", "8", "tab", "shift+tab":
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab":
 			p.tools = nil // the tab keys still change tabs
 		default:
 			return p.toolsKey(k)
@@ -747,7 +761,7 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.files != nil && p.tab == TabHarnesses {
 		switch k {
-		case "1", "2", "3", "4", "5", "6", "7", "8", "tab", "shift+tab":
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab":
 			if p.files.typing == "" {
 				p.closeFiles() // the tab keys still change tabs
 				break
@@ -759,7 +773,7 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.api.edit != "" && p.tab == TabAPI {
 		switch k {
-		case "1", "2", "3", "4", "5", "6", "7", "8", "tab", "shift+tab":
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab":
 			p.api.edit = ""
 		default:
 			return p.apiEditKey(k)
@@ -788,7 +802,7 @@ func (p *Panel) key(k string) tea.Cmd {
 			p.back = true
 		}
 		return nil
-	case "1", "2", "3", "4", "5", "6", "7", "8":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		return p.switchTo(Tab(k[0] - '1'))
 	case "tab", "shift+tab":
 		step := 1
@@ -1037,6 +1051,8 @@ func (p *Panel) loaded(t Tab) bool {
 		return p.data.mcp != nil
 	case TabAPI:
 		return p.data.api != nil
+	case TabLocal:
+		return p.data.local != nil
 	}
 	return true
 }
@@ -1095,6 +1111,10 @@ func (p *Panel) rowsOf(t Tab) int {
 		if p.data.api != nil {
 			return len(p.data.api.Keys)
 		}
+	case TabLocal:
+		if p.data.local != nil {
+			return len(localItems(p.data.local))
+		}
 	}
 	return 0
 }
@@ -1141,6 +1161,8 @@ func (p *Panel) Lines() []line {
 			body, hint = p.configLines(w)
 		case TabAPI:
 			body, hint = p.apiLines(w)
+		case TabLocal:
+			body, hint = p.localLines(w)
 		}
 	}
 	if p.pal != nil {

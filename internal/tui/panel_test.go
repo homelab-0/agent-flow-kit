@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
 )
 
 type fakePanel struct {
@@ -103,6 +104,19 @@ func (p *fakePanel) ConfigSet(_ context.Context, key, value string) (string, err
 func (p *fakePanel) ConfigRemove(_ context.Context, section string) (string, error) {
 	p.ran = append(p.ran, []string{"config-remove", section})
 	return section + " removed", nil
+}
+
+func (fakePanel) Local(context.Context) (*hw.Machine, error) {
+	return &hw.Machine{Schema: hw.Schema, OS: "linux",
+		GPUs: []hw.GPU{
+			{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 5090", VRAMTotal: 32607 << 20, VRAMUsed: 3006 << 20, VRAMKnown: true, UsedKnown: true, Driver: "620.73.04", CUDA: "13.5", Compute: "12.0", Counts: true, Source: "nvidia-smi"},
+			{Vendor: "amd", Name: "AMD Granite Ridge [Radeon 610M]", VRAMTotal: 512 << 20, VRAMKnown: true, Why: "under 4 GiB of memory of its own, so not used for models", Source: "sysfs"},
+		},
+		CPU:        hw.CPU{Model: "AMD Ryzen 9 9950X3D 16-Core Processor", Threads: 8, Cores: 8, Online: 8, Present: 8, Features: []string{"avx2", "avx512f"}, Source: "/proc/cpuinfo"},
+		Memory:     hw.Memory{Total: 91 << 30, Available: 76 << 30, AvailableKnown: true, Source: "/proc/meminfo"},
+		Disks:      []hw.Disk{{Paths: []string{"/home/dev", "/var/lib/ollama"}, Labels: []string{"home folder", "Ollama's models (its service)"}, Free: 2300 << 30, Total: 2500 << 30, Source: "statfs"}},
+		Containers: hw.Containers{Docker: "/usr/bin/docker", GPU: "CDI spec /etc/cdi/nvidia.yaml"},
+	}, nil
 }
 
 func (fakePanel) API(context.Context) (*APIView, error) {
@@ -221,7 +235,7 @@ func panelText(p *Panel) string {
 
 func TestPanelTabs(t *testing.T) {
 	for tab, want := range map[Tab][]string{
-		TabHarnesses: {"1 Route  2 Harnesses  3 Benchmarks  4 Skills  5 MCP  6 Usage  7 Config", "Harnesses  the agent CLIs on this machine", "INSTALLED  4", "▌CL claude        2.1.332   ● signed in",
+		TabHarnesses: {"1 Route 2 Harnesses 3 Bench 4 Skills 5 MCP 6 Usage 7 Config 8 API 9 Local", "Harnesses  the agent CLIs on this machine", "INSTALLED  4", "▌CL claude        2.1.332   ● signed in",
 			"OC opencode      1.4.0     ● signed out", "NOT INSTALLED  1", "PI pi", "Installed native installer · /usr/local/bin/claude", "Usage     5h 71% left · week 64% left", "D discover now", "u update"},
 		TabBench:  {"Leaderboard   Sources   Why AFK picks", "‹coding›", "scored by  SWE-bench Verified", "1  claude-fable-5-2    CL", "78.1  measured  14✓ 2~", "CX OC", "qwen36-14b          OL", "AFK would pick for coding right now", "claude-fable-5-2 · high   effective 80.6 = benchmark 78.1 + 2.5", "runner-up CX gpt-6.1-sol 71.8 · 8.8 behind", "←→ task"},
 		TabRuns:   {"Usage  what is left on each plan", "Plans", "Gateways & local models", "Run history", "updated 03:31", "CL Claude plan", "71%", "GK Grok plan", "week   unknown", "SET ASIDE  none", "←→ plan"},
@@ -229,6 +243,9 @@ func TestPanelTabs(t *testing.T) {
 		TabSkills: {"4 skills · central ~/.config/afk/skills · 1 edited · 1 to sync · 1 to choose", "scope", "everywhere", "◆", "skill", "CL  CX  GK  AG", "gh-pr-triage", "↻", "space on/off"},
 		TabMCP: {"4 servers · ~/.config/afk/mcp.toml · 360 tools · 1 edited · 1 to sync", "server         how               tools health       CL  CX  GK  PI", "openconnector  gateway homelab   312   ● up 2h ago",
 			"○ untested", "╭─ openconnector", "tested    ● up 2h ago · 312 tools", "CL claude  ✓ written by AFK, in sync", "t test"},
+		TabLocal: {"Local  this machine's GPUs", "GPUS  2", "▌ ● NVIDIA GeForce RTX 5090", "31.8 GiB · 28.9 GiB free", "counts for models", "○ AMD Granite Ridge [Radeon 610M]", "not counted",
+			"THIS MACHINE", "AMD Ryzen 9 9950X3D 16-Core Processor · 8 cores, 8 threads", "91.0 GiB · 76.0 GiB available", "2.2 TiB free of 2.4 TiB  /home/dev", "docker · NVIDIA container support found",
+			"details   driver 620.73.04 · CUDA 13.5 · compute 12.0", "read from nvidia-smi", "none is estimated"},
 	} {
 		s := panelText(panelAt(t, tab))
 		for _, w := range want {
@@ -1642,5 +1659,34 @@ func TestUpAfterTheListShrank(t *testing.T) {
 	p.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	if p.sel[TabMCP] != n-2 {
 		t.Errorf("one up from past the end: sel %d, want %d", p.sel[TabMCP], n-2)
+	}
+}
+
+func TestPanelLocalDetail(t *testing.T) {
+	p := panelAt(t, TabLocal)
+	p.Update(key("down"))
+	s := panelText(p)
+	for _, w := range []string{"gpu       AMD Granite Ridge [Radeon 610M]", "not counted: under 4 GiB of memory of its own", "read from sysfs"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	// Past the GPUs: the CPU, the memory, the disk with both folders.
+	for range 3 {
+		p.Update(key("down"))
+	}
+	s = panelText(p)
+	for _, w := range []string{"folders   /home/dev  home folder", "/var/lib/ollama  Ollama's models (its service)", "read from statfs"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("disk: missing %q in\n%s", w, s)
+		}
+	}
+	if tab, ok := TabFor("/local"); !ok || tab != TabLocal {
+		t.Error("/local opens the Local tab")
+	}
+	q := panelAt(t, TabHarnesses)
+	q.Update(key("9"))
+	if q.tab != TabLocal {
+		t.Errorf("9 opens Local, got %v", q.tab)
 	}
 }

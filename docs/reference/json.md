@@ -21,6 +21,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-mcp-found/1`, `afk-mcp-import/1` | `afk mcp import --json`: the servers it found (`found`), or with `--all` or names the ones it added (`imported`) |
 | `afk-keys-list/1` | `afk keys --json` |
 | `afk-serve-status/1` | `afk serve status --json` |
+| `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
@@ -263,6 +264,19 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 `afk pools check --json` prints `{"new": [...], "active": [...]}`: `active` is every [limit alert](../guides/pools.md#limit-alerts) that holds now, and `new` the ones not printed by an earlier `afk pools check`. Each alert has `id` (`<pool>/<window>/<kind>`, with the share after a `used` alert, such as `anthropic-max/weekly/used:80`; the window is `limit` when the CLI didn't name it), `pool`, `name` (the CLI), `kind` (`used`, `pace`, `unused`, or `spent` for a plan set aside because a run on it failed with a rate-limit or quota error), `window` (`5h` or `weekly`, absent when the CLI didn't name it), `level` (`info`, `warning` or `critical`), `threshold` (the share a `used` alert is for), `text` (the sentence shown to a person) and `resets_at` when the window's reset is known (for `spent`, when the plan is used again).
 
 `afk pools --waybar` prints one object for Waybar: `text`, `tooltip`, `class` (`ok`, `warning`, `critical` or `unknown`) and `percentage` (absent when no plan has a reported figure). `text` and `tooltip` are escaped for Pango markup.
+
+## This machine (`afk-machine/1`)
+
+`afk local hw --json` prints `os`, `arch`, `read_at`, and:
+
+- `gpus`: each GPU, those that count for local models first and then by memory: `vendor` (`nvidia`, `amd`, `intel`, `apple`), `name`, `index` (`nvidia-smi`'s, -1 otherwise), `pci`, `vram_known`, `vram_total` and `vram_used` in bytes (`used_known` says whether `vram_used` was read; for NVIDIA it is the total less `nvidia-smi`'s free figure, so it includes the driver's reserve), `unified` (the GPU uses the machine's memory; only set for parts known to, such as GB10 and Jetson), `driver`, `cuda`, `compute`, `counts` (whether it counts for local models), `why` (why not) and `source`.
+- `cpu`: `model`, `threads` (CPUs AFK may run on), `cores`, `online` and `present` (from the kernel's lists), `limit` (a container's CPU quota), `features` (of `avx2`, `avx512f`, `avx_vnni`, `amx`) and `source`.
+- `memory`: `total`, `available` with `available_known` (in a container with a `memory.max`, what is left under that limit when it is less), `limit` (a container's `memory.max`, when lower) and `source`.
+- `disks`: one per filesystem (btrfs subvolumes with the same free and total space are one), `paths` and `labels` (the folders on it and what each is for), `free`, `total`, `source`.
+- `containers`: `docker` and `podman` (their paths), `gpu` (the toolkit command or CDI spec that lets a container have an NVIDIA GPU).
+- `notes`: what couldn't be read, in words.
+
+A figure with a flag (`vram_known`, `used_known`, `available_known`) is only read when the flag is true; then an absent figure is 0. A figure without a flag is absent when not read.
 
 ## Scan (`afk-harness-scan/1`)
 

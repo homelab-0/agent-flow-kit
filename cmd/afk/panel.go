@@ -28,6 +28,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -1905,10 +1906,10 @@ func (s panelSource) Command(args ...string) []string {
 	return append([]string{exe}, args...)
 }
 
-const statusHelp = `Usage: afk status [--tab harnesses|bench|skills|mcp|usage|config|api]
+const statusHelp = `Usage: afk status [--tab harnesses|bench|skills|mcp|usage|config|api|local]
 
 Opens AFK's control panel full screen on the Usage tab (or the one --tab
-names): plan usage, the gateway and local engines, and recent runs. 1-8
+names): plan usage, the gateway and local engines, and recent runs. 1-9
 switch tabs, q quits. Nothing is changed unless you press an action key.
 `
 
@@ -2867,4 +2868,10 @@ func harnessLogin(h string) string {
 		return a.Login
 	}
 	return h
+}
+
+// Local is this machine's hardware, read afresh each time.
+func (s panelSource) Local(ctx context.Context) (*hw.Machine, error) {
+	m := probeMachine(ctx)
+	return &m, nil
 }

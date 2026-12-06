@@ -13,7 +13,7 @@ func TestComposerShowsTheTabs(t *testing.T) {
 	m, _ := composeModel(t, 80, false)
 	m.opt.Panel = &fakePanel{}
 	s := ansi.Strip(m.Render())
-	if !strings.Contains(s, "1 Route  2 Harnesses 3 Benchmarks 4 Skills 5 MCP 6 Usage 7 Config 8 API") {
+	if !strings.Contains(s, "1 Route 2 Harnesses 3 Bench 4 Skills 5 MCP 6 Usage 7 Config 8 API 9 Local") {
 		t.Fatalf("the tabs aren't in sight on the composer:\n%s", s)
 	}
 	// Without the panel (afk "task" mode) there is nothing to switch to.
@@ -28,10 +28,20 @@ func TestSlashMenu(t *testing.T) {
 	m.opt.Panel = &fakePanel{}
 	typeText(m, "/")
 	s := ansi.Strip(m.Render())
-	for _, w := range []string{"/harnesses", "/config", "/update [cli|all]", "update the agent CLIs", "tab complete"} {
+	for _, w := range []string{"/harnesses", "/config", "/local", "tab complete"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("the menu lacks %q:\n%s", w, s)
 		}
+	}
+	typeText(m, "up")
+	s = ansi.Strip(m.Render())
+	for _, w := range []string{"/update [cli|all]", "update the agent CLIs"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("the menu lacks %q:\n%s", w, s)
+		}
+	}
+	for range 2 {
+		m.Update(key("backspace"))
 	}
 	// It narrows as you type; tab completes a command that takes a value,
 	// and then its values are listed.

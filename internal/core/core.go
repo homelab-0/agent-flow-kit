@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -21,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
@@ -1378,30 +1378,31 @@ func localKey(le router.LocalEngine, taken []string) string {
 	return k
 }
 
-// gpuName names this machine's GPU: the label from config, else the first
-// one nvidia-smi lists, shortened ("NVIDIA GeForce RTX 5090" is "RTX
-// 5090"). "" when there is none it can tell.
+// gpuName names this machine's GPU: the label from config, else the GPU
+// that counts for local models with the most memory, shortened ("NVIDIA
+// GeForce RTX 5090" is "RTX 5090"). "" when there is none it can tell.
 func gpuName(label string) func(context.Context) string {
 	return func(ctx context.Context) string {
 		if label != "" {
 			return label
 		}
+		// The label only needs a name: no CUDA lookup, within the old
+		// one-second budget.
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=name", "--format=csv,noheader").Output()
-		if err != nil {
+		e := hw.DefaultEnv()
+		e.Quick = true
+		g, ok := hw.Best(hw.GPUs(ctx, e))
+		if !ok {
 			return ""
 		}
-		return shortGPU(string(out))
+		return shortGPU(g.Name)
 	}
 }
 
 func shortGPU(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	s = strings.TrimSpace(s)
-	for _, p := range []string{"NVIDIA ", "GeForce "} {
-		s = strings.TrimPrefix(s, p)
-	}
+	s = hw.ShortName(s)
 	if len(s) > 40 || strings.ContainsAny(s, "\x00\x1b\r") {
 		return ""
 	}

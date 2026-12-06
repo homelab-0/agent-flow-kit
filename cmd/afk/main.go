@@ -102,6 +102,9 @@ func run(argv []string) int {
 	if isGatewayCommand(argv) {
 		return gatewayCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isLocalCommand(argv) {
+		return localCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if isStateCommand(argv) {
 		home, _ := os.UserHomeDir()
 		return stateCmd(home, os.Getenv, argv[1:], os.Stdout, os.Stderr)
@@ -1371,7 +1374,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
 	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "bg", "queue", "sessions", "attach", "logos",
-	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state"}
+	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state", "local"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
 // a --help after one of their subcommands shows the command's. Others

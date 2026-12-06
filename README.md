@@ -185,6 +185,7 @@ afk serve [--listen host:port]          AFK as a model API for gateways
 afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
+afk local hw [--json]                   this machine's GPUs and their memory, CPU, memory and disk, for local models
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
 afk runs follow|events <run>            what a run does, step by step, live or after
@@ -378,6 +379,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
 - [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`). In a race or background run in `edits`, a CLI that has no `edits` mode but has `auto` (Codex) works in `auto` inside the run's worktree instead of a read-only sandbox. A repository's own stricter `permissions.default` caps the default mode of races and background runs, as it does any mode you didn't pass with `--mode`
 - [ ] The run queue and per-plan limits for unattended runs, and the Runs view in the TUI
+- [ ] Local models managed by AFK: which models fit this machine, and installing engines and models. The first part is in: `afk local hw` and the Local tab read the GPUs and their memory, CPU, memory, disk and container support, every figure from the machine
 - [x] An account safety report: `afk safety` shows, for each plan, the most sessions at once, the hours with traffic, the unattended runs, the keys that can run it and whether `afk serve` can be reached from other machines. Each line reads "fine" or "worth a look" against AFK's own lines, never "safe", or "nothing to go on" where AFK can't tell, and each plan links its vendor's policy page
 
 ## Project layout
@@ -407,6 +409,7 @@ internal/selfupdate/    fetch and check a release for an afk the install script 
 internal/failsig/   telling a sign-in, quota or model failure from a CLI's output
 internal/statefile/ the lock and atomic write for the small state files
 internal/gitstat/   files changed and commits for receipts
+internal/hw/        this machine: GPUs and their memory, CPU, memory, disk, container support
 internal/host/      afk host: the local API, its socket, the event stream and the audit log
 internal/web/       the web UI's listener: one-time links, sessions, CSRF and origin checks
 internal/webui/     the web UI's built pages, embedded in the binary

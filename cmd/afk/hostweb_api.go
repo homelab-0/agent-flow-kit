@@ -291,6 +291,11 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		return map[string]any{"schema": "afk-harnesses-view/1", "machine": h.machine, "view": v}, nil
 	})
+	// This machine's hardware, read afresh: what the Local tab shows.
+	api.Get("/v1/afk/machine", func(ctx context.Context, _ *host.Request) (any, error) {
+		m := probeMachine(ctx)
+		return map[string]any{"schema": "afk-machine-view/1", "machine": h.machine, "view": m}, nil
+	})
 	api.Get("/v1/afk/keys", func(ctx context.Context, _ *host.Request) (any, error) {
 		v, err := d.panel().API(ctx)
 		if err != nil {
