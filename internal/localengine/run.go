@@ -126,6 +126,13 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if path == "" {
 		path = in.Path
 	}
+	// The marks this start clears are the ones there now, and only if
+	// it gets the preset file.
+	readsPresets := len(presetArgs(e, man, bin)) > 0
+	var wasPending []string
+	if b, err := os.ReadFile(pendingFile(e)); err == nil {
+		_ = json.Unmarshal(b, &wasPending)
+	}
 	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
@@ -168,8 +175,10 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
-	if len(presetArgs(e, man, bin)) > 0 {
-		PresetsRead(e)
+	if readsPresets {
+		for _, id := range wasPending {
+			_ = setPending(e, id, false)
+		}
 	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }

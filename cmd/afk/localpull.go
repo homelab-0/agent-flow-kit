@@ -618,7 +618,10 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		was := m.Status == "loaded" || m.Status == "loading"
 		// The file alone isn't proof: a router started before AFK last
 		// wrote it still runs the old context.
-		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" || localengine.PresetPending(e, model) {
+		// The pending mark is only AFK's to go by for a server AFK
+		// restarts; one started by hand is trusted to have the file.
+		pending := canReload(e, in) == nil && localengine.PresetPending(e, model)
+		if have, _ := localengine.Presets(e); !presetHas(have, model, ctxN) || m.Source != "preset" || pending {
 			if err := canReload(e, in); err != nil {
 				// Write the preset anyway, so the file the advice names
 				// has the model in it.
@@ -1103,7 +1106,11 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 		fmt.Fprintln(stdout, "  none")
 	}
 	for _, w := range v.Weights {
-		fmt.Fprintf(stdout, "  %s@%s: %s, for %s\n", w.Repo, shortRev(w.Revision), gib(w.Bytes), strings.Join(w.For, ", "))
+		unfinished := ""
+		if len(w.Pending) > 0 {
+			unfinished = fmt.Sprintf(" (%d file(s) unfinished: pull again to go on)", len(w.Pending))
+		}
+		fmt.Fprintf(stdout, "  %s@%s: %s, for %s%s\n", w.Repo, shortRev(w.Revision), gib(w.Bytes), strings.Join(w.For, ", "), unfinished)
 	}
 	return 0
 }

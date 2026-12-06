@@ -958,6 +958,11 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			}
 			return fail(err)
 		}
+		// A service that came on started llama.cpp with the preset
+		// file as it is now.
+		if !p.Service.Remove && strings.Contains(p.Service.Content, "--models-preset") {
+			localengine.PresetsRead(e)
+		}
 	}
 	if p.restart {
 		in := localengine.DetectOne(ctx, e, man, nil)

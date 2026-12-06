@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,9 +224,11 @@ func TestLocalPullNeedsRunningEngineAndYes(t *testing.T) {
 }
 
 func TestLocalLoadLlamaNotStartedByAFK(t *testing.T) {
+	var source atomic.Value
+	source.Store("cache")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/models" {
-			_, _ = w.Write([]byte(`{"data":[{"id":"ggml-org/Qwen3-0.6B-GGUF:Q8_0","status":{"value":"unloaded"},"source":"cache","can_remove":true,"context_length":40960}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"ggml-org/Qwen3-0.6B-GGUF:Q8_0","status":{"value":"unloaded"},"source":"` + source.Load().(string) + `","can_remove":true,"context_length":40960}]}`))
 			return
 		}
 		http.NotFound(w, r)
@@ -241,6 +244,12 @@ func TestLocalLoadLlamaNotStartedByAFK(t *testing.T) {
 	// The preset is written, so the file the advice names has it.
 	if ps, _ := localengine.Presets(f.e); len(ps) != 1 || ps[0].Ctx != 40960 {
 		t.Errorf("presets %+v", ps)
+	}
+	// They restart it themselves with --models-preset: AFK goes by the
+	// router's word, not by its own mark for servers it restarts.
+	source.Store("preset")
+	if _, errb, _ := runLocal("load", "ggml-org/Qwen3-0.6B-GGUF:Q8_0"); strings.Contains(errb, "wasn't started by AFK") {
+		t.Errorf("a server started with the preset was still refused: %q", errb)
 	}
 }
 
