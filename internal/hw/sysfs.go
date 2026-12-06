@@ -50,6 +50,7 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 	var out []GPU
 	var notes []string
 	seen := map[string]bool{}
+	kernelNV := 0
 	for _, c := range names {
 		dev := "/sys/class/drm/" + c + "/device/"
 		vendor, ok := e.read(dev + "vendor")
@@ -76,7 +77,11 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 		case pciIntel:
 			g.Vendor = "intel"
 		case pciNVIDIA:
-			if allListed || listed[pciKey(slot)] {
+			if allListed {
+				kernelNV++
+				continue // can't tell it from the listed ones
+			}
+			if listed[pciKey(slot)] {
 				continue // nvidia-smi listed it, with its memory
 			}
 			g.Vendor = "nvidia"
@@ -92,6 +97,11 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 		}
 		g.Name = pciName(ctx, e, slot, g.Vendor)
 		out = append(out, g)
+	}
+	// Without PCI addresses from nvidia-smi a card it didn't list can't
+	// be named, but it can be counted.
+	if allListed && kernelNV > len(nv) {
+		notes = append(notes, fmt.Sprintf("the kernel shows %d NVIDIA GPUs but nvidia-smi lists %d without PCI addresses, so the other %d can't be told apart and aren't listed", kernelNV, len(nv), kernelNV-len(nv)))
 	}
 	return out, notes
 }

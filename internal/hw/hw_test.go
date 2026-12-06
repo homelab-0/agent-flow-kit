@@ -385,3 +385,28 @@ func TestCPUListsWithoutCpuinfo(t *testing.T) {
 		t.Errorf("memory limit without meminfo: %+v", m.Memory)
 	}
 }
+
+func TestUnlistedNVIDIAWithoutAddresses(t *testing.T) {
+	e, _ := forgeLike(t)
+	run := e.Run
+	e.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "nvidia-smi" && len(args) > 0 {
+			return []byte("0, NVIDIA GeForce RTX 5090, 32607, 3006, 620.73.04, 12.0, [N/A]\n"), nil
+		}
+		return run(ctx, name, args...)
+	}
+	dir := filepath.Join(e.Root, "sys/class/drm/card9/device")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "vendor"), []byte("0x10de\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "uevent"), []byte("PCI_SLOT_NAME=0000:02:00.0\n"), 0o644)
+	m := Probe(context.Background(), e)
+	found := false
+	for _, n := range m.Notes {
+		if strings.Contains(n, "the other 1 can't be told apart") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("an uncountable second card is reported: %v", m.Notes)
+	}
+}
