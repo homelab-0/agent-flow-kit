@@ -2,6 +2,8 @@ package localstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -235,9 +238,9 @@ func (s Store) PlanPull(ctx context.Context, c *http.Client, set WeightSet, toke
 }
 
 // Pull downloads what p lists, links each file into its snapshot and
-// records it. A blob already in the cache under its sha256 name is used
-// as it is: the hub names blobs by their content, and whoever wrote it
-// (AFK, or a Hugging Face tool) checked it then.
+// records it. A blob already in the cache under its sha256 name is
+// hashed first and used only if it matches; one that doesn't is
+// downloaded again over it.
 func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey string, now time.Time, progress Progress) (Entry, error) {
 	if !IsCommit(p.Commit) {
 		return Entry{}, fmt.Errorf("%s@%s isn't pinned to a commit", p.Set.Repo, p.Set.Revision)
@@ -253,7 +256,11 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 	var blobs, wrote []string
 	for _, f := range p.Files {
 		blob := s.blobPath(p.Set.Repo, p.Commit, f)
-		if st, err := os.Stat(blob); !(err == nil && st.Size() == f.Size) {
+		have := false
+		if st, err := os.Stat(blob); err == nil && st.Size() == f.Size {
+			have = f.SHA256 == "" || fileSHA256(blob) == f.SHA256
+		}
+		if !have {
 			if err := Download(ctx, c, p.Set.Repo, p.Commit, token, f, blob, progress); err != nil {
 				return Entry{}, err
 			}
@@ -474,6 +481,9 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 			}
 			snap := s.SnapshotDir(x.Repo, x.Revision)
+			if x.Dir != "" && filepath.Clean(x.Dir) != filepath.Clean(snap) {
+				return nil, fmt.Errorf("AFK pulled %s into %s, not this cache (%s); set the cache back to remove it", repo, x.Dir, s.Dir)
+			}
 			var errs []string
 			for _, p := range x.Wrote {
 				if !safeRel(p) {
@@ -484,8 +494,15 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 				}
 			}
 			removeEmptyDirs(snap)
-			used := s.linkedBlobs(x.Repo)
+			used, scanErr := s.linkedBlobs(x.Repo)
+			if scanErr != nil {
+				// Not sure what still links to them: keep every blob.
+				errs = append(errs, "couldn't read the other snapshots, so the blobs stay: "+scanErr.Error())
+			}
 			for _, b := range x.Blobs {
+				if scanErr != nil {
+					break
+				}
 				if !validSHA256(b) || used[b] {
 					continue
 				}
@@ -519,11 +536,17 @@ func removeEmptyDirs(dir string) {
 }
 
 // linkedBlobs are the blobs some snapshot of repo still uses.
-func (s Store) linkedBlobs(repo string) map[string]bool {
+func (s Store) linkedBlobs(repo string) (map[string]bool, error) {
 	used := map[string]bool{}
 	root := filepath.Join(s.repoDir(repo), "snapshots")
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if t, err := os.Readlink(p); err == nil {
@@ -531,7 +554,43 @@ func (s Store) linkedBlobs(repo string) map[string]bool {
 		}
 		return nil
 	})
-	return used
+	return used, err
+}
+
+// fileSHA256 is a file's sha256 in hex, or "" when it can't be read.
+func fileSHA256(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// CanLink says whether dir (or the folder it will be made in) takes
+// symbolic links; where it doesn't, each file is copied into its
+// snapshot, which takes its size again.
+func CanLink(dir string) bool {
+	p := dir
+	for {
+		if _, err := os.Stat(p); err == nil {
+			break
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+		p = filepath.Dir(p)
+	}
+	name := filepath.Join(p, ".afk-link-test-"+strconv.Itoa(os.Getpid()))
+	if err := os.Symlink("target", name); err != nil {
+		return false
+	}
+	_ = os.Remove(name)
+	return true
 }
 
 func contains(xs []string, x string) bool {

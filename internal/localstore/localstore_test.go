@@ -433,3 +433,45 @@ func TestLlamaRouterLoadFails(t *testing.T) {
 		t.Errorf("failed load: %v", err)
 	}
 }
+
+func TestTreePages(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cursor") == "" {
+			w.Header().Set("Link", "<"+srv.URL+r.URL.Path+"?recursive=true&cursor=2>; rel=\"next\"")
+			_, _ = w.Write([]byte(`[{"type":"file","path":"a.json","size":1}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"type":"file","path":"b.json","size":1}]`))
+	}))
+	t.Cleanup(srv.Close)
+	old := HFBase
+	HFBase = srv.URL
+	t.Cleanup(func() { HFBase = old })
+	tree, err := Tree(context.Background(), http.DefaultClient, "org/model", C, "")
+	if err != nil || len(tree) != 2 {
+		t.Fatalf("%+v %v", tree, err)
+	}
+	if nextLink(`<https://evil.example/x>; rel="next"`, srv.URL) != "" {
+		t.Error("followed a next page on another host")
+	}
+}
+
+func TestPullReplacesCorruptBlob(t *testing.T) {
+	fakeHF(t, map[string][]byte{"model.gguf": []byte("weights")}, nil)
+	root := t.TempDir()
+	s := Store{Dir: filepath.Join(root, "hub"), Index: filepath.Join(root, "state", "pulled.json")}
+	blob := filepath.Join(s.Dir, "models--org--model", "blobs", sum([]byte("weights")))
+	_ = os.MkdirAll(filepath.Dir(blob), 0o755)
+	_ = os.WriteFile(blob, []byte("WEIGHTS"), 0o644) // right size, wrong bytes
+	p, err := s.PlanPull(context.Background(), http.DefaultClient, WeightSet{Repo: "org/model", Revision: C}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pull(context.Background(), http.DefaultClient, p, "", "r", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(blob); string(b) != "weights" {
+		t.Errorf("blob %q", b)
+	}
+}

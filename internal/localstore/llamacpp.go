@@ -261,6 +261,8 @@ func (l LlamaRouter) Pull(ctx context.Context, id string, progress Progress) err
 			}
 		case "download_finished":
 			return l.settled(ctx, id, "downloaded")
+		case "download_failed":
+			return fmt.Errorf("download %s failed; the router's log says why", id)
 		case "model_status", "status_change":
 			if ev.Data.Status == "failed" {
 				return fmt.Errorf("download %s failed; the router's log says why", id)
@@ -287,8 +289,8 @@ func (l LlamaRouter) settled(ctx context.Context, id, want string) error {
 		if err != nil {
 			return err
 		}
-		if ok && m.Status == "failed" {
-			return fmt.Errorf("%s shows as failed on the router; its log says why", id)
+		if ok && (m.Status == "failed" || m.Status == "incomplete") {
+			return fmt.Errorf("%s shows as %s on the router; its log says why", id, m.Status)
 		}
 		if ok && (m.Status == want || (want == "downloaded" && Downloaded(m.Status))) {
 			return nil

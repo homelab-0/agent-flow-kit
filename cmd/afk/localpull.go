@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -342,7 +343,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		case "pull":
 			return pullRecipe(ctx, e, cat, t.Recipe, f, stdout, stderr, fail, ask)
 		case "rm":
-			return removeRecipe(e, cat, t.Recipe, f, stdout, stderr, fail, ask)
+			return removeRecipe(e, t.Recipe, f, stdout, stderr, fail, ask)
 		}
 		return fail(usageError{fmt.Errorf("%s is a recipe: AFK loads its weights with the recipe's own engine, which a later AFK runs", t.Recipe)})
 	}
@@ -766,6 +767,12 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 		total += p.Total
 	}
 	free, freeOK := hw.FreeSpace(s.Dir)
+	// Where links can't be made, each file is also copied into its
+	// snapshot: room for it twice.
+	room := need
+	if need > 0 && !localstore.CanLink(s.Dir) {
+		room = 2 * need
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "afk local pull %s: the recipe's weights, into the Hugging Face cache %s\n", key, s.Dir)
 	for _, p := range plans {
@@ -789,8 +796,8 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 	if !f.json {
 		fmt.Fprint(stdout, b.String())
 	}
-	if freeOK && need > 0 && need+2<<30 > free {
-		return fail(fmt.Errorf("not enough room: %s to download, %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(free), s.Dir))
+	if freeOK && need > 0 && room+2<<30 > free {
+		return fail(fmt.Errorf("not enough room: %s to download (%s on disk), %s free in %s (AFK keeps 2 GiB spare)", gib(need), gib(room), gib(free), s.Dir))
 	}
 	if f.dry {
 		if f.json {
@@ -821,18 +828,29 @@ func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog
 	return 0
 }
 
-func removeRecipe(e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout, stderr io.Writer, fail func(error) int, ask func(q, what string) (bool, error)) int {
-	ws, err := recipeWeights(cat, key)
+// removeRecipe removes what AFK's record says it pulled for key, which
+// may be an older revision than the catalog names now.
+func removeRecipe(e localengine.Env, key string, f pflags, stdout, stderr io.Writer, fail func(error) int, ask func(q, what string) (bool, error)) int {
+	s := modelStore(e)
+	es, err := s.List()
 	if err != nil {
 		return fail(err)
 	}
-	s := modelStore(e)
+	var mine []localstore.Entry
+	for _, x := range es {
+		if slices.Contains(x.For, key) {
+			mine = append(mine, x)
+		}
+	}
+	if len(mine) == 0 {
+		return fail(fmt.Errorf("AFK pulled no weights for %s here, so it deletes nothing", key))
+	}
 	if f.dry {
 		if f.json {
-			return printHJSON(stdout, stderr, map[string]any{"verb": "rm", "dry_run": true, "recipe": key, "cache": s.Dir, "weights": ws})
+			return printHJSON(stdout, stderr, map[string]any{"verb": "rm", "dry_run": true, "recipe": key, "cache": s.Dir, "weights": mine})
 		}
-		for _, w := range ws {
-			fmt.Fprintf(stdout, "afk local rm would delete the files AFK pulled for %s@%s from %s, unless another recipe uses them\n", w.Repo, shortRev(w.Revision), s.Dir)
+		for _, x := range mine {
+			fmt.Fprintf(stdout, "afk local rm would delete the files AFK pulled for %s@%s from %s, unless another recipe uses them\n", x.Repo, shortRev(x.Revision), s.Dir)
 		}
 		return 0
 	}
@@ -843,17 +861,17 @@ func removeRecipe(e localengine.Env, cat *localmodels.Catalog, key string, f pfl
 		return 1
 	}
 	var said []string
-	for _, w := range ws {
-		_, kept, gone, err := s.Remove(w.Repo, w.Revision, key)
+	for _, x := range mine {
+		_, kept, gone, err := s.Remove(x.Repo, x.Revision, key)
 		switch {
 		case err != nil:
 			return fail(err)
 		case !gone:
-			said = append(said, fmt.Sprintf("AFK didn't pull %s@%s, so it stays", w.Repo, shortRev(w.Revision)))
+			said = append(said, fmt.Sprintf("%s@%s was already gone", x.Repo, shortRev(x.Revision)))
 		case kept:
-			said = append(said, fmt.Sprintf("%s@%s stays: another recipe AFK pulled uses it", w.Repo, shortRev(w.Revision)))
+			said = append(said, fmt.Sprintf("%s@%s stays: another recipe AFK pulled uses it", x.Repo, shortRev(x.Revision)))
 		default:
-			said = append(said, fmt.Sprintf("deleted %s@%s", w.Repo, shortRev(w.Revision)))
+			said = append(said, fmt.Sprintf("deleted %s@%s", x.Repo, shortRev(x.Revision)))
 		}
 	}
 	if f.json {

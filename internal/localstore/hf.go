@@ -139,17 +139,29 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		return nil, fmt.Errorf("%q isn't a revision", rev)
 	}
 	u := HFBase + "/api/models/" + repo + "/tree/" + url.PathEscape(rev) + "?recursive=true"
-	resp, err := hfGet(ctx, c, u, token, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, hfStatusErr(resp, repo+"@"+rev)
-	}
 	var es []hfEntry
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&es); err != nil {
-		return nil, fmt.Errorf("%s@%s: unreadable file list: %v", repo, rev, err)
+	// The list comes in pages, each naming the next in its Link header.
+	for page := 0; u != ""; page++ {
+		if page >= 200 {
+			return nil, fmt.Errorf("%s@%s: the file list runs past 200 pages", repo, rev)
+		}
+		resp, err := hfGet(ctx, c, u, token, nil)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			err := hfStatusErr(resp, repo+"@"+rev)
+			resp.Body.Close()
+			return nil, err
+		}
+		var part []hfEntry
+		err = json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(&part)
+		resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%s@%s: unreadable file list: %v", repo, rev, err)
+		}
+		es = append(es, part...)
+		u = nextLink(resp.Header.Get("Link"), HFBase)
 	}
 	var out []HFFile
 	for _, e := range es {
@@ -172,6 +184,31 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// nextLink is the rel="next" URL of a Link header, kept only when it is
+// on base, so a page can't send AFK (and its token) elsewhere.
+func nextLink(h, base string) string {
+	for _, part := range strings.Split(h, ",") {
+		segs := strings.Split(part, ";")
+		if len(segs) < 2 {
+			continue
+		}
+		next := false
+		for _, p := range segs[1:] {
+			if strings.ReplaceAll(strings.TrimSpace(p), " ", "") == `rel="next"` {
+				next = true
+			}
+		}
+		if !next {
+			continue
+		}
+		u := strings.Trim(strings.TrimSpace(segs[0]), "<>")
+		if strings.HasPrefix(u, base+"/") {
+			return u
+		}
+	}
+	return ""
 }
 
 // ResolveRevision turns a branch or tag into the commit it points to

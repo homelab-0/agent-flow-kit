@@ -180,13 +180,17 @@ func probeContainers(e Env) Containers {
 // would hold it: a path that doesn't exist yet is read at its nearest
 // existing parent. ok is false where it can't be read.
 func FreeSpace(path string) (free int64, ok bool) {
-	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
-		if _, err := os.Stat(p); err == nil {
-			f, _, _, err := statfsWithin(statfs, p, 3*time.Second)
-			return f, err == nil
+	// The walk up stats each folder, which can hang on a stale network
+	// mount just as statfs can, so both run within the one wait.
+	f, _, _, err := statfsWithin(func(string) (int64, int64, uint64, error) {
+		for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+			if _, err := os.Stat(p); err == nil {
+				return statfs(p)
+			}
+			if filepath.Dir(p) == p {
+				return 0, 0, 0, os.ErrNotExist
+			}
 		}
-		if filepath.Dir(p) == p {
-			return 0, false
-		}
-	}
+	}, path, 3*time.Second)
+	return f, err == nil
 }
