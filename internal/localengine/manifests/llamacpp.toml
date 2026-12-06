@@ -1,0 +1,47 @@
+# llama.cpp: https://github.com/ggml-org/llama.cpp, https://llama.app
+name = "llama.cpp"
+display = "llama.cpp"
+engine = "llamacpp"
+# llama serve's default port since llama.cpp's 1.x builds.
+port = 9931
+docs = "https://github.com/ggml-org/llama.cpp"
+# The user service AFK writes when you turn it on (systemd --user, or a
+# launchd agent on macOS). llama.cpp makes none of its own.
+user_service = true
+
+# llama.app's installer puts one program, llama, in ~/.local/bin: its
+# server is "llama serve". Homebrew, winget and the release archives
+# still ship llama-server.
+[[bin]]
+name = "llama"
+version = ["version"]
+serve = ["serve", "--host", "127.0.0.1", "--port", "{port}"]
+
+[[bin]]
+name = "llama-server"
+version = ["--version"]
+serve = ["--host", "127.0.0.1", "--port", "{port}"]
+
+# How llama.cpp says to install it, in its order. The script needs no
+# root: it picks the build for this machine's GPU itself (CUDA, then
+# ROCm, then Vulkan, then CPU) and installs to ~/.local/bin/llama.
+[[install]]
+method = "script"
+os = ["linux", "darwin", "freebsd"]
+# On a Mac it installs only the Metal build for Apple silicon.
+not_on = ["darwin/amd64"]
+url = "https://llama.app/install.sh"
+shell = "sh"
+checked = "forge 2026-12-06"
+
+[[install]]
+method = "brew"
+os = ["darwin", "linux"]
+package = "llama.cpp"
+checked = "docs 2026-12-06"
+
+[[install]]
+method = "winget"
+os = ["windows"]
+package = "llama.cpp"
+checked = "docs 2026-12-06"

@@ -19,6 +19,7 @@ Each time it routes, AFK asks these addresses on this machine what they serve:
 | 12434 | Docker Model Runner |
 | 13305 | Lemonade |
 | 23333 | LMDeploy |
+| 9931 | llama.cpp's `llama serve` (the default port of its 1.x builds) |
 
 It works out which engine answers (from Ollama's own API, the `owned_by` of the models an OpenAI-compatible server lists, or the endpoints only one engine has) and keeps the models that can run Claude Code:
 
@@ -104,7 +105,42 @@ Every name and note in the catalog is shown with control characters removed: its
 
 The catalog is downloaded the first time `afk local models` runs, from the registry's GitHub repository or, if that fails, `local.sybilsolutions.ai`, and kept in AFK's cache folder. AFK checks the sha256 the catalog carries before keeping it; one that fails never replaces the one kept. `afk local catalog` says which catalog is kept and `afk local catalog update` downloads it again; `u` on the Models view and **Update catalog** in the web UI do the same. The control panel and the web UI never download it on their own.
 
-Installing engines and models from these recipes comes next.
+Downloading models from these recipes comes next; installing the engines they run on is below.
+
+## Engines
+
+`afk local engines` shows the inference engines AFK can install and run, Ollama and llama.cpp so far: whether each is installed, its version and how it was installed (its vendor's script, Homebrew, winget, a system package, mise), the build for this machine's GPU, the service that runs it, whether its server is running, whether it has the Messages API, its models and where it keeps them. The Local tab's Engines view and the web UI's **Setup → Engines** show the same.
+
+```text
+afk local engines [--json]
+afk local engine add <engine> [--method script|brew|winget] [-y] [--dry-run]
+afk local engine update <engine> [-y] [--dry-run]
+afk local engine remove <engine> [-y] [--dry-run]
+afk local engine start <engine>
+afk local engine stop <engine>
+afk local engine service <engine> on|off [-y] [--dry-run]
+```
+
+**Installing.** `add` installs an engine the way its vendor says to, the first of the vendor's ways this machine can run, or the one `--method` names:
+
+| Engine | Ways, in the vendor's order |
+|---|---|
+| Ollama | its Linux install script (`https://ollama.com/install.sh`, needs root), Homebrew on macOS, winget on Windows |
+| llama.cpp | its install script (`https://llama.app/install.sh`, no root: one program, `llama`, in `~/.local/bin`), Homebrew, winget |
+
+The rules are the ones for [installing a CLI](../reference/cli.md#afk-harness): AFK shows what it will run and asks once. A vendor's script is downloaded and kept, shown with its address and sha256, checked again before it runs, and run only after a yes; `-y` runs one only with `--method script`. A way that needs root (Ollama's Linux script) runs in your terminal, where sudo asks for your password itself; AFK never sees it, and won't run it with `--json` or without a terminal. AFK never installs GPU drivers or CUDA.
+
+**The build.** llama.cpp's installer probes the GPU itself (CUDA, then ROCm, then Vulkan, then CPU). AFK says before the install which build this machine should get and why, from [what it read](#this-machines-hardware): CUDA for an NVIDIA GPU that counts, ROCm for an AMD one, Vulkan for another GPU, CPU when none counts. For anything but CUDA it tells the installer to skip the builds before it (`SKIP_CUDA=1` and so on). After an install, `afk local engines` says which build the installer left, when its files show it.
+
+**Engines AFK didn't install** are left where they are. AFK keeps a note of each engine it installs in its state folder, with the program's size and time, so one reinstalled by hand since isn't taken for AFK's. `update` and `remove` act only on an engine AFK installed: `update` runs the vendor's script again, or `brew upgrade` or `winget upgrade`, and `remove` deletes it. For any other engine (a system package from pacman, apt or rpm, mise, Homebrew or a script you ran yourself) `update` says the command to run and runs nothing, and `remove` says how to remove it.
+
+**Running.** `start` starts the engine's server in the background, on `127.0.0.1` only (llama.cpp's `llama serve` on port 9931, in router mode, which loads models when asked; `llama-server` for a Homebrew or winget install; `ollama serve` with `OLLAMA_HOST=127.0.0.1:11434`), with its log in AFK's state folder. `stop` stops a server AFK started, and nothing else. A system service is the system's: for Ollama's `ollama.service` AFK says `sudo systemctl start ollama.service` and never runs it. `service llama.cpp on` writes a user service (`~/.config/systemd/user/afk-llama-cpp.service` with systemd, or a launchd agent on macOS) that starts the server when you log in and restarts it if it fails; `off` stops it and removes the file. Ollama brings its own service, so AFK writes none for it.
+
+A server AFK starts, from the CLI, the control panel or the web UI, keeps running after the command, the panel or `afk host` exits, so a model stays loaded for the next prompt. `afk local engine stop <engine>` stops it.
+
+Neither server asks for a key. `llama serve` also answers any web page's request (it allows every origin), so a page open in your browser can reach `127.0.0.1:9931` while it runs (Ollama only lets pages on this machine in by default). Stop the server when you don't use it if that matters to you.
+
+The router finds a running engine on its usual port as before, so a model the engine serves can take routes. `local.installs = off` (or `AFK_LOCAL_INSTALLS=off`) turns installing, updating and removing engines off on a locked-down machine; starting and stopping still work. `--json` prints `afk-local-engines/1` ([JSON](../reference/json.md#local-engines-afk-local-engines1)).
 
 ## How they are scored
 

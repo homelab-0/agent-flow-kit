@@ -328,16 +328,17 @@ type ConfigEdit struct {
 }
 
 type panelData struct {
-	harn   *HarnessesView
-	bench  *BenchView
-	status *StatusView
-	config *ConfigView
-	skills *SkillsView
-	mcp    *MCPView
-	api    *APIView
-	local  *hw.Machine
-	models *LocalModels
-	err    map[Tab]string
+	harn    *HarnessesView
+	bench   *BenchView
+	status  *StatusView
+	config  *ConfigView
+	skills  *SkillsView
+	mcp     *MCPView
+	api     *APIView
+	local   *hw.Machine
+	models  *LocalModels
+	engines []LocalEngineRow
+	err     map[Tab]string
 }
 
 type panelMsg struct {
@@ -543,6 +544,10 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		case *LocalView:
 			p.data.local = v.Machine
 			p.data.models = &v.Models
+			p.data.engines = v.Engines
+			if p.data.engines == nil {
+				p.data.engines = []LocalEngineRow{}
+			}
 			p.clampTab(TabLocal)
 		case *APIView:
 			p.raw.api, p.data.api = v, v
@@ -1135,6 +1140,9 @@ func (p *Panel) rowsOf(t Tab) int {
 			return len(p.data.api.Keys)
 		}
 	case TabLocal:
+		if p.viewOf(TabLocal) == localEnginesView {
+			return len(p.data.engines)
+		}
 		if p.viewOf(TabLocal) == localModelsView {
 			if p.data.models != nil {
 				return len(p.data.models.rows())
@@ -1191,9 +1199,12 @@ func (p *Panel) Lines() []line {
 		case TabAPI:
 			body, hint = p.apiLines(w)
 		case TabLocal:
-			if p.viewOf(TabLocal) == localModelsView {
+			switch p.viewOf(TabLocal) {
+			case localModelsView:
 				body, hint = p.modelsLines(w)
-			} else {
+			case localEnginesView:
+				body, hint = p.enginesLines(w)
+			default:
 				body, hint = p.localLines(w)
 			}
 		}

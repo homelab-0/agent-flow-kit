@@ -22,6 +22,14 @@ const localUsage = `afk local: this machine, for running models on it
                             against this machine
   afk local catalog [update] [--json]
                             the model catalog kept here, or download it again
+  afk local engines [--json]
+                            Ollama and llama.cpp here: installed, running,
+                            the build for this GPU, their models
+  afk local engine add|update|remove|start|stop <engine>
+  afk local engine service <engine> on|off
+                            install an engine the vendor's way, start its
+                            server, or run it as your user service
+                            (afk local engine --help says more)
 
 Every figure is read from the machine (nvidia-smi, sysfs, /proc, sysctl,
 statfs) and says where; one nothing could read shows as unknown. A GPU
@@ -44,7 +52,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -60,6 +68,10 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localModelsCmd(argv[1:], stdout, stderr)
 	case "catalog":
 		return localCatalogCmd(argv[1:], stdout, stderr)
+	case "engines":
+		return localEnginesCmd(argv[1:], stdout, stderr)
+	case "engine":
+		return localEngineCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
 		asJSON := false
 		for _, a := range argv[1:] {

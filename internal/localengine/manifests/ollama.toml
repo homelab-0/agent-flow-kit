@@ -1,0 +1,41 @@
+# Ollama: https://ollama.com, https://docs.ollama.com/linux
+name = "ollama"
+display = "Ollama"
+# engine is what AFK's router calls it.
+engine = "ollama"
+port = 11434
+docs = "https://docs.ollama.com"
+# The systemd unit Ollama's own installer (and the distro packages)
+# make. AFK never starts, stops or rewrites it: it is the system's.
+service = "ollama.service"
+
+[[bin]]
+name = "ollama"
+version = ["--version"]
+serve = ["serve"]
+# Ollama reads its address from OLLAMA_HOST, not from a flag.
+serve_env = ["OLLAMA_HOST=127.0.0.1:{port}"]
+
+# How Ollama says to install it, in its order (docs.ollama.com). The
+# Linux script needs root: it installs to /usr/local, adds an ollama user
+# and writes a system service, so it runs in your terminal and sudo asks
+# you itself.
+[[install]]
+method = "script"
+os = ["linux"]
+url = "https://ollama.com/install.sh"
+shell = "sh"
+root = true
+checked = "forge 2026-12-06"
+
+[[install]]
+method = "brew"
+os = ["darwin"]
+package = "ollama"
+checked = "docs 2026-12-06"
+
+[[install]]
+method = "winget"
+os = ["windows"]
+package = "Ollama.Ollama"
+checked = "docs 2026-12-06"

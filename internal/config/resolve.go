@@ -260,8 +260,11 @@ type Settings struct {
 	Gateways map[string]Gateway
 	// LocalURLs are where to look for inference engines on this machine
 	// (none when local.engines is off); LocalGPU is local.gpu.
-	LocalURLs          []string
-	LocalGPU           string
+	LocalURLs []string
+	LocalGPU  string
+	// LocalInstalls is false when local.installs (or AFK_LOCAL_INSTALLS)
+	// is off: AFK installs, updates and removes no engine.
+	LocalInstalls      bool
 	AllowMetered       bool
 	PreferFree         bool
 	AllowFreeReviewers bool
@@ -498,6 +501,7 @@ func Resolve(e Env) (Settings, error) {
 		s.LocalURLs = append(DefaultLocalURLs(), c.Local.URLs...)
 	}
 	s.LocalGPU = c.Local.GPU
+	s.LocalInstalls = c.Local.Installs != "off" && e.getenv("AFK_LOCAL_INSTALLS") != "off"
 	s.AllowMetered = pick("AFK_ROUTER_ALLOW_METERED_API", nil, nil, c.Route.AllowMetered)
 	s.PreferFree = pick("AFK_ROUTER_PREFER_FREE", repo.PreferFree, lr.PreferFree, c.Route.PreferFree)
 	s.AllowFreeReviewers = pick("AFK_ROUTER_ALLOW_FREE_REVIEWERS", nil, nil, c.Route.AllowFreeReviewers)
@@ -748,8 +752,9 @@ func hostOf(raw string) string {
 
 // DefaultLocalPorts are where an inference engine usually listens:
 // Ollama, LM Studio, llama.cpp (and Strata), vLLM, SGLang, TabbyAPI,
-// KoboldCpp, Xinference, Docker Model Runner, Lemonade and LMDeploy.
-var DefaultLocalPorts = []string{"11434", "1234", "8080", "8000", "30000", "5000", "5001", "9997", "12434", "13305", "23333"}
+// KoboldCpp, Xinference, Docker Model Runner, Lemonade, LMDeploy, and
+// llama.cpp's own llama serve (9931 since its 1.x builds).
+var DefaultLocalPorts = []string{"11434", "1234", "8080", "8000", "30000", "5000", "5001", "9997", "12434", "13305", "23333", "9931"}
 
 // DefaultLocalURLs are the addresses AFK looks at for local engines.
 func DefaultLocalURLs() []string {

@@ -18,14 +18,16 @@ import (
 const (
 	localMachineView = iota
 	localModelsView
+	localEnginesView
 )
 
-var localViews = []string{"This machine", "Models"}
+var localViews = []string{"This machine", "Models", "Engines"}
 
 // LocalView is the Local tab: the machine as read, and the models.
 type LocalView struct {
 	Machine *hw.Machine
 	Models  LocalModels
+	Engines []LocalEngineRow
 }
 
 // LocalModels is the catalog checked against the machine.
@@ -64,8 +66,13 @@ func (m *LocalModels) rows() []modelRow {
 }
 
 func (p *Panel) localKey(k string) tea.Cmd {
-	if k == "u" && p.viewOf(TabLocal) == localModelsView {
-		return p.catalogUpdate()
+	switch p.viewOf(TabLocal) {
+	case localModelsView:
+		if k == "u" {
+			return p.catalogUpdate()
+		}
+	case localEnginesView:
+		return p.enginesKey(k)
 	}
 	return nil
 }

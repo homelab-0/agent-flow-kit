@@ -380,6 +380,9 @@ type Local struct {
 	// GPU names this machine's GPU for the route card, in place of what
 	// nvidia-smi reports.
 	GPU string `toml:"gpu,omitempty"`
+	// Installs "off" turns every engine (and model) install, update and
+	// removal off, for a locked-down machine; "on" (default) allows them.
+	Installs string `toml:"installs,omitempty"`
 }
 
 // Bench is the benchmark catalog's sources.
@@ -666,6 +669,7 @@ var (
 	// GatewayModelCosts are what one gateway model can cost.
 	GatewayModelCosts = []string{"free", "metered", "subscription", "unknown"}
 	LocalModes        = []string{"auto", "off"}
+	LocalInstallModes = []string{"on", "off"}
 	Engines           = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
 	Formats           = []string{"openai-chat", "openai-responses", "anthropic-messages"}
 	BenchSrcs         = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
@@ -820,6 +824,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 		oneOf("permissions.task."+t, c.Permissions.Task[t], Modes)
 	}
 	oneOf("local.engines", c.Local.Engines, LocalModes)
+	oneOf("local.installs", c.Local.Installs, LocalInstallModes)
 	for _, u := range c.Local.URLs {
 		if !loopback(u) {
 			// Not quoted: it may carry user info.

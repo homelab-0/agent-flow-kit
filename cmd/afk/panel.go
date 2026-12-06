@@ -1069,6 +1069,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	}
 	add("local.engines", local)
 	v.Edit["local.engines"] = tui.ConfigEdit{Choices: []string{"auto", "off"}}
+	add("local.installs", map[bool]string{true: "on", false: "off"}[st.LocalInstalls])
+	v.Edit["local.installs"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	if st.LocalGPU != "" {
 		add("local.gpu", st.LocalGPU)
 	}
@@ -1853,6 +1855,9 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	}
 	if key == "local.engines" && value != "off" && s.getenv("AFK_LOCAL_ENGINES") == "off" {
 		msg += ", but AFK_LOCAL_ENGINES=off still turns them off here"
+	}
+	if key == "local.installs" && value != "off" && s.getenv("AFK_LOCAL_INSTALLS") == "off" {
+		msg += ", but AFK_LOCAL_INSTALLS=off still turns them off here"
 	}
 	return msg, nil
 }
@@ -2886,6 +2891,8 @@ func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 		r := localmodels.CheckMachine(cat, meta, m, localmodels.Options{})
 		v.Models.Report = &r
 	}
+	_, e := engineOps()
+	v.Engines = engineRows(probeEngines(ctx, e, &m))
 	return v, nil
 }
 

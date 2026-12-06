@@ -476,3 +476,28 @@ export interface LocalModelsView {
   no_catalog?: boolean;
   error?: string;
 }
+
+// GET /v1/afk/local/engines (afk-local-engines-view/1): each engine in words.
+export interface LocalEngine {
+  name: string;
+  display: string;
+  installed: boolean;
+  running: boolean;
+  installed_text: string;
+  program?: string;
+  build?: string;
+  service?: string;
+  server: string;
+  api?: string;
+  models?: string;
+  embedding?: string;
+  store?: string;
+  next?: string;
+  update_hint?: string;
+  remove_hint?: string;
+  notes?: string[];
+  can_stop: boolean;
+  system_service: boolean;
+  user_service: boolean;
+  user_service_on: boolean;
+}

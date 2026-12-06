@@ -39,6 +39,9 @@ afk gateway models [--json]        what the gateway's models are, cost, and if r
 afk local hw [--json]              this machine's GPUs, CPU, memory and disk, for local models
 afk local models [--all] [--json] [model]   which models can run here, each recipe checked
 afk local catalog [update] [--json]  the model catalog kept here, or download it again
+afk local engines [--json]           Ollama and llama.cpp here: installed, running, their build and models
+afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server
+afk local engine service <engine> on|off   run an engine as your user service
 afk state [move]                   where AFK keeps its state, and moving it into AFK_STATE_DIR
 afk instructions [sync|link|adopt] one set of project instructions for every CLI
 afk pools [--json]                 each pool's state, what's left, and its pacing
@@ -271,6 +274,11 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 afk local hw [--json]                   this machine's hardware, for running models on it
 afk local models [--all] [--json] [MODEL|RECIPE]   which models can run here
 afk local catalog [update] [--json]     the model catalog kept here, or download it again
+afk local engines [--json]              the engines here: installed, running, build, models
+afk local engine add <engine> [--method script|brew|winget] [-y] [--dry-run] [--json]
+afk local engine update|remove <engine> [-y] [--dry-run] [--json]
+afk local engine start|stop <engine> [--json]
+afk local engine service <engine> on|off [-y] [--dry-run] [--json]
 ```
 
 `afk local hw` reads the GPUs (from `nvidia-smi`, the kernel's GPU list under `/sys/class/drm` with `lspci` for names, or `sysctl` on a Mac), the CPU (`/proc/cpuinfo` and the kernel's lists of online and present CPUs), memory (`/proc/meminfo`, or `sysctl` and Windows' own call), a container's CPU and memory limits (cgroup v2), the free space on each filesystem that holds your home folder or a folder an engine keeps models in, and whether Docker or Podman and the NVIDIA container toolkit (or a CDI spec) are installed. Each figure names where it was read; one nothing gave is unknown, never guessed. `--json` prints the record as `afk-machine/1` ([JSON](json.md#this-machine-afk-machine1)). Exit status: 0; 2 for an unknown command or option.
@@ -279,7 +287,9 @@ afk local catalog [update] [--json]     the model catalog kept here, or download
 
 `afk local catalog` prints which catalog is kept (when it was downloaded, its sha256, how many cards, models and recipes) and where; `--json` prints `afk-local-catalog/1` with `path`, `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `cards`, `models` and `recipes`. `afk local catalog update` downloads it again, from the registry's GitHub repository or else `local.sybilsolutions.ai`, and keeps it only when its sha256 checks out. Exit status: 0; 1 when there is no catalog yet, or the download failed (the kept one stays).
 
-`afk local` alone, or followed by `hw`, `models`, `catalog` or an option, is the command; a prompt that starts with "local" and something else stays a prompt.
+`afk local engines` and `afk local engine` install, update, remove, start and stop Ollama and llama.cpp; see [engines](../guides/local-models.md#engines). `<engine>` is `ollama` or `llama.cpp` (`llamacpp` works too). add, update, remove and service show what they will run and ask once; `-y` skips the question, and runs a downloaded script only with `--method script`. A way that needs root runs only in a terminal, without `--json`. `start` and `stop` take only `--json`. When AFK's config can't be read, installs stay off until it can, since it may be the file that turns them off. `--json` on `afk local engines` prints `afk-local-engines/1`; on the others it prints `plan` (`verb`, `engine`, `command`, `method`, `script`, `build`, `needs_root`, `delete`, `service`, `notes`, `nothing_to_run`), `dry_run`, `done`, and after a change `engine`, the engine as read afterwards. Exit status: 0; 1 when it failed, was refused (an engine AFK didn't install, a system service, installs off) or the answer was no; 2 for a usage error, a downloaded script with `-y` alone, root without a terminal, or nobody to ask.
+
+`afk local` alone, or followed by `hw`, `models`, `catalog`, `engines`, `engine` or an option, is the command; a prompt that starts with "local" and something else stays a prompt.
 
 ## `afk state`
 

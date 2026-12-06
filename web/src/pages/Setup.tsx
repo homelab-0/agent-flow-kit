@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalModelsView, Machine, MachineGPU, ModelFit } from "../api";
+import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalEngine, LocalModelsView, Machine, MachineGPU, ModelFit } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -9,16 +9,18 @@ export function Setup({ view }: { view: string }) {
   if (view === "settings") return <Settings />;
   if (view === "machine") return <ThisMachine />;
   if (view === "models") return <LocalModels />;
+  if (view === "engines") return <LocalEngines />;
   return <Tools />;
 }
 
-function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" | "models" }) {
+function SetupTabs({ on }: { on: "tools" | "keys" | "settings" | "machine" | "models" | "engines" }) {
   const tabs: [string, string, string][] = [
     ["tools", "/setup", "CLIs and tools"],
     ["keys", "/setup/keys", "Keys and serve"],
     ["settings", "/setup/settings", "Settings"],
     ["machine", "/setup/machine", "This machine"],
     ["models", "/setup/models", "Local models"],
+    ["engines", "/setup/engines", "Engines"],
   ];
   // On a narrow screen the strip scrolls; keep the open section in view.
   const nav = useRef<HTMLElement>(null);
@@ -885,6 +887,87 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
           </td>
         </tr>
       )}
+    </>
+  );
+}
+
+// ---- Engines: Ollama and llama.cpp on this machine (afk local engines).
+
+function LocalEngines() {
+  const { canManage, canStart: canRun, say } = useShared();
+  const m = useLoad<{ view: { engines: LocalEngine[] } }>("/v1/afk/local/engines");
+  const [busy, setBusy] = useState("");
+  const engines = m.data?.view.engines ?? [];
+  const running = engines.filter((e) => e.running).length;
+  const act = async (e: LocalEngine, verb: "start" | "stop") => {
+    setBusy(e.name);
+    try {
+      const res = await post<{ said: string }>(`/v1/afk/local/engines/${encodeURIComponent(e.name)}/${verb}`);
+      say(res.said);
+    } catch (err) {
+      say(String((err as Error).message ?? err), true);
+    } finally {
+      setBusy("");
+      m.reload();
+    }
+  };
+  return (
+    <>
+      <Bar right={<button className="btn sm" type="button" style={{ marginLeft: "auto" }} disabled={m.loading} onClick={() => m.reload()}>{m.loading ? "Checking…" : "Check again"}</button>}>
+        <span style={{ fontWeight: 600, fontSize: 15 }}>Setup</span>
+        <SetupTabs on="engines" />
+      </Bar>
+      <main className="main">
+        <div>
+          <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-.015em" }}>
+            {m.data ? `${running} of ${engines.length} engines running.` : "Engines"}
+          </h1>
+          <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
+            The inference engines local models run on. Installing, updating or removing one can need root or a vendor's script read first, so it runs in a terminal: the command for each is below. Starting a server AFK runs on 127.0.0.1 can be done here when web.control lets the web UI start runs, and stopping one at the manage level; a system service stays the system's.
+          </p>
+        </div>
+        {m.error && <div className="err">{m.error}</div>}
+        {!m.data && m.loading && <div className="faint">Checking…</div>}
+        {engines.map((e) => {
+          const cmds: [string, string][] = [];
+          if (!e.installed) cmds.push(["Install", `afk local engine add ${e.name}`]);
+          else {
+            if (!e.update_hint) cmds.push(["Update", `afk local engine update ${e.name}`]);
+            if (!e.remove_hint) cmds.push(["Remove", `afk local engine remove ${e.name}`]);
+          }
+          if (e.user_service && (e.installed || e.user_service_on)) cmds.push(["User service", `afk local engine service ${e.name} ${e.user_service_on ? "off" : "on"}`]);
+          const canStart = canRun && e.installed && !e.running && !e.system_service;
+          const canStop = canManage && e.running && e.can_stop;
+          return (
+            <section key={e.name} className="box" style={{ padding: "12px 16px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <b style={{ fontWeight: 600 }}>{e.display}</b>
+                <span className={e.running ? "good" : e.installed ? "warn" : "faint"}>{e.running ? "running" : e.installed ? "stopped" : "not installed"}</span>
+                <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                  {canStart && <button className="btn sm" type="button" disabled={busy !== ""} onClick={() => act(e, "start")}>{busy === e.name ? "Starting…" : "Start"}</button>}
+                  {canStop && <button className="btn sm" type="button" disabled={busy !== ""} onClick={() => act(e, "stop")}>{busy === e.name ? "Stopping…" : "Stop"}</button>}
+                </span>
+              </div>
+              <dl className="kv" style={{ margin: "8px 0 0" }}>
+                <dt>Installed</dt><dd className="wrap">{e.installed_text}</dd>
+                {e.program && (<><dt>Program</dt><dd className="mono wrap">{e.program}</dd></>)}
+                {e.build && (<><dt>Build</dt><dd className="wrap">{e.build}</dd></>)}
+                {e.service && (<><dt>Service</dt><dd className="wrap">{e.service}</dd></>)}
+                <dt>Server</dt><dd className="wrap">{e.server}</dd>
+                {e.api && (<><dt>API</dt><dd>{e.api}</dd></>)}
+                {e.models && (<><dt>Models</dt><dd className="wrap">{e.models}</dd></>)}
+                {e.embedding && (<><dt>Embedding</dt><dd className="wrap">{e.embedding}</dd></>)}
+                {e.store && (<><dt>Models in</dt><dd className="mono wrap">{e.store}</dd></>)}
+                {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
+                {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
+                {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}
+                {e.remove_hint && (<><dt>Remove</dt><dd className="wrap">{e.remove_hint}</dd></>)}
+                {cmds.map(([label, c]) => (<Fragment key={"c" + label}><dt>{label}</dt><dd className="mono wrap">{c}</dd></Fragment>))}
+              </dl>
+            </section>
+          );
+        })}
+      </main>
     </>
   );
 }

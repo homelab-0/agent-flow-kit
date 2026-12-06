@@ -1,0 +1,76 @@
+//go:build unix
+
+package localengine
+
+import (
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+// processIdent is what tells this run of pid from a later process given
+// the same pid: its start time, from /proc on Linux and from ps
+// elsewhere ("" when neither says).
+func processIdent(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	if t := procStartTicks(pid); t != "" {
+		return "ticks:" + t
+	}
+	ctx, cancel := contextTimeout(3 * time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if s := strings.Join(strings.Fields(string(out)), " "); err == nil && s != "" {
+		return "lstart:" + s
+	}
+	return ""
+}
+
+// procStartTicks is when pid started, in clock ticks since boot, from
+// /proc/<pid>/stat ("" where there is no /proc).
+func procStartTicks(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	// The command name, in parentheses, may hold spaces: the fields
+	// after it are counted from its closing parenthesis.
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return ""
+	}
+	f := strings.Fields(s[i+1:])
+	// f[0] is field 3 (state); starttime is field 22.
+	if len(f) < 20 || f[0] == "Z" {
+		return ""
+	}
+	return f[19]
+}
+
+// processAlive reports whether p is still the process AFK started: the
+// pid runs and has the start time recorded then. A process whose start
+// time can't be read now, or that recorded none, isn't taken for AFK's.
+func processAlive(p Proc) bool {
+	if p.PID <= 0 || p.Ident == "" {
+		return false
+	}
+	if err := syscall.Kill(p.PID, 0); err != nil && err != syscall.EPERM {
+		return false
+	}
+	return processIdent(p.PID) == p.Ident
+}
+
+func signalProcess(pid int, kill bool) error {
+	sig := syscall.SIGTERM
+	if kill {
+		sig = syscall.SIGKILL
+	}
+	return syscall.Kill(pid, sig)
+}

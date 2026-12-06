@@ -74,6 +74,7 @@ var cfgKnown = map[string]cfgMeta{
 	"gateway":                          {"Gateways", "In use", "The gateway AFK routes gateway models through: the default one, or the only one."},
 	"gateway (add)":                    {"Gateways", "Add a gateway", "Its address and where its key is, for example: https://gw.example:4000 env:GW_KEY. A name first is optional; without one it comes from the address."},
 	"local.engines":                    {"Local models", "Find local engines", "auto looks for Ollama, vLLM, llama.cpp, LM Studio and others on this PC; off skips them."},
+	"local.installs":                   {"Local models", "Engine installs", "on lets AFK install, update and remove engines (always after showing the command); off turns that off on a locked-down machine."},
 	"local.gpu":                        {"Local models", "GPU", "The GPU local models run on, as shown on the route card."},
 	"discovery.auto":                   {"Agent CLIs", "Auto discovery", "Ask each CLI again for its plan, models and usage when the last answer is five minutes old. Off keeps the last answer until you press D on the Harnesses tab or run afk harness scan."},
 	"harness (off)":                    {"Agent CLIs", "Turned off", "CLIs AFK leaves out of routing. Turn one on again with afk config set harness.<name>.enabled true."},
