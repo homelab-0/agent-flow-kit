@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 
 	"encoding/json"
 	"net/http"
@@ -91,9 +92,14 @@ func (e ProbeEnv) grokAuthFile() string {
 	return filepath.Join(e.Home, ".grok", "auth.json")
 }
 
-// SignalsPath is where pool and model failure signals are kept.
+// SignalsPath is where pool and model failure signals are kept:
+// AFK_ROUTER_SIGNALS_FILE, else pool-signals.json beside AFK's config
+// (statedir.CacheDir), so a test config with AFK_CONFIG keeps its own.
 func (e ProbeEnv) SignalsPath() string {
-	return e.path("AFK_ROUTER_SIGNALS_FILE", ".config/afk/pool-signals.json")
+	if v := e.getenv("AFK_ROUTER_SIGNALS_FILE"); v != "" {
+		return v
+	}
+	return filepath.Join(statedir.CacheDir(e.Home, e.getenv), "pool-signals.json")
 }
 
 // probeHarnesses are the CLIs the pool probe looks for.

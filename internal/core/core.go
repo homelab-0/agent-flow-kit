@@ -23,6 +23,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // Routable are the CLIs AFK routes to and launches, in the order the bash
@@ -632,7 +633,12 @@ func (c *Core) discovered() []router.DiscoveredModel {
 }
 
 func (c *Core) discoveredPath() string {
-	return filepath.Join(c.Home, ".config", "afk", "discovered-models.json")
+	p := filepath.Join(statedir.CacheDir(c.Home, c.getenv), "discovered-models.json")
+	if _, err := os.Stat(p); err != nil {
+		// Older AFK versions wrote it to ~/.config/afk only.
+		return filepath.Join(c.Home, ".config", "afk", "discovered-models.json")
+	}
+	return p
 }
 
 func (c *Core) discoveredStale() bool {

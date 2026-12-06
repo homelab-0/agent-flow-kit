@@ -11,16 +11,17 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // VerifyBinaries returns an Installed function for ProbeEnv: a CLI counts
 // when it is found and answers --version. Answers are remembered in
-// ~/.config/afk/harness-bin-cache.json, keyed by path and modification
+// harness-bin-cache.json beside AFK's config (statedir.CacheDir), keyed by path and modification
 // time, for five minutes (thirty seconds for a failure, so a CLI caught
 // mid-update is soon tried again). Set AFK_ROUTER_BIN_CACHE_SEC=0 to
 // check every time.
 func VerifyBinaries(ctx context.Context, he harness.Env, getenv func(string) string) func(string) bool {
-	cachePath := filepath.Join(he.Home, ".config", "afk", "harness-bin-cache.json")
+	cachePath := filepath.Join(statedir.CacheDir(he.Home, getenv), "harness-bin-cache.json")
 	if p := getenv("AFK_ROUTER_BIN_CACHE_FILE"); p != "" {
 		cachePath = p
 	}
