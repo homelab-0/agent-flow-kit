@@ -113,7 +113,7 @@ Some plans let their CLI keep going once the plan's windows run out: Codex's cre
 
 ## Failure signals
 
-When a CLI fails in a way that says something about its pool, the failure is recorded in `~/.config/afk/pool-signals.json` and the pool is set aside for a while:
+When a CLI fails in a way that says something about its pool, the failure is recorded in `~/.config/afk/pool-signals.json` (beside your config file when `AFK_CONFIG` names one) and the pool is set aside for a while:
 
 | Failure | Set aside for |
 |---|---|

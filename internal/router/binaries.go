@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"encoding/json"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // VerifyBinaries returns an Installed function for ProbeEnv: a CLI counts

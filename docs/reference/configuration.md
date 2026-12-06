@@ -508,7 +508,7 @@ installed_at = 2026-11-26T12:00:00Z
 | `AFK_VAULT_K8S_TOKEN_FILE` | the service account token file for Vault's Kubernetes sign-in (default `/var/run/secrets/kubernetes.io/serviceaccount/token`) |
 | `XDG_CONFIG_HOME` | the base for `afk/config.toml` |
 | `XDG_STATE_HOME` | the base for `afk/`, AFK's state folder |
-| `AFK_CONFIG` | use this config.toml instead. The files AFK keeps in `~/.config/afk` (the synced benchmark catalog, pool failure signals, the CLI version cache and `discovered-models.json`) are kept beside it too, so a test config doesn't set aside your own plans after its failed runs. When that folder can't be written to, they stay in `~/.config/afk` |
+| `AFK_CONFIG` | use this config.toml instead. The files AFK keeps in `~/.config/afk` (the synced benchmark catalog, pool failure signals, the CLI version cache and `discovered-models.json`) are kept beside it too, so a test config doesn't set aside your own plans after its failed runs. When that folder can't be written to, they stay in `~/.config/afk`. If that folder is tracked by git (a dotfiles repository), ignore these files there |
 
 ## Files AFK keeps
 
