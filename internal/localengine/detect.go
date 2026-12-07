@@ -42,6 +42,10 @@ type Env struct {
 	// (nil: the real one).
 	Ident  func(pid int) string
 	Signal func(pid int, kill bool) error
+	// ListenID names the socket listening on a loopback port, so a server
+	// started again on the same port reads differently (nil: the real
+	// one; "" where it can't be read).
+	ListenID func(port int) string
 }
 
 // DefaultEnv reads and runs on the real machine; state is AFK's state
@@ -51,8 +55,13 @@ func DefaultEnv(state string) Env {
 	return Env{
 		GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Look: exec.LookPath,
 		Run: func(ctx context.Context, argv ...string) ([]byte, int, error) {
-			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
+			// 8 seconds at most, unless the caller asked for longer
+			// (LongRun: lms server start can take a while).
+			if ctx.Value(longRunKey{}) == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+				defer cancel()
+			}
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.WaitDelay = time.Second
 			// Combined: llama-server prints its version on stderr.
@@ -73,6 +82,8 @@ func DefaultEnv(state string) Env {
 
 // Info is one engine as found on this machine.
 type Info struct {
+	// DataDir is where the engine keeps its own data (LM Studio's home).
+	DataDir string `json:"-"`
 	Name    string `json:"name"`
 	Display string `json:"display"`
 	Engine  string `json:"engine"`
@@ -101,6 +112,9 @@ type Info struct {
 	Service *Service `json:"service,omitempty"`
 	// Proc is a server AFK started and is still running.
 	Proc *Proc `json:"afk_process,omitempty"`
+	// Started says AFK started the server its daemon runs (LM Studio's
+	// lms server start), so AFK may stop it.
+	Started bool `json:"afk_started,omitempty"`
 
 	URL     string `json:"url"`
 	Port    int    `json:"port"`
@@ -195,6 +209,12 @@ func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
 	in.URL = "http://127.0.0.1:" + strconv.Itoa(in.Port)
 	in.Store, in.StoreFrom = store(e, man, in)
 	probe(ctx, e, man, &in)
+	if hasServerOn(man) {
+		in.Started = startedByAFK(e, man, in)
+	}
+	if man.Name == "lmstudio" {
+		in.DataDir = LMStudioHome(e)
+	}
 	return in
 }
 
@@ -205,6 +225,12 @@ func fallbackPath(e Env, man Manifest, bin string) string {
 	switch {
 	case man.Name == "llama.cpp" && bin == "llama":
 		cands = []string{filepath.Join(e.Home, ".local", "bin", "llama")}
+	case man.Name == "lmstudio":
+		exe := "lms"
+		if e.GOOS == "windows" {
+			exe = "lms.exe"
+		}
+		cands = []string{filepath.Join(LMStudioHome(e), "bin", exe)}
 	case man.Name == "ollama" && e.GOOS == "darwin":
 		cands = []string{"/Applications/Ollama.app/Contents/Resources/ollama"}
 	case man.Name == "ollama" && e.GOOS == "windows":
@@ -221,7 +247,7 @@ func fallbackPath(e Env, man Manifest, bin string) string {
 }
 
 var (
-	semverRE = regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
+	semverRE = regexp.MustCompile(`\bv?(\d+\.\d+\.\d+)\b`)
 	buildRE  = regexp.MustCompile(`(?:build|version:)\s*b?(\d{3,})`)
 )
 
@@ -265,6 +291,15 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 			return "script", "llama.app install script"
 		}
 		return "other", "in ~/.local/bin, from no installer AFK knows"
+	case man.Name == "lmstudio" && under(e, resolvedSlash(path), lmStudioHomeResolved(e)+"/"):
+		// lms keeps where llmster is installed in its home's .internal.
+		if _, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "llmster-install-location.json")); err == nil {
+			return "script", "llmster (LM Studio's install script)"
+		}
+		if st, err := os.Stat(filepath.Join(LMStudioHome(e), "llmster")); err == nil && st.IsDir() {
+			return "script", "llmster (LM Studio's install script)"
+		}
+		return "app", "LM Studio's app"
 	case strings.Contains(slash, "/Cellar/") || strings.HasPrefix(slash, "/opt/homebrew/") || strings.HasPrefix(slash, "/home/linuxbrew/"):
 		return "brew", "Homebrew"
 	case strings.Contains(slash, "/mise/installs/"):
@@ -386,6 +421,12 @@ func port(e Env, man Manifest, in Info) int {
 	if in.Proc != nil && in.Proc.Port > 0 {
 		return in.Proc.Port
 	}
+	if man.Name == "lmstudio" {
+		// The port LM Studio's server was last set to.
+		if p := lmStudioServerPort(e); p > 0 {
+			return p
+		}
+	}
 	host := ""
 	if man.Name == "ollama" {
 		if in.Service != nil {
@@ -409,6 +450,9 @@ func port(e Env, man Manifest, in Info) int {
 }
 
 func store(e Env, man Manifest, in Info) (string, string) {
+	if man.Name == "lmstudio" && in.Installed {
+		return lmStudioModels(e)
+	}
 	if man.Name != "ollama" || !in.Installed {
 		return "", ""
 	}
@@ -437,8 +481,11 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	health := "/health"
-	if man.Name == "ollama" {
+	switch man.Name {
+	case "ollama":
 		health = "/api/version"
+	case "lmstudio":
+		health = "/v1/models"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL+health, nil)
 	if err != nil {
@@ -451,6 +498,12 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	var body map[string]any
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
 	resp.Body.Close()
+	if man.Name == "lmstudio" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		// LM Studio with an API key on: its server is up.
+		in.Running = true
+		in.Notes = append(in.Notes, "the server asks for an API key, so AFK can't list its models")
+		return
+	}
 	if resp.StatusCode != http.StatusOK {
 		// llama serve answers 503 while it loads a model.
 		if resp.StatusCode == http.StatusServiceUnavailable {
@@ -504,4 +557,109 @@ func splitQuoted(s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// LMStudioHome is LM Studio's folder: the one ~/.lmstudio-home-pointer
+// names, as its installer reads it, else ~/.lmstudio.
+func LMStudioHome(e Env) string {
+	if b, err := os.ReadFile(filepath.Join(e.Home, ".lmstudio-home-pointer")); err == nil {
+		if p := strings.TrimSpace(string(b)); filepath.IsAbs(p) {
+			return p
+		}
+	}
+	return filepath.Join(e.Home, ".lmstudio")
+}
+
+// lmStudioModels is where LM Studio keeps models: its settings'
+// downloadsFolder, else its models folder.
+func lmStudioModels(e Env) (string, string) {
+	home := LMStudioHome(e)
+	settings := filepath.Join(home, "settings.json")
+	if b, err := os.ReadFile(settings); err == nil {
+		var v struct {
+			DownloadsFolder string `json:"downloadsFolder"`
+		}
+		if json.Unmarshal(b, &v) == nil && filepath.IsAbs(v.DownloadsFolder) {
+			return v.DownloadsFolder, "downloadsFolder in " + settings
+		}
+	}
+	return filepath.Join(home, "models"), "LM Studio's default"
+}
+
+// longRunKey marks a context whose deadline Env.Run keeps.
+type longRunKey struct{}
+
+// LongRun lets Env.Run go on until ctx's own deadline, past its usual
+// 8 seconds.
+func LongRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, longRunKey{}, true)
+}
+
+// under says slash is in dir (case aside on Windows).
+// lmStudioHomeResolved is LM Studio's home, cleaned and with links
+// followed, as a slash path to compare a resolved program path with.
+func lmStudioHomeResolved(e Env) string {
+	h := filepath.Clean(LMStudioHome(e))
+	if r, err := filepath.EvalSymlinks(h); err == nil {
+		h = r
+	}
+	return strings.TrimSuffix(filepath.ToSlash(h), "/")
+}
+
+// resolvedSlash is path with links followed, as a slash path.
+func resolvedSlash(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		path = r
+	}
+	return filepath.ToSlash(filepath.Clean(path))
+}
+
+func under(e Env, slash, dir string) bool {
+	if e.GOOS == "windows" {
+		return strings.HasPrefix(strings.ToLower(slash), strings.ToLower(dir))
+	}
+	return strings.HasPrefix(slash, dir)
+}
+
+// lmStudioJSON reads a number from a JSON file in LM Studio's .internal.
+func lmStudioJSON(e Env, file, key string) int {
+	b, err := os.ReadFile(filepath.Join(LMStudioHome(e), ".internal", file))
+	if err != nil {
+		return 0
+	}
+	var v map[string]any
+	if json.Unmarshal(b, &v) != nil {
+		return 0
+	}
+	if n, ok := v[key].(float64); ok && n > 0 && n < 1<<31 {
+		return int(n)
+	}
+	return 0
+}
+
+func lmStudioServerPort(e Env) int {
+	p := lmStudioJSON(e, "http-server-config.json", "port")
+	if p > 65535 {
+		return 0
+	}
+	return p
+}
+
+// LMStudioDaemonPID is the pid of LM Studio's daemon as it records it
+// (0: unknown).
+func LMStudioDaemonPID(e Env) int { return lmStudioJSON(e, "http-server.json", "pid") }
+
+// lmStudioServerStamp tells one run of LM Studio's server from a later
+// one in the same daemon: the socket it listens on, as each start opens a
+// new one ("": unknown). LM Studio's own server record is written once
+// per daemon, not per server start, so it can't.
+func lmStudioServerStamp(e Env, port int) string {
+	if port <= 0 {
+		return ""
+	}
+	id := e.ListenID
+	if id == nil {
+		id = listenSocketID
+	}
+	return id(port)
 }

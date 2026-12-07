@@ -4,7 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The Local tab's Engines view: Ollama and llama.cpp on this machine,
+// The Local tab's Engines view: Ollama, llama.cpp and LM Studio on this machine,
 // installed or not, how, the build for this GPU, and running or not. Its
 // keys run afk local engine in the terminal, which shows what it will do
 // and asks before it changes anything.

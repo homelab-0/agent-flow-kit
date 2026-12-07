@@ -322,6 +322,25 @@ func TestLocalEngineReviewRules(t *testing.T) {
 	if applyRecords(f.e, in)[0].ByAFK {
 		t.Error("a program reinstalled by hand taken for AFK's")
 	}
+	// LM Studio's daemon rewrites lms when it first starts: still AFK's.
+	lms := filepath.Join(f.e.Home, "lms")
+	if err := os.WriteFile(lms, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = os.Stat(lms)
+	if err := writeEngineRecord(f.e, "lmstudio", &engineRecord{Method: "script", Path: lms, Size: st.Size(), Mod: st.ModTime()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lms, []byte("rewritten by the daemon"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !applyRecords(f.e, []localengine.Info{{Name: "lmstudio", Installed: true, Method: "script", Path: lms}})[0].ByAFK {
+		t.Error("lms rewritten by LM Studio's daemon no longer AFK's")
+	}
+	// The same way installed in another folder isn't AFK's install.
+	if applyRecords(f.e, []localengine.Info{{Name: "lmstudio", Installed: true, Method: "script", Path: filepath.Join(f.e.Home, "other", "lms")}})[0].ByAFK {
+		t.Error("an LM Studio elsewhere taken for AFK's")
+	}
 }
 
 // An engine AFK didn't install shows the vendor's or the system's own

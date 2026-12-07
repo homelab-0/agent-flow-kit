@@ -116,6 +116,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 			bin = b
 		}
 	}
+	if len(bin.ServerOn) > 0 {
+		return startByDaemon(ctx, e, man, in, bin)
+	}
 	if len(bin.Serve) == 0 {
 		return "", fmt.Errorf("AFK doesn't know how to start %s's %s", man.Display, in.Bin)
 	}
@@ -178,6 +181,184 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
 
+// startByDaemon has the engine's own daemon start its server (LM
+// Studio: lms server start), and marks that AFK started it.
+func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	rctx, cancel := context.WithTimeout(LongRun(ctx), 2*time.Minute)
+	defer cancel()
+	// Always the engine's default port, which AFK's routing looks at: LM
+	// Studio keeps the last port it was asked for, even a start that
+	// failed because the port was taken.
+	srvPort := man.Port
+	moved := ""
+	if in.Port > 0 && in.Port != srvPort {
+		moved = fmt.Sprintf(" LM Studio was set to port %d; it now keeps %d, where AFK's routing looks.", in.Port, srvPort)
+	}
+	argv := append([]string{path}, bin.ServerOnArgs(srvPort)...)
+	run := argv
+	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
+		// Started from a systemd unit (afk host as a user service): lms
+		// starts LM Studio's daemon as its child, so a scope of its own
+		// keeps it alive when that unit stops.
+		if sr, err := e.Look("systemd-run"); err == nil && userManagerUp(ctx, e) {
+			run = append([]string{sr, "--user", "--scope", "--quiet", "--collect", "--unit=" + UserUnit(man) + "-run-" + strconv.FormatInt(e.Now().Unix(), 10)}, argv...)
+		}
+	}
+	out, code, err := e.Run(rctx, run...)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("%s didn't start its server (%s exited %d): %s", man.Display, strings.Join(argv, " "), code, cleanOut(out, err))
+	}
+	url := "http://127.0.0.1:" + strconv.Itoa(srvPort)
+	if err := waitUp(ctx, e, man, url, nil, 60*time.Second); err != nil {
+		// The server may still be coming up: mark it as AFK's if it is
+		// listening, so afk local engine stop can stop it later.
+		markDaemonStart(e, man, srvPort)
+		return "", err
+	}
+	note := ""
+	if err := markDaemonStart(e, man, srvPort); err != nil {
+		return "", err
+	}
+	if !startedMark(e, man) {
+		note = fmt.Sprintf(" AFK couldn't tell which process or server run this is, so it won't stop it: %s server stop does", filepath.Base(path))
+	}
+	return fmt.Sprintf("Started %s's server on %s (%s).%s%s", man.Display, url, strings.Join(argv[1:], " "), moved, note), nil
+}
+
+// markDaemonStart leaves the mark that AFK started the server: the
+// daemon that runs it now and the socket it listens on, so a server
+// started later (after LM Studio quit, a reboot, or a stop and start in
+// the same daemon) isn't AFK's. Without both it leaves none.
+func markDaemonStart(e Env, man Manifest, srvPort int) error {
+	if pid := LMStudioDaemonPID(e); pid > 0 {
+		ident := e.Ident
+		if ident == nil {
+			ident = processIdent
+		}
+		// Without the server record's stamp AFK couldn't tell this run
+		// from a later one, so it leaves no mark.
+		if id, stamp := ident(pid), lmStudioServerStamp(e, srvPort); id != "" && stamp != "" {
+			if err := os.MkdirAll(e.State, 0o700); err != nil {
+				return err
+			}
+			b, _ := json.Marshal(startedRec{Proc: Proc{PID: pid, Port: srvPort, Ident: id, Started: e.Now().UTC()}, Server: stamp})
+			_ = statefile.WriteJSON(startedFile(e, man), b)
+			return nil
+		}
+	}
+	// No mark: drop one an earlier run left, which this start replaces.
+	_ = os.Remove(startedFile(e, man))
+	return nil
+}
+
+func stopByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	rctx, cancel := context.WithTimeout(LongRun(ctx), time.Minute)
+	defer cancel()
+	argv := append([]string{path}, bin.ServerOff...)
+	out, code, err := e.Run(rctx, argv...)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("%s didn't stop its server (%s exited %d): %s", man.Display, strings.Join(argv, " "), code, cleanOut(out, err))
+	}
+	_ = os.Remove(startedFile(e, man))
+	return fmt.Sprintf("Stopped %s's server.", man.Display), nil
+}
+
+func startedFile(e Env, man Manifest) string {
+	return filepath.Join(e.State, strings.ReplaceAll(man.Name, ".", "-")+".started")
+}
+
+// startedMark says AFK left a mark that it started the server.
+func startedMark(e Env, man Manifest) bool {
+	_, err := os.Stat(startedFile(e, man))
+	return err == nil
+}
+
+// startedRec is the mark AFK leaves when it starts a server through the
+// engine's daemon: the daemon, and the socket that server run listens on.
+type startedRec struct {
+	Proc
+	Server string `json:"server,omitempty"`
+}
+
+// startedByAFK says the server running now is the one AFK started: the
+// daemon AFK marked still runs (same pid, same start), on the same port,
+// and it listens on the same socket (a server stopped and started again in
+// the same daemon opens a new one).
+func startedByAFK(e Env, man Manifest, in Info) bool {
+	b, err := os.ReadFile(startedFile(e, man))
+	if err != nil {
+		return false
+	}
+	var r startedRec
+	alive := e.Alive
+	if alive == nil {
+		alive = processAlive
+	}
+	if json.Unmarshal(b, &r) != nil || r.PID <= 0 || r.Ident == "" || r.Server == "" || !alive(r.Proc) {
+		return false
+	}
+	// A mark that no longer fits is left for the next start or stop to
+	// replace under the engine's lock: removing it here could race a start
+	// writing a new one. It can't match a later run, whose daemon or
+	// socket differ.
+	return in.Running && r.Port == in.Port && lmStudioServerStamp(e, r.Port) == r.Server
+}
+
+func hasServerOn(man Manifest) bool {
+	for _, b := range man.Bins {
+		if len(b.ServerOn) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanOut is a command's last line of output, printable, for an error.
+func cleanOut(out []byte, err error) string {
+	s := strings.TrimSpace(string(out))
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	if s == "" && err != nil {
+		s = err.Error()
+	}
+	if s == "" {
+		s = "no output"
+	}
+	return s
+}
+
+// asksForKey says a server at url answers, but wants an API key.
+func asksForKey(ctx context.Context, e Env, url string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := e.HTTP.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
 // waitUp waits until man itself answers at url: something else holding
 // the port doesn't count. p, when AFK started the server, must still run.
 func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit time.Duration) error {
@@ -206,6 +387,10 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 			if le.Engine != "" {
 				other = le.Engine
 			}
+		} else if man.Name == "lmstudio" && asksForKey(ctx, e, url+"/v1/models") {
+			// LM Studio with an API key on: lms server start just
+			// started it here, and it turns away AFK's unkeyed probe.
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -233,6 +418,20 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	} else if in.Proc != nil {
 		in.Proc = nil
 		_ = os.Remove(procFile(e, man))
+	}
+	if hasServerOn(man) {
+		switch {
+		case !in.Running:
+			return "", fmt.Errorf("%s's server isn't running", man.Display)
+		case !startedByAFK(e, man, in):
+			return "", fmt.Errorf("%s's server at %s wasn't started by AFK (or AFK can't tell that it was), so AFK leaves it running; lms server stop stops it", man.Display, in.URL)
+		}
+		for _, b := range man.Bins {
+			if b.Name == in.Bin && len(b.ServerOff) > 0 {
+				return stopByDaemon(ctx, e, man, in, b)
+			}
+		}
+		return "", fmt.Errorf("AFK doesn't know how to stop %s's server", man.Display)
 	}
 	switch {
 	case in.Proc != nil:

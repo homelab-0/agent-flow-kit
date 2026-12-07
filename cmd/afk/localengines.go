@@ -28,7 +28,7 @@ import (
 const localEnginesUsage = `afk local engines: the inference engines local models run on
 
   afk local engines [--json]
-                            Ollama and llama.cpp on this machine: installed
+                            Ollama, llama.cpp and LM Studio here: installed
                             or not, version and how it was installed, the
                             build for this GPU, running or not, its address,
                             whether it has the Messages API, its models
@@ -79,7 +79,16 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 	recs := readEngineRecords(e)
 	for i := range out {
 		r, ok := recs[out[i].Name]
-		if !ok || !out[i].Installed || !r.sameProgram(out[i].Path) {
+		if !ok || !out[i].Installed {
+			continue
+		}
+		if man, _ := localengine.Lookup(out[i].Name); man.SelfUpdates {
+			// Its program rewrites itself, so only where AFK put it says
+			// it's still AFK's install.
+			if r.Path == "" || r.Path != out[i].Path {
+				continue
+			}
+		} else if !r.sameProgram(out[i].Path) {
 			continue
 		}
 		switch {
@@ -768,6 +777,22 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 		}
 		return ""
 	}
+	if man.Name == "lmstudio" && in.Installed {
+		// However it came: LM Studio's folder holds the user's models.
+		dir := in.DataDir
+		if dir == "" {
+			dir = in.Launch
+			if dir == "" {
+				dir = in.Path
+			}
+			dir = filepath.Dir(filepath.Dir(dir))
+		}
+		models := ""
+		if in.Store != "" {
+			models = "; your models are in " + in.Store
+		}
+		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your LM Studio settings%s. Remove it the way its vendor describes: %s", man.Display, dir, models, man.Docs)
+	}
 	if in.ByAFK {
 		switch {
 		case in.Method == "script" && man.Name == "llama.cpp", in.Method == "brew", in.Method == "winget":
@@ -829,6 +854,9 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 	}
 	switch in.Method {
 	case "script":
+		if man.Name != "llama.cpp" {
+			return nil, fmt.Errorf("AFK can't remove a script install of %s; see %s", man.Display, man.Docs)
+		}
 		p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
 		p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
 	case "brew":
@@ -1011,7 +1039,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	case p.record != nil && after.Installed:
 		r := *p.record
 		r.Path, r.InstalledAt = after.Path, time.Now().UTC()
-		if st, err := os.Stat(after.Path); err == nil {
+		if st, err := os.Stat(after.Path); err == nil && !man.SelfUpdates {
 			r.Size, r.Mod = st.Size(), st.ModTime()
 		}
 		if p.Verb == "update" {
@@ -1097,7 +1125,7 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 	man, _ := localengine.Lookup(in.Name)
 	t := engineText{Name: in.Name, Display: in.Display, Installed: in.Installed, Running: in.Running,
 		InstalledText: engineInstalled(in), Server: engineRunning(in), Notes: in.Notes,
-		UserService: man.UserService, CanStop: in.Proc != nil || (in.Service != nil && in.Service.ByAFK && in.Service.Active),
+		UserService: man.UserService, CanStop: in.Proc != nil || in.Started || (in.Service != nil && in.Service.ByAFK && in.Service.Active),
 		SystemService: in.Service != nil && in.Service.Scope == "system"}
 	if in.Installed {
 		t.Program = in.Path

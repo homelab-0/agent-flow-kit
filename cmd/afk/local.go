@@ -23,16 +23,17 @@ const localUsage = `afk local: this machine, for running models on it
   afk local catalog [update] [--json]
                             the model catalog kept here, or download it again
   afk local engines [--json]
-                            Ollama and llama.cpp here: installed, running,
+                            Ollama, llama.cpp and LM Studio here: installed, running,
                             the build for this GPU, their models
   afk local engine add|update|remove|start|stop <engine>
   afk local engine service <engine> on|off
                             install an engine the vendor's way, start its
                             server, or run it as your user service
                             (afk local engine --help says more)
-  afk local pull <model>    download a model into Ollama or llama.cpp (or a
+  afk local pull <model>    download a model into Ollama, llama.cpp or LM Studio (or a
                             recipe's weights into the Hugging Face cache),
                             then load it once to see whether it fits
+                            (not LM Studio: lms get only downloads)
   afk local load <model>    load a model once to check it fits, then unload
   afk local rm <model>      delete a model from an engine, or weights AFK
                             pulled

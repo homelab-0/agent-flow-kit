@@ -1,5 +1,5 @@
 // Package localengine finds, installs and runs the inference engines
-// local models run on (Ollama and llama.cpp so far). Each engine is a TOML
+// local models run on (Ollama, llama.cpp and LM Studio so far). Each engine is a TOML
 // manifest (manifests/*.toml): the vendor's own ways to install it, in the
 // vendor's order, the programs it ships, how its server is started, and
 // the port it listens on. The rules for installing are harness installs'
@@ -35,6 +35,10 @@ type Manifest struct {
 	// UserService says AFK may write a user service for the engine (the
 	// per-engine switch); the engine makes none of its own.
 	UserService bool `toml:"user_service"`
+	// SelfUpdates says its program rewrites itself (LM Studio's lms, on
+	// the daemon's first start), so AFK knows its install by where it is
+	// rather than by the file AFK left.
+	SelfUpdates bool `toml:"self_updates"`
 	// Bins are the programs it ships, the first one preferred.
 	Bins    []Bin     `toml:"bin"`
 	Install []Install `toml:"install"`
@@ -49,6 +53,11 @@ type Bin struct {
 	// ServeEnv is the environment the server is started with.
 	Serve    []string `toml:"serve"`
 	ServeEnv []string `toml:"serve_env"`
+	// ServerOn and ServerOff start and stop a server that the engine's
+	// own daemon runs (LM Studio): each runs and returns, so AFK keeps
+	// no process of its own. {port} is the port.
+	ServerOn  []string `toml:"server_on"`
+	ServerOff []string `toml:"server_off"`
 }
 
 // Install is one way the vendor says to install the engine.
@@ -89,6 +98,16 @@ func (i Install) Tool() string {
 func (b Bin) ServeArgs(port int) []string {
 	out := make([]string, len(b.Serve))
 	for i, a := range b.Serve {
+		out[i] = strings.ReplaceAll(a, "{port}", strconv.Itoa(port))
+	}
+	return out
+}
+
+// ServerOnArgs are b's arguments that have its daemon start the server
+// on port.
+func (b Bin) ServerOnArgs(port int) []string {
+	out := make([]string, len(b.ServerOn))
+	for i, a := range b.ServerOn {
 		out[i] = strings.ReplaceAll(a, "{port}", strconv.Itoa(port))
 	}
 	return out
@@ -138,7 +157,7 @@ func (m Manifest) validate(path string) error {
 		if !nameRE.MatchString(b.Name) {
 			return fmt.Errorf("%s: bin %q is no program name", path, b.Name)
 		}
-		for _, a := range append(append([]string{}, b.Version...), b.Serve...) {
+		for _, a := range slices.Concat(b.Version, b.Serve, b.ServerOn, b.ServerOff) {
 			if !argRE.MatchString(a) && !strings.HasPrefix(a, "--") {
 				return fmt.Errorf("%s: bin %s: argument %q isn't allowed", path, b.Name, a)
 			}
@@ -179,7 +198,7 @@ func (m Manifest) validate(path string) error {
 // All are the engines AFK knows, in the order they are shown.
 func All() []Manifest {
 	var out []Manifest
-	for _, n := range []string{"ollama", "llamacpp"} {
+	for _, n := range []string{"ollama", "llamacpp", "lmstudio"} {
 		b, err := embedded.ReadFile("manifests/" + n + ".toml")
 		if err != nil {
 			panic(err)
