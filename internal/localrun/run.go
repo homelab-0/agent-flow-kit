@@ -376,16 +376,28 @@ func GPUUsers(ctx context.Context, r Runner, lookPath func(string) (string, erro
 	}
 	var us []GPUUser
 	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Split(line, ",")
-		if len(f) != 3 {
+		// The process name can be a whole command line, commas and all:
+		// the pid is before the first comma, the memory after the last.
+		i, j := strings.IndexByte(line, ','), strings.LastIndexByte(line, ',')
+		if i < 0 || j <= i {
 			continue
 		}
-		pid, err1 := strconv.Atoi(strings.TrimSpace(f[0]))
-		mib, err2 := strconv.Atoi(strings.TrimSpace(f[2]))
+		pid, err1 := strconv.Atoi(strings.TrimSpace(line[:i]))
+		mib, err2 := strconv.Atoi(strings.TrimSpace(line[j+1:]))
 		if err1 != nil || err2 != nil {
 			continue
 		}
-		us = append(us, GPUUser{PID: pid, Name: filepath.Base(strings.TrimSpace(f[1])), MiB: mib})
+		us = append(us, GPUUser{PID: pid, Name: processName(line[i+1 : j]), MiB: mib})
 	}
 	return us
+}
+
+// processName is the program of a command line, without its folder or
+// its arguments.
+func processName(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if f := strings.Fields(cmd); len(f) > 0 {
+		cmd = f[0]
+	}
+	return filepath.Base(cmd)
 }

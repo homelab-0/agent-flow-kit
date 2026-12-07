@@ -132,6 +132,10 @@ func TestLocalRunRecipe(t *testing.T) {
 	if _, errb, code := runLocal("run", "model-vllm", "-y"); code != 1 || !strings.Contains(errb, "afk local pull model-vllm") {
 		t.Fatalf("unpulled: %d %q", code, errb)
 	}
+	// A dry run still shows the plan, and says what's missing.
+	if out, errb, code := runLocal("run", "model-vllm", "--dry-run"); code != 0 || !strings.Contains(out, "Recipe model-vllm") || !strings.Contains(out, "Not ready to run yet") {
+		t.Fatalf("unpulled dry run: %d %q %q", code, out, errb)
+	}
 	markPulled(t, f)
 	out, errb, code := runLocal("run", "model-vllm", "--dry-run")
 	if code != 0 || !strings.Contains(out, "--publish 127.0.0.1:") || !strings.Contains(out, ":/root/.cache/huggingface/hub:ro") || !strings.Contains(out, "left out --network host") {
@@ -175,6 +179,11 @@ func TestLocalRunRecipe(t *testing.T) {
 	}
 	if len(localrun.Records(f.e.State)) != 0 {
 		t.Error("the record stayed")
+	}
+	// A container that went away by itself: stop says so.
+	_ = localrun.Save(f.e.State, localrun.Record{Recipe: "model-vllm", Name: "afk-model-vllm-gone", Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, Port: 8000})
+	if out, errb, code := runLocal("stop", "model-vllm"); code != 0 || !strings.Contains(out, "was already gone") {
+		t.Errorf("stop gone %d %q %q", code, out, errb)
 	}
 	if _, errb, code := runLocal("stop", "model-vllm"); code != 1 || !strings.Contains(errb, "started no container") {
 		t.Errorf("stop again %d %q", code, errb)

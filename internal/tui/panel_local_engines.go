@@ -138,9 +138,9 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		case e.Installed:
 			state = "stopped"
 		}
-		row := line{sg(t.Plain, " "), t.dot(st), sg(t.Plain, " "+col(e.Display, nameW)), sg(t.Plain, col(state, 15)), sg(t.Dim, e.InstalledText)}
+		row := line{sg(t.Plain, " "), t.dot(st), sg(t.Plain, " "+col(e.Display, nameW-1)+" "), sg(t.Plain, col(state, 15)), sg(t.Dim, e.InstalledText)}
 		if !e.Installed {
-			row = line{sg(t.Plain, " "), t.dot(st), sg(t.Plain, " "+col(e.Display, nameW)), sg(t.Plain, col(state, 15))}
+			row = line{sg(t.Plain, " "), t.dot(st), sg(t.Plain, " "+col(e.Display, nameW-1)+" "), sg(t.Plain, col(state, 15))}
 		}
 		if i != sel {
 			out = append(out, p.selRow(row, i, w))
@@ -171,8 +171,13 @@ func (p *Panel) engineDetail(e LocalEngineRow, w int) []line {
 			out = append(out, t.wrapField(label, v, w)...)
 		}
 	}
-	add("installed", e.InstalledText)
-	add("program", e.Program)
+	if e.Container != "" {
+		add("container", e.InstalledText)
+		add("image", e.Program)
+	} else {
+		add("installed", e.InstalledText)
+		add("program", e.Program)
+	}
 	add("build", e.Build)
 	add("service", e.Service)
 	add("server", e.Server)

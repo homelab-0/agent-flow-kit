@@ -226,3 +226,15 @@ func TestArgvRefusesLinksOutOfTheCache(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// nvidia-smi gives some processes as whole command lines, commas and
+// all: only the program's name is kept.
+func TestGPUUsersNames(t *testing.T) {
+	r := Runner{Out: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("1234, /usr/lib/chromium/chromium --type=gpu-process --flags=a,b,c, 312\n5678, /usr/bin/ollama, 6000\nbad line\n"), nil
+	}}
+	us := GPUUsers(context.Background(), r, func(string) (string, error) { return "/usr/bin/nvidia-smi", nil })
+	if len(us) != 2 || us[0].Name != "chromium" || us[0].MiB != 312 || us[1].Name != "ollama" || us[1].PID != 5678 {
+		t.Errorf("%+v", us)
+	}
+}

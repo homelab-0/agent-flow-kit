@@ -36,7 +36,7 @@ const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a containe
 
 AFK runs a recipe only when every part of its launch is one it knows: an
 image pinned by digest, an NVIDIA GPU, a port, and container flags from a
-short list (--ipc host, --ulimit, --shm-size, --cap-add IPC_LOCK, ...).
+short list (--ulimit, --shm-size, --cap-add IPC_LOCK, ...).
 --network host is replaced by publishing the port on 127.0.0.1, so the
 server isn't reachable from the network. Anything else (--privileged,
 other folders, several machines, an image built from source) is refused
@@ -181,8 +181,10 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(fmt.Errorf("AFK won't run %s: %v", id, err))
 	}
-	if err := weightsPulled(store, spec); err != nil {
-		return fail(err)
+	// A dry run shows the plan even before the weights are here.
+	wErr := weightsPulled(store, spec)
+	if wErr != nil && !(f.dry || f.json && !f.yes) {
+		return fail(wErr)
 	}
 	// The token goes into a third party's image only when asked for.
 	tokenAsk := spec.TokenEnv
@@ -220,16 +222,26 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	filesDir := filepath.Join(localrun.Dir(e.State), "files")
 	argv2, err := spec.Argv(rt, port, store.SnapshotDir, filesDir)
-	if err != nil {
+	if err != nil && wErr == nil {
 		return fail(err)
 	}
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
 	if f.dry || f.json && !f.yes {
 		if f.json {
-			printHJSON(stdout, stderr, map[string]any{"verb": "run", "done": false, "dry_run": true, "spec": spec, "runtime": rt, "port": port, "command": append([]string{rt.Path}, argv2...), "gpu_users": users})
+			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "spec": spec, "runtime": rt, "port": port, "gpu_users": users}
+			if argv2 != nil {
+				out["command"] = append([]string{rt.Path}, argv2...)
+			}
+			if wErr != nil {
+				out["weights"] = wErr.Error()
+			}
+			printHJSON(stdout, stderr, out)
 			return 0
 		}
 		printRunPlan(stdout, id, spec, tokenAsk, rt, port, argv2, users, f.hfToken)
+		if wErr != nil {
+			fmt.Fprintf(stdout, "Not ready to run yet: %v\n", wErr)
+		}
 		return 0
 	}
 	printRunPlan(stderr, id, spec, tokenAsk, rt, port, argv2, users, f.hfToken)
@@ -237,12 +249,17 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if !o.isTTY {
 			return fail(usageError{errors.New("starting a container needs a yes: run it in a terminal, or add -y")})
 		}
-		if !o.confirm("Start it?") {
+		q := "Start it?"
+		if stale {
+			q = "Remove the stopped container " + spec.Name + " and start it?"
+		}
+		if !o.confirm(q) {
 			fmt.Fprintln(stderr, "Nothing started.")
 			return 1
 		}
 	}
 	if stale {
+		fmt.Fprintf(stderr, "Removing the stopped container %s.\n", spec.Name)
 		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
 	}
 	_ = localrun.Forget(e.State, spec.Name)
@@ -438,13 +455,18 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		if r.Recipe != which && r.Name != which {
 			continue
 		}
-		if err := localrun.Remove(ctx, runRunner, r.Runtime, r.Name); err != nil && localrun.Status(ctx, runRunner, r.Runtime, r.Name) != "gone" {
-			return fail(err)
+		gone := localrun.Status(ctx, runRunner, r.Runtime, r.Name) == "gone"
+		if !gone {
+			if err := localrun.Remove(ctx, runRunner, r.Runtime, r.Name); err != nil && localrun.Status(ctx, runRunner, r.Runtime, r.Name) != "gone" {
+				return fail(err)
+			}
 		}
 		_ = localrun.Forget(e.State, r.Name)
 		_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", r.Name))
 		if asJSON {
-			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": r.Name})
+			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": r.Name, "was_gone": gone})
+		} else if gone {
+			fmt.Fprintf(stdout, "%s was already gone; AFK forgot its record and files.\n", r.Name)
 		} else {
 			fmt.Fprintf(stdout, "Stopped and removed %s.\n", r.Name)
 		}
@@ -486,7 +508,7 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 			row.Models = r.Served
 		}
 		if r.Ctx > 0 {
-			row.Notes = append(row.Notes, fmt.Sprintf("the recipe's context: %d", r.Ctx))
+			row.Notes = append(row.Notes, "the recipe's context: "+ctxLabel(r.Ctx))
 		}
 		row.Notes = append(row.Notes, "started "+r.StartedAt.Local().Format("2006-01-02 15:04"))
 		out = append(out, row)
