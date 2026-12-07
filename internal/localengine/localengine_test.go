@@ -829,9 +829,6 @@ func TestDetectLMStudio(t *testing.T) {
 	if in = DetectOne(context.Background(), e, man, nil); in.Started {
 		t.Fatal("a later server run in the same daemon taken for AFK's")
 	}
-	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err == nil {
-		t.Error("the mark outlived the server run")
-	}
 	in.Running = false
 	sock = "socket:3"
 	if _, err := Start(context.Background(), e, man, in); err != nil {
@@ -844,9 +841,6 @@ func TestDetectLMStudio(t *testing.T) {
 	alive = map[int]string{4242: "t2"}
 	if in = DetectOne(context.Background(), e, man, nil); in.Started {
 		t.Fatal("a later daemon taken for AFK's")
-	}
-	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err == nil {
-		t.Error("the stale mark stayed")
 	}
 	alive = map[int]string{4242: "t1"}
 	in.Running = false
@@ -975,8 +969,5 @@ func TestLMStudioMarkWithoutStampFailsClosed(t *testing.T) {
 	}
 	if startedByAFK(e, man, Info{Running: true, Port: 1234}) {
 		t.Fatal("unstamped mark taken for AFK's")
-	}
-	if _, err := os.Stat(startedFile(e, man)); err == nil {
-		t.Error("unstamped mark kept")
 	}
 }

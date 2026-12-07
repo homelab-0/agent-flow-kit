@@ -214,11 +214,26 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 	}
 	url := "http://127.0.0.1:" + strconv.Itoa(srvPort)
 	if err := waitUp(ctx, e, man, url, nil, 60*time.Second); err != nil {
+		// The server may still be coming up: mark it as AFK's if it is
+		// listening, so afk local engine stop can stop it later.
+		markDaemonStart(e, man, srvPort)
 		return "", err
 	}
-	// The mark names the daemon that runs the server now, so a server
-	// started later (after LM Studio quit, or a reboot) isn't AFK's.
 	note := ""
+	if err := markDaemonStart(e, man, srvPort); err != nil {
+		return "", err
+	}
+	if !startedMark(e, man) {
+		note = fmt.Sprintf(" AFK couldn't tell which process or server run this is, so it won't stop it: %s server stop does", filepath.Base(path))
+	}
+	return fmt.Sprintf("Started %s's server on %s (%s).%s%s", man.Display, url, strings.Join(argv[1:], " "), moved, note), nil
+}
+
+// markDaemonStart leaves the mark that AFK started the server: the
+// daemon that runs it now and the socket it listens on, so a server
+// started later (after LM Studio quit, a reboot, or a stop and start in
+// the same daemon) isn't AFK's. Without both it leaves none.
+func markDaemonStart(e Env, man Manifest, srvPort int) error {
 	if pid := LMStudioDaemonPID(e); pid > 0 {
 		ident := e.Ident
 		if ident == nil {
@@ -228,16 +243,16 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 		// from a later one, so it leaves no mark.
 		if id, stamp := ident(pid), lmStudioServerStamp(e, srvPort); id != "" && stamp != "" {
 			if err := os.MkdirAll(e.State, 0o700); err != nil {
-				return "", err
+				return err
 			}
 			b, _ := json.Marshal(startedRec{Proc: Proc{PID: pid, Port: srvPort, Ident: id, Started: e.Now().UTC()}, Server: stamp})
 			_ = statefile.WriteJSON(startedFile(e, man), b)
+			return nil
 		}
 	}
-	if !startedMark(e, man) {
-		note = fmt.Sprintf(" AFK couldn't tell which process or server run this is, so it won't stop it: %s server stop does", filepath.Base(path))
-	}
-	return fmt.Sprintf("Started %s's server on %s (%s).%s%s", man.Display, url, strings.Join(argv[1:], " "), moved, note), nil
+	// No mark: drop one an earlier run left, which this start replaces.
+	_ = os.Remove(startedFile(e, man))
+	return nil
 }
 
 func stopByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {
@@ -277,8 +292,6 @@ type startedRec struct {
 // daemon AFK marked still runs (same pid, same start), on the same port,
 // and it listens on the same socket (a server stopped and started again in
 // the same daemon opens a new one).
-// A mark that can no longer fit is dropped; a server that didn't answer
-// this once (a slow or cancelled probe) keeps it.
 func startedByAFK(e Env, man Manifest, in Info) bool {
 	b, err := os.ReadFile(startedFile(e, man))
 	if err != nil {
@@ -290,19 +303,13 @@ func startedByAFK(e Env, man Manifest, in Info) bool {
 		alive = processAlive
 	}
 	if json.Unmarshal(b, &r) != nil || r.PID <= 0 || r.Ident == "" || r.Server == "" || !alive(r.Proc) {
-		_ = os.Remove(startedFile(e, man))
 		return false
 	}
-	now := ""
-	if in.Running && r.Port == in.Port {
-		now = lmStudioServerStamp(e, r.Port)
-	}
-	if now != "" && now != r.Server {
-		// Another server run since AFK's.
-		_ = os.Remove(startedFile(e, man))
-		return false
-	}
-	return in.Running && r.Port == in.Port && now == r.Server
+	// A mark that no longer fits is left for the next start or stop to
+	// replace under the engine's lock: removing it here could race a start
+	// writing a new one. It can't match a later run, whose daemon or
+	// socket differ.
+	return in.Running && r.Port == in.Port && lmStudioServerStamp(e, r.Port) == r.Server
 }
 
 func hasServerOn(man Manifest) bool {

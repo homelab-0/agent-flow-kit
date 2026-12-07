@@ -52,7 +52,8 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
   a recipe key from afk local models: its weights, at the revision the
     recipe pins, go into the Hugging Face cache, LFS files sha256-checked
 
-The engine's server must be running (afk local engine start <engine>).
+For Ollama and llama.cpp the engine's server must be running (afk local
+engine start <engine>); LM Studio's lms get needs no server.
 A check loads the model and reads how much went to each GPU and to the
 CPU, then unloads it: a model that spills to the CPU runs, but slowly.
 For llama.cpp, AFK keeps a preset per model with the context it checked,
