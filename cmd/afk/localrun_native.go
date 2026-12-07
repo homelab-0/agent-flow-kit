@@ -250,9 +250,14 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		if logs := localrun.NativeLogs(e.State, spec.Name, 40); logs != "" && !f.json {
 			fmt.Fprintf(stderr, "Its last lines:\n%s\n", logs)
 		}
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		// A server that never came up has nothing to finish: five seconds
+		// after SIGTERM it gets SIGKILL (a half-started one can hang).
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer ccancel()
-		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(cctx, runRunner, rec.Runtime, rec.Ref()) != "gone" {
+		if !f.json {
+			fmt.Fprintln(stderr, "Stopping vllm...")
+		}
+		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(context.WithoutCancel(ctx), runRunner, rec.Runtime, rec.Ref()) != "gone" {
 			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again", id, err, rerr, id))
 		}
 		_ = localrun.Forget(e.State, spec.Name)
