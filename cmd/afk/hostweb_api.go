@@ -373,6 +373,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		for _, in := range probeEngines(ctx, e, &m) {
 			d := describeEngine(in)
 			d.Checks = engineChecks(e, in)
+			d.Speeds = engineSpeeds(e, in)
 			view = append(view, d)
 		}
 		runs := localrun.Records(e.State)
@@ -380,7 +381,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		if runs == nil {
 			runs = []localrun.Record{}
 		}
-		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs}}, nil
+		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs, "run_speeds": recipeSpeeds(e)}}, nil
 	})
 	// Stopping a container AFK started (afk local run) only takes it
 	// away; starting one pulls an image and is done in a terminal.

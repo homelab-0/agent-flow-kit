@@ -66,6 +66,8 @@ func checkLocalModels(ctx context.Context, fetch bool, o localmodels.Options) (*
 	}
 	m := probeMachine(ctx)
 	r := localmodels.CheckMachine(cat, meta, m, o)
+	_, e := engineOps()
+	applyBenches(&r, readBenches(e))
 	return &r, nil
 }
 
@@ -311,6 +313,9 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 			speed := "-"
 			if f.TPS > 0 {
 				speed = fmt.Sprintf("%.0f tok/s", f.TPS)
+				if f.Measured {
+					speed += " (here)"
+				}
 			}
 			agents := "no"
 			if f.Agent {
@@ -342,7 +347,7 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 		return w.err
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names")
+	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names; (here) = measured on this PC")
 	fmt.Fprintf(w, "agents: tool calls checked and at least %s of context · afk local models MODEL shows every check\n", ctxLabel(r.TargetCtx))
 	return w.err
 }
@@ -370,7 +375,11 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 			fmt.Fprintf(tw, "  weights\t%s\n", weights)
 			fmt.Fprintf(tw, "  context\t%s, %d at once\n", ctxLabel(f.Ctx), max(f.Seqs, 1))
 			if f.TPS > 0 {
-				fmt.Fprintf(tw, "  speed\t%.0f tok/s decode, %s\n", f.TPS, f.SpeedFrom)
+				if f.PromptTPS > 0 {
+					fmt.Fprintf(tw, "  speed\t%.0f tok/s decode, %.0f tok/s prompt, %s\n", f.TPS, f.PromptTPS, f.SpeedFrom)
+				} else {
+					fmt.Fprintf(tw, "  speed\t%.0f tok/s decode, %s\n", f.TPS, f.SpeedFrom)
+				}
 			}
 			tw.Flush()
 			fmt.Fprintln(w, "  checks")

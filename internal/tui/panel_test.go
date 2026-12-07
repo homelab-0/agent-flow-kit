@@ -1790,6 +1790,10 @@ func TestPanelLocalModels(t *testing.T) {
 	if !strings.Contains(p.notice, "Downloaded the model catalog") {
 		t.Errorf("notice %q", p.notice)
 	}
+	// b benches the selected recipe (afk local bench says if it isn't running).
+	if cmd := p.Update(key("b")); cmd == nil || !strings.HasPrefix(strings.Join(src.cmds[len(src.cmds)-1], " "), "local bench ") {
+		t.Errorf("b ran %v", src.cmds)
+	}
 	// On the machine view u does nothing.
 	p.Update(key("["))
 	if cmd := p.Update(key("u")); cmd != nil {
@@ -1883,6 +1887,10 @@ func TestPanelLocalEngines(t *testing.T) {
 	if cmd := p.Update(key("i")); cmd != nil || !strings.Contains(p.notice, "already installed") {
 		t.Errorf("i on an installed engine: notice %q", p.notice)
 	}
+	// b benches one of a running engine's models: afk local bench asks which.
+	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench --engine ollama" {
+		t.Errorf("b on Ollama ran %v", src.cmds)
+	}
 	p.Update(key("down"))
 	if s = panelText(p); !strings.Contains(s, "CUDA build: the RTX 5090") {
 		t.Errorf("llama.cpp's detail should show its build in\n%s", s)
@@ -1895,6 +1903,9 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if cmd := p.Update(key("s")); cmd != nil || !strings.Contains(p.notice, "isn't installed") {
 		t.Errorf("s on a missing engine: notice %q", p.notice)
+	}
+	if cmd := p.Update(key("b")); cmd != nil || !strings.Contains(p.notice, "isn't running") {
+		t.Errorf("b on a stopped engine: notice %q", p.notice)
 	}
 	// A container AFK started: s stops it, i says what it is.
 	p.Update(key("down"))
@@ -1909,6 +1920,9 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if got := strings.Join(src.cmds[len(src.cmds)-1], " "); got != "local stop nvidia/rtx-5090-32gb/m.vllm.64k" {
 		t.Errorf("ran %q", got)
+	}
+	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench nvidia/rtx-5090-32gb/m.vllm.64k" {
+		t.Errorf("b on a container ran %v", src.cmds)
 	}
 }
 
