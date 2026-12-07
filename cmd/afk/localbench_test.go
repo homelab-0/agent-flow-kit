@@ -211,6 +211,22 @@ func TestSaveBenchRecipeByRecipe(t *testing.T) {
 	}
 }
 
+// A recipe's bench shows wherever recipes are listed: pulled lists every
+// one, and a run's row and the web view carry its speed.
+func TestRecipeBenchesShown(t *testing.T) {
+	f := setupPull(t, ollamaPacman())
+	_ = saveBench(f.e, benchRecord{Engine: "run", Model: "m", Recipe: "nvidia/rtx-2080-8gb/x", Result: localbench.Result{DecodeTPS: 450}})
+	_ = saveBench(f.e, benchRecord{Engine: "ollama", Model: "x:latest", Result: localbench.Result{DecodeTPS: 5}})
+	sp := recipeSpeeds(f.e)
+	if len(sp) != 1 || !strings.Contains(sp["nvidia/rtx-2080-8gb/x"], "450") {
+		t.Fatalf("speeds %v", sp)
+	}
+	v := pulledReport(context.Background(), f.e)
+	if len(v.RecipeBenches) != 1 || v.RecipeBenches[0].Recipe != "nvidia/rtx-2080-8gb/x" {
+		t.Fatalf("pulled recipe benches %+v", v.RecipeBenches)
+	}
+}
+
 func TestPickModelStopsOnCancel(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()

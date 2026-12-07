@@ -1179,6 +1179,17 @@ func engineSpeeds(e localengine.Env, in localengine.Info) []string {
 	return out
 }
 
+// recipeSpeeds are the benches AFK kept for recipes, in words, by recipe.
+func recipeSpeeds(e localengine.Env) map[string]string {
+	out := map[string]string{}
+	for _, b := range readBenches(e) {
+		if b.Recipe != "" {
+			out[b.Recipe] = b.text()
+		}
+	}
+	return out
+}
+
 func engineRows(e localengine.Env, infos []localengine.Info) []tui.LocalEngineRow {
 	out := make([]tui.LocalEngineRow, 0, len(infos))
 	for _, in := range infos {

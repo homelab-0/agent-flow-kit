@@ -491,7 +491,10 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 		}
 		fmt.Fprintln(stdout, line)
 	}
-	if kept {
+	switch {
+	case kept && rec.Recipe != "":
+		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC: afk local pulled shows it, and so does the recipe's row in afk local models, the Local tab and the web UI.")
+	case kept:
 		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC; afk local pulled shows it.")
 	}
 	return 0

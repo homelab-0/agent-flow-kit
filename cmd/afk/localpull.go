@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -1181,6 +1182,8 @@ type pulledView struct {
 	Engines []pulledEngine     `json:"engines"`
 	Weights []localstore.Entry `json:"weights"`
 	Cache   string             `json:"cache"`
+	// RecipeBenches are AFK's last afk local bench of each recipe it ran.
+	RecipeBenches []benchRecord `json:"recipe_benches"`
 }
 
 type pulledEngine struct {
@@ -1232,6 +1235,13 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 		}
 		v.Engines = append(v.Engines, pe)
 	}
+	v.RecipeBenches = []benchRecord{}
+	for _, b := range benches {
+		if b.Recipe != "" {
+			v.RecipeBenches = append(v.RecipeBenches, b)
+		}
+	}
+	sort.Slice(v.RecipeBenches, func(a, b int) bool { return v.RecipeBenches[a].Recipe < v.RecipeBenches[b].Recipe })
 	s := modelStore(e)
 	v.Cache = s.Dir
 	v.Weights, _ = s.List()
@@ -1285,6 +1295,13 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 			unfinished = fmt.Sprintf(" (%d file(s) unfinished: pull again to go on)", len(w.Pending))
 		}
 		fmt.Fprintf(stdout, "  %s@%s: %s, for %s%s\n", w.Repo, shortRev(w.Revision), gib(w.Bytes), strings.Join(w.For, ", "), unfinished)
+	}
+	if len(v.RecipeBenches) > 0 {
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "Recipes AFK benched")
+		for _, b := range v.RecipeBenches {
+			fmt.Fprintln(stdout, "  "+b.Recipe+": "+b.text())
+		}
 	}
 	return 0
 }
