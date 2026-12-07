@@ -95,15 +95,18 @@ func TestFitGGUFRefusesBadWeights(t *testing.T) {
 	}
 }
 
-// Free GPU memory counted from the total (usage unread) never marks a
-// model for agents, and a split file's partial tensor table places no
+// Free GPU memory counted from the total (usage unread) makes a fit
+// that leans on it unknown, and a split file's partial tensor table places no
 // experts.
 func TestFitGGUFUnmeasuredAndSplit(t *testing.T) {
 	m := forgeGGUF()
 	m.GPUs[0].UsedKnown = false
 	f := FitGGUF(qwen3_8b(), 5_200_000_000, m, TargetCtx)
-	if f.Level != OnGPU || f.Agent || len(f.Notes) == 0 {
+	if f.Level != Unknown || f.Agent || !strings.Contains(f.Text, "if the GPU were idle") {
 		t.Errorf("unmeasured: %+v", f)
+	}
+	if f := FitGGUF(qwen3_8b(), 200<<30, m, TargetCtx); f.Level != TooBig {
+		t.Errorf("unmeasured too big: %+v", f)
 	}
 	moe := qwen3_8b()
 	moe.Experts, moe.ExpertsUsed, moe.TensorBytes, moe.ExpertBytes, moe.SplitCount = 128, 8, 100, 80, 2

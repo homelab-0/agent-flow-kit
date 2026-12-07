@@ -153,10 +153,11 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Text += fmt.Sprintf("; on the GPU alone it fits up to %s", CtxLabel(f.MaxCtx))
 	}
 	f.Agent = (f.Level == OnGPU || f.Level == ExpertsCPU) && s.Tools && f.Ctx >= target
-	if unmeasured && (f.Level == OnGPU || f.Level == ExpertsCPU) {
-		// Free memory counted from the total: the fit may not hold.
-		f.Agent = false
-		f.Notes = append(f.Notes, "AFK couldn't read how much GPU memory is in use, so it counted all of it as free; not marked for agents until a load measures it")
+	if unmeasured && gpus > 0 && f.Level != TooBig && f.Level != Unknown {
+		// Free GPU memory was counted from the total: a fit that leans on
+		// it isn't known until a load measures it.
+		f.Level, f.Agent = Unknown, false
+		f.Text = "if the GPU were idle: " + f.Text + ". AFK couldn't read how much GPU memory is in use, so this isn't known until a load measures it"
 	}
 	if !s.Tools {
 		if s.HasTemplate {
