@@ -331,7 +331,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	err = localrun.Ready(wctx, runHTTP, rec.URL(), func() (bool, string) {
 		// unknown is a daemon that didn't answer this time, not a
 		// container that stopped: the wait goes on.
-		st := localrun.Status(wctx, runRunner, rt, spec.Name)
+		st := localrun.Status(wctx, runRunner, rt, rec.Ref())
 		return st == "running" || st == "created" || st == "restarting" || st == "unknown", st
 	}, func(d time.Duration) {
 		if d-last >= time.Minute {
@@ -340,11 +340,20 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 	})
 	if err != nil {
-		logs := localrun.Logs(ctx, runRunner, rt, spec.Name, 40)
+		// Past the first Ctrl+C a second one stops AFK at once, and the
+		// container's last lines get ten seconds.
+		interrupted := sctx.Err() != nil
+		stop()
+		lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
+		logs := ""
+		if !f.json {
+			logs = localrun.Logs(lctx, runRunner, rt, rec.Ref(), 40)
+		}
+		lcancel()
 		if logs != "" && !f.json {
 			fmt.Fprintf(stderr, "Its last lines:\n%s\n", logs)
 		}
-		if sctx.Err() != nil {
+		if interrupted {
 			err = errors.New("stopped waiting")
 		}
 		// The container this run started (by its ID), within a minute;
@@ -511,6 +520,7 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 }
 
 func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, stdout, stderr io.Writer, fail func(error) int) int {
+	ok := false
 	for _, r := range localrun.Records(e.State) {
 		if r.Recipe != which && r.Name != which {
 			continue
@@ -520,6 +530,11 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 			return fail(fmt.Errorf("%s: %v", r.Name, err))
 		}
 		defer release()
+		// Read again under the claim: a run that finished meanwhile
+		// left a newer record, and that is the container there now.
+		if r, ok = localrun.Find(e.State, r.Name); !ok {
+			return fail(fmt.Errorf("AFK started no container for %s (afk local ps lists them)", which))
+		}
 		gone, err := localrun.StopRecord(ctx, runRunner, r)
 		if err != nil {
 			return fail(err)

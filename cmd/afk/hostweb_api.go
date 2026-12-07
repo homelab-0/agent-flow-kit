@@ -356,6 +356,12 @@ func webRoutes(api *host.API, h *hostDeps) {
 				return nil, host.Errorf(http.StatusConflict, "%s: %v", rec.Name, err)
 			}
 			defer release()
+			// Read again under the claim: a run that finished meanwhile
+			// left a newer record.
+			rec, ok := localrun.Find(e.State, rec.Name)
+			if !ok {
+				return nil, host.Errorf(http.StatusNotFound, "AFK started no container %q", r.PathValue("name"))
+			}
 			if _, err := localrun.StopRecord(ctx, runRunner, rec); err != nil {
 				return nil, host.Errorf(http.StatusConflict, "%v", err)
 			}

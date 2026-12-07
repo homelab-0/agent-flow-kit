@@ -94,6 +94,9 @@ func (c *fakeContainers) called(verb string) []string {
 
 func setupRun(t *testing.T) (*fakeEngines, *fakeContainers) {
 	t.Helper()
+	// The machine's own docker settings don't reach the fakes.
+	t.Setenv("DOCKER_HOST", "")
+	t.Setenv("CONTAINER_HOST", "")
 	f := setupPull(t)
 	const launch = `{"backend":"nvidia","cards":1,"ctx":65536,"image":"vllm/vllm-openai:v0.30.0@sha256:0a51ea5b4ae2aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","port":8000,
 		"entrypoint":"vllm","args":["serve","org/model","--served-model-name","model-afk","--host","0.0.0.0","--port","8000"],

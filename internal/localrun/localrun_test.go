@@ -288,3 +288,16 @@ func TestArgvRefusesTwoSourcesForOnePlace(t *testing.T) {
 		t.Error("two sources for one place passed")
 	}
 }
+
+func TestLocalEndpoint(t *testing.T) {
+	for _, h := range []string{"", "unix:///run/user/1000/docker.sock", "npipe:////./pipe/docker_engine", "tcp://localhost:2375", "tcp://127.0.0.1:2375", "ssh://core@127.0.0.1:52000/run/podman/podman.sock", "tcp://[::1]:2375"} {
+		if !LocalEndpoint(h) {
+			t.Errorf("%q counted as remote", h)
+		}
+	}
+	for _, h := range []string{"tcp://docker:2375", "ssh://me@gpu-box", "tcp://10.0.0.5:2376"} {
+		if LocalEndpoint(h) {
+			t.Errorf("%q counted as local", h)
+		}
+	}
+}

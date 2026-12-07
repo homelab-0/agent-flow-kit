@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -86,8 +87,10 @@ func FindRuntime(ctx context.Context, r Runner, want string, lookPath func(strin
 		}
 		if err == nil {
 			if where := remoteEndpoint(cctx, r, n, p); where != "" {
+				err = fmt.Errorf("it talks to %s, not this machine, and AFK runs recipes only where it can see the GPU and the weights (unset DOCKER_HOST or CONTAINER_HOST, or switch to a local context)", where)
 				cancel()
-				return Runtime{}, fmt.Errorf("%s talks to %s, not this machine: AFK runs recipes only on this machine, where it can see the GPU and the weights (unset DOCKER_HOST or CONTAINER_HOST, or switch to a local context)", n, where)
+				why = append(why, fmt.Sprintf("%s: %v", n, err))
+				continue
 			}
 		}
 		cancel()
@@ -462,35 +465,46 @@ func Claim(state, name string) (release func(), err error) {
 }
 
 // remoteEndpoint is where runtime n sends its commands when that isn't
-// this machine (a tcp:// or ssh:// DOCKER_HOST, a remote docker
-// context, a remote podman connection); empty when it is local or AFK
-// can't tell.
+// this machine (a DOCKER_HOST or CONTAINER_HOST, or a docker context, on
+// another host); empty when it is local or AFK can't tell. A socket, a
+// named pipe, or tcp:// or ssh:// to this machine (Docker on WSL, a
+// podman machine) count as local.
 func remoteEndpoint(ctx context.Context, r Runner, n, p string) string {
-	local := func(h string) bool {
-		return h == "" || strings.HasPrefix(h, "unix://") || strings.HasPrefix(h, "npipe://")
-	}
 	switch n {
 	case "docker":
 		if h := os.Getenv("DOCKER_HOST"); h != "" {
-			if !local(h) {
+			if !LocalEndpoint(h) {
 				return h
 			}
 			return ""
 		}
 		out, err := r.Out(ctx, p, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-		if h := strings.TrimSpace(string(out)); err == nil && !local(h) {
+		if h := strings.TrimSpace(string(out)); err == nil && !LocalEndpoint(h) {
 			return h
 		}
 	case "podman":
-		if h := os.Getenv("CONTAINER_HOST"); h != "" && !local(h) {
+		if h := os.Getenv("CONTAINER_HOST"); h != "" && !LocalEndpoint(h) {
 			return h
-		}
-		out, err := r.Out(ctx, p, "info", "--format", "{{.Host.ServiceIsRemote}}")
-		if err == nil && strings.TrimSpace(string(out)) == "true" {
-			return "a remote podman service"
 		}
 	}
 	return ""
+}
+
+// LocalEndpoint says a docker or podman address is on this machine.
+func LocalEndpoint(h string) bool {
+	if h == "" || strings.HasPrefix(h, "unix://") || strings.HasPrefix(h, "npipe://") {
+		return true
+	}
+	u, err := url.Parse(h)
+	if err != nil || (u.Scheme != "tcp" && u.Scheme != "ssh") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Ref is how the runtime finds r's container: by the ID it gave when it
@@ -532,4 +546,15 @@ func Statuses(ctx context.Context, run Runner, recs []Record) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+// Find is the record of the container named name, read now (after a
+// Claim, so a run that just finished is seen).
+func Find(state, name string) (Record, bool) {
+	for _, r := range Records(state) {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Record{}, false
 }

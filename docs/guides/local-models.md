@@ -169,7 +169,7 @@ llama.cpp takes a model's context from a preset. AFK keeps its own preset file (
 
 ## Running a recipe in a container
 
-`afk local run` starts a catalog recipe the way its publisher tested it: in its container image, with docker or podman on this machine. A docker or podman that sends its commands elsewhere (a `tcp://` or `ssh://` `DOCKER_HOST` or `CONTAINER_HOST`, a remote docker context, a remote podman connection) is refused, since the GPU and the weights AFK checked are here.
+`afk local run` starts a catalog recipe the way its publisher tested it: in its container image, with docker or podman on this machine. A docker or podman that sends its commands to another machine (a `DOCKER_HOST`, `CONTAINER_HOST` or docker context on another host) is passed over, since the GPU and the weights AFK checked are here; a socket, or `tcp://` or `ssh://` to this machine (Docker on WSL, a podman machine), counts as this machine.
 
 ```text
 afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run] [--no-wait] [--wait 30m] [--hf-token] [--json] [-y]
