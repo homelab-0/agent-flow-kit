@@ -4,8 +4,6 @@ package localrun
 
 import "errors"
 
-func nativeAlive(string) bool { return false }
-
 func nativeCheck(string) (bool, error) { return false, nil }
 
 func nativeSignal(string, bool) error {

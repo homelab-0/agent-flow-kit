@@ -40,12 +40,6 @@ func nativeCheck(ref string) (bool, error) {
 	return false, nil // a later process that got the pid
 }
 
-// nativeAlive is nativeCheck without its doubt: true only when sure.
-func nativeAlive(ref string) bool {
-	ok, _ := nativeCheck(ref)
-	return ok
-}
-
 // nativeSignal signals the process group of the run ref names: AFK
 // started it in a session of its own, so its pid is the group's, and
 // vLLM's engine and worker processes are in it.
