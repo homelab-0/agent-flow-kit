@@ -73,3 +73,34 @@ func TestNativeWorkersOutliveLeader(t *testing.T) {
 		t.Errorf("after stop: %q", st)
 	}
 }
+
+// A leader killed but not yet reaped is a zombie that still holds its pid;
+// the workers it left count as left all the same.
+func TestNativeWorkersOutliveZombieLeader(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "sleep 60 & read x; exit 0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ref := NativeRef(cmd.Process.Pid, localengine.ProcessIdent(cmd.Process.Pid))
+	time.Sleep(100 * time.Millisecond)
+	_ = in.Close()
+	for i := 0; i < 40 && procState(cmd.Process.Pid) != "Z"; i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	defer func() { _ = cmd.Wait() }()
+	rt := Runtime{Name: Native}
+	if st := Status(context.Background(), Runner{}, rt, ref); st != "exited" {
+		t.Fatalf("zombie leader, worker left: %q", st)
+	}
+	if _, err := StopRecord(context.Background(), Runner{}, Record{Runtime: rt, ID: ref}); err != nil {
+		t.Fatal(err)
+	}
+	if left := nativeLeft(ref); len(left) > 0 {
+		t.Errorf("left after stop: %v", left)
+	}
+}

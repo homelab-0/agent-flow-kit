@@ -50,20 +50,28 @@ func nativeCheck(ref string) (bool, error) {
 
 // procState is the state letter of pid in /proc ("" when unreadable).
 func procState(pid int) string {
+	st, _ := procStat(pid)
+	return st
+}
+
+// procStat is pid's state letter and start time (clock ticks since boot)
+// from /proc; "" when unreadable. A zombie keeps both until reaped.
+func procStat(pid int) (string, uint64) {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
-		return ""
+		return "", 0
 	}
 	f := strings.Fields(s[i+1:])
-	if len(f) == 0 {
-		return ""
+	if len(f) < 20 {
+		return "", 0
 	}
-	return f[0]
+	t, _ := strconv.ParseUint(f[19], 10, 64)
+	return f[0], t
 }
 
 // nativeSignal signals the process group of the run ref names: AFK
@@ -98,11 +106,15 @@ func nativeLeft(ref string) []int {
 	if !ok || !isTicks || err != nil {
 		return nil
 	}
-	// While the run's own pid is taken by anyone, its group is that
-	// process's: Linux doesn't give out a pid that a live group still
-	// uses, so the run's workers are gone.
+	// While the run's own pid is taken by another process, its group is
+	// that process's: Linux doesn't give out a pid that a live group still
+	// uses, so the run's workers are gone. The run's own leader, killed
+	// and not yet reaped (a zombie with its start time), still holds the
+	// pid for its group.
 	if err := syscall.Kill(pid, 0); err == nil || err == syscall.EPERM {
-		return nil
+		if st, t := procStat(pid); st != "Z" || t != start {
+			return nil
+		}
 	}
 	es, err := os.ReadDir("/proc")
 	if err != nil {
