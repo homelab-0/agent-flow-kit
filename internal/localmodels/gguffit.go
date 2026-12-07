@@ -105,6 +105,7 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.GPUFree, gpus = f.RAMFree, 1
 		f.RAMFree = 0
 	}
+	f.GPUUnread = unmeasured && gpus > 0
 	if !s.KVKnown || s.KVPerToken <= 0 {
 		f.Level = Unknown
 		f.Text = "the model's header doesn't say enough to size its KV cache"
@@ -123,7 +124,6 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	f.KV = s.KVPerToken * int64(f.Ctx)
 	f.Need = weights + f.KV + overhead
-	f.GPUUnread = unmeasured && gpus > 0
 	if gpus > 0 && !f.GPUUnread {
 		if room := f.GPUFree - weights - overhead; room > 0 {
 			f.MaxCtx = int(min(room/s.KVPerToken, int64(max(s.TrainCtx, target)))) / 1024 * 1024
