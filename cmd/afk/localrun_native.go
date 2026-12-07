@@ -79,7 +79,9 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			}
 			// A native run that died may have left workers holding the GPU.
 			if !dry && rec.Runtime.Name == localrun.Native && st != "gone" {
-				_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
+				if err := localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref()); err != nil {
+					return fail(fmt.Errorf("the last run of %s left processes AFK couldn't stop (%v); afk local stop %s tries again", id, err, id))
+				}
 			}
 		}
 	}
