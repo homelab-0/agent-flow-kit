@@ -334,6 +334,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		for _, in := range probeEngines(ctx, e, &m) {
 			d := describeEngine(in)
 			d.Checks = engineChecks(e, in)
+			d.Speeds = engineSpeeds(e, in)
 			view = append(view, d)
 		}
 		runs := localrun.Records(e.State)

@@ -34,8 +34,10 @@ type LocalEngineRow struct {
 	// whether that service is there.
 	UserService   bool
 	UserServiceOn bool
-	// Checks are AFK's loads of this engine's models, measured on this PC.
+	// Checks are AFK's loads of this engine's models, measured on this PC,
+	// and Speeds its benches of them (afk local bench).
 	Checks []string
+	Speeds []string
 	// Container is the recipe, for a container AFK started (afk local
 	// run): s stops and removes it, and nothing else applies.
 	Container string
@@ -51,12 +53,21 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 		switch k {
 		case "s":
 			return p.run("local", "stop", e.Container)
+		case "b":
+			return p.run("local", "bench", e.Container)
 		case "i", "u", "S":
 			p.notice = e.Container + " is a container AFK started; s stops and removes it"
 		}
 		return nil
 	}
 	switch k {
+	case "b":
+		if !e.Running {
+			p.notice = e.Display + " isn't running; s starts it"
+			return nil
+		}
+		// afk local bench lists the engine's models and asks which.
+		return p.run("local", "bench", "--engine", e.Name)
 	case "i":
 		if e.Installed {
 			p.notice = e.Display + " is already installed; u updates it"
@@ -114,7 +125,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localEnginesView), nil}
 	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "i"), sg(t.Dim, " install  "), sg(t.Key, "u"), sg(t.Dim, " update  "),
-		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "S"), sg(t.Dim, " user service  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
+		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "S"), sg(t.Dim, " user service  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
 	rows := p.data.engines
 	if rows == nil {
 		return append(out, line{sg(t.Dim, " loading…")}), keys
@@ -157,7 +168,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys
@@ -187,6 +198,9 @@ func (p *Panel) engineDetail(e LocalEngineRow, w int) []line {
 	add("models in", e.Store)
 	for _, c := range e.Checks {
 		add("checked", c)
+	}
+	for _, c := range e.Speeds {
+		add("speed", c)
 	}
 	for _, n := range e.Notes {
 		add("note", n)

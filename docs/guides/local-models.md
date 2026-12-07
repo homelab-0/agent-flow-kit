@@ -191,7 +191,25 @@ AFK runs a recipe only when every part of its launch is one it knows to be safe 
 - A recipe that asks for a Hugging Face token (`HF_TOKEN`) gets yours only with `--hf-token` (`--hf-token=false` keeps it off), since the image is a third party's code with network access. It's passed through the environment rather than the command line, so it doesn't show in a process list.
 - Each weight file mounted for a plain-folder recipe must be a link into its repo's blobs in AFK's cache; one that leads elsewhere stops the run.
 
-Anything else is refused with the reason: `--privileged`, a folder AFK doesn't know, another capability, several machines, an image built from source, preparation steps, or a host run (a recipe that runs on the machine itself). The container is named `afk-<recipe>-<hash>`. A container of the recipe that is still running stops a second `run`; a stopped one is removed after you say yes (the question names it), and `--dry-run` changes nothing. With podman on an SELinux system, the mounted weights may need `container_file_t` labels, which AFK doesn't change. Routing finds the server where AFK published it, also on a port it doesn't look at by default, and `afk local stop` removes the container (or, when it already went away, AFK's record and files of it). The Local tab's Engines view lists the containers AFK started after the engines (`s` stops one), and so does the web UI's **Setup → Engines** (Stop needs the manage level; starting one runs in a terminal, since it pulls an image). `local.installs = off` turns `run` off.
+Anything else is refused with the reason: `--privileged`, a folder AFK doesn't know, another capability, several machines, an image built from source, preparation steps, or a host run (a recipe that runs on the machine itself). The container is named `afk-<recipe>-<hash>`. A container of the recipe that is still running stops a second `run`; a stopped one is removed after you say yes (the question names it), and `--dry-run` changes nothing. With podman on an SELinux system, the mounted weights may need `container_file_t` labels, which AFK doesn't change. Routing finds the server where AFK published it, also on a port it doesn't look at by default, and `afk local stop` removes the container (or, when it already went away, AFK's record and files of it). The Local tab's Engines view lists the containers AFK started after the engines (`s` stops one, `b` times it with [`afk local bench`](#how-fast-it-runs-here)), and so does the web UI's **Setup → Engines** (Stop needs the manage level; starting one runs in a terminal, since it pulls an image). `local.installs = off` turns `run` off.
+
+## How fast it runs here
+
+`afk local bench` times a model on this machine: how fast it reads a prompt and how fast it writes. It's something you start; nothing runs it for you, because unlike the check after a pull it generates tokens, so the GPU is busy while it runs (a minute or so for most models).
+
+```text
+afk local bench <model> [--engine ollama|llama.cpp] [--prompt N] [--tokens N] [--runs N] [--json]
+afk local bench <recipe> [--prompt N] [--tokens N] [--runs N] [--json]
+afk local bench --engine <engine>
+```
+
+`<model>` is named as for `afk local pull`; a recipe key benches the recipe's server that `afk local run` started (it must be running). With `--engine` alone, in a terminal, AFK lists the engine's models and asks which.
+
+A bench first sends a short request, so loading the model isn't timed. Then it makes `--runs` runs (default 2), each reading a fresh prompt of about `--prompt` tokens (default 4000, about one short agent turn; each starts differently, so a prompt cache can't skip the reading) and writing `--tokens` tokens (default 256). It shows the medians: tokens a second writing (decode) and reading the prompt, and the time to the first token. Ollama and llama.cpp report their own timings, which AFK uses. vLLM and SGLang don't, so AFK times their stream: from sending to the first token for the prompt (which then includes the request's own overhead), and from the first token to the last for writing, over the token count the server reports; the result says it was timed by AFK. AFK asks the server to keep writing to the end (`ignore_eos`) where it takes that; Ollama doesn't, so a model that stops after fewer than 16 tokens gives no figure. For llama.cpp, a run whose prompt came mostly from its cache gives no reading figure.
+
+Ollama runs the model at the context AFK last checked it at (`afk local load`), or at just enough for the prompt when AFK hasn't checked it. A model that wasn't loaded is loaded for the bench, which can push other models out of memory, and unloaded after; one that was loaded stays loaded. Ctrl+C stops a bench and keeps nothing.
+
+AFK keeps the last bench of each model in its state folder (`local-bench.json`). `afk local pulled`, `afk local engines`, the Local tab's Engines view and the web UI's **Setup → Engines** show it as measured on this PC, with the time. For a recipe, `afk local models`, the Models view and **Setup → Local models** show the measured speed in place of the registry's figure, and say what the registry's figure was. `--json` prints `afk-local-bench/1` ([JSON](../reference/json.md#local-bench-afk-local-bench1)).
 
 ## How they are scored
 

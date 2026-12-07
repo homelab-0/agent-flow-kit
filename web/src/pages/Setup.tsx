@@ -870,7 +870,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
               {f.good_for && (<><dt>Good for</dt><dd>{f.good_for}</dd></>)}
               <dt>Runs</dt>
               <dd>{f.engine}, {f.runs === "host" ? "as a program on this machine" : "in a container"} · {ctxLabel(f.ctx)} context, {Math.max(f.seqs, 1)} at once</dd>
-              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
+              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.prompt_tps ? `, ${Math.round(f.prompt_tps)} tok/s prompt` : ""}{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
               <dt>Weights</dt>
               <dd className="wrap"><span className="mono">{f.weights}</span>{f.format ? ` · ${f.format}` : ""}{f.size_gb ? ` · ${f.size_gb.toFixed(1)} GB` : ""}</dd>
               <dt>Recipe</dt>
@@ -976,6 +976,7 @@ function LocalEngines() {
                 {e.embedding && (<><dt>Embedding</dt><dd className="wrap">{e.embedding}</dd></>)}
                 {e.store && (<><dt>Models in</dt><dd className="mono wrap">{e.store}</dd></>)}
                 {(e.checks ?? []).map((c) => (<Fragment key={"k" + c}><dt>Checked</dt><dd className="wrap">{c}</dd></Fragment>))}
+                {(e.speeds ?? []).map((c) => (<Fragment key={"s" + c}><dt>Speed</dt><dd className="wrap">{c}</dd></Fragment>))}
                 {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
                 {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
                 {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}
@@ -1009,6 +1010,7 @@ function LocalEngines() {
                   <dt>Image</dt><dd className="mono wrap">{r.image}</dd>
                   <dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd>
                   <dt>Stop</dt><dd className="mono wrap">afk local stop {r.recipe}</dd>
+                  <dt>Bench</dt><dd className="mono wrap">afk local bench {r.recipe}</dd>
                 </dl>
               </div>
             ))}

@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/localbench"
+	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+)
+
+// fakeBench stands in for the bench itself and keeps what it was asked.
+func fakeBench(t *testing.T) *[]localbench.Target {
+	t.Helper()
+	var asked []localbench.Target
+	old := benchRun
+	benchRun = func(_ context.Context, _ *http.Client, tg localbench.Target, o localbench.Options, p localbench.Progress) (localbench.Result, error) {
+		asked = append(asked, tg)
+		p("run 1 of 1")
+		return localbench.Result{PromptTokens: o.Prompt, PromptTPS: 2000, GenTokens: o.Gen, DecodeTPS: 61.5, From: "engine",
+			Samples: []localbench.Sample{{PromptTokens: o.Prompt, PromptMS: 2000, GenTokens: o.Gen, GenMS: 4000}}}, nil
+	}
+	t.Cleanup(func() { benchRun = old })
+	return &asked
+}
+
+func TestLocalBenchOllama(t *testing.T) {
+	asked := fakeBench(t)
+	fo, url := newFakeOllama(t)
+	fo.have["qwen3:8b"] = true
+	in := ollamaPacman()
+	in.URL = url
+	in.Models = []string{"qwen3:8b"}
+	f := setupPull(t, in)
+	// AFK checked it at 40K: the bench runs at that context.
+	saveCheck(f.e, modelCheck{Engine: "ollama", Model: "qwen3:8b", Ctx: 40960, At: time.Now()})
+	out, errb, code := runLocal("bench", "qwen3:8b", "--runs", "1")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errb)
+	}
+	if len(*asked) != 1 || (*asked)[0].Kind != localbench.Ollama || (*asked)[0].Ctx != 40960 || (*asked)[0].Model != "qwen3:8b" {
+		t.Fatalf("asked %+v", *asked)
+	}
+	if !strings.Contains(out, "qwen3:8b: 62 tok/s writing, 2000 tok/s reading a 4000-token prompt") || !strings.Contains(out, "40K context") {
+		t.Errorf("out %q", out)
+	}
+	if !strings.Contains(errb, "· run 1 of 1") {
+		t.Errorf("progress %q", errb)
+	}
+	bs := readBenches(f.e)
+	if len(bs) != 1 || bs[0].DecodeTPS != 61.5 || bs[0].Engine != "ollama" {
+		t.Fatalf("kept %+v", bs)
+	}
+	// pulled shows it, and the engine rows too.
+	out, _, _ = runLocal("pulled")
+	if !strings.Contains(out, "speed: 62 tok/s writing") {
+		t.Errorf("pulled %q", out)
+	}
+	if s := engineSpeeds(f.e, in); len(s) != 1 || !strings.HasPrefix(s[0], "qwen3:8b: 62 tok/s") {
+		t.Errorf("speeds %v", s)
+	}
+	// A second bench replaces the first.
+	if _, _, code := runLocal("bench", "qwen3:8b", "--json"); code != 0 || len(readBenches(f.e)) != 1 {
+		t.Fatalf("second bench %d %d", code, len(readBenches(f.e)))
+	}
+	// Without a check, the context is just enough for the prompt.
+	saveCheck(f.e, modelCheck{Engine: "ollama", Model: "qwen3:8b"})
+	if _, _, code := runLocal("bench", "qwen3:8b", "--prompt", "1000", "--tokens", "100"); code != 0 || (*asked)[2].Ctx != 1000+100+512 {
+		t.Fatalf("ctx %d %+v", code, (*asked)[2])
+	}
+}
+
+func TestLocalBenchPicksAndRefuses(t *testing.T) {
+	asked := fakeBench(t)
+	_, url := newFakeOllama(t)
+	in := ollamaPacman()
+	in.URL = url
+	in.Models = []string{"a:1", "b:2"}
+	f := setupPull(t, in)
+	f.tty = false
+	// Nobody to ask: the models are named.
+	if _, errb, code := runLocal("bench", "--engine", "ollama"); code != 2 || !strings.Contains(errb, "a:1, b:2") {
+		t.Fatalf("no tty %d %q", code, errb)
+	}
+	f.tty = true
+	old := benchStdin
+	benchStdin = strings.NewReader("2\n")
+	t.Cleanup(func() { benchStdin = old })
+	if out, errb, code := runLocal("bench", "--engine", "ollama"); code != 0 || (*asked)[0].Model != "b:2" {
+		t.Fatalf("pick %d %q %q", code, out, errb)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"bench"}, "name a model"},
+		{[]string{"bench", "x", "y"}, "name one model"},
+		{[]string{"bench", "x:1", "--runs", "99"}, "--runs is 99"},
+		{[]string{"bench", "x:1", "--tokens", "abc"}, "isn't a number"},
+		{[]string{"bench", "x", "--engine", "llama.cpp"}, "llama.cpp isn't running"},
+	} {
+		if _, errb, code := runLocal(c.args...); code == 0 || !strings.Contains(errb, c.want) {
+			t.Errorf("%v: %d %q", c.args, code, errb)
+		}
+	}
+}
+
+func TestLocalBenchRecipe(t *testing.T) {
+	asked := fakeBench(t)
+	f, c := setupRun(t)
+	// A recipe that isn't running says how to start it.
+	if _, errb, code := runLocal("bench", "model-vllm"); code != 1 || !strings.Contains(errb, "afk local run model-vllm starts it") {
+		t.Fatalf("not running %d %q", code, errb)
+	}
+	rec := localrun.Record{Recipe: "model-vllm", Name: "afk-model-vllm-1", Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, Port: 8123, Served: "model-afk"}
+	_ = localrun.Save(f.e.State, rec)
+	if _, errb, code := runLocal("bench", "model-vllm"); code != 1 || !strings.Contains(errb, "afk local run model-vllm starts it again") {
+		t.Fatalf("stopped %d %q", code, errb)
+	}
+	c.running[rec.Name] = true
+	out, errb, code := runLocal("bench", "model-vllm")
+	if code != 0 {
+		t.Fatalf("exit %d %q %q", code, out, errb)
+	}
+	if g := (*asked)[0]; g.Kind != localbench.OpenAI || g.Base != "http://127.0.0.1:8123" || g.Model != "model-afk" {
+		t.Fatalf("asked %+v", g)
+	}
+	bs := readBenches(f.e)
+	if len(bs) != 1 || bs[0].Recipe != "model-vllm" || bs[0].Engine != "run" {
+		t.Fatalf("kept %+v", bs)
+	}
+	// The Models view shows it in place of the registry's figure.
+	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the registry's run on this card"}, {Key: "other", TPS: 10}}}}}
+	applyBenches(rep, bs)
+	got := rep.Groups[0].Fits
+	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "registry's figure was 40 tok/s") {
+		t.Errorf("fit %+v", got[0])
+	}
+	if got[1].Measured || got[1].TPS != 10 {
+		t.Errorf("other fit changed: %+v", got[1])
+	}
+	var v map[string]any
+	out, _, _ = runLocal("bench", "model-vllm", "--json")
+	if json.Unmarshal([]byte(out), &v) != nil || v["schema"] != "afk-local-bench/1" {
+		t.Errorf("json %q", out)
+	}
+}

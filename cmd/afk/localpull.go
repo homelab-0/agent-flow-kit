@@ -1188,11 +1188,14 @@ type pulledModel struct {
 	Name   string      `json:"name"`
 	Status string      `json:"status,omitempty"`
 	Check  *modelCheck `json:"check,omitempty"`
+	// Bench is AFK's last afk local bench of the model.
+	Bench *benchRecord `json:"bench,omitempty"`
 }
 
 func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	v := pulledView{Schema: "afk-local-pulled/1"}
 	checks := readChecks(e)
+	benches := readBenches(e)
 	checkOf := func(engine, model string) *modelCheck {
 		for i := range checks {
 			if checks[i].Engine == engine && checks[i].Model == model {
@@ -1214,11 +1217,11 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 				pe.Note = err.Error()
 			}
 			for _, m := range ms {
-				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID)})
+				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID), Bench: benchOf(benches, in.Name, m.ID, "")})
 			}
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
-				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m)})
+				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
 			}
 		}
 		v.Engines = append(v.Engines, pe)
@@ -1260,6 +1263,9 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 				line += ": " + m.Check.text() + ", checked " + m.Check.At.Local().Format("2006-01-02")
 			}
 			fmt.Fprintln(stdout, line)
+			if m.Bench != nil {
+				fmt.Fprintln(stdout, "    speed: "+m.Bench.text())
+			}
 		}
 		fmt.Fprintln(stdout)
 	}

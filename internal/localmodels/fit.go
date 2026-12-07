@@ -85,6 +85,10 @@ type Fit struct {
 	// where that figure comes from.
 	TPS       float64 `json:"tps,omitempty"`
 	SpeedFrom string  `json:"speed_from,omitempty"`
+	// PromptTPS is how fast it read a prompt and Measured says both
+	// figures are AFK's own bench on this machine (afk local bench).
+	PromptTPS float64 `json:"prompt_tps,omitempty"`
+	Measured  bool    `json:"measured,omitempty"`
 	Tools     bool    `json:"tools"`
 	Reasoning bool    `json:"reasoning"`
 	Vision    bool    `json:"vision"`

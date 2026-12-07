@@ -71,6 +71,14 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		if k == "u" {
 			return p.catalogUpdate()
 		}
+		if k == "b" {
+			rows := p.data.models.rows()
+			if len(rows) == 0 {
+				return nil
+			}
+			// afk local bench says when the recipe isn't running.
+			return p.run("local", "bench", rows[min(p.sel[TabLocal], len(rows)-1)].fit.Key)
+		}
 	case localEnginesView:
 		return p.enginesKey(k)
 	}
@@ -116,7 +124,7 @@ func ctxShort(n int) string { return localmodels.CtxLabel(n) }
 func (p *Panel) modelsLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localModelsView), nil}
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  ")}
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  ")}
 	m := p.data.models
 	switch {
 	case m == nil:
