@@ -538,15 +538,27 @@ func Statuses(ctx context.Context, run Runner, recs []Record) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, statusWorkers)
 	for i := range recs {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				recs[i].Status = "unknown"
+				return
+			}
 			recs[i].Status = Status(ctx, run, recs[i].Runtime, recs[i].Ref())
 		}(i)
 	}
 	wg.Wait()
 }
+
+// statusWorkers caps how many runtime inspections Statuses runs at once,
+// so a long list of records doesn't start a process per row.
+const statusWorkers = 4
 
 // Find is the record of the container named name, read now (after a
 // Claim, so a run that just finished is seen).

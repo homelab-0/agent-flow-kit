@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -298,6 +300,35 @@ func TestLocalEndpoint(t *testing.T) {
 	for _, h := range []string{"tcp://docker:2375", "ssh://me@gpu-box", "tcp://10.0.0.5:2376"} {
 		if LocalEndpoint(h) {
 			t.Errorf("%q counted as local", h)
+		}
+	}
+}
+
+func TestStatusesCapsWorkers(t *testing.T) {
+	var mu sync.Mutex
+	now, peak := 0, 0
+	run := Runner{Out: func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+		mu.Lock()
+		now++
+		peak = max(peak, now)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		return []byte("running\n"), nil
+	}}
+	recs := make([]Record, 12)
+	for i := range recs {
+		recs[i].Name = fmt.Sprintf("afk-%d", i)
+	}
+	Statuses(context.Background(), run, recs)
+	if peak > statusWorkers {
+		t.Fatalf("peak %d inspections at once, want at most %d", peak, statusWorkers)
+	}
+	for _, r := range recs {
+		if r.Status != "running" {
+			t.Fatalf("%s status %q", r.Name, r.Status)
 		}
 	}
 }
