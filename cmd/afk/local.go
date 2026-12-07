@@ -38,6 +38,10 @@ const localUsage = `afk local: this machine, for running models on it
                             pulled
   afk local pulled [--json] what AFK pulled and checked here
                             (afk local pull --help says more)
+  afk local search <words|owner/repo>
+                            GGUF models on Hugging Face; for a repo, how
+                            each quantization fits here, from the model's
+                            header (afk local search --help says more)
   afk local run <recipe>    run a catalog recipe in a container (docker or
                             podman): pinned image, the weights AFK pulled,
                             its server on 127.0.0.1
@@ -66,7 +70,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "search", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -90,6 +94,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localPullCmd(argv[0], argv[1:], stdout, stderr)
 	case "run", "stop", "ps":
 		return localRunCmd(argv[0], argv[1:], stdout, stderr)
+	case "search":
+		return localSearchCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
 		asJSON := false
 		for _, a := range argv[1:] {

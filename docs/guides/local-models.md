@@ -107,6 +107,24 @@ The catalog is downloaded the first time `afk local models` runs, from the regis
 
 To download a recipe's weights, or a model into Ollama or llama.cpp, see [models](#models) below; installing the engines they run on is next.
 
+### Any GGUF model on Hugging Face
+
+The registry has recipes for some models on some cards. For anything else, `afk local search` looks on Hugging Face:
+
+```
+afk local search qwen3 coder          GGUF repos for the words, most downloaded first
+afk local search Qwen/Qwen3-8B-GGUF   each quantization in the repo and how it fits here
+```
+
+For a repo, AFK reads its file list and the header of one model file: only the first megabytes, never the weights (a split file counts once, with all its parts; vision projectors are left out). The header gives the model's layers, KV heads and head size, so the KV cache at 64K of context is worked out rather than guessed: 2 × layers × KV heads × head size × context × 2 bytes, as llama.cpp keeps it (f16). For DeepSeek's latent attention it is the latent's size per layer, and layers without KV heads (the recurrent layers of a hybrid model) add nothing. Each quantization's size is its file's size on Hugging Face. The need is weights plus KV cache plus about 600 MB for llama.cpp, against what the GPUs have free less 512 MiB each, and system memory less 4 GiB:
+
+- **fits on GPU**: all of it on the GPU at 64K.
+- **experts on CPU**: a mixture of experts whose experts (their share is read from the header's tensor table) go to system memory and the rest to the GPU; it runs, more slowly.
+- **CPU offload**: more than the GPU has, within GPU and system memory together; some layers run on the CPU, slowly. When it would fit on the GPU at a shorter context, AFK says up to which.
+- **too big**: more than both.
+
+A model trained for less than 64K is checked at what it was trained for. Sliding-window layers are counted at the full context, so such a model needs less than shown. Only a model that fits on the GPU (or with its experts on the CPU) at 64K, and whose chat template handles tools, is marked for agents. Every figure is AFK's estimate; `afk local pull <repo>:<QUANT>` downloads one into llama.cpp and loads it once to measure the real one. `--ctx` checks another context, `--rev` another branch or commit, `--json` prints `afk-local-search/1` ([JSON](../reference/json.md#local-search-afk-local-search1)). `HF_TOKEN` is sent when set, for gated repos. `s` on the Local tab's Models view and **Search Hugging Face** on the web UI's Setup → Local models do the same.
+
 ## Engines
 
 `afk local engines` shows the inference engines AFK can install and run, Ollama and llama.cpp so far: whether each is installed, its version and how it was installed (its vendor's script, Homebrew, winget, a system package, mise), the build for this machine's GPU, the service that runs it, whether its server is running, whether it has the Messages API, its models and where it keeps them. The Local tab's Engines view and the web UI's **Setup → Engines** show the same.

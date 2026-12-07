@@ -21,6 +21,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
@@ -313,6 +314,34 @@ func webRoutes(api *host.API, h *hostDeps) {
 			view["report"] = r
 		}
 		return map[string]any{"schema": "afk-local-models-view/1", "machine": h.machine, "view": view}, nil
+	})
+	// A Hugging Face search for GGUF models (q: words), or one repo's
+	// quantizations checked against this machine (q: owner/name). It
+	// reads Hugging Face only (a repo's file list and one header) and
+	// changes nothing here.
+	api.Get("/v1/afk/local/search", func(ctx context.Context, r *host.Request) (any, error) {
+		qv := r.URL.Query()
+		q := strings.TrimSpace(qv.Get("q"))
+		if q == "" {
+			return nil, host.Errorf(http.StatusBadRequest, "q names words to search for, or a repo (owner/name)")
+		}
+		ctxN := localmodels.TargetCtx
+		if c := qv.Get("ctx"); c != "" {
+			n, err := parseCtx(c)
+			if err != nil {
+				return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+			}
+			ctxN = n
+		}
+		rev := qv.Get("rev")
+		if rev != "" && !localsearch.LooksLikeRepo(q) {
+			return nil, host.Errorf(http.StatusBadRequest, "rev goes with a repo (owner/name)")
+		}
+		rep, err := runLocalSearch(ctx, q, rev, ctxN, 20)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
+		}
+		return map[string]any{"schema": "afk-local-search-view/1", "machine": h.machine, "view": rep}, nil
 	})
 	// Downloading the catalog writes only AFK's own cache, from the
 	// registry's fixed addresses.

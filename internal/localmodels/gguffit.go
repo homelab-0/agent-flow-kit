@@ -1,0 +1,172 @@
+package localmodels
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/gguf"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+)
+
+// Fit levels for a GGUF model on this machine (an AFK estimate).
+const (
+	OnGPU      = "gpu"     // weights and KV cache at the context fit in free GPU memory
+	ExpertsCPU = "experts" // a mixture of experts' experts in system memory, the rest on the GPU
+	CPUOffload = "cpu"     // some layers in system memory: runs, slowly
+	TooBig     = "too-big" // more than GPU and system memory together
+	Unknown    = "unknown" // the header or the machine didn't say enough
+)
+
+// EngineOverhead is about what llama.cpp takes on a GPU beside the
+// weights and KV cache (its CUDA context and compute buffers): about
+// what a fitted formula for GGUF loads found as its error margin.
+const EngineOverhead = 600 << 20
+
+// gpuReserve is left free on each GPU: other programs come and go.
+const gpuReserve = 512 << 20
+
+// ramReserve is left to the rest of the machine when layers or experts
+// go to system memory.
+const ramReserve = 4 << 30
+
+// GGUFFit is how one GGUF model fits this machine at a context (an AFK
+// estimate from its header, never a measurement).
+type GGUFFit struct {
+	Level string `json:"level"`
+	// Ctx is the context it was checked at: the target, or less when
+	// the model was trained for less.
+	Ctx int `json:"ctx"`
+	// Weights is the file's size, KV the cache at Ctx, Need the two
+	// with the engine's overhead; GPUFree what the GPUs have free less
+	// a reserve, RAMFree the same for system memory.
+	Weights int64 `json:"weights"`
+	KV      int64 `json:"kv"`
+	Need    int64 `json:"need"`
+	GPUFree int64 `json:"gpu_free"`
+	RAMFree int64 `json:"ram_free"`
+	// MaxCtx is the most context that fits on the GPUs (0 none, or
+	// unknown).
+	MaxCtx int `json:"max_ctx,omitempty"`
+	// Agent is a model fit to drive an agent CLI: it fits on the GPU
+	// (or with experts offloaded) at the target, and its chat template
+	// handles tools.
+	Agent bool   `json:"agent"`
+	Text  string `json:"text"`
+	// Notes say where the estimate is rough.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// FitGGUF checks a GGUF model of shape s, whose files take weights
+// bytes, against the machine at target tokens of context.
+func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
+	f := GGUFFit{Ctx: target, Weights: weights}
+	if s.TrainCtx > 0 && s.TrainCtx < target {
+		f.Ctx = s.TrainCtx
+		f.Notes = append(f.Notes, fmt.Sprintf("trained for %s of context, so checked at that", CtxLabel(s.TrainCtx)))
+	}
+	if s.SlidingWindow > 0 {
+		f.Notes = append(f.Notes, "its sliding-window layers are counted at the full context, so it needs less than shown")
+	}
+	if s.Recurrent {
+		f.Notes = append(f.Notes, "its recurrent layers keep a small fixed state that isn't counted")
+	}
+	gpus, unified := 0, false
+	for _, g := range m.GPUs {
+		if !g.Counts {
+			continue
+		}
+		if g.Unified {
+			unified = true
+			continue
+		}
+		if !g.VRAMKnown {
+			continue
+		}
+		free := g.VRAMTotal
+		if g.UsedKnown {
+			free -= g.VRAMUsed
+		}
+		if free -= gpuReserve; free > 0 {
+			f.GPUFree += free
+			gpus++
+		}
+	}
+	if m.Memory.AvailableKnown {
+		f.RAMFree = max(m.Memory.Available-ramReserve, 0)
+	}
+	if unified {
+		// The GPU uses the machine's memory: one pool.
+		f.GPUFree, gpus = f.RAMFree, 1
+		f.RAMFree = 0
+	}
+	if !s.KVKnown || s.KVPerToken <= 0 {
+		f.Level = Unknown
+		f.Text = "the model's header doesn't say enough to size its KV cache"
+		return f
+	}
+	f.KV = s.KVPerToken * int64(f.Ctx)
+	overhead := int64(EngineOverhead) * int64(max(gpus, 1))
+	f.Need = weights + f.KV + overhead
+	if gpus > 0 {
+		if room := f.GPUFree - weights - overhead; room > 0 {
+			f.MaxCtx = int(min(room/s.KVPerToken, int64(max(s.TrainCtx, target)))) / 1024 * 1024
+		}
+	}
+	ctx := CtxLabel(f.Ctx)
+	switch {
+	case gpus == 0 && !m.Memory.AvailableKnown:
+		f.Level, f.Text = Unknown, "AFK couldn't read this machine's free memory"
+	case gpus > 0 && f.Need <= f.GPUFree:
+		f.Level = OnGPU
+		f.Text = fmt.Sprintf("fits on the GPU at %s: needs %s of %s free", ctx, hw.Bytes(f.Need), hw.Bytes(f.GPUFree))
+	case gpus > 0 && s.Experts > 0 && s.ExpertBytes > 0 && s.TensorBytes > 0 && m.Memory.AvailableKnown &&
+		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= f.RAMFree:
+		f.Level = ExpertsCPU
+		f.Text = fmt.Sprintf("fits at %s with its experts in system memory (%s there, %s on the GPU); slower", ctx, hw.Bytes(expertShare(s, weights)), hw.Bytes(f.Need-expertShare(s, weights)))
+	case m.Memory.AvailableKnown && f.Need <= f.GPUFree+f.RAMFree:
+		f.Level = CPUOffload
+		if gpus == 0 {
+			f.Text = fmt.Sprintf("runs on the CPU at %s: needs %s of %s free memory; slow", ctx, hw.Bytes(f.Need), hw.Bytes(f.RAMFree))
+		} else {
+			f.Text = fmt.Sprintf("needs %s at %s, more than the GPU's %s free: part runs on the CPU, slowly", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree))
+		}
+	case !m.Memory.AvailableKnown:
+		f.Level, f.Text = Unknown, fmt.Sprintf("needs %s at %s, more than the GPU's %s free; AFK couldn't read system memory", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree))
+	default:
+		f.Level = TooBig
+		f.Text = fmt.Sprintf("needs %s at %s, more than GPU and system memory together (%s)", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree+f.RAMFree))
+	}
+	if f.Level != OnGPU && f.MaxCtx >= 4096 && f.MaxCtx < f.Ctx {
+		f.Text += fmt.Sprintf("; on the GPU alone it fits up to %s", CtxLabel(f.MaxCtx))
+	}
+	f.Agent = (f.Level == OnGPU || f.Level == ExpertsCPU) && s.Tools && f.Ctx >= target
+	if !s.Tools {
+		if s.HasTemplate {
+			f.Notes = append(f.Notes, "its chat template doesn't handle tools, so it can't drive an agent CLI")
+		} else {
+			f.Notes = append(f.Notes, "it has no chat template, so it can't drive an agent CLI")
+		}
+	}
+	return f
+}
+
+// expertShare is the experts' part of weights bytes, by their share of
+// the tensors in the header AFK read.
+func expertShare(s gguf.Shape, weights int64) int64 {
+	return int64(float64(weights) * float64(s.ExpertBytes) / float64(s.TensorBytes))
+}
+
+// LevelText is a fit level in words, for tables.
+func LevelText(l string) string {
+	switch l {
+	case OnGPU:
+		return "fits on GPU"
+	case ExpertsCPU:
+		return "experts on CPU"
+	case CPUOffload:
+		return "CPU offload"
+	case TooBig:
+		return "too big"
+	}
+	return strings.ReplaceAll(l, "-", " ")
+}

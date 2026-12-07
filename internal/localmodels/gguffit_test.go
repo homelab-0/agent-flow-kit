@@ -1,0 +1,87 @@
+package localmodels
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/gguf"
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+)
+
+func forgeGGUF() hw.Machine {
+	return hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "nvidia", Name: "RTX 5090", Counts: true, VRAMKnown: true, UsedKnown: true, VRAMTotal: 32607 << 20, VRAMUsed: 3 << 30}},
+		Memory: hw.Memory{Total: 91 << 30, Available: 80 << 30, AvailableKnown: true},
+	}
+}
+
+func qwen3_8b() gguf.Shape {
+	return gguf.Shape{Arch: "qwen3", Layers: 36, TrainCtx: 131072, KVPerToken: 147456, KVKnown: true, KVLayers: 36, Tools: true, HasTemplate: true}
+}
+
+func TestFitGGUFWorkedExample(t *testing.T) {
+	// The design's worked example: 5.2 GB + 9.7 GB at 64K + 0.6 GB,
+	// about 15.5 GB, on a 5090 with the desktop using 3 GB.
+	f := FitGGUF(qwen3_8b(), 5_200_000_000, forgeGGUF(), TargetCtx)
+	if f.Level != OnGPU || !f.Agent || f.Ctx != 65536 {
+		t.Fatalf("%+v", f)
+	}
+	if gb := float64(f.Need) / 1e9; gb < 15.4 || gb > 15.6 {
+		t.Errorf("need %.2f GB", gb)
+	}
+	if f.MaxCtx < 65536 {
+		t.Errorf("max ctx %d", f.MaxCtx)
+	}
+}
+
+func TestFitGGUFLevels(t *testing.T) {
+	m := forgeGGUF()
+	// 30 GB of weights: past the GPU, within GPU + RAM.
+	f := FitGGUF(qwen3_8b(), 30<<30, m, TargetCtx)
+	if f.Level != CPUOffload || f.Agent || f.MaxCtx != 0 {
+		t.Errorf("cpu: %+v", f)
+	}
+	// 200 GB: too big.
+	if f := FitGGUF(qwen3_8b(), 200<<30, m, TargetCtx); f.Level != TooBig {
+		t.Errorf("too big: %+v", f)
+	}
+	// 22 GB: on the GPU only at a shorter context.
+	f = FitGGUF(qwen3_8b(), 22<<30, m, TargetCtx)
+	if f.Level != CPUOffload || f.MaxCtx < 4096 || f.MaxCtx >= 65536 || !strings.Contains(f.Text, "fits up to") {
+		t.Errorf("shorter: %+v", f)
+	}
+	// A mixture of experts whose experts are 80% of it: 40 GB on the
+	// GPU wouldn't fit, 8 GB beside 32 GB of experts in RAM does.
+	moe := qwen3_8b()
+	moe.Experts, moe.ExpertsUsed, moe.TensorBytes, moe.ExpertBytes = 128, 8, 100, 80
+	if f := FitGGUF(moe, 40<<30, m, TargetCtx); f.Level != ExpertsCPU || !f.Agent {
+		t.Errorf("experts: %+v", f)
+	}
+	// A short-trained model is checked at what it was trained for, and
+	// isn't for agents.
+	short := qwen3_8b()
+	short.TrainCtx = 8192
+	if f := FitGGUF(short, 1<<30, m, TargetCtx); f.Ctx != 8192 || f.Agent || f.Level != OnGPU {
+		t.Errorf("short: %+v", f)
+	}
+	// No tools in the template: fits, not for agents.
+	nt := qwen3_8b()
+	nt.Tools = false
+	if f := FitGGUF(nt, 1<<30, m, TargetCtx); f.Agent || len(f.Notes) == 0 {
+		t.Errorf("no tools: %+v", f)
+	}
+	// An unsizable header.
+	if f := FitGGUF(gguf.Shape{}, 1<<30, m, TargetCtx); f.Level != Unknown {
+		t.Errorf("unknown: %+v", f)
+	}
+	// Apple silicon: one pool of memory.
+	mac := hw.Machine{GPUs: []hw.GPU{{Vendor: "apple", Counts: true, Unified: true}}, Memory: hw.Memory{Available: 40 << 30, AvailableKnown: true}}
+	if f := FitGGUF(qwen3_8b(), 5<<30, mac, TargetCtx); f.Level != OnGPU || f.GPUFree != 36<<30 {
+		t.Errorf("unified: %+v", f)
+	}
+	// No GPU: the CPU.
+	cpu := hw.Machine{Memory: hw.Memory{Available: 40 << 30, AvailableKnown: true}}
+	if f := FitGGUF(qwen3_8b(), 5<<30, cpu, TargetCtx); f.Level != CPUOffload || !strings.Contains(f.Text, "CPU") {
+		t.Errorf("cpu only: %+v", f)
+	}
+}
