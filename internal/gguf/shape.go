@@ -180,11 +180,20 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 // comments ({# #}) and plain text aren't.
 var templateTagRE = regexp.MustCompile(`(?s)\{[{%].*?[}%]\}`)
 
+// templateCommentRE is a Jinja comment; templateStringRE a quoted string
+// in a tag. Neither uses tools.
+var (
+	templateCommentRE = regexp.MustCompile(`(?s)\{#.*?#\}`)
+	templateStringRE  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
+)
+
 // templateUsesTools says a chat template renders tools: a tag of it uses
 // tools or tool calls. A word in a comment or the plain text doesn't
 // count.
 func templateUsesTools(tmpl string) bool {
+	tmpl = templateCommentRE.ReplaceAllString(tmpl, "")
 	for _, t := range templateTagRE.FindAllString(tmpl, -1) {
+		t = templateStringRE.ReplaceAllString(t, `""`)
 		if strings.Contains(t, "tools") || strings.Contains(t, "tool_call") {
 			return true
 		}

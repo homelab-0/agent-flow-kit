@@ -205,7 +205,7 @@ func TestRepoFolderNamedQuantHasNoPull(t *testing.T) {
 	if pulls["Q4_K_M/model.gguf"] != "" || pulls["model-Q8_0.gguf"] != "o/f:Q8_0" {
 		t.Errorf("pulls %v", pulls)
 	}
-	if modelStem("a/Qwen3-8B-Q4_K_M-00001-of-00002.gguf", "Q4_K_M") != modelStem("Qwen3-8B-Q8_0.gguf", "Q8_0") || modelStem("base-Q4_K_M.gguf", "Q4_K_M") == modelStem("other-Q8_0.gguf", "Q8_0") {
+	if modelStem("Q4_K_M/Qwen3-8B-Q4_K_M-00001-of-00002.gguf", "Q4_K_M") != modelStem("Qwen3-8B-Q8_0.gguf", "Q8_0") || modelStem("base/model-Q4_K_M.gguf", "Q4_K_M") == modelStem("other/model-Q8_0.gguf", "Q8_0") || modelStem("base-Q4_K_M.gguf", "Q4_K_M") == modelStem("other-Q8_0.gguf", "Q8_0") {
 		t.Error("model stems")
 	}
 }

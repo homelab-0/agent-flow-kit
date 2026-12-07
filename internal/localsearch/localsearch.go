@@ -200,16 +200,25 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	return Report{Schema: Schema, Query: repo, Repo: r}, nil
 }
 
-// modelStem is a GGUF file's name without its folder, quantization,
-// split part and extension: what names the model in it.
+// modelStem is a GGUF file's name without its quantization, split part
+// and extension, with its folder unless the folder only names a
+// quantization: what names the model in it.
 func modelStem(file, quant string) string {
+	dir := path.Dir(file)
+	for dir != "." && dir != "/" && localstore.QuantName(path.Base(dir)) != "" {
+		dir = path.Dir(dir)
+	}
 	b := strings.ToLower(path.Base(file))
 	b = splitPartRE.ReplaceAllString(b, "")
 	b = strings.TrimSuffix(b, ".gguf")
 	if quant != "" {
 		b = strings.Replace(b, strings.ToLower(quant), "", 1)
 	}
-	return strings.Trim(b, "-_. ")
+	b = strings.Trim(b, "-_. ")
+	if dir != "." && dir != "/" {
+		b = strings.ToLower(dir) + "/" + b
+	}
+	return b
 }
 
 var splitPartRE = regexp.MustCompile(`-\d{5}-of-\d{5}`)

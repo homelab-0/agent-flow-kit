@@ -280,7 +280,11 @@ func TestTemplateUsesTools(t *testing.T) {
 		"{%- for call in message.tool_calls %}{{ call }}{% endfor %}": true,
 		"{# tools are not supported #}{{ messages }}":                 false,
 		"tools: none here {{ messages }}":                             false,
-		"":                                                            false,
+		`{{ "tools are not supported" }}{{ messages }}`:               false,
+		"{{ 'no tool_call here' }}":                                   false,
+		"{# {{ tools }} #}{{ messages }}":                             false,
+		`{% if "x" in tools %}{{ messages }}{% endif %}`:              true,
+		"": false,
 	} {
 		if got := templateUsesTools(tmpl); got != want {
 			t.Errorf("%q: %v", tmpl, got)
