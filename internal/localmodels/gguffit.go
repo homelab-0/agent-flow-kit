@@ -106,6 +106,11 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		return f
 	}
 	overhead := int64(EngineOverhead) * int64(max(gpus, 1))
+	if weights < 0 || weights > math.MaxInt64-overhead {
+		f.Level = Unknown
+		f.Text = "the model's file sizes are too big for AFK to count"
+		return f
+	}
 	if f.Ctx > 0 && s.KVPerToken > (math.MaxInt64-weights-overhead)/int64(f.Ctx) {
 		f.Level = Unknown
 		f.Text = "the model's KV cache at this context is too big for AFK to count"

@@ -1,6 +1,7 @@
 package localmodels
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -83,5 +84,13 @@ func TestFitGGUFLevels(t *testing.T) {
 	cpu := hw.Machine{Memory: hw.Memory{Available: 40 << 30, AvailableKnown: true}}
 	if f := FitGGUF(qwen3_8b(), 5<<30, cpu, TargetCtx); f.Level != CPUOffload || !strings.Contains(f.Text, "CPU") {
 		t.Errorf("cpu only: %+v", f)
+	}
+}
+
+func TestFitGGUFRefusesBadWeights(t *testing.T) {
+	for _, w := range []int64{-2, math.MaxInt64} {
+		if f := FitGGUF(qwen3_8b(), w, forgeGGUF(), TargetCtx); f.Level != Unknown || f.Agent {
+			t.Errorf("weights %d: %+v", w, f)
+		}
 	}
 }

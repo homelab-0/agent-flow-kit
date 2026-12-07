@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -138,5 +139,18 @@ func TestSearchGGUF(t *testing.T) {
 	}
 	if _, err := SearchGGUF(context.Background(), srv.Client(), " ", 5, ""); err == nil {
 		t.Error("searched for nothing")
+	}
+}
+
+func TestQuantsDropsAnOverflowingSplit(t *testing.T) {
+	files := []HFFile{
+		{Path: "m-Q8_0-00001-of-00002.gguf", Size: math.MaxInt64},
+		{Path: "m-Q8_0-00002-of-00002.gguf", Size: math.MaxInt64},
+		{Path: "m-Q4_K_M.gguf", Size: 100},
+		{Path: "m-Q2_K.gguf", Size: -5},
+	}
+	qs := Quants(files)
+	if len(qs) != 1 || qs[0].Name != "Q4_K_M" || qs[0].Bytes != 100 {
+		t.Fatalf("quants = %+v, want only Q4_K_M", qs)
 	}
 }
