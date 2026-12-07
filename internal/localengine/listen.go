@@ -32,16 +32,23 @@ func listenInode(file string, port int) string {
 	}
 	defer fh.Close()
 	want := fmt.Sprintf(":%04X", port)
+	other := ""
 	sc := bufio.NewScanner(fh)
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		// sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
-		if len(f) < 10 || f[3] != "0A" || !strings.HasSuffix(f[1], want) {
+		if len(f) < 10 || f[3] != "0A" || !strings.HasSuffix(f[1], want) || f[9] == "0" {
 			continue
 		}
-		if f[9] != "0" {
+		// AFK starts LM Studio on 127.0.0.1 (or ::1): a socket there is
+		// the one; another address is only a fallback.
+		switch strings.TrimSuffix(f[1], want) {
+		case "0100007F", "00000000000000000000000001000000":
 			return f[9]
 		}
+		if other == "" {
+			other = f[9]
+		}
 	}
-	return ""
+	return other
 }

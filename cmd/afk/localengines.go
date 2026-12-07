@@ -82,7 +82,13 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 		if !ok || !out[i].Installed {
 			continue
 		}
-		if man, _ := localengine.Lookup(out[i].Name); !man.SelfUpdates && !r.sameProgram(out[i].Path) {
+		if man, _ := localengine.Lookup(out[i].Name); man.SelfUpdates {
+			// Its program rewrites itself, so only where AFK put it says
+			// it's still AFK's install.
+			if r.Path == "" || r.Path != out[i].Path {
+				continue
+			}
+		} else if !r.sameProgram(out[i].Path) {
 			continue
 		}
 		switch {

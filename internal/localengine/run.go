@@ -194,6 +194,10 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 	// Studio keeps the last port it was asked for, even a start that
 	// failed because the port was taken.
 	srvPort := man.Port
+	moved := ""
+	if in.Port > 0 && in.Port != srvPort {
+		moved = fmt.Sprintf(" LM Studio was set to port %d; it now keeps %d, where AFK's routing looks.", in.Port, srvPort)
+	}
 	argv := append([]string{path}, bin.ServerOnArgs(srvPort)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
@@ -233,7 +237,7 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 	if !startedMark(e, man) {
 		note = fmt.Sprintf(" AFK couldn't tell which process or server run this is, so it won't stop it: %s server stop does", filepath.Base(path))
 	}
-	return fmt.Sprintf("Started %s's server on %s (%s).%s", man.Display, url, strings.Join(argv[1:], " "), note), nil
+	return fmt.Sprintf("Started %s's server on %s (%s).%s%s", man.Display, url, strings.Join(argv[1:], " "), moved, note), nil
 }
 
 func stopByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {

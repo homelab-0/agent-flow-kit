@@ -337,6 +337,10 @@ func TestLocalEngineReviewRules(t *testing.T) {
 	if !applyRecords(f.e, []localengine.Info{{Name: "lmstudio", Installed: true, Method: "script", Path: lms}})[0].ByAFK {
 		t.Error("lms rewritten by LM Studio's daemon no longer AFK's")
 	}
+	// The same way installed in another folder isn't AFK's install.
+	if applyRecords(f.e, []localengine.Info{{Name: "lmstudio", Installed: true, Method: "script", Path: filepath.Join(f.e.Home, "other", "lms")}})[0].ByAFK {
+		t.Error("an LM Studio elsewhere taken for AFK's")
+	}
 }
 
 // An engine AFK didn't install shows the vendor's or the system's own
