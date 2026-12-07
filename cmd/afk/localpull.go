@@ -362,6 +362,10 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	t, err := resolvePullTarget(f.args[0], f.engine, isRecipe)
 	if err != nil {
+		if cat == nil && pullCatalog(ctx) == nil {
+			// It may be a recipe key: there's no catalog here to say.
+			err = usageError{fmt.Errorf("%v; AFK has no model catalog here yet, so recipe keys aren't known: afk local catalog update downloads it", err)}
+		}
 		return fail(err)
 	}
 	if verb == "pull" || verb == "rm" {

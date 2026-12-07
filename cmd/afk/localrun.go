@@ -391,7 +391,9 @@ func printRunPlan(w io.Writer, id string, s localrun.Spec, tokenAsk []string, rt
 	for _, u := range users {
 		fmt.Fprintf(w, "  GPU      %s (pid %d) holds %d MiB\n", u.Name, u.PID, u.MiB)
 	}
-	fmt.Fprintf(w, "  command  %s %s\n", rt.Path, shellJoin(argv))
+	if len(argv) > 0 {
+		fmt.Fprintf(w, "  command  %s %s\n", rt.Path, shellJoin(argv))
+	}
 }
 
 // shellJoin shows argv as one might type it.
@@ -499,7 +501,7 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 	for _, r := range localrun.Records(e.State) {
 		st := localrun.Status(ctx, runRunner, r.Runtime, r.Name)
 		row := tui.LocalEngineRow{Name: r.Name, Display: path.Base(r.Recipe), Container: r.Recipe, Installed: true, Running: st == "running", CanStop: true,
-			InstalledText: "container " + r.Name + " (" + r.Runtime.Name + "), " + st,
+			InstalledText: r.Name + " (" + r.Runtime.Name + "), " + st,
 			Program:       r.Image,
 			Server:        r.URL() + " on 127.0.0.1 only",
 			API:           "OpenAI chat completions",
