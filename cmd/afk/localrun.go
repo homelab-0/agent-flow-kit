@@ -261,7 +261,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	// A container of this recipe that is still there (a record, or one
 	// left by a run that was stopped midway) is either running, so this
 	// run is refused, or over, and removed once you say yes.
-	stale := false
+	stale, reaped := false, false
 	for _, rec := range localrun.Records(e.State) {
 		if rec.Name == spec.Name {
 			st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref())
@@ -273,6 +273,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 				if err := localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref()); err != nil {
 					return fail(fmt.Errorf("the last run of %s left processes AFK couldn't stop (%v); afk local stop %s tries again", id, err, id))
 				}
+				reaped = true
 			}
 		}
 	}
@@ -296,7 +297,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
-	memErr := spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), spec.Env["CUDA_VISIBLE_DEVICES"])
+	memErr := checkVLLMMemory(ctx, spec, spec.Env["CUDA_VISIBLE_DEVICES"], reaped)
 	if f.dry || f.json && !f.yes {
 		if f.json {
 			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "spec": spec, "runtime": rt, "port": port, "gpu_users": users}

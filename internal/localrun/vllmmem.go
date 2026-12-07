@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+// driverReservedMiB is about what nvidia-smi counts in a GPU's total that
+// CUDA doesn't report.
+const driverReservedMiB = 480
+
+// cudaContextMiB is about what a process's CUDA context takes on a GPU.
+const cudaContextMiB = 512
+
 // DefaultVLLMMemory is vLLM's own --gpu-memory-utilization default.
 const DefaultVLLMMemory = 0.9
 
@@ -112,9 +119,15 @@ func (s Spec) CheckVLLMMemory(gs []GPUMem, visible string) error {
 	share, n := s.VLLMMemory()
 	for i := 0; i < n && i < len(gs); i++ {
 		g := gs[i]
-		need := int(share * float64(g.TotalMiB))
-		if g.FreeMiB < need {
-			most := float64(g.FreeMiB)/float64(g.TotalMiB) - 0.02
+		// vLLM takes its share of the memory CUDA reports, which leaves
+		// out what the driver reserves (about 480 MiB of nvidia-smi's
+		// total).
+		need := int(share * float64(g.TotalMiB-driverReservedMiB))
+		// vLLM's own CUDA context takes some of what is free before it
+		// measures.
+		free := g.FreeMiB - cudaContextMiB
+		if free < need {
+			most := float64(free)/float64(g.TotalMiB) - 0.01
 			hint := "free some GPU memory first"
 			if most >= 0.1 {
 				hint = fmt.Sprintf("free some GPU memory, or ask for less with --gpu-memory %.2f (or lower; the model and its cache must still fit)", float64(int(most*100))/100)

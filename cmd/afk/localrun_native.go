@@ -71,6 +71,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		}
 		steps = localrun.VenvSteps(uv, dir, v)
 	}
+	reaped := false
 	for _, rec := range localrun.Records(e.State) {
 		if rec.Name == spec.Name {
 			st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref())
@@ -82,6 +83,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 				if err := localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref()); err != nil {
 					return fail(fmt.Errorf("the last run of %s left processes AFK couldn't stop (%v); afk local stop %s tries again", id, err, id))
 				}
+				reaped = true
 			}
 		}
 	}
@@ -129,7 +131,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	if visible == "" {
 		visible = os.Getenv("CUDA_VISIBLE_DEVICES")
 	}
-	memErr := spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), visible)
+	memErr := checkVLLMMemory(ctx, spec, visible, reaped)
 	if dry {
 		if f.json {
 			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": steps, "spec": spec, "port": port, "gpu_users": users}
@@ -341,9 +343,6 @@ func shownEnv(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == "PATH" {
-			continue
-		}
 		if slices.Contains([]string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}, k) {
 			if v == "" {
 				continue
@@ -460,4 +459,16 @@ func findCUDA() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// checkVLLMMemory is spec.CheckVLLMMemory on the GPUs as they are now.
+// Right after AFK killed what a dead run left, the driver frees that
+// memory a moment later, so a shortfall is read again for a few seconds.
+func checkVLLMMemory(ctx context.Context, spec localrun.Spec, visible string, reaped bool) error {
+	err := spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), visible)
+	for i := 0; reaped && err != nil && i < 20 && ctx.Err() == nil; i++ {
+		time.Sleep(500 * time.Millisecond)
+		err = spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), visible)
+	}
+	return err
 }

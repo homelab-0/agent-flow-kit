@@ -594,8 +594,16 @@ func TestVLLMMemory(t *testing.T) {
 	}
 	gs := []GPUMem{{Index: 0, TotalMiB: 32607, FreeMiB: 28800}}
 	err := s.CheckVLLMMemory(gs, "")
-	if err == nil || !strings.Contains(err.Error(), "--gpu-memory 0.86") {
+	if err == nil || !strings.Contains(err.Error(), "--gpu-memory 0.85") {
 		t.Fatalf("%v", err)
+	}
+	// Measured on a 32 GiB card: vLLM came up at 0.9 with 29544 MiB
+	// free, and stopped with about 29350.
+	if err := s.CheckVLLMMemory([]GPUMem{{TotalMiB: 32607, FreeMiB: 29544}}, ""); err != nil {
+		t.Error(err)
+	}
+	if s.CheckVLLMMemory([]GPUMem{{TotalMiB: 32607, FreeMiB: 29350}}, "") == nil {
+		t.Error("passed a start vLLM refused")
 	}
 	if s.CheckVLLMMemory(gs, "1") != nil {
 		t.Error("checked GPUs CUDA_VISIBLE_DEVICES picks")
