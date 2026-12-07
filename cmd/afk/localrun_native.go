@@ -269,7 +269,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
 		}
 		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(context.WithoutCancel(ctx), runRunner, rec.Runtime, rec.Ref()) != "gone" {
-			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again", id, err, rerr, id))
+			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again (its log is at %s)", id, err, rerr, id, logFile))
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
