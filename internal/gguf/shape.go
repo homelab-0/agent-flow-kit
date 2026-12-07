@@ -2,6 +2,7 @@ package gguf
 
 import (
 	"math"
+	"regexp"
 	"strings"
 )
 
@@ -80,7 +81,7 @@ func ShapeOf(h *Header) Shape {
 	}
 	tmpl := h.String("tokenizer.chat_template")
 	s.HasTemplate = tmpl != ""
-	s.Tools = strings.Contains(tmpl, "tools") || strings.Contains(tmpl, "tool_call")
+	s.Tools = templateUsesTools(tmpl)
 	s.KVPerToken, s.KVLayers, s.KVKnown = kvPerToken(h, s.Layers)
 	s.MLA = hasKey(h, "attention.key_length_mla")
 	// Sums are checked: a total that won't fit in an int64 is unknown.
@@ -130,6 +131,9 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 	}
 	kv, ok := h.PerLayer("attention.head_count_kv", layers)
 	if !ok {
+		if hasKey(h, "attention.head_count_kv") {
+			return 0, 0, false // there, but not a count AFK could read
+		}
 		// No KV head count means as many as attention heads.
 		kv, ok = h.PerLayer("attention.head_count", layers)
 	}
@@ -170,4 +174,20 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 		n++
 	}
 	return total, n, n > 0
+}
+
+// templateTagRE is one Jinja statement or expression ({% %} or {{ }});
+// comments ({# #}) and plain text aren't.
+var templateTagRE = regexp.MustCompile(`(?s)\{[{%].*?[}%]\}`)
+
+// templateUsesTools says a chat template renders tools: a tag of it uses
+// tools or tool calls. A word in a comment or the plain text doesn't
+// count.
+func templateUsesTools(tmpl string) bool {
+	for _, t := range templateTagRE.FindAllString(tmpl, -1) {
+		if strings.Contains(t, "tools") || strings.Contains(t, "tool_call") {
+			return true
+		}
+	}
+	return false
 }

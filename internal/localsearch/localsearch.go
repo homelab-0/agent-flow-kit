@@ -7,6 +7,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,7 +132,7 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		}
 		r.HeaderFrom, r.Shape = q.Files[0], gguf.ShapeOf(h)
 		if len(q.Files) > 1 {
-			r.Notes = append(r.Notes, "the experts' share is read from the first part of a split file")
+			r.Notes = append(r.Notes, "the header was read from the first part of a split file, which holds only some of the tensors, so AFK doesn't estimate placing its experts in system memory")
 		}
 		break
 	}
@@ -152,7 +155,8 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	for _, q := range qs {
 		seen[strings.ToUpper(q.Name)]++
 	}
-	dup := false
+	dup, other := false, false
+	headStem := modelStem(r.HeaderFrom, localstore.QuantName(r.HeaderFrom))
 	// llama.cpp's repo:QUANT pulls the default branch, so a report on
 	// another revision gives no pull argument.
 	pullable := rev == "main"
@@ -161,8 +165,19 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 			continue // its header says it's no model (a draft or adapter)
 		}
 		out := Quant{Quant: q, Fit: localmodels.FitGGUF(r.Shape, q.Bytes, m, target)}
+		if r.CheckCtx < target {
+			// The report's note says it once for all.
+			out.Fit.Notes = slices.DeleteFunc(out.Fit.Notes, func(n string) bool { return strings.HasPrefix(n, "trained for ") })
+		}
+		if out.Fit.Agent && modelStem(q.Files[0], q.Name) != headStem {
+			// Another model in the same repo: its own template and
+			// context weren't read.
+			out.Fit.Agent = false
+			other = true
+		}
 		switch {
-		case !pullable, localstore.QuantName(q.Files[0]) == "":
+		// llama.cpp finds repo:QUANT by the file's own name, not its folder.
+		case !pullable, localstore.QuantName(path.Base(q.Files[0])) == "":
 		case seen[strings.ToUpper(q.Name)] > 1:
 			dup = true
 		default:
@@ -176,8 +191,25 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	if !pullable {
 		r.Notes = append(r.Notes, "afk local pull takes the default branch, so this report on "+rev+" gives no pull names")
 	}
+	if other {
+		r.Notes = append(r.Notes, "some files name another model than the one whose header AFK read, so they aren't marked for agents")
+	}
 	if dup {
 		r.Notes = append(r.Notes, "some quantizations share a name (several models or folders in one repo), so repo:QUANT can't say which; their sizes are each file's, their shape the one read")
 	}
 	return Report{Schema: Schema, Query: repo, Repo: r}, nil
 }
+
+// modelStem is a GGUF file's name without its folder, quantization,
+// split part and extension: what names the model in it.
+func modelStem(file, quant string) string {
+	b := strings.ToLower(path.Base(file))
+	b = splitPartRE.ReplaceAllString(b, "")
+	b = strings.TrimSuffix(b, ".gguf")
+	if quant != "" {
+		b = strings.Replace(b, strings.ToLower(quant), "", 1)
+	}
+	return strings.Trim(b, "-_. ")
+}
+
+var splitPartRE = regexp.MustCompile(`-\d{5}-of-\d{5}`)

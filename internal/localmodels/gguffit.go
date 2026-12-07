@@ -71,7 +71,7 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	if s.Recurrent {
 		f.Notes = append(f.Notes, "its recurrent layers keep a small fixed state that isn't counted")
 	}
-	gpus, unified := 0, false
+	gpus, unified, unmeasured := 0, false, false
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
@@ -86,6 +86,8 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		free := g.VRAMTotal
 		if g.UsedKnown {
 			free -= g.VRAMUsed
+		} else {
+			unmeasured = true
 		}
 		if free -= gpuReserve; free > 0 {
 			f.GPUFree += free
@@ -130,7 +132,7 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	case gpus > 0 && f.Need <= f.GPUFree:
 		f.Level = OnGPU
 		f.Text = fmt.Sprintf("fits on the GPU at %s: needs %s of %s free", ctx, hw.Bytes(f.Need), hw.Bytes(f.GPUFree))
-	case gpus > 0 && s.Experts > 0 && s.ExpertBytes > 0 && s.TensorBytes > 0 && m.Memory.AvailableKnown &&
+	case gpus > 0 && s.Experts > 0 && s.SplitCount <= 1 && s.ExpertBytes > 0 && s.TensorBytes > 0 && m.Memory.AvailableKnown &&
 		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= f.RAMFree:
 		f.Level = ExpertsCPU
 		f.Text = fmt.Sprintf("fits at %s with its experts in system memory (%s there, %s on the GPU); slower", ctx, hw.Bytes(expertShare(s, weights)), hw.Bytes(f.Need-expertShare(s, weights)))
@@ -151,6 +153,11 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Text += fmt.Sprintf("; on the GPU alone it fits up to %s", CtxLabel(f.MaxCtx))
 	}
 	f.Agent = (f.Level == OnGPU || f.Level == ExpertsCPU) && s.Tools && f.Ctx >= target
+	if unmeasured && (f.Level == OnGPU || f.Level == ExpertsCPU) {
+		// Free memory counted from the total: the fit may not hold.
+		f.Agent = false
+		f.Notes = append(f.Notes, "AFK couldn't read how much GPU memory is in use, so it counted all of it as free; not marked for agents until a load measures it")
+	}
 	if !s.Tools {
 		if s.HasTemplate {
 			f.Notes = append(f.Notes, "its chat template doesn't handle tools, so it can't drive an agent CLI")

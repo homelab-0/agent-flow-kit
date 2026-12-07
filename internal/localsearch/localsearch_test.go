@@ -173,3 +173,39 @@ func TestRepoChecksAtTrainedContext(t *testing.T) {
 		t.Errorf("notes %v", r.Repo.Notes)
 	}
 }
+
+// A quantization named only by its folder gets no repo:QUANT pull, which
+// llama.cpp couldn't match to the file.
+func TestRepoFolderNamedQuantHasNoPull(t *testing.T) {
+	commit := strings.Repeat("c", 40)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/models/o/f/revision/main":
+			w.Write([]byte(`{"sha":"` + commit + `"}`))
+		case r.URL.Path == "/api/models/o/f/tree/"+commit:
+			w.Write([]byte(`[{"type":"file","path":"Q4_K_M/model.gguf","size":100},{"type":"file","path":"model-Q8_0.gguf","size":200}]`))
+		case strings.HasPrefix(r.URL.Path, "/o/f/resolve/"+commit+"/"):
+			w.Write(header("llama", ""))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := localstore.HFBase
+	localstore.HFBase = srv.URL
+	defer func() { localstore.HFBase = old }()
+	r, err := Repo(context.Background(), srv.Client(), "o/f", "", "", hw.Machine{}, 65536, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulls := map[string]string{}
+	for _, q := range r.Repo.Quants {
+		pulls[q.Files[0]] = q.Pull
+	}
+	if pulls["Q4_K_M/model.gguf"] != "" || pulls["model-Q8_0.gguf"] != "o/f:Q8_0" {
+		t.Errorf("pulls %v", pulls)
+	}
+	if modelStem("a/Qwen3-8B-Q4_K_M-00001-of-00002.gguf", "Q4_K_M") != modelStem("Qwen3-8B-Q8_0.gguf", "Q8_0") || modelStem("base-Q4_K_M.gguf", "Q4_K_M") == modelStem("other-Q8_0.gguf", "Q8_0") {
+		t.Error("model stems")
+	}
+}

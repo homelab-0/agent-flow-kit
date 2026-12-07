@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 const localSearchUsage = `afk local search: GGUF models on Hugging Face, and how each fits here
@@ -114,6 +115,12 @@ func localSearchCmd(argv []string, stdout, stderr io.Writer) int {
 	isRepo := localsearch.LooksLikeRepo(q)
 	if !isRepo && rev != "" {
 		return usage(fmt.Errorf("--rev goes with a repo (owner/name)"))
+	}
+	if rev != "" && !localstore.ValidRevision(rev) {
+		return usage(fmt.Errorf("--rev %q isn't a Hugging Face revision", rev))
+	}
+	if !isRepo && len(q) > 200 {
+		return usage(fmt.Errorf("search for one to 200 characters"))
 	}
 	r, err := runLocalSearch(context.Background(), q, rev, ctxN, limit)
 	if err != nil {

@@ -899,7 +899,7 @@ function ModelSearch() {
         {q && <button className="btn sm" type="button" onClick={() => (from ? run(from) : setQ(""))}>{from ? "Back" : "Clear"}</button>}
       </form>
       {!q && <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>GGUF models for llama.cpp. For a repo, AFK reads its file list and one model's header (never the weights) and estimates how each quantization fits this machine.</div>}
-      {s.error && <div className="err" style={{ marginTop: 8 }}>{s.error}</div>}
+      {q && s.error && <div className="err" style={{ marginTop: 8 }}>{s.error}</div>}
       {r && !r.repo && (
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table className="tbl">
@@ -924,7 +924,7 @@ function ModelSearch() {
           <b style={{ fontWeight: 600 }}>{r.repo.shape.name ? `${r.repo.shape.name} · ` : ""}{r.repo.id}</b>
           <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>
             {[r.repo.shape.arch,
-              r.repo.shape.experts ? `${r.repo.shape.experts} experts, ${r.repo.shape.experts_used} per token` : "",
+              r.repo.shape.experts ? `${r.repo.shape.experts} experts${r.repo.shape.experts_used ? `, ${r.repo.shape.experts_used} per token` : ""}` : "",
               r.repo.shape.layers ? `${r.repo.shape.layers} layers` : "",
               r.repo.shape.train_ctx ? `trained for ${ctxLabel(r.repo.shape.train_ctx)}` : "",
               r.repo.shape.kv_known ? `${bytesText(r.repo.shape.kv_per_token * 1024)} KV per 1K tokens` : "",

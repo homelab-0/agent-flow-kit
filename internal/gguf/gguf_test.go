@@ -273,3 +273,17 @@ func TestShapeSumsAndHeads(t *testing.T) {
 		t.Errorf("partial cache taken as known: %+v", s)
 	}
 }
+
+func TestTemplateUsesTools(t *testing.T) {
+	for tmpl, want := range map[string]bool{
+		"{% if tools %}{{ tools | tojson }}{% endif %}{{ messages }}": true,
+		"{%- for call in message.tool_calls %}{{ call }}{% endfor %}": true,
+		"{# tools are not supported #}{{ messages }}":                 false,
+		"tools: none here {{ messages }}":                             false,
+		"":                                                            false,
+	} {
+		if got := templateUsesTools(tmpl); got != want {
+			t.Errorf("%q: %v", tmpl, got)
+		}
+	}
+}

@@ -1236,13 +1236,15 @@ func (p *Panel) Lines() []line {
 		body, hint = p.palLines(w), line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "↵"), sg(t.Dim, " run  "), sg(t.Key, "esc"), sg(t.Dim, " close  ")}
 		p.askDrawn = false
 	}
+	var askIn []line
 	if a := p.ask; a != nil && a.tab == p.tab && p.loaded(p.tab) && p.data.err[p.tab] == "" {
-		// The input sits above the rows, so it never scrolls out of view.
-		in := []line{{sg(t.Key, " "+a.label+" "), sg(t.Plain, a.text), sg(t.Accent, "▏")}}
+		// The input sits above the rows and outside their scrolling, so
+		// it never scrolls out of view.
+		askIn = []line{{sg(t.Key, " "+a.label+" "), sg(t.Plain, a.text), sg(t.Accent, "▏")}}
 		for _, l := range wrap(a.hint, max(w-4, 20)) {
-			in = append(in, line{sg(t.Dim, "  "+l)})
+			askIn = append(askIn, line{sg(t.Dim, "  "+l)})
 		}
-		body = append(append(in, nil), body...)
+		askIn = append(askIn, nil)
 		verb := a.verb
 		if verb == "" {
 			verb = "save"
@@ -1315,10 +1317,15 @@ func (p *Panel) Lines() []line {
 				p.askShown = false
 				body = tooSmall
 			}
+			body = append(askIn, body...)
 			body = body[:min(len(body), room)]
+		} else if askIn != nil {
+			body = append(askIn, scrollTo(body, max(room-len(askIn), 1))...)
 		} else {
 			body = scrollTo(body, room)
 		}
+	} else if askIn != nil {
+		body = append(askIn, body...)
 	}
 	for _, l := range body {
 		out = append(out, fitLine(l, w))

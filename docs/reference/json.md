@@ -293,7 +293,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 ## Local search (`afk-local-search/1`)
 
-`afk local search --json` prints `query` and, for words, `repos`: `id`, `downloads`, `likes`, `updated` (absent when Hugging Face didn't say), `gated` (absent when not) and `pipeline`. For a repo it prints `repo` instead:
+`afk local search --json` prints `query` and, for words, `repos` (absent when nothing matched): `id`, `downloads`, `likes`, `updated` (absent when Hugging Face didn't say), `gated` (absent when not) and `pipeline`. For a repo it prints `repo` instead:
 
 - `id`, `revision` (as asked), `commit` (what it pointed to), `header_from` (the file whose header AFK read), `target_ctx` (as asked), `check_ctx` (what the fits are checked at: `target_ctx`, or the model's trained context when that is less), `read_at`, `notes`.
 - `shape`, from the header: `arch`, `name`, `layers`, `train_ctx`, `kv_per_token` (bytes of f16 KV cache per token, over all layers) with `kv_known` (false when the header doesn't say enough; then every fit is `unknown`), `kv_layers`, `sliding_window`, `recurrent`, `mla` (the file was converted for latent attention), `experts` and `experts_used` (absent for a dense model), `params` (absent for a split file, whose first part holds only some tensors), `tensor_bytes` and `expert_bytes` (the tensors in that file, and the experts' share; absent when a type's size isn't known), `tools` (the chat template handles tools), `has_template`, `split_count` and `file_type`.

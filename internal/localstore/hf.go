@@ -118,16 +118,21 @@ func hfGet(ctx context.Context, c *http.Client, u, token string, extra http.Head
 func hfStatusErr(resp *http.Response, what string) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	msg := strings.TrimSpace(cleanText(string(b), 512))
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		// Hugging Face answers 401 for a private repo, and for one that
-		// doesn't exist, as well as for a gated one without a token.
-		return fmt.Errorf("%s: Hugging Face refused (%s): the repo is gated or private, or doesn't exist. For a gated model, accept its terms on huggingface.co and set HF_TOKEN", what, resp.Status)
-	case http.StatusNotFound:
-		return fmt.Errorf("%s: not found on Hugging Face", what)
-	}
 	if len(msg) > 200 {
 		msg = msg[:200]
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		why := "a gated model needs its terms accepted on huggingface.co and HF_TOKEN set; a private or missing repo is refused the same way"
+		if resp.Request != nil && resp.Request.Header.Get("Authorization") != "" {
+			why = "HF_TOKEN may be expired or wrong, or its account hasn't accepted a gated model's terms; a private or missing repo is refused the same way"
+		}
+		if msg != "" {
+			return fmt.Errorf("%s: Hugging Face refused (%s: %s); %s", what, resp.Status, msg, why)
+		}
+		return fmt.Errorf("%s: Hugging Face refused (%s); %s", what, resp.Status, why)
+	case http.StatusNotFound:
+		return fmt.Errorf("%s: not found on Hugging Face", what)
 	}
 	return fmt.Errorf("%s: Hugging Face answered %s %s", what, resp.Status, msg)
 }

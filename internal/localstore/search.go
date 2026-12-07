@@ -158,9 +158,9 @@ func Quants(files []HFFile) []Quant {
 		}
 		q := Quant{Name: QuantName(ps[0].f.Path)}
 		for j, p := range ps {
-			// A size Hugging Face reports as negative, or parts whose sum
+			// A size Hugging Face reports as zero or negative, or parts whose sum
 			// won't fit in an int64, make the quantization unusable.
-			if p.i != j+1 || p.f.Size < 0 || q.Bytes > math.MaxInt64-p.f.Size {
+			if p.i != j+1 || p.f.Size <= 0 || q.Bytes > math.MaxInt64-p.f.Size {
 				q.Files = nil
 				break
 			}

@@ -121,7 +121,7 @@ func TestLocalSearchRepo(t *testing.T) {
 
 func TestLocalSearchUsage(t *testing.T) {
 	var out, errb bytes.Buffer
-	for _, args := range [][]string{{"search"}, {"search", "x", "--limit", "0"}, {"search", "words", "--rev", "main"}, {"search", "--ctx", "big", "o/r"}} {
+	for _, args := range [][]string{{"search"}, {"search", "x", "--limit", "0"}, {"search", "words", "--rev", "main"}, {"search", "--ctx", "big", "o/r"}, {"search", "o/r", "--rev", "bad!"}, {"search", strings.Repeat("a", 201)}} {
 		if code := localCmd(args, &out, &errb); code != 2 {
 			t.Errorf("%v: %d", args, code)
 		}
