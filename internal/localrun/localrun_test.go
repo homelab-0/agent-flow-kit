@@ -569,3 +569,20 @@ func TestTailFileReadsTheEnd(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func TestNativePlanRefusesOddPaths(t *testing.T) {
+	for _, arg := range []string{`"/tmp/../models/m"`, `"x\n/etc/passwd"`} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,
+			"entrypoint":"vllm","args":["serve",`+arg+`],
+			"weights":[{"repo":"o/m","revision":"rev","at":"/models/m","layout":"hub"}]}`), t.TempDir())
+		if err != nil {
+			continue // refused by Plan already
+		}
+		if _, err := s.NativePlanFor("/v/bin/vllm", 18000, t.TempDir(), func(repo, rev string) string { return "" }, t.TempDir()); err == nil {
+			t.Errorf("%s: not refused", arg)
+		}
+	}
+	if got := rewritePaths("a\n/models/m", []string{"/models/m"}, func(string) string { return "/h" }); got != "a\n/h" {
+		t.Errorf("after a newline: %q", got)
+	}
+}

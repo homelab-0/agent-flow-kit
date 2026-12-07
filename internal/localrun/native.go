@@ -188,6 +188,15 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 		p.Links = append(p.Links, Mount{Host: m.Host, At: under(m.At), RO: true})
 		known = append(known, m.At)
 	}
+	// A link inside another link's place would be made through it, into
+	// the cache it points at; a container stacks mounts, a folder can't.
+	for at := range seen {
+		for other, host := range seen {
+			if host != "\x00file" && strings.HasPrefix(at, other+"/") {
+				return p, fmt.Errorf("%s is inside %s, which a native run links whole; AFK runs it only in its container", at, other)
+			}
+		}
+	}
 	for _, w := range s.Weights {
 		m, err := mountFor(w, hub)
 		if err != nil {
@@ -218,6 +227,9 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 	// becomes the same path in the run's view.
 	rewrite := func(what, v string) (string, error) {
 		for _, m := range absPathRE.FindAllStringSubmatch(v, -1) {
+			if path.Clean(m[1]) != strings.TrimSuffix(m[1], "/") && m[1] != "/" {
+				return "", fmt.Errorf("%s names %s, which isn't a plain path", what, m[1])
+			}
 			if !inView(path.Clean(m[1])) {
 				return "", fmt.Errorf("%s names %s, a path in its container that AFK doesn't provide; outside the container it would be a path on this machine", what, m[1])
 			}
@@ -328,11 +340,11 @@ func rewritePaths(a string, known []string, host func(string) string) string {
 	sort.SliceStable(ks, func(i, j int) bool { return len(ks[i]) > len(ks[j]) })
 	var b strings.Builder
 	for i := 0; i < len(a); {
-		if i == 0 || strings.ContainsRune(" =\"':,", rune(a[i-1])) {
+		if i == 0 || pathStart(a[i-1]) {
 			hit := ""
 			for _, k := range ks {
 				end := i + len(k)
-				if strings.HasPrefix(a[i:], k) && (end == len(a) || strings.ContainsRune("/ \"',", rune(a[end]))) {
+				if strings.HasPrefix(a[i:], k) && (end == len(a) || a[end] == '/' || pathEnd(a[end])) {
 					hit = k
 					break
 				}
@@ -348,6 +360,13 @@ func rewritePaths(a string, known []string, host func(string) string) string {
 	}
 	return b.String()
 }
+
+// pathStart and pathEnd are the characters a path may follow or end
+// at: those absPathRE takes for a boundary, so every path it checks is
+// one rewritePaths can replace.
+func pathStart(c byte) bool { return isSpace(c) || strings.IndexByte("=\"':,", c) >= 0 }
+func pathEnd(c byte) bool   { return isSpace(c) || strings.IndexByte("\"',", c) >= 0 }
+func isSpace(c byte) bool   { return strings.IndexByte(" \t\n\v\f\r", c) >= 0 }
 
 // NativeRef is a native run's ID: its pid and the identity that tells it
 // from a later process with that pid.
@@ -373,8 +392,12 @@ func tailFile(p string, n int) string {
 	}
 	defer f.Close()
 	// Only the last MiB: a log of a long run can be gigabytes.
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
 	off := int64(0)
-	if st, err := f.Stat(); err == nil && st.Size() > 1<<20 {
+	if st.Size() > 1<<20 {
 		off = st.Size() - 1<<20
 	}
 	b, err := io.ReadAll(io.NewSectionReader(f, off, 1<<20))

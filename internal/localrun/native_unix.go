@@ -21,7 +21,12 @@ func nativeCheck(ref string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+	// No such process, or one of another user's (AFK's run is the
+	// user's own), or a zombie: not the run.
+	if err := syscall.Kill(pid, 0); err == syscall.ESRCH || err == syscall.EPERM {
+		return false, nil
+	}
+	if procState(pid) == "Z" {
 		return false, nil
 	}
 	cur := localengine.ProcessIdent(pid)
@@ -38,6 +43,24 @@ func nativeCheck(ref string) (bool, error) {
 		return false, fmt.Errorf("can't read the start time of pid %d to tell whether it is still the run AFK started", pid)
 	}
 	return false, nil // a later process that got the pid
+}
+
+// procState is the state letter of pid in /proc ("" when unreadable).
+func procState(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return ""
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) == 0 {
+		return ""
+	}
+	return f[0]
 }
 
 // nativeSignal signals the process group of the run ref names: AFK

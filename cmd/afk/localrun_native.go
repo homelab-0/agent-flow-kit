@@ -395,8 +395,17 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		defer release()
 		for _, rec := range localrun.Records(e.State) {
-			if rec.Runtime.Name == localrun.Native && strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) && !localrun.Stale(localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref())) {
-				return fail(fmt.Errorf("%s may still run on vLLM %s; afk local stop %s first", rec.Recipe, v, rec.Recipe), 1)
+			if rec.Runtime.Name != localrun.Native || !strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) {
+				continue
+			}
+			st := localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref())
+			if st == "exited" {
+				// Workers a dead server left still run from the venv.
+				_ = localrun.Remove(context.Background(), runRunner, rec.Runtime, rec.Ref())
+				st = localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref())
+			}
+			if st != "gone" {
+				return fail(fmt.Errorf("%s may still run on vLLM %s (%s); afk local stop %s first", rec.Recipe, v, st, rec.Recipe), 1)
 			}
 		}
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
