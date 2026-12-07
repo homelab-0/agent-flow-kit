@@ -70,3 +70,5 @@ func ownedSignal(p Proc, _ bool) (bool, error) {
 	}
 	return true, syscall.TerminateProcess(h, 1)
 }
+
+func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }

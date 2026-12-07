@@ -644,8 +644,7 @@ func stopNative(ctx context.Context, ref string) error {
 		return err
 	}
 	if !alive {
-		nativeReap(ref)
-		return nil
+		return reapLeft(ref)
 	}
 	if err := nativeSignal(ref, false); err != nil {
 		return err
@@ -673,6 +672,20 @@ func stopNative(ctx context.Context, ref string) error {
 			return errors.New("it is still running after SIGKILL")
 		}
 	}
-	nativeReap(ref)
+	return reapLeft(ref)
+}
+
+// reapLeft kills what a run whose first process is gone left behind, and
+// fails (so the record stays) while any of it is still there.
+func reapLeft(ref string) error {
+	if err := nativeReap(ref); err != nil {
+		return err
+	}
+	for i := 0; i < 20 && len(nativeLeft(ref)) > 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if n := len(nativeLeft(ref)); n > 0 {
+		return fmt.Errorf("%d of its processes are still there after SIGKILL", n)
+	}
 	return nil
 }

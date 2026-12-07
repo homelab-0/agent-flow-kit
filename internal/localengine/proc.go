@@ -3,6 +3,7 @@ package localengine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"time"
@@ -35,14 +36,37 @@ func startDetached(argv, env []string, log string) (int, error) {
 }
 
 // StartDetached starts argv in the background as startDetached does (its
-// own session, output appended to log) and returns its pid and the
-// identity that tells it from a later process with the same pid.
-func StartDetached(argv, env []string, log string) (pid int, ident string, err error) {
-	pid, err = startDetached(argv, env, log)
+// own session, output appended to log, extra as fds 3 on) and returns its
+// pid and the identity that tells it from a later process with the same
+// pid. The identity is read before the process can be reaped, so its pid
+// is still its own; when it can't be read the new group is killed then
+// (its pid still pinned) and the start fails.
+func StartDetached(argv, env []string, log string, extra ...*os.File) (pid int, ident string, err error) {
+	f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return 0, "", err
 	}
-	return pid, processIdent(pid), nil
+	defer f.Close()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.ExtraFiles = extra
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return 0, "", err
+	}
+	pid = cmd.Process.Pid
+	ident = processIdent(pid)
+	if ident == "" {
+		kerr := killGroup(cmd)
+		_ = cmd.Wait()
+		if kerr != nil {
+			return 0, "", fmt.Errorf("couldn't read when pid %d started, and stopping it failed: %v", pid, kerr)
+		}
+		return 0, "", fmt.Errorf("couldn't read when pid %d started, so it was stopped (it may have exited at once; see %s)", pid, log)
+	}
+	go func() { _ = cmd.Wait() }()
+	return pid, ident, nil
 }
 
 // ProcessIdent is what tells pid's process from a later one given the

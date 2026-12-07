@@ -35,9 +35,9 @@ func TestLocalRunNative(t *testing.T) {
 	}
 	var gotArgv, gotEnv []string
 	old := nativeStart
-	nativeStart = func(argv, env []string, log string) (int, string, error) {
+	nativeStart = func(argv, env []string, log string, extra ...*os.File) (int, string, error) {
 		gotArgv, gotEnv = argv, env
-		return localengine.StartDetached([]string{"sleep", "60"}, nil, log)
+		return localengine.StartDetached([]string{"sleep", "60"}, nil, log, extra...)
 	}
 	t.Cleanup(func() { nativeStart = old })
 	t.Setenv("HF_TOKEN", "secret")
@@ -96,7 +96,19 @@ func TestLocalRunNative(t *testing.T) {
 	if _, errb, code := runLocal("run", "model-vllm", "--native", "-y", "--no-wait"); code != 0 || c.called("venv") != nil {
 		t.Errorf("rerun %d %q %q", code, errb, c.calls)
 	}
-	_, _, _ = runLocal("stop", "model-vllm")
+	// A server this state folder has no record of (another AFK state
+	// folder's) still holds the environment.
+	recs := localrun.Records(f.e.State)
+	if len(recs) != 1 {
+		t.Fatalf("records %v", recs)
+	}
+	_ = localrun.Forget(f.e.State, recs[0].Name)
+	if _, errb, code := runLocal("vllm", "rm", "0.30.0"); code != 1 || !strings.Contains(errb, "still runs") {
+		t.Errorf("rm while another folder's server runs %d %q", code, errb)
+	}
+	if _, err := localrun.StopRecord(context.Background(), localrun.Runner{}, recs[0]); err != nil {
+		t.Fatal(err)
+	}
 	if out, _, code := runLocal("vllm", "rm", "0.30.0"); code != 0 || localrun.VenvReady(dir) {
 		t.Errorf("rm %d %q", code, out)
 	}

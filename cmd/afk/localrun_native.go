@@ -173,23 +173,23 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	}
 	logFile := localrun.LogFile(e.State, spec.Name)
 	_ = os.Remove(logFile)
-	pid, ident, err := nativeStart(plan.Argv, plan.Env, logFile)
+	// The server holds the environment while it runs, so afk local vllm
+	// rm can't take it from under it (from any state folder).
+	hold, err := localrun.HoldVenv(data, v)
 	if err != nil {
 		_ = os.RemoveAll(plan.Root)
-		return fail(fmt.Errorf("starting vllm: %v", err))
+		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
-	if ident == "" {
-		// Without its start time AFK couldn't tell it from a later
-		// process with its pid; it was started a moment ago in a group of
-		// its own, so the group goes now.
-		localrun.KillNewGroup(pid)
+	pid, ident, err := nativeStart(plan.Argv, plan.Env, logFile, hold)
+	_ = hold.Close()
+	if err != nil {
 		if logs := localrun.NativeLogs(e.State, spec.Name, 40); logs != "" && !f.json {
 			fmt.Fprintf(stderr, "Its last lines:\n%s\n", logs)
 		}
 		_ = os.RemoveAll(plan.Root)
-		return fail(fmt.Errorf("vllm (pid %d) exited at once, or AFK couldn't read when it started; it was stopped", pid))
+		return fail(fmt.Errorf("starting vllm: %v", err))
 	}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
 		_ = os.RemoveAll(plan.Root)
@@ -408,6 +408,11 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 				return fail(fmt.Errorf("%s may still run on vLLM %s (%s); afk local stop %s first", rec.Recipe, v, st, rec.Recipe), 1)
 			}
 		}
+		unused, err := localrun.ClaimUnusedVenv(data, v)
+		if err != nil {
+			return fail(err, 1)
+		}
+		defer unused()
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
 			return fail(err, 1)
 		}

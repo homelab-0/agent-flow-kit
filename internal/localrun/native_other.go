@@ -1,8 +1,11 @@
-//go:build !unix
+//go:build !linux
 
 package localrun
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 func nativeCheck(string) (bool, error) { return false, nil }
 
@@ -12,7 +15,11 @@ func nativeSignal(string, bool) error {
 
 func nativeLeft(string) []int { return nil }
 
-func nativeReap(string) {}
+func nativeReap(string) error { return nil }
 
-// KillNewGroup kills a run AFK just started (Linux only).
-func KillNewGroup(int) {}
+// HoldVenv and ClaimUnusedVenv are Linux only, as native runs are.
+func HoldVenv(string, string) (*os.File, error) {
+	return nil, errors.New("AFK runs vLLM natively on Linux only")
+}
+
+func ClaimUnusedVenv(string, string) (func(), error) { return func() {}, nil }

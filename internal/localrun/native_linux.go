@@ -1,10 +1,13 @@
-//go:build unix
+//go:build linux
 
 package localrun
 
 import (
+	"errors"
 	"fmt"
+	"golang.org/x/sys/unix"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -111,21 +114,7 @@ func nativeLeft(ref string) []int {
 		if err != nil {
 			continue
 		}
-		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		if err != nil {
-			continue
-		}
-		s := string(b)
-		i := strings.LastIndexByte(s, ')')
-		if i < 0 {
-			continue
-		}
-		f := strings.Fields(s[i+1:])
-		// f[0] is field 3 (state), f[2] pgrp, f[3] session, f[19] starttime.
-		if len(f) < 20 || f[0] == "Z" || f[2] != strconv.Itoa(pid) || f[3] != strconv.Itoa(pid) {
-			continue
-		}
-		if st, err := strconv.ParseUint(f[19], 10, 64); err == nil && st >= start {
+		if inRunGroup(p, pid, start) {
 			out = append(out, p)
 		}
 	}
@@ -134,16 +123,81 @@ func nativeLeft(ref string) []int {
 
 // nativeReap kills what is left of a run once its first process is gone
 // (a worker that outlived it would hold GPU memory), process by process.
-func nativeReap(ref string) {
+// Each is pinned by a pidfd and checked again before the signal, so a
+// pid given to another process in between is never signalled.
+func nativeReap(ref string) error {
+	pid, ident, _ := parseNativeRef(ref)
+	start, _ := strconv.ParseUint(strings.TrimPrefix(ident, "ticks:"), 10, 64)
+	var errs []error
 	for _, p := range nativeLeft(ref) {
-		_ = syscall.Kill(p, syscall.SIGKILL)
+		fd, err := unix.PidfdOpen(p, 0)
+		if err == unix.ESRCH {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("pid %d: %v", p, err))
+			continue
+		}
+		if inRunGroup(p, pid, start) {
+			if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil && err != unix.ESRCH {
+				errs = append(errs, fmt.Errorf("pid %d: %v", p, err))
+			}
+		}
+		_ = unix.Close(fd)
 	}
+	if len(errs) > 0 {
+		return fmt.Errorf("couldn't stop what the run left: %v", errors.Join(errs...))
+	}
+	return nil
 }
 
-// KillNewGroup kills the process group of a run AFK started a moment ago
-// and couldn't identify (most likely it exited at once).
-func KillNewGroup(pid int) {
-	if pid > 0 {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+// inRunGroup says p is a live process in the session and group of the
+// run whose first process was pid, started no earlier than start.
+func inRunGroup(p, pid int, start uint64) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(p) + "/stat")
+	if err != nil {
+		return false
 	}
+	s := string(b)
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return false
+	}
+	f := strings.Fields(s[i+1:])
+	// f[0] is field 3 (state), f[2] pgrp, f[3] session, f[19] starttime.
+	if len(f) < 20 || f[0] == "Z" || f[2] != strconv.Itoa(pid) || f[3] != strconv.Itoa(pid) {
+		return false
+	}
+	st, err := strconv.ParseUint(f[19], 10, 64)
+	return err == nil && st >= start
+}
+
+// HoldVenv takes a shared hold on vLLM v's environment, to pass to the
+// server it starts: the hold lasts as long as the server does, whoever
+// started it and from whichever state folder, and afk local vllm rm
+// can't take the environment while any is held.
+func HoldVenv(data, v string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(data, "vllm", v+".inuse"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("vLLM %s is being removed", v)
+	}
+	return f, nil
+}
+
+// ClaimUnusedVenv is the hold afk local vllm rm takes: none while a
+// server started on v still runs.
+func ClaimUnusedVenv(data, v string) (release func(), err error) {
+	f, err := os.OpenFile(filepath.Join(data, "vllm", v+".inuse"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("a vLLM server started on %s still runs (from this or another AFK state folder); stop it first", v)
+	}
+	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
 }

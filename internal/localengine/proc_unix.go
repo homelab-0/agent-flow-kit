@@ -13,6 +13,15 @@ import (
 
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
+// killGroup kills the group of cmd, a child started in a session of its
+// own and not yet reaped (so its pid is still its own).
+func killGroup(cmd *exec.Cmd) error {
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}
+
 // processIdent is what tells this run of pid from a later process given
 // the same pid: its start time, from /proc on Linux and from ps
 // elsewhere ("" when neither says).
