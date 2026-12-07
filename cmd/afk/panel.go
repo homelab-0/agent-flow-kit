@@ -30,6 +30,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -2898,6 +2899,15 @@ func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 }
 
 // LocalCatalogUpdate downloads the model catalog again.
+// LocalSearch searches Hugging Face for GGUF models, or checks one repo's.
+func (s panelSource) LocalSearch(ctx context.Context, q string) (*localsearch.Report, error) {
+	r, err := runLocalSearch(ctx, q, "", localmodels.TargetCtx, 20)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
 	cat, _, err := updateCatalog(ctx)
 	if err != nil {

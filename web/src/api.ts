@@ -480,6 +480,76 @@ export interface LocalModelsView {
   error?: string;
 }
 
+// GET /v1/afk/local/search?q= (afk local search --json): GGUF repos on
+// Hugging Face for words, or one repo's quantizations and their fit.
+export interface HFRepo {
+  id: string;
+  downloads: number;
+  likes: number;
+  updated?: string;
+  gated?: boolean;
+  pipeline?: string;
+}
+
+export interface GGUFShape {
+  arch: string;
+  name?: string;
+  layers: number;
+  train_ctx?: number;
+  kv_per_token: number;
+  kv_known: boolean;
+  kv_layers: number;
+  sliding_window?: number;
+  recurrent?: boolean;
+  mla?: boolean;
+  experts?: number;
+  experts_used?: number;
+  params?: number;
+  tools: boolean;
+  has_template: boolean;
+}
+
+export interface GGUFFit {
+  level: "gpu" | "experts" | "cpu" | "too-big" | "unknown";
+  ctx: number;
+  weights: number;
+  kv: number;
+  need: number;
+  gpu_free: number;
+  ram_free: number;
+  gpu_unread?: boolean;
+  max_ctx?: number;
+  agent: boolean;
+  text: string;
+  notes?: string[];
+}
+
+export interface SearchQuant {
+  quant: string;
+  files: string[];
+  bytes: number;
+  fit: GGUFFit;
+  pull?: string;
+}
+
+export interface SearchReport {
+  schema: string;
+  query: string;
+  repos?: HFRepo[];
+  repo?: {
+    id: string;
+    revision: string;
+    commit: string;
+    header_from?: string;
+    shape: GGUFShape;
+    target_ctx: number;
+    check_ctx?: number;
+    quants: SearchQuant[];
+    read_at: string;
+    notes?: string[];
+  };
+}
+
 // GET /v1/afk/local/engines (afk-local-engines-view/1): each engine in words.
 export interface LocalEngine {
   name: string;

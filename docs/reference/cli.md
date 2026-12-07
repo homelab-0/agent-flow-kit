@@ -39,6 +39,7 @@ afk gateway models [--json]        what the gateway's models are, cost, and if r
 afk local hw [--json]              this machine's GPUs, CPU, memory and disk, for local models
 afk local models [--all] [--json] [model]   which models can run here, each recipe checked
 afk local catalog [update] [--json]  the model catalog kept here, or download it again
+afk local search <words|owner/repo> [--json]   GGUF models on Hugging Face, and how each fits here
 afk local engines [--json]           Ollama and llama.cpp here: installed, running, their build and models
 afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server
 afk local engine service <engine> on|off   run an engine as your user service
@@ -274,6 +275,8 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 afk local hw [--json]                   this machine's hardware, for running models on it
 afk local models [--all] [--json] [MODEL|RECIPE]   which models can run here
 afk local catalog [update] [--json]     the model catalog kept here, or download it again
+afk local search <words> [--limit N] [--json]
+afk local search <owner/repo> [--rev R] [--ctx N] [--json]
 afk local engines [--json]              the engines here: installed, running, build, models
 afk local engine add <engine> [--method script|brew|winget] [-y] [--dry-run] [--json]
 afk local engine update|remove <engine> [-y] [--dry-run] [--json]
@@ -295,6 +298,8 @@ afk local bench <model|recipe> [--engine ollama|llama.cpp] [--prompt N] [--token
 `afk local hw` reads the GPUs (from `nvidia-smi`, the kernel's GPU list under `/sys/class/drm` with `lspci` for names, or `sysctl` on a Mac), the CPU (`/proc/cpuinfo` and the kernel's lists of online and present CPUs), memory (`/proc/meminfo`, or `sysctl` and Windows' own call), a container's CPU and memory limits (cgroup v2), the free space on each filesystem that holds your home folder or a folder an engine keeps models in, and whether Docker or Podman and the NVIDIA container toolkit (or a CDI spec) are installed. Each figure names where it was read; one nothing gave is unknown, never guessed. `--json` prints the record as `afk-machine/1` ([JSON](json.md#this-machine-afk-machine1)). Exit status: 0; 2 for an unknown command or option.
 
 `afk local models` checks each recipe the Local AI registry's catalog has for this machine's GPUs against what `afk local hw` reads, and prints them by status, best first; see [which models fit](../guides/local-models.md#which-models-fit). Name a model (its id or name) or a recipe to print every check of it. `--all` adds the recipes for more cards than this machine has. `--json` prints the report as `afk-local-models/1` ([JSON](json.md#local-models-afk-local-models1)). The first run downloads the catalog. Exit status: 0; 1 when the catalog can't be downloaded or read, or nothing matches the model named; 2 for an unknown option.
+
+`afk local search <words>` asks Hugging Face for GGUF model repos matching the words, most downloaded first (`--limit`, 1 to 100, default 20), with their downloads, likes, last update and whether they are gated. `afk local search <owner/repo>` lists each quantization in the repo (a split file once, with all its parts) and works out how it fits this machine at `--ctx` tokens of context (default 64K, or what the model was trained for when less) from the header of one of its files, read from its first megabytes; see [any GGUF model on Hugging Face](../guides/local-models.md#any-gguf-model-on-hugging-face). `--rev` reads another branch, tag or commit. `--json` prints `afk-local-search/1` ([JSON](json.md#local-search-afk-local-search1)). `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent when set. Exit status: 0; 1 when Hugging Face can't be reached, the repo has no GGUF files or its header can't be read; 2 for a usage error.
 
 `afk local catalog` prints which catalog is kept (when it was downloaded, its sha256, how many cards, models and recipes) and where; `--json` prints `afk-local-catalog/1` with `path`, `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `cards`, `models` and `recipes`. `afk local catalog update` downloads it again, from the registry's GitHub repository or else `local.sybilsolutions.ai`, and keeps it only when its sha256 checks out. Exit status: 0; 1 when there is no catalog yet, or the download failed (the kept one stays).
 

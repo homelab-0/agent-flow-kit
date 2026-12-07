@@ -130,7 +130,7 @@ func parseCtx(s string) (int, error) {
 		t, mul = strings.TrimSuffix(t, "k"), 1024
 	}
 	n, err := strconv.Atoi(t)
-	if err != nil || n <= 0 || n*mul > 16<<20 {
+	if err != nil || n <= 0 || n > (16<<20)/mul {
 		return 0, fmt.Errorf("--ctx %q isn't a context size (like 65536 or 64K)", s)
 	}
 	return n * mul, nil

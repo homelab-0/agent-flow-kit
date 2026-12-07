@@ -23,6 +23,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-serve-status/1` | `afk serve status --json` |
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
 | `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
+| `afk-local-search/1` | `afk local search --json` ([below](#local-search-afk-local-search1)) |
 | `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 | `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
 | `afk-local-pulled/1` | `afk local pulled --json` ([below](#local-pulls-afk-local-pulled1)) |
@@ -289,6 +290,14 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 - `gpu`, `count` (how many of it), `card` and `card_name` (the registry's card it matched), `near` (the cards an estimate borrowed from, when none matched), `ambiguous` (the cards the GPU's name fits equally, when it matched none for that), `by_memory` (the card was picked by memory from several the driver's name lists), `why` (why it has no recipes), and `fits`.
 - Each fit: `key` (the recipe), `model`, `model_name`, `good_for`, `engine`, `card`, `setup`, `cards`, `weights` (repo@revision), `format`, `size_gb`, `ctx`, `seqs`, `tps` (the decode speed of the recipe's run, or of AFK's own bench of it; absent when none) with `speed_from` (where that figure comes from), `prompt_tps` and `measured` (both only when AFK benched the recipe here: its prompt reading speed, and `true`), `tools` (tool calls passed the registry's check; a publisher's report doesn't count), `reasoning`, `vision`, `runs` (`container` or `host`), `basis` (`tested`, `sibling`, `reported`, `loadchat` or `estimate`) with `basis_text`, `pick` (one of the registry's picks), `status` (`fits`, `busy`, `setup` or `no`), `agent` (`tools` and a `ctx` of at least `target_ctx`), `unchecked` (the checks AFK couldn't make here) and `checks`, each with `name`, `state` (`ok`, `warn`, `busy`, `setup`, `fail` or `unknown`) and `text`.
+
+## Local search (`afk-local-search/1`)
+
+`afk local search --json` prints `query` and, for words, `repos` (absent when nothing matched): `id`, `downloads`, `likes`, `updated` (absent when Hugging Face didn't say), `gated` (absent when not) and `pipeline`. For a repo it prints `repo` instead:
+
+- `id`, `revision` (as asked), `commit` (what it pointed to), `header_from` (the file whose header AFK read), `target_ctx` (as asked), `check_ctx` (what the fits are checked at: `target_ctx`, or the model's trained context when that is less), `read_at`, `notes`.
+- `shape`, from the header: `arch`, `name`, `layers`, `train_ctx`, `kv_per_token` (bytes of f16 KV cache per token, over all layers) with `kv_known` (false when the header doesn't say enough; then every fit is `unknown`), `kv_layers`, `sliding_window`, `recurrent`, `mla` (the file was converted for latent attention), `experts` and `experts_used` (absent for a dense model), `params` (absent for a split file, whose first part holds only some tensors), `tensor_bytes` and `expert_bytes` (the tensors in that file, and the experts' share; absent when a type's size isn't known), `tools` (the chat template handles tools), `has_template`, `split_count` and `file_type`.
+- `quants`, smallest first: `quant` (the name llama.cpp picks it by), `files`, `bytes`, `pull` (the `afk local pull` argument; absent when the file name names no quantization, or another file has the same name) and `fit`: `level` (`gpu`, `experts`, `cpu`, `too-big` or `unknown`), `ctx` (the context checked), `weights`, `kv`, `need` (bytes), `gpu_free` and `ram_free` (less AFK's reserves), `gpu_unread` (true when a GPU's use couldn't be read, so `gpu_free` counts it as idle and the fit is `unknown`), `max_ctx` (the most context that fits on the GPUs; absent when none does or a GPU's use is unread), `agent`, `text` and `notes`. All of it is AFK's estimate.
 
 ## Local engines (`afk-local-engines/1`)
 

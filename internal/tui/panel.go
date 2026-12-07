@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
 )
 
 // The control panel: full-screen management tabs across the top (Route,
@@ -111,6 +112,9 @@ type PanelSource interface {
 	Local(ctx context.Context) (*LocalView, error)
 	// LocalCatalogUpdate downloads the model catalog again.
 	LocalCatalogUpdate(ctx context.Context) (string, error)
+	// LocalSearch searches Hugging Face for GGUF models (words), or reads
+	// one repo's quantizations and how each fits here (owner/name).
+	LocalSearch(ctx context.Context, query string) (*localsearch.Report, error)
 	// Command is the argv that runs an afk subcommand (an update, a
 	// login, a sync) in the terminal, for the tabs' action keys.
 	Command(args ...string) []string
@@ -402,9 +406,13 @@ type Panel struct {
 	filter   map[Tab]string
 	typing   bool       // the filter is being typed
 	tools    *toolsView // a server's tools, open over the MCP tab
-	toolsGen int        // the latest tools listing
-	files    *filesView // a CLI's own files, open over the Harnesses tab
-	filesGen int        // the latest files listing
+	// search is a Hugging Face search open over the Local tab's Models
+	// view; searchGen the latest one asked for.
+	search    *searchView
+	searchGen int
+	toolsGen  int        // the latest tools listing
+	files     *filesView // a CLI's own files, open over the Harnesses tab
+	filesGen  int        // the latest files listing
 	// A setting's value being typed on the Config tab.
 	cfgKey, cfgText, cfgHint string
 	// cfgNext is the row to open once the Config tab reloads.
@@ -631,6 +639,8 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			p.notice = msg.res.Text
 		}
 		return p.load(TabAPI)
+	case searchMsg:
+		p.searchDone(msg)
 	case catalogDoneMsg:
 		if msg.panel != p.id {
 			return nil
@@ -752,6 +762,15 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.ask != nil {
 		return p.askKey(k)
+	}
+	if p.search != nil && p.tab == TabLocal && p.viewOf(TabLocal) == localModelsView {
+		switch k {
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab", "[", "]", "ctrl+p", ":":
+			// the tab, view and palette keys still work; the search
+			// stays open
+		default:
+			return p.searchKey(k)
+		}
 	}
 	if p.tab == TabAPI && p.apiModal() {
 		return p.apiModalKey(k)
@@ -1201,7 +1220,11 @@ func (p *Panel) Lines() []line {
 		case TabLocal:
 			switch p.viewOf(TabLocal) {
 			case localModelsView:
-				body, hint = p.modelsLines(w)
+				if p.search != nil {
+					body, hint = p.searchLines(w)
+				} else {
+					body, hint = p.modelsLines(w)
+				}
 			case localEnginesView:
 				body, hint = p.enginesLines(w)
 			default:
@@ -1213,14 +1236,20 @@ func (p *Panel) Lines() []line {
 		body, hint = p.palLines(w), line{sg(t.Key, "↑↓"), sg(t.Dim, " pick  "), sg(t.Key, "↵"), sg(t.Dim, " run  "), sg(t.Key, "esc"), sg(t.Dim, " close  ")}
 		p.askDrawn = false
 	}
+	var askIn []line
 	if a := p.ask; a != nil && a.tab == p.tab && p.loaded(p.tab) && p.data.err[p.tab] == "" {
-		// The input sits above the rows, so it never scrolls out of view.
-		in := []line{{sg(t.Key, " "+a.label+" "), sg(t.Plain, a.text), sg(t.Accent, "▏")}}
+		// The input sits above the rows and outside their scrolling, so
+		// it never scrolls out of view.
+		askIn = []line{{sg(t.Key, " "+a.label+" "), sg(t.Plain, a.text), sg(t.Accent, "▏")}}
 		for _, l := range wrap(a.hint, max(w-4, 20)) {
-			in = append(in, line{sg(t.Dim, "  "+l)})
+			askIn = append(askIn, line{sg(t.Dim, "  "+l)})
 		}
-		body = append(append(in, nil), body...)
-		hint = line{sg(t.Key, "↵"), sg(t.Dim, " save  "), sg(t.Key, "esc"), sg(t.Dim, " cancel  ")}
+		askIn = append(askIn, nil)
+		verb := a.verb
+		if verb == "" {
+			verb = "save"
+		}
+		hint = line{sg(t.Key, "↵"), sg(t.Dim, " "+verb+"  "), sg(t.Key, "esc"), sg(t.Dim, " cancel  ")}
 	}
 	if f := p.filter[p.tab]; f != "" && p.loaded(p.tab) && p.rows() == 0 && p.data.err[p.tab] == "" {
 		body = []line{{sg(t.Dim, " Nothing matches “"+f+"”. "), sg(t.Key, "esc"), sg(t.Dim, " clears the filter.")}}
@@ -1288,10 +1317,15 @@ func (p *Panel) Lines() []line {
 				p.askShown = false
 				body = tooSmall
 			}
+			body = append(askIn, body...)
 			body = body[:min(len(body), room)]
+		} else if askIn != nil {
+			body = append(askIn, scrollTo(body, max(room-len(askIn), 1))...)
 		} else {
 			body = scrollTo(body, room)
 		}
+	} else if askIn != nil {
+		body = append(askIn, body...)
 	}
 	for _, l := range body {
 		out = append(out, fitLine(l, w))
@@ -1399,9 +1433,12 @@ func scrollTo(body []line, n int) []line {
 }
 
 // selRow highlights the selected row the way the route table does.
-func (p *Panel) selRow(l line, i, w int) line {
+func (p *Panel) selRow(l line, i, w int) line { return p.hiRow(l, i == p.sel[p.tab], w) }
+
+// hiRow highlights l when on.
+func (p *Panel) hiRow(l line, on bool, w int) line {
 	t := p.theme
-	if i == p.sel[p.tab] {
+	if on {
 		return append(line{sg(t.Accent, "▌")}, l.pad(w-1, t.Plain).on(t.SelBG)...)
 	}
 	return append(line{sg(t.Plain, " ")}, l...)
@@ -1710,6 +1747,7 @@ func (p *Panel) configLines(w int) ([]line, line) {
 type panelAsk struct {
 	tab               Tab
 	label, text, hint string
+	verb              string // what enter does ("" save)
 	done              func(text string) tea.Cmd
 }
 
