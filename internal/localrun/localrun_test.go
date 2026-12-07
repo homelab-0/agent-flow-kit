@@ -371,3 +371,319 @@ func TestRemotePodmanConnection(t *testing.T) {
 		t.Fatal("remote podman with no readable connection was accepted")
 	}
 }
+
+func TestVLLMVersion(t *testing.T) {
+	if v, ok := VLLMVersion(digest); !ok || v != "0.30.0" {
+		t.Errorf("%q %v", v, ok)
+	}
+	for _, img := range []string{
+		"vllm/vllm-openai:latest@sha256:" + strings.Repeat("a", 64),
+		"vllm/vllm-openai:v0.30.0",
+		"ghcr.io/x/vllm-openai:v0.30.0@sha256:" + strings.Repeat("a", 64),
+		"lmsysorg/sglang:v0.5@sha256:" + strings.Repeat("a", 64),
+	} {
+		if _, ok := VLLMVersion(img); ok {
+			t.Errorf("%s read as a vLLM release", img)
+		}
+	}
+}
+
+func TestNativePlanMapsPaths(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	hub := filepath.Join(dir, "hf", "hub")
+	repoDir := filepath.Join(dir, "repo")
+	snap := filepath.Join(repoDir, "snapshots", "rev")
+	if err := os.MkdirAll(snap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blob := filepath.Join(repoDir, "blob")
+	_ = os.WriteFile(blob, []byte("w"), 0o644)
+	_ = os.Symlink(blob, filepath.Join(snap, "model.safetensors"))
+	_ = os.MkdirAll(filepath.Join(hub, "models--o--d"), 0o755)
+	h := sha256.Sum256([]byte("{}"))
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,"shm":"16g",
+		"entrypoint":"vllm","args":["serve","/models/m","--served-model-name","m","--host","0.0.0.0","--port=8000","--chat-template","/cfg/t.jinja","--speculative-config","{\"model\": \"/models/m\"}","--trust-remote-code"],
+		"env":{"VLLM_USE_V1":"1","HF_HUB_ENABLE_HF_TRANSFER":"0"},
+		"config":{"at":"/cfg/t.jinja","sha256":"`+hex.EncodeToString(h[:])+`","text":"{}"},
+		"weights":[{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"},{"repo":"o/d","revision":"r2","at":"/root/.cache/huggingface","layout":"hub"}]}`), hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.NativeVersion(); err != nil || v != "0.30.0" {
+		t.Fatalf("%q %v", v, err)
+	}
+	files := filepath.Join(dir, "files")
+	p, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snap }, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(files, s.Name)
+	view := func(at string) string { return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(at, "/"))) }
+	want := []string{"/v/bin/vllm", "serve", view("/models/m"), "--served-model-name", "m",
+		"--chat-template", view("/cfg/t.jinja"), "--speculative-config", `{"model": "` + view("/models/m") + `"}`, "--trust-remote-code",
+		"--host", "127.0.0.1", "--port", "18000"}
+	if !slices.Equal(p.Argv, want) {
+		t.Errorf("argv\n%q\nwant\n%q", p.Argv, want)
+	}
+	for _, e := range []string{"HF_HUB_CACHE=" + view("/root/.cache/huggingface/hub"), "HF_HUB_OFFLINE=1", "VLLM_HOST_IP=127.0.0.1", "NCCL_SOCKET_IFNAME=lo", "VLLM_USE_V1=1"} {
+		if !slices.Contains(p.Env, e) {
+			t.Errorf("env %q lacks %s", p.Env, e)
+		}
+	}
+	if len(p.Notes) != 2 {
+		t.Errorf("notes %q", p.Notes)
+	}
+	if err := s.MakeView(p); err != nil {
+		t.Fatal(err)
+	}
+	// The view holds what the container would see: the named files, the
+	// one repo folder of the cache, the recipe's file.
+	if b, err := os.ReadFile(filepath.Join(view("/models/m"), "model.safetensors")); err != nil || string(b) != "w" {
+		t.Errorf("weights in the view: %q %v", b, err)
+	}
+	if es, _ := os.ReadDir(view("/root/.cache/huggingface/hub")); len(es) != 1 || es[0].Name() != "models--o--d" {
+		t.Errorf("hub view %v", es)
+	}
+	if b, _ := os.ReadFile(view("/cfg/t.jinja")); string(b) != "{}" {
+		t.Errorf("file %q", b)
+	}
+	// A recipe whose weights aren't here isn't started.
+	if _, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return filepath.Join(dir, "none") }, files); err == nil {
+		t.Error("ran without its weights")
+	}
+}
+
+func TestNativePlanRefuses(t *testing.T) {
+	for args, why := range map[string]string{
+		`"serve","/models/m","--allowed-local-media-path","/"`:                   "--allowed-local-media-path",
+		`"serve","/models/m","--distributed-executor-backend","ray"`:             "Ray",
+		`"serve","/models/m","--distributed-executor-backend=ray"`:               "Ray",
+		`"serve","/models/m","--config","/models/m/c.yaml"`:                      "--config",
+		`"serve","/models/m","--hos","0.0.0.0"`:                                  "short for --host",
+		`"serve","/models/m","--chat-template","/vllm-workspace/t.jinja"`:        "/vllm-workspace/t.jinja",
+		`"serve","/models/m","--uds","/tmp/s"`:                                   "--uds",
+		`"serve","/models/m","--allowed_local_media_path","."`:                   "--allowed-local-media-path",
+		`"serve","/models/m","--allowed-local-media","."`:                        "may be read as --allowed-local-media-path",
+		`"serve","/models/m","--distributed_executor_backend=ray"`:               "Ray",
+		`"serve","/models/m","--kv-transfer-config.kv_connector","X"`:            "--kv-transfer-config",
+		`"serve","/models/m","--kv_events_config.enable_kv_cache_events","true"`: "--kv-events-config",
+		`"serve","/models/m","-dpa","0.0.0.0"`:                                   "--data-parallel-address",
+		`"serve","/models/m","-dpp","1234"`:                                      "--data-parallel-rpc-port",
+		`"serve","/models/m","-dpb","ray"`:                                       "Ray",
+		`"serve","/models/m","--nnodes","2"`:                                     "--nnodes",
+		`"serve","/models/m","--master-addr","10.0.0.1"`:                         "--master-addr",
+		`"serve","/models/m","--otlp-traces-endpoint","http://x"`:                "--otlp-traces-endpoint",
+	} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":[`+args+`],
+			"weights":{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"}}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := t.TempDir()
+		_ = os.WriteFile(filepath.Join(snap, "f"), nil, 0o644)
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return snap }, t.TempDir()); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	for env, why := range map[string]string{`"LD_PRELOAD":"x.so"`: "LD_PRELOAD", `"PYTHONPATH":"x"`: "PYTHONPATH", `"VLLM_ALLOW_RUNTIME_LORA_UPDATING":"1"`: "VLLM_ALLOW_RUNTIME_LORA_UPDATING", `"HF_HOME":"hf"`: "HF_HOME"} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":["serve","o/m"],"env":{`+env+`}}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", env, err)
+		}
+	}
+}
+
+func TestNativePlanRefusesConfigAtRoot(t *testing.T) {
+	for _, at := range []string{"/", "/cfg/"} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":["serve","o/m","--chat-template","/home/u/.ssh/id"]}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Files = append(s.Files, File{At: at, Text: "x"})
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil {
+			t.Errorf("config at %s let a host path through", at)
+		}
+	}
+}
+
+func TestNativeVersionRefuses(t *testing.T) {
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":["python3","-m"],"args":["vllm"]}`), "/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NativeVersion(); err == nil {
+		t.Error("a python -m entrypoint ran natively")
+	}
+	s, err = Plan("m", recipe(t, `{"backend":"nvidia","image":"lmsysorg/sglang:v1@sha256:`+strings.Repeat("b", 64)+`","port":8000,"entrypoint":"vllm","args":["serve"]}`), "/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NativeVersion(); err == nil {
+		t.Error("an sglang image ran natively")
+	}
+}
+
+func TestReplacePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/models/m":           "/h",
+		"/models/m/x":         "/h/x",
+		"/models/mm":          "/models/mm",
+		"a=/models/m":         "a=/h",
+		"x/models/m":          "x/models/m",
+		`{"p": "/models/m"}`:  `{"p": "/h"}`,
+		"/models/m,/models/m": "/h,/h",
+	} {
+		if got := replacePath(in, "/models/m", "/h"); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRewritePathsOnePass(t *testing.T) {
+	host := map[string]string{"/models/m": "/tmp/cache/a", "/tmp": "/tmp/cache/b", "/home": "/x/home"}
+	got := rewritePaths("/models/m /tmp/f a=/home/u,/models/mm", []string{"/models/m", "/tmp", "/home"}, func(k string) string { return host[k] })
+	if want := "/tmp/cache/a /tmp/cache/b/f a=/x/home/u,/models/mm"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestNativePlanJoinsSetsAtOneFolder(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	hub := filepath.Join(dir, "hf", "hub")
+	snaps := map[string]string{}
+	for repo, file := range map[string]string{"o/a": "config.json", "o/b": "model.safetensors"} {
+		repoDir := filepath.Join(dir, strings.ReplaceAll(repo, "/", "-"))
+		snap := filepath.Join(repoDir, "snapshots", "rev")
+		_ = os.MkdirAll(snap, 0o755)
+		blob := filepath.Join(repoDir, "blob")
+		_ = os.WriteFile(blob, []byte(repo), 0o644)
+		_ = os.Symlink(blob, filepath.Join(snap, file))
+		snaps[repo] = snap
+	}
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,
+		"entrypoint":"vllm","args":["serve","/models/m"],
+		"weights":[{"repo":"o/a","revision":"rev","at":"/models/m","layout":"dir"},{"repo":"o/b","revision":"rev","at":"/models/m","layout":"dir"}]}`), hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := filepath.Join(dir, "files")
+	p, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snaps[repo] }, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MakeView(p); err != nil {
+		t.Fatal(err)
+	}
+	m := filepath.Join(files, s.Name, "models", "m")
+	for f, want := range map[string]string{"config.json": "o/a", "model.safetensors": "o/b"} {
+		if b, err := os.ReadFile(filepath.Join(m, f)); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", f, b, err)
+		}
+	}
+}
+
+func TestTailFileReadsTheEnd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	big := strings.Repeat("x", 2<<20) + "\nlast one\nlast two\n"
+	_ = os.WriteFile(p, []byte(big), 0o644)
+	if got := tailFile(p, 2); got != "last one\nlast two" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestNativePlanRefusesOddPaths(t *testing.T) {
+	for _, arg := range []string{`"/tmp/../models/m"`, `"x\n/etc/passwd"`} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,
+			"entrypoint":"vllm","args":["serve",`+arg+`],
+			"weights":[{"repo":"o/m","revision":"rev","at":"/models/m","layout":"hub"}]}`), t.TempDir())
+		if err != nil {
+			continue // refused by Plan already
+		}
+		if _, err := s.NativePlanFor("/v/bin/vllm", 18000, t.TempDir(), func(repo, rev string) string { return "" }, t.TempDir()); err == nil {
+			t.Errorf("%s: not refused", arg)
+		}
+	}
+	if got := rewritePaths("a\n/models/m", []string{"/models/m"}, func(string) string { return "/h" }); got != "a\n/h" {
+		t.Errorf("after a newline: %q", got)
+	}
+}
+
+func TestVLLMMemory(t *testing.T) {
+	s := Spec{Image: "vllm/vllm-openai:v0.30.0@sha256:" + strings.Repeat("a", 64), Args: []string{"serve", "/m", "--gpu-memory-utilization=0.9", "-tp", "1"}}
+	if share, n := s.VLLMMemory(); share != 0.9 || n != 1 {
+		t.Fatalf("%v %v", share, n)
+	}
+	gs := []GPUMem{{Index: 0, TotalMiB: 32607, FreeMiB: 28800}}
+	err := s.CheckVLLMMemory(gs, "")
+	if err == nil || !strings.Contains(err.Error(), "--gpu-memory 0.85") {
+		t.Fatalf("%v", err)
+	}
+	// Measured on a 32 GiB card: vLLM came up at 0.9 with 29544 MiB
+	// free, and stopped with about 29350.
+	if err := s.CheckVLLMMemory([]GPUMem{{TotalMiB: 32607, FreeMiB: 29544}}, ""); err != nil {
+		t.Error(err)
+	}
+	if s.CheckVLLMMemory([]GPUMem{{TotalMiB: 32607, FreeMiB: 29350}}, "") == nil {
+		t.Error("passed a start vLLM refused")
+	}
+	if s.CheckVLLMMemory(gs, "0") == nil {
+		t.Error("CUDA_VISIBLE_DEVICES on a one-GPU machine skipped the check")
+	}
+	// Two GPUs, one busy: CUDA may hand vLLM the idle one.
+	if err := s.CheckVLLMMemory(append(gs, GPUMem{Index: 1, TotalMiB: 32607, FreeMiB: 32000}), ""); err != nil {
+		t.Error(err)
+	}
+	// argparse takes an unambiguous prefix for the option.
+	if share, n := (Spec{Image: s.Image, Args: []string{"serve", "/m", "--gpu-memory-util", "0.5", "--tensor-parallel", "2"}}).VLLMMemory(); share != 0.5 || n != 2 {
+		t.Errorf("prefix: %v %v", share, n)
+	}
+	// The spellings vLLM takes, and the last one wins.
+	u := Spec{Image: s.Image, Args: []string{"serve", "/m", "--gpu_memory_utilization", "0.9", "--gpu-memory-utilization=0.5"}}
+	if share, _ := u.VLLMMemory(); share != 0.5 {
+		t.Errorf("share %v", share)
+	}
+	u.SetVLLMMemory(0.4)
+	if want := []string{"serve", "/m", "--gpu-memory-utilization", "0.4"}; !slices.Equal(u.Args, want) {
+		t.Errorf("%q", u.Args)
+	}
+	s.SetVLLMMemory(0.5)
+	if share, _ := s.VLLMMemory(); share != 0.5 || slices.Contains(s.Args, "--gpu-memory-utilization=0.9") {
+		t.Errorf("%v %q", share, s.Args)
+	}
+	if err := s.CheckVLLMMemory(gs, ""); err != nil {
+		t.Error(err)
+	}
+	if (Spec{Image: "lmsysorg/sglang:x"}).CheckVLLMMemory(gs, "") != nil {
+		t.Error("checked a recipe that isn't vLLM's")
+	}
+}
+
+func TestNativeCause(t *testing.T) {
+	state := t.TempDir()
+	_ = os.MkdirAll(Dir(state), 0o755)
+	log := "(EngineCore pid=1) ERROR [core.py:1] ValueError: Free memory on device cuda:0 (28.17/31.37 GiB) is less than desired\nTraceback...\nRuntimeError: Engine core initialization failed. See root cause above.\n"
+	_ = os.WriteFile(LogFile(state, "afk-x"), []byte(log), 0o644)
+	if got := NativeCause(state, "afk-x"); !strings.HasPrefix(got, "ValueError: Free memory") {
+		t.Errorf("%q", got)
+	}
+}
+
+// A GPU row nvidia-smi can't fill ("[N/A]") turns the check off: that
+// GPU might be the one with room.
+func TestGPUMemoryUnreadableRow(t *testing.T) {
+	look := func(string) (string, error) { return "/bin/nvidia-smi", nil }
+	for out, want := range map[string]int{
+		"0, 32607, 29000\n1, 24576, 20000\n": 2,
+		"0, 32607, 29000\n1, [N/A], [N/A]\n": 0,
+		"0, 32607, 29000\n\n":                1,
+		"0, 32607\n":                         0,
+	} {
+		r := Runner{Out: func(context.Context, string, ...string) ([]byte, error) { return []byte(out), nil }}
+		if got := len(GPUMemory(context.Background(), r, look)); got != want {
+			t.Errorf("%q: %d GPUs, want %d", out, got, want)
+		}
+	}
+}

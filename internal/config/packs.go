@@ -65,6 +65,12 @@ const MaxPackFile = 1 << 20
 // PacksDir is where packs are kept: $XDG_DATA_HOME/afk/packs, or
 // ~/.local/share/afk/packs.
 func PacksDir(home string, getenv func(string) string) string {
+	return filepath.Join(DataDir(home, getenv), "packs")
+}
+
+// DataDir is AFK's data folder: $XDG_DATA_HOME/afk, or
+// ~/.local/share/afk.
+func DataDir(home string, getenv func(string) string) string {
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
@@ -72,7 +78,7 @@ func PacksDir(home string, getenv func(string) string) string {
 	if data == "" || !filepath.IsAbs(data) {
 		data = filepath.Join(home, ".local", "share")
 	}
-	return filepath.Join(data, "afk", "packs")
+	return filepath.Join(data, "afk")
 }
 
 // readPackFile reads a regular file in a pack: never through a symbolic

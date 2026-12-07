@@ -315,6 +315,18 @@ func Records(state string) []Record {
 // exited, created... "gone" when it has no such container, and
 // "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
+	if rt.Name == Native {
+		alive, err := nativeCheck(name)
+		switch {
+		case err != nil:
+			return "unknown"
+		case alive:
+			return "running"
+		case len(nativeLeft(name)) > 0:
+			return "exited" // its workers are still there
+		}
+		return "gone"
+	}
 	// A daemon that hangs doesn't hold up a wait, ps or a page.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -342,6 +354,9 @@ func Logs(ctx context.Context, r Runner, rt Runtime, name string, n int) string 
 
 // Remove stops and removes the container.
 func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
+	if rt.Name == Native {
+		return stopNative(ctx, name)
+	}
 	_, err := r.Out(ctx, rt.Path, "rm", "--force", name)
 	return err
 }
@@ -350,6 +365,9 @@ func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
 // container that another AFK (another state folder, say) started under
 // the same name since it was seen stopped is left alone.
 func RemoveStopped(ctx context.Context, r Runner, rt Runtime, ref string) error {
+	if rt.Name == Native {
+		return nil // a native run that stopped leaves nothing behind
+	}
 	_, err := r.Out(ctx, rt.Path, "rm", ref)
 	return err
 }
@@ -386,7 +404,7 @@ func Ready(ctx context.Context, c *http.Client, url string, alive func() (bool, 
 			}
 		}
 		if ok, why := alive(); !ok {
-			return fmt.Errorf("the container stopped (%s)", why)
+			return fmt.Errorf("its server stopped (%s)", why)
 		}
 		if tick != nil {
 			tick(time.Since(start))
@@ -613,4 +631,61 @@ func Find(state, name string) (Record, bool) {
 		}
 	}
 	return Record{}, false
+}
+
+// stopNative stops a native run: SIGTERM to its process group, then
+// SIGKILL if it is still there after 30 seconds (or when ctx ends).
+func stopNative(ctx context.Context, ref string) error {
+	// Running, or not sure: a process AFK can't identify is neither
+	// signalled nor forgotten.
+	running := func() (bool, error) { return nativeCheck(ref) }
+	alive, err := running()
+	if err != nil {
+		return err
+	}
+	if !alive {
+		return reapLeft(ref)
+	}
+	if err := nativeSignal(ref, false); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if alive, err := running(); !alive && err == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if alive, err := running(); alive || err != nil {
+		if err := nativeSignal(ref, true); err != nil {
+			return err
+		}
+		for i := 0; i < 20; i++ {
+			if alive, err := running(); !alive && err == nil {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		if alive, err := running(); err != nil {
+			return err
+		} else if alive {
+			return errors.New("it is still running after SIGKILL")
+		}
+	}
+	return reapLeft(ref)
+}
+
+// reapLeft kills what a run whose first process is gone left behind, and
+// fails (so the record stays) while any of it is still there.
+func reapLeft(ref string) error {
+	if err := nativeReap(ref); err != nil {
+		return err
+	}
+	for i := 0; i < 20 && len(nativeLeft(ref)) > 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if n := len(nativeLeft(ref)); n > 0 {
+		return fmt.Errorf("%d of its processes are still there after SIGKILL", n)
+	}
+	return nil
 }
