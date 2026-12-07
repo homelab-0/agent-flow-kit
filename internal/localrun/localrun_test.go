@@ -90,7 +90,12 @@ func TestPlanKeepsKnownFlags(t *testing.T) {
 }
 
 func TestArgvMountsSnapshotFilesAndGPU(t *testing.T) {
-	dir := t.TempDir()
+	// The mounts name the blob's real path (macOS's temp folder is a
+	// link into /private).
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	blobs := filepath.Join(dir, "blobs")
 	snap := filepath.Join(dir, "snapshots", "rev")
 	if err := os.MkdirAll(filepath.Join(snap, "sub"), 0o755); err != nil {
