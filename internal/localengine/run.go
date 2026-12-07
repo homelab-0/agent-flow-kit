@@ -434,10 +434,19 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 	// a unit that was off disables it again.
 	wasEnabled := false
 	if !p.Remove && strings.HasSuffix(p.File, ".service") {
+		// A probe that couldn't run says nothing about the unit, and a
+		// rollback built on a guess could leave it wrong: nothing is
+		// changed then.
 		_, code, rerr := e.Run(ctx, "systemctl", "--user", "is-active", "--quiet", filepath.Base(p.File))
-		wasActive = rerr == nil && code == 0
+		if rerr != nil {
+			return fmt.Errorf("couldn't ask systemd whether %s runs, so nothing was changed: %v", filepath.Base(p.File), rerr)
+		}
+		wasActive = code == 0
 		_, code, rerr = e.Run(ctx, "systemctl", "--user", "is-enabled", "--quiet", filepath.Base(p.File))
-		wasEnabled = rerr == nil && code == 0
+		if rerr != nil {
+			return fmt.Errorf("couldn't ask systemd whether %s is enabled, so nothing was changed: %v", filepath.Base(p.File), rerr)
+		}
+		wasEnabled = code == 0
 	}
 	if !p.Remove {
 		old, readErr := os.ReadFile(p.File)

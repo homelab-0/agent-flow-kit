@@ -699,3 +699,28 @@ func TestPresetMarksKeepChangeMadeDuringStart(t *testing.T) {
 		t.Error("unreadable marks stayed though nothing changed")
 	}
 }
+
+// A systemd probe that can't run leaves the unit file alone.
+func TestApplyServiceStopsWhenProbeFails(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	in := Info{Installed: true, Bin: "llama", Path: "/home/me/llama"}
+	p, err := PlanService(e, man, in, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Dir(p.File), 0o755)
+	_ = os.WriteFile(p.File, []byte("old unit"), 0o644)
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		if strings.Contains(strings.Join(argv, " "), " is-active ") {
+			return nil, -1, context.Canceled
+		}
+		return nil, 0, nil
+	}
+	if err := ApplyService(context.Background(), e, p); err == nil {
+		t.Fatal("a failed probe passed")
+	}
+	if b, _ := os.ReadFile(p.File); string(b) != "old unit" {
+		t.Errorf("file changed: %q", b)
+	}
+}
