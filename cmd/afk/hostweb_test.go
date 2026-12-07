@@ -20,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/host"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
 )
 
 // A browser signed in to the web UI changes the everyday settings and
@@ -197,6 +198,30 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	getJSON(t, br, base+"/v1/afk/local/models", &lm)
 	if lm.View.NoCatalog || lm.View.Report == nil || len(lm.View.Report.Groups) != 1 || lm.View.Report.Groups[0].Card != "rtx-5090-32gb" {
 		t.Errorf("after a download: %+v", lm.View)
+	}
+	// A Hugging Face search, and one repo's quantizations checked here.
+	fakeSearchHF(t)
+	var ls struct {
+		Schema string             `json:"schema"`
+		View   localsearch.Report `json:"view"`
+	}
+	getJSON(t, br, base+"/v1/afk/local/search?q=Qwen%2FQwen3-8B-GGUF&ctx=32K", &ls)
+	if ls.Schema != "afk-local-search-view/1" || ls.View.Repo == nil || len(ls.View.Repo.Quants) != 3 || ls.View.Repo.TargetCtx != 32768 {
+		t.Errorf("search: %+v", ls)
+	}
+	getJSON(t, br, base+"/v1/afk/local/search?q=qwen3", &ls)
+	if len(ls.View.Repos) != 2 {
+		t.Errorf("search words: %+v", ls.View)
+	}
+	for _, q := range []string{"", "?q=", "?q=x&ctx=big", "?q=two+words&rev=main"} {
+		resp, err := br.Get(base + "/v1/afk/local/search" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("search %q: %d", q, resp.StatusCode)
+		}
 	}
 	// The engines, read when asked; a system service isn't started from here.
 	fe := setupEngines(t, ollamaPacman(), llamaMissing())

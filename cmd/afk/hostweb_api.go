@@ -17,10 +17,13 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/gguf"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
@@ -314,6 +317,42 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		return map[string]any{"schema": "afk-local-models-view/1", "machine": h.machine, "view": view}, nil
 	})
+	// A Hugging Face search for GGUF models (q: words), or one repo's
+	// quantizations checked against this machine (q: owner/name). It
+	// reads Hugging Face only (a repo's file list and one header) and
+	// changes nothing here, but it downloads up to a few hundred MB with
+	// the host's Hugging Face token, so it takes the manage level.
+	api.Do(http.MethodGet, "/v1/afk/local/search", "local.search", host.Manage, func(r *host.Request) string { return gguf.Clean(r.URL.Query().Get("q"), 200) }, func(ctx context.Context, r *host.Request) (any, error) {
+		qv := r.URL.Query()
+		q := strings.TrimSpace(qv.Get("q"))
+		if q == "" {
+			return nil, host.Errorf(http.StatusBadRequest, "q names words to search for, or a repo (owner/name)")
+		}
+		ctxN := localmodels.TargetCtx
+		if c := qv.Get("ctx"); c != "" {
+			n, err := parseCtx(c)
+			if err != nil {
+				return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+			}
+			ctxN = n
+		}
+		rev := qv.Get("rev")
+		if rev != "" && !localsearch.LooksLikeRepo(q) {
+			return nil, host.Errorf(http.StatusBadRequest, "rev goes with a repo (owner/name)")
+		}
+		// Input errors are the caller's (400); 502 is for Hugging Face.
+		if rev != "" && !localstore.ValidRevision(rev) {
+			return nil, host.Errorf(http.StatusBadRequest, "rev %q isn't a branch, tag or commit name", gguf.Clean(rev, 80))
+		}
+		if !localsearch.LooksLikeRepo(q) && len(q) > 200 {
+			return nil, host.Errorf(http.StatusBadRequest, "search for one to 200 characters")
+		}
+		rep, err := runLocalSearch(ctx, q, rev, ctxN, 20)
+		if err != nil {
+			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
+		}
+		return map[string]any{"schema": "afk-local-search-view/1", "machine": h.machine, "view": rep}, nil
+	})
 	// Downloading the catalog writes only AFK's own cache, from the
 	// registry's fixed addresses.
 	api.Do(http.MethodPost, "/v1/afk/local/catalog/update", "local.catalog.update", host.Manage, func(*host.Request) string { return "catalog" }, func(ctx context.Context, _ *host.Request) (any, error) {
@@ -334,6 +373,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		for _, in := range probeEngines(ctx, e, &m) {
 			d := describeEngine(in)
 			d.Checks = engineChecks(e, in)
+			d.Speeds = engineSpeeds(e, in)
 			view = append(view, d)
 		}
 		runs := localrun.Records(e.State)
@@ -341,7 +381,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		if runs == nil {
 			runs = []localrun.Record{}
 		}
-		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs}}, nil
+		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs, "run_speeds": recipeSpeeds(e)}}, nil
 	})
 	// Stopping a container AFK started (afk local run) only takes it
 	// away; starting one pulls an image and is done in a terminal.

@@ -10,8 +10,11 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/gguf"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 type fakePanel struct {
@@ -123,6 +126,24 @@ func (fakePanel) Local(ctx context.Context) (*LocalView, error) {
 func (p *fakePanel) LocalCatalogUpdate(context.Context) (string, error) {
 	p.ran = append(p.ran, []string{"catalog-update"})
 	return "Downloaded the model catalog: 94 cards, 525 recipes.", nil
+}
+
+func (p *fakePanel) LocalSearch(_ context.Context, q string) (*localsearch.Report, error) {
+	p.ran = append(p.ran, []string{"search", q})
+	if q == "o/m-GGUF" {
+		sh := gguf.Shape{Arch: "qwen3", Name: "Qwen3 8B", Layers: 36, TrainCtx: 131072, KVPerToken: 147456, KVKnown: true, Tools: true, HasTemplate: true}
+		m := fakeMachine()
+		var qs []localsearch.Quant
+		for _, x := range []struct {
+			name string
+			b    int64
+		}{{"Q4_K_M", 5_200_000_000}, {"BF16", 40 << 30}} {
+			qs = append(qs, localsearch.Quant{Quant: localstore.Quant{Name: x.name, Files: []string{"m-" + x.name + ".gguf"}, Bytes: x.b},
+				Fit: localmodels.FitGGUF(sh, x.b, *m, localmodels.TargetCtx), Pull: "o/m-GGUF:" + x.name})
+		}
+		return &localsearch.Report{Schema: localsearch.Schema, Query: q, Repo: &localsearch.RepoReport{ID: q, Commit: "c", HeaderFrom: "m-Q4_K_M.gguf", Shape: sh, TargetCtx: localmodels.TargetCtx, Quants: qs}}, nil
+	}
+	return &localsearch.Report{Schema: localsearch.Schema, Query: q, Repos: []localstore.HFRepo{{ID: "o/m-GGUF", Downloads: 123456, Likes: 7}, {ID: "o/gated-GGUF", Downloads: 9, Gated: true}}}, nil
 }
 
 func fakeModels(m *hw.Machine) *localmodels.Report {
@@ -1769,6 +1790,10 @@ func TestPanelLocalModels(t *testing.T) {
 	if !strings.Contains(p.notice, "Downloaded the model catalog") {
 		t.Errorf("notice %q", p.notice)
 	}
+	// b benches the selected recipe (afk local bench says if it isn't running).
+	if cmd := p.Update(key("b")); cmd == nil || !strings.HasPrefix(strings.Join(src.cmds[len(src.cmds)-1], " "), "local bench ") {
+		t.Errorf("b ran %v", src.cmds)
+	}
 	// On the machine view u does nothing.
 	p.Update(key("["))
 	if cmd := p.Update(key("u")); cmd != nil {
@@ -1862,6 +1887,10 @@ func TestPanelLocalEngines(t *testing.T) {
 	if cmd := p.Update(key("i")); cmd != nil || !strings.Contains(p.notice, "already installed") {
 		t.Errorf("i on an installed engine: notice %q", p.notice)
 	}
+	// b benches one of a running engine's models: afk local bench asks which.
+	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench --engine ollama" {
+		t.Errorf("b on Ollama ran %v", src.cmds)
+	}
 	p.Update(key("down"))
 	if s = panelText(p); !strings.Contains(s, "CUDA build: the RTX 5090") {
 		t.Errorf("llama.cpp's detail should show its build in\n%s", s)
@@ -1874,6 +1903,9 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if cmd := p.Update(key("s")); cmd != nil || !strings.Contains(p.notice, "isn't installed") {
 		t.Errorf("s on a missing engine: notice %q", p.notice)
+	}
+	if cmd := p.Update(key("b")); cmd != nil || !strings.Contains(p.notice, "isn't running") {
+		t.Errorf("b on a stopped engine: notice %q", p.notice)
 	}
 	// A container AFK started: s stops it, i says what it is.
 	p.Update(key("down"))
@@ -1888,5 +1920,95 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if got := strings.Join(src.cmds[len(src.cmds)-1], " "); got != "local stop nvidia/rtx-5090-32gb/m.vllm.64k" {
 		t.Errorf("ran %q", got)
+	}
+	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench nvidia/rtx-5090-32gb/m.vllm.64k" {
+		t.Errorf("b on a container ran %v", src.cmds)
+	}
+}
+
+// s on the Models view searches Hugging Face; ↵ on a repo shows how each
+// quantization fits, esc goes back to the words and then the models.
+func TestPanelLocalSearch(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 110, Height: 50})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	if s := panelText(p); !strings.Contains(s, "s search Hugging Face") {
+		t.Fatalf("no search key in\n%s", s)
+	}
+	p.Update(key("s"))
+	for _, r := range "qwen3" {
+		p.Update(key(string(r)))
+	}
+	if s := panelText(p); !strings.Contains(s, "Search Hugging Face qwen3") || !strings.Contains(s, "↵ search") {
+		t.Fatalf("no input in\n%s", s)
+	}
+	cmd := p.Update(key("enter"))
+	if s := panelText(p); !strings.Contains(s, "Searching Hugging Face") {
+		t.Errorf("no progress in\n%s", s)
+	}
+	p.Update(cmd())
+	s := panelText(p)
+	for _, w := range []string{"o/m-GGUF", "123K ↓", "gated", "↵ open"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	cmd = p.Update(key("enter"))
+	p.Update(cmd())
+	s = panelText(p)
+	for _, w := range []string{"Qwen3 8B · o/m-GGUF", "36 layers", "handles tools", "Q4_K_M", "fits on GPU", "agents",
+		"afk local pull o/m-GGUF:Q4_K_M", "BF16", "CPU offload"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	if got := src.ran[len(src.ran)-1]; got[0] != "search" || got[1] != "o/m-GGUF" {
+		t.Errorf("ran %v", src.ran)
+	}
+	p.Update(key("down"))
+	if s := panelText(p); !strings.Contains(s, "afk local pull o/m-GGUF:BF16") {
+		t.Errorf("BF16's detail should show in\n%s", s)
+	}
+	p.Update(key("esc"))
+	if s := panelText(p); !strings.Contains(s, "for “qwen3”") {
+		t.Errorf("esc should go back to the words in\n%s", s)
+	}
+	p.Update(key("esc"))
+	if s := panelText(p); !strings.Contains(s, "Qwen3.8-27B") || p.quit {
+		t.Errorf("esc should go back to the models in\n%s", s)
+	}
+}
+
+type failingSearch struct{ fakePanel }
+
+func (f *failingSearch) LocalSearch(ctx context.Context, q string) (*localsearch.Report, error) {
+	if q == "bad" {
+		return nil, errors.New("Hugging Face answered 503")
+	}
+	return f.fakePanel.LocalSearch(ctx, q)
+}
+
+// A search that fails leaves what was open; the palette still opens.
+func TestPanelLocalSearchFailureKeepsResults(t *testing.T) {
+	p := NewPanel(context.Background(), &failingSearch{}, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 110, Height: 50})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	p.Update(key("s"))
+	p.Update(key("q"))
+	p.Update(p.Update(key("enter"))())
+	p.Update(key("s"))
+	for _, r := range "bad" {
+		p.Update(key(string(r)))
+	}
+	p.Update(p.Update(key("enter"))())
+	if s := panelText(p); !strings.Contains(s, "o/m-GGUF") || !strings.Contains(p.notice, "503") {
+		t.Errorf("notice %q\n%s", p.notice, s)
+	}
+	p.Update(key("ctrl+p"))
+	if p.pal == nil {
+		t.Error("ctrl+p should open the palette over the search")
 	}
 }

@@ -117,15 +117,22 @@ func hfGet(ctx context.Context, c *http.Client, u, token string, extra http.Head
 
 func hfStatusErr(resp *http.Response, what string) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	msg := strings.TrimSpace(string(b))
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%s: Hugging Face refused (%s); a gated model needs its terms accepted on huggingface.co and HF_TOKEN set", what, resp.Status)
-	case http.StatusNotFound:
-		return fmt.Errorf("%s: not found on Hugging Face", what)
-	}
+	msg := strings.TrimSpace(cleanText(string(b), 512))
 	if len(msg) > 200 {
 		msg = msg[:200]
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		why := "a gated model needs its terms accepted on huggingface.co and HF_TOKEN set; a private or missing repo is refused the same way"
+		if resp.Request != nil && resp.Request.Header.Get("Authorization") != "" {
+			why = "HF_TOKEN may be expired or wrong, or its account hasn't accepted a gated model's terms; a private or missing repo is refused the same way"
+		}
+		if msg != "" {
+			return fmt.Errorf("%s: Hugging Face refused (%s: %s); %s", what, resp.Status, msg, why)
+		}
+		return fmt.Errorf("%s: Hugging Face refused (%s); %s", what, resp.Status, why)
+	case http.StatusNotFound:
+		return fmt.Errorf("%s: not found on Hugging Face", what)
 	}
 	return fmt.Errorf("%s: Hugging Face answered %s %s", what, resp.Status, msg)
 }
@@ -185,6 +192,11 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		f := HFFile{Path: e.Path, Size: e.Size}
 		if e.LFS != nil {
 			f.SHA256 = strings.ToLower(e.LFS.OID)
+			if masked(e.LFS.OID) {
+				// A gated repo's list, read without access, hides each
+				// file's hash behind asterisks.
+				return nil, fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co with the account HF_TOKEN belongs to (set HF_TOKEN if it isn't)", repo, rev)
+			}
 			if !validSHA256(f.SHA256) {
 				return nil, fmt.Errorf("%s@%s: %s has a sha256 %q that isn't one", repo, rev, e.Path, e.LFS.OID)
 			}
@@ -368,4 +380,9 @@ func Download(ctx context.Context, c *http.Client, repo, rev, token string, f HF
 		return fmt.Errorf("%s: %w", f.Path, ErrHashMismatch)
 	}
 	return os.Rename(part, dest)
+}
+
+// masked is a hash Hugging Face hid: nothing but asterisks.
+func masked(s string) bool {
+	return s != "" && strings.Trim(s, "*") == ""
 }

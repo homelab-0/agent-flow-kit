@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit } from "../api";
+import type { APIView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -791,6 +791,7 @@ function LocalModels() {
             </p>
           )}
         </div>
+        <ModelSearch />
         {m.error && <div className="err">{m.error}</div>}
         {!v && m.loading && <div className="faint">Checking…</div>}
         {v?.error && <div className="err">{v.error}</div>}
@@ -837,11 +838,123 @@ function LocalModels() {
         {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
         {r && r.groups.some((g) => g.fits.length > 0) && (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
           </div>
         )}
       </main>
     </>
+  );
+}
+
+const levelLabel: Record<GGUFFit["level"], string> = { gpu: "fits on GPU", experts: "experts on CPU", cpu: "CPU offload", "too-big": "too big", unknown: "unknown" };
+const levelClass: Record<GGUFFit["level"], string> = { gpu: "good", experts: "warn", cpu: "warn", "too-big": "bad", unknown: "faint" };
+
+function bytesText(n: number): string {
+  const gib = n / 2 ** 30;
+  if (gib >= 1) return `${gib.toFixed(1)} GiB`;
+  return `${Math.round(n / 2 ** 20)} MiB`;
+}
+
+function countText(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e4) return `${Math.floor(n / 1e3)}K`;
+  return String(n);
+}
+
+// ModelSearch searches Hugging Face for GGUF models, and shows how each
+// quantization of a repo fits here (afk local search).
+function ModelSearch() {
+  const { canManage } = useShared();
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
+  const [from, setFrom] = useState("");
+  const s = useLoad<{ view: SearchReport }>(q ? `/v1/afk/local/search?q=${encodeURIComponent(q)}` : null);
+  const r = q ? s.data?.view : undefined;
+  const run = (x: string, back = "") => {
+    setFrom(back);
+    // The same words again (after an error, say) ask again.
+    if (x.trim() === q) s.reload();
+    else setQ(x.trim());
+  };
+  if (!canManage) {
+    return (
+      <section className="box" style={{ padding: "12px 16px" }}>
+        <b style={{ fontWeight: 600 }}>Search Hugging Face</b>
+        <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>Searching downloads from Hugging Face with this machine's token, so it needs web.control set to manage. In a terminal: afk local search &lt;words or owner/repo&gt;.</div>
+      </section>
+    );
+  }
+  return (
+    <section className="box" style={{ padding: "12px 16px" }}>
+      <form
+        style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (text.trim()) run(text);
+        }}
+      >
+        <b style={{ fontWeight: 600 }}>Search Hugging Face</b>
+        <input className="input" style={{ flex: "1 1 260px" }} value={text} onChange={(e) => setText(e.target.value)} placeholder="words, or a repo like Qwen/Qwen3-8B-GGUF" aria-label="Search Hugging Face for GGUF models" />
+        <button className="btn sm" type="submit" disabled={s.loading || !text.trim()}>{s.loading ? "Searching…" : "Search"}</button>
+        {q && <button className="btn sm" type="button" onClick={() => (from ? run(from) : setQ(""))}>{from ? "Back" : "Clear"}</button>}
+      </form>
+      {!q && <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>GGUF models for llama.cpp. For a repo, AFK reads its file list and one model's header (never the weights) and estimates how each quantization fits this machine.</div>}
+      {q && s.error && <div className="err" style={{ marginTop: 8 }}>{s.error}</div>}
+      {r && !r.repo && (
+        <div style={{ overflowX: "auto", marginTop: 8 }}>
+          <table className="tbl">
+            <thead><tr><th>Repo</th><th>Downloads</th><th>Likes</th><th>Updated</th><th></th></tr></thead>
+            <tbody>
+              {(r.repos ?? []).length === 0 && <tr><td colSpan={5} className="faint">Nothing found.</td></tr>}
+              {(r.repos ?? []).map((x) => (
+                <tr key={x.id}>
+                  <td className="mono wrap">{x.id}{x.gated ? <span className="warn"> · gated</span> : null}</td>
+                  <td className="mono">{countText(x.downloads)}</td>
+                  <td className="mono">{x.likes}</td>
+                  <td className="mono">{x.updated ? x.updated.slice(0, 10) : "—"}</td>
+                  <td><button className="btn sm" type="button" onClick={() => run(x.id, q)}>Check fit</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {r?.repo && (
+        <div style={{ marginTop: 10 }}>
+          <b style={{ fontWeight: 600 }}>{r.repo.shape.name ? `${r.repo.shape.name} · ` : ""}{r.repo.id}</b>
+          <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>
+            {[r.repo.shape.arch,
+              r.repo.shape.experts ? `${r.repo.shape.experts} experts${r.repo.shape.experts_used ? `, ${r.repo.shape.experts_used} per token` : ""}` : "",
+              r.repo.shape.layers ? `${r.repo.shape.layers} layers` : "",
+              r.repo.shape.train_ctx ? `trained for ${ctxLabel(r.repo.shape.train_ctx)}` : "",
+              r.repo.shape.kv_known ? `${bytesText(r.repo.shape.kv_per_token * 1024)} KV per 1K tokens` : "",
+              r.repo.shape.tools ? "chat template handles tools" : r.repo.shape.has_template ? "chat template doesn't handle tools" : "no chat template"]
+              .filter(Boolean).join(" · ")}
+          </div>
+          <div style={{ overflowX: "auto", marginTop: 8 }}>
+            <table className="tbl">
+              <thead><tr><th>Quant</th><th>Size</th><th>Needs</th><th>Fit at {ctxLabel(r.repo.check_ctx || r.repo.target_ctx)}</th><th>Agents</th><th>Pull</th></tr></thead>
+              <tbody>
+                {r.repo.quants.map((x) => (
+                  <tr key={x.files[0]}>
+                    <td className="mono">{x.quant}</td>
+                    <td className="mono">{bytesText(x.bytes)}</td>
+                    <td className="mono">{x.fit.need ? bytesText(x.fit.need) : "—"}</td>
+                    <td className="wrap" style={{ fontSize: 12.5 }}><span className={levelClass[x.fit.level]}>{levelLabel[x.fit.level]}</span> · {x.fit.text}</td>
+                    <td>{x.fit.agent ? "yes" : <span className="faint">no</span>}</td>
+                    <td className="mono wrap" style={{ fontSize: 12.5 }}>{x.pull ? `afk local pull ${x.pull}` : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
+            AFK's estimate from {r.repo.header_from}'s header: weights, KV cache at the context and about 600 MB for llama.cpp, against the GPUs' free memory less 512 MiB each. Pulling one in a terminal loads it once and measures the real figure.
+          </div>
+          {[...(r.repo.quants[0]?.fit.notes ?? []), ...(r.repo.notes ?? [])].map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -859,7 +972,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
         <td><span className={statusClass[f.status]}>{statusLabel[f.status]}{f.status === "fits" && f.unchecked?.length ? "?" : ""}</span></td>
         <td className="mono">{f.engine}</td>
         <td className="mono">{ctxLabel(f.ctx)}</td>
-        <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s` : "—"}</td>
+        <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s${f.measured ? " (here)" : ""}` : "—"}</td>
         <td>{f.agent ? "yes" : <span className="faint">no</span>}</td>
         <td className="muted wrap" style={{ fontSize: 12.5 }}>{f.basis_text}</td>
       </tr>
@@ -870,7 +983,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
               {f.good_for && (<><dt>Good for</dt><dd>{f.good_for}</dd></>)}
               <dt>Runs</dt>
               <dd>{f.engine}, {f.runs === "host" ? "as a program on this machine" : "in a container"} · {ctxLabel(f.ctx)} context, {Math.max(f.seqs, 1)} at once</dd>
-              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
+              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.prompt_tps ? `, ${Math.round(f.prompt_tps)} tok/s prompt` : ""}{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
               <dt>Weights</dt>
               <dd className="wrap"><span className="mono">{f.weights}</span>{f.format ? ` · ${f.format}` : ""}{f.size_gb ? ` · ${f.size_gb.toFixed(1)} GB` : ""}</dd>
               <dt>Recipe</dt>
@@ -895,10 +1008,11 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
 
 function LocalEngines() {
   const { canManage, canStart: canRun, say } = useShared();
-  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[] } }>("/v1/afk/local/engines");
+  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[]; run_speeds?: Record<string, string> } }>("/v1/afk/local/engines");
   const [busy, setBusy] = useState("");
   const engines = m.data?.view.engines ?? [];
   const runs = m.data?.view.runs ?? [];
+  const speeds = m.data?.view.run_speeds ?? {};
   const stopRun = async (r: LocalRun) => {
     setBusy(r.name);
     try {
@@ -976,6 +1090,7 @@ function LocalEngines() {
                 {e.embedding && (<><dt>Embedding</dt><dd className="wrap">{e.embedding}</dd></>)}
                 {e.store && (<><dt>Models in</dt><dd className="mono wrap">{e.store}</dd></>)}
                 {(e.checks ?? []).map((c) => (<Fragment key={"k" + c}><dt>Checked</dt><dd className="wrap">{c}</dd></Fragment>))}
+                {(e.speeds ?? []).map((c) => (<Fragment key={"s" + c}><dt>Speed</dt><dd className="wrap">{c}</dd></Fragment>))}
                 {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
                 {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
                 {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}
@@ -1013,6 +1128,8 @@ function LocalEngines() {
                     <><dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd></>
                   )}
                   <dt>Stop</dt><dd className="mono wrap">afk local stop {r.recipe}</dd>
+                  {speeds[r.recipe] && (<><dt>Speed</dt><dd className="wrap">{speeds[r.recipe]}</dd></>)}
+                  <dt>Bench</dt><dd className="mono wrap">afk local bench {r.recipe}</dd>
                 </dl>
               </div>
             ))}

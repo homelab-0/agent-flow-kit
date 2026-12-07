@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -134,7 +135,7 @@ func parseCtx(s string) (int, error) {
 		t, mul = strings.TrimSuffix(t, "k"), 1024
 	}
 	n, err := strconv.Atoi(t)
-	if err != nil || n <= 0 || n*mul > 16<<20 {
+	if err != nil || n <= 0 || n > (16<<20)/mul {
 		return 0, fmt.Errorf("--ctx %q isn't a context size (like 65536 or 64K)", s)
 	}
 	return n * mul, nil
@@ -549,7 +550,12 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			}
 			return ask("To check "+t.Model+" at "+ctxLabel(want)+" context, AFK restarts the llama.cpp server it started so it reads the model's preset; that unloads its other models. Restart it?", "restarting llama.cpp")
 		}
+		release, err := claimModelUse(e)
+		if err != nil {
+			return fail(err)
+		}
 		c, err := checkLoad(ctx, e, man, in, t.Model, want, f.keep, restart, ask, stderr)
+		release()
 		if c.Error != "" || err == nil {
 			saveCheck(e, c)
 		}
@@ -595,6 +601,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		dropCheck(e, t.Engine, t.Model)
+		dropBench(e, t.Engine, t.Model)
 		if f.json {
 			return printHJSON(stdout, stderr, map[string]any{"verb": verb, "done": true, "engine": man.Name, "model": t.Model})
 		}
@@ -1291,6 +1298,8 @@ type pulledView struct {
 	Engines []pulledEngine     `json:"engines"`
 	Weights []localstore.Entry `json:"weights"`
 	Cache   string             `json:"cache"`
+	// RecipeBenches are AFK's last afk local bench of each recipe it ran.
+	RecipeBenches []benchRecord `json:"recipe_benches"`
 }
 
 type pulledEngine struct {
@@ -1304,11 +1313,14 @@ type pulledModel struct {
 	Name   string      `json:"name"`
 	Status string      `json:"status,omitempty"`
 	Check  *modelCheck `json:"check,omitempty"`
+	// Bench is AFK's last afk local bench of the model.
+	Bench *benchRecord `json:"bench,omitempty"`
 }
 
 func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	v := pulledView{Schema: "afk-local-pulled/1"}
 	checks := readChecks(e)
+	benches := readBenches(e)
 	checkOf := func(engine, model string) *modelCheck {
 		for i := range checks {
 			if checks[i].Engine == engine && checks[i].Model == model {
@@ -1330,15 +1342,22 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 				pe.Note = err.Error()
 			}
 			for _, m := range ms {
-				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID)})
+				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID), Bench: benchOf(benches, in.Name, m.ID, "")})
 			}
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
-				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m)})
+				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
 			}
 		}
 		v.Engines = append(v.Engines, pe)
 	}
+	v.RecipeBenches = []benchRecord{}
+	for _, b := range benches {
+		if b.Recipe != "" {
+			v.RecipeBenches = append(v.RecipeBenches, b)
+		}
+	}
+	sort.Slice(v.RecipeBenches, func(a, b int) bool { return v.RecipeBenches[a].Recipe < v.RecipeBenches[b].Recipe })
 	s := modelStore(e)
 	v.Cache = s.Dir
 	v.Weights, _ = s.List()
@@ -1376,6 +1395,9 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 				line += ": " + m.Check.text() + ", checked " + m.Check.At.Local().Format("2006-01-02")
 			}
 			fmt.Fprintln(stdout, line)
+			if m.Bench != nil {
+				fmt.Fprintln(stdout, "    speed: "+m.Bench.text())
+			}
 		}
 		fmt.Fprintln(stdout)
 	}
@@ -1389,6 +1411,13 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 			unfinished = fmt.Sprintf(" (%d file(s) unfinished: pull again to go on)", len(w.Pending))
 		}
 		fmt.Fprintf(stdout, "  %s@%s: %s, for %s%s\n", w.Repo, shortRev(w.Revision), gib(w.Bytes), strings.Join(w.For, ", "), unfinished)
+	}
+	if len(v.RecipeBenches) > 0 {
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "Recipes AFK benched")
+		for _, b := range v.RecipeBenches {
+			fmt.Fprintln(stdout, "  "+b.Recipe+": "+b.text())
+		}
 	}
 	return 0
 }

@@ -30,6 +30,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harnessfiles"
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -2881,6 +2882,7 @@ func harnessLogin(h string) string {
 func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 	m := probeMachine(ctx)
 	v := &tui.LocalView{Machine: &m}
+	_, e := engineOps()
 	cat, meta, err := loadCatalog(ctx, false)
 	switch {
 	case errors.Is(err, errNoCatalog):
@@ -2889,14 +2891,23 @@ func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 		v.Models.Err = err.Error()
 	default:
 		r := localmodels.CheckMachine(cat, meta, m, localmodels.Options{})
+		applyBenches(&r, readBenches(e))
 		v.Models.Report = &r
 	}
-	_, e := engineOps()
 	v.Engines = append(engineRows(e, probeEngines(ctx, e, &m)), runRows(ctx, e)...)
 	return v, nil
 }
 
 // LocalCatalogUpdate downloads the model catalog again.
+// LocalSearch searches Hugging Face for GGUF models, or checks one repo's.
+func (s panelSource) LocalSearch(ctx context.Context, q string) (*localsearch.Report, error) {
+	r, err := runLocalSearch(ctx, q, "", localmodels.TargetCtx, 20)
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
 func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
 	cat, _, err := updateCatalog(ctx)
 	if err != nil {

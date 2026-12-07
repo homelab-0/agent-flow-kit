@@ -203,6 +203,9 @@ func printEngines(out io.Writer, e localengine.Env, infos []localengine.Info) er
 		for _, c := range engineChecks(e, in) {
 			row("checked", c)
 		}
+		for _, c := range engineSpeeds(e, in) {
+			row("speed", c)
+		}
 		for _, n := range d.Notes {
 			row("note", n)
 		}
@@ -1105,7 +1108,9 @@ type engineText struct {
 	Notes         []string `json:"notes,omitempty"`
 	// Checks are the loads AFK made of this engine's models (afk local
 	// load), measured on this PC.
-	Checks        []string `json:"checks,omitempty"`
+	Checks []string `json:"checks,omitempty"`
+	// Speeds are AFK's benches of this engine's models (afk local bench).
+	Speeds        []string `json:"speeds,omitempty"`
 	CanStop       bool     `json:"can_stop"`
 	SystemService bool     `json:"system_service"`
 	UserService   bool     `json:"user_service"`
@@ -1189,15 +1194,40 @@ func engineChecks(e localengine.Env, in localengine.Info) []string {
 	return out
 }
 
+// engineSpeeds are the benches AFK kept for the engine's models, in words.
+func engineSpeeds(e localengine.Env, in localengine.Info) []string {
+	var out []string
+	for _, b := range readBenches(e) {
+		if b.Engine != in.Name || b.Recipe != "" {
+			continue
+		}
+		out = append(out, b.Model+": "+b.text())
+	}
+	sort.Strings(out)
+	return out
+}
+
+// recipeSpeeds are the benches AFK kept for recipes, in words, by recipe.
+func recipeSpeeds(e localengine.Env) map[string]string {
+	out := map[string]string{}
+	for _, b := range readBenches(e) {
+		if b.Recipe != "" {
+			out[b.Recipe] = b.text()
+		}
+	}
+	return out
+}
+
 func engineRows(e localengine.Env, infos []localengine.Info) []tui.LocalEngineRow {
 	out := make([]tui.LocalEngineRow, 0, len(infos))
 	for _, in := range infos {
 		d := describeEngine(in)
 		d.Checks = engineChecks(e, in)
+		d.Speeds = engineSpeeds(e, in)
 		out = append(out, tui.LocalEngineRow{Name: d.Name, Display: d.Display, Installed: d.Installed, Running: d.Running,
 			InstalledText: d.InstalledText, Program: d.Program, Build: d.Build, Service: d.Service, Server: d.Server,
 			API: d.API, Models: d.Models, Embedding: d.Embedding, Store: d.Store, Next: d.Next, Notes: d.Notes, CanStop: d.CanStop,
-			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn, Checks: d.Checks})
+			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn, Checks: d.Checks, Speeds: d.Speeds})
 	}
 	return out
 }

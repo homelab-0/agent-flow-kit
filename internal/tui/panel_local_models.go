@@ -68,8 +68,19 @@ func (m *LocalModels) rows() []modelRow {
 func (p *Panel) localKey(k string) tea.Cmd {
 	switch p.viewOf(TabLocal) {
 	case localModelsView:
-		if k == "u" {
+		switch k {
+		case "u":
 			return p.catalogUpdate()
+		case "s":
+			return p.searchAsk()
+		}
+		if k == "b" {
+			rows := p.data.models.rows()
+			if len(rows) == 0 {
+				return nil
+			}
+			// afk local bench says when the recipe isn't running.
+			return p.run("local", "bench", rows[min(p.sel[TabLocal], len(rows)-1)].fit.Key)
 		}
 	case localEnginesView:
 		return p.enginesKey(k)
@@ -116,7 +127,7 @@ func ctxShort(n int) string { return localmodels.CtxLabel(n) }
 func (p *Panel) modelsLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localModelsView), nil}
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  ")}
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
 	m := p.data.models
 	switch {
 	case m == nil:
@@ -129,7 +140,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, "  "+l)})
 		}
-		return out, line{sg(t.Key, "u"), sg(t.Dim, " download catalog  ")}
+		return out, line{sg(t.Key, "u"), sg(t.Dim, " download catalog  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
 	case m.Err != "":
 		out = append(out, line{sg(t.Warn, " ! "+m.Err)}, nil, line{sg(t.Dim, " u downloads it again")})
 		return out, keys
@@ -192,6 +203,9 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			if f.Agent {
 				tail += " · agents"
 			}
+			if f.Measured {
+				tail += " · speed measured here"
+			}
 			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
 				sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
 			if i == sel {
@@ -223,7 +237,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		return out, keys
 	}
 	out = append(out, nil)
-	for _, l := range wrap("★ the registry's pick · fits? fits, with a check AFK couldn't make here · speed from the run its basis names · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
+	for _, l := range wrap("★ the registry's pick · fits? fits, with a check AFK couldn't make here · speed from the run its basis names, unless measured here · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys
