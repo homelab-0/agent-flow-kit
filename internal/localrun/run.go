@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
@@ -83,6 +84,12 @@ func FindRuntime(ctx context.Context, r Runner, want string, lookPath func(strin
 		if n == "podman" && err != nil {
 			_, err = r.Out(cctx, p, "info", "--format", "{{.Version.Version}}")
 		}
+		if err == nil {
+			if where := remoteEndpoint(cctx, r, n, p); where != "" {
+				cancel()
+				return Runtime{}, fmt.Errorf("%s talks to %s, not this machine: AFK runs recipes only on this machine, where it can see the GPU and the weights (unset DOCKER_HOST or CONTAINER_HOST, or switch to a local context)", n, where)
+			}
+		}
 		cancel()
 		if err != nil {
 			why = append(why, fmt.Sprintf("%s doesn't answer (%v)", n, err))
@@ -125,7 +132,21 @@ func (s Spec) Argv(rt Runtime, hostPort int, snapshot func(repo, rev string) str
 	for _, f := range s.Files {
 		mounts = append(mounts, Mount{Host: filepath.Join(filesDir, s.Name, filepath.FromSlash(strings.TrimPrefix(f.At, "/"))), At: f.At, RO: true})
 	}
+	// One place in the container takes one source: the same mount twice
+	// goes once, two different sources for one place stop the run.
+	seen := map[string]Mount{}
+	var uniq []Mount
 	for _, m := range mounts {
+		if o, ok := seen[m.At]; ok {
+			if o != m {
+				return nil, fmt.Errorf("two different things go to %s in the container", m.At)
+			}
+			continue
+		}
+		seen[m.At] = m
+		uniq = append(uniq, m)
+	}
+	for _, m := range uniq {
 		v := m.Host + ":" + m.At
 		if m.RO {
 			v += ":ro"
@@ -163,6 +184,12 @@ func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
 		// The snapshot's files link into the repo's blobs; anything that
 		// leads elsewhere isn't mounted.
 		repoDir, _ := filepath.EvalSymlinks(filepath.Dir(filepath.Dir(dir)))
+		// A set that names its files mounts those, not the rest of the
+		// snapshot (another recipe may have pulled more of the repo).
+		want := map[string]bool{}
+		for _, f := range w.Files {
+			want[filepath.FromSlash(f)] = true
+		}
 		var files []Mount
 		err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -172,6 +199,9 @@ func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
 				return nil
 			}
 			rel, _ := filepath.Rel(dir, p)
+			if len(want) > 0 && !want[rel] {
+				return nil
+			}
 			real, err := filepath.EvalSymlinks(p)
 			if err != nil {
 				return fmt.Errorf("%s in %s: %v", rel, w.Repo, err)
@@ -185,7 +215,7 @@ func (s Spec) mounts(snapshot func(repo, rev string) string) ([]Mount, error) {
 			files = append(files, Mount{Host: real, At: path.Join(m.At, filepath.ToSlash(rel)), RO: true})
 			return nil
 		})
-		if errors.Is(err, fs.ErrNotExist) || (err == nil && len(files) == 0) {
+		if errors.Is(err, fs.ErrNotExist) || (err == nil && (len(files) == 0 || len(want) > 0 && len(files) < len(want))) {
 			return nil, fmt.Errorf("the weights %s@%s aren't pulled; afk local pull %s downloads them", w.Repo, short(w.Revision), s.Recipe)
 		}
 		if err != nil {
@@ -337,9 +367,10 @@ func Ready(ctx context.Context, c *http.Client, url string, alive func() (bool, 
 	for {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url+"/v1/models", nil)
 		if resp, err := c.Do(req); err == nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			// A body cut off halfway is a server still starting.
+			_, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if resp.StatusCode == http.StatusOK && rerr == nil {
 				return nil
 			}
 		}
@@ -403,4 +434,102 @@ func processName(cmd string) string {
 		cmd = f[0]
 	}
 	return filepath.Base(cmd)
+}
+
+// ErrBusy is another afk local run or stop of the same container that is
+// still going.
+var ErrBusy = errors.New("another afk local run or stop of it is still going; try again when it's done")
+
+// Claim takes the container name for one AFK process: a run holds it
+// from its first look at the container until its server answers (or it
+// gives up and cleans up), a stop while it removes. Another run or stop
+// of the same name gets ErrBusy, so one never removes or forgets what
+// the other just started. The system drops the claim when the process
+// ends, however it ends.
+func Claim(state, name string) (release func(), err error) {
+	if err := os.MkdirAll(Dir(state), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(Dir(state), name+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if !tryLock(f) {
+		_ = f.Close()
+		return nil, ErrBusy
+	}
+	return func() { unlock(f); _ = f.Close() }, nil
+}
+
+// remoteEndpoint is where runtime n sends its commands when that isn't
+// this machine (a tcp:// or ssh:// DOCKER_HOST, a remote docker
+// context, a remote podman connection); empty when it is local or AFK
+// can't tell.
+func remoteEndpoint(ctx context.Context, r Runner, n, p string) string {
+	local := func(h string) bool {
+		return h == "" || strings.HasPrefix(h, "unix://") || strings.HasPrefix(h, "npipe://")
+	}
+	switch n {
+	case "docker":
+		if h := os.Getenv("DOCKER_HOST"); h != "" {
+			if !local(h) {
+				return h
+			}
+			return ""
+		}
+		out, err := r.Out(ctx, p, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+		if h := strings.TrimSpace(string(out)); err == nil && !local(h) {
+			return h
+		}
+	case "podman":
+		if h := os.Getenv("CONTAINER_HOST"); h != "" && !local(h) {
+			return h
+		}
+		out, err := r.Out(ctx, p, "info", "--format", "{{.Host.ServiceIsRemote}}")
+		if err == nil && strings.TrimSpace(string(out)) == "true" {
+			return "a remote podman service"
+		}
+	}
+	return ""
+}
+
+// Ref is how the runtime finds r's container: by the ID it gave when it
+// started, which a later container of the same name doesn't share.
+func (r Record) Ref() string {
+	if r.ID != "" {
+		return r.ID
+	}
+	return r.Name
+}
+
+// StopRecord stops and removes r's container, within a minute. gone
+// says it was already gone. The caller holds r's Claim and forgets the
+// record after.
+func StopRecord(ctx context.Context, run Runner, r Record) (gone bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if Status(ctx, run, r.Runtime, r.Ref()) == "gone" {
+		return true, nil
+	}
+	if err := Remove(ctx, run, r.Runtime, r.Ref()); err != nil && Status(ctx, run, r.Runtime, r.Ref()) != "gone" {
+		return false, err
+	}
+	return false, nil
+}
+
+// Statuses fills each record's Status at once, all within ten seconds:
+// a runtime that hangs makes them "unknown" rather than holding up a
+// page or a list.
+func Statuses(ctx context.Context, run Runner, recs []Record) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i := range recs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			recs[i].Status = Status(ctx, run, recs[i].Runtime, recs[i].Ref())
+		}(i)
+	}
+	wg.Wait()
 }

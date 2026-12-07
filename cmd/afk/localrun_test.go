@@ -42,12 +42,12 @@ func (c *fakeContainers) runner() localrun.Runner {
 				}
 				return []byte("c0ffee\n"), nil
 			case "inspect":
-				if c.running[args[len(args)-1]] {
+				if c.running[c.ref(args[len(args)-1])] {
 					return []byte("running\n"), nil
 				}
 				return nil, errors.New("no such container")
 			case "rm":
-				delete(c.running, args[len(args)-1])
+				delete(c.running, c.ref(args[len(args)-1]))
 				return nil, nil
 			case "logs":
 				return []byte("INFO loading\n"), nil
@@ -61,6 +61,24 @@ func (c *fakeContainers) runner() localrun.Runner {
 			return nil
 		},
 	}
+}
+
+// ref is the name behind the ID run gives back (c0ffee: the last one
+// started), or the name itself.
+func (c *fakeContainers) ref(x string) string {
+	if x != "c0ffee" {
+		return x
+	}
+	for i := len(c.calls) - 1; i >= 0; i-- {
+		if a := c.calls[i]; len(a) > 1 && a[1] == "run" {
+			for j, v := range a {
+				if v == "--name" {
+					return a[j+1]
+				}
+			}
+		}
+	}
+	return x
 }
 
 func (c *fakeContainers) called(verb string) []string {
@@ -250,5 +268,34 @@ func TestWeightsPulledPinsBranch(t *testing.T) {
 	}
 	if spec.Weights[0].Revision != rev {
 		t.Errorf("revision %q", spec.Weights[0].Revision)
+	}
+}
+
+func TestRunFlagsRunOnly(t *testing.T) {
+	if f, err := parseRunFlags([]string{"r", "--hf-token=false"}); err != nil || f.hfToken {
+		t.Errorf("--hf-token=false: %+v %v", f, err)
+	}
+	if f, err := parseRunFlags([]string{"r", "--hf-token"}); err != nil || !f.hfToken {
+		t.Errorf("--hf-token: %+v %v", f, err)
+	}
+	if _, err := parseRunFlags([]string{"r", "--hf-token=maybe"}); err == nil {
+		t.Error("--hf-token=maybe passed")
+	}
+	setupRun(t)
+	if _, errb, code := runLocal("stop", "model-vllm", "--dry-run"); code != 2 || !strings.Contains(errb, "--dry-run is for afk local run") {
+		t.Errorf("stop --dry-run: %d %q", code, errb)
+	}
+}
+
+func TestCoversNeedsTheFiles(t *testing.T) {
+	en := localstore.Entry{Files: []localstore.HFFile{{Path: "a"}}, For: []string{"other"}}
+	if covers(en, localstore.WeightSet{}, "mine") {
+		t.Error("another recipe's pull covered a whole-repo set")
+	}
+	if !covers(en, localstore.WeightSet{Files: []string{"a"}}, "mine") {
+		t.Error("a pull with the file didn't cover it")
+	}
+	if covers(en, localstore.WeightSet{Files: []string{"a", "b"}}, "mine") {
+		t.Error("a pull missing a file covered it")
 	}
 }

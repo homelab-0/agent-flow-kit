@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,8 @@ type runFlags struct {
 	wait                       time.Duration
 	dry, noWait, json, yes, hp bool
 	hfToken                    bool
+	// runOnly names an option only run takes, for stop and ps to refuse.
+	runOnly string
 }
 
 func parseRunFlags(argv []string) (runFlags, error) {
@@ -73,11 +76,19 @@ func parseRunFlags(argv []string) (runFlags, error) {
 		case "-h", "--help":
 			f.hp = true
 		case "--dry-run":
-			f.dry = true
+			f.dry, f.runOnly = true, name
 		case "--no-wait":
-			f.noWait = true
+			f.noWait, f.runOnly = true, name
 		case "--hf-token":
-			f.hfToken = true
+			on := true
+			if _, v, ok := strings.Cut(a, "="); ok {
+				b, err := strconv.ParseBool(v)
+				if err != nil {
+					return f, fmt.Errorf("--hf-token=%q isn't true or false", v)
+				}
+				on = b
+			}
+			f.hfToken, f.runOnly = on, name
 		case "--json":
 			f.json = true
 		case "-y", "--yes":
@@ -87,7 +98,7 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			if err != nil {
 				return f, err
 			}
-			f.runtime = v
+			f.runtime, f.runOnly = v, name
 		case "--port":
 			v, err := val()
 			if err != nil {
@@ -97,7 +108,7 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			if err != nil || n < 1 || n > 65535 {
 				return f, fmt.Errorf("--port %q isn't a port", v)
 			}
-			f.port = n
+			f.port, f.runOnly = n, name
 		case "--wait":
 			v, err := val()
 			if err != nil {
@@ -107,7 +118,7 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			if err != nil || d <= 0 {
 				return f, fmt.Errorf("--wait %q isn't a duration (like 30m)", v)
 			}
-			f.wait = d
+			f.wait, f.runOnly = d, name
 		default:
 			if strings.HasPrefix(a, "-") {
 				return f, fmt.Errorf("unknown option %q", a)
@@ -149,6 +160,9 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	ctx := context.Background()
+	if verb != "run" && f.runOnly != "" {
+		return fail(usageError{fmt.Errorf("%s is for afk local run, not %s", f.runOnly, verb)})
+	}
 	switch verb {
 	case "ps":
 		if len(f.args) > 0 {
@@ -194,6 +208,16 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	rt, err := localrun.FindRuntime(ctx, runRunner, f.runtime, runLookPath)
 	if err != nil {
 		return fail(err)
+	}
+	// From the first look at the container to its server answering, this
+	// run alone acts on the name: another run or stop of it waits its
+	// turn, so neither removes or forgets what the other started.
+	if !f.dry && !(f.json && !f.yes) {
+		release, err := localrun.Claim(e.State, spec.Name)
+		if err != nil {
+			return fail(fmt.Errorf("%s: %v", id, err))
+		}
+		defer release()
 	}
 	// A container of this recipe that is still there (a record, or one
 	// left by a run that was stopped midway) is either running, so this
@@ -323,7 +347,14 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if sctx.Err() != nil {
 			err = errors.New("stopped waiting")
 		}
-		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+		// The container this run started (by its ID), within a minute;
+		// one that can't be removed keeps its record, so afk local stop
+		// can try again.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if rerr := localrun.Remove(cctx, runRunner, rt, rec.Ref()); rerr != nil && localrun.Status(cctx, runRunner, rt, rec.Ref()) != "gone" {
+			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't remove its container either (%v), so afk local stop %s tries again", id, err, rerr, id))
+		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(fmt.Errorf("%s didn't come up: %v; the container was removed", id, err))
@@ -352,7 +383,7 @@ func weightsPulled(s localstore.Store, spec *localrun.Spec) error {
 	for i, w := range spec.Weights {
 		found := false
 		for _, en := range es {
-			if en.Repo == w.Repo && (en.Revision == w.Revision || en.Ref == w.Revision) && len(en.Pending) == 0 && s.Owns(en) {
+			if en.Repo == w.Repo && (en.Revision == w.Revision || en.Ref == w.Revision) && len(en.Pending) == 0 && s.Owns(en) && covers(en, w, spec.Recipe) {
 				found = true
 				spec.Weights[i].Revision = en.Revision
 				break
@@ -363,6 +394,25 @@ func weightsPulled(s localstore.Store, spec *localrun.Spec) error {
 		}
 	}
 	return nil
+}
+
+// covers says en holds what w needs: each file it names, or, for a set
+// that takes the whole repo, a pull made for this very recipe (another
+// recipe's pull may have taken only some of the files).
+func covers(en localstore.Entry, w localstore.WeightSet, recipe string) bool {
+	if len(w.Files) == 0 {
+		return slices.Contains(en.For, recipe)
+	}
+	have := map[string]bool{}
+	for _, f := range en.Files {
+		have[f.Path] = true
+	}
+	for _, f := range w.Files {
+		if !have[f] {
+			return false
+		}
+	}
+	return true
 }
 
 func printRunPlan(w io.Writer, id string, s localrun.Spec, tokenAsk []string, rt localrun.Runtime, port int, argv []string, users []localrun.GPUUser, hfTokenOK bool) {
@@ -442,9 +492,7 @@ func runDone(stdout, stderr io.Writer, asJSON bool, rec localrun.Record, ready b
 
 func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr io.Writer) int {
 	recs := localrun.Records(e.State)
-	for i := range recs {
-		recs[i].Status = localrun.Status(ctx, runRunner, recs[i].Runtime, recs[i].Name)
-	}
+	localrun.Statuses(ctx, runRunner, recs)
 	if asJSON {
 		if recs == nil {
 			recs = []localrun.Record{}
@@ -467,11 +515,14 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		if r.Recipe != which && r.Name != which {
 			continue
 		}
-		gone := localrun.Status(ctx, runRunner, r.Runtime, r.Name) == "gone"
-		if !gone {
-			if err := localrun.Remove(ctx, runRunner, r.Runtime, r.Name); err != nil && localrun.Status(ctx, runRunner, r.Runtime, r.Name) != "gone" {
-				return fail(err)
-			}
+		release, err := localrun.Claim(e.State, r.Name)
+		if err != nil {
+			return fail(fmt.Errorf("%s: %v", r.Name, err))
+		}
+		defer release()
+		gone, err := localrun.StopRecord(ctx, runRunner, r)
+		if err != nil {
+			return fail(err)
 		}
 		_ = localrun.Forget(e.State, r.Name)
 		_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", r.Name))
@@ -508,8 +559,10 @@ func init() {
 // Engines view.
 func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 	var out []tui.LocalEngineRow
-	for _, r := range localrun.Records(e.State) {
-		st := localrun.Status(ctx, runRunner, r.Runtime, r.Name)
+	recs := localrun.Records(e.State)
+	localrun.Statuses(ctx, runRunner, recs)
+	for _, r := range recs {
+		st := r.Status
 		row := tui.LocalEngineRow{Name: r.Name, Display: path.Base(r.Recipe), Container: r.Recipe, Installed: true, Running: st == "running", CanStop: true,
 			InstalledText: r.Name + " (" + r.Runtime.Name + "), " + st,
 			Program:       r.Image,

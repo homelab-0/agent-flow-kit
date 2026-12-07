@@ -49,7 +49,7 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 	e := rows[min(p.sel[TabLocal], len(rows)-1)]
 	if e.Container != "" {
 		switch k {
-		case "s", "x":
+		case "s":
 			return p.run("local", "stop", e.Container)
 		case "i", "u", "S":
 			p.notice = e.Container + " is a container AFK started; s stops and removes it"

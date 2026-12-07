@@ -234,7 +234,11 @@ func (s *Spec) flags(in []string) error {
 			ipcHost = true
 		case "--network", "--net":
 			// AFK publishes the port on loopback instead, so the server
-			// isn't reachable from the network.
+			// isn't reachable from the network. Any other mode (none, a
+			// network or another container's) is one AFK can't keep.
+			if val != "host" && val != "bridge" {
+				return fmt.Errorf("it asks for %q, which AFK doesn't run", f)
+			}
 			s.Dropped = append(s.Dropped, f+" (AFK publishes the port on 127.0.0.1 instead)")
 		case "--shm-size":
 			if !sizeRE.MatchString(val) {

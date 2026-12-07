@@ -50,6 +50,8 @@ func TestPlanRefuses(t *testing.T) {
 		{`{"backend":"nvidia","image":"oci-archive:/tmp/x.tar@sha256:` + strings.Repeat("a", 64) + `","port":8000}`, "isn't pinned by digest"},
 		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"flags":["--gpus device=1"]}`, "passes the GPU itself"},
 		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"flags":["--cap-drop=ALL --privileged"]}`, "doesn't run"},
+		{`{"backend":"nvidia","image":"` + digest + `","port":8000,"flags":["--network none"]}`, "doesn't run"},
+		{`{"backend":"nvidia","image":"localhost:5000/x@sha256:` + strings.Repeat("a", 64) + `","port":8000}`, "registry on this machine"},
 	} {
 		if _, err := Plan("r", recipe(t, c.launch), "/hub"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.launch, err, c.want)
@@ -255,5 +257,34 @@ func TestPlanRefusesLocalRegistry(t *testing.T) {
 		if localRegistry(img + "@sha256:" + strings.Repeat("a", 64)) {
 			t.Errorf("%s refused", img)
 		}
+	}
+}
+
+func TestClaimIsExclusive(t *testing.T) {
+	state := t.TempDir()
+	release, err := Claim(state, "afk-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Claim(state, "afk-x"); !errors.Is(err, ErrBusy) {
+		t.Errorf("second claim: %v", err)
+	}
+	release()
+	r2, err := Claim(state, "afk-x")
+	if err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+	r2()
+}
+
+func TestArgvRefusesTwoSourcesForOnePlace(t *testing.T) {
+	s := Spec{Name: "afk-x", Image: "i", Port: 1, Mounts: []Mount{{Host: "/a", At: "/m", RO: true}, {Host: "/a", At: "/m", RO: true}}}
+	a, err := s.Argv(Runtime{Name: "docker", Path: "docker"}, 1, nil, t.TempDir())
+	if err != nil || strings.Count(strings.Join(a, " "), "/a:/m:ro") != 1 {
+		t.Errorf("same mount twice: %v %v", a, err)
+	}
+	s.Mounts[1].Host = "/b"
+	if _, err := s.Argv(Runtime{Name: "docker", Path: "docker"}, 1, nil, t.TempDir()); err == nil {
+		t.Error("two sources for one place passed")
 	}
 }

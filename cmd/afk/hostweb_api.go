@@ -337,9 +337,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 			view = append(view, d)
 		}
 		runs := localrun.Records(e.State)
-		for i := range runs {
-			runs[i].Status = localrun.Status(ctx, runRunner, runs[i].Runtime, runs[i].Name)
-		}
+		localrun.Statuses(ctx, runRunner, runs)
 		if runs == nil {
 			runs = []localrun.Record{}
 		}
@@ -353,7 +351,12 @@ func webRoutes(api *host.API, h *hostDeps) {
 			if rec.Name != r.PathValue("name") {
 				continue
 			}
-			if err := localrun.Remove(ctx, runRunner, rec.Runtime, rec.Name); err != nil && localrun.Status(ctx, runRunner, rec.Runtime, rec.Name) != "gone" {
+			release, err := localrun.Claim(e.State, rec.Name)
+			if err != nil {
+				return nil, host.Errorf(http.StatusConflict, "%s: %v", rec.Name, err)
+			}
+			defer release()
+			if _, err := localrun.StopRecord(ctx, runRunner, rec); err != nil {
 				return nil, host.Errorf(http.StatusConflict, "%v", err)
 			}
 			_ = localrun.Forget(e.State, rec.Name)
