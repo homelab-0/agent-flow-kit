@@ -190,7 +190,7 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 			if masked(e.LFS.OID) {
 				// A gated repo's list, read without access, hides each
 				// file's hash behind asterisks.
-				return nil, fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co, then set HF_TOKEN", repo, rev)
+				return nil, fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co with the account HF_TOKEN belongs to (set HF_TOKEN if it isn't)", repo, rev)
 			}
 			if !validSHA256(f.SHA256) {
 				return nil, fmt.Errorf("%s@%s: %s has a sha256 %q that isn't one", repo, rev, e.Path, e.LFS.OID)

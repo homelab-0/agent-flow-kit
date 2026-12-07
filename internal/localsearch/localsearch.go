@@ -143,6 +143,8 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	if t := r.Shape.TrainCtx; t > 0 && t < target {
 		r.CheckCtx = t
 		r.Notes = append(r.Notes, fmt.Sprintf("trained for %s of context, less than the %s asked for, so the fits are checked at %s and no quantization is marked for agents", localmodels.CtxLabel(t), localmodels.CtxLabel(target), localmodels.CtxLabel(t)))
+	} else if !r.Shape.HasTemplate {
+		r.Notes = append(r.Notes, "its header has no chat template, so no quantization is marked for agents")
 	} else if !r.Shape.Tools {
 		r.Notes = append(r.Notes, "its chat template names no tools, so no quantization is marked for agents")
 	}
