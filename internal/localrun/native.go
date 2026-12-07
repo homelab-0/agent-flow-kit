@@ -115,19 +115,26 @@ type NativePlan struct {
 // config file AFK doesn't check, so a native run of a recipe that uses
 // one is refused.
 var nativeRefused = map[string]string{
-	"--uds":                          "serves on a Unix socket",
-	"--headless":                     "runs without the API server",
-	"--data-parallel-address":        "listens for other data-parallel ranks",
-	"--data-parallel-rpc-port":       "listens for other data-parallel ranks",
-	"--kv-events-config":             "publishes KV events on a port of its own",
-	"--kv-transfer-config":           "transfers KV cache over the network",
-	"--allowed-local-media-path":     "lets requests read files from this machine",
-	"--allowed-media-domains":        "fetches media from the network",
-	"--config":                       "reads a config file AFK doesn't check",
-	"--enable-lora":                  "loads adapters at run time",
-	"--lora-modules":                 "loads adapters from paths",
-	"--download-dir":                 "downloads into a folder of its own",
-	"--distributed-executor-backend": "", // checked by value below
+	"--uds":                                  "serves on a Unix socket",
+	"--headless":                             "runs without the API server",
+	"--data-parallel-address":                "listens for other data-parallel ranks",
+	"--data-parallel-rpc-port":               "listens for other data-parallel ranks",
+	"--kv-events-config":                     "publishes KV events on a port of its own",
+	"--kv-transfer-config":                   "transfers KV cache over the network",
+	"--allowed-local-media-path":             "lets requests read files from this machine",
+	"--allowed-media-domains":                "fetches media from the network",
+	"--config":                               "reads a config file AFK doesn't check",
+	"--enable-lora":                          "loads adapters at run time",
+	"--lora-modules":                         "loads adapters from paths",
+	"--download-dir":                         "downloads into a folder of its own",
+	"--nnodes":                               "runs across machines",
+	"--node-rank":                            "runs across machines",
+	"--master-addr":                          "runs across machines",
+	"--master-port":                          "listens for other nodes",
+	"--data-parallel-multi-port-external-lb": "serves on ports of its own",
+	"--otlp-traces-endpoint":                 "sends traces over the network",
+	"--distributed-executor-backend":         "", // checked by value below
+	"--data-parallel-backend":                "", // checked by value below
 }
 
 // nativeEnvOK are the environment names a recipe may set for a native
@@ -174,7 +181,10 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 	// sources for one place stop the run.
 	seen := map[string]string{}
 	for _, f := range s.Files {
-		seen[path.Clean(f.At)] = "\x00file"
+		if f.At == "/" || path.Clean(f.At) != f.At {
+			return p, fmt.Errorf("its config file goes to %s, which a native run can't put in a folder of its own", f.At)
+		}
+		seen[f.At] = "\x00file"
 	}
 	for _, m := range mounts {
 		at := path.Clean(m.At)
@@ -189,7 +199,7 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 		}
 		seen[at] = m.Host
 		p.Links = append(p.Links, Mount{Host: m.Host, At: under(m.At), RO: true})
-		known = append(known, m.At)
+		known = append(known, at)
 	}
 	// A link inside another link's place would be made through it, into
 	// the cache it points at; a container stacks mounts, a folder can't.
@@ -258,7 +268,7 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 		// vLLM reads --a_b as --a-b, and argparse takes a prefix of an
 		// option for the option: the policy goes by the name it reads.
 		name := optName(a)
-		if strings.HasPrefix(a, "--") {
+		if strings.HasPrefix(a, "-") {
 			for _, full := range []string{"--host", "--port"} {
 				if name != full && len(name) > 3 && strings.HasPrefix(full, name) {
 					return p, fmt.Errorf("its argument %s is short for %s, which AFK sets itself", name, full)
@@ -270,7 +280,7 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 				}
 			}
 			if why, bad := nativeRefused[name]; bad {
-				if name == "--distributed-executor-backend" {
+				if why == "" {
 					v := val
 					if !eq && i+1 < len(args) {
 						v = args[i+1]

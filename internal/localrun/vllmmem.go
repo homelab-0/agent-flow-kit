@@ -26,15 +26,55 @@ func (s Spec) IsVLLM() bool {
 	return ok
 }
 
+// vllmShort are vLLM's short option names and the options they stand for
+// (vLLM 0.30's engine arguments).
+var vllmShort = map[string]string{
+	"-q":   "--quantization",
+	"-pp":  "--pipeline-parallel-size",
+	"-n":   "--nnodes",
+	"-r":   "--node-rank",
+	"-tp":  "--tensor-parallel-size",
+	"-dcp": "--decode-context-parallel-size",
+	"-pcp": "--prefill-context-parallel-size",
+	"-dp":  "--data-parallel-size",
+	"-dpn": "--data-parallel-rank",
+	"-dpr": "--data-parallel-start-rank",
+	"-dpl": "--data-parallel-size-local",
+	"-dpa": "--data-parallel-address",
+	"-dpp": "--data-parallel-rpc-port",
+	"-dpb": "--data-parallel-backend",
+	"-dph": "--data-parallel-hybrid-lb",
+	"-dpe": "--data-parallel-external-lb",
+	"-dpm": "--data-parallel-multi-port-external-lb",
+	"-ep":  "--enable-expert-parallel",
+	"-sc":  "--speculative-config",
+	"-dc":  "--diffusion-config",
+	"-cc":  "--compilation-config",
+	"-ac":  "--attention-config",
+}
+
 // optName is an option's name as vLLM's parser reads it: up to "=",
 // with underscores as hyphens (it takes --gpu_memory_utilization for
-// --gpu-memory-utilization).
+// --gpu-memory-utilization), up to a "." (--kv-transfer-config.x sets a
+// key of --kv-transfer-config), and a short name as its long one.
 func optName(a string) string {
 	name, _, _ := strings.Cut(a, "=")
+	if strings.HasPrefix(name, "-") {
+		name, _, _ = strings.Cut(name, ".")
+	}
 	if strings.HasPrefix(name, "--") {
 		return "--" + strings.ReplaceAll(name[2:], "_", "-")
 	}
+	if long, ok := vllmShort[name]; ok {
+		return long
+	}
 	return name
+}
+
+// optIs says the option name stands for full: it is full, or a prefix of
+// it that argparse would take for it.
+func optIs(name, full string) bool {
+	return name == full || (strings.HasPrefix(name, "--") && len(name) > 3 && strings.HasPrefix(full, name))
 }
 
 // vllmOpts are where vLLM option name (in any spelling vLLM takes, or
@@ -43,7 +83,8 @@ func optName(a string) string {
 func vllmOpts(args []string, names ...string) (vals []string, at []int, width []int) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if !slices.Contains(names, optName(a)) {
+		name := optName(a)
+		if !slices.ContainsFunc(names, func(full string) bool { return optIs(name, optName(full)) }) {
 			continue
 		}
 		if _, v, ok := strings.Cut(a, "="); ok {
@@ -73,7 +114,7 @@ func (s Spec) VLLMMemory() (share float64, gpus int) {
 			share = f
 		}
 	}
-	if v, ok := lastOpt(s.Args, "--tensor-parallel-size", "-tp"); ok {
+	if v, ok := lastOpt(s.Args, "--tensor-parallel-size"); ok {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			gpus = n
 		}

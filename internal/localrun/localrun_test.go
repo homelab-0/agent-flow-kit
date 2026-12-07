@@ -455,16 +455,24 @@ func TestNativePlanMapsPaths(t *testing.T) {
 
 func TestNativePlanRefuses(t *testing.T) {
 	for args, why := range map[string]string{
-		`"serve","/models/m","--allowed-local-media-path","/"`:            "--allowed-local-media-path",
-		`"serve","/models/m","--distributed-executor-backend","ray"`:      "Ray",
-		`"serve","/models/m","--distributed-executor-backend=ray"`:        "Ray",
-		`"serve","/models/m","--config","/models/m/c.yaml"`:               "--config",
-		`"serve","/models/m","--hos","0.0.0.0"`:                           "short for --host",
-		`"serve","/models/m","--chat-template","/vllm-workspace/t.jinja"`: "/vllm-workspace/t.jinja",
-		`"serve","/models/m","--uds","/tmp/s"`:                            "--uds",
-		`"serve","/models/m","--allowed_local_media_path","."`:            "--allowed-local-media-path",
-		`"serve","/models/m","--allowed-local-media","."`:                 "may be read as --allowed-local-media-path",
-		`"serve","/models/m","--distributed_executor_backend=ray"`:        "Ray",
+		`"serve","/models/m","--allowed-local-media-path","/"`:                   "--allowed-local-media-path",
+		`"serve","/models/m","--distributed-executor-backend","ray"`:             "Ray",
+		`"serve","/models/m","--distributed-executor-backend=ray"`:               "Ray",
+		`"serve","/models/m","--config","/models/m/c.yaml"`:                      "--config",
+		`"serve","/models/m","--hos","0.0.0.0"`:                                  "short for --host",
+		`"serve","/models/m","--chat-template","/vllm-workspace/t.jinja"`:        "/vllm-workspace/t.jinja",
+		`"serve","/models/m","--uds","/tmp/s"`:                                   "--uds",
+		`"serve","/models/m","--allowed_local_media_path","."`:                   "--allowed-local-media-path",
+		`"serve","/models/m","--allowed-local-media","."`:                        "may be read as --allowed-local-media-path",
+		`"serve","/models/m","--distributed_executor_backend=ray"`:               "Ray",
+		`"serve","/models/m","--kv-transfer-config.kv_connector","X"`:            "--kv-transfer-config",
+		`"serve","/models/m","--kv_events_config.enable_kv_cache_events","true"`: "--kv-events-config",
+		`"serve","/models/m","-dpa","0.0.0.0"`:                                   "--data-parallel-address",
+		`"serve","/models/m","-dpp","1234"`:                                      "--data-parallel-rpc-port",
+		`"serve","/models/m","-dpb","ray"`:                                       "Ray",
+		`"serve","/models/m","--nnodes","2"`:                                     "--nnodes",
+		`"serve","/models/m","--master-addr","10.0.0.1"`:                         "--master-addr",
+		`"serve","/models/m","--otlp-traces-endpoint","http://x"`:                "--otlp-traces-endpoint",
 	} {
 		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":[`+args+`],
 			"weights":{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"}}`), "/hub")
@@ -484,6 +492,19 @@ func TestNativePlanRefuses(t *testing.T) {
 		}
 		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil || !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v", env, err)
+		}
+	}
+}
+
+func TestNativePlanRefusesConfigAtRoot(t *testing.T) {
+	for _, at := range []string{"/", "/cfg/"} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":["serve","o/m","--chat-template","/home/u/.ssh/id"]}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Files = append(s.Files, File{At: at, Text: "x"})
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil {
+			t.Errorf("config at %s let a host path through", at)
 		}
 	}
 }
@@ -614,6 +635,10 @@ func TestVLLMMemory(t *testing.T) {
 	// Two GPUs, one busy: CUDA may hand vLLM the idle one.
 	if err := s.CheckVLLMMemory(append(gs, GPUMem{Index: 1, TotalMiB: 32607, FreeMiB: 32000}), ""); err != nil {
 		t.Error(err)
+	}
+	// argparse takes an unambiguous prefix for the option.
+	if share, n := (Spec{Image: s.Image, Args: []string{"serve", "/m", "--gpu-memory-util", "0.5", "--tensor-parallel", "2"}}).VLLMMemory(); share != 0.5 || n != 2 {
+		t.Errorf("prefix: %v %v", share, n)
 	}
 	// The spellings vLLM takes, and the last one wins.
 	u := Spec{Image: s.Image, Args: []string{"serve", "/m", "--gpu_memory_utilization", "0.9", "--gpu-memory-utilization=0.5"}}
