@@ -54,13 +54,20 @@ func setupEngines(t *testing.T, infos ...localengine.Info) *fakeEngines {
 		tty:     func(argv []string) (int, error) { f.ran = append(f.ran, argv); return 0, nil },
 		confirm: func(string) bool { return f.yes },
 	}
-	oldOps, oldProbe, oldMachine, oldAllowed := engineOps, probeEngines, probeMachine, installsAllowed
+	oldOps, oldProbe, oldMachine, oldAllowed, oldDetect := engineOps, probeEngines, probeMachine, installsAllowed, detectOne
+	// What an install left is read from the fake home, never from a
+	// server that happens to run on this machine's engine port.
+	detectOne = func(ctx context.Context, e localengine.Env, m localengine.Manifest, mach *hw.Machine) localengine.Info {
+		in := localengine.DetectOne(ctx, e, m, mach)
+		in.Running, in.Proc, in.Service = false, nil, nil
+		return in
+	}
 	engineOps = func() (hops, localengine.Env) { f.o.isTTY = f.tty; return f.o, f.e }
 	probeEngines = func(context.Context, localengine.Env, *hw.Machine) []localengine.Info { return f.infos }
 	probeMachine = func(context.Context) hw.Machine { return hw.Machine{} }
 	installsAllowed = func() (bool, string) { return true, "" }
 	t.Cleanup(func() {
-		engineOps, probeEngines, probeMachine, installsAllowed = oldOps, oldProbe, oldMachine, oldAllowed
+		engineOps, probeEngines, probeMachine, installsAllowed, detectOne = oldOps, oldProbe, oldMachine, oldAllowed, oldDetect
 	})
 	return f
 }
@@ -342,5 +349,18 @@ func TestDescribeEngineHints(t *testing.T) {
 	llama.ByAFK, llama.Method, llama.MethodText, llama.Path = false, "brew", "Homebrew", "/opt/homebrew/bin/llama-server"
 	if d = describeEngineOn(llama, "darwin"); !strings.Contains(d.RemoveHint, "brew uninstall llama.cpp") || !strings.Contains(d.UpdateHint, "brew upgrade llama.cpp") {
 		t.Errorf("Homebrew llama.cpp hints: %+v", d)
+	}
+}
+
+func TestLocalEngineServiceNeedsUserManager(t *testing.T) {
+	in := llamaMissing()
+	in.Installed, in.Path, in.Bin = true, "/home/me/.local/bin/llama", "llama"
+	f := setupEngines(t, in)
+	_, errs, code := runLocal("engine", "service", "llama.cpp", "on", "-y")
+	if code != 1 || !strings.Contains(errs, "systemd doesn't answer") {
+		t.Fatalf("%d %q", code, errs)
+	}
+	if m, _ := filepath.Glob(filepath.Join(f.e.Home, ".config", "systemd", "user", "*")); len(m) != 0 {
+		t.Errorf("left %v", m)
 	}
 }

@@ -496,6 +496,7 @@ export interface LocalEngine {
   update_hint?: string;
   remove_hint?: string;
   notes?: string[];
+  checks?: string[];
   can_stop: boolean;
   system_service: boolean;
   user_service: boolean;

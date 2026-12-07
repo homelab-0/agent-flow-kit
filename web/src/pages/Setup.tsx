@@ -935,6 +935,10 @@ function LocalEngines() {
             if (!e.update_hint) cmds.push(["Update", `afk local engine update ${e.name}`]);
             if (!e.remove_hint) cmds.push(["Remove", `afk local engine remove ${e.name}`]);
           }
+          if (e.running) {
+            cmds.push(["Pull a model", `afk local pull <model> --engine ${e.name}`]);
+            cmds.push(["Check one fits", `afk local load <model> --engine ${e.name}`]);
+          }
           if (e.user_service && (e.installed || e.user_service_on)) cmds.push(["User service", `afk local engine service ${e.name} ${e.user_service_on ? "off" : "on"}`]);
           const canStart = canRun && e.installed && !e.running && !e.system_service;
           const canStop = canManage && e.running && e.can_stop;
@@ -958,6 +962,7 @@ function LocalEngines() {
                 {e.models && (<><dt>Models</dt><dd className="wrap">{e.models}</dd></>)}
                 {e.embedding && (<><dt>Embedding</dt><dd className="wrap">{e.embedding}</dd></>)}
                 {e.store && (<><dt>Models in</dt><dd className="mono wrap">{e.store}</dd></>)}
+                {(e.checks ?? []).map((c) => (<Fragment key={"k" + c}><dt>Checked</dt><dd className="wrap">{c}</dd></Fragment>))}
                 {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
                 {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
                 {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}

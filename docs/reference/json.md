@@ -25,10 +25,11 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
 | `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 | `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
+| `afk-local-pulled/1` | `afk local pulled --json` ([below](#local-pulls-afk-local-pulled1)) |
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
-Fields AFK can't know are `null`, never zero.
+Fields AFK can't know are `null`, never zero, unless a section below says otherwise (as `afk local pulled --json` does for an unreported context).
 
 ## Explain (`afk-route-explain/2`)
 
@@ -291,6 +292,10 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 ## Local engines (`afk-local-engines/1`)
 
 `afk local engines --json` prints `engines`, one per engine AFK knows: `name` (`ollama`, `llama.cpp`), `display`, `engine` (the router's name), `docs`, `installed`, `bin` and `path` (the program found), `version` (llama.cpp's as `b13004`), `method` (`script`, `brew`, `winget`, `pacman`, `apt`, `rpm`, `mise`, `app` or `other`) with `method_text`, `by_afk` (AFK installed it), `build` (llama.cpp: `backend` of `cuda`, `rocm`, `vulkan`, `metal` or `cpu`, `why`, `skip` (the installer switches AFK sets) and `installed`, the build the install here got when its files show it), `service` (`scope` `system` or `user`, `unit`, `active`, `enabled`, `file`, `by_afk`), `afk_process` (a server AFK started: `pid`, `port`, `path`, `argv`, `log`, `started`), `url`, `port`, `running`, `messages_api` (absent when not running), `models`, `embedding`, `store` and `store_from` (where it keeps models, and where that was read), and `notes`.
+
+## Local pulls (`afk-local-pulled/1`)
+
+`afk local pulled --json` prints `engines`, one per engine AFK knows, each with `name`, `running`, `note` (why its models aren't listed; absent when they are) and `models`: `name`, `status` (llama.cpp's: `unloaded`, `loading`, `loaded` and so on; absent for Ollama) and `check`, AFK's last load of it (absent when AFK hasn't loaded it) (`engine`, `model`, `ctx` (the context it loaded at; 0, not `null`, when the engine didn't report it), `asked_ctx`, `gpu_bytes`, `cpu_bytes` (the part in system memory: for llama.cpp a load with no GPU, for Ollama its `size` less `size_vram`, so also nonzero when part of the model is on a GPU), `host_bytes` (llama.cpp's share of system memory beside the GPU), `gpu_full` (a GPU had under 1 GiB left), `devices`, `at`, `error`; `host_bytes`, `gpu_full`, `devices` and `error` are absent when they don't apply, and a failed check has `gpu_bytes` and `cpu_bytes` 0, not `null`, since nothing was measured). `cache` is the Hugging Face cache, and `weights` the recipe weights AFK pulled into it: `repo`, `revision`, `files`, `bytes`, `fetched_at`, `ref` (the branch or tag the recipe named, when not a commit), `for` (the recipes), `dir` (the snapshot folder), `blobs` and `wrote`, the blobs and snapshot files AFK itself put there (absent when it put none, for a pull that found everything in the cache), and `pending`, files whose download started and didn't finish, absent when there are none (the next pull goes on from a partial file that's still there, and starts again a file whose partial was deleted, after a failed sha256 check say; `afk local rm` deletes them unless another recipe still uses the snapshot, or another revision of the repo shares the partial blob).
 
 ## Scan (`afk-harness-scan/1`)
 

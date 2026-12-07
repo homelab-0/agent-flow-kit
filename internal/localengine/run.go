@@ -126,7 +126,11 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if path == "" {
 		path = in.Path
 	}
-	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	// The marks this start clears are the ones there now, and only if
+	// it gets the preset file.
+	readsPresets := len(presetArgs(e, man, bin)) > 0
+	marks := SnapPresets(e)
+	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
 		// Started from a systemd unit (afk host as a user service): a
@@ -167,6 +171,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
+	}
+	if readsPresets {
+		marks.Read(e)
 	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
@@ -334,7 +341,7 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 	if path == "" {
 		path = in.Path
 	}
-	argv := append([]string{path}, bin.ServeArgs(man.Port)...)
+	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	if on && strings.ContainsFunc(path, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return ServicePlan{}, fmt.Errorf("%s's path has a control character in it, which AFK won't write into a service: %q", man.Display, path)
 	}
@@ -365,7 +372,11 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 			"[Install]\nWantedBy=default.target\n"
 		return ServicePlan{File: file, Content: content, Commands: [][]string{
 			{"systemctl", "--user", "daemon-reload"},
-			{"systemctl", "--user", "enable", "--now", unit}}}, nil
+			{"systemctl", "--user", "enable", unit},
+			// restart starts a stopped unit and restarts a running one,
+			// so the server always runs the command line just written
+			// and reads the preset file as it is now.
+			{"systemctl", "--user", "restart", unit}}}, nil
 	case "darwin":
 		label := LaunchdLabel(man)
 		file := launchdFile(e, man)
@@ -412,17 +423,87 @@ func PlanService(e Env, man Manifest, in Info, on bool) (ServicePlan, error) {
 
 // ApplyService carries out a ServicePlan. The file is written before
 // the commands run and removed after them.
-func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
+func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
+	// bootedOut is a launchd agent that was running and that p's Before
+	// unloaded: a failed plan loads it again.
+	bootedOut := false
+	// wasActive is a systemd unit that ran before the plan: its restart
+	// stops it, so a failed plan starts it again from the old file.
+	wasActive := false
+	// wasEnabled is whether it was enabled: a failed plan that enabled
+	// a unit that was off disables it again.
+	wasEnabled := false
+	if !p.Remove && strings.HasSuffix(p.File, ".service") {
+		// A probe that couldn't run says nothing about the unit, and a
+		// rollback built on a guess could leave it wrong: nothing is
+		// changed then.
+		_, code, rerr := e.Run(ctx, "systemctl", "--user", "is-active", "--quiet", filepath.Base(p.File))
+		if rerr != nil {
+			return fmt.Errorf("couldn't ask systemd whether %s runs, so nothing was changed: %v", filepath.Base(p.File), rerr)
+		}
+		wasActive = code == 0
+		_, code, rerr = e.Run(ctx, "systemctl", "--user", "is-enabled", "--quiet", filepath.Base(p.File))
+		if rerr != nil {
+			return fmt.Errorf("couldn't ask systemd whether %s is enabled, so nothing was changed: %v", filepath.Base(p.File), rerr)
+		}
+		wasEnabled = code == 0
+	}
 	if !p.Remove {
+		old, readErr := os.ReadFile(p.File)
 		if err := os.MkdirAll(filepath.Dir(p.File), 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(p.File, []byte(p.Content), 0o644); err != nil {
 			return err
 		}
+		// A service that didn't come on leaves no file behind (or the
+		// one that was there before).
+		defer func() {
+			if err == nil {
+				return
+			}
+			rctx := context.WithoutCancel(ctx)
+			unit := filepath.Base(p.File)
+			if readErr == nil {
+				_ = os.WriteFile(p.File, old, 0o644)
+				if bootedOut {
+					for _, argv := range p.Commands {
+						if len(argv) >= 3 && argv[0] == "launchctl" && argv[1] == "bootstrap" {
+							if out, code, rerr := e.Run(rctx, argv...); rerr != nil || code != 0 {
+								err = fmt.Errorf("%v; the service as it was couldn't be started again either (exit %d): %s", err, code, strings.TrimSpace(string(out)))
+							}
+						}
+					}
+				}
+			} else {
+				if strings.HasSuffix(p.File, ".service") {
+					// enable may have linked it before start failed.
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "disable", unit)
+				}
+				_ = os.Remove(p.File)
+			}
+			if strings.HasSuffix(p.File, ".service") {
+				_, _, _ = e.Run(rctx, "systemctl", "--user", "daemon-reload")
+				if wasActive && readErr == nil {
+					if out, code, rerr := e.Run(rctx, "systemctl", "--user", "start", unit); rerr != nil || code != 0 {
+						err = fmt.Errorf("%v; the service as it was couldn't be started again either (exit %d): %s", err, code, strings.TrimSpace(string(out)))
+					}
+				} else if readErr == nil {
+					// It was off before: the plan's restart may have
+					// started it, so it goes off again, as it was.
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "stop", unit)
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "reset-failed", unit)
+					if !wasEnabled {
+						_, _, _ = e.Run(rctx, "systemctl", "--user", "disable", unit)
+					}
+				}
+			}
+		}()
 	}
 	for _, argv := range p.Before {
-		_, _, _ = e.Run(ctx, argv...)
+		if _, code, rerr := e.Run(ctx, argv...); rerr == nil && code == 0 && len(argv) >= 2 && argv[0] == "launchctl" && argv[1] == "bootout" {
+			bootedOut = true
+		}
 	}
 	for _, argv := range p.Commands {
 		out, code, err := e.Run(ctx, argv...)
@@ -443,6 +524,10 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) error {
 
 // userManagerUp reports whether this user's systemd manager answers,
 // which systemd-run --user needs.
+// UserManagerUp reports whether this user's systemd manager answers,
+// which a user service needs.
+func UserManagerUp(ctx context.Context, e Env) bool { return userManagerUp(ctx, e) }
+
 func userManagerUp(ctx context.Context, e Env) bool {
 	if e.Run == nil {
 		return false
@@ -464,4 +549,22 @@ func systemdQuote(argv []string) string {
 
 func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
+}
+
+// PresetFile is where AFK keeps llama.cpp's model presets: one section
+// per model AFK set up, with the context it loads at.
+func PresetFile(e Env) string { return filepath.Join(e.State, "llama-presets.ini") }
+
+// presetArgs points llama.cpp's router at AFK's presets, when there are
+// any. Only `llama serve` runs as a router.
+func presetArgs(e Env, man Manifest, bin Bin) []string {
+	if man.Name != "llama.cpp" || (bin.Name != "llama" && bin.Name != "llama-server") {
+		return nil
+	}
+	// Once there, the file stays (with no models in it at worst), so a
+	// user service written with the flag keeps starting.
+	if _, err := os.Stat(PresetFile(e)); err != nil {
+		return nil
+	}
+	return []string{"--models-preset", PresetFile(e)}
 }

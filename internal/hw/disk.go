@@ -175,3 +175,30 @@ func probeContainers(e Env) Containers {
 	}
 	return c
 }
+
+// FreeSpace is the bytes free on the filesystem that holds path, or
+// would hold it: a path that doesn't exist yet is read at its nearest
+// existing parent. ok is false where it can't be read.
+func FreeSpace(path string) (free int64, ok bool) {
+	// The walk up stats each folder, which can hang on a stale network
+	// mount just as statfs can, so both run within the one wait.
+	f, _, _, err := statfsWithin(func(string) (int64, int64, uint64, error) {
+		for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+			_, err := os.Stat(p)
+			if err == nil {
+				return statfs(p)
+			}
+			// Only a folder that isn't there yet is read at its parent:
+			// one that fails to answer (a mount with an I/O error, no
+			// permission) may be another filesystem, so the reading is
+			// unknown rather than the parent's.
+			if !errors.Is(err, os.ErrNotExist) {
+				return 0, 0, 0, err
+			}
+			if filepath.Dir(p) == p {
+				return 0, 0, 0, os.ErrNotExist
+			}
+		}
+	}, path, 3*time.Second)
+	return f, err == nil
+}
