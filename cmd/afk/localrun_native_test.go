@@ -79,7 +79,8 @@ func TestLocalRunNative(t *testing.T) {
 	if out, _, _ := runLocal("ps"); !strings.Contains(out, "model-vllm") || !strings.Contains(out, "running") {
 		t.Errorf("ps %q", out)
 	}
-	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "0.30.0") || !strings.Contains(out, "ready") {
+	// The running server holds it: listed as in use, not ready.
+	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "0.30.0") || !strings.Contains(out, "in use") {
 		t.Errorf("vllm list %d %q", code, out)
 	}
 	if _, errb, code := runLocal("vllm", "rm", "0.30.0"); code != 1 || !strings.Contains(errb, "afk local stop model-vllm first") {
@@ -109,7 +110,43 @@ func TestLocalRunNative(t *testing.T) {
 	if _, err := localrun.StopRecord(context.Background(), localrun.Runner{}, recs[0]); err != nil {
 		t.Fatal(err)
 	}
+	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "ready") || strings.Contains(out, "in use") {
+		t.Errorf("vllm list after stop %d %q", code, out)
+	}
 	if out, _, code := runLocal("vllm", "rm", "0.30.0"); code != 0 || localrun.VenvReady(dir) {
 		t.Errorf("rm %d %q", code, out)
+	}
+}
+
+// The system's toolkit is CUDA_HOME, never the nvcc vLLM's own
+// dependencies put in its venv.
+func TestFindCUDASkipsVenv(t *testing.T) {
+	venv := t.TempDir()
+	sys := t.TempDir()
+	for _, d := range []string{venv, sys} {
+		if err := os.MkdirAll(filepath.Join(d, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "bin", "nvcc"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := runLookPath
+	t.Cleanup(func() { runLookPath = old })
+	t.Setenv("CUDA_PATH", "")
+	runLookPath = func(string) (string, error) { return filepath.Join(venv, "bin", "nvcc"), nil }
+	t.Setenv("CUDA_HOME", sys)
+	if got := findCUDA(venv); got != sys {
+		t.Errorf("venv nvcc first on PATH: %q", got)
+	}
+	runLookPath = func(string) (string, error) { return filepath.Join(sys, "bin", "nvcc"), nil }
+	t.Setenv("CUDA_HOME", "")
+	if got := findCUDA(venv); got != sys {
+		t.Errorf("system nvcc on PATH: %q", got)
+	}
+	t.Setenv("CUDA_HOME", venv)
+	runLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	if got := findCUDA(venv); got != "" && got != "/usr/local/cuda" && got != "/opt/cuda" {
+		t.Errorf("only the venv's: %q", got)
 	}
 }

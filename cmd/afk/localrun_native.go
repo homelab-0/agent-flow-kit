@@ -106,12 +106,21 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		// FlashInfer compiles some kernels at the first start with the
 		// CUDA toolkit's nvcc; one installed off PATH (/opt/cuda on Arch)
 		// is pointed at, and its absence is said up front.
-		switch cuda, onPath := findCUDA(); {
-		case cuda == "":
+		// The system's toolkit wins over the venv: vLLM's dependencies
+		// can bring an nvcc of their own (nvidia-cuda-nvcc) newer than the
+		// CUDA headers beside it, and with the venv first on PATH, PyTorch
+		// takes that as CUDA_HOME; FlashInfer's build then stops with
+		// "CUDA compiler and CUDA toolkit headers are incompatible". A
+		// toolkit's own nvcc and headers match, so CUDA_HOME always names
+		// it, and its bin goes first unless it is a shared one (/usr/bin),
+		// which would put the system's python before the venv's.
+		if cuda := findCUDA(dir); cuda == "" {
 			plan.Notes = append(plan.Notes, "no CUDA toolkit (nvcc) found on PATH, in $CUDA_HOME, /usr/local/cuda or /opt/cuda: vLLM compiles some kernels at the first start and stops without it; install your system's CUDA toolkit package")
-		case !onPath:
+		} else {
 			env = append(env, "CUDA_HOME="+cuda)
-			path += string(os.PathListSeparator) + filepath.Join(cuda, "bin")
+			if c := filepath.Clean(cuda); c != "/usr" && c != "/usr/local" && c != "/" {
+				path = filepath.Join(cuda, "bin") + string(os.PathListSeparator) + path
+			}
 		}
 		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+path)
 		// The token reaches vLLM only when asked for, as with a
@@ -186,7 +195,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	defer stop()
 	if install {
 		if err := installVenv(sctx, dir, steps, stderr); err != nil {
-			return fail(err)
+			code := fail(err)
+			if sctx.Err() != nil {
+				return 130
+			}
+			return code
 		}
 	}
 	if err := spec.MakeView(plan); err != nil {
@@ -269,11 +282,19 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
 		}
 		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(context.WithoutCancel(ctx), runRunner, rec.Runtime, rec.Ref()) != "gone" {
-			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again (its log is at %s)", id, err, rerr, id, logFile))
+			code := fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again (its log is at %s)", id, err, rerr, id, logFile))
+			if interrupted {
+				return 130
+			}
+			return code
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
-		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
+		code := fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
+		if interrupted {
+			return 130 // Ctrl+C, as elsewhere
+		}
+		return code
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
 }
@@ -392,7 +413,7 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		if asJSON {
 			var rows []map[string]any
 			for _, v := range names {
-				rows = append(rows, map[string]any{"version": v, "dir": localrun.VenvDir(data, v), "ready": vs[v]})
+				rows = append(rows, map[string]any{"version": v, "dir": localrun.VenvDir(data, v), "ready": vs[v], "in_use": localrun.VenvInUse(data, v)})
 			}
 			printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-vllm/1", "venvs": rows})
 			return 0
@@ -403,8 +424,11 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		for _, v := range names {
 			state := "ready"
-			if !vs[v] {
+			switch {
+			case !vs[v]:
 				state = "unfinished"
+			case localrun.VenvInUse(data, v):
+				state = "in use" // a server started on it still runs
 			}
 			fmt.Fprintf(stdout, "vLLM %-10s %-10s %s\n", v, state, localrun.VenvDir(data, v))
 		}
@@ -441,30 +465,47 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
 			return fail(err, 1)
 		}
+		// Its empty lock files (.lock, .inuse) stay: another AFK may have
+		// one open, and a deleted lock file would split the lock in two.
 		fmt.Fprintf(stdout, "Removed the vLLM %s environment.\n", v)
 		return 0
 	}
 	return fail(usageError{errors.New("use afk local vllm, or afk local vllm rm <version>")}, 2)
 }
 
-// findCUDA is the CUDA toolkit vLLM's kernel builds use: its folder, and
-// whether its nvcc is already on PATH ("" when there is none).
-func findCUDA() (string, bool) {
+// findCUDA is the system's CUDA toolkit for vLLM's kernel builds: the
+// folder of the nvcc on PATH, else $CUDA_HOME, $CUDA_PATH, /usr/local/cuda
+// or /opt/cuda ("" when there is none). An nvcc inside venv (vLLM's
+// own environment) doesn't count.
+func findCUDA(venv string) string {
+	inVenv := func(d string) bool {
+		r, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			r = d
+		}
+		v, err := filepath.EvalSymlinks(venv)
+		if err != nil {
+			v = venv
+		}
+		return r == v || strings.HasPrefix(r, v+string(filepath.Separator))
+	}
 	if p, err := runLookPath("nvcc"); err == nil {
 		if real, err := filepath.EvalSymlinks(p); err == nil {
 			p = real
 		}
-		return filepath.Dir(filepath.Dir(p)), true
+		if d := filepath.Dir(filepath.Dir(p)); !inVenv(d) {
+			return d
+		}
 	}
 	for _, d := range []string{os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH"), "/usr/local/cuda", "/opt/cuda"} {
-		if d == "" {
+		if d == "" || inVenv(d) {
 			continue
 		}
 		if st, err := os.Stat(filepath.Join(d, "bin", "nvcc")); err == nil && !st.IsDir() {
-			return d, false
+			return d
 		}
 	}
-	return "", false
+	return ""
 }
 
 // checkVLLMMemory is spec.CheckVLLMMemory on the GPUs as they are now.

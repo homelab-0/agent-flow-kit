@@ -213,3 +213,49 @@ func ClaimUnusedVenv(data, v string) (release func(), err error) {
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
 }
+
+// VenvInUse says a vLLM server started on v still holds its environment
+// (from this or another AFK state folder). It reads /proc/locks rather
+// than taking the lock itself, so asking never gets in the way of a run
+// or an rm.
+func VenvInUse(data, v string) bool {
+	var st unix.Stat_t
+	if err := unix.Stat(filepath.Join(data, "vllm", v+".inuse"), &st); err != nil {
+		return false
+	}
+	b, err := os.ReadFile("/proc/locks")
+	if err != nil {
+		return false
+	}
+	return locksHold(string(b), uint64(unix.Major(uint64(st.Dev))), uint64(unix.Minor(uint64(st.Dev))), st.Ino)
+}
+
+// locksHold says a server's shared FLOCK (HoldVenv's READ lock) in
+// /proc/locks's text is on the file maj:min:ino. afk local vllm rm's
+// WRITE lock on the same file isn't a server, and a blocked waiter holds
+// nothing.
+func locksHold(text string, maj, min, ino uint64) bool {
+	for _, l := range strings.Split(text, "\n") {
+		f := strings.Fields(l)
+		// "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF"; a blocked
+		// waiter's line has "->" after the number.
+		if len(f) > 1 && f[1] == "->" {
+			continue
+		}
+		if len(f) < 6 || f[1] != "FLOCK" || f[3] != "READ" {
+			continue
+		}
+		parts := strings.Split(f[5], ":")
+		if len(parts) != 3 {
+			continue
+		}
+		// The device is in hex, the inode in decimal.
+		ma, err1 := strconv.ParseUint(parts[0], 16, 64)
+		mi, err2 := strconv.ParseUint(parts[1], 16, 64)
+		n, err3 := strconv.ParseUint(parts[2], 10, 64)
+		if err1 == nil && err2 == nil && err3 == nil && ma == maj && mi == min && n == ino {
+			return true
+		}
+	}
+	return false
+}
