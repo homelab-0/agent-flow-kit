@@ -167,7 +167,7 @@ func TestStorePullListRemove(t *testing.T) {
 	if e, err = s.Pull(context.Background(), http.DefaultClient, p, "", "recipe-2", time.Now(), nil); err != nil || len(e.Files) != 2 || len(e.For) != 2 {
 		t.Fatalf("second pull %+v %v", e, err)
 	}
-	if !slices.Equal(e.Complete, []string{"recipe-1", "recipe-2"}) {
+	if !slices.Equal(e.Complete, []string{"recipe-2"}) {
 		t.Fatalf("finished pulls %v", e.Complete)
 	}
 	es, _ := s.List()

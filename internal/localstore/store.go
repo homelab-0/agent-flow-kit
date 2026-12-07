@@ -100,9 +100,9 @@ type Entry struct {
 	Ref string `json:"ref,omitempty"`
 	// For names the recipes this was pulled for.
 	For []string `json:"for,omitempty"`
-	// Complete names the recipes whose pull finished: every file the
-	// pull planned is in place. A pull that stopped partway leaves its
-	// recipe in For but not here.
+	// Complete names the recipes whose pull of the whole repository
+	// finished: every file in it is in place. A pull that stopped partway,
+	// or one of named files only, doesn't add its recipe here.
 	Complete []string `json:"complete,omitempty"`
 	// Dir is the snapshot folder the files are in.
 	Dir string `json:"dir"`
@@ -360,7 +360,7 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 			_ = os.WriteFile(ref, []byte(p.Commit), 0o644)
 		}
 	}
-	return s.record(p, forKey, now, recordIn{Files: p.Files, Done: true})
+	return s.record(p, forKey, now, recordIn{Files: p.Files, Done: len(p.Set.Files) == 0})
 }
 
 // recordIn is what one step of a pull adds to its entry: Files are in
@@ -370,7 +370,7 @@ type recordIn struct {
 	Files           []HFFile
 	Blobs, Wrote    []string
 	Pending, Landed *HFFile
-	// Done says the whole pull for forKey finished.
+	// Done says a pull of the whole repository for forKey finished.
 	Done bool
 }
 
