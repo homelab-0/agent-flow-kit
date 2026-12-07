@@ -114,7 +114,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
 	if dry {
 		if f.json {
-			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": steps, "spec": spec, "port": port, "gpu_users": users}
+			install := steps
+			if steps != nil {
+				install = append(slices.Clone(steps), []string{localrun.VenvBin(dir), "download-kernels"})
+			}
+			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": install, "spec": spec, "port": port, "gpu_users": users}
 			if plan.Argv != nil {
 				out["command"] = plan.Argv
 				out["env"] = shownEnv(plan.Env)
@@ -206,7 +210,8 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		if st == "gone" {
 			st = "exited"
 		}
-		return st == "running", st
+		// "unknown" is a moment AFK couldn't read the process: keep waiting.
+		return st == "running" || st == "unknown", st
 	}, func(d time.Duration) {
 		if d-last >= time.Minute {
 			last = d
@@ -261,7 +266,11 @@ func installVenv(ctx context.Context, dir, bin string, steps [][]string, w io.Wr
 		}
 		fmt.Fprintf(w, "(vllm download-kernels didn't run: %v; kernels compile at the first start instead)\n", err)
 	}
-	return localrun.MarkVenvReady(dir)
+	if err := localrun.MarkVenvReady(dir); err != nil {
+		_ = os.RemoveAll(dir)
+		return err
+	}
+	return nil
 }
 
 func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, steps [][]string, port int, p localrun.NativePlan, users []localrun.GPUUser, tokenAsk []string, hfTokenOK bool) {
@@ -386,8 +395,8 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		defer release()
 		for _, rec := range localrun.Records(e.State) {
-			if rec.Runtime.Name == localrun.Native && strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) && localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref()) == "running" {
-				return fail(fmt.Errorf("%s runs on vLLM %s; afk local stop %s first", rec.Recipe, v, rec.Recipe), 1)
+			if rec.Runtime.Name == localrun.Native && strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) && !localrun.Stale(localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref())) {
+				return fail(fmt.Errorf("%s may still run on vLLM %s; afk local stop %s first", rec.Recipe, v, rec.Recipe), 1)
 			}
 		}
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {

@@ -3,6 +3,7 @@ package localrun
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -168,7 +169,22 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 	}
 	under := func(at string) string { return filepath.Join(p.Root, filepath.FromSlash(strings.TrimPrefix(at, "/"))) }
 	var known []string // container paths that exist in the run's view
+	// One place takes one source, as in a container run: the same file
+	// twice (two sets sharing a folder) links once, two different
+	// sources for one place stop the run.
+	seen := map[string]string{}
+	for _, f := range s.Files {
+		seen[path.Clean(f.At)] = "\x00file"
+	}
 	for _, m := range mounts {
+		at := path.Clean(m.At)
+		if o, ok := seen[at]; ok {
+			if o != m.Host {
+				return p, fmt.Errorf("two different things go to %s in the container", m.At)
+			}
+			continue
+		}
+		seen[at] = m.Host
 		p.Links = append(p.Links, Mount{Host: m.Host, At: under(m.At), RO: true})
 		known = append(known, m.At)
 	}
@@ -206,12 +222,7 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 				return "", fmt.Errorf("%s names %s, a path in its container that AFK doesn't provide; outside the container it would be a path on this machine", what, m[1])
 			}
 		}
-		out := v
-		sort.SliceStable(known, func(i, j int) bool { return len(known[i]) > len(known[j]) })
-		for _, k := range known {
-			out = replacePath(out, k, under(k))
-		}
-		return out, nil
+		return rewritePaths(v, known, under), nil
 	}
 	p.Argv = []string{bin}
 	args := s.Args
@@ -300,27 +311,42 @@ func (s Spec) MakeView(p NativePlan) error {
 // stands as a whole path (alone, or followed by / or the end of a
 // quoted value) in a.
 func replacePath(a, at, host string) string {
-	if at == "" || at == "/" {
-		return a
+	return rewritePaths(a, []string{at}, func(string) string { return host })
+}
+
+// rewritePaths puts host(k) for each container path k in known wherever
+// k stands as a whole path in a, in one pass over a: what one
+// replacement puts in is never matched again, and the longest path wins
+// where several start at one place.
+func rewritePaths(a string, known []string, host func(string) string) string {
+	ks := make([]string, 0, len(known))
+	for _, k := range known {
+		if k != "" && k != "/" {
+			ks = append(ks, k)
+		}
 	}
+	sort.SliceStable(ks, func(i, j int) bool { return len(ks[i]) > len(ks[j]) })
 	var b strings.Builder
-	for {
-		i := strings.Index(a, at)
-		if i < 0 {
-			b.WriteString(a)
-			return b.String()
+	for i := 0; i < len(a); {
+		if i == 0 || strings.ContainsRune(" =\"':,", rune(a[i-1])) {
+			hit := ""
+			for _, k := range ks {
+				end := i + len(k)
+				if strings.HasPrefix(a[i:], k) && (end == len(a) || strings.ContainsRune("/ \"',", rune(a[end]))) {
+					hit = k
+					break
+				}
+			}
+			if hit != "" {
+				b.WriteString(host(hit))
+				i += len(hit)
+				continue
+			}
 		}
-		end := i + len(at)
-		startOK := i == 0 || strings.ContainsRune(" =\"':,", rune(a[i-1]))
-		endOK := end == len(a) || strings.ContainsRune("/ \"',", rune(a[end]))
-		b.WriteString(a[:i])
-		if startOK && endOK {
-			b.WriteString(host)
-		} else {
-			b.WriteString(at)
-		}
-		a = a[end:]
+		b.WriteByte(a[i])
+		i++
 	}
+	return b.String()
 }
 
 // NativeRef is a native run's ID: its pid and the identity that tells it
@@ -341,12 +367,19 @@ func LogFile(state, name string) string { return filepath.Join(Dir(state), name+
 
 // tailFile is the last n lines of a file ("" when unreadable).
 func tailFile(p string, n int) string {
-	b, err := os.ReadFile(p)
+	f, err := os.Open(p)
 	if err != nil {
 		return ""
 	}
-	if len(b) > 1<<20 {
-		b = b[len(b)-1<<20:]
+	defer f.Close()
+	// Only the last MiB: a log of a long run can be gigabytes.
+	off := int64(0)
+	if st, err := f.Stat(); err == nil && st.Size() > 1<<20 {
+		off = st.Size() - 1<<20
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, off, 1<<20))
+	if err != nil && len(b) == 0 {
+		return ""
 	}
 	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	if len(lines) > n {

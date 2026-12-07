@@ -316,8 +316,11 @@ func Records(state string) []Record {
 // "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
 	if rt.Name == Native {
+		alive, err := nativeCheck(name)
 		switch {
-		case nativeAlive(name):
+		case err != nil:
+			return "unknown"
+		case alive:
 			return "running"
 		case len(nativeLeft(name)) > 0:
 			return "exited" // its workers are still there
@@ -633,7 +636,14 @@ func Find(state, name string) (Record, bool) {
 // stopNative stops a native run: SIGTERM to its process group, then
 // SIGKILL if it is still there after 30 seconds (or when ctx ends).
 func stopNative(ctx context.Context, ref string) error {
-	if !nativeAlive(ref) {
+	// Running, or not sure: a process AFK can't identify is neither
+	// signalled nor forgotten.
+	running := func() (bool, error) { return nativeCheck(ref) }
+	alive, err := running()
+	if err != nil {
+		return err
+	}
+	if !alive {
 		nativeReap(ref)
 		return nil
 	}
@@ -641,17 +651,25 @@ func stopNative(ctx context.Context, ref string) error {
 		return err
 	}
 	deadline := time.Now().Add(30 * time.Second)
-	for nativeAlive(ref) && time.Now().Before(deadline) && ctx.Err() == nil {
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if alive, err := running(); !alive && err == nil {
+			break
+		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	if nativeAlive(ref) {
+	if alive, err := running(); alive || err != nil {
 		if err := nativeSignal(ref, true); err != nil {
 			return err
 		}
-		for i := 0; i < 20 && nativeAlive(ref); i++ {
+		for i := 0; i < 20; i++ {
+			if alive, err := running(); !alive && err == nil {
+				break
+			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		if nativeAlive(ref) {
+		if alive, err := running(); err != nil {
+			return err
+		} else if alive {
 			return errors.New("it is still running after SIGKILL")
 		}
 	}

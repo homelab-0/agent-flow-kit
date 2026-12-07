@@ -3,6 +3,7 @@
 package localrun
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -11,17 +12,38 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 )
 
-// nativeAlive says the process ref names still runs and is the one AFK
-// started (same pid, same start time).
-func nativeAlive(ref string) bool {
+// nativeCheck says whether the process ref names still runs and is the
+// one AFK started (same pid, same start time). An error means it can't
+// tell: the pid runs but its start time can't be read now, or not in the
+// form recorded. Such a process is neither signalled nor taken for gone.
+func nativeCheck(ref string) (bool, error) {
 	pid, ident, ok := parseNativeRef(ref)
 	if !ok {
-		return false
+		return false, nil
 	}
-	if err := syscall.Kill(pid, 0); err != nil && err != syscall.EPERM {
-		return false
+	if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+		return false, nil
 	}
-	return localengine.ProcessIdent(pid) == ident
+	cur := localengine.ProcessIdent(pid)
+	if cur == ident {
+		return true, nil
+	}
+	kind, _, _ := strings.Cut(ident, ":")
+	curKind, _, _ := strings.Cut(cur, ":")
+	if cur == "" || kind != curKind {
+		// Gone between the two looks, or still there but unreadable.
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return false, nil
+		}
+		return false, fmt.Errorf("can't read the start time of pid %d to tell whether it is still the run AFK started", pid)
+	}
+	return false, nil // a later process that got the pid
+}
+
+// nativeAlive is nativeCheck without its doubt: true only when sure.
+func nativeAlive(ref string) bool {
+	ok, _ := nativeCheck(ref)
+	return ok
 }
 
 // nativeSignal signals the process group of the run ref names: AFK
@@ -29,8 +51,12 @@ func nativeAlive(ref string) bool {
 // vLLM's engine and worker processes are in it.
 func nativeSignal(ref string, kill bool) error {
 	pid, _, ok := parseNativeRef(ref)
-	if !ok || !nativeAlive(ref) {
+	if !ok {
 		return nil
+	}
+	alive, err := nativeCheck(ref)
+	if err != nil || !alive {
+		return err
 	}
 	sig := syscall.SIGTERM
 	if kill {

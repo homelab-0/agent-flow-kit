@@ -44,12 +44,20 @@ func TestNativeWorkersOutliveLeader(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("read from /proc")
 	}
-	cmd := exec.Command("sh", "-c", "sleep 60 & exit 0")
+	// The leader waits for its stdin to close, so its identity is read
+	// while it still runs.
+	cmd := exec.Command("sh", "-c", "sleep 60 & read x; exit 0")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	ref := NativeRef(cmd.Process.Pid, localengine.ProcessIdent(cmd.Process.Pid))
+	time.Sleep(100 * time.Millisecond) // the worker is started
+	_ = in.Close()
 	_ = cmd.Wait()
 	rt := Runtime{Name: Native}
 	if st := Status(context.Background(), Runner{}, rt, ref); st != "exited" {

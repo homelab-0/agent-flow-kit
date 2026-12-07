@@ -517,3 +517,55 @@ func TestReplacePath(t *testing.T) {
 		}
 	}
 }
+
+func TestRewritePathsOnePass(t *testing.T) {
+	host := map[string]string{"/models/m": "/tmp/cache/a", "/tmp": "/tmp/cache/b", "/home": "/x/home"}
+	got := rewritePaths("/models/m /tmp/f a=/home/u,/models/mm", []string{"/models/m", "/tmp", "/home"}, func(k string) string { return host[k] })
+	if want := "/tmp/cache/a /tmp/cache/b/f a=/x/home/u,/models/mm"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+func TestNativePlanJoinsSetsAtOneFolder(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	hub := filepath.Join(dir, "hf", "hub")
+	snaps := map[string]string{}
+	for repo, file := range map[string]string{"o/a": "config.json", "o/b": "model.safetensors"} {
+		repoDir := filepath.Join(dir, strings.ReplaceAll(repo, "/", "-"))
+		snap := filepath.Join(repoDir, "snapshots", "rev")
+		_ = os.MkdirAll(snap, 0o755)
+		blob := filepath.Join(repoDir, "blob")
+		_ = os.WriteFile(blob, []byte(repo), 0o644)
+		_ = os.Symlink(blob, filepath.Join(snap, file))
+		snaps[repo] = snap
+	}
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,
+		"entrypoint":"vllm","args":["serve","/models/m"],
+		"weights":[{"repo":"o/a","revision":"rev","at":"/models/m","layout":"dir"},{"repo":"o/b","revision":"rev","at":"/models/m","layout":"dir"}]}`), hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := filepath.Join(dir, "files")
+	p, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snaps[repo] }, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MakeView(p); err != nil {
+		t.Fatal(err)
+	}
+	m := filepath.Join(files, s.Name, "models", "m")
+	for f, want := range map[string]string{"config.json": "o/a", "model.safetensors": "o/b"} {
+		if b, err := os.ReadFile(filepath.Join(m, f)); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", f, b, err)
+		}
+	}
+}
+
+func TestTailFileReadsTheEnd(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "log")
+	big := strings.Repeat("x", 2<<20) + "\nlast one\nlast two\n"
+	_ = os.WriteFile(p, []byte(big), 0o644)
+	if got := tailFile(p, 2); got != "last one\nlast two" {
+		t.Errorf("%q", got)
+	}
+}
