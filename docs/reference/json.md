@@ -29,7 +29,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 
 The one exception is `afk -p --json`, whose one line keeps the shape it has always had, without a `schema` field; see [below](#one-shot-answer-afk--p---json).
 
-Fields AFK can't know are `null`, never zero.
+Fields AFK can't know are `null`, never zero, unless a section below says otherwise (as `afk local pulled --json` does for an unreported context).
 
 ## Explain (`afk-route-explain/2`)
 
