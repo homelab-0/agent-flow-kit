@@ -148,7 +148,8 @@ func saveBench(e localengine.Env, r benchRecord) error {
 	return changeBenches(e, func(rs []benchRecord) []benchRecord {
 		kept := rs[:0]
 		for _, x := range rs {
-			if x.Engine != r.Engine || x.Model != r.Model || x.Recipe != r.Recipe {
+			// A recipe's bench is the recipe's, whatever name it serves.
+			if x.Engine != r.Engine || x.Recipe != r.Recipe || (r.Recipe == "" && x.Model != r.Model) {
 				kept = append(kept, x)
 			}
 		}
@@ -364,7 +365,7 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 		if f.json || !o.isTTY {
 			return fail(usageError{fmt.Errorf("name a model; %s has: %s", man.Display, strings.Join(names, ", "))})
 		}
-		t.Model, err = pickModel(stdout, benchStdin, man.Display, names)
+		t.Model, err = pickModel(ctx, stdout, benchStdin, man.Display, names)
 		if err != nil {
 			return fail(err)
 		}
@@ -377,7 +378,10 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 	case "ollama":
 		tgt.Kind = localbench.Ollama
 		ol := localstore.Ollama{Base: in.URL, Client: &http.Client{Timeout: 10 * time.Second}}
-		loaded, was := ollamaLoaded(ctx, ol, t.Model)
+		loaded, was, perr := ollamaLoaded(ctx, ol, t.Model)
+		if perr != nil {
+			progress("couldn't read what Ollama has loaded, so AFK leaves " + t.Model + " loaded after")
+		}
 		// A loaded model keeps its context when that holds the prompt;
 		// else the context AFK checked it at (what routing will use), or
 		// enough for the prompt.
@@ -395,7 +399,7 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			tgt.KeepAlive = "-1m" // loaded for good: it stays so
 		}
 		tgt.Ctx, rec.Ctx = ctxN, ctxN
-		if !was {
+		if !was && perr == nil {
 			defer func() {
 				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
@@ -464,11 +468,13 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 		return fail(err) // 130 after Ctrl+C
 	}
 	rec.Result, rec.At = res, time.Now().UTC()
+	kept := true
 	if err := saveBench(e, rec); err != nil {
+		kept = false
 		fmt.Fprintf(stderr, "afk local bench: couldn't keep the result: %v\n", err)
 	}
 	if f.json {
-		return printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-bench/1", "done": true, "bench": rec})
+		return printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-bench/1", "done": true, "kept": kept, "bench": rec})
 	}
 	what := rec.Model
 	if rec.Recipe != "" {
@@ -485,7 +491,9 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 		}
 		fmt.Fprintln(stdout, line)
 	}
-	fmt.Fprintln(stdout, "AFK keeps this as measured on this PC; afk local pulled shows it.")
+	if kept {
+		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC; afk local pulled shows it.")
+	}
 	return 0
 }
 
@@ -497,17 +505,19 @@ func benchProgress(stderr io.Writer, quiet bool) localbench.Progress {
 	}
 }
 
-func ollamaLoaded(ctx context.Context, o localstore.Ollama, model string) (localstore.Loaded, bool) {
+// ollamaLoaded says whether Ollama has the model loaded; an error means
+// AFK doesn't know.
+func ollamaLoaded(ctx context.Context, o localstore.Ollama, model string) (localstore.Loaded, bool, error) {
 	ps, err := o.PS(ctx)
 	if err != nil {
-		return localstore.Loaded{}, false
+		return localstore.Loaded{}, false, err
 	}
 	for _, l := range ps {
 		if l.Name == model || l.Model == model || l.Name == model+":latest" {
-			return l, true
+			return l, true, nil
 		}
 	}
-	return localstore.Loaded{}, false
+	return localstore.Loaded{}, false, nil
 }
 
 // pinnedForGood says Ollama keeps a model loaded for good (keep_alive -1 shows
@@ -535,13 +545,24 @@ func engineModelNames(ctx context.Context, man localengine.Manifest, in localeng
 	return in.Models, nil
 }
 
-func pickModel(stdout io.Writer, in io.Reader, engine string, names []string) (string, error) {
+func pickModel(ctx context.Context, stdout io.Writer, in io.Reader, engine string, names []string) (string, error) {
 	fmt.Fprintf(stdout, "%s's models:\n", engine)
 	for i, n := range names {
 		fmt.Fprintf(stdout, "  %d  %s\n", i+1, n)
 	}
 	fmt.Fprint(stdout, "Bench which one (number, or enter to stop)? ")
-	line, _ := bufio.NewReader(in).ReadString('\n')
+	got := make(chan string, 1)
+	go func() {
+		l, _ := bufio.NewReader(in).ReadString('\n')
+		got <- l
+	}()
+	var line string
+	select {
+	case line = <-got:
+	case <-ctx.Done():
+		fmt.Fprintln(stdout)
+		return "", ctx.Err()
+	}
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return "", errors.New("nothing picked")

@@ -313,6 +313,9 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 			speed := "-"
 			if f.TPS > 0 {
 				speed = fmt.Sprintf("%.0f tok/s", f.TPS)
+				if f.Measured {
+					speed += " (here)"
+				}
 			}
 			agents := "no"
 			if f.Agent {
@@ -344,7 +347,7 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 		return w.err
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names")
+	fmt.Fprintln(w, "★ the registry's pick for the card · fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names; (here) = measured on this PC")
 	fmt.Fprintf(w, "agents: tool calls checked and at least %s of context · afk local models MODEL shows every check\n", ctxLabel(r.TargetCtx))
 	return w.err
 }
