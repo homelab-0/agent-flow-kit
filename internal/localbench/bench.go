@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,7 +40,14 @@ type Target struct {
 	// it to Ollama. OpenAI servers keep the context they were started
 	// with.
 	Ctx int
+	// KeepAlive is Ollama's keep_alive for the bench's requests ("": its
+	// default), so a model pinned in memory stays pinned.
+	KeepAlive string
 }
+
+// Idle is how long a bench waits for the next word from the server
+// (headers, a token, the end) before it gives up.
+var Idle = 10 * time.Minute
 
 // Options say how much to measure.
 type Options struct {
@@ -110,7 +118,12 @@ type Result struct {
 
 // Text is the result in words.
 func (r Result) Text() string {
-	s := fmt.Sprintf("%.0f tok/s writing, %.0f tok/s reading a %d-token prompt", r.DecodeTPS, r.PromptTPS, r.PromptTokens)
+	s := fmt.Sprintf("%.0f tok/s writing", r.DecodeTPS)
+	if r.PromptTPS > 0 && r.PromptTokens > 0 {
+		s += fmt.Sprintf(", %.0f tok/s reading a %d-token prompt", r.PromptTPS, r.PromptTokens)
+	} else {
+		s += " (no reading figure: the prompt came from the server's cache, or it didn't report it)"
+	}
 	if r.FirstMS > 0 {
 		s += fmt.Sprintf(", first token after %.1f s", r.FirstMS/1000)
 	}
@@ -164,7 +177,7 @@ func Run(ctx context.Context, c *http.Client, t Target, o Options, progress Prog
 func (r *Result) summarize() {
 	var pt, dt, first []float64
 	for _, s := range r.Samples {
-		if s.PromptMS > 0 {
+		if s.PromptMS > 0 && s.PromptTokens > 0 {
 			pt = append(pt, float64(s.PromptTokens)/(s.PromptMS/1000))
 		}
 		if s.GenMS > 0 && s.GenTokens > 1 {
@@ -212,6 +225,40 @@ func once(ctx context.Context, c *http.Client, t Target, prompt string, gen int)
 	return sample{}, fmt.Errorf("unknown kind %q", t.Kind)
 }
 
+// idle cancels a request when the server sends nothing for Idle: kick
+// it on every line read. stop releases it.
+type idle struct {
+	t      *time.Timer
+	cancel context.CancelFunc
+	fired  bool
+	mu     sync.Mutex
+}
+
+func newIdle(ctx context.Context) (context.Context, *idle) {
+	ctx, cancel := context.WithCancel(ctx)
+	i := &idle{cancel: cancel}
+	i.t = time.AfterFunc(Idle, func() {
+		i.mu.Lock()
+		i.fired = true
+		i.mu.Unlock()
+		cancel()
+	})
+	return ctx, i
+}
+
+func (i *idle) kick() { i.t.Reset(Idle) }
+func (i *idle) stop() { i.t.Stop(); i.cancel() }
+
+// err names a stall in place of the cancel it caused.
+func (i *idle) err(err error) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.fired {
+		return fmt.Errorf("the server sent nothing for %s, so AFK gave up", Idle)
+	}
+	return err
+}
+
 func post(ctx context.Context, c *http.Client, url string, body any) (*http.Response, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -223,6 +270,23 @@ func post(ctx context.Context, c *http.Client, url string, body any) (*http.Resp
 	}
 	req.Header.Set("Content-Type", "application/json")
 	return c.Do(req)
+}
+
+// lines reads a streamed body line by line, kicking the idle timer.
+func lines(body io.Reader, i *idle, each func(string) (done bool, err error)) error {
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		i.kick()
+		done, err := each(sc.Text())
+		if err != nil || done {
+			return err
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return i.err(fmt.Errorf("reading the stream: %w", err))
+	}
+	return nil
 }
 
 // errText is a server's error answer, cut short.
@@ -244,7 +308,9 @@ func errText(resp *http.Response) string {
 	return clean(strings.TrimSpace(string(b)))
 }
 
-// clean keeps a server's text to one printable line.
+// Clean keeps a server's text to one printable line.
+func Clean(s string) string { return clean(s) }
+
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
@@ -252,8 +318,9 @@ func clean(s string) string {
 		}
 		return r
 	}, s)
-	if len(s) > 300 {
-		s = s[:300] + "…"
+	s = strings.ToValidUTF8(s, "?")
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300]) + "…"
 	}
 	return strings.TrimSpace(s)
 }
@@ -263,33 +330,59 @@ func ollamaOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 	if t.Ctx > 0 {
 		opts["num_ctx"] = t.Ctx
 	}
-	resp, err := post(ctx, c, strings.TrimRight(t.Base, "/")+"/api/generate", map[string]any{
-		"model": t.Model, "prompt": prompt, "stream": false, "options": opts,
+	body := map[string]any{"model": t.Model, "prompt": prompt, "stream": true, "options": opts}
+	if t.KeepAlive != "" {
+		body["keep_alive"] = t.KeepAlive
+	}
+	ctx, idl := newIdle(ctx)
+	defer idl.stop()
+	start := time.Now()
+	resp, err := post(ctx, c, strings.TrimRight(t.Base, "/")+"/api/generate", body)
+	if err != nil {
+		return sample{}, idl.err(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return sample{}, fmt.Errorf("Ollama answered %s: %s", clean(resp.Status), errText(resp))
+	}
+	var (
+		first time.Time
+		end   struct {
+			Done               bool   `json:"done"`
+			Response           string `json:"response"`
+			Thinking           string `json:"thinking"`
+			PromptEvalCount    int    `json:"prompt_eval_count"`
+			PromptEvalDuration int64  `json:"prompt_eval_duration"` // ns
+			EvalCount          int    `json:"eval_count"`
+			EvalDuration       int64  `json:"eval_duration"`
+			Error              string `json:"error"`
+		}
+	)
+	err = lines(resp.Body, idl, func(l string) (bool, error) {
+		end.Response, end.Thinking = "", ""
+		if json.Unmarshal([]byte(l), &end) != nil {
+			return false, nil
+		}
+		if end.Error != "" {
+			return true, fmt.Errorf("Ollama says: %s", clean(end.Error))
+		}
+		if first.IsZero() && (end.Response != "" || end.Thinking != "") {
+			first = time.Now()
+		}
+		return end.Done, nil
 	})
 	if err != nil {
 		return sample{}, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return sample{}, fmt.Errorf("Ollama answered %s: %s", resp.Status, errText(resp))
+	if !end.Done {
+		return sample{}, errors.New("Ollama's answer ended before it said it was done; the model may have been unloaded or the server stopped")
 	}
-	var g struct {
-		PromptEvalCount    int   `json:"prompt_eval_count"`
-		PromptEvalDuration int64 `json:"prompt_eval_duration"` // ns
-		EvalCount          int   `json:"eval_count"`
-		EvalDuration       int64 `json:"eval_duration"`
-		Error              string
+	s := Sample{PromptTokens: end.PromptEvalCount, PromptMS: float64(end.PromptEvalDuration) / 1e6,
+		GenTokens: end.EvalCount, GenMS: float64(end.EvalDuration) / 1e6}
+	if !first.IsZero() {
+		s.FirstMS = ms(first.Sub(start))
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&g); err != nil {
-		return sample{}, fmt.Errorf("reading Ollama's answer: %w", err)
-	}
-	if g.Error != "" {
-		return sample{}, fmt.Errorf("Ollama says: %s", clean(g.Error))
-	}
-	return sample{Sample: Sample{
-		PromptTokens: g.PromptEvalCount, PromptMS: float64(g.PromptEvalDuration) / 1e6,
-		GenTokens: g.EvalCount, GenMS: float64(g.EvalDuration) / 1e6,
-	}, from: "engine"}, nil
+	return sample{Sample: s, from: "engine"}, nil
 }
 
 type badRequest struct{ error }
@@ -310,14 +403,16 @@ func openaiOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 	if ignoreEOS {
 		body["ignore_eos"] = true
 	}
+	ctx, idl := newIdle(ctx)
+	defer idl.stop()
 	start := time.Now()
 	resp, err := post(ctx, c, strings.TrimRight(t.Base, "/")+"/v1/chat/completions", body)
 	if err != nil {
-		return sample{}, err
+		return sample{}, idl.err(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg := fmt.Errorf("the server answered %s: %s", resp.Status, errText(resp))
+		msg := fmt.Errorf("the server answered %s: %s", clean(resp.Status), errText(resp))
 		if ignoreEOS && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity) {
 			return sample{}, badRequest{msg}
 		}
@@ -329,23 +424,41 @@ func openaiOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 		usage       struct{ Prompt, Completion int }
 		tm          *timings
 	)
-	sc := bufio.NewScanner(resp.Body)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	for sc.Scan() {
-		data, ok := strings.CutPrefix(sc.Text(), "data:")
+	finished := false // [DONE], or a choice with a finish_reason
+	err = lines(resp.Body, idl, func(l string) (bool, error) {
+		if e, ok := strings.CutPrefix(l, "error:"); ok {
+			// llama.cpp sends a stream's error as its own event.
+			var v struct {
+				Message string `json:"message"`
+				Error   *struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			msg := strings.TrimSpace(e)
+			if json.Unmarshal([]byte(msg), &v) == nil {
+				if v.Error != nil && v.Error.Message != "" {
+					msg = v.Error.Message
+				} else if v.Message != "" {
+					msg = v.Message
+				}
+			}
+			return true, fmt.Errorf("the server says: %s", clean(msg))
+		}
+		data, ok := strings.CutPrefix(l, "data:")
 		if !ok {
-			continue
+			return false, nil
 		}
 		data = strings.TrimSpace(data)
 		if data == "[DONE]" {
-			break
+			finished = true
+			return true, nil
 		}
 		var ch chunk
 		if json.Unmarshal([]byte(data), &ch) != nil {
-			continue
+			return false, nil
 		}
 		if ch.Error != nil {
-			return sample{}, fmt.Errorf("the server says: %s", clean(ch.Error.Message))
+			return true, fmt.Errorf("the server says: %s", clean(ch.Error.Message))
 		}
 		for _, c := range ch.Choices {
 			if c.Delta.Content != "" || c.Delta.ReasoningContent != "" || c.Delta.Reasoning != "" {
@@ -356,6 +469,9 @@ func openaiOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 				last = now
 				chunks++
 			}
+			if c.FinishReason != nil && *c.FinishReason != "" {
+				finished = true
+			}
 		}
 		if ch.Usage != nil {
 			usage.Prompt, usage.Completion = ch.Usage.PromptTokens, ch.Usage.CompletionTokens
@@ -363,9 +479,13 @@ func openaiOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 		if ch.Timings != nil {
 			tm = ch.Timings
 		}
+		return false, nil
+	})
+	if err != nil {
+		return sample{}, err
 	}
-	if err := sc.Err(); err != nil {
-		return sample{}, fmt.Errorf("reading the stream: %w", err)
+	if !finished {
+		return sample{}, errors.New("the server's answer ended before it said it was done; the model may have been unloaded or the server stopped")
 	}
 	if tm != nil && tm.PredictedN > 0 && tm.PredictedMS > 0 {
 		s := Sample{PromptTokens: tm.PromptN, PromptMS: tm.PromptMS, GenTokens: tm.PredictedN, GenMS: tm.PredictedMS}
@@ -387,10 +507,10 @@ func openaiOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 		n = chunks // no usage: one token a chunk, near enough
 	}
 	s := Sample{PromptTokens: usage.Prompt, PromptMS: ms(first.Sub(start)), FirstMS: ms(first.Sub(start)), GenTokens: n}
-	if n > 1 {
-		// The first token came with the prompt; the rest are writing.
-		s.GenTokens = n - 1
-		s.GenMS = ms(last.Sub(first))
+	if n > 1 && last.After(first) {
+		// The first token came with the prompt: the n-1 after it were
+		// written from first to last. GenMS is that pace for all n.
+		s.GenMS = ms(last.Sub(first)) * float64(n) / float64(n-1)
 	}
 	return sample{Sample: s, from: "clock"}, nil
 }
@@ -399,7 +519,8 @@ func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond)
 
 type chunk struct {
 	Choices []struct {
-		Delta struct {
+		FinishReason *string `json:"finish_reason"`
+		Delta        struct {
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
 			Reasoning        string `json:"reasoning"`
@@ -423,8 +544,9 @@ type timings struct {
 	PredictedMS float64 `json:"predicted_ms"`
 }
 
-// words are what a bench prompt is made of: plain English, so every
-// tokenizer gives about four tokens for three words.
+// words are what a bench prompt is made of: short common English words,
+// one token each in most tokenizers (the engine's own count is what a
+// result shows).
 var words = strings.Fields(`the river ran past an old mill where a miller kept
 records of every sack of grain that came through his door in spring and
 autumn while his daughter counted coins and wrote letters to traders in
@@ -438,8 +560,8 @@ func Prompt(n int) string {
 	var r [8]byte
 	_, _ = rand.Read(r[:])
 	fmt.Fprintf(&b, "Note %s. Here are some notes from a ledger.\n\n", hex.EncodeToString(r[:]))
-	// About 0.75 words a token, less the request at the end.
-	want := max(n*3/4-40, 8)
+	// About a token a word, less the punctuation and the request.
+	want := max(n*15/16-40, 8)
 	for i := 0; i < want; i++ {
 		if i > 0 {
 			if i%16 == 0 {

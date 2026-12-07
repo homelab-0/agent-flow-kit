@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -132,19 +133,62 @@ func readBenches(e localengine.Env) []benchRecord {
 	return rs
 }
 
-func saveBench(e localengine.Env, r benchRecord) error {
-	rs := readBenches(e)
-	kept := rs[:0]
-	for _, x := range rs {
-		if x.Engine != r.Engine || x.Model != r.Model || x.Recipe != r.Recipe {
-			kept = append(kept, x)
-		}
+// claimModelUse is held by a bench, and by a load check, for as long as
+// it uses a model: one unloading a model the other is timing would spoil
+// the figure, and two benches at once would each measure half the GPU.
+func claimModelUse(e localengine.Env) (func(), error) {
+	release, err := localrun.Claim(e.State, ".model-use")
+	if errors.Is(err, localrun.ErrBusy) {
+		return nil, errors.New("another afk local bench or load is using a model right now; try again when it's done")
 	}
-	kept = append(kept, r)
-	b, _ := json.MarshalIndent(kept, "", "  ")
+	return release, err
+}
+
+func saveBench(e localengine.Env, r benchRecord) error {
+	return changeBenches(e, func(rs []benchRecord) []benchRecord {
+		kept := rs[:0]
+		for _, x := range rs {
+			if x.Engine != r.Engine || x.Model != r.Model || x.Recipe != r.Recipe {
+				kept = append(kept, x)
+			}
+		}
+		return append(kept, r)
+	})
+}
+
+// dropBench forgets an engine's model's bench (afk local rm).
+func dropBench(e localengine.Env, engine, model string) {
+	_ = changeBenches(e, func(rs []benchRecord) []benchRecord {
+		kept := rs[:0]
+		for _, x := range rs {
+			if x.Recipe != "" || x.Engine != engine || x.Model != model {
+				kept = append(kept, x)
+			}
+		}
+		return kept
+	})
+}
+
+// changeBenches rewrites the kept benches under the file's lock. A file
+// that doesn't parse is left alone rather than written over.
+func changeBenches(e localengine.Env, change func([]benchRecord) []benchRecord) error {
 	if err := os.MkdirAll(e.State, 0o700); err != nil {
 		return err
 	}
+	l, err := statefile.FileLock(e.State, benchFile(e))
+	if err != nil {
+		return err
+	}
+	defer l.Release()
+	var rs []benchRecord
+	if b, err := os.ReadFile(benchFile(e)); err == nil {
+		if err := json.Unmarshal(b, &rs); err != nil {
+			return fmt.Errorf("%s doesn't read as AFK's benches (%v); move it aside and bench again", benchFile(e), err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	b, _ := json.MarshalIndent(change(rs), "", "  ")
 	return statefile.WriteJSON(benchFile(e), b)
 }
 
@@ -193,7 +237,8 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord) {
 
 // benchHTTP has no overall timeout: a slow model takes minutes for a
 // run. Each run is bounded by the bench's own context.
-var benchHTTP = &http.Client{Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 10 * time.Minute}}
+// A server that sends nothing for localbench.Idle is given up on.
+var benchHTTP = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
 // benchRun runs a bench; tests replace it.
 var benchRun = localbench.Run
@@ -233,6 +278,24 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	o, e := pullOps()
+	// Ctrl+C anywhere stops the bench, keeps nothing, and exits 130.
+	failOrStop := fail
+	fail = func(err error) int {
+		if ctx.Err() == nil {
+			return failOrStop(err)
+		}
+		if f.json {
+			printHJSON(stdout, stderr, map[string]any{"verb": "bench", "done": false, "error": "stopped; nothing was kept"})
+		} else {
+			fmt.Fprintln(stderr, "afk local bench: stopped; nothing was kept")
+		}
+		return 130
+	}
+	release, err := claimModelUse(e)
+	if err != nil {
+		return fail(err)
+	}
+	defer release()
 
 	// A recipe AFK runs.
 	runs := localrun.Records(e.State)
@@ -266,6 +329,10 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		if t.Recipe != "" {
 			return fail(fmt.Errorf("%s isn't running: afk local run %s starts it, then bench it", t.Recipe, t.Recipe))
+		}
+		if t.Engine == "ollama" && !strings.Contains(path.Base(t.Model), ":") {
+			// Ollama lists an untagged name as :latest; keep it the same.
+			t.Model += ":latest"
 		}
 	} else {
 		man, ok := localengine.Lookup(f.engine)
@@ -309,9 +376,10 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 	switch man.Name {
 	case "ollama":
 		tgt.Kind = localbench.Ollama
-		ol := localstore.Ollama{Base: in.URL, Client: loadHTTP}
-		was := ollamaLoaded(ctx, ol, t.Model)
-		// The context AFK checked it at (what routing will use), or
+		ol := localstore.Ollama{Base: in.URL, Client: &http.Client{Timeout: 10 * time.Second}}
+		loaded, was := ollamaLoaded(ctx, ol, t.Model)
+		// A loaded model keeps its context when that holds the prompt;
+		// else the context AFK checked it at (what routing will use), or
 		// enough for the prompt.
 		need := opts.Prompt + opts.Gen + 512
 		ctxN := need
@@ -319,6 +387,12 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			if c.Engine == "ollama" && c.Model == t.Model && c.Ctx > need {
 				ctxN = c.Ctx
 			}
+		}
+		if was && loaded.Context >= need {
+			ctxN = loaded.Context
+		}
+		if was && pinnedForGood(loaded.ExpiresAt) {
+			tgt.KeepAlive = "-1m" // loaded for good: it stays so
 		}
 		tgt.Ctx, rec.Ctx = ctxN, ctxN
 		if !was {
@@ -331,7 +405,9 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 	case "llama.cpp":
 		tgt.Kind = localbench.OpenAI
 		r := localstore.LlamaRouter{Base: in.URL, Client: loadHTTP}
-		m, ok, err := r.Find(ctx, t.Model)
+		fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		m, ok, err := r.Find(fctx, t.Model)
+		cancel()
 		if err != nil {
 			return fail(err)
 		}
@@ -339,6 +415,13 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("llama.cpp doesn't have %s; afk local pull %s downloads it", t.Model, t.Model))
 		}
 		if m.Status != "loaded" && m.Status != "loading" {
+			// Unloaded after, also when the load fails or is stopped:
+			// the router may go on loading it.
+			defer func() {
+				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = r.UnloadWait(uctx, t.Model)
+			}()
 			progress("loading " + t.Model + " in llama.cpp")
 			lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			_, err := r.Load(lctx, t.Model)
@@ -346,11 +429,6 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return fail(err)
 			}
-			defer func() {
-				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_ = r.UnloadWait(uctx, t.Model)
-			}()
 		}
 	default:
 		return fail(fmt.Errorf("AFK can't bench %s models yet", man.Display))
@@ -383,11 +461,7 @@ func benchRecipe(ctx context.Context, e localengine.Env, r localrun.Record, opts
 func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, opts localbench.Options, rec benchRecord, f bflags, stdout, stderr io.Writer, fail func(error) int, progress localbench.Progress) int {
 	res, err := benchRun(ctx, benchHTTP, tgt, opts, progress)
 	if err != nil {
-		if ctx.Err() != nil {
-			fmt.Fprintln(stderr, "afk local bench: stopped; nothing was kept")
-			return 130
-		}
-		return fail(err)
+		return fail(err) // 130 after Ctrl+C
 	}
 	rec.Result, rec.At = res, time.Now().UTC()
 	if err := saveBench(e, rec); err != nil {
@@ -423,17 +497,24 @@ func benchProgress(stderr io.Writer, quiet bool) localbench.Progress {
 	}
 }
 
-func ollamaLoaded(ctx context.Context, o localstore.Ollama, model string) bool {
+func ollamaLoaded(ctx context.Context, o localstore.Ollama, model string) (localstore.Loaded, bool) {
 	ps, err := o.PS(ctx)
 	if err != nil {
-		return false
+		return localstore.Loaded{}, false
 	}
 	for _, l := range ps {
 		if l.Name == model || l.Model == model || l.Name == model+":latest" {
-			return true
+			return l, true
 		}
 	}
-	return false
+	return localstore.Loaded{}, false
+}
+
+// pinnedForGood says Ollama keeps a model loaded for good (keep_alive -1 shows
+// as an expiry years ahead).
+func pinnedForGood(expires string) bool {
+	t, err := time.Parse(time.RFC3339Nano, expires)
+	return err == nil && time.Until(t) > 365*24*time.Hour
 }
 
 // engineModelNames are the models a running engine has, chat ones only.
@@ -491,7 +572,11 @@ func servedModel(ctx context.Context, base string) (string, error) {
 		} `json:"data"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v) != nil || len(v.Data) == 0 || v.Data[0].ID == "" {
-		return "", fmt.Errorf("%s didn't say which model it serves (GET /v1/models answered %s)", base, resp.Status)
+		return "", fmt.Errorf("%s didn't say which model it serves (GET /v1/models answered %s)", base, localbench.Clean(resp.Status))
 	}
-	return v.Data[0].ID, nil
+	id := v.Data[0].ID
+	if c := localbench.Clean(id); c != id || len(id) > 256 {
+		return "", fmt.Errorf("%s serves a model whose name AFK won't send back (%q)", base, c)
+	}
+	return id, nil
 }

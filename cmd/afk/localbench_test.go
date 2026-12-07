@@ -149,3 +149,44 @@ func TestLocalBenchRecipe(t *testing.T) {
 		t.Errorf("json %q", out)
 	}
 }
+
+func TestLocalBenchLockLatestAndRm(t *testing.T) {
+	asked := fakeBench(t)
+	fo, url := newFakeOllama(t)
+	fo.have["qwen3:latest"] = true
+	in := ollamaPacman()
+	in.URL = url
+	f := setupPull(t, in)
+	// Another bench or load holds the model: refused, not waited on.
+	release, err := claimModelUse(f.e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, errb, code := runLocal("bench", "qwen3"); code != 1 || !strings.Contains(errb, "another afk local bench or load") {
+		t.Fatalf("busy %d %q", code, errb)
+	}
+	if _, errb, code := runLocal("load", "qwen3:latest", "-y"); code != 1 || !strings.Contains(errb, "another afk local bench or load") {
+		t.Fatalf("load while busy %d %q", code, errb)
+	}
+	release()
+	// An untagged name is kept as Ollama lists it.
+	if _, errb, code := runLocal("bench", "qwen3"); code != 0 || (*asked)[0].Model != "qwen3:latest" {
+		t.Fatalf("latest %d %q %+v", code, errb, *asked)
+	}
+	if bs := readBenches(f.e); len(bs) != 1 || bs[0].Model != "qwen3:latest" {
+		t.Fatalf("kept %+v", bs)
+	}
+	// rm forgets the bench with the model.
+	if _, errb, code := runLocal("rm", "qwen3:latest", "-y"); code != 0 {
+		t.Fatalf("rm %d %q", code, errb)
+	}
+	if bs := readBenches(f.e); len(bs) != 0 {
+		t.Fatalf("bench outlived the model: %+v", bs)
+	}
+}
+
+func TestPinnedForGood(t *testing.T) {
+	if !pinnedForGood("2318-08-10T00:00:00.123456789Z") || pinnedForGood(time.Now().Add(5*time.Minute).Format(time.RFC3339Nano)) || pinnedForGood("") {
+		t.Fatal("pinned")
+	}
+}

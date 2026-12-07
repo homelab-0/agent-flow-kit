@@ -300,7 +300,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 ## Local bench (`afk-local-bench/1`)
 
-`afk local bench --json` prints `done` and `bench`: `engine` (`ollama`, `llama.cpp`, or `run` for a recipe AFK runs), `model` (the name the server knows it by), `recipe` (absent for an engine's model), `ctx` (the context Ollama ran it at; absent for the others, which keep their own), `prompt_tokens`, `prompt_tps` (0 when no run could time the reading), `gen_tokens`, `decode_tps`, `first_token_ms` (absent when the engine answered all at once), `from` (`engine`: the engine's own timings; `clock`: AFK timed the stream), `samples` (each run: `prompt_tokens`, `prompt_ms`, `gen_tokens`, `gen_ms`, `first_token_ms`) and `at`. The figures are medians over the runs. On failure: `done` false and `error`.
+`afk local bench --json` prints `done` and `bench`: `engine` (`ollama`, `llama.cpp`, or `run` for a recipe AFK runs), `model` (the name the server knows it by), `recipe` (absent for an engine's model), `ctx` (the context Ollama ran it at; absent for the others, which keep their own), `prompt_tokens`, `prompt_tps` (0 when no run could time the reading), `gen_tokens`, `decode_tps`, `first_token_ms` (absent when no token came with text, a model that only reported counts), `from` (`engine`: the engine's own timings; `clock`: AFK timed the stream), `samples` (each run: `prompt_tokens`, `prompt_ms`, `gen_tokens`, `gen_ms`, `first_token_ms`) and `at`. The figures are medians over the runs. On failure: `done` false and `error`.
 
 ## Scan (`afk-harness-scan/1`)
 
