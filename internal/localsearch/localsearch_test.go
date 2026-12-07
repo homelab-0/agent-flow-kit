@@ -209,3 +209,59 @@ func TestRepoFolderNamedQuantHasNoPull(t *testing.T) {
 		t.Error("model stems")
 	}
 }
+
+// withTensor adds one F16 tensor of 4096x4096 to a header with none.
+func withTensor(h []byte) []byte {
+	le := binary.LittleEndian
+	out := append([]byte(nil), h...)
+	le.PutUint64(out[8:], 1)
+	var b bytes.Buffer
+	b.Write(out)
+	name := "blk.0.attn_q.weight"
+	binary.Write(&b, le, uint64(len(name)))
+	b.WriteString(name)
+	binary.Write(&b, le, uint32(2))
+	binary.Write(&b, le, uint64(4096))
+	binary.Write(&b, le, uint64(4096))
+	binary.Write(&b, le, uint32(1)) // F16
+	binary.Write(&b, le, uint64(0))
+	return b.Bytes()
+}
+
+// A split named only by its files (no split.count in the header) has no
+// parameter count from its first part, and its experts aren't placed.
+func TestRepoSplitByNamesDropsParams(t *testing.T) {
+	commit := strings.Repeat("d", 40)
+	for _, split := range []bool{false, true} {
+		tree := `[{"type":"file","path":"m-Q4_K_M.gguf","size":100}]`
+		if split {
+			tree = `[{"type":"file","path":"m-Q4_K_M-00001-of-00002.gguf","size":100},{"type":"file","path":"m-Q4_K_M-00002-of-00002.gguf","size":100}]`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/api/models/o/m/revision/main":
+				w.Write([]byte(`{"sha":"` + commit + `"}`))
+			case r.URL.Path == "/api/models/o/m/tree/"+commit:
+				w.Write([]byte(tree))
+			case strings.HasPrefix(r.URL.Path, "/o/m/resolve/"+commit+"/"):
+				w.Write(withTensor(header("llama", "")))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		old := localstore.HFBase
+		localstore.HFBase = srv.URL
+		r, err := Repo(context.Background(), srv.Client(), "o/m", "", "", hw.Machine{}, 65536, time.Now())
+		localstore.HFBase = old
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if split && (r.Repo.Shape.Params != 0 || r.Repo.Shape.SplitCount != 2) {
+			t.Errorf("split: params %d split %d", r.Repo.Shape.Params, r.Repo.Shape.SplitCount)
+		}
+		if !split && r.Repo.Shape.Params != 4096*4096 {
+			t.Errorf("single: params %d", r.Repo.Shape.Params)
+		}
+	}
+}
