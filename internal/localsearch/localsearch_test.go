@@ -49,7 +49,7 @@ func TestRepoPicksAModelHeader(t *testing.T) {
 	var read []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/models/o/m-GGUF/revision/main":
+		case r.URL.Path == "/api/models/o/m-GGUF/revision/main" || r.URL.Path == "/api/models/o/m-GGUF/revision/dev":
 			w.Write([]byte(`{"sha":"` + commit + `"}`))
 		case r.URL.Path == "/api/models/o/m-GGUF/tree/"+commit:
 			w.Write([]byte(`[{"type":"file","path":"imatrix.gguf","size":1},{"type":"file","path":"m-draft-Q2_K.gguf","size":10},
@@ -93,11 +93,15 @@ func TestRepoPicksAModelHeader(t *testing.T) {
 	}
 	// On another revision, no pull names (pull takes the default branch).
 	r, err = Repo(context.Background(), srv.Client(), "o/m-GGUF", "dev", "", hw.Machine{}, 65536, time.Now())
-	if err == nil {
-		for _, q := range r.Repo.Quants {
-			if q.Pull != "" {
-				t.Errorf("pull %q on another revision", q.Pull)
-			}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Repo.Quants) == 0 {
+		t.Fatal("no quantizations on the dev revision")
+	}
+	for _, q := range r.Repo.Quants {
+		if q.Pull != "" {
+			t.Errorf("pull %q on another revision", q.Pull)
 		}
 	}
 }
