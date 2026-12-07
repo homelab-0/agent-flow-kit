@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localbench"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 // fakeLMStudio is LM Studio's /api/v1 REST API: models with their loaded
@@ -116,11 +118,12 @@ func TestLocalBenchLMStudio(t *testing.T) {
 	if out, _, _ := runLocal("pulled"); !strings.Contains(out, "qwen/qwen3-8b") || !strings.Contains(out, "nomic-embed") || !strings.Contains(out, "speed:") {
 		t.Errorf("pulled %q", out)
 	}
-	// A load LM Studio answers with an error but finished anyway: the
-	// instance it made is unloaded.
+	// A load LM Studio refused, with an instance there afterwards: it may
+	// be another program's, so AFK names it and leaves it.
 	fl.models[0]["loaded_instances"] = []any{}
 	fl.loadFail = true
-	if _, errb, code := runLocal("bench", "lmstudio:qwen/qwen3-8b"); code != 1 || !strings.Contains(errb, "LM Studio says: out of memory") || fl.unloaded[len(fl.unloaded)-1] != "late" {
+	n := len(fl.unloaded)
+	if _, errb, code := runLocal("bench", "lmstudio:qwen/qwen3-8b"); code != 1 || !strings.Contains(errb, "LM Studio says: out of memory") || !strings.Contains(errb, "lms unload late") || len(fl.unloaded) != n {
 		t.Errorf("failed load %d %q %v", code, errb, fl.unloaded)
 	}
 	fl.loadFail = false
@@ -177,5 +180,28 @@ func TestLmsGetErrorOnce(t *testing.T) {
 	err = lmsGet(context.Background(), lms, "x/y", true, io.Discard)
 	if err == nil || !strings.HasSuffix(err.Error(), ": Error: model not found") {
 		t.Errorf("quiet: %v", err)
+	}
+}
+
+// After a cut-off load, AFK waits for the instance it may still make.
+func TestNewLMStudioInstance(t *testing.T) {
+	fl, url := newFakeLMStudio(t)
+	fl.models = []map[string]any{{"key": "m", "type": "llm", "loaded_instances": []any{map[string]any{"id": "m"}}}}
+	old := lmStudioPoll
+	lmStudioPoll = 10 * time.Millisecond
+	t.Cleanup(func() { lmStudioPoll = old })
+	l := localstore.LMStudio{Base: url}
+	m, _, _ := l.Find(context.Background(), "m")
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		fl.mu.Lock()
+		fl.models[0]["loaded_instances"] = []any{map[string]any{"id": "m"}, map[string]any{"id": "m:2"}}
+		fl.mu.Unlock()
+	}()
+	if got := newLMStudioInstance(l, m, 2*time.Second); got != "m:2" {
+		t.Errorf("%q", got)
+	}
+	if got := newLMStudioInstance(l, localstore.LMStudioModel{Key: "m", Loaded: []localstore.LMStudioInstance{{ID: "m"}, {ID: "m:2"}}}, 0); got != "" {
+		t.Errorf("nothing new: %q", got)
 	}
 }

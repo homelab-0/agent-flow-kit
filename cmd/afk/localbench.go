@@ -474,21 +474,40 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			cut := lctx.Err() != nil
 			cancel()
 			if err != nil {
-				// A load cut off (Ctrl+C, the time limit) may still finish
-				// in LM Studio: an instance that wasn't there before goes.
-				// A load LM Studio refused gets one look.
+				// LM Studio names the instance only when a load succeeds.
+				// A load AFK cut off (Ctrl+C, the time limit) may still
+				// finish: for 30 seconds, a new instance of the model is
+				// taken as that load's and unloaded. After a load LM Studio
+				// refused, a new one may be another program's, so AFK only
+				// says it is there.
 				wait := time.Duration(0)
 				if cut {
 					wait = 30 * time.Second
 				}
-				unloadNewLMStudio(l, m, wait)
+				if nid := newLMStudioInstance(l, m, wait); nid != "" {
+					if !cut {
+						fmt.Fprintf(stderr, "afk local bench: LM Studio now has %s loaded as %s, maybe from another program; lms unload %s frees it\n", t.Model, nid, nid)
+					} else {
+						uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						if uerr := l.Unload(uctx, nid); uerr != nil {
+							fmt.Fprintf(stderr, "afk local bench: the stopped load left %s loaded as %s, and AFK couldn't unload it (%v); lms unload %s frees it\n", t.Model, nid, uerr, nid)
+						} else {
+							fmt.Fprintf(stderr, "afk local bench: unloaded %s, which the stopped load left in LM Studio\n", nid)
+						}
+						cancel()
+					}
+				}
 				return fail(err)
 			}
-			// Unloaded after, also when the bench fails or is stopped.
+			// Unloaded after, also when the bench fails or is stopped; one
+			// that can't be unloaded is named, so it doesn't sit in memory
+			// unnoticed.
 			defer func() {
 				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
-				_ = l.Unload(uctx, id)
+				if err := l.Unload(uctx, id); err != nil {
+					fmt.Fprintf(stderr, "afk local bench: AFK couldn't unload %s after the bench (%v); lms unload %s frees it\n", id, err, id)
+				}
 			}()
 			tgt.Model, rec.Ctx = id, need
 		}
@@ -623,10 +642,10 @@ func engineModelNames(ctx context.Context, man localengine.Manifest, in localeng
 	return in.Models, nil
 }
 
-// unloadNewLMStudio unloads the instances of m that weren't loaded when
-// AFK read m, looking again for up to wait while a cut-off load may
-// still finish.
-func unloadNewLMStudio(l localstore.LMStudio, m localstore.LMStudioModel, wait time.Duration) {
+// newLMStudioInstance is an instance of m that wasn't loaded when AFK
+// read m ("" when there is none), looking again for up to wait while a
+// cut-off load may still finish.
+func newLMStudioInstance(l localstore.LMStudio, m localstore.LMStudioModel, wait time.Duration) string {
 	had := map[string]bool{}
 	for _, i := range m.Loaded {
 		had[i.ID] = true
@@ -639,17 +658,16 @@ func unloadNewLMStudio(l localstore.LMStudio, m localstore.LMStudioModel, wait t
 		if err == nil && ok {
 			for _, i := range now.Loaded {
 				if !had[i.ID] {
-					_ = l.Unload(ctx, i.ID)
-					return
+					return i.ID
 				}
 			}
 		}
 		if time.Now().After(until) {
-			return
+			return ""
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return ""
 		case <-time.After(lmStudioPoll):
 		}
 	}

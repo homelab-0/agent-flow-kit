@@ -109,10 +109,22 @@ func TestNativeWorkersOutliveZombieLeader(t *testing.T) {
 
 func TestLocksHold(t *testing.T) {
 	text := "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF\n" +
-		"1: -> FLOCK  ADVISORY  WRITE 99 fd:01:777 0 EOF\n" +
-		"2: POSIX  ADVISORY  WRITE 55 fd:01:4242 0 EOF\n"
-	if !locksHold(text, 5678) || locksHold(text, 777) || locksHold(text, 4242) || locksHold(text, 1) {
-		t.Error("locksHold")
+		"1: -> FLOCK  ADVISORY  READ 99 fd:01:777 0 EOF\n" +
+		"2: POSIX  ADVISORY  READ 55 fd:01:4242 0 EOF\n" +
+		"3: FLOCK  ADVISORY  WRITE 56 fd:01:9000 0 EOF\n"
+	for _, c := range []struct {
+		maj, min, ino uint64
+		want          bool
+	}{
+		{0xfd, 1, 5678, true},
+		{0xfd, 2, 5678, false}, // same inode, another filesystem
+		{0xfd, 1, 777, false},  // a blocked waiter
+		{0xfd, 1, 4242, false}, // not a FLOCK
+		{0xfd, 1, 9000, false}, // rm's exclusive lock, not a server
+	} {
+		if locksHold(text, c.maj, c.min, c.ino) != c.want {
+			t.Errorf("%+v", c)
+		}
 	}
 }
 

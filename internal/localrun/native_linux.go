@@ -227,11 +227,14 @@ func VenvInUse(data, v string) bool {
 	if err != nil {
 		return false
 	}
-	return locksHold(string(b), st.Ino)
+	return locksHold(string(b), uint64(unix.Major(uint64(st.Dev))), uint64(unix.Minor(uint64(st.Dev))), st.Ino)
 }
 
-// locksHold says a FLOCK in /proc/locks's text is on inode ino.
-func locksHold(text string, ino uint64) bool {
+// locksHold says a server's shared FLOCK (HoldVenv's READ lock) in
+// /proc/locks's text is on the file maj:min:ino. afk local vllm rm's
+// WRITE lock on the same file isn't a server, and a blocked waiter holds
+// nothing.
+func locksHold(text string, maj, min, ino uint64) bool {
 	for _, l := range strings.Split(text, "\n") {
 		f := strings.Fields(l)
 		// "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF"; a blocked
@@ -239,14 +242,18 @@ func locksHold(text string, ino uint64) bool {
 		if len(f) > 1 && f[1] == "->" {
 			continue
 		}
-		if len(f) < 6 || f[1] != "FLOCK" {
+		if len(f) < 6 || f[1] != "FLOCK" || f[3] != "READ" {
 			continue
 		}
 		parts := strings.Split(f[5], ":")
 		if len(parts) != 3 {
 			continue
 		}
-		if n, err := strconv.ParseUint(parts[2], 10, 64); err == nil && n == ino {
+		// The device is in hex, the inode in decimal.
+		ma, err1 := strconv.ParseUint(parts[0], 16, 64)
+		mi, err2 := strconv.ParseUint(parts[1], 16, 64)
+		n, err3 := strconv.ParseUint(parts[2], 10, 64)
+		if err1 == nil && err2 == nil && err3 == nil && ma == maj && mi == min && n == ino {
 			return true
 		}
 	}
