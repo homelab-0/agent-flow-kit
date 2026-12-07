@@ -371,3 +371,92 @@ func TestRemotePodmanConnection(t *testing.T) {
 		t.Fatal("remote podman with no readable connection was accepted")
 	}
 }
+
+func TestVLLMVersion(t *testing.T) {
+	if v, ok := VLLMVersion(digest); !ok || v != "0.30.0" {
+		t.Errorf("%q %v", v, ok)
+	}
+	for _, img := range []string{
+		"vllm/vllm-openai:latest@sha256:" + strings.Repeat("a", 64),
+		"vllm/vllm-openai:v0.30.0",
+		"ghcr.io/x/vllm-openai:v0.30.0@sha256:" + strings.Repeat("a", 64),
+		"lmsysorg/sglang:v0.5@sha256:" + strings.Repeat("a", 64),
+	} {
+		if _, ok := VLLMVersion(img); ok {
+			t.Errorf("%s read as a vLLM release", img)
+		}
+	}
+}
+
+func TestNativeArgvMapsPaths(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	hub := filepath.Join(dir, "hf", "hub")
+	snap := filepath.Join(dir, "snap")
+	if err := os.MkdirAll(snap, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	blob := filepath.Join(dir, "blob")
+	_ = os.WriteFile(blob, []byte("w"), 0o644)
+	_ = os.Symlink(blob, filepath.Join(snap, "model.safetensors"))
+	h := sha256.Sum256([]byte("{}"))
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,"shm":"16g",
+		"entrypoint":"vllm","args":["serve","/models/m","--served-model-name","m","--host","0.0.0.0","--port=8000","--chat-template","/cfg/t.jinja","--speculative-config","{\"model\": \"/models/m\"}","--x","/models/mm"],
+		"env":{"HF_HOME":"/root/.cache/huggingface","HF_HUB_CACHE":"/elsewhere"},
+		"config":{"at":"/cfg/t.jinja","sha256":"`+hex.EncodeToString(h[:])+`","text":"{}"},
+		"weights":[{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"},{"repo":"o/d","revision":"r2","at":"/root/.cache/huggingface","layout":"hub"}]}`), hub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.NativeVersion(); err != nil || v != "0.30.0" {
+		t.Fatalf("%q %v", v, err)
+	}
+	argv, env, err := s.NativeArgv("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snap }, "/files")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/v/bin/vllm", "serve", snap, "--served-model-name", "m", "--host", "127.0.0.1", "--port", "18000",
+		"--chat-template", filepath.Join("/files", s.Name, "cfg", "t.jinja"), "--speculative-config", `{"model": "` + snap + `"}`, "--x", "/models/mm"}
+	if !slices.Equal(argv, want) {
+		t.Errorf("argv\n%q\nwant\n%q", argv, want)
+	}
+	if !slices.Contains(env, "HF_HUB_CACHE="+hub) || !slices.Contains(env, "HF_HOME="+filepath.Dir(hub)) || slices.Contains(env, "HF_HUB_CACHE=/elsewhere") {
+		t.Errorf("env %q", env)
+	}
+	// A recipe whose weights aren't here isn't started.
+	if _, _, err := s.NativeArgv("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return filepath.Join(dir, "none") }, "/files"); err == nil {
+		t.Error("ran without its weights")
+	}
+}
+
+func TestNativeVersionRefuses(t *testing.T) {
+	s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":["python3","-m"],"args":["vllm"]}`), "/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NativeVersion(); err == nil {
+		t.Error("a python -m entrypoint ran natively")
+	}
+	s, err = Plan("m", recipe(t, `{"backend":"nvidia","image":"lmsysorg/sglang:v1@sha256:`+strings.Repeat("b", 64)+`","port":8000,"entrypoint":"vllm","args":["serve"]}`), "/hub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NativeVersion(); err == nil {
+		t.Error("an sglang image ran natively")
+	}
+}
+
+func TestReplacePath(t *testing.T) {
+	for in, want := range map[string]string{
+		"/models/m":           "/h",
+		"/models/m/x":         "/h/x",
+		"/models/mm":          "/models/mm",
+		"a=/models/m":         "a=/h",
+		"x/models/m":          "x/models/m",
+		`{"p": "/models/m"}`:  `{"p": "/h"}`,
+		"/models/m,/models/m": "/h,/h",
+	} {
+		if got := replacePath(in, "/models/m", "/h"); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

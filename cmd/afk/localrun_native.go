@@ -1,0 +1,353 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
+	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
+)
+
+// Tests replace these.
+var (
+	runGOOS     = runtime.GOOS
+	nativeStart = localengine.StartDetached
+)
+
+// runNative runs a vLLM recipe without its container: in the venv for
+// the vLLM release its image carries, installed first when it isn't here.
+func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id string, spec localrun.Spec, tokenAsk []string, wErr error, store localstore.Store, stdout, stderr io.Writer, fail func(error) int) int {
+	if runGOOS != "linux" {
+		return fail(errors.New("vLLM runs natively on Linux only (on other systems, run the recipe in its container)"))
+	}
+	v, err := spec.NativeVersion()
+	if err != nil {
+		return fail(fmt.Errorf("AFK won't run %s natively: %v", id, err))
+	}
+	dir := localrun.VenvDir(config.DataDir(e.Home, e.Getenv), v)
+	bin := localrun.VenvBin(dir)
+	install := !localrun.VenvReady(dir)
+	var steps [][]string
+	if install {
+		uv, err := runLookPath("uv")
+		if err != nil {
+			return fail(errors.New("installing vLLM needs uv, which isn't on PATH (https://docs.astral.sh/uv/getting-started/installation/)"))
+		}
+		steps = localrun.VenvSteps(uv, dir, v)
+	}
+	dry := f.dry || f.json && !f.yes
+	if !dry {
+		release, err := localrun.Claim(e.State, spec.Name)
+		if err != nil {
+			return fail(fmt.Errorf("%s: %v", id, err))
+		}
+		defer release()
+	}
+	for _, rec := range localrun.Records(e.State) {
+		if rec.Name == spec.Name {
+			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref()); !localrun.Stale(st) {
+				return fail(fmt.Errorf("%s is already there (%s) at %s; afk local stop %s stops it", id, st, rec.URL(), id))
+			}
+		}
+	}
+	port, err := localrun.FreePort(firstPos(f.port, spec.Port))
+	if err != nil {
+		return fail(err)
+	}
+	if f.port > 0 && port != f.port {
+		return fail(fmt.Errorf("port %d is taken on 127.0.0.1; pick another with --port", f.port))
+	}
+	filesDir := filepath.Join(localrun.Dir(e.State), "files")
+	argv, env, err := spec.NativeArgv(bin, port, store.Dir, store.SnapshotDir, filesDir)
+	if err != nil && wErr == nil {
+		return fail(err)
+	}
+	// vLLM's own helpers (the compilers it calls) come from its venv.
+	env = append(env, "VIRTUAL_ENV="+dir, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The token reaches vLLM only when asked for, as with a container:
+	// AFK's own environment would otherwise hand it down.
+	if f.hfToken && len(tokenAsk) > 0 {
+		if t := hfToken(); t != "" {
+			for _, k := range tokenAsk {
+				env = append(env, k+"="+t)
+			}
+		}
+	} else {
+		env = append(env, "HF_TOKEN=", "HUGGING_FACE_HUB_TOKEN=")
+	}
+	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
+	if dry {
+		if f.json {
+			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": steps, "spec": spec, "port": port, "gpu_users": users}
+			if argv != nil {
+				out["command"] = argv
+				out["env"] = shownEnv(env)
+			}
+			if wErr != nil {
+				out["weights"] = wErr.Error()
+			}
+			printHJSON(stdout, stderr, out)
+			return 0
+		}
+		printNativePlan(stdout, id, spec, v, dir, steps, port, argv, env, users, tokenAsk, f.hfToken)
+		if wErr != nil {
+			fmt.Fprintf(stdout, "Not ready to run yet: %v\n", wErr)
+		}
+		return 0
+	}
+	printNativePlan(stderr, id, spec, v, dir, steps, port, argv, env, users, tokenAsk, f.hfToken)
+	if !f.yes {
+		if !o.isTTY {
+			return fail(usageError{errors.New("starting it needs a yes: run it in a terminal, or add -y")})
+		}
+		q := "Start it?"
+		if install {
+			q = "Install vLLM " + v + " and start it?"
+		}
+		if !o.confirm(q) {
+			fmt.Fprintln(stderr, "Nothing started.")
+			return 1
+		}
+	}
+	_ = localrun.Forget(e.State, spec.Name)
+	sctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	if install {
+		if err := installVenv(sctx, dir, bin, steps, stderr); err != nil {
+			return fail(err)
+		}
+	}
+	if err := spec.WriteFiles(filesDir); err != nil {
+		return fail(err)
+	}
+	if err := os.MkdirAll(localrun.Dir(e.State), 0o700); err != nil {
+		return fail(err)
+	}
+	logFile := localrun.LogFile(e.State, spec.Name)
+	_ = os.Remove(logFile)
+	pid, ident, err := nativeStart(argv, env, logFile)
+	if err != nil {
+		return fail(fmt.Errorf("starting vllm: %v", err))
+	}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
+	if ident == "" {
+		// Without its start time AFK couldn't tell it from a later
+		// process with its pid, so it couldn't stop it safely later.
+		_ = localrun.Remove(ctx, runRunner, rec.Runtime, localrun.NativeRef(pid, "?"))
+		return fail(fmt.Errorf("started vllm (pid %d) but couldn't read its start time; stop it yourself", pid))
+	}
+	if err := localrun.Save(e.State, rec); err != nil {
+		_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
+		return fail(err)
+	}
+	if f.noWait {
+		return runDone(stdout, stderr, f.json, rec, false)
+	}
+	fmt.Fprintf(stderr, "Started vLLM %s (pid %d, log %s); waiting for its server at %s (up to %s)...\n", v, pid, logFile, rec.URL(), f.wait)
+	wctx, cancel := context.WithTimeout(sctx, f.wait)
+	defer cancel()
+	last := time.Duration(0)
+	err = localrun.Ready(wctx, runHTTP, rec.URL(), func() (bool, string) {
+		st := localrun.Status(wctx, runRunner, rec.Runtime, rec.Ref())
+		if st == "gone" {
+			st = "exited"
+		}
+		return st == "running", st
+	}, func(d time.Duration) {
+		if d-last >= time.Minute {
+			last = d
+			fmt.Fprintf(stderr, "  still starting (%s)\n", d.Round(time.Second))
+		}
+	})
+	if err != nil {
+		interrupted := sctx.Err() != nil
+		if interrupted {
+			stop()
+			err = errors.New("stopped waiting")
+		}
+		if logs := localrun.NativeLogs(e.State, spec.Name, 40); logs != "" && !f.json {
+			fmt.Fprintf(stderr, "Its last lines:\n%s\n", logs)
+		}
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer ccancel()
+		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(cctx, runRunner, rec.Runtime, rec.Ref()) != "gone" {
+			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again", id, err, rerr, id))
+		}
+		_ = localrun.Forget(e.State, spec.Name)
+		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
+		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
+	}
+	return runDone(stdout, stderr, f.json, rec, true)
+}
+
+// installVenv makes the venv: each step in turn, output to w. A step
+// that fails (or Ctrl+C) leaves no half-made venv behind.
+func installVenv(ctx context.Context, dir, bin string, steps [][]string, w io.Writer) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	_ = os.RemoveAll(dir)
+	for _, s := range steps {
+		fmt.Fprintf(w, "$ %s\n", shellJoin(s))
+		if err := runRunner.Stream(ctx, w, s[0], s[1:]...); err != nil {
+			_ = os.RemoveAll(dir)
+			if ctx.Err() != nil {
+				return errors.New("stopped installing vLLM; nothing was kept")
+			}
+			return fmt.Errorf("%s failed: %v; nothing was kept", filepath.Base(s[0])+" "+s[1], err)
+		}
+	}
+	// Kernels that aren't downloaded compile at the first start instead
+	// (minutes on newer GPUs); a release without the command skips it.
+	fmt.Fprintf(w, "$ %s download-kernels\n", bin)
+	if err := runRunner.Stream(ctx, w, bin, "download-kernels"); err != nil {
+		if ctx.Err() != nil {
+			_ = os.RemoveAll(dir)
+			return errors.New("stopped installing vLLM; nothing was kept")
+		}
+		fmt.Fprintf(w, "(vllm download-kernels didn't run: %v; kernels compile at the first start instead)\n", err)
+	}
+	return localrun.MarkVenvReady(dir)
+}
+
+func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, steps [][]string, port int, argv, env []string, users []localrun.GPUUser, tokenAsk []string, hfTokenOK bool) {
+	fmt.Fprintf(w, "Recipe %s, natively (no container)\n", id)
+	fmt.Fprintf(w, "  vLLM     %s (the release in %s), in %s\n", v, s.Image[:strings.Index(s.Image, "@")], dir)
+	if len(steps) > 0 {
+		fmt.Fprintln(w, "  install  not here yet; AFK runs (several GB: vLLM, PyTorch, CUDA libraries):")
+		for _, st := range steps {
+			fmt.Fprintf(w, "             %s\n", shellJoin(st))
+		}
+		fmt.Fprintf(w, "             %s download-kernels\n", localrun.VenvBin(dir))
+	}
+	fmt.Fprintf(w, "  server   http://127.0.0.1:%d (loopback only)\n", port)
+	if s.Served != "" {
+		fmt.Fprintf(w, "  model    %s\n", s.Served)
+	}
+	for _, wt := range s.Weights {
+		fmt.Fprintf(w, "  weights  %s@%s\n", wt.Repo, wt.Revision)
+	}
+	if len(s.Flags) > 0 || s.Shm != "" {
+		fmt.Fprintln(w, "  note     the recipe's container settings (shm, ulimits and the like) don't apply outside it")
+	}
+	if len(tokenAsk) > 0 {
+		if hfTokenOK {
+			fmt.Fprintf(w, "  token    your Hugging Face token goes to vLLM as %s\n", strings.Join(tokenAsk, ", "))
+		} else {
+			fmt.Fprintln(w, "  token    the recipe asks for your Hugging Face token; add --hf-token to pass it")
+		}
+	}
+	if len(users) > 0 {
+		var parts []string
+		for _, u := range users {
+			parts = append(parts, fmt.Sprintf("%s %d MiB", u.Name, u.MiB))
+		}
+		fmt.Fprintf(w, "  GPU now  %s\n", strings.Join(parts, ", "))
+	}
+	if argv != nil {
+		if e := shownEnv(env); len(e) > 0 {
+			fmt.Fprintf(w, "  env      %s\n", strings.Join(e, " "))
+		}
+		fmt.Fprintf(w, "  command  %s\n", shellJoin(argv))
+	}
+}
+
+// shownEnv is the environment as shown: values of token variables are
+// never printed.
+func shownEnv(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if k == "PATH" {
+			continue
+		}
+		if slices.Contains([]string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}, k) {
+			if v == "" {
+				continue
+			}
+			v = "(your token)"
+		}
+		out = append(out, k+"="+v)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// localVLLMCmd lists the vLLM environments AFK installed, or removes one.
+func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
+	_, e := pullOps()
+	data := config.DataDir(e.Home, e.Getenv)
+	asJSON := slices.Contains(argv, "--json")
+	var rest []string
+	for _, a := range argv {
+		switch a {
+		case "--json":
+		case "-h", "--help":
+			fmt.Fprint(stdout, localRunUsage)
+			return 0
+		default:
+			rest = append(rest, a)
+		}
+	}
+	fail := func(err error, code int) int {
+		fmt.Fprintf(stderr, "afk local vllm: %v\n", err)
+		return code
+	}
+	vs := localrun.Venvs(data)
+	switch {
+	case len(rest) == 0:
+		var names []string
+		for v := range vs {
+			names = append(names, v)
+		}
+		sort.Strings(names)
+		if asJSON {
+			var rows []map[string]any
+			for _, v := range names {
+				rows = append(rows, map[string]any{"version": v, "dir": localrun.VenvDir(data, v), "ready": vs[v]})
+			}
+			printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-vllm/1", "venvs": rows})
+			return 0
+		}
+		if len(names) == 0 {
+			fmt.Fprintln(stdout, "No vLLM environments yet; afk local run <recipe> --native installs the one a recipe needs.")
+			return 0
+		}
+		for _, v := range names {
+			state := "ready"
+			if !vs[v] {
+				state = "unfinished"
+			}
+			fmt.Fprintf(stdout, "vLLM %-10s %-10s %s\n", v, state, localrun.VenvDir(data, v))
+		}
+		return 0
+	case len(rest) == 2 && rest[0] == "rm":
+		v := rest[1]
+		if _, ok := vs[v]; !ok {
+			return fail(fmt.Errorf("AFK has no vLLM %s environment", v), 1)
+		}
+		for _, rec := range localrun.Records(e.State) {
+			if rec.Runtime.Name == localrun.Native && strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) && localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref()) == "running" {
+				return fail(fmt.Errorf("%s runs on vLLM %s; afk local stop %s first", rec.Recipe, v, rec.Recipe), 1)
+			}
+		}
+		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
+			return fail(err, 1)
+		}
+		fmt.Fprintf(stdout, "Removed the vLLM %s environment.\n", v)
+		return 0
+	}
+	return fail(usageError{errors.New("use afk local vllm, or afk local vllm rm <version>")}, 2)
+}

@@ -193,6 +193,22 @@ AFK runs a recipe only when every part of its launch is one it knows to be safe 
 
 Anything else is refused with the reason: `--privileged`, a folder AFK doesn't know, another capability, several machines, an image built from source, preparation steps, or a host run (a recipe that runs on the machine itself). The container is named `afk-<recipe>-<hash>`. A container of the recipe that is still running stops a second `run`; a stopped one is removed after you say yes (the question names it), and `--dry-run` changes nothing. With podman on an SELinux system, the mounted weights may need `container_file_t` labels, which AFK doesn't change. Routing finds the server where AFK published it, also on a port it doesn't look at by default, and `afk local stop` removes the container (or, when it already went away, AFK's record and files of it). The Local tab's Engines view lists the containers AFK started after the engines (`s` stops one), and so does the web UI's **Setup → Engines** (Stop needs the manage level; starting one runs in a terminal, since it pulls an image). `local.installs = off` turns `run` off.
 
+## Running a vLLM recipe natively
+
+A recipe made for vLLM's own image (`vllm/vllm-openai:vX.Y.Z`, pinned by digest, whose command is `vllm serve`) can also run without a container, on Linux:
+
+```text
+afk local run <recipe> --native [--port N] [--dry-run] [--no-wait] [--wait 30m] [--hf-token] [--json] [-y]
+afk local vllm [--json]
+afk local vllm rm <version>
+```
+
+AFK keeps one Python environment per vLLM release under its data folder (`$XDG_DATA_HOME/afk/vllm/<version>`, else `~/.local/share/afk/vllm/<version>`), so a recipe runs the release its image carries, the one it was tested with. The first `--native` run of a release installs it the way vLLM's install guide says, with [uv](https://docs.astral.sh/uv/getting-started/installation/) (which must be on `PATH`): `uv venv --python 3.12 --seed --managed-python <dir>`, then `uv pip install vllm==<version> --torch-backend=auto` (uv picks the PyTorch build for this machine's driver), then `vllm download-kernels` (a release without that command skips it, and the kernels compile at the first start instead). That is several GB; AFK shows the commands first and asks once. An install that fails or is stopped with Ctrl+C leaves no half-made environment, and the next run starts it again.
+
+AFK then starts the recipe's own `vllm serve` arguments in that environment, in the background, with its output in `<state>/local-runs/<name>.log`. The paths the recipe gives inside its container become the places a container run would mount: a plain-folder model is read from its snapshot in AFK's Hugging Face cache, a recipe that reads a cache gets `HF_HUB_CACHE` set to AFK's cache, and a recipe's file (a chat template, say) is written under AFK's state as for a container. `--host` becomes `127.0.0.1` and `--port` the port AFK picked, so the server answers on loopback only. The container's own settings (`--shm-size`, ulimits and the like) don't apply outside it, and the plan says so. The same checks as a container run apply first: the recipe passes AFK's checks for container recipes, its weights are pulled, and a run of it that is still going stops a second one. Your Hugging Face token reaches vLLM only with `--hf-token`; otherwise AFK clears `HF_TOKEN` for it.
+
+`afk local stop <recipe>` stops a native run (SIGTERM to its process group, then SIGKILL after 30 seconds, so vLLM's worker processes go too), `afk local ps`, the Local tab and the web UI's **Setup → Engines** list it beside the containers, and routing finds its server as it finds a container's. AFK knows its process by its pid and start time, so a later program given the same pid is never stopped. `afk local vllm` lists the environments AFK installed and `afk local vllm rm <version>` deletes one (not while a recipe runs on it). `local.installs = off` turns `run --native` off too.
+
 ## How they are scored
 
 A model the [benchmark catalog](../reference/benchmark-catalog.md) knows by its open-weights name takes the catalog's scores: `qwen3.6:27b` (Ollama), `Qwen/Qwen3.6-27B` (vLLM) and `qwen3.6-27b-instruct-q4_k_m.gguf` (llama.cpp) are all the catalog's Qwen3.6 27B. Any other model gets a flat estimate of 45, below every plan model, so it is picked only when you ask for it or `prefer = "cheap"` leans that way. The rules in [routing](routing.md) apply as they do to a free gateway model: low-risk work leans toward them, and reviews never go to one unless you allow free reviewers.

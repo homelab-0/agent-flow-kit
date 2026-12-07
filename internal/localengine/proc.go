@@ -33,3 +33,18 @@ func startDetached(argv, env []string, log string) (int, error) {
 	go func() { _ = cmd.Wait() }()
 	return cmd.Process.Pid, nil
 }
+
+// StartDetached starts argv in the background as startDetached does (its
+// own session, output appended to log) and returns its pid and the
+// identity that tells it from a later process with the same pid.
+func StartDetached(argv, env []string, log string) (pid int, ident string, err error) {
+	pid, err = startDetached(argv, env, log)
+	if err != nil {
+		return 0, "", err
+	}
+	return pid, processIdent(pid), nil
+}
+
+// ProcessIdent is what tells pid's process from a later one given the
+// same pid ("" when it can't be read).
+func ProcessIdent(pid int) string { return processIdent(pid) }

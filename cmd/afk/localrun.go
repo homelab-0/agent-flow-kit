@@ -32,8 +32,16 @@ const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a containe
                             its server on 127.0.0.1 only, the GPU passed in.
                             Pull the weights first (afk local pull <recipe>).
                             AFK waits until the server answers (up to --wait)
-  afk local stop <recipe>   stop and remove the container AFK started
+  afk local run <recipe> --native [...]
+                            run a vLLM recipe without a container (Linux):
+                            AFK installs the vLLM release the recipe's image
+                            carries into a Python environment of its own (uv)
+                            and starts the recipe's vllm serve there
+  afk local stop <recipe>   stop and remove the container AFK started (or
+                            stop the native run)
   afk local ps [--json]     the containers AFK started and whether they run
+  afk local vllm [rm <version>]
+                            the vLLM environments AFK installed; rm deletes one
 
 AFK runs a recipe only when every part of its launch is one it knows: an
 image pinned by digest, an NVIDIA GPU, a port, and container flags from a
@@ -53,6 +61,7 @@ type runFlags struct {
 	wait                       time.Duration
 	dry, noWait, json, yes, hp bool
 	hfToken                    bool
+	native                     bool
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
 }
@@ -89,6 +98,8 @@ func parseRunFlags(argv []string) (runFlags, error) {
 				on = b
 			}
 			f.hfToken, f.runOnly = on, name
+		case "--native":
+			f.native, f.runOnly = true, name
 		case "--json":
 			f.json = true
 		case "-y", "--yes":
@@ -205,6 +216,12 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if !f.hfToken {
 		spec.TokenEnv = nil
 	}
+	if f.native {
+		if f.runtime != "" {
+			return fail(usageError{errors.New("--native runs without a container, so --runtime doesn't apply")})
+		}
+		return runNative(ctx, o, e, f, id, spec, tokenAsk, wErr, store, stdout, stderr, fail)
+	}
 	rt, err := localrun.FindRuntime(ctx, runRunner, f.runtime, runLookPath)
 	if err != nil {
 		return fail(err)
@@ -225,7 +242,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	stale := false
 	for _, rec := range localrun.Records(e.State) {
 		if rec.Name == spec.Name {
-			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Name); !localrun.Stale(st) {
+			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref()); !localrun.Stale(st) {
 				return fail(fmt.Errorf("%s is already there (%s) at %s; afk local stop %s stops it", id, st, rec.URL(), id))
 			}
 		}
@@ -514,7 +531,7 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 		return 0
 	}
 	if len(recs) == 0 {
-		fmt.Fprintln(stdout, "No containers AFK started. afk local run <recipe> starts one.")
+		fmt.Fprintln(stdout, "No recipes AFK started. afk local run <recipe> starts one.")
 		return 0
 	}
 	for _, r := range recs {
@@ -588,6 +605,12 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 			Server:        r.URL() + " on 127.0.0.1 only",
 			API:           "OpenAI chat completions",
 			Next:          "s stops and removes it (afk local stop " + r.Recipe + ")"}
+		if r.Runtime.Name == localrun.Native {
+			row.Native = true
+			row.InstalledText = "natively, " + st
+			row.Program = r.Runtime.Path + " (the vLLM release in " + r.Image + ")"
+			row.Next = "s stops it (afk local stop " + r.Recipe + ")"
+		}
 		if r.Served != "" {
 			row.Models = r.Served
 		}

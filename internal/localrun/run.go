@@ -315,6 +315,12 @@ func Records(state string) []Record {
 // exited, created... "gone" when it has no such container, and
 // "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
+	if rt.Name == Native {
+		if nativeAlive(name) {
+			return "running"
+		}
+		return "gone"
+	}
 	// A daemon that hangs doesn't hold up a wait, ps or a page.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -342,6 +348,9 @@ func Logs(ctx context.Context, r Runner, rt Runtime, name string, n int) string 
 
 // Remove stops and removes the container.
 func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
+	if rt.Name == Native {
+		return stopNative(ctx, name)
+	}
 	_, err := r.Out(ctx, rt.Path, "rm", "--force", name)
 	return err
 }
@@ -350,6 +359,9 @@ func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
 // container that another AFK (another state folder, say) started under
 // the same name since it was seen stopped is left alone.
 func RemoveStopped(ctx context.Context, r Runner, rt Runtime, ref string) error {
+	if rt.Name == Native {
+		return nil // a native run that stopped leaves nothing behind
+	}
 	_, err := r.Out(ctx, rt.Path, "rm", ref)
 	return err
 }
@@ -613,4 +625,32 @@ func Find(state, name string) (Record, bool) {
 		}
 	}
 	return Record{}, false
+}
+
+// stopNative stops a native run: SIGTERM to its process group, then
+// SIGKILL if it is still there after 30 seconds (or when ctx ends).
+func stopNative(ctx context.Context, ref string) error {
+	if !nativeAlive(ref) {
+		return nil
+	}
+	if err := nativeSignal(ref, false); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for nativeAlive(ref) && time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(250 * time.Millisecond)
+	}
+	if nativeAlive(ref) {
+		if err := nativeSignal(ref, true); err != nil {
+			return err
+		}
+		for i := 0; i < 20 && nativeAlive(ref); i++ {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if nativeAlive(ref) {
+			return errors.New("it is still running after SIGKILL")
+		}
+	}
+	nativeReap(ref)
+	return nil
 }
