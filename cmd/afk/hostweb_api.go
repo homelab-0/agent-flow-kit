@@ -23,6 +23,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
@@ -338,6 +339,13 @@ func webRoutes(api *host.API, h *hostDeps) {
 		rev := qv.Get("rev")
 		if rev != "" && !localsearch.LooksLikeRepo(q) {
 			return nil, host.Errorf(http.StatusBadRequest, "rev goes with a repo (owner/name)")
+		}
+		// Input errors are the caller's (400); 502 is for Hugging Face.
+		if rev != "" && !localstore.ValidRevision(rev) {
+			return nil, host.Errorf(http.StatusBadRequest, "rev %q isn't a branch, tag or commit name", gguf.Clean(rev, 80))
+		}
+		if !localsearch.LooksLikeRepo(q) && len(q) > 200 {
+			return nil, host.Errorf(http.StatusBadRequest, "search for one to 200 characters")
 		}
 		rep, err := runLocalSearch(ctx, q, rev, ctxN, 20)
 		if err != nil {

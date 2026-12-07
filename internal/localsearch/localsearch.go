@@ -94,13 +94,23 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	}
 	// Every quantization shares the model's shape: read the header of
 	// the smallest that names its quantization (the first part, for a
-	// split file), and of the next when that one isn't a model.
-	var lastErr error
-	tries := 0
+	// split file), and of the next when that one isn't a model; files
+	// that name none come after, as a fallback.
+	order := make([]localstore.Quant, 0, len(qs))
 	for _, q := range qs {
-		if localstore.QuantName(q.Files[0]) == "" && len(qs) > 1 {
-			continue
+		if localstore.QuantName(q.Files[0]) != "" {
+			order = append(order, q)
 		}
+	}
+	for _, q := range qs {
+		if localstore.QuantName(q.Files[0]) == "" {
+			order = append(order, q)
+		}
+	}
+	var lastErr error
+	notModel := map[string]bool{}
+	tries := 0
+	for _, q := range order {
 		if tries++; tries > 3 {
 			break
 		}
@@ -111,6 +121,7 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		}
 		if t := h.String("general.type"); h.Arch() == "" || t != "" && t != "model" {
 			lastErr = fmt.Errorf("%s isn't a model (its header names no architecture, or its type is %q)", q.Files[0], gguf.Clean(t, 32))
+			notModel[q.Files[0]] = true
 			continue
 		}
 		r.HeaderFrom, r.Shape = q.Files[0], gguf.ShapeOf(h)
@@ -130,16 +141,28 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		seen[strings.ToUpper(q.Name)]++
 	}
 	dup := false
+	// llama.cpp's repo:QUANT pulls the default branch, so a report on
+	// another revision gives no pull argument.
+	pullable := rev == "main"
 	for _, q := range qs {
+		if notModel[q.Files[0]] {
+			continue // its header says it's no model (a draft or adapter)
+		}
 		out := Quant{Quant: q, Fit: localmodels.FitGGUF(r.Shape, q.Bytes, m, target)}
 		switch {
-		case localstore.QuantName(q.Files[0]) == "":
+		case !pullable, localstore.QuantName(q.Files[0]) == "":
 		case seen[strings.ToUpper(q.Name)] > 1:
 			dup = true
 		default:
 			out.Pull = repo + ":" + q.Name
 		}
 		r.Quants = append(r.Quants, out)
+	}
+	if len(notModel) > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%d file(s) whose header says they aren't a model (a draft or adapter) are left out", len(notModel)))
+	}
+	if !pullable {
+		r.Notes = append(r.Notes, "afk local pull takes the default branch, so this report on "+rev+" gives no pull names")
 	}
 	if dup {
 		r.Notes = append(r.Notes, "some quantizations share a name (several models or folders in one repo), so repo:QUANT can't say which; their sizes are each file's, their shape the one read")

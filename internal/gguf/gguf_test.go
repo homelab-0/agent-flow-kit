@@ -234,3 +234,42 @@ func TestShapeFullAttentionInterval(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+func TestReadStopsAtABadTensorName(t *testing.T) {
+	// One tensor whose name length is past the cap: the read fails at
+	// once, without reading billions of dimensions from nothing.
+	b := write(qwen3(), nil)
+	b[8] = 1 // tensor count
+	b = append(b, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0)
+	if _, err := Read(bytes.NewReader(b), true); err == nil {
+		t.Fatal("read a tensor with a bad name")
+	}
+}
+
+func TestShapeSumsAndHeads(t *testing.T) {
+	// One bad tensor leaves the parameter count unknown, whatever follows.
+	ts := []Tensor{{Name: "bad", Dims: []uint64{1 << 40, 1 << 40}}, {Name: "ok", Dims: []uint64{64}}}
+	h, err := Read(bytes.NewReader(write(qwen3(), ts)), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := ShapeOf(h); s.Params != 0 {
+		t.Errorf("params %d", s.Params)
+	}
+	// A KV head count past what AFK believes makes the cache unknown,
+	// not smaller.
+	kvs := []kv{
+		{"general.architecture", "llama"},
+		{"llama.block_count", uint64(2)},
+		{"llama.attention.head_count_kv", []uint32{8, 8192}},
+		{"llama.attention.key_length", uint32(128)},
+		{"llama.attention.value_length", uint32(128)},
+	}
+	h, err = Read(bytes.NewReader(write(kvs, nil)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := ShapeOf(h); s.KVKnown {
+		t.Errorf("partial cache taken as known: %+v", s)
+	}
+}

@@ -99,7 +99,8 @@ type Quant struct {
 }
 
 var (
-	splitRE = regexp.MustCompile(`-(\d{5})-of-(\d{5})\.gguf$`)
+	splitRE = regexp.MustCompile(`(?i)-(\d{5})-of-(\d{5})\.gguf$`)
+	ggufRE  = regexp.MustCompile(`(?i)\.gguf$`)
 	quantRE = regexp.MustCompile(`(?i)(?:^|[-_.])((?:UD-)?(?:I?Q[1-8](?:_[A-Z0-9]+)*|BF16|F16|F32|MXFP4(?:_MOE)?|TQ[12]_0))$`)
 )
 
@@ -107,7 +108,7 @@ var (
 // says, the way llama.cpp's repo:QUANT picks a file; "" when it says
 // none.
 func QuantName(p string) string {
-	base := strings.TrimSuffix(splitRE.ReplaceAllString(path.Base(p), ".gguf"), ".gguf")
+	base := ggufRE.ReplaceAllString(splitRE.ReplaceAllString(path.Base(p), ".gguf"), "")
 	if m := quantRE.FindStringSubmatch(base); m != nil {
 		return strings.ToUpper(m[1])
 	}
@@ -167,7 +168,7 @@ func Quants(files []HFFile) []Quant {
 			continue
 		}
 		if q.Name == "" {
-			q.Name = strings.TrimSuffix(path.Base(ps[0].f.Path), ".gguf")
+			q.Name = ggufRE.ReplaceAllString(path.Base(ps[0].f.Path), "")
 		}
 		out = append(out, q)
 	}

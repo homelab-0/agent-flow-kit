@@ -1,6 +1,9 @@
 package gguf
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // Shape is what a model's header says about its size in memory.
 type Shape struct {
@@ -80,30 +83,34 @@ func ShapeOf(h *Header) Shape {
 	s.Tools = strings.Contains(tmpl, "tools") || strings.Contains(tmpl, "tool_call")
 	s.KVPerToken, s.KVLayers, s.KVKnown = kvPerToken(h, s.Layers)
 	s.MLA = hasKey(h, "attention.key_length_mla")
-	known := true
+	// Sums are checked: a total that won't fit in an int64 is unknown.
+	known, paramsKnown := true, true
+	add := func(sum *int64, v uint64) bool {
+		if v > math.MaxInt64 || *sum > math.MaxInt64-int64(v) {
+			return false
+		}
+		*sum += int64(v)
+		return true
+	}
 	for _, t := range h.Tensors {
 		e, sane := t.Elements()
-		if !sane {
-			known = false
-			s.Params = -1 << 62 // and so 0 below
-			continue
+		if !sane || !add(&s.Params, e) {
+			paramsKnown = false
 		}
-		s.Params += int64(e)
 		b, ok := t.Bytes()
-		if !ok {
+		if !ok || !add(&s.TensorBytes, b) {
 			known = false
 			continue
 		}
-		s.TensorBytes += int64(b)
-		if IsExpert(t.Name) {
-			s.ExpertBytes += int64(b)
+		if IsExpert(t.Name) && !add(&s.ExpertBytes, b) {
+			known = false
 		}
 	}
 	if !known {
 		s.TensorBytes, s.ExpertBytes = 0, 0
 	}
-	if s.SplitCount > 1 || s.Params < 0 {
-		s.Params = 0 // the part read holds only some of the tensors
+	if s.SplitCount > 1 || !paramsKnown {
+		s.Params = 0 // the part read holds only some of the tensors, or a count was off
 	}
 	return s
 }
@@ -137,7 +144,10 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 	var total int64
 	n := 0
 	for i, k := range kv {
-		if k == 0 || k > 1<<12 || every > 1 && (i+1)%int(every) != 0 {
+		if k > 1<<12 {
+			return 0, 0, false // not a head count AFK believes
+		}
+		if k == 0 || every > 1 && (i+1)%int(every) != 0 {
 			continue
 		}
 		kl, vl := kLen, vLen

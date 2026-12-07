@@ -72,6 +72,11 @@ func (p *Panel) searchDone(msg searchMsg) {
 	if msg.err != nil {
 		p.notice = "search: " + msg.err.Error()
 		p.search = p.search.prev // back to what showed before
+		if p.search != nil && p.search.loading {
+			// It was itself still loading, and its answer is now
+			// stale: back to the recipes.
+			p.search = nil
+		}
 		if p.search != nil {
 			p.search.prev = nil
 		}
@@ -219,13 +224,15 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 			if q.Pull != "" {
 				d = append(d, "afk local pull "+q.Pull+" downloads it into llama.cpp and loads it once to measure the fit")
 			} else {
-				d = append(d, "its file name names no quantization, so afk local pull can't pick it")
+				d = append(d, "afk local pull can't pick this file by repo:QUANT (its name has no quantization, another file shares it, or this report is on another revision)")
 			}
 			d = append(d, f.Notes...)
 			for k, text := range d {
-				for j, l := range wrap(text, max(w-8, 20)) {
+				// wrapAll keeps a long pull name whole.
+				ls := wrapAll(text, max(w-8, 20))
+				for j, l := range ls {
 					ln := line{sg(t.Dim, "    "+l)}
-					if k == len(d)-1 && j == len(wrap(text, max(w-8, 20)))-1 {
+					if k == len(d)-1 && j == len(ls)-1 {
 						ln = append(ln, scrollAnchor())
 					}
 					out = append(out, ln)

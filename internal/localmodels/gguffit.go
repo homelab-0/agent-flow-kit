@@ -2,6 +2,7 @@ package localmodels
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/gguf"
@@ -104,8 +105,13 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Text = "the model's header doesn't say enough to size its KV cache"
 		return f
 	}
-	f.KV = s.KVPerToken * int64(f.Ctx)
 	overhead := int64(EngineOverhead) * int64(max(gpus, 1))
+	if f.Ctx > 0 && s.KVPerToken > (math.MaxInt64-weights-overhead)/int64(f.Ctx) {
+		f.Level = Unknown
+		f.Text = "the model's KV cache at this context is too big for AFK to count"
+		return f
+	}
+	f.KV = s.KVPerToken * int64(f.Ctx)
 	f.Need = weights + f.KV + overhead
 	if gpus > 0 {
 		if room := f.GPUFree - weights - overhead; room > 0 {

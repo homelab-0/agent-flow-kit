@@ -88,7 +88,12 @@ export function useLoad<T>(path: string | null, deps: unknown[] = []): { data: T
   const [n, setN] = useState(0);
   const loaded = useRef<string | null>(null);
   useEffect(() => {
-    if (!path) return;
+    if (!path) {
+      // Nothing to load (a cleared search): a request still out is
+      // dropped, so it no longer counts as loading.
+      setLoading(false);
+      return;
+    }
     let live = true;
     if (loaded.current !== path) {
       // Another path (another month, another run): what the last one

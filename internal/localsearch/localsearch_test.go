@@ -87,4 +87,41 @@ func TestRepoPicksAModelHeader(t *testing.T) {
 	if _, ok := pulls["imatrix.gguf"]; ok {
 		t.Error("an importance matrix listed as a model")
 	}
+	// The adapter whose header said so isn't listed as a model.
+	if _, ok := pulls["m-draft-Q2_K.gguf"]; ok {
+		t.Error("an adapter listed as a model")
+	}
+	// On another revision, no pull names (pull takes the default branch).
+	r, err = Repo(context.Background(), srv.Client(), "o/m-GGUF", "dev", "", hw.Machine{}, 65536, time.Now())
+	if err == nil {
+		for _, q := range r.Repo.Quants {
+			if q.Pull != "" {
+				t.Errorf("pull %q on another revision", q.Pull)
+			}
+		}
+	}
+}
+
+func TestRepoReadsUnnamedFiles(t *testing.T) {
+	commit := strings.Repeat("b", 40)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/models/o/x/revision/main":
+			w.Write([]byte(`{"sha":"` + commit + `"}`))
+		case r.URL.Path == "/api/models/o/x/tree/"+commit:
+			w.Write([]byte(`[{"type":"file","path":"model-a.gguf","size":10},{"type":"file","path":"model-b.gguf","size":20}]`))
+		case strings.HasPrefix(r.URL.Path, "/o/x/resolve/"+commit+"/"):
+			w.Write(header("llama", ""))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := localstore.HFBase
+	localstore.HFBase = srv.URL
+	defer func() { localstore.HFBase = old }()
+	r, err := Repo(context.Background(), srv.Client(), "o/x", "", "", hw.Machine{}, 65536, time.Now())
+	if err != nil || r.Repo.HeaderFrom != "model-a.gguf" {
+		t.Fatalf("%v %+v", err, r.Repo)
+	}
 }

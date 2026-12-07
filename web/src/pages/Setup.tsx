@@ -872,7 +872,9 @@ function ModelSearch() {
   const r = q ? s.data?.view : undefined;
   const run = (x: string, back = "") => {
     setFrom(back);
-    setQ(x.trim());
+    // The same words again (after an error, say) ask again.
+    if (x.trim() === q) s.reload();
+    else setQ(x.trim());
   };
   if (!canManage) {
     return (
@@ -898,13 +900,13 @@ function ModelSearch() {
       </form>
       {!q && <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>GGUF models for llama.cpp. For a repo, AFK reads its file list and one model's header (never the weights) and estimates how each quantization fits this machine.</div>}
       {s.error && <div className="err" style={{ marginTop: 8 }}>{s.error}</div>}
-      {r?.repos && (
+      {r && !r.repo && (
         <div style={{ overflowX: "auto", marginTop: 8 }}>
           <table className="tbl">
             <thead><tr><th>Repo</th><th>Downloads</th><th>Likes</th><th>Updated</th><th></th></tr></thead>
             <tbody>
-              {r.repos.length === 0 && <tr><td colSpan={5} className="faint">Nothing found.</td></tr>}
-              {r.repos.map((x) => (
+              {(r.repos ?? []).length === 0 && <tr><td colSpan={5} className="faint">Nothing found.</td></tr>}
+              {(r.repos ?? []).map((x) => (
                 <tr key={x.id}>
                   <td className="mono wrap">{x.id}{x.gated ? <span className="warn"> · gated</span> : null}</td>
                   <td className="mono">{countText(x.downloads)}</td>

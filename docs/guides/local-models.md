@@ -112,8 +112,8 @@ To download a recipe's weights, or a model into Ollama or llama.cpp, see [models
 The registry has recipes for some models on some cards. For anything else, `afk local search` looks on Hugging Face:
 
 ```
-afk local search qwen3 coder          GGUF repos for the words, most downloaded first
-afk local search Qwen/Qwen3-8B-GGUF   each quantization in the repo and how it fits here
+afk local search qwen3 coder          # GGUF repos for the words, most downloaded first
+afk local search Qwen/Qwen3-8B-GGUF   # each quantization in the repo and how it fits here
 ```
 
 For a repo, AFK reads its file list and the header of one model file: only the first megabytes, never the weights (a split file counts once, with all its parts; vision projectors, importance matrices and vocabulary files are left out, and a file whose header says it isn't a model is passed over for the next). The header gives the model's layers, KV heads and head size, so the KV cache at 64K of context is worked out rather than guessed: 2 × layers × KV heads × head size × context × 2 bytes, as llama.cpp keeps it (f16). A file converted for DeepSeek's latent attention says one KV head of the latent's size, counted as llama.cpp keeps it without flash attention (with it, less). Layers without KV heads, the recurrent layers of a hybrid model, add nothing. Each quantization's size is its file's size on Hugging Face. The need is weights plus KV cache plus about 600 MB for llama.cpp, against what the GPUs have free less 512 MiB each, and system memory less 4 GiB:

@@ -119,8 +119,11 @@ func Read(r io.Reader, tensors bool) (*Header, error) {
 		for i := uint64(0); i < nt && br.err == nil; i++ {
 			name := br.str(4096)
 			nd := br.u32()
-			if br.err == nil && nd > maxDims {
-				br.err = fmt.Errorf("tensor %s has %d dimensions", name, nd)
+			if br.err != nil {
+				break // a failed read leaves nd meaningless
+			}
+			if nd > maxDims {
+				br.err = fmt.Errorf("tensor %q has %d dimensions", Clean(name, 80), nd)
 				break
 			}
 			t := Tensor{Name: name}
