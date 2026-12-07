@@ -340,10 +340,13 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 	})
 	if err != nil {
-		// Past the first Ctrl+C a second one stops AFK at once, and the
+		// After a Ctrl+C a second one stops AFK at once; otherwise a
+		// Ctrl+C during cleanup is held so the container still goes. The
 		// container's last lines get ten seconds.
 		interrupted := sctx.Err() != nil
-		stop()
+		if interrupted {
+			stop()
+		}
 		lctx, lcancel := context.WithTimeout(ctx, 10*time.Second)
 		logs := ""
 		if !f.json {

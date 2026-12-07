@@ -332,3 +332,42 @@ func TestStatusesCapsWorkers(t *testing.T) {
 		}
 	}
 }
+
+func TestRemotePodmanConnection(t *testing.T) {
+	t.Setenv("CONTAINER_HOST", "")
+	t.Setenv("CONTAINER_CONNECTION", "")
+	fake := func(remote, list string) Runner {
+		return Runner{Out: func(ctx context.Context, bin string, args ...string) ([]byte, error) {
+			switch args[0] {
+			case "info":
+				return []byte(remote + "\n"), nil
+			case "system":
+				if list == "" {
+					return nil, errors.New("no connections")
+				}
+				return []byte(list), nil
+			}
+			return nil, errors.New("unexpected")
+		}}
+	}
+	ctx := context.Background()
+	if got := remoteEndpoint(ctx, fake("false", ""), "podman", "podman"); got != "" {
+		t.Fatalf("local podman: %q", got)
+	}
+	machine := "podman-machine-default\tssh://core@127.0.0.1:52000/run/user/1000/podman/podman.sock\ttrue\n"
+	if got := remoteEndpoint(ctx, fake("true", machine), "podman", "podman"); got != "" {
+		t.Fatalf("podman machine counted as remote: %q", got)
+	}
+	far := "podman-machine-default\tssh://core@127.0.0.1:52000/run/podman.sock\tfalse\ngpu-box\tssh://me@gpu-box/run/podman.sock\ttrue\n"
+	if got := remoteEndpoint(ctx, fake("true", far), "podman", "podman"); got != "ssh://me@gpu-box/run/podman.sock" {
+		t.Fatalf("remote default: %q", got)
+	}
+	t.Setenv("CONTAINER_CONNECTION", "podman-machine-default")
+	if got := remoteEndpoint(ctx, fake("true", far), "podman", "podman"); got != "" {
+		t.Fatalf("CONTAINER_CONNECTION to the machine: %q", got)
+	}
+	t.Setenv("CONTAINER_CONNECTION", "")
+	if got := remoteEndpoint(ctx, fake("true", ""), "podman", "podman"); got == "" {
+		t.Fatal("remote podman with no readable connection was accepted")
+	}
+}

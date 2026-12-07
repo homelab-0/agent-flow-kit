@@ -483,8 +483,44 @@ func remoteEndpoint(ctx context.Context, r Runner, n, p string) string {
 			return h
 		}
 	case "podman":
-		if h := os.Getenv("CONTAINER_HOST"); h != "" && !LocalEndpoint(h) {
-			return h
+		if h := os.Getenv("CONTAINER_HOST"); h != "" {
+			if !LocalEndpoint(h) {
+				return h
+			}
+			return ""
+		}
+		out, err := r.Out(ctx, p, "info", "--format", "{{.Host.ServiceIsRemote}}")
+		if err != nil || strings.TrimSpace(string(out)) != "true" {
+			return ""
+		}
+		// A podman machine also reads as remote; it is local when its
+		// connection points at this machine.
+		if uri := podmanConnection(ctx, r, p); uri != "" {
+			if LocalEndpoint(uri) {
+				return ""
+			}
+			return uri
+		}
+		return "a remote podman service"
+	}
+	return ""
+}
+
+// podmanConnection is the URI of the connection podman uses now: the one
+// CONTAINER_CONNECTION names, else the default. Empty when unknown.
+func podmanConnection(ctx context.Context, r Runner, p string) string {
+	out, err := r.Out(ctx, p, "system", "connection", "list", "--format", "{{.Name}}\t{{.URI}}\t{{.Default}}")
+	if err != nil {
+		return ""
+	}
+	want := os.Getenv("CONTAINER_CONNECTION")
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if len(f) < 3 {
+			continue
+		}
+		if (want != "" && f[0] == want) || (want == "" && f[2] == "true") {
+			return f[1]
 		}
 	}
 	return ""
