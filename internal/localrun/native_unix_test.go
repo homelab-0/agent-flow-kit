@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 )
@@ -33,6 +34,32 @@ func TestNativeStatusAndStop(t *testing.T) {
 	gone, err := StopRecord(context.Background(), Runner{}, Record{Runtime: rt, ID: ref})
 	if err != nil || gone {
 		t.Fatalf("stop: %v %v", gone, err)
+	}
+	if st := Status(context.Background(), Runner{}, rt, ref); st != "gone" {
+		t.Errorf("after stop: %q", st)
+	}
+}
+
+func TestNativeWorkersOutliveLeader(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("read from /proc")
+	}
+	cmd := exec.Command("sh", "-c", "sleep 60 & exit 0")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ref := NativeRef(cmd.Process.Pid, localengine.ProcessIdent(cmd.Process.Pid))
+	_ = cmd.Wait()
+	rt := Runtime{Name: Native}
+	if st := Status(context.Background(), Runner{}, rt, ref); st != "exited" {
+		t.Fatalf("leader gone, worker left: %q", st)
+	}
+	if _, err := StopRecord(context.Background(), Runner{}, Record{Runtime: rt, ID: ref}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20 && len(nativeLeft(ref)) > 0; i++ {
+		time.Sleep(50 * time.Millisecond)
 	}
 	if st := Status(context.Background(), Runner{}, rt, ref); st != "gone" {
 		t.Errorf("after stop: %q", st)

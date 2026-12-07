@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
@@ -36,29 +37,49 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	if err != nil {
 		return fail(fmt.Errorf("AFK won't run %s natively: %v", id, err))
 	}
-	dir := localrun.VenvDir(config.DataDir(e.Home, e.Getenv), v)
+	data := config.DataDir(e.Home, e.Getenv)
+	dir := localrun.VenvDir(data, v)
 	bin := localrun.VenvBin(dir)
-	install := !localrun.VenvReady(dir)
-	var steps [][]string
-	if install {
-		uv, err := runLookPath("uv")
-		if err != nil {
-			return fail(errors.New("installing vLLM needs uv, which isn't on PATH (https://docs.astral.sh/uv/getting-started/installation/)"))
-		}
-		steps = localrun.VenvSteps(uv, dir, v)
-	}
 	dry := f.dry || f.json && !f.yes
+	releaseV := func() {}
 	if !dry {
 		release, err := localrun.Claim(e.State, spec.Name)
 		if err != nil {
 			return fail(fmt.Errorf("%s: %v", id, err))
 		}
 		defer release()
+		// The venv stays as it is from this look until the run is
+		// recorded: no other install, and no rm, gets at it meanwhile.
+		rv, err := localrun.ClaimVenv(data, v)
+		if err != nil {
+			return fail(err)
+		}
+		releaseV = sync.OnceFunc(rv)
+		defer releaseV()
+	}
+	install := !localrun.VenvReady(dir)
+	var steps [][]string
+	noUV := ""
+	if install {
+		uv, err := runLookPath("uv")
+		if err != nil {
+			noUV = "installing vLLM needs uv, which isn't on PATH (https://docs.astral.sh/uv/getting-started/installation/)"
+			if !dry {
+				return fail(errors.New(noUV))
+			}
+			uv = "uv"
+		}
+		steps = localrun.VenvSteps(uv, dir, v)
 	}
 	for _, rec := range localrun.Records(e.State) {
 		if rec.Name == spec.Name {
-			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref()); !localrun.Stale(st) {
+			st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref())
+			if !localrun.Stale(st) {
 				return fail(fmt.Errorf("%s is already there (%s) at %s; afk local stop %s stops it", id, st, rec.URL(), id))
+			}
+			// A native run that died may have left workers holding the GPU.
+			if !dry && rec.Runtime.Name == localrun.Native && st != "gone" {
+				_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
 			}
 		}
 	}
@@ -70,44 +91,54 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		return fail(fmt.Errorf("port %d is taken on 127.0.0.1; pick another with --port", f.port))
 	}
 	filesDir := filepath.Join(localrun.Dir(e.State), "files")
-	argv, env, err := spec.NativeArgv(bin, port, store.Dir, store.SnapshotDir, filesDir)
-	if err != nil && wErr == nil {
-		return fail(err)
+	plan, err := spec.NativePlanFor(bin, port, store.Dir, store.SnapshotDir, filesDir)
+	if err != nil && (wErr == nil || !strings.Contains(err.Error(), "aren't pulled")) {
+		return fail(fmt.Errorf("AFK won't run %s natively: %v", id, err))
 	}
-	// vLLM's own helpers (the compilers it calls) come from its venv.
-	env = append(env, "VIRTUAL_ENV="+dir, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
-	// The token reaches vLLM only when asked for, as with a container:
-	// AFK's own environment would otherwise hand it down.
-	if f.hfToken && len(tokenAsk) > 0 {
-		if t := hfToken(); t != "" {
+	env := plan.Env
+	if plan.Argv != nil {
+		// vLLM's own helpers (the compilers it calls) come from its venv.
+		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// The token reaches vLLM only when asked for, as with a
+		// container: not from AFK's environment, nor from the token file
+		// huggingface_hub would otherwise read.
+		if f.hfToken && len(tokenAsk) > 0 && hfToken() != "" {
 			for _, k := range tokenAsk {
-				env = append(env, k+"="+t)
+				env = append(env, k+"="+hfToken())
 			}
+		} else {
+			env = append(env, "HF_TOKEN=", "HUGGING_FACE_HUB_TOKEN=", "HF_HUB_DISABLE_IMPLICIT_TOKEN=1", "HF_TOKEN_PATH="+filepath.Join(plan.Root, "no-token"))
 		}
-	} else {
-		env = append(env, "HF_TOKEN=", "HUGGING_FACE_HUB_TOKEN=")
+		plan.Env = env
 	}
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
 	if dry {
 		if f.json {
 			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": steps, "spec": spec, "port": port, "gpu_users": users}
-			if argv != nil {
-				out["command"] = argv
-				out["env"] = shownEnv(env)
+			if plan.Argv != nil {
+				out["command"] = plan.Argv
+				out["env"] = shownEnv(plan.Env)
+				out["notes"] = plan.Notes
 			}
 			if wErr != nil {
 				out["weights"] = wErr.Error()
 			}
+			if noUV != "" {
+				out["uv"] = noUV
+			}
 			printHJSON(stdout, stderr, out)
 			return 0
 		}
-		printNativePlan(stdout, id, spec, v, dir, steps, port, argv, env, users, tokenAsk, f.hfToken)
+		printNativePlan(stdout, id, spec, v, dir, steps, port, plan, users, tokenAsk, f.hfToken)
+		if noUV != "" {
+			fmt.Fprintf(stdout, "Not ready to run yet: %s\n", noUV)
+		}
 		if wErr != nil {
 			fmt.Fprintf(stdout, "Not ready to run yet: %v\n", wErr)
 		}
 		return 0
 	}
-	printNativePlan(stderr, id, spec, v, dir, steps, port, argv, env, users, tokenAsk, f.hfToken)
+	printNativePlan(stderr, id, spec, v, dir, steps, port, plan, users, tokenAsk, f.hfToken)
 	if !f.yes {
 		if !o.isTTY {
 			return fail(usageError{errors.New("starting it needs a yes: run it in a terminal, or add -y")})
@@ -129,7 +160,8 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			return fail(err)
 		}
 	}
-	if err := spec.WriteFiles(filesDir); err != nil {
+	if err := spec.MakeView(plan); err != nil {
+		_ = os.RemoveAll(plan.Root)
 		return fail(err)
 	}
 	if err := os.MkdirAll(localrun.Dir(e.State), 0o700); err != nil {
@@ -137,21 +169,31 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	}
 	logFile := localrun.LogFile(e.State, spec.Name)
 	_ = os.Remove(logFile)
-	pid, ident, err := nativeStart(argv, env, logFile)
+	pid, ident, err := nativeStart(plan.Argv, plan.Env, logFile)
 	if err != nil {
+		_ = os.RemoveAll(plan.Root)
 		return fail(fmt.Errorf("starting vllm: %v", err))
 	}
 	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
 	if ident == "" {
 		// Without its start time AFK couldn't tell it from a later
-		// process with its pid, so it couldn't stop it safely later.
-		_ = localrun.Remove(ctx, runRunner, rec.Runtime, localrun.NativeRef(pid, "?"))
-		return fail(fmt.Errorf("started vllm (pid %d) but couldn't read its start time; stop it yourself", pid))
+		// process with its pid; it was started a moment ago in a group of
+		// its own, so the group goes now.
+		localrun.KillNewGroup(pid)
+		if logs := localrun.NativeLogs(e.State, spec.Name, 40); logs != "" && !f.json {
+			fmt.Fprintf(stderr, "Its last lines:\n%s\n", logs)
+		}
+		_ = os.RemoveAll(plan.Root)
+		return fail(fmt.Errorf("vllm (pid %d) exited at once, or AFK couldn't read when it started; it was stopped", pid))
 	}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
+		_ = os.RemoveAll(plan.Root)
 		return fail(err)
 	}
+	// Recorded: afk local vllm rm sees it from here on, and other runs
+	// of this release may start.
+	releaseV()
 	if f.noWait {
 		return runDone(stdout, stderr, f.json, rec, false)
 	}
@@ -186,7 +228,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again", id, err, rerr, id))
 		}
 		_ = localrun.Forget(e.State, spec.Name)
-		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
+		_ = os.RemoveAll(plan.Root)
 		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
@@ -222,11 +264,11 @@ func installVenv(ctx context.Context, dir, bin string, steps [][]string, w io.Wr
 	return localrun.MarkVenvReady(dir)
 }
 
-func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, steps [][]string, port int, argv, env []string, users []localrun.GPUUser, tokenAsk []string, hfTokenOK bool) {
+func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, steps [][]string, port int, p localrun.NativePlan, users []localrun.GPUUser, tokenAsk []string, hfTokenOK bool) {
 	fmt.Fprintf(w, "Recipe %s, natively (no container)\n", id)
 	fmt.Fprintf(w, "  vLLM     %s (the release in %s), in %s\n", v, s.Image[:strings.Index(s.Image, "@")], dir)
 	if len(steps) > 0 {
-		fmt.Fprintln(w, "  install  not here yet; AFK runs (several GB: vLLM, PyTorch, CUDA libraries):")
+		fmt.Fprintln(w, "  install  not here yet; AFK runs (several GB: vLLM, PyTorch, CUDA libraries; vLLM's version is pinned, its dependencies resolve now):")
 		for _, st := range steps {
 			fmt.Fprintf(w, "             %s\n", shellJoin(st))
 		}
@@ -239,8 +281,8 @@ func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, ste
 	for _, wt := range s.Weights {
 		fmt.Fprintf(w, "  weights  %s@%s\n", wt.Repo, wt.Revision)
 	}
-	if len(s.Flags) > 0 || s.Shm != "" {
-		fmt.Fprintln(w, "  note     the recipe's container settings (shm, ulimits and the like) don't apply outside it")
+	for _, n := range p.Notes {
+		fmt.Fprintf(w, "  note     %s\n", n)
 	}
 	if len(tokenAsk) > 0 {
 		if hfTokenOK {
@@ -256,11 +298,11 @@ func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, ste
 		}
 		fmt.Fprintf(w, "  GPU now  %s\n", strings.Join(parts, ", "))
 	}
-	if argv != nil {
-		if e := shownEnv(env); len(e) > 0 {
+	if p.Argv != nil {
+		if e := shownEnv(p.Env); len(e) > 0 {
 			fmt.Fprintf(w, "  env      %s\n", strings.Join(e, " "))
 		}
-		fmt.Fprintf(w, "  command  %s\n", shellJoin(argv))
+		fmt.Fprintf(w, "  command  %s\n", shellJoin(p.Argv))
 	}
 }
 
@@ -338,6 +380,11 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		if _, ok := vs[v]; !ok {
 			return fail(fmt.Errorf("AFK has no vLLM %s environment", v), 1)
 		}
+		release, err := localrun.ClaimVenv(data, v)
+		if err != nil {
+			return fail(err, 1)
+		}
+		defer release()
 		for _, rec := range localrun.Records(e.State) {
 			if rec.Runtime.Name == localrun.Native && strings.HasPrefix(rec.Runtime.Path, localrun.VenvDir(data, v)+string(filepath.Separator)) && localrun.Status(context.Background(), runRunner, rec.Runtime, rec.Ref()) == "running" {
 				return fail(fmt.Errorf("%s runs on vLLM %s; afk local stop %s first", rec.Recipe, v, rec.Recipe), 1)

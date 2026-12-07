@@ -316,8 +316,11 @@ func Records(state string) []Record {
 // "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
 	if rt.Name == Native {
-		if nativeAlive(name) {
+		switch {
+		case nativeAlive(name):
 			return "running"
+		case len(nativeLeft(name)) > 0:
+			return "exited" // its workers are still there
 		}
 		return "gone"
 	}
@@ -631,6 +634,7 @@ func Find(state, name string) (Record, bool) {
 // SIGKILL if it is still there after 30 seconds (or when ctx ends).
 func stopNative(ctx context.Context, ref string) error {
 	if !nativeAlive(ref) {
+		nativeReap(ref)
 		return nil
 	}
 	if err := nativeSignal(ref, false); err != nil {

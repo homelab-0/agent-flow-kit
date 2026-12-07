@@ -388,20 +388,22 @@ func TestVLLMVersion(t *testing.T) {
 	}
 }
 
-func TestNativeArgvMapsPaths(t *testing.T) {
+func TestNativePlanMapsPaths(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	hub := filepath.Join(dir, "hf", "hub")
-	snap := filepath.Join(dir, "snap")
+	repoDir := filepath.Join(dir, "repo")
+	snap := filepath.Join(repoDir, "snapshots", "rev")
 	if err := os.MkdirAll(snap, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	blob := filepath.Join(dir, "blob")
+	blob := filepath.Join(repoDir, "blob")
 	_ = os.WriteFile(blob, []byte("w"), 0o644)
 	_ = os.Symlink(blob, filepath.Join(snap, "model.safetensors"))
+	_ = os.MkdirAll(filepath.Join(hub, "models--o--d"), 0o755)
 	h := sha256.Sum256([]byte("{}"))
 	s, err := Plan("m", recipe(t, `{"backend":"nvidia","cards":1,"image":"`+digest+`","port":8000,"shm":"16g",
-		"entrypoint":"vllm","args":["serve","/models/m","--served-model-name","m","--host","0.0.0.0","--port=8000","--chat-template","/cfg/t.jinja","--speculative-config","{\"model\": \"/models/m\"}","--x","/models/mm"],
-		"env":{"HF_HOME":"/root/.cache/huggingface","HF_HUB_CACHE":"/elsewhere"},
+		"entrypoint":"vllm","args":["serve","/models/m","--served-model-name","m","--host","0.0.0.0","--port=8000","--chat-template","/cfg/t.jinja","--speculative-config","{\"model\": \"/models/m\"}","--trust-remote-code"],
+		"env":{"VLLM_USE_V1":"1","HF_HUB_ENABLE_HF_TRANSFER":"0"},
 		"config":{"at":"/cfg/t.jinja","sha256":"`+hex.EncodeToString(h[:])+`","text":"{}"},
 		"weights":[{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"},{"repo":"o/d","revision":"r2","at":"/root/.cache/huggingface","layout":"hub"}]}`), hub)
 	if err != nil {
@@ -410,21 +412,76 @@ func TestNativeArgvMapsPaths(t *testing.T) {
 	if v, err := s.NativeVersion(); err != nil || v != "0.30.0" {
 		t.Fatalf("%q %v", v, err)
 	}
-	argv, env, err := s.NativeArgv("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snap }, "/files")
+	files := filepath.Join(dir, "files")
+	p, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return snap }, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/v/bin/vllm", "serve", snap, "--served-model-name", "m", "--host", "127.0.0.1", "--port", "18000",
-		"--chat-template", filepath.Join("/files", s.Name, "cfg", "t.jinja"), "--speculative-config", `{"model": "` + snap + `"}`, "--x", "/models/mm"}
-	if !slices.Equal(argv, want) {
-		t.Errorf("argv\n%q\nwant\n%q", argv, want)
+	root := filepath.Join(files, s.Name)
+	view := func(at string) string { return filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(at, "/"))) }
+	want := []string{"/v/bin/vllm", "serve", view("/models/m"), "--served-model-name", "m",
+		"--chat-template", view("/cfg/t.jinja"), "--speculative-config", `{"model": "` + view("/models/m") + `"}`, "--trust-remote-code",
+		"--host", "127.0.0.1", "--port", "18000"}
+	if !slices.Equal(p.Argv, want) {
+		t.Errorf("argv\n%q\nwant\n%q", p.Argv, want)
 	}
-	if !slices.Contains(env, "HF_HUB_CACHE="+hub) || !slices.Contains(env, "HF_HOME="+filepath.Dir(hub)) || slices.Contains(env, "HF_HUB_CACHE=/elsewhere") {
-		t.Errorf("env %q", env)
+	for _, e := range []string{"HF_HUB_CACHE=" + view("/root/.cache/huggingface/hub"), "HF_HUB_OFFLINE=1", "VLLM_HOST_IP=127.0.0.1", "NCCL_SOCKET_IFNAME=lo", "VLLM_USE_V1=1"} {
+		if !slices.Contains(p.Env, e) {
+			t.Errorf("env %q lacks %s", p.Env, e)
+		}
+	}
+	if len(p.Notes) != 2 {
+		t.Errorf("notes %q", p.Notes)
+	}
+	if err := s.MakeView(p); err != nil {
+		t.Fatal(err)
+	}
+	// The view holds what the container would see: the named files, the
+	// one repo folder of the cache, the recipe's file.
+	if b, err := os.ReadFile(filepath.Join(view("/models/m"), "model.safetensors")); err != nil || string(b) != "w" {
+		t.Errorf("weights in the view: %q %v", b, err)
+	}
+	if es, _ := os.ReadDir(view("/root/.cache/huggingface/hub")); len(es) != 1 || es[0].Name() != "models--o--d" {
+		t.Errorf("hub view %v", es)
+	}
+	if b, _ := os.ReadFile(view("/cfg/t.jinja")); string(b) != "{}" {
+		t.Errorf("file %q", b)
 	}
 	// A recipe whose weights aren't here isn't started.
-	if _, _, err := s.NativeArgv("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return filepath.Join(dir, "none") }, "/files"); err == nil {
+	if _, err := s.NativePlanFor("/v/bin/vllm", 18000, hub, func(repo, rev string) string { return filepath.Join(dir, "none") }, files); err == nil {
 		t.Error("ran without its weights")
+	}
+}
+
+func TestNativePlanRefuses(t *testing.T) {
+	for args, why := range map[string]string{
+		`"serve","/models/m","--allowed-local-media-path","/"`:            "--allowed-local-media-path",
+		`"serve","/models/m","--distributed-executor-backend","ray"`:      "Ray",
+		`"serve","/models/m","--distributed-executor-backend=ray"`:        "Ray",
+		`"serve","/models/m","--config","/models/m/c.yaml"`:               "--config",
+		`"serve","/models/m","--hos","0.0.0.0"`:                           "short for --host",
+		`"serve","/models/m","--chat-template","/vllm-workspace/t.jinja"`: "/vllm-workspace/t.jinja",
+		`"serve","/models/m","--uds","/tmp/s"`:                            "--uds",
+	} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":[`+args+`],
+			"weights":{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"}}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := t.TempDir()
+		_ = os.WriteFile(filepath.Join(snap, "f"), nil, 0o644)
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return snap }, t.TempDir()); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	for _, env := range []string{`"LD_PRELOAD":"/x.so"`, `"PYTHONPATH":"/x"`, `"VLLM_ALLOW_RUNTIME_LORA_UPDATING":"1"`, `"HF_HOME":"/root"`} {
+		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":["serve","o/m"],"env":{`+env+`}}`), "/hub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil {
+			t.Errorf("%s ran natively", env)
+		}
 	}
 }
 

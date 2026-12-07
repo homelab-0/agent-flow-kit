@@ -94,91 +94,206 @@ func Venvs(data string) map[string]bool {
 	return out
 }
 
-// NativeArgv is the command and the environment that run s outside its
-// image with bin (a venv's vllm), serving on 127.0.0.1:hostPort. hub is
-// AFK's Hugging Face cache; snapshot finds a pulled weight set's files;
-// filesDir is where the recipe's files are written. The paths the recipe
-// gives inside the container are replaced by the places they come from
-// here, the same places a container run mounts.
-func (s Spec) NativeArgv(bin string, hostPort int, hub string, snapshot func(repo, rev string) string, filesDir string) ([]string, []string, error) {
+// NativePlan is how a recipe runs outside its image: the command, its
+// environment, and the links that make the run's own view of its files.
+type NativePlan struct {
+	Argv []string `json:"command"`
+	Env  []string `json:"env"`
+	// Root is the run's folder (under AFK's state): the recipe's files are
+	// written there, and Links put each weight file or repo folder a
+	// container run would mount at the same path under it, so vLLM sees
+	// what the container would see and nothing more of the cache.
+	Root  string  `json:"root"`
+	Links []Mount `json:"links,omitempty"`
+	// Notes are what runs differently outside the container.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// nativeRefused are vLLM options that open a listener beyond loopback,
+// read files or code the container would have kept apart, or read a
+// config file AFK doesn't check, so a native run of a recipe that uses
+// one is refused.
+var nativeRefused = map[string]string{
+	"--uds":                          "serves on a Unix socket",
+	"--headless":                     "runs without the API server",
+	"--data-parallel-address":        "listens for other data-parallel ranks",
+	"--data-parallel-rpc-port":       "listens for other data-parallel ranks",
+	"--kv-events-config":             "publishes KV events on a port of its own",
+	"--kv-transfer-config":           "transfers KV cache over the network",
+	"--allowed-local-media-path":     "lets requests read files from this machine",
+	"--allowed-media-domains":        "fetches media from the network",
+	"--config":                       "reads a config file AFK doesn't check",
+	"--enable-lora":                  "loads adapters at run time",
+	"--lora-modules":                 "loads adapters from paths",
+	"--download-dir":                 "downloads into a folder of its own",
+	"--distributed-executor-backend": "", // checked by value below
+}
+
+// nativeEnvOK are the environment names a recipe may set for a native
+// run: vLLM's, CUDA's, NCCL's and PyTorch's tuning knobs and Hugging
+// Face's. Anything else (LD_PRELOAD, PYTHONPATH, PATH, HOME, ...) would
+// change what runs on this machine, so it is refused.
+var nativeEnvOK = regexp.MustCompile(`^(VLLM_|CUDA_|NCCL_|TORCH_|PYTORCH_|HF_|OMP_|TOKENIZERS_|TRITON_|SAFETENSORS_|FLASHINFER_|NVIDIA_)[A-Z0-9_]*$`)
+
+var nativeEnvRefused = map[string]bool{
+	"VLLM_ALLOW_RUNTIME_LORA_UPDATING": true, // adapters from any path, by request
+	"VLLM_HOST_IP":                     true, // AFK sets it to loopback
+	"VLLM_PORT":                        true,
+	"HF_TOKEN_PATH":                    true,
+	"HF_HUB_CACHE":                     true, // AFK's view of the cache
+	"HF_HOME":                          true,
+	"HUGGINGFACE_HUB_CACHE":            true,
+	"HF_ENDPOINT":                      true,
+}
+
+var absPathRE = regexp.MustCompile(`(?:^|[\s="':,])(/[^\s"',]*)`)
+
+// NativePlanFor is how s runs outside its image with bin (a venv's vllm),
+// serving on 127.0.0.1:hostPort. hub is AFK's Hugging Face cache;
+// snapshot finds a pulled weight set's files; filesDir is where runs keep
+// their files. Every container path the recipe gives must be one a
+// container run mounts; anything else is refused, since outside the
+// container it would be a path on this machine.
+func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(repo, rev string) string, filesDir string) (NativePlan, error) {
+	var p NativePlan
 	if _, err := s.NativeVersion(); err != nil {
-		return nil, nil, err
+		return p, err
 	}
-	// The same check a container run makes: every weight file is here.
-	if _, err := s.mounts(snapshot); err != nil {
-		return nil, nil, err
+	p.Root = filepath.Join(filesDir, s.Name)
+	// What a container run mounts, file by file for a plain folder (the
+	// same check: every weight file is here and inside its repo).
+	mounts, err := s.mounts(snapshot)
+	if err != nil {
+		return p, err
 	}
-	var maps []Mount
+	under := func(at string) string { return filepath.Join(p.Root, filepath.FromSlash(strings.TrimPrefix(at, "/"))) }
+	var known []string // container paths that exist in the run's view
+	for _, m := range mounts {
+		p.Links = append(p.Links, Mount{Host: m.Host, At: under(m.At), RO: true})
+		known = append(known, m.At)
+	}
 	for _, w := range s.Weights {
 		m, err := mountFor(w, hub)
 		if err != nil {
-			return nil, nil, err
+			return p, err
 		}
-		switch {
-		case m.At == "":
-		case layoutOf(w) == "hub":
-			maps = append(maps, m)
-			if hubAt := path.Dir(m.At); hubAt != "/" {
-				maps = append(maps, Mount{At: hubAt, Host: hub})
-				// The HF_HOME around it, when the cache here sits in one too.
-				if home := path.Dir(hubAt); path.Base(hubAt) == "hub" && home != "/" && filepath.Base(hub) == "hub" {
-					maps = append(maps, Mount{At: home, Host: filepath.Dir(hub)})
-				}
-			}
-		default:
-			maps = append(maps, Mount{At: m.At, Host: snapshot(w.Repo, w.Revision)})
+		if m.At == "" {
+			continue
+		}
+		known = append(known, path.Clean(w.At))
+		if layoutOf(w) == "hub" {
+			hubAt := path.Dir(m.At)
+			known = append(known, hubAt)
+			p.Env = append(p.Env, "HF_HUB_CACHE="+under(hubAt), "HF_HOME="+under(path.Dir(hubAt)))
 		}
 	}
 	for _, f := range s.Files {
-		maps = append(maps, Mount{At: f.At, Host: filepath.Join(filesDir, s.Name, filepath.FromSlash(strings.TrimPrefix(f.At, "/")))})
+		known = append(known, f.At)
 	}
-	// The longest container path first, so /models/a/b goes before /models/a.
-	sort.SliceStable(maps, func(i, j int) bool { return len(maps[i].At) > len(maps[j].At) })
-	rewrite := func(a string) string {
-		for _, m := range maps {
-			a = replacePath(a, m.At, m.Host)
+	inView := func(abs string) bool {
+		for _, k := range known {
+			if abs == k || strings.HasPrefix(abs, strings.TrimSuffix(k, "/")+"/") {
+				return true
+			}
 		}
-		return a
+		return false
 	}
-	argv := []string{bin}
-	host, port := false, false
+	// Every absolute path is one the container would have had, and
+	// becomes the same path in the run's view.
+	rewrite := func(what, v string) (string, error) {
+		for _, m := range absPathRE.FindAllStringSubmatch(v, -1) {
+			if !inView(path.Clean(m[1])) {
+				return "", fmt.Errorf("%s names %s, a path in its container that AFK doesn't provide; outside the container it would be a path on this machine", what, m[1])
+			}
+		}
+		out := v
+		sort.SliceStable(known, func(i, j int) bool { return len(known[i]) > len(known[j]) })
+		for _, k := range known {
+			out = replacePath(out, k, under(k))
+		}
+		return out, nil
+	}
+	p.Argv = []string{bin}
 	args := s.Args
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		name, _, eq := strings.Cut(a, "=")
-		switch name {
-		case "--host":
-			host = true
-			argv = append(argv, "--host", "127.0.0.1")
-			if !eq {
-				i++
+		name, val, eq := strings.Cut(a, "=")
+		if strings.HasPrefix(a, "--") {
+			// argparse takes a prefix of an option for the option.
+			for _, full := range []string{"--host", "--port"} {
+				if name != full && len(name) > 3 && strings.HasPrefix(full, name) {
+					return p, fmt.Errorf("its argument %s is short for %s, which AFK sets itself", name, full)
+				}
 			}
-			continue
-		case "--port":
-			port = true
-			argv = append(argv, "--port", strconv.Itoa(hostPort))
+			if why, bad := nativeRefused[name]; bad {
+				if name == "--distributed-executor-backend" {
+					v := val
+					if !eq && i+1 < len(args) {
+						v = args[i+1]
+					}
+					if v == "ray" {
+						return p, errors.New("it uses Ray, whose services listen beyond this machine")
+					}
+				} else {
+					return p, fmt.Errorf("it uses %s, which %s; AFK runs it only in its container", name, why)
+				}
+			}
+			if name == "--trust-remote-code" {
+				p.Notes = append(p.Notes, "--trust-remote-code runs the model repo's own Python as you, with no container around it")
+			}
+		}
+		if name == "--host" || name == "--port" {
 			if !eq {
 				i++
 			}
 			continue
 		}
-		argv = append(argv, rewrite(a))
+		r, err := rewrite("its argument "+a, a)
+		if err != nil {
+			return p, err
+		}
+		p.Argv = append(p.Argv, r)
 	}
-	if !host {
-		argv = append(argv, "--host", "127.0.0.1")
-	}
-	if !port {
-		argv = append(argv, "--port", strconv.Itoa(hostPort))
-	}
-	env := []string{"HF_HUB_CACHE=" + hub}
+	// Last, so nothing before them wins.
+	p.Argv = append(p.Argv, "--host", "127.0.0.1", "--port", strconv.Itoa(hostPort))
 	for _, kv := range s.SortedEnv() {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == "HF_HUB_CACHE" || k == "HUGGINGFACE_HUB_CACHE" {
-			continue
+		if !nativeEnvOK.MatchString(k) || nativeEnvRefused[k] {
+			return p, fmt.Errorf("it sets %s, which outside its container would change what runs on this machine", k)
 		}
-		env = append(env, k+"="+rewrite(v))
+		r, err := rewrite("its "+k, v)
+		if err != nil {
+			return p, err
+		}
+		p.Env = append(p.Env, k+"="+r)
 	}
-	return argv, env, nil
+	// After the recipe's: the weights are here, and every helper vLLM
+	// starts talks over loopback only.
+	p.Env = append(p.Env, "HF_HUB_OFFLINE=1", "VLLM_HOST_IP=127.0.0.1", "MASTER_ADDR=127.0.0.1", "NCCL_SOCKET_IFNAME=lo", "GLOO_SOCKET_IFNAME=lo")
+	if len(s.Flags) > 0 || s.Shm != "" {
+		p.Notes = append(p.Notes, "the recipe's container settings (shm size, ulimits and the like) don't apply outside it")
+	}
+	return p, nil
+}
+
+// MakeView writes the run's view: its folder made afresh, the recipe's
+// files in it, and a link at each place a container run would mount.
+func (s Spec) MakeView(p NativePlan) error {
+	if err := os.RemoveAll(p.Root); err != nil {
+		return err
+	}
+	if err := s.WriteFiles(filepath.Dir(p.Root)); err != nil {
+		return err
+	}
+	for _, l := range p.Links {
+		if err := os.MkdirAll(filepath.Dir(l.At), 0o700); err != nil {
+			return err
+		}
+		if err := os.Symlink(l.Host, l.At); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // replacePath replaces the container path at with host wherever it
@@ -242,3 +357,21 @@ func tailFile(p string, n int) string {
 
 // NativeLogs are the last n lines a native run of name wrote.
 func NativeLogs(state, name string, n int) string { return tailFile(LogFile(state, name), n) }
+
+// ClaimVenv holds the venv for vLLM v while a run installs it or starts
+// on it, or while afk local vllm rm deletes it: one at a time.
+func ClaimVenv(data, v string) (release func(), err error) {
+	dir := filepath.Join(data, "vllm")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, v+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if !tryLock(f) {
+		_ = f.Close()
+		return nil, fmt.Errorf("another afk local run is installing or starting vLLM %s, or it is being removed; try again when that's done", v)
+	}
+	return func() { unlock(f); _ = f.Close() }, nil
+}

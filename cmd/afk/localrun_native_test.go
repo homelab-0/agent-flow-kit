@@ -66,7 +66,7 @@ func TestLocalRunNative(t *testing.T) {
 	if len(gotArgv) < 3 || gotArgv[0] != localrun.VenvBin(dir) || gotArgv[1] != "serve" || gotArgv[2] != "org/model" || !slices.Contains(gotArgv, "127.0.0.1") {
 		t.Errorf("argv %q", gotArgv)
 	}
-	if !slices.Contains(gotEnv, "HF_TOKEN=") || !slices.Contains(gotEnv, "HF_HUB_OFFLINE=1") || !slices.Contains(gotEnv, "VIRTUAL_ENV="+dir) {
+	if !slices.Contains(gotEnv, "HF_TOKEN=") || !slices.Contains(gotEnv, "HF_HUB_DISABLE_IMPLICIT_TOKEN=1") || !slices.Contains(gotEnv, "VLLM_HOST_IP=127.0.0.1") || !slices.Contains(gotEnv, "HF_HUB_OFFLINE=1") || !slices.Contains(gotEnv, "VIRTUAL_ENV="+dir) {
 		t.Errorf("env %q", gotEnv)
 	}
 	if c.called("run") != nil {

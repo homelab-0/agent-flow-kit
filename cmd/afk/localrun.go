@@ -242,8 +242,13 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	stale := false
 	for _, rec := range localrun.Records(e.State) {
 		if rec.Name == spec.Name {
-			if st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref()); !localrun.Stale(st) {
+			st := localrun.Status(ctx, runRunner, rec.Runtime, rec.Ref())
+			if !localrun.Stale(st) {
 				return fail(fmt.Errorf("%s is already there (%s) at %s; afk local stop %s stops it", id, st, rec.URL(), id))
+			}
+			// A native run that died may have left workers holding the GPU.
+			if !f.dry && !(f.json && !f.yes) && rec.Runtime.Name == localrun.Native && st != "gone" {
+				_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
 			}
 		}
 	}
