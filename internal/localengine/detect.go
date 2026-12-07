@@ -287,7 +287,7 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 			return "script", "llama.app install script"
 		}
 		return "other", "in ~/.local/bin, from no installer AFK knows"
-	case man.Name == "lmstudio" && under(e, slash, lmStudioHomeResolved(e)+"/"):
+	case man.Name == "lmstudio" && under(e, resolvedSlash(path), lmStudioHomeResolved(e)+"/"):
 		// lms keeps where llmster is installed in its home's .internal.
 		if _, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "llmster-install-location.json")); err == nil {
 			return "script", "llmster (LM Studio's install script)"
@@ -600,6 +600,14 @@ func lmStudioHomeResolved(e Env) string {
 		h = r
 	}
 	return strings.TrimSuffix(filepath.ToSlash(h), "/")
+}
+
+// resolvedSlash is path with links followed, as a slash path.
+func resolvedSlash(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		path = r
+	}
+	return filepath.ToSlash(filepath.Clean(path))
 }
 
 func under(e Env, slash, dir string) bool {
