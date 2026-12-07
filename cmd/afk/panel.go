@@ -2881,6 +2881,7 @@ func harnessLogin(h string) string {
 func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 	m := probeMachine(ctx)
 	v := &tui.LocalView{Machine: &m}
+	_, e := engineOps()
 	cat, meta, err := loadCatalog(ctx, false)
 	switch {
 	case errors.Is(err, errNoCatalog):
@@ -2889,9 +2890,9 @@ func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 		v.Models.Err = err.Error()
 	default:
 		r := localmodels.CheckMachine(cat, meta, m, localmodels.Options{})
+		applyBenches(&r, readBenches(e))
 		v.Models.Report = &r
 	}
-	_, e := engineOps()
 	v.Engines = append(engineRows(e, probeEngines(ctx, e, &m)), runRows(ctx, e)...)
 	return v, nil
 }

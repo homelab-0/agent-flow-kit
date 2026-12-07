@@ -837,7 +837,7 @@ function LocalModels() {
         {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
         {r && r.groups.some((g) => g.fits.length > 0) && (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
           </div>
         )}
       </main>
@@ -859,7 +859,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
         <td><span className={statusClass[f.status]}>{statusLabel[f.status]}{f.status === "fits" && f.unchecked?.length ? "?" : ""}</span></td>
         <td className="mono">{f.engine}</td>
         <td className="mono">{ctxLabel(f.ctx)}</td>
-        <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s` : "—"}</td>
+        <td className="mono">{f.tps ? `${Math.round(f.tps)} tok/s${f.measured ? " (here)" : ""}` : "—"}</td>
         <td>{f.agent ? "yes" : <span className="faint">no</span>}</td>
         <td className="muted wrap" style={{ fontSize: 12.5 }}>{f.basis_text}</td>
       </tr>
@@ -870,7 +870,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
               {f.good_for && (<><dt>Good for</dt><dd>{f.good_for}</dd></>)}
               <dt>Runs</dt>
               <dd>{f.engine}, {f.runs === "host" ? "as a program on this machine" : "in a container"} · {ctxLabel(f.ctx)} context, {Math.max(f.seqs, 1)} at once</dd>
-              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
+              {f.tps ? (<><dt>Speed</dt><dd>{Math.round(f.tps)} tok/s decode{f.prompt_tps ? `, ${Math.round(f.prompt_tps)} tok/s prompt` : ""}{f.speed_from ? `, ${f.speed_from}` : ""}</dd></>) : null}
               <dt>Weights</dt>
               <dd className="wrap"><span className="mono">{f.weights}</span>{f.format ? ` · ${f.format}` : ""}{f.size_gb ? ` · ${f.size_gb.toFixed(1)} GB` : ""}</dd>
               <dt>Recipe</dt>
@@ -895,10 +895,11 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
 
 function LocalEngines() {
   const { canManage, canStart: canRun, say } = useShared();
-  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[] } }>("/v1/afk/local/engines");
+  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[]; run_speeds?: Record<string, string> } }>("/v1/afk/local/engines");
   const [busy, setBusy] = useState("");
   const engines = m.data?.view.engines ?? [];
   const runs = m.data?.view.runs ?? [];
+  const speeds = m.data?.view.run_speeds ?? {};
   const stopRun = async (r: LocalRun) => {
     setBusy(r.name);
     try {
@@ -976,6 +977,7 @@ function LocalEngines() {
                 {e.embedding && (<><dt>Embedding</dt><dd className="wrap">{e.embedding}</dd></>)}
                 {e.store && (<><dt>Models in</dt><dd className="mono wrap">{e.store}</dd></>)}
                 {(e.checks ?? []).map((c) => (<Fragment key={"k" + c}><dt>Checked</dt><dd className="wrap">{c}</dd></Fragment>))}
+                {(e.speeds ?? []).map((c) => (<Fragment key={"s" + c}><dt>Speed</dt><dd className="wrap">{c}</dd></Fragment>))}
                 {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
                 {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
                 {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}
@@ -1013,6 +1015,8 @@ function LocalEngines() {
                     <><dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd></>
                   )}
                   <dt>Stop</dt><dd className="mono wrap">afk local stop {r.recipe}</dd>
+                  {speeds[r.recipe] && (<><dt>Speed</dt><dd className="wrap">{speeds[r.recipe]}</dd></>)}
+                  <dt>Bench</dt><dd className="mono wrap">afk local bench {r.recipe}</dd>
                 </dl>
               </div>
             ))}

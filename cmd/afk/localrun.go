@@ -647,6 +647,7 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 	var out []tui.LocalEngineRow
 	recs := localrun.Records(e.State)
 	localrun.Statuses(ctx, runRunner, recs)
+	speeds := recipeSpeeds(e)
 	for _, r := range recs {
 		st := r.Status
 		row := tui.LocalEngineRow{Name: r.Name, Display: path.Base(r.Recipe), Container: r.Recipe, Installed: true, Running: st == "running", CanStop: true,
@@ -671,6 +672,9 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 			row.Notes = append(row.Notes, "the recipe's context: "+ctxLabel(r.Ctx))
 		}
 		row.Notes = append(row.Notes, "started "+r.StartedAt.Local().Format("2006-01-02 15:04"))
+		if sp := speeds[r.Recipe]; sp != "" {
+			row.Speeds = []string{sp}
+		}
 		out = append(out, row)
 	}
 	return out

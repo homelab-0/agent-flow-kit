@@ -437,6 +437,9 @@ export interface ModelFit {
   seqs: number;
   tps?: number;
   speed_from?: string;
+  // AFK's own bench on this machine (afk local bench).
+  prompt_tps?: number;
+  measured?: boolean;
   tools: boolean;
   reasoning: boolean;
   vision: boolean;
@@ -497,6 +500,7 @@ export interface LocalEngine {
   remove_hint?: string;
   notes?: string[];
   checks?: string[];
+  speeds?: string[];
   can_stop: boolean;
   system_service: boolean;
   user_service: boolean;
