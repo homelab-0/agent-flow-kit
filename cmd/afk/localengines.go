@@ -951,6 +951,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		}
 	}
 	if p.Service != nil {
+		marks := localengine.SnapPresets(e)
 		if err := localengine.ApplyService(ctx, e, *p.Service); err != nil {
 			if stopped {
 				// Put the server that was running back.
@@ -964,7 +965,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		// A service that came on started llama.cpp with the preset
 		// file as it is now.
 		if !p.Service.Remove && strings.Contains(p.Service.Content, "--models-preset") {
-			localengine.PresetsRead(e)
+			marks.Read(e)
 		}
 	}
 	if p.restart {

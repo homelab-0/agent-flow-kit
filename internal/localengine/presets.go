@@ -218,8 +218,68 @@ func setPendingLocked(e Env, id string, on bool, was int) error {
 // it at a context other than its old one.
 func PresetApplied(e Env, id string) { _ = setPending(e, id, false, 0) }
 
-// PresetsRead marks every preset as read: llama.cpp (re)started with the
-// file as it is now.
+// PresetMarks is the unread marks and each preset's context as
+// llama.cpp is about to (re)start and read the preset file.
+type PresetMarks struct {
+	ok      bool // the preset file could be read
+	known   bool // the marks file could be read
+	pending map[string]int
+	ctx     map[string]int
+}
+
+// SnapPresets takes PresetMarks before llama.cpp (re)starts.
+func SnapPresets(e Env) PresetMarks {
+	s := PresetMarks{known: PendingKnown(e), pending: readPending(e), ctx: map[string]int{}}
+	ps, err := Presets(e)
+	s.ok = err == nil
+	for _, p := range ps {
+		s.ctx[p.ID] = p.Ctx
+	}
+	return s
+}
+
+// Read marks the presets the (re)started llama.cpp read as read: each
+// mark taken in s whose context is still the one the file had then. A
+// change made while it started stays unread. It holds the marks' lock
+// throughout, so a SetPreset can't slip in between the check and the
+// clear.
+func (s PresetMarks) Read(e Env) {
+	unlock, err := lockPending(e)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	ps, err := Presets(e)
+	if err != nil || !s.ok {
+		return
+	}
+	now := map[string]int{}
+	for _, p := range ps {
+		now[p.ID] = p.Ctx
+	}
+	if !s.known {
+		// The marks couldn't be read: they go only if no preset changed
+		// while it started, since then the server read them all.
+		if len(now) != len(s.ctx) {
+			return
+		}
+		for id, c := range now {
+			if was, ok := s.ctx[id]; !ok || was != c {
+				return
+			}
+		}
+		_ = os.Remove(pendingFile(e))
+		return
+	}
+	for id := range s.pending {
+		if now[id] == s.ctx[id] {
+			_ = setPendingLocked(e, id, false, 0)
+		}
+	}
+}
+
+// PresetsRead marks every preset as read, whatever changed meanwhile.
+// AFK itself uses SnapPresets and Read around a start.
 func PresetsRead(e Env) {
 	if unlock, err := lockPending(e); err == nil {
 		defer unlock()

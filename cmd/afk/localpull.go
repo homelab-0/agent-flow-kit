@@ -783,9 +783,11 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			unread = false // AFK restarted it with the file as it is now
 			m, ok, err = r.Find(lctx, model)
 			if err != nil {
+				restore()
 				return c, err
 			}
 			if !ok || m.Source != "preset" {
+				restore()
 				return c, fmt.Errorf("llama.cpp didn't take AFK's preset for %s after a restart (its build may predate --models-preset); afk local engine update llama.cpp may help", model)
 			}
 			// The restart unloaded it; the check's load below brings it
@@ -889,6 +891,7 @@ func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manife
 	}
 	fmt.Fprintln(stderr, "  restarting llama.cpp so it reads AFK's presets")
 	if in.Service != nil && in.Service.ByAFK {
+		marks := localengine.SnapPresets(e)
 		plan, err := localengine.PlanService(e, man, in, true)
 		if err != nil {
 			return err
@@ -901,7 +904,7 @@ func reloadRouter(ctx context.Context, e localengine.Env, man localengine.Manife
 		if err := waitRouter(ctx, in.URL); err != nil {
 			return err
 		}
-		localengine.PresetsRead(e)
+		marks.Read(e)
 		return nil
 	}
 	if _, err := localengine.Stop(ctx, e, man, in); err != nil {

@@ -129,16 +129,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	// The marks this start clears are the ones there now, and only if
 	// it gets the preset file.
 	readsPresets := len(presetArgs(e, man, bin)) > 0
-	wasPending := readPending(e)
-	// The contexts the server reads as it starts: a mark is cleared
-	// after only if the file still has that context, so a change made
-	// while it starts stays unread.
-	readCtx := map[string]int{}
-	if ps, err := Presets(e); err == nil {
-		for _, p := range ps {
-			readCtx[p.ID] = p.Ctx
-		}
-	}
+	marks := SnapPresets(e)
 	argv := append(append([]string{path}, bin.ServeArgs(man.Port)...), presetArgs(e, man, bin)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
@@ -182,17 +173,7 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
 	if readsPresets {
-		now := map[string]int{}
-		if ps, err := Presets(e); err == nil {
-			for _, p := range ps {
-				now[p.ID] = p.Ctx
-			}
-		}
-		for id := range wasPending {
-			if now[id] == readCtx[id] {
-				_ = setPending(e, id, false, 0)
-			}
-		}
+		marks.Read(e)
 	}
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
@@ -449,9 +430,14 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 	// wasActive is a systemd unit that ran before the plan: its restart
 	// stops it, so a failed plan starts it again from the old file.
 	wasActive := false
+	// wasEnabled is whether it was enabled: a failed plan that enabled
+	// a unit that was off disables it again.
+	wasEnabled := false
 	if !p.Remove && strings.HasSuffix(p.File, ".service") {
 		_, code, rerr := e.Run(ctx, "systemctl", "--user", "is-active", "--quiet", filepath.Base(p.File))
 		wasActive = rerr == nil && code == 0
+		_, code, rerr = e.Run(ctx, "systemctl", "--user", "is-enabled", "--quiet", filepath.Base(p.File))
+		wasEnabled = rerr == nil && code == 0
 	}
 	if !p.Remove {
 		old, readErr := os.ReadFile(p.File)
@@ -492,6 +478,14 @@ func ApplyService(ctx context.Context, e Env, p ServicePlan) (err error) {
 				if wasActive && readErr == nil {
 					if out, code, rerr := e.Run(rctx, "systemctl", "--user", "start", unit); rerr != nil || code != 0 {
 						err = fmt.Errorf("%v; the service as it was couldn't be started again either (exit %d): %s", err, code, strings.TrimSpace(string(out)))
+					}
+				} else if readErr == nil {
+					// It was off before: the plan's restart may have
+					// started it, so it goes off again, as it was.
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "stop", unit)
+					_, _, _ = e.Run(rctx, "systemctl", "--user", "reset-failed", unit)
+					if !wasEnabled {
+						_, _, _ = e.Run(rctx, "systemctl", "--user", "disable", unit)
 					}
 				}
 			}

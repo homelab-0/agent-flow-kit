@@ -625,3 +625,77 @@ func TestApplyServiceRestartsOldUnitOnFailure(t *testing.T) {
 		t.Errorf("ran %v", ran)
 	}
 }
+
+// A unit that was off before a failed plan is off again afterwards, and
+// disabled again if it wasn't enabled.
+func TestApplyServiceStopsUnitThatWasOff(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	in := Info{Installed: true, Bin: "llama", Path: "/home/me/llama"}
+	p, err := PlanService(e, man, in, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Dir(p.File), 0o755)
+	_ = os.WriteFile(p.File, []byte("old unit"), 0o644)
+	var ran []string
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		s := strings.Join(argv, " ")
+		ran = append(ran, s)
+		switch {
+		case strings.Contains(s, " is-active "):
+			return nil, 3, nil
+		case strings.Contains(s, " is-enabled "):
+			return nil, 1, nil
+		case strings.Contains(s, " restart "):
+			return []byte("failed"), 1, nil
+		}
+		return nil, 0, nil
+	}
+	if err := ApplyService(context.Background(), e, p); err == nil {
+		t.Fatal("a failed restart passed")
+	}
+	all := strings.Join(ran, "\n")
+	for _, want := range []string{"systemctl --user stop afk-llama-cpp.service", "systemctl --user reset-failed afk-llama-cpp.service", "systemctl --user disable afk-llama-cpp.service"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("didn't run %q: %v", want, ran)
+		}
+	}
+	if strings.Contains(all, "systemctl --user start ") {
+		t.Errorf("started a unit that was off: %v", ran)
+	}
+}
+
+// A preset changed while llama.cpp starts stays unread; the others are
+// read.
+func TestPresetMarksKeepChangeMadeDuringStart(t *testing.T) {
+	e := fakeEnv(t)
+	_, _ = SetPreset(e, "org/a:Q4", 8192)
+	_, _ = SetPreset(e, "org/b:Q4", 8192)
+	marks := SnapPresets(e)
+	_, _ = SetPreset(e, "org/a:Q4", 16384) // while it starts
+	marks.Read(e)
+	if !PresetPending(e, "org/a:Q4") {
+		t.Error("a change made while it started was marked read")
+	}
+	if PresetPending(e, "org/b:Q4") {
+		t.Error("a preset it read is still pending")
+	}
+	// Marks AFK can't read go only when nothing changed meanwhile.
+	if err := os.WriteFile(pendingFile(e), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marks = SnapPresets(e)
+	_, _ = SetPreset(e, "org/b:Q4", 4096)
+	_ = os.WriteFile(pendingFile(e), []byte("{broken"), 0o600) // another AFK's write
+	marks.Read(e)
+	if PendingKnown(e) {
+		t.Error("unreadable marks were dropped though a preset changed")
+	}
+	_ = os.WriteFile(pendingFile(e), []byte("{broken"), 0o600)
+	marks = SnapPresets(e)
+	marks.Read(e)
+	if !PendingKnown(e) {
+		t.Error("unreadable marks stayed though nothing changed")
+	}
+}
