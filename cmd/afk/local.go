@@ -33,6 +33,7 @@ const localUsage = `afk local: this machine, for running models on it
   afk local pull <model>    download a model into Ollama, llama.cpp or LM Studio (or a
                             recipe's weights into the Hugging Face cache),
                             then load it once to see whether it fits
+                            (not LM Studio: lms get only downloads)
   afk local load <model>    load a model once to check it fits, then unload
   afk local rm <model>      delete a model from an engine, or weights AFK
                             pulled

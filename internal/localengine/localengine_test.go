@@ -806,6 +806,32 @@ func TestDetectLMStudio(t *testing.T) {
 	if !in.Started {
 		t.Fatalf("not marked: %+v", in)
 	}
+	// A probe that failed once isn't a stopped server: the mark stays.
+	if startedByAFK(e, man, Info{Port: port}) {
+		t.Fatal("a server that didn't answer taken for running")
+	}
+	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err != nil {
+		t.Fatal("the mark went with one failed probe")
+	}
+	// The server stopped and started again in the same daemon (LM Studio
+	// wrote its server record anew): not AFK's.
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server.json"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if in = DetectOne(context.Background(), e, man, nil); in.Started {
+		t.Fatal("a later server run in the same daemon taken for AFK's")
+	}
+	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err == nil {
+		t.Error("the mark outlived the server run")
+	}
+	in.Running = false
+	if _, err := Start(context.Background(), e, man, in); err != nil {
+		t.Fatal(err)
+	}
+	if in = DetectOne(context.Background(), e, man, nil); !in.Started {
+		t.Fatal("not marked again")
+	}
 	// LM Studio quit and started again (another daemon): not AFK's.
 	alive = map[int]string{4242: "t2"}
 	if in = DetectOne(context.Background(), e, man, nil); in.Started {
@@ -852,5 +878,35 @@ func TestLMStudioPortAndKey(t *testing.T) {
 	in := DetectOne(context.Background(), e, man, nil)
 	if strconv.Itoa(in.Port) != u.Port() || !in.Running || len(in.Notes) == 0 {
 		t.Fatalf("%+v", in)
+	}
+	// Starting it uses that port, and a server that wants a key counts
+	// as up.
+	var ran []string
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		ran = append(ran, strings.Join(argv[1:], " "))
+		return nil, 0, nil
+	}
+	in.Running = false
+	if _, err := Start(context.Background(), e, man, in); err != nil || !slices.Contains(ran, "server start --port "+u.Port()+" --bind 127.0.0.1") {
+		t.Fatalf("start %v %v", err, ran)
+	}
+}
+
+func TestLMStudioHomeLinkAndSlash(t *testing.T) {
+	e := fakeEnv(t)
+	real := filepath.Join(t.TempDir(), "lms-home")
+	touch(t, filepath.Join(real, "bin", "lms"))
+	touch(t, filepath.Join(real, "llmster", "x"))
+	// The pointer has a trailing slash, and names a link to the home.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio-home-pointer"), []byte(link+"/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	man, _ := Lookup("lmstudio")
+	if got, _ := method(context.Background(), e, man, filepath.Join(real, "bin", "lms")); got != "script" {
+		t.Fatalf("method %q", got)
 	}
 }

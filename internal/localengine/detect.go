@@ -78,6 +78,8 @@ func DefaultEnv(state string) Env {
 
 // Info is one engine as found on this machine.
 type Info struct {
+	// DataDir is where the engine keeps its own data (LM Studio's home).
+	DataDir string `json:"-"`
 	Name    string `json:"name"`
 	Display string `json:"display"`
 	Engine  string `json:"engine"`
@@ -206,6 +208,9 @@ func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
 	if hasServerOn(man) {
 		in.Started = startedByAFK(e, man, in)
 	}
+	if man.Name == "lmstudio" {
+		in.DataDir = LMStudioHome(e)
+	}
 	return in
 }
 
@@ -282,7 +287,7 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 			return "script", "llama.app install script"
 		}
 		return "other", "in ~/.local/bin, from no installer AFK knows"
-	case man.Name == "lmstudio" && under(e, slash, filepath.ToSlash(LMStudioHome(e))+"/"):
+	case man.Name == "lmstudio" && under(e, slash, lmStudioHomeResolved(e)+"/"):
 		// lms keeps where llmster is installed in its home's .internal.
 		if _, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "llmster-install-location.json")); err == nil {
 			return "script", "llmster (LM Studio's install script)"
@@ -587,6 +592,16 @@ func LongRun(ctx context.Context) context.Context {
 }
 
 // under says slash is in dir (case aside on Windows).
+// lmStudioHomeResolved is LM Studio's home, cleaned and with links
+// followed, as a slash path to compare a resolved program path with.
+func lmStudioHomeResolved(e Env) string {
+	h := filepath.Clean(LMStudioHome(e))
+	if r, err := filepath.EvalSymlinks(h); err == nil {
+		h = r
+	}
+	return strings.TrimSuffix(filepath.ToSlash(h), "/")
+}
+
 func under(e Env, slash, dir string) bool {
 	if e.GOOS == "windows" {
 		return strings.HasPrefix(strings.ToLower(slash), strings.ToLower(dir))
@@ -621,3 +636,14 @@ func lmStudioServerPort(e Env) int {
 // LMStudioDaemonPID is the pid of LM Studio's daemon as it records it
 // (0: unknown).
 func LMStudioDaemonPID(e Env) int { return lmStudioJSON(e, "http-server.json", "pid") }
+
+// lmStudioServerStamp is when LM Studio last wrote its server record,
+// which tells one server run from a later one in the same daemon ("":
+// unknown).
+func lmStudioServerStamp(e Env) string {
+	st, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "http-server.json"))
+	if err != nil {
+		return ""
+	}
+	return st.ModTime().UTC().Format(time.RFC3339Nano)
+}

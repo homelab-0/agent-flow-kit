@@ -236,7 +236,9 @@ var lmsGet = func(ctx context.Context, lms, model string, auto bool, out io.Writ
 	}
 	cmd := exec.CommandContext(ctx, lms, append(args, "--", model)...)
 	tail := &tailBuf{}
-	cmd.Stdout, cmd.Stderr = io.MultiWriter(out, tail), io.MultiWriter(out, tail)
+	// One writer for both, so os/exec serializes the writes.
+	w := io.MultiWriter(out, tail)
+	cmd.Stdout, cmd.Stderr = w, w
 	if !auto {
 		cmd.Stdin = os.Stdin
 	}

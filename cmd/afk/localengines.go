@@ -767,11 +767,15 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 	}
 	if man.Name == "lmstudio" && in.Installed {
 		// However it came: LM Studio's folder holds the user's models.
-		dir := in.Launch
+		dir := in.DataDir
 		if dir == "" {
-			dir = in.Path
+			dir = in.Launch
+			if dir == "" {
+				dir = in.Path
+			}
+			dir = filepath.Dir(filepath.Dir(dir))
 		}
-		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, filepath.Dir(filepath.Dir(dir)), man.Docs)
+		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, dir, man.Docs)
 	}
 	if in.ByAFK {
 		switch {
