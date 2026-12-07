@@ -207,24 +207,30 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 }
 
 // modelStem is a GGUF file's name without its quantization, split part
-// and extension, with its folder unless the folder only names a
-// quantization: what names the model in it.
+// and extension, with its folders, except a folder that names only a
+// quantization or the same model: what names the model in it.
 func modelStem(file, quant string) string {
-	dir := path.Dir(file)
-	for dir != "." && dir != "/" && localstore.QuantName(path.Base(dir)) != "" {
-		dir = path.Dir(dir)
+	b := nameStem(path.Base(file), quant)
+	var keep []string
+	for dir := path.Dir(file); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		d := path.Base(dir)
+		if ds := nameStem(d, localstore.QuantName(d)); ds != "" && ds != b {
+			keep = append([]string{ds}, keep...)
+		}
 	}
-	b := strings.ToLower(path.Base(file))
+	return strings.Join(append(keep, b), "/")
+}
+
+// nameStem is a file or folder name, lower case, without its split part,
+// extension and quantization.
+func nameStem(name, quant string) string {
+	b := strings.ToLower(name)
 	b = splitPartRE.ReplaceAllString(b, "")
 	b = strings.TrimSuffix(b, ".gguf")
 	if quant != "" {
 		b = strings.Replace(b, strings.ToLower(quant), "", 1)
 	}
-	b = strings.Trim(b, "-_. ")
-	if dir != "." && dir != "/" {
-		b = strings.ToLower(dir) + "/" + b
-	}
-	return b
+	return strings.Trim(b, "-_. ")
 }
 
 var splitPartRE = regexp.MustCompile(`-\d{5}-of-\d{5}`)
