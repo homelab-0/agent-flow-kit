@@ -58,11 +58,11 @@ func StartDetached(argv, env []string, log string, extra ...*os.File) (pid int, 
 	pid = cmd.Process.Pid
 	ident = processIdent(pid)
 	if ident == "" {
-		kerr := killGroup(cmd)
-		_ = cmd.Wait()
-		if kerr != nil {
-			return 0, "", fmt.Errorf("couldn't read when pid %d started, and stopping it failed: %v", pid, kerr)
+		if kerr := killGroup(cmd); kerr != nil {
+			go func() { _ = cmd.Wait() }() // reaped whenever it does end
+			return 0, "", fmt.Errorf("couldn't read when pid %d started, and stopping it failed: %v; stop it yourself", pid, kerr)
 		}
+		_ = cmd.Wait()
 		return 0, "", fmt.Errorf("couldn't read when pid %d started, so it was stopped (it may have exited at once; see %s)", pid, log)
 	}
 	go func() { _ = cmd.Wait() }()
