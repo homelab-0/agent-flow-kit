@@ -775,7 +775,11 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 			}
 			dir = filepath.Dir(filepath.Dir(dir))
 		}
-		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, dir, man.Docs)
+		models := ""
+		if in.Store != "" {
+			models = "; your models are in " + in.Store
+		}
+		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your LM Studio settings%s. Remove it the way its vendor describes: %s", man.Display, dir, models, man.Docs)
 	}
 	if in.ByAFK {
 		switch {

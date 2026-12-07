@@ -101,7 +101,7 @@ func TestRemoveLMStudioRefused(t *testing.T) {
 	man, _ := localengine.Lookup("lmstudio")
 	in := lmStudioRunning()
 	in.ByAFK, in.Method = true, "winget"
-	if s := engineRemoveLeftToYou(man, in); !strings.Contains(s, "holds your models") || !strings.Contains(s, "/home/u/.lmstudio") {
+	if s := engineRemoveLeftToYou(man, in); !strings.Contains(s, "holds your LM Studio settings") || !strings.Contains(s, "/home/u/.lmstudio") {
 		t.Errorf("%q", s)
 	}
 }

@@ -221,16 +221,18 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 		if ident == nil {
 			ident = processIdent
 		}
-		if id := ident(pid); id != "" {
+		// Without the server record's stamp AFK couldn't tell this run
+		// from a later one, so it leaves no mark.
+		if id, stamp := ident(pid), lmStudioServerStamp(e); id != "" && stamp != "" {
 			if err := os.MkdirAll(e.State, 0o700); err != nil {
 				return "", err
 			}
-			b, _ := json.Marshal(startedRec{Proc: Proc{PID: pid, Port: srvPort, Ident: id, Started: e.Now().UTC()}, Server: lmStudioServerStamp(e)})
+			b, _ := json.Marshal(startedRec{Proc: Proc{PID: pid, Port: srvPort, Ident: id, Started: e.Now().UTC()}, Server: stamp})
 			_ = statefile.WriteJSON(startedFile(e, man), b)
 		}
 	}
 	if !startedMark(e, man) {
-		note = fmt.Sprintf(" AFK couldn't tell which process runs it, so it won't stop it: %s server stop does", filepath.Base(path))
+		note = fmt.Sprintf(" AFK couldn't tell which process or server run this is, so it won't stop it: %s server stop does", filepath.Base(path))
 	}
 	return fmt.Sprintf("Started %s's server on %s (%s).%s", man.Display, url, strings.Join(argv[1:], " "), note), nil
 }
@@ -285,25 +287,17 @@ func startedByAFK(e Env, man Manifest, in Info) bool {
 	if alive == nil {
 		alive = processAlive
 	}
-	if json.Unmarshal(b, &r) != nil || r.PID <= 0 || r.Ident == "" || !alive(r.Proc) {
+	if json.Unmarshal(b, &r) != nil || r.PID <= 0 || r.Ident == "" || r.Server == "" || !alive(r.Proc) {
 		_ = os.Remove(startedFile(e, man))
 		return false
 	}
-	now := ""
-	if r.Server != "" {
-		now = lmStudioServerStamp(e)
-		if now != "" && now != r.Server {
-			// Another server run since AFK's.
-			_ = os.Remove(startedFile(e, man))
-			return false
-		}
-	} else if !in.Running {
-		// Without the record's stamp AFK can't tell runs apart, so a
-		// stopped server ends the mark.
+	now := lmStudioServerStamp(e)
+	if now != "" && now != r.Server {
+		// Another server run since AFK's.
 		_ = os.Remove(startedFile(e, man))
 		return false
 	}
-	return in.Running && r.Port == in.Port && (r.Server == "" || now == r.Server)
+	return in.Running && r.Port == in.Port && now == r.Server
 }
 
 func hasServerOn(man Manifest) bool {

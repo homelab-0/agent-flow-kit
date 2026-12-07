@@ -2,6 +2,7 @@ package localengine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -908,5 +909,25 @@ func TestLMStudioHomeLinkAndSlash(t *testing.T) {
 	man, _ := Lookup("lmstudio")
 	if got, _ := method(context.Background(), e, man, filepath.Join(real, "bin", "lms")); got != "script" {
 		t.Fatalf("method %q", got)
+	}
+}
+
+func TestLMStudioMarkWithoutStampFailsClosed(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("lmstudio")
+	e.Alive = func(Proc) bool { return true }
+	if err := os.MkdirAll(e.State, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A mark with no server-run stamp can't tell runs apart: not AFK's.
+	b, _ := json.Marshal(startedRec{Proc: Proc{PID: 42, Port: 1234, Ident: "t1"}})
+	if err := os.WriteFile(startedFile(e, man), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if startedByAFK(e, man, Info{Running: true, Port: 1234}) {
+		t.Fatal("unstamped mark taken for AFK's")
+	}
+	if _, err := os.Stat(startedFile(e, man)); err == nil {
+		t.Error("unstamped mark kept")
 	}
 }
