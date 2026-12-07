@@ -249,10 +249,18 @@ var lmsGet = func(ctx context.Context, lms, model string, auto bool, out io.Writ
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if out != io.Discard {
+			// lms printed its own message just above; not again.
+			return fmt.Errorf("lms get %s failed (%v); LM Studio's message is above", model, err)
+		}
 		return fmt.Errorf("lms get %s failed (%v): %s", model, err, tail.last())
 	}
 	return nil
 }
+
+// ansiRE matches terminal escape sequences (colours, cursor moves, OSC
+// titles), which lms writes even to a pipe.
+var ansiRE = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
 
 // tailBuf keeps the last 2 KB written to it.
 type tailBuf struct{ b []byte }
@@ -267,7 +275,7 @@ func (t *tailBuf) Write(p []byte) (int, error) {
 
 // last is the last line written, printable.
 func (t *tailBuf) last() string {
-	s := strings.TrimSpace(strings.ToValidUTF8(string(t.b), "?"))
+	s := strings.TrimSpace(ansiRE.ReplaceAllString(strings.ToValidUTF8(string(t.b), "?"), ""))
 	if i := strings.LastIndexAny(s, "\r\n"); i >= 0 {
 		s = s[i+1:]
 	}

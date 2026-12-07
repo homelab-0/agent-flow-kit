@@ -213,3 +213,18 @@ func ClaimUnusedVenv(data, v string) (release func(), err error) {
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, nil
 }
+
+// VenvInUse says a vLLM server started on v still holds its environment
+// (from this or another AFK state folder).
+func VenvInUse(data, v string) bool {
+	f, err := os.Open(filepath.Join(data, "vllm", v+".inuse"))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return true
+	}
+	_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
+	return false
+}

@@ -23,3 +23,5 @@ func HoldVenv(string, string) (*os.File, error) {
 }
 
 func ClaimUnusedVenv(string, string) (func(), error) { return func() {}, nil }
+
+func VenvInUse(string, string) bool { return false }

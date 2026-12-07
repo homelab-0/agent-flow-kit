@@ -309,11 +309,11 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 ## Local bench (`afk-local-bench/1`)
 
-`afk local bench --json` prints `done`, `kept` (false when AFK measured the model but couldn't save the result, so `afk local pulled` won't show it) and `bench`: `engine` (`ollama`, `llama.cpp`, or `run` for a recipe AFK runs), `model` (the name the server knows it by), `recipe` (absent for an engine's model), `ctx` (the context Ollama ran it at; absent for the others, which keep their own), `prompt_tokens`, `prompt_tps` (0 when no run could time the reading), `gen_tokens`, `decode_tps`, `first_token_ms` (absent when no token came with text, a model that only reported counts), `from` (`engine`: the engine's own timings; `clock`: AFK timed the stream), `samples` (each run: `prompt_tokens`, `prompt_ms`, `gen_tokens`, `gen_ms`, `first_token_ms`) and `at`. The figures are medians over the runs. On failure: `done` false and `error`.
+`afk local bench --json` prints `done`, `kept` (false when AFK measured the model but couldn't save the result, so `afk local pulled` won't show it) and `bench`: `engine` (`ollama`, `llama.cpp`, `lmstudio`, or `run` for a recipe AFK runs), `model` (the name the server knows it by), `recipe` (absent for an engine's model), `ctx` (the context Ollama or LM Studio ran it at; absent for the others, which keep their own), `prompt_tokens`, `prompt_tps` (0 when no run could time the reading), `gen_tokens`, `decode_tps`, `first_token_ms` (absent when no token came with text, a model that only reported counts), `from` (`engine`: the engine's own timings; `clock`: AFK timed the stream), `samples` (each run: `prompt_tokens`, `prompt_ms`, `gen_tokens`, `gen_ms`, `first_token_ms`) and `at`. The figures are medians over the runs. On failure: `done` false and `error`.
 
 ## Local vLLM environments (`afk-local-vllm/1`)
 
-`afk local vllm --json` prints `venvs`, one per vLLM release AFK installed for native runs (`afk local run <recipe> --native`): `version`, `dir` (the environment's folder) and `ready` (false for one whose install didn't finish; the next native run of that release installs it again). `venvs` is `null` when there are none.
+`afk local vllm --json` prints `venvs`, one per vLLM release AFK installed for native runs (`afk local run <recipe> --native`): `version`, `dir` (the environment's folder), `ready` (false for one whose install didn't finish; the next native run of that release installs it again) and `in_use` (a server started on it still runs, from this or another AFK state folder). `venvs` is `null` when there are none.
 
 ## Scan (`afk-harness-scan/1`)
 

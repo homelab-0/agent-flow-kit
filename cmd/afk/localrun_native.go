@@ -273,7 +273,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
-		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
+		code := fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
+		if interrupted {
+			return 130 // Ctrl+C, as elsewhere
+		}
+		return code
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
 }
@@ -392,7 +396,7 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		if asJSON {
 			var rows []map[string]any
 			for _, v := range names {
-				rows = append(rows, map[string]any{"version": v, "dir": localrun.VenvDir(data, v), "ready": vs[v]})
+				rows = append(rows, map[string]any{"version": v, "dir": localrun.VenvDir(data, v), "ready": vs[v], "in_use": localrun.VenvInUse(data, v)})
 			}
 			printHJSON(stdout, stderr, map[string]any{"schema": "afk-local-vllm/1", "venvs": rows})
 			return 0
@@ -403,8 +407,11 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		for _, v := range names {
 			state := "ready"
-			if !vs[v] {
+			switch {
+			case !vs[v]:
 				state = "unfinished"
+			case localrun.VenvInUse(data, v):
+				state = "in use" // a server started on it still runs
 			}
 			fmt.Fprintf(stdout, "vLLM %-10s %-10s %s\n", v, state, localrun.VenvDir(data, v))
 		}
@@ -440,6 +447,11 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		defer unused()
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
 			return fail(err, 1)
+		}
+		// Its lock files go too; both are still held here, so nothing
+		// can start on v until this returns.
+		for _, ext := range []string{".inuse", ".lock"} {
+			_ = os.Remove(filepath.Join(data, "vllm", v+ext))
 		}
 		fmt.Fprintf(stdout, "Removed the vLLM %s environment.\n", v)
 		return 0

@@ -427,7 +427,11 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
-		return fail(fmt.Errorf("%s didn't come up: %v; the container was removed", id, err))
+		code := fail(fmt.Errorf("%s didn't come up: %v; the container was removed", id, err))
+		if interrupted {
+			return 130 // Ctrl+C, as elsewhere
+		}
+		return code
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
 }

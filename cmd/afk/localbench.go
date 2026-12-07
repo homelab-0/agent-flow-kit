@@ -27,9 +27,10 @@ import (
 
 const localBenchUsage = `afk local bench: how fast a model runs on this machine
 
-  afk local bench <model> [--engine ollama|llama.cpp] [--prompt N]
-                  [--tokens N] [--runs N] [--json]
-                            time a model in Ollama or llama.cpp
+  afk local bench <model> [--engine ollama|llama.cpp|lmstudio]
+                  [--prompt N] [--tokens N] [--runs N] [--json]
+                            time a model in Ollama, llama.cpp or LM Studio
+                            (lmstudio:<key> names an LM Studio model)
   afk local bench <recipe> [same options]
                             time a recipe AFK runs (afk local run)
   afk local bench --engine <engine>
@@ -40,13 +41,15 @@ A bench warms the model up with a short request, then times --runs runs
 (default 4000, a short agent turn) and write --tokens tokens (default 256).
 It shows the medians: tokens a second writing (decode) and reading the
 prompt, and the time to the first token. Ollama and llama.cpp report their
-own timings; for vLLM and SGLang AFK times the stream itself.
+own timings; for LM Studio, vLLM and SGLang AFK times the stream itself.
 
 This one generates tokens, unlike afk local load: the GPU is busy for the
 bench. A model that wasn't loaded is loaded for it (which may push others
-out) and unloaded after. AFK keeps the figures, and afk local models,
-afk local pulled and the control panel show them as measured on this PC in
-place of the registry's figure.
+out) and unloaded after. In LM Studio a model already loaded with too
+little context for the prompt is left alone: the bench says so and stops.
+AFK keeps the figures, and afk local models, afk local pulled and the
+control panel show them as measured on this PC in place of the registry's
+figure.
 `
 
 type bflags struct {
@@ -111,7 +114,7 @@ func parseBFlags(argv []string) (bflags, error) {
 
 // benchRecord is one bench AFK kept, as "measured on this PC".
 type benchRecord struct {
-	// Engine is ollama or llama.cpp, or "run" for a recipe AFK runs.
+	// Engine is ollama, llama.cpp or lmstudio, or "run" for a recipe AFK runs.
 	Engine string `json:"engine"`
 	Model  string `json:"model"`
 	Recipe string `json:"recipe,omitempty"`
@@ -434,6 +437,49 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 		}
+	case "lmstudio":
+		tgt.Kind = localbench.OpenAI
+		l := localstore.LMStudio{Base: in.URL, Client: loadHTTP}
+		fctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		m, ok, err := l.Find(fctx, t.Model)
+		cancel()
+		if err != nil {
+			return fail(err)
+		}
+		if !ok {
+			return fail(fmt.Errorf("LM Studio doesn't have %s; afk local pull lmstudio:%s downloads it", t.Model, t.Model))
+		}
+		if m.Type != "" && m.Type != "llm" {
+			return fail(fmt.Errorf("%s is an LM Studio %s model; AFK benches chat models", t.Model, m.Type))
+		}
+		need := opts.Prompt + opts.Gen + 512
+		inst, small := lmStudioInstance(m, need)
+		switch {
+		case inst.ID != "":
+			// Loaded already, with room for the prompt: timed as it is,
+			// and left loaded.
+			tgt.Model, rec.Ctx = inst.ID, inst.Config.Ctx
+		case small.ID != "":
+			return fail(fmt.Errorf("LM Studio has %s loaded at %d tokens of context, and the bench needs %d; lms unload %s frees it for AFK to load at %d, or a smaller --prompt fits", t.Model, small.Config.Ctx, need, small.ID, need))
+		default:
+			if m.MaxCtx > 0 && need > m.MaxCtx {
+				return fail(usageError{fmt.Errorf("%s takes at most %d tokens of context, and the bench needs %d; use a smaller --prompt or --tokens", t.Model, m.MaxCtx, need)})
+			}
+			progress("loading " + t.Model + " in LM Studio")
+			lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			id, err := l.Load(lctx, t.Model, need)
+			cancel()
+			if err != nil {
+				return fail(err)
+			}
+			// Unloaded after, also when the bench fails or is stopped.
+			defer func() {
+				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				_ = l.Unload(uctx, id)
+			}()
+			tgt.Model, rec.Ctx = id, need
+		}
 	default:
 		return fail(fmt.Errorf("AFK can't bench %s models yet", man.Display))
 	}
@@ -482,7 +528,11 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 	}
 	fmt.Fprintf(stdout, "%s: %s.\n", what, res.Text())
 	if rec.Ctx > 0 {
-		fmt.Fprintf(stdout, "Ollama ran it at %s context.\n", ctxLabel(rec.Ctx))
+		who := rec.Engine
+		if man, ok := localengine.Lookup(rec.Engine); ok {
+			who = man.Display
+		}
+		fmt.Fprintf(stdout, "%s ran it at %s context.\n", who, ctxLabel(rec.Ctx))
 	}
 	for i, s := range res.Samples {
 		line := fmt.Sprintf("  run %d: wrote %d tokens in %.1f s", i+1, s.GenTokens, s.GenMS/1000)
@@ -493,7 +543,7 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 	}
 	switch {
 	case kept && rec.Recipe != "":
-		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC: afk local pulled shows it, and so does the recipe's row in afk local models, the Local tab and the web UI.")
+		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC: afk local pulled shows it, as do the run's row in the Local tab's Engines view and the web UI, and the recipe's row in afk local models when the recipe is for a GPU found here.")
 	case kept:
 		fmt.Fprintln(stdout, "AFK keeps this as measured on this PC; afk local pulled shows it.")
 	}
@@ -545,7 +595,35 @@ func engineModelNames(ctx context.Context, man localengine.Manifest, in localeng
 		}
 		return out, nil
 	}
+	if man.Name == "lmstudio" {
+		ms, err := localstore.LMStudio{Base: in.URL, Client: &http.Client{Timeout: 5 * time.Second}}.Models(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, m := range ms {
+			if m.Type == "" || m.Type == "llm" {
+				out = append(out, m.Key)
+			}
+		}
+		return out, nil
+	}
 	return in.Models, nil
+}
+
+// lmStudioInstance is a loaded instance of m with at least need tokens
+// of context (the largest), else the largest one that is too small.
+func lmStudioInstance(m localstore.LMStudioModel, need int) (fits, small localstore.LMStudioInstance) {
+	for _, i := range m.Loaded {
+		if i.Config.Ctx >= need {
+			if i.Config.Ctx > fits.Config.Ctx {
+				fits = i
+			}
+		} else if i.Config.Ctx > small.Config.Ctx || small.ID == "" {
+			small = i
+		}
+	}
+	return fits, small
 }
 
 func pickModel(ctx context.Context, stdout io.Writer, in io.Reader, engine string, names []string) (string, error) {

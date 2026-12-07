@@ -155,6 +155,9 @@ func engineRunning(in localengine.Info) string {
 	switch {
 	case in.Running && in.Proc != nil:
 		return fmt.Sprintf("running at %s (started by AFK, pid %d)", in.URL, in.Proc.PID)
+	case in.Running && in.Started:
+		// LM Studio: AFK started the server; its daemon runs it.
+		return fmt.Sprintf("running at %s (started by AFK in %s's daemon)", in.URL, in.Display)
 	case in.Running && in.Service != nil && in.Service.Active:
 		return fmt.Sprintf("running at %s (%s service %s)", in.URL, in.Service.Scope, in.Service.Unit)
 	case in.Running:

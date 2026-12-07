@@ -79,7 +79,8 @@ func TestLocalRunNative(t *testing.T) {
 	if out, _, _ := runLocal("ps"); !strings.Contains(out, "model-vllm") || !strings.Contains(out, "running") {
 		t.Errorf("ps %q", out)
 	}
-	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "0.30.0") || !strings.Contains(out, "ready") {
+	// The running server holds it: listed as in use, not ready.
+	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "0.30.0") || !strings.Contains(out, "in use") {
 		t.Errorf("vllm list %d %q", code, out)
 	}
 	if _, errb, code := runLocal("vllm", "rm", "0.30.0"); code != 1 || !strings.Contains(errb, "afk local stop model-vllm first") {
@@ -109,7 +110,16 @@ func TestLocalRunNative(t *testing.T) {
 	if _, err := localrun.StopRecord(context.Background(), localrun.Runner{}, recs[0]); err != nil {
 		t.Fatal(err)
 	}
+	if out, _, code := runLocal("vllm"); code != 0 || !strings.Contains(out, "ready") || strings.Contains(out, "in use") {
+		t.Errorf("vllm list after stop %d %q", code, out)
+	}
 	if out, _, code := runLocal("vllm", "rm", "0.30.0"); code != 0 || localrun.VenvReady(dir) {
 		t.Errorf("rm %d %q", code, out)
+	}
+	// Its lock files go with it.
+	for _, ext := range []string{".inuse", ".lock"} {
+		if _, err := os.Stat(dir + ext); err == nil {
+			t.Errorf("rm left %s", dir+ext)
+		}
 	}
 }

@@ -92,7 +92,7 @@ func TestLocalPullLMStudioServerDown(t *testing.T) {
 func TestTailBuf(t *testing.T) {
 	var b tailBuf
 	_, _ = io.WriteString(&b, strings.Repeat("x", 3000)+"\nError: no model found \x1b[31mfor x\r\n")
-	if got := b.last(); got != "Error: no model found [31mfor x" {
+	if got := b.last(); got != "Error: no model found for x" {
 		t.Errorf("%q", got)
 	}
 }
