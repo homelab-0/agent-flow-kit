@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,10 +32,10 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
                             once (no tokens are generated) to check how it
                             fits at --ctx tokens of context (default 64K,
                             or less where the model has less)
-  afk local load <model> [--engine ollama|llama.cpp|lmstudio] [--ctx N] [--keep] [-y] [--json]
+  afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [-y] [--json]
                             the same check, for a model already there;
                             --keep leaves it loaded afterwards
-  afk local rm <model> [--engine ollama|llama.cpp|lmstudio] [-y] [--dry-run] [--json]
+  afk local rm <model> [--engine ollama|llama.cpp] [-y] [--dry-run] [--json]
                             delete a model from an engine, or weights AFK
                             pulled for a recipe
   afk local pulled [--json] the models each engine has, the checks AFK made,
@@ -139,6 +140,13 @@ func parseCtx(s string) (int, error) {
 	return n * mul, nil
 }
 
+// lmsNameRE and lmsURLRE are the names AFK hands to lms get: a model
+// (owner/name, or a search word), with @quant, or a Hugging Face link.
+var (
+	lmsNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9_.-]+)?(@[A-Za-z0-9_.-]+)?$`)
+	lmsURLRE  = regexp.MustCompile(`^https://huggingface\.co/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]*)?$`)
+)
+
 // pullTarget is what a <model> argument names.
 type pullTarget struct {
 	Engine string // ollama, llama.cpp, or "" for recipe weights
@@ -174,8 +182,8 @@ func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarg
 	case engine == "llama.cpp":
 		return pullTarget{Engine: "llama.cpp", Model: arg}, nil
 	case engine == "lmstudio":
-		if arg == "" || strings.HasPrefix(arg, "-") {
-			return pullTarget{}, usageError{fmt.Errorf("%q isn't an LM Studio model name", arg)}
+		if !lmsNameRE.MatchString(arg) && !lmsURLRE.MatchString(arg) {
+			return pullTarget{}, usageError{fmt.Errorf("%q isn't an LM Studio model name (like qwen/qwen3-8b, qwen3-8b@q4_k_m or a https://huggingface.co/ link)", arg)}
 		}
 		return pullTarget{Engine: "lmstudio", Model: arg}, nil
 	case isRecipe != nil && isRecipe(arg):
@@ -219,17 +227,56 @@ var loadHTTP = &http.Client{}
 
 // lmsGet downloads a model with LM Studio's lms get, its progress to out;
 // tests replace it.
-var lmsGet = func(ctx context.Context, lms, model string, out io.Writer) error {
-	cmd := exec.CommandContext(ctx, lms, "get", model, "--yes")
-	cmd.Stdout, cmd.Stderr = out, out
+// With auto, lms takes its own first choices (--yes); without, it asks
+// in this terminal.
+var lmsGet = func(ctx context.Context, lms, model string, auto bool, out io.Writer) error {
+	args := []string{"get"}
+	if auto {
+		args = append(args, "--yes")
+	}
+	cmd := exec.CommandContext(ctx, lms, append(args, "--", model)...)
+	tail := &tailBuf{}
+	cmd.Stdout, cmd.Stderr = io.MultiWriter(out, tail), io.MultiWriter(out, tail)
+	if !auto {
+		cmd.Stdin = os.Stdin
+	}
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("lms get %s failed (%v); its output above says why", model, err)
+		return fmt.Errorf("lms get %s failed (%v): %s", model, err, tail.last())
 	}
 	return nil
+}
+
+// tailBuf keeps the last 2 KB written to it.
+type tailBuf struct{ b []byte }
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > 2048 {
+		t.b = t.b[len(t.b)-2048:]
+	}
+	return len(p), nil
+}
+
+// last is the last line written, printable.
+func (t *tailBuf) last() string {
+	s := strings.TrimSpace(strings.ToValidUTF8(string(t.b), "?"))
+	if i := strings.LastIndexAny(s, "\r\n"); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
+	if s == "" {
+		return "it printed nothing"
+	}
+	return s
 }
 
 // modelStore is the Hugging Face cache AFK pulls recipe weights into.
@@ -414,6 +461,21 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	man, _ := localengine.Lookup(t.Engine)
 	in := detectEngine(ctx, e, man)
+	if t.Engine == "lmstudio" {
+		// LM Studio downloads through lms get, which starts its daemon
+		// itself. AFK can't read how LM Studio places a model, so it
+		// makes no load check there, and leaves deleting to LM Studio.
+		switch {
+		case verb == "load":
+			return fail(errors.New("AFK checks loads in Ollama and llama.cpp; for LM Studio, lms load --estimate-only " + t.Model + " shows its own estimate"))
+		case verb == "rm":
+			return fail(fmt.Errorf("AFK doesn't delete LM Studio's models; delete %s in LM Studio's My Models, or its folder in %s", t.Model, in.Store))
+		case !in.Installed:
+			return fail(errors.New("LM Studio isn't installed here; afk local engine add lmstudio first"))
+		}
+		f.noCheck = true
+		in.Running = true // lms get needs no server
+	}
 	if !in.Running {
 		start := "afk local engine start " + man.Name
 		if in.Service != nil && in.Service.Scope == "system" {
@@ -428,26 +490,20 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if want == 0 {
 		want = pullTargetCtx
 	}
-	if t.Engine == "lmstudio" {
-		// LM Studio downloads through lms get. AFK can't read how LM
-		// Studio places a model, so it makes no load check there.
-		switch verb {
-		case "load":
-			return fail(errors.New("AFK checks loads in Ollama and llama.cpp; for LM Studio, lms load --estimate-only " + t.Model + " shows its own estimate"))
-		case "rm":
-			return fail(fmt.Errorf("AFK doesn't delete LM Studio's models; delete %s in LM Studio's My Models, or its folder in %s", t.Model, in.Store))
-		}
-		f.noCheck = true
-	}
 	switch verb {
 	case "pull":
 		q := fmt.Sprintf("Download %s into %s at %s", t.Model, man.Display, in.URL)
 		if t.Engine == "lmstudio" {
-			q = fmt.Sprintf("Download %s with LM Studio (lms get %s --yes", t.Model, t.Model)
+			q = fmt.Sprintf("Download %s with LM Studio (lms get %s", t.Model, t.Model)
 			if in.Store != "" {
 				q += ", into " + in.Store
 			}
-			q += "; with several matches LM Studio takes its first pick)"
+			if f.yes || f.json {
+				q += "; with -y LM Studio takes its first pick when several match, and a Hub name can also be a preset or plugin"
+			} else {
+				q += "; LM Studio then shows what it found and asks too"
+			}
+			q += ")"
 		}
 		if (t.Engine == "ollama") && in.Store != "" {
 			q += " (it keeps models in " + in.Store + ")"
@@ -471,7 +527,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, "Nothing downloaded.")
 			return 1
 		}
-		if err := pullInto(ctx, t, in, stderr, f.json); err != nil {
+		if err := pullInto(ctx, t, in, stderr, f.json, f.yes || f.json || !o.isTTY); err != nil {
 			return fail(err)
 		}
 		if !f.json {
@@ -592,7 +648,7 @@ func progressPrinter(w io.Writer, quiet bool) localstore.Progress {
 	}
 }
 
-func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.Writer, quiet bool) error {
+func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.Writer, quiet, auto bool) error {
 	p := progressPrinter(stderr, quiet)
 	switch t.Engine {
 	case "ollama":
@@ -612,7 +668,7 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 		if quiet {
 			out = io.Discard
 		}
-		return lmsGet(ctx, lms, t.Model, out)
+		return lmsGet(ctx, lms, t.Model, auto, out)
 	}
 	return fmt.Errorf("AFK can't pull into %s", t.Engine)
 }

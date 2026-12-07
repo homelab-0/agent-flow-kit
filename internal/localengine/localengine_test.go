@@ -33,7 +33,7 @@ func TestManifests(t *testing.T) {
 		t.Errorf("llama.cpp manifest %+v", l)
 	}
 	lm, ok := Lookup("LM Studio")
-	if !ok || lm.Port != 1234 || strings.Join(lm.Bins[0].ServerOnArgs(1234), " ") != "server start --port 1234" || lm.Install[0].Root {
+	if !ok || lm.Port != 1234 || strings.Join(lm.Bins[0].ServerOnArgs(1234), " ") != "server start --port 1234 --bind 127.0.0.1" || lm.Install[0].Root {
 		t.Errorf("lmstudio manifest %+v", lm)
 	}
 	o, _ := Lookup("ollama")
@@ -760,8 +760,8 @@ func TestDetectLMStudio(t *testing.T) {
 	var ran []string
 	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
 		ran = append(ran, strings.Join(argv[1:], " "))
-		if argv[0] == lms && argv[1] == "version" {
-			return []byte("lms - LM Studio CLI - v0.0.47\n"), 0, nil
+		if argv[0] == lms && argv[1] == "daemon" {
+			return []byte("llmster v0.1.4 is running (PID 4242)\n"), 0, nil
 		}
 		if argv[0] == lms && argv[1] == "server" {
 			return []byte("Success! Server is now running on port\n"), 0, nil
@@ -771,8 +771,21 @@ func TestDetectLMStudio(t *testing.T) {
 	_, port := lmServer(t)
 	man, _ := Lookup("lmstudio")
 	man.Port = port
+	alive := map[int]string{4242: "t1"}
+	e.Ident = func(pid int) string { return alive[pid] }
+	e.Alive = func(p Proc) bool { return alive[p.PID] != "" && alive[p.PID] == p.Ident }
+	writeInternal := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(e.Home, ".lmstudio", ".internal"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", ".internal", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeInternal("http-server.json", `{"pid":4242,"port":41343}`)
 	in := DetectOne(context.Background(), e, man, nil)
-	if !in.Installed || in.Path != lms || in.Version != "0.0.47" || in.Method != "script" || in.Store != "/data/models" {
+	if !in.Installed || in.Path != lms || in.Version != "0.1.4" || in.Method != "script" || in.Store != "/data/models" {
 		t.Errorf("install %+v", in)
 	}
 	if !in.Running || strings.Join(in.Models, ",") != "qwen/qwen3-8b" || in.Started {
@@ -786,13 +799,27 @@ func TestDetectLMStudio(t *testing.T) {
 	// as if it were down), then it may be stopped.
 	in.Running = false
 	said, err := Start(context.Background(), e, man, in)
-	if err != nil || !strings.Contains(said, "Started LM Studio's server") || !slices.Contains(ran, "server start --port "+strconv.Itoa(port)) {
+	if err != nil || !strings.Contains(said, "Started LM Studio's server") || !slices.Contains(ran, "server start --port "+strconv.Itoa(port)+" --bind 127.0.0.1") {
 		t.Fatalf("start %q %v %v", said, err, ran)
 	}
 	in = DetectOne(context.Background(), e, man, nil)
 	if !in.Started {
 		t.Fatalf("not marked: %+v", in)
 	}
+	// LM Studio quit and started again (another daemon): not AFK's.
+	alive = map[int]string{4242: "t2"}
+	if in = DetectOne(context.Background(), e, man, nil); in.Started {
+		t.Fatal("a later daemon taken for AFK's")
+	}
+	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err == nil {
+		t.Error("the stale mark stayed")
+	}
+	alive = map[int]string{4242: "t1"}
+	in.Running = false
+	if _, err := Start(context.Background(), e, man, in); err != nil {
+		t.Fatal(err)
+	}
+	in = DetectOne(context.Background(), e, man, nil)
 	if said, err := Stop(context.Background(), e, man, in); err != nil || !slices.Contains(ran, "server stop") || said != "Stopped LM Studio's server." {
 		t.Fatalf("stop %q %v", said, err)
 	}
@@ -805,5 +832,25 @@ func TestDetectLMStudio(t *testing.T) {
 	in = DetectOne(context.Background(), e, man, nil)
 	if in.Method != "app" || in.Store != filepath.Join(e.Home, ".lmstudio", "models") {
 		t.Errorf("app %+v", in)
+	}
+}
+
+func TestLMStudioPortAndKey(t *testing.T) {
+	e := fakeEnv(t)
+	touch(t, filepath.Join(e.Home, ".lmstudio", "bin", "lms"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	if err := os.MkdirAll(filepath.Join(e.Home, ".lmstudio", ".internal"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// LM Studio was set to another port: AFK looks there.
+	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server-config.json"), []byte(`{"port":`+u.Port()+`}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	man, _ := Lookup("lmstudio")
+	in := DetectOne(context.Background(), e, man, nil)
+	if strconv.Itoa(in.Port) != u.Port() || !in.Running || len(in.Notes) == 0 {
+		t.Fatalf("%+v", in)
 	}
 }

@@ -51,9 +51,9 @@ func DefaultEnv(state string) Env {
 	return Env{
 		GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Look: exec.LookPath,
 		Run: func(ctx context.Context, argv ...string) ([]byte, int, error) {
-			// A caller's own deadline wins (lms server start can take
-			// a while); else 8 seconds.
-			if _, ok := ctx.Deadline(); !ok {
+			// 8 seconds at most, unless the caller asked for longer
+			// (LongRun: lms server start can take a while).
+			if ctx.Value(longRunKey{}) == nil {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
 				defer cancel()
@@ -204,7 +204,7 @@ func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
 	in.Store, in.StoreFrom = store(e, man, in)
 	probe(ctx, e, man, &in)
 	if hasServerOn(man) {
-		in.Started = in.Running && startedMark(e, man)
+		in.Started = startedByAFK(e, man, in)
 	}
 	return in
 }
@@ -282,7 +282,11 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 			return "script", "llama.app install script"
 		}
 		return "other", "in ~/.local/bin, from no installer AFK knows"
-	case man.Name == "lmstudio" && strings.HasPrefix(slash, filepath.ToSlash(LMStudioHome(e))+"/"):
+	case man.Name == "lmstudio" && under(e, slash, filepath.ToSlash(LMStudioHome(e))+"/"):
+		// lms keeps where llmster is installed in its home's .internal.
+		if _, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "llmster-install-location.json")); err == nil {
+			return "script", "llmster (LM Studio's install script)"
+		}
 		if st, err := os.Stat(filepath.Join(LMStudioHome(e), "llmster")); err == nil && st.IsDir() {
 			return "script", "llmster (LM Studio's install script)"
 		}
@@ -408,6 +412,12 @@ func port(e Env, man Manifest, in Info) int {
 	if in.Proc != nil && in.Proc.Port > 0 {
 		return in.Proc.Port
 	}
+	if man.Name == "lmstudio" {
+		// The port LM Studio's server was last set to.
+		if p := lmStudioServerPort(e); p > 0 {
+			return p
+		}
+	}
 	host := ""
 	if man.Name == "ollama" {
 		if in.Service != nil {
@@ -479,6 +489,12 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	var body map[string]any
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body)
 	resp.Body.Close()
+	if man.Name == "lmstudio" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+		// LM Studio with an API key on: its server is up.
+		in.Running = true
+		in.Notes = append(in.Notes, "the server asks for an API key, so AFK can't list its models")
+		return
+	}
 	if resp.StatusCode != http.StatusOK {
 		// llama serve answers 503 while it loads a model.
 		if resp.StatusCode == http.StatusServiceUnavailable {
@@ -560,3 +576,48 @@ func lmStudioModels(e Env) (string, string) {
 	}
 	return filepath.Join(home, "models"), "LM Studio's default"
 }
+
+// longRunKey marks a context whose deadline Env.Run keeps.
+type longRunKey struct{}
+
+// LongRun lets Env.Run go on until ctx's own deadline, past its usual
+// 8 seconds.
+func LongRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, longRunKey{}, true)
+}
+
+// under says slash is in dir (case aside on Windows).
+func under(e Env, slash, dir string) bool {
+	if e.GOOS == "windows" {
+		return strings.HasPrefix(strings.ToLower(slash), strings.ToLower(dir))
+	}
+	return strings.HasPrefix(slash, dir)
+}
+
+// lmStudioJSON reads a number from a JSON file in LM Studio's .internal.
+func lmStudioJSON(e Env, file, key string) int {
+	b, err := os.ReadFile(filepath.Join(LMStudioHome(e), ".internal", file))
+	if err != nil {
+		return 0
+	}
+	var v map[string]any
+	if json.Unmarshal(b, &v) != nil {
+		return 0
+	}
+	if n, ok := v[key].(float64); ok && n > 0 && n < 1<<31 {
+		return int(n)
+	}
+	return 0
+}
+
+func lmStudioServerPort(e Env) int {
+	p := lmStudioJSON(e, "http-server-config.json", "port")
+	if p > 65535 {
+		return 0
+	}
+	return p
+}
+
+// LMStudioDaemonPID is the pid of LM Studio's daemon as it records it
+// (0: unknown).
+func LMStudioDaemonPID(e Env) int { return lmStudioJSON(e, "http-server.json", "pid") }

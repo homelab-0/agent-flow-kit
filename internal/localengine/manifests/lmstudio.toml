@@ -11,8 +11,12 @@ docs = "https://lmstudio.ai/docs/cli"
 # returns, so AFK keeps no process of its own for it.
 [[bin]]
 name = "lms"
-version = ["version"]
-server_on = ["server", "start", "--port", "{port}"]
+# lms version prints a commit, not a release; lms daemon status names
+# the running daemon's version ("llmster v0.1.4 is running") and never
+# starts it.
+version = ["daemon", "status"]
+# --bind keeps it on this machine whatever LMS_SERVER_HOST says.
+server_on = ["server", "start", "--port", "{port}", "--bind", "127.0.0.1"]
 server_off = ["server", "stop"]
 
 # llmster, LM Studio without its desktop app (lmstudio.ai/docs/developer/

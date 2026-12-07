@@ -189,7 +189,7 @@ afk local hw [--json]                   this machine's GPUs and their memory, CP
 afk local models [--json] [model]       which models can run here: the Local AI registry's recipes, checked against this machine
 afk local engines [--json]              Ollama, llama.cpp and LM Studio here: installed, running, the build for this GPU, their models
 afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server on 127.0.0.1
-afk local pull|load|rm <model>          download a model into Ollama, llama.cpp or LM Studio and check it fits; load checks one already there
+afk local pull|load|rm <model>          download a model into Ollama, llama.cpp or LM Studio, and check how it fits in Ollama and llama.cpp
 afk local pulled [--json]               the models each engine has, AFK's checks of them, and recipe weights AFK pulled
 afk local run|stop <recipe>             run a catalog recipe in its pinned container (docker or podman), server on 127.0.0.1
 afk local ps [--json]                   the containers AFK started and their state

@@ -765,12 +765,18 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 		}
 		return ""
 	}
+	if man.Name == "lmstudio" && in.Installed {
+		// However it came: LM Studio's folder holds the user's models.
+		dir := in.Launch
+		if dir == "" {
+			dir = in.Path
+		}
+		return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, filepath.Dir(filepath.Dir(dir)), man.Docs)
+	}
 	if in.ByAFK {
 		switch {
 		case in.Method == "script" && man.Name == "llama.cpp", in.Method == "brew", in.Method == "winget":
 			return ""
-		case in.Method == "script" && man.Name == "lmstudio":
-			return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, filepath.Dir(filepath.Dir(in.Path)), man.Docs)
 		case in.Method == "script":
 			return fmt.Sprintf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
 		}
@@ -828,6 +834,9 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 	}
 	switch in.Method {
 	case "script":
+		if man.Name != "llama.cpp" {
+			return nil, fmt.Errorf("AFK can't remove a script install of %s; see %s", man.Display, man.Docs)
+		}
 		p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
 		p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
 	case "brew":
