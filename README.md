@@ -191,6 +191,8 @@ afk local engines [--json]              Ollama and llama.cpp here: installed, ru
 afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server on 127.0.0.1
 afk local pull|load|rm <model>          download a model into Ollama or llama.cpp and check it fits; load checks one already there
 afk local pulled [--json]               the models each engine has, AFK's checks of them, and recipe weights AFK pulled
+afk local run|stop <recipe>             run a catalog recipe in its pinned container (docker or podman), server on 127.0.0.1
+afk local ps [--json]                   the containers AFK started and their state
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
 afk runs follow|events <run>            what a run does, step by step, live or after

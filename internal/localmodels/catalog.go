@@ -163,7 +163,22 @@ type Launch struct {
 	Weights json.RawMessage `json:"weights,omitempty"`
 	Source  string          `json:"source,omitempty"`
 	Setup   string          `json:"setup,omitempty"`
+	// A container launch: the entrypoint (a string or a list), its
+	// environment, extra container flags, /dev/shm's size, the port the
+	// server listens on inside, and a file to put in the container.
+	Entrypoint json.RawMessage   `json:"entrypoint,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	Flags      []string          `json:"flags,omitempty"`
+	Shm        string            `json:"shm,omitempty"`
+	Port       int               `json:"port,omitempty"`
+	Config     json.RawMessage   `json:"config,omitempty"`
+	// Prepare are steps the publisher runs before the launch; AFK
+	// doesn't run them.
+	Prepare json.RawMessage `json:"prepare,omitempty"`
 }
+
+// Built says the recipe builds its image from source.
+func (l Launch) Built() bool { return l.built() }
 
 func (l Launch) built() bool {
 	b := bytes.TrimSpace(l.Build)

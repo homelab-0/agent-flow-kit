@@ -100,6 +100,10 @@ type Entry struct {
 	Ref string `json:"ref,omitempty"`
 	// For names the recipes this was pulled for.
 	For []string `json:"for,omitempty"`
+	// Complete names the recipes whose pull of the whole repository
+	// finished: every file in it is in place. A pull that stopped partway,
+	// or one of named files only, doesn't add its recipe here.
+	Complete []string `json:"complete,omitempty"`
 	// Dir is the snapshot folder the files are in.
 	Dir string `json:"dir"`
 	// Blobs are the blobs (by sha256) and Wrote the snapshot files (by
@@ -356,7 +360,7 @@ func (s Store) Pull(ctx context.Context, c *http.Client, p Plan, token, forKey s
 			_ = os.WriteFile(ref, []byte(p.Commit), 0o644)
 		}
 	}
-	return s.record(p, forKey, now, recordIn{Files: p.Files})
+	return s.record(p, forKey, now, recordIn{Files: p.Files, Done: len(p.Set.Files) == 0})
 }
 
 // recordIn is what one step of a pull adds to its entry: Files are in
@@ -366,6 +370,8 @@ type recordIn struct {
 	Files           []HFFile
 	Blobs, Wrote    []string
 	Pending, Landed *HFFile
+	// Done says a pull of the whole repository for forKey finished.
+	Done bool
 }
 
 // record merges files, and the blobs and snapshot files AFK wrote for
@@ -384,6 +390,7 @@ func (s Store) record(p Plan, forKey string, now time.Time, in recordIn) (Entry,
 		for _, old := range es {
 			if old.Repo == e.Repo && old.Revision == e.Revision {
 				e.For = old.For
+				e.Complete = old.Complete
 				e.Files = mergeFiles(old.Files, e.Files)
 				e.Blobs = union(old.Blobs, e.Blobs)
 				e.Wrote = union(old.Wrote, e.Wrote)
@@ -397,6 +404,9 @@ func (s Store) record(p Plan, forKey string, now time.Time, in recordIn) (Entry,
 		}
 		if forKey != "" && !contains(e.For, forKey) {
 			e.For = append(e.For, forKey)
+		}
+		if in.Done && forKey != "" && !contains(e.Complete, forKey) {
+			e.Complete = append(e.Complete, forKey)
 		}
 		done := append([]HFFile{}, in.Files...)
 		if in.Landed != nil {
@@ -686,6 +696,7 @@ func (s Store) Remove(repo, rev, forKey string) (e Entry, kept, gone bool, err e
 					}
 				}
 				if len(left) > 0 {
+					es[i].Complete = slices.DeleteFunc(slices.Clone(x.Complete), func(k string) bool { return k == forKey })
 					es[i].For, kept = left, true
 					return es, nil
 				}

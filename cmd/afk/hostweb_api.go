@@ -20,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/host"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/usagehist"
@@ -335,7 +336,40 @@ func webRoutes(api *host.API, h *hostDeps) {
 			d.Checks = engineChecks(e, in)
 			view = append(view, d)
 		}
-		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view}}, nil
+		runs := localrun.Records(e.State)
+		localrun.Statuses(ctx, runRunner, runs)
+		if runs == nil {
+			runs = []localrun.Record{}
+		}
+		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs}}, nil
+	})
+	// Stopping a container AFK started (afk local run) only takes it
+	// away; starting one pulls an image and is done in a terminal.
+	api.Do(http.MethodPost, "/v1/afk/local/runs/{name}/stop", "local.run.stop", host.Manage, func(r *host.Request) string { return r.PathValue("name") }, func(ctx context.Context, r *host.Request) (any, error) {
+		_, e := engineOps()
+		for _, rec := range localrun.Records(e.State) {
+			if rec.Name != r.PathValue("name") {
+				continue
+			}
+			release, err := localrun.Claim(e.State, rec.Name)
+			if err != nil {
+				return nil, host.Errorf(http.StatusConflict, "%s: %v", rec.Name, err)
+			}
+			defer release()
+			// Read again under the claim: a run that finished meanwhile
+			// left a newer record.
+			rec, ok := localrun.Find(e.State, rec.Name)
+			if !ok {
+				return nil, host.Errorf(http.StatusNotFound, "AFK started no container %q", r.PathValue("name"))
+			}
+			if _, err := localrun.StopRecord(ctx, runRunner, rec); err != nil {
+				return nil, host.Errorf(http.StatusConflict, "%v", err)
+			}
+			_ = localrun.Forget(e.State, rec.Name)
+			_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", rec.Name))
+			return map[string]string{"said": "Stopped and removed " + rec.Name + "."}, nil
+		}
+		return nil, host.Errorf(http.StatusNotFound, "AFK started no container %q", r.PathValue("name"))
 	})
 	for _, verb := range []string{"start", "stop"} {
 		// Starting a server runs a program, as starting a run does.

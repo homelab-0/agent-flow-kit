@@ -696,3 +696,13 @@ func TestLocalLoadHandRouterOwnCtxWithoutMark(t *testing.T) {
 		t.Errorf("checks %+v", cs)
 	}
 }
+
+// With no catalog downloaded, an unknown name says how to get one, as
+// it may be a recipe key.
+func TestLocalPullNoCatalogSaysSo(t *testing.T) {
+	setupPull(t)
+	_, errb, code := runLocal("pull", "org/x/recipe.key", "-y")
+	if code != 2 || !strings.Contains(errb, "no model catalog here yet") || !strings.Contains(errb, "afk local catalog update") {
+		t.Errorf("%d %q", code, errb)
+	}
+}

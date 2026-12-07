@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalEngine, LocalModelsView, Machine, MachineGPU, ModelFit } from "../api";
+import type { APIView, ConfigData, ConfigRow, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -895,9 +895,22 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
 
 function LocalEngines() {
   const { canManage, canStart: canRun, say } = useShared();
-  const m = useLoad<{ view: { engines: LocalEngine[] } }>("/v1/afk/local/engines");
+  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[] } }>("/v1/afk/local/engines");
   const [busy, setBusy] = useState("");
   const engines = m.data?.view.engines ?? [];
+  const runs = m.data?.view.runs ?? [];
+  const stopRun = async (r: LocalRun) => {
+    setBusy(r.name);
+    try {
+      const res = await post<{ said: string }>(`/v1/afk/local/runs/${encodeURIComponent(r.name)}/stop`);
+      say(res.said);
+    } catch (err) {
+      say(String((err as Error).message ?? err), true);
+    } finally {
+      setBusy("");
+      m.reload();
+    }
+  };
   const running = engines.filter((e) => e.running).length;
   const act = async (e: LocalEngine, verb: "start" | "stop") => {
     setBusy(e.name);
@@ -972,6 +985,35 @@ function LocalEngines() {
             </section>
           );
         })}
+        {m.data && (
+          <section className="box" style={{ padding: "12px 16px" }}>
+            <b style={{ fontWeight: 600 }}>Containers AFK started</b>
+            <p className="muted" style={{ margin: "6px 0 0" }}>
+              A catalog recipe run in docker or podman: its image pinned by digest, the weights AFK pulled mounted read-only, its server on 127.0.0.1 only. Starting one pulls an image, so it runs in a terminal: <span className="mono">afk local run &lt;recipe&gt;</span>.
+            </p>
+            {runs.length === 0 && <div className="faint" style={{ marginTop: 8 }}>None.</div>}
+            {runs.map((r) => (
+              <div key={r.name} style={{ marginTop: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <span className="mono wrap">{r.recipe}</span>
+                  <span className={r.status === "running" ? "good" : "warn"}>{r.status ?? "unknown"}</span>
+                  {canManage && (
+                    <button className="btn sm" type="button" style={{ marginLeft: "auto" }} disabled={busy !== ""} onClick={() => stopRun(r)}>
+                      {busy === r.name ? "Stopping…" : "Stop"}
+                    </button>
+                  )}
+                </div>
+                <dl className="kv" style={{ margin: "6px 0 0" }}>
+                  <dt>Server</dt><dd className="mono wrap">http://127.0.0.1:{r.port}</dd>
+                  {r.served && (<><dt>Model</dt><dd className="mono wrap">{r.served}</dd></>)}
+                  <dt>Image</dt><dd className="mono wrap">{r.image}</dd>
+                  <dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd>
+                  <dt>Stop</dt><dd className="mono wrap">afk local stop {r.recipe}</dd>
+                </dl>
+              </div>
+            ))}
+          </section>
+        )}
       </main>
     </>
   );
