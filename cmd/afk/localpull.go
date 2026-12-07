@@ -816,7 +816,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				localengine.PresetApplied(e, model)
 			default:
 				if !keep && !was {
-					_ = r.Unload(lctx, model)
+					_ = r.UnloadWait(lctx, model)
 				}
 				return c, fmt.Errorf("llama.cpp loaded %s at %d context, not the %d in AFK's preset (it hasn't read the preset since AFK changed it, or its own -c wins), so nothing was saved; restart it with --models-preset %s and no -c of its own, or check it at the context it runs: afk local load %s --ctx %d", model, info.Ctx, ctxN, localengine.PresetFile(e), model, info.Ctx)
 			}
@@ -824,7 +824,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		c.Ctx = info.Ctx
 		c.GPU, c.CPU, c.Host, c.Full, c.Devices = splitLlamaMemory(info.Devices)
 		if !keep && !was {
-			_ = r.Unload(lctx, model)
+			_ = r.UnloadWait(lctx, model)
 		}
 	default:
 		return c, fmt.Errorf("AFK can't load models into %s", man.Display)
