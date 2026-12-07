@@ -100,7 +100,18 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	env := plan.Env
 	if plan.Argv != nil {
 		// vLLM's own helpers (the compilers it calls) come from its venv.
-		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		path := filepath.Join(dir, "bin") + string(os.PathListSeparator) + os.Getenv("PATH")
+		// FlashInfer compiles some kernels at the first start with the
+		// CUDA toolkit's nvcc; one installed off PATH (/opt/cuda on Arch)
+		// is pointed at, and its absence is said up front.
+		switch cuda, onPath := findCUDA(); {
+		case cuda == "":
+			plan.Notes = append(plan.Notes, "no CUDA toolkit (nvcc) found on PATH, in $CUDA_HOME, /usr/local/cuda or /opt/cuda: vLLM compiles some kernels at the first start and stops without it; install your system's CUDA toolkit package")
+		case !onPath:
+			env = append(env, "CUDA_HOME="+cuda)
+			path += string(os.PathListSeparator) + filepath.Join(cuda, "bin")
+		}
+		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+path)
 		// The token reaches vLLM only when asked for, as with a
 		// container: not from AFK's environment, nor from the token file
 		// huggingface_hub would otherwise read.
@@ -114,13 +125,17 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		plan.Env = env
 	}
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
+	visible := spec.Env["CUDA_VISIBLE_DEVICES"]
+	if visible == "" {
+		visible = os.Getenv("CUDA_VISIBLE_DEVICES")
+	}
+	memErr := spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), visible)
 	if dry {
 		if f.json {
-			install := steps
-			if steps != nil {
-				install = append(slices.Clone(steps), []string{localrun.VenvBin(dir), "download-kernels"})
+			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": steps, "spec": spec, "port": port, "gpu_users": users}
+			if memErr != nil {
+				out["gpu_memory"] = memErr.Error()
 			}
-			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "native": true, "vllm": v, "venv": dir, "install": install, "spec": spec, "port": port, "gpu_users": users}
 			if plan.Argv != nil {
 				out["command"] = plan.Argv
 				out["env"] = shownEnv(plan.Env)
@@ -142,7 +157,13 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		if wErr != nil {
 			fmt.Fprintf(stdout, "Not ready to run yet: %v\n", wErr)
 		}
+		if memErr != nil {
+			fmt.Fprintf(stdout, "Won't start now: %v\n", memErr)
+		}
 		return 0
+	}
+	if memErr != nil {
+		return fail(memErr)
 	}
 	printNativePlan(stderr, id, spec, v, dir, steps, port, plan, users, tokenAsk, f.hfToken)
 	if !f.yes {
@@ -162,7 +183,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	sctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
 	if install {
-		if err := installVenv(sctx, dir, bin, steps, stderr); err != nil {
+		if err := installVenv(sctx, dir, steps, stderr); err != nil {
 			return fail(err)
 		}
 	}
@@ -236,6 +257,9 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
+		if cause := localrun.NativeCause(e.State, spec.Name); cause != "" {
+			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
+		}
 		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
@@ -243,7 +267,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 
 // installVenv makes the venv: each step in turn, output to w. A step
 // that fails (or Ctrl+C) leaves no half-made venv behind.
-func installVenv(ctx context.Context, dir, bin string, steps [][]string, w io.Writer) error {
+func installVenv(ctx context.Context, dir string, steps [][]string, w io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
@@ -257,16 +281,6 @@ func installVenv(ctx context.Context, dir, bin string, steps [][]string, w io.Wr
 			}
 			return fmt.Errorf("%s failed: %v; nothing was kept", filepath.Base(s[0])+" "+s[1], err)
 		}
-	}
-	// Kernels that aren't downloaded compile at the first start instead
-	// (minutes on newer GPUs); a release without the command skips it.
-	fmt.Fprintf(w, "$ %s download-kernels\n", bin)
-	if err := runRunner.Stream(ctx, w, bin, "download-kernels"); err != nil {
-		if ctx.Err() != nil {
-			_ = os.RemoveAll(dir)
-			return errors.New("stopped installing vLLM; nothing was kept")
-		}
-		fmt.Fprintf(w, "(vllm download-kernels didn't run: %v; kernels compile at the first start instead)\n", err)
 	}
 	if err := localrun.MarkVenvReady(dir); err != nil {
 		_ = os.RemoveAll(dir)
@@ -283,7 +297,6 @@ func printNativePlan(w io.Writer, id string, s localrun.Spec, v, dir string, ste
 		for _, st := range steps {
 			fmt.Fprintf(w, "             %s\n", shellJoin(st))
 		}
-		fmt.Fprintf(w, "             %s download-kernels\n", localrun.VenvBin(dir))
 	}
 	fmt.Fprintf(w, "  server   http://127.0.0.1:%d (loopback only)\n", port)
 	if s.Served != "" {
@@ -422,4 +435,24 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return fail(usageError{errors.New("use afk local vllm, or afk local vllm rm <version>")}, 2)
+}
+
+// findCUDA is the CUDA toolkit vLLM's kernel builds use: its folder, and
+// whether its nvcc is already on PATH ("" when there is none).
+func findCUDA() (string, bool) {
+	if p, err := runLookPath("nvcc"); err == nil {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		return filepath.Dir(filepath.Dir(p)), true
+	}
+	for _, d := range []string{os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH"), "/usr/local/cuda", "/opt/cuda"} {
+		if d == "" {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(d, "bin", "nvcc")); err == nil && !st.IsDir() {
+			return d, false
+		}
+	}
+	return "", false
 }

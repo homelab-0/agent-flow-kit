@@ -404,7 +404,7 @@ func Ready(ctx context.Context, c *http.Client, url string, alive func() (bool, 
 			}
 		}
 		if ok, why := alive(); !ok {
-			return fmt.Errorf("the container stopped (%s)", why)
+			return fmt.Errorf("its server stopped (%s)", why)
 		}
 		if tick != nil {
 			tick(time.Since(start))

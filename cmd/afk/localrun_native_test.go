@@ -56,7 +56,7 @@ func TestLocalRunNative(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "model-vllm is up at http://127.0.0.1:") {
 		t.Fatalf("run %d %q %q", code, out, errb)
 	}
-	if c.called("venv") == nil || c.called("pip") == nil || c.called("download-kernels") == nil {
+	if c.called("venv") == nil || c.called("pip") == nil {
 		t.Errorf("install steps %q", c.calls)
 	}
 	dir := localrun.VenvDir(config.DataDir(f.e.Home, f.e.Getenv), "0.30.0")

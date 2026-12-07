@@ -586,3 +586,38 @@ func TestNativePlanRefusesOddPaths(t *testing.T) {
 		t.Errorf("after a newline: %q", got)
 	}
 }
+
+func TestVLLMMemory(t *testing.T) {
+	s := Spec{Image: "vllm/vllm-openai:v0.30.0@sha256:" + strings.Repeat("a", 64), Args: []string{"serve", "/m", "--gpu-memory-utilization=0.9", "-tp", "1"}}
+	if share, n := s.VLLMMemory(); share != 0.9 || n != 1 {
+		t.Fatalf("%v %v", share, n)
+	}
+	gs := []GPUMem{{Index: 0, TotalMiB: 32607, FreeMiB: 28800}}
+	err := s.CheckVLLMMemory(gs, "")
+	if err == nil || !strings.Contains(err.Error(), "--gpu-memory 0.86") {
+		t.Fatalf("%v", err)
+	}
+	if s.CheckVLLMMemory(gs, "1") != nil {
+		t.Error("checked GPUs CUDA_VISIBLE_DEVICES picks")
+	}
+	s.SetVLLMMemory(0.5)
+	if share, _ := s.VLLMMemory(); share != 0.5 || slices.Contains(s.Args, "--gpu-memory-utilization=0.9") {
+		t.Errorf("%v %q", share, s.Args)
+	}
+	if err := s.CheckVLLMMemory(gs, ""); err != nil {
+		t.Error(err)
+	}
+	if (Spec{Image: "lmsysorg/sglang:x"}).CheckVLLMMemory(gs, "") != nil {
+		t.Error("checked a recipe that isn't vLLM's")
+	}
+}
+
+func TestNativeCause(t *testing.T) {
+	state := t.TempDir()
+	_ = os.MkdirAll(Dir(state), 0o755)
+	log := "(EngineCore pid=1) ERROR [core.py:1] ValueError: Free memory on device cuda:0 (28.17/31.37 GiB) is less than desired\nTraceback...\nRuntimeError: Engine core initialization failed. See root cause above.\n"
+	_ = os.WriteFile(LogFile(state, "afk-x"), []byte(log), 0o644)
+	if got := NativeCause(state, "afk-x"); !strings.HasPrefix(got, "ValueError: Free memory") {
+		t.Errorf("%q", got)
+	}
+}

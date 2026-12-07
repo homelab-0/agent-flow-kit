@@ -26,7 +26,8 @@ import (
 const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a container
 
   afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run]
-                [--no-wait] [--wait 30m] [--hf-token] [--json] [-y]
+                [--no-wait] [--wait 30m] [--hf-token] [--gpu-memory F]
+                [--json] [-y]
                             start the recipe's container: its image pinned by
                             digest, the weights AFK pulled mounted read-only,
                             its server on 127.0.0.1 only, the GPU passed in.
@@ -37,6 +38,10 @@ const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a containe
                             AFK installs the vLLM release the recipe's image
                             carries into a Python environment of its own (uv)
                             and starts the recipe's vllm serve there
+                            --gpu-memory F asks vLLM for that share of each
+                            GPU's memory instead of the recipe's (vLLM stops at
+                            start when less than its share is free; AFK checks
+                            first)
   afk local stop <recipe>   stop and remove the container AFK started (or
                             stop the native run)
   afk local ps [--json]     the containers AFK started and whether they run
@@ -62,6 +67,7 @@ type runFlags struct {
 	dry, noWait, json, yes, hp bool
 	hfToken                    bool
 	native                     bool
+	gpuMem                     float64
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
 }
@@ -100,6 +106,16 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			f.hfToken, f.runOnly = on, name
 		case "--native":
 			f.native, f.runOnly = true, name
+		case "--gpu-memory":
+			v, err := val()
+			if err != nil {
+				return f, err
+			}
+			x, err := strconv.ParseFloat(v, 64)
+			if err != nil || x < 0.05 || x > 0.98 {
+				return f, fmt.Errorf("--gpu-memory %q isn't a share of the GPU's memory between 0.05 and 0.98", v)
+			}
+			f.gpuMem, f.runOnly = x, name
 		case "--json":
 			f.json = true
 		case "-y", "--yes":
@@ -216,6 +232,12 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if !f.hfToken {
 		spec.TokenEnv = nil
 	}
+	if f.gpuMem > 0 {
+		if !spec.IsVLLM() {
+			return fail(usageError{errors.New("--gpu-memory sets vLLM's --gpu-memory-utilization, and this recipe doesn't run vLLM")})
+		}
+		spec.SetVLLMMemory(f.gpuMem)
+	}
 	if f.native {
 		if f.runtime != "" {
 			return fail(usageError{errors.New("--native runs without a container, so --runtime doesn't apply")})
@@ -274,9 +296,13 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	users := localrun.GPUUsers(ctx, runRunner, runLookPath)
+	memErr := spec.CheckVLLMMemory(localrun.GPUMemory(ctx, runRunner, runLookPath), spec.Env["CUDA_VISIBLE_DEVICES"])
 	if f.dry || f.json && !f.yes {
 		if f.json {
 			out := map[string]any{"verb": "run", "done": false, "dry_run": true, "spec": spec, "runtime": rt, "port": port, "gpu_users": users}
+			if memErr != nil {
+				out["gpu_memory"] = memErr.Error()
+			}
 			if argv2 != nil {
 				out["command"] = append([]string{rt.Path}, argv2...)
 			}
@@ -290,7 +316,13 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if wErr != nil {
 			fmt.Fprintf(stdout, "Not ready to run yet: %v\n", wErr)
 		}
+		if memErr != nil {
+			fmt.Fprintf(stdout, "Won't start now: %v\n", memErr)
+		}
 		return 0
+	}
+	if memErr != nil {
+		return fail(memErr)
 	}
 	printRunPlan(stderr, id, spec, tokenAsk, rt, port, argv2, users, f.hfToken)
 	if !f.yes {
@@ -542,7 +574,12 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 		return 0
 	}
 	for _, r := range recs {
-		fmt.Fprintf(stdout, "%s  %s  %s  %s (%s)  started %s\n", r.Recipe, r.Status, r.URL(), r.Name, r.Runtime.Name, r.StartedAt.Local().Format("2006-01-02 15:04"))
+		how := r.Name + " (" + r.Runtime.Name + ")"
+		if r.Runtime.Name == localrun.Native {
+			pid, _, _ := strings.Cut(r.ID, " ")
+			how = "natively, pid " + pid + ", " + r.Runtime.Path
+		}
+		fmt.Fprintf(stdout, "%s  %s  %s  %s  started %s\n", r.Recipe, r.Status, r.URL(), how, r.StartedAt.Local().Format("2006-01-02 15:04"))
 	}
 	return 0
 }
@@ -574,7 +611,11 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		} else if gone {
 			fmt.Fprintf(stdout, "%s was already gone; AFK forgot its record and files.\n", r.Name)
 		} else {
-			fmt.Fprintf(stdout, "Stopped and removed %s.\n", r.Name)
+			if r.Runtime.Name == localrun.Native {
+				fmt.Fprintf(stdout, "Stopped %s.\n", r.Name)
+			} else {
+				fmt.Fprintf(stdout, "Stopped and removed %s.\n", r.Name)
+			}
 		}
 		return 0
 	}
@@ -614,7 +655,10 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 			Next:          "s stops and removes it (afk local stop " + r.Recipe + ")"}
 		if r.Runtime.Name == localrun.Native {
 			row.Native = true
-			row.InstalledText = "natively, " + st
+			row.InstalledText = "natively"
+			if st != "running" {
+				row.InstalledText += ", " + st
+			}
 			row.Program = r.Runtime.Path + " (the vLLM release in " + r.Image + ")"
 			row.Next = "s stops it (afk local stop " + r.Recipe + ")"
 		}

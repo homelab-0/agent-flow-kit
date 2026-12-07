@@ -411,6 +411,28 @@ func tailFile(p string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
+// causeRE is a Python exception line: "ValueError: ...".
+var causeRE = regexp.MustCompile(`^(?:[\w.]+\.)?(\w+(?:Error|Exception)): (.+)$`)
+
+// NativeCause is the root error a failed native run of name logged: its
+// last exception line that isn't vLLM's own "Engine core initialization
+// failed" wrapper ("" when there is none).
+func NativeCause(state, name string) string {
+	lines := strings.Split(tailFile(LogFile(state, name), 400), "\n")
+	cause := ""
+	for _, l := range lines {
+		// Drop the prefix vLLM's processes put on each line.
+		if i := strings.Index(l, "] "); i >= 0 && strings.HasPrefix(l, "(") {
+			l = l[i+2:]
+		}
+		l = strings.TrimSpace(l)
+		if m := causeRE.FindStringSubmatch(l); m != nil && !strings.Contains(l, "Engine core initialization failed") {
+			cause = l
+		}
+	}
+	return cause
+}
+
 // NativeLogs are the last n lines a native run of name wrote.
 func NativeLogs(state, name string, n int) string { return tailFile(LogFile(state, name), n) }
 

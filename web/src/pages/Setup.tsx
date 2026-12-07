@@ -1006,7 +1006,7 @@ function LocalEngines() {
                 <dl className="kv" style={{ margin: "6px 0 0" }}>
                   <dt>Server</dt><dd className="mono wrap">http://127.0.0.1:{r.port}</dd>
                   {r.served && (<><dt>Model</dt><dd className="mono wrap">{r.served}</dd></>)}
-                  <dt>Image</dt><dd className="mono wrap">{r.image}</dd>
+                  <dt>{r.runtime.name === "native" ? "vLLM of" : "Image"}</dt><dd className="mono wrap">{r.image}</dd>
                   {r.runtime.name === "native" ? (
                     <><dt>Runs</dt><dd className="mono wrap">natively, {r.runtime.path}</dd></>
                   ) : (
