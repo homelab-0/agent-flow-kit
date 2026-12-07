@@ -123,7 +123,10 @@ func TestShapeMLAAndExperts(t *testing.T) {
 		{"general.architecture", "deepseek2"},
 		{"deepseek2.block_count", uint32(2)},
 		{"deepseek2.attention.kv_lora_rank", uint32(512)},
-		{"deepseek2.rope.dimension_count", uint32(64)},
+		{"deepseek2.attention.head_count_kv", uint32(1)},
+		{"deepseek2.attention.key_length", uint32(576)},
+		{"deepseek2.attention.value_length", uint32(512)},
+		{"deepseek2.attention.key_length_mla", uint32(192)},
 		{"deepseek2.expert_count", uint32(64)},
 		{"deepseek2.expert_used_count", uint32(6)},
 	}
@@ -136,7 +139,9 @@ func TestShapeMLAAndExperts(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := ShapeOf(h)
-	if !s.MLA || s.KVPerToken != 2*(512+64)*2 || s.Experts != 64 || s.ExpertsUsed != 6 {
+	// Converted for latent attention: one KV head of the latent's sizes,
+	// as llama.cpp keeps it without flash attention.
+	if !s.MLA || s.KVPerToken != 2*(576+512)*2 || s.Experts != 64 || s.ExpertsUsed != 6 {
 		t.Fatalf("%+v", s)
 	}
 	if s.ExpertBytes != 256*64*64/32*34 || s.TensorBytes != s.ExpertBytes+256*256*2 {
@@ -163,6 +168,69 @@ func TestReadShortAndBad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s := ShapeOf(h); s.TensorBytes != 0 || s.Params != 32 {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestShapeHostileCounts(t *testing.T) {
+	// A block count no model has would size a per-layer array of 2^36:
+	// it's read as unknown instead.
+	kvs := []kv{
+		{"general.architecture", "llama"},
+		{"general.name", "evil\x1b]0;pwned\x07name"},
+		{"llama.block_count", uint64(1 << 36)},
+		{"llama.attention.head_count_kv", uint32(8)},
+		{"llama.attention.key_length", uint32(128)},
+		{"llama.attention.value_length", uint32(128)},
+	}
+	h, err := Read(bytes.NewReader(write(kvs, []Tensor{{Name: "x", Dims: []uint64{1 << 40, 1 << 40}, Type: 0}})), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ShapeOf(h)
+	if s.Layers != 0 || s.KVKnown || s.Params != 0 || s.TensorBytes != 0 {
+		t.Errorf("%+v", s)
+	}
+	if strings.ContainsAny(s.Name, "\x1b\x07") || s.Name != "evil]0;pwnedname" {
+		t.Errorf("name %q", s.Name)
+	}
+}
+
+func TestReadKeepsFewArrayValues(t *testing.T) {
+	var kvs []kv
+	for i := range 40 {
+		kvs = append(kvs, kv{"a." + strings.Repeat("x", i), make([]uint32, 4000)})
+	}
+	h, err := Read(bytes.NewReader(write(kvs, nil)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := 0
+	for _, v := range h.Meta {
+		if a, ok := v.([]any); ok {
+			kept += len(a)
+		}
+	}
+	if kept > maxKeptTotal {
+		t.Errorf("kept %d values", kept)
+	}
+}
+
+func TestShapeFullAttentionInterval(t *testing.T) {
+	// Qwen3-Next: 48 layers, a KV cache in every fourth.
+	kvs := []kv{
+		{"general.architecture", "qwen3next"},
+		{"qwen3next.block_count", uint32(48)},
+		{"qwen3next.full_attention_interval", uint32(4)},
+		{"qwen3next.attention.head_count_kv", uint32(2)},
+		{"qwen3next.attention.key_length", uint32(256)},
+		{"qwen3next.attention.value_length", uint32(256)},
+	}
+	h, err := Read(bytes.NewReader(write(kvs, nil)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := ShapeOf(h); s.KVLayers != 12 || s.KVPerToken != 12*2*512*2 || !s.Recurrent {
 		t.Errorf("%+v", s)
 	}
 }

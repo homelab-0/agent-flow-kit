@@ -88,18 +88,7 @@ func SearchGGUF(ctx context.Context, c *http.Client, words string, limit int, to
 
 // cleanText keeps printable text only, cut to n bytes: what Hugging
 // Face sends goes to a terminal.
-func cleanText(s string, n int) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-			return -1
-		}
-		return r
-	}, s)
-	if len(s) > n {
-		s = s[:n]
-	}
-	return s
-}
+func cleanText(s string, n int) string { return gguf.Clean(s, n) }
 
 // Quant is one quantization of a GGUF repo: its file, or the parts of a
 // split file, and their size.
@@ -141,7 +130,10 @@ func Quants(files []HFFile) []Quant {
 	groups := map[string][]part{}
 	var order []string
 	for _, f := range files {
-		if !strings.HasSuffix(strings.ToLower(f.Path), ".gguf") || strings.Contains(strings.ToLower(path.Base(f.Path)), "mmproj") {
+		base := strings.ToLower(path.Base(f.Path))
+		// Vision projectors, importance matrices and vocabulary-only
+		// files are GGUF too, but not models.
+		if !strings.HasSuffix(base, ".gguf") || strings.Contains(base, "mmproj") || strings.Contains(base, "imatrix") || strings.HasPrefix(base, "ggml-vocab") || gguf.Clean(f.Path, len(f.Path)) != f.Path {
 			continue
 		}
 		key, i, of := f.Path, 1, 1

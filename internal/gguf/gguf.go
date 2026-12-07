@@ -23,6 +23,8 @@ const (
 	maxKeptString = 1 << 20
 	maxArray      = 1 << 26
 	maxKeptArray  = 4096 // numeric arrays kept (per-layer values)
+	maxKeptTotal  = 1 << 16
+	maxDimProduct = 1 << 48
 	maxDims       = 8
 )
 
@@ -50,23 +52,27 @@ type Tensor struct {
 	Type uint32
 }
 
-// Elements is how many values the tensor holds.
-func (t Tensor) Elements() uint64 {
+// Elements is how many values the tensor holds; ok is false for
+// dimensions no real tensor has (their product past 2^48).
+func (t Tensor) Elements() (uint64, bool) {
 	n := uint64(1)
 	for _, d := range t.Dims {
+		if d != 0 && n > maxDimProduct/d {
+			return 0, false
+		}
 		n *= d
 	}
-	return n
+	return n, true
 }
 
 // Bytes is the tensor's size in the file; ok is false for a type AFK
 // doesn't know the size of.
 func (t Tensor) Bytes() (uint64, bool) {
 	s, ok := typeSizes[t.Type]
-	if !ok {
+	n, sane := t.Elements()
+	if !ok || !sane {
 		return 0, false
 	}
-	n := t.Elements()
 	return n / s.block * s.bytes, true
 }
 
@@ -141,6 +147,9 @@ type reader struct {
 	r   *bufio.Reader
 	err error
 	buf [8]byte
+	// kept is how many array values have been kept, against
+	// maxKeptTotal: a header of many small arrays can't grow without end.
+	kept int
 }
 
 func (b *reader) bytes(n int) []byte {
@@ -235,7 +244,7 @@ func (b *reader) value(t uint32, depth int) any {
 			b.err = fmt.Errorf("an array of %d values in the header", n)
 			return nil
 		}
-		if sz, ok := scalarSize[et]; ok && (n > maxKeptArray || et == 7) {
+		if sz, ok := scalarSize[et]; ok && (n > maxKeptArray || et == 7 || b.kept+int(n) > maxKeptTotal) {
 			b.skip(sz * n)
 			return ArrayInfo{Type: et, Len: n}
 		}
@@ -256,6 +265,7 @@ func (b *reader) value(t uint32, depth int) any {
 			}
 			return ArrayInfo{Type: et, Len: n}
 		}
+		b.kept += int(n)
 		out := make([]any, 0, n)
 		for i := uint64(0); i < n && b.err == nil; i++ {
 			out = append(out, b.value(et, depth+1))
@@ -271,8 +281,24 @@ func (b *reader) value(t uint32, depth int) any {
 // Arch is the model's architecture (general.architecture).
 func (h *Header) Arch() string { s, _ := h.Meta["general.architecture"].(string); return s }
 
-// String is a string value.
+// String is a string value, as the file has it: it may hold any byte.
 func (h *Header) String(key string) string { s, _ := h.Meta[key].(string); return s }
+
+// Clean keeps printable text only, cut to n bytes: what a file says goes
+// to a terminal.
+func Clean(s string, n int) string {
+	s = strings.ToValidUTF8(s, "")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > n {
+		s = strings.ToValidUTF8(s[:n], "")
+	}
+	return s
+}
 
 // Uint is a whole-number value, ok false when there is none.
 func (h *Header) Uint(key string) (uint64, bool) { return asUint(h.Meta[key]) }
@@ -284,6 +310,9 @@ func (h *Header) ArchUint(key string) (uint64, bool) { return h.Uint(h.Arch() + 
 // the array the file gives per layer. ok is false when it is missing or
 // its array has another length.
 func (h *Header) PerLayer(key string, n int) ([]uint64, bool) {
+	if n <= 0 || n > maxKeptArray {
+		return nil, false
+	}
 	v := h.Meta[h.Arch()+"."+key]
 	if u, ok := asUint(v); ok {
 		out := make([]uint64, n)

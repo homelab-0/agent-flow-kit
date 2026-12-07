@@ -92,23 +92,57 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	if len(qs) == 0 {
 		return Report{}, fmt.Errorf("%s has no GGUF model files; llama.cpp and Ollama run GGUF", repo)
 	}
-	// Every quantization shares the model's shape: read the smallest's
-	// header (its first part, for a split file).
-	h, err := localstore.Header(ctx, c, repo, commit, qs[0].Files[0], token)
-	if err != nil {
-		return Report{}, err
+	// Every quantization shares the model's shape: read the header of
+	// the smallest that names its quantization (the first part, for a
+	// split file), and of the next when that one isn't a model.
+	var lastErr error
+	tries := 0
+	for _, q := range qs {
+		if localstore.QuantName(q.Files[0]) == "" && len(qs) > 1 {
+			continue
+		}
+		if tries++; tries > 3 {
+			break
+		}
+		h, err := localstore.Header(ctx, c, repo, commit, q.Files[0], token)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if t := h.String("general.type"); h.Arch() == "" || t != "" && t != "model" {
+			lastErr = fmt.Errorf("%s isn't a model (its header names no architecture, or its type is %q)", q.Files[0], gguf.Clean(t, 32))
+			continue
+		}
+		r.HeaderFrom, r.Shape = q.Files[0], gguf.ShapeOf(h)
+		if len(q.Files) > 1 {
+			r.Notes = append(r.Notes, "the experts' share is read from the first part of a split file")
+		}
+		break
 	}
-	r.HeaderFrom = qs[0].Files[0]
-	r.Shape = gguf.ShapeOf(h)
-	if len(qs[0].Files) > 1 {
-		r.Notes = append(r.Notes, "the experts' share is read from the first part of a split file")
+	if r.HeaderFrom == "" {
+		if lastErr == nil {
+			lastErr = fmt.Errorf("%s has no GGUF file AFK could read a model's header from", repo)
+		}
+		return Report{}, lastErr
 	}
+	seen := map[string]int{}
+	for _, q := range qs {
+		seen[strings.ToUpper(q.Name)]++
+	}
+	dup := false
 	for _, q := range qs {
 		out := Quant{Quant: q, Fit: localmodels.FitGGUF(r.Shape, q.Bytes, m, target)}
-		if localstore.QuantName(q.Files[0]) != "" {
+		switch {
+		case localstore.QuantName(q.Files[0]) == "":
+		case seen[strings.ToUpper(q.Name)] > 1:
+			dup = true
+		default:
 			out.Pull = repo + ":" + q.Name
 		}
 		r.Quants = append(r.Quants, out)
+	}
+	if dup {
+		r.Notes = append(r.Notes, "some quantizations share a name (several models or folders in one repo), so repo:QUANT can't say which; their sizes are each file's, their shape the one read")
 	}
 	return Report{Schema: Schema, Query: repo, Repo: r}, nil
 }

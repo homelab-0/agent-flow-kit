@@ -864,15 +864,24 @@ function countText(n: number): string {
 // ModelSearch searches Hugging Face for GGUF models, and shows how each
 // quantization of a repo fits here (afk local search).
 function ModelSearch() {
+  const { canManage } = useShared();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [from, setFrom] = useState("");
   const s = useLoad<{ view: SearchReport }>(q ? `/v1/afk/local/search?q=${encodeURIComponent(q)}` : null);
-  const r = s.data?.view;
+  const r = q ? s.data?.view : undefined;
   const run = (x: string, back = "") => {
     setFrom(back);
     setQ(x.trim());
   };
+  if (!canManage) {
+    return (
+      <section className="box" style={{ padding: "12px 16px" }}>
+        <b style={{ fontWeight: 600 }}>Search Hugging Face</b>
+        <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>Searching downloads from Hugging Face with this machine's token, so it needs web.control set to manage. In a terminal: afk local search &lt;words or owner/repo&gt;.</div>
+      </section>
+    );
+  }
   return (
     <section className="box" style={{ padding: "12px 16px" }}>
       <form

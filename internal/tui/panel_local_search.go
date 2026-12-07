@@ -20,8 +20,8 @@ type searchView struct {
 	sel     int
 	loading bool
 	// words is the word search a repo was opened from, so esc goes back
-	// to it.
-	words *searchView
+	// to it; prev what showed before this search, back on a failure.
+	words, prev *searchView
 }
 
 type searchMsg struct {
@@ -58,7 +58,7 @@ func (p *Panel) searchRun(q string, from *searchView) tea.Cmd {
 	}
 	p.searchGen++
 	gen := p.searchGen
-	p.search = &searchView{query: q, loading: true, words: from}
+	p.search = &searchView{query: q, loading: true, words: from, prev: p.search}
 	return func() tea.Msg {
 		r, err := src.LocalSearch(ctx, q)
 		return searchMsg{panel: id, gen: gen, query: q, r: r, err: err}
@@ -71,10 +71,13 @@ func (p *Panel) searchDone(msg searchMsg) {
 	}
 	if msg.err != nil {
 		p.notice = "search: " + msg.err.Error()
-		p.search = p.search.words // back to where it was opened from
+		p.search = p.search.prev // back to what showed before
+		if p.search != nil {
+			p.search.prev = nil
+		}
 		return
 	}
-	p.search.loading, p.search.r = false, msg.r
+	p.search.loading, p.search.r, p.search.prev = false, msg.r, nil
 }
 
 func (p *Panel) searchKey(k string) tea.Cmd {
@@ -82,9 +85,12 @@ func (p *Panel) searchKey(k string) tea.Cmd {
 	switch k {
 	case "esc":
 		p.search = s.words
+		if p.search != nil {
+			p.search.prev = nil
+		}
 		p.searchGen++ // a search still running is dropped
 		return nil
-	case "s", "/":
+	case "s":
 		return p.searchAsk()
 	case "up", "k":
 		if s.sel > 0 {

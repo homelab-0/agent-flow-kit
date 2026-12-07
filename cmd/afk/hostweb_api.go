@@ -17,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/gguf"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
@@ -318,8 +319,9 @@ func webRoutes(api *host.API, h *hostDeps) {
 	// A Hugging Face search for GGUF models (q: words), or one repo's
 	// quantizations checked against this machine (q: owner/name). It
 	// reads Hugging Face only (a repo's file list and one header) and
-	// changes nothing here.
-	api.Get("/v1/afk/local/search", func(ctx context.Context, r *host.Request) (any, error) {
+	// changes nothing here, but it downloads up to a few hundred MB with
+	// the host's Hugging Face token, so it takes the manage level.
+	api.Do(http.MethodGet, "/v1/afk/local/search", "local.search", host.Manage, func(r *host.Request) string { return gguf.Clean(r.URL.Query().Get("q"), 200) }, func(ctx context.Context, r *host.Request) (any, error) {
 		qv := r.URL.Query()
 		q := strings.TrimSpace(qv.Get("q"))
 		if q == "" {

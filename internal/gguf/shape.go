@@ -24,14 +24,15 @@ type Shape struct {
 	// Recurrent says some layers keep a recurrent state instead of a KV
 	// cache; it is small and fixed, and not counted.
 	Recurrent bool `json:"recurrent,omitempty"`
-	// MLA says the model caches a compressed latent (DeepSeek's
-	// multi-head latent attention).
+	// MLA says the file was converted for DeepSeek's multi-head latent
+	// attention, which llama.cpp caches as a compressed latent.
 	MLA bool `json:"mla,omitempty"`
 	// Experts and ExpertsUsed are a mixture of experts' count and how
 	// many run per token (0 for a dense model).
 	Experts     int `json:"experts,omitempty"`
 	ExpertsUsed int `json:"experts_used,omitempty"`
-	// Params is the parameter count, from the tensor table (0 unknown).
+	// Params is the parameter count, from the tensor table (0 unknown,
+	// or a split file, whose first part holds only some tensors).
 	Params int64 `json:"params,omitempty"`
 	// TensorBytes is the tensors' size in this file, ExpertBytes the
 	// experts' share of it (both 0 when a type's size is unknown).
@@ -47,27 +48,26 @@ type Shape struct {
 
 // ShapeOf works out the model's shape from its header.
 func ShapeOf(h *Header) Shape {
-	s := Shape{Arch: h.Arch(), Name: h.String("general.name")}
-	if n, ok := h.ArchUint("block_count"); ok {
-		s.Layers = int(n)
+	s := Shape{Arch: Clean(h.Arch(), 64), Name: Clean(h.String("general.name"), 128)}
+	// Counts no real model has are read as unknown: a file may say
+	// anything.
+	count := func(most uint64) func(uint64, bool) int {
+		return func(v uint64, ok bool) int {
+			if !ok || v > most {
+				return 0
+			}
+			return int(v)
+		}
 	}
-	if n, ok := h.ArchUint("context_length"); ok {
-		s.TrainCtx = int(n)
-	}
-	if n, ok := h.ArchUint("attention.sliding_window"); ok {
-		s.SlidingWindow = int(n)
-	}
-	if n, ok := h.ArchUint("expert_count"); ok {
-		s.Experts = int(n)
-	}
-	if n, ok := h.ArchUint("expert_used_count"); ok {
-		s.ExpertsUsed = int(n)
-	}
-	if n, ok := h.Uint("split.count"); ok {
-		s.SplitCount = int(n)
-	}
-	if n, ok := h.Uint("general.file_type"); ok {
-		s.FileTypeCode = int(n)
+	s.Layers = count(4096)(h.ArchUint("block_count"))
+	s.TrainCtx = count(1 << 26)(h.ArchUint("context_length"))
+	s.SlidingWindow = count(1 << 26)(h.ArchUint("attention.sliding_window"))
+	s.Experts = count(1 << 16)(h.ArchUint("expert_count"))
+	s.ExpertsUsed = count(1 << 16)(h.ArchUint("expert_used_count"))
+	s.SplitCount = count(1 << 16)(h.Uint("split.count"))
+	s.FileTypeCode = count(1 << 16)(h.Uint("general.file_type"))
+	if _, ok := h.ArchUint("full_attention_interval"); ok {
+		s.Recurrent = true
 	}
 	if _, ok := h.ArchUint("ssm.state_size"); ok {
 		s.Recurrent = true
@@ -79,10 +79,16 @@ func ShapeOf(h *Header) Shape {
 	s.HasTemplate = tmpl != ""
 	s.Tools = strings.Contains(tmpl, "tools") || strings.Contains(tmpl, "tool_call")
 	s.KVPerToken, s.KVLayers, s.KVKnown = kvPerToken(h, s.Layers)
-	s.MLA = hasKey(h, "attention.kv_lora_rank")
+	s.MLA = hasKey(h, "attention.key_length_mla")
 	known := true
 	for _, t := range h.Tensors {
-		s.Params += int64(t.Elements())
+		e, sane := t.Elements()
+		if !sane {
+			known = false
+			s.Params = -1 << 62 // and so 0 below
+			continue
+		}
+		s.Params += int64(e)
 		b, ok := t.Bytes()
 		if !ok {
 			known = false
@@ -96,21 +102,24 @@ func ShapeOf(h *Header) Shape {
 	if !known {
 		s.TensorBytes, s.ExpertBytes = 0, 0
 	}
+	if s.SplitCount > 1 || s.Params < 0 {
+		s.Params = 0 // the part read holds only some of the tensors
+	}
 	return s
 }
 
 func hasKey(h *Header, key string) bool { _, ok := h.Meta[h.Arch()+"."+key]; return ok }
 
 // kvPerToken is llama.cpp's f16 KV cache per token: for each layer with
-// KV heads, heads × (key size + value size) × 2 bytes; with latent
-// attention, (latent rank + rope size) × 2 bytes per layer.
+// KV heads, heads × (key size + value size) × 2 bytes. A file converted
+// for latent attention (DeepSeek's MLA) says one KV head with the
+// latent's sizes, which this counts as llama.cpp keeps it without flash
+// attention; an older conversion of the same model says its full heads.
+// A hybrid whose recurrent layers sit between attention layers at a
+// fixed interval (Qwen3-Next) keeps a cache only in every interval-th.
 func kvPerToken(h *Header, layers int) (int64, int, bool) {
 	if layers <= 0 {
 		return 0, 0, false
-	}
-	if rank, ok := h.ArchUint("attention.kv_lora_rank"); ok {
-		rope, _ := h.ArchUint("rope.dimension_count")
-		return int64(layers) * int64(rank+rope) * 2, layers, true
 	}
 	kv, ok := h.PerLayer("attention.head_count_kv", layers)
 	if !ok {
@@ -124,10 +133,11 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 	emb, _ := h.ArchUint("embedding_length")
 	kLen, kOK := h.ArchUint("attention.key_length")
 	vLen, vOK := h.ArchUint("attention.value_length")
+	every, _ := h.ArchUint("full_attention_interval")
 	var total int64
 	n := 0
 	for i, k := range kv {
-		if k == 0 {
+		if k == 0 || k > 1<<12 || every > 1 && (i+1)%int(every) != 0 {
 			continue
 		}
 		kl, vl := kLen, vLen
@@ -142,6 +152,9 @@ func kvPerToken(h *Header, layers int) (int64, int, bool) {
 			if !vOK {
 				vl = d
 			}
+		}
+		if kl > 1<<16 || vl > 1<<16 {
+			return 0, 0, false
 		}
 		total += int64(k) * int64(kl+vl) * 2
 		n++

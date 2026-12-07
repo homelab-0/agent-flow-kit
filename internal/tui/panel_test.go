@@ -1966,3 +1966,35 @@ func TestPanelLocalSearch(t *testing.T) {
 		t.Errorf("esc should go back to the models in\n%s", s)
 	}
 }
+
+type failingSearch struct{ fakePanel }
+
+func (f *failingSearch) LocalSearch(ctx context.Context, q string) (*localsearch.Report, error) {
+	if q == "bad" {
+		return nil, errors.New("Hugging Face answered 503")
+	}
+	return f.fakePanel.LocalSearch(ctx, q)
+}
+
+// A search that fails leaves what was open; the palette still opens.
+func TestPanelLocalSearchFailureKeepsResults(t *testing.T) {
+	p := NewPanel(context.Background(), &failingSearch{}, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 110, Height: 50})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	p.Update(key("s"))
+	p.Update(key("q"))
+	p.Update(p.Update(key("enter"))())
+	p.Update(key("s"))
+	for _, r := range "bad" {
+		p.Update(key(string(r)))
+	}
+	p.Update(p.Update(key("enter"))())
+	if s := panelText(p); !strings.Contains(s, "o/m-GGUF") || !strings.Contains(p.notice, "503") {
+		t.Errorf("notice %q\n%s", p.notice, s)
+	}
+	p.Update(key("ctrl+p"))
+	if p.pal == nil {
+		t.Error("ctrl+p should open the palette over the search")
+	}
+}

@@ -765,8 +765,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	}
 	if p.search != nil && p.tab == TabLocal && p.viewOf(TabLocal) == localModelsView {
 		switch k {
-		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab", "[", "]":
-			// the tab and view keys still work; the search stays open
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9", "tab", "shift+tab", "[", "]", "ctrl+p", ":":
+			// the tab, view and palette keys still work; the search
+			// stays open
 		default:
 			return p.searchKey(k)
 		}

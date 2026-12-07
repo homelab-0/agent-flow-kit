@@ -117,7 +117,7 @@ func hfGet(ctx context.Context, c *http.Client, u, token string, extra http.Head
 
 func hfStatusErr(resp *http.Response, what string) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	msg := strings.TrimSpace(string(b))
+	msg := strings.TrimSpace(cleanText(string(b), 512))
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf("%s: Hugging Face refused (%s); a gated model needs its terms accepted on huggingface.co and HF_TOKEN set", what, resp.Status)
