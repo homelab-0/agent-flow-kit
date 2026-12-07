@@ -43,11 +43,6 @@ func TestFitGGUFLevels(t *testing.T) {
 		t.Errorf("cpu: %+v", f)
 	}
 	// 200 GB: too big.
-	noKV := qwen3_8b()
-	noKV.KVKnown = false
-	if f := FitGGUF(noKV, 1<<30, m, TargetCtx); f.Level != Unknown || !f.GPUUnread {
-		t.Errorf("unmeasured, no KV: %+v", f)
-	}
 	if f := FitGGUF(qwen3_8b(), 200<<30, m, TargetCtx); f.Level != TooBig {
 		t.Errorf("too big: %+v", f)
 	}
@@ -109,6 +104,11 @@ func TestFitGGUFUnmeasuredAndSplit(t *testing.T) {
 	f := FitGGUF(qwen3_8b(), 5_200_000_000, m, TargetCtx)
 	if f.Level != Unknown || f.Agent || !strings.Contains(f.Text, "if the GPU were idle") || !f.GPUUnread || f.MaxCtx != 0 {
 		t.Errorf("unmeasured: %+v", f)
+	}
+	noKV := qwen3_8b()
+	noKV.KVKnown = false
+	if f := FitGGUF(noKV, 1<<30, m, TargetCtx); f.Level != Unknown || !f.GPUUnread {
+		t.Errorf("unmeasured, no KV: %+v", f)
 	}
 	if f := FitGGUF(qwen3_8b(), 200<<30, m, TargetCtx); f.Level != TooBig {
 		t.Errorf("unmeasured too big: %+v", f)
