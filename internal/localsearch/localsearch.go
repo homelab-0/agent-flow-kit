@@ -133,7 +133,9 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		r.HeaderFrom, r.Shape = q.Files[0], gguf.ShapeOf(h)
 		if len(q.Files) > 1 {
 			// Split by its file names even if the header doesn't say so.
+			// Its tensor table is then one part's, so no parameter count.
 			r.Shape.SplitCount = max(r.Shape.SplitCount, len(q.Files))
+			r.Shape.Params = 0
 			r.Notes = append(r.Notes, "the header was read from the first part of a split file, which holds only some of the tensors, so AFK doesn't estimate placing its experts in system memory")
 		}
 		break
