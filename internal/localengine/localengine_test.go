@@ -887,9 +887,23 @@ func TestLMStudioPortAndKey(t *testing.T) {
 		ran = append(ran, strings.Join(argv[1:], " "))
 		return nil, 0, nil
 	}
+	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server.json"), []byte(`{"pid":4242}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.Ident = func(pid int) string {
+		if pid == 4242 {
+			return "t1"
+		}
+		return ""
+	}
+	e.Alive = func(p Proc) bool { return p.PID == 4242 && p.Ident == "t1" }
 	in.Running = false
 	if _, err := Start(context.Background(), e, man, in); err != nil || !slices.Contains(ran, "server start --port "+u.Port()+" --bind 127.0.0.1") {
 		t.Fatalf("start %v %v", err, ran)
+	}
+	// The keyed server AFK started is marked as AFK's, on its port.
+	if in = DetectOne(context.Background(), e, man, nil); !in.Started {
+		t.Fatalf("keyed start not marked: %+v", in)
 	}
 }
 
