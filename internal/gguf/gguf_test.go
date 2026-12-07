@@ -282,6 +282,7 @@ func TestTemplateUsesTools(t *testing.T) {
 		"tools: none here {{ messages }}":                             false,
 		`{{ "tools are not supported" }}{{ messages }}`:               false,
 		"{{ 'no tool_call here' }}":                                   false,
+		"{%- for tc in message['tool_calls'] %}{{ tc }}{% endfor %}":  true,
 		"{# {{ tools }} #}{{ messages }}":                             false,
 		`{% if "x" in tools %}{{ messages }}{% endif %}`:              true,
 		"": false,

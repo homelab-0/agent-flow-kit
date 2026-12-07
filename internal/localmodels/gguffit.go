@@ -45,8 +45,11 @@ type GGUFFit struct {
 	Need    int64 `json:"need"`
 	GPUFree int64 `json:"gpu_free"`
 	RAMFree int64 `json:"ram_free"`
+	// GPUUnread is a GPU whose memory use AFK couldn't read: GPUFree
+	// counts all of that GPU as free.
+	GPUUnread bool `json:"gpu_unread,omitempty"`
 	// MaxCtx is the most context that fits on the GPUs (0 none, or
-	// unknown).
+	// unknown, as it is with GPUUnread).
 	MaxCtx int `json:"max_ctx,omitempty"`
 	// Agent is a model fit to drive an agent CLI: it fits on the GPU
 	// (or with experts offloaded) at the target, and its chat template
@@ -120,7 +123,8 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	f.KV = s.KVPerToken * int64(f.Ctx)
 	f.Need = weights + f.KV + overhead
-	if gpus > 0 {
+	f.GPUUnread = unmeasured && gpus > 0
+	if gpus > 0 && !f.GPUUnread {
 		if room := f.GPUFree - weights - overhead; room > 0 {
 			f.MaxCtx = int(min(room/s.KVPerToken, int64(max(s.TrainCtx, target)))) / 1024 * 1024
 		}

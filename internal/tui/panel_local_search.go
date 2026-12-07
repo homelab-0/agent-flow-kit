@@ -245,8 +245,12 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 	if len(r.Quants) > 0 {
 		f := r.Quants[0].Fit
 		out = append(out, nil)
-		for _, l := range wrap(fmt.Sprintf("AFK's estimate at %s of context, from %s's header: weights, KV cache and about 600 MB for llama.cpp, against %s free on the GPUs and %s of system memory (less reserves). A load measures the real figure.",
-			ctxShort(r.CheckCtx), r.HeaderFrom, hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree)), max(w-4, 20)) {
+		unread := ""
+		if f.GPUUnread {
+			unread = "; a GPU whose use AFK can't read is counted as idle"
+		}
+		for _, l := range wrap(fmt.Sprintf("AFK's estimate at %s of context, from %s's header: weights, KV cache and about 600 MB for llama.cpp, against %s free on the GPUs and %s of system memory (less reserves%s). A load measures the real figure.",
+			ctxShort(r.CheckCtx), r.HeaderFrom, hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree), unread), max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, " "+l)})
 		}
 	}

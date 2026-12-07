@@ -102,7 +102,7 @@ func TestFitGGUFUnmeasuredAndSplit(t *testing.T) {
 	m := forgeGGUF()
 	m.GPUs[0].UsedKnown = false
 	f := FitGGUF(qwen3_8b(), 5_200_000_000, m, TargetCtx)
-	if f.Level != Unknown || f.Agent || !strings.Contains(f.Text, "if the GPU were idle") {
+	if f.Level != Unknown || f.Agent || !strings.Contains(f.Text, "if the GPU were idle") || !f.GPUUnread || f.MaxCtx != 0 {
 		t.Errorf("unmeasured: %+v", f)
 	}
 	if f := FitGGUF(qwen3_8b(), 200<<30, m, TargetCtx); f.Level != TooBig {

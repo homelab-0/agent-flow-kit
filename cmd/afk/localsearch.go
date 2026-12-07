@@ -251,7 +251,11 @@ func printSearchRepo(w io.Writer, r localsearch.RepoReport) {
 	tw.Flush()
 	if len(r.Quants) > 0 {
 		f := r.Quants[0].Fit
-		fmt.Fprintf(w, "\nGPU memory free: %s · system memory free: %s (less reserves)\n", hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree))
+		unread := ""
+		if f.GPUUnread {
+			unread = ", counting a GPU whose use AFK can't read as idle"
+		}
+		fmt.Fprintf(w, "\nGPU memory free: %s · system memory free: %s (less reserves%s)\n", hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree), unread)
 		for _, n := range f.Notes {
 			fmt.Fprintln(w, "note:", n)
 		}

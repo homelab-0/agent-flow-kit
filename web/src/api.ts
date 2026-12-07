@@ -517,6 +517,7 @@ export interface GGUFFit {
   need: number;
   gpu_free: number;
   ram_free: number;
+  gpu_unread?: boolean;
   max_ctx?: number;
   agent: boolean;
   text: string;

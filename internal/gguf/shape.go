@@ -183,6 +183,9 @@ var templateTagRE = regexp.MustCompile(`(?s)\{[{%].*?[}%]\}`)
 // templateCommentRE is a Jinja comment; templateStringRE a quoted string
 // in a tag. Neither uses tools.
 var (
+	// templateKeyRE is a subscript by a quoted name, message['tool_calls'],
+	// which reads a field like .tool_calls.
+	templateKeyRE     = regexp.MustCompile(`\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]`)
 	templateCommentRE = regexp.MustCompile(`(?s)\{#.*?#\}`)
 	templateStringRE  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`)
 )
@@ -193,6 +196,7 @@ var (
 func templateUsesTools(tmpl string) bool {
 	tmpl = templateCommentRE.ReplaceAllString(tmpl, "")
 	for _, t := range templateTagRE.FindAllString(tmpl, -1) {
+		t = templateKeyRE.ReplaceAllString(t, ".$1")
 		t = templateStringRE.ReplaceAllString(t, `""`)
 		if strings.Contains(t, "tools") || strings.Contains(t, "tool_call") {
 			return true

@@ -132,6 +132,8 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		}
 		r.HeaderFrom, r.Shape = q.Files[0], gguf.ShapeOf(h)
 		if len(q.Files) > 1 {
+			// Split by its file names even if the header doesn't say so.
+			r.Shape.SplitCount = max(r.Shape.SplitCount, len(q.Files))
 			r.Notes = append(r.Notes, "the header was read from the first part of a split file, which holds only some of the tensors, so AFK doesn't estimate placing its experts in system memory")
 		}
 		break
@@ -168,6 +170,10 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 		if r.CheckCtx < target {
 			// The report's note says it once for all.
 			out.Fit.Notes = slices.DeleteFunc(out.Fit.Notes, func(n string) bool { return strings.HasPrefix(n, "trained for ") })
+		}
+		if !r.Shape.Tools {
+			// The report's note says it once for all.
+			out.Fit.Notes = slices.DeleteFunc(out.Fit.Notes, func(n string) bool { return strings.HasSuffix(n, "can't drive an agent CLI") })
 		}
 		if out.Fit.Agent && modelStem(q.Files[0], q.Name) != headStem {
 			// Another model in the same repo: its own template and
