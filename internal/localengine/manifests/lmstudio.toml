@@ -1,0 +1,34 @@
+# LM Studio: https://lmstudio.ai, https://lmstudio.ai/docs/cli
+name = "lmstudio"
+display = "LM Studio"
+engine = "lmstudio"
+port = 1234
+docs = "https://lmstudio.ai/docs/cli"
+
+# lms is LM Studio's command line. It talks to LM Studio's own daemon
+# (the desktop app, or llmster without one), which it starts when it
+# isn't running. The server is the daemon's: lms starts and stops it and
+# returns, so AFK keeps no process of its own for it.
+[[bin]]
+name = "lms"
+version = ["version"]
+server_on = ["server", "start", "--port", "{port}"]
+server_off = ["server", "stop"]
+
+# llmster, LM Studio without its desktop app (lmstudio.ai/docs/developer/
+# core/headless). The script needs no root: it unpacks llmster, which puts
+# lms in ~/.lmstudio/bin, and adds that folder to your shell's PATH.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://lmstudio.ai/install.sh"
+shell = "bash"
+note = "it installs llmster, LM Studio without its desktop app, into ~/.lmstudio, and adds ~/.lmstudio/bin to your shell's PATH"
+checked = "docs 2026-12-07"
+
+[[install]]
+method = "winget"
+os = ["windows"]
+package = "ElementLabs.LMStudio"
+note = "it installs the LM Studio desktop app; open it once so lms is set up"
+checked = "docs 2026-12-07"

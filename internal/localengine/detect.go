@@ -51,8 +51,13 @@ func DefaultEnv(state string) Env {
 	return Env{
 		GOOS: runtime.GOOS, Home: home, Getenv: os.Getenv, Look: exec.LookPath,
 		Run: func(ctx context.Context, argv ...string) ([]byte, int, error) {
-			ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
+			// A caller's own deadline wins (lms server start can take
+			// a while); else 8 seconds.
+			if _, ok := ctx.Deadline(); !ok {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 8*time.Second)
+				defer cancel()
+			}
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.WaitDelay = time.Second
 			// Combined: llama-server prints its version on stderr.
@@ -101,6 +106,9 @@ type Info struct {
 	Service *Service `json:"service,omitempty"`
 	// Proc is a server AFK started and is still running.
 	Proc *Proc `json:"afk_process,omitempty"`
+	// Started says AFK started the server its daemon runs (LM Studio's
+	// lms server start), so AFK may stop it.
+	Started bool `json:"afk_started,omitempty"`
 
 	URL     string `json:"url"`
 	Port    int    `json:"port"`
@@ -195,6 +203,9 @@ func DetectOne(ctx context.Context, e Env, man Manifest, m *hw.Machine) Info {
 	in.URL = "http://127.0.0.1:" + strconv.Itoa(in.Port)
 	in.Store, in.StoreFrom = store(e, man, in)
 	probe(ctx, e, man, &in)
+	if hasServerOn(man) {
+		in.Started = in.Running && startedMark(e, man)
+	}
 	return in
 }
 
@@ -205,6 +216,12 @@ func fallbackPath(e Env, man Manifest, bin string) string {
 	switch {
 	case man.Name == "llama.cpp" && bin == "llama":
 		cands = []string{filepath.Join(e.Home, ".local", "bin", "llama")}
+	case man.Name == "lmstudio":
+		exe := "lms"
+		if e.GOOS == "windows" {
+			exe = "lms.exe"
+		}
+		cands = []string{filepath.Join(LMStudioHome(e), "bin", exe)}
 	case man.Name == "ollama" && e.GOOS == "darwin":
 		cands = []string{"/Applications/Ollama.app/Contents/Resources/ollama"}
 	case man.Name == "ollama" && e.GOOS == "windows":
@@ -221,7 +238,7 @@ func fallbackPath(e Env, man Manifest, bin string) string {
 }
 
 var (
-	semverRE = regexp.MustCompile(`\b(\d+\.\d+\.\d+)\b`)
+	semverRE = regexp.MustCompile(`\bv?(\d+\.\d+\.\d+)\b`)
 	buildRE  = regexp.MustCompile(`(?:build|version:)\s*b?(\d{3,})`)
 )
 
@@ -265,6 +282,11 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 			return "script", "llama.app install script"
 		}
 		return "other", "in ~/.local/bin, from no installer AFK knows"
+	case man.Name == "lmstudio" && strings.HasPrefix(slash, filepath.ToSlash(LMStudioHome(e))+"/"):
+		if st, err := os.Stat(filepath.Join(LMStudioHome(e), "llmster")); err == nil && st.IsDir() {
+			return "script", "llmster (LM Studio's install script)"
+		}
+		return "app", "LM Studio's app"
 	case strings.Contains(slash, "/Cellar/") || strings.HasPrefix(slash, "/opt/homebrew/") || strings.HasPrefix(slash, "/home/linuxbrew/"):
 		return "brew", "Homebrew"
 	case strings.Contains(slash, "/mise/installs/"):
@@ -409,6 +431,9 @@ func port(e Env, man Manifest, in Info) int {
 }
 
 func store(e Env, man Manifest, in Info) (string, string) {
+	if man.Name == "lmstudio" && in.Installed {
+		return lmStudioModels(e)
+	}
 	if man.Name != "ollama" || !in.Installed {
 		return "", ""
 	}
@@ -437,8 +462,11 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	health := "/health"
-	if man.Name == "ollama" {
+	switch man.Name {
+	case "ollama":
 		health = "/api/version"
+	case "lmstudio":
+		health = "/v1/models"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL+health, nil)
 	if err != nil {
@@ -504,4 +532,31 @@ func splitQuoted(s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// LMStudioHome is LM Studio's folder: the one ~/.lmstudio-home-pointer
+// names, as its installer reads it, else ~/.lmstudio.
+func LMStudioHome(e Env) string {
+	if b, err := os.ReadFile(filepath.Join(e.Home, ".lmstudio-home-pointer")); err == nil {
+		if p := strings.TrimSpace(string(b)); filepath.IsAbs(p) {
+			return p
+		}
+	}
+	return filepath.Join(e.Home, ".lmstudio")
+}
+
+// lmStudioModels is where LM Studio keeps models: its settings'
+// downloadsFolder, else its models folder.
+func lmStudioModels(e Env) (string, string) {
+	home := LMStudioHome(e)
+	settings := filepath.Join(home, "settings.json")
+	if b, err := os.ReadFile(settings); err == nil {
+		var v struct {
+			DownloadsFolder string `json:"downloadsFolder"`
+		}
+		if json.Unmarshal(b, &v) == nil && filepath.IsAbs(v.DownloadsFolder) {
+			return v.DownloadsFolder, "downloadsFolder in " + settings
+		}
+	}
+	return filepath.Join(home, "models"), "LM Studio's default"
 }

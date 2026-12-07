@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,7 +20,7 @@ import (
 
 func TestManifests(t *testing.T) {
 	all := All()
-	if len(all) != 2 || all[0].Name != "ollama" || all[1].Name != "llama.cpp" {
+	if len(all) != 3 || all[0].Name != "ollama" || all[1].Name != "llama.cpp" || all[2].Name != "lmstudio" {
 		t.Fatalf("engines %v", Names())
 	}
 	for _, n := range []string{"llama.cpp", "llamacpp", "llama-cpp", "LLAMA.CPP", "ollama", "Ollama"} {
@@ -30,6 +31,10 @@ func TestManifests(t *testing.T) {
 	l, _ := Lookup("llama.cpp")
 	if l.Port != 9931 || !l.UserService || l.Bins[0].Name != "llama" || strings.Join(l.Bins[0].ServeArgs(1234), " ") != "serve --host 127.0.0.1 --port 1234" {
 		t.Errorf("llama.cpp manifest %+v", l)
+	}
+	lm, ok := Lookup("LM Studio")
+	if !ok || lm.Port != 1234 || strings.Join(lm.Bins[0].ServerOnArgs(1234), " ") != "server start --port 1234" || lm.Install[0].Root {
+		t.Errorf("lmstudio manifest %+v", lm)
 	}
 	o, _ := Lookup("ollama")
 	if o.Service != "ollama.service" || o.UserService || strings.Join(o.Bins[0].ServeEnvFor(5), " ") != "OLLAMA_HOST=127.0.0.1:5" || !o.Install[0].Root {
@@ -722,5 +727,83 @@ func TestApplyServiceStopsWhenProbeFails(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(p.File); string(b) != "old unit" {
 		t.Errorf("file changed: %q", b)
+	}
+}
+
+// lmServer answers like LM Studio's server.
+func lmServer(t *testing.T) (*httptest.Server, int) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen/qwen3-8b","object":"model","owned_by":"organization_owner"}],"object":"list"}`))
+		case "/api/v0/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"qwen/qwen3-8b","type":"llm","state":"not-loaded"}],"object":"list"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	return srv, port
+}
+
+func TestDetectLMStudio(t *testing.T) {
+	e := fakeEnv(t)
+	lms := filepath.Join(e.Home, ".lmstudio", "bin", "lms")
+	touch(t, lms)
+	touch(t, filepath.Join(e.Home, ".lmstudio", "llmster", "x"))
+	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", "settings.json"), []byte(`{"downloadsFolder":"/data/models"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		ran = append(ran, strings.Join(argv[1:], " "))
+		if argv[0] == lms && argv[1] == "version" {
+			return []byte("lms - LM Studio CLI - v0.0.47\n"), 0, nil
+		}
+		if argv[0] == lms && argv[1] == "server" {
+			return []byte("Success! Server is now running on port\n"), 0, nil
+		}
+		return nil, 1, nil
+	}
+	_, port := lmServer(t)
+	man, _ := Lookup("lmstudio")
+	man.Port = port
+	in := DetectOne(context.Background(), e, man, nil)
+	if !in.Installed || in.Path != lms || in.Version != "0.0.47" || in.Method != "script" || in.Store != "/data/models" {
+		t.Errorf("install %+v", in)
+	}
+	if !in.Running || strings.Join(in.Models, ",") != "qwen/qwen3-8b" || in.Started {
+		t.Errorf("server %+v", in)
+	}
+	// A server AFK didn't start is left alone.
+	if _, err := Stop(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "wasn't started by AFK") {
+		t.Fatalf("stop: %v", err)
+	}
+	// Start through lms (here the server already answers, so start it
+	// as if it were down), then it may be stopped.
+	in.Running = false
+	said, err := Start(context.Background(), e, man, in)
+	if err != nil || !strings.Contains(said, "Started LM Studio's server") || !slices.Contains(ran, "server start --port "+strconv.Itoa(port)) {
+		t.Fatalf("start %q %v %v", said, err, ran)
+	}
+	in = DetectOne(context.Background(), e, man, nil)
+	if !in.Started {
+		t.Fatalf("not marked: %+v", in)
+	}
+	if said, err := Stop(context.Background(), e, man, in); err != nil || !slices.Contains(ran, "server stop") || said != "Stopped LM Studio's server." {
+		t.Fatalf("stop %q %v", said, err)
+	}
+	if in = DetectOne(context.Background(), e, man, nil); in.Started {
+		t.Error("mark kept after stop")
+	}
+	// Without llmster's folder it's the app; with no settings, the default.
+	_ = os.RemoveAll(filepath.Join(e.Home, ".lmstudio", "llmster"))
+	_ = os.Remove(filepath.Join(e.Home, ".lmstudio", "settings.json"))
+	in = DetectOne(context.Background(), e, man, nil)
+	if in.Method != "app" || in.Store != filepath.Join(e.Home, ".lmstudio", "models") {
+		t.Errorf("app %+v", in)
 	}
 }

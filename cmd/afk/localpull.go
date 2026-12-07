@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -25,15 +26,15 @@ import (
 
 const localPullUsage = `afk local pull, load, rm, pulled: models for the engines here
 
-  afk local pull <model> [--engine ollama|llama.cpp] [--ctx N] [--no-check] [-y] [--dry-run] [--json]
+  afk local pull <model> [--engine ollama|llama.cpp|lmstudio] [--ctx N] [--no-check] [-y] [--dry-run] [--json]
                             download a model into an engine, then load it
                             once (no tokens are generated) to check how it
                             fits at --ctx tokens of context (default 64K,
                             or less where the model has less)
-  afk local load <model> [--engine ollama|llama.cpp] [--ctx N] [--keep] [-y] [--json]
+  afk local load <model> [--engine ollama|llama.cpp|lmstudio] [--ctx N] [--keep] [-y] [--json]
                             the same check, for a model already there;
                             --keep leaves it loaded afterwards
-  afk local rm <model> [--engine ollama|llama.cpp] [-y] [--dry-run] [--json]
+  afk local rm <model> [--engine ollama|llama.cpp|lmstudio] [-y] [--dry-run] [--json]
                             delete a model from an engine, or weights AFK
                             pulled for a recipe
   afk local pulled [--json] the models each engine has, the checks AFK made,
@@ -43,6 +44,9 @@ const localPullUsage = `afk local pull, load, rm, pulled: models for the engines
   an Ollama name, like qwen3:8b or ollama:qwen3:8b (engine ollama)
   a GGUF repo on Hugging Face, like ggml-org/Qwen3-0.6B-GGUF:Q8_0
     (engine llama.cpp; without :QUANT llama.cpp picks Q4_K_M or the first)
+  an LM Studio model, like lmstudio:qwen/qwen3-8b or one with
+    --engine lmstudio (downloaded with lms get; LM Studio gets no load
+    check, and AFK doesn't delete its models)
   a recipe key from afk local models: its weights, at the revision the
     recipe pins, go into the Hugging Face cache, LFS files sha256-checked
 
@@ -152,6 +156,12 @@ func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarg
 		}
 		engine = man.Name
 	}
+	if m, ok := strings.CutPrefix(arg, "lmstudio:"); ok {
+		if engine != "" && engine != "lmstudio" {
+			return pullTarget{}, usageError{fmt.Errorf("%s is an LM Studio name, but --engine is %s", arg, engine)}
+		}
+		arg, engine = m, "lmstudio"
+	}
 	if m, ok := strings.CutPrefix(arg, "ollama:"); ok {
 		if engine != "" && engine != "ollama" {
 			return pullTarget{}, usageError{fmt.Errorf("%s is an Ollama name, but --engine is %s", arg, engine)}
@@ -163,6 +173,11 @@ func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarg
 		return pullTarget{Engine: "ollama", Model: arg}, nil
 	case engine == "llama.cpp":
 		return pullTarget{Engine: "llama.cpp", Model: arg}, nil
+	case engine == "lmstudio":
+		if arg == "" || strings.HasPrefix(arg, "-") {
+			return pullTarget{}, usageError{fmt.Errorf("%q isn't an LM Studio model name", arg)}
+		}
+		return pullTarget{Engine: "lmstudio", Model: arg}, nil
 	case isRecipe != nil && isRecipe(arg):
 		return pullTarget{Recipe: arg}, nil
 	case strings.Count(strings.SplitN(arg, ":", 2)[0], "/") == 1:
@@ -201,6 +216,21 @@ var pullHTTP = &http.Client{Transport: &http.Transport{
 // loadHTTP is for loads: Ollama answers a load only once the model is
 // in memory, which takes minutes for a big one. checkLoad bounds it.
 var loadHTTP = &http.Client{}
+
+// lmsGet downloads a model with LM Studio's lms get, its progress to out;
+// tests replace it.
+var lmsGet = func(ctx context.Context, lms, model string, out io.Writer) error {
+	cmd := exec.CommandContext(ctx, lms, "get", model, "--yes")
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("lms get %s failed (%v); its output above says why", model, err)
+	}
+	return nil
+}
 
 // modelStore is the Hugging Face cache AFK pulls recipe weights into.
 var modelStore = func(e localengine.Env) localstore.Store {
@@ -398,10 +428,28 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if want == 0 {
 		want = pullTargetCtx
 	}
+	if t.Engine == "lmstudio" {
+		// LM Studio downloads through lms get. AFK can't read how LM
+		// Studio places a model, so it makes no load check there.
+		switch verb {
+		case "load":
+			return fail(errors.New("AFK checks loads in Ollama and llama.cpp; for LM Studio, lms load --estimate-only " + t.Model + " shows its own estimate"))
+		case "rm":
+			return fail(fmt.Errorf("AFK doesn't delete LM Studio's models; delete %s in LM Studio's My Models, or its folder in %s", t.Model, in.Store))
+		}
+		f.noCheck = true
+	}
 	switch verb {
 	case "pull":
 		q := fmt.Sprintf("Download %s into %s at %s", t.Model, man.Display, in.URL)
-		if t.Engine == "ollama" && in.Store != "" {
+		if t.Engine == "lmstudio" {
+			q = fmt.Sprintf("Download %s with LM Studio (lms get %s --yes", t.Model, t.Model)
+			if in.Store != "" {
+				q += ", into " + in.Store
+			}
+			q += "; with several matches LM Studio takes its first pick)"
+		}
+		if (t.Engine == "ollama") && in.Store != "" {
 			q += " (it keeps models in " + in.Store + ")"
 		}
 		if !f.noCheck {
@@ -555,6 +603,16 @@ func pullInto(ctx context.Context, t pullTarget, in localengine.Info, stderr io.
 			return nil // already in the cache
 		}
 		return r.Pull(ctx, t.Model, p)
+	case "lmstudio":
+		lms := in.Launch
+		if lms == "" {
+			lms = in.Path
+		}
+		out := stderr
+		if quiet {
+			out = io.Discard
+		}
+		return lmsGet(ctx, lms, t.Model, out)
 	}
 	return fmt.Errorf("AFK can't pull into %s", t.Engine)
 }

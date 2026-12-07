@@ -28,7 +28,7 @@ import (
 const localEnginesUsage = `afk local engines: the inference engines local models run on
 
   afk local engines [--json]
-                            Ollama and llama.cpp on this machine: installed
+                            Ollama, llama.cpp and LM Studio here: installed
                             or not, version and how it was installed, the
                             build for this GPU, running or not, its address,
                             whether it has the Messages API, its models
@@ -769,6 +769,8 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 		switch {
 		case in.Method == "script" && man.Name == "llama.cpp", in.Method == "brew", in.Method == "winget":
 			return ""
+		case in.Method == "script" && man.Name == "lmstudio":
+			return fmt.Sprintf("AFK doesn't remove %s: its folder (%s) holds your models and settings too; remove it the way its vendor describes: %s", man.Display, filepath.Dir(filepath.Dir(in.Path)), man.Docs)
 		case in.Method == "script":
 			return fmt.Sprintf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
 		}
@@ -1092,7 +1094,7 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 	man, _ := localengine.Lookup(in.Name)
 	t := engineText{Name: in.Name, Display: in.Display, Installed: in.Installed, Running: in.Running,
 		InstalledText: engineInstalled(in), Server: engineRunning(in), Notes: in.Notes,
-		UserService: man.UserService, CanStop: in.Proc != nil || (in.Service != nil && in.Service.ByAFK && in.Service.Active),
+		UserService: man.UserService, CanStop: in.Proc != nil || in.Started || (in.Service != nil && in.Service.ByAFK && in.Service.Active),
 		SystemService: in.Service != nil && in.Service.Scope == "system"}
 	if in.Installed {
 		t.Program = in.Path

@@ -4,7 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The Local tab's Engines view: Ollama and llama.cpp on this machine,
+// The Local tab's Engines view: Ollama, llama.cpp and LM Studio on this machine,
 // installed or not, how, the build for this GPU, and running or not. Its
 // keys run afk local engine in the terminal, which shows what it will do
 // and asks before it changes anything.
@@ -157,7 +157,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only (LM Studio's own settings say where its server listens), and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys

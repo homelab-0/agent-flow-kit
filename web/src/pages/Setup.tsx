@@ -891,7 +891,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
   );
 }
 
-// ---- Engines: Ollama and llama.cpp on this machine (afk local engines).
+// ---- Engines: Ollama, llama.cpp and LM Studio on this machine (afk local engines).
 
 function LocalEngines() {
   const { canManage, canStart: canRun, say } = useShared();

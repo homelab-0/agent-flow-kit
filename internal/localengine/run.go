@@ -116,6 +116,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 			bin = b
 		}
 	}
+	if len(bin.ServerOn) > 0 {
+		return startByDaemon(ctx, e, man, in, bin)
+	}
 	if len(bin.Serve) == 0 {
 		return "", fmt.Errorf("AFK doesn't know how to start %s's %s", man.Display, in.Bin)
 	}
@@ -178,6 +181,90 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	return fmt.Sprintf("Started %s (pid %d) on %s; its log is %s.", man.Display, pid, url, log), nil
 }
 
+// startByDaemon has the engine's own daemon start its server (LM
+// Studio: lms server start), and marks that AFK started it.
+func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	argv := append([]string{path}, bin.ServerOnArgs(man.Port)...)
+	out, code, err := e.Run(rctx, argv...)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("%s didn't start its server (%s exited %d): %s", man.Display, strings.Join(argv, " "), code, cleanOut(out, err))
+	}
+	if err := os.MkdirAll(e.State, 0o700); err != nil {
+		return "", err
+	}
+	_ = statefile.WriteFile(startedFile(e, man), []byte(e.Now().UTC().Format(time.RFC3339)+"\n"))
+	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
+	if err := waitUp(ctx, e, man, url, nil, 60*time.Second); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Started %s's server on %s (%s).", man.Display, url, strings.Join(argv[1:], " ")), nil
+}
+
+func stopByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (string, error) {
+	path := in.Launch
+	if path == "" {
+		path = in.Path
+	}
+	rctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	argv := append([]string{path}, bin.ServerOff...)
+	out, code, err := e.Run(rctx, argv...)
+	if err != nil || code != 0 {
+		return "", fmt.Errorf("%s didn't stop its server (%s exited %d): %s", man.Display, strings.Join(argv, " "), code, cleanOut(out, err))
+	}
+	_ = os.Remove(startedFile(e, man))
+	return fmt.Sprintf("Stopped %s's server.", man.Display), nil
+}
+
+func startedFile(e Env, man Manifest) string {
+	return filepath.Join(e.State, strings.ReplaceAll(man.Name, ".", "-")+".started")
+}
+
+// startedMark says AFK started the engine's server through its daemon.
+func startedMark(e Env, man Manifest) bool {
+	_, err := os.Stat(startedFile(e, man))
+	return err == nil
+}
+
+func hasServerOn(man Manifest) bool {
+	for _, b := range man.Bins {
+		if len(b.ServerOn) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanOut is a command's last line of output, printable, for an error.
+func cleanOut(out []byte, err error) string {
+	s := strings.TrimSpace(string(out))
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	if s == "" && err != nil {
+		s = err.Error()
+	}
+	if s == "" {
+		s = "no output"
+	}
+	return s
+}
+
 // waitUp waits until man itself answers at url: something else holding
 // the port doesn't count. p, when AFK started the server, must still run.
 func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit time.Duration) error {
@@ -233,6 +320,21 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	} else if in.Proc != nil {
 		in.Proc = nil
 		_ = os.Remove(procFile(e, man))
+	}
+	if hasServerOn(man) {
+		switch {
+		case !in.Running:
+			_ = os.Remove(startedFile(e, man))
+			return "", fmt.Errorf("%s's server isn't running", man.Display)
+		case !startedMark(e, man):
+			return "", fmt.Errorf("%s's server at %s wasn't started by AFK, so AFK leaves it running", man.Display, in.URL)
+		}
+		for _, b := range man.Bins {
+			if b.Name == in.Bin && len(b.ServerOff) > 0 {
+				return stopByDaemon(ctx, e, man, in, b)
+			}
+		}
+		return "", fmt.Errorf("AFK doesn't know how to stop %s's server", man.Display)
 	}
 	switch {
 	case in.Proc != nil:
