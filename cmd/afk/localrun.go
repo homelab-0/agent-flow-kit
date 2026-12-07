@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -112,7 +113,7 @@ func parseRunFlags(argv []string) (runFlags, error) {
 				return f, err
 			}
 			x, err := strconv.ParseFloat(v, 64)
-			if err != nil || x < 0.05 || x > 0.98 {
+			if err != nil || math.IsNaN(x) || x < 0.05 || x > 0.98 {
 				return f, fmt.Errorf("--gpu-memory %q isn't a share of the GPU's memory between 0.05 and 0.98", v)
 			}
 			f.gpuMem, f.runOnly = x, name

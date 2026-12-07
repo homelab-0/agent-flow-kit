@@ -72,3 +72,5 @@ func ownedSignal(p Proc, _ bool) (bool, error) {
 }
 
 func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
+
+func newProcessIdent(pid int) string { return processIdent(pid) }

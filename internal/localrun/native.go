@@ -178,6 +178,9 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 	}
 	for _, m := range mounts {
 		at := path.Clean(m.At)
+		if at == "/" {
+			return p, errors.New("it mounts something at /, which a native run can't put in a folder of its own")
+		}
 		if o, ok := seen[at]; ok {
 			if o != m.Host {
 				return p, fmt.Errorf("two different things go to %s in the container", m.At)
@@ -197,6 +200,7 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 			}
 		}
 	}
+	hubRoot := ""
 	for _, w := range s.Weights {
 		m, err := mountFor(w, hub)
 		if err != nil {
@@ -205,11 +209,21 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 		if m.At == "" {
 			continue
 		}
+		if path.Clean(w.At) == "/" {
+			return p, errors.New("its weights go at /, which a native run can't put in a folder of its own")
+		}
 		known = append(known, path.Clean(w.At))
 		if layoutOf(w) == "hub" {
 			hubAt := path.Dir(m.At)
+			// vLLM looks repos up in one cache; two would leave one out.
+			if hubRoot != "" && hubRoot != hubAt {
+				return p, fmt.Errorf("its weights use two Hugging Face caches (%s and %s), and vLLM reads only one outside the container", hubRoot, hubAt)
+			}
+			if hubRoot == "" {
+				p.Env = append(p.Env, "HF_HUB_CACHE="+under(hubAt), "HF_HOME="+under(path.Dir(hubAt)))
+			}
+			hubRoot = hubAt
 			known = append(known, hubAt)
-			p.Env = append(p.Env, "HF_HUB_CACHE="+under(hubAt), "HF_HOME="+under(path.Dir(hubAt)))
 		}
 	}
 	for _, f := range s.Files {
@@ -240,12 +254,19 @@ func (s Spec) NativePlanFor(bin string, hostPort int, hub string, snapshot func(
 	args := s.Args
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		name, val, eq := strings.Cut(a, "=")
+		_, val, eq := strings.Cut(a, "=")
+		// vLLM reads --a_b as --a-b, and argparse takes a prefix of an
+		// option for the option: the policy goes by the name it reads.
+		name := optName(a)
 		if strings.HasPrefix(a, "--") {
-			// argparse takes a prefix of an option for the option.
 			for _, full := range []string{"--host", "--port"} {
 				if name != full && len(name) > 3 && strings.HasPrefix(full, name) {
 					return p, fmt.Errorf("its argument %s is short for %s, which AFK sets itself", name, full)
+				}
+			}
+			for full := range nativeRefused {
+				if name != full && len(name) > 3 && strings.HasPrefix(full, name) {
+					return p, fmt.Errorf("its argument %s may be read as %s, which AFK runs only in its container", name, full)
 				}
 			}
 			if why, bad := nativeRefused[name]; bad {

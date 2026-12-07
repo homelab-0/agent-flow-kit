@@ -3,6 +3,7 @@ package localrun
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,32 +26,54 @@ func (s Spec) IsVLLM() bool {
 	return ok
 }
 
-// vllmOpt is the value of vLLM option name (or its short form) in args,
-// and where it stands; -1 when it isn't there.
-func vllmOpt(args []string, names ...string) (string, int, int) {
-	for i, a := range args {
-		for _, n := range names {
-			if a == n && i+1 < len(args) {
-				return args[i+1], i, 2
-			}
-			if v, ok := strings.CutPrefix(a, n+"="); ok {
-				return v, i, 1
-			}
+// optName is an option's name as vLLM's parser reads it: up to "=",
+// with underscores as hyphens (it takes --gpu_memory_utilization for
+// --gpu-memory-utilization).
+func optName(a string) string {
+	name, _, _ := strings.Cut(a, "=")
+	if strings.HasPrefix(name, "--") {
+		return "--" + strings.ReplaceAll(name[2:], "_", "-")
+	}
+	return name
+}
+
+// vllmOpts are where vLLM option name (in any spelling vLLM takes, or
+// its short form) stands in args: its value and how many arguments it
+// takes up, last one last (the one vLLM goes by).
+func vllmOpts(args []string, names ...string) (vals []string, at []int, width []int) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !slices.Contains(names, optName(a)) {
+			continue
+		}
+		if _, v, ok := strings.Cut(a, "="); ok {
+			vals, at, width = append(vals, v), append(at, i), append(width, 1)
+		} else if i+1 < len(args) {
+			vals, at, width = append(vals, args[i+1]), append(at, i), append(width, 2)
+			i++
 		}
 	}
-	return "", -1, 0
+	return vals, at, width
+}
+
+func lastOpt(args []string, names ...string) (string, bool) {
+	vals, _, _ := vllmOpts(args, names...)
+	if len(vals) == 0 {
+		return "", false
+	}
+	return vals[len(vals)-1], true
 }
 
 // VLLMMemory is the share of each GPU's memory the recipe asks vLLM for,
 // and on how many GPUs (its tensor-parallel size).
 func (s Spec) VLLMMemory() (share float64, gpus int) {
 	share, gpus = DefaultVLLMMemory, 1
-	if v, i, _ := vllmOpt(s.Args, "--gpu-memory-utilization"); i >= 0 {
+	if v, ok := lastOpt(s.Args, "--gpu-memory-utilization"); ok {
 		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 && f <= 1 {
 			share = f
 		}
 	}
-	if v, i, _ := vllmOpt(s.Args, "--tensor-parallel-size", "-tp"); i >= 0 {
+	if v, ok := lastOpt(s.Args, "--tensor-parallel-size", "-tp"); ok {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			gpus = n
 		}
@@ -61,9 +84,14 @@ func (s Spec) VLLMMemory() (share float64, gpus int) {
 // SetVLLMMemory makes the recipe ask vLLM for share of each GPU's memory
 // instead of what it asks for.
 func (s *Spec) SetVLLMMemory(share float64) {
-	args := append([]string(nil), s.Args...)
-	if _, i, n := vllmOpt(args, "--gpu-memory-utilization"); i >= 0 {
-		args = append(args[:i], args[i+n:]...)
+	_, at, width := vllmOpts(s.Args, "--gpu-memory-utilization")
+	var args []string
+	for i := 0; i < len(s.Args); i++ {
+		if k := slices.Index(at, i); k >= 0 {
+			i += width[k] - 1
+			continue
+		}
+		args = append(args, s.Args[i])
 	}
 	s.Args = append(args, "--gpu-memory-utilization", strconv.FormatFloat(share, 'f', -1, 64))
 }
@@ -110,33 +138,64 @@ func GPUMemory(ctx context.Context, r Runner, lookPath func(string) (string, err
 
 // CheckVLLMMemory says why vLLM would refuse to start now: it wants its
 // share of each GPU it uses free at start, and stops when less is.
-// Nothing when the recipe isn't vLLM's, nothing could be read, or
-// CUDA_VISIBLE_DEVICES picks the GPUs (AFK can't tell which then).
+// Which GPUs CUDA hands it can't be told from nvidia-smi's order (CUDA
+// puts the fastest first, and CUDA_VISIBLE_DEVICES picks by that order
+// or by UUID), so it refuses only when fewer GPUs than the run uses have
+// room: a refusal is never wrong, though a run on a GPU CUDA_VISIBLE_DEVICES
+// picks may still find it full. Nothing when the recipe isn't vLLM's or
+// nothing could be read.
 func (s Spec) CheckVLLMMemory(gs []GPUMem, visible string) error {
-	if !s.IsVLLM() || len(gs) == 0 || visible != "" {
+	if !s.IsVLLM() || len(gs) == 0 {
 		return nil
 	}
 	share, n := s.VLLMMemory()
-	for i := 0; i < n && i < len(gs); i++ {
-		g := gs[i]
+	if k := visibleCount(visible); k > 0 && k < n {
+		n = k
+	}
+	if n > len(gs) {
+		n = len(gs)
+	}
+	room, best := 0, -1
+	bestFree := 0
+	for i, g := range gs {
 		// vLLM takes its share of the memory CUDA reports, which leaves
 		// out what the driver reserves (about 480 MiB of nvidia-smi's
-		// total).
+		// total), and its own CUDA context takes some of what is free
+		// before it measures.
 		need := int(share * float64(g.TotalMiB-driverReservedMiB))
-		// vLLM's own CUDA context takes some of what is free before it
-		// measures.
 		free := g.FreeMiB - cudaContextMiB
-		if free < need {
-			most := float64(free)/float64(g.TotalMiB) - 0.01
-			hint := "free some GPU memory first"
-			if most >= 0.1 {
-				hint = fmt.Sprintf("free some GPU memory, or ask for less with --gpu-memory %.2f (or lower; the model and its cache must still fit)", float64(int(most*100))/100)
-			}
-			return fmt.Errorf("GPU %d has %.1f GiB free of %.1f GiB, and the recipe asks vLLM for %.0f%% of it (%.1f GiB), so vLLM would stop at start; %s",
-				g.Index, gib(g.FreeMiB), gib(g.TotalMiB), share*100, gib(need), hint)
+		if free >= need {
+			room++
+		} else if best < 0 || free-need > bestFree {
+			best, bestFree = i, free-need
 		}
 	}
-	return nil
+	if room >= n || best < 0 {
+		return nil
+	}
+	g := gs[best]
+	need := int(share * float64(g.TotalMiB-driverReservedMiB))
+	most := float64(g.FreeMiB-cudaContextMiB)/float64(g.TotalMiB) - 0.01
+	hint := "free some GPU memory first"
+	if most >= 0.1 {
+		hint = fmt.Sprintf("free some GPU memory, or ask for less with --gpu-memory %.2f (or lower; the model and its cache must still fit)", float64(int(most*100))/100)
+	}
+	where := fmt.Sprintf("GPU %d has", g.Index)
+	if len(gs) > 1 {
+		where = fmt.Sprintf("%d of %d GPUs have room; GPU %d has", room, len(gs), g.Index)
+	}
+	return fmt.Errorf("%s %.1f GiB free of %.1f GiB, and the recipe asks vLLM for %.0f%% of each GPU it uses (%.1f GiB here), so vLLM would stop at start; %s",
+		where, gib(g.FreeMiB), gib(g.TotalMiB), share*100, gib(need), hint)
+}
+
+// visibleCount is how many GPUs CUDA_VISIBLE_DEVICES leaves (0 when it
+// isn't set).
+func visibleCount(v string) int {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	return len(strings.Split(v, ","))
 }
 
 func gib(mib int) float64 { return float64(mib) / 1024 }

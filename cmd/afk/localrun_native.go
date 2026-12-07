@@ -200,6 +200,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	_ = os.Remove(logFile)
 	// The server holds the environment while it runs, so afk local vllm
 	// rm can't take it from under it (from any state folder).
+	if sctx.Err() != nil {
+		_ = os.RemoveAll(plan.Root)
+		fmt.Fprintln(stderr, "Nothing started.")
+		return 130
+	}
 	hold, err := localrun.HoldVenv(data, v)
 	if err != nil {
 		_ = os.RemoveAll(plan.Root)
@@ -223,7 +228,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	// Recorded: afk local vllm rm sees it from here on, and other runs
 	// of this release may start.
 	releaseV()
-	if f.noWait {
+	if f.noWait && sctx.Err() == nil {
 		return runDone(stdout, stderr, f.json, rec, false)
 	}
 	fmt.Fprintf(stderr, "Started vLLM %s (pid %d, log %s); waiting for its server at %s (up to %s)...\n", v, pid, logFile, rec.URL(), f.wait)

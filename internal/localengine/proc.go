@@ -56,7 +56,7 @@ func StartDetached(argv, env []string, log string, extra ...*os.File) (pid int, 
 		return 0, "", err
 	}
 	pid = cmd.Process.Pid
-	ident = processIdent(pid)
+	ident = newProcessIdent(pid)
 	if ident == "" {
 		if kerr := killGroup(cmd); kerr != nil {
 			go func() { _ = cmd.Wait() }() // reaped whenever it does end

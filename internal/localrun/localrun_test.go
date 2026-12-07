@@ -462,6 +462,9 @@ func TestNativePlanRefuses(t *testing.T) {
 		`"serve","/models/m","--hos","0.0.0.0"`:                           "short for --host",
 		`"serve","/models/m","--chat-template","/vllm-workspace/t.jinja"`: "/vllm-workspace/t.jinja",
 		`"serve","/models/m","--uds","/tmp/s"`:                            "--uds",
+		`"serve","/models/m","--allowed_local_media_path","."`:            "--allowed-local-media-path",
+		`"serve","/models/m","--allowed-local-media","."`:                 "may be read as --allowed-local-media-path",
+		`"serve","/models/m","--distributed_executor_backend=ray"`:        "Ray",
 	} {
 		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":[`+args+`],
 			"weights":{"repo":"o/m","revision":"rev","at":"/models/m","layout":"dir"}}`), "/hub")
@@ -474,13 +477,13 @@ func TestNativePlanRefuses(t *testing.T) {
 			t.Errorf("%s: %v", args, err)
 		}
 	}
-	for _, env := range []string{`"LD_PRELOAD":"/x.so"`, `"PYTHONPATH":"/x"`, `"VLLM_ALLOW_RUNTIME_LORA_UPDATING":"1"`, `"HF_HOME":"/root"`} {
+	for env, why := range map[string]string{`"LD_PRELOAD":"x.so"`: "LD_PRELOAD", `"PYTHONPATH":"x"`: "PYTHONPATH", `"VLLM_ALLOW_RUNTIME_LORA_UPDATING":"1"`: "VLLM_ALLOW_RUNTIME_LORA_UPDATING", `"HF_HOME":"hf"`: "HF_HOME"} {
 		s, err := Plan("m", recipe(t, `{"backend":"nvidia","image":"`+digest+`","port":8000,"entrypoint":"vllm","args":["serve","o/m"],"env":{`+env+`}}`), "/hub")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil {
-			t.Errorf("%s ran natively", env)
+		if _, err := s.NativePlanFor("/v/bin/vllm", 1, "/hub", func(string, string) string { return "" }, t.TempDir()); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", env, err)
 		}
 	}
 }
@@ -605,8 +608,21 @@ func TestVLLMMemory(t *testing.T) {
 	if s.CheckVLLMMemory([]GPUMem{{TotalMiB: 32607, FreeMiB: 29350}}, "") == nil {
 		t.Error("passed a start vLLM refused")
 	}
-	if s.CheckVLLMMemory(gs, "1") != nil {
-		t.Error("checked GPUs CUDA_VISIBLE_DEVICES picks")
+	if s.CheckVLLMMemory(gs, "0") == nil {
+		t.Error("CUDA_VISIBLE_DEVICES on a one-GPU machine skipped the check")
+	}
+	// Two GPUs, one busy: CUDA may hand vLLM the idle one.
+	if err := s.CheckVLLMMemory(append(gs, GPUMem{Index: 1, TotalMiB: 32607, FreeMiB: 32000}), ""); err != nil {
+		t.Error(err)
+	}
+	// The spellings vLLM takes, and the last one wins.
+	u := Spec{Image: s.Image, Args: []string{"serve", "/m", "--gpu_memory_utilization", "0.9", "--gpu-memory-utilization=0.5"}}
+	if share, _ := u.VLLMMemory(); share != 0.5 {
+		t.Errorf("share %v", share)
+	}
+	u.SetVLLMMemory(0.4)
+	if want := []string{"serve", "/m", "--gpu-memory-utilization", "0.4"}; !slices.Equal(u.Args, want) {
+		t.Errorf("%q", u.Args)
 	}
 	s.SetVLLMMemory(0.5)
 	if share, _ := s.VLLMMemory(); share != 0.5 || slices.Contains(s.Args, "--gpu-memory-utilization=0.9") {
