@@ -669,6 +669,12 @@ func TestNativeCause(t *testing.T) {
 	if got := NativeCause(state, "afk-x"); !strings.HasPrefix(got, "ValueError: Free memory") {
 		t.Errorf("%q", got)
 	}
+	// A failed kernel build: the compiler's line, not Ninja's wrapper.
+	log = "(EngineCore pid=1) ERROR [jit.py:1] /venv/include/crt/host_config.h:12:2: #error \"CUDA compiler and CUDA toolkit headers are incompatible\"\nninja: build stopped\n(EngineCore pid=1) ERROR [core.py:1] RuntimeError: Ninja build failed. Ninja output: [1/3] nvcc ...\nRuntimeError: Engine core initialization failed. See root cause above.\n"
+	_ = os.WriteFile(LogFile(state, "afk-x"), []byte(log), 0o644)
+	if got := NativeCause(state, "afk-x"); got != `RuntimeError: Ninja build failed; the compiler said: /venv/include/crt/host_config.h:12:2: #error "CUDA compiler and CUDA toolkit headers are incompatible"` {
+		t.Errorf("%q", got)
+	}
 }
 
 // A GPU row nvidia-smi can't fill ("[N/A]") turns the check off: that

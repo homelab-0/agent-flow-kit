@@ -442,24 +442,40 @@ func tailFile(p string, n int) string {
 	return strings.Join(lines, "\n")
 }
 
+// compileErrRE is a C/C++/CUDA compiler's error line.
+var compileErrRE = regexp.MustCompile(`(?:#error\b|\berror: |\(\d+\): error\b)`)
+
 // causeRE is a Python exception line: "ValueError: ...".
 var causeRE = regexp.MustCompile(`^(?:[\w.]+\.)?(\w+(?:Error|Exception)): (.+)$`)
 
 // NativeCause is the root error a failed native run of name logged: its
 // last exception line that isn't vLLM's own "Engine core initialization
 // failed" wrapper ("" when there is none).
+//
+// A kernel build that failed (FlashInfer's, say) logs the compiler's
+// error long before Python's "Ninja build failed": the first such line
+// is put in its place.
 func NativeCause(state, name string) string {
 	lines := strings.Split(tailFile(LogFile(state, name), 400), "\n")
-	cause := ""
+	cause, compile := "", ""
 	for _, l := range lines {
 		// Drop the prefix vLLM's processes put on each line.
 		if i := strings.Index(l, "] "); i >= 0 && strings.HasPrefix(l, "(") {
 			l = l[i+2:]
 		}
 		l = strings.TrimSpace(l)
+		if compile == "" && compileErrRE.MatchString(l) {
+			compile = l
+		}
 		if m := causeRE.FindStringSubmatch(l); m != nil && !strings.Contains(l, "Engine core initialization failed") {
 			cause = l
 		}
+	}
+	if compile != "" && strings.Contains(cause, "build failed") {
+		if i := strings.Index(cause, "build failed"); i >= 0 {
+			cause = cause[:i+len("build failed")]
+		}
+		cause += "; the compiler said: " + compile
 	}
 	return cause
 }

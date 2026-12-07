@@ -117,3 +117,36 @@ func TestLocalRunNative(t *testing.T) {
 		t.Errorf("rm %d %q", code, out)
 	}
 }
+
+// The system's toolkit is CUDA_HOME, never the nvcc vLLM's own
+// dependencies put in its venv.
+func TestFindCUDASkipsVenv(t *testing.T) {
+	venv := t.TempDir()
+	sys := t.TempDir()
+	for _, d := range []string{venv, sys} {
+		if err := os.MkdirAll(filepath.Join(d, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "bin", "nvcc"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := runLookPath
+	t.Cleanup(func() { runLookPath = old })
+	t.Setenv("CUDA_PATH", "")
+	runLookPath = func(string) (string, error) { return filepath.Join(venv, "bin", "nvcc"), nil }
+	t.Setenv("CUDA_HOME", sys)
+	if got := findCUDA(venv); got != sys {
+		t.Errorf("venv nvcc first on PATH: %q", got)
+	}
+	runLookPath = func(string) (string, error) { return filepath.Join(sys, "bin", "nvcc"), nil }
+	t.Setenv("CUDA_HOME", "")
+	if got := findCUDA(venv); got != sys {
+		t.Errorf("system nvcc on PATH: %q", got)
+	}
+	t.Setenv("CUDA_HOME", venv)
+	runLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	if got := findCUDA(venv); got != "" && got != "/usr/local/cuda" && got != "/opt/cuda" {
+		t.Errorf("only the venv's: %q", got)
+	}
+}
