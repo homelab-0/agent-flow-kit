@@ -346,6 +346,14 @@ func Remove(ctx context.Context, r Runner, rt Runtime, name string) error {
 	return err
 }
 
+// RemoveStopped removes the container ref only if it isn't running: a
+// container that another AFK (another state folder, say) started under
+// the same name since it was seen stopped is left alone.
+func RemoveStopped(ctx context.Context, r Runner, rt Runtime, ref string) error {
+	_, err := r.Out(ctx, rt.Path, "rm", ref)
+	return err
+}
+
 // FreePort is port if nothing listens on 127.0.0.1:port, else a free one.
 func FreePort(port int) (int, error) {
 	if port > 0 {

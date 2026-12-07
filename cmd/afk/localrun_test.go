@@ -261,7 +261,7 @@ func TestWeightsPulledPinsBranch(t *testing.T) {
 	f, _ := setupRun(t)
 	s := modelStore(f.e)
 	rev := "0123456789abcdef0123456789abcdef01234567"
-	b, _ := json.Marshal([]map[string]any{{"repo": "org/model", "revision": rev, "ref": "main", "files": []any{}, "bytes": 1, "dir": s.SnapshotDir("org/model", rev), "for": []string{"x"}}})
+	b, _ := json.Marshal([]map[string]any{{"repo": "org/model", "revision": rev, "ref": "main", "files": []any{}, "bytes": 1, "dir": s.SnapshotDir("org/model", rev), "for": []string{"x"}, "complete": []string{"x"}}})
 	_ = os.MkdirAll(filepath.Dir(s.Index), 0o700)
 	if err := os.WriteFile(s.Index, b, 0o600); err != nil {
 		t.Fatal(err)
@@ -301,5 +301,13 @@ func TestCoversNeedsTheFiles(t *testing.T) {
 	}
 	if covers(en, localstore.WeightSet{Files: []string{"a", "b"}}, "mine") {
 		t.Error("a pull missing a file covered it")
+	}
+	part := localstore.Entry{Files: []localstore.HFFile{{Path: "a"}}, For: []string{"mine"}}
+	if covers(part, localstore.WeightSet{}, "mine") {
+		t.Error("a whole-repo pull that stopped partway covered the recipe")
+	}
+	part.Complete = []string{"mine"}
+	if !covers(part, localstore.WeightSet{}, "mine") {
+		t.Error("a finished whole-repo pull didn't cover the recipe")
 	}
 }

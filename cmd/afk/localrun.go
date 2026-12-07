@@ -284,7 +284,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	if stale {
 		fmt.Fprintf(stderr, "Removing the stopped container %s.\n", spec.Name)
-		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 	}
 	_ = localrun.Forget(e.State, spec.Name)
 	if len(spec.TokenEnv) > 0 {
@@ -312,13 +312,13 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("a container named %s appeared while AFK started it (another afk local run of %s?); afk local ps shows it", spec.Name, id))
 		}
 		// Stopped midway, the container may be there without a record.
-		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
 	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
 	if err := localrun.Save(e.State, rec); err != nil {
-		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
+		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		return fail(err)
 	}
 	if f.noWait {
@@ -413,7 +413,8 @@ func weightsPulled(s localstore.Store, spec *localrun.Spec) error {
 // recipe's pull may have taken only some of the files).
 func covers(en localstore.Entry, w localstore.WeightSet, recipe string) bool {
 	if len(w.Files) == 0 {
-		return slices.Contains(en.For, recipe)
+		// The whole repository: only a pull that finished counts.
+		return slices.Contains(en.Complete, recipe)
 	}
 	have := map[string]bool{}
 	for _, f := range en.Files {

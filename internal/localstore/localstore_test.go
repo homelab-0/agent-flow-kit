@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,9 @@ func TestStorePullListRemove(t *testing.T) {
 	if e, err = s.Pull(context.Background(), http.DefaultClient, p, "", "recipe-2", time.Now(), nil); err != nil || len(e.Files) != 2 || len(e.For) != 2 {
 		t.Fatalf("second pull %+v %v", e, err)
 	}
+	if !slices.Equal(e.Complete, []string{"recipe-1", "recipe-2"}) {
+		t.Fatalf("finished pulls %v", e.Complete)
+	}
 	es, _ := s.List()
 	if len(es) != 1 {
 		t.Fatalf("list %+v", es)
@@ -188,6 +192,9 @@ func TestStorePullListRemove(t *testing.T) {
 	// recipe-1 still needs it after recipe-2 lets go.
 	if _, kept, gone, err := s.Remove("org/model", "", "recipe-2"); err != nil || !kept || !gone {
 		t.Fatalf("remove for recipe-2: kept %v gone %v %v", kept, gone, err)
+	}
+	if es, _ := s.List(); len(es) != 1 || slices.Contains(es[0].Complete, "recipe-2") {
+		t.Fatalf("recipe-2 still listed as pulled: %+v", es)
 	}
 	if _, err := os.Stat(link); err != nil {
 		t.Fatal("removed weights another recipe uses")
