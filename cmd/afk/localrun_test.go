@@ -141,7 +141,7 @@ func markPulled(t *testing.T, f *fakeEngines) {
 	t.Helper()
 	s := modelStore(f.e)
 	dir := s.SnapshotDir("org/model", "0123456789abcdef0123456789abcdef01234567")
-	b, _ := json.Marshal([]map[string]any{{"repo": "org/model", "revision": "0123456789abcdef0123456789abcdef01234567", "files": []any{}, "bytes": 1, "dir": dir, "for": []string{"model-vllm"}}})
+	b, _ := json.Marshal([]map[string]any{{"repo": "org/model", "revision": "0123456789abcdef0123456789abcdef01234567", "files": []any{}, "bytes": 1, "dir": dir, "for": []string{"model-vllm"}, "complete": []string{"model-vllm"}}})
 	if err := os.MkdirAll(filepath.Dir(s.Index), 0o700); err != nil {
 		t.Fatal(err)
 	}
