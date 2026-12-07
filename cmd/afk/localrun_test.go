@@ -16,6 +16,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 type fakeContainers struct {
@@ -138,7 +139,7 @@ func TestLocalRunRecipe(t *testing.T) {
 	}
 	markPulled(t, f)
 	out, errb, code := runLocal("run", "model-vllm", "--dry-run")
-	if code != 0 || !strings.Contains(out, "--publish 127.0.0.1:") || !strings.Contains(out, ":/root/.cache/huggingface/hub:ro") || !strings.Contains(out, "left out --network host") {
+	if code != 0 || !strings.Contains(out, "--publish 127.0.0.1:") || !strings.Contains(out, "/hub/models--org--model:/root/.cache/huggingface/hub/models--org--model:ro") || !strings.Contains(out, "left out --network host") {
 		t.Fatalf("dry run %d %q %q", code, out, errb)
 	}
 	if c.called("run") != nil {
@@ -230,5 +231,24 @@ func TestLocalRunDryRunAndToken(t *testing.T) {
 	out, _, _ = runLocal("run", "model-vllm", "--dry-run", "--hf-token")
 	if !strings.Contains(out, "--env HF_TOKEN") || strings.Contains(out, "hf_secret") {
 		t.Errorf("with --hf-token: %q", out)
+	}
+}
+
+// Weights a recipe names by branch are pinned to the commit AFK pulled.
+func TestWeightsPulledPinsBranch(t *testing.T) {
+	f, _ := setupRun(t)
+	s := modelStore(f.e)
+	rev := "0123456789abcdef0123456789abcdef01234567"
+	b, _ := json.Marshal([]map[string]any{{"repo": "org/model", "revision": rev, "ref": "main", "files": []any{}, "bytes": 1, "dir": s.SnapshotDir("org/model", rev), "for": []string{"x"}}})
+	_ = os.MkdirAll(filepath.Dir(s.Index), 0o700)
+	if err := os.WriteFile(s.Index, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := localrun.Spec{Recipe: "x", Weights: []localstore.WeightSet{{Repo: "org/model", Revision: "main"}}}
+	if err := weightsPulled(s, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Weights[0].Revision != rev {
+		t.Errorf("revision %q", spec.Weights[0].Revision)
 	}
 }

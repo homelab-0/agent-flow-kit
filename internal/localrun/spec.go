@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -103,6 +105,8 @@ func Plan(id string, r localmodels.Recipe, hub string) (Spec, error) {
 		return s, errors.New("it names no image")
 	case !digestRE.MatchString(*l.Image):
 		return s, fmt.Errorf("its image %s isn't pinned by digest (name@sha256:...)", *l.Image)
+	case localRegistry(*l.Image):
+		return s, fmt.Errorf("its image %s comes from a registry on this machine or its network, which a catalog recipe has no reason to use", *l.Image)
 	case l.Backend != "nvidia":
 		return s, fmt.Errorf("it's for %s; AFK runs NVIDIA container recipes for now", l.Backend)
 	case l.Port < 1 || l.Port > 65535:
@@ -329,7 +333,14 @@ func mountFor(w localstore.WeightSet, hub string) (Mount, error) {
 		if path.Base(at) != "hub" {
 			at = path.Join(at, "hub")
 		}
-		return Mount{Host: hub, At: at, RO: true}, nil
+		// Only this repo's folder: the image is the recipe's, and the
+		// rest of the cache (gated or private models among it) is none of
+		// its business.
+		dir := "models--" + strings.ReplaceAll(w.Repo, "/", "--")
+		if strings.Contains(w.Repo, "..") || strings.Count(w.Repo, "/") != 1 {
+			return Mount{}, fmt.Errorf("its weights name an odd repository %q", w.Repo)
+		}
+		return Mount{Host: filepath.Join(hub, dir), At: path.Join(at, dir), RO: true}, nil
 	case "dir":
 		return Mount{At: at, Host: "", RO: true}, nil // filled per file at run time
 	}
@@ -380,4 +391,26 @@ func (s Spec) SortedEnv() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// localRegistry says image's registry is this machine or a private or
+// link-local address: pulling from there would have the container
+// daemon send requests to services the recipe shouldn't reach.
+func localRegistry(image string) bool {
+	first, _, ok := strings.Cut(image, "/")
+	if !ok || !strings.ContainsAny(first, ".:") && first != "localhost" {
+		return false // no registry part: Docker Hub
+	}
+	host := first
+	if h, _, err := net.SplitHostPort(first); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+	}
+	return false
 }

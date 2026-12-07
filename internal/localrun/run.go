@@ -282,6 +282,9 @@ func Records(state string) []Record {
 // exited, created... "gone" when it has no such container, and
 // "unknown" when it can't say (its daemon is down, say).
 func Status(ctx context.Context, r Runner, rt Runtime, name string) string {
+	// A daemon that hangs doesn't hold up a wait, ps or a page.
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	out, err := r.Out(ctx, rt.Path, "inspect", "--format", "{{.State.Status}}", name)
 	if err != nil {
 		if m := strings.ToLower(err.Error()); strings.Contains(m, "no such") || strings.Contains(m, "no container") {

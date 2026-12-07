@@ -81,7 +81,7 @@ func TestPlanKeepsKnownFlags(t *testing.T) {
 	if !slices.Equal(s.TokenEnv, []string{"HF_TOKEN"}) || s.Env["HF_TOKEN"] != "" || s.Env["HF_HUB_OFFLINE"] != "1" {
 		t.Errorf("env %v token %v", s.Env, s.TokenEnv)
 	}
-	if len(s.Mounts) != 2 || s.Mounts[1] != (Mount{Host: "/home/u/.cache/huggingface/hub", At: "/root/.cache/huggingface/hub", RO: true}) {
+	if len(s.Mounts) != 2 || s.Mounts[1] != (Mount{Host: "/home/u/.cache/huggingface/hub/models--o--d", At: "/root/.cache/huggingface/hub/models--o--d", RO: true}) {
 		t.Errorf("mounts %+v", s.Mounts)
 	}
 	if len(s.Files) != 1 || s.Files[0].At != "/tmp/p.diff" {
@@ -236,5 +236,19 @@ func TestGPUUsersNames(t *testing.T) {
 	us := GPUUsers(context.Background(), r, func(string) (string, error) { return "/usr/bin/nvidia-smi", nil })
 	if len(us) != 2 || us[0].Name != "chromium" || us[0].MiB != 312 || us[1].Name != "ollama" || us[1].PID != 5678 {
 		t.Errorf("%+v", us)
+	}
+}
+
+// A recipe can't point the container daemon at this machine's network.
+func TestPlanRefusesLocalRegistry(t *testing.T) {
+	for _, img := range []string{"localhost:5000/x", "127.0.0.1:8080/x", "169.254.169.254/x", "10.0.0.5/x", "[::1]:5000/x", "reg.internal/x"} {
+		if !localRegistry(img + "@sha256:" + strings.Repeat("a", 64)) {
+			t.Errorf("%s passed", img)
+		}
+	}
+	for _, img := range []string{"vllm/vllm-openai", "ghcr.io/o/x", "nvcr.io/nvidia/x", "lmsysorg/sglang:v1"} {
+		if localRegistry(img + "@sha256:" + strings.Repeat("a", 64)) {
+			t.Errorf("%s refused", img)
+		}
 	}
 }

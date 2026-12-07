@@ -182,7 +182,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		return fail(fmt.Errorf("AFK won't run %s: %v", id, err))
 	}
 	// A dry run shows the plan even before the weights are here.
-	wErr := weightsPulled(store, spec)
+	wErr := weightsPulled(store, &spec)
 	if wErr != nil && !(f.dry || f.json && !f.yes) {
 		return fail(wErr)
 	}
@@ -282,6 +282,11 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	out, err := runRunner.Out(sctx, rt.Path, argv2...)
 	if err != nil {
+		if strings.Contains(err.Error(), "already in use") {
+			// Another afk local run of this recipe got there first: its
+			// container isn't this run's to remove.
+			return fail(fmt.Errorf("a container named %s appeared while AFK started it (another afk local run of %s?); afk local ps shows it", spec.Name, id))
+		}
 		// Stopped midway, the container may be there without a record.
 		_ = localrun.Remove(ctx, runRunner, rt, spec.Name)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
@@ -300,8 +305,10 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	last := time.Duration(0)
 	err = localrun.Ready(wctx, runHTTP, rec.URL(), func() (bool, string) {
-		st := localrun.Status(ctx, runRunner, rt, spec.Name)
-		return st == "running" || st == "created" || st == "restarting", st
+		// unknown is a daemon that didn't answer this time, not a
+		// container that stopped: the wait goes on.
+		st := localrun.Status(wctx, runRunner, rt, spec.Name)
+		return st == "running" || st == "created" || st == "restarting" || st == "unknown", st
 	}, func(d time.Duration) {
 		if d-last >= time.Minute {
 			last = d
@@ -332,7 +339,9 @@ func firstPos(a, b int) int {
 }
 
 // weightsPulled says the recipe's weights are all in AFK's store.
-func weightsPulled(s localstore.Store, spec localrun.Spec) error {
+// A set that names a branch is pinned to the commit AFK pulled for it,
+// whose snapshot is the one there.
+func weightsPulled(s localstore.Store, spec *localrun.Spec) error {
 	if len(spec.Weights) == 0 {
 		return nil
 	}
@@ -340,11 +349,12 @@ func weightsPulled(s localstore.Store, spec localrun.Spec) error {
 	if err != nil {
 		return err
 	}
-	for _, w := range spec.Weights {
+	for i, w := range spec.Weights {
 		found := false
 		for _, en := range es {
 			if en.Repo == w.Repo && (en.Revision == w.Revision || en.Ref == w.Revision) && len(en.Pending) == 0 && s.Owns(en) {
 				found = true
+				spec.Weights[i].Revision = en.Revision
 				break
 			}
 		}
