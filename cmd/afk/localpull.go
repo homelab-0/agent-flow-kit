@@ -788,7 +788,8 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			if !ok || m.Source != "preset" {
 				return c, fmt.Errorf("llama.cpp didn't take AFK's preset for %s after a restart (its build may predate --models-preset); afk local engine update llama.cpp may help", model)
 			}
-			was = false // the restart unloaded it
+			// The restart unloaded it; the check's load below brings it
+			// back, and was keeps it loaded after if it was before.
 		} else if m.Status == "loaded" || m.Status == "loading" {
 			if err := r.UnloadWait(lctx, model); err != nil {
 				return c, err

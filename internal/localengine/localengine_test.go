@@ -593,3 +593,35 @@ func TestPendingKnown(t *testing.T) {
 		t.Error("the old list format should count as known")
 	}
 }
+
+// A running unit whose new command line fails to restart comes back with
+// its old file.
+func TestApplyServiceRestartsOldUnitOnFailure(t *testing.T) {
+	e := fakeEnv(t)
+	man, _ := Lookup("llama.cpp")
+	in := Info{Installed: true, Bin: "llama", Path: "/home/me/llama"}
+	p, err := PlanService(e, man, in, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Dir(p.File), 0o755)
+	_ = os.WriteFile(p.File, []byte("old unit"), 0o644)
+	var ran []string
+	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
+		s := strings.Join(argv, " ")
+		ran = append(ran, s)
+		if strings.Contains(s, " restart ") {
+			return []byte("failed"), 1, nil
+		}
+		return nil, 0, nil
+	}
+	if err := ApplyService(context.Background(), e, p); err == nil {
+		t.Fatal("a failed restart passed")
+	}
+	if b, _ := os.ReadFile(p.File); string(b) != "old unit" {
+		t.Errorf("file %q", b)
+	}
+	if last := ran[len(ran)-1]; last != "systemctl --user start afk-llama-cpp.service" {
+		t.Errorf("ran %v", ran)
+	}
+}
