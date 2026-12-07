@@ -666,3 +666,33 @@ func TestLocalLoadAsksBeforeReloadUnloadsOthers(t *testing.T) {
 		t.Fatalf("with -y: %d %q reloads %d", code, errb, fr.reloads.Load())
 	}
 }
+
+// A router started by hand with --models-preset and its own -c holds
+// the -c context even when no AFK change is pending: the check stops
+// and says so, rather than saving a check at the router's context.
+func TestLocalLoadHandRouterOwnCtxWithoutMark(t *testing.T) {
+	const id = "ggml-org/Qwen3-0.6B-GGUF:Q8_0"
+	fr, url := newFakeRouter(t, id)
+	fr.preset.Store(8192)
+	fr.nctx.Store(8192)
+	in := llamaMissing()
+	in.Installed, in.Running, in.URL = true, true, url
+	f := setupPull(t, in)
+	if _, err := localengine.SetPreset(f.e, id, 40960); err != nil {
+		t.Fatal(err)
+	}
+	localengine.PresetsRead(f.e) // the router read the file: no mark
+	_, errb, code := runLocal("load", id, "--ctx", "40960", "-y")
+	if code != 1 || !strings.Contains(errb, "holds ctx-size 8192") || !strings.Contains(errb, "--ctx 8192") {
+		t.Fatalf("own -c: %d %q", code, errb)
+	}
+	if fr.loads.Load() != 0 || len(readChecks(f.e)) != 0 {
+		t.Errorf("loads %d checks %+v", fr.loads.Load(), readChecks(f.e))
+	}
+	if _, errb, code := runLocal("load", id, "--ctx", "8192", "-y"); code != 0 {
+		t.Fatalf("at its context: %d %q", code, errb)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].Ctx != 8192 {
+		t.Errorf("checks %+v", cs)
+	}
+}

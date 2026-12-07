@@ -700,7 +700,10 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			}
 			return r.ReloadPresets(lctx) == nil, nil
 		}
-		if unread && held && m.Source == "preset" && presetHas(have, model, ctxN) {
+		// A router that shows another context than AFK's file holds for
+		// the model gets the file read again, mark or not: its own -c
+		// can win over the preset at any time.
+		if held && presetHas(have, model, ctxN) && (unread || m.PresetCtx != ctxN) {
 			if m.PresetCtx != ctxN {
 				done, err := reload()
 				if err != nil {
@@ -718,6 +721,10 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			} else if hand {
 				restore()
 				return c, heldErr(m.PresetCtx)
+			} else {
+				// AFK's own server still runs another context: restart
+				// it below, as for a preset it hasn't read.
+				unread = true
 			}
 		}
 		pending := canReload(e, in) == nil && unread
