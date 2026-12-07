@@ -159,9 +159,12 @@ func GPUMemory(ctx context.Context, r Runner, lookPath func(string) (string, err
 	}
 	var gs []GPUMem
 	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
 		f := strings.Split(line, ",")
 		if len(f) != 3 {
-			continue
+			return nil // a GPU AFK can't read might be the one with room
 		}
 		var n [3]int
 		ok := true
@@ -170,9 +173,10 @@ func GPUMemory(ctx context.Context, r Runner, lookPath func(string) (string, err
 				ok = false
 			}
 		}
-		if ok {
-			gs = append(gs, GPUMem{Index: n[0], TotalMiB: n[1], FreeMiB: n[2]})
+		if !ok {
+			return nil // "[N/A]", say: then the check isn't made
 		}
+		gs = append(gs, GPUMem{Index: n[0], TotalMiB: n[1], FreeMiB: n[2]})
 	}
 	return gs
 }

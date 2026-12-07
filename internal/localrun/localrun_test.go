@@ -670,3 +670,20 @@ func TestNativeCause(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// A GPU row nvidia-smi can't fill ("[N/A]") turns the check off: that
+// GPU might be the one with room.
+func TestGPUMemoryUnreadableRow(t *testing.T) {
+	look := func(string) (string, error) { return "/bin/nvidia-smi", nil }
+	for out, want := range map[string]int{
+		"0, 32607, 29000\n1, 24576, 20000\n": 2,
+		"0, 32607, 29000\n1, [N/A], [N/A]\n": 0,
+		"0, 32607, 29000\n\n":                1,
+		"0, 32607\n":                         0,
+	} {
+		r := Runner{Out: func(context.Context, string, ...string) ([]byte, error) { return []byte(out), nil }}
+		if got := len(GPUMemory(context.Background(), r, look)); got != want {
+			t.Errorf("%q: %d GPUs, want %d", out, got, want)
+		}
+	}
+}

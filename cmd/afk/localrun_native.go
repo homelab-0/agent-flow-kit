@@ -264,14 +264,15 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		if !f.json {
 			fmt.Fprintln(stderr, "Stopping vllm...")
 		}
+		// vLLM's own reason, read before the stop (the log stays either way).
+		if cause := localrun.NativeCause(e.State, spec.Name); cause != "" {
+			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
+		}
 		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(context.WithoutCancel(ctx), runRunner, rec.Runtime, rec.Ref()) != "gone" {
 			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again", id, err, rerr, id))
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
-		if cause := localrun.NativeCause(e.State, spec.Name); cause != "" {
-			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
-		}
 		return fail(fmt.Errorf("%s didn't come up: %v; vllm was stopped (its log stays at %s)", id, err, logFile))
 	}
 	return runDone(stdout, stderr, f.json, rec, true)
