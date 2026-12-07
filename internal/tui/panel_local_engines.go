@@ -41,6 +41,9 @@ type LocalEngineRow struct {
 	// Container is the recipe, for a container AFK started (afk local
 	// run): s stops and removes it, and nothing else applies.
 	Container string
+	// Native says the recipe runs without a container (afk local run
+	// --native).
+	Native bool
 }
 
 func (p *Panel) enginesKey(k string) tea.Cmd {
@@ -56,7 +59,11 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 		case "b":
 			return p.run("local", "bench", e.Container)
 		case "i", "u", "S":
-			p.notice = e.Container + " is a container AFK started; s stops and removes it"
+			if e.Native {
+				p.notice = e.Container + " is a recipe AFK runs natively; s stops it"
+			} else {
+				p.notice = e.Container + " is a container AFK started; s stops and removes it"
+			}
 		}
 		return nil
 	}
@@ -168,7 +175,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Containers AFK started (afk local run <recipe>) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Recipes AFK started (afk local run <recipe>, in a container or natively) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys
@@ -182,7 +189,10 @@ func (p *Panel) engineDetail(e LocalEngineRow, w int) []line {
 			out = append(out, t.wrapField(label, v, w)...)
 		}
 	}
-	if e.Container != "" {
+	if e.Native {
+		add("runs", e.InstalledText)
+		add("program", e.Program)
+	} else if e.Container != "" {
 		add("container", e.InstalledText)
 		add("image", e.Program)
 	} else {

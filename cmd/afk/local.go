@@ -70,7 +70,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "bench", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -94,6 +94,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localPullCmd(argv[0], argv[1:], stdout, stderr)
 	case "run", "stop", "ps":
 		return localRunCmd(argv[0], argv[1:], stdout, stderr)
+	case "vllm":
+		return localVLLMCmd(argv[1:], stdout, stderr)
 	case "bench":
 		return localBenchCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
