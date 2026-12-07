@@ -194,6 +194,8 @@ afk local pull|load|rm <model>          download a model into Ollama or llama.cp
 afk local pulled [--json]               the models each engine has, AFK's checks of them, and recipe weights AFK pulled
 afk local run|stop <recipe>             run a catalog recipe in its pinned container (docker or podman), server on 127.0.0.1
 afk local ps [--json]                   the containers AFK started and their state
+afk local run <recipe> --native         run a vLLM recipe without a container, on the vLLM release its image carries
+afk local vllm [rm <version>]           the vLLM environments AFK installed for native runs
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
 afk runs follow|events <run>            what a run does, step by step, live or after

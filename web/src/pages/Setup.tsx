@@ -1100,9 +1100,9 @@ function LocalEngines() {
         })}
         {m.data && (
           <section className="box" style={{ padding: "12px 16px" }}>
-            <b style={{ fontWeight: 600 }}>Containers AFK started</b>
+            <b style={{ fontWeight: 600 }}>Recipes AFK started</b>
             <p className="muted" style={{ margin: "6px 0 0" }}>
-              A catalog recipe run in docker or podman: its image pinned by digest, the weights AFK pulled mounted read-only, its server on 127.0.0.1 only. Starting one pulls an image, so it runs in a terminal: <span className="mono">afk local run &lt;recipe&gt;</span>.
+              A catalog recipe run in docker or podman (its image pinned by digest, the weights AFK pulled mounted read-only) or natively with the vLLM release its image carries, its server on 127.0.0.1 only either way. Starting one pulls an image or installs vLLM, so it runs in a terminal: <span className="mono">afk local run &lt;recipe&gt; [--native]</span>.
             </p>
             {runs.length === 0 && <div className="faint" style={{ marginTop: 8 }}>None.</div>}
             {runs.map((r) => (
@@ -1119,8 +1119,12 @@ function LocalEngines() {
                 <dl className="kv" style={{ margin: "6px 0 0" }}>
                   <dt>Server</dt><dd className="mono wrap">http://127.0.0.1:{r.port}</dd>
                   {r.served && (<><dt>Model</dt><dd className="mono wrap">{r.served}</dd></>)}
-                  <dt>Image</dt><dd className="mono wrap">{r.image}</dd>
-                  <dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd>
+                  <dt>{r.runtime.name === "native" ? "vLLM of" : "Image"}</dt><dd className="mono wrap">{r.image}</dd>
+                  {r.runtime.name === "native" ? (
+                    <><dt>Runs</dt><dd className="mono wrap">natively, {r.runtime.path}</dd></>
+                  ) : (
+                    <><dt>Container</dt><dd className="mono wrap">{r.name} ({r.runtime.name})</dd></>
+                  )}
                   <dt>Stop</dt><dd className="mono wrap">afk local stop {r.recipe}</dd>
                 </dl>
               </div>
