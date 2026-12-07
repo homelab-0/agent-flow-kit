@@ -65,8 +65,6 @@ func (l LMStudio) do(ctx context.Context, method, path string, body any) (*http.
 
 func lmStudioErr(resp *http.Response, what string) error {
 	switch resp.StatusCode {
-	case http.StatusNotFound:
-		return fmt.Errorf("%s: %w", what, ErrLMStudioOld)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return fmt.Errorf("%s: LM Studio's server asks for an API key, which AFK doesn't have; turn off Require Authentication in LM Studio's server settings to bench there", what)
 	}
@@ -96,6 +94,10 @@ func (l LMStudio) Models(ctx context.Context) ([]LMStudioModel, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// The list is always there from 0.4 on.
+		return nil, fmt.Errorf("list LM Studio's models: %w", ErrLMStudioOld)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, lmStudioErr(resp, "list LM Studio's models")
 	}

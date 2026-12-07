@@ -446,8 +446,11 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
+		if !ok && (strings.Contains(t.Model, "@") || strings.Contains(t.Model, "://")) {
+			return fail(usageError{fmt.Errorf("name the model by its LM Studio key, not %s; afk local bench --engine lmstudio lists them, as does lms ls", t.Model)})
+		}
 		if !ok {
-			return fail(fmt.Errorf("LM Studio doesn't have %s; afk local pull lmstudio:%s downloads it", t.Model, t.Model))
+			return fail(fmt.Errorf("LM Studio doesn't have %s; afk local pull lmstudio:%s downloads it (lms ls lists what it has)", t.Model, t.Model))
 		}
 		if m.Type != "" && m.Type != "llm" {
 			return fail(fmt.Errorf("%s is an LM Studio %s model; AFK benches chat models", t.Model, m.Type))
@@ -468,8 +471,17 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			progress("loading " + t.Model + " in LM Studio")
 			lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			id, err := l.Load(lctx, t.Model, need)
+			cut := lctx.Err() != nil
 			cancel()
 			if err != nil {
+				// A load cut off (Ctrl+C, the time limit) may still finish
+				// in LM Studio: an instance that wasn't there before goes.
+				// A load LM Studio refused gets one look.
+				wait := time.Duration(0)
+				if cut {
+					wait = 30 * time.Second
+				}
+				unloadNewLMStudio(l, m, wait)
 				return fail(err)
 			}
 			// Unloaded after, also when the bench fails or is stopped.
@@ -610,6 +622,41 @@ func engineModelNames(ctx context.Context, man localengine.Manifest, in localeng
 	}
 	return in.Models, nil
 }
+
+// unloadNewLMStudio unloads the instances of m that weren't loaded when
+// AFK read m, looking again for up to wait while a cut-off load may
+// still finish.
+func unloadNewLMStudio(l localstore.LMStudio, m localstore.LMStudioModel, wait time.Duration) {
+	had := map[string]bool{}
+	for _, i := range m.Loaded {
+		had[i.ID] = true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait+10*time.Second)
+	defer cancel()
+	until := time.Now().Add(wait)
+	for {
+		now, ok, err := l.Find(ctx, m.Key)
+		if err == nil && ok {
+			for _, i := range now.Loaded {
+				if !had[i.ID] {
+					_ = l.Unload(ctx, i.ID)
+					return
+				}
+			}
+		}
+		if time.Now().After(until) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(lmStudioPoll):
+		}
+	}
+}
+
+// lmStudioPoll is how often AFK looks for a cut-off load; tests shorten it.
+var lmStudioPoll = 2 * time.Second
 
 // lmStudioInstance is a loaded instance of m with at least need tokens
 // of context (the largest), else the largest one that is too small.

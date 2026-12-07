@@ -186,7 +186,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 	defer stop()
 	if install {
 		if err := installVenv(sctx, dir, steps, stderr); err != nil {
-			return fail(err)
+			code := fail(err)
+			if sctx.Err() != nil {
+				return 130
+			}
+			return code
 		}
 	}
 	if err := spec.MakeView(plan); err != nil {
@@ -269,7 +273,11 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 			err = fmt.Errorf("%v; vLLM said: %s", err, cause)
 		}
 		if rerr := localrun.Remove(cctx, runRunner, rec.Runtime, rec.Ref()); rerr != nil && localrun.Status(context.WithoutCancel(ctx), runRunner, rec.Runtime, rec.Ref()) != "gone" {
-			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again (its log is at %s)", id, err, rerr, id, logFile))
+			code := fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't stop vllm either (%v), so afk local stop %s tries again (its log is at %s)", id, err, rerr, id, logFile))
+			if interrupted {
+				return 130
+			}
+			return code
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(plan.Root)
@@ -448,11 +456,8 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		if err := os.RemoveAll(localrun.VenvDir(data, v)); err != nil {
 			return fail(err, 1)
 		}
-		// Its lock files go too; both are still held here, so nothing
-		// can start on v until this returns.
-		for _, ext := range []string{".inuse", ".lock"} {
-			_ = os.Remove(filepath.Join(data, "vllm", v+ext))
-		}
+		// Its empty lock files (.lock, .inuse) stay: another AFK may have
+		// one open, and a deleted lock file would split the lock in two.
 		fmt.Fprintf(stdout, "Removed the vLLM %s environment.\n", v)
 		return 0
 	}

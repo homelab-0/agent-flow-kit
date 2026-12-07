@@ -23,7 +23,8 @@ type fakeLMStudio struct {
 	models   []map[string]any // key, type, max_context_length, loaded_instances
 	loads    []map[string]any
 	unloaded []string
-	status   int // answer every call with this, when set
+	status   int  // answer every call with this, when set
+	loadFail bool // a load answers 500, though LM Studio loaded it
 }
 
 func newFakeLMStudio(t *testing.T) (*fakeLMStudio, string) {
@@ -43,6 +44,16 @@ func newFakeLMStudio(t *testing.T) (*fakeLMStudio, string) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"models": f.models})
 		case "/api/v1/models/load":
 			f.loads = append(f.loads, body)
+			if f.loadFail {
+				for _, m := range f.models {
+					if m["key"] == body["model"] {
+						m["loaded_instances"] = []any{map[string]any{"id": "late", "config": map[string]any{"context_length": 8192}}}
+					}
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":{"message":"out of memory"}}`))
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"type": "llm", "instance_id": body["model"].(string) + ":2", "status": "loaded"})
 		case "/api/v1/models/unload":
 			f.unloaded = append(f.unloaded, body["instance_id"].(string))
@@ -101,7 +112,20 @@ func TestLocalBenchLMStudio(t *testing.T) {
 		t.Fatalf("small %d %q", code, errb)
 	}
 
+	// pulled lists every model LM Studio has, loaded or not, with the bench.
+	if out, _, _ := runLocal("pulled"); !strings.Contains(out, "qwen/qwen3-8b") || !strings.Contains(out, "nomic-embed") || !strings.Contains(out, "speed:") {
+		t.Errorf("pulled %q", out)
+	}
+	// A load LM Studio answers with an error but finished anyway: the
+	// instance it made is unloaded.
+	fl.models[0]["loaded_instances"] = []any{}
+	fl.loadFail = true
+	if _, errb, code := runLocal("bench", "lmstudio:qwen/qwen3-8b"); code != 1 || !strings.Contains(errb, "LM Studio says: out of memory") || fl.unloaded[len(fl.unloaded)-1] != "late" {
+		t.Errorf("failed load %d %q %v", code, errb, fl.unloaded)
+	}
+	fl.loadFail = false
 	for _, c := range []struct{ arg, want string }{
+		{"lmstudio:qwen3-8b@q4_k_m", "by its LM Studio key"},
 		{"lmstudio:nomic-embed", "embedding model"},
 		{"lmstudio:nope/missing", "doesn't have nope/missing"},
 	} {

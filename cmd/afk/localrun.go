@@ -423,7 +423,11 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		if rerr := localrun.Remove(cctx, runRunner, rt, rec.Ref()); rerr != nil && localrun.Status(cctx, runRunner, rt, rec.Ref()) != "gone" {
-			return fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't remove its container either (%v), so afk local stop %s tries again", id, err, rerr, id))
+			code := fail(fmt.Errorf("%s didn't come up: %v; AFK couldn't remove its container either (%v), so afk local stop %s tries again", id, err, rerr, id))
+			if interrupted {
+				return 130
+			}
+			return code
 		}
 		_ = localrun.Forget(e.State, spec.Name)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))

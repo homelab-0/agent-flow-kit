@@ -116,10 +116,4 @@ func TestLocalRunNative(t *testing.T) {
 	if out, _, code := runLocal("vllm", "rm", "0.30.0"); code != 0 || localrun.VenvReady(dir) {
 		t.Errorf("rm %d %q", code, out)
 	}
-	// Its lock files go with it.
-	for _, ext := range []string{".inuse", ".lock"} {
-		if _, err := os.Stat(dir + ext); err == nil {
-			t.Errorf("rm left %s", dir+ext)
-		}
-	}
 }

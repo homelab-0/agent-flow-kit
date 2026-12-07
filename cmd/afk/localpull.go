@@ -1353,6 +1353,9 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 			for _, m := range ms {
 				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID), Bench: benchOf(benches, in.Name, m.ID, "")})
 			}
+		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
+			// Every model LM Studio has, loaded or not (its /v1/models
+			// lists only loaded ones when JIT loading is off).
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
 				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
@@ -1429,4 +1432,22 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 		}
 	}
 	return 0
+}
+
+// lmStudioPulled fills pe from LM Studio's /api/v1 list, with "loaded"
+// for a model that has an instance; false when that list can't be read
+// (an LM Studio before 0.4, or one asking for a key).
+func lmStudioPulled(ctx context.Context, in localengine.Info, pe *pulledEngine, checkOf func(string, string) *modelCheck, benches []benchRecord) bool {
+	ms, err := localstore.LMStudio{Base: in.URL, Client: &http.Client{Timeout: 5 * time.Second}}.Models(ctx)
+	if err != nil {
+		return false
+	}
+	for _, m := range ms {
+		st := ""
+		if len(m.Loaded) > 0 {
+			st = "loaded"
+		}
+		pe.Models = append(pe.Models, pulledModel{Name: m.Key, Status: st, Check: checkOf(in.Name, m.Key), Bench: benchOf(benches, in.Name, m.Key, "")})
+	}
+	return true
 }

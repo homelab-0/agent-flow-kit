@@ -4,7 +4,9 @@ package localrun
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"testing"
@@ -102,5 +104,41 @@ func TestNativeWorkersOutliveZombieLeader(t *testing.T) {
 	}
 	if left := nativeLeft(ref); len(left) > 0 {
 		t.Errorf("left after stop: %v", left)
+	}
+}
+
+func TestLocksHold(t *testing.T) {
+	text := "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF\n" +
+		"1: -> FLOCK  ADVISORY  WRITE 99 fd:01:777 0 EOF\n" +
+		"2: POSIX  ADVISORY  WRITE 55 fd:01:4242 0 EOF\n"
+	if !locksHold(text, 5678) || locksHold(text, 777) || locksHold(text, 4242) || locksHold(text, 1) {
+		t.Error("locksHold")
+	}
+}
+
+// VenvInUse sees a server's shared hold, and asking takes no lock.
+func TestVenvInUse(t *testing.T) {
+	data := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(data, "vllm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if VenvInUse(data, "1.0") {
+		t.Error("in use with no file")
+	}
+	f, err := HoldVenv(data, "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !VenvInUse(data, "1.0") {
+		t.Error("a held venv isn't in use")
+	}
+	g, err := HoldVenv(data, "1.0") // a second server still gets its hold
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Close()
+	f.Close()
+	if VenvInUse(data, "1.0") {
+		t.Error("in use after release")
 	}
 }
