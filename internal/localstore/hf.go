@@ -120,7 +120,9 @@ func hfStatusErr(resp *http.Response, what string) error {
 	msg := strings.TrimSpace(cleanText(string(b), 512))
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%s: Hugging Face refused (%s); a gated model needs its terms accepted on huggingface.co and HF_TOKEN set", what, resp.Status)
+		// Hugging Face answers 401 for a private repo, and for one that
+		// doesn't exist, as well as for a gated one without a token.
+		return fmt.Errorf("%s: Hugging Face refused (%s): the repo is gated or private, or doesn't exist. For a gated model, accept its terms on huggingface.co and set HF_TOKEN", what, resp.Status)
 	case http.StatusNotFound:
 		return fmt.Errorf("%s: not found on Hugging Face", what)
 	}
@@ -185,6 +187,11 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 		f := HFFile{Path: e.Path, Size: e.Size}
 		if e.LFS != nil {
 			f.SHA256 = strings.ToLower(e.LFS.OID)
+			if masked(e.LFS.OID) {
+				// A gated repo's list, read without access, hides each
+				// file's hash behind asterisks.
+				return nil, fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co, then set HF_TOKEN", repo, rev)
+			}
 			if !validSHA256(f.SHA256) {
 				return nil, fmt.Errorf("%s@%s: %s has a sha256 %q that isn't one", repo, rev, e.Path, e.LFS.OID)
 			}
@@ -368,4 +375,9 @@ func Download(ctx context.Context, c *http.Client, repo, rev, token string, f HF
 		return fmt.Errorf("%s: %w", f.Path, ErrHashMismatch)
 	}
 	return os.Rename(part, dest)
+}
+
+// masked is a hash Hugging Face hid: nothing but asterisks.
+func masked(s string) bool {
+	return s != "" && strings.Trim(s, "*") == ""
 }

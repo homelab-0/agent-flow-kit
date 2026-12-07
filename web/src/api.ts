@@ -539,6 +539,7 @@ export interface SearchReport {
     header_from?: string;
     shape: GGUFShape;
     target_ctx: number;
+    check_ctx?: number;
     quants: SearchQuant[];
     read_at: string;
     notes?: string[];

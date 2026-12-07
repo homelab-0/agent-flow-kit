@@ -40,9 +40,12 @@ type RepoReport struct {
 	HeaderFrom string     `json:"header_from,omitempty"`
 	Shape      gguf.Shape `json:"shape"`
 	TargetCtx  int        `json:"target_ctx"`
-	Quants     []Quant    `json:"quants"`
-	ReadAt     time.Time  `json:"read_at"`
-	Notes      []string   `json:"notes,omitempty"`
+	// CheckCtx is the context the fits are checked at: TargetCtx, or
+	// the model's trained context when that is shorter.
+	CheckCtx int       `json:"check_ctx"`
+	Quants   []Quant   `json:"quants"`
+	ReadAt   time.Time `json:"read_at"`
+	Notes    []string  `json:"notes,omitempty"`
 }
 
 // Quant is one quantization and its fit.
@@ -135,6 +138,13 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 			lastErr = fmt.Errorf("%s has no GGUF file AFK could read a model's header from", repo)
 		}
 		return Report{}, lastErr
+	}
+	r.CheckCtx = target
+	if t := r.Shape.TrainCtx; t > 0 && t < target {
+		r.CheckCtx = t
+		r.Notes = append(r.Notes, fmt.Sprintf("trained for %s of context, less than the %s asked for, so the fits are checked at %s and no quantization is marked for agents", localmodels.CtxLabel(t), localmodels.CtxLabel(target), localmodels.CtxLabel(t)))
+	} else if !r.Shape.Tools {
+		r.Notes = append(r.Notes, "its chat template names no tools, so no quantization is marked for agents")
 	}
 	seen := map[string]int{}
 	for _, q := range qs {

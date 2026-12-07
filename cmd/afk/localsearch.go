@@ -219,7 +219,7 @@ func printSearchRepo(w io.Writer, r localsearch.RepoReport) {
 		shape = append(shape, "no chat template")
 	}
 	fmt.Fprintln(w, "  "+strings.Join(shape, " · "))
-	fmt.Fprintf(w, "  read from %s's header; fit is AFK's estimate at %s of context\n\n", r.HeaderFrom, localmodels.CtxLabel(r.TargetCtx))
+	fmt.Fprintf(w, "  read from %s's header; fit is AFK's estimate at %s of context\n\n", r.HeaderFrom, localmodels.CtxLabel(r.CheckCtx))
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "QUANT\tSIZE\tNEEDS\tFIT\tAGENTS\tPULL")
 	for _, q := range r.Quants {

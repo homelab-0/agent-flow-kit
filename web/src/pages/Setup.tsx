@@ -933,7 +933,7 @@ function ModelSearch() {
           </div>
           <div style={{ overflowX: "auto", marginTop: 8 }}>
             <table className="tbl">
-              <thead><tr><th>Quant</th><th>Size</th><th>Needs</th><th>Fit at {ctxLabel(r.repo.target_ctx)}</th><th>Agents</th><th>Pull</th></tr></thead>
+              <thead><tr><th>Quant</th><th>Size</th><th>Needs</th><th>Fit at {ctxLabel(r.repo.check_ctx || r.repo.target_ctx)}</th><th>Agents</th><th>Pull</th></tr></thead>
               <tbody>
                 {r.repo.quants.map((x) => (
                   <tr key={x.files[0]}>

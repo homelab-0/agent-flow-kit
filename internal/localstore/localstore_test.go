@@ -238,6 +238,20 @@ func TestTreeRefusesBadHashes(t *testing.T) {
 	}
 }
 
+func TestTreeSaysGatedForMaskedHashes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"type":"file","path":"model.gguf","size":3,"lfs":{"oid":"` + strings.Repeat("*", 64) + `","size":3}}]`))
+	}))
+	t.Cleanup(srv.Close)
+	old := HFBase
+	HFBase = srv.URL
+	t.Cleanup(func() { HFBase = old })
+	_, err := Tree(context.Background(), http.DefaultClient, "org/model", C, "")
+	if err == nil || !strings.Contains(err.Error(), "gated") || strings.Contains(err.Error(), "****") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestOllama(t *testing.T) {
 	loaded := false
 	var gotCtx float64

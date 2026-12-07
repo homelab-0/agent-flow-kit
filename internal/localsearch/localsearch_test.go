@@ -14,13 +14,19 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
-func header(arch, typ string) []byte {
+func header(arch, typ string) []byte { return headerCtx(arch, typ, 0) }
+
+// headerCtx is header with a trained context when ctx > 0.
+func headerCtx(arch, typ string, ctx uint32) []byte {
 	var b bytes.Buffer
 	le := binary.LittleEndian
 	str := func(s string) { binary.Write(&b, le, uint64(len(s))); b.WriteString(s) }
 	u32 := func(k string, v uint32) { str(k); binary.Write(&b, le, uint32(4)); binary.Write(&b, le, v) }
 	n := uint64(4)
 	if typ != "" {
+		n++
+	}
+	if ctx > 0 {
 		n++
 	}
 	b.WriteString("GGUF")
@@ -38,6 +44,9 @@ func header(arch, typ string) []byte {
 	u32(arch+".block_count", 32)
 	u32(arch+".attention.head_count_kv", 8)
 	u32(arch+".attention.key_length", 128)
+	if ctx > 0 {
+		u32(arch+".context_length", ctx)
+	}
 	return b.Bytes()
 }
 
@@ -87,6 +96,9 @@ func TestRepoPicksAModelHeader(t *testing.T) {
 	if _, ok := pulls["imatrix.gguf"]; ok {
 		t.Error("an importance matrix listed as a model")
 	}
+	if r.Repo.CheckCtx != 65536 {
+		t.Errorf("checked at %d", r.Repo.CheckCtx)
+	}
 	// The adapter whose header said so isn't listed as a model.
 	if _, ok := pulls["m-draft-Q2_K.gguf"]; ok {
 		t.Error("an adapter listed as a model")
@@ -127,5 +139,37 @@ func TestRepoReadsUnnamedFiles(t *testing.T) {
 	r, err := Repo(context.Background(), srv.Client(), "o/x", "", "", hw.Machine{}, 65536, time.Now())
 	if err != nil || r.Repo.HeaderFrom != "model-a.gguf" {
 		t.Fatalf("%v %+v", err, r.Repo)
+	}
+}
+
+// A model trained for less than the asked context is checked at its own,
+// and the report says why no quantization suits agents.
+func TestRepoChecksAtTrainedContext(t *testing.T) {
+	commit := strings.Repeat("b", 40)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/models/o/s/revision/main":
+			w.Write([]byte(`{"sha":"` + commit + `"}`))
+		case r.URL.Path == "/api/models/o/s/tree/"+commit:
+			w.Write([]byte(`[{"type":"file","path":"s-Q4_K_M.gguf","size":100}]`))
+		case strings.HasPrefix(r.URL.Path, "/o/s/resolve/"+commit+"/"):
+			w.Write(headerCtx("llama", "", 40960))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := localstore.HFBase
+	localstore.HFBase = srv.URL
+	defer func() { localstore.HFBase = old }()
+	r, err := Repo(context.Background(), srv.Client(), "o/s", "", "", hw.Machine{}, 65536, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Repo.CheckCtx != 40960 || r.Repo.TargetCtx != 65536 || r.Repo.Quants[0].Fit.Ctx != 40960 {
+		t.Errorf("check %d target %d fit %d", r.Repo.CheckCtx, r.Repo.TargetCtx, r.Repo.Quants[0].Fit.Ctx)
+	}
+	if !strings.Contains(strings.Join(r.Repo.Notes, "|"), "no quantization is marked for agents") {
+		t.Errorf("notes %v", r.Repo.Notes)
 	}
 }

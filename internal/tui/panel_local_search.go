@@ -246,7 +246,7 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 		f := r.Quants[0].Fit
 		out = append(out, nil)
 		for _, l := range wrap(fmt.Sprintf("AFK's estimate at %s of context, from %s's header: weights, KV cache and about 600 MB for llama.cpp, against %s free on the GPUs and %s of system memory (less reserves). A load measures the real figure.",
-			ctxShort(r.TargetCtx), r.HeaderFrom, hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree)), max(w-4, 20)) {
+			ctxShort(r.CheckCtx), r.HeaderFrom, hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree)), max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, " "+l)})
 		}
 	}
