@@ -950,7 +950,7 @@ function LocalEngines() {
           }
           if (e.running) {
             cmds.push(["Pull a model", `afk local pull <model> --engine ${e.name}`]);
-            cmds.push(["Check one fits", `afk local load <model> --engine ${e.name}`]);
+            if (e.name !== "lmstudio") cmds.push(["Check one fits", `afk local load <model> --engine ${e.name}`]);
           }
           if (e.user_service && (e.installed || e.user_service_on)) cmds.push(["User service", `afk local engine service ${e.name} ${e.user_service_on ? "off" : "on"}`]);
           const canStart = canRun && e.installed && !e.running && !e.system_service;

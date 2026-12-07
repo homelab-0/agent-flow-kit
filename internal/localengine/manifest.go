@@ -35,6 +35,10 @@ type Manifest struct {
 	// UserService says AFK may write a user service for the engine (the
 	// per-engine switch); the engine makes none of its own.
 	UserService bool `toml:"user_service"`
+	// SelfUpdates says its program rewrites itself (LM Studio's lms, on
+	// the daemon's first start), so AFK knows its install by where it is
+	// rather than by the file AFK left.
+	SelfUpdates bool `toml:"self_updates"`
 	// Bins are the programs it ships, the first one preferred.
 	Bins    []Bin     `toml:"bin"`
 	Install []Install `toml:"install"`

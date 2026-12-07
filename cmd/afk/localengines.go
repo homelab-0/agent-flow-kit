@@ -79,7 +79,10 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 	recs := readEngineRecords(e)
 	for i := range out {
 		r, ok := recs[out[i].Name]
-		if !ok || !out[i].Installed || !r.sameProgram(out[i].Path) {
+		if !ok || !out[i].Installed {
+			continue
+		}
+		if man, _ := localengine.Lookup(out[i].Name); !man.SelfUpdates && !r.sameProgram(out[i].Path) {
 			continue
 		}
 		switch {
@@ -1027,7 +1030,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	case p.record != nil && after.Installed:
 		r := *p.record
 		r.Path, r.InstalledAt = after.Path, time.Now().UTC()
-		if st, err := os.Stat(after.Path); err == nil {
+		if st, err := os.Stat(after.Path); err == nil && !man.SelfUpdates {
 			r.Size, r.Mod = st.Size(), st.ModTime()
 		}
 		if p.Verb == "update" {

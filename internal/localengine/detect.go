@@ -42,6 +42,10 @@ type Env struct {
 	// (nil: the real one).
 	Ident  func(pid int) string
 	Signal func(pid int, kill bool) error
+	// ListenID names the socket listening on a loopback port, so a server
+	// started again on the same port reads differently (nil: the real
+	// one; "" where it can't be read).
+	ListenID func(port int) string
 }
 
 // DefaultEnv reads and runs on the real machine; state is AFK's state
@@ -645,13 +649,17 @@ func lmStudioServerPort(e Env) int {
 // (0: unknown).
 func LMStudioDaemonPID(e Env) int { return lmStudioJSON(e, "http-server.json", "pid") }
 
-// lmStudioServerStamp is when LM Studio last wrote its server record,
-// which tells one server run from a later one in the same daemon ("":
-// unknown).
-func lmStudioServerStamp(e Env) string {
-	st, err := os.Stat(filepath.Join(LMStudioHome(e), ".internal", "http-server.json"))
-	if err != nil {
+// lmStudioServerStamp tells one run of LM Studio's server from a later
+// one in the same daemon: the socket it listens on, as each start opens a
+// new one ("": unknown). LM Studio's own server record is written once
+// per daemon, not per server start, so it can't.
+func lmStudioServerStamp(e Env, port int) string {
+	if port <= 0 {
 		return ""
 	}
-	return st.ModTime().UTC().Format(time.RFC3339Nano)
+	id := e.ListenID
+	if id == nil {
+		id = listenSocketID
+	}
+	return id(port)
 }

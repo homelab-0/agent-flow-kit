@@ -773,6 +773,14 @@ func TestDetectLMStudio(t *testing.T) {
 	man, _ := Lookup("lmstudio")
 	man.Port = port
 	alive := map[int]string{4242: "t1"}
+	// Each server start opens a new listening socket.
+	sock := "socket:1"
+	e.ListenID = func(p int) string {
+		if p == port {
+			return sock
+		}
+		return ""
+	}
 	e.Ident = func(pid int) string { return alive[pid] }
 	e.Alive = func(p Proc) bool { return alive[p.PID] != "" && alive[p.PID] == p.Ident }
 	writeInternal := func(name, body string) {
@@ -814,12 +822,10 @@ func TestDetectLMStudio(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.State, "lmstudio.started")); err != nil {
 		t.Fatal("the mark went with one failed probe")
 	}
-	// The server stopped and started again in the same daemon (LM Studio
-	// wrote its server record anew): not AFK's.
-	later := time.Now().Add(time.Hour)
-	if err := os.Chtimes(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server.json"), later, later); err != nil {
-		t.Fatal(err)
-	}
+	// The server stopped and started again in the same daemon (a new
+	// listening socket; LM Studio's server record stays as it was): not
+	// AFK's.
+	sock = "socket:2"
 	if in = DetectOne(context.Background(), e, man, nil); in.Started {
 		t.Fatal("a later server run in the same daemon taken for AFK's")
 	}
@@ -827,6 +833,7 @@ func TestDetectLMStudio(t *testing.T) {
 		t.Error("the mark outlived the server run")
 	}
 	in.Running = false
+	sock = "socket:3"
 	if _, err := Start(context.Background(), e, man, in); err != nil {
 		t.Fatal(err)
 	}
@@ -871,8 +878,9 @@ func TestLMStudioPortAndKey(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(e.Home, ".lmstudio", ".internal"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	cfg := filepath.Join(e.Home, ".lmstudio", ".internal", "http-server-config.json")
 	// LM Studio was set to another port: AFK looks there.
-	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server-config.json"), []byte(`{"port":`+u.Port()+`}`), 0o600); err != nil {
+	if err := os.WriteFile(cfg, []byte(`{"port":`+u.Port()+`}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	man, _ := Lookup("lmstudio")
@@ -880,11 +888,19 @@ func TestLMStudioPortAndKey(t *testing.T) {
 	if strconv.Itoa(in.Port) != u.Port() || !in.Running || len(in.Notes) == 0 {
 		t.Fatalf("%+v", in)
 	}
-	// Starting it uses that port, and a server that wants a key counts
-	// as up.
+	// Starting it uses the engine's default port (where routing looks),
+	// not the one LM Studio kept from an earlier start, and lms keeps
+	// the port it was given. A server that wants a key counts as up.
+	man.Port, _ = strconv.Atoi(u.Port())
+	if err := os.WriteFile(cfg, []byte(`{"port":1240}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var ran []string
 	e.Run = func(_ context.Context, argv ...string) ([]byte, int, error) {
 		ran = append(ran, strings.Join(argv[1:], " "))
+		if i := slices.Index(argv, "--port"); i > 0 {
+			_ = os.WriteFile(cfg, []byte(`{"port":`+argv[i+1]+`}`), 0o600)
+		}
 		return nil, 0, nil
 	}
 	if err := os.WriteFile(filepath.Join(e.Home, ".lmstudio", ".internal", "http-server.json"), []byte(`{"pid":4242}`), 0o600); err != nil {
@@ -897,13 +913,31 @@ func TestLMStudioPortAndKey(t *testing.T) {
 		return ""
 	}
 	e.Alive = func(p Proc) bool { return p.PID == 4242 && p.Ident == "t1" }
-	in.Running = false
+	e.ListenID = func(p int) string { return "socket:" + strconv.Itoa(p) }
+	in.Running, in.Port = false, 1240
 	if _, err := Start(context.Background(), e, man, in); err != nil || !slices.Contains(ran, "server start --port "+u.Port()+" --bind 127.0.0.1") {
 		t.Fatalf("start %v %v", err, ran)
 	}
 	// The keyed server AFK started is marked as AFK's, on its port.
 	if in = DetectOne(context.Background(), e, man, nil); !in.Started {
 		t.Fatalf("keyed start not marked: %+v", in)
+	}
+}
+
+func TestListenInode(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "tcp")
+	body := `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:04D2 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 98765 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:04D3 0100007F:9C40 01 00000000:00000000 00:00000000 00000000  1000        0 11111 1 0000000000000000 100 0 0 10 0
+`
+	if err := os.WriteFile(f, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := listenInode(f, 1234); got != "98765" {
+		t.Errorf("listening 1234: %q", got)
+	}
+	if got := listenInode(f, 1235); got != "" {
+		t.Errorf("an established socket read as listening: %q", got)
 	}
 }
 

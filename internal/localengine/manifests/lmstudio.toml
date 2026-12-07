@@ -4,6 +4,8 @@ display = "LM Studio"
 engine = "lmstudio"
 port = 1234
 docs = "https://lmstudio.ai/docs/cli"
+# LM Studio's daemon rewrites lms when it first starts.
+self_updates = true
 
 # lms is LM Studio's command line. It talks to LM Studio's own daemon
 # (the desktop app, or llmster without one), which it starts when it

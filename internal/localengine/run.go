@@ -190,11 +190,10 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 	}
 	rctx, cancel := context.WithTimeout(LongRun(ctx), 2*time.Minute)
 	defer cancel()
-	// The port LM Studio is set to (detection read it), else the default.
-	srvPort := in.Port
-	if srvPort <= 0 {
-		srvPort = man.Port
-	}
+	// Always the engine's default port, which AFK's routing looks at: LM
+	// Studio keeps the last port it was asked for, even a start that
+	// failed because the port was taken.
+	srvPort := man.Port
 	argv := append([]string{path}, bin.ServerOnArgs(srvPort)...)
 	run := argv
 	if e.GOOS == "linux" && e.Getenv("INVOCATION_ID") != "" {
@@ -223,7 +222,7 @@ func startByDaemon(ctx context.Context, e Env, man Manifest, in Info, bin Bin) (
 		}
 		// Without the server record's stamp AFK couldn't tell this run
 		// from a later one, so it leaves no mark.
-		if id, stamp := ident(pid), lmStudioServerStamp(e); id != "" && stamp != "" {
+		if id, stamp := ident(pid), lmStudioServerStamp(e, srvPort); id != "" && stamp != "" {
 			if err := os.MkdirAll(e.State, 0o700); err != nil {
 				return "", err
 			}
@@ -264,8 +263,7 @@ func startedMark(e Env, man Manifest) bool {
 }
 
 // startedRec is the mark AFK leaves when it starts a server through the
-// engine's daemon: the daemon, and when LM Studio wrote its server record
-// for that server run.
+// engine's daemon: the daemon, and the socket that server run listens on.
 type startedRec struct {
 	Proc
 	Server string `json:"server,omitempty"`
@@ -273,8 +271,8 @@ type startedRec struct {
 
 // startedByAFK says the server running now is the one AFK started: the
 // daemon AFK marked still runs (same pid, same start), on the same port,
-// and LM Studio's server record is the one it wrote for that run (a
-// server stopped and started again in the same daemon writes a new one).
+// and it listens on the same socket (a server stopped and started again in
+// the same daemon opens a new one).
 // A mark that can no longer fit is dropped; a server that didn't answer
 // this once (a slow or cancelled probe) keeps it.
 func startedByAFK(e Env, man Manifest, in Info) bool {
@@ -291,7 +289,10 @@ func startedByAFK(e Env, man Manifest, in Info) bool {
 		_ = os.Remove(startedFile(e, man))
 		return false
 	}
-	now := lmStudioServerStamp(e)
+	now := ""
+	if in.Running && r.Port == in.Port {
+		now = lmStudioServerStamp(e, r.Port)
+	}
 	if now != "" && now != r.Server {
 		// Another server run since AFK's.
 		_ = os.Remove(startedFile(e, man))
