@@ -449,7 +449,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		case c.NotDownloaded:
 			out = append(out, head, line{sg(t.Plain, "   Not downloaded yet. Press "), sg(t.Key, "u"), sg(t.Plain, " to download it.")})
 			if c.Source == localsources.Registry {
-				for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-6, 20)) {
+				for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: its own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-6, 20)) {
 					out = append(out, line{sg(t.Dim, "   "+l)})
 				}
 			}

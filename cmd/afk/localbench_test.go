@@ -136,7 +136,7 @@ func TestLocalBenchRecipe(t *testing.T) {
 		t.Fatalf("kept %+v", bs)
 	}
 	// The Models view shows it in place of the registry's figure.
-	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the registry's run on this card"}, {Key: "other", TPS: 10}}}}}
+	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the catalog's run on this card"}, {Key: "other", TPS: 10}}}}}
 	applyBenches(rep, bs, nil)
 	// Under the same key another catalog's recipe runs another image:
 	// the speed isn't its.
@@ -171,7 +171,7 @@ func TestLocalBenchRecipe(t *testing.T) {
 		}
 	}
 	got := rep.Groups[0].Fits
-	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "registry's figure was 40 tok/s") {
+	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "catalog's figure was 40 tok/s") {
 		t.Errorf("fit %+v", got[0])
 	}
 	if got[1].Measured || got[1].TPS != 10 {

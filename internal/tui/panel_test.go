@@ -179,7 +179,7 @@ func fakeModels(m *hw.Machine) *localmodels.Report {
 			{Key: "nvidia/rtx-5090-32gb/qwen3.8-27b.tabbyapi.256k", Model: "qwen3.8-27b", ModelName: "Qwen3.8-27B", GoodFor: "Coding agents", Engine: "tabbyapi", Card: "rtx-5090-32gb", Cards: 1,
 				Weights: "turboderp/Qwen3.8-27B-exl3@f33f26d9", Format: "EXL3", SizeGB: 18.2, Ctx: 262144, Seqs: 1, TPS: 155, Tools: true, Runs: "container",
 				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-09-25", Status: localmodels.Fits, Agent: true,
-				Checks: []localmodels.Check{{Name: "card", State: "ok", Text: "matches the registry's GeForce RTX 5090"}, {Name: "disk", State: "ok", Text: "needs 18.2 GiB for the weights; 2.2 TiB free in /home/dev"}}},
+				Checks: []localmodels.Check{{Name: "card", State: "ok", Text: "matches the catalog's GeForce RTX 5090"}, {Name: "disk", State: "ok", Text: "needs 18.2 GiB for the weights; 2.2 TiB free in /home/dev"}}},
 			{Key: "nvidia/rtx-5090-32gb/inkling-2-mini.sglang.128k", Model: "inkling-2-mini", ModelName: "Inkling-2-Mini", Engine: "sglang", Card: "rtx-5090-32gb", Cards: 1, Pick: true,
 				Weights: "thinkingmachines/Inkling-2-Mini@ed40e7da", Ctx: 131072, Seqs: 1, TPS: 163.8, Tools: true, Runs: "container",
 				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-11-23", Status: localmodels.Busy, Agent: true,
@@ -1830,7 +1830,7 @@ func TestPanelLocalModels(t *testing.T) {
 	// The recipes follow: the first opens with its checks, then the next.
 	p.Update(key("down"))
 	p.Update(key("down"))
-	if s = panelText(p); !strings.Contains(s, "basis     tested on this card, 2026-09-25") || !strings.Contains(s, "checks    ● card: matches the registry's GeForce RTX 5090") {
+	if s = panelText(p); !strings.Contains(s, "basis     tested on this card, 2026-09-25") || !strings.Contains(s, "checks    ● card: matches the catalog's GeForce RTX 5090") {
 		t.Errorf("the first recipe should be open in\n%s", s)
 	}
 	p.Update(key("down"))

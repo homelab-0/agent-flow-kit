@@ -250,7 +250,7 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord, cat *localmodels.Ca
 			}
 			was := ""
 			if f.TPS > 0 {
-				was = fmt.Sprintf("; the registry's figure was %.0f tok/s, %s", f.TPS, f.SpeedFrom)
+				was = fmt.Sprintf("; the catalog's figure was %.0f tok/s, %s", f.TPS, f.SpeedFrom)
 			}
 			f.TPS = b.DecodeTPS
 			f.PromptTPS = b.PromptTPS

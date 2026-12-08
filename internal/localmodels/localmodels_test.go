@@ -509,7 +509,7 @@ func TestReportedAndFailedRunsAreNotChecks(t *testing.T) {
 	if ch := check(tiny, "run"); ch.State != "warn" || !strings.Contains(ch.Text, "failed the registry's speed check") {
 		t.Errorf("failed run: %+v", tiny.Checks)
 	}
-	if tiny.SpeedFrom != "measured in the registry's run on this card" {
+	if tiny.SpeedFrom != "measured in the catalog's run on this card" {
 		t.Errorf("speed from %q", tiny.SpeedFrom)
 	}
 }
