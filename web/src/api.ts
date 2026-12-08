@@ -168,6 +168,10 @@ export interface LimitRow {
   Left: number | null;
   Resets: string;
   Avoided: boolean;
+  // Plan marks a limit over the whole plan the vendor names itself
+  // ("Monthly credit limit"); Detail is what was used of it.
+  Plan?: boolean;
+  Detail?: string;
 }
 
 export interface PlanRow {
@@ -199,6 +203,7 @@ export interface Reading {
   plan?: string;
   window: string;
   limit?: string;
+  whole_plan?: boolean;
   used_pct: number;
   resets_at: string;
   observed_at: string;

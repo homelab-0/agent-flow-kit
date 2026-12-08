@@ -43,8 +43,11 @@ type Reading struct {
 	Window string `json:"window"`
 	// Limit names the models a limit is on, when it is a limit the plan
 	// puts on some of its models alone (Claude's weekly Fable limit);
-	// empty for the plan's own windows.
-	Limit string `json:"limit,omitempty"`
+	// empty for the plan's own windows. With WholePlan it is instead the
+	// name the vendor gave a limit over the whole plan (a seat's monthly
+	// credit cap).
+	Limit     string `json:"limit,omitempty"`
+	WholePlan bool   `json:"whole_plan,omitempty"`
 	// UsedPct is how much of the window was used, ResetsAt when it
 	// resets (RFC 3339), and ObservedAt when the CLI reported it.
 	UsedPct    float64 `json:"used_pct"`

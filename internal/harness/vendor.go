@@ -68,6 +68,15 @@ func usageCommandOff(ctx context.Context) bool {
 // VendorLookup names a harness that has a vendor usage lookup.
 type VendorLookup struct {
 	Harness, Display, Vendor string
+	// Login says which login the lookup reads, for the warning shown
+	// before it turns on; empty means the one the CLI saved on this PC.
+	Login string
+}
+
+// loginDescriber is a VendorReporter whose lookup reads a login other
+// than the one its CLI saved, such as Copilot's GitHub token.
+type loginDescriber interface {
+	LoginUsed() string
 }
 
 // VendorLookups are the harnesses with a vendor usage lookup, by name.
@@ -79,6 +88,9 @@ func VendorLookups() []VendorLookup {
 			continue
 		}
 		l := VendorLookup{Harness: name, Display: name, Vendor: vr.Vendor()}
+		if d, ok := r.(loginDescriber); ok {
+			l.Login = d.LoginUsed()
+		}
 		if a, ok := Lookup(name); ok {
 			l.Display = a.Display
 		}

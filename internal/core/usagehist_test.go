@@ -2,7 +2,9 @@ package core
 
 import (
 	"testing"
+	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
@@ -50,5 +52,25 @@ func TestReadingsKeepModelLimitsApart(t *testing.T) {
 	}
 	if got[1].Limit != "Fable" || got[1].Window != "weekly" || got[1].UsedPct != 72 || got[1].ObservedAt != "2026-11-07T10:00:00Z" {
 		t.Errorf("Fable: %+v", got[1])
+	}
+}
+
+// A seat's monthly cap is kept by its name, at the time the CLI reported
+// it, and not once its month has reset.
+func TestReadingsKeepMonthlyCapsAtTheirOwnTime(t *testing.T) {
+	s := func(v string) *string { return &v }
+	f := func(v float64) *float64 { return &v }
+	now := time.Now().Unix()
+	asked := now - 600
+	p := &router.Probe{
+		Pools: map[string]router.Pool{"openai-plus": {ObservedAt: s(time.Unix(now, 0).UTC().Format(time.RFC3339)), UsedPct: f(25)}},
+		Harnesses: map[string]router.HarnessState{"codex": {AskedAt: asked, Windows: []harness.Window{
+			{Label: "Monthly credit limit", Period: harness.PeriodMonthly, UsedPct: 25, ResetsAt: now + 86400},
+			{Label: "Old cap", Period: harness.PeriodMonthly, UsedPct: 90, ResetsAt: now - 60},
+		}}},
+	}
+	got := Readings(p)
+	if len(got) != 1 || got[0].Limit != "Monthly credit limit" || !got[0].WholePlan || got[0].Window != "monthly" || got[0].ObservedAt != time.Unix(asked, 0).UTC().Format(time.RFC3339) {
+		t.Errorf("%+v", got)
 	}
 }

@@ -49,6 +49,10 @@ type Account struct {
 	UsageCommandSpent bool `json:"usage_command_spent,omitempty"`
 	// At is when the CLI was asked (unix seconds).
 	At int64 `json:"at"`
+	// cliAnswered: the CLI itself answered a usage request (Claude Code's
+	// get_usage), so the vendor lookup, which would ask the same service
+	// with the same login, is not made.
+	cliAnswered bool
 }
 
 // Window is one usage window of a plan.
@@ -70,12 +74,31 @@ type Window struct {
 	// Observed is when a kept limit was read (unix seconds), where it is
 	// kept apart from the report it came in; 0 means as of the report.
 	Observed int64 `json:"observed,omitempty"`
+	// Label is the vendor's name for a limit over the whole plan that is
+	// not a 5-hour or weekly window: the monthly credit or spend cap a
+	// business or enterprise seat has ("Monthly credit limit", "Usage
+	// credits", "Premium requests"). "" for an ordinary window.
+	Label string `json:"label,omitempty"`
+	// Period is how often such a limit resets, when the vendor says
+	// ("monthly"); Minutes stays 0 for it, as a month has no fixed
+	// length.
+	Period string `json:"period,omitempty"`
+	// Amount is what was used of the limit, as the vendor reported it
+	// ("120.50 of 1000 credits", "57.32 of 1500.00 USD"); "" when it
+	// gave only a share.
+	Amount string `json:"amount,omitempty"`
 }
+
+// PeriodMonthly is Window.Period for a limit that resets every month.
+const PeriodMonthly = "monthly"
 
 // Extra is usage a plan allows beyond its windows.
 type Extra struct {
 	// Enabled: the account can keep going on credits or overage.
 	Enabled bool `json:"enabled"`
+	// Blocked: the CLI says the account can't use them right now (a
+	// workspace stop), though they are on.
+	Blocked bool `json:"blocked,omitempty"`
 	// Unlimited: no balance applies.
 	Unlimited bool `json:"unlimited,omitempty"`
 	// Balance is the credit balance as the CLI printed it ("" unknown).

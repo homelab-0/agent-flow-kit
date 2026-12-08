@@ -21,20 +21,27 @@ import (
 //
 // The login is ~/.claude/.credentials.json (CLAUDE_CONFIG_DIR moves it).
 // On macOS Claude Code keeps it in the keychain, which AFK doesn't open:
-// there the lookup says so and gives no figure.
+// there the lookup says so and gives no figure. A Claude Code that
+// answers get_usage (see account_claude.go) reports the same figures
+// itself, on every system, so this lookup is only for older builds.
 
 var claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 
 func (claudeReporter) Vendor() string { return "Anthropic" }
 
 func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
+	if rep.cliAnswered {
+		// Claude Code already asked Anthropic with its own login; asking
+		// again with the saved one would only repeat that answer.
+		return
+	}
 	dir := e.getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		dir = filepath.Join(e.Home, ".claude")
 	}
 	raw, ok := readLogin(filepath.Join(dir, ".credentials.json"))
 	if !ok {
-		rep.UsageNote = "Claude Code's saved login isn't in a file here, so Anthropic can't be asked"
+		rep.UsageNote = "Claude Code's saved login isn't in a file here (on macOS it is in the Keychain), so Anthropic can't be asked; a newer Claude Code reports usage itself"
 		return
 	}
 	var login struct {
@@ -61,15 +68,8 @@ func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 		rep.UsageNote = vendorNote("Anthropic", "claude", err)
 		return
 	}
-	windows, extra := ParseClaudeUsage(body)
-	if plan, _ := splitModelWindows(windows); len(plan) == 0 {
-		rep.UsageNote = "Anthropic's usage service gave no figure (nothing in its answer)"
-		return
-	}
-	rep.Windows, rep.ModelWindows = splitModelWindows(windows)
-	rep.UsageNote, rep.UsageSource = "", SourceVendor
-	if extra != nil {
-		rep.Extra = extra
+	if applyClaudeLimits(rep, body, rep.Plan) {
+		rep.UsageSource = SourceVendor
 	}
 }
 
@@ -108,6 +108,15 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 				} `json:"model"`
 			} `json:"scope"`
 		} `json:"limits"`
+		// ModelScoped is Claude Code's own list of the weekly limits on
+		// some models, in its get_usage answer. It is there when "limits"
+		// was left out (an answer from Claude Code's cached reading).
+		ModelScoped []struct {
+			DisplayName        string          `json:"display_name"`
+			Utilization        *float64        `json:"utilization"`
+			UtilizationPrecise *float64        `json:"utilization_precise"`
+			ResetsAt           json.RawMessage `json:"resets_at"`
+		} `json:"model_scoped"`
 	}
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(body, &d) != nil || json.Unmarshal(body, &keys) != nil {
@@ -168,6 +177,17 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 			continue
 		}
 		out = append(out, Window{Minutes: minutes, UsedPct: pct(*used), ResetsAt: flexTime(l.ResetsAt), Model: model})
+	}
+	for _, m := range d.ModelScoped {
+		model := strings.TrimSpace(m.DisplayName)
+		used := m.UtilizationPrecise
+		if used == nil {
+			used = m.Utilization
+		}
+		if model == "" || used == nil || hasModelWindow(out, model, 10080) {
+			continue
+		}
+		out = append(out, Window{Minutes: 10080, UsedPct: pct(*used), ResetsAt: flexTime(m.ResetsAt), Model: model})
 	}
 	if d.Extra == nil {
 		return out, nil

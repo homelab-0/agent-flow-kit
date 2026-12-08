@@ -44,12 +44,15 @@ export interface Line {
   sub: string;
   window: string;
   limit?: string;
+  // plan: limit names a limit over the whole plan (a monthly credit
+  // cap), not one on some models alone.
+  plan?: boolean;
   left: number | null;
   resets: string;
   avoided?: boolean;
 }
 
-const windowText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "other" ? "another length" : "length not given");
+const windowText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "monthly" ? "monthly" : w === "other" ? "another length" : "length not given");
 
 // linesOf is a plan's limits as its CLI reports them: the plan's own
 // windows, unless the CLI said the plan has none of that kind, then each
@@ -72,9 +75,10 @@ function limitLine(pool: string, l: LimitRow): Line {
     key: `${pool}/${l.Window}/${l.Label}`,
     pool,
     name: l.Label,
-    sub: `${windowText(l.Window)} · scoped to these models`,
+    sub: l.Plan ? `${windowText(l.Window)} · whole plan${l.Detail && l.Left != null ? ` · ${l.Detail} used` : ""}` : `${windowText(l.Window)} · scoped to these models`,
     window: l.Window,
     limit: l.Label,
+    plan: l.Plan,
     left: l.Left,
     resets: parseTime(l.Resets) ? l.Resets : "",
     avoided: l.Avoided,
@@ -252,7 +256,7 @@ function Timeline() {
     for (const r of readings) {
       const k = `${r.window}/${r.limit ?? ""}`;
       if (r.pool !== pool || has.has(k) || old.has(k)) continue;
-      old.set(k, { key: `${pool}/${k}`, pool, name: r.limit || "All models", sub: r.limit ? `${windowText(r.window)} · scoped to these models` : windowText(r.window), window: r.window, limit: r.limit, left: null, resets: "" });
+      old.set(k, { key: `${pool}/${k}`, pool, name: r.limit || "All models", sub: r.limit && !r.whole_plan ? `${windowText(r.window)} · scoped to these models` : r.limit ? `${windowText(r.window)} · whole plan` : windowText(r.window), window: r.window, limit: r.limit, plan: r.whole_plan, left: null, resets: "" });
     }
     const extra = [...old.values()].sort((a, b) => (a.limit ?? "").localeCompare(b.limit ?? "") || b.window.localeCompare(a.window));
     if (!g.reported) {
@@ -449,6 +453,10 @@ function LimitLine({ l, p, rs, t0, t1, now, axis, at }: { l: Line; p: PlanRow | 
   );
 }
 
+// scoped is a limit on some models alone, as against the plan's own
+// windows and the limits a vendor names over the whole plan.
+const scoped = (l: Line) => !!l.limit && !l.plan;
+
 // headline says the one thing worth knowing about the plans now.
 function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): string {
   if (!plans) return "Plans";
@@ -458,17 +466,17 @@ function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): stri
   if (first) {
     const { l } = first;
     const when = l.resets ? ` Until it resets ${until(l.resets)},` : " Until it resets,";
-    const what = l.limit ? `${l.name} work goes to another model` : "AFK routes around it";
-    if (atLimit.length && l.limit) return `${l.name} has used its ${windowText(l.window)} limit.${when} ${what}.`;
-    if (atLimit.length) return `${l.pool} has used its ${windowText(l.window)} limit.${when} ${what}.`;
-    const name = l.limit ? l.name : l.pool;
-    return `${name} has 10% or less left of its ${windowText(l.window)} limit.${when} ${what}.`;
+    const what = scoped(l) ? `${l.name} work goes to another model` : "AFK routes around it";
+    if (atLimit.length && scoped(l)) return `${l.name} has used its ${windowText(l.window)} limit.${when} ${what}.`;
+    if (atLimit.length) return `${l.pool} has used its ${l.plan ? l.name.toLowerCase() : `${windowText(l.window)} limit`}.${when} ${what}.`;
+    const name = scoped(l) ? l.name : l.pool;
+    return `${name} has 10% or less left of its ${l.plan ? l.name.toLowerCase() : `${windowText(l.window)} limit`}.${when} ${what}.`;
   }
   const aside = plans.find((p) => p.SetAside);
   if (aside) return `${cliName(aside.Harness)}'s plan is set aside${aside.Note ? `: ${aside.Note}` : "."}`;
   // Room on a plan is said from its own windows only: a limit on some
   // models alone says nothing about the rest of the plan.
-  const known = all.filter(({ l }) => l.left != null && !l.limit);
+  const known = all.filter(({ l }) => l.left != null && !scoped(l));
   if (!known.length) return all.some(({ l }) => l.left != null) ? "No CLI reports a plan-wide figure right now, only limits on some models." : all.length ? "No CLI reports a figure right now. The lines are what they reported before." : "No CLI has reported its usage yet.";
   const fullest = known.reduce((a, b) => ((b.l.left ?? 100) < (a.l.left ?? 100) ? b : a));
   const every = new Set(known.map(({ p }) => p.Harness)).size === plans.length ? "Every plan has room." : "The plans that report a figure have room.";
