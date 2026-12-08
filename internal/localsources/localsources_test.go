@@ -222,7 +222,9 @@ func TestLMSListFetchAndLoad(t *testing.T) {
 	 {"owner":"qwen","name":"QWEN3-8B","metadata":{}},
 	 {"owner":"a/b","name":"c","metadata":{}},
 	 {"owner":"x","name":"..","metadata":{}},
-	 {"owner":"neg","name":"m","downloads":-4,"metadata":{"minMemoryUsageBytes":1.5,"vision":"mixed","reasoning":"yes"}}]`
+	 {"owner":"emb","name":"embed-1","metadata":{"type":"embedding"}},
+	 {"owner":"priv","name":"secret","isPrivate":true,"metadata":{"type":"llm"}},
+	 {"owner":"neg","name":"m","updatedAt":1796582973433,"downloads":-4,"metadata":{"minMemoryUsageBytes":1.5,"vision":"mixed","reasoning":"yes"}}]`
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
@@ -260,7 +262,7 @@ func TestLMSListFetchAndLoad(t *testing.T) {
 		if m.Key != "qwen/qwen3-8b" || m.Downloads != 12 || m.Likes != 3 || strings.Join(m.Formats, ",") != "gguf,mlx" || m.MinMemory != 4<<30 || !m.ToolUse || m.Vision != "yes" || m.MaxContext != 32768 {
 			t.Errorf("%s: %+v", path, m)
 		}
-		if n := l.Models[1]; n.Key != "neg/m" || n.Downloads != 0 || n.MinMemory != 0 || n.Vision != "some" || n.Reasoning {
+		if n := l.Models[1]; n.Key != "neg/m" || n.Updated.Format("2006-01-02") != "2026-12-06" || n.Downloads != 0 || n.MinMemory != 0 || n.Vision != "some" || n.Reasoning {
 			t.Errorf("%s: %+v", path, n)
 		}
 	}

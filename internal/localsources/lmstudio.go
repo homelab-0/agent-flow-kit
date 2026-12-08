@@ -51,6 +51,8 @@ type LMSModel struct {
 	Reasoning bool   `json:"reasoning,omitempty"`
 	// MaxContext is the longest context among its sizes, in tokens.
 	MaxContext int64 `json:"max_context,omitempty"`
+	// Updated is when LM Studio last changed the entry.
+	Updated time.Time `json:"updated,omitzero"`
 }
 
 // LMSList is LM Studio's list as AFK keeps it.
@@ -184,7 +186,10 @@ type lmsWire struct {
 	Description string `json:"description"`
 	Downloads   any    `json:"downloads"`
 	LikeCount   any    `json:"likeCount"`
+	IsPrivate   any    `json:"isPrivate"`
+	UpdatedAt   any    `json:"updatedAt"`
 	Metadata    struct {
+		Type                any   `json:"type"`
 		Architectures       []any `json:"architectures"`
 		CompatibilityTypes  []any `json:"compatibilityTypes"`
 		ParamsStrings       []any `json:"paramsStrings"`
@@ -218,6 +223,14 @@ func parseLMS(body []byte) ([]LMSModel, error) {
 			continue
 		}
 		md := w.Metadata
+		// Only chat models are listed: an embedding model is nothing an
+		// agent CLI can be routed to.
+		if t, ok := md.Type.(string); ok && t != "" && t != "llm" {
+			continue
+		}
+		if w.IsPrivate == true {
+			continue
+		}
 		m := LMSModel{
 			Key:         w.Owner + "/" + w.Name,
 			Description: w.Description,
@@ -228,6 +241,10 @@ func parseLMS(body []byte) ([]LMSModel, error) {
 			MinMemory:   wholeNumber(md.MinMemoryUsageBytes),
 			ToolUse:     md.TrainedForToolUse == true,
 			Reasoning:   md.Reasoning == true,
+		}
+		// LM Studio gives times in milliseconds.
+		if ms := wholeNumber(w.UpdatedAt); ms > 0 {
+			m.Updated = time.UnixMilli(ms).UTC()
 		}
 		for _, f := range texts(md.CompatibilityTypes) {
 			switch strings.ToLower(f) {
@@ -286,6 +303,9 @@ func cleanLMS(m LMSModel) (LMSModel, bool) {
 		m.MaxContext = 0
 	}
 	m.Downloads, m.Likes = max(m.Downloads, 0), max(m.Likes, 0)
+	if y := m.Updated.Year(); y < 2020 || y > 2200 {
+		m.Updated = time.Time{}
+	}
 	return m, true
 }
 

@@ -545,6 +545,7 @@ export interface LMSModel {
   vision?: "yes" | "some";
   reasoning?: boolean;
   max_context?: number;
+  updated?: string;
 }
 
 export interface LMSView {
