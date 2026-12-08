@@ -207,7 +207,7 @@ func (c LogoCheck) sample(t Theme, name, tag, label string, slot int) string {
 			if c.Dark {
 				bg = color.Black
 			}
-			img = "\x1b7" + sixelImage(im, 2*w, h/6*6, bg) + "\x1b8  "
+			img = "\x1b7" + sixelImage(im, 2*w, h/6*6, bg, false) + "\x1b8  "
 		}
 	}
 	if img == "" {
