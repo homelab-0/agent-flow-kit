@@ -43,10 +43,18 @@ func amdFusion(node string) (fusion, ok bool) {
 		return false, false
 	}
 	defer f.Close()
-	buf := make([]byte, idsFlagsAt+8)
-	req := amdgpuInfo{ReturnPointer: uint64(uintptr(unsafe.Pointer(&buf[0]))), ReturnSize: uint32(len(buf)), Query: amdgpuInfoDev}
-	_, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), ioctlAMDGPUInfo, uintptr(unsafe.Pointer(&req)))
-	runtime.KeepAlive(buf)
+	// The kernel writes its answer to an address handed over as a
+	// number, which Go doesn't follow if it moves the memory (a stack
+	// that grows). So the answer goes to memory Go doesn't manage.
+	buf, err := unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
+	if err != nil {
+		return false, false
+	}
+	defer unix.Munmap(buf) //nolint:errcheck
+	fd := f.Fd()
+	req := &amdgpuInfo{ReturnPointer: uint64(uintptr(unsafe.Pointer(&buf[0]))), ReturnSize: idsFlagsAt + 8, Query: amdgpuInfoDev}
+	_, _, errno := unix.Syscall(unix.SYS_IOCTL, fd, ioctlAMDGPUInfo, uintptr(unsafe.Pointer(req)))
+	runtime.KeepAlive(f)
 	if errno != 0 {
 		return false, false
 	}

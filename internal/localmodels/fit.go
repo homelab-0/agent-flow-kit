@@ -337,6 +337,10 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 				add("memory", "busy", fmt.Sprintf("the weights alone take %s of the machine's memory; %s", gbText(f.SizeGB), have))
 			case g.SharedLimit > 0 && !g.SharedUsedKnown:
 				add("memory", "unknown", fmt.Sprintf("the weights take %s; the GPU may use %s of the machine's memory, and how much of that is in use wasn't read", gbText(f.SizeGB), hw.Bytes(g.SharedLimit)))
+			case g.SharedLimit == 0 && g.Vendor == "apple":
+				// macOS holds the GPU to a share of memory it doesn't
+				// report unless a limit was set by hand.
+				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s (the context needs more on top, and macOS holds the GPU to a share it doesn't report, so a load is what shows this fits under it)", gbText(f.SizeGB), have))
 			default:
 				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s (the context needs more on top)", gbText(f.SizeGB), have))
 			}
