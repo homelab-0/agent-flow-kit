@@ -119,3 +119,35 @@ func TestFitGGUFUnmeasuredAndSplit(t *testing.T) {
 		t.Errorf("split experts placed: %+v", f)
 	}
 }
+
+// A Mac's GPU uses the machine's memory: what is free of it is the
+// GPU's, held to a wired limit when one is set.
+func TestFitGGUFUnified(t *testing.T) {
+	mac := hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "apple", Name: "Apple M4 Max GPU", Counts: true, Unified: true}},
+		Memory: hw.Memory{Total: 64 << 30, Available: 40 << 30, AvailableKnown: true},
+	}
+	f := FitGGUF(qwen3_8b(), 5_200_000_000, mac, TargetCtx)
+	if f.Level != OnGPU || !f.Agent || f.GPUFree != 36<<30 || f.RAMFree != 0 {
+		t.Fatalf("mac: %+v", f)
+	}
+	// Free memory not read: no verdict, rather than a guess.
+	unread := mac
+	unread.Memory = hw.Memory{Total: 64 << 30}
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, unread, TargetCtx); f.Level != Unknown {
+		t.Errorf("unread: %+v", f)
+	}
+	// An integrated GPU that may take 16 GiB, 2 of them in use: the
+	// model is past that, and the rest of it goes to the CPU.
+	apu := hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "amd", Name: "Radeon 890M", Counts: true, Unified: true, Integrated: true, SharedLimit: 16 << 30, SharedUsed: 2 << 30, SharedUsedKnown: true}},
+		Memory: hw.Memory{Total: 64 << 30, Available: 40 << 30, AvailableKnown: true},
+	}
+	f = FitGGUF(qwen3_8b(), 5_200_000_000, apu, TargetCtx)
+	if f.Level != CPUOffload || f.GPUFree != 14<<30 || f.RAMFree != 22<<30 {
+		t.Errorf("apu: %+v", f)
+	}
+	if f := FitGGUF(qwen3_8b(), 2<<30, apu, 16384); f.Level != OnGPU {
+		t.Errorf("apu small: %+v", f)
+	}
+}

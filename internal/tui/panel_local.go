@@ -105,6 +105,9 @@ func (p *Panel) localDetail(m *hw.Machine, it localItem, w int) []line {
 			why := "it has 4 GiB or more of its own memory"
 			if g.Unified {
 				why = "it uses the machine's memory as its own"
+				if g.SharedLimit > 0 {
+					why += ", up to " + hw.Bytes(g.SharedLimit)
+				}
 			}
 			out = append(out, t.wrapField("models", "counts: "+why, w)...)
 		} else {

@@ -75,12 +75,17 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Notes = append(f.Notes, "its recurrent layers keep a small fixed state that isn't counted")
 	}
 	gpus, unified, unmeasured := 0, false, false
+	var sharedRoom int64 = -1
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
 		}
 		if g.Unified {
 			unified = true
+			if g.SharedLimit > 0 {
+				// What the GPU may still take of the machine's memory.
+				sharedRoom = max(g.SharedLimit-g.SharedUsed, 0)
+			}
 			continue
 		}
 		if !g.VRAMKnown {
@@ -101,9 +106,14 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.RAMFree = max(m.Memory.Available-ramReserve, 0)
 	}
 	if unified {
-		// The GPU uses the machine's memory: one pool.
-		f.GPUFree, gpus = f.RAMFree, 1
-		f.RAMFree = 0
+		// The GPU uses the machine's memory: one pool, of which the GPU
+		// may have a limit of its own; what is past it stays the CPU's.
+		pool := f.RAMFree
+		f.GPUFree, gpus = pool, 1
+		if sharedRoom >= 0 && sharedRoom < pool {
+			f.GPUFree = sharedRoom
+		}
+		f.RAMFree = pool - f.GPUFree
 	}
 	f.GPUUnread = unmeasured && gpus > 0
 	if !s.KVKnown || s.KVPerToken <= 0 {

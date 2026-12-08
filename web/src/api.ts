@@ -398,6 +398,8 @@ export interface MachineGPU {
   vram_known: boolean;
   used_known: boolean;
   unified?: boolean;
+  shared_limit?: number;
+  integrated?: boolean;
   driver?: string;
   cuda?: string;
   compute?: string;

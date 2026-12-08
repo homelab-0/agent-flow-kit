@@ -267,6 +267,9 @@ func TestCountList(t *testing.T) {
 func TestDarwin(t *testing.T) {
 	e := Env{GOOS: "darwin", GOARCH: "arm64",
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "vm_stat" {
+				return []byte(vmStat), nil
+			}
 			switch args[len(args)-1] {
 			case "hw.memsize":
 				return []byte("68719476736\n"), nil
@@ -286,8 +289,13 @@ func TestDarwin(t *testing.T) {
 	if m.GPUs[0].Memory() != "shares the machine's memory" {
 		t.Errorf("memory: %q", m.GPUs[0].Memory())
 	}
-	if m.Memory.Total != 64<<30 || m.Memory.AvailableKnown {
-		t.Errorf("macOS gives total only: %+v", m.Memory)
+	// No kern.memorystatus_level here: vm_stat's free, speculative and
+	// inactive pages, 16 KiB each.
+	if want := int64(120000+8000+900000) * 16384; m.Memory.Total != 64<<30 || !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, vm_stat" {
+		t.Errorf("memory: %+v, want %d available", m.Memory, want)
+	}
+	if m.GPUs[0].SharedLimit != 0 {
+		t.Errorf("no limit was set: %+v", m.GPUs[0])
 	}
 	if m.CPU.Model != "Apple M3 Max" || m.CPU.Cores != 16 {
 		t.Errorf("cpu: %+v", m.CPU)
@@ -408,5 +416,159 @@ func TestUnlistedNVIDIAWithoutAddresses(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("an uncountable second card is reported: %v", m.Notes)
+	}
+}
+
+const vmStat = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                              120000.
+Pages active:                           1500000.
+Pages inactive:                          900000.
+Pages speculative:                         8000.
+Pages throttled:                              0.
+Pages wired down:                        400000.
+Pages purgeable:                          30000.
+"Translation faults":                 123456789.
+`
+
+// The kernel's own free percentage wins over vm_stat, and a wired limit
+// somebody set is what the GPU may use.
+func TestDarwinKernelFigureAndLimit(t *testing.T) {
+	e := Env{GOOS: "darwin", GOARCH: "arm64",
+		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "sysctl" {
+				return nil, errors.New("not asked for")
+			}
+			switch args[len(args)-1] {
+			case "hw.memsize":
+				return []byte("34359738368\n"), nil
+			case "kern.memorystatus_level":
+				return []byte("62\n"), nil
+			case "iogpu.wired_limit_mb":
+				return []byte("24576\n"), nil
+			case "machdep.cpu.brand_string":
+				return []byte("Apple M4 Pro\n"), nil
+			}
+			return nil, errors.New("no")
+		},
+		LookPath: func(string) (string, error) { return "", errors.New("no") },
+	}
+	m := Probe(context.Background(), e)
+	if want := int64(32<<30) / 100 * 62; !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, kern.memorystatus_level" {
+		t.Errorf("memory: %+v, want %d", m.Memory, want)
+	}
+	g := m.GPUs[0]
+	if g.SharedLimit != 24<<30 || g.Memory() != "shares the machine's memory, up to 24.0 GiB" || !g.Counts {
+		t.Errorf("gpu: %+v %q", g, g.Memory())
+	}
+}
+
+func TestVMStatBad(t *testing.T) {
+	for _, s := range []string{"", "Pages free: 1.\n", "Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 1.\n",
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: x.\nPages speculative: 2.\n",
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\n"} {
+		if n, _, ok := parseVMStat(s); ok {
+			t.Errorf("%q read as %d", s, n)
+		}
+	}
+}
+
+// An AMD integrated GPU borrows system memory up to its GTT size: it
+// counts when it is the only GPU, and not beside a card with its own.
+func TestAMDIntegrated(t *testing.T) {
+	e, _ := forgeLike(t)
+	w := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(e.Root, p), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("sys/class/drm/card2/device/mem_info_gtt_total", "49283072000\n")
+	w("sys/class/drm/card2/device/mem_info_gtt_used", "1073741824\n")
+	m := Probe(context.Background(), e)
+	var amd GPU
+	for _, g := range m.GPUs {
+		if g.Vendor == "amd" {
+			amd = g
+		}
+	}
+	if !amd.Unified || !amd.Integrated || amd.SharedLimit != 49283072000 || !amd.SharedUsedKnown || amd.SharedUsed != 1<<30 {
+		t.Fatalf("amd: %+v", amd)
+	}
+	if amd.Counts || amd.Why != integratedWhy {
+		t.Errorf("beside the RTX it isn't used: %+v", amd)
+	}
+	// Alone, it is what models run on.
+	if err := os.RemoveAll(filepath.Join(e.Root, "sys/class/drm/card1")); err != nil {
+		t.Fatal(err)
+	}
+	e.LookPath = func(n string) (string, error) {
+		if n == "lspci" {
+			return "/usr/bin/lspci", nil
+		}
+		return "", errors.New("no")
+	}
+	m = Probe(context.Background(), e)
+	if len(m.GPUs) != 1 || !m.GPUs[0].Counts || !strings.HasPrefix(m.GPUs[0].Memory(), "shares the machine's memory, up to 45.9 GiB") {
+		t.Fatalf("alone: %+v", m.GPUs)
+	}
+}
+
+func TestIntelOwnMemory(t *testing.T) {
+	root := t.TempDir()
+	w := func(p, s string) {
+		t.Helper()
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("sys/class/drm/card0/device/vendor", "0x8086\n")
+	w("sys/class/drm/card0/device/uevent", "DRIVER=i915\nPCI_SLOT_NAME=0000:03:00.0\n")
+	w("sys/class/drm/card0/lmem_total_bytes", "17179869184\n")
+	w("sys/class/drm/card0/lmem_avail_bytes", "16106127360\n")
+	w("sys/class/drm/card1/device/vendor", "0x8086\n")
+	w("sys/class/drm/card1/device/uevent", "DRIVER=i915\nPCI_SLOT_NAME=0000:00:02.0\n")
+	e := Env{GOOS: "linux", Root: root, LookPath: func(string) (string, error) { return "", errors.New("no") }}
+	g := GPUs(context.Background(), e)
+	if len(g) != 2 || !g[0].Counts || g[0].VRAMTotal != 16<<30 || g[0].VRAMUsed != 1<<30 || !g[0].UsedKnown {
+		t.Fatalf("arc: %+v", g)
+	}
+	if g[1].Counts || g[1].VRAMKnown {
+		t.Errorf("an integrated Intel GPU gives no memory figure: %+v", g[1])
+	}
+}
+
+func TestWindowsAdapters(t *testing.T) {
+	ads := []Adapter{
+		{Name: "AMD Radeon RX 7900 XTX", HardwareID: `PCI\VEN_1002&DEV_744C&SUBSYS_0E3B1002&REV_C8`, Memory: 24 << 30},
+		{Name: "Intel(R) UHD Graphics 770", HardwareID: `PCI\VEN_8086&DEV_4680`, Memory: 1 << 30},
+		{Name: "NVIDIA GeForce RTX 4090", HardwareID: `PCI\VEN_10DE&DEV_2684`, Memory: 24 << 30},
+		{Name: "Microsoft Remote Display Adapter", HardwareID: `RdpIdd_IndirectDisplay`},
+	}
+	e := Env{GOOS: "windows", GOARCH: "amd64", Adapters: func() []Adapter { return ads },
+		LookPath: func(string) (string, error) { return "", errors.New("no") }}
+	g := GPUs(context.Background(), e)
+	if len(g) != 3 {
+		t.Fatalf("gpus: %+v", g)
+	}
+	byV := map[string]GPU{}
+	for _, x := range g {
+		byV[x.Vendor] = x
+	}
+	if a := byV["amd"]; !a.Counts || a.VRAMTotal != 24<<30 || a.UsedKnown || a.Source != "Windows display driver" {
+		t.Errorf("amd: %+v", a)
+	}
+	if n := byV["nvidia"]; !n.Counts || n.Name != "NVIDIA GeForce RTX 4090" {
+		t.Errorf("nvidia without nvidia-smi: %+v", n)
+	}
+	if i := byV["intel"]; i.Counts {
+		t.Errorf("intel 1 GiB: %+v", i)
+	}
+	// With nvidia-smi's list the NVIDIA adapter isn't listed twice.
+	if got := probeWindowsGPUs(e, []GPU{{Vendor: "nvidia"}}); len(got) != 2 {
+		t.Errorf("with nvidia-smi: %+v", got)
 	}
 }

@@ -649,9 +649,9 @@ function gib(n?: number): string {
 }
 
 function gpuMemory(g: MachineGPU): string {
+  if (g.unified) return g.shared_limit ? `shares the machine's memory, up to ${gib(g.shared_limit)}` : "shares the machine's memory";
   if (g.vram_known && g.used_known) return `${gib(g.vram_total)} · ${gib(Math.max((g.vram_total ?? 0) - (g.vram_used ?? 0), 0))} free`;
   if (g.vram_known) return gib(g.vram_total);
-  if (g.unified) return "shares the machine's memory";
   return "unknown";
 }
 

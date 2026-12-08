@@ -73,9 +73,27 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 				if u, ok := readInt(e, dev+"mem_info_vram_used"); ok {
 					g.VRAMUsed, g.UsedKnown = u, true
 				}
+				// An integrated GPU has a small carve-out of its own and
+				// borrows the rest from system memory, up to the
+				// driver's GTT size.
+				if gtt, ok := readInt(e, dev+"mem_info_gtt_total"); ok && t < MinModelVRAM && gtt >= MinModelVRAM {
+					g.Unified, g.Integrated, g.SharedLimit = true, true, gtt
+					if u, ok := readInt(e, dev+"mem_info_gtt_used"); ok {
+						g.SharedUsed, g.SharedUsedKnown = u, true
+					}
+				}
 			}
 		case pciIntel:
 			g.Vendor = "intel"
+			// i915 gives a card with memory of its own (Arc) these two;
+			// an integrated one has neither.
+			card := "/sys/class/drm/" + c + "/"
+			if t, ok := readInt(e, card+"lmem_total_bytes"); ok && t > 0 {
+				g.VRAMTotal, g.VRAMKnown = t, true
+				if a, ok := readInt(e, card+"lmem_avail_bytes"); ok && a <= t {
+					g.VRAMUsed, g.UsedKnown = t-a, true
+				}
+			}
 		case pciNVIDIA:
 			if allListed {
 				kernelNV++

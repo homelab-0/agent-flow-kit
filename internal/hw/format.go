@@ -28,15 +28,18 @@ func Bytes(n int64) string {
 }
 
 // Memory says a GPU's memory in a few words: "31.8 GiB · 28.9 GiB free",
-// "shares the machine's memory", "unknown".
+// "shares the machine's memory", "shares the machine's memory, up to
+// 45.9 GiB", "unknown".
 func (g GPU) Memory() string {
 	switch {
+	case g.Unified && g.SharedLimit > 0:
+		return "shares the machine's memory, up to " + Bytes(g.SharedLimit)
+	case g.Unified:
+		return "shares the machine's memory"
 	case g.VRAMKnown && g.UsedKnown:
 		return Bytes(g.VRAMTotal) + " · " + Bytes(max(g.VRAMTotal-g.VRAMUsed, 0)) + " free"
 	case g.VRAMKnown:
 		return Bytes(g.VRAMTotal)
-	case g.Unified:
-		return "shares the machine's memory"
 	}
 	return "unknown"
 }

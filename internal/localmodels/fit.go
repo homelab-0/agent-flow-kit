@@ -315,14 +315,19 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		// much of it free.
 		if f.SizeGB > 0 && m.Memory.AvailableKnown {
 			want := int64(f.SizeGB * (1 << 30))
-			if m.Memory.Available < want {
+			// The GPU may be held to less than the machine has.
+			free, most := m.Memory.Available, m.Memory.Total
+			if g.SharedLimit > 0 {
+				free, most = min(free, max(g.SharedLimit-g.SharedUsed, 0)), min(most, g.SharedLimit)
+			}
+			if free < want {
 				state := "busy"
-				if m.Memory.Total < want {
+				if most < want {
 					state = "fail"
 				}
-				add("memory", state, fmt.Sprintf("the weights alone take %s of the machine's memory; %s is free", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
+				add("memory", state, fmt.Sprintf("the weights alone take %s of the machine's memory; the GPU can have %s now", gbText(f.SizeGB), hw.Bytes(free)))
 			} else {
-				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s is free (the context needs more on top)", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
+				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; the GPU can have %s now (the context needs more on top)", gbText(f.SizeGB), hw.Bytes(free)))
 			}
 		} else {
 			add("memory", "unknown", "how much of the machine's memory the GPU can use now wasn't read")
