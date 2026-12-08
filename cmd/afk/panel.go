@@ -31,6 +31,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/instructions"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
 	"github.com/homelab-0/agent-flow-kit/internal/mcp"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -1076,6 +1077,17 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	if st.LocalGPU != "" {
 		add("local.gpu", st.LocalGPU)
 	}
+	// Where the lists of local models come from; the Local tab's Sources
+	// view shows the same, with catalogs of the user's own.
+	for _, src := range localsources.List(st.LocalSources, statedir.CacheDir(s.c.Home, s.getenv), s.c.Home) {
+		if !src.Builtin {
+			continue
+		}
+		add(src.Setting, map[bool]string{true: "on", false: "off"}[src.On])
+		v.Edit[src.Setting] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	}
+	add(hfTokenKey, orNone(st.LocalSources.HuggingFaceToken))
+	v.Edit[hfTokenKey] = tui.ConfigEdit{Secret: true, Hint: "paste your Hugging Face token and AFK keeps it in " + secrets.Default().Name() + ", or type where it is: op://..., keychain:NAME, env:HF_TOKEN"}
 	var off []string
 	for h, d := range st.Disabled {
 		if d {
@@ -1580,6 +1592,8 @@ func keyRowStoreName(key string) (string, bool) {
 		return "gateway." + g, true
 	}
 	switch key {
+	case hfTokenKey:
+		return hfTokenName, true
 	case "secrets.vault.key":
 		return "vault", true
 	case "secrets.onepassword.key":
@@ -2916,29 +2930,26 @@ func harnessLogin(h string) string {
 	return h
 }
 
-// Local is this machine's hardware, read afresh each time, and the kept
-// model catalog checked against it. It never downloads the catalog: the
+// Local is this machine's hardware, read afresh each time, and what the
+// model sources that are on list for it. It downloads nothing: the
 // Models view's u key does.
 func (s panelSource) Local(ctx context.Context) (*tui.LocalView, error) {
 	m := probeMachine(ctx)
 	v := &tui.LocalView{Machine: &m}
 	_, e := engineOps()
-	cat, meta, err := loadCatalog(ctx, false)
-	switch {
-	case errors.Is(err, errNoCatalog):
-		v.Models.NoCatalog = true
-	case err != nil:
+	infos := probeEngines(ctx, e, &m)
+	mv, err := modelsView(ctx, modelsOpts{machine: &m, infos: infos})
+	if err != nil {
 		v.Models.Err = err.Error()
-	default:
-		r := localmodels.CheckMachine(cat, meta, m, localmodels.Options{})
-		applyBenches(&r, readBenches(e))
-		v.Models.Report = &r
+	} else {
+		v.Models.View = mv
 	}
-	v.Engines = append(engineRows(e, probeEngines(ctx, e, &m)), runRows(ctx, e)...)
+	v.Models.Token = hfTokenState()
+	v.Engines = append(engineRows(e, infos), runRows(ctx, e)...)
 	return v, nil
 }
 
-// LocalCatalogUpdate downloads the model catalog again.
+// LocalCatalogUpdate reads again what the sources that are on list.
 // LocalSearch searches Hugging Face for GGUF models, or checks one repo's.
 func (s panelSource) LocalSearch(ctx context.Context, q string) (*localsearch.Report, error) {
 	r, err := runLocalSearch(ctx, q, "", localmodels.TargetCtx, 20)
@@ -2949,9 +2960,5 @@ func (s panelSource) LocalSearch(ctx context.Context, q string) (*localsearch.Re
 }
 
 func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
-	cat, _, err := updateCatalog(ctx)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("Downloaded the model catalog: %d cards, %d recipes.", len(cat.Cards), len(cat.Recipes)), nil
+	return refreshSources(ctx)
 }

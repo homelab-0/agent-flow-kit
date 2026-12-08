@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -9,19 +10,23 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
-// The Local tab's Models view: which models the Local AI registry's
-// catalog says can run on this machine, each recipe checked against what
-// was read from it.
+// The Local tab's Models view: one list of the models this machine can
+// run, from every source that is on. The models the engines here hold,
+// Hugging Face's list of GGUF repos, and the recipes of each catalog,
+// checked against what was read from the machine.
 
 const (
 	localMachineView = iota
 	localModelsView
 	localEnginesView
+	localSourcesView
 )
 
-var localViews = []string{"This machine", "Models", "Engines"}
+var localViews = []string{"This machine", "Models", "Engines", "Sources"}
 
 // LocalView is the Local tab: the machine as read, and the models.
 type LocalView struct {
@@ -30,36 +35,66 @@ type LocalView struct {
 	Engines []LocalEngineRow
 }
 
-// LocalModels is the catalog checked against the machine.
+// LocalModels is what the model sources list for this machine.
 type LocalModels struct {
-	Report *localmodels.Report
-	// NoCatalog is a machine with no catalog downloaded yet; Err a
-	// catalog that couldn't be read.
-	NoCatalog bool
-	Err       string
+	View *localsources.View
+	// Err is why the sources couldn't be read (a broken config).
+	Err string
+	// Token says where the Hugging Face token comes from, in words.
+	Token string
 }
 
-// catalogDoneMsg is a catalog download that finished.
+// catalogDoneMsg is a read of the sources that finished.
 type catalogDoneMsg struct {
 	panel int
 	text  string
 	err   error
 }
 
-// modelRow is one recipe in the list, under its GPU.
+// The kinds of row in the list.
+const (
+	rowInstalled = iota
+	rowRepo
+	rowFit
+)
+
+// modelRow is one row of the list: a model an engine holds, a Hugging
+// Face repo, or a catalog's recipe under its GPU.
 type modelRow struct {
-	group int
-	fit   localmodels.Fit
+	kind   int
+	engine localsources.InstalledEngine
+	model  localsources.InstalledModel
+	repo   localstore.HFRepo
+	cat    int
+	group  int
+	fit    localmodels.Fit
 }
 
 func (m *LocalModels) rows() []modelRow {
-	if m == nil || m.Report == nil {
+	if m == nil || m.View == nil {
 		return nil
 	}
 	var out []modelRow
-	for gi, g := range m.Report.Groups {
-		for _, f := range g.Fits {
-			out = append(out, modelRow{gi, f})
+	if iv := m.View.Installed; iv != nil {
+		for _, e := range iv.Engines {
+			for _, x := range e.Models {
+				out = append(out, modelRow{kind: rowInstalled, engine: e, model: x})
+			}
+		}
+	}
+	if hv := m.View.HuggingFace; hv != nil {
+		for _, r := range hv.Repos {
+			out = append(out, modelRow{kind: rowRepo, repo: r})
+		}
+	}
+	for ci, c := range m.View.Catalogs {
+		if c.Report == nil {
+			continue
+		}
+		for gi, g := range c.Report.Groups {
+			for _, f := range g.Fits {
+				out = append(out, modelRow{kind: rowFit, cat: ci, group: gi, fit: f})
+			}
 		}
 	}
 	return out
@@ -72,18 +107,32 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		case "u":
 			return p.catalogUpdate()
 		case "s":
-			return p.searchAsk()
-		}
-		if k == "b" {
-			rows := p.data.models.rows()
-			if len(rows) == 0 {
+			if v := p.data.models; v != nil && v.View != nil && v.View.HuggingFace == nil {
+				p.notice = "The Hugging Face source is off; the Sources view turns it on"
 				return nil
 			}
+			return p.searchAsk()
+		}
+		rows := p.data.models.rows()
+		if len(rows) == 0 {
+			return nil
+		}
+		row := rows[min(p.sel[TabLocal], len(rows)-1)]
+		switch {
+		case k == "b" && row.kind == rowFit:
 			// afk local bench says when the recipe isn't running.
-			return p.run("local", "bench", rows[min(p.sel[TabLocal], len(rows)-1)].fit.Key)
+			return p.run("local", "bench", row.fit.Key)
+		case k == "b" && row.kind == rowInstalled:
+			return p.run("local", "bench", row.model.Name, "--engine", row.engine.Name)
+		case k == "b":
+			p.notice = "↵ shows how " + row.repo.ID + " fits here; afk local pull downloads a model, and then b times it"
+		case k == "enter" && row.kind == rowRepo:
+			return p.searchRun(row.repo.ID, nil)
 		}
 	case localEnginesView:
 		return p.enginesKey(k)
+	case localSourcesView:
+		return p.sourcesKey(k)
 	}
 	return nil
 }
@@ -93,7 +142,7 @@ func (p *Panel) catalogUpdate() tea.Cmd {
 	if src == nil {
 		return nil
 	}
-	p.notice = "Downloading the model catalog…"
+	p.notice = "Reading the model sources…"
 	return func() tea.Msg {
 		text, err := src.LocalCatalogUpdate(ctx)
 		return catalogDoneMsg{panel: id, text: text, err: err}
@@ -127,122 +176,257 @@ func ctxShort(n int) string { return localmodels.CtxLabel(n) }
 func (p *Panel) modelsLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localModelsView), nil}
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " update catalog  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "↵"), sg(t.Dim, " check a repo  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " read sources again  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
 	m := p.data.models
 	switch {
 	case m == nil:
 		return append(out, line{sg(t.Dim, " loading…")}), keys
-	case m.NoCatalog:
-		out = append(out,
-			line{sg(t.Plain, " No model catalog on this machine yet.")},
-			nil,
-			line{sg(t.Plain, " Press "), sg(t.Key, "u"), sg(t.Plain, " to download the Local AI registry's catalog (about 1.5 MB).")})
-		for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-4, 20)) {
-			out = append(out, line{sg(t.Dim, "  "+l)})
-		}
-		return out, line{sg(t.Key, "u"), sg(t.Dim, " download catalog  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
 	case m.Err != "":
-		out = append(out, line{sg(t.Warn, " ! "+m.Err)}, nil, line{sg(t.Dim, " u downloads it again")})
+		for _, l := range wrap(m.Err, max(w-4, 20)) {
+			out = append(out, line{sg(t.Warn, " "+l)})
+		}
 		return out, keys
 	}
-	r := m.Report
-	cat := "Local AI registry catalog"
-	if !r.Catalog.FetchedAt.IsZero() {
-		cat += " · downloaded " + r.Catalog.FetchedAt.Local().Format("2006-01-02 15:04")
-	}
-	out = append(out, line{sg(t.Dim, " "+cat)}, nil)
+	v := m.View
 	rows := m.rows()
 	sel := min(p.sel[TabLocal], len(rows)-1)
 	// The name column gives way first on a narrow terminal, so the
 	// status always shows.
 	nameW := 14
 	for _, row := range rows {
-		nameW = max(nameW, min(ansiWidth(row.fit.ModelName)+4, 32))
+		if row.kind == rowFit {
+			nameW = max(nameW, min(ansiWidth(row.fit.ModelName)+4, 32))
+		}
 	}
 	nameW = max(min(nameW, w-4-13-6-10), 10)
 	i := 0
-	for gi, g := range r.Groups {
-		name := g.GPU
-		if g.Count > 1 {
-			name = fmt.Sprintf("%d × %s", g.Count, g.GPU)
-		}
-		head := t.groupHead(name, len(g.Fits))
-		switch {
-		case g.Card != "" && g.ByMemory:
-			head = append(head, sg(t.Warn, "  taken for the registry's "+g.CardName+" by its memory"))
-		case g.Card != "":
-			head = append(head, sg(t.Dim, "  the registry's "+g.CardName))
-		case len(g.Near) > 0:
-			head = append(head, sg(t.Warn, "  not in the registry: AFK's estimate"))
-		default:
-			head = append(head, sg(t.Dim, "  not in the registry"))
-		}
-		out = append(out, head)
-		if g.Why != "" {
-			for _, l := range wrap(g.Why, max(w-4, 20)) {
-				out = append(out, line{sg(t.Dim, "   "+l)})
-			}
-		}
-		for _, f := range g.Fits {
-			label := f.ModelName
-			if f.Pick {
-				label += " ★"
-			}
-			if f.Cards > 1 {
-				label += fmt.Sprintf(" ×%d", f.Cards)
-			}
-			speed := "-"
-			if f.TPS > 0 {
-				speed = fmt.Sprintf("%.0f tok/s", f.TPS)
-			}
-			st := fitStatusText(f.Status)
-			if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
-				st += "?"
-			}
-			tail := basisShort(f.Basis) + " · " + f.Engine
-			if f.Agent {
-				tail += " · agents"
-			}
-			if f.Measured {
-				tail += " · speed measured here"
-			}
-			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
-				sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
-			if i == sel {
-				// The selected recipe opens in place, under its row, and
-				// the window keeps all of it in view.
-				out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
-				d := p.fitDetail(g, f, w-4)
-				for k, l := range d {
-					l = append(line{sg(t.Plain, "    ")}, l...)
-					if k == len(d)-1 {
-						l = append(l, scrollAnchor())
-					}
-					out = append(out, l)
-				}
-			} else {
-				out = append(out, p.selRow(row, i, w))
-			}
-			i++
-		}
-		if gi < len(r.Groups)-1 {
+	section := func() {
+		if len(out) > 2 {
 			out = append(out, nil)
 		}
 	}
-	for _, n := range r.Notes {
-		out = append(out, nil)
-		out = append(out, t.wrapField("note", n, w-2)...)
+	if iv := v.Installed; iv != nil {
+		section()
+		out = append(out, line{sg(t.Bold, " On this machine"), sg(t.Dim, "  what your engines hold")})
+		if len(iv.Engines) == 0 {
+			out = append(out, line{sg(t.Dim, "   No engine is installed yet. The Engines view installs one.")})
+		}
+		mw := 12
+		for _, e := range iv.Engines {
+			for _, x := range e.Models {
+				mw = max(mw, min(ansiWidth(x.Name)+2, 44))
+			}
+		}
+		mw = max(min(mw, w-8-14), 10)
+		for _, e := range iv.Engines {
+			switch {
+			case e.Note != "":
+				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(e.Name), sg(t.Dim, " "+e.Display+": "+e.Note)})
+			case len(e.Models) == 0:
+				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(e.Name), sg(t.Dim, " "+e.Display+": no models yet")})
+			}
+			for _, x := range e.Models {
+				dot, st := t.dot("idle"), "not loaded by AFK yet"
+				switch {
+				case strings.HasPrefix(x.Check, "didn't load"):
+					dot, st = t.dot("bad"), "didn't load"
+				case x.Check != "":
+					dot, st = t.dot("ok"), "loaded here "+x.CheckedAt.Local().Format("2006-01-02")
+				}
+				if x.Status != "" {
+					st += " · " + x.Status
+				}
+				row := line{sg(t.Plain, " "), dot, sg(t.Plain, " "), t.engineLogo(e.Name), sg(t.Plain, " "+col(x.Name, mw)+" "), sg(t.Dim, e.Display+" · "+st)}
+				if i == sel {
+					out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
+					var d []line
+					if x.Check != "" {
+						d = append(d, t.wrapField("load", x.Check, w-4)...)
+					} else {
+						d = append(d, t.wrapField("load", "AFK hasn't loaded it: afk local load "+x.Name+" --engine "+e.Name+" loads it once and measures what it takes", w-4)...)
+					}
+					if x.Speed != "" {
+						d = append(d, t.wrapField("speed", x.Speed, w-4)...)
+					}
+					for k, l := range d {
+						l = append(line{sg(t.Plain, "    ")}, l...)
+						if k == len(d)-1 {
+							l = append(l, scrollAnchor())
+						}
+						out = append(out, l)
+					}
+				} else {
+					out = append(out, p.selRow(row, i, w))
+				}
+				i++
+			}
+		}
 	}
-	if len(rows) == 0 {
+	if hv := v.HuggingFace; hv != nil {
+		section()
+		sub := ""
+		switch hv.Sort {
+		case localstore.SortTrending:
+			sub = "trending GGUF repos"
+		case localstore.SortDownloads:
+			sub = "most downloaded GGUF repos"
+		}
+		if !hv.FetchedAt.IsZero() {
+			sub += " · read " + hv.FetchedAt.Local().Format("2006-01-02 15:04")
+		}
+		head := line{sg(t.Bold, " Hugging Face"), sg(t.Dim, "  "+sub)}
+		if hv.Stale {
+			head = append(head, sg(t.Warn, " · u reads it again"))
+		}
+		out = append(out, head)
+		if hv.Error != "" {
+			for _, l := range wrap(hv.Error, max(w-6, 20)) {
+				out = append(out, line{sg(t.Warn, "   "+l)})
+			}
+		}
+		if hv.NotRead && hv.Error == "" {
+			out = append(out, line{sg(t.Plain, "   Press "), sg(t.Key, "u"), sg(t.Plain, " to read what is trending, or "), sg(t.Key, "s"), sg(t.Plain, " to search.")})
+			for _, l := range wrap("AFK asks Hugging Face for a list of repos, and reads a model's header when you open one. It checks each against this machine itself and sends nothing about the machine.", max(w-6, 20)) {
+				out = append(out, line{sg(t.Dim, "   "+l)})
+			}
+		}
+		rw := 20
+		for _, r := range hv.Repos {
+			rw = max(rw, min(ansiWidth(r.ID)+2, 56))
+		}
+		rw = max(min(rw, w-4-30), 12)
+		for _, r := range hv.Repos {
+			tail := ""
+			if r.Gated {
+				tail = "gated"
+			}
+			row := line{sg(t.Plain, "   "+col(r.ID, rw)+" "), sg(t.Plain, col(downloadsText(r.Downloads)+" ↓", 10)), sg(t.Dim, col(strconv.FormatInt(r.Likes, 10)+" ♥", 8)), sg(t.Warn, tail)}
+			out = append(out, p.selRow(row, i, w))
+			i++
+		}
+	}
+	anyPick, anyFit, target := false, false, 0
+	for _, c := range v.Catalogs {
+		section()
+		word := "the catalog"
+		if c.Source == localsources.Registry {
+			word = "the registry"
+		}
+		head := line{sg(t.Bold, " "+c.Name)}
+		switch {
+		case c.NotDownloaded:
+			out = append(out, head, line{sg(t.Plain, "   Not downloaded yet. Press "), sg(t.Key, "u"), sg(t.Plain, " to download it.")})
+			if c.Source == localsources.Registry {
+				for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-6, 20)) {
+					out = append(out, line{sg(t.Dim, "   "+l)})
+				}
+			}
+			continue
+		case c.Error != "":
+			out = append(out, head)
+			for _, l := range wrap(c.Error, max(w-6, 20)) {
+				out = append(out, line{sg(t.Warn, "   "+l)})
+			}
+			continue
+		}
+		r := c.Report
+		sub := "catalog of tested recipes"
+		if !r.Catalog.FetchedAt.IsZero() {
+			sub += " · downloaded " + r.Catalog.FetchedAt.Local().Format("2006-01-02 15:04")
+		}
+		out = append(out, append(head, sg(t.Dim, "  "+sub)))
+		anyPick, target = anyPick || r.AnyPick(), r.TargetCtx
+		for _, g := range r.Groups {
+			name := g.GPU
+			if g.Count > 1 {
+				name = fmt.Sprintf("%d × %s", g.Count, g.GPU)
+			}
+			head := t.groupHead(name, len(g.Fits))
+			switch {
+			case g.Card != "" && g.ByMemory:
+				head = append(head, sg(t.Warn, "  taken for "+word+"'s "+g.CardName+" by its memory"))
+			case g.Card != "":
+				head = append(head, sg(t.Dim, "  "+word+"'s "+g.CardName))
+			case len(g.Near) > 0:
+				head = append(head, sg(t.Warn, "  not in "+word+": AFK's estimate"))
+			default:
+				head = append(head, sg(t.Dim, "  not in "+word))
+			}
+			out = append(out, head)
+			if g.Why != "" {
+				for _, l := range wrap(g.Why, max(w-4, 20)) {
+					out = append(out, line{sg(t.Dim, "   "+l)})
+				}
+			}
+			for _, f := range g.Fits {
+				anyFit = true
+				label := f.ModelName
+				if f.Pick {
+					label += " ★"
+				}
+				if f.Cards > 1 {
+					label += fmt.Sprintf(" ×%d", f.Cards)
+				}
+				speed := "-"
+				if f.TPS > 0 {
+					speed = fmt.Sprintf("%.0f tok/s", f.TPS)
+				}
+				st := fitStatusText(f.Status)
+				if f.Status == localmodels.Fits && len(f.Unchecked) > 0 {
+					st += "?"
+				}
+				tail := basisShort(f.Basis) + " · " + f.Engine
+				if f.Agent {
+					tail += " · agents"
+				}
+				if f.Measured {
+					tail += " · speed measured here"
+				}
+				row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
+					sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
+				if i == sel {
+					// The selected recipe opens in place, under its row, and
+					// the window keeps all of it in view.
+					out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
+					d := p.fitDetail(g, f, w-4)
+					for k, l := range d {
+						l = append(line{sg(t.Plain, "    ")}, l...)
+						if k == len(d)-1 {
+							l = append(l, scrollAnchor())
+						}
+						out = append(out, l)
+					}
+				} else {
+					out = append(out, p.selRow(row, i, w))
+				}
+				i++
+			}
+		}
+		for _, n := range r.Notes {
+			out = append(out, t.wrapField("note", n, w-2)...)
+		}
+	}
+	if len(out) == 2 {
+		out = append(out, line{sg(t.Plain, " No model source is on.")}, nil,
+			line{sg(t.Plain, " The "), sg(t.Key, "Sources"), sg(t.Plain, " view (press "), sg(t.Key, "]"), sg(t.Plain, " twice) turns them on: Hugging Face, the models your engines hold, and catalogs of tested recipes.")})
 		return out, keys
 	}
-	out = append(out, nil)
-	legend := "fits? fits, with a check AFK couldn't make here · speed from the run its basis names, unless measured here · agents: tool calls checked and " + ctxShort(r.TargetCtx) + " or more of context"
-	if r.AnyPick() {
-		legend = "★ the registry's pick · " + legend
+	if anyFit {
+		out = append(out, nil)
+		legend := "fits? fits, with a check AFK couldn't make here · speed from the run its basis names, unless measured here · agents: tool calls checked and " + ctxShort(target) + " or more of context"
+		if anyPick {
+			legend = "★ a catalog's pick for the card · " + legend
+		}
+		for _, l := range wrap(legend, max(w-4, 20)) {
+			out = append(out, line{sg(t.Dim, " "+l)})
+		}
 	}
-	for _, l := range wrap(legend, max(w-4, 20)) {
-		out = append(out, line{sg(t.Dim, " "+l)})
+	if off := v.Off(); len(off) > 0 {
+		names := make([]string, 0, len(off))
+		for _, s := range off {
+			names = append(names, s.Name)
+		}
+		out = append(out, nil, line{sg(t.Dim, " Off: "+strings.Join(names, ", ")+" · the Sources view turns a source on")})
 	}
 	return out, keys
 }

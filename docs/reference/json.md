@@ -22,9 +22,10 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-keys-list/1` | `afk keys --json` |
 | `afk-serve-status/1` | `afk serve status --json` |
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
-| `afk-local-models/1` | `afk local models --json` ([below](#local-models-afk-local-models1)) |
+| `afk-local-models/2` | `afk local models --json` ([below](#local-models-afk-local-models2)) |
+| `afk-local-sources/1` | `afk local sources --json` ([below](#local-sources-afk-local-sources1)) |
 | `afk-local-search/1` | `afk local search --json` ([below](#local-search-afk-local-search1)) |
-| `afk-local-catalog/1` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
+| `afk-local-catalog/2` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 | `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
 | `afk-local-pulled/1` | `afk local pulled --json` ([below](#local-pulls-afk-local-pulled1)) |
 | `afk-local-bench/1` | `afk local bench --json` ([below](#local-bench-afk-local-bench1)) |
@@ -284,12 +285,24 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 A figure with a flag (`vram_known`, `used_known`, `available_known`) is only read when the flag is true; then an absent figure is 0. A figure without a flag is absent when not read.
 
-## Local models (`afk-local-models/1`)
+## Local models (`afk-local-models/2`)
 
-`afk local models --json` prints `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` (the context agent CLIs need, 65536), `read_at` (when the machine was read), `notes`, and `groups`, one per kind of GPU that counts:
+`afk local models --json` prints what the [sources](../guides/local-models.md#sources) that are on list: `read_at` (when the machine was read), `sources` (every source, as [`afk local sources --json`](#local-sources-afk-local-sources1) lists them) and one part per kind of source.
+
+- `installed` (absent when that source is off): `engines`, each with `name`, `display`, `running`, `note` (why it lists no models) and `models`: `name`, `status`, `check` (AFK's last load of it, in words), `checked_at` and `speed` (AFK's last bench). `check` and `speed` are absent when AFK never ran one.
+- `huggingface` (absent when that source is off): `sort` (`trendingScore` or `downloads`), `fetched_at`, `repos` (each as in [`afk local search`](#local-search-afk-local-search1)), `not_read` (the list was never read on this machine), `stale` (it is over a day old) and `error` (why the last read failed; the kept list is still printed).
+- `catalogs`, one per catalog that is on: `source` (its id), `name`, and `report`, or `not_downloaded`, or `error`.
+
+Version 1 printed one catalog's report at the top level. That report is now each catalog's `report`; it keeps `schema: "afk-local-models/1"` and adds `source` and `source_name`.
+
+A `report` has `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` (the context agent CLIs need, 65536), `read_at`, `notes`, and `groups` (empty when no GPU here counts), one per kind of GPU that counts:
 
 - `gpu`, `count` (how many of it), `card` and `card_name` (the registry's card it matched), `near` (the cards an estimate borrowed from, when none matched), `ambiguous` (the cards the GPU's name fits equally, when it matched none for that), `by_memory` (the card was picked by memory from several the driver's name lists), `why` (why it has no recipes), and `fits`.
 - Each fit: `key` (the recipe), `model`, `model_name`, `good_for`, `engine`, `card`, `setup`, `cards`, `weights` (repo@revision), `format`, `size_gb`, `ctx`, `seqs`, `tps` (the decode speed of the recipe's run, or of AFK's own bench of it; absent when none) with `speed_from` (where that figure comes from), `prompt_tps` and `measured` (both only when AFK benched the recipe here: its prompt reading speed, and `true`), `tools` (tool calls passed the registry's check; a publisher's report doesn't count), `reasoning`, `vision`, `runs` (`container` or `host`), `basis` (`tested`, `sibling`, `reported`, `loadchat` or `estimate`) with `basis_text`, `pick` (one of the registry's picks), `status` (`fits`, `busy`, `setup` or `no`), `agent` (`tools` and a `ctx` of at least `target_ctx`), `unchecked` (the checks AFK couldn't make here) and `checks`, each with `name`, `state` (`ok`, `warn`, `busy`, `setup`, `fail` or `unknown`) and `text`.
+
+## Local sources (`afk-local-sources/1`)
+
+`afk local sources --json` prints `sources` and `huggingface_token` (where the token comes from, in words; never the token). Each source has `id`, `name`, `kind` (`repos`, `installed` or `catalog`), `on`, `why` (what decided `on` when no setting did), `about`, `builtin` (false for a catalog of your own), `setting` (the `config.toml` key that turns it on or off), `urls` (where it is read from, the first that answers), `file` (a catalog read from this machine), `cache` (where AFK keeps what it downloaded) and `fetched_at` (absent when nothing was downloaded).
 
 ## Local search (`afk-local-search/1`)
 

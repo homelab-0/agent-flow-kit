@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
@@ -112,7 +113,7 @@ func (p *fakePanel) ConfigRemove(_ context.Context, section string) (string, err
 
 func (fakePanel) Local(ctx context.Context) (*LocalView, error) {
 	m := fakeMachine()
-	return &LocalView{Machine: m, Models: LocalModels{Report: fakeModels(m)}, Engines: []LocalEngineRow{
+	return &LocalView{Machine: m, Models: LocalModels{View: fakeSources(fakeModels(m)), Token: "none (public repos only; afk local sources token stores one)"}, Engines: []LocalEngineRow{
 		{Name: "ollama", Display: "Ollama", Installed: true, Running: true, InstalledText: "0.40.19 · system package ollama (pacman)",
 			Program: "/usr/bin/ollama", Service: "system ollama.service (active, starts on its own, the system's; AFK leaves it alone)",
 			Server: "running at http://127.0.0.1:11434 (system service ollama.service)", API: "Messages API", Models: "1: qwen3:8b", SystemService: true},
@@ -144,6 +145,30 @@ func (p *fakePanel) LocalSearch(_ context.Context, q string) (*localsearch.Repor
 		return &localsearch.Report{Schema: localsearch.Schema, Query: q, Repo: &localsearch.RepoReport{ID: q, Commit: "c", HeaderFrom: "m-Q4_K_M.gguf", Shape: sh, TargetCtx: localmodels.TargetCtx, Quants: qs}}, nil
 	}
 	return &localsearch.Report{Schema: localsearch.Schema, Query: q, Repos: []localstore.HFRepo{{ID: "o/m-GGUF", Downloads: 123456, Likes: 7}, {ID: "o/gated-GGUF", Downloads: 9, Gated: true}}}, nil
+}
+
+// fakeSources is every source on: a model Ollama holds, two Hugging Face
+// repos, and the registry's catalog as r.
+func fakeSources(r *localmodels.Report) *localsources.View {
+	at := time.Date(2026, 12, 8, 16, 40, 0, 0, time.Local)
+	r.Source, r.SourceName = localsources.Registry, "Local AI registry"
+	return &localsources.View{Schema: localsources.ViewSchema, ReadAt: r.ReadAt,
+		Sources: []localsources.Source{
+			{ID: localsources.HuggingFace, Name: "Hugging Face", Kind: localsources.KindRepos, On: true, Builtin: true, About: "GGUF model repos on huggingface.co.", Setting: "local.sources.huggingface", SetOn: "on", SetOff: "off", URLs: []string{"https://huggingface.co"}, FetchedAt: at},
+			{ID: localsources.Installed, Name: "On this machine", Kind: localsources.KindInstalled, On: true, Builtin: true, About: "The models your installed engines already hold.", Setting: "local.sources.installed", SetOn: "on", SetOff: "off"},
+			{ID: localsources.Registry, Name: "Local AI registry", Kind: localsources.KindCatalog, On: true, Builtin: true, About: "Recipes tested on real GPU cards.", Setting: "local.sources.registry", SetOn: "on", SetOff: "off",
+				Why: "on because its catalog was downloaded here before; local.sources.registry = off turns it off", URLs: []string{"https://example.test/catalog.json"}, FetchedAt: at},
+			{ID: "mine", Name: "mine", Kind: localsources.KindCatalog, About: "Your own catalog of recipes, from https://example.test/mine.json.", Setting: "local.sources.catalogs.mine.enabled", SetOn: "true", SetOff: "false", URLs: []string{"https://example.test/mine.json"}},
+		},
+		Installed: &localsources.InstalledView{Engines: []localsources.InstalledEngine{
+			{Name: "ollama", Display: "Ollama", Running: true, Models: []localsources.InstalledModel{
+				{Name: "qwen3:8b", Check: "fits on the GPU at 64K context: 6.1 GiB", CheckedAt: at, Speed: "85 tok/s decode"}}},
+			{Name: "llama.cpp", Display: "llama.cpp", Note: "not running, so its models can't be listed", Models: []localsources.InstalledModel{}},
+		}},
+		HuggingFace: &localsources.HFView{Sort: localstore.SortTrending, FetchedAt: at, Repos: []localstore.HFRepo{
+			{ID: "unsloth/Qwen3.9-30B-GGUF", Downloads: 1_200_000, Likes: 340}, {ID: "meta/Llama-5-GGUF", Downloads: 90_000, Likes: 12, Gated: true}}},
+		Catalogs: []localsources.CatalogView{{Source: localsources.Registry, Name: "Local AI registry", Report: r}},
+	}
 }
 
 func fakeModels(m *hw.Machine) *localmodels.Report {
@@ -1770,18 +1795,50 @@ func TestPanelLocalModels(t *testing.T) {
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
 		"Qwen3.8-27B", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
-		"basis     tested on this card, 2026-09-25", "checks    ● card: matches the registry's GeForce RTX 5090", "u update catalog"} {
+		"u read sources again",
+		// Every source that is on, in one list: what the engines hold,
+		// with the selected model's last load and bench…
+		"On this machine", "qwen3:8b", "Ollama · loaded here 2026-12-08", "load      fits on the GPU at 64K context: 6.1 GiB", "speed     85 tok/s decode",
+		"llama.cpp: not running, so its models can't be listed",
+		// …Hugging Face's list…
+		"Hugging Face  trending GGUF repos · read 2026-12-08 16:40", "unsloth/Qwen3.9-30B-GGUF", "1.2M ↓", "340 ♥", "gated",
+		// …and the catalog, named as the source it is, with what is off.
+		"Local AI registry  catalog of tested recipes · downloaded", "Off: mine · the Sources view turns a source on"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
+	}
+	if strings.Contains(s, "basis     tested on this card") {
+		t.Errorf("no recipe is selected yet, so none is open in\n%s", s)
+	}
+	// b on a model an engine holds benches it on that engine.
+	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench qwen3:8b --engine ollama" {
+		t.Errorf("b on an installed model ran %v", src.cmds)
+	}
+	// ↵ on a Hugging Face repo checks how it fits here.
+	p.Update(key("down"))
+	cmd := p.Update(key("enter"))
+	if cmd == nil {
+		t.Fatal("↵ on a repo should read it")
+	}
+	p.Update(cmd())
+	if s = panelText(p); !strings.Contains(s, "unsloth/Qwen3.9-30B-GGUF") || p.search == nil {
+		t.Errorf("the repo should be open in\n%s", s)
+	}
+	p.Update(key("esc"))
+	// The recipes follow: the first opens with its checks, then the next.
+	p.Update(key("down"))
+	p.Update(key("down"))
+	if s = panelText(p); !strings.Contains(s, "basis     tested on this card, 2026-09-25") || !strings.Contains(s, "checks    ● card: matches the registry's GeForce RTX 5090") {
+		t.Errorf("the first recipe should be open in\n%s", s)
 	}
 	p.Update(key("down"))
 	if s = panelText(p); !strings.Contains(s, "gpu memory: needs 30.3 GiB of the card free") || strings.Contains(s, "disk: needs 18.2 GiB") {
 		t.Errorf("only the second recipe's checks should show in\n%s", s)
 	}
-	cmd := p.Update(key("u"))
+	cmd = p.Update(key("u"))
 	if cmd == nil {
-		t.Fatal("u should download the catalog")
+		t.Fatal("u should read the sources again")
 	}
 	p.Update(cmd())
 	if len(src.ran) == 0 || src.ran[len(src.ran)-1][0] != "catalog-update" {
@@ -1791,7 +1848,7 @@ func TestPanelLocalModels(t *testing.T) {
 		t.Errorf("notice %q", p.notice)
 	}
 	// b benches the selected recipe (afk local bench says if it isn't running).
-	if cmd := p.Update(key("b")); cmd == nil || !strings.HasPrefix(strings.Join(src.cmds[len(src.cmds)-1], " "), "local bench ") {
+	if cmd := p.Update(key("b")); cmd == nil || !strings.HasPrefix(strings.Join(src.cmds[len(src.cmds)-1], " "), "local bench nvidia/") {
 		t.Errorf("b ran %v", src.cmds)
 	}
 	// On the machine view u does nothing.
@@ -1804,7 +1861,24 @@ func TestPanelLocalModels(t *testing.T) {
 type noCatalogPanel struct{ fakePanel }
 
 func (noCatalogPanel) Local(context.Context) (*LocalView, error) {
-	return &LocalView{Machine: fakeMachine(), Models: LocalModels{NoCatalog: true}}, nil
+	// A machine new to AFK: Hugging Face on and never read, no engine,
+	// and the registry on with nothing downloaded.
+	v := fakeSources(fakeModels(fakeMachine()))
+	v.Installed = &localsources.InstalledView{}
+	v.HuggingFace = &localsources.HFView{NotRead: true}
+	v.Catalogs = []localsources.CatalogView{{Source: localsources.Registry, Name: "Local AI registry", NotDownloaded: true}}
+	return &LocalView{Machine: fakeMachine(), Models: LocalModels{View: v}}, nil
+}
+
+type noSourcesPanel struct{ fakePanel }
+
+func (noSourcesPanel) Local(context.Context) (*LocalView, error) {
+	v := fakeSources(fakeModels(fakeMachine()))
+	v.Installed, v.HuggingFace, v.Catalogs = nil, nil, nil
+	for i := range v.Sources {
+		v.Sources[i].On = false
+	}
+	return &LocalView{Machine: fakeMachine(), Models: LocalModels{View: v}}, nil
 }
 
 func TestPanelLocalModelsNoCatalog(t *testing.T) {
@@ -1813,10 +1887,79 @@ func TestPanelLocalModelsNoCatalog(t *testing.T) {
 	p.Update(p.Init()())
 	p.Update(key("]"))
 	s := panelText(p)
-	for _, w := range []string{"No model catalog on this machine yet.", "Press u to download", "u download catalog"} {
+	for _, w := range []string{"No engine is installed yet", "Press u to read what is trending, or s to search", "sends nothing about the machine",
+		"Local AI registry", "Not downloaded yet. Press u to download it.", "u read sources again"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
+	}
+	// With every source off the view says where to turn one on, and s
+	// doesn't search a source that is off.
+	p = NewPanel(context.Background(), &noSourcesPanel{}, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	p.Update(p.Init()())
+	p.Update(key("]"))
+	if s := panelText(p); !strings.Contains(s, "No model source is on.") {
+		t.Errorf("missing the empty state in\n%s", s)
+	}
+	p.Update(key("s"))
+	if p.ask != nil || !strings.Contains(p.notice, "Hugging Face source is off") {
+		t.Errorf("s with Hugging Face off: ask %v notice %q", p.ask, p.notice)
+	}
+}
+
+// The Sources view lists every source; ↵ turns the selected one on or
+// off through its setting, a adds a catalog, t stores the token.
+func TestPanelLocalSources(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabLocal, "", nil)
+	p.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	p.Update(p.Init()())
+	p.Update(key("["))
+	s := panelText(p)
+	for _, w := range []string{"Sources", "Nothing is downloaded from a source that is off", "Hugging Face", "on   read 2026-12-08 16:40", "On this machine",
+		"Local AI registry", "mine", "off", "what      GGUF model repos on huggingface.co.", "token     none (public repos only", "setting   local.sources.huggingface", "t Hugging Face token"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	if cmd := p.Update(key("enter")); cmd == nil {
+		t.Fatal("↵ should turn Hugging Face off")
+	} else {
+		p.Update(cmd())
+	}
+	if got := src.ran[len(src.ran)-1]; strings.Join(got, " ") != "config-set local.sources.huggingface off" {
+		t.Errorf("ran %v", got)
+	}
+	for range 3 {
+		p.Update(key("down"))
+	}
+	if s = panelText(p); !strings.Contains(s, "from      https://example.test/mine.json") {
+		t.Errorf("the catalog of one's own should be open in\n%s", s)
+	}
+	if cmd := p.Update(key("enter")); cmd == nil {
+		t.Fatal("↵ should turn the catalog on")
+	} else {
+		p.Update(cmd())
+	}
+	if got := src.ran[len(src.ran)-1]; strings.Join(got, " ") != "config-set local.sources.catalogs.mine.enabled true" {
+		t.Errorf("ran %v", got)
+	}
+	if cmd := p.Update(key("x")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local sources rm mine" {
+		t.Errorf("x ran %v", src.cmds)
+	}
+	if cmd := p.Update(key("t")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local sources token" {
+		t.Errorf("t ran %v", src.cmds)
+	}
+	// A built-in source isn't removed.
+	p.Update(key("up"))
+	if cmd := p.Update(key("x")); cmd != nil || !strings.Contains(p.notice, "built in") {
+		t.Errorf("x on the registry: notice %q", p.notice)
+	}
+	// a asks for an id and an address.
+	p.Update(key("a"))
+	if p.ask == nil {
+		t.Fatal("a should ask for the catalog")
 	}
 }
 
@@ -1860,7 +2003,9 @@ func (manyModels) Local(context.Context) (*LocalView, error) {
 		fits = append(fits, f)
 	}
 	r.Groups[0].Fits = fits
-	return &LocalView{Machine: m, Models: LocalModels{Report: r}}, nil
+	v := fakeSources(r)
+	v.Installed, v.HuggingFace = nil, nil
+	return &LocalView{Machine: m, Models: LocalModels{View: v}}, nil
 }
 
 func TestPanelLocalEngines(t *testing.T) {

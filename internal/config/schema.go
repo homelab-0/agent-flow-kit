@@ -383,7 +383,48 @@ type Local struct {
 	// Installs "off" turns every engine (and model) install, update and
 	// removal off, for a locked-down machine; "on" (default) allows them.
 	Installs string `toml:"installs,omitempty"`
+	// Sources is where the lists of models to run come from.
+	Sources LocalSources `toml:"sources,omitempty"`
 }
+
+// LocalSources is where AFK's lists of local models come from
+// ([local.sources]). Nothing is downloaded from a source that is off.
+type LocalSources struct {
+	// HuggingFace "off" stops AFK listing models from Hugging Face; "on"
+	// (default) lists its trending GGUF repos and lets you search it.
+	HuggingFace string `toml:"huggingface,omitempty"`
+	// HuggingFaceToken is where your Hugging Face token is (afk:hf.token,
+	// op://..., env:HF_TOKEN), for gated repos and higher rate limits.
+	// HF_TOKEN in the environment wins over it.
+	HuggingFaceToken string `toml:"huggingface_token,omitempty"`
+	// Installed "off" leaves out the models your engines already hold;
+	// "on" is the default.
+	Installed string `toml:"installed,omitempty"`
+	// Registry turns the Local AI registry's catalog of tested recipes
+	// "on" or "off". Unset, it is on only on a machine that downloaded
+	// the catalog before sources could be chosen.
+	Registry string `toml:"registry,omitempty"`
+	// Catalogs are catalogs of your own in the registry's format, by id:
+	// [local.sources.catalogs.mine] url = "https://...".
+	Catalogs map[string]LocalCatalog `toml:"catalogs,omitempty"`
+}
+
+// LocalCatalog is one catalog of recipes in the Local AI registry's
+// format, at an address or in a file.
+type LocalCatalog struct {
+	Name string `toml:"name,omitempty"`
+	URL  string `toml:"url,omitempty"`
+	File string `toml:"file,omitempty"`
+	// Enabled false keeps the entry but turns the catalog off.
+	Enabled *bool `toml:"enabled,omitempty"`
+}
+
+// MaxLocalCatalogs is how many catalogs of your own config takes.
+const MaxLocalCatalogs = 16
+
+// LocalSourceIDs are the built-in sources' ids, which a catalog of your
+// own can't take.
+var LocalSourceIDs = []string{"huggingface", "installed", "registry"}
 
 // Bench is the benchmark catalog's sources.
 type Bench struct {
@@ -670,9 +711,11 @@ var (
 	GatewayModelCosts = []string{"free", "metered", "subscription", "unknown"}
 	LocalModes        = []string{"auto", "off"}
 	LocalInstallModes = []string{"on", "off"}
-	Engines           = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
-	Formats           = []string{"openai-chat", "openai-responses", "anthropic-messages"}
-	BenchSrcs         = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
+	// OnOff are the values of a setting that is just on or off.
+	OnOff     = []string{"on", "off"}
+	Engines   = []string{"vllm", "ollama", "llamacpp", "lmstudio", "sglang", "tgi", "localai", "mlx", "koboldcpp", "xinference", "lmdeploy", "tabbyapi", "docker", "lemonade", "strata"}
+	Formats   = []string{"openai-chat", "openai-responses", "anthropic-messages"}
+	BenchSrcs = []string{"lmarena", "modelsdev", "swebench", "aider", "artificialanalysis", "own"}
 	// BenchTasks are the task kinds a benchmark source can score.
 	BenchTasks   = []string{"coding_complex", "coding_standard", "coding_review", "architecture", "security", "webdev", "research", "frontier_synthesis"}
 	BenchFormats = []string{"json", "yaml", "csv"}
@@ -834,6 +877,40 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	if len(c.Local.GPU) > 40 || plain(c.Local.GPU) != c.Local.GPU {
 		bad("local.gpu", "a short label, without control characters")
+	}
+	ls := c.Local.Sources
+	oneOf("local.sources.huggingface", ls.HuggingFace, OnOff)
+	oneOf("local.sources.installed", ls.Installed, OnOff)
+	oneOf("local.sources.registry", ls.Registry, OnOff)
+	if ls.HuggingFaceToken != "" {
+		if _, err := ParseSecretRef(ls.HuggingFaceToken); err != nil {
+			bad("local.sources.huggingface_token", "%s", err)
+		}
+	}
+	if len(ls.Catalogs) > MaxLocalCatalogs {
+		bad("local.sources.catalogs", "at most %d catalogs", MaxLocalCatalogs)
+	}
+	for _, id := range sortedKeys(ls.Catalogs) {
+		b, k := ls.Catalogs[id], "local.sources.catalogs."+id
+		switch {
+		case !benchIDRE.MatchString(id):
+			bad(k, "a catalog id is lower-case letters, digits and dashes")
+		case contains(LocalSourceIDs, id):
+			bad(k, "%s is a built-in source's id; pick another", id)
+		}
+		switch {
+		case b.URL == "" && b.File == "":
+			bad(k, "needs a url or a file")
+		case b.URL != "" && b.File != "":
+			bad(k, "takes a url or a file, not both")
+		case b.URL != "" && !benchURLOK(b.URL):
+			bad(k+".url", "must be https:// (or http:// on this machine), with no user name or password")
+		case b.File != "" && !strings.HasPrefix(b.File, "/") && !strings.HasPrefix(b.File, "~/"):
+			bad(k+".file", "must be an absolute path or a path under ~")
+		}
+		if len(b.Name) > 40 || plain(b.Name) != b.Name {
+			bad(k+".name", "a short label, without control characters")
+		}
 	}
 	defaults := 0
 	for _, n := range sortedKeys(c.Gateway) {

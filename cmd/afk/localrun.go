@@ -212,7 +212,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	id := f.args[0]
 	cat := pullCatalog(ctx)
 	if cat == nil {
-		return fail(errors.New("no model catalog here yet; afk local catalog update downloads it"))
+		return fail(errors.New("no catalog of recipes here: afk local sources on registry turns the Local AI registry's on, and afk local catalog update downloads it"))
 	}
 	r, ok := cat.Recipes[id]
 	if !ok {

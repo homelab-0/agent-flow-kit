@@ -37,12 +37,16 @@ const (
 
 // Report is which models can run on this machine, per kind of GPU.
 type Report struct {
-	Schema    string    `json:"schema"`
-	Catalog   Meta      `json:"catalog"`
-	TargetCtx int       `json:"target_ctx"`
-	ReadAt    time.Time `json:"read_at"`
-	Groups    []Group   `json:"groups"`
-	Notes     []string  `json:"notes,omitempty"`
+	Schema string `json:"schema"`
+	// Source is the id of the source the catalog came from ("registry",
+	// or a catalog of the user's own) and SourceName its name.
+	Source     string    `json:"source,omitempty"`
+	SourceName string    `json:"source_name,omitempty"`
+	Catalog    Meta      `json:"catalog"`
+	TargetCtx  int       `json:"target_ctx"`
+	ReadAt     time.Time `json:"read_at"`
+	Groups     []Group   `json:"groups"`
+	Notes      []string  `json:"notes,omitempty"`
 }
 
 // AnyPick reports whether any fit is the registry's pick for its card,
@@ -136,7 +140,7 @@ type Options struct {
 
 // CheckMachine checks the catalog against the machine.
 func CheckMachine(cat *Catalog, meta Meta, m hw.Machine, o Options) Report {
-	r := Report{Schema: Schema, Catalog: meta, TargetCtx: TargetCtx, ReadAt: m.ReadAt}
+	r := Report{Schema: Schema, Catalog: meta, TargetCtx: TargetCtx, ReadAt: m.ReadAt, Groups: []Group{}}
 	type key struct{ name, card string }
 	type acc struct {
 		g     hw.GPU

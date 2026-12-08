@@ -110,7 +110,8 @@ type PanelSource interface {
 	// Local is this machine's hardware, for running models on it, and
 	// which models the kept catalog says can run here.
 	Local(ctx context.Context) (*LocalView, error)
-	// LocalCatalogUpdate downloads the model catalog again.
+	// LocalCatalogUpdate reads again what the model sources that are on
+	// list (Hugging Face's list, each catalog), and says what it did.
 	LocalCatalogUpdate(ctx context.Context) (string, error)
 	// LocalSearch searches Hugging Face for GGUF models (words), or reads
 	// one repo's quantizations and how each fits here (owner/name).
@@ -656,7 +657,7 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		}
 		p.notice = msg.text
 		if msg.err != nil {
-			p.notice = "catalog not downloaded: " + msg.err.Error()
+			p.notice = "sources not read: " + msg.err.Error()
 		}
 		return p.load(TabLocal)
 	case marksClearedMsg:
@@ -1177,6 +1178,9 @@ func (p *Panel) rowsOf(t Tab) int {
 			}
 			return 0
 		}
+		if p.viewOf(TabLocal) == localSourcesView {
+			return len(p.sources())
+		}
 		if p.data.local != nil {
 			return len(localItems(p.data.local))
 		}
@@ -1236,6 +1240,8 @@ func (p *Panel) Lines() []line {
 				}
 			case localEnginesView:
 				body, hint = p.enginesLines(w)
+			case localSourcesView:
+				body, hint = p.sourcesLines(w)
 			default:
 				body, hint = p.localLines(w)
 			}

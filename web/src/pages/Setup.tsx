@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, SearchReport } from "../api";
+import type { APIView, CatalogView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, ModelSource, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -745,13 +745,128 @@ function ctxLabel(n: number): string {
   return n >= 1024 ? `~${Math.round(n / 1024)}K` : String(n);
 }
 
-function LocalModels() {
+function whenText(t?: string): string {
+  if (!t || t.startsWith("0001")) return "";
+  return new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+// SourcesCard lists where the model lists come from; each is switched on
+// or off here (a setting under [local.sources]).
+function SourcesCard({ sources, token, onChanged }: { sources: ModelSource[]; token?: string; onChanged: () => void }) {
   const { canManage, say } = useShared();
+  const [busy, setBusy] = useState("");
+  const set = async (s: ModelSource, on: boolean) => {
+    setBusy(s.id);
+    try {
+      const res = await post<{ said: string }>(`/v1/afk/local/sources/${encodeURIComponent(s.id)}/${on ? "on" : "off"}`);
+      say(res.said);
+      onChanged();
+    } catch (e) {
+      say(String((e as Error).message ?? e), true);
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <section className="box" style={{ padding: "12px 16px" }}>
+      <b style={{ fontWeight: 600 }}>Sources</b>
+      <span className="faint" style={{ fontSize: 12.5 }}> · where these lists come from. AFK downloads nothing from one that is off.</span>
+      <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+        {sources.map((s) => (
+          <div key={s.id} style={{ display: "flex", gap: 12, alignItems: "flex-start" }}>
+            <span style={{ marginTop: 2 }}>
+              <Toggle on={s.on} locked={!canManage || busy === s.id} onChange={(v) => set(s, v)} label={`${s.name} source`} />
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <b style={{ fontWeight: 600 }}>{s.name}</b>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {s.builtin ? "" : " · your catalog"}
+                {s.why ? ` · ${s.why}` : ""}
+                {s.on && s.kind !== "installed" ? (whenText(s.fetched_at) ? ` · read ${whenText(s.fetched_at)}` : " · not read yet") : ""}
+              </span>
+              <div className="muted wrap" style={{ fontSize: 12.5 }}>{s.about || s.file || (s.urls ?? []).join(", ")}</div>
+              {s.id === "huggingface" && s.on && token && <div className="faint wrap" style={{ fontSize: 12.5 }}>Token: {token}</div>}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="faint" style={{ fontSize: 12.5, marginTop: 10 }}>
+        A catalog of your own in the registry's format: afk local sources add &lt;id&gt; &lt;https address or file&gt;. A Hugging Face token for gated repos: afk local sources token (kept in AFK's secret store).
+      </div>
+    </section>
+  );
+}
+
+function CatalogSection({ c, open, setOpen }: { c: CatalogView; open: string; setOpen: (k: string) => void }) {
+  const r = c.report;
+  // A machine with no GPU that counts has no groups.
+  const groups = r?.groups ?? [];
+  return (
+    <>
+      <div style={{ marginTop: 6 }}>
+        <b style={{ fontWeight: 600, fontSize: 15 }}>{c.name}</b>
+        <span className="faint" style={{ fontSize: 12.5 }}>
+          {" · recipes: a model, engine and settings run on one GPU card"}
+          {r ? ` · downloaded ${whenText(r.catalog.fetched_at) || "at an unknown time"}${r.catalog.sha256 ? ` · sha256 ${r.catalog.sha256.slice(0, 12)}` : ""}` : ""}
+        </span>
+      </div>
+      {c.error && <div className="err">{c.error}</div>}
+      {c.not_downloaded && (
+        <section className="box" style={{ padding: "12px 16px" }}>
+          <span className="muted">Not downloaded yet. Read sources again fetches it, or in a terminal: afk local catalog update {c.source}.</span>
+        </section>
+      )}
+      {groups.map((g, gi) => (
+        <section key={c.source + g.gpu + (g.card ?? "") + gi} className="box" style={{ overflow: "hidden" }}>
+          <div style={{ padding: "12px 16px 4px" }}>
+            <b style={{ fontWeight: 600 }}>{g.count > 1 ? `${g.count} × ${g.gpu}` : g.gpu}</b>
+            <span className="faint" style={{ fontSize: 12.5 }}>
+              {g.card
+                ? g.by_memory
+                  ? ` · taken for the catalog's ${g.card_name} by its memory (the driver's name lists several cards)`
+                  : ` · the catalog's ${g.card_name}`
+                : g.near?.length
+                  ? ` · not in the catalog: AFK's estimate from ${g.near.join(", ")}`
+                  : g.ambiguous?.length
+                    ? ` · could be any of ${g.ambiguous.join(", ")}`
+                    : " · not in the catalog"}
+            </span>
+            {g.why && <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>{g.why}</div>}
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="tbl">
+              <thead>
+                <tr><th>Model</th><th>Status</th><th>Engine</th><th>Context</th><th>Speed</th><th>Agents</th><th>Basis</th></tr>
+              </thead>
+              <tbody>
+                {(g.fits ?? []).length === 0 && <tr><td colSpan={7} className="faint">No recipes.</td></tr>}
+                {(g.fits ?? []).map((f) => {
+                  const k = c.source + "|" + gi + "|" + f.key;
+                  return <FitRow key={f.key} f={f} open={open === k} onToggle={() => setOpen(open === k ? "" : k)} />;
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ))}
+      {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
+      {r && groups.some((g) => (g.fits ?? []).length > 0) && (
+        <div className="faint" style={{ fontSize: 12.5 }}>
+          {groups.some((g) => (g.fits ?? []).some((f) => f.pick)) ? "★ the catalog's pick for the card · " : ""}"fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+        </div>
+      )}
+    </>
+  );
+}
+
+function LocalModels() {
+  const { theme, canManage, say } = useShared();
   const m = useLoad<{ view: LocalModelsView }>("/v1/afk/local/models");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string>("");
+  const [ask, setAsk] = useState({ q: "", n: 0 });
   const v = m.data?.view;
-  const r = v?.report;
+  const sv = v?.sources;
   const update = async () => {
     setBusy(true);
     try {
@@ -764,11 +879,14 @@ function LocalModels() {
       setBusy(false);
     }
   };
-  // Recipes tested for this card that fit; AFK's estimates aren't counted.
-  const fitting = r ? new Set(r.groups.flatMap((g) => g.fits.filter((f) => f.status === "fits" && f.basis !== "estimate").map((f) => f.key))).size : 0;
-  const updateBtn = canManage ? (
+  const on = (id: string) => !!sv?.sources.find((s) => s.id === id)?.on;
+  const held = (sv?.installed?.engines ?? []).reduce((n, e) => n + (e.models ?? []).length, 0);
+  const hf = sv?.huggingface;
+  const cats = sv?.catalogs ?? [];
+  const anyOn = !!sv?.sources.some((s) => s.on);
+  const updateBtn = canManage && sv?.sources.some((s) => s.on && s.kind !== "installed") ? (
     <button className="btn sm" type="button" disabled={busy} onClick={update}>
-      {busy ? "Downloading…" : v?.no_catalog ? "Download catalog" : "Update catalog"}
+      {busy ? "Reading…" : "Read sources again"}
     </button>
   ) : null;
   return (
@@ -780,67 +898,89 @@ function LocalModels() {
       <main className="main">
         <div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, letterSpacing: "-.015em" }}>
-            {r ? `${fitting} recipe${fitting === 1 ? "" : "s"} for this machine's GPU fit now.` : "Local models"}
+            {sv?.installed && held > 0 ? `${held} model${held === 1 ? "" : "s"} on this machine.` : "Local models"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-            Recipes from the Local AI registry's catalog (MIT, by Sybil Solutions): each is a model, engine and settings run on one GPU card, with the run behind it (the registry's own checks, an older run, or its publisher's report). AFK checks each one for this machine's GPU against what it read here. A GPU the registry doesn't have gets recipes from the nearest card of its kind, marked as AFK's estimate.
+            Models you already have, models to get from Hugging Face, and recipes from any catalog you turn on. AFK checks each against this machine itself, from what it read here; nothing about the machine is sent anywhere.
           </p>
-          {r && (
-            <p className="faint" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
-              Catalog downloaded {r.catalog.fetched_at ? new Date(r.catalog.fetched_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "at an unknown time"}{r.catalog.sha256 ? ` · sha256 ${r.catalog.sha256.slice(0, 12)}` : ""}
-            </p>
-          )}
         </div>
-        <ModelSearch />
         {m.error && <div className="err">{m.error}</div>}
         {!v && m.loading && <div className="faint">Checking…</div>}
         {v?.error && <div className="err">{v.error}</div>}
-        {v?.no_catalog && (
+        {sv && <SourcesCard sources={sv.sources} token={v?.huggingface_token} onChanged={() => m.reload()} />}
+        {sv && !anyOn && (
           <section className="box" style={{ padding: "14px 16px" }}>
-            <b style={{ fontWeight: 600 }}>No model catalog on this machine yet.</b>
-            <div className="muted" style={{ marginTop: 6 }}>
-              {canManage ? "Download catalog fetches it (about 1.5 MB) from the registry." : "Run afk local catalog update on this machine to download it."}
-            </div>
+            <b style={{ fontWeight: 600 }}>Every source is off.</b>
+            <div className="muted" style={{ marginTop: 6 }}>Turn one on above to list models here.</div>
           </section>
         )}
-        {r?.groups.map((g, gi) => (
-          <section key={g.gpu + (g.card ?? "") + gi} className="box" style={{ overflow: "hidden" }}>
+        {sv?.installed && (
+          <section className="box" style={{ overflow: "hidden" }}>
+            <div style={{ padding: "12px 16px 4px" }}><b style={{ fontWeight: 600 }}>On this machine</b></div>
+            {(sv.installed.engines ?? []).length === 0 && <div className="muted" style={{ padding: "4px 16px 12px" }}>No engine is installed. Setup › Engines lists the ones AFK can install.</div>}
+            {(sv.installed.engines ?? []).length > 0 && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="tbl">
+                  <thead><tr><th>Model</th><th>Engine</th><th>Status</th><th>AFK's check</th><th>Speed (here)</th></tr></thead>
+                  <tbody>
+                    {(sv.installed.engines ?? []).map((e) =>
+                      (e.models ?? []).length === 0 ? (
+                        <tr key={e.name}>
+                          <td className="faint">{e.note || "no models"}</td>
+                          <td><span className="clin"><Logo h={e.name} theme={theme} size="sm" />{e.display}</span></td>
+                          <td className="faint">{e.running ? "running" : "not running"}</td><td /><td />
+                        </tr>
+                      ) : (
+                        e.models.map((x) => (
+                          <tr key={e.name + "|" + x.name}>
+                            <td className="mono wrap">{x.name}</td>
+                            <td><span className="clin"><Logo h={e.name} theme={theme} size="sm" />{e.display}</span></td>
+                            <td>{x.status || <span className="faint">—</span>}</td>
+                            <td className="wrap" style={{ fontSize: 12.5 }}>{x.check || <span className="faint">not checked</span>}{x.check && whenText(x.checked_at) ? <span className="faint"> · {whenText(x.checked_at)}</span> : null}</td>
+                            <td className="mono">{x.speed || <span className="faint">not measured</span>}</td>
+                          </tr>
+                        ))
+                      ),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+        {on("huggingface") && <ModelSearch ask={ask} />}
+        {hf && (
+          <section className="box" style={{ overflow: "hidden" }}>
             <div style={{ padding: "12px 16px 4px" }}>
-              <b style={{ fontWeight: 600 }}>{g.count > 1 ? `${g.count} × ${g.gpu}` : g.gpu}</b>
+              <b style={{ fontWeight: 600 }}>Hugging Face</b>
               <span className="faint" style={{ fontSize: 12.5 }}>
-                {g.card
-                  ? g.by_memory
-                    ? ` · taken for the registry's ${g.card_name} by its memory (the driver's name lists several cards)`
-                    : ` · the registry's ${g.card_name}`
-                  : g.near?.length
-                    ? ` · not in the registry: AFK's estimate from ${g.near.join(", ")}`
-                    : g.ambiguous?.length
-                      ? ` · could be any of ${g.ambiguous.join(", ")}`
-                      : " · not in the registry"}
+                {hf.sort === "trendingScore" ? " · GGUF repos trending now" : hf.sort ? " · most downloaded GGUF repos" : ""}
+                {whenText(hf.fetched_at) ? ` · read ${whenText(hf.fetched_at)}${hf.stale ? " (over a day old)" : ""}` : ""}
               </span>
-              {g.why && <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>{g.why}</div>}
             </div>
-            <div style={{ overflowX: "auto" }}>
-              <table className="tbl">
-                <thead>
-                  <tr><th>Model</th><th>Status</th><th>Engine</th><th>Context</th><th>Speed</th><th>Agents</th><th>Basis</th></tr>
-                </thead>
-                <tbody>
-                  {g.fits.length === 0 && <tr><td colSpan={7} className="faint">No recipes.</td></tr>}
-                  {g.fits.map((f) => (
-                    <FitRow key={f.key} f={f} open={open === gi + "|" + f.key} onToggle={() => setOpen(open === gi + "|" + f.key ? "" : gi + "|" + f.key)} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {hf.error && <div className="err" style={{ margin: "4px 16px 10px" }}>{hf.error}</div>}
+            {hf.not_read && !hf.error && <div className="muted" style={{ padding: "4px 16px 12px" }}>Not read yet. {canManage ? "Read sources again fetches the list." : "Run afk local models on this machine to read it."}</div>}
+            {(hf.repos ?? []).length > 0 && (
+              <div style={{ overflowX: "auto" }}>
+                <table className="tbl">
+                  <thead><tr><th>Repo</th><th>Downloads</th><th>Likes</th><th>Updated</th><th></th></tr></thead>
+                  <tbody>
+                    {(hf.repos ?? []).map((x) => (
+                      <tr key={x.id}>
+                        <td className="mono wrap">{x.id}{x.gated ? <span className="warn"> · gated</span> : null}</td>
+                        <td className="mono">{countText(x.downloads)}</td>
+                        <td className="mono">{x.likes}</td>
+                        <td className="mono">{x.updated ? x.updated.slice(0, 10) : "—"}</td>
+                        <td>{canManage ? <button className="btn sm" type="button" onClick={() => { setAsk({ q: x.id, n: ask.n + 1 }); window.scrollTo({ top: 0, behavior: "smooth" }); }}>Check fit</button> : null}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
-        ))}
-        {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
-        {r && r.groups.some((g) => g.fits.length > 0) && (
-          <div className="faint" style={{ fontSize: 12.5 }}>
-            {r.groups.some((g) => g.fits.some((f) => f.pick)) ? "★ the registry's pick for the card · " : ""}"fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
-          </div>
         )}
+        {cats.map((c) => <CatalogSection key={c.source} c={c} open={open} setOpen={setOpen} />)}
       </main>
     </>
   );
@@ -863,11 +1003,18 @@ function countText(n: number): string {
 
 // ModelSearch searches Hugging Face for GGUF models, and shows how each
 // quantization of a repo fits here (afk local search).
-function ModelSearch() {
+function ModelSearch({ ask }: { ask: { q: string; n: number } }) {
   const { canManage } = useShared();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [from, setFrom] = useState("");
+  // A repo picked from the Hugging Face list below is asked about here.
+  useEffect(() => {
+    if (!ask.q) return;
+    setText(ask.q);
+    setFrom("");
+    setQ(ask.q);
+  }, [ask]);
   const s = useLoad<{ view: SearchReport }>(q ? `/v1/afk/local/search?q=${encodeURIComponent(q)}` : null);
   const r = q ? s.data?.view : undefined;
   const run = (x: string, back = "") => {

@@ -302,20 +302,18 @@ func webRoutes(api *host.API, h *hostDeps) {
 		m := probeMachine(ctx)
 		return map[string]any{"schema": "afk-machine-view/1", "machine": h.machine, "view": m}, nil
 	})
-	// Which models can run here: the kept catalog checked against the
-	// machine, read afresh. It never downloads the catalog.
+	// Which models can run here: what the sources that are on list,
+	// checked against the machine, read afresh. It downloads nothing.
 	api.Get("/v1/afk/local/models", func(ctx context.Context, _ *host.Request) (any, error) {
 		view := map[string]any{}
-		r, err := checkLocalModels(ctx, false, localmodels.Options{})
-		switch {
-		case errors.Is(err, errNoCatalog):
-			view["no_catalog"] = true
-		case err != nil:
+		v, err := modelsView(ctx, modelsOpts{})
+		if err != nil {
 			view["error"] = err.Error()
-		default:
-			view["report"] = r
+		} else {
+			view["sources"] = v
+			view["huggingface_token"] = hfTokenState()
 		}
-		return map[string]any{"schema": "afk-local-models-view/1", "machine": h.machine, "view": view}, nil
+		return map[string]any{"schema": "afk-local-models-view/2", "machine": h.machine, "view": view}, nil
 	})
 	// A Hugging Face search for GGUF models (q: words), or one repo's
 	// quantizations checked against this machine (q: owner/name). It
@@ -353,15 +351,26 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		return map[string]any{"schema": "afk-local-search-view/1", "machine": h.machine, "view": rep}, nil
 	})
-	// Downloading the catalog writes only AFK's own cache, from the
-	// registry's fixed addresses.
-	api.Do(http.MethodPost, "/v1/afk/local/catalog/update", "local.catalog.update", host.Manage, func(*host.Request) string { return "catalog" }, func(ctx context.Context, _ *host.Request) (any, error) {
-		cat, _, err := updateCatalog(ctx)
+	// Reading the sources again writes only AFK's own cache, from the
+	// addresses of the sources that are on.
+	api.Do(http.MethodPost, "/v1/afk/local/catalog/update", "local.catalog.update", host.Manage, func(*host.Request) string { return "sources" }, func(ctx context.Context, _ *host.Request) (any, error) {
+		said, err := refreshSources(ctx)
 		if err != nil {
 			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
 		}
-		return map[string]string{"said": fmt.Sprintf("Downloaded the model catalog: %d cards, %d recipes.", len(cat.Cards), len(cat.Recipes))}, nil
+		return map[string]string{"said": said}, nil
 	})
+	// Turning a model source on or off is a setting ([local.sources]).
+	for _, verb := range []string{"on", "off"} {
+		api.Do(http.MethodPost, "/v1/afk/local/sources/{id}/"+verb, "local.sources."+verb, host.Manage, func(r *host.Request) string { return gguf.Clean(r.PathValue("id"), 40) }, func(ctx context.Context, r *host.Request) (any, error) {
+			home, _ := os.UserHomeDir()
+			said, err := setSource(config.PathsFor(home, os.Getenv), r.PathValue("id"), verb == "on")
+			if err != nil {
+				return nil, host.Errorf(http.StatusBadRequest, "%v", err)
+			}
+			return map[string]string{"said": said}, nil
+		})
+	}
 	// The engines here, read afresh. Installing, updating and removing
 	// one can need root or a script to be read first, so the web UI
 	// shows the command to run in a terminal; starting and stopping a

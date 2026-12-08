@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
@@ -152,6 +154,12 @@ func localSearchCmd(argv []string, stdout, stderr io.Writer) int {
 // runLocalSearch is a search for words, or one repo's quantizations
 // checked against this machine: the CLI's, the Local tab's and the web's.
 func runLocalSearch(ctx context.Context, q, rev string, ctxN, limit int) (localsearch.Report, error) {
+	// A search reads Hugging Face, which a source that is off never is.
+	if on, err := sourceOn(localsources.HuggingFace); err != nil {
+		return localsearch.Report{}, err
+	} else if !on {
+		return localsearch.Report{}, errors.New("the Hugging Face source is off, so AFK doesn't search it; afk local sources on huggingface turns it on")
+	}
 	q = strings.TrimSpace(q)
 	if localsearch.LooksLikeRepo(q) {
 		return localsearch.Repo(ctx, searchHTTP, q, rev, hfToken(), probeMachine(ctx), ctxN, time.Now())

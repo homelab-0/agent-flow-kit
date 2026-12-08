@@ -79,7 +79,7 @@ AFK asks for the value without showing it, or reads it from stdin when you pipe 
 | `afk secret import [<setting>]` | moves each key you keep in a variable or a file (`env:`, `file:`) into the keychain and points its setting at `afk:<name>`; then delete the variable from your `.env` or profile |
 | `afk secret doctor` | lists every key setting and MCP token: which are still in a plain variable or file, which files others can read, which references don't resolve |
 
-Names are lower-case words joined by dots, after what uses them: `gateway.<name>`, `telemetry.<name>`, `bench.<id>`, `mcp.<server>`.
+Names are lower-case words joined by dots, after what uses them: `gateway.<name>`, `telemetry.<name>`, `bench.<id>`, `mcp.<server>`, and `hf.token` for your [Hugging Face token](local-models.md#sources).
 
 ## Every kind of reference
 
