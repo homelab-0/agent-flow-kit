@@ -398,7 +398,11 @@ func webRoutes(api *host.API, h *hostDeps) {
 		// The addresses of engines of the user's own ([local] urls).
 		urls := []string{}
 		home, _ := os.UserHomeDir()
-		if f, err := config.Load(config.PathsFor(home, os.Getenv).Config); err == nil && f != nil && f.Local.URLs != nil {
+		f, err := config.Load(config.PathsFor(home, os.Getenv).Config)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("AFK's config can't be read: %w", err)
+		}
+		if f != nil && f.Local.URLs != nil {
 			urls = f.Local.URLs
 		}
 		return map[string]any{"schema": "afk-local-engines-view/1", "machine": h.machine, "view": map[string]any{"engines": view, "runs": runs, "run_speeds": recipeSpeeds(e), "urls": urls}}, nil

@@ -1044,3 +1044,40 @@ func TestVersionKeptPerFile(t *testing.T) {
 		t.Errorf("an unkept version ran %d times in all", runs)
 	}
 }
+
+// MLX's server lists models without saying whose they are. The one AFK
+// started counts as up once it answers and its process has stayed.
+func TestStartUnnamedServer(t *testing.T) {
+	e := fakeEnv(t)
+	man, ok := Lookup("mlx")
+	if !ok {
+		t.Fatal("no mlx manifest")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"mlx-community/Qwen3-4B-4bit","object":"model"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	man.Port, _ = strconv.Atoi(u.Port())
+	e.Start = func([]string, []string, string) (int, error) { return 99, nil }
+	e.Alive = func(Proc) bool { return true }
+	e.Ident = func(int) string { return "x" }
+	began := time.Now()
+	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if d := time.Since(began); d < 2*time.Second || d > 20*time.Second {
+		t.Errorf("counted as up after %s", d)
+	}
+	// Without a process of AFK's, an unnamed server is somebody else's.
+	if err := waitUp(context.Background(), e, man, srv.URL, nil, 3*time.Second); err == nil {
+		t.Error("an unnamed server nobody started counted as MLX")
+	}
+}

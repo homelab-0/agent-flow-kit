@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -751,8 +752,10 @@ func engineWayPlan(ctx context.Context, o hops, e localengine.Env, man localengi
 		// --proto and --proto-redir keep every hop on https; the program
 		// lands under another name and takes its place only when whole.
 		// -q: no ~/.curlrc, so nothing there changes where it goes.
-		p.Command = []string{"curl", "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--output", dest + ".part", w.URL}
-		p.Install = &installFile{From: dest + ".part", To: dest}
+		// The pid keeps two downloads at once out of each other's file.
+		part := fmt.Sprintf("%s.%d.part", dest, os.Getpid())
+		p.Command = []string{"curl", "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--output", part, w.URL}
+		p.Install = &installFile{From: part, To: dest}
 		p.Notes = append(p.Notes,
 			"this is "+man.Display+"'s own program, saved as "+dest+" and made runnable",
 			"its vendor publishes no checksum for it, so AFK can't check it beyond the https download; it is whatever the vendor serves when this runs")
@@ -1002,10 +1005,12 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 			// delete.
 			// The command is a link into Strata's folder: the link goes,
 			// what it points to stays.
-			p.Delete = []string{in.Path}
-			if fi, err := os.Lstat(in.Launch); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-				p.Delete = []string{in.Launch}
+			// Only a link is ever deleted: never the program it leads to.
+			fi, err := os.Lstat(in.Launch)
+			if in.Launch == "" || err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				return nil, fmt.Errorf("AFK removes only the strata link its installer made, and %s isn't one; Strata has no uninstall, so delete it and its folders (~/.local/share/strata, ~/.local/state/strata) yourself", cmp.Or(in.Launch, in.Path))
 			}
+			p.Delete = []string{in.Launch}
 			p.Notes = append(p.Notes, "only the strata command is removed: the program, its engine and the models it downloaded stay under ~/.local/share/strata and ~/.local/state/strata (or where STRATA_DATA_DIR points); delete those folders to remove everything")
 		default:
 			return nil, fmt.Errorf("AFK can't remove a script install of %s; see %s", man.Display, man.Docs)
@@ -1486,8 +1491,10 @@ func localEngineURLCmd(argv []string, stdout, stderr io.Writer) int {
 	addr := strings.TrimRight(strings.TrimSpace(argv[1]), "/")
 	// One address: a scheme, a host and a port, and nothing after them
 	// (AFK adds /v1/... itself).
-	if u, err := url.Parse(addr); err != nil || strings.HasPrefix(addr, "-") || strings.ContainsAny(addr, ", \t") || u.Host == "" ||
-		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+	// Removing takes whatever is listed, also an address with a path
+	// that was put in the config by hand.
+	if u, err := url.Parse(addr); argv[0] == "add" && (err != nil || strings.HasPrefix(addr, "-") || strings.ContainsAny(addr, ", \t") || u.Host == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil) {
 		fmt.Fprintf(stderr, "afk local engine url: %q isn't an address like http://127.0.0.1:8081 (no path after the port: AFK adds /v1 itself)\n", argv[1])
 		return 2
 	}

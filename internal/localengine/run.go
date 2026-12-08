@@ -374,6 +374,7 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 	}
 	deadline := time.Now().Add(limit)
 	other := ""
+	var unnamed time.Time
 	for time.Now().Before(deadline) {
 		if p != nil && !alive(*p) {
 			_ = os.Remove(procFile(e, man))
@@ -385,6 +386,19 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 		if le, found, _ := router.ProbeAt(ctx, e.HTTP, url); found {
 			if le.Engine == man.Engine {
 				return nil
+			}
+			// A server that doesn't say what it is (MLX's lists models
+			// with no owner) counts when it is the one AFK started and
+			// that process has stayed up beside it: one that lost the
+			// port to another program exits at once.
+			if le.Engine == "" && p != nil {
+				if unnamed.IsZero() {
+					unnamed = time.Now()
+				} else if time.Since(unnamed) >= 2*time.Second {
+					return nil
+				}
+			} else {
+				unnamed = time.Time{}
 			}
 			other = "another engine"
 			if le.Engine != "" {

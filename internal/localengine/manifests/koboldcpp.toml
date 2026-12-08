@@ -6,14 +6,15 @@ port = 5001
 docs = "https://github.com/LostRuins/koboldcpp/wiki"
 
 # One program with everything in it. It needs a model to serve, so AFK
-# doesn't start it by itself.
+# doesn't start it by itself. Without --host it listens on every
+# network interface, so the hint keeps it on this machine.
 [[bin]]
 name = "koboldcpp"
 version = ["--version"]
 # It unpacks itself (over 400 MB) every time it runs, so the version is
 # asked once per file.
 version_kept = true
-start_hint = "koboldcpp --model <file.gguf> --port 5001 --skiplauncher"
+start_hint = "koboldcpp --model <file.gguf> --host 127.0.0.1 --port 5001 --skiplauncher"
 
 [[bin]]
 name = "koboldcpp-linux-x64"
@@ -21,7 +22,7 @@ version = ["--version"]
 # It unpacks itself (over 400 MB) every time it runs, so the version is
 # asked once per file.
 version_kept = true
-start_hint = "koboldcpp-linux-x64 --model <file.gguf> --port 5001 --skiplauncher"
+start_hint = "koboldcpp-linux-x64 --model <file.gguf> --host 127.0.0.1 --port 5001 --skiplauncher"
 
 # KoboldCpp has no installer: its releases are single programs.
 [[install]]

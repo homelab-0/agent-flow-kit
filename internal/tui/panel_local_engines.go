@@ -49,6 +49,21 @@ type LocalEngineRow struct {
 
 func (p *Panel) enginesKey(k string) tea.Cmd {
 	rows := p.data.engines
+	// Adding an address needs no row: it works on a container's row and
+	// with nothing listed too.
+	if k == "a" {
+		// An engine AFK doesn't know by name: where its server listens.
+		p.ask = &panelAsk{tab: TabLocal, label: "Add an engine of your own", verb: "add",
+			hint: "The address its server listens on, on this machine, such as http://127.0.0.1:8081. AFK looks there for models from then on.",
+			done: func(text string) tea.Cmd {
+				if f := strings.Fields(text); len(f) == 1 {
+					return p.run("local", "engine", "url", "add", f[0])
+				}
+				p.notice = "Give one address, such as http://127.0.0.1:8081"
+				return nil
+			}}
+		return nil
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -69,18 +84,6 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 		return nil
 	}
 	switch k {
-	case "a":
-		// An engine AFK doesn't know by name: where its server listens.
-		p.ask = &panelAsk{tab: TabLocal, label: "Add an engine of your own", verb: "add",
-			hint: "The address its server listens on, on this machine, such as http://127.0.0.1:8081. AFK looks there for models from then on.",
-			done: func(text string) tea.Cmd {
-				if f := strings.Fields(text); len(f) == 1 {
-					return p.run("local", "engine", "url", "add", f[0])
-				}
-				p.notice = "Give one address, such as http://127.0.0.1:8081"
-				return nil
-			}}
-		return nil
 	case "b":
 		if !e.Running {
 			p.notice = e.Display + " isn't running; s starts it"

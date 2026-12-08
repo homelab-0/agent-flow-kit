@@ -125,7 +125,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	var ver struct {
 		Version string `json:"version"`
 	}
-	if getJSON(ctx, c, base+"/api/version", nil, &ver) && ver.Version != "" && !isKoboldCpp(ctx, c, base) {
+	if getJSON(ctx, c, base+"/api/version", nil, &ver) && ver.Version != "" && !isKoboldCpp(ctx, c, base) && !isLemonade(ctx, c, base) {
 		le := probeOllama(ctx, c, base)
 		if le != nil && !hasMessages(ctx, c, base) {
 			le.noMessages = true
@@ -175,6 +175,20 @@ func isKoboldCpp(ctx context.Context, c *http.Client, base string) bool {
 		Result string `json:"result"`
 	}
 	return getJSON(ctx, c, base+"/api/extra/version", nil, &v) && strings.EqualFold(v.Result, "KoboldCpp")
+}
+
+// isLemonade tells Lemonade from Ollama, whose API it imitates too
+// (/api/version there answers with an Ollama version): its own
+// /v1/health lists the models it has loaded, which Ollama has no such
+// path for.
+func isLemonade(ctx context.Context, c *http.Client, base string) bool {
+	var v map[string]json.RawMessage
+	if !getJSON(ctx, c, base+"/v1/health", nil, &v) {
+		return false
+	}
+	_, loaded := v["all_models_loaded"]
+	_, gen := v["models_generation"]
+	return loaded || gen
 }
 
 // hasMessages reports whether the server has the Anthropic Messages API.
@@ -341,6 +355,9 @@ func engineFromProbe(ctx context.Context, c *http.Client, base string) string {
 		return "llamacpp"
 	case getJSON(ctx, c, base+"/get_server_info", nil, &any):
 		return "sglang"
+	case isLemonade(ctx, c, base):
+		// With no model downloaded its list is empty and names nobody.
+		return "lemonade"
 	}
 	return ""
 }

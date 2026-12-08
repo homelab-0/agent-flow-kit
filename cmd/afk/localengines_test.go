@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
@@ -402,7 +404,8 @@ func TestLocalEngineAddDownload(t *testing.T) {
 	f := setupEngines(t, missing("koboldcpp"))
 	out, errs, code := runLocal("engine", "add", "koboldcpp", "--dry-run")
 	dest := filepath.Join(f.e.Home, ".local", "bin", "koboldcpp")
-	for _, w := range []string{"curl -q --fail --location --proto =https --proto-redir =https --output " + dest + ".part https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
+	part := fmt.Sprintf("%s.%d.part", dest, os.Getpid())
+	for _, w := range []string{"curl -q --fail --location --proto =https --proto-redir =https --output " + part + " https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
 		"then put it at " + dest + " and make it runnable", "publishes no checksum", "(dry run: nothing was run)"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in\n%s%s", w, out, errs)
@@ -414,7 +417,7 @@ func TestLocalEngineAddDownload(t *testing.T) {
 	// The real thing: the "download" lands as .part and is moved.
 	f.o.tty = func(argv []string) (int, error) {
 		f.ran = append(f.ran, argv)
-		return 0, os.WriteFile(dest+".part", []byte("#!/bin/sh\necho 1.2.3\n"), 0o600)
+		return 0, os.WriteFile(part, []byte("#!/bin/sh\necho 1.2.3\n"), 0o600)
 	}
 	if _, errs, code := runLocal("engine", "add", "koboldcpp", "-y"); code != 0 {
 		t.Fatalf("add: %d %s", code, errs)
@@ -423,7 +426,7 @@ func TestLocalEngineAddDownload(t *testing.T) {
 	if err != nil || st.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("the program isn't in place and runnable: %v %v", st, err)
 	}
-	if _, err := os.Stat(dest + ".part"); err == nil {
+	if _, err := os.Stat(part); err == nil {
 		t.Error("the .part file was left behind")
 	}
 	if r, ok := readEngineRecords(f.e)["koboldcpp"]; !ok || r.Method != "download" || r.Path != dest {
@@ -554,6 +557,18 @@ func TestLocalEngineStrataLinkInstall(t *testing.T) {
 	if in := applyRecords(f.e, []localengine.Info{other})[0]; in.ByAFK {
 		t.Errorf("another strata read as AFK's: %+v", in)
 	}
+	// Only a link is ever deleted: with a plain program at the command's
+	// place the removal is refused, and the program stays.
+	man, _ := localengine.Lookup("strata")
+	plain := info
+	plain.ByAFK, plain.Method, plain.Launch = true, "script", next
+	if pl, err := planEngineRemove(f.e, man, plain); err == nil || !strings.Contains(err.Error(), "removes only the strata link") {
+		t.Errorf("a plain file planned for deletion: %+v %v", pl, err)
+	}
+	plain.Launch = ""
+	if pl, err := planEngineRemove(f.e, man, plain); err == nil {
+		t.Errorf("no link, still a plan: %+v", pl)
+	}
 }
 
 // An address is one server on this machine, with nothing after the port;
@@ -577,6 +592,21 @@ func TestLocalEngineURLShapes(t *testing.T) {
 	}
 	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 0 || !strings.Contains(out, "no longer looks at http://localhost:8081") {
 		t.Errorf("rm by its other name: %d %s%s", code, out, errs)
+	}
+	// An address with a path, written into the config by hand, can
+	// still be taken out.
+	cfg := config.PathsFor(home, os.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[local]\nurls = [\"http://127.0.0.1:8000/v1\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8000/v1"); code != 0 || !strings.Contains(out, "no longer looks at http://127.0.0.1:8000/v1") {
+		t.Errorf("rm of an address with a path: %d %s%s", code, out, errs)
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "No engine of your own") {
+		t.Errorf("still listed: %s", out)
 	}
 }
 
