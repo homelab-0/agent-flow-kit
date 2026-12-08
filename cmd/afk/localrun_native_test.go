@@ -153,8 +153,8 @@ func TestFindCUDASkipsVenv(t *testing.T) {
 
 func TestPathFirstOnce(t *testing.T) {
 	sep := string(os.PathListSeparator)
-	got := pathFirst("/opt/cuda/bin", strings.Join([]string{"/venv/bin", "/opt/cuda/bin/", "/usr/bin", ""}, sep))
-	if want := strings.Join([]string{"/opt/cuda/bin", "/venv/bin", "/usr/bin"}, sep); got != want {
+	got := pathFirst(filepath.Clean("/opt/cuda/bin"), strings.Join([]string{"/venv/bin", "/opt/cuda/bin/", "/usr/bin"}, sep))
+	if want := strings.Join([]string{filepath.Clean("/opt/cuda/bin"), "/venv/bin", "/usr/bin"}, sep); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }

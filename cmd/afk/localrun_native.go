@@ -474,11 +474,12 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 }
 
 // pathFirst puts dir first on a PATH, once: an entry already there for it
-// moves to the front instead of showing twice.
+// moves to the front instead of showing twice. Every other entry stays,
+// an empty one (the current folder) too.
 func pathFirst(dir, path string) string {
 	out := []string{dir}
 	for _, p := range filepath.SplitList(path) {
-		if p != "" && filepath.Clean(p) != dir {
+		if p == "" || filepath.Clean(p) != dir {
 			out = append(out, p)
 		}
 	}
