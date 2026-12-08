@@ -970,3 +970,28 @@ func TestRouterShowsHeldPreset(t *testing.T) {
 		t.Errorf("%+v", ms)
 	}
 }
+
+// A killed llama-server leaves its chunked event stream cut short; the
+// load should say llama.cpp stopped, not print a raw EOF.
+func TestLlamaRouterDiesMidLoad(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/sse" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			fmt.Fprint(w, `data: {"model":"org/m:Q4","event":"status_change","data":{"status":"loading"}}`+"\n\n")
+			w.(http.Flusher).Flush()
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				conn.Close() // no closing 0-chunk
+			}
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	l := LlamaRouter{Base: srv.URL, Client: http.DefaultClient}
+	_, err := l.Load(context.Background(), "org/m:Q4")
+	if err == nil || !strings.Contains(err.Error(), "stopped or restarted") {
+		t.Fatalf("got %v", err)
+	}
+}
