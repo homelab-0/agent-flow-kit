@@ -573,6 +573,9 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	case "koboldcpp":
 		// KoboldCpp has no /health; this says its name and version.
 		health = "/api/extra/version"
+	case "lemonade":
+		// Lemonade's own liveness path; it has no /health at the root.
+		health = "/live"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL+health, nil)
 	if err != nil {
@@ -616,6 +619,13 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 		return
 	}
 	if !found {
+		// A 200 from the health path alone says little: other programs
+		// answer there too. Without an engine's API behind it, only a
+		// server AFK started itself counts as this engine's.
+		if in.Proc == nil {
+			in.Running = false
+			in.Notes = append(in.Notes, "port "+strconv.Itoa(in.Port)+" answers, but not as "+man.Display+" or any engine AFK knows")
+		}
 		return
 	}
 	if le.Engine != "" && le.Engine != man.Engine {

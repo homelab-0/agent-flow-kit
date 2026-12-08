@@ -1118,3 +1118,53 @@ func TestStartUnnamedServer(t *testing.T) {
 		t.Error("a refused start left a pid record")
 	}
 }
+
+// A 200 from the health path isn't an engine: an installed MLX isn't
+// "running" because another program answers /health on its port, and
+// Lemonade is asked at its own liveness path.
+func TestProbeNeedsAnEnginesAPI(t *testing.T) {
+	e := fakeEnv(t)
+	e.HTTP = &http.Client{Timeout: 2 * time.Second}
+	bare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer bare.Close()
+	mlx, _ := Lookup("mlx")
+	in := Info{Installed: true, URL: bare.URL, Port: 8080}
+	probe(context.Background(), e, mlx, &in)
+	if in.Running || len(in.Notes) != 1 || !strings.Contains(in.Notes[0], "but not as MLX") {
+		t.Errorf("a bare /health read as MLX: %+v", in)
+	}
+	// The server AFK started itself is still its own while it has no
+	// models API yet.
+	in = Info{Installed: true, URL: bare.URL, Port: 8080, Proc: &Proc{PID: 7}}
+	probe(context.Background(), e, mlx, &in)
+	if !in.Running {
+		t.Errorf("AFK's own server read as stopped: %+v", in)
+	}
+	lem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/live":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"0.16.1"}`))
+		case "/v1/health":
+			_, _ = w.Write([]byte(`{"status":"ok","models_generation":1,"all_models_loaded":[]}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"Qwen3-0.6B-GGUF","owned_by":"lemonade"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lem.Close()
+	lemon, _ := Lookup("lemonade")
+	in = Info{Installed: true, URL: lem.URL, Port: 13305}
+	probe(context.Background(), e, lemon, &in)
+	if !in.Running || len(in.Models) != 1 || in.Models[0] != "Qwen3-0.6B-GGUF" {
+		t.Errorf("Lemonade: %+v", in)
+	}
+}
