@@ -1918,7 +1918,7 @@ func TestPanelLocalSources(t *testing.T) {
 	p.Update(key("["))
 	s := panelText(p)
 	for _, w := range []string{"Sources", "Nothing is downloaded from a source that is off", "Hugging Face", "on   read 2026-12-08 16:40", "On this machine",
-		"Local AI registry", "mine", "off", "what      GGUF model repos on huggingface.co.", "token     none (public repos only", "setting   local.sources.huggingface", "t Hugging Face token"} {
+		"Local AI registry", "mine", "off", "what      GGUF model repos on huggingface.co.", "token     none (public repos only", "setting   local.sources.huggingface", "t token"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
@@ -2083,7 +2083,7 @@ func TestPanelLocalSearch(t *testing.T) {
 	p.Update(tea.WindowSizeMsg{Width: 110, Height: 50})
 	p.Update(p.Init()())
 	p.Update(key("]"))
-	if s := panelText(p); !strings.Contains(s, "s search Hugging Face") {
+	if s := panelText(p); !strings.Contains(s, "s search") {
 		t.Fatalf("no search key in\n%s", s)
 	}
 	p.Update(key("s"))

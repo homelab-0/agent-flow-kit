@@ -176,8 +176,13 @@ func ctxShort(n int) string { return localmodels.CtxLabel(n) }
 func (p *Panel) modelsLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localModelsView), nil}
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "↵"), sg(t.Dim, " check a repo  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " read sources again  "), sg(t.Key, "s"), sg(t.Dim, " search Hugging Face  ")}
+	// Short labels: the line has to fit 80 columns with the panel's own
+	// keys after it. Searching and checking a repo need Hugging Face on.
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " read sources again  ")}
 	m := p.data.models
+	if m.View != nil && m.View.HuggingFace != nil {
+		keys = append(keys, sg(t.Key, "↵"), sg(t.Dim, " check repo  "), sg(t.Key, "s"), sg(t.Dim, " search  "))
+	}
 	switch {
 	case m == nil:
 		return append(out, line{sg(t.Dim, " loading…")}), keys
@@ -221,9 +226,9 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		for _, e := range iv.Engines {
 			switch {
 			case e.Note != "":
-				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(e.Name), sg(t.Dim, " "+e.Display+": "+e.Note)})
+				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(strings.ReplaceAll(e.Name, ".", "")), sg(t.Dim, " "+e.Display+": "+e.Note)})
 			case len(e.Models) == 0:
-				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(e.Name), sg(t.Dim, " "+e.Display+": no models yet")})
+				out = append(out, line{sg(t.Plain, "   "), t.engineLogo(strings.ReplaceAll(e.Name, ".", "")), sg(t.Dim, " "+e.Display+": no models yet")})
 			}
 			for _, x := range e.Models {
 				dot, st := t.dot("idle"), "not loaded by AFK yet"
@@ -236,7 +241,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 				if x.Status != "" {
 					st += " · " + x.Status
 				}
-				row := line{sg(t.Plain, " "), dot, sg(t.Plain, " "), t.engineLogo(e.Name), sg(t.Plain, " "+col(x.Name, mw)+" "), sg(t.Dim, e.Display+" · "+st)}
+				row := line{sg(t.Plain, " "), dot, sg(t.Plain, " "), t.engineLogo(strings.ReplaceAll(e.Name, ".", "")), sg(t.Plain, " "+col(x.Name, mw)+" "), sg(t.Dim, e.Display+" · "+st)}
 				if i == sel {
 					out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
 					var d []line

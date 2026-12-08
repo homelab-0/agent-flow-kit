@@ -61,6 +61,9 @@ func (p *Panel) sourcesKey(k string) tea.Cmd {
 		if p.xArmed != "source:"+s.ID {
 			p.xArmed = "source:" + s.ID
 			p.notice = "press x again to remove " + s.Name + " and the copy AFK keeps of it"
+			if s.File != "" {
+				p.notice = "press x again to remove " + s.Name + " from the sources; its file stays"
+			}
 			return nil
 		}
 		p.xArmed = ""
@@ -72,7 +75,7 @@ func (p *Panel) sourcesKey(k string) tea.Cmd {
 func (p *Panel) sourcesLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localSourcesView), nil}
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "↵"), sg(t.Dim, " on/off  "), sg(t.Key, "a"), sg(t.Dim, " add a catalog  "), sg(t.Key, "x"), sg(t.Dim, " remove  "), sg(t.Key, "t"), sg(t.Dim, " Hugging Face token  "), sg(t.Key, "u"), sg(t.Dim, " read again  ")}
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "↵"), sg(t.Dim, " on/off  "), sg(t.Key, "a"), sg(t.Dim, " add  "), sg(t.Key, "x"), sg(t.Dim, " remove  "), sg(t.Key, "t"), sg(t.Dim, " token  "), sg(t.Key, "u"), sg(t.Dim, " read again  ")}
 	m := p.data.models
 	switch {
 	case m == nil:

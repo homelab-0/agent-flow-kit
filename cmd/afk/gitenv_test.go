@@ -15,5 +15,19 @@ func TestMain(m *testing.M) {
 	}
 	// A state folder you set for yourself is never written by a test.
 	os.Unsetenv("AFK_STATE_DIR")
-	os.Exit(m.Run())
+	// Nor is your config: a test that sets HOME alone would still write
+	// the config.toml XDG_CONFIG_HOME or AFK_CONFIG points at. Every
+	// test starts from a home of the run's own.
+	for _, k := range []string{"AFK_CONFIG", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"} {
+		os.Unsetenv(k)
+	}
+	home, err := os.MkdirTemp("", "afk-test-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
 }

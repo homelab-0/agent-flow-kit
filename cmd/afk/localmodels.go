@@ -36,9 +36,11 @@ downloaded.
 
 // catalogDoc is one catalog in afk local catalog --json.
 type catalogDoc struct {
-	Source  string           `json:"source"`
-	Name    string           `json:"name"`
-	Path    string           `json:"path"`
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	// File is a catalog read from a file of yours, not downloaded.
+	File    bool             `json:"file,omitempty"`
 	Catalog localmodels.Meta `json:"catalog"`
 	Cards   int              `json:"cards"`
 	Models  int              `json:"models"`
@@ -93,7 +95,7 @@ func localCatalogCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 		d := catalogDoc{Source: s.ID, Name: s.Name, Path: s.Cache}
 		if s.File != "" {
-			d.Path = s.File
+			d.Path, d.File = s.File, true
 		}
 		var cat *localmodels.Catalog
 		if update {
@@ -130,7 +132,11 @@ func localCatalogCmd(argv []string, stdout, stderr io.Writer) int {
 				// Said on stderr.
 			default:
 				if update {
-					fmt.Fprintf(w, "Downloaded %s.\n", catalogTitle(d.Source, d.Name))
+					verb := "Downloaded"
+					if d.File {
+						verb = "Read"
+					}
+					fmt.Fprintf(w, "%s %s.\n", verb, catalogTitle(d.Source, d.Name))
 				}
 				fmt.Fprintln(w, catalogLine(d.Source, d.Name, d.Catalog))
 				fmt.Fprintf(w, "%d cards, %d models, %d recipes · kept in %s\n", d.Cards, d.Models, d.Recipes, d.Path)

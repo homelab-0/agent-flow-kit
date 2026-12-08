@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -109,6 +110,9 @@ func fetchCatalog(ctx context.Context, s localsources.Source) (*localmodels.Cata
 	defer cancel()
 	c, meta, err := localsources.FetchCatalog(ctx, catalogClient, s, catalogNow())
 	if err != nil {
+		if s.File != "" {
+			return nil, meta, fmt.Errorf("couldn't read %s's catalog: %w", s.Name, err)
+		}
 		return nil, meta, fmt.Errorf("couldn't download %s's catalog from any address (a copy kept before stays as it was):\n%w", s.Name, err)
 	}
 	return c, meta, nil
@@ -608,6 +612,12 @@ func setSource(paths config.Paths, id string, on bool) (string, error) {
 	case s.Cache != "" && !s.FetchedAt.IsZero():
 		return s.Name + " is off: nothing more is downloaded from it. The copy from before stays in " + s.Cache + " and isn't read.", nil
 	}
+	if s.Kind == localsources.KindInstalled {
+		return s.Name + " is off: the models your engines hold aren't listed. The engines and their models stay as they are.", nil
+	}
+	if s.File != "" {
+		return s.Name + " is off: its file isn't read.", nil
+	}
 	return s.Name + " is off: nothing is downloaded from it.", nil
 }
 
@@ -622,6 +632,23 @@ func addCatalogSource(paths config.Paths, id, where, name string) (string, error
 	field := "url"
 	if !strings.Contains(where, "://") {
 		field = "file"
+	}
+	if field == "file" {
+		// Said now, not at the next list: the file has to be there.
+		path := where
+		if strings.HasPrefix(path, "~/") {
+			home, _ := os.UserHomeDir()
+			path = filepath.Join(home, path[2:])
+		}
+		if filepath.IsAbs(path) {
+			st, err := os.Stat(path)
+			switch {
+			case err != nil:
+				return "", fmt.Errorf("%s: no such file", where)
+			case !st.Mode().IsRegular():
+				return "", fmt.Errorf("%s isn't a file", where)
+			}
+		}
 	}
 	key := "local.sources.catalogs." + id
 	if _, err := config.SetKey(paths, key+"."+field, where, false); err != nil {

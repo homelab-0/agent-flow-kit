@@ -46,7 +46,8 @@ engine, against the GPUs' free memory less 512 MiB each. A load
 
 Only a model that fits on the GPU (or with its experts on the CPU) at the
 target context, and whose chat template handles tools, is marked for
-agents. HF_TOKEN is sent when set, for gated repos.
+agents. Your Hugging Face token (afk local sources token, or HF_TOKEN) is sent
+when there is one, for gated repos.
 `
 
 // searchHTTP is the client for searches; tests replace it.
@@ -181,7 +182,7 @@ func printSearchWords(w io.Writer, r localsearch.Report) {
 		}
 		note := ""
 		if x.Gated {
-			note = "gated: accept its terms on huggingface.co, then set HF_TOKEN"
+			note = "gated: accept its terms on huggingface.co, then store your token (afk local sources token)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", x.ID, countText(x.Downloads), x.Likes, up, note)
 	}

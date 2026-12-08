@@ -927,17 +927,17 @@ function LocalModels() {
                       (e.models ?? []).length === 0 ? (
                         <tr key={e.name}>
                           <td className="faint">{e.note || "no models"}</td>
-                          <td><span className="clin"><Logo h={e.name} theme={theme} size="sm" />{e.display}</span></td>
+                          <td><span className="clin"><Logo h={e.name.replace(/\./g, "")} theme={theme} size="sm" />{e.display}</span></td>
                           <td className="faint">{e.running ? "running" : "not running"}</td><td /><td />
                         </tr>
                       ) : (
                         e.models.map((x) => (
                           <tr key={e.name + "|" + x.name}>
                             <td className="mono wrap">{x.name}</td>
-                            <td><span className="clin"><Logo h={e.name} theme={theme} size="sm" />{e.display}</span></td>
+                            <td><span className="clin"><Logo h={e.name.replace(/\./g, "")} theme={theme} size="sm" />{e.display}</span></td>
                             <td>{x.status || <span className="faint">—</span>}</td>
                             <td className="wrap" style={{ fontSize: 12.5 }}>{x.check || <span className="faint">not checked</span>}{x.check && whenText(x.checked_at) ? <span className="faint"> · {whenText(x.checked_at)}</span> : null}</td>
-                            <td className="mono">{x.speed || <span className="faint">not measured</span>}</td>
+                            <td className="mono wrap" style={{ fontSize: 12.5 }}>{x.speed || <span className="faint">not measured</span>}</td>
                           </tr>
                         ))
                       ),
