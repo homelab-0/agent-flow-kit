@@ -159,6 +159,21 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if ident == nil {
 		ident = processIdent
 	}
+	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
+	// The port must be free of other servers before the start: what
+	// answers there afterwards is then the server AFK started, also
+	// when it doesn't say what it is (MLX's doesn't).
+	hc := e.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 3 * time.Second}
+	}
+	if le, found, _ := router.ProbeAt(ctx, hc, url); found && le.Engine != man.Engine {
+		other := "another server"
+		if le.Engine != "" {
+			other = le.Engine
+		}
+		return "", fmt.Errorf("port %d is held by %s, so AFK didn't start %s", man.Port, other, man.Display)
+	}
 	pid, err := start(run, env, log)
 	if err != nil {
 		return "", fmt.Errorf("couldn't start %s: %v", man.Display, err)
@@ -174,7 +189,6 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		_ = sig(pid, true)
 		return "", fmt.Errorf("couldn't keep the record of %s's server, so it was stopped again: %v", man.Display, err)
 	}
-	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
@@ -389,8 +403,9 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 			}
 			// A server that doesn't say what it is (MLX's lists models
 			// with no owner) counts when it is the one AFK started and
-			// that process has stayed up beside it: one that lost the
-			// port to another program exits at once.
+			// that process has stayed up beside it. Start saw the port
+			// free of other servers first, and a process that loses the
+			// port to another program exits.
 			if le.Engine == "" && p != nil {
 				if unnamed.IsZero() {
 					unnamed = time.Now()

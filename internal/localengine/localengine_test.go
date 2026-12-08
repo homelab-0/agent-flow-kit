@@ -1053,7 +1053,13 @@ func TestStartUnnamedServer(t *testing.T) {
 	if !ok {
 		t.Fatal("no mlx manifest")
 	}
+	// The port is quiet until AFK's process is started.
+	var up atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		switch r.URL.Path {
 		case "/health":
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -1066,7 +1072,7 @@ func TestStartUnnamedServer(t *testing.T) {
 	defer srv.Close()
 	u, _ := url.Parse(srv.URL)
 	man.Port, _ = strconv.Atoi(u.Port())
-	e.Start = func([]string, []string, string) (int, error) { return 99, nil }
+	e.Start = func([]string, []string, string) (int, error) { up.Store(true); return 99, nil }
 	e.Alive = func(Proc) bool { return true }
 	e.Ident = func(int) string { return "x" }
 	began := time.Now()
@@ -1075,6 +1081,15 @@ func TestStartUnnamedServer(t *testing.T) {
 	}
 	if d := time.Since(began); d < 2*time.Second || d > 20*time.Second {
 		t.Errorf("counted as up after %s", d)
+	}
+	// An unnamed server already on the port is somebody else's: nothing
+	// is started onto it, however alive AFK's process would be.
+	_ = os.Remove(procFile(e, man))
+	started := 0
+	e.Start = func([]string, []string, string) (int, error) { started++; return 99, nil }
+	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}); err == nil ||
+		!strings.Contains(err.Error(), "held by another server") || started != 0 {
+		t.Errorf("start onto somebody else's unnamed server: %v (started %d)", err, started)
 	}
 	// Without a process of AFK's, an unnamed server is somebody else's.
 	if err := waitUp(context.Background(), e, man, srv.URL, nil, 3*time.Second); err == nil {
