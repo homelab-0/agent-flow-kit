@@ -91,8 +91,12 @@ func hostOps() hops {
 	return hops{
 		env: harness.HostEnv(),
 		run: func(ctx context.Context, argv []string) ([]byte, int, error) {
-			ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
+			// A caller that set its own deadline (a large download) keeps it.
+			if _, ok := ctx.Deadline(); !ok {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 10*time.Minute)
+				defer cancel()
+			}
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			// npm, and afk update's own mise commands, run from a folder
 			// of AFK's own, so no project's .npmrc or mise.toml (its pins,

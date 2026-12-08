@@ -1,0 +1,39 @@
+# Strata: https://github.com/Niko1221/Strata (MIT)
+name = "strata"
+display = "Strata"
+engine = "strata"
+port = 8080
+docs = "https://github.com/Niko1221/Strata"
+# strata update replaces the program its link points to, so AFK knows
+# its install by the link.
+self_updates = true
+
+# strata is Strata's terminal program. Its launch picks the engine build
+# for this machine's GPU and a model, and downloads both, so AFK leaves
+# starting it to you; it stops the launch only when you ask it to.
+# (strata --version prints the version; launch --stop is fine to run when
+# nothing is running.)
+[[bin]]
+name = "strata"
+version = ["--version"]
+start_hint = "strata launch"
+server_off = ["launch", "--stop"]
+
+# The script needs no root: it checks the download against the release's
+# checksum and signed feed, unpacks it under ~/.local/share/strata and
+# links ~/.local/bin/strata. The engine and a model come later, with
+# strata launch.
+[[install]]
+method = "script"
+os = ["linux", "darwin"]
+url = "https://github.com/Niko1221/Strata/releases/latest/download/install.sh"
+shell = "sh"
+note = "it installs Strata's terminal program only; strata launch then downloads the engine for your GPU and a model"
+checked = "forge 2026-12-08"
+
+[[install]]
+method = "manual"
+os = ["windows"]
+steps = ["irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex"]
+note = "run it in PowerShell, then open a new terminal"
+checked = "docs 2026-12-08"

@@ -1212,7 +1212,7 @@ function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: (
 
 function LocalEngines() {
   const { canManage, canStart: canRun, say } = useShared();
-  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[]; run_speeds?: Record<string, string> } }>("/v1/afk/local/engines");
+  const m = useLoad<{ view: { engines: LocalEngine[]; runs?: LocalRun[]; run_speeds?: Record<string, string>; urls?: string[] } }>("/v1/afk/local/engines");
   const [busy, setBusy] = useState("");
   const engines = m.data?.view.engines ?? [];
   const runs = m.data?.view.runs ?? [];
@@ -1261,22 +1261,25 @@ function LocalEngines() {
         {!m.data && m.loading && <div className="faint">Checking…</div>}
         {engines.map((e) => {
           const cmds: [string, string][] = [];
-          if (!e.installed) cmds.push(["Install", `afk local engine add ${e.name}`]);
-          else {
+          if (!e.installed) {
+            if (e.add === "installs") cmds.push(["Install", `afk local engine add ${e.name}`]);
+            if (e.add === "shows") cmds.push(["Install steps", `afk local engine add ${e.name}`]);
+          } else {
             if (!e.update_hint) cmds.push(["Update", `afk local engine update ${e.name}`]);
             if (!e.remove_hint) cmds.push(["Remove", `afk local engine remove ${e.name}`]);
           }
-          if (e.running) {
+          if (e.running && ["ollama", "llama.cpp", "lmstudio"].includes(e.name)) {
             cmds.push(["Pull a model", `afk local pull <model> --engine ${e.name}`]);
             if (e.name !== "lmstudio") cmds.push(["Check one fits", `afk local load <model> --engine ${e.name}`]);
             cmds.push(["Time one", `afk local bench <model> --engine ${e.name}`]);
           }
           if (e.user_service && (e.installed || e.user_service_on)) cmds.push(["User service", `afk local engine service ${e.name} ${e.user_service_on ? "off" : "on"}`]);
-          const canStart = canRun && e.installed && !e.running && !e.system_service;
+          const canStart = canRun && e.installed && !e.running && !e.system_service && !e.start_hint;
           const canStop = canManage && e.running && e.can_stop;
           return (
             <section key={e.name} className="box" style={{ padding: "12px 16px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <Logo h={e.name.replace(/\./g, "")} size="sm" />
                 <b style={{ fontWeight: 600 }}>{e.display}</b>
                 <span className={e.running ? "good" : e.installed ? "warn" : "faint"}>{e.running ? "running" : e.installed ? "stopped" : "not installed"}</span>
                 <span style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
@@ -1298,6 +1301,8 @@ function LocalEngines() {
                 {(e.speeds ?? []).map((c) => (<Fragment key={"s" + c}><dt>Speed</dt><dd className="wrap">{c}</dd></Fragment>))}
                 {(e.notes ?? []).map((n) => (<Fragment key={"n" + n}><dt>Note</dt><dd className="wrap">{n}</dd></Fragment>))}
                 {e.next && e.system_service && !e.running && (<><dt>Start</dt><dd className="mono wrap">{e.next.replace(/^start it with: /, "")}</dd></>)}
+                {e.start_hint && (<><dt>Start</dt><dd className="wrap"><span className="mono">{e.start_hint}</span><div className="faint" style={{ fontSize: 12.5 }}>Its start asks which model to run, so AFK leaves it to you and finds the server once it is up.</div></dd></>)}
+                {!e.installed && !e.add && e.next && (<><dt>Install</dt><dd className="wrap">{e.next}</dd></>)}
                 {e.update_hint && (<><dt>Update</dt><dd className="wrap">{e.update_hint}</dd></>)}
                 {e.remove_hint && (<><dt>Remove</dt><dd className="wrap">{e.remove_hint}</dd></>)}
                 {cmds.map(([label, c]) => (<Fragment key={"c" + label}><dt>{label}</dt><dd className="mono wrap">{c}</dd></Fragment>))}
@@ -1305,6 +1310,16 @@ function LocalEngines() {
             </section>
           );
         })}
+        {m.data && (
+          <section className="box" style={{ padding: "12px 16px" }}>
+            <b style={{ fontWeight: 600 }}>Engines of your own</b>
+            <p className="muted" style={{ margin: "6px 0 0" }}>
+              A server on this machine that AFK doesn't know by name. AFK looks at these addresses beside the usual ports, and Usage › Gateways & local models shows what answers. Add one with <span className="mono">afk local engine url add http://127.0.0.1:PORT</span>, or <span className="mono">a</span> in the Local tab's Engines view.
+            </p>
+            {(m.data.view.urls ?? []).length === 0 && <div className="faint" style={{ marginTop: 8 }}>None.</div>}
+            {(m.data.view.urls ?? []).map((u) => (<div key={u} className="mono wrap" style={{ marginTop: 6 }}>{u}</div>))}
+          </section>
+        )}
         {m.data && (
           <section className="box" style={{ padding: "12px 16px" }}>
             <b style={{ fontWeight: 600 }}>Recipes AFK started</b>

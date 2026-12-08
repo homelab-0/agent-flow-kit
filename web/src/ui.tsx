@@ -29,8 +29,8 @@ export function storeTheme(t: Theme | null) {
 
 // ---- Logos: the TUI's own marks.
 
-const colour = new Set(["claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini"]);
-const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot", "llamacpp", "lmstudio"]);
+const colour = new Set(["claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini", "strata", "koboldcpp", "lemonade"]);
+const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot", "llamacpp", "lmstudio", "mlx"]);
 
 // Model families with a logo: the TUI's table in logo_family.go, which a
 // Go test keeps this one equal to. Each is a name, the pattern the last
@@ -86,6 +86,12 @@ const display: Record<string, string> = {
   qwen: "Qwen",
   gemini: "Gemini",
   vllm: "vLLM",
+  llamacpp: "llama.cpp",
+  lmstudio: "LM Studio",
+  strata: "Strata",
+  koboldcpp: "KoboldCpp",
+  lemonade: "Lemonade",
+  mlx: "MLX",
 };
 
 export function cliName(h?: string): string {

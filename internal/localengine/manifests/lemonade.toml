@@ -1,0 +1,33 @@
+# Lemonade Server: https://lemonade-server.ai (Apache-2.0)
+name = "lemonade"
+display = "Lemonade"
+engine = "lemonade"
+port = 13305
+docs = "https://lemonade-server.ai/docs/"
+
+# lemond is the server; its packages run it as a service.
+[[bin]]
+name = "lemond"
+version = ["--version"]
+serve = ["--host", "127.0.0.1", "--port", "{port}"]
+
+# Lemonade comes as a system package or an installer, each of which sets
+# up its own service, so AFK shows the vendor's steps and runs none.
+[[install]]
+method = "manual"
+os = ["linux"]
+steps = ["sudo snap install lemonade-server", "or on Ubuntu: sudo add-apt-repository ppa:lemonade-team/stable && sudo apt install lemonade-server"]
+note = "Fedora, Debian and Arch have their own packages: https://lemonade-server.ai/docs/guide/install/linux/"
+checked = "docs 2026-12-08"
+
+[[install]]
+method = "manual"
+os = ["windows"]
+steps = ["download and run https://github.com/lemonade-sdk/lemonade/releases/latest/download/lemonade.msi"]
+checked = "docs 2026-12-08"
+
+[[install]]
+method = "manual"
+os = ["darwin"]
+steps = ["download and open the .pkg from https://github.com/lemonade-sdk/lemonade/releases/latest"]
+checked = "docs 2026-12-08"

@@ -250,7 +250,12 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			}
 			for _, x := range e.Models {
 				dot, st := t.dot("idle"), "not loaded by AFK yet"
+				// AFK loads and times models in these engines only; it
+				// routes to the models of any other.
+				loads := e.Name == "ollama" || e.Name == "llama.cpp" || e.Name == "lmstudio"
 				switch {
+				case !loads && x.Check == "":
+					st = "held by " + e.Display
 				case strings.HasPrefix(x.Check, "didn't load"):
 					dot, st = t.dot("bad"), "didn't load"
 				case x.Check != "":
@@ -265,6 +270,8 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 					var d []line
 					if x.Check != "" {
 						d = append(d, t.wrapField("load", x.Check, w-4)...)
+					} else if !loads {
+						d = append(d, t.wrapField("load", e.Display+" loads its own models: AFK routes to them and doesn't load or time them", w-4)...)
 					} else {
 						d = append(d, t.wrapField("load", "AFK hasn't loaded it: afk local load "+x.Name+" --engine "+e.Name+" loads it once and measures what it takes", w-4)...)
 					}

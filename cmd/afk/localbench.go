@@ -357,6 +357,9 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 		if !ok {
 			return fail(usageError{fmt.Errorf("AFK doesn't know an engine %q (engines: %s)", f.engine, strings.Join(localengine.Names(), ", "))})
 		}
+		if err := modelEngineOnly(man); err != nil {
+			return fail(err)
+		}
 		t.Engine = man.Name
 	}
 	man, _ := localengine.Lookup(t.Engine)

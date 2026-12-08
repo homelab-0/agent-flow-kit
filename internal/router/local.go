@@ -125,7 +125,7 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	var ver struct {
 		Version string `json:"version"`
 	}
-	if getJSON(ctx, c, base+"/api/version", nil, &ver) && ver.Version != "" {
+	if getJSON(ctx, c, base+"/api/version", nil, &ver) && ver.Version != "" && !isKoboldCpp(ctx, c, base) && !isLemonade(ctx, c, base) {
 		le := probeOllama(ctx, c, base)
 		if le != nil && !hasMessages(ctx, c, base) {
 			le.noMessages = true
@@ -148,6 +148,8 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		}
 		switch {
 		case !okModelName(m.ID):
+		case m.ID == "inactive" && le.Engine == "koboldcpp":
+			// What KoboldCpp lists while it holds no model.
 		case reEmbed.MatchString(m.ID) && !reRerank.MatchString(m.ID):
 			le.Embedding = append(le.Embedding, m.ID)
 		case !reNotChat.MatchString(m.ID):
@@ -163,6 +165,30 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
 	return le
+}
+
+// isKoboldCpp tells KoboldCpp from Ollama, whose API it imitates
+// (/api/version and /api/tags answer there too): only KoboldCpp says
+// its name at /api/extra/version.
+func isKoboldCpp(ctx context.Context, c *http.Client, base string) bool {
+	var v struct {
+		Result string `json:"result"`
+	}
+	return getJSON(ctx, c, base+"/api/extra/version", nil, &v) && strings.EqualFold(v.Result, "KoboldCpp")
+}
+
+// isLemonade tells Lemonade from Ollama, whose API it imitates too
+// (/api/version there answers with an Ollama version): its own
+// /v1/health lists the models it has loaded, which Ollama has no such
+// path for.
+func isLemonade(ctx context.Context, c *http.Client, base string) bool {
+	var v map[string]json.RawMessage
+	if !getJSON(ctx, c, base+"/v1/health", nil, &v) {
+		return false
+	}
+	_, loaded := v["all_models_loaded"]
+	_, gen := v["models_generation"]
+	return loaded || gen
 }
 
 // hasMessages reports whether the server has the Anthropic Messages API.
@@ -329,6 +355,9 @@ func engineFromProbe(ctx context.Context, c *http.Client, base string) string {
 		return "llamacpp"
 	case getJSON(ctx, c, base+"/get_server_info", nil, &any):
 		return "sglang"
+	case isLemonade(ctx, c, base):
+		// With no model downloaded its list is empty and names nobody.
+		return "lemonade"
 	}
 	return ""
 }

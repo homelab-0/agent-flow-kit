@@ -2029,7 +2029,7 @@ func TestPanelLocalEngines(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"Engines", "Ollama", "running", "0.40.19 · system package ollama (pacman)", "AFK leaves it alone",
-		"Messages API", "1: qwen3:8b", "llama.cpp", "not installed", "i install", "s start/stop", "S user service"} {
+		"Messages API", "1: qwen3:8b", "llama.cpp", "not installed", "i install", "s start/stop", "a add address", "S service"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
@@ -2071,6 +2071,14 @@ func TestPanelLocalEngines(t *testing.T) {
 	}
 	if cmd := p.Update(key("i")); cmd != nil || !strings.Contains(p.notice, "is a container AFK started") {
 		t.Errorf("i on a container: notice %q", p.notice)
+	}
+	// a asks for an address on any row, a container's too.
+	if p.Update(key("a")); p.ask == nil || p.ask.label != "Add an engine of your own" {
+		t.Errorf("a on a container's row opened no prompt: %+v", p.ask)
+	}
+	p.Update(key("esc"))
+	if p.ask != nil {
+		t.Fatal("esc left the prompt open")
 	}
 	if cmd := p.Update(key("s")); cmd == nil {
 		t.Fatal("s on a container should run afk local stop")

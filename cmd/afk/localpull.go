@@ -158,6 +158,18 @@ type pullTarget struct {
 
 // resolvePullTarget reads a <model> argument; recipe keys are checked
 // against the catalog only when nothing else fits.
+// modelEngines are the engines whose models AFK pulls, loads and times.
+var modelEngines = []string{"ollama", "llama.cpp", "lmstudio"}
+
+// modelEngineOnly refuses an engine AFK only finds and routes to, so a
+// command never runs against another engine in its place.
+func modelEngineOnly(man localengine.Manifest) error {
+	if slices.Contains(modelEngines, man.Name) {
+		return nil
+	}
+	return usageError{fmt.Errorf("AFK doesn't pull, load or time models in %s: it downloads and picks its own (%s). --engine takes %s", man.Display, man.Docs, strings.Join(modelEngines, ", "))}
+}
+
 func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarget, error) {
 	if engine != "" {
 		man, ok := localengine.Lookup(engine)
@@ -165,6 +177,9 @@ func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarg
 			return pullTarget{}, usageError{fmt.Errorf("AFK doesn't know an engine %q (engines: %s)", engine, strings.Join(localengine.Names(), ", "))}
 		}
 		engine = man.Name
+		if err := modelEngineOnly(man); err != nil {
+			return pullTarget{}, err
+		}
 	}
 	if m, ok := strings.CutPrefix(arg, "lmstudio:"); ok {
 		if engine != "" && engine != "lmstudio" {
@@ -1410,7 +1425,9 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 	for _, in := range infos {
 		pe := pulledEngine{Name: in.Name, Running: in.Running}
 		switch {
-		case !in.Installed:
+		case !in.Installed && !in.Running:
+			// One AFK can't find the program of but which answers (a
+			// service's own program off PATH) still lists its models.
 			pe.Note = "not installed"
 		case !in.Running:
 			pe.Note = "not running, so its models can't be listed"
@@ -1425,6 +1442,8 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
 			// Every model LM Studio has, loaded or not (its /v1/models
 			// lists only loaded ones when JIT loading is off).
+		case len(in.Models)+len(in.Embedding) == 0 && slices.ContainsFunc(in.Notes, func(n string) bool { return strings.Contains(n, "asks for an API key") }):
+			pe.Note = "the server asks for an API key, so AFK can't list its models"
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
 				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
