@@ -338,7 +338,7 @@ func lmsView(ctx context.Context, fetch bool, m hw.Machine) *localsources.LMSVie
 	switch {
 	case !fetch || !l.Stale(now):
 	case localsources.LMSTriedLately(dir, now):
-		lv.Error = "LM Studio's list couldn't be read less than an hour ago, so AFK didn't ask again; afk local catalog update reads it now"
+		lv.Error = "LM Studio's list couldn't be read less than an hour ago, so AFK didn't ask again; afk local sources refresh reads it now"
 	default:
 		fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		got, ferr := localsources.FetchLMSList(fctx, searchHTTP, lmsPicksURL, dir, now)
@@ -371,7 +371,9 @@ func machineMemory(m hw.Machine) int64 {
 		total = m.Memory.Limit
 	}
 	for _, g := range m.GPUs {
-		if g.VRAMKnown && !g.Unified {
+		// Only a GPU that counts for models (afk local hw), as the fit
+		// checks have it.
+		if g.Counts && g.VRAMKnown && !g.Unified {
 			total += g.VRAMTotal
 		}
 	}
@@ -549,6 +551,7 @@ afk local sources add <id> <https address or file> [name]
                                   a catalog of your own, in the Local AI
                                   registry's format
 afk local sources rm <id>         forget one of your own
+afk local sources refresh         read every source that is on again now
 afk local sources token           store your Hugging Face token (typed or
                                   piped in, never as an argument)
 afk local sources token --clear   forget it
@@ -635,6 +638,21 @@ func localSourcesCmd(argv []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 			fmt.Fprintln(stdout, msg)
+			return 0
+		case "refresh":
+			if len(words) != 1 {
+				fmt.Fprintln(stderr, "afk local sources refresh takes nothing else")
+				return 2
+			}
+			// What u does in the Local tab: every source that is on is
+			// read again now.
+			said, err := refreshSources(context.Background())
+			if said != "" {
+				fmt.Fprintln(stdout, said)
+			}
+			if err != nil {
+				return fail(err)
+			}
 			return 0
 		case "token":
 			return hfTokenCmd(words[1:], paths, home, stdout, stderr)

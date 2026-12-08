@@ -74,8 +74,8 @@ const (
 )
 
 // LMSRetry is how long AFK waits after a read of the list failed before
-// it reads again by itself; asking for a read (u, afk local catalog
-// update) doesn't wait.
+// it reads again by itself; asking for a read (u, afk local sources
+// refresh) doesn't wait.
 const LMSRetry = time.Hour
 
 // lmsTriedPath is a file whose time is the last failed read.

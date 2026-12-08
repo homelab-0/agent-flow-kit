@@ -187,7 +187,7 @@ afk web [open|status|signout]           the web UI: runs, their changes, every p
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
 afk local hw [--json]                   this machine's GPUs and their memory, CPU, memory and disk, for local models
 afk local models [--json] [model]       which models can run here: what your engines hold, Hugging Face repos, and catalogs you turn on
-afk local sources [on|off|add|rm|token] where those lists come from: Hugging Face, this machine, LM Studio's picks, the Local AI registry, your own catalogs
+afk local sources [on|off|add|rm|refresh|token] where those lists come from: Hugging Face, this machine, LM Studio's picks, the Local AI registry, your own catalogs
 afk local search <words|owner/repo>     GGUF models on Hugging Face; for a repo, how each quantization fits here
 afk local engines [--json]              Ollama, llama.cpp and LM Studio here: installed, running, the build for this GPU, their models
 afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server on 127.0.0.1

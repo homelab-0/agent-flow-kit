@@ -301,8 +301,11 @@ func TestLocalModelsLMStudio(t *testing.T) {
 	if code := run("models"); code != 0 || !strings.Contains(out.String(), "less than an hour ago") || !strings.Contains(out.String(), "read 2026-12-08") {
 		t.Errorf("models soon after a failed read: %d %s", code, out.String())
 	}
-	if said, err := refreshSources(context.Background()); err != nil || !strings.Contains(said, "Read LM Studio's picks: 3 models.") {
-		t.Errorf("refresh after a failed read: %q %v", said, err)
+	if code := run("sources", "refresh"); code != 0 || !strings.Contains(out.String(), "Read LM Studio's picks: 3 models.") {
+		t.Errorf("refresh after a failed read: %d %s%s", code, out.String(), errb.String())
+	}
+	if code := run("sources", "refresh", "now"); code != 2 {
+		t.Errorf("refresh with more words: %d", code)
 	}
 	if code := run("models"); code != 0 || strings.Contains(out.String(), "hour ago") || !strings.Contains(out.String(), "read 2026-12-10") {
 		t.Errorf("models after the refresh: %d %s", code, out.String())
