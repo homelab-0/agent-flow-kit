@@ -474,3 +474,79 @@ func TestLocalEngineURL(t *testing.T) {
 		t.Errorf("rm of one not listed: %d", code)
 	}
 }
+
+// Strata's command is a link into its own folder, which strata update
+// repoints. AFK knows its install by the link, removes only the link,
+// and never runs the script again without a terminal to show it in.
+func TestLocalEngineStrataLinkInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links")
+	}
+	f := setupEngines(t)
+	prog := func(v string) string {
+		p := filepath.Join(f.e.Home, ".local", "share", "strata", "versions", v, "strata")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n# "+v+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	link := filepath.Join(f.e.Home, ".local", "bin", "strata")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := prog("0.2.29")
+	if err := os.Symlink(old, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEngineRecord(f.e, "strata", &engineRecord{Method: "script", Path: old, Launch: link, InstalledAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	// strata update moved the link to a new version folder.
+	next := prog("0.2.30")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(next, link); err != nil {
+		t.Fatal(err)
+	}
+	info := localengine.Info{Name: "strata", Display: "Strata", Engine: "strata", Installed: true, Bin: "strata", Path: next, Launch: link,
+		Version: "0.2.30", Method: "unknown", MethodText: "unknown", Port: 8080, URL: "http://127.0.0.1:8080"}
+	f.infos = applyRecords(f.e, []localengine.Info{info})
+	if in := f.infos[0]; !in.ByAFK || in.Method != "script" || engineInstalled(in) != "0.2.30 · script (by AFK)" {
+		t.Fatalf("the record through the link: %+v %q", in, engineInstalled(in))
+	}
+	d := describeEngine(f.infos[0])
+	if d.RemoveHint != "" || d.StartHint != "strata launch" || d.Next != "start it with: strata launch" {
+		t.Errorf("described: %+v", d)
+	}
+	// An update without a terminal: one hint, which doesn't send you in
+	// a circle.
+	f.tty = false
+	_, errs, code := runLocal("engine", "update", "strata")
+	if code != 2 || !strings.Contains(errs, "run it in a terminal") || strings.Contains(errs, "-y") {
+		t.Errorf("update with nobody to ask: %d %s", code, errs)
+	}
+	f.tty = true
+	out, errs, code := runLocal("engine", "remove", "strata", "--dry-run")
+	if code != 0 || !strings.Contains(out, "delete "+link) || strings.Contains(out, "delete "+next) || !strings.Contains(out, "only the strata command is removed") {
+		t.Fatalf("remove plan: %d\n%s%s", code, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "remove", "strata", "-y"); code != 0 {
+		t.Fatalf("remove: %d %s", code, errs)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Errorf("the link is still there: %v", err)
+	}
+	if _, err := os.Stat(next); err != nil {
+		t.Errorf("Strata's own program was deleted: %v", err)
+	}
+	// Someone else's program at the same name isn't AFK's.
+	other := info
+	other.Path, other.Launch = "/opt/strata/strata", "/opt/strata/strata"
+	if in := applyRecords(f.e, []localengine.Info{other})[0]; in.ByAFK {
+		t.Errorf("another strata read as AFK's: %+v", in)
+	}
+}

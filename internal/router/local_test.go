@@ -185,3 +185,46 @@ func TestEngineFromOwner(t *testing.T) {
 		}
 	}
 }
+
+// KoboldCpp answers Ollama's version and tags calls too. It is told
+// apart by its own version call, and the "inactive" it lists while it
+// holds no model isn't a model.
+func TestProbeKoboldCpp(t *testing.T) {
+	loaded := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.7.0"}`)
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"inactive"}]}`)
+		case "/api/extra/version":
+			io.WriteString(w, `{"result":"KoboldCpp","version":"1.126.2"}`)
+		case "/v1/models":
+			if loaded {
+				io.WriteString(w, `{"object":"list","data":[{"id":"koboldcpp/Qwen3-8B-Q4_K_M","owned_by":"koboldcpp"}]}`)
+				return
+			}
+			io.WriteString(w, `{"object":"list","data":[{"id":"inactive","owned_by":"koboldcpp"}]}`)
+		case "/v1/messages":
+			io.WriteString(w, `{}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	le, found, msgs := ProbeAt(context.Background(), srv.Client(), srv.URL)
+	if !found || le.Engine != "koboldcpp" || len(le.Models) != 0 || !msgs {
+		t.Fatalf("no model: found %v messages %v %+v", found, msgs, le)
+	}
+	loaded = true
+	le, found, _ = ProbeAt(context.Background(), srv.Client(), srv.URL)
+	if !found || le.Engine != "koboldcpp" || len(le.Models) != 1 || le.Models[0] != "koboldcpp/Qwen3-8B-Q4_K_M" {
+		t.Fatalf("with a model: %v %+v", found, le)
+	}
+	// Ollama stays Ollama.
+	ol := fakeOllama(t)
+	defer ol.Close()
+	if le, found, _ := ProbeAt(context.Background(), ol.Client(), ol.URL); !found || le.Engine != "ollama" || len(le.Models) != 2 {
+		t.Errorf("ollama: %v %+v", found, le)
+	}
+}

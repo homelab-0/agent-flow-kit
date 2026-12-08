@@ -145,7 +145,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localEnginesView), nil}
 	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "i"), sg(t.Dim, " install  "), sg(t.Key, "u"), sg(t.Dim, " update  "),
-		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "S"), sg(t.Dim, " user service  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
+		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "a"), sg(t.Dim, " add address  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "x"), sg(t.Dim, " remove  "), sg(t.Key, "S"), sg(t.Dim, " service  ")}
 	rows := p.data.engines
 	if rows == nil {
 		return append(out, line{sg(t.Dim, " loading…")}), keys

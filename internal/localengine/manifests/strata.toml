@@ -4,6 +4,9 @@ display = "Strata"
 engine = "strata"
 port = 8080
 docs = "https://github.com/Niko1221/Strata"
+# strata update replaces the program its link points to, so AFK knows
+# its install by the link.
+self_updates = true
 
 # strata is Strata's terminal program. Its launch picks the engine build
 # for this machine's GPU and a model, and downloads both, so AFK leaves

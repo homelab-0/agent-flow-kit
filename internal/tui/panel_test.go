@@ -2029,7 +2029,7 @@ func TestPanelLocalEngines(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"Engines", "Ollama", "running", "0.40.19 · system package ollama (pacman)", "AFK leaves it alone",
-		"Messages API", "1: qwen3:8b", "llama.cpp", "not installed", "i install", "s start/stop", "S user service"} {
+		"Messages API", "1: qwen3:8b", "llama.cpp", "not installed", "i install", "s start/stop", "a add address", "S service"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}

@@ -492,6 +492,9 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 		health = "/api/version"
 	case "lmstudio":
 		health = "/v1/models"
+	case "koboldcpp":
+		// KoboldCpp has no /health; this says its name and version.
+		health = "/api/extra/version"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL+health, nil)
 	if err != nil {

@@ -621,6 +621,8 @@ export interface LocalEngine {
   embedding?: string;
   store?: string;
   next?: string;
+  add?: "installs" | "shows";
+  start_hint?: string;
   update_hint?: string;
   remove_hint?: string;
   notes?: string[];
