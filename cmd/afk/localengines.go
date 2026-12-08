@@ -1388,10 +1388,10 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 	t.Next = engineNext(in)
 	switch {
 	case in.Installed:
-	case strings.HasSuffix(t.Next, " installs it"):
-		t.Add = "installs"
-	case strings.HasPrefix(t.Next, "afk local engine add "):
+	case strings.HasSuffix(t.Next, " shows how its vendor installs it"):
 		t.Add = "shows"
+	case strings.HasPrefix(t.Next, "afk local engine add "):
+		t.Add = "installs"
 	}
 	if in.Installed && !in.Running {
 		for _, b := range man.Bins {

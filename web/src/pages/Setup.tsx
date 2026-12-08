@@ -1218,7 +1218,7 @@ function LocalEngines() {
             if (!e.update_hint) cmds.push(["Update", `afk local engine update ${e.name}`]);
             if (!e.remove_hint) cmds.push(["Remove", `afk local engine remove ${e.name}`]);
           }
-          if (e.running) {
+          if (e.running && ["ollama", "llama.cpp", "lmstudio"].includes(e.name)) {
             cmds.push(["Pull a model", `afk local pull <model> --engine ${e.name}`]);
             if (e.name !== "lmstudio") cmds.push(["Check one fits", `afk local load <model> --engine ${e.name}`]);
             cmds.push(["Time one", `afk local bench <model> --engine ${e.name}`]);

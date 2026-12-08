@@ -622,3 +622,22 @@ func TestLocalEngineStaleLinkRecord(t *testing.T) {
 		t.Errorf("a link to another program read as AFK's: %+v", got)
 	}
 }
+
+// An engine AFK only finds is never swapped for another one.
+func TestModelCommandsRefuseOtherEngines(t *testing.T) {
+	for _, eng := range []string{"koboldcpp", "strata", "lemonade", "mlx"} {
+		if _, err := resolvePullTarget("qwen3:0.6b", eng, nil); err == nil || !strings.Contains(err.Error(), "doesn't pull, load or time models in") {
+			t.Errorf("%s: %v", eng, err)
+		}
+	}
+	if tg, err := resolvePullTarget("qwen3:0.6b", "ollama", nil); err != nil || tg.Engine != "ollama" {
+		t.Errorf("ollama: %+v %v", tg, err)
+	}
+	// What the web UI reads to label an engine that isn't installed.
+	if d := describeEngineOn(missing("lemonade"), "linux"); runtime.GOOS == "linux" && d.Add != "shows" {
+		t.Errorf("lemonade add kind %q (%s)", d.Add, d.Next)
+	}
+	if d := describeEngineOn(missing("ollama"), "linux"); runtime.GOOS == "linux" && d.Add != "installs" {
+		t.Errorf("ollama add kind %q (%s)", d.Add, d.Next)
+	}
+}

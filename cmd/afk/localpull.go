@@ -158,6 +158,18 @@ type pullTarget struct {
 
 // resolvePullTarget reads a <model> argument; recipe keys are checked
 // against the catalog only when nothing else fits.
+// modelEngines are the engines whose models AFK pulls, loads and times.
+var modelEngines = []string{"ollama", "llama.cpp", "lmstudio"}
+
+// modelEngineOnly refuses an engine AFK only finds and routes to, so a
+// command never runs against another engine in its place.
+func modelEngineOnly(man localengine.Manifest) error {
+	if slices.Contains(modelEngines, man.Name) {
+		return nil
+	}
+	return usageError{fmt.Errorf("AFK doesn't pull, load or time models in %s: it downloads and picks its own (%s). --engine takes %s", man.Display, man.Docs, strings.Join(modelEngines, ", "))}
+}
+
 func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarget, error) {
 	if engine != "" {
 		man, ok := localengine.Lookup(engine)
@@ -165,6 +177,9 @@ func resolvePullTarget(arg, engine string, isRecipe func(string) bool) (pullTarg
 			return pullTarget{}, usageError{fmt.Errorf("AFK doesn't know an engine %q (engines: %s)", engine, strings.Join(localengine.Names(), ", "))}
 		}
 		engine = man.Name
+		if err := modelEngineOnly(man); err != nil {
+			return pullTarget{}, err
+		}
 	}
 	if m, ok := strings.CutPrefix(arg, "lmstudio:"); ok {
 		if engine != "" && engine != "lmstudio" {
