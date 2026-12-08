@@ -36,8 +36,10 @@ type accountEntry struct {
 }
 
 // accountFormat is the format of a kept report: 2 since reports carry
-// the limits on some models alone (Account.ModelWindows).
-const accountFormat = 2
+// the limits on some models alone (Account.ModelWindows), 3 since they
+// carry the limits a vendor names over a whole plan (Window.Label) and
+// Claude Code's own usage reading.
+const accountFormat = 3
 
 // accountsPath is where account reports are kept between runs:
 // AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds

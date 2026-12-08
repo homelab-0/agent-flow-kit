@@ -43,7 +43,7 @@ The one exception is the vendor usage lookup, which is off unless you turn it on
 
 With it on for a CLI, AFK:
 
-- reads that CLI's login file (`~/.claude/.credentials.json`, `~/.grok/auth.json`) and takes the access token, the expiry and, for Grok, the user id. The refresh token is never read into a request. For Copilot it takes the GitHub login Copilot itself would use: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, else the one `gh auth token` prints. Copilot's own keychain entry is never opened;
+- reads that CLI's login file (`~/.claude/.credentials.json`, `~/.grok/auth.json`) and takes the access token, the expiry and, for Grok, the user id. The refresh token is never read into a request. For Copilot it takes a GitHub token from `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, else the one `gh auth token` prints. Copilot's own keychain entry is never opened. The token goes only to `api.github.com` or to `api.<name>.ghe.com` for a host that is a single name under `ghe.com`; any other `COPILOT_GH_HOST` or `GH_HOST` is refused;
 - sends one `GET` with the token to the vendor's own usage address (`https://api.anthropic.com/api/oauth/usage`, `https://cli-chat-proxy.grok.com/v1/billing`, `https://api.github.com/copilot_internal/user` or its GHE.com twin), follows no redirect, and reads at most 1 MB back;
 - keeps only the usage figures, the plan name and extra usage. The token is never written, cached, logged or put in an error message. Copilot's answer also names your GitHub login and organizations, which are never read;
 - never refreshes or rewrites the login. An expired or refused one is left for the CLI to renew.

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Claude Code's own /usage read, over the control channel: a Max plan
@@ -196,6 +197,11 @@ func TestCopilotUserURLFor(t *testing.T) {
 		"github.example.com":     "",
 		"evil.ghe.com@other.com": "",
 		"a.b.ghe.com":            "",
+		"evil#.ghe.com":          "",
+		"evil?.ghe.com":          "",
+		"evil%2f.ghe.com":        "",
+		"-x.ghe.com":             "",
+		"acme.ghe.com:8443":      "",
 	} {
 		got, ok := copilotUserURLFor(host)
 		if got != want || ok != (want != "") {
@@ -272,5 +278,54 @@ func TestCopilotRefusedTokenSaysWhere(t *testing.T) {
 	rep, _ = AskWith(context.Background(), env(""), "copilot", AskOptions{VendorUsage: true})
 	if !strings.Contains(rep.UsageNote, "gh's login") || !strings.Contains(rep.UsageNote, "gh auth login") {
 		t.Errorf("note = %q", rep.UsageNote)
+	}
+}
+
+// A Claude Code that keeps running after it answered (a slow hook) is
+// stopped instead of holding up the report.
+func TestClaudeThatLingersIsStopped(t *testing.T) {
+	dir := t.TempDir()
+	stub(t, dir, "claude", `if [ "$1" = auth ]; then echo '{"loggedIn":true,"subscriptionType":"max"}'; exit 0; fi
+read -r a; read -r b
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"afk-models","response":{"models":[{"value":"opus"}]}}}'
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"afk-usage","response":{"subscription_type":"max","rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":5,"resets_at":"2026-12-12T03:00:00Z"}}}}}'
+exec sleep 30`)
+	start := time.Now()
+	rep, _ := Ask(context.Background(), Env{BinDir: dir, Home: t.TempDir()}, "claude")
+	if took := time.Since(start); took > 6*time.Second {
+		t.Errorf("took %s", took)
+	}
+	if len(rep.Windows) != 1 || rep.Windows[0].UsedPct != 5 {
+		t.Errorf("claude = %+v", rep)
+	}
+}
+
+// An answer from Claude Code's cached reading has no "limits"; the
+// weekly limits on some models come in its model_scoped list instead.
+func TestClaudeModelScopedFromCache(t *testing.T) {
+	ws, _ := ParseClaudeUsage([]byte(`{"seven_day":{"utilization":40,"resets_at":"2026-12-12T03:00:00Z"},"model_scoped":[{"display_name":"Fable","utilization":91,"utilization_precise":91.4,"resets_at":"2026-12-12T03:00:00.000Z"}]}`))
+	if len(ws) != 2 || ws[1].Model != "Fable" || ws[1].Minutes != 10080 || ws[1].UsedPct != 91.4 || ws[1].ResetsAt == 0 {
+		t.Errorf("windows = %+v", ws)
+	}
+	// Not twice when both lists name it.
+	ws, _ = ParseClaudeUsage([]byte(`{"seven_day":{"utilization":40},"limits":[{"kind":"weekly_scoped","group":"weekly","percent":91,"scope":{"model":{"display_name":"Fable"}}}],"model_scoped":[{"display_name":"Fable","utilization":91,"resets_at":null}]}`))
+	if len(ws) != 2 {
+		t.Errorf("windows = %+v", ws)
+	}
+}
+
+// Extra usage on a personal plan is extra usage, never the plan's cap;
+// a cap the organization switched off is no cap.
+func TestClaudeCreditsOnlyForOrgSeats(t *testing.T) {
+	body := []byte(`{"five_hour":null,"seven_day":null,"extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":100,"utilization":2}}`)
+	rep := Account{Plan: "max"}
+	applyClaudeLimits(&rep, body, "max")
+	if len(rep.Windows) != 0 || rep.Extra == nil || rep.Extra.Limit != "50.00" {
+		t.Errorf("max = %+v", rep)
+	}
+	rep = Account{Plan: "enterprise"}
+	applyClaudeLimits(&rep, []byte(`{"extra_usage":{"is_enabled":false,"monthly_limit":5000,"used_credits":100}}`), "enterprise")
+	if len(rep.Windows) != 0 || !strings.Contains(rep.UsageNote, "Settings > Usage") {
+		t.Errorf("disabled = %+v", rep)
 	}
 }

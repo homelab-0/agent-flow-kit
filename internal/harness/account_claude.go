@@ -59,6 +59,9 @@ func (claudeReporter) Report(ctx context.Context, _ Env, bin string) Account {
 // reads its stdout until every id in want has an answer, the output ends
 // or ctx runs out; then it closes Claude Code's input, which ends it. The
 // output read so far is returned either way.
+// claudeExitGrace is how long Claude Code gets to exit after its answers.
+var claudeExitGrace = 2 * time.Second
+
 func claudeControl(ctx context.Context, bin, in string, want ...string) []byte {
 	cmd := exec.CommandContext(ctx, bin, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
 	cmd.Env = QuietEnv()
@@ -74,8 +77,23 @@ func claudeControl(ctx context.Context, bin, in string, want ...string) []byte {
 	if cmd.Start() != nil {
 		return nil
 	}
+	// Once it has answered, end of input ends Claude Code. One that is
+	// still running a moment later (a slow hook) is stopped, so a report
+	// never waits on it; its output is drained meanwhile so it can't block
+	// on a full pipe.
 	defer func() {
 		_ = stdin.Close()
+		drained := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, stdout)
+			close(drained)
+		}()
+		select {
+		case <-drained:
+		case <-time.After(claudeExitGrace):
+			_ = cmd.Process.Kill()
+		case <-ctx.Done():
+		}
 		_ = cmd.Wait()
 	}()
 	if _, err := io.WriteString(stdin, in); err != nil {
@@ -191,19 +209,26 @@ func applyClaudeLimits(rep *Account, body []byte, plan string) bool {
 		}
 		return true
 	}
-	if w, ok := claudeCreditsWindow(body); ok {
-		rep.Windows, rep.ModelWindows = []Window{w}, models
-		rep.UsageNote = ""
-		return true
-	}
-	rep.ModelWindows = models
 	if plan == "" {
 		plan = rep.Plan
 	}
+	// On a team or enterprise seat with no windows, the usage credits or
+	// spend limit is the seat's own cap. On a personal plan it is extra
+	// usage beyond the plan, never the plan's figure.
+	if claudeOrgPlan(plan) {
+		if w, ok := claudeCreditsWindow(body); ok {
+			rep.Windows, rep.ModelWindows = []Window{w}, models
+			rep.UsageNote = ""
+			return true
+		}
+	} else if extra != nil {
+		rep.Extra = extra
+	}
+	rep.ModelWindows = models
 	switch {
 	case extra != nil && extra.Enabled && extra.Limit == "":
 		rep.UsageNote = "Anthropic reports no usage limit for this seat: its usage credits have no cap"
-	case plan == "team" || plan == "enterprise" || strings.HasPrefix(plan, "team_") || strings.HasPrefix(plan, "enterprise_"):
+	case claudeOrgPlan(plan):
 		rep.UsageNote = "Anthropic reports no limit figure for this " + plan + " seat; a spend limit your organization set shows only in claude.ai, Settings > Usage"
 	default:
 		rep.UsageNote = "Anthropic's usage service gave no figure (nothing in its answer)"
@@ -231,8 +256,9 @@ func claudeCreditsWindow(body []byte) (Window, bool) {
 			DecimalPlaces *int     `json:"decimal_places"`
 		} `json:"extra_usage"`
 		Spend *struct {
-			Used  *minor `json:"used"`
-			Limit *minor `json:"limit"`
+			Used    *minor `json:"used"`
+			Limit   *minor `json:"limit"`
+			Enabled *bool  `json:"enabled"`
 		} `json:"spend"`
 	}
 	if json.Unmarshal(body, &d) != nil {
@@ -255,7 +281,7 @@ func claudeCreditsWindow(body []byte) (Window, bool) {
 		}
 		return strings.ToUpper(c)
 	}
-	if x := d.Extra; x != nil && x.MonthlyLimit != nil && *x.MonthlyLimit > 0 {
+	if x := d.Extra; x != nil && x.IsEnabled && x.MonthlyLimit != nil && *x.MonthlyLimit > 0 {
 		w := Window{Label: "Usage credits", Period: PeriodMonthly}
 		div := scale(x.DecimalPlaces)
 		switch {
@@ -271,13 +297,20 @@ func claudeCreditsWindow(body []byte) (Window, bool) {
 		}
 		return w, true
 	}
-	if s := d.Spend; s != nil && s.Limit != nil && s.Limit.Amount != nil && *s.Limit.Amount > 0 && s.Used != nil && s.Used.Amount != nil {
+	if s := d.Spend; s != nil && (s.Enabled == nil || *s.Enabled) && s.Limit != nil && s.Limit.Amount != nil && *s.Limit.Amount > 0 && s.Used != nil && s.Used.Amount != nil {
 		div := scale(s.Limit.Exponent)
 		w := Window{Label: "Spend limit", Period: PeriodMonthly, UsedPct: pct(*s.Used.Amount / *s.Limit.Amount * 100)}
 		w.Amount = money(*s.Used.Amount/div) + " of " + money(*s.Limit.Amount/div) + " " + cur(s.Limit.Currency)
 		return w, true
 	}
 	return Window{}, false
+}
+
+// claudeOrgPlan reports whether a Claude plan is a team or enterprise
+// seat, whose organization sets its usage cap.
+func claudeOrgPlan(plan string) bool {
+	plan = strings.ToLower(plan)
+	return plan == "team" || plan == "enterprise" || strings.HasPrefix(plan, "team_") || strings.HasPrefix(plan, "enterprise_")
 }
 
 // ParseClaudePlan reads the plan from `claude auth status`. Only the plan

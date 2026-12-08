@@ -103,6 +103,15 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 				} `json:"model"`
 			} `json:"scope"`
 		} `json:"limits"`
+		// ModelScoped is Claude Code's own list of the weekly limits on
+		// some models, in its get_usage answer. It is there when "limits"
+		// was left out (an answer from Claude Code's cached reading).
+		ModelScoped []struct {
+			DisplayName        string          `json:"display_name"`
+			Utilization        *float64        `json:"utilization"`
+			UtilizationPrecise *float64        `json:"utilization_precise"`
+			ResetsAt           json.RawMessage `json:"resets_at"`
+		} `json:"model_scoped"`
 	}
 	var keys map[string]json.RawMessage
 	if json.Unmarshal(body, &d) != nil || json.Unmarshal(body, &keys) != nil {
@@ -163,6 +172,17 @@ func ParseClaudeUsage(body []byte) ([]Window, *Extra) {
 			continue
 		}
 		out = append(out, Window{Minutes: minutes, UsedPct: pct(*used), ResetsAt: flexTime(l.ResetsAt), Model: model})
+	}
+	for _, m := range d.ModelScoped {
+		model := strings.TrimSpace(m.DisplayName)
+		used := m.UtilizationPrecise
+		if used == nil {
+			used = m.Utilization
+		}
+		if model == "" || used == nil || hasModelWindow(out, model, 10080) {
+			continue
+		}
+		out = append(out, Window{Minutes: 10080, UsedPct: pct(*used), ResetsAt: flexTime(m.ResetsAt), Model: model})
 	}
 	if d.Extra == nil {
 		return out, nil

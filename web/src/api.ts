@@ -203,6 +203,7 @@ export interface Reading {
   plan?: string;
   window: string;
   limit?: string;
+  whole_plan?: boolean;
   used_pct: number;
   resets_at: string;
   observed_at: string;

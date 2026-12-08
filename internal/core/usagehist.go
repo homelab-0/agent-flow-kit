@@ -70,12 +70,16 @@ func Readings(p *router.Probe) []usagehist.Reading {
 			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: ml.Window, Limit: ml.Model, UsedPct: *ml.UsedPct, ResetsAt: *ml.ResetsAt, ObservedAt: at})
 		}
 		// A limit over the whole plan that the vendor names itself (a
-		// seat's monthly credit cap) is its own line too, by its name.
-		if pl.ObservedAt == nil {
+		// seat's monthly credit cap) is its own line too, by its name. It
+		// is stamped with when the CLI reported it, never the pool's
+		// newer figure's time, and a window that has reset since is no
+		// reading of the new period.
+		st := p.Harnesses[router.PlanCLI(id)]
+		if st.AskedAt == 0 {
 			continue
 		}
-		for _, w := range p.Harnesses[router.PlanCLI(id)].Windows {
-			if w.Label == "" || w.Model != "" || w.ResetsAt == 0 {
+		for _, w := range st.Windows {
+			if w.Label == "" || w.Model != "" || w.ResetsAt == 0 || w.ResetsAt <= time.Now().Unix() {
 				continue
 			}
 			window := w.Period
@@ -85,8 +89,8 @@ func Readings(p *router.Probe) []usagehist.Reading {
 			if window == "" {
 				window = "other"
 			}
-			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: window, Limit: w.Label, UsedPct: w.UsedPct,
-				ResetsAt: time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339), ObservedAt: *pl.ObservedAt})
+			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: window, Limit: w.Label, WholePlan: true, UsedPct: w.UsedPct,
+				ResetsAt: time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339), ObservedAt: time.Unix(st.AskedAt, 0).UTC().Format(time.RFC3339)})
 		}
 	}
 	return out

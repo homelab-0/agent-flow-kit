@@ -512,7 +512,7 @@ func dayLines(days []reportDay) []string {
 	}
 	var out []string
 	for _, k := range order {
-		name := map[string]string{"5h": "5-hour", "weekly": "weekly"}[k.window]
+		name := map[string]string{"5h": "5-hour", "weekly": "weekly", "monthly": "monthly"}[k.window]
 		if name == "" {
 			name = "other"
 		}

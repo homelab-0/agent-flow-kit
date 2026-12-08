@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,14 +43,14 @@ var copilotGH = "gh"
 
 func (copilotReporter) Vendor() string { return "GitHub" }
 
-// LoginUsed says which login the lookup reads: the same token Copilot
-// CLI itself would use, never its keychain entry.
+// LoginUsed says which login the lookup reads: a token variable or gh's
+// login, never Copilot's own keychain entry.
 func (copilotReporter) LoginUsed() string {
-	return "the GitHub token Copilot CLI would use here (COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN, else gh's login)"
+	return "a GitHub token from COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN, else gh's login (never Copilot's own keychain login)"
 }
 
 func (copilotReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
-	url, ok := copilotUserURLFor(e.getenv("GH_HOST"))
+	url, ok := copilotUserURLFor(copilotHost(e))
 	if !ok {
 		rep.UsageNote = "Copilot's quota lookup works only on github.com and GHE.com hosts"
 		return
@@ -102,19 +103,47 @@ func (copilotReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 // public one for github.com (or no host), api.<name>.ghe.com for a GHE.com
 // one. ok is false for any other host (a GitHub Enterprise Server).
 func copilotUserURLFor(host string) (string, bool) {
+	h, ok := copilotHostName(host)
+	switch {
+	case !ok:
+		return "", false
+	case h == "github.com":
+		return copilotUserURL, true
+	}
+	return "https://api." + h + "/copilot_internal/user", true
+}
+
+// gheHost is one GHE.com host: a single DNS label under ghe.com.
+var gheHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$`)
+
+// copilotHostName is the GitHub host as Copilot would read it, cut down
+// to a bare name: github.com (also for no host) or a GHE.com host. ok is
+// false for anything else, so the token never goes to a host that only
+// looks like GitHub's.
+func copilotHostName(host string) (string, bool) {
 	h := strings.ToLower(strings.TrimSpace(host))
 	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
 	h = strings.TrimSuffix(h, "/")
 	switch {
 	case h == "" || h == "github.com":
-		return copilotUserURL, true
-	case strings.HasSuffix(h, ".ghe.com") && !strings.ContainsAny(h, "/:@ ") && strings.Count(h, ".") == 2:
-		return "https://api." + h + "/copilot_internal/user", true
+		return "github.com", true
+	case gheHost.MatchString(h):
+		return h, true
 	}
 	return "", false
 }
 
-// copilotToken is the GitHub login Copilot itself would use. It is never
+// copilotHost is the GitHub host Copilot CLI uses: COPILOT_GH_HOST, else
+// GH_HOST.
+func copilotHost(e Env) string {
+	if h := strings.TrimSpace(e.getenv("COPILOT_GH_HOST")); h != "" {
+		return h
+	}
+	return e.getenv("GH_HOST")
+}
+
+// copilotToken is a GitHub token from the variables Copilot reads, else
+// gh's login. It is never
 // kept, logged or put in an error.
 func copilotToken(ctx context.Context, e Env) (tok, from string) {
 	for _, v := range []string{"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"} {
@@ -125,7 +154,7 @@ func copilotToken(ctx context.Context, e Env) (tok, from string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	args := []string{"auth", "token"}
-	if h := strings.TrimSpace(e.getenv("GH_HOST")); h != "" {
+	if h, ok := copilotHostName(copilotHost(e)); ok && h != "github.com" {
 		args = append(args, "--hostname", h)
 	}
 	cmd := exec.CommandContext(ctx, copilotGH, args...)
