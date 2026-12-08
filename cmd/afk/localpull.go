@@ -1425,7 +1425,9 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 	for _, in := range infos {
 		pe := pulledEngine{Name: in.Name, Running: in.Running}
 		switch {
-		case !in.Installed:
+		case !in.Installed && !in.Running:
+			// One AFK can't find the program of but which answers (a
+			// service's own program off PATH) still lists its models.
 			pe.Note = "not installed"
 		case !in.Running:
 			pe.Note = "not running, so its models can't be listed"

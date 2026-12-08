@@ -671,3 +671,19 @@ func TestModelCommandsRefuseOtherEngines(t *testing.T) {
 		t.Errorf("ollama add kind %q (%s)", d.Add, d.Next)
 	}
 }
+
+// An engine that answers lists its models even when AFK can't find its
+// program (a service's own, off PATH).
+func TestPulledEnginesRunningNotInstalled(t *testing.T) {
+	f := setupEngines(t)
+	got := pulledEngines(context.Background(), f.e, []localengine.Info{
+		{Name: "lemonade", Display: "Lemonade", Running: true, URL: "http://127.0.0.1:13305", Models: []string{"Qwen3-0.6B-GGUF"}},
+		{Name: "mlx", Display: "MLX"},
+	}, nil)
+	if len(got) != 2 || got[0].Note != "" || len(got[0].Models) != 1 || got[0].Models[0].Name != "Qwen3-0.6B-GGUF" {
+		t.Errorf("a running engine without its program: %+v", got)
+	}
+	if got[1].Note != "not installed" {
+		t.Errorf("a missing engine: %+v", got[1])
+	}
+}

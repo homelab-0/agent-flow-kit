@@ -608,6 +608,12 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	}
 	in.Running = true
 	le, found, msgs := router.ProbeAt(ctx, e.HTTP, in.URL)
+	if !found && man.Name == "lemonade" && asksForKey(ctx, e, in.URL+"/v1/models") {
+		// Lemonade with LEMONADE_API_KEY set: /live answers without the
+		// key, everything else asks for it.
+		in.Notes = append(in.Notes, "the server asks for an API key, so AFK can't list its models")
+		return
+	}
 	// An engine AFK doesn't start (it has only a start hint) is running
 	// only when what answers is an engine's API: a 200 from /health on a
 	// port many programs use says nothing.

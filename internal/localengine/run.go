@@ -379,7 +379,10 @@ func portHeld(ctx context.Context, e Env, man Manifest, url string) error {
 	if hc == nil {
 		hc = &http.Client{Timeout: 3 * time.Second}
 	}
-	le, found, _ := router.ProbeAt(ctx, hc, url)
+	// A listener that never answers shouldn't hold the start up long.
+	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	le, found, _ := router.ProbeAt(pctx, hc, url)
+	cancel()
 	switch {
 	case found && le.Engine == man.Engine:
 		// One that came up since AFK last looked.

@@ -1176,6 +1176,20 @@ func TestProbeNeedsAnEnginesAPI(t *testing.T) {
 	if !in.Running || len(in.Models) != 1 || in.Models[0] != "Qwen3-0.6B-GGUF" {
 		t.Errorf("Lemonade: %+v", in)
 	}
+	// With an API key set, only /live answers without it.
+	keyed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer keyed.Close()
+	in = Info{URL: keyed.URL, Port: 13305}
+	probe(context.Background(), e, lemon, &in)
+	if !in.Running || len(in.Notes) != 1 || !strings.Contains(in.Notes[0], "asks for an API key") {
+		t.Errorf("Lemonade with a key: %+v", in)
+	}
 }
 
 // The same engine came up on the port since AFK last looked: a second
