@@ -185,3 +185,77 @@ func TestEngineFromOwner(t *testing.T) {
 		}
 	}
 }
+
+// KoboldCpp answers Ollama's version and tags calls too. It is told
+// apart by its own version call, and the "inactive" it lists while it
+// holds no model isn't a model.
+func TestProbeKoboldCpp(t *testing.T) {
+	loaded := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.7.0"}`)
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"inactive"}]}`)
+		case "/api/extra/version":
+			io.WriteString(w, `{"result":"KoboldCpp","version":"1.126.2"}`)
+		case "/v1/models":
+			if loaded {
+				io.WriteString(w, `{"object":"list","data":[{"id":"koboldcpp/Qwen3-8B-Q4_K_M","owned_by":"koboldcpp"}]}`)
+				return
+			}
+			io.WriteString(w, `{"object":"list","data":[{"id":"inactive","owned_by":"koboldcpp"}]}`)
+		case "/v1/messages":
+			io.WriteString(w, `{}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	le, found, msgs := ProbeAt(context.Background(), srv.Client(), srv.URL)
+	if !found || le.Engine != "koboldcpp" || len(le.Models) != 0 || !msgs {
+		t.Fatalf("no model: found %v messages %v %+v", found, msgs, le)
+	}
+	loaded = true
+	le, found, _ = ProbeAt(context.Background(), srv.Client(), srv.URL)
+	if !found || le.Engine != "koboldcpp" || len(le.Models) != 1 || le.Models[0] != "koboldcpp/Qwen3-8B-Q4_K_M" {
+		t.Fatalf("with a model: %v %+v", found, le)
+	}
+	// Ollama stays Ollama.
+	ol := fakeOllama(t)
+	defer ol.Close()
+	if le, found, _ := ProbeAt(context.Background(), ol.Client(), ol.URL); !found || le.Engine != "ollama" || len(le.Models) != 2 {
+		t.Errorf("ollama: %v %+v", found, le)
+	}
+}
+
+// Lemonade answers Ollama's /api/version too, with an Ollama version;
+// its own /v1/health tells it apart, also with no model downloaded.
+func TestProbeLemonade(t *testing.T) {
+	models := `{"object":"list","data":[{"id":"Qwen3-0.6B-GGUF","owned_by":"lemonade"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			io.WriteString(w, `{"version":"0.16.1"}`)
+		case "/api/tags":
+			io.WriteString(w, `{"models":[{"name":"Qwen3-0.6B-GGUF:latest"}]}`)
+		case "/v1/health":
+			io.WriteString(w, `{"status":"ok","version":"2026.51.0","models_generation":4,"all_models_loaded":[]}`)
+		case "/v1/models":
+			io.WriteString(w, models)
+		case "/v1/messages":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	le, found, msgs := ProbeAt(context.Background(), srv.Client(), srv.URL)
+	if !found || le.Engine != "lemonade" || len(le.Models) != 1 || le.Models[0] != "Qwen3-0.6B-GGUF" || !msgs {
+		t.Fatalf("found %v messages %v %+v", found, msgs, le)
+	}
+	models = `{"object":"list","data":[]}`
+	if le, found, _ := ProbeAt(context.Background(), srv.Client(), srv.URL); !found || le.Engine != "lemonade" {
+		t.Errorf("no model downloaded: %v %+v", found, le)
+	}
+}

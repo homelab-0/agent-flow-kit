@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -119,6 +120,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if len(bin.ServerOn) > 0 {
 		return startByDaemon(ctx, e, man, in, bin)
 	}
+	if len(bin.Serve) == 0 && bin.StartHint != "" {
+		return "", fmt.Errorf("AFK doesn't start %s itself: its start asks which model to run. Run: %s", man.Display, bin.StartHint)
+	}
 	if len(bin.Serve) == 0 {
 		return "", fmt.Errorf("AFK doesn't know how to start %s's %s", man.Display, in.Bin)
 	}
@@ -156,6 +160,17 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if ident == nil {
 		ident = processIdent
 	}
+	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
+	// The port must be free before the start: what answers there
+	// afterwards is then the server AFK started, also when it doesn't
+	// say what it is (MLX's doesn't).
+	held := e.PortHeld
+	if held == nil {
+		held = portHeld
+	}
+	if err := held(ctx, e, man, url); err != nil {
+		return "", err
+	}
 	pid, err := start(run, env, log)
 	if err != nil {
 		return "", fmt.Errorf("couldn't start %s: %v", man.Display, err)
@@ -171,7 +186,6 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		_ = sig(pid, true)
 		return "", fmt.Errorf("couldn't keep the record of %s's server, so it was stopped again: %v", man.Display, err)
 	}
-	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
 	if err := waitUp(ctx, e, man, url, &p, 60*time.Second); err != nil {
 		return "", fmt.Errorf("%v; its log is %s", err, log)
 	}
@@ -314,7 +328,7 @@ func startedByAFK(e Env, man Manifest, in Info) bool {
 
 func hasServerOn(man Manifest) bool {
 	for _, b := range man.Bins {
-		if len(b.ServerOn) > 0 {
+		if len(b.ServerOn) > 0 || len(b.ServerOff) > 0 {
 			return true
 		}
 	}
@@ -359,6 +373,44 @@ func asksForKey(ctx context.Context, e Env, url string) bool {
 	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
 }
 
+// portHeld says who answers on man's port, or nil when nobody does.
+func portHeld(ctx context.Context, e Env, man Manifest, url string) error {
+	hc := e.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 3 * time.Second}
+	}
+	// A listener that never answers shouldn't hold the start up long.
+	pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	le, found, _ := router.ProbeAt(pctx, hc, url)
+	cancel()
+	switch {
+	case found && le.Engine == man.Engine:
+		// One that came up since AFK last looked.
+		return fmt.Errorf("%s is already running at %s, so AFK didn't start another", man.Display, url)
+	case found && le.Engine != "":
+		return fmt.Errorf("port %d is held by %s, so AFK didn't start %s", man.Port, le.Engine, man.Display)
+	case found:
+		return fmt.Errorf("port %d is held by another server, so AFK didn't start %s", man.Port, man.Display)
+	case portTaken(ctx, man.Port):
+		// Something listens there that isn't an engine, or isn't one
+		// yet: it could start answering while AFK's server comes up.
+		return fmt.Errorf("port %d is held by another program, so AFK didn't start %s", man.Port, man.Display)
+	}
+	return nil
+}
+
+// portTaken reports whether anything accepts connections on the
+// loopback port.
+func portTaken(ctx context.Context, port int) bool {
+	d := net.Dialer{Timeout: time.Second}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
 // waitUp waits until man itself answers at url: something else holding
 // the port doesn't count. p, when AFK started the server, must still run.
 func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit time.Duration) error {
@@ -371,6 +423,7 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 	}
 	deadline := time.Now().Add(limit)
 	other := ""
+	var unnamed time.Time
 	for time.Now().Before(deadline) {
 		if p != nil && !alive(*p) {
 			_ = os.Remove(procFile(e, man))
@@ -383,6 +436,20 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 			if le.Engine == man.Engine {
 				return nil
 			}
+			// A server that doesn't say what it is (MLX's lists models
+			// with no owner) counts when it is the one AFK started and
+			// that process has stayed up beside it. Start saw the port
+			// free of other servers first, and a process that loses the
+			// port to another program exits.
+			if le.Engine == "" && p != nil {
+				if unnamed.IsZero() {
+					unnamed = time.Now()
+				} else if time.Since(unnamed) >= 2*time.Second {
+					return nil
+				}
+			} else {
+				unnamed = time.Time{}
+			}
 			other = "another engine"
 			if le.Engine != "" {
 				other = le.Engine
@@ -390,6 +457,10 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 		} else if man.Name == "lmstudio" && asksForKey(ctx, e, url+"/v1/models") {
 			// LM Studio with an API key on: lms server start just
 			// started it here, and it turns away AFK's unkeyed probe.
+			return nil
+		} else if man.Name == "lemonade" && p != nil && asksForKey(ctx, e, url+"/v1/models") {
+			// Lemonade with LEMONADE_API_KEY set: the server AFK started
+			// is up and turns away AFK's unkeyed probe.
 			return nil
 		}
 		select {
@@ -424,7 +495,13 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		case !in.Running:
 			return "", fmt.Errorf("%s's server isn't running", man.Display)
 		case !startedByAFK(e, man, in):
-			return "", fmt.Errorf("%s's server at %s wasn't started by AFK (or AFK can't tell that it was), so AFK leaves it running; lms server stop stops it", man.Display, in.URL)
+			own := "its own command stops it"
+			for _, b := range man.Bins {
+				if b.Name == in.Bin && len(b.ServerOff) > 0 {
+					own = b.Name + " " + strings.Join(b.ServerOff, " ") + " stops it"
+				}
+			}
+			return "", fmt.Errorf("%s's server at %s wasn't started by AFK (or AFK can't tell that it was), so AFK leaves it running; %s", man.Display, in.URL, own)
 		}
 		for _, b := range man.Bins {
 			if b.Name == in.Bin && len(b.ServerOff) > 0 {

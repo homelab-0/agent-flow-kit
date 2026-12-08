@@ -189,8 +189,9 @@ afk local hw [--json]                   this machine's GPUs and their memory, CP
 afk local models [--json] [model]       which models can run here: what your engines hold, Hugging Face repos, and catalogs you turn on
 afk local sources [on|off|add|rm|refresh|token] where those lists come from: Hugging Face, this machine, LM Studio's picks, the Local AI registry, your own catalogs
 afk local search <words|owner/repo>     GGUF models on Hugging Face; for a repo, how each quantization fits here
-afk local engines [--json]              Ollama, llama.cpp and LM Studio here: installed, running, the build for this GPU, their models
+afk local engines [--json]              Ollama, llama.cpp, LM Studio, Strata, KoboldCpp, Lemonade and MLX here: installed, running, the build for this GPU, their models
 afk local engine add|update|remove|start|stop <engine>   install an engine its vendor's way, or run its server on 127.0.0.1
+afk local engine url add <address>      an engine of your own on this machine, by its address
 afk local pull|load|rm <model>          download a model into Ollama, llama.cpp or LM Studio, and check how it fits in Ollama and llama.cpp
 afk local pulled [--json]               the models each engine has, AFK's checks of them, and recipe weights AFK pulled
 afk local run|stop <recipe>             run a catalog recipe in its pinned container (docker or podman), server on 127.0.0.1

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,8 +22,29 @@ import (
 
 func TestManifests(t *testing.T) {
 	all := All()
-	if len(all) != 3 || all[0].Name != "ollama" || all[1].Name != "llama.cpp" || all[2].Name != "lmstudio" {
+	if strings.Join(Names(), " ") != "ollama llama.cpp lmstudio strata koboldcpp lemonade mlx" || len(all) != 7 {
 		t.Fatalf("engines %v", Names())
+	}
+	// Strata's launch asks for a model, so AFK only says how to start
+	// it; KoboldCpp is one program to download; Lemonade's packages are
+	// the vendor's to install; MLX comes through uv.
+	st, _ := Lookup("strata")
+	if st.Install[0].Method != "script" || st.Install[0].Root || st.Bins[0].StartHint != "strata launch" || strings.Join(st.Bins[0].ServerOff, " ") != "launch --stop" {
+		t.Errorf("strata manifest %+v", st)
+	}
+	kc, _ := Lookup("koboldcpp")
+	if kc.Install[0].Method != "download" || kc.Install[0].Tool() != "curl" || kc.Install[0].File != "koboldcpp" || !strings.HasPrefix(kc.Install[0].URL, "https://github.com/LostRuins/koboldcpp/releases/latest/download/") {
+		t.Errorf("koboldcpp manifest %+v", kc)
+	}
+	le, _ := Lookup("lemonade")
+	for _, w := range le.Install {
+		if w.Method != "manual" || w.Tool() != "" || len(w.Steps) == 0 {
+			t.Errorf("lemonade way %+v", w)
+		}
+	}
+	mx, _ := Lookup("MLX")
+	if mx.Install[0].Method != "uv" || mx.Install[0].Package != "mlx-lm" || mx.Bins[0].Name != "mlx_lm.server" || mx.Install[0].On("linux") {
+		t.Errorf("mlx manifest %+v", mx)
 	}
 	for _, n := range []string{"llama.cpp", "llamacpp", "llama-cpp", "LLAMA.CPP", "ollama", "Ollama"} {
 		if _, ok := Lookup(n); !ok {
@@ -45,13 +67,17 @@ func TestManifests(t *testing.T) {
 
 func TestManifestValidate(t *testing.T) {
 	bad := map[string]string{
-		"http script": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"http://x\"\nshell=\"sh\"\n",
-		"odd shell":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"https://x\"\nshell=\"python\"\n",
-		"npm":         "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"npm\"\npackage=\"x\"\n",
-		"option pkg":  "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"brew\"\npackage=\"--force\"\n",
-		"env":         "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\nserve_env=[\"LD_PRELOAD=/x;rm\"]\n",
-		"no bin":      "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n",
-		"unknown key": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\nsudo=true\n[[bin]]\nname=\"x\"\n",
+		"http script":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"http://x\"\nshell=\"sh\"\n",
+		"odd shell":     "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"https://x\"\nshell=\"python\"\n",
+		"npm":           "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"npm\"\npackage=\"x\"\n",
+		"option pkg":    "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"brew\"\npackage=\"--force\"\n",
+		"env":           "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\nserve_env=[\"LD_PRELOAD=/x;rm\"]\n",
+		"no bin":        "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n",
+		"http download": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"download\"\nurl=\"http://x\"\nfile=\"x\"\n",
+		"download path": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"download\"\nurl=\"https://x\"\nfile=\"../x\"\n",
+		"no steps":      "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"manual\"\n",
+		"escape step":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"manual\"\nsteps=[\"a\\u001bb\"]\n",
+		"unknown key":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\nsudo=true\n[[bin]]\nname=\"x\"\n",
 	}
 	for name, doc := range bad {
 		if _, err := parse("t.toml", []byte(doc)); err == nil {
@@ -119,7 +145,8 @@ func fakeEnv(t *testing.T) Env {
 		t.Fatal(err)
 	}
 	e := Env{
-		GOOS: "linux", Home: home, Getenv: func(string) string { return "" },
+		PortHeld: func(context.Context, Env, Manifest, string) error { return nil },
+		GOOS:     "linux", Home: home, Getenv: func(string) string { return "" },
 		Look: func(n string) (string, error) {
 			p := filepath.Join(home, "bin", n)
 			if _, err := os.Stat(p); err == nil {
@@ -388,6 +415,13 @@ func TestStartRefusesWhatIsntIts(t *testing.T) {
 	man.Port, _ = strconv.Atoi(u.Port())
 	var alive atomic.Bool
 	alive.Store(true)
+	// The real check of the port refuses before anything starts.
+	e.PortHeld = nil
+	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"}); err == nil || !strings.Contains(err.Error(), "held by ollama, so AFK didn't start") {
+		t.Errorf("start onto Ollama's port: %v", err)
+	}
+	// One that took the port while AFK's server came up.
+	e.PortHeld = func(context.Context, Env, Manifest, string) error { return nil }
 	e.Start = func([]string, []string, string) (int, error) { return 99, nil }
 	e.Alive = func(Proc) bool { return alive.Load() }
 	e.Ident = func(int) string { return "x" }
@@ -979,5 +1013,226 @@ func TestLMStudioMarkWithoutStampFailsClosed(t *testing.T) {
 	}
 	if startedByAFK(e, man, Info{Running: true, Port: 1234}) {
 		t.Fatal("unstamped mark taken for AFK's")
+	}
+}
+
+// KoboldCpp unpacks itself each time it runs, so its version is asked
+// once per file and kept.
+func TestVersionKeptPerFile(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "koboldcpp")
+	if err := os.WriteFile(prog, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runs, says := 0, "1.126.2"
+	e := Env{State: filepath.Join(dir, "state"), Run: func(context.Context, ...string) ([]byte, int, error) {
+		runs++
+		return []byte(says + "\n"), 0, nil
+	}}
+	b := Bin{Name: "koboldcpp", Version: []string{"--version"}, VersionKept: true}
+	for i := 0; i < 3; i++ {
+		if v := version(context.Background(), e, prog, b); v != "1.126.2" {
+			t.Fatalf("version %q", v)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the program ran %d times", runs)
+	}
+	// A new file is asked again.
+	says = "1.127.0"
+	if err := os.WriteFile(prog, []byte("another one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(context.Background(), e, prog, b); v != "1.127.0" || runs != 2 {
+		t.Errorf("after an update: %q, %d runs", v, runs)
+	}
+	// A note someone else wrote isn't shown.
+	st, _ := os.Stat(prog)
+	note, _ := json.Marshal(map[string]versionNote{prog: {Version: "\x1b[31mx", Size: st.Size(), Mod: st.ModTime()}})
+	if err := os.WriteFile(versionsFile(e), note, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(context.Background(), e, prog, b); v != "1.127.0" || runs != 3 {
+		t.Errorf("after a bad note: %q, %d runs", v, runs)
+	}
+	// One that isn't kept runs each time.
+	b.VersionKept = false
+	version(context.Background(), e, prog, b)
+	version(context.Background(), e, prog, b)
+	if runs != 5 {
+		t.Errorf("an unkept version ran %d times in all", runs)
+	}
+}
+
+// MLX's server lists models without saying whose they are. The one AFK
+// started counts as up once it answers and its process has stayed; AFK
+// starts nothing onto a port that something else already holds.
+func TestStartUnnamedServer(t *testing.T) {
+	e := fakeEnv(t)
+	e.PortHeld = nil
+	man, ok := Lookup("mlx")
+	if !ok {
+		t.Fatal("no mlx manifest")
+	}
+	unnamed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"mlx-community/Qwen3-4B-4bit","object":"model"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	// A free port: the server comes up on it only when AFK starts it.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	man.Port = l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	serve := func(h http.Handler) *http.Server {
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: h}
+		go func() { _ = srv.Serve(l) }()
+		return srv
+	}
+	var srv *http.Server
+	started := 0
+	e.Start = func([]string, []string, string) (int, error) { started++; srv = serve(unnamed); return 99, nil }
+	e.Alive = func(Proc) bool { return true }
+	e.Ident = func(int) string { return "x" }
+	in := Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}
+	began := time.Now()
+	if _, err := Start(context.Background(), e, man, in); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if d := time.Since(began); d < 2*time.Second || d > 20*time.Second {
+		t.Errorf("counted as up after %s", d)
+	}
+	// An unnamed server already on the port is somebody else's: nothing
+	// is started onto it, however alive AFK's process would be.
+	_ = os.Remove(procFile(e, man))
+	started = 0
+	if _, err := Start(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "held by another server") || started != 0 {
+		t.Errorf("start onto somebody else's unnamed server: %v (started %d)", err, started)
+	}
+	// Without a process of AFK's, an unnamed server is somebody else's.
+	if err := waitUp(context.Background(), e, man, "http://"+addr, nil, 3*time.Second); err == nil {
+		t.Error("an unnamed server nobody started counted as MLX")
+	}
+	srv.Close()
+	// So is a program that holds the port and answers as no engine yet:
+	// it could start answering as one while AFK's server comes up.
+	quiet := serve(http.NotFoundHandler())
+	defer quiet.Close()
+	if _, err := Start(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "held by another program") || started != 0 {
+		t.Errorf("start onto a port something else holds: %v (started %d)", err, started)
+	}
+	if _, ok := readProc(e, man); ok {
+		t.Error("a refused start left a pid record")
+	}
+}
+
+// A 200 from the health path isn't an engine: an installed MLX isn't
+// "running" because another program answers /health on its port, and
+// Lemonade is asked at its own liveness path.
+func TestProbeNeedsAnEnginesAPI(t *testing.T) {
+	e := fakeEnv(t)
+	e.HTTP = &http.Client{Timeout: 2 * time.Second}
+	bare := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer bare.Close()
+	mlx, _ := Lookup("mlx")
+	in := Info{Installed: true, URL: bare.URL, Port: 8080}
+	probe(context.Background(), e, mlx, &in)
+	if in.Running || len(in.Notes) != 1 || !strings.Contains(in.Notes[0], "but not as MLX") {
+		t.Errorf("a bare /health read as MLX: %+v", in)
+	}
+	// The server AFK started itself is still its own while it has no
+	// models API yet.
+	in = Info{Installed: true, URL: bare.URL, Port: 8080, Proc: &Proc{PID: 7}}
+	probe(context.Background(), e, mlx, &in)
+	if !in.Running {
+		t.Errorf("AFK's own server read as stopped: %+v", in)
+	}
+	lem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/live":
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"0.16.1"}`))
+		case "/v1/health":
+			_, _ = w.Write([]byte(`{"status":"ok","models_generation":1,"all_models_loaded":[]}`))
+		case "/v1/models":
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"Qwen3-0.6B-GGUF","owned_by":"lemonade"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lem.Close()
+	// An engine whose health path is its own stays running while its
+	// model list doesn't answer.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			_, _ = w.Write([]byte(`{"version":"0.40.19"}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer slow.Close()
+	oll, _ := Lookup("ollama")
+	in = Info{Installed: true, URL: slow.URL, Port: 11434}
+	probe(context.Background(), e, oll, &in)
+	if !in.Running || len(in.Notes) != 0 {
+		t.Errorf("Ollama with no model list read as stopped: %+v", in)
+	}
+	lemon, _ := Lookup("lemonade")
+	in = Info{Installed: true, URL: lem.URL, Port: 13305}
+	probe(context.Background(), e, lemon, &in)
+	if !in.Running || len(in.Models) != 1 || in.Models[0] != "Qwen3-0.6B-GGUF" {
+		t.Errorf("Lemonade: %+v", in)
+	}
+	// With an API key set, only /live answers without it.
+	keyed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live" {
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer keyed.Close()
+	in = Info{URL: keyed.URL, Port: 13305}
+	probe(context.Background(), e, lemon, &in)
+	if !in.Running || len(in.Notes) != 1 || !strings.Contains(in.Notes[0], "asks for an API key") {
+		t.Errorf("Lemonade with a key: %+v", in)
+	}
+}
+
+// The same engine came up on the port since AFK last looked: a second
+// one isn't started onto it and taken for AFK's own.
+func TestStartRefusesWhenAlreadyUp(t *testing.T) {
+	e := fakeEnv(t)
+	e.PortHeld = nil
+	_, port := llamaServer(t)
+	man, _ := Lookup("llama.cpp")
+	man.Port = port
+	started := 0
+	e.Start = func([]string, []string, string) (int, error) { started++; return 4245, nil }
+	_, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"})
+	if err == nil || !strings.Contains(err.Error(), "is already running at") || started != 0 {
+		t.Errorf("start beside a running llama.cpp: %v (started %d)", err, started)
+	}
+	if _, ok := readProc(e, man); ok {
+		t.Error("a refused start left a pid record")
 	}
 }

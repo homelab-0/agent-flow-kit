@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -382,6 +383,9 @@ func printModelsView(out io.Writer, v *localsources.View) error {
 				switch {
 				case m.Check != "":
 					line += ": " + m.Check + ", checked " + m.CheckedAt.Local().Format("2006-01-02")
+				case !slices.Contains(modelEngines, e.Name):
+					// AFK routes to this engine's models; it doesn't
+					// load or time them.
 				default:
 					line += ": not loaded by AFK yet (afk local load checks it)"
 				}

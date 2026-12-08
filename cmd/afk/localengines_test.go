@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
@@ -381,5 +385,305 @@ func TestLocalEngineServiceNeedsUserManager(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(f.e.Home, ".config", "systemd", "user", "*")); len(m) != 0 {
 		t.Errorf("left %v", m)
+	}
+}
+
+func missing(name string) localengine.Info {
+	man, _ := localengine.Lookup(name)
+	return localengine.Info{Name: man.Name, Display: man.Display, Port: man.Port, URL: "http://127.0.0.1:" + strconv.Itoa(man.Port)}
+}
+
+// KoboldCpp has no installer: AFK downloads its one program over https
+// under another name, then puts it in ~/.local/bin and makes it runnable.
+func TestLocalEngineAddDownload(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		// The test's machine is Linux by name, but the processor is the
+		// real one, and KoboldCpp ships no Linux arm64 program.
+		t.Skip("KoboldCpp's Linux download is x86-64 only")
+	}
+	f := setupEngines(t, missing("koboldcpp"))
+	out, errs, code := runLocal("engine", "add", "koboldcpp", "--dry-run")
+	dest := filepath.Join(f.e.Home, ".local", "bin", "koboldcpp")
+	part := fmt.Sprintf("%s.%d.part", dest, os.Getpid())
+	for _, w := range []string{"curl -q --fail --location --proto =https --proto-redir =https --output " + part + " https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
+		"then put it at " + dest + " and make it runnable", "publishes no checksum", "(dry run: nothing was run)"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in\n%s%s", w, out, errs)
+		}
+	}
+	if code != 0 || len(f.ran) != 0 {
+		t.Fatalf("dry run: %d ran %v", code, f.ran)
+	}
+	// The real thing: the "download" lands as .part and is moved.
+	f.o.tty = func(argv []string) (int, error) {
+		f.ran = append(f.ran, argv)
+		return 0, os.WriteFile(part, []byte("#!/bin/sh\necho 1.2.3\n"), 0o600)
+	}
+	if _, errs, code := runLocal("engine", "add", "koboldcpp", "-y"); code != 0 {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	st, err := os.Stat(dest)
+	if err != nil || st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("the program isn't in place and runnable: %v %v", st, err)
+	}
+	if _, err := os.Stat(part); err == nil {
+		t.Error("the .part file was left behind")
+	}
+	if r, ok := readEngineRecords(f.e)["koboldcpp"]; !ok || r.Method != "download" || r.Path != dest {
+		t.Errorf("record %+v", r)
+	}
+}
+
+// Lemonade's packages set up a system service: AFK shows the vendor's
+// steps and runs nothing. MLX is Apple silicon only.
+func TestLocalEngineAddManualAndUV(t *testing.T) {
+	f := setupEngines(t, missing("lemonade"), missing("mlx"), missing("strata"))
+	out, errs, code := runLocal("engine", "add", "lemonade")
+	if code != 0 || len(f.ran) != 0 || !strings.Contains(out, "runs nothing") || !strings.Contains(out, "sudo snap install lemonade-server") || !strings.Contains(out, "AFK finds it by itself") {
+		t.Errorf("lemonade: %d ran %v\n%s%s", code, f.ran, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "add", "mlx", "--dry-run"); code == 0 || !strings.Contains(errs, "knows no way to install MLX on this system") {
+		t.Errorf("mlx on linux: %d %s", code, errs)
+	}
+	f.o.env.OS, f.e.GOOS = "darwin", "darwin"
+	if runtime.GOARCH == "arm64" {
+		out, errs, code = runLocal("engine", "add", "mlx", "--dry-run")
+		if code != 0 || !strings.Contains(out, "uv tool install mlx-lm") || !strings.Contains(out, "no Messages API") {
+			t.Errorf("mlx: %d\n%s%s", code, out, errs)
+		}
+	}
+	// Strata's script is shown like any vendor script.
+	out, errs, code = runLocal("engine", "add", "strata", "--dry-run")
+	if code != 0 || !strings.Contains(out, "Niko1221/Strata/releases/latest/download/install.sh") || !strings.Contains(out, "strata launch then downloads the engine") {
+		t.Errorf("strata: %d\n%s%s", code, out, errs)
+	}
+}
+
+// An engine of your own is an address on this machine AFK looks at.
+func TestLocalEngineURL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if out, _, code := runLocal("engine", "url"); code != 0 || !strings.Contains(out, "No engine of your own") {
+		t.Errorf("empty list: %d %s", code, out)
+	}
+	if out, errs, code := runLocal("engine", "url", "add", "http://127.0.0.1:8081/"); code != 0 || !strings.Contains(out, "looks for an engine at http://127.0.0.1:8081 ") {
+		t.Fatalf("add: %d %s%s", code, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "url", "add", "http://example.org:8081"); code != 1 || !strings.Contains(errs, "on this machine") {
+		t.Errorf("another machine's address: %d %s", code, errs)
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "http://127.0.0.1:8081\n") || strings.Contains(out, "example.org") {
+		t.Errorf("list: %s", out)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 0 || !strings.Contains(out, "no longer looks") {
+		t.Errorf("rm: %d %s%s", code, out, errs)
+	}
+	if _, _, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 1 {
+		t.Errorf("rm of one not listed: %d", code)
+	}
+}
+
+// Strata's command is a link into its own folder, which strata update
+// repoints. AFK knows its install by the link, removes only the link,
+// and never runs the script again without a terminal to show it in.
+func TestLocalEngineStrataLinkInstall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links")
+	}
+	f := setupEngines(t)
+	prog := func(v string) string {
+		p := filepath.Join(f.e.Home, ".local", "share", "strata", "versions", v, "strata")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n# "+v+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	link := filepath.Join(f.e.Home, ".local", "bin", "strata")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := prog("0.2.29")
+	if err := os.Symlink(old, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEngineRecord(f.e, "strata", &engineRecord{Method: "script", Path: old, Launch: link, InstalledAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	// strata update moved the link to a new version folder.
+	next := prog("0.2.30")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(next, link); err != nil {
+		t.Fatal(err)
+	}
+	info := localengine.Info{Name: "strata", Display: "Strata", Engine: "strata", Installed: true, Bin: "strata", Path: next, Launch: link,
+		Version: "0.2.30", Method: "unknown", MethodText: "unknown", Port: 8080, URL: "http://127.0.0.1:8080"}
+	f.infos = applyRecords(f.e, []localengine.Info{info})
+	if in := f.infos[0]; !in.ByAFK || in.Method != "script" || engineInstalled(in) != "0.2.30 · script (by AFK)" {
+		t.Fatalf("the record through the link: %+v %q", in, engineInstalled(in))
+	}
+	d := describeEngine(f.infos[0])
+	if d.RemoveHint != "" || d.StartHint != "strata launch" || d.Next != "start it with: strata launch" {
+		t.Errorf("described: %+v", d)
+	}
+	// An update without a terminal: one hint, which doesn't send you in
+	// a circle.
+	f.tty = false
+	_, errs, code := runLocal("engine", "update", "strata")
+	if code != 2 || !strings.Contains(errs, "run it in a terminal") || strings.Contains(errs, "-y") {
+		t.Errorf("update with nobody to ask: %d %s", code, errs)
+	}
+	f.tty = true
+	out, errs, code := runLocal("engine", "remove", "strata", "--dry-run")
+	if code != 0 || !strings.Contains(out, "delete "+link) || strings.Contains(out, "delete "+next) || !strings.Contains(out, "only the strata command is removed") {
+		t.Fatalf("remove plan: %d\n%s%s", code, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "remove", "strata", "-y"); code != 0 {
+		t.Fatalf("remove: %d %s", code, errs)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Errorf("the link is still there: %v", err)
+	}
+	if _, err := os.Stat(next); err != nil {
+		t.Errorf("Strata's own program was deleted: %v", err)
+	}
+	// Someone else's program at the same name isn't AFK's.
+	other := info
+	other.Path, other.Launch = "/opt/strata/strata", "/opt/strata/strata"
+	if in := applyRecords(f.e, []localengine.Info{other})[0]; in.ByAFK {
+		t.Errorf("another strata read as AFK's: %+v", in)
+	}
+	// Only a link is ever deleted: with a plain program at the command's
+	// place the removal is refused, and the program stays.
+	man, _ := localengine.Lookup("strata")
+	plain := info
+	plain.ByAFK, plain.Method, plain.Launch = true, "script", next
+	if pl, err := planEngineRemove(f.e, man, plain); err == nil || !strings.Contains(err.Error(), "removes only the strata link") {
+		t.Errorf("a plain file planned for deletion: %+v %v", pl, err)
+	}
+	plain.Launch = ""
+	if pl, err := planEngineRemove(f.e, man, plain); err == nil {
+		t.Errorf("no link, still a plan: %+v", pl)
+	}
+}
+
+// An address is one server on this machine, with nothing after the port;
+// localhost and 127.0.0.1 are the same one, for rm as for add.
+func TestLocalEngineURLShapes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, bad := range []string{"http://127.0.0.1:8000/v1", "http://127.0.0.1:1,http://127.0.0.1:2", "--help", "127.0.0.1:8000?x=1", "http://u:p@127.0.0.1:8000"} {
+		if out, errs, code := runLocal("engine", "url", "add", bad); code != 2 || !strings.Contains(errs, "isn't an address like") {
+			t.Errorf("%s: %d %s%s", bad, code, out, errs)
+		}
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "No engine of your own") {
+		t.Errorf("a refused address was kept: %s", out)
+	}
+	if _, errs, code := runLocal("engine", "url", "add", "http://localhost:8081"); code != 0 {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	if out, _, code := runLocal("engine", "url", "add", "http://127.0.0.1:8081/"); code != 0 || !strings.Contains(out, "http://localhost:8081 is listed already") {
+		t.Errorf("the same server again: %d %s", code, out)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 0 || !strings.Contains(out, "no longer looks at http://localhost:8081") {
+		t.Errorf("rm by its other name: %d %s%s", code, out, errs)
+	}
+	// An address with a path, written into the config by hand, can
+	// still be taken out.
+	cfg := config.PathsFor(home, os.Getenv).Config
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[local]\nurls = [\"http://127.0.0.1:8000/v1\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8000/v1"); code != 0 || !strings.Contains(out, "no longer looks at http://127.0.0.1:8000/v1") {
+		t.Errorf("rm of an address with a path: %d %s%s", code, out, errs)
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "No engine of your own") {
+		t.Errorf("still listed: %s", out)
+	}
+}
+
+// A program someone else put where Strata's link was isn't AFK's.
+func TestLocalEngineStaleLinkRecord(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links")
+	}
+	f := setupEngines(t)
+	old := filepath.Join(f.e.Home, ".local", "share", "strata", "versions", "1", "strata")
+	link := filepath.Join(f.e.Home, ".local", "bin", "strata")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEngineRecord(f.e, "strata", &engineRecord{Method: "script", Path: old, Launch: link, InstalledAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	in := localengine.Info{Name: "strata", Display: "Strata", Installed: true, Bin: "strata", Method: "unknown", MethodText: "unknown"}
+	// A plain file at the link's place.
+	if err := os.WriteFile(link, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in.Path, in.Launch = link, link
+	if got := applyRecords(f.e, []localengine.Info{in})[0]; got.ByAFK {
+		t.Errorf("a file at the link's place read as AFK's: %+v", got)
+	}
+	// A link to a program somewhere else.
+	other := filepath.Join(f.e.Home, "src", "strata")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	in.Path = other
+	if got := applyRecords(f.e, []localengine.Info{in})[0]; got.ByAFK {
+		t.Errorf("a link to another program read as AFK's: %+v", got)
+	}
+}
+
+// An engine AFK only finds is never swapped for another one.
+func TestModelCommandsRefuseOtherEngines(t *testing.T) {
+	for _, eng := range []string{"koboldcpp", "strata", "lemonade", "mlx"} {
+		if _, err := resolvePullTarget("qwen3:0.6b", eng, nil); err == nil || !strings.Contains(err.Error(), "doesn't pull, load or time models in") {
+			t.Errorf("%s: %v", eng, err)
+		}
+	}
+	if tg, err := resolvePullTarget("qwen3:0.6b", "ollama", nil); err != nil || tg.Engine != "ollama" {
+		t.Errorf("ollama: %+v %v", tg, err)
+	}
+	// What the web UI reads to label an engine that isn't installed.
+	if d := describeEngineOn(missing("lemonade"), "linux"); runtime.GOOS == "linux" && d.Add != "shows" {
+		t.Errorf("lemonade add kind %q (%s)", d.Add, d.Next)
+	}
+	if d := describeEngineOn(missing("ollama"), "linux"); runtime.GOOS == "linux" && d.Add != "installs" {
+		t.Errorf("ollama add kind %q (%s)", d.Add, d.Next)
+	}
+}
+
+// An engine that answers lists its models even when AFK can't find its
+// program (a service's own, off PATH).
+func TestPulledEnginesRunningNotInstalled(t *testing.T) {
+	f := setupEngines(t)
+	got := pulledEngines(context.Background(), f.e, []localengine.Info{
+		{Name: "lemonade", Display: "Lemonade", Running: true, URL: "http://127.0.0.1:13305", Models: []string{"Qwen3-0.6B-GGUF"}},
+		{Name: "mlx", Display: "MLX"},
+	}, nil)
+	if len(got) != 2 || got[0].Note != "" || len(got[0].Models) != 1 || got[0].Models[0].Name != "Qwen3-0.6B-GGUF" {
+		t.Errorf("a running engine without its program: %+v", got)
+	}
+	if got[1].Note != "not installed" {
+		t.Errorf("a missing engine: %+v", got[1])
 	}
 }

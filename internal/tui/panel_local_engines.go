@@ -2,6 +2,7 @@ package tui
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"strings"
 )
 
 // The Local tab's Engines view: Ollama, llama.cpp and LM Studio on this machine,
@@ -48,6 +49,21 @@ type LocalEngineRow struct {
 
 func (p *Panel) enginesKey(k string) tea.Cmd {
 	rows := p.data.engines
+	// Adding an address needs no row: it works on a container's row and
+	// with nothing listed too.
+	if k == "a" {
+		// An engine AFK doesn't know by name: where its server listens.
+		p.ask = &panelAsk{tab: TabLocal, label: "Add an engine of your own", verb: "add",
+			hint: "The address its server listens on, on this machine, such as http://127.0.0.1:8081. AFK looks there for models from then on.",
+			done: func(text string) tea.Cmd {
+				if f := strings.Fields(text); len(f) == 1 {
+					return p.run("local", "engine", "url", "add", f[0])
+				}
+				p.notice = "Give one address, such as http://127.0.0.1:8081"
+				return nil
+			}}
+		return nil
+	}
 	if len(rows) == 0 {
 		return nil
 	}
@@ -132,7 +148,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 	t := p.theme
 	out := []line{t.subtabs(localViews, localEnginesView), nil}
 	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "i"), sg(t.Dim, " install  "), sg(t.Key, "u"), sg(t.Dim, " update  "),
-		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "S"), sg(t.Dim, " user service  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "x"), sg(t.Dim, " remove  ")}
+		sg(t.Key, "s"), sg(t.Dim, " start/stop  "), sg(t.Key, "a"), sg(t.Dim, " add address  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "x"), sg(t.Dim, " remove  "), sg(t.Key, "S"), sg(t.Dim, " service  ")}
 	rows := p.data.engines
 	if rows == nil {
 		return append(out, line{sg(t.Dim, " loading…")}), keys
@@ -175,7 +191,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Recipes AFK started (afk local run <recipe>, in a container or natively) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. a adds an engine of your own by its address. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Recipes AFK started (afk local run <recipe>, in a container or natively) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys

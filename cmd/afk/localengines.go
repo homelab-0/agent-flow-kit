@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,12 +30,14 @@ import (
 const localEnginesUsage = `afk local engines: the inference engines local models run on
 
   afk local engines [--json]
-                            Ollama, llama.cpp and LM Studio here: installed
+                            the engines AFK knows, here: installed
                             or not, version and how it was installed, the
                             build for this GPU, running or not, its address,
                             whether it has the Messages API, its models
-  afk local engine add <engine> [--method script|brew|winget] [-y] [--dry-run] [--json]
-                            install it the way its vendor says to
+  afk local engine add <engine> [--method script|brew|winget|uv|download|manual] [-y] [--dry-run] [--json]
+                            install it the way its vendor says to; where
+                            that is a system package or an installer to
+                            click through, AFK shows the steps and runs none
   afk local engine update <engine> [-y] [--dry-run] [--json]
                             update it the way it was installed
   afk local engine remove <engine> [-y] [--dry-run] [--json]
@@ -43,11 +47,16 @@ const localEnginesUsage = `afk local engines: the inference engines local models
                             (127.0.0.1) and keep it running in the background
   afk local engine stop <engine> [--json]
                             stop a server AFK started
+  afk local engine url [add|rm <address>]
+                            an engine of your own, one AFK doesn't know:
+                            the address its server listens on, on this
+                            machine (http://127.0.0.1:PORT). AFK looks
+                            there for models from then on
   afk local engine service <engine> on|off [-y] [--dry-run] [--json]
                             run it as your own user service (systemd --user
                             or launchd), so it starts when you log in
 
-<engine> is ollama or llama.cpp. add, update, remove and service show
+<engine> is ollama, llama.cpp, lmstudio, strata, koboldcpp, lemonade or mlx. add, update, remove and service show
 what they will run and ask once; -y skips the question. A vendor's
 install script is downloaded and kept for you to read first, and -y runs
 one only with --method script. A step that needs root (Ollama's Linux
@@ -82,10 +91,11 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 		if !ok || !out[i].Installed {
 			continue
 		}
-		if man, _ := localengine.Lookup(out[i].Name); man.SelfUpdates {
+		man, _ := localengine.Lookup(out[i].Name)
+		if man.SelfUpdates {
 			// Its program rewrites itself, so only where AFK put it says
 			// it's still AFK's install.
-			if r.Path == "" || r.Path != out[i].Path {
+			if !(r.Path != "" && r.Path == out[i].Path) && !r.sameLink(e, out[i]) {
 				continue
 			}
 		} else if !r.sameProgram(out[i].Path) {
@@ -94,13 +104,13 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 		switch {
 		case r.Method == out[i].Method:
 			out[i].ByAFK = true
-		case r.Path != "" && r.Path == out[i].Path:
+		case r.Path != "" && r.Path == out[i].Path, man.SelfUpdates && r.sameLink(e, out[i]):
 			// The program AFK installed, where it put it: an installer
 			// whose files read as another way (winget's Ollama lands in
 			// Ollama's own folder) is still the way AFK used.
 			out[i].ByAFK = true
 			out[i].Method = r.Method
-			out[i].MethodText = r.Method + " (installed by AFK)"
+			out[i].MethodText = r.Method
 		}
 	}
 	return out
@@ -222,14 +232,48 @@ func printEngines(out io.Writer, e localengine.Env, infos []localengine.Info) er
 	return w.err
 }
 
+// engineAddHint says what afk local engine add does for an engine on
+// this system: installs it, only shows the vendor's steps, or nothing.
+func engineAddHint(name, goos, goarch string) string {
+	man, ok := localengine.Lookup(name)
+	if !ok {
+		return ""
+	}
+	runs, shows := false, false
+	for _, w := range man.Install {
+		if !w.On(goos) || slices.Contains(w.NotOn, goos+"/"+goarch) {
+			continue
+		}
+		if w.Method == "manual" {
+			shows = true
+		} else {
+			runs = true
+		}
+	}
+	switch {
+	case runs:
+		return "afk local engine add " + man.Name + " installs it"
+	case shows:
+		return "afk local engine add " + man.Name + " shows how its vendor installs it"
+	}
+	return man.Display + " isn't made for this system (" + man.Docs + ")"
+}
+
 // engineNext is the next useful command for an engine.
 func engineNext(in localengine.Info) string {
 	switch {
 	case !in.Installed:
-		return "afk local engine add " + in.Name + " installs it"
+		return engineAddHint(in.Name, runtime.GOOS, runtime.GOARCH)
 	case !in.Running && in.Service != nil && in.Service.Scope == "system":
 		return "start it with: sudo systemctl start " + in.Service.Unit
 	case !in.Running:
+		if man, ok := localengine.Lookup(in.Name); ok {
+			for _, b := range man.Bins {
+				if b.Name == in.Bin && len(b.Serve) == 0 && b.StartHint != "" {
+					return "start it with: " + b.StartHint
+				}
+			}
+		}
 		return "afk local engine start " + in.Name + " starts it"
 	}
 	return ""
@@ -246,10 +290,14 @@ func firstN(ss []string, n int) []string {
 // state folder (not afk.lock, which older AFK builds would refuse with a
 // kind they don't know).
 type engineRecord struct {
-	Method      string    `json:"method"`
-	Source      string    `json:"source,omitempty"`
-	Integrity   string    `json:"integrity,omitempty"`
-	Path        string    `json:"path,omitempty"`
+	Method    string `json:"method"`
+	Source    string `json:"source,omitempty"`
+	Integrity string `json:"integrity,omitempty"`
+	Path      string `json:"path,omitempty"`
+	// Launch is the program as it is found on PATH when that is a link
+	// to Path (Strata's ~/.local/bin/strata): what stays put when the
+	// engine updates itself.
+	Launch      string    `json:"launch,omitempty"`
 	InstalledAt time.Time `json:"installed_at"`
 	// Size and Mod are the program's as AFK left it: one put there by
 	// something else since (a reinstall by hand) isn't AFK's any more.
@@ -264,6 +312,29 @@ func (r engineRecord) sameProgram(path string) bool {
 	}
 	st, err := os.Stat(path)
 	return err == nil && st.Size() == r.Size && st.ModTime().Equal(r.Mod)
+}
+
+// sameLink reports whether the program found is the link r recorded,
+// still pointing into the folder the install put its program in: what
+// an engine that updates itself leaves the same. Another program put at
+// the link's place (a file, or a link elsewhere) isn't AFK's install.
+func (r engineRecord) sameLink(e localengine.Env, in localengine.Info) bool {
+	if r.Launch == "" || r.Launch != in.Launch || r.Path == "" {
+		return false
+	}
+	if fi, err := os.Lstat(in.Launch); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	// The folder both programs are under, which has to be the engine's
+	// own: at least two folders inside the home folder
+	// (~/.local/share/strata, ~/.lmstudio/bin).
+	a, b := strings.Split(filepath.ToSlash(r.Path), "/"), strings.Split(filepath.ToSlash(in.Path), "/")
+	n := 0
+	for n < len(a)-1 && n < len(b)-1 && a[n] == b[n] {
+		n++
+	}
+	rel, err := filepath.Rel(e.Home, filepath.FromSlash(strings.Join(a[:n], "/")))
+	return err == nil && !strings.HasPrefix(rel, "..") && len(strings.Split(filepath.ToSlash(rel), "/")) >= 3
 }
 
 func engineRecordsFile(e localengine.Env) string { return filepath.Join(e.State, "installed.json") }
@@ -307,7 +378,10 @@ type enginePlan struct {
 	Root   bool     `json:"needs_root,omitempty"`
 	Others []string `json:"other_methods,omitempty"`
 	// Delete are files and folders AFK deletes itself.
-	Delete  []string                 `json:"delete,omitempty"`
+	Delete []string `json:"delete,omitempty"`
+	// Install is a file the command downloads, which AFK then puts in
+	// place and makes runnable.
+	Install *installFile             `json:"install,omitempty"`
 	Service *localengine.ServicePlan `json:"service,omitempty"`
 	Notes   []string                 `json:"notes,omitempty"`
 	// Nothing says there is nothing AFK will run: Notes say what to do.
@@ -317,6 +391,12 @@ type enginePlan struct {
 	drop    bool
 	stop    bool
 	restart bool
+}
+
+// installFile is a downloaded program and where it goes.
+type installFile struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type eflags struct {
@@ -360,6 +440,9 @@ func localEngineCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	verb := argv[0]
+	if verb == "url" {
+		return localEngineURLCmd(argv[1:], stdout, stderr)
+	}
 	if !slices.Contains([]string{"add", "install", "update", "remove", "rm", "start", "stop", "service"}, verb) {
 		fmt.Fprintf(stderr, "afk local engine: unknown command %q\n\n", verb)
 		fmt.Fprint(stderr, localEnginesUsage)
@@ -513,6 +596,12 @@ func engineWayText(w localengine.Install) string {
 		return "brew install " + w.Package
 	case "winget":
 		return "winget install --id " + w.Package
+	case "uv":
+		return "uv tool install " + w.Package
+	case "download":
+		return "the vendor's program (" + w.URL + ")"
+	case "manual":
+		return "by hand: " + strings.Join(w.Steps, "; ")
 	}
 	return w.Method
 }
@@ -521,12 +610,23 @@ func chooseEngineWay(o hops, man localengine.Manifest, method string) (localengi
 	var pick localengine.Install
 	found := false
 	var others, why []string
+	var manual *localengine.Install
 	listed := map[string]bool{}
 	for _, w := range man.Install {
 		if !w.On(o.env.OS) || slices.Contains(w.NotOn, o.env.OS+"/"+runtime.GOARCH) {
 			continue
 		}
 		listed[w.Method] = true
+		if w.Method == "manual" {
+			// Shown, never run: it is picked only when asked for, or
+			// when the vendor gives no other way here.
+			if method == "manual" && !found {
+				pick, found = w, true
+			} else if manual == nil {
+				manual = &w
+			}
+			continue
+		}
 		_, lerr := o.look(w.Tool())
 		usable := lerr == nil
 		if method != "" && w.Method != method {
@@ -548,6 +648,8 @@ func chooseEngineWay(o hops, man localengine.Manifest, method string) (localengi
 	switch {
 	case found:
 		return pick, others, nil
+	case manual != nil && method == "":
+		return *manual, others, nil
 	case method != "" && !listed[method]:
 		return pick, nil, usageError{fmt.Errorf("%s isn't a way %s's vendor gives to install it on this system", method, man.Display)}
 	case len(why) == 0:
@@ -573,7 +675,7 @@ func planEngineAdd(ctx context.Context, o hops, e localengine.Env, man localengi
 	if w.Method == "script" && f.yes && !f.dryRun && f.method != "script" {
 		return nil, usageError{fmt.Errorf("%s's vendor installs it with a script (%s), and -y doesn't run a downloaded script unless you name it: add --method script", man.Display, w.URL)}
 	}
-	p, err := engineWayPlan(ctx, o, man, in, w, "add")
+	p, err := engineWayPlan(ctx, o, e, man, in, w, "add")
 	if err != nil {
 		return nil, err
 	}
@@ -586,7 +688,7 @@ func planEngineAdd(ctx context.Context, o hops, e localengine.Env, man localengi
 
 // engineWayPlan plans running one install way (an add, or an update
 // through the way it was installed).
-func engineWayPlan(ctx context.Context, o hops, man localengine.Manifest, in localengine.Info, w localengine.Install, verb string) (*enginePlan, error) {
+func engineWayPlan(ctx context.Context, o hops, e localengine.Env, man localengine.Manifest, in localengine.Info, w localengine.Install, verb string) (*enginePlan, error) {
 	p := &enginePlan{Verb: verb, Engine: man.Name, Method: w.Method, Root: w.Root}
 	switch w.Method {
 	case "script":
@@ -613,7 +715,12 @@ func engineWayPlan(ctx context.Context, o hops, man localengine.Manifest, in loc
 		}
 		from := w.URL
 		if si.Final != "" {
-			from += ", which redirects to " + si.Final
+			// Without its query: a release link's is a long signature.
+			final := si.Final
+			if i := strings.IndexByte(final, '?'); i >= 0 {
+				final = final[:i]
+			}
+			from += ", which redirects to " + final
 		}
 		p.Notes = append(p.Notes,
 			fmt.Sprintf("this is %s's own install script, downloaded from %s (%d bytes, sha256 %s)", man.Display, from, si.Bytes, si.SHA256),
@@ -633,6 +740,33 @@ func engineWayPlan(ctx context.Context, o hops, man localengine.Manifest, in loc
 			p.Command = []string{"winget", "upgrade", "--id", w.Package, "--exact"}
 		}
 		p.record = &engineRecord{Method: "winget", Source: "winget:" + w.Package}
+	case "uv":
+		p.Command = []string{"uv", "tool", "install", w.Package}
+		if verb == "update" {
+			p.Command = []string{"uv", "tool", "upgrade", w.Package}
+		}
+		p.Notes = append(p.Notes, "uv installs it for you alone, in its own Python environment, and puts its programs in uv's tool folder (uv tool dir --bin)")
+		p.record = &engineRecord{Method: "uv", Source: "uv:" + w.Package}
+	case "download":
+		dest := filepath.Join(e.Home, ".local", "bin", w.File)
+		// --proto and --proto-redir keep every hop on https; the program
+		// lands under another name and takes its place only when whole.
+		// -q: no ~/.curlrc, so nothing there changes where it goes.
+		// The pid keeps two downloads at once out of each other's file.
+		part := fmt.Sprintf("%s.%d.part", dest, os.Getpid())
+		p.Command = []string{"curl", "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--output", part, w.URL}
+		p.Install = &installFile{From: part, To: dest}
+		p.Notes = append(p.Notes,
+			"this is "+man.Display+"'s own program, saved as "+dest+" and made runnable",
+			"its vendor publishes no checksum for it, so AFK can't check it beyond the https download; it is whatever the vendor serves when this runs")
+		p.record = &engineRecord{Method: "download", Source: "download:" + w.URL}
+	case "manual":
+		p.Nothing = true
+		p.Notes = append(p.Notes, "AFK doesn't install "+man.Display+" itself here. Its vendor's way on this system:")
+		for _, s := range w.Steps {
+			p.Notes = append(p.Notes, "  "+s)
+		}
+		p.Notes = append(p.Notes, "afterwards AFK finds it by itself (afk local engines)")
 	}
 	if w.Root {
 		p.Notes = append(p.Notes, "it needs root: it runs in this terminal, and sudo asks for your password itself (AFK never sees it)")
@@ -703,7 +837,7 @@ func planEngineUpdate(ctx context.Context, o hops, e localengine.Env, man locale
 		if _, err := o.look(w.Tool()); err != nil {
 			return nil, fmt.Errorf("%s was installed with %s, which isn't on this machine now", man.Display, w.Tool())
 		}
-		p, err := engineWayPlan(ctx, o, man, in, w, "update")
+		p, err := engineWayPlan(ctx, o, e, man, in, w, "update")
 		if err != nil {
 			return nil, err
 		}
@@ -756,6 +890,10 @@ func engineUpdateLeftToYou(man localengine.Manifest, in localengine.Info, goos s
 			cmd = "brew upgrade " + w.Package
 		case "winget":
 			cmd = "winget upgrade --id " + w.Package + " --exact"
+		case "uv":
+			cmd = "uv tool upgrade " + w.Package
+		case "download":
+			cmd = "download it again from " + w.URL
 		case "script":
 			cmd = "run " + man.Display + "'s install script again: " + w.URL
 			if w.Root {
@@ -798,7 +936,7 @@ func engineRemoveLeftToYou(man localengine.Manifest, in localengine.Info) string
 	}
 	if in.ByAFK {
 		switch {
-		case in.Method == "script" && man.Name == "llama.cpp", in.Method == "brew", in.Method == "winget":
+		case in.Method == "script" && (man.Name == "llama.cpp" || man.Name == "strata"), in.Method == "brew", in.Method == "winget", in.Method == "uv", in.Method == "download":
 			return ""
 		case in.Method == "script":
 			return fmt.Sprintf("%s's install script made a system install; remove it the way its vendor describes: %s", man.Display, man.Docs)
@@ -857,11 +995,26 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 	}
 	switch in.Method {
 	case "script":
-		if man.Name != "llama.cpp" {
+		switch man.Name {
+		case "llama.cpp":
+			p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
+			p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
+		case "strata":
+			// Strata has no uninstall of its own. Its folders hold the
+			// engine and the models it downloaded, so they are yours to
+			// delete.
+			// The command is a link into Strata's folder: the link goes,
+			// what it points to stays.
+			// Only a link is ever deleted: never the program it leads to.
+			fi, err := os.Lstat(in.Launch)
+			if in.Launch == "" || err != nil || fi.Mode()&os.ModeSymlink == 0 {
+				return nil, fmt.Errorf("AFK removes only the strata link its installer made, and %s isn't one; Strata has no uninstall, so delete it and its folders (~/.local/share/strata, ~/.local/state/strata) yourself", cmp.Or(in.Launch, in.Path))
+			}
+			p.Delete = []string{in.Launch}
+			p.Notes = append(p.Notes, "only the strata command is removed: the program, its engine and the models it downloaded stay under ~/.local/share/strata and ~/.local/state/strata (or where STRATA_DATA_DIR points); delete those folders to remove everything")
+		default:
 			return nil, fmt.Errorf("AFK can't remove a script install of %s; see %s", man.Display, man.Docs)
 		}
-		p.Delete = []string{in.Path, filepath.Join(e.Home, ".llama-app")}
-		p.Notes = append(p.Notes, "models it downloaded stay where they are, and so do its log ("+localengine.LogFile(e, man)+") and AFK's copy of the install script")
 	case "brew":
 		p.Command = []string{"brew", "uninstall", filepath.Base(in.Path)}
 		for _, w := range man.Install {
@@ -875,6 +1028,16 @@ func planEngineRemove(e localengine.Env, man localengine.Manifest, in localengin
 				p.Command = []string{"winget", "uninstall", "--id", w.Package, "--exact"}
 			}
 		}
+	case "uv":
+		for _, w := range man.Install {
+			if w.Method == "uv" {
+				p.Command = []string{"uv", "tool", "uninstall", w.Package}
+			}
+		}
+		p.Notes = append(p.Notes, "models it downloaded stay in the Hugging Face cache")
+	case "download":
+		p.Delete = []string{in.Path}
+		p.Notes = append(p.Notes, "your models stay where they are")
 	default:
 		return nil, fmt.Errorf("AFK can't remove a %s install of %s; see %s", in.Method, man.Display, man.Docs)
 	}
@@ -909,6 +1072,9 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			if p.Service.Remove {
 				fmt.Fprintf(w, "  remove %s\n", p.Service.File)
 			}
+		}
+		if p.Install != nil {
+			fmt.Fprintf(w, "  then put it at %s and make it runnable\n", p.Install.To)
 		}
 		for _, d := range p.Delete {
 			fmt.Fprintf(w, "  delete %s\n", d)
@@ -946,7 +1112,12 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	if !f.yes {
 		if !o.isTTY {
 			hint := "-y"
-			if p.Method == "script" {
+			switch {
+			case p.Method == "script" && p.Verb == "update":
+				// An update never runs a script unread (-y is refused).
+				fmt.Fprintln(stderr, "afk local engine: nobody to ask here, and an update runs the install script again, which AFK does only once you have seen it: run it in a terminal")
+				return 2
+			case p.Method == "script":
 				hint = "-y --method script"
 			}
 			fmt.Fprintln(stderr, "afk local engine: nobody to ask here; run it again with "+hint+" to go ahead")
@@ -1014,17 +1185,52 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			}
 		}()
 	}
+	if p.Install != nil {
+		if err := os.MkdirAll(filepath.Dir(p.Install.From), 0o755); err != nil {
+			return fail(err)
+		}
+	}
 	if len(p.Command) > 0 {
+		if p.Install != nil {
+			// A download that stops leaves no half of a program behind.
+			part := p.Install.From
+			defer os.Remove(part)
+			// Halves left by a download that was killed: none is still
+			// being written after the two hours a download may take.
+			if old, _ := filepath.Glob(p.Install.To + ".*.part"); len(old) > 0 {
+				for _, f := range old {
+					if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > 3*time.Hour {
+						_ = os.Remove(f)
+					}
+				}
+			}
+		}
 		if o.isTTY && !f.json {
 			code, err := o.tty(p.Command)
 			if err != nil || code != 0 {
 				return fail(fmt.Errorf("%s failed (exit %d)", strings.Join(p.Command, " "), code))
 			}
 		} else {
-			out, code, err := o.run(ctx, p.Command)
+			rctx := ctx
+			if p.Install != nil {
+				// Hundreds of MB on a slow line take longer than a
+				// command's usual ten minutes.
+				var cancel context.CancelFunc
+				rctx, cancel = context.WithTimeout(ctx, 2*time.Hour)
+				defer cancel()
+			}
+			out, code, err := o.run(rctx, p.Command)
 			if err != nil || code != 0 {
 				return fail(fmt.Errorf("%s failed (exit %d): %s", strings.Join(p.Command, " "), code, strings.TrimSpace(firstLines(out, 6))))
 			}
+		}
+	}
+	if p.Install != nil {
+		if err := os.Chmod(p.Install.From, 0o755); err != nil {
+			return fail(err)
+		}
+		if err := os.Rename(p.Install.From, p.Install.To); err != nil {
+			return fail(err)
 		}
 	}
 	for _, d := range p.Delete {
@@ -1042,6 +1248,9 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 	case p.record != nil && after.Installed:
 		r := *p.record
 		r.Path, r.InstalledAt = after.Path, time.Now().UTC()
+		if after.Launch != "" && after.Launch != after.Path {
+			r.Launch = after.Launch
+		}
 		if st, err := os.Stat(after.Path); err == nil && !man.SelfUpdates {
 			r.Size, r.Mod = st.Size(), st.ModTime()
 		}
@@ -1073,7 +1282,10 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		fmt.Fprintf(stdout, "The install finished, but AFK doesn't see %s yet. An installer often adds a folder to PATH: open a new terminal and run afk local engines.\n", man.Display)
 	case p.Verb == "add" || p.Verb == "update":
 		fmt.Fprintf(stdout, "Done: %s %s at %s.", man.Display, orVersion(after.Version), after.Path)
-		if !after.Running {
+		if next := engineNext(after); !after.Running && strings.HasPrefix(next, "start it with: ") {
+			// One whose start asks which model to run, or a system service.
+			fmt.Fprintf(stdout, " S%s", strings.TrimPrefix(next, "s"))
+		} else if !after.Running {
 			fmt.Fprintf(stdout, " Start it with: afk local engine start %s", man.Name)
 		}
 		fmt.Fprintln(stdout)
@@ -1092,23 +1304,30 @@ func orVersion(s string) string {
 
 // engineText is one engine in words, for the TUI and the web UI.
 type engineText struct {
-	Name          string   `json:"name"`
-	Display       string   `json:"display"`
-	Installed     bool     `json:"installed"`
-	Running       bool     `json:"running"`
-	InstalledText string   `json:"installed_text"`
-	Program       string   `json:"program,omitempty"`
-	Build         string   `json:"build,omitempty"`
-	Service       string   `json:"service,omitempty"`
-	Server        string   `json:"server"`
-	API           string   `json:"api,omitempty"`
-	Models        string   `json:"models,omitempty"`
-	Embedding     string   `json:"embedding,omitempty"`
-	Store         string   `json:"store,omitempty"`
-	Next          string   `json:"next,omitempty"`
-	UpdateHint    string   `json:"update_hint,omitempty"`
-	RemoveHint    string   `json:"remove_hint,omitempty"`
-	Notes         []string `json:"notes,omitempty"`
+	Name          string `json:"name"`
+	Display       string `json:"display"`
+	Installed     bool   `json:"installed"`
+	Running       bool   `json:"running"`
+	InstalledText string `json:"installed_text"`
+	Program       string `json:"program,omitempty"`
+	Build         string `json:"build,omitempty"`
+	Service       string `json:"service,omitempty"`
+	Server        string `json:"server"`
+	API           string `json:"api,omitempty"`
+	Models        string `json:"models,omitempty"`
+	Embedding     string `json:"embedding,omitempty"`
+	Store         string `json:"store,omitempty"`
+	Next          string `json:"next,omitempty"`
+	// Add says what afk local engine add does here for an engine that
+	// isn't installed: "installs", "shows" (the vendor's steps only) or
+	// "" (not made for this system).
+	Add string `json:"add,omitempty"`
+	// StartHint is the engine's own start command, for one AFK doesn't
+	// start itself.
+	StartHint  string   `json:"start_hint,omitempty"`
+	UpdateHint string   `json:"update_hint,omitempty"`
+	RemoveHint string   `json:"remove_hint,omitempty"`
+	Notes      []string `json:"notes,omitempty"`
 	// Checks are the loads AFK made of this engine's models (afk local
 	// load), measured on this PC.
 	Checks []string `json:"checks,omitempty"`
@@ -1181,6 +1400,20 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 		t.Store = in.Store + " (" + in.StoreFrom + ")"
 	}
 	t.Next = engineNext(in)
+	switch {
+	case in.Installed:
+	case strings.HasSuffix(t.Next, " shows how its vendor installs it"):
+		t.Add = "shows"
+	case strings.HasPrefix(t.Next, "afk local engine add "):
+		t.Add = "installs"
+	}
+	if in.Installed && !in.Running {
+		for _, b := range man.Bins {
+			if b.Name == in.Bin && len(b.Serve) == 0 {
+				t.StartHint = b.StartHint
+			}
+		}
+	}
 	return t
 }
 
@@ -1233,4 +1466,75 @@ func engineRows(e localengine.Env, infos []localengine.Info) []tui.LocalEngineRo
 			SystemService: d.SystemService, UserService: d.UserService, UserServiceOn: d.UserServiceOn, Checks: d.Checks, Speeds: d.Speeds})
 	}
 	return out
+}
+
+// localEngineURLCmd lists, adds or removes the addresses of engines of
+// your own ([local] urls): servers AFK doesn't know by name, which it
+// looks at for models beside the usual ports.
+func localEngineURLCmd(argv []string, stdout, stderr io.Writer) int {
+	home, _ := os.UserHomeDir()
+	paths := config.PathsFor(home, os.Getenv)
+	var have []string
+	if f, err := config.Load(paths.Config); err == nil && f != nil {
+		have = f.Local.URLs
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "afk local engine url: AFK's config can't be read; fix it first (afk config edit): %v\n", err)
+		return 1
+	}
+	switch {
+	case len(argv) == 0:
+		if len(have) == 0 {
+			fmt.Fprintln(stdout, "No engine of your own is listed. afk local engine url add http://127.0.0.1:PORT adds one.")
+			return 0
+		}
+		for _, u := range have {
+			fmt.Fprintln(stdout, u)
+		}
+		fmt.Fprintln(stdout, "AFK looks at these beside the usual ports; the Usage tab's Gateways & local models view shows what answers.")
+		return 0
+	case len(argv) == 2 && (argv[0] == "add" || argv[0] == "rm" || argv[0] == "remove"):
+	default:
+		fmt.Fprintln(stderr, "usage: afk local engine url [add|rm <address>]")
+		return 2
+	}
+	addr := strings.TrimRight(strings.TrimSpace(argv[1]), "/")
+	// One address: a scheme, a host and a port, and nothing after them
+	// (AFK adds /v1/... itself).
+	// Removing takes whatever is listed, also an address with a path
+	// that was put in the config by hand.
+	if u, err := url.Parse(addr); argv[0] == "add" && (err != nil || strings.HasPrefix(addr, "-") || strings.ContainsAny(addr, ", \t") || u.Host == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil) {
+		fmt.Fprintf(stderr, "afk local engine url: %q isn't an address like http://127.0.0.1:8081 (no path after the port: AFK adds /v1 itself)\n", argv[1])
+		return 2
+	}
+	next := slices.Clone(have)
+	said := ""
+	// localhost and 127.0.0.1 are one server, and a / at the end
+	// changes nothing.
+	same := func(u string) string {
+		return strings.Replace(strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/")), "//localhost", "//127.0.0.1", 1)
+	}
+	at := slices.IndexFunc(have, func(u string) bool { return same(u) == same(addr) })
+	if argv[0] == "add" {
+		if at >= 0 {
+			fmt.Fprintf(stdout, "%s is listed already.\n", have[at])
+			return 0
+		}
+		next = append(next, addr)
+		said = "AFK looks for an engine at " + addr + " from now on. Its models are routed to when it has the Messages API; the Usage tab's Gateways & local models view shows what answers."
+	} else {
+		if at < 0 {
+			fmt.Fprintf(stderr, "afk local engine url: %s isn't listed\n", addr)
+			return 1
+		}
+		next = slices.Delete(next, at, at+1)
+		said = "AFK no longer looks at " + have[at] + "."
+	}
+	// config.toml refuses an address that isn't on this machine.
+	if _, err := config.SetKey(paths, "local.urls", strings.Join(next, ","), false); err != nil {
+		fmt.Fprintf(stderr, "afk local engine url: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, said)
+	return 0
 }
