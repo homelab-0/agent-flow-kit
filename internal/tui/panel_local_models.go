@@ -218,7 +218,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			}
 		}
 	}
-	keys = append(keys, sg(t.Key, "u"), sg(t.Dim, " read sources again  "))
+	keys = append(keys, sg(t.Key, "u"), sg(t.Dim, " reread sources  "))
 	if m != nil && m.View != nil && m.View.HuggingFace != nil {
 		keys = append(keys, sg(t.Key, "s"), sg(t.Dim, " search  "))
 	}

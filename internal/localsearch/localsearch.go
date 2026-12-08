@@ -5,6 +5,7 @@ package localsearch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -96,7 +97,7 @@ func Repo(ctx context.Context, c *http.Client, repo, rev, token string, m hw.Mac
 	r := &RepoReport{ID: repo, Revision: rev, Commit: commit, TargetCtx: target, ReadAt: now}
 	qs := localstore.Quants(files)
 	if len(qs) == 0 {
-		return Report{}, fmt.Errorf("%s has no GGUF model files; llama.cpp and Ollama run GGUF", repo)
+		return Report{}, fmt.Errorf("%s has no GGUF model files; llama.cpp and Ollama run GGUF%w", repo, errNoGGUF)
 	}
 	// Every quantization shares the model's shape: read the header of
 	// the smallest that names its quantization (the first part, for a
@@ -236,3 +237,14 @@ func nameStem(name, quant string) string {
 }
 
 var splitPartRE = regexp.MustCompile(`-\d{5}-of-\d{5}`)
+
+// ErrNoGGUF marks a repo that is there but holds nothing to check.
+var ErrNoGGUF = errors.New("no GGUF files")
+
+// errNoGGUF is ErrNoGGUF without its text, so the message reads as before.
+var errNoGGUF error = quiet{ErrNoGGUF}
+
+type quiet struct{ error }
+
+func (quiet) Error() string   { return "" }
+func (q quiet) Unwrap() error { return q.error }

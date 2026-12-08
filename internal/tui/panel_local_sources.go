@@ -139,7 +139,7 @@ func (p *Panel) sourcesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("The Hugging Face token is optional (gated repos, higher rate limits). t stores it in AFK's secret store, T forgets it; config.toml holds only where it is.", max(w-4, 20)) {
+	for _, l := range wrap("t stores an optional Hugging Face token in AFK's secret store, T forgets it.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys

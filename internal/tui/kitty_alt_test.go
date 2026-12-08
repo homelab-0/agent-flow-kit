@@ -49,3 +49,22 @@ func TestWithKittyLogos(t *testing.T) {
 		t.Errorf("logo sequence: %v", err)
 	}
 }
+
+// Inside tmux the resent images go through its passthrough: a bare
+// chunk became the pane's title.
+func TestKittyAltSeqInTmux(t *testing.T) {
+	old := inTmux
+	t.Cleanup(func() { inTmux = old })
+	inTmux = func() bool { return true }
+	seq, err := kittyLogoSeq()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest := strings.ReplaceAll(seq, "\x1bPtmux;\x1b\x1b_G", ""); strings.Contains(rest, "\x1b_G") || !strings.Contains(seq, "\x1bPtmux;") {
+		t.Error("a kitty chunk isn't wrapped for tmux")
+	}
+	inTmux = func() bool { return false }
+	if seq, _ = kittyLogoSeq(); strings.Contains(seq, "\x1bPtmux;") {
+		t.Error("wrapped outside tmux")
+	}
+}

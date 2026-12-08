@@ -355,7 +355,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 		if errors.Is(err, localstore.ErrRefused) {
 			return nil, host.Errorf(http.StatusForbidden, "%v", err)
 		}
-		if errors.Is(err, localstore.ErrNotFound) {
+		if errors.Is(err, localstore.ErrNotFound) || errors.Is(err, localsearch.ErrNoGGUF) {
 			return nil, host.Errorf(http.StatusNotFound, "%v", err)
 		}
 		if err != nil {

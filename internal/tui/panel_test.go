@@ -1795,7 +1795,7 @@ func TestPanelLocalModels(t *testing.T) {
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
 		"QW Qwen3.8-27B", "   Inkling-2-Mini", "QW unsloth/Qwen3.9-30B-GGUF", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
-		"u read sources again",
+		"u reread sources",
 		// Every source that is on, in one list: what the engines hold,
 		// with the selected model's last load and bench…
 		"On this machine", "qwen3:8b", "Ollama · loaded here 2026-12-08", "load      fits on the GPU at 64K context: 6.1 GiB", "speed     85 tok/s decode",
@@ -1896,7 +1896,7 @@ func TestPanelLocalModelsNoCatalog(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"No engine is installed yet", "Press u to read what is trending, or s to search", "sends nothing about the machine",
-		"Local AI registry", "Not downloaded yet. Press u to download it.", "u read sources again"} {
+		"Local AI registry", "Not downloaded yet. Press u to download it.", "u reread sources"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}

@@ -623,7 +623,12 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 				agents = "yes"
 			}
 			st := fitStatus(f)
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, f.BasisText)
+			basis := f.BasisText
+			if f.ShadowedBy != "" {
+				// The same key in an earlier catalog: that one runs.
+				basis += " · also in " + f.ShadowedBy + ", which runs"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, basis)
 		}
 		tw.Flush()
 		// Why each one that doesn't simply fit doesn't, by name.
