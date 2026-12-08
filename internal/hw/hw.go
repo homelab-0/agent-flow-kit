@@ -164,7 +164,11 @@ type Env struct {
 	// Adapters lists the display adapters Windows has present, with the
 	// memory each driver reports; nil elsewhere.
 	Adapters func() []Adapter
-	Now      func() time.Time
+	// AMDFusion asks the amdgpu driver whether a card (its render node
+	// under /dev/dri) is built into the CPU; ok is false when the driver
+	// couldn't be asked. nil where there is no such driver.
+	AMDFusion func(node string) (fusion, ok bool)
+	Now       func() time.Time
 }
 
 // DefaultEnv reads the real machine.
@@ -172,13 +176,14 @@ func DefaultEnv() Env {
 	home, _ := os.UserHomeDir()
 	return Env{
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Home: home,
-		Run:      run,
-		LookPath: exec.LookPath,
-		Getenv:   os.Getenv,
-		Statfs:   statfs,
-		SysMem:   sysMem,
-		Adapters: adapters,
-		Now:      time.Now,
+		Run:       run,
+		LookPath:  exec.LookPath,
+		Getenv:    os.Getenv,
+		Statfs:    statfs,
+		SysMem:    sysMem,
+		Adapters:  adapters,
+		AMDFusion: amdFusion,
+		Now:       time.Now,
 	}
 }
 
@@ -292,10 +297,10 @@ func judge(g *GPU) {
 }
 
 // integratedWhy is why an integrated GPU beside a real card isn't used.
-const integratedWhy = "an integrated GPU that borrows system memory; not used beside a GPU with memory of its own"
+const integratedWhy = "an integrated GPU that borrows system memory; AFK doesn't count it beside a GPU with memory of its own"
 
 // judgeIntegrated leaves integrated GPUs out when a GPU with memory of
-// its own counts: engines put the model on that one.
+// its own counts: that one is what a model is sized for.
 func judgeIntegrated(gpus []GPU) {
 	own := false
 	for _, g := range gpus {

@@ -58,7 +58,7 @@ func ChooseBuild(m hw.Machine, goos string) Build {
 	for i := range m.GPUs {
 		g := &m.GPUs[i]
 		has[g.Vendor] = true
-		if g.VRAMKnown && !g.Counts && !g.Unified {
+		if !g.Counts && (g.Integrated || g.VRAMKnown && !g.Unified) {
 			continue
 		}
 		switch g.Vendor {
@@ -97,6 +97,8 @@ func ChooseBuild(m hw.Machine, goos string) Build {
 			why += " (" + strings.Join(parts, "; ") + ")"
 		}
 		return Build{Backend: "cuda", Why: why, Skip: skip}
+	case amd != nil && amd.Integrated:
+		return Build{Backend: "vulkan", Why: "the " + hw.ShortName(amd.Name) + " is built into the CPU and runs llama.cpp through Vulkan; the installer tries ROCm first and falls back to it", Skip: skip}
 	case amd != nil:
 		return Build{Backend: "rocm", Why: "the " + hw.ShortName(amd.Name) + " is an AMD GPU; the installer falls back to Vulkan when ROCm doesn't run", Skip: skip}
 	case other != nil:

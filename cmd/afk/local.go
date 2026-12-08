@@ -174,6 +174,12 @@ func printMachine(out io.Writer, m hw.Machine) error {
 		fmt.Fprintf(tw, "  %s\t%s\t%s (%s)\n", g.Name, g.Memory(), use, g.Source)
 	}
 	tw.Flush()
+	// What was read about a GPU that uses the machine's memory, in full.
+	for _, g := range m.GPUs {
+		if sh := g.Shared(); sh != "" {
+			fmt.Fprintf(w, "  %s: %s\n", g.Name, sh)
+		}
+	}
 	fmt.Fprintln(w)
 	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	cpu := m.CPU.Summary()

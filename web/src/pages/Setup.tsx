@@ -649,7 +649,11 @@ function gib(n?: number): string {
 }
 
 function gpuMemory(g: MachineGPU): string {
-  if (g.unified) return g.shared_limit ? `shares the machine's memory, up to ${gib(g.shared_limit)}` : "shares the machine's memory";
+  if (g.unified) {
+    const own = g.vram_known && g.vram_total ? `${gib(g.vram_total)} of its own · ` : "";
+    if (g.shared_limit) return `${own}may take up to ${gib(g.shared_limit)} of the machine's memory${g.shared_used_known ? `, ${gib(g.shared_used ?? 0)} of it in use` : ""}`;
+    return `${own}uses the machine's memory${g.vendor === "apple" ? ", up to a share macOS doesn't report" : ""}`;
+  }
   if (g.vram_known && g.used_known) return `${gib(g.vram_total)} · ${gib(Math.max((g.vram_total ?? 0) - (g.vram_used ?? 0), 0))} free`;
   if (g.vram_known) return gib(g.vram_total);
   return "unknown";

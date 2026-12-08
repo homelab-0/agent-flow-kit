@@ -131,10 +131,21 @@ func TestFitGGUFUnified(t *testing.T) {
 	if f.Level != OnGPU || !f.Agent || f.GPUFree != 36<<30 || f.RAMFree != 0 {
 		t.Fatalf("mac: %+v", f)
 	}
+	// macOS's own cap on the GPU isn't reported: the verdict says so.
+	if n := strings.Join(f.Notes, "|"); !strings.Contains(n, "macOS holds the GPU to a share") {
+		t.Errorf("mac notes: %q", n)
+	}
+	// A limit somebody set, with the GPU's use of it unread: not known
+	// until a load.
+	lim := mac
+	lim.GPUs = []hw.GPU{{Vendor: "apple", Name: "Apple M4 Max GPU", Counts: true, Unified: true, SharedLimit: 48 << 30}}
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, lim, TargetCtx); f.Level != Unknown || f.Agent || !f.GPUUnread || !strings.HasPrefix(f.Text, "if the GPU were idle") {
+		t.Errorf("limit, use unread: %+v", f)
+	}
 	// Free memory not read: no verdict, rather than a guess.
 	unread := mac
 	unread.Memory = hw.Memory{Total: 64 << 30}
-	if f := FitGGUF(qwen3_8b(), 5_200_000_000, unread, TargetCtx); f.Level != Unknown {
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, unread, TargetCtx); f.Level != Unknown || strings.Contains(f.Text, "0 B") {
 		t.Errorf("unread: %+v", f)
 	}
 	// An integrated GPU that may take 16 GiB, 2 of them in use: the

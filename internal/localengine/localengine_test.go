@@ -85,6 +85,16 @@ func TestChooseBuild(t *testing.T) {
 	if b := ChooseBuild(igpu, "linux"); b.Backend != "cpu" || strings.Join(b.Skip, ",") != "SKIP_CUDA" {
 		t.Errorf("igpu: %+v", b)
 	}
+	// An integrated GPU that borrows the machine's memory decides the
+	// build when it is alone, and nothing beside a card that counts.
+	shared := hw.GPU{Vendor: "amd", Name: "AMD Radeon 890M", VRAMKnown: true, VRAMTotal: 512 << 20, Unified: true, Integrated: true, SharedLimit: 30 << 30, Counts: true}
+	if b := ChooseBuild(hw.Machine{GPUs: []hw.GPU{shared}}, "linux"); b.Backend != "vulkan" || strings.Join(b.Skip, ",") != "SKIP_CUDA" || !strings.Contains(b.Why, "built into the CPU") {
+		t.Errorf("shared igpu alone: %+v", b)
+	}
+	shared.Counts = false
+	if b := ChooseBuild(hw.Machine{GPUs: []hw.GPU{{Vendor: "intel", Name: "Intel Arc A770", Counts: true}, shared}}, "linux"); b.Backend != "vulkan" || !strings.Contains(b.Why, "Arc A770") {
+		t.Errorf("shared igpu beside an Arc: %+v", b)
+	}
 	// An NVIDIA card whose memory couldn't be read is still NVIDIA.
 	unread := hw.Machine{GPUs: []hw.GPU{{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 4090"}}}
 	if b := ChooseBuild(unread, "linux"); b.Backend != "cuda" || strings.Join(b.Skip, ",") != "SKIP_ROCM" {

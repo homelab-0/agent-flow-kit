@@ -286,12 +286,11 @@ func TestDarwin(t *testing.T) {
 	if len(m.GPUs) != 1 || m.GPUs[0].Name != "Apple M3 Max GPU" || !m.GPUs[0].Unified || !m.GPUs[0].Counts {
 		t.Fatalf("gpus: %+v", m.GPUs)
 	}
-	if m.GPUs[0].Memory() != "shares the machine's memory" {
+	if m.GPUs[0].Memory() != "shared with the machine" || m.GPUs[0].Shared() != "uses the machine's memory, up to a share macOS doesn't report" {
 		t.Errorf("memory: %q", m.GPUs[0].Memory())
 	}
-	// No kern.memorystatus_level here: vm_stat's free, speculative and
-	// inactive pages, 16 KiB each.
-	if want := int64(120000+8000+900000) * 16384; m.Memory.Total != 64<<30 || !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, vm_stat" {
+	// vm_stat's free and inactive pages, 16 KiB each.
+	if want := int64(120000+900000) * 16384; m.Memory.Total != 64<<30 || !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, vm_stat free + inactive pages" {
 		t.Errorf("memory: %+v, want %d available", m.Memory, want)
 	}
 	if m.GPUs[0].SharedLimit != 0 {
@@ -430,19 +429,17 @@ Pages purgeable:                          30000.
 "Translation faults":                 123456789.
 `
 
-// The kernel's own free percentage wins over vm_stat, and a wired limit
-// somebody set is what the GPU may use.
-func TestDarwinKernelFigureAndLimit(t *testing.T) {
+// A wired limit somebody set is what the GPU may use; without vm_stat
+// free memory stays unread.
+func TestDarwinLimitAndNoVMStat(t *testing.T) {
 	e := Env{GOOS: "darwin", GOARCH: "arm64",
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			if name != "sysctl" {
-				return nil, errors.New("not asked for")
+				return nil, errors.New("not here")
 			}
 			switch args[len(args)-1] {
 			case "hw.memsize":
 				return []byte("34359738368\n"), nil
-			case "kern.memorystatus_level":
-				return []byte("62\n"), nil
 			case "iogpu.wired_limit_mb":
 				return []byte("24576\n"), nil
 			case "machdep.cpu.brand_string":
@@ -453,18 +450,18 @@ func TestDarwinKernelFigureAndLimit(t *testing.T) {
 		LookPath: func(string) (string, error) { return "", errors.New("no") },
 	}
 	m := Probe(context.Background(), e)
-	if want := int64(32<<30) / 100 * 62; !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, kern.memorystatus_level" {
-		t.Errorf("memory: %+v, want %d", m.Memory, want)
+	if m.Memory.AvailableKnown || m.Memory.Source != "sysctl" {
+		t.Errorf("memory: %+v", m.Memory)
 	}
 	g := m.GPUs[0]
-	if g.SharedLimit != 24<<30 || g.Memory() != "shares the machine's memory, up to 24.0 GiB" || !g.Counts {
-		t.Errorf("gpu: %+v %q", g, g.Memory())
+	if g.SharedLimit != 24<<30 || g.SharedUsedKnown || g.Memory() != "shared · up to 24.0 GiB" || g.Shared() != "may take up to 24.0 GiB of the machine's memory" || !g.Counts {
+		t.Errorf("gpu: %+v %q %q", g, g.Memory(), g.Shared())
 	}
 }
 
 func TestVMStatBad(t *testing.T) {
 	for _, s := range []string{"", "Pages free: 1.\n", "Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 1.\n",
-		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: x.\nPages speculative: 2.\n",
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: x.\n",
 		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\n"} {
 		if n, _, ok := parseVMStat(s); ok {
 			t.Errorf("%q read as %d", s, n)
@@ -474,13 +471,27 @@ func TestVMStatBad(t *testing.T) {
 
 // An AMD integrated GPU borrows system memory up to its GTT size: it
 // counts when it is the only GPU, and not beside a card with its own.
+// Every amdgpu card has a GTT size, so only the driver saying the GPU
+// is part of the CPU makes it one.
 func TestAMDIntegrated(t *testing.T) {
 	e, _ := forgeLike(t)
 	w := func(p, s string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(e.Root, p), []byte(s), 0o644); err != nil {
+		full := filepath.Join(e.Root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w("sys/class/drm/card2/device/drm/renderD129/dev", "226:129\n")
+	fusion, asked := true, true
+	e.AMDFusion = func(node string) (bool, bool) {
+		if node != "renderD129" {
+			t.Errorf("asked about %q", node)
+		}
+		return fusion, asked
 	}
 	w("sys/class/drm/card2/device/mem_info_gtt_total", "49283072000\n")
 	w("sys/class/drm/card2/device/mem_info_gtt_used", "1073741824\n")
@@ -508,36 +519,19 @@ func TestAMDIntegrated(t *testing.T) {
 		return "", errors.New("no")
 	}
 	m = Probe(context.Background(), e)
-	if len(m.GPUs) != 1 || !m.GPUs[0].Counts || !strings.HasPrefix(m.GPUs[0].Memory(), "shares the machine's memory, up to 45.9 GiB") {
-		t.Fatalf("alone: %+v", m.GPUs)
+	if len(m.GPUs) != 1 || !m.GPUs[0].Counts || m.GPUs[0].Memory() != "shared · up to 45.9 GiB" ||
+		m.GPUs[0].Shared() != "512 MiB of its own · may take up to 45.9 GiB of the machine's memory, 1.0 GiB of it in use" {
+		t.Fatalf("alone: %+v %q", m.GPUs, m.GPUs[0].Shared())
 	}
-}
-
-func TestIntelOwnMemory(t *testing.T) {
-	root := t.TempDir()
-	w := func(p, s string) {
-		t.Helper()
-		full := filepath.Join(root, p)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
+	// A small discrete card has a GTT size too: the driver says it isn't
+	// part of the CPU, and it stays a 512 MiB card. So does one the
+	// driver couldn't be asked about.
+	for _, c := range [][2]bool{{false, true}, {true, false}} {
+		fusion, asked = c[0], c[1]
+		m = Probe(context.Background(), e)
+		if g := m.GPUs[0]; g.Unified || g.Integrated || g.SharedLimit != 0 || g.Counts || g.Memory() != "512 MiB · 472 MiB free" {
+			t.Errorf("fusion %v asked %v: %+v", fusion, asked, g)
 		}
-		if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	w("sys/class/drm/card0/device/vendor", "0x8086\n")
-	w("sys/class/drm/card0/device/uevent", "DRIVER=i915\nPCI_SLOT_NAME=0000:03:00.0\n")
-	w("sys/class/drm/card0/lmem_total_bytes", "17179869184\n")
-	w("sys/class/drm/card0/lmem_avail_bytes", "16106127360\n")
-	w("sys/class/drm/card1/device/vendor", "0x8086\n")
-	w("sys/class/drm/card1/device/uevent", "DRIVER=i915\nPCI_SLOT_NAME=0000:00:02.0\n")
-	e := Env{GOOS: "linux", Root: root, LookPath: func(string) (string, error) { return "", errors.New("no") }}
-	g := GPUs(context.Background(), e)
-	if len(g) != 2 || !g[0].Counts || g[0].VRAMTotal != 16<<30 || g[0].VRAMUsed != 1<<30 || !g[0].UsedKnown {
-		t.Fatalf("arc: %+v", g)
-	}
-	if g[1].Counts || g[1].VRAMKnown {
-		t.Errorf("an integrated Intel GPU gives no memory figure: %+v", g[1])
 	}
 }
 

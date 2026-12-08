@@ -231,7 +231,7 @@ func probeMemory(ctx context.Context, e Env) Memory {
 		if n, ok := sysctlInt(ctx, e, "hw.memsize"); ok {
 			m.Total, m.Source = n, "sysctl"
 		}
-		if a, src, ok := darwinAvailable(ctx, e, m.Total); ok {
+		if a, src, ok := darwinAvailable(ctx, e); ok {
 			m.Available, m.AvailableKnown = a, true
 			m.Source += ", " + src
 		}
@@ -301,23 +301,18 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 		name = clean(s) + " GPU"
 	}
 	g := GPU{Vendor: "apple", Name: name, Index: -1, Unified: true, Source: "sysctl"}
-	// 0 is macOS's own default, which it doesn't say; a figure is one
-	// somebody set.
+	// 0 is macOS's own default, a share of memory it doesn't report; a
+	// figure is one somebody set (macOS 14 and later).
 	if mb, ok := sysctlInt(ctx, e, "iogpu.wired_limit_mb"); ok && mb < 1<<40 {
 		g.SharedLimit = mb << 20
 	}
 	return []GPU{g}
 }
 
-// darwinAvailable is the memory macOS can give new work. The kernel's
-// own figure comes first (kern.memorystatus_level, the percentage
-// `memory_pressure` prints as free); without it, vm_stat's free,
-// speculative and inactive pages, which is what macOS hands out before
-// it compresses or swaps.
-func darwinAvailable(ctx context.Context, e Env, total int64) (int64, string, bool) {
-	if pct, ok := sysctlInt(ctx, e, "kern.memorystatus_level"); ok && pct <= 100 && total > 0 {
-		return total / 100 * pct, "kern.memorystatus_level", true
-	}
+// darwinAvailable is vm_stat's free and inactive pages: the pages macOS
+// has no current use for. macOS has no figure of its own for what new
+// work can have, so this one is named for what it is.
+func darwinAvailable(ctx context.Context, e Env) (int64, string, bool) {
 	if e.Run == nil {
 		return 0, "", false
 	}
@@ -328,8 +323,8 @@ func darwinAvailable(ctx context.Context, e Env, total int64) (int64, string, bo
 	return parseVMStat(string(out))
 }
 
-// parseVMStat reads vm_stat's page size and its free, speculative and
-// inactive page counts.
+// parseVMStat reads vm_stat's page size and its free and inactive page
+// counts.
 func parseVMStat(s string) (int64, string, bool) {
 	var page, pages int64
 	found := 0
@@ -355,7 +350,7 @@ func parseVMStat(s string) (int64, string, bool) {
 			continue
 		}
 		switch strings.TrimSpace(k) {
-		case "Pages free", "Pages speculative", "Pages inactive":
+		case "Pages free", "Pages inactive":
 			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64)
 			if err != nil || n < 0 || n > (1<<62)/page {
 				return 0, "", false
@@ -364,10 +359,10 @@ func parseVMStat(s string) (int64, string, bool) {
 			found++
 		}
 	}
-	if found != 3 {
+	if found != 2 {
 		return 0, "", false
 	}
-	return pages * page, "vm_stat", true
+	return pages * page, "vm_stat free + inactive pages", true
 }
 
 // statValue is one "key value" line of a cgroup stat file (0 if absent).

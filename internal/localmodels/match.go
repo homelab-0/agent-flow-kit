@@ -135,7 +135,9 @@ func MatchCard(cat *Catalog, g hw.GPU, m hw.Machine) (card string, ambiguous []s
 	names := gpuNames(g.Name)
 	var hits []hit
 	for id, c := range cat.Cards {
-		if !sameVendor(g.Vendor, c) || !memoryClose(c, gb) {
+		// A GPU that borrows the machine's memory is as large as the
+		// machine: only a card of that kind is the same thing.
+		if !sameVendor(g.Vendor, c) || !memoryClose(c, gb) || g.Integrated && !cardUnified(id, c) {
 			continue
 		}
 		l := 0

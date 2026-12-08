@@ -76,15 +76,22 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	gpus, unified, unmeasured := 0, false, false
 	var sharedRoom int64 = -1
+	appleCap := false
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
 		}
 		if g.Unified {
 			unified = true
-			if g.SharedLimit > 0 {
+			switch {
+			case g.SharedLimit > 0:
 				// What the GPU may still take of the machine's memory.
 				sharedRoom = max(g.SharedLimit-g.SharedUsed, 0)
+				if !g.SharedUsedKnown {
+					unmeasured = true
+				}
+			case g.Vendor == "apple":
+				appleCap = true
 			}
 			continue
 		}
@@ -141,6 +148,8 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	ctx := CtxLabel(f.Ctx)
 	switch {
+	case unified && !m.Memory.AvailableKnown:
+		f.Level, f.Text = Unknown, "the GPU uses the machine's memory, and AFK couldn't read how much of it is free"
 	case gpus == 0 && !m.Memory.AvailableKnown:
 		f.Level, f.Text = Unknown, "AFK couldn't read this machine's free memory"
 	case gpus > 0 && f.Need <= f.GPUFree:
@@ -172,6 +181,9 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		// it isn't known until a load measures it.
 		f.Level, f.Agent = Unknown, false
 		f.Text = "if the GPU were idle: " + f.Text + ". AFK couldn't read how much GPU memory is in use, so this isn't known until a load measures it"
+	}
+	if appleCap && (f.Level == OnGPU || f.Level == ExpertsCPU) {
+		f.Notes = append(f.Notes, "macOS holds the GPU to a share of the machine's memory that it doesn't report, so a load is what shows this fits under it")
 	}
 	if !s.Tools {
 		if s.HasTemplate {

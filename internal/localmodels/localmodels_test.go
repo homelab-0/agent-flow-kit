@@ -233,6 +233,12 @@ func TestMatchCard(t *testing.T) {
 	if got, _ := MatchCard(c, hw.GPU{Vendor: "amd", Name: "RTX 5090", VRAMTotal: 32 << 30, VRAMKnown: true}, m); got != "" {
 		t.Errorf("another vendor's card matched %q", got)
 	}
+	// An integrated GPU is as large as the machine, which must not make
+	// it a discrete card of that size.
+	small := hw.Machine{Memory: hw.Memory{Total: 32 << 30}}
+	if got, _ := MatchCard(c, hw.GPU{Vendor: "nvidia", Name: "NVIDIA GeForce RTX 5090", VRAMTotal: 512 << 20, VRAMKnown: true, Unified: true, Integrated: true, SharedLimit: 16 << 30}, small); got != "" {
+		t.Errorf("an integrated GPU matched the discrete card %q", got)
+	}
 }
 
 func fitByKey(t *testing.T, r Report, key string) Fit {
@@ -474,6 +480,25 @@ func TestMatchCardHardNames(t *testing.T) {
 	f := r.Groups[0].Fits[0]
 	if ch := check(f, "memory"); ch.State != "ok" || !strings.Contains(ch.Text, "5.0 GB of the machine's memory") {
 		t.Errorf("unified memory check: %+v", f.Checks)
+	}
+	// Held to a limit: its use unread is unknown, a weight past it fails.
+	g.SharedLimit = 64 << 30
+	spark.GPUs = []hw.GPU{g}
+	f = CheckMachine(c, Meta{}, spark, Options{}).Groups[0].Fits[0]
+	if ch := check(f, "memory"); ch.State != "unknown" || !strings.Contains(ch.Text, "may use 64.0 GiB") {
+		t.Errorf("limit, use unread: %+v", ch)
+	}
+	g.SharedUsed, g.SharedUsedKnown = 62<<30, true
+	spark.GPUs = []hw.GPU{g}
+	f = CheckMachine(c, Meta{}, spark, Options{}).Groups[0].Fits[0]
+	if ch := check(f, "memory"); ch.State != "busy" || !strings.Contains(ch.Text, "the GPU may take 2.0 GiB more") {
+		t.Errorf("limit nearly used: %+v", ch)
+	}
+	g.SharedLimit = 2 << 30
+	spark.GPUs = []hw.GPU{g}
+	f = CheckMachine(c, Meta{}, spark, Options{}).Groups[0].Fits[0]
+	if ch := check(f, "memory"); ch.State != "fail" || !strings.Contains(ch.Text, "the GPU may use 2.0 GiB") {
+		t.Errorf("limit under the weights: %+v", ch)
 	}
 	// A card picked by memory from the driver's list says so.
 	xtx := m

@@ -73,10 +73,11 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 				if u, ok := readInt(e, dev+"mem_info_vram_used"); ok {
 					g.VRAMUsed, g.UsedKnown = u, true
 				}
-				// An integrated GPU has a small carve-out of its own and
-				// borrows the rest from system memory, up to the
-				// driver's GTT size.
-				if gtt, ok := readInt(e, dev+"mem_info_gtt_total"); ok && t < MinModelVRAM && gtt >= MinModelVRAM {
+				// A GPU built into the CPU has a small carve-out of its
+				// own and borrows the rest from system memory, up to the
+				// driver's GTT size. Every amdgpu card has a GTT size,
+				// so only the driver's own word says which one this is.
+				if gtt, ok := readInt(e, dev+"mem_info_gtt_total"); ok && t < MinModelVRAM && gtt >= MinModelVRAM && amdIntegrated(e, dev) {
 					g.Unified, g.Integrated, g.SharedLimit = true, true, gtt
 					if u, ok := readInt(e, dev+"mem_info_gtt_used"); ok {
 						g.SharedUsed, g.SharedUsedKnown = u, true
@@ -85,15 +86,6 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 			}
 		case pciIntel:
 			g.Vendor = "intel"
-			// i915 gives a card with memory of its own (Arc) these two;
-			// an integrated one has neither.
-			card := "/sys/class/drm/" + c + "/"
-			if t, ok := readInt(e, card+"lmem_total_bytes"); ok && t > 0 {
-				g.VRAMTotal, g.VRAMKnown = t, true
-				if a, ok := readInt(e, card+"lmem_avail_bytes"); ok && a <= t {
-					g.VRAMUsed, g.UsedKnown = t-a, true
-				}
-			}
 		case pciNVIDIA:
 			if allListed {
 				kernelNV++
@@ -122,6 +114,25 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 		notes = append(notes, fmt.Sprintf("the kernel shows %d NVIDIA GPUs but nvidia-smi lists %d without PCI addresses, so the other %d can't be told apart and aren't listed", kernelNV, len(nv), kernelNV-len(nv)))
 	}
 	return out, notes
+}
+
+// amdIntegrated asks the driver whether the card at dev is built into
+// the CPU, through its render node.
+func amdIntegrated(e Env, dev string) bool {
+	if e.AMDFusion == nil {
+		return false
+	}
+	ents, err := os.ReadDir(e.path(dev + "drm"))
+	if err != nil {
+		return false
+	}
+	for _, d := range ents {
+		if strings.HasPrefix(d.Name(), "renderD") {
+			f, ok := e.AMDFusion(d.Name())
+			return ok && f
+		}
+	}
+	return false
 }
 
 func cardNum(s string) int {
