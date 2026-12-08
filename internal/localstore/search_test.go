@@ -154,3 +154,23 @@ func TestQuantsDropsAnOverflowingSplit(t *testing.T) {
 		t.Fatalf("quants = %+v, want only Q4_K_M", qs)
 	}
 }
+
+// A draft head in its own folder and an old copy aren't quantizations
+// of the model, and don't hide the real ones.
+func TestQuantsSkipSideFiles(t *testing.T) {
+	qs := Quants([]HFFile{
+		{Path: "Qwen4-35B-A3B-Q8_0.gguf", Size: 30},
+		{Path: "Qwen4-35B-A3B-BF16.gguf", Size: 70},
+		{Path: "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf", Size: 2},
+		{Path: "MTP/mtp-Qwen4-35B-A3B-BF16.gguf", Size: 3},
+		{Path: "Qwen4-35B-A3B-Q8_0_Old.gguf", Size: 31},
+		{Path: "Bold-Model-Q4_K_M.gguf", Size: 10},
+	})
+	var got []string
+	for _, q := range qs {
+		got = append(got, q.Files[0])
+	}
+	if strings.Join(got, " ") != "Bold-Model-Q4_K_M.gguf Qwen4-35B-A3B-Q8_0.gguf Qwen4-35B-A3B-BF16.gguf" {
+		t.Errorf("quants: %v", got)
+	}
+}
