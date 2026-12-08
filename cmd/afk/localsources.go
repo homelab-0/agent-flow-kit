@@ -37,6 +37,9 @@ var sourcesConfig = func() (config.LocalSources, error) {
 // hfListNow is the clock of the Hugging Face list; tests replace it.
 var hfListNow = time.Now
 
+// lmsPicksURL is where LM Studio's list is read; tests replace it.
+var lmsPicksURL = localsources.LMStudioPicksURL
+
 func afkCacheDir() string {
 	home, _ := os.UserHomeDir()
 	return statedir.CacheDir(home, os.Getenv)
@@ -51,8 +54,11 @@ func localSources() ([]localsources.Source, error) {
 	home, _ := os.UserHomeDir()
 	list := localsources.List(cfg, afkCacheDir(), home)
 	for i := range list {
-		if list[i].ID == localsources.Registry {
+		switch list[i].ID {
+		case localsources.Registry:
 			list[i].URLs = catalogSources
+		case localsources.LMStudio:
+			list[i].URLs = []string{lmsPicksURL}
 		}
 	}
 	return list, nil
@@ -254,6 +260,9 @@ func modelsView(ctx context.Context, o modelsOpts) (*localsources.View, error) {
 	if s, _ := localsources.Find(list, localsources.HuggingFace); s.On && !o.catalogsOnly {
 		v.HuggingFace = hfView(ctx, o.fetch)
 	}
+	if s, _ := localsources.Find(list, localsources.LMStudio); s.On && !o.catalogsOnly {
+		v.LMStudio = lmsView(ctx, o.fetch, m)
+	}
 	// first is the catalog a recipe key belongs to: the first that has it.
 	first := map[string]string{}
 	for _, l := range loadCatalogs(ctx, list, o.fetch) {
@@ -313,6 +322,62 @@ func hfView(ctx context.Context, fetch bool) *localsources.HFView {
 	hv.NotRead = l.FetchedAt.IsZero()
 	hv.Stale = !hv.NotRead && l.Stale(now)
 	return hv
+}
+
+// lmsView is the kept list of LM Studio's picks; with fetch, one that is
+// missing or older than a day is read again first. A read that fails
+// keeps the list AFK had and says why.
+func lmsView(ctx context.Context, fetch bool, m hw.Machine) *localsources.LMSView {
+	dir, now := afkCacheDir(), hfListNow()
+	home, _ := os.UserHomeDir()
+	l, err := localsources.LoadLMSList(dir)
+	lv := &localsources.LMSView{Installed: localsources.LMStudioInstalled(home), MemoryBytes: machineMemory(m)}
+	if err != nil && !errors.Is(err, localsources.ErrNotDownloaded) {
+		lv.Error = err.Error()
+	}
+	switch {
+	case !fetch || !l.Stale(now):
+	case localsources.LMSTriedLately(dir, now):
+		lv.Error = "LM Studio's list couldn't be read less than an hour ago, so AFK didn't ask again; afk local sources refresh reads it now"
+	default:
+		fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		got, ferr := localsources.FetchLMSList(fctx, searchHTTP, lmsPicksURL, dir, now)
+		cancel()
+		if ferr != nil {
+			lv.Error = "couldn't read LM Studio's list: " + ferr.Error()
+		} else {
+			l, lv.Error = got, ""
+		}
+	}
+	lv.FetchedAt, lv.Models = l.FetchedAt, l.Models
+	if lv.Models == nil {
+		lv.Models = []localsources.LMSModel{}
+	}
+	lv.NotRead = l.FetchedAt.IsZero()
+	lv.Stale = !lv.NotRead && l.Stale(now)
+	return lv
+}
+
+// machineMemory is the most memory this machine could give one model:
+// its RAM and the memory of its GPUs' own, unified memory counted once.
+// 0 when the RAM wasn't read.
+func machineMemory(m hw.Machine) int64 {
+	if m.Memory.Total <= 0 {
+		return 0
+	}
+	total := m.Memory.Total
+	if m.Memory.Limit > 0 && m.Memory.Limit < total {
+		// A container gets no more than its limit.
+		total = m.Memory.Limit
+	}
+	for _, g := range m.GPUs {
+		// Only a GPU that counts for models (afk local hw), as the fit
+		// checks have it.
+		if g.Counts && g.VRAMKnown && !g.Unified {
+			total += g.VRAMTotal
+		}
+	}
+	return total
 }
 
 func installedView(engines []pulledEngine) *localsources.InstalledView {
@@ -486,12 +551,14 @@ afk local sources add <id> <https address or file> [name]
                                   a catalog of your own, in the Local AI
                                   registry's format
 afk local sources rm <id>         forget one of your own
+afk local sources refresh         read every source that is on again now
 afk local sources token           store your Hugging Face token (typed or
                                   piped in, never as an argument)
 afk local sources token --clear   forget it
 
 Sources: huggingface (on unless turned off), installed (the models your
-engines hold; on unless turned off), registry (the Local AI registry's
+engines hold; on unless turned off), lmstudio (LM Studio's staff picks;
+on once LM Studio is installed), registry (the Local AI registry's
 tested recipes; off unless turned on, or its catalog was downloaded here
 before), and catalogs of your own. They are [local.sources] in
 config.toml, and the Local tab's Sources view and the web UI change them
@@ -571,6 +638,21 @@ func localSourcesCmd(argv []string, stdout, stderr io.Writer) int {
 				return fail(err)
 			}
 			fmt.Fprintln(stdout, msg)
+			return 0
+		case "refresh":
+			if len(words) != 1 {
+				fmt.Fprintln(stderr, "afk local sources refresh takes nothing else")
+				return 2
+			}
+			// What u does in the Local tab: every source that is on is
+			// read again now.
+			said, err := refreshSources(context.Background())
+			if said != "" {
+				fmt.Fprintln(stdout, said)
+			}
+			if err != nil {
+				return fail(err)
+			}
 			return 0
 		case "token":
 			return hfTokenCmd(words[1:], paths, home, stdout, stderr)
