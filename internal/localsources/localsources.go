@@ -186,9 +186,10 @@ func LoadCatalog(s Source) (*localmodels.Catalog, localmodels.Meta, error) {
 		meta.URL = s.File
 	}
 	// A copy of your own catalog downloaded from an address it no longer
-	// has is another catalog's: it isn't read, and the next fetch
-	// replaces it. (A built-in source's addresses aren't yours to change.)
-	if err == nil && !s.Builtin && s.File == "" && meta.URL != "" && len(s.URLs) > 0 && !slices.Contains(s.URLs, meta.URL) {
+	// has is another catalog's, and so may be one whose address AFK has
+	// no note of: it isn't read, and the next fetch replaces it. (A
+	// built-in source's addresses aren't yours to change.)
+	if err == nil && !s.Builtin && s.File == "" && len(s.URLs) > 0 && !slices.Contains(s.URLs, meta.URL) {
 		return nil, localmodels.Meta{}, ErrNotDownloaded
 	}
 	return c, meta, err

@@ -157,4 +157,19 @@ func TestLoadCatalogOtherAddress(t *testing.T) {
 	if _, _, err := LoadCatalog(s); err != nil {
 		t.Errorf("a built-in source keeps its copy: %v", err)
 	}
+	// A copy with no note of where it came from is not known to be this
+	// catalog's either.
+	s.Builtin, s.URLs = false, []string{srv.URL + "/c.json"}
+	metas, _ := filepath.Glob(s.Cache + "*")
+	for _, m := range metas {
+		if m != s.Cache {
+			_ = os.Remove(m)
+		}
+	}
+	if len(metas) < 2 {
+		t.Fatalf("no note beside the copy: %v", metas)
+	}
+	if _, _, err := LoadCatalog(s); !errors.Is(err, ErrNotDownloaded) {
+		t.Errorf("a copy with no note of its address: %v", err)
+	}
 }
