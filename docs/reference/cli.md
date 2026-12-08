@@ -70,7 +70,7 @@ afk attach <session>               open one in its CLI's own screen
 afk --help
 ```
 
-A short line (up to four words) that starts with `secret`, `local` or `gateway` and goes on with a word that is nearly one of its commands is not run either: `afk secret list` and `afk local sourcs` say which command they look like (`afk secret ls`, `afk local sources`) and exit 2, and `afk -- secret list` sends the words as a prompt. A word that is nowhere near a command (`afk secret santa ideas`) is still a prompt.
+A line that starts with `secret`, `local` or `gateway` and goes on with a word that is nearly one of its commands is not run either, when that word stands alone or is followed only by what reads as arguments (an option, or a name with a dot, slash or colon): `afk secret list`, `afk local sourcs` and `afk local Models --json` say which command they look like (`afk secret ls`, `afk local sources`, `afk local models`) and exit 2, and `afk -- secret list` sends the words as a prompt. Plain words after it make the line a prompt as before (`afk local branch cleanup`, `afk secret santa ideas`).
 
 A prompt of one word that is not a command (`afk gateway`) is not run: AFK says it is not a command and how to send it, since it is most likely a typo or a command AFK doesn't have. `afk -p gateway`, `afk -- gateway` and `afk --prompt gateway` send it as a prompt, and `afk --explain gateway` shows its route. Other options (`-y`, `--harness`) don't change that. Two words or more (`afk fix it`) run as before, and so does an empty prompt (`afk ""` opens the composer, like `afk`). `afk bg`, `afk race` and `afk queue add` take their prompt as it is, one word included.
 

@@ -242,9 +242,12 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord, cat *localmodels.Ca
 			if cat != nil {
 				// The speed belongs to the recipe that was timed: by its
 				// fingerprint, or for an older record by its image.
-				if r, ok := cat.Recipes[f.Key]; ok && b.Print != "" && r.Fingerprint() != b.Print {
+				// One made from another list of fields goes by the image too.
+				r, ok := cat.Recipes[f.Key]
+				printed := strings.HasPrefix(b.Print, localmodels.PrintV)
+				if ok && printed && r.Fingerprint() != b.Print {
 					continue
-				} else if ok && b.Print == "" && b.Image != "" && r.Launch.Image != nil && *r.Launch.Image != b.Image {
+				} else if ok && !printed && b.Image != "" && r.Launch.Image != nil && *r.Launch.Image != b.Image {
 					continue
 				}
 			}

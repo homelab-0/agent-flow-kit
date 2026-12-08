@@ -174,3 +174,15 @@ func TestQuantsSkipSideFiles(t *testing.T) {
 		t.Errorf("quants: %v", got)
 	}
 }
+
+// A repo whose only models sit in a folder that reads as a side one
+// still shows them.
+func TestQuantsKeepOnlySideFiles(t *testing.T) {
+	qs := Quants([]HFFile{
+		{Path: "draft/Model-Q4_K_M.gguf", Size: 10},
+		{Path: "draft/mmproj-Model-f16.gguf", Size: 1},
+	})
+	if len(qs) != 1 || qs[0].Files[0] != "draft/Model-Q4_K_M.gguf" {
+		t.Errorf("quants: %+v", qs)
+	}
+}

@@ -40,6 +40,7 @@ type Overlay struct {
 	probing      bool
 	da1          bool // the terminal answered DA1
 	sixel        bool // ... and listed Sixel
+	forced       bool // AFK_LOGOS=sixel: Sixel whatever the terminal says
 	cellW, cellH int
 	cellAsked    bool // the terminal answered CSI 16 t
 	bg           color.Color
@@ -100,7 +101,7 @@ func NewOverlay(getenv func(string) string) *Overlay {
 		o.proto = ProtoITerm
 	default:
 		// Asked at start: does it draw Sixel, and how big is a cell?
-		o.proto, o.probing, o.sixel = ProtoSixel, true, mode == "sixel"
+		o.proto, o.probing, o.sixel, o.forced = ProtoSixel, true, mode == "sixel", mode == "sixel"
 	}
 	// Two logos with the same token can't be told apart: neither is drawn.
 	twice := map[string]bool{}
@@ -404,14 +405,15 @@ func (o *Overlay) frame(v tea.View) string {
 		}
 		pos := ansi.CursorPosition(p.col+1, row)
 		b.WriteString("\x1b7\x1b[m" + pos)
-		if o.proto == ProtoSixel || o.bg == nil {
+		if (o.proto == ProtoSixel && !o.forced) || (o.proto == ProtoITerm && o.bg == nil) {
 			// Blank the cells first. An iTerm2 image whose background
 			// isn't known has transparent pixels the tag would show
 			// through; one laid on a known background covers the tag
 			// itself, so a terminal that draws nothing still shows it.
 			// A Sixel image is a whole number of 6-pixel bands, so it
 			// can stop short of the cell's foot, and the tag showed
-			// in the rows left; the terminal said it draws Sixel.
+			// in the rows left; the terminal said it draws Sixel. One
+			// told to (AFK_LOGOS=sixel) may draw nothing: its tags stay.
 			b.WriteString("  " + pos)
 		}
 		b.WriteString(img)

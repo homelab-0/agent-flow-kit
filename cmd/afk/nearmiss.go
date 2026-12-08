@@ -24,12 +24,12 @@ var subcommands = map[string][]string{
 
 // subAliases are words people type for a subcommand that goes by another
 // name.
-var subAliases = map[string]string{"list": "ls", "show": "ls", "remove": "rm", "delete": "rm", "del": "rm", "add": "set", "status": "ps"}
+var subAliases = map[string]string{"list": "ls", "remove": "rm", "delete": "rm", "del": "rm", "add": "set", "status": "ps"}
 
 // nearMiss reports the subcommand argv most likely meant, when argv is a
 // command above followed by a word that isn't a subcommand but is an
-// alias of one or a letter or two away, in a line too short to be a
-// prompt. "" when argv should go on as it is.
+// alias of one or a letter or two away, alone or followed only by
+// words that read as arguments. "" when argv should go on as it is.
 func nearMiss(argv []string) string {
 	if len(argv) < 2 || len(argv) > 4 {
 		return ""
@@ -38,14 +38,28 @@ func nearMiss(argv []string) string {
 	if !ok {
 		return ""
 	}
-	w := strings.ToLower(argv[1])
-	if strings.HasPrefix(w, "-") {
+	if strings.HasPrefix(argv[1], "-") {
 		return ""
 	}
-	for _, s := range subs {
-		if s == w {
+	// Words after the second are fine when they read as a command's
+	// arguments (an option, a name with a dot, slash or colon); plain
+	// words make the line a prompt ("afk local branch cleanup").
+	for _, a := range argv[2:] {
+		if !strings.HasPrefix(a, "-") && !strings.ContainsAny(a, "./:") {
 			return ""
 		}
+	}
+	w := strings.ToLower(argv[1])
+	for _, s := range subs {
+		switch {
+		case s == argv[1]:
+			return ""
+		case s == w:
+			return s // "afk local Models": the commands are lower-case
+		}
+	}
+	if w == "help" {
+		return ""
 	}
 	if a, ok := subAliases[w]; ok {
 		for _, s := range subs {
@@ -56,8 +70,10 @@ func nearMiss(argv []string) string {
 	}
 	best, bestD := "", 3
 	for _, s := range subs {
+		// Two letters off only for a long command: at that distance a
+		// short one is as near to everyday words as to its typos.
 		limit := 1
-		if len(s) >= 5 {
+		if len(s) >= 7 {
 			limit = 2
 		}
 		if len(s) < 4 || len(w) < 3 {

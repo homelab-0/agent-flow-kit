@@ -133,7 +133,7 @@ func (c LogoCheck) Sample(cli string) string {
 }
 
 // LogoEngines are the local engines whose logos `afk logos` draws.
-var LogoEngines = []string{"ollama", "llamacpp", "lmstudio", "vllm", "sglang", "strata", "koboldcpp", "lemonade", "mlx"}
+var LogoEngines = []string{"ollama", "llamacpp", "lmstudio", "vllm", "sglang", "strata", "koboldcpp", "lemonade", "mlx", "tgi", "localai", "xinference", "lmdeploy", "tabbyapi", "docker"}
 
 // EngineSample is a local engine's logo, tag and name as one line. An
 // engine with no logo shows its tag alone, as it does in the TUI.

@@ -333,7 +333,13 @@ func keptVersion(e Env, path string) (string, bool) {
 
 // keepVersion is best effort: a note that can't be written only means
 // the program is asked again.
+// versionsMu keeps two engines read side by side from writing the notes
+// over each other.
+var versionsMu sync.Mutex
+
 func keepVersion(e Env, path, v string) {
+	versionsMu.Lock()
+	defer versionsMu.Unlock()
 	st, err := os.Stat(path)
 	if err != nil || e.State == "" {
 		return

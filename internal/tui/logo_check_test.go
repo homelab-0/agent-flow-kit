@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,14 @@ func TestLogoSamplesCoverEnginesAndFamilies(t *testing.T) {
 	}
 	if s := (LogoCheck{Mode: LogosText}).EngineSample("sglang"); !strings.Contains(s, "SG") {
 		t.Errorf("text mode engine line = %q", s)
+	}
+}
+
+// Every engine AFK has a tag for is in `afk logos`.
+func TestLogoEnginesComplete(t *testing.T) {
+	for e := range engineCodes {
+		if !slices.Contains(LogoEngines, e) {
+			t.Errorf("engine %s isn't in LogoEngines", e)
+		}
 	}
 }
