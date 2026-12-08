@@ -394,6 +394,11 @@ func missing(name string) localengine.Info {
 // KoboldCpp has no installer: AFK downloads its one program over https
 // under another name, then puts it in ~/.local/bin and makes it runnable.
 func TestLocalEngineAddDownload(t *testing.T) {
+	if runtime.GOARCH != "amd64" {
+		// The test's machine is Linux by name, but the processor is the
+		// real one, and KoboldCpp ships no Linux arm64 program.
+		t.Skip("KoboldCpp's Linux download is x86-64 only")
+	}
 	f := setupEngines(t, missing("koboldcpp"))
 	out, errs, code := runLocal("engine", "add", "koboldcpp", "--dry-run")
 	dest := filepath.Join(f.e.Home, ".local", "bin", "koboldcpp")
