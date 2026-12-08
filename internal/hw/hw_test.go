@@ -532,6 +532,10 @@ func TestAMDIntegrated(t *testing.T) {
 		if g := m.GPUs[0]; g.Unified || g.Integrated || g.SharedLimit != 0 || g.Counts || g.Memory() != "512 MiB · 472 MiB free" {
 			t.Errorf("fusion %v asked %v: %+v", fusion, asked, g)
 		}
+		// Only a driver that couldn't be asked leaves a note.
+		if said := strings.Contains(strings.Join(m.Notes, "|"), "couldn't ask the amdgpu driver"); said == asked {
+			t.Errorf("fusion %v asked %v: notes %q", fusion, asked, m.Notes)
+		}
 	}
 }
 

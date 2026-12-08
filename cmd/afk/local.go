@@ -177,7 +177,7 @@ func printMachine(out io.Writer, m hw.Machine) error {
 	// What was read about a GPU that uses the machine's memory, in full.
 	for _, g := range m.GPUs {
 		if sh := g.Shared(); sh != "" {
-			fmt.Fprintf(w, "  %s: %s\n", g.Name, sh)
+			fmt.Fprintf(w, "      %s: %s\n", hw.ShortName(g.Name), sh)
 		}
 	}
 	fmt.Fprintln(w)
