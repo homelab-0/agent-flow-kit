@@ -123,20 +123,66 @@ func (c LogoCheck) Summary() []string {
 func (c LogoCheck) Sample(cli string) string {
 	t := NewTheme(c.Dark)
 	r := engine.Route{Harness: cli}
-	name := t.logoName(r)
-	tag := badge(r)
+	slot := len(LogoCLIs)
+	for i, n := range LogoCLIs {
+		if n == cli {
+			slot = i
+		}
+	}
+	return c.sample(t, t.logoName(r), badge(r), cli, slot)
+}
+
+// LogoEngines are the local engines whose logos `afk logos` draws.
+var LogoEngines = []string{"ollama", "llamacpp", "lmstudio", "vllm", "sglang", "strata", "koboldcpp", "lemonade", "mlx"}
+
+// EngineSample is a local engine's logo, tag and name as one line. An
+// engine with no logo shows its tag alone, as it does in the TUI.
+func (c LogoCheck) EngineSample(eng string) string {
+	t := NewTheme(c.Dark)
+	code := engineCodes[eng]
+	if code == "" {
+		code = "LO"
+	}
+	slot := 0x40
+	for i, n := range LogoEngines {
+		if n == eng {
+			slot += i
+		}
+	}
+	return c.sample(t, t.brandLogo(eng), code, engineName(eng), slot)
+}
+
+// LogoFamilies are the model families with a logo, as `afk logos` names
+// them.
+func LogoFamilies() []string {
+	out := make([]string, len(families))
+	for i, f := range families {
+		out[i] = f.name
+	}
+	return out
+}
+
+// FamilySample is a model family's logo, tag and name as one line.
+func (c LogoCheck) FamilySample(name string) string {
+	t := NewTheme(c.Dark)
+	for i, f := range families {
+		if f.name == name {
+			return c.sample(t, f.file(t.Dark), f.code, f.name, 0x80+i)
+		}
+	}
+	return "  " + name
+}
+
+// sample draws the logo in file name, then its tag and label. slot keeps
+// each line's kitty image apart from the others.
+func (c LogoCheck) sample(t Theme, name, tag, label string, slot int) string {
 	text := t.Badge(tag).Render(tag)
 	pngData, err := logoFS.ReadFile("logos/" + name + ".png")
 	img := ""
 	switch {
 	case name == "" || err != nil:
 	case c.Mode == LogosKitty || c.Mode == LogosKittyTmux:
-		id := uint32(logoBase + 0x100 + len(name))
-		for i, n := range LogoCLIs {
-			if n == cli {
-				id = uint32(logoBase + 0x100 + i)
-			}
-		}
+		id := uint32(logoBase + 0x100 + slot)
 		seq := kittyImage(id, pngData)
 		if c.Mode == LogosKittyTmux {
 			var b strings.Builder
@@ -165,9 +211,9 @@ func (c LogoCheck) Sample(cli string) string {
 		}
 	}
 	if img == "" {
-		return "  " + text + "  " + cli
+		return "  " + text + "  " + label
 	}
-	return "  " + img + "  " + text + "  " + cli
+	return "  " + img + "  " + text + "  " + label
 }
 
 // sixelCell is a cell's width in pixels as the TUI would use it for

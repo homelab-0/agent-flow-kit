@@ -29,7 +29,7 @@ afk mcp serve [--mode|--dir|--from|--per-minute|--per-day|--concurrent]   AFK as
 afk acp [--mode|--per-minute|--per-day|--concurrent]   AFK as an agent for an editor that speaks ACP
 afk status [--tab <tab>]           the control panel on its own
 afk version                        the version of this build
-afk logos [--no-ask]               how this terminal gets AFK's logos, with every CLI's logo drawn
+afk logos [--no-ask]               how this terminal gets AFK's logos, with every logo drawn
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
@@ -182,7 +182,7 @@ Prints the version of this build. It takes no arguments (exit 2 with one); `afk 
 
 ## `afk logos`
 
-Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the drawing method it picked, and what the terminal answers when asked (where the cursor is, whether it draws Sixel, the size of a cell). Then it draws every CLI's logo the way the TUI does, next to its tag, so you can see at a glance which ones work. `--no-ask` skips asking the terminal. See [Logos](../guides/route-card.md#logos).
+Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the drawing method it picked, and what the terminal answers when asked (where the cursor is, whether it draws Sixel, the size of a cell). Then it draws every logo the way the TUI does, next to its tag, in three groups (the CLIs, the local engines and the model families), so you can see at a glance which ones work. An engine with no logo shows its tag alone. `--no-ask` skips asking the terminal. See [Logos](../guides/route-card.md#logos).
 
 ## `afk secret`
 

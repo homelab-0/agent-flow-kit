@@ -73,3 +73,43 @@ func TestLogoCheckSixelSize(t *testing.T) {
 		}
 	}
 }
+
+func TestLogoSamplesCoverEnginesAndFamilies(t *testing.T) {
+	c := LogoCheck{Mode: LogosKitty, Dark: true}
+	seen := map[string]string{}
+	line := func(kind, name, s string) {
+		t.Helper()
+		if !strings.Contains(s, name) {
+			t.Errorf("%s %s: line doesn't name it: %q", kind, name, s)
+		}
+		i := strings.Index(s, "\x1b[38;2;")
+		if i < 0 {
+			return
+		}
+		id := s[i : i+strings.Index(s[i:], "m")]
+		if was, ok := seen[id]; ok {
+			t.Errorf("%s %s shares its image id with %s", kind, name, was)
+		}
+		seen[id] = kind + " " + name
+	}
+	for _, cli := range LogoCLIs {
+		line("cli", cli, c.Sample(cli))
+	}
+	for _, e := range LogoEngines {
+		s := c.EngineSample(e)
+		line("engine", engineName(e), s)
+		if _, ok := brandLogos[e]; ok && !strings.Contains(s, "\x1b_G") {
+			t.Errorf("engine %s has a logo but the line draws none", e)
+		}
+	}
+	for _, f := range LogoFamilies() {
+		s := c.FamilySample(f)
+		line("family", f, s)
+		if !strings.Contains(s, "\x1b_G") {
+			t.Errorf("family %s: no image drawn", f)
+		}
+	}
+	if s := (LogoCheck{Mode: LogosText}).EngineSample("sglang"); !strings.Contains(s, "SG") {
+		t.Errorf("text mode engine line = %q", s)
+	}
+}

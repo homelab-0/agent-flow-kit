@@ -268,6 +268,6 @@ Bubble Tea's renderer can't carry iTerm2 or Sixel images, so AFK writes each log
 
 The route view isn't on the alternate screen, so AFK has to know where on the screen it is. It asks the terminal where the cursor is when it starts, and again after you resize the window (the cursor shows at the top left of the view for a moment while it asks). A terminal that never answers keeps tags in the route view; the tabs, which fill the screen, still get images.
 
-Run `afk logos` to see what AFK detected in your terminal, what the terminal answers when asked, and every CLI's logo drawn the way the TUI draws it there.
+Run `afk logos` to see what AFK detected in your terminal, what the terminal answers when asked, and every logo (CLIs, local engines, model families) drawn the way the TUI draws it there.
 
 Set `AFK_LOGOS=text`, `kitty`, `iterm` or `sixel` to choose one yourself. `AFK_LOGOS=pixel` draws each logo as a pixel mark instead: the logo cut down to two cells of block characters in its own colours (logos too thin for a mark keep their tag).

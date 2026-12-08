@@ -48,7 +48,7 @@ bench. A model that wasn't loaded is loaded for it (which may push others
 out) and unloaded after. In LM Studio a model already loaded with too
 little context for the prompt is left alone: the bench says so and stops.
 AFK keeps the figures, and afk local models, afk local pulled and the
-control panel show them as measured on this PC in place of the registry's
+control panel show them as measured on this PC in place of the catalog's
 figure.
 `
 
