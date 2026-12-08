@@ -389,7 +389,10 @@ func (l LlamaRouter) Load(ctx context.Context, id string) (LoadInfo, error) {
 			if ctx.Err() != nil {
 				return LoadInfo{}, fmt.Errorf("load %s: %v", id, ctx.Err())
 			}
-			return LoadInfo{}, fmt.Errorf("load %s: the router's event stream ended", id)
+			// The router closed its event stream before the model loaded:
+			// it stopped or restarted, most often because another afk
+			// command restarted llama.cpp to apply its own settings.
+			return LoadInfo{}, fmt.Errorf("load %s: llama.cpp stopped or restarted before the model finished loading (another afk command may have restarted it); run the command again", id)
 		}
 		if !ev.mine(id) || ev.Event != "status_change" {
 			continue

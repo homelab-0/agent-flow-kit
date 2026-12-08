@@ -580,3 +580,18 @@ func TestCtxLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestAppleVariantsAreOtherCards(t *testing.T) {
+	c := Card{Name: "Apple M4"}
+	if matchLen("apple-m4", c, norm("Apple M4")) == 0 {
+		t.Error("M4 should match M4")
+	}
+	for _, n := range []string{"Apple M4 Pro", "Apple M4 Max", "Apple M4 Ultra"} {
+		if matchLen("apple-m4", c, norm(n)) != 0 {
+			t.Errorf("%s matched the M4 card", n)
+		}
+	}
+	if matchLen("rtx-pro-6000", Card{Name: "RTX PRO 6000"}, norm("NVIDIA RTX PRO 6000 Blackwell Workstation Edition")) == 0 {
+		t.Error("RTX PRO 6000 should still match")
+	}
+}

@@ -45,6 +45,19 @@ type Report struct {
 	Notes     []string  `json:"notes,omitempty"`
 }
 
+// AnyPick reports whether any fit is the registry's pick for its card,
+// so a legend for the mark is shown only when a row has it.
+func (r *Report) AnyPick() bool {
+	for _, g := range r.Groups {
+		for _, f := range g.Fits {
+			if f.Pick {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Group is one kind of GPU on this machine (n identical cards), the
 // catalog card it matched, and the recipes for it.
 type Group struct {

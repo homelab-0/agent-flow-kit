@@ -119,7 +119,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		} else {
 			env = append(env, "CUDA_HOME="+cuda)
 			if c := filepath.Clean(cuda); c != "/usr" && c != "/usr/local" && c != "/" {
-				path = filepath.Join(cuda, "bin") + string(os.PathListSeparator) + path
+				path = pathFirst(filepath.Join(c, "bin"), path)
 			}
 		}
 		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+path)
@@ -471,6 +471,18 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return fail(usageError{errors.New("use afk local vllm, or afk local vllm rm <version>")}, 2)
+}
+
+// pathFirst puts dir first on a PATH, once: an entry already there for it
+// moves to the front instead of showing twice.
+func pathFirst(dir, path string) string {
+	out := []string{dir}
+	for _, p := range filepath.SplitList(path) {
+		if p != "" && filepath.Clean(p) != dir {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, string(os.PathListSeparator))
 }
 
 // findCUDA is the system's CUDA toolkit for vLLM's kernel builds: the
