@@ -197,6 +197,12 @@ func TestTheAppsFiles(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Errorf("an asset: %d %v", w.Code, w.Header())
 	}
+	// A missing asset or logo is missing, not the app's page.
+	for _, p := range []string{"/assets/gone.js", "/logos/nobody.png"} {
+		if w := do(s, http.MethodGet, p, nil); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "<title>AFK") {
+			t.Errorf("%s: %d %s", p, w.Code, w.Body)
+		}
+	}
 	if w := do(s, http.MethodGet, "/../../etc/passwd", nil); strings.Contains(w.Body.String(), "root:") {
 		t.Error("escaped the files")
 	}
