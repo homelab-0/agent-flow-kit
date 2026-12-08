@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -169,10 +170,20 @@ type Proc struct {
 // Detect finds every engine AFK knows. m is the machine as read (for the
 // build each engine would get); nil skips that.
 func Detect(ctx context.Context, e Env, m *hw.Machine) []Info {
-	var out []Info
-	for _, man := range All() {
-		out = append(out, DetectOne(ctx, e, man, m))
+	// Side by side: each engine asks its program for a version and its
+	// port for an answer, and one that is slow to answer (a listener that
+	// says nothing) would hold up every engine after it.
+	mans := All()
+	out := make([]Info, len(mans))
+	var wg sync.WaitGroup
+	for i, man := range mans {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out[i] = DetectOne(ctx, e, man, m)
+		}()
 	}
+	wg.Wait()
 	return out
 }
 
