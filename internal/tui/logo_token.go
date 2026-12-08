@@ -49,6 +49,9 @@ func logoCode(name string) string {
 	if c, ok := engineCodes[base]; ok {
 		return c
 	}
+	if c, ok := familyCodes[base]; ok {
+		return c
+	}
 	u := strings.ToUpper(base)
 	if len(u) >= 2 {
 		return u[:2]

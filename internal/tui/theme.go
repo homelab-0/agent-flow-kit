@@ -52,6 +52,21 @@ var badgeColor = map[string]adaptive{
 	"KR": {"#6b3fd4", "#a98bff"},
 	"QW": {"#4f4ad6", "#9b97ff"},
 	"KM": {"#2b2b31", "#ececf1"},
+	// Model families.
+	"DS": {"#3a57d6", "#7f97ff"},
+	"LL": {"#0a66d8", "#5aa2ff"},
+	"GM": {"#2f6fd0", "#8ab4f8"},
+	"MS": {"#c4540a", "#ff9a3d"},
+	"PH": {"#0f7bc0", "#5cc0f5"},
+	"GL": {"#3247d6", "#8090ff"},
+	"NV": {"#4f8a00", "#8fd12a"},
+	"MM": {"#c2255c", "#ff6f9c"},
+	"CO": {"#2f6b52", "#d18ee2"},
+	"SF": {"#0a66d8", "#4da3ff"},
+	"GR": {"#2b2b31", "#ececf1"},
+	"LF": {"#2b2b31", "#ececf1"},
+	"HE": {"#2b2b31", "#ececf1"},
+	"OA": {"#2b2b31", "#ececf1"},
 }
 
 // Theme is the resolved styles for one terminal.

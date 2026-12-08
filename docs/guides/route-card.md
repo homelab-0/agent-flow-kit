@@ -248,7 +248,9 @@ Colour and animation follow your terminal: `NO_COLOR`, `TERM=dumb` or `AFK_MOTIO
 
 ## Logos
 
-Each route shows its CLI's logo, drawn the best way the terminal allows:
+Each route shows its CLI's logo. A local model's row shows its engine's, and a gateway's row the gateway's. A gateway AFK can't name shows the logo of the model's family instead, read from the start of the model's name: Qwen, DeepSeek, Llama, Gemma, Gemini, Mistral, Phi, GLM, Nemotron, MiniMax, Cohere, StepFun, Granite, LFM, Hermes, Kimi, GPT, Claude and Grok. A model of no family AFK knows keeps the `GW` tag, and so does every unnamed gateway row in a terminal that draws no images, where the tag says where the model runs. The Local tab's Models view and the web UI's local models draw the family's logo beside each model.
+
+Logos are drawn the best way the terminal allows:
 
 - **kitty and Ghostty:** small images, sent once with the kitty graphics protocol and drawn with its Unicode placeholders.
 - **kitty or Ghostty inside tmux:** the same images, if tmux passes them through. That needs `set -g allow-passthrough on` and 24-bit colour (`set -as terminal-features ',*:RGB'`). If either is missing, AFK says so once and draws brand-coloured tags.

@@ -69,7 +69,7 @@ export function RunDetail({ id }: { id: string }) {
             <div className="meta">
               {harness && (
                 <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
-                  <Logo h={harness} theme={theme} size="sm" />
+                  <Logo h={harness} model={model} theme={theme} size="sm" />
                   {routeText(harness, model, route?.effort)}
                 </span>
               )}
@@ -120,7 +120,7 @@ export function RunDetail({ id }: { id: string }) {
           <div className="sbox">
             <div className="sh">Route</div>
             <div className="rt">
-              {harness && <Logo h={harness} theme={theme} size="md" />}
+              {harness && <Logo h={harness} model={model} theme={theme} size="md" />}
               <div>
                 <div style={{ fontWeight: 600 }}>{harness ? routeText(harness, model, route?.effort) : "Not routed yet"}</div>
                 <div className="faint" style={{ fontSize: 12 }}>{rec?.pick === "afk" ? "AFK's pick" : rec?.pick === "yours" ? "your pick" : route?.cost_class ? route.cost_class : ""}</div>

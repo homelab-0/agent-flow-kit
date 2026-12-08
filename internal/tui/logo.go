@@ -259,7 +259,14 @@ const placeholderCells = placeholder + diac0 + diac0 + placeholder + diac0 + dia
 // logoName is the embedded logo for a route, or "" for none.
 func (t Theme) logoName(r engine.Route) string {
 	if r.IsGateway() {
-		return t.brandLogo(r.GatewayKind) // "" keeps the GW tag
+		// The gateway's own logo; one AFK couldn't name shows whose
+		// model it is instead. Where no image is drawn, and for a family
+		// AFK doesn't know, the row keeps the GW tag: it says where the
+		// model runs.
+		if n := t.brandLogo(r.GatewayKind); n != "" {
+			return n
+		}
+		return t.familyLogoName(r.Model)
 	}
 	switch r.Harness {
 	case "claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini":

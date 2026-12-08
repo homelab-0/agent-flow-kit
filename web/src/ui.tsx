@@ -31,6 +31,49 @@ export function storeTheme(t: Theme | null) {
 
 const colour = new Set(["claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini"]);
 const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot"]);
+
+// Model families with a logo, as the TUI's logo_family.go has them: the
+// words a model's name starts with, the logo, whether it is a
+// single-colour mark, and the family's name.
+const families: [string[], string, boolean, string][] = [
+  [["qwen", "qwq", "qvq"], "qwen", false, "Qwen"],
+  [["deepseek"], "deepseek", false, "DeepSeek"],
+  [["llama", "meta-llama", "codellama"], "meta", false, "Llama"],
+  [["gemma", "codegemma", "medgemma"], "gemma", false, "Gemma"],
+  [["gemini"], "gemini", false, "Gemini"],
+  [["mistral", "mixtral", "codestral", "devstral", "magistral", "ministral", "pixtral"], "mistral", false, "Mistral"],
+  [["phi"], "microsoft", false, "Phi"],
+  [["glm", "chatglm", "codegeex"], "zhipu", false, "GLM"],
+  [["nemotron"], "nvidia", false, "Nemotron"],
+  [["minimax", "abab"], "minimax", false, "MiniMax"],
+  [["command", "aya", "c4ai"], "cohere", false, "Cohere"],
+  [["step"], "stepfun", false, "StepFun"],
+  [["granite"], "ibm", true, "Granite"],
+  [["lfm"], "liquid", true, "Liquid"],
+  [["hermes"], "nousresearch", true, "Hermes"],
+  [["kimi", "moonshot"], "kimi", true, "Kimi"],
+  [["gpt", "o1", "o3", "o4"], "openai", true, "OpenAI"],
+  [["claude"], "claude", false, "Claude"],
+  [["grok"], "grok", true, "Grok"],
+];
+
+// familyLogo is the logo file and name of a model's family, or null: the
+// last part of the model's name must start with one of the family's
+// words, with no letter straight after it.
+export function familyLogo(model: string | undefined, theme: Theme): { file: string; name: string } | null {
+  let n = (model ?? "").trim().toLowerCase();
+  n = n.slice(n.lastIndexOf("/") + 1);
+  for (const [words, logo, single, name] of families) {
+    for (const w of words) {
+      if (!n.startsWith(w)) continue;
+      const next = n.charAt(w.length);
+      if (next === "" || next < "a" || next > "z") {
+        return { file: single ? `/logos/${logo}-${theme === "dark" ? "light" : "dark"}.png` : `/logos/${logo}.png`, name };
+      }
+    }
+  }
+  return null;
+}
 const display: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -61,8 +104,19 @@ export function logoFile(h: string | undefined, theme: Theme): string {
   return "";
 }
 
-export function Logo({ h, theme, size }: { h?: string; theme: Theme; size?: "sm" | "md" }) {
+// Logo is where a run goes: the CLI's logo. For one without a logo (a
+// gateway, an engine) it is whose model it is, when model is given and
+// its family is known.
+export function Logo({ h, theme, size, model }: { h?: string; theme: Theme; size?: "sm" | "md"; model?: string }) {
   const f = logoFile(h, theme);
+  const fam = f ? null : familyLogo(model, theme);
+  if (fam) {
+    return (
+      <span className={"lg" + (size ? " " + size : "")} title={fam.name}>
+        <img src={fam.file} alt={fam.name} />
+      </span>
+    );
+  }
   return (
     <span className={"lg" + (size ? " " + size : "")} title={cliName(h)}>
       {f ? <img src={f} alt={cliName(h)} /> : <span className="mono" style={{ fontSize: 10, color: "var(--fg2)" }}>{(h ?? "?").slice(0, 2).toUpperCase()}</span>}
