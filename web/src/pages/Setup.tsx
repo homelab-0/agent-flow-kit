@@ -882,6 +882,7 @@ function LocalModels() {
   const on = (id: string) => !!sv?.sources.find((s) => s.id === id)?.on;
   const held = (sv?.installed?.engines ?? []).reduce((n, e) => n + (e.models ?? []).length, 0);
   const hf = sv?.huggingface;
+  const lms = sv?.lmstudio;
   const cats = sv?.catalogs ?? [];
   const anyOn = !!sv?.sources.some((s) => s.on);
   const updateBtn = canManage && sv?.sources.some((s) => s.on && s.kind !== "installed") ? (
@@ -901,7 +902,7 @@ function LocalModels() {
             {sv?.installed && held > 0 ? `${held} model${held === 1 ? "" : "s"} on this machine.` : "Local models"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-            Models you already have, models to get from Hugging Face, and recipes from any catalog you turn on. AFK checks each against this machine itself, from what it read here; nothing about the machine is sent anywhere.
+            Models you already have, models to get from Hugging Face or LM Studio's list, and recipes from any catalog you turn on. AFK checks each against this machine itself, from what it read here; nothing about the machine is sent anywhere.
           </p>
         </div>
         {m.error && <div className="err">{m.error}</div>}
@@ -977,6 +978,55 @@ function LocalModels() {
                   </tbody>
                 </table>
               </div>
+            )}
+          </section>
+        )}
+        {lms && (
+          <section className="box" style={{ overflow: "hidden" }}>
+            <div style={{ padding: "12px 16px 4px" }}>
+              <b style={{ fontWeight: 600 }}>LM Studio's picks</b>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                {" · its own figures"}
+                {whenText(lms.fetched_at) ? ` · read ${whenText(lms.fetched_at)}${lms.stale ? " (over a day old)" : ""}` : ""}
+              </span>
+            </div>
+            {lms.error && <div className="err" style={{ margin: "4px 16px 10px" }}>{lms.error}</div>}
+            {lms.not_read && !lms.error && <div className="muted" style={{ padding: "4px 16px 12px" }}>Not read yet. {canManage ? "Read sources again fetches the list." : "Run afk local models on this machine to read it."}</div>}
+            {(lms.models ?? []).length > 0 && (
+              <>
+                <div style={{ overflowX: "auto" }}>
+                  <table className="tbl">
+                    <thead><tr><th>Model</th><th>Sizes</th><th>Needs at least</th><th>LM Studio says</th><th>Downloads</th></tr></thead>
+                    <tbody>
+                      {(lms.models ?? []).map((x) => {
+                        const big = !!lms.memory_bytes && !!x.min_memory_bytes && x.min_memory_bytes > lms.memory_bytes;
+                        const says = [x.tool_use ? "tools" : "", x.vision === "yes" ? "vision" : x.vision === "some" ? "vision in some sizes" : "", x.reasoning ? "reasoning" : "", (x.formats ?? []).join(" and ")].filter(Boolean).join(" · ");
+                        return (
+                          <tr key={x.key}>
+                            <td className="wrap" style={{ minWidth: 220 }}>
+                              <span className="mono">{x.key}</span>
+                              {x.description ? <div className="faint" style={{ fontSize: 12.5, maxWidth: 520 }}>{x.description}</div> : null}
+                            </td>
+                            <td className="mono">{(x.params ?? []).join(" ") || "—"}</td>
+                            <td className="mono" style={{ whiteSpace: "nowrap" }}>
+                              {x.min_memory_bytes ? bytesText(x.min_memory_bytes) : "—"}
+                              {big ? <div className="warn" style={{ fontSize: 12.5, whiteSpace: "normal" }}>more than this machine has</div> : null}
+                            </td>
+                            <td className="wrap" style={{ fontSize: 12.5 }}>{says || <span className="faint">—</span>}</td>
+                            <td className="mono">{x.downloads ? countText(x.downloads) : "—"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="faint" style={{ padding: "8px 16px 12px", fontSize: 12.5 }}>
+                  "Needs at least" is what LM Studio says a model's smallest download takes; AFK measured none of it.{" "}
+                  {lms.installed
+                    ? <>Download one with <span className="mono">afk local pull lmstudio:MODEL</span>; LM Studio picks the size for this machine.</>
+                    : <>LM Studio isn't installed here. Setup › Engines installs it, and <span className="mono">afk local pull lmstudio:MODEL</span> then downloads one.</>}
+                </div>
+              </>
             )}
           </section>
         )}

@@ -400,6 +400,9 @@ type LocalSources struct {
 	// Installed "off" leaves out the models your engines already hold;
 	// "on" is the default.
 	Installed string `toml:"installed,omitempty"`
+	// LMStudio turns the list of LM Studio's staff picks "on" or "off".
+	// Unset, it is on only on a machine that has LM Studio.
+	LMStudio string `toml:"lmstudio,omitempty"`
 	// Registry turns the Local AI registry's catalog of tested recipes
 	// "on" or "off". Unset, it is on only on a machine that downloaded
 	// the catalog before sources could be chosen.
@@ -424,7 +427,7 @@ const MaxLocalCatalogs = 16
 
 // LocalSourceIDs are the built-in sources' ids, which a catalog of your
 // own can't take.
-var LocalSourceIDs = []string{"huggingface", "installed", "registry"}
+var LocalSourceIDs = []string{"huggingface", "installed", "lmstudio", "registry"}
 
 // Bench is the benchmark catalog's sources.
 type Bench struct {
@@ -881,6 +884,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	ls := c.Local.Sources
 	oneOf("local.sources.huggingface", ls.HuggingFace, OnOff)
 	oneOf("local.sources.installed", ls.Installed, OnOff)
+	oneOf("local.sources.lmstudio", ls.LMStudio, OnOff)
 	oneOf("local.sources.registry", ls.Registry, OnOff)
 	if ls.HuggingFaceToken != "" {
 		if _, err := ParseSecretRef(ls.HuggingFaceToken); err != nil {
