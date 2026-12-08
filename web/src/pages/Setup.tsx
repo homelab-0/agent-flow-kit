@@ -709,7 +709,7 @@ function ThisMachine() {
                   {v.gpus.map((g, i) => (
                     <tr key={g.pci || g.name + i}>
                       <td><b style={{ fontWeight: 600 }}>{g.name}</b></td>
-                      <td className="mono wrap">{gpuMemory(g)}</td>
+                      <td className="mono wrap" style={{ minWidth: 220 }}>{gpuMemory(g)}</td>
                       <td className="wrap">{g.counts ? <span className="good">counts</span> : <span className="faint">not counted: {g.why}</span>}</td>
                       <td className="muted wrap" style={{ fontSize: 12.5 }}>{[g.driver && `driver ${g.driver}`, g.cuda && `CUDA ${g.cuda}`, g.compute && `compute ${g.compute}`].filter(Boolean).join(" · ") || "—"}</td>
                       <td className="faint mono" style={{ fontSize: 12 }}>{g.source}</td>

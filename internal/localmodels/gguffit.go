@@ -147,6 +147,13 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		}
 	}
 	ctx := CtxLabel(f.Ctx)
+	// Where the experts may go. Beside a card it is system memory; on a
+	// GPU that shares the machine's memory it is whatever of the one pool
+	// the rest of the model leaves, the GPU's own limit or not.
+	expertRoom := f.RAMFree
+	if unified {
+		expertRoom = f.GPUFree + f.RAMFree - (f.Need - expertShare(s, weights))
+	}
 	switch {
 	case unified && !m.Memory.AvailableKnown:
 		f.Level, f.Text = Unknown, "the GPU uses the machine's memory, and AFK couldn't read how much of it is free"
@@ -156,7 +163,7 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Level = OnGPU
 		f.Text = fmt.Sprintf("fits on the GPU at %s: needs %s of %s free", ctx, hw.Bytes(f.Need), hw.Bytes(f.GPUFree))
 	case gpus > 0 && s.Experts > 0 && s.SplitCount <= 1 && s.ExpertBytes > 0 && s.TensorBytes > 0 && m.Memory.AvailableKnown &&
-		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= f.RAMFree:
+		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= expertRoom:
 		f.Level = ExpertsCPU
 		f.Text = fmt.Sprintf("fits at %s with its experts in system memory (%s there, %s on the GPU); slower", ctx, hw.Bytes(expertShare(s, weights)), hw.Bytes(f.Need-expertShare(s, weights)))
 	case m.Memory.AvailableKnown && f.Need <= f.GPUFree+f.RAMFree:

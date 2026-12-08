@@ -161,4 +161,16 @@ func TestFitGGUFUnified(t *testing.T) {
 	if f := FitGGUF(qwen3_8b(), 2<<30, apu, 16384); f.Level != OnGPU {
 		t.Errorf("apu small: %+v", f)
 	}
+	// Experts kept off the GPU still come out of the one pool: 24 GiB of
+	// them is more than the 22 GiB past the GPU's limit, but the rest of
+	// the model leaves the GPU's share half empty, so it all fits.
+	moe := qwen3_8b()
+	moe.Experts, moe.ExpertsUsed, moe.TensorBytes, moe.ExpertBytes = 128, 8, 100, 80
+	if f := FitGGUF(moe, 30<<30, apu, 16384); f.Level != ExpertsCPU {
+		t.Errorf("apu experts: %+v", f)
+	}
+	// Past the pool it doesn't.
+	if f := FitGGUF(moe, 40<<30, apu, 16384); f.Level == ExpertsCPU || f.Level == OnGPU {
+		t.Errorf("apu experts past the pool: %+v", f)
+	}
 }
