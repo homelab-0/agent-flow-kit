@@ -38,6 +38,11 @@ func pixelMarks() map[string][2]markCell {
 	marksOnce.Do(func() {
 		marks = map[string][2]markCell{}
 		for _, name := range logoNames() {
+			if strings.HasPrefix(name, gatewayMark) {
+				// The gateway's dot would be most of a mark this small:
+				// such a row keeps its GW tag.
+				continue
+			}
 			b, err := logoFS.ReadFile("logos/" + name + ".png")
 			if err != nil {
 				continue

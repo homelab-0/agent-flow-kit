@@ -198,7 +198,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			nameW = max(nameW, min(ansiWidth(row.fit.ModelName)+4, 32))
 		}
 	}
-	nameW = max(min(nameW, w-4-13-6-10), 10)
+	nameW = max(min(nameW, w-4-13-6-10-3), 10)
 	i := 0
 	section := func() {
 		if len(out) > 2 {
@@ -294,13 +294,18 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		for _, r := range hv.Repos {
 			rw = max(rw, min(ansiWidth(r.ID)+2, 56))
 		}
-		rw = max(min(rw, w-4-30), 12)
+		rw = max(min(rw, w-4-30-3), 12)
 		for _, r := range hv.Repos {
 			tail := ""
 			if r.Gated {
 				tail = "gated"
 			}
-			row := line{sg(t.Plain, "   "+col(r.ID, rw)+" "), sg(t.Plain, col(downloadsText(r.Downloads)+" ↓", 10)), sg(t.Dim, col(strconv.FormatInt(r.Likes, 10)+" ♥", 8)), sg(t.Warn, tail)}
+			// The family of the model the repo is named after.
+			fam, ok := t.familyLogo(r.ID[strings.LastIndex(r.ID, "/")+1:])
+			if !ok {
+				fam = sg(t.Plain, "  ")
+			}
+			row := line{sg(t.Plain, "   "), fam, sg(t.Plain, " "+col(r.ID, rw)+" "), sg(t.Plain, col(downloadsText(r.Downloads)+" ↓", 10)), sg(t.Dim, col(strconv.FormatInt(r.Likes, 10)+" ♥", 8)), sg(t.Warn, tail)}
 			out = append(out, p.selRow(row, i, w))
 			i++
 		}
@@ -382,7 +387,12 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 				if f.Measured {
 					tail += " · speed measured here"
 				}
-				row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
+				// Whose model it is, where AFK knows the family.
+				fam, ok := t.familyLogo(f.ModelName)
+				if !ok {
+					fam = sg(t.Plain, "  ")
+				}
+				row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "), fam, sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
 					sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
 				if i == sel {
 					// The selected recipe opens in place, under its row, and

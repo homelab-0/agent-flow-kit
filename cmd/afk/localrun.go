@@ -216,6 +216,9 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	r, ok := cat.Recipes[id]
 	if !ok {
+		if name := shadowedRecipe(ctx, id); name != "" {
+			return fail(fmt.Errorf("%s has a recipe %s, but it names a model, weights or card that another catalog that is on describes differently, so AFK can't tell which is meant; turn the other catalog off (afk local sources)", name, id))
+		}
 		return fail(fmt.Errorf("the catalog has no recipe %s (afk local models --all lists them)", id))
 	}
 	store := modelStore(e)
@@ -518,7 +521,7 @@ func printRunPlan(w io.Writer, id string, s localrun.Spec, tokenAsk []string, rt
 		state := "left out: the image would get your Hugging Face token; --hf-token passes it"
 		switch {
 		case hfTokenOK && hfToken() == "":
-			state = "--hf-token, but HF_TOKEN isn't set, so none is passed"
+			state = "--hf-token, but no Hugging Face token is stored or set (afk local sources token), so none is passed"
 		case hfTokenOK:
 			state = "yours, passed through the environment (--hf-token)"
 		}

@@ -58,6 +58,12 @@ func (p *Panel) sourcesKey(k string) tea.Cmd {
 			p.notice = s.Name + " is built in; ↵ turns it off"
 			return nil
 		}
+		if p.xArmed != "source:"+s.ID {
+			p.xArmed = "source:" + s.ID
+			p.notice = "press x again to remove " + s.Name + " and the copy AFK keeps of it"
+			return nil
+		}
+		p.xArmed = ""
 		return p.run("local", "sources", "rm", s.ID)
 	}
 	return nil

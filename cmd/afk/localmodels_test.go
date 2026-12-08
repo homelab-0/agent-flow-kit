@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -76,7 +75,7 @@ func testRegistry(t *testing.T) *httptest.Server {
 	})
 	localstore.HFBase, searchHTTP = hf.URL, hf.Client()
 	hfListNow = func() time.Time { return time.Date(2026, 12, 8, 16, 40, 0, 0, time.UTC) }
-	storedHFToken = func() (string, error) { return "", nil }
+	storedHFToken = func(string) (string, error) { return "", nil }
 	t.Setenv("HF_TOKEN", "")
 	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
 	probeEngines = func(context.Context, localengine.Env, *hw.Machine) []localengine.Info {
@@ -299,9 +298,8 @@ func TestHFToken(t *testing.T) {
 	t.Setenv("AFK_CONFIG", "")
 	t.Setenv("HF_TOKEN", "")
 	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
-	reset := func() { hfTokenOnce, hfTokenVal, hfTokenErr = sync.Once{}, "", nil }
-	reset()
-	t.Cleanup(reset)
+	hfTokenForget()
+	t.Cleanup(hfTokenForget)
 	if hfToken() != "" || !strings.HasPrefix(hfTokenState(), "none") {
 		t.Errorf("no token: %q %q", hfToken(), hfTokenState())
 	}
@@ -310,7 +308,7 @@ func TestHFToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("MY_HF_TOKEN", "hf_fromtheref")
-	reset()
+	// A token stored after the first look is taken up without a restart.
 	if hfToken() != "hf_fromtheref" || hfTokenState() != "set (env:MY_HF_TOKEN)" {
 		t.Errorf("from the setting: %q %q", hfToken(), hfTokenState())
 	}
@@ -318,13 +316,32 @@ func TestHFToken(t *testing.T) {
 	if hfToken() != "hf_fromenv" || !strings.Contains(hfTokenState(), "HF_TOKEN in the environment") {
 		t.Errorf("the environment wins: %q %q", hfToken(), hfTokenState())
 	}
-	// A reference that can't be read gives no token, and the state says so
-	// without the value.
+	// A reference that can't be read gives no token and isn't kept: the
+	// next call reads it again. The state never reads it, and names a
+	// command or a file by its kind only.
 	t.Setenv("HF_TOKEN", "")
-	t.Setenv("MY_HF_TOKEN", "")
-	reset()
-	if hfToken() != "" || !strings.Contains(hfTokenState(), "can't be read now") {
+	if _, err := config.SetKey(paths, hfTokenKey, "env:OTHER_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	if hfToken() != "" || hfTokenState() != "set (env:OTHER_HF_TOKEN)" {
 		t.Errorf("unreadable: %q %q", hfToken(), hfTokenState())
+	}
+	t.Setenv("OTHER_HF_TOKEN", "hf_later")
+	if hfToken() != "hf_later" {
+		t.Errorf("a store that answers later: %q", hfToken())
+	}
+	ran := filepath.Join(home, "ran")
+	if _, err := config.SetKey(paths, hfTokenKey, "cmd:touch "+ran+"; echo hf_cmd", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := hfTokenState(); got != "set (a command prints it)" {
+		t.Errorf("command state: %q", got)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("saying where the token comes from ran its command")
+	}
+	if _, err := config.SetKey(paths, hfTokenKey, "env:OTHER_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
 	}
 	// The key setting is one afk secret knows.
 	if ks, err := keySettings(paths); err != nil || len(ks) != 1 || ks[0].Setting != hfTokenKey || ks[0].Name != hfTokenName {
@@ -335,5 +352,32 @@ func TestHFToken(t *testing.T) {
 	}
 	if u := secretUsers(paths, hfTokenName); len(u) != 1 || u[0] != hfTokenKey {
 		t.Errorf("users of the stored token: %v", u)
+	}
+}
+
+// A recipe of a second catalog is looked up with its own model and
+// card, or not at all: never with another catalog's under the same name.
+func TestMergeCatalog(t *testing.T) {
+	mk := func() *localmodels.Catalog {
+		return &localmodels.Catalog{Models: map[string]localmodels.Model{}, Builds: map[string]localmodels.Build{}, Cards: map[string]localmodels.Card{}, Recipes: map[string]localmodels.Recipe{}}
+	}
+	reg, mine, dst := mk(), mk(), mk()
+	reg.Models["m"] = localmodels.Model{Name: "Registry's"}
+	reg.Recipes["r1"] = localmodels.Recipe{Model: "m"}
+	mine.Models["m"] = localmodels.Model{Name: "Mine"}
+	mine.Models["own"] = localmodels.Model{Name: "Own"}
+	mine.Recipes["r1"] = localmodels.Recipe{Model: "own"}
+	mine.Recipes["r2"] = localmodels.Recipe{Model: "m"}
+	mine.Recipes["r3"] = localmodels.Recipe{Model: "own"}
+	mergeCatalog(dst, reg)
+	mergeCatalog(dst, mine)
+	if dst.Recipes["r1"].Model != "m" || dst.Models["m"].Name != "Registry's" {
+		t.Errorf("the first catalog's recipe should win: %+v", dst.Recipes["r1"])
+	}
+	if _, ok := dst.Recipes["r2"]; ok {
+		t.Error("r2 names a model the registry describes differently, and was merged")
+	}
+	if dst.Recipes["r3"].Model != "own" || dst.Models["own"].Name != "Own" {
+		t.Errorf("r3 should come with its model: %+v", dst)
 	}
 }

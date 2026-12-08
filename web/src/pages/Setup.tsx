@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
 import type { APIView, CatalogView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, ModelSource, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
-import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
+import { cliName, dayClock, familyLogo, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
 export function Setup({ view }: { view: string }) {
   if (view === "keys") return <Keys />;
@@ -954,7 +954,7 @@ function LocalModels() {
             <div style={{ padding: "12px 16px 4px" }}>
               <b style={{ fontWeight: 600 }}>Hugging Face</b>
               <span className="faint" style={{ fontSize: 12.5 }}>
-                {hf.sort === "trendingScore" ? " · GGUF repos trending now" : hf.sort ? " · most downloaded GGUF repos" : ""}
+                {hf.sort === "trending" ? " · GGUF repos trending now" : hf.sort ? " · most downloaded GGUF repos" : ""}
                 {whenText(hf.fetched_at) ? ` · read ${whenText(hf.fetched_at)}${hf.stale ? " (over a day old)" : ""}` : ""}
               </span>
             </div>
@@ -1106,10 +1106,14 @@ function ModelSearch({ ask }: { ask: { q: string; n: number } }) {
 }
 
 function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: () => void }) {
+  const fam = familyLogo(f.model_name);
   return (
     <>
       <tr className="click" onClick={onToggle} aria-expanded={open}>
         <td>
+          {fam
+            ? <span className="lg sm" title={fam.name} style={{ marginRight: 8, verticalAlign: "middle" }}><img src={fam.file} alt={fam.name} /></span>
+            : <span aria-hidden="true" style={{ display: "inline-block", width: 28 }} />}
           <button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}>
             <b style={{ fontWeight: 600 }}>{f.model_name}</b>
           </button>

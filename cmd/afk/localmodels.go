@@ -273,7 +273,7 @@ func localModelsCmd(argv []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	v, err := modelsView(ctx, modelsOpts{fetch: true, fit: o})
+	v, err := modelsView(ctx, modelsOpts{fetch: true, fit: o, catalogsOnly: len(want) > 0})
 	if err != nil {
 		fmt.Fprintln(stderr, "afk:", err)
 		return 1

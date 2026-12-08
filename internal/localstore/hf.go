@@ -123,9 +123,9 @@ func hfStatusErr(resp *http.Response, what string) error {
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		why := "a gated model needs its terms accepted on huggingface.co and HF_TOKEN set; a private or missing repo is refused the same way"
+		why := "a gated model needs its terms accepted on huggingface.co and your Hugging Face token (afk local sources token, or HF_TOKEN); a private or missing repo is refused the same way"
 		if resp.Request != nil && resp.Request.Header.Get("Authorization") != "" {
-			why = "HF_TOKEN may be expired or wrong, or its account hasn't accepted a gated model's terms; a private or missing repo is refused the same way"
+			why = "your Hugging Face token may be expired or wrong, or its account hasn't accepted a gated model's terms; a private or missing repo is refused the same way"
 		}
 		if msg != "" {
 			return fmt.Errorf("%s: Hugging Face refused (%s: %s); %s", what, resp.Status, msg, why)

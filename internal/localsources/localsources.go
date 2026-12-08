@@ -223,7 +223,7 @@ func HFListPath(cacheDir string) string { return filepath.Join(cacheDir, "hf-ggu
 
 // Stale reports whether the list is old enough to read again.
 func (l HFList) Stale(now time.Time) bool {
-	return l.FetchedAt.IsZero() || now.Sub(l.FetchedAt) > HFListAge
+	return l.FetchedAt.IsZero() || now.Sub(l.FetchedAt) > HFListAge || l.FetchedAt.After(now.Add(time.Hour))
 }
 
 // LoadHFList reads the kept list; ErrNotDownloaded when there is none.
@@ -259,8 +259,9 @@ func FetchHFList(ctx context.Context, client *http.Client, cacheDir, token strin
 	if err != nil {
 		return HFList{}, err
 	}
-	if rs == nil {
-		rs = []localstore.HFRepo{}
+	if len(rs) == 0 {
+		// Not kept: an empty answer would hide the list for a day.
+		return HFList{}, errors.New("Hugging Face listed no GGUF repos")
 	}
 	l := HFList{Schema: hfListSchema, Sort: sorted, FetchedAt: now.UTC(), Repos: rs}
 	b, err := json.MarshalIndent(l, "", "  ")

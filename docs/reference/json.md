@@ -290,7 +290,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 `afk local models --json` prints what the [sources](../guides/local-models.md#sources) that are on list: `read_at` (when the machine was read), `sources` (every source, as [`afk local sources --json`](#local-sources-afk-local-sources1) lists them) and one part per kind of source.
 
 - `installed` (absent when that source is off): `engines`, each with `name`, `display`, `running`, `note` (why it lists no models) and `models`: `name`, `status`, `check` (AFK's last load of it, in words), `checked_at` and `speed` (AFK's last bench). `check` and `speed` are absent when AFK never ran one.
-- `huggingface` (absent when that source is off): `sort` (`trendingScore` or `downloads`), `fetched_at`, `repos` (each as in [`afk local search`](#local-search-afk-local-search1)), `not_read` (the list was never read on this machine), `stale` (it is over a day old) and `error` (why the last read failed; the kept list is still printed).
+- `huggingface` (absent when that source is off): `sort` (`trending` or `downloads`), `fetched_at`, `repos` (each as in [`afk local search`](#local-search-afk-local-search1)), `not_read` (the list was never read on this machine), `stale` (it is over a day old) and `error` (why the last read failed; the kept list is still printed).
 - `catalogs`, one per catalog that is on: `source` (its id), `name`, and `report`, or `not_downloaded`, or `error`.
 
 Version 1 printed one catalog's report at the top level. That report is now each catalog's `report`; it keeps `schema: "afk-local-models/1"` and adds `source` and `source_name`.

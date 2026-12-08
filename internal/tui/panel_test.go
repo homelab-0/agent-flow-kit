@@ -1794,7 +1794,7 @@ func TestPanelLocalModels(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
-		"Qwen3.8-27B", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
+		"QW Qwen3.8-27B", "   Inkling-2-Mini", "QW unsloth/Qwen3.9-30B-GGUF", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
 		"u read sources again",
 		// Every source that is on, in one list: what the engines hold,
 		// with the selected model's last load and bench…
@@ -1944,6 +1944,10 @@ func TestPanelLocalSources(t *testing.T) {
 	}
 	if got := src.ran[len(src.ran)-1]; strings.Join(got, " ") != "config-set local.sources.catalogs.mine.enabled true" {
 		t.Errorf("ran %v", got)
+	}
+	// Removing one of your own takes two x's.
+	if cmd := p.Update(key("x")); cmd != nil || !strings.Contains(panelText(p), "press x again to remove") {
+		t.Errorf("the first x should only ask:\n%s", panelText(p))
 	}
 	if cmd := p.Update(key("x")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local sources rm mine" {
 		t.Errorf("x ran %v", src.cmds)

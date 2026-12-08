@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -145,10 +146,7 @@ func loadCatalog(ctx context.Context, fetch bool) (*localmodels.Catalog, localmo
 				Models: map[string]localmodels.Model{}, Builds: map[string]localmodels.Build{}, Cards: map[string]localmodels.Card{}, Recipes: map[string]localmodels.Recipe{}}
 			meta = l.meta
 		}
-		mergeInto(merged.Models, l.cat.Models)
-		mergeInto(merged.Builds, l.cat.Builds)
-		mergeInto(merged.Cards, l.cat.Cards)
-		mergeInto(merged.Recipes, l.cat.Recipes)
+		mergeCatalog(merged, l.cat)
 	}
 	switch {
 	case merged != nil:
@@ -159,19 +157,67 @@ func loadCatalog(ctx context.Context, fetch bool) (*localmodels.Catalog, localmo
 	return nil, localmodels.Meta{}, errNoCatalog
 }
 
-func mergeInto[V any](dst, src map[string]V) {
-	for k, v := range src {
-		if _, ok := dst[k]; !ok {
-			dst[k] = v
+// mergeCatalog adds src's recipes to dst, each with the model, weights
+// and card it names. A recipe is left out when dst has its key already,
+// or when dst has another catalog's model, weights or card under a name
+// the recipe uses: it would be read with the other catalog's figures.
+func mergeCatalog(dst, src *localmodels.Catalog) {
+	for k, r := range src.Recipes {
+		if _, ok := dst.Recipes[k]; ok {
+			continue
+		}
+		if !sameOrNew(dst.Models, src.Models, r.Model) || !sameOrNew(dst.Builds, src.Builds, r.Weights) || !sameOrNew(dst.Cards, src.Cards, r.Card) {
+			continue
+		}
+		dst.Recipes[k] = r
+		copyKey(dst.Models, src.Models, r.Model)
+		copyKey(dst.Builds, src.Builds, r.Weights)
+		copyKey(dst.Cards, src.Cards, r.Card)
+	}
+}
+
+// sameOrNew reports whether dst can hold src's entry for k: it has none
+// yet, or the same one.
+func sameOrNew[V any](dst, src map[string]V, k string) bool {
+	have, ok := dst[k]
+	if !ok {
+		return true
+	}
+	want, ok := src[k]
+	return !ok || reflect.DeepEqual(have, want)
+}
+
+func copyKey[V any](dst, src map[string]V, k string) {
+	if v, ok := src[k]; ok {
+		dst[k] = v
+	}
+}
+
+// shadowedRecipe names the catalog that has the recipe when the lookup
+// catalog left it out (see mergeCatalog), "" when none has it.
+func shadowedRecipe(ctx context.Context, key string) string {
+	list, err := localSources()
+	if err != nil {
+		return ""
+	}
+	for _, l := range loadCatalogs(ctx, list, false) {
+		if l.err == nil {
+			if _, ok := l.cat.Recipes[key]; ok {
+				return l.src.Name
+			}
 		}
 	}
+	return ""
 }
 
 // modelsOpts is how the view is made: fetch downloads what a source that
 // is on hasn't got yet (and a Hugging Face list older than a day).
 type modelsOpts struct {
 	fetch bool
-	fit   localmodels.Options
+	// catalogsOnly leaves out what the engines hold and Hugging Face's
+	// list, for a question about one recipe.
+	catalogsOnly bool
+	fit          localmodels.Options
 	// machine and infos are the machine and its engines as already
 	// read, so a caller that has them doesn't read everything twice; nil
 	// reads them.
@@ -194,14 +240,14 @@ func modelsView(ctx context.Context, o modelsOpts) (*localsources.View, error) {
 	v := &localsources.View{Schema: localsources.ViewSchema, ReadAt: m.ReadAt, Sources: list, Catalogs: []localsources.CatalogView{}}
 	_, e := engineOps()
 	benches := readBenches(e)
-	if s, _ := localsources.Find(list, localsources.Installed); s.On {
+	if s, _ := localsources.Find(list, localsources.Installed); s.On && !o.catalogsOnly {
 		infos := o.infos
 		if infos == nil {
 			infos = probeEngines(ctx, e, &m)
 		}
 		v.Installed = installedView(pulledEngines(ctx, e, infos, benches))
 	}
-	if s, _ := localsources.Find(list, localsources.HuggingFace); s.On {
+	if s, _ := localsources.Find(list, localsources.HuggingFace); s.On && !o.catalogsOnly {
 		v.HuggingFace = hfView(ctx, o.fetch)
 	}
 	for _, l := range loadCatalogs(ctx, list, o.fetch) {
@@ -279,12 +325,20 @@ func installedView(engines []pulledEngine) *localsources.InstalledView {
 
 // The Hugging Face token: HF_TOKEN in the environment, else what
 // local.sources.huggingface_token points at (afk:hf.token in AFK's
-// secret store, or a reference to another one). It is read once.
-var (
-	hfTokenOnce sync.Once
-	hfTokenVal  string
-	hfTokenErr  error
-)
+// secret store, or a reference to another one). A token that was read
+// is kept for a minute, under the reference it came from, so a long
+// run (the control panel, afk host) takes up a token stored, replaced
+// or forgotten meanwhile, and a store that was locked is asked again.
+var hfTokenKept struct {
+	sync.Mutex
+	ref string
+	val string
+	at  time.Time
+}
+
+// hfTokenAge is how long a token that was read is used without
+// reading it again.
+const hfTokenAge = time.Minute
 
 // hfTokenName is the name the token is stored under in AFK's own store.
 const hfTokenName = "hf.token"
@@ -297,6 +351,13 @@ func hfToken() string {
 	return t
 }
 
+// hfTokenForget drops the kept token, after it was stored or forgotten.
+func hfTokenForget() {
+	hfTokenKept.Lock()
+	hfTokenKept.ref, hfTokenKept.val, hfTokenKept.at = "", "", time.Time{}
+	hfTokenKept.Unlock()
+}
+
 // hfTokenFrom is the token and, when a stored one couldn't be read, why.
 func hfTokenFrom() (string, error) {
 	if t := os.Getenv("HF_TOKEN"); t != "" {
@@ -305,17 +366,36 @@ func hfTokenFrom() (string, error) {
 	if t := os.Getenv("HUGGING_FACE_HUB_TOKEN"); t != "" {
 		return t, nil
 	}
-	hfTokenOnce.Do(func() { hfTokenVal, hfTokenErr = storedHFToken() })
-	return hfTokenVal, hfTokenErr
-}
-
-// storedHFToken reads the token the config points at; tests replace it.
-var storedHFToken = func() (string, error) {
-	cfg, err := sourcesConfig()
-	if err != nil || cfg.HuggingFaceToken == "" {
+	ref := hfTokenRef()
+	if ref == "" {
 		return "", nil
 	}
-	ref, err := config.ParseSecretRef(cfg.HuggingFaceToken)
+	hfTokenKept.Lock()
+	defer hfTokenKept.Unlock()
+	if hfTokenKept.ref == ref && time.Since(hfTokenKept.at) < hfTokenAge {
+		return hfTokenKept.val, nil
+	}
+	val, err := storedHFToken(ref)
+	if err != nil {
+		// Not kept: the next call asks the store again.
+		return "", err
+	}
+	hfTokenKept.ref, hfTokenKept.val, hfTokenKept.at = ref, val, time.Now()
+	return val, nil
+}
+
+// hfTokenRef is the reference the setting holds, "" when none.
+func hfTokenRef() string {
+	cfg, err := sourcesConfig()
+	if err != nil {
+		return ""
+	}
+	return cfg.HuggingFaceToken
+}
+
+// storedHFToken reads the token a reference points at; tests replace it.
+var storedHFToken = func(raw string) (string, error) {
+	ref, err := config.ParseSecretRef(raw)
 	if err != nil {
 		return "", err
 	}
@@ -325,7 +405,10 @@ var storedHFToken = func() (string, error) {
 	return config.ResolveSecret(ctx, ref, config.SecretEnv{Home: home, Getenv: os.Getenv})
 }
 
-// hfTokenState says in words where the token comes from, never the token.
+// hfTokenState says in words where the token comes from, never the
+// token. It doesn't read the token: listing the sources must not run a
+// command or open a keychain. A reference that is a command or a file
+// is named by its kind only, as the web UI's settings do.
 func hfTokenState() string {
 	switch {
 	case os.Getenv("HF_TOKEN") != "":
@@ -333,14 +416,16 @@ func hfTokenState() string {
 	case os.Getenv("HUGGING_FACE_HUB_TOKEN") != "":
 		return "from HUGGING_FACE_HUB_TOKEN in the environment"
 	}
-	cfg, err := sourcesConfig()
-	if err != nil || cfg.HuggingFaceToken == "" {
+	ref := hfTokenRef()
+	switch {
+	case ref == "":
 		return "none (public repos only; afk local sources token stores one)"
+	case strings.HasPrefix(ref, "cmd:"):
+		return "set (a command prints it)"
+	case strings.HasPrefix(ref, "file:"):
+		return "set (read from a file)"
 	}
-	if _, err := hfTokenFrom(); err != nil {
-		return cfg.HuggingFaceToken + ", which can't be read now: " + err.Error()
-	}
-	return "set (" + cfg.HuggingFaceToken + ")"
+	return "set (" + ref + ")"
 }
 
 const sourcesUsage = `afk local sources [--json]        where the lists of models come from
@@ -544,7 +629,9 @@ func addCatalogSource(paths config.Paths, id, where, name string) (string, error
 	}
 	if name != "" {
 		if _, err := config.SetKey(paths, key+".name", name, false); err != nil {
-			return "", fmt.Errorf("the catalog was added, but its name wasn't saved: %w", err)
+			// Not left half added: the same command works again.
+			_, _ = config.RemoveSection(paths, key)
+			return "", fmt.Errorf("the catalog wasn't added, as its name can't be saved: %w", err)
 		}
 	}
 	return "Added the catalog " + id + ". afk local models lists its recipes for this machine.", nil
@@ -578,8 +665,10 @@ func hfTokenCmd(args []string, paths config.Paths, home string, stdout, stderr i
 	st := secrets.Open(statedir.Dir(home, os.Getenv))
 	switch {
 	case len(args) == 0:
+		defer hfTokenForget()
 		return secretRun([]string{"set", hfTokenName, "--for", hfTokenKey}, st, home, paths, stdSecretIO(), stdout, stderr)
 	case len(args) == 1 && args[0] == "--clear":
+		defer hfTokenForget()
 		if _, err := config.SetKey(paths, hfTokenKey, "", false); err != nil {
 			fmt.Fprintln(stderr, "afk:", err)
 			return 1

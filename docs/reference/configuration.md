@@ -190,8 +190,8 @@ Where the lists of local models come from; see [sources](../guides/local-models.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `url` | string | an `https` address to download it from. One of `url` and `file` |
-| `file` | string | a file on this machine, absolute or under `~` |
+| `url` | string | an `https` address to download it from (plain `http` only for this machine: `localhost`, `127.0.0.1`, `::1`). A redirect is followed only to another `https` address. One of `url` and `file` |
+| `file` | string | a file on this machine, absolute or under `~`, 64 MB at most |
 | `name` | string | what to call it in lists. Unset: the id |
 | `enabled` | bool | `false` turns it off without forgetting it. Default `true` |
 

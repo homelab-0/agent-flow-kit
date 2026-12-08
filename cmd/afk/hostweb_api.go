@@ -368,6 +368,7 @@ func webRoutes(api *host.API, h *hostDeps) {
 			if err != nil {
 				return nil, host.Errorf(http.StatusBadRequest, "%v", err)
 			}
+			api.Bus.Publish(host.ConfigChanged, "", map[string]string{"key": "local.sources"})
 			return map[string]string{"said": said}, nil
 		})
 	}
