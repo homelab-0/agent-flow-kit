@@ -46,6 +46,10 @@ type Env struct {
 	// started again on the same port reads differently (nil: the real
 	// one; "" where it can't be read).
 	ListenID func(port int) string
+	// PortHeld says who holds an engine's port before AFK starts a
+	// server on it (nil: the real check; a test's server is up before
+	// its "start").
+	PortHeld func(ctx context.Context, e Env, man Manifest, url string) error
 }
 
 // DefaultEnv reads and runs on the real machine; state is AFK's state

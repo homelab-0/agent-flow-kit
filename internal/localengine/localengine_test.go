@@ -135,7 +135,8 @@ func fakeEnv(t *testing.T) Env {
 		t.Fatal(err)
 	}
 	e := Env{
-		GOOS: "linux", Home: home, Getenv: func(string) string { return "" },
+		PortHeld: func(context.Context, Env, Manifest, string) error { return nil },
+		GOOS:     "linux", Home: home, Getenv: func(string) string { return "" },
 		Look: func(n string) (string, error) {
 			p := filepath.Join(home, "bin", n)
 			if _, err := os.Stat(p); err == nil {
@@ -404,6 +405,13 @@ func TestStartRefusesWhatIsntIts(t *testing.T) {
 	man.Port, _ = strconv.Atoi(u.Port())
 	var alive atomic.Bool
 	alive.Store(true)
+	// The real check of the port refuses before anything starts.
+	e.PortHeld = nil
+	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"}); err == nil || !strings.Contains(err.Error(), "held by ollama, so AFK didn't start") {
+		t.Errorf("start onto Ollama's port: %v", err)
+	}
+	// One that took the port while AFK's server came up.
+	e.PortHeld = func(context.Context, Env, Manifest, string) error { return nil }
 	e.Start = func([]string, []string, string) (int, error) { return 99, nil }
 	e.Alive = func(Proc) bool { return alive.Load() }
 	e.Ident = func(int) string { return "x" }
@@ -1051,6 +1059,7 @@ func TestVersionKeptPerFile(t *testing.T) {
 // starts nothing onto a port that something else already holds.
 func TestStartUnnamedServer(t *testing.T) {
 	e := fakeEnv(t)
+	e.PortHeld = nil
 	man, ok := Lookup("mlx")
 	if !ok {
 		t.Fatal("no mlx manifest")
@@ -1166,5 +1175,24 @@ func TestProbeNeedsAnEnginesAPI(t *testing.T) {
 	probe(context.Background(), e, lemon, &in)
 	if !in.Running || len(in.Models) != 1 || in.Models[0] != "Qwen3-0.6B-GGUF" {
 		t.Errorf("Lemonade: %+v", in)
+	}
+}
+
+// The same engine came up on the port since AFK last looked: a second
+// one isn't started onto it and taken for AFK's own.
+func TestStartRefusesWhenAlreadyUp(t *testing.T) {
+	e := fakeEnv(t)
+	e.PortHeld = nil
+	_, port := llamaServer(t)
+	man, _ := Lookup("llama.cpp")
+	man.Port = port
+	started := 0
+	e.Start = func([]string, []string, string) (int, error) { started++; return 4245, nil }
+	_, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "llama", Path: "/x/llama"})
+	if err == nil || !strings.Contains(err.Error(), "is already running at") || started != 0 {
+		t.Errorf("start beside a running llama.cpp: %v (started %d)", err, started)
+	}
+	if _, ok := readProc(e, man); ok {
+		t.Error("a refused start left a pid record")
 	}
 }

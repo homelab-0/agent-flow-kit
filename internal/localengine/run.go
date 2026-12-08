@@ -161,23 +161,15 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		ident = processIdent
 	}
 	url := "http://127.0.0.1:" + strconv.Itoa(man.Port)
-	// The port must be free of other servers before the start: what
-	// answers there afterwards is then the server AFK started, also
-	// when it doesn't say what it is (MLX's doesn't).
-	hc := e.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 3 * time.Second}
+	// The port must be free before the start: what answers there
+	// afterwards is then the server AFK started, also when it doesn't
+	// say what it is (MLX's doesn't).
+	held := e.PortHeld
+	if held == nil {
+		held = portHeld
 	}
-	if le, found, _ := router.ProbeAt(ctx, hc, url); found && le.Engine != man.Engine {
-		other := "another server"
-		if le.Engine != "" {
-			other = le.Engine
-		}
-		return "", fmt.Errorf("port %d is held by %s, so AFK didn't start %s", man.Port, other, man.Display)
-	} else if !found && portTaken(ctx, man.Port) {
-		// Something listens there that isn't an engine, or isn't one
-		// yet: it could start answering while AFK's server comes up.
-		return "", fmt.Errorf("port %d is held by another program, so AFK didn't start %s", man.Port, man.Display)
+	if err := held(ctx, e, man, url); err != nil {
+		return "", err
 	}
 	pid, err := start(run, env, log)
 	if err != nil {
@@ -379,6 +371,29 @@ func asksForKey(ctx context.Context, e Env, url string) bool {
 	}
 	resp.Body.Close()
 	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
+// portHeld says who answers on man's port, or nil when nobody does.
+func portHeld(ctx context.Context, e Env, man Manifest, url string) error {
+	hc := e.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 3 * time.Second}
+	}
+	le, found, _ := router.ProbeAt(ctx, hc, url)
+	switch {
+	case found && le.Engine == man.Engine:
+		// One that came up since AFK last looked.
+		return fmt.Errorf("%s is already running at %s, so AFK didn't start another", man.Display, url)
+	case found && le.Engine != "":
+		return fmt.Errorf("port %d is held by %s, so AFK didn't start %s", man.Port, le.Engine, man.Display)
+	case found:
+		return fmt.Errorf("port %d is held by another server, so AFK didn't start %s", man.Port, man.Display)
+	case portTaken(ctx, man.Port):
+		// Something listens there that isn't an engine, or isn't one
+		// yet: it could start answering while AFK's server comes up.
+		return fmt.Errorf("port %d is held by another program, so AFK didn't start %s", man.Port, man.Display)
+	}
+	return nil
 }
 
 // portTaken reports whether anything accepts connections on the
