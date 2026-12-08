@@ -53,6 +53,8 @@ func fakeSearchHF(t *testing.T) {
 		case "/Qwen/Qwen3-8B-GGUF/resolve/" + commit + "/Qwen3-8B-Q4_K_M.gguf":
 			w.WriteHeader(http.StatusPartialContent)
 			w.Write(qwenHeader())
+		case "/api/models/meta/gated-GGUF/revision/main":
+			http.Error(w, "Access to model meta/gated-GGUF is restricted", http.StatusUnauthorized)
 		default:
 			http.NotFound(w, r)
 		}

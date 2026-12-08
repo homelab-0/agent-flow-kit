@@ -120,6 +120,46 @@ type Recipe struct {
 	Launch  Launch  `json:"launch"`
 }
 
+// PrintV starts every fingerprint: the version of the list of fields it
+// is made from. A record with another version's print can't be compared.
+const PrintV = "1:"
+
+// Fingerprint names what a recipe runs: its card, engine, model, weights
+// and the parts of its launch that decide what is started, not the runs
+// behind it or its notes. Two recipes under one key in different
+// catalogs, or one whose launch changed, differ in it. The fields are
+// listed here rather than taken from Launch whole, so a field Launch
+// gains later doesn't change every print, and the catalog's raw parts
+// are re-encoded so their spacing and key order don't count.
+func (r Recipe) Fingerprint() string {
+	l := r.Launch
+	b, _ := json.Marshal(struct {
+		Card, Engine, Model, Weights, Backend, Kind string
+		Cards, Machines, Ctx, Seqs                  int
+		Image                                       *string
+		Build, LaunchWeights, Entrypoint, Config    any
+		Args, Command, Flags                        []string
+		Env                                         map[string]string
+		Shm                                         string
+		Port                                        int
+	}{r.Card, r.Engine, r.Model, r.Weights, l.Backend, l.Kind, l.Cards, l.Machines, l.Ctx, l.Seqs, l.Image,
+		canon(l.Build), canon(l.Weights), canon(l.Entrypoint), canon(l.Config), l.Args, l.Command, l.Flags, l.Env, l.Shm, l.Port})
+	sum := sha256.Sum256(b)
+	return PrintV + hex.EncodeToString(sum[:8])
+}
+
+// canon is raw JSON as a value, which marshals with sorted keys.
+func canon(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return string(raw)
+	}
+	return v
+}
+
 // Proof is one run behind a recipe.
 type Proof struct {
 	At       *string  `json:"at"`

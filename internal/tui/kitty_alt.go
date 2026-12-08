@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"strings"
 	"time"
 
@@ -60,8 +61,17 @@ func (m *kittyAltModel) View() tea.View { return m.inner.View() }
 // kittyLogoSeq is every logo as kitty images, the same ids SendLogos uses.
 func kittyLogoSeq() (string, error) {
 	var b strings.Builder
-	if _, err := sendLogos(&b, nil); err != nil {
+	// Inside tmux each chunk goes through tmux's passthrough, as
+	// SetupLogos sent them: a bare one is taken by tmux for a title.
+	var wrap func(string) string
+	if inTmux() {
+		wrap = tmuxWrap
+	}
+	if _, err := sendLogos(&b, wrap); err != nil {
 		return "", err
 	}
 	return b.String(), nil
 }
+
+// inTmux reports whether the program runs inside tmux; tests replace it.
+var inTmux = func() bool { return os.Getenv("TMUX") != "" }

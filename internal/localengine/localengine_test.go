@@ -1183,7 +1183,7 @@ func TestProbeNeedsAnEnginesAPI(t *testing.T) {
 	oll, _ := Lookup("ollama")
 	in = Info{Installed: true, URL: slow.URL, Port: 11434}
 	probe(context.Background(), e, oll, &in)
-	if !in.Running || len(in.Notes) != 0 {
+	if !in.Running || !in.Unlisted || len(in.Notes) != 1 || !strings.Contains(in.Notes[0], "model list couldn't be read") {
 		t.Errorf("Ollama with no model list read as stopped: %+v", in)
 	}
 	lemon, _ := Lookup("lemonade")

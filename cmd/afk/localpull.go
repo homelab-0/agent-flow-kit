@@ -466,7 +466,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	t, err := resolvePullTarget(f.args[0], f.engine, isRecipe)
 	if err != nil {
-		if cat == nil && pullCatalog(ctx) == nil {
+		if f.engine == "" && cat == nil && pullCatalog(ctx) == nil {
 			// It may be a recipe key: there's no catalog here to say.
 			err = usageError{fmt.Errorf("%v; AFK has no catalog of recipes here, so recipe keys aren't known: afk local sources on registry turns the Local AI registry's on, and afk local catalog update downloads it", err)}
 		}
@@ -1442,8 +1442,9 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
 			// Every model LM Studio has, loaded or not (its /v1/models
 			// lists only loaded ones when JIT loading is off).
-		case len(in.Models)+len(in.Embedding) == 0 && slices.ContainsFunc(in.Notes, func(n string) bool { return strings.Contains(n, "asks for an API key") }):
-			pe.Note = "the server asks for an API key, so AFK can't list its models"
+		case in.Unlisted && len(in.Notes) > 0:
+			// Why the list is empty, not "no models yet".
+			pe.Note = in.Notes[len(in.Notes)-1]
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
 				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})

@@ -40,6 +40,7 @@ type Overlay struct {
 	probing      bool
 	da1          bool // the terminal answered DA1
 	sixel        bool // ... and listed Sixel
+	forced       bool // AFK_LOGOS=sixel: Sixel whatever the terminal says
 	cellW, cellH int
 	cellAsked    bool // the terminal answered CSI 16 t
 	bg           color.Color
@@ -100,7 +101,7 @@ func NewOverlay(getenv func(string) string) *Overlay {
 		o.proto = ProtoITerm
 	default:
 		// Asked at start: does it draw Sixel, and how big is a cell?
-		o.proto, o.probing, o.sixel = ProtoSixel, true, mode == "sixel"
+		o.proto, o.probing, o.sixel, o.forced = ProtoSixel, true, mode == "sixel", mode == "sixel"
 	}
 	// Two logos with the same token can't be told apart: neither is drawn.
 	twice := map[string]bool{}
@@ -404,11 +405,15 @@ func (o *Overlay) frame(v tea.View) string {
 		}
 		pos := ansi.CursorPosition(p.col+1, row)
 		b.WriteString("\x1b7\x1b[m" + pos)
-		if o.proto == ProtoITerm && o.bg == nil {
-			// The image has transparent pixels the tag would show
-			// through: blank the cells first. With the background
-			// known, the image is laid on it instead (as Sixel always
-			// is), so a terminal that draws nothing still shows the tag.
+		if (o.proto == ProtoSixel && !o.forced) || (o.proto == ProtoITerm && o.bg == nil) {
+			// Blank the cells first. An iTerm2 image whose background
+			// isn't known has transparent pixels the tag would show
+			// through; one laid on a known background covers the tag
+			// itself, so a terminal that draws nothing still shows it.
+			// A Sixel image is a whole number of 6-pixel bands, so it
+			// can stop short of the cell's foot, and the tag showed
+			// in the rows left; the terminal said it draws Sixel. One
+			// told to (AFK_LOGOS=sixel) may draw nothing: its tags stay.
 			b.WriteString("  " + pos)
 		}
 		b.WriteString(img)
@@ -436,7 +441,7 @@ func (o *Overlay) image(name string) string {
 	case ProtoSixel:
 		img, err := png.Decode(bytes.NewReader(b))
 		if err == nil {
-			s = sixelImage(img, 2*o.cellW, o.cellH/6*6, o.bg)
+			s = sixelImage(img, 2*o.cellW, o.cellH/6*6, o.bg, o.bg != nil)
 		}
 	}
 	o.imgs[name] = s
@@ -446,15 +451,26 @@ func (o *Overlay) image(name string) string {
 // itermImage is an iTerm2 inline image filling 2×1 cells. The cursor
 // stays where it was (doNotMoveCursor, iTerm2 3.5 and WezTerm); the
 // overlay puts it back either way.
+// sixelBack is the colour entry of the terminal's background, after the
+// cube's 216; sixelNone marks a pixel that isn't drawn.
+const (
+	sixelBack = 216
+	sixelNone = -1
+)
+
 func itermImage(pngData []byte) string {
 	return fmt.Sprintf("\x1b]1337;File=inline=1;size=%d;width=2;height=1;preserveAspectRatio=1;doNotMoveCursor=1:%s\a",
 		len(pngData), base64.StdEncoding.EncodeToString(pngData))
 }
 
 // sixelImage is img scaled to fit w×h pixels (h a multiple of 6, so it
-// stays inside its cell row), on bg, as Sixel. Colours come from a 6×6×6
-// cube, which is plenty for a 2-cell logo.
-func sixelImage(img image.Image, w, h int, bg color.Color) string {
+// stays inside its cell row) as Sixel. Colours come from a 6×6×6 cube,
+// which is plenty for a 2-cell logo. With solid, bg is the terminal's
+// own background and fills the pixels the logo leaves, in a colour entry
+// of its own: the cube's nearest shade would show as a box. Without it
+// bg is a guess: the logo's edges are blended on it and the pixels the
+// logo leaves aren't drawn, so whatever the terminal has there stays.
+func sixelImage(img image.Image, w, h int, bg color.Color, solid bool) string {
 	if w <= 0 || h <= 0 {
 		return ""
 	}
@@ -474,7 +490,7 @@ func sixelImage(img image.Image, w, h int, bg color.Color) string {
 	used := map[int]bool{}
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			px := [3]float64(back)
+			px, cover := [3]float64(back), 0.0
 			if x >= ox && x < ox+dw && y >= oy && y < oy+dh {
 				sx0 := sb.Min.X + (x-ox)*sb.Dx()/dw
 				sy0 := sb.Min.Y + (y-oy)*sb.Dy()/dh
@@ -482,8 +498,15 @@ func sixelImage(img image.Image, w, h int, bg color.Color) string {
 				sy1 := max(sb.Min.Y+(y-oy+1)*sb.Dy()/dh, sy0+1)
 				a := average(img, image.Rect(sx0, sy0, sx1, sy1))
 				px = [3]float64{a.r*a.a + back[0]*(1-a.a), a.g*a.a + back[1]*(1-a.a), a.b*a.a + back[2]*(1-a.a)}
+				cover = a.a
 			}
 			i := level(px[0])*36 + level(px[1])*6 + level(px[2])
+			switch {
+			case cover < 0.04 && solid:
+				i = sixelBack
+			case cover < 0.04:
+				i = sixelNone
+			}
 			idx[y*w+x] = i
 			used[i] = true
 		}
@@ -496,9 +519,13 @@ func sixelImage(img image.Image, w, h int, bg color.Color) string {
 			fmt.Fprintf(&s, "#%d;2;%d;%d;%d", i, i/36*20, i/6%6*20, i%6*20)
 		}
 	}
+	if used[sixelBack] {
+		pct := func(v float64) int { return int(v*100 + 0.5) }
+		fmt.Fprintf(&s, "#%d;2;%d;%d;%d", sixelBack, pct(back[0]), pct(back[1]), pct(back[2]))
+	}
 	for band := 0; band < h; band += 6 {
 		first := true
-		for c := range 216 {
+		for c := range sixelBack + 1 {
 			if !used[c] {
 				continue
 			}

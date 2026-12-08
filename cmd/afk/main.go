@@ -66,6 +66,10 @@ func run(argv []string) int {
 	argv = helpArgs(argv)
 	// Subcommands the Go front end answers itself, without the engine.
 	// A prompt that starts with one of these words needs "--" first.
+	if meant := nearMiss(argv); meant != "" {
+		nearMissMsg(argv, meant, os.Stderr)
+		return 2
+	}
 	if isHostCommand(argv) {
 		return hostCmd(argv[1:], os.Stdout, os.Stderr)
 	}

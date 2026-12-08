@@ -138,6 +138,9 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		case k == "b" && row.kind == rowFit:
 			// afk local bench says when the recipe isn't running.
 			return p.run("local", "bench", row.fit.Key)
+		case k == "b" && row.kind == rowInstalled && row.engine.Name != "ollama" && row.engine.Name != "llama.cpp" && row.engine.Name != "lmstudio":
+			// afk local bench refuses engines AFK only routes to.
+			p.notice = row.engine.Display + " loads its own models: AFK routes to them and doesn't time them"
 		case k == "b" && row.kind == rowInstalled:
 			return p.run("local", "bench", row.model.Name, "--engine", row.engine.Name)
 		case (k == "b" || k == "enter") && row.kind == rowPick:
@@ -196,10 +199,28 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 	out := []line{t.subtabs(localViews, localModelsView), nil}
 	// Short labels: the line has to fit 80 columns with the panel's own
 	// keys after it. Searching and checking a repo need Hugging Face on.
-	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  "), sg(t.Key, "b"), sg(t.Dim, " bench  "), sg(t.Key, "u"), sg(t.Dim, " read sources again  ")}
+	// ↵ and b are named only on a row they do something on.
 	m := p.data.models
-	if m.View != nil && m.View.HuggingFace != nil {
-		keys = append(keys, sg(t.Key, "↵"), sg(t.Dim, " check repo  "), sg(t.Key, "s"), sg(t.Dim, " search  "))
+	keys := line{sg(t.Key, "↑↓"), sg(t.Dim, " move  ")}
+	if rows := m.rows(); len(rows) > 0 {
+		switch row := rows[min(p.sel[TabLocal], len(rows)-1)]; row.kind {
+		case rowRepo:
+			keys = append(keys, sg(t.Key, "↵"), sg(t.Dim, " check repo  "))
+		case rowPick:
+			keys = append(keys, sg(t.Key, "↵"), sg(t.Dim, " how to get it  "))
+		case rowFit:
+			if row.fit.ShadowedBy == "" {
+				keys = append(keys, sg(t.Key, "b"), sg(t.Dim, " bench  "))
+			}
+		case rowInstalled:
+			if n := row.engine.Name; n == "ollama" || n == "llama.cpp" || n == "lmstudio" {
+				keys = append(keys, sg(t.Key, "b"), sg(t.Dim, " bench  "))
+			}
+		}
+	}
+	keys = append(keys, sg(t.Key, "u"), sg(t.Dim, " reread sources  "))
+	if m != nil && m.View != nil && m.View.HuggingFace != nil {
+		keys = append(keys, sg(t.Key, "s"), sg(t.Dim, " search  "))
 	}
 	switch {
 	case m == nil:
@@ -446,7 +467,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		case c.NotDownloaded:
 			out = append(out, head, line{sg(t.Plain, "   Not downloaded yet. Press "), sg(t.Key, "u"), sg(t.Plain, " to download it.")})
 			if c.Source == localsources.Registry {
-				for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: the registry's own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-6, 20)) {
+				for _, l := range wrap("Each recipe in it is a model, engine and settings run on one GPU card, with the run behind it: its own checks, an older run, or its publisher's report. AFK checks each one for this machine's GPU against what it read here.", max(w-6, 20)) {
 					out = append(out, line{sg(t.Dim, "   "+l)})
 				}
 			}
@@ -510,6 +531,10 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 				}
 				if f.Measured {
 					tail += " · speed measured here"
+				}
+				if f.ShadowedBy != "" {
+					// The same key in an earlier catalog: that one runs.
+					tail = "also in " + f.ShadowedBy + ", which runs · " + tail
 				}
 				// Whose model it is, where AFK knows the family.
 				fam, ok := t.familyLogo(f.ModelName)

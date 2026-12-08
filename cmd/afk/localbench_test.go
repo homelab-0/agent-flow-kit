@@ -136,7 +136,7 @@ func TestLocalBenchRecipe(t *testing.T) {
 		t.Fatalf("kept %+v", bs)
 	}
 	// The Models view shows it in place of the registry's figure.
-	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the registry's run on this card"}, {Key: "other", TPS: 10}}}}}
+	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the catalog's run on this card"}, {Key: "other", TPS: 10}}}}}
 	applyBenches(rep, bs, nil)
 	// Under the same key another catalog's recipe runs another image:
 	// the speed isn't its.
@@ -153,8 +153,25 @@ func TestLocalBenchRecipe(t *testing.T) {
 			t.Errorf("recipe image %s: measured %v", tc.image, r2.Groups[0].Fits[0].Measured)
 		}
 	}
+	// Two recipes can share an image: with a fingerprint on the record
+	// the speed shows only on the recipe that was timed.
+	timed := localmodels.Recipe{Model: "m", Weights: "w-a", Launch: localmodels.Launch{Image: &img}}
+	sameImage := timed
+	sameImage.Weights = "w-b"
+	withPrint := append([]benchRecord{}, withImg...)
+	withPrint[0].Print = timed.Fingerprint()
+	for _, tc := range []struct {
+		r     localmodels.Recipe
+		shown bool
+	}{{timed, true}, {sameImage, false}} {
+		r2 := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40}}}}}
+		applyBenches(r2, withPrint, &localmodels.Catalog{Recipes: map[string]localmodels.Recipe{"model-vllm": tc.r}})
+		if r2.Groups[0].Fits[0].Measured != tc.shown {
+			t.Errorf("recipe weights %s: measured %v", tc.r.Weights, r2.Groups[0].Fits[0].Measured)
+		}
+	}
 	got := rep.Groups[0].Fits
-	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "registry's figure was 40 tok/s") {
+	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "catalog's figure was 40 tok/s") {
 		t.Errorf("fit %+v", got[0])
 	}
 	if got[1].Measured || got[1].TPS != 10 {

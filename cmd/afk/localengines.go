@@ -1386,6 +1386,9 @@ func describeEngineOn(in localengine.Info, goos string) engineText {
 	if in.Running {
 		t.API = engineAPI(in)
 		t.Models = "none yet"
+		if in.Unlisted {
+			t.Models = "not read (see the note)"
+		}
 		if n := len(in.Models); n > 0 {
 			t.Models = strings.Join(firstN(in.Models, 6), ", ")
 			if n > 6 {

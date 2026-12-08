@@ -161,6 +161,28 @@ func QuantName(p string) string {
 	return ""
 }
 
+// sideFile reports whether a GGUF file is a companion of the model, not
+// the model: a draft or multi-token-prediction head some repos keep in
+// a folder of its own (MTP/mtp-*.gguf), or an older copy kept beside
+// the current one (*_Old). Listed as quantizations they hide the real
+// ones under the same names.
+func sideFile(p string) bool {
+	segs := strings.Split(strings.ToLower(p), "/")
+	base := strings.TrimSuffix(segs[len(segs)-1], ".gguf")
+	for _, d := range segs[:len(segs)-1] {
+		if d == "mtp" || d == "draft" || d == "old" || strings.HasSuffix(d, "_old") || strings.HasSuffix(d, "-old") {
+			return true
+		}
+	}
+	return strings.HasPrefix(base, "mtp-") || strings.HasPrefix(base, "draft-") || strings.HasSuffix(base, "_old") || strings.HasSuffix(base, "-old")
+}
+
+// notModelName reports a GGUF file that by its name isn't a model.
+func notModelName(p string) bool {
+	base := strings.ToLower(path.Base(p))
+	return strings.Contains(base, "mmproj") || strings.Contains(base, "imatrix") || strings.HasPrefix(base, "ggml-vocab")
+}
+
 // Quants are a repo's GGUF models by quantization, smallest first.
 // Vision projectors (mmproj) aren't models and are left out; a split
 // file counts only with all its parts.
@@ -171,11 +193,23 @@ func Quants(files []HFFile) []Quant {
 	}
 	groups := map[string][]part{}
 	var order []string
+	// Side files are left out only when the repo has a model besides
+	// them: a repo that keeps its only models in such a folder shows them.
+	sides := false
+	for _, f := range files {
+		if strings.HasSuffix(strings.ToLower(f.Path), ".gguf") && !sideFile(f.Path) && !notModelName(f.Path) {
+			sides = true
+			break
+		}
+	}
 	for _, f := range files {
 		base := strings.ToLower(path.Base(f.Path))
 		// Vision projectors, importance matrices and vocabulary-only
 		// files are GGUF too, but not models.
-		if !strings.HasSuffix(base, ".gguf") || strings.Contains(base, "mmproj") || strings.Contains(base, "imatrix") || strings.HasPrefix(base, "ggml-vocab") || gguf.Clean(f.Path, len(f.Path)) != f.Path {
+		if !strings.HasSuffix(base, ".gguf") || notModelName(f.Path) || gguf.Clean(f.Path, len(f.Path)) != f.Path {
+			continue
+		}
+		if sides && sideFile(f.Path) {
 			continue
 		}
 		key, i, of := f.Path, 1, 1

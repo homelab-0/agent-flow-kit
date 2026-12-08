@@ -293,7 +293,8 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 }
 
 // files serves the web app: a file that exists as itself, anything else
-// as index.html, so a link to any view opens the app on that view.
+// as index.html, so a link to any view opens the app on that view
+// (but a missing asset or logo is a 404).
 func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "", http.StatusMethodNotAllowed)
@@ -308,13 +309,24 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		s.index(w, r)
 		return
 	}
+	// A missing file under the app's own folders is missing: the app's
+	// page there would be read as a broken image or script.
+	asset := strings.HasPrefix(name, "assets/") || strings.HasPrefix(name, "logos/")
 	f, err := s.Files.Open(name)
 	if err != nil {
+		if asset {
+			http.NotFound(w, r)
+			return
+		}
 		s.index(w, r)
 		return
 	}
 	defer f.Close()
 	if st, err := f.Stat(); err != nil || st.IsDir() {
+		if asset {
+			http.NotFound(w, r)
+			return
+		}
 		s.index(w, r)
 		return
 	}
