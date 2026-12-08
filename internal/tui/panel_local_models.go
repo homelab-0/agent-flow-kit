@@ -237,7 +237,11 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 		return out, keys
 	}
 	out = append(out, nil)
-	for _, l := range wrap("★ the registry's pick · fits? fits, with a check AFK couldn't make here · speed from the run its basis names, unless measured here · agents: tool calls checked and "+ctxShort(r.TargetCtx)+" or more of context", max(w-4, 20)) {
+	legend := "fits? fits, with a check AFK couldn't make here · speed from the run its basis names, unless measured here · agents: tool calls checked and " + ctxShort(r.TargetCtx) + " or more of context"
+	if r.AnyPick() {
+		legend = "★ the registry's pick · " + legend
+	}
+	for _, l := range wrap(legend, max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys

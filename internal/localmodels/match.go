@@ -30,8 +30,9 @@ func cardNames(id string, c Card) []string {
 }
 
 // variants are words that make a different card when they follow a
-// card's name: an "RTX 2080 SUPER" is not the registry's RTX 2080.
-var variants = []string{"ti", "super", "xtx", "xt", "gre", "laptop", "mobile", "maxq", "d"}
+// card's name: an "RTX 2080 SUPER" is not the registry's RTX 2080, nor
+// an Apple "M4 Pro" (or Max, Ultra) its M4.
+var variants = []string{"ti", "super", "xtx", "xt", "gre", "laptop", "mobile", "maxq", "d", "pro", "max", "ultra"}
 
 // gpuNames are the names a GPU may be. lspci names AMD cards by chip with
 // the cards it is sold as: "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]" is

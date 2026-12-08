@@ -5,12 +5,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -389,7 +392,15 @@ func (l LlamaRouter) Load(ctx context.Context, id string) (LoadInfo, error) {
 			if ctx.Err() != nil {
 				return LoadInfo{}, fmt.Errorf("load %s: %v", id, ctx.Err())
 			}
-			return LoadInfo{}, fmt.Errorf("load %s: the router's event stream ended", id)
+			if err := sc.Err(); err != nil && !streamCut(err) {
+				return LoadInfo{}, fmt.Errorf("load %s: reading llama.cpp's events: %v", id, err)
+			}
+			// The router closed its event stream before the model loaded,
+			// cleanly or by dying mid-chunk (a killed llama-server leaves
+			// its chunked stream cut short): it stopped or restarted, most
+			// often because another afk command restarted llama.cpp to
+			// apply its own settings.
+			return LoadInfo{}, fmt.Errorf("load %s: llama.cpp stopped or restarted before the model finished loading (another afk command may have restarted it); run the command again", id)
 		}
 		if !ev.mine(id) || ev.Event != "status_change" {
 			continue
@@ -445,4 +456,13 @@ func (l LlamaRouter) Delete(ctx context.Context, id string) error {
 		return routerErr(resp, "delete "+id)
 	}
 	return nil
+}
+
+// streamCut reports whether err means the server went away mid-stream:
+// a chunked body cut short or the connection reset or closed under us.
+func streamCut(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	return false
 }

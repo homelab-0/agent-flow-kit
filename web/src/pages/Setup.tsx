@@ -838,7 +838,7 @@ function LocalModels() {
         {r?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
         {r && r.groups.some((g) => g.fits.length > 0) && (
           <div className="faint" style={{ fontSize: 12.5 }}>
-            ★ the registry's pick for the card · "fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
+            {r.groups.some((g) => g.fits.some((f) => f.pick)) ? "★ the registry's pick for the card · " : ""}"fits?" fits, with a check AFK couldn't make here · speed is from the run its basis names, or "(here)" when AFK measured it on this PC · agents: tool calls checked and {ctxLabel(r.target_ctx)} or more of context. Select a model to see every check.
           </div>
         )}
       </main>

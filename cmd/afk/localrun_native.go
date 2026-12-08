@@ -119,7 +119,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		} else {
 			env = append(env, "CUDA_HOME="+cuda)
 			if c := filepath.Clean(cuda); c != "/usr" && c != "/usr/local" && c != "/" {
-				path = filepath.Join(cuda, "bin") + string(os.PathListSeparator) + path
+				path = pathFirst(filepath.Join(c, "bin"), path)
 			}
 		}
 		env = append(env, "VIRTUAL_ENV="+dir, "PATH="+path)
@@ -471,6 +471,31 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	return fail(usageError{errors.New("use afk local vllm, or afk local vllm rm <version>")}, 2)
+}
+
+// pathFirst puts dir first on a PATH, once: an entry already there for it
+// moves to the front instead of showing twice, also when it reaches dir
+// through a link (/usr/local/cuda/bin for /usr/local/cuda-12/bin). Every
+// other entry stays, an empty one (the current folder) too.
+func pathFirst(dir, path string) string {
+	out := []string{dir}
+	di, derr := os.Stat(dir)
+	for _, p := range filepath.SplitList(path) {
+		if p == "" {
+			out = append(out, p)
+			continue
+		}
+		if filepath.Clean(p) == dir {
+			continue
+		}
+		if derr == nil {
+			if pi, err := os.Stat(p); err == nil && os.SameFile(di, pi) {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, string(os.PathListSeparator))
 }
 
 // findCUDA is the system's CUDA toolkit for vLLM's kernel builds: the
