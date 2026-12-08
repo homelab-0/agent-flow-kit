@@ -39,7 +39,7 @@ AFK checks that each CLI's login file **exists and is larger than 4 bytes** (big
 
 ### The vendor usage lookup
 
-The one exception is the vendor usage lookup, which is off unless you turn it on for a CLI (`harness.<name>.vendor_usage = true` in `config.toml`, or the Config tab). It exists for Grok and Copilot, which can't print plan usage outside a run, and for a Claude Code too old to report it itself. When Claude Code answers its own usage request, the lookup is skipped, so with a current Claude Code the saved login is never read.
+The one exception is the vendor usage lookup, which is off unless you turn it on for a CLI (`harness.<name>.vendor_usage = true` in `config.toml`, or the Config tab). It exists for Grok and Copilot, which can't print plan usage outside a run, and for a Claude Code too old to report it itself. When Claude Code answers its own usage request, the lookup is skipped. With the lookup on, the saved login is read only when Claude Code gives no usable answer: a build too old to know the request, an error or timeout, or an answer that says it couldn't read the usage just now.
 
 With it on for a CLI, AFK:
 
