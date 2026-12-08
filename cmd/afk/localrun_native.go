@@ -474,14 +474,26 @@ func localVLLMCmd(argv []string, stdout, stderr io.Writer) int {
 }
 
 // pathFirst puts dir first on a PATH, once: an entry already there for it
-// moves to the front instead of showing twice. Every other entry stays,
-// an empty one (the current folder) too.
+// moves to the front instead of showing twice, also when it reaches dir
+// through a link (/usr/local/cuda/bin for /usr/local/cuda-12/bin). Every
+// other entry stays, an empty one (the current folder) too.
 func pathFirst(dir, path string) string {
 	out := []string{dir}
+	di, derr := os.Stat(dir)
 	for _, p := range filepath.SplitList(path) {
-		if p == "" || filepath.Clean(p) != dir {
+		if p == "" {
 			out = append(out, p)
+			continue
 		}
+		if filepath.Clean(p) == dir {
+			continue
+		}
+		if derr == nil {
+			if pi, err := os.Stat(p); err == nil && os.SameFile(di, pi) {
+				continue
+			}
+		}
+		out = append(out, p)
 	}
 	return strings.Join(out, string(os.PathListSeparator))
 }
