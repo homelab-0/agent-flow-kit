@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
@@ -99,6 +100,13 @@ func TestModelFamily(t *testing.T) {
 		"openai/gpt-oss-20b": "openai", "gpt-oss:20b": "openai", "gpt-6.2-sol": "openai", "o3": "openai", "o3-mini": "openai",
 		"command-r": "cohere", "c4ai-command-r-plus": "cohere", "aya-expanse": "cohere", "step-3": "stepfun",
 		"claude-fable-5-2": "claude", "grok-4.7": "grok", "minimax-m3": "minimax",
+		// Names as hosted APIs and clouds spell them.
+		"grok-code-fast-1": "grok", "gemini-pro-latest": "gemini", "o3-mini-2025-01-31": "openai", "o3-deep-research": "openai",
+		"chatgpt-4o-latest": "openai", "bedrock/anthropic.claude-sonnet-4-5-v1:0": "claude", "us.anthropic.claude-opus-4": "claude",
+		"meta.llama3-70b-instruct-v1:0": "meta", "accounts/fireworks/models/llama-v3p1-70b-instruct": "meta", "nous-hermes2": "nousresearch",
+		"c4ai-aya-expanse-8b": "cohere", "granite-code:8b": "ibm", "minimax_m2": "minimax", "step-2-16k": "stepfun",
+		// A checkpoint of a fine-tune, not StepFun.
+		"step-12000": "", "checkpoints/step-500": "",
 		// Not a family AFK has a logo for, or only the start of another word.
 		"phind-codellama": "", "stepmother": "", "step-by-step-solver": "", "step_distill": "", "commander": "", "command-line-helper": "",
 		"command_model": "", "phi-redactor": "", "phi-detector-bert": "", "phi_local": "", "gpt-j": "", "gpt-sw3": "", "gpt4all-falcon": "",
@@ -186,6 +194,15 @@ func TestGatewayFamilyLogo(t *testing.T) {
 	}
 	if s := plain.WithLogos(ids).logo(gw("", "big-pickle")); s.s != "GW" {
 		t.Errorf("unknown family with images: %q", s.s)
+	}
+	// A pixel mark is too small for the dot: the row keeps its tag.
+	if s := plain.WithLogos(BlockLogos()).logo(gw("", "qwen36-27b")); s.s != "GW" {
+		t.Errorf("pixel marks: %q", s.s)
+	}
+	for n := range BlockLogos() {
+		if strings.HasPrefix(n, gatewayMark) {
+			t.Errorf("%s has a pixel mark", n)
+		}
 	}
 	// The token under a gateway family image reads GW too.
 	if c := logoCode("gw-qwen"); c != "GW" {

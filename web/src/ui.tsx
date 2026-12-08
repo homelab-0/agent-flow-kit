@@ -40,29 +40,30 @@ const families: [string, RegExp, string, boolean][] = [
   ["Nemotron", /^(nemotron|llama-?[0-9.]+-nemotron)/, "nvidia", false],
   ["Qwen", /^(qwen|qwq|qvq)([^a-z]|$)/, "qwen", false],
   ["DeepSeek", /^deepseek([^a-z]|$)/, "deepseek", false],
-  ["Llama", /^((meta-)?llama-?[0-9]|codellama([^a-z]|$))/, "meta", false],
+  ["Llama", /^((meta-)?llama-?v?[0-9]|codellama([^a-z]|$))/, "meta", false],
   ["Gemma", /^(code|med)?gemma([^a-z]|$)/, "gemma", false],
-  ["Gemini", /^gemini-?[0-9]/, "gemini", false],
+  ["Gemini", /^gemini-?([0-9]|pro|flash)/, "gemini", false],
   ["Mistral", /^(mistral|mixtral|codestral|devstral|magistral|ministral|pixtral)([^a-z]|$)/, "mistral", false],
   ["Phi", /^phi-?[0-9]/, "microsoft", false],
   ["GLM", /^(chat)?glm-?[0-9]/, "zhipu", false],
-  ["MiniMax", /^(minimax-|abab[0-9])/, "minimax", false],
-  ["Cohere", /^((c4ai-)?command-(r|a|light|nightly)([^a-z]|$)|aya-(expanse|vision|23|101))/, "cohere", false],
-  ["StepFun", /^step-?[0-9]/, "stepfun", false],
-  ["Granite", /^granite-?[0-9]/, "ibm", true],
+  ["MiniMax", /^(minimax[-_]|abab[0-9])/, "minimax", false],
+  ["Cohere", /^((c4ai-)?command-(r|a|light|nightly)([^a-z]|$)|(c4ai-)?aya-(expanse|vision|23|101))/, "cohere", false],
+  ["StepFun", /^step-?[0-9]([^0-9]|$)/, "stepfun", false],
+  ["Granite", /^granite(-code|-guardian|-embedding)?[-:]?[0-9]/, "ibm", true],
   ["LFM", /^lfm-?[0-9]/, "liquid", true],
-  ["Hermes", /^hermes-?[0-9]/, "nousresearch", true],
+  ["Hermes", /^(nous-)?hermes-?[0-9]/, "nousresearch", true],
   ["Kimi", /^(kimi-|moonshot-v)/, "kimi", true],
-  ["GPT", /^(gpt-?[0-9][0-9.]*(o|-|:|$)|gpt-oss|o[134](-(mini|pro|preview))?$)/, "openai", true],
+  ["GPT", /^(gpt-?[0-9][0-9.]*(o|-|:|$)|gpt-oss|chatgpt-|o[134](-(mini|pro|preview|high|deep-research))*(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$)/, "openai", true],
   ["Claude", /^claude-(opus|sonnet|haiku|fable|mythos|instant|[0-9])/, "claude", false],
-  ["Grok", /^grok-?[0-9]/, "grok", true],
+  ["Grok", /^grok-?([0-9]|code|beta)/, "grok", true],
 ];
 
 // familyLogo is the logo file and name of a model's family, or null. It
 // sits on the same dark tile as every logo.
 export function familyLogo(model: string | undefined): { file: string; name: string } | null {
-  let n = (model ?? "").trim().toLowerCase();
-  n = n.slice(n.lastIndexOf("/") + 1).replaceAll(" ", "-");
+  // ASCII only, as the TUI reads it.
+  let n = (model ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+  n = n.slice(n.lastIndexOf("/") + 1).replace(/^([a-z]+\.)+/, "").replaceAll(" ", "-");
   for (const [name, re, logo, single] of families) {
     if (re.test(n)) return { file: single ? `/logos/${logo}-light.png` : `/logos/${logo}.png`, name };
   }
@@ -101,6 +102,7 @@ export function logoFile(h: string | undefined): string {
   return "";
 }
 
+// theme is no longer read (the tile is dark in both themes); callers still pass it.
 export function Logo({ h, size }: { h?: string; theme?: Theme; size?: "sm" | "md" }) {
   const f = logoFile(h);
   return (
