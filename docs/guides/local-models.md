@@ -66,7 +66,56 @@ Every figure is read from the machine, and each names where: `nvidia-smi` for NV
 
 ## Which models fit
 
-`afk local models`, the Local tab's Models view (`]` on the Local tab) and the web UI's Setup → Local models show which models can run on this machine:
+`afk local models`, the Local tab's Models view (`]` on the Local tab) and the web UI's Setup → Local models list the models you can run on this machine. The list comes from sources, and you choose which are on:
+
+| Source | Id | Lists | Default |
+|---|---|---|---|
+| Hugging Face | `huggingface` | GGUF model repos on huggingface.co: what is trending, and what you search for | on |
+| On this machine | `installed` | the models your installed engines already hold, with AFK's last load check and bench of each | on |
+| Local AI registry | `registry` | recipes another project tested on real GPU cards, with pinned images and launch settings | off |
+| A catalog of your own | the id you give it | recipes in the registry's format, from an `https` address or a file | on once added |
+
+AFK downloads nothing from a source that is off. The registry is off on a new setup. A machine that already holds the registry's catalog from an earlier AFK version keeps it on until you turn it off.
+
+```
+On this machine
+  Ollama
+    qwen3:8b: fits on the GPU at 64K, checked 2026-12-08 · 142 tok/s
+  llama.cpp: not running
+
+Hugging Face · trending GGUF repos · read 2026-12-08 16:02
+  REPO                              DOWNLOADS  LIKES  UPDATED
+  unsloth/Qwen3-0.6B-GGUF           1.2M       412    2026-11-30
+  ...
+  afk local search REPO shows how each of a repo's quantizations fits this machine; afk local search WORDS finds others
+
+Off: Local AI registry (registry) · afk local sources on ID turns one on
+```
+
+### Sources
+
+```
+afk local sources [--json]        where the lists of models come from
+afk local sources on <source>     turn one on
+afk local sources off <source>    turn one off; nothing is downloaded from it
+afk local sources add <id> <https address or file> [name]
+afk local sources rm <id>         forget one of your own
+afk local sources token [--clear] store your Hugging Face token, or forget it
+```
+
+The Local tab's Sources view (`]` past Engines) does the same: `↵` turns the selected source on or off, `a` adds a catalog, `x` twice removes one of yours, `t` stores the Hugging Face token and `T` forgets it. The Config tab has a row for each built-in source, and the web UI has a switch for each on Setup → Local models. They are settings under [`[local.sources]`](../reference/configuration.md#localsources).
+
+**Hugging Face.** AFK asks Hugging Face for the GGUF repos trending now (the most downloaded ones if Hugging Face doesn't take that order), 30 of them, and keeps the list for a day. `afk local models` reads it again when it is older; the control panel and the web UI read it only when you press `u` or **Read sources again**. A repo is checked when you open it: AFK reads its file list and one file's header and works out the fit itself, as [`afk local search`](#any-gguf-model-on-hugging-face) does. AFK sends Hugging Face the search words or the repo name and nothing about your machine. With the source off, `afk local search` and the search box are off too.
+
+**Your Hugging Face token** is optional. Gated repos need one, and it raises Hugging Face's rate limits. `afk local sources token` asks for it without showing it (or reads it from a pipe) and stores it in [AFK's secret store](secrets.md) as `hf.token`; `config.toml` keeps only the reference, `local.sources.huggingface_token = "afk:hf.token"`. Any other reference works there too (`op://...`, `vault://...`). `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN` in the environment still wins when set. AFK sends the token to huggingface.co only. A recipe run in a container gets it only with `--hf-token`.
+
+**On this machine.** Every installed engine and the models it holds, as [`afk local pulled`](#models) lists them. An engine that isn't running says so.
+
+**Catalogs.** The Local AI registry's catalog, and any of your own: `afk local sources add lab https://example.org/catalog.json "Lab cards"` or a file path. A catalog of your own has to be in the registry's catalog format (`local-ai-registry/catalog/4`); AFK checks the sha256 it carries the same way. You can add up to 16.
+
+### Catalog recipes
+
+With a catalog on, `afk local models` adds its recipes for this machine's GPUs:
 
 ```
 Catalog: Local AI registry (MIT, by Sybil Solutions) · downloaded 2026-12-06 07:21 · sha256 5fdf04bcf76e
@@ -80,7 +129,7 @@ NVIDIA GeForce RTX 5090: the registry's GeForce RTX 5090 (rtx-5090-32gb)
   GPU busy: needs 29.3 GiB of the card free (--mem-fraction-static 0.92); 28.9 GiB free now, other programs use 2.9 GiB
 ```
 
-The models come from the [Local AI registry](https://github.com/sybil-solutions/local-ai-registry)'s catalog (MIT). Each of its recipes is one model on one GPU card with the exact engine image, weights revision and settings it ran with, and the run behind it: the registry's own run that checked it loads, chats, reasons, calls tools, holds its context and decodes at 15 tok/s or more; an older run that checked loading and chat only; or numbers its publisher reported. The basis column says which.
+The [Local AI registry](https://github.com/sybil-solutions/local-ai-registry)'s catalog is MIT licensed. Each of its recipes is one model on one GPU card with the exact engine image, weights revision and settings it ran with, and the run behind it: the registry's own run that checked it loads, chats, reasons, calls tools, holds its context and decodes at 15 tok/s or more; an older run that checked loading and chat only; or numbers its publisher reported. The basis column says which.
 
 AFK matches each GPU that counts to one of the registry's cards the way the registry's own SDK does: by name, a laptop GPU only to a laptop card, and memory within 2 GB (a tenth of the card's size for a GPU that uses the machine's memory, such as a DGX Spark, which shows less than its 128 GB). A name followed by a variant word is another card: an RTX 2080 SUPER isn't the registry's RTX 2080, and an Apple M4 Pro, Max or Ultra isn't its M4. `lspci` names an AMD card by its chip and every card it is sold as (`Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]`); AFK takes the one of those the registry has with this memory, and says it picked it by memory. When two of them fit equally, it names both and matches neither. Then it checks each of that card's recipes against what [`afk local hw`](#this-machines-hardware) read:
 
@@ -99,19 +148,19 @@ AFK matches each GPU that counts to one of the registry's cards the way the regi
 | tools, context | tool calls passed the registry's check, and the context is 64K or more: what agent CLIs need. A publisher's own report of tool calls isn't the registry's check, and doesn't count |
 | run | a run the registry keeps although it failed one of its checks (too slow, say) says which |
 
-A recipe **fits**, has its **GPU busy** (it fits the machine, but other programs use the card's memory now), **needs setup** (a newer driver, or container support), or **doesn't fit**. **fits?** is a recipe that passed every check AFK could make, with one it couldn't (the driver's CUDA version unread, say); the check says "not checked". The speed is from the run the basis names: the registry's run on this card, the publisher's report, or, for an estimate, the run on the other card; `(here)` after the speed means `afk local bench` measured it on this PC. The agents column is yes when the recipe passed the tool-call check and has 64K or more of context; AFK only sends agent CLIs to those. `★` marks the registry's picks for the card; the legend names it only when a row has one. `afk local models <model or recipe>` shows every check of one; `--all` adds recipes for more cards than this machine has; `--json` prints the report ([JSON](../reference/json.md#local-models-afk-local-models1)).
+A recipe **fits**, has its **GPU busy** (it fits the machine, but other programs use the card's memory now), **needs setup** (a newer driver, or container support), or **doesn't fit**. **fits?** is a recipe that passed every check AFK could make, with one it couldn't (the driver's CUDA version unread, say); the check says "not checked". The speed is from the run the basis names: the registry's run on this card, the publisher's report, or, for an estimate, the run on the other card; `(here)` after the speed means `afk local bench` measured it on this PC. The agents column is yes when the recipe passed the tool-call check and has 64K or more of context; AFK only sends agent CLIs to those. `★` marks the registry's picks for the card; the legend names it only when a row has one. `afk local models <model or recipe>` shows every check of one; `--all` adds recipes for more cards than this machine has; `--json` prints the whole list ([JSON](../reference/json.md#local-models-afk-local-models2)).
 
 A GPU the registry has no card for gets the recipes of up to two cards of its kind: the same vendor, the same NVIDIA generation (from its compute capability), a laptop card only for a laptop GPU, and no more memory than it has. Each says "AFK estimate from <card>": it ran there, not on yours. A GPU whose generation isn't known borrows nothing; nor do AMD and Intel GPUs yet, whose images are built per generation, which AFK doesn't read.
 
 Every name and note in the catalog is shown with control characters removed: its sha256 shows the file arrived whole, not who wrote it.
 
-The catalog is downloaded the first time `afk local models` runs, from the registry's GitHub repository or, if that fails, `local.sybilsolutions.ai`, and kept in AFK's cache folder. AFK checks the sha256 the catalog carries before keeping it; one that fails never replaces the one kept. `afk local catalog` says which catalog is kept and `afk local catalog update` downloads it again; `u` on the Models view and **Update catalog** in the web UI do the same. The control panel and the web UI never download it on their own.
+A catalog that is on is downloaded the first time `afk local models` runs: the registry's from its GitHub repository or, if that fails, `local.sybilsolutions.ai`, and yours from its address. Each is kept in AFK's cache folder. AFK checks the sha256 the catalog carries before keeping it; one that fails never replaces the one kept. `afk local catalog` says which catalogs are kept and `afk local catalog update [id]` downloads them again; `u` on the Models view and **Read sources again** in the web UI do the same, and read Hugging Face's list again too. The control panel and the web UI never download anything on their own.
 
 To download a recipe's weights, or a model into Ollama or llama.cpp, see [models](#models) below.
 
 ### Any GGUF model on Hugging Face
 
-The registry has recipes for some models on some cards. For anything else, `afk local search` looks on Hugging Face:
+`afk local search` looks on Hugging Face for any GGUF model (the Hugging Face source has to be on):
 
 ```
 afk local search qwen3 coder          # GGUF repos for the words, most downloaded first

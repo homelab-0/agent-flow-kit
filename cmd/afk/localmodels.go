@@ -5,15 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
-	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 // The model catalog and what fits: `afk local models`, `afk local
@@ -27,111 +26,206 @@ var (
 	catalogNow                  = time.Now
 )
 
-func catalogPath() string {
-	home, _ := os.UserHomeDir()
-	return localmodels.CachePath(statedir.CacheDir(home, os.Getenv))
-}
+const catalogUsage = `afk local catalog [--json]        the catalogs of recipes kept on this machine
+afk local catalog update [ID]     download them again, or one of them
 
-// errNoCatalog is a machine with no catalog downloaded yet.
-var errNoCatalog = errors.New("no model catalog downloaded yet")
-
-// loadCatalog is the catalog kept on this machine. With fetch, a missing
-// one is downloaded first.
-func loadCatalog(ctx context.Context, fetch bool) (*localmodels.Catalog, localmodels.Meta, error) {
-	c, meta, err := localmodels.Load(catalogPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		if !fetch {
-			return nil, localmodels.Meta{}, errNoCatalog
-		}
-		return updateCatalog(ctx)
-	}
-	return c, meta, err
-}
-
-func updateCatalog(ctx context.Context) (*localmodels.Catalog, localmodels.Meta, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	c, meta, err := localmodels.Fetch(ctx, catalogClient, catalogSources, catalogPath(), catalogNow())
-	if err != nil {
-		return nil, meta, fmt.Errorf("couldn't download the model catalog from any source (a catalog kept before stays as it was):\n%w", err)
-	}
-	return c, meta, nil
-}
-
-// checkLocalModels reads the machine and checks the catalog against it.
-func checkLocalModels(ctx context.Context, fetch bool, o localmodels.Options) (*localmodels.Report, error) {
-	cat, meta, err := loadCatalog(ctx, fetch)
-	if err != nil {
-		return nil, err
-	}
-	m := probeMachine(ctx)
-	r := localmodels.CheckMachine(cat, meta, m, o)
-	_, e := engineOps()
-	applyBenches(&r, readBenches(e))
-	return &r, nil
-}
-
-const catalogUsage = `afk local catalog [--json]   the model catalog kept on this machine
-afk local catalog update     download it again
+A catalog is a source of tested recipes: the Local AI registry's, or one
+of your own (afk local sources). Only catalogs that are on are kept and
+downloaded.
 `
 
+// catalogDoc is one catalog in afk local catalog --json.
+type catalogDoc struct {
+	Source string `json:"source"`
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	// File is a catalog read from a file of yours, not downloaded.
+	File    bool             `json:"file,omitempty"`
+	Catalog localmodels.Meta `json:"catalog"`
+	Cards   int              `json:"cards"`
+	Models  int              `json:"models"`
+	Recipes int              `json:"recipes"`
+	// NotDownloaded is a catalog that is on with no copy here yet; Error
+	// one that couldn't be read or downloaded.
+	NotDownloaded bool   `json:"not_downloaded,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
 func localCatalogCmd(argv []string, stdout, stderr io.Writer) int {
-	asJSON, update := false, false
+	asJSON, update, only := false, false, ""
 	for _, a := range argv {
-		switch a {
-		case "--json":
+		switch {
+		case a == "--json":
 			asJSON = true
-		case "update":
+		case a == "update" && !update:
 			update = true
-		case "-h", "--help":
+		case a == "-h" || a == "--help":
 			fmt.Fprint(stdout, catalogUsage)
 			return 0
+		case update && only == "" && !strings.HasPrefix(a, "-"):
+			only = a
 		default:
 			fmt.Fprintf(stderr, "afk local catalog: unknown option %q\n", a)
 			return 2
 		}
 	}
 	ctx := context.Background()
-	var (
-		cat  *localmodels.Catalog
-		meta localmodels.Meta
-		err  error
-	)
-	if update {
-		cat, meta, err = updateCatalog(ctx)
-	} else {
-		cat, meta, err = loadCatalog(ctx, false)
-	}
-	if errors.Is(err, errNoCatalog) {
-		fmt.Fprintln(stderr, "afk: no model catalog downloaded yet; afk local catalog update downloads it")
-		return 1
-	}
+	list, err := localSources()
 	if err != nil {
 		fmt.Fprintln(stderr, "afk:", err)
 		return 1
 	}
+	if only != "" {
+		s, ok := localsources.Find(list, only)
+		switch {
+		case !ok || !s.IsCatalog():
+			fmt.Fprintf(stderr, "afk: no catalog %q (afk local sources lists them)\n", only)
+			return 1
+		case !s.On:
+			fmt.Fprintf(stderr, "afk: %s is off, so nothing is downloaded from it; afk local sources on %s turns it on\n", s.Name, s.ID)
+			return 1
+		}
+		list = []localsources.Source{s}
+	}
+	var docs []catalogDoc
+	failed := false
+	for _, s := range list {
+		if !s.On || !s.IsCatalog() {
+			continue
+		}
+		d := catalogDoc{Source: s.ID, Name: s.Name, Path: s.Cache}
+		if s.File != "" {
+			d.Path, d.File = s.File, true
+		}
+		var cat *localmodels.Catalog
+		if update {
+			cat, d.Catalog, err = fetchCatalog(ctx, s)
+		} else {
+			cat, d.Catalog, err = localsources.LoadCatalog(s)
+		}
+		switch {
+		case errors.Is(err, localsources.ErrNotDownloaded):
+			d.NotDownloaded = true
+		case err != nil:
+			d.Error, failed = err.Error(), true
+			fmt.Fprintf(stderr, "afk: %s: %v\n", s.Name, err)
+		default:
+			d.Cards, d.Models, d.Recipes = len(cat.Cards), len(cat.Models), len(cat.Recipes)
+		}
+		docs = append(docs, d)
+	}
+	if len(docs) == 0 {
+		fmt.Fprintln(stderr, "afk: "+noRecipesHint)
+		return 1
+	}
 	if asJSON {
-		return writeJSON(stdout, stderr, map[string]any{
-			"schema": "afk-local-catalog/1", "path": catalogPath(), "catalog": meta,
-			"cards": len(cat.Cards), "models": len(cat.Models), "recipes": len(cat.Recipes),
-		})
+		if rc := writeJSON(stdout, stderr, map[string]any{"schema": "afk-local-catalog/2", "catalogs": docs}); rc != 0 {
+			return rc
+		}
+	} else {
+		w := &errWriter{w: stdout}
+		for _, d := range docs {
+			switch {
+			case d.NotDownloaded:
+				fmt.Fprintf(w, "%s: not downloaded yet; afk local catalog update downloads it\n", d.Name)
+			case d.Error != "":
+				// Said on stderr.
+			default:
+				if update {
+					verb := "Downloaded"
+					if d.File {
+						verb = "Read"
+					}
+					fmt.Fprintf(w, "%s %s.\n", verb, catalogTitle(d.Source, d.Name))
+				}
+				fmt.Fprintln(w, catalogLine(d.Source, d.Name, d.Catalog))
+				fmt.Fprintf(w, "%d cards, %d models, %d recipes · kept in %s\n", d.Cards, d.Models, d.Recipes, d.Path)
+			}
+		}
+		if w.err != nil {
+			fmt.Fprintln(stderr, "afk:", w.err)
+			return 1
+		}
 	}
-	w := &errWriter{w: stdout}
-	if update {
-		fmt.Fprintln(w, "Downloaded the model catalog.")
-	}
-	fmt.Fprintln(w, catalogLine(meta))
-	fmt.Fprintf(w, "%d cards, %d models, %d recipes · kept in %s\n", len(cat.Cards), len(cat.Models), len(cat.Recipes), catalogPath())
-	if w.err != nil {
-		fmt.Fprintln(stderr, "afk:", w.err)
+	if failed {
 		return 1
 	}
 	return 0
 }
 
+// refreshSources reads again what the sources that are on list:
+// Hugging Face's list and every downloaded catalog. It says what it
+// did; the error is set only when nothing could be read.
+func refreshSources(ctx context.Context) (string, error) {
+	list, err := localSources()
+	if err != nil {
+		return "", err
+	}
+	var said []string
+	var errs []error
+	if s, _ := localsources.Find(list, localsources.HuggingFace); s.On {
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		l, err := localsources.FetchHFList(fctx, searchHTTP, afkCacheDir(), hfToken(), hfListNow())
+		cancel()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("Hugging Face: %w", err))
+		} else {
+			said = append(said, fmt.Sprintf("Read Hugging Face's list: %d repos.", len(l.Repos)))
+		}
+	}
+	for _, s := range list {
+		if !s.On || !s.IsCatalog() {
+			continue
+		}
+		// Asked again: the source may have been turned off or removed
+		// while the ones before it were read.
+		now, err := localSources()
+		if err != nil {
+			// Not known to be on still, so nothing is downloaded.
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name, err))
+			continue
+		}
+		if cur, ok := localsources.Find(now, s.ID); !ok || !cur.On {
+			continue
+		}
+		cat, _, err := fetchCatalog(ctx, s)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		verb := "Downloaded"
+		if s.File != "" {
+			verb = "Read"
+		}
+		said = append(said, fmt.Sprintf("%s %s: %d cards, %d recipes.", verb, catalogTitle(s.ID, s.Name), len(cat.Cards), len(cat.Recipes)))
+	}
+	switch {
+	case len(said) == 0 && len(errs) > 0:
+		return "", errors.Join(errs...)
+	case len(said) == 0:
+		return "No source that is on has anything to download (afk local sources).", nil
+	}
+	for _, e := range errs {
+		said = append(said, "Failed: "+e.Error())
+	}
+	return strings.Join(said, " "), nil
+}
+
+// catalogTitle is a catalog's name as a title: the registry's says what
+// it is, one of the user's own that it is theirs.
+func catalogTitle(id, name string) string {
+	if id == localsources.Registry {
+		return "the Local AI registry's catalog"
+	}
+	return "your catalog " + name
+}
+
 // catalogLine says which catalog this is: where from, when, its sha256.
-func catalogLine(meta localmodels.Meta) string {
-	s := "Catalog: Local AI registry (MIT, by Sybil Solutions)"
+func catalogLine(id, name string, meta localmodels.Meta) string {
+	s := "Catalog: " + name
+	if id == localsources.Registry {
+		s = "Catalog: Local AI registry (MIT, by Sybil Solutions)"
+	}
 	if !meta.FetchedAt.IsZero() {
 		s += " · downloaded " + meta.FetchedAt.Local().Format("2006-01-02 15:04")
 	}
@@ -143,18 +237,28 @@ func catalogLine(meta localmodels.Meta) string {
 
 const modelsUsage = `afk local models [--all] [--json] [MODEL|RECIPE]
 
-Which models can run on this machine. Each recipe in the Local AI
-registry's catalog for this machine's GPU is checked against what was read
-from the machine: memory free on the card, system memory, disk for the
-weights, the CUDA driver, and container support. A GPU the catalog has no
-card for gets the recipes of the nearest cards of its kind, marked as
-AFK's estimate. Name a model or recipe to see every check.
+The models this machine can run, from every source that is on (afk local
+sources):
+
+  On this machine   what your installed engines already hold, with AFK's
+                    last load and bench of each
+  Hugging Face      its trending GGUF repos; afk local search REPO reads
+                    a repo's header and checks each quantization here
+  Catalogs          tested recipes (the Local AI registry's, or your own),
+                    each checked against what was read from the machine:
+                    memory free on the card, system memory, disk for the
+                    weights, the CUDA driver, and container support. A
+                    GPU a catalog has no card for gets the recipes of the
+                    nearest cards of its kind, marked as AFK's estimate.
+
+Name a model or recipe to see every check of a catalog's recipe.
 
   --all     also list recipes that need more cards than this machine has
-  --json    the report as JSON
+  --json    the list as JSON
 
-The catalog is downloaded the first time (afk local catalog update
-downloads it again).
+What a source that is on hasn't got here yet is downloaded first, and a
+Hugging Face list older than a day is read again. Nothing is downloaded
+from a source that is off.
 `
 
 func localModelsCmd(argv []string, stdout, stderr io.Writer) int {
@@ -179,35 +283,158 @@ func localModelsCmd(argv []string, stdout, stderr io.Writer) int {
 		}
 	}
 	ctx := context.Background()
-	if _, err := os.Stat(catalogPath()); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintln(stderr, "Downloading the model catalog (Local AI registry)…")
+	if list, err := localSources(); err == nil {
+		for _, s := range list {
+			if s.On && s.IsCatalog() && s.File == "" && s.FetchedAt.IsZero() {
+				fmt.Fprintf(stderr, "Downloading %s…\n", catalogTitle(s.ID, s.Name))
+			}
+		}
 	}
-	r, err := checkLocalModels(ctx, true, o)
+	v, err := modelsView(ctx, modelsOpts{fetch: true, fit: o, catalogsOnly: len(want) > 0})
 	if err != nil {
 		fmt.Fprintln(stderr, "afk:", err)
 		return 1
 	}
 	if len(want) > 0 {
-		r = filterReport(r, want)
-		if countFits(r) == 0 {
+		if len(v.Catalogs) == 0 {
+			fmt.Fprintln(stderr, "afk: "+noRecipesHint)
+			return 1
+		}
+		// Naming a recipe asks about catalogs only.
+		v.Installed, v.HuggingFace = nil, nil
+		for i := range v.Catalogs {
+			if v.Catalogs[i].Report != nil {
+				v.Catalogs[i].Report = filterReport(v.Catalogs[i].Report, want)
+			}
+		}
+		if v.Fits() == 0 {
+			for _, c := range v.Catalogs {
+				if c.Error != "" {
+					fmt.Fprintf(stderr, "afk: %s: %s\n", c.Name, c.Error)
+				}
+			}
 			fmt.Fprintf(stderr, "afk: no recipe for this machine matches %s\n", strings.Join(want, " "))
 			return 1
 		}
 	}
 	if asJSON {
-		return writeJSON(stdout, stderr, r)
+		return writeJSON(stdout, stderr, v)
 	}
 	var werr error
 	if len(want) > 0 {
-		werr = printFitDetail(stdout, r)
+		for _, c := range v.Catalogs {
+			if c.Report != nil && werr == nil {
+				werr = printFitDetail(stdout, c.Report)
+			}
+		}
 	} else {
-		werr = printModelsReport(stdout, r)
+		werr = printModelsView(stdout, v)
 	}
 	if werr != nil {
 		fmt.Fprintln(stderr, "afk:", werr)
 		return 1
 	}
 	return 0
+}
+
+// printModelsView is afk local models: each source that is on, in turn.
+func printModelsView(out io.Writer, v *localsources.View) error {
+	w := &errWriter{w: out}
+	sep := func() {
+		if w.n > 0 {
+			fmt.Fprintln(w)
+		}
+	}
+	if iv := v.Installed; iv != nil {
+		fmt.Fprintln(w, "On this machine")
+		if len(iv.Engines) == 0 {
+			fmt.Fprintln(w, "  no engine installed (afk local engines)")
+		}
+		for _, e := range iv.Engines {
+			switch {
+			case e.Note != "":
+				fmt.Fprintf(w, "  %s: %s\n", e.Display, e.Note)
+			case len(e.Models) == 0:
+				fmt.Fprintf(w, "  %s: no models yet\n", e.Display)
+			default:
+				fmt.Fprintf(w, "  %s\n", e.Display)
+			}
+			for _, m := range e.Models {
+				line := "    " + m.Name
+				if m.Status != "" {
+					line += " (" + m.Status + ")"
+				}
+				switch {
+				case m.Check != "":
+					line += ": " + m.Check + ", checked " + m.CheckedAt.Local().Format("2006-01-02")
+				default:
+					line += ": not loaded by AFK yet (afk local load checks it)"
+				}
+				if m.Speed != "" {
+					line += " · " + m.Speed
+				}
+				fmt.Fprintln(w, line)
+			}
+		}
+	}
+	if hv := v.HuggingFace; hv != nil {
+		sep()
+		head := "Hugging Face"
+		switch hv.Sort {
+		case localstore.SortTrending:
+			head += " · trending GGUF repos"
+		case localstore.SortDownloads:
+			head += " · most downloaded GGUF repos"
+		}
+		if !hv.FetchedAt.IsZero() {
+			head += " · read " + hv.FetchedAt.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintln(w, head)
+		if hv.Error != "" {
+			fmt.Fprintln(w, "  "+hv.Error)
+		}
+		if len(hv.Repos) > 0 {
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "  REPO\tDOWNLOADS\tLIKES\tUPDATED\t")
+			for _, x := range hv.Repos {
+				up := "-"
+				if !x.Updated.IsZero() {
+					up = x.Updated.Format("2006-01-02")
+				}
+				note := ""
+				if x.Gated {
+					note = "gated"
+				}
+				fmt.Fprintf(tw, "  %s\t%s\t%d\t%s\t%s\n", x.ID, countText(x.Downloads), x.Likes, up, note)
+			}
+			tw.Flush()
+			fmt.Fprintln(w, "  afk local search REPO shows how each of a repo's quantizations fits this machine; afk local search WORDS finds others")
+		} else if hv.Error == "" {
+			fmt.Fprintln(w, "  nothing listed")
+		}
+	}
+	for _, c := range v.Catalogs {
+		sep()
+		switch {
+		case c.NotDownloaded:
+			fmt.Fprintf(w, "%s: not downloaded yet; afk local catalog update downloads it\n", c.Name)
+		case c.Error != "":
+			fmt.Fprintf(w, "%s: %s\n", c.Name, c.Error)
+		default:
+			if err := printModelsReport(w, c.Report); err != nil {
+				return err
+			}
+		}
+	}
+	if off := v.Off(); len(off) > 0 {
+		sep()
+		names := make([]string, 0, len(off))
+		for _, s := range off {
+			names = append(names, s.Name+" ("+s.ID+")")
+		}
+		fmt.Fprintf(w, "Off: %s · afk local sources on ID turns one on\n", strings.Join(names, ", "))
+	}
+	return w.err
 }
 
 // filterReport keeps the recipes whose key, model id or model name is
@@ -266,7 +493,16 @@ func firstConcern(f localmodels.Fit) string {
 	return ""
 }
 
-func groupHead(g localmodels.Group) string {
+// catalogWord is how a report's catalog is named in a sentence: the
+// registry, or the catalog for one of the user's own.
+func catalogWord(source string) string {
+	if source == "" || source == localsources.Registry {
+		return "the registry"
+	}
+	return "the catalog"
+}
+
+func groupHead(g localmodels.Group, cat string) string {
 	n := g.GPU
 	if g.Count > 1 {
 		n = fmt.Sprintf("%d × %s", g.Count, g.GPU)
@@ -274,23 +510,24 @@ func groupHead(g localmodels.Group) string {
 	switch {
 	case g.Card != "":
 		if g.ByMemory {
-			return fmt.Sprintf("%s: taken for the registry's %s (%s) by its memory", n, g.CardName, g.Card)
+			return fmt.Sprintf("%s: taken for %s's %s (%s) by its memory", n, cat, g.CardName, g.Card)
 		}
-		return fmt.Sprintf("%s: the registry's %s (%s)", n, g.CardName, g.Card)
+		return fmt.Sprintf("%s: %s's %s (%s)", n, cat, g.CardName, g.Card)
 	case len(g.Near) > 0:
-		return fmt.Sprintf("%s: not in the registry; AFK's estimate from %s", n, strings.Join(g.Near, ", "))
+		return fmt.Sprintf("%s: not in %s; AFK's estimate from %s", n, cat, strings.Join(g.Near, ", "))
 	case len(g.Ambiguous) > 0:
 		return fmt.Sprintf("%s: could be any of %s", n, strings.Join(g.Ambiguous, ", "))
 	}
-	return n + ": not in the registry"
+	return n + ": not in " + cat
 }
 
 func printModelsReport(out io.Writer, r *localmodels.Report) error {
 	w := &errWriter{w: out}
-	fmt.Fprintln(w, catalogLine(r.Catalog))
+	cat := catalogWord(r.Source)
+	fmt.Fprintln(w, catalogLine(r.Source, r.SourceName, r.Catalog))
 	for _, g := range r.Groups {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, groupHead(g))
+		fmt.Fprintln(w, groupHead(g, cat))
 		if g.Why != "" {
 			fmt.Fprintln(w, "  "+g.Why)
 		}
@@ -349,7 +586,7 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 	fmt.Fprintln(w)
 	legend := "fits? = fits, with a check AFK couldn't make here · speed is from the run the basis names; (here) = measured on this PC"
 	if r.AnyPick() {
-		legend = "★ the registry's pick for the card · " + legend
+		legend = "★ " + cat + "'s pick for the card · " + legend
 	}
 	fmt.Fprintln(w, legend)
 	fmt.Fprintf(w, "agents: tool calls checked and at least %s of context · afk local models MODEL shows every check\n", ctxLabel(r.TargetCtx))

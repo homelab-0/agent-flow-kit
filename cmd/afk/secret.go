@@ -239,7 +239,7 @@ func secretRun(argv []string, st *secrets.Store, home string, paths config.Paths
 			return fail(err)
 		}
 		if forKey != "" {
-			if !strings.HasSuffix(forKey, ".key") || config.KeyType(forKey) != "string" {
+			if !(strings.HasSuffix(forKey, ".key") || forKey == hfTokenKey) || config.KeyType(forKey) != "string" {
 				return fail(fmt.Errorf("--for takes a key setting, such as gateway.%s.key", strings.TrimPrefix(name, "gateway.")))
 			}
 		}
@@ -391,6 +391,9 @@ func keySettings(paths config.Paths) ([]keySetting, error) {
 		if k := cf.Config.Bench.Custom[n].Key; k != "" {
 			out = append(out, keySetting{"bench.custom." + n + ".key", k, "bench." + n})
 		}
+	}
+	if k := cf.Config.Local.Sources.HuggingFaceToken; k != "" {
+		out = append(out, keySetting{hfTokenKey, k, hfTokenName})
 	}
 	if k := cf.Config.Secrets.Vault.Key; k != "" {
 		out = append(out, keySetting{"secrets.vault.key", k, "vault"})
@@ -636,6 +639,9 @@ func secretUsers(paths config.Paths, name string) []string {
 		if cf.Config.Bench.Custom[n].Key == ref {
 			out = append(out, "bench.custom."+n+".key")
 		}
+	}
+	if cf.Config.Local.Sources.HuggingFaceToken == ref {
+		out = append(out, hfTokenKey)
 	}
 	if cf.Config.Secrets.Vault.Key == ref {
 		out = append(out, "secrets.vault.key")

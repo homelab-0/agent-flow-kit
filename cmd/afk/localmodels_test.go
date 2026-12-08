@@ -6,14 +6,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
 // testRegistry is a one-card catalog served the way the registry serves
@@ -50,6 +59,31 @@ func testRegistry(t *testing.T) *httptest.Server {
 	t.Cleanup(srv.Close)
 	oldSrc, oldProbe, oldNow := catalogSources, probeMachine, catalogNow
 	t.Cleanup(func() { catalogSources, probeMachine, catalogNow = oldSrc, oldProbe, oldNow })
+	// Hugging Face's list, and the engines here, stand in too: listing
+	// models asks every source that is on.
+	hf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/models" || r.URL.Query().Get("filter") != "gguf" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("sort") != "trendingScore" {
+			t.Errorf("the list was asked sorted by %q", r.URL.Query().Get("sort"))
+		}
+		w.Write([]byte(`[{"id":"unsloth/Qwen3.9-30B-GGUF","downloads":1200000,"likes":340,"lastModified":"2026-12-01T00:00:00.000Z"},{"id":"meta/Llama-5-GGUF","downloads":90000,"likes":12,"gated":"auto"}]`))
+	}))
+	t.Cleanup(hf.Close)
+	oldBase, oldHTTP, oldEng, oldHFNow, oldTok := localstore.HFBase, searchHTTP, probeEngines, hfListNow, storedHFToken
+	t.Cleanup(func() {
+		localstore.HFBase, searchHTTP, probeEngines, hfListNow, storedHFToken = oldBase, oldHTTP, oldEng, oldHFNow, oldTok
+	})
+	localstore.HFBase, searchHTTP = hf.URL, hf.Client()
+	hfListNow = func() time.Time { return time.Date(2026, 12, 8, 16, 40, 0, 0, time.UTC) }
+	storedHFToken = func(string) (string, error) { return "", nil }
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
+	probeEngines = func(context.Context, localengine.Env, *hw.Machine) []localengine.Info {
+		return []localengine.Info{{Name: "ollama", Installed: true, Running: true, Models: []string{"qwen3:8b"}}, {Name: "llama.cpp"}}
+	}
 	catalogSources = []string{srv.URL + "/down", srv.URL}
 	catalogNow = func() time.Time { return time.Date(2026, 12, 6, 7, 0, 0, 0, time.UTC) }
 	probeMachine = func(context.Context) hw.Machine {
@@ -66,28 +100,62 @@ func TestLocalModelsCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 	testRegistry(t)
 	var out, errb bytes.Buffer
-	if code := localCmd([]string{"catalog"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no model catalog downloaded yet") {
-		t.Fatalf("catalog before a download: %d %q", code, errb.String())
+	run := func(args ...string) int {
+		out.Reset()
+		errb.Reset()
+		return localCmd(args, &out, &errb)
 	}
-	out.Reset()
-	errb.Reset()
-	if code := localCmd([]string{"models"}, &out, &errb); code != 0 {
+	// A machine new to AFK: Hugging Face and the engines' models are on,
+	// the registry is off and nothing is downloaded from it.
+	if code := run("catalog"); code != 1 || !strings.Contains(errb.String(), "afk local sources on registry") {
+		t.Fatalf("catalog with no catalog on: %d %q", code, errb.String())
+	}
+	if code := run("models"); code != 0 {
 		t.Fatalf("models: %d %s", code, errb.String())
 	}
-	if !strings.Contains(errb.String(), "Downloading the model catalog") {
+	s := out.String()
+	for _, w := range []string{"On this machine", "Ollama", "qwen3:8b: not loaded by AFK yet", "Hugging Face · trending GGUF repos · read " + hfListNow().Local().Format("2006-01-02"),
+		"unsloth/Qwen3.9-30B-GGUF", "1.2M", "gated", "afk local search REPO", "Off: Local AI registry (registry) · afk local sources on ID turns one on"} {
+		if !strings.Contains(s, w) {
+			t.Errorf("missing %q in\n%s", w, s)
+		}
+	}
+	if strings.Contains(s, "Catalog:") || strings.Contains(errb.String(), "Downloading") {
+		t.Errorf("the registry is off, yet:\n%s%s", s, errb.String())
+	}
+	if _, err := os.Stat(localmodels.CachePath(filepath.Join(home, ".config", "afk"))); err == nil {
+		t.Error("the registry's catalog was downloaded while it is off")
+	}
+	if code := run("models", "qwen"); code != 1 || !strings.Contains(errb.String(), "afk local sources on registry") {
+		t.Errorf("a recipe with no catalog on: %d %q", code, errb.String())
+	}
+	// Turned on, it is downloaded the next time models are listed.
+	if code := run("sources", "on", "registry"); code != 0 || !strings.Contains(out.String(), "Local AI registry is on.") {
+		t.Fatalf("sources on: %d %s%s", code, out.String(), errb.String())
+	}
+	if code := run("catalog"); code != 0 || !strings.Contains(out.String(), "not downloaded yet") {
+		t.Fatalf("catalog before a download: %d %q", code, out.String())
+	}
+	if code := run("models"); code != 0 {
+		t.Fatalf("models: %d %s", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "Downloading the Local AI registry's catalog") {
 		t.Errorf("stderr %q", errb.String())
 	}
-	s := out.String()
-	for _, w := range []string{"Catalog: Local AI registry (MIT, by Sybil Solutions) · downloaded", "NVIDIA GeForce RTX 5090: the registry's GeForce RTX 5090 (rtx-5090-32gb)",
+	s = out.String()
+	for _, w := range []string{"On this machine", "Hugging Face · trending GGUF repos", "Catalog: Local AI registry (MIT, by Sybil Solutions) · downloaded", "NVIDIA GeForce RTX 5090: the registry's GeForce RTX 5090 (rtx-5090-32gb)",
 		"fits", "Qwen-27B ★", "tabbyapi", "256K", "155 tok/s", "tested on this card, 2026-09-25", "GPU busy", "Qwen-27B (vllm, 64K): needs 30.3 GiB of the card free (--gpu-memory-utilization 0.95)"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}
 	}
-	out.Reset()
-	if code := localCmd([]string{"models", "nvidia/rtx-5090-32gb/qwen.vllm.64k"}, &out, &errb); code != 0 {
+	if strings.Contains(s, "Off:") {
+		t.Errorf("nothing is off now:\n%s", s)
+	}
+	if code := run("models", "nvidia/rtx-5090-32gb/qwen.vllm.64k"); code != 0 {
 		t.Fatalf("detail: %d %s", code, errb.String())
 	}
 	for _, w := range []string{"Qwen-27B on NVIDIA GeForce RTX 5090", "status    GPU busy", "busy  gpu memory", "ok    containers  runs in a container: docker"} {
@@ -95,37 +163,293 @@ func TestLocalModelsCommand(t *testing.T) {
 			t.Errorf("detail missing %q in\n%s", w, out.String())
 		}
 	}
-	out.Reset()
-	if code := localCmd([]string{"models", "--json"}, &out, &errb); code != 0 {
+	if code := run("models", "--json"); code != 0 {
 		t.Fatal(code)
 	}
-	var r localmodels.Report
-	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Schema != localmodels.Schema || len(r.Groups) != 1 || len(r.Groups[0].Fits) != 2 {
-		t.Errorf("json: %v %+v", err, r)
+	var v localsources.View
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || v.Schema != localsources.ViewSchema || len(v.Sources) != 3 || v.Installed == nil || len(v.Installed.Engines) != 1 ||
+		v.HuggingFace == nil || len(v.HuggingFace.Repos) != 2 || v.HuggingFace.Sort != localstore.SortTrending ||
+		len(v.Catalogs) != 1 || v.Catalogs[0].Source != "registry" || v.Catalogs[0].Report == nil || len(v.Catalogs[0].Report.Groups) != 1 || len(v.Catalogs[0].Report.Groups[0].Fits) != 2 {
+		t.Errorf("json: %v %+v", err, v)
 	}
-	out.Reset()
-	if code := localCmd([]string{"catalog"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "1 cards, 1 models, 2 recipes") {
+	if code := run("catalog"); code != 0 || !strings.Contains(out.String(), "1 cards, 1 models, 2 recipes") {
 		t.Errorf("catalog: %d %s", code, out.String())
 	}
-	out.Reset()
-	errb.Reset()
-	if code := localCmd([]string{"models", "nope"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no recipe for this machine matches nope") {
+	if code := run("models", "nope"); code != 1 || !strings.Contains(errb.String(), "no recipe for this machine matches nope") {
 		t.Errorf("unknown model: %d %q", code, errb.String())
 	}
-	if code := localCmd([]string{"models", "--bogus"}, &out, &errb); code != 2 {
+	if code := run("models", "--bogus"); code != 2 {
 		t.Errorf("bad flag: %d", code)
 	}
-	if !isLocalCommand([]string{"local", "models"}) || !isLocalCommand([]string{"local", "catalog"}) || isLocalCommand([]string{"local", "llm", "please"}) {
+	if !isLocalCommand([]string{"local", "models"}) || !isLocalCommand([]string{"local", "catalog"}) || !isLocalCommand([]string{"local", "sources"}) || isLocalCommand([]string{"local", "llm", "please"}) {
 		t.Error("isLocalCommand")
 	}
-	// A download that fails names each source and keeps the catalog.
+	// A download that fails names each address and keeps the catalog.
 	catalogSources = []string{catalogSources[0]}
-	errb.Reset()
-	if code := localCmd([]string{"catalog", "update"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "HTTP 404") {
+	if code := run("catalog", "update"); code != 1 || !strings.Contains(errb.String(), "HTTP 404") {
 		t.Errorf("failed update: %d %q", code, errb.String())
 	}
-	out.Reset()
-	if code := localCmd([]string{"catalog", "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"afk-local-catalog/1"`) {
+	if code := run("catalog", "--json"); code != 0 || !strings.Contains(out.String(), `"afk-local-catalog/2"`) || !strings.Contains(out.String(), `"recipes": 2`) {
 		t.Errorf("kept catalog after a failed update: %d %s", code, out.String())
+	}
+}
+
+// Sources are listed, turned on and off, and added; a catalog that was
+// downloaded before sources could be chosen stays on until turned off.
+func TestLocalSourcesCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	srv := testRegistry(t)
+	var out, errb bytes.Buffer
+	run := func(args ...string) int {
+		out.Reset()
+		errb.Reset()
+		return localCmd(args, &out, &errb)
+	}
+	if code := run("sources"); code != 0 {
+		t.Fatalf("sources: %d %s", code, errb.String())
+	}
+	for _, w := range []string{"Hugging Face", "huggingface", "On this machine", "installed", "Local AI registry", "registry", "Hugging Face token: none"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("missing %q in\n%s", w, out.String())
+		}
+	}
+	state := func(id string) bool {
+		t.Helper()
+		list, err := localSources()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, ok := localsources.Find(list, id)
+		if !ok {
+			t.Fatalf("no source %s", id)
+		}
+		return s.On
+	}
+	if !state("huggingface") || !state("installed") || state("registry") {
+		t.Error("defaults: Hugging Face and installed on, the registry off")
+	}
+	// The catalog from before, with no setting: the registry is on, and
+	// says why.
+	cache := localmodels.CachePath(filepath.Join(home, ".config", "afk"))
+	if _, _, err := localmodels.Fetch(context.Background(), nil, []string{srv.URL}, cache, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !state("registry") {
+		t.Error("a catalog downloaded before keeps the registry on")
+	}
+	if code := run("sources"); code != 0 || !strings.Contains(out.String(), "on because its catalog was downloaded here before") {
+		t.Errorf("sources: %d %s", code, out.String())
+	}
+	if code := run("sources", "off", "registry"); code != 0 || !strings.Contains(out.String(), "isn't read") || state("registry") {
+		t.Errorf("off: %d %s", code, out.String())
+	}
+	if _, err := os.Stat(cache); err != nil {
+		t.Error("turning the registry off shouldn't delete its copy")
+	}
+	if code := run("catalog", "update", "registry"); code != 1 || !strings.Contains(errb.String(), "is off") {
+		t.Errorf("update of a source that is off: %d %q", code, errb.String())
+	}
+	if code := run("sources", "off", "huggingface"); code != 0 || state("huggingface") {
+		t.Errorf("off: %d %s", code, errb.String())
+	}
+	if code := run("search", "qwen"); code != 1 || !strings.Contains(errb.String(), "afk local sources on huggingface") {
+		t.Errorf("search with Hugging Face off: %d %q", code, errb.String())
+	}
+	if code := run("models"); code != 0 || strings.Contains(out.String(), "Hugging Face ·") || !strings.Contains(out.String(), "Off: Hugging Face (huggingface), Local AI registry (registry)") {
+		t.Errorf("models: %d %s", code, out.String())
+	}
+	// A catalog of one's own, at an address.
+	if code := run("sources", "add", "mine", srv.URL+"/mine.json", "Mine"); code != 0 {
+		t.Fatalf("add: %d %s", code, errb.String())
+	}
+	if code := run("sources", "add", "registry", srv.URL); code != 1 {
+		t.Errorf("add over a built-in: %d", code)
+	}
+	if code := run("sources", "add", "bad", "ftp://x/y.json"); code != 1 {
+		t.Errorf("add of an ftp address: %d", code)
+	}
+	if code := run("models"); code != 0 || !strings.Contains(errb.String(), "Downloading your catalog Mine") || !strings.Contains(out.String(), "Catalog: Mine · downloaded") ||
+		!strings.Contains(out.String(), "NVIDIA GeForce RTX 5090: the catalog's GeForce RTX 5090") {
+		t.Errorf("models with my catalog: %d %s\n%s", code, errb.String(), out.String())
+	}
+	// With the registry on too, both list the same keys: the registry is
+	// first, so by key afk means its recipes, and mine say so.
+	if code := run("sources", "on", "registry"); code != 0 {
+		t.Fatalf("registry on: %d %s", code, errb.String())
+	}
+	if code := run("models", "--json"); code != 0 || !strings.Contains(out.String(), `"shadowed_by": "Local AI registry"`) {
+		t.Errorf("the same recipes in two catalogs: %d %s", code, out.String())
+	}
+	if code := run("sources", "off", "registry"); code != 0 {
+		t.Fatalf("registry off: %d %s", code, errb.String())
+	}
+	if code := run("models", "--json"); code != 0 || strings.Contains(out.String(), `"shadowed_by"`) {
+		t.Errorf("one catalog on: %d %s", code, out.String())
+	}
+	if code := run("sources", "--json"); code != 0 || !strings.Contains(out.String(), `"afk-local-sources/1"`) || !strings.Contains(out.String(), `"id": "mine"`) {
+		t.Errorf("json: %d %s", code, out.String())
+	}
+	if code := run("sources", "rm", "registry"); code != 1 || !strings.Contains(errb.String(), "built in") {
+		t.Errorf("rm of a built-in: %d %q", code, errb.String())
+	}
+	if code := run("sources", "rm", "mine"); code != 0 {
+		t.Fatalf("rm: %d %s", code, errb.String())
+	}
+	if list, _ := localSources(); len(list) != 3 {
+		t.Errorf("after rm: %+v", list)
+	}
+	if code := run("sources", "on", "nope"); code != 1 || !strings.Contains(errb.String(), "no source") {
+		t.Errorf("unknown source: %d %q", code, errb.String())
+	}
+}
+
+// The Hugging Face token: HF_TOKEN in the environment first, else what
+// local.sources.huggingface_token points at. Its state is said in
+// words, never the token.
+func TestHFToken(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
+	hfTokenForget()
+	t.Cleanup(hfTokenForget)
+	if hfToken() != "" || !strings.HasPrefix(hfTokenState(), "none") {
+		t.Errorf("no token: %q %q", hfToken(), hfTokenState())
+	}
+	paths := config.PathsFor(home, os.Getenv)
+	if _, err := config.SetKey(paths, hfTokenKey, "env:MY_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MY_HF_TOKEN", "hf_fromtheref")
+	// A token stored after the first look is taken up without a restart.
+	if hfToken() != "hf_fromtheref" || hfTokenState() != "set (env:MY_HF_TOKEN)" {
+		t.Errorf("from the setting: %q %q", hfToken(), hfTokenState())
+	}
+	t.Setenv("HF_TOKEN", "hf_fromenv")
+	if hfToken() != "hf_fromenv" || !strings.Contains(hfTokenState(), "HF_TOKEN in the environment") {
+		t.Errorf("the environment wins: %q %q", hfToken(), hfTokenState())
+	}
+	// A reference that can't be read gives no token and isn't kept: the
+	// next call reads it again. The state never reads it, and names a
+	// command or a file by its kind only.
+	t.Setenv("HF_TOKEN", "")
+	if _, err := config.SetKey(paths, hfTokenKey, "env:OTHER_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	if hfToken() != "" || hfTokenState() != "set (env:OTHER_HF_TOKEN)" {
+		t.Errorf("unreadable: %q %q", hfToken(), hfTokenState())
+	}
+	t.Setenv("OTHER_HF_TOKEN", "hf_later")
+	if hfToken() != "hf_later" {
+		t.Errorf("a store that answers later: %q", hfToken())
+	}
+	ran := filepath.Join(home, "ran")
+	if _, err := config.SetKey(paths, hfTokenKey, "cmd:touch "+ran+"; echo hf_cmd", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := hfTokenState(); got != "set (a command prints it)" {
+		t.Errorf("command state: %q", got)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("saying where the token comes from ran its command")
+	}
+	if _, err := config.SetKey(paths, hfTokenKey, "env:OTHER_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	// The key setting is one afk secret knows.
+	if ks, err := keySettings(paths); err != nil || len(ks) != 1 || ks[0].Setting != hfTokenKey || ks[0].Name != hfTokenName {
+		t.Errorf("key settings: %v %+v", err, ks)
+	}
+	if _, err := config.SetKey(paths, hfTokenKey, "afk:"+hfTokenName, false); err != nil {
+		t.Fatal(err)
+	}
+	if u := secretUsers(paths, hfTokenName); len(u) != 1 || u[0] != hfTokenKey {
+		t.Errorf("users of the stored token: %v", u)
+	}
+}
+
+// Callers who ask while the store is being read share that one read and
+// what it says; a read that failed isn't kept.
+func TestHFTokenOneRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
+	if _, err := config.SetKey(config.PathsFor(home, os.Getenv), hfTokenKey, "env:SLOW_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	old := storedHFToken
+	t.Cleanup(func() { storedHFToken = old; hfTokenForget() })
+	hfTokenForget()
+	var reads atomic.Int32
+	gate := make(chan struct{})
+	fail := true
+	storedHFToken = func(string) (string, error) {
+		reads.Add(1)
+		<-gate
+		if fail {
+			return "", errors.New("the store didn't answer")
+		}
+		return "hf_slow", nil
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, errs[i] = hfTokenFrom() }()
+	}
+	// All four are in, the first reading and the rest waiting on it.
+	for reads.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	for i, err := range errs {
+		if err == nil {
+			t.Errorf("caller %d got no error from the failed read", i)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("the store was read %d times for four callers", n)
+	}
+	fail = false
+	if tok, err := hfTokenFrom(); tok != "hf_slow" || err != nil || reads.Load() != 2 {
+		t.Errorf("after a failed read: %q %v, %d reads", tok, err, reads.Load())
+	}
+	if tok, _ := hfTokenFrom(); tok != "hf_slow" || reads.Load() != 2 {
+		t.Errorf("a read that worked is kept: %q, %d reads", tok, reads.Load())
+	}
+}
+
+// A recipe of a second catalog is looked up with its own model and
+// card, or not at all: never with another catalog's under the same name.
+func TestMergeCatalog(t *testing.T) {
+	mk := func() *localmodels.Catalog {
+		return &localmodels.Catalog{Models: map[string]localmodels.Model{}, Builds: map[string]localmodels.Build{}, Cards: map[string]localmodels.Card{}, Recipes: map[string]localmodels.Recipe{}}
+	}
+	reg, mine, dst := mk(), mk(), mk()
+	reg.Models["m"] = localmodels.Model{Name: "Registry's"}
+	reg.Recipes["r1"] = localmodels.Recipe{Model: "m"}
+	mine.Models["m"] = localmodels.Model{Name: "Mine"}
+	mine.Models["own"] = localmodels.Model{Name: "Own"}
+	mine.Recipes["r1"] = localmodels.Recipe{Model: "own"}
+	mine.Recipes["r2"] = localmodels.Recipe{Model: "m"}
+	mine.Recipes["r3"] = localmodels.Recipe{Model: "own"}
+	mergeCatalog(dst, reg)
+	mergeCatalog(dst, mine)
+	if dst.Recipes["r1"].Model != "m" || dst.Models["m"].Name != "Registry's" {
+		t.Errorf("the first catalog's recipe should win: %+v", dst.Recipes["r1"])
+	}
+	if _, ok := dst.Recipes["r2"]; ok {
+		t.Error("r2 names a model the registry describes differently, and was merged")
+	}
+	if dst.Recipes["r3"].Model != "own" || dst.Models["own"].Name != "Own" {
+		t.Errorf("r3 should come with its model: %+v", dst)
 	}
 }

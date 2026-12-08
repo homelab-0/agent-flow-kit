@@ -30,7 +30,7 @@ export function storeTheme(t: Theme | null) {
 // ---- Logos: the TUI's own marks.
 
 const colour = new Set(["claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini"]);
-const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot"]);
+const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot", "llamacpp", "lmstudio"]);
 
 // Model families with a logo: the TUI's table in logo_family.go, which a
 // Go test keeps this one equal to. Each is a name, the pattern the last

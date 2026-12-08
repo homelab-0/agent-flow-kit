@@ -620,3 +620,9 @@ func TestAppleVariantsAreOtherCards(t *testing.T) {
 		t.Error("RTX PRO 6000 should still match")
 	}
 }
+
+func TestLoadOnlyAFile(t *testing.T) {
+	if _, _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), "isn't a file") {
+		t.Errorf("a folder was read as a catalog: %v", err)
+	}
+}

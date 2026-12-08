@@ -16,12 +16,19 @@ const localUsage = `afk local: this machine, for running models on it
 
   afk local hw [--json]     the GPUs and their memory, the CPU, memory, free
                             disk where models are kept, and container support
-  afk local models [--all] [--json] [MODEL]
-                            which models can run here: the Local AI
-                            registry's recipes for this GPU, each checked
-                            against this machine
+  afk local models [MODEL] [--all] [--json]
+                            the models this machine can run, from every
+                            source that is on: what your engines hold,
+                            Hugging Face's trending GGUF repos, and
+                            catalogs of tested recipes checked here
+  afk local sources [on|off <source>] [--json]
+                            where that list comes from: Hugging Face, your
+                            engines, the Local AI registry, catalogs of
+                            your own; and your Hugging Face token
+                            (afk local sources --help says more)
   afk local catalog [update] [--json]
-                            the model catalog kept here, or download it again
+                            the catalogs of recipes kept here, or download
+                            them again
   afk local engines [--json]
                             Ollama, llama.cpp and LM Studio here: installed, running,
                             the build for this GPU, their models
@@ -60,10 +67,11 @@ counts for local models when it has 4 GiB or more of its own memory, or
 uses the machine's memory as its own (Apple silicon). The control panel's
 Local tab (afk status --tab local) shows the same.
 
-The model catalog is the Local AI registry's (MIT, by Sybil Solutions):
-each recipe is a model, engine and settings that passed the registry's
-checks on one GPU card. A recipe from another card, for a GPU the registry
-doesn't have, is marked as AFK's estimate.
+Nothing is downloaded from a source that is off. The Local AI registry
+(MIT, by Sybil Solutions) is another project's catalog and is off until
+you turn it on: each of its recipes is a model, engine and settings that
+passed the registry's checks on one GPU card. A recipe from another card,
+for a GPU a catalog doesn't have, is marked as AFK's estimate.
 `
 
 // isLocalCommand is "afk local" alone or with one of its commands. A
@@ -75,7 +83,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -91,6 +99,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localModelsCmd(argv[1:], stdout, stderr)
 	case "catalog":
 		return localCatalogCmd(argv[1:], stdout, stderr)
+	case "sources":
+		return localSourcesCmd(argv[1:], stdout, stderr)
 	case "engines":
 		return localEnginesCmd(argv[1:], stdout, stderr)
 	case "engine":
@@ -145,6 +155,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 type errWriter struct {
 	w   io.Writer
 	err error
+	// n is how much was written.
+	n int
 }
 
 func (e *errWriter) Write(p []byte) (int, error) {
@@ -153,6 +165,7 @@ func (e *errWriter) Write(p []byte) (int, error) {
 	}
 	n, err := e.w.Write(p)
 	e.err = err
+	e.n += n
 	return n, err
 }
 
