@@ -79,6 +79,11 @@ func listGGUF(ctx context.Context, c *http.Client, words, sort string, limit int
 	q.Set("sort", sort)
 	q.Set("direction", "-1")
 	q.Set("limit", strconv.Itoa(limit))
+	// Hugging Face leaves gated out of a list unless asked, and with
+	// expand it sends only what is named.
+	for _, f := range []string{"downloads", "likes", "lastModified", "createdAt", "gated", "private", "pipeline_tag", "tags"} {
+		q.Add("expand[]", f)
+	}
 	ctx, cancel := context.WithTimeout(ctx, MetaTimeout)
 	defer cancel()
 	resp, err := hfGet(ctx, c, HFBase+"/api/models?"+q.Encode(), token, nil)
