@@ -458,6 +458,10 @@ func waitUp(ctx context.Context, e Env, man Manifest, url string, p *Proc, limit
 			// LM Studio with an API key on: lms server start just
 			// started it here, and it turns away AFK's unkeyed probe.
 			return nil
+		} else if man.Name == "lemonade" && p != nil && asksForKey(ctx, e, url+"/v1/models") {
+			// Lemonade with LEMONADE_API_KEY set: the server AFK started
+			// is up and turns away AFK's unkeyed probe.
+			return nil
 		}
 		select {
 		case <-ctx.Done():

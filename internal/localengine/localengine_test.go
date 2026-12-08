@@ -1170,6 +1170,22 @@ func TestProbeNeedsAnEnginesAPI(t *testing.T) {
 		}
 	}))
 	defer lem.Close()
+	// An engine whose health path is its own stays running while its
+	// model list doesn't answer.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/version" {
+			_, _ = w.Write([]byte(`{"version":"0.40.19"}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer slow.Close()
+	oll, _ := Lookup("ollama")
+	in = Info{Installed: true, URL: slow.URL, Port: 11434}
+	probe(context.Background(), e, oll, &in)
+	if !in.Running || len(in.Notes) != 0 {
+		t.Errorf("Ollama with no model list read as stopped: %+v", in)
+	}
 	lemon, _ := Lookup("lemonade")
 	in = Info{Installed: true, URL: lem.URL, Port: 13305}
 	probe(context.Background(), e, lemon, &in)

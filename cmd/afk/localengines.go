@@ -1195,6 +1195,15 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 			// A download that stops leaves no half of a program behind.
 			part := p.Install.From
 			defer os.Remove(part)
+			// Halves left by a download that was killed: none is still
+			// being written after the two hours a download may take.
+			if old, _ := filepath.Glob(p.Install.To + ".*.part"); len(old) > 0 {
+				for _, f := range old {
+					if fi, err := os.Lstat(f); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > 3*time.Hour {
+						_ = os.Remove(f)
+					}
+				}
+			}
 		}
 		if o.isTTY && !f.json {
 			code, err := o.tty(p.Command)

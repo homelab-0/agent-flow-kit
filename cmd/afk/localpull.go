@@ -1442,6 +1442,8 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
 			// Every model LM Studio has, loaded or not (its /v1/models
 			// lists only loaded ones when JIT loading is off).
+		case len(in.Models)+len(in.Embedding) == 0 && slices.ContainsFunc(in.Notes, func(n string) bool { return strings.Contains(n, "asks for an API key") }):
+			pe.Note = "the server asks for an API key, so AFK can't list its models"
 		default:
 			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
 				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})

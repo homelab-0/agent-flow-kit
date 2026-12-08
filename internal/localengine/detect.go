@@ -629,10 +629,12 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 		return
 	}
 	if !found {
-		// A 200 from the health path alone says little: other programs
+		// A 200 from a plain /health alone says little: other programs
 		// answer there too. Without an engine's API behind it, only a
-		// server AFK started itself counts as this engine's.
-		if in.Proc == nil {
+		// server AFK started itself counts as this engine's. A health
+		// path of the engine's own (Ollama's, KoboldCpp's, Lemonade's)
+		// already says who answers, also while its model list is slow.
+		if in.Proc == nil && health == "/health" {
 			in.Running = false
 			in.Notes = append(in.Notes, "port "+strconv.Itoa(in.Port)+" answers, but not as "+man.Display+" or any engine AFK knows")
 		}
