@@ -34,7 +34,7 @@ reading for, has nothing to show.
 // nearReset is how close to a window's reset a reading must be for the
 // report to say how much of the window was used: a reading from earlier
 // says too little about the end.
-var nearReset = map[string]time.Duration{"5h": time.Hour, "weekly": 12 * time.Hour}
+var nearReset = map[string]time.Duration{"5h": time.Hour, "weekly": 12 * time.Hour, "monthly": 48 * time.Hour}
 
 // barelyUsed is the average share of its weekly windows, read near their
 // reset, under which a plan counts as barely touched.

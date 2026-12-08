@@ -175,6 +175,7 @@ func ParseClaudeGetUsage(out []byte) (ClaudeUsage, bool) {
 
 // applyClaudeUsage puts what Claude Code's get_usage answered into rep.
 func applyClaudeUsage(rep *Account, u ClaudeUsage) {
+	rep.cliAnswered = true
 	if rep.Plan == "" {
 		rep.Plan = u.Subscription
 	}

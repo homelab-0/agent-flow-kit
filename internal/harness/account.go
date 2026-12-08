@@ -49,6 +49,10 @@ type Account struct {
 	UsageCommandSpent bool `json:"usage_command_spent,omitempty"`
 	// At is when the CLI was asked (unix seconds).
 	At int64 `json:"at"`
+	// cliAnswered: the CLI itself answered a usage request (Claude Code's
+	// get_usage), so the vendor lookup, which would ask the same service
+	// with the same login, is not made.
+	cliAnswered bool
 }
 
 // Window is one usage window of a plan.

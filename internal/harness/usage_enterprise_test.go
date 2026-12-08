@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -327,5 +328,61 @@ func TestClaudeCreditsOnlyForOrgSeats(t *testing.T) {
 	applyClaudeLimits(&rep, []byte(`{"extra_usage":{"is_enabled":false,"monthly_limit":5000,"used_credits":100}}`), "enterprise")
 	if len(rep.Windows) != 0 || !strings.Contains(rep.UsageNote, "Settings > Usage") {
 		t.Errorf("disabled = %+v", rep)
+	}
+}
+
+// usedUp reports a window at 100%.
+func usedUp(ws []Window) bool {
+	for _, w := range ws {
+		if w.Model == "" && w.UsedPct >= 100 {
+			return true
+		}
+	}
+	return false
+}
+
+// A workspace stop is its own marker, also beside a full window that will
+// reset, and keeps the plan off its credits.
+func TestCodexWorkspaceStopOutlastsWindows(t *testing.T) {
+	var rep Account
+	ParseCodexRateLimits([]byte(`{"rateLimits":{"planType":"business","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1798761600},"credits":{"hasCredits":true,"unlimited":false,"balance":"812"},"rateLimitReachedType":"workspace_member_usage_limit_reached"}}`), &rep)
+	marker := false
+	for _, w := range rep.Windows {
+		if w.Label == "Workspace limit" && w.UsedPct == 100 && w.ResetsAt == 0 {
+			marker = true
+		}
+	}
+	if !marker || len(rep.Windows) != 2 {
+		t.Errorf("windows = %+v", rep.Windows)
+	}
+	if rep.Extra == nil || rep.Extra.Enabled {
+		t.Errorf("extra = %+v", rep.Extra)
+	}
+}
+
+// With the lookup on, a Claude Code that answered get_usage is not asked
+// about again with its saved login, and its note stays.
+func TestClaudeAnswerSkipsTheLookup(t *testing.T) {
+	dir := t.TempDir()
+	stub(t, dir, "claude", `if [ "$1" = auth ]; then echo '{"loggedIn":true,"subscriptionType":"enterprise"}'; exit 0; fi
+read -r a; read -r b
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"afk-models","response":{"models":[{"value":"opus"}]}}}'
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"afk-usage","response":{"subscription_type":"enterprise","rate_limits_available":true,"rate_limits":{"five_hour":null,"seven_day":null}}}}'`)
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked++ }))
+	defer srv.Close()
+	old := claudeUsageURL
+	claudeUsageURL = srv.URL
+	t.Cleanup(func() { claudeUsageURL = old })
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".claude", ".credentials.json"), []byte(`{"claudeAiOauth":{"accessToken":"tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rep, _ := AskWith(context.Background(), Env{BinDir: dir, Home: home}, "claude", AskOptions{VendorUsage: true})
+	if asked != 0 || !strings.Contains(rep.UsageNote, "Settings > Usage") {
+		t.Errorf("asked %d, note %q", asked, rep.UsageNote)
 	}
 }

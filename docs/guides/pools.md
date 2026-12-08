@@ -48,7 +48,7 @@ Each CLI is asked through [its own module](harnesses.md#what-afk-asks-each-cli),
 
 ### Business, team and enterprise plans
 
-A seat on a company plan often has no 5-hour or weekly window. What it has instead is a monthly cap, set by the workspace or organization, and AFK shows that cap when the CLI or vendor reports it, under its own name, on the plan card (`Monthly credit limit · month`, with the amount used and the reset), in `afk pools` and in the web UI. Routing treats it like any other limit of the plan: a cap at 100% means the plan is spent until it resets.
+A seat on a company plan often has no 5-hour or weekly window. What it has instead is a monthly cap, set by the workspace or organization, and AFK shows that cap when the CLI or vendor reports it, under its own name, on the plan card (`Monthly credit limit · month`, with the amount used, and the reset when the CLI gives one; Claude's usage credits come without one) and in the web UI. For Codex and Claude it also shows in `afk pools` and counts in routing like any other limit of the plan: a cap at 100% means the plan is spent until it resets, and a newer reading of another window doesn't lift it. Copilot has no routing pool, so its allowance shows on its card only.
 
 | CLI | What a company plan reports | Where AFK reads it |
 |---|---|---|

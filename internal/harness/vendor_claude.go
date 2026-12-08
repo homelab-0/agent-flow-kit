@@ -30,6 +30,11 @@ var claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 func (claudeReporter) Vendor() string { return "Anthropic" }
 
 func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
+	if rep.cliAnswered {
+		// Claude Code already asked Anthropic with its own login; asking
+		// again with the saved one would only repeat that answer.
+		return
+	}
 	dir := e.getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		dir = filepath.Join(e.Home, ".claude")

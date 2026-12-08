@@ -75,7 +75,7 @@ function limitLine(pool: string, l: LimitRow): Line {
     key: `${pool}/${l.Window}/${l.Label}`,
     pool,
     name: l.Label,
-    sub: l.Plan ? `${windowText(l.Window)} · whole plan${l.Detail ? ` · ${l.Detail} used` : ""}` : `${windowText(l.Window)} · scoped to these models`,
+    sub: l.Plan ? `${windowText(l.Window)} · whole plan${l.Detail && l.Left != null ? ` · ${l.Detail} used` : ""}` : `${windowText(l.Window)} · scoped to these models`,
     window: l.Window,
     limit: l.Label,
     plan: l.Plan,

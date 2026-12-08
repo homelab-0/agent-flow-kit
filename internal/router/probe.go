@@ -102,7 +102,9 @@ func (e ProbeEnv) SignalsPath() string {
 	return filepath.Join(statedir.CacheDir(e.Home, e.getenv), "pool-signals.json")
 }
 
-// probeHarnesses are the CLIs the pool probe looks for.
+// probeHarnesses are the CLIs the pool probe looks for. Copilot is not
+// one: it has no routing pool, and its opt-in monthly allowance shows only
+// on its Usage card.
 var probeHarnesses = []string{"claude", "codex", "agy", "grok", "opencode", "pi", "devin"}
 
 // ProbePools works out the state of every subscription pool now: usage
@@ -223,6 +225,11 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		}
 		claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
 	}
+	// A cap over the whole plan that the CLI names (a seat's monthly
+	// credit limit, a workspace stop) holds until a newer reading of it
+	// or its reset: a run's newer 5-hour figure doesn't lift it.
+	codexQ = withPlanCaps(codexQ, harnesses["codex"], e.Now.Unix())
+	claudeQ = withPlanCaps(claudeQ, harnesses["claude"], e.Now.Unix())
 	grokQ, _ := vendorQuota(harnesses["grok"], e.Now.Unix())
 	// Antigravity's own /usage figures. Its plan is split into groups of
 	// models; the pool shows the fullest window of any group.

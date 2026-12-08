@@ -259,8 +259,13 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 		stop = "your workspace's spend limit for you is reached"
 	}
 	if stop != "" {
-		if !usedUp(rep.Windows) {
-			rep.Windows = append(rep.Windows, Window{Label: "Workspace limit", UsedPct: 100})
+		// Always its own marker: an ordinary window that is full now
+		// resets, and must not decide when the workspace's stop ends. The
+		// credits can't carry on past a workspace stop either, so the plan
+		// is kept off the extra-usage route too.
+		rep.Windows = append(rep.Windows, Window{Label: "Workspace limit", UsedPct: 100})
+		if rep.Extra != nil {
+			rep.Extra.Enabled = false
 		}
 		rep.UsageNote = "Codex says " + stop
 		return
@@ -331,16 +336,6 @@ func codexStopReason(kind string) string {
 		return "your usage limit in this workspace is reached"
 	}
 	return ""
-}
-
-// usedUp reports a window at 100%.
-func usedUp(ws []Window) bool {
-	for _, w := range ws {
-		if w.Model == "" && w.UsedPct >= 100 {
-			return true
-		}
-	}
-	return false
 }
 
 // codexWorkspacePlan reports a ChatGPT workspace plan (business,

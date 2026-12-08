@@ -245,6 +245,29 @@ func epochOf(unix int64) *float64 {
 	return f64(float64(unix))
 }
 
+// withPlanCaps makes the fullest unexpired cap a CLI named over its whole
+// plan (Window.Label) the pool's figure when it is fuller than q's, so a
+// newer reading of another window never lifts it.
+func withPlanCaps(q quota, st HarnessState, now int64) quota {
+	for _, w := range st.Windows {
+		if w.Label == "" || w.Model != "" || (w.ResetsAt != 0 && w.ResetsAt <= now) {
+			continue
+		}
+		// Without a figure at all the account's own reading is the
+		// figure already (accountQuota); only a newer reading of another
+		// window is lifted here.
+		used := math.Max(0, math.Min(100, math.Round(w.UsedPct)))
+		if !q.OK || used <= q.UsedPct {
+			continue
+		}
+		q.OK, q.UsedPct, q.ResetsAtEpoch, q.Window = true, used, nil, codexWindow(float64(w.Minutes))
+		if w.ResetsAt != 0 {
+			q.ResetsAtEpoch = f64(float64(w.ResetsAt))
+		}
+	}
+	return q
+}
+
 // vendorQuota is accountQuota for figures that came from the vendor's
 // usage service; a CLI's own figures are not taken here.
 func vendorQuota(st HarnessState, now int64) (quota, bool) {
