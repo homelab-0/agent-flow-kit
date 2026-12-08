@@ -21,8 +21,8 @@ A reported figure is as old as the last time the CLI reported it. When that is m
 
 A pool has a usage figure only from the provider's own report:
 
-- **Codex**: Codex's own app server (`codex app-server`, asked for `account/rateLimits/read`), which gives the plan, each usage window with its reset time, and the credit balance. It starts no session and spends nothing. Codex also writes its limits into its session files (`rollout-*.jsonl` under `$CODEX_HOME/sessions`); AFK reads those too and uses whichever reading is newer.
-- **Claude**: `claude auth status` gives the plan name. Usage comes from the `rate_limit_event` that Claude Code prints in its stream-json output, which `afk -p` asks for (`--output-format stream-json --verbose`). It has the plan's utilization per window (five-hour and weekly; overage windows don't count) and when each resets. AFK keeps the last reading in `~/.local/state/afk/plan-usage.json` and uses it until its window resets, for at most 12 hours. Claude Code has no command that prints usage, so the figure is as of the last `afk -p` run on Claude; the route card says `measured (last -p)` and names the fuller window (5h or weekly). If Claude refused the call, the limit it named counts as full until the reset time Claude gave.
+- **Codex**: Codex's own app server (`codex app-server`, asked for `account/rateLimits/read`), which gives the plan, each usage window with its reset time, the credit balance and, on a workspace plan, your monthly credit limit (see [business, team and enterprise plans](#business-team-and-enterprise-plans)). It starts no session and spends nothing. Codex also writes its limits into its session files (`rollout-*.jsonl` under `$CODEX_HOME/sessions`); AFK reads those too and uses whichever reading is newer.
+- **Claude**: `claude auth status` gives the plan name. Claude Code reads its own usage when AFK asks it with a `get_usage` control request (`claude -p --input-format stream-json`, the same way AFK lists its models): no message is sent, so no turn runs, and Claude Code asks Anthropic with the login it keeps, the macOS Keychain included, so AFK never sees that login. The answer has the plan's windows, the limits on some models alone, extra usage and an enterprise seat's usage credits. A Claude Code too old to answer `get_usage` gives usage only in the `rate_limit_event` that it prints in its stream-json output, which `afk -p` asks for (`--output-format stream-json --verbose`). It has the plan's utilization per window (five-hour and weekly; overage windows don't count) and when each resets. AFK keeps the last reading in `~/.local/state/afk/plan-usage.json` and uses it until its window resets, for at most 12 hours. On such a Claude Code the figure is as of the last `afk -p` run on Claude; the route card says `measured (last -p)` and names the fuller window (5h or weekly). If Claude refused the call, the limit it named counts as full until the reset time Claude gave.
 - **Grok**: `grok usage` answers only while Grok's background service runs, so there is no figure from the CLI. The pool says so: `usage unknown (Grok shows plan usage only inside grok, with /usage)`.
 - **Antigravity**: `agy usage --json` (agy 1.5.22 and later); an older agy is asked with its own `/usage` command, run in print mode (`agy -p /usage --output-format json`). agy answers a slash command itself, so no prompt reaches a model: the answer has a turn count of 0, no conversation and no tokens. It lists each group of models (Gemini, and Claude and GPT) with what is left of its weekly and 5-hour windows. The pool shows the fullest window of any group. A window with nothing used yet has no reset time: agy reports one there that is always the current time plus a week, which moves each time it is asked, since the window starts at first use. If an answer ever shows that a turn ran, AFK stops running the command on that install and says so. agy before 1.1.11 is not asked.
 - **Anything else**: `usage unknown`.
@@ -31,20 +31,36 @@ AFK never sends a prompt to find out usage and never guesses. It opens a login f
 
 ### The vendor usage lookup
 
-Claude Code and Grok have no way to print plan usage outside a run. Their vendors do answer it to the login the CLI saved, which is how each CLI's own usage screen gets it. You can let AFK ask the same way, one CLI at a time:
+Grok and Copilot have no way to print plan usage outside a run, and neither has a Claude Code too old to answer `get_usage`. Their vendors do answer it to the login the CLI uses, which is how each CLI's own usage screen gets it. You can let AFK ask the same way, one CLI at a time:
 
 ```toml
 [harness.claude]
 vendor_usage = true
 ```
 
-or on the Config tab (`harness.claude.vendor_usage`, `harness.grok.vendor_usage`), where enter flips the switch. Turning one on shows the warning first and takes one more enter. It is off by default, because a vendor's terms may not allow another tool to use its CLI's login. That is yours to weigh.
+or on the Config tab (`harness.claude.vendor_usage`, `harness.grok.vendor_usage`, `harness.copilot.vendor_usage`), where enter flips the switch. Turning one on shows the warning first and takes one more enter. It is off by default, because a vendor's terms may not allow another tool to use its CLI's login. That is yours to weigh.
 
-With it on, AFK reads the access token from the CLI's login file, sends one request to the vendor's own host (`api.anthropic.com` for Claude, `cli-chat-proxy.grok.com` for Grok), and drops the token. It never stores, prints, refreshes or rewrites a login, and follows no redirect. An expired login is left for the CLI to renew: the pool says to open the CLI once. The figure shows as `reported by the vendor's usage service`, with extra usage when the vendor reports it. The CLI's own sources are still tried first, and a newer reading from a run wins.
+With it on, AFK reads the access token from the CLI's login file, sends one request to the vendor's own host (`api.anthropic.com` for Claude, `cli-chat-proxy.grok.com` for Grok), and drops the token. For Copilot it takes the GitHub login Copilot itself would use, in Copilot's order (`COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`), and asks `api.github.com/copilot_internal/user` (`api.<name>.ghe.com` when `GH_HOST` names a GHE.com host) for the plan and its monthly premium requests or AI credits. Copilot's own keychain login is never opened. A GitHub Enterprise Server host isn't asked. It never stores, prints, refreshes or rewrites a login, and follows no redirect. An expired login is left for the CLI to renew: the pool says to open the CLI once. The figure shows as `reported by the vendor's usage service`, with extra usage when the vendor reports it. The CLI's own sources are still tried first, and a newer reading from a run wins.
 
-On macOS Claude Code keeps its login in the keychain, which AFK doesn't open, so the Claude lookup gives no figure there yet. An unknown plan still routes; its usage just doesn't count for or against it. When a CLI reports usage beyond the plan's windows (Codex's credit balance), the pool shows it as `extra usage`.
+On macOS Claude Code keeps its login in the keychain, which AFK doesn't open, so the Claude lookup gives no figure there. A Claude Code that answers `get_usage` doesn't need the lookup, on macOS or anywhere else. An unknown plan still routes; its usage just doesn't count for or against it. When a CLI reports usage beyond the plan's windows (Codex's credit balance), the pool shows it as `extra usage`.
 
 Each CLI is asked through [its own module](harnesses.md#what-afk-asks-each-cli), and the answer is reused for five minutes (`~/.local/state/afk/accounts.json`).
+
+### Business, team and enterprise plans
+
+A seat on a company plan often has no 5-hour or weekly window. What it has instead is a monthly cap, set by the workspace or organization, and AFK shows that cap when the CLI or vendor reports it, under its own name, on the plan card (`Monthly credit limit · month`, with the amount used and the reset), in `afk pools` and in the web UI. Routing treats it like any other limit of the plan: a cap at 100% means the plan is spent until it resets.
+
+| CLI | What a company plan reports | Where AFK reads it |
+|---|---|---|
+| Codex (ChatGPT Business, Enterprise, Edu) | `Monthly credit limit` (or `Monthly spend limit` in dollars): your share of the workspace's credits, as Codex's own `/status` shows it. When the workspace or your allowance runs out, Codex says so, and AFK shows the plan as spent with Codex's reason. A workspace with no per-person cap says it runs on the workspace's credits | Codex's app server, as above |
+| Claude Code (Team, Enterprise) | the 5-hour and weekly windows on a seat that has them; on a seat billed by usage, `Usage credits`, the monthly cap with the dollars spent | Claude Code's own `get_usage` |
+| Copilot (Business, Enterprise) | `Premium requests` or `AI credits`: the monthly allowance GitHub reports for your seat, with what is used | the vendor usage lookup, when you turn it on for Copilot |
+
+What these plans don't report, AFK says rather than guesses:
+
+- An Anthropic enterprise seat whose organization set a spend limit per member has every figure empty in Anthropic's answer; that limit shows only in claude.ai, Settings > Usage. The card says so.
+- Copilot pools a company's AI credits across its seats. When GitHub reports no allowance for your seat, the card says the pool shows in the organization's billing settings. Copilot's 5-hour and weekly session limits come only with a model call, so they show only inside `copilot`, with `/usage`.
+- A CLI that runs on a key or a cloud account rather than a plan (an API key, Amazon Bedrock, Google Vertex) has no plan limits. Claude Code says so, and the card does too.
 
 A [failure signal](#failure-signals) from a real run sets a pool aside for a while. That is a state, not a figure: the pool shows as set aside, with no percentage made up for it.
 
@@ -85,7 +101,7 @@ These come from each vendor's documentation as read on 2026-11-29 and have not b
 
 ## Extra usage
 
-Some plans let their CLI keep going once the plan's windows run out: Codex's credits, Claude's extra usage, a Grok prepaid balance. That usage is billed beyond the plan, so AFK counts it as pay-per-token. AFK knows of it only when the plan's CLI reports it (Codex's account report, or the [vendor usage lookup](#the-vendor-usage-lookup) for Claude and Grok), and shows it beside the plan as `extra usage`.
+Some plans let their CLI keep going once the plan's windows run out: Codex's credits, Claude's extra usage, a Grok prepaid balance. That usage is billed beyond the plan, so AFK counts it as pay-per-token. AFK knows of it only when the plan's CLI reports it (Codex's account report, Claude Code's `get_usage`, or the [vendor usage lookup](#the-vendor-usage-lookup)), and shows it beside the plan as `extra usage`. A company seat's monthly cap is not extra usage: it is the plan's own limit (see [business, team and enterprise plans](#business-team-and-enterprise-plans)).
 
 - **While `route.allow_metered` is off** (the default), a spent plan is not used, extra usage or not. When that leaves no route, the message says the extra usage is there and how to allow it.
 - **With `route.allow_metered` on**, a plan spent by a reading of its own usage, whose extra usage is on and not known to be used up, is a last resort. AFK picks it only when no other route is left, any plan, free, local or pay-per-token one included. The route card shows it as `pay-per-token` with `plan spent, extra usage`, and the run says so before it starts:

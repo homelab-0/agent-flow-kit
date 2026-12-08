@@ -11,11 +11,15 @@ import (
 	"time"
 )
 
-// Codex CLI (checked against 0.172.0).
+// Codex CLI (checked against 0.172.0; workspace fields against the
+// app-server protocol of 2026-12-07).
 //
 // `codex app-server --listen stdio://` speaks JSON-RPC, one document per
-// line. `account/rateLimits/read` gives the plan, its usage windows and
-// the credit balance, and `model/list` the account's models. Neither
+// line. `account/rateLimits/read` gives the plan, its usage windows, the
+// credit balance and, on a business or enterprise workspace, the
+// member's monthly credit or spend cap (individualLimit) and whether a
+// workspace limit stops them now; `model/list` gives the account's
+// models. Neither
 // starts a session or spends quota. When the app server doesn't answer,
 // the models come from `codex debug models`.
 type codexReporter struct{}
@@ -32,7 +36,7 @@ func (codexReporter) Report(ctx context.Context, _ Env, bin string) Account {
 		a, _ := Lookup("codex")
 		rep.Models, rep.ModelsKnown = listModels(ctx, bin, a.Manifest.ModelList)
 	}
-	if len(rep.Windows) == 0 && len(rep.ModelWindows) == 0 {
+	if len(rep.Windows) == 0 && len(rep.ModelWindows) == 0 && rep.UsageNote == "" {
 		rep.UsageNote = "Codex didn't report its limits"
 	}
 	return rep
@@ -89,6 +93,10 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 		switch msg.ID {
 		case 2:
 			got++
+			if len(msg.Result) == 0 || string(msg.Result) == "null" {
+				rep.UsageNote = codexLimitsError(msg.Error)
+				continue
+			}
 			ParseCodexRateLimits(msg.Result, &rep)
 		case 3:
 			got++
@@ -96,6 +104,23 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 		}
 	}
 	return rep, got > 0
+}
+
+// codexLimitsError says why Codex answered account/rateLimits/read with
+// an error: its own message, cut short, on one line.
+func codexLimitsError(raw json.RawMessage) string {
+	var e struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	m := strings.Join(strings.Fields(e.Message), " ")
+	if m == "" {
+		return "Codex couldn't read its limits"
+	}
+	if r := []rune(m); len(r) > 120 {
+		m = string(r[:120]) + "…"
+	}
+	return "Codex couldn't read its limits: " + m
 }
 
 // ParseCodexRateLimits reads an account/rateLimits/read result into rep.
@@ -124,11 +149,20 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 			Unlimited  bool   `json:"unlimited"`
 			Balance    string `json:"balance"`
 		} `json:"credits"`
+		// IndividualLimit is the spend cap a business or enterprise
+		// workspace sets for this member (Codex shows it as "Monthly
+		// credit limit").
+		IndividualLimit *codexSpendLimit `json:"individualLimit"`
+		// SpendControlReached and RateLimitReachedType say a workspace
+		// limit stops this member now.
+		SpendControlReached  *bool  `json:"spendControlReached"`
+		RateLimitReachedType string `json:"rateLimitReachedType"`
 	}
 	var d struct {
-		RateLimits snapshot            `json:"rateLimits"`
-		ByLimitID  map[string]snapshot `json:"rateLimitsByLimitId"`
-		Resets     *struct {
+		OrdinaryUsageAllowed *bool               `json:"ordinaryUsageAllowed"`
+		RateLimits           snapshot            `json:"rateLimits"`
+		ByLimitID            map[string]snapshot `json:"rateLimitsByLimitId"`
+		Resets               *struct {
 			AvailableCount int `json:"availableCount"`
 		} `json:"rateLimitResetCredits"`
 	}
@@ -145,8 +179,19 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 	if main.PlanType == "" {
 		main.PlanType = d.RateLimits.PlanType
 	}
-	if main.Credits == nil && (d.RateLimits.LimitID == "" || d.RateLimits.LimitID == "codex") {
-		main.Credits = d.RateLimits.Credits
+	if d.RateLimits.LimitID == "" || d.RateLimits.LimitID == "codex" {
+		if main.Credits == nil {
+			main.Credits = d.RateLimits.Credits
+		}
+		if main.IndividualLimit == nil {
+			main.IndividualLimit = d.RateLimits.IndividualLimit
+		}
+		if main.SpendControlReached == nil {
+			main.SpendControlReached = d.RateLimits.SpendControlReached
+		}
+		if main.RateLimitReachedType == "" {
+			main.RateLimitReachedType = d.RateLimits.RateLimitReachedType
+		}
 	}
 	rep.Plan = main.PlanType
 	add := func(s snapshot, model string) {
@@ -170,6 +215,9 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 	}
 	if haveMain {
 		add(main, "")
+		if w, ok := main.IndividualLimit.window(); ok {
+			rep.Windows = append(rep.Windows, w)
+		}
 	}
 	others := map[string]snapshot{}
 	for id, s := range d.ByLimitID {
@@ -200,6 +248,111 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 		}
 		rep.Extra.FreeResets = r.AvailableCount
 	}
+	if !haveMain {
+		return
+	}
+	// A workspace limit that stops this member now, as Codex words it.
+	// With no figure of its own it counts as a limit used up, so routing
+	// keeps off the plan; Codex gives no reset for it.
+	stop := codexStopReason(main.RateLimitReachedType)
+	if stop == "" && main.SpendControlReached != nil && *main.SpendControlReached {
+		stop = "your workspace's spend limit for you is reached"
+	}
+	if stop != "" {
+		if !usedUp(rep.Windows) {
+			rep.Windows = append(rep.Windows, Window{Label: "Workspace limit", UsedPct: 100})
+		}
+		rep.UsageNote = "Codex says " + stop
+		return
+	}
+	if len(rep.Windows) > 0 {
+		return
+	}
+	// No limit at all: say what Codex did report about the plan.
+	plan := main.PlanType
+	if plan == "" {
+		plan = "this"
+	}
+	switch c, lim := main.Credits, main.IndividualLimit; {
+	case c != nil && c.Unlimited:
+		rep.UsageNote = "Codex reports no usage limit on the " + plan + " plan: it runs on the workspace's credits, which are unlimited"
+	case lim != nil && strings.EqualFold(strings.TrimSpace(lim.Limit), "unlimited"):
+		rep.UsageNote = "Codex reports no usage limit on the " + plan + " plan, and no spend cap set for you"
+	case c != nil && c.HasCredits:
+		rep.UsageNote = "Codex reports no 5-hour, weekly or monthly limit on the " + plan + " plan: it runs on the workspace's credits"
+	case d.OrdinaryUsageAllowed != nil && !*d.OrdinaryUsageAllowed:
+		rep.UsageNote = "Codex says the " + plan + " plan's included usage can't be used right now, and gives no figure"
+	case codexWorkspacePlan(main.PlanType):
+		rep.UsageNote = "Codex reports no usage limit for you on the " + plan + " plan; your workspace admin sees its usage"
+	}
+}
+
+// codexSpendLimit is a member's spend cap in a Codex workspace.
+type codexSpendLimit struct {
+	// Unit is "credit" (also when absent) or "usd".
+	Unit string `json:"unit"`
+	// Limit and Used are decimal amounts as Codex sends them; Limit is
+	// "unlimited" when no cap applies.
+	Limit            string   `json:"limit"`
+	Used             string   `json:"used"`
+	RemainingPercent *float64 `json:"remainingPercent"`
+	ResetsAt         int64    `json:"resetsAt"`
+}
+
+// window is the cap as a plan limit, the way Codex's own status card
+// shows it: "Monthly credit limit", used = 100 - remaining. ok is false
+// for no cap, an unlimited one, or one without a share.
+func (l *codexSpendLimit) window() (Window, bool) {
+	if l == nil || l.RemainingPercent == nil || strings.EqualFold(strings.TrimSpace(l.Limit), "unlimited") {
+		return Window{}, false
+	}
+	label, unit := "Monthly credit limit", "credits"
+	if strings.EqualFold(l.Unit, "usd") {
+		label, unit = "Monthly spend limit", "USD"
+	}
+	w := Window{Label: label, Period: PeriodMonthly, UsedPct: pct(100 - *l.RemainingPercent), ResetsAt: l.ResetsAt}
+	if used, lim := strings.TrimSpace(l.Used), strings.TrimSpace(l.Limit); used != "" && lim != "" {
+		w.Amount = used + " of " + lim + " " + unit
+	}
+	return w, true
+}
+
+// codexStopReason is a reached workspace limit in words, "" for none (or
+// for the plan's own windows, which carry their figure).
+func codexStopReason(kind string) string {
+	switch kind {
+	case "workspace_owner_credits_depleted":
+		return "the workspace is out of credits; its owner can add more"
+	case "workspace_member_credits_depleted":
+		return "your credit allowance in this workspace is used up"
+	case "workspace_owner_usage_limit_reached":
+		return "the workspace's usage limit is reached"
+	case "workspace_member_usage_limit_reached":
+		return "your usage limit in this workspace is reached"
+	}
+	return ""
+}
+
+// usedUp reports a window at 100%.
+func usedUp(ws []Window) bool {
+	for _, w := range ws {
+		if w.Model == "" && w.UsedPct >= 100 {
+			return true
+		}
+	}
+	return false
+}
+
+// codexWorkspacePlan reports a ChatGPT workspace plan (business,
+// enterprise, edu), where limits and credits can be the workspace's.
+func codexWorkspacePlan(plan string) bool {
+	switch {
+	case plan == "team", plan == "business", plan == "enterprise", plan == "ent26",
+		strings.HasPrefix(plan, "enterprise_"), strings.HasPrefix(plan, "self_serve_business"),
+		plan == "edu", strings.HasPrefix(plan, "edu_"):
+		return true
+	}
+	return false
 }
 
 // ParseCodexModels reads a model/list result into rep.

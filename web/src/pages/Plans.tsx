@@ -49,7 +49,7 @@ export interface Line {
   avoided?: boolean;
 }
 
-const windowText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "other" ? "another length" : "length not given");
+const windowText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "monthly" ? "monthly" : w === "other" ? "another length" : "length not given");
 
 // linesOf is a plan's limits as its CLI reports them: the plan's own
 // windows, unless the CLI said the plan has none of that kind, then each
@@ -72,7 +72,7 @@ function limitLine(pool: string, l: LimitRow): Line {
     key: `${pool}/${l.Window}/${l.Label}`,
     pool,
     name: l.Label,
-    sub: `${windowText(l.Window)} · scoped to these models`,
+    sub: l.Plan ? `${windowText(l.Window)} · whole plan${l.Detail ? ` · ${l.Detail} used` : ""}` : `${windowText(l.Window)} · scoped to these models`,
     window: l.Window,
     limit: l.Label,
     left: l.Left,

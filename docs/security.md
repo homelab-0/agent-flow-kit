@@ -39,13 +39,13 @@ AFK checks that each CLI's login file **exists and is larger than 4 bytes** (big
 
 ### The vendor usage lookup
 
-The one exception is the vendor usage lookup, which is off unless you turn it on for a CLI (`harness.<name>.vendor_usage = true` in `config.toml`, or the Config tab). It exists for Claude Code and Grok, which can't print plan usage outside a run.
+The one exception is the vendor usage lookup, which is off unless you turn it on for a CLI (`harness.<name>.vendor_usage = true` in `config.toml`, or the Config tab). It exists for Grok and Copilot, which can't print plan usage outside a run, and for a Claude Code too old to report it itself.
 
 With it on for a CLI, AFK:
 
-- reads that CLI's login file (`~/.claude/.credentials.json`, `~/.grok/auth.json`) and takes the access token, the expiry and, for Grok, the user id. The refresh token is never read into a request;
-- sends one `GET` with the token to the vendor's own usage address (`https://api.anthropic.com/api/oauth/usage`, `https://cli-chat-proxy.grok.com/v1/billing`), follows no redirect, and reads at most 1 MB back;
-- keeps only the usage figures, the plan name and extra usage. The token is never written, cached, logged or put in an error message;
+- reads that CLI's login file (`~/.claude/.credentials.json`, `~/.grok/auth.json`) and takes the access token, the expiry and, for Grok, the user id. The refresh token is never read into a request. For Copilot it takes the GitHub login Copilot itself would use: `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or `GITHUB_TOKEN`, else the one `gh auth token` prints. Copilot's own keychain entry is never opened;
+- sends one `GET` with the token to the vendor's own usage address (`https://api.anthropic.com/api/oauth/usage`, `https://cli-chat-proxy.grok.com/v1/billing`, `https://api.github.com/copilot_internal/user` or its GHE.com twin), follows no redirect, and reads at most 1 MB back;
+- keeps only the usage figures, the plan name and extra usage. The token is never written, cached, logged or put in an error message. Copilot's answer also names your GitHub login and organizations, which are never read;
 - never refreshes or rewrites the login. An expired or refused one is left for the CLI to renew.
 
 A repository's `.afk/config.json` can't turn it on. These addresses are the ones each CLI's own usage screen calls; they are not a published API, so a vendor can change them, and a vendor's terms may not allow another tool to use its CLI's login. AFK says this before you turn the lookup on and leaves the choice to you.
@@ -85,7 +85,8 @@ A repository's `.afk/config.json` can't turn it on. These addresses are the ones
 | Each CLI's login file | to show whether it looks signed in, and to clear a sign-in signal after a new login | whether it exists, its size and its modification time; never its contents |
 | A CLI's login file, only with its vendor usage lookup on | to ask the vendor for plan usage | the access token, its expiry and (Grok) the user id, for one request; nothing is kept |
 | `agy -p /usage --output-format json` | Antigravity's plan usage | the groups and windows; a local command that runs no turn |
-| `claude -p --input-format stream-json` with a `list_models` control request | the models your Claude plan has | the model names; no message is sent, so no turn runs |
+| `claude -p --input-format stream-json` with `list_models` and `get_usage` control requests | the models your Claude plan has, and its usage | the model names; the plan, its windows and limits, extra usage and usage credits, as Claude Code read them with its own login; never the session's cost or the transcript scan (AFK asks for none). No message is sent, so no turn runs |
+| `codex app-server`, `account/rateLimits/read` | Codex's plan and usage | the plan, windows, credits, a workspace's monthly limit and whether a workspace limit stops you; the account id in the answer is never read |
 | `codex login status` | whether Codex uses the ChatGPT plan or an API key | only the words "ChatGPT" or "API key"; the rest of the answer is dropped |
 | `ANTHROPIC_API_KEY`, `CODEX_API_KEY`, `XAI_API_KEY` | whether a CLI [runs on an API key](guides/pools.md#a-cli-on-an-api-key) in place of its plan | whether the variable is set; the value is never read further, kept or printed |
 | Codex's session files | its rate-limit figures | the last line that mentions `rate_limits` in recent rollout files |

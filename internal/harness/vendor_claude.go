@@ -21,7 +21,9 @@ import (
 //
 // The login is ~/.claude/.credentials.json (CLAUDE_CONFIG_DIR moves it).
 // On macOS Claude Code keeps it in the keychain, which AFK doesn't open:
-// there the lookup says so and gives no figure.
+// there the lookup says so and gives no figure. A Claude Code that
+// answers get_usage (see account_claude.go) reports the same figures
+// itself, on every system, so this lookup is only for older builds.
 
 var claudeUsageURL = "https://api.anthropic.com/api/oauth/usage"
 
@@ -34,7 +36,7 @@ func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 	}
 	raw, ok := readLogin(filepath.Join(dir, ".credentials.json"))
 	if !ok {
-		rep.UsageNote = "Claude Code's saved login isn't in a file here, so Anthropic can't be asked"
+		rep.UsageNote = "Claude Code's saved login isn't in a file here (on macOS it is in the Keychain), so Anthropic can't be asked; a newer Claude Code reports usage itself"
 		return
 	}
 	var login struct {
@@ -61,15 +63,8 @@ func (claudeReporter) VendorUsage(ctx context.Context, e Env, rep *Account) {
 		rep.UsageNote = vendorNote("Anthropic", "claude", err)
 		return
 	}
-	windows, extra := ParseClaudeUsage(body)
-	if plan, _ := splitModelWindows(windows); len(plan) == 0 {
-		rep.UsageNote = "Anthropic's usage service gave no figure (nothing in its answer)"
-		return
-	}
-	rep.Windows, rep.ModelWindows = splitModelWindows(windows)
-	rep.UsageNote, rep.UsageSource = "", SourceVendor
-	if extra != nil {
-		rep.Extra = extra
+	if applyClaudeLimits(rep, body, rep.Plan) {
+		rep.UsageSource = SourceVendor
 	}
 }
 

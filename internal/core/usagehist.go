@@ -69,6 +69,25 @@ func Readings(p *router.Probe) []usagehist.Reading {
 			}
 			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: ml.Window, Limit: ml.Model, UsedPct: *ml.UsedPct, ResetsAt: *ml.ResetsAt, ObservedAt: at})
 		}
+		// A limit over the whole plan that the vendor names itself (a
+		// seat's monthly credit cap) is its own line too, by its name.
+		if pl.ObservedAt == nil {
+			continue
+		}
+		for _, w := range p.Harnesses[router.PlanCLI(id)].Windows {
+			if w.Label == "" || w.Model != "" || w.ResetsAt == 0 {
+				continue
+			}
+			window := w.Period
+			if window == "" {
+				window = router.WindowKind(w.Minutes)
+			}
+			if window == "" {
+				window = "other"
+			}
+			out = append(out, usagehist.Reading{Pool: id, Plan: pl.Plan, Window: window, Limit: w.Label, UsedPct: w.UsedPct,
+				ResetsAt: time.Unix(w.ResetsAt, 0).UTC().Format(time.RFC3339), ObservedAt: *pl.ObservedAt})
+		}
 	}
 	return out
 }

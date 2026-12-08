@@ -278,6 +278,8 @@ func (p *Panel) limitLines(l LimitRow, w int) []line {
 		name += " · week"
 	case "5h":
 		name += " · 5-hour"
+	case "monthly":
+		name += " · month"
 	}
 	out := []line{fitLine(line{sg(t.Plain, name)}, w)}
 	if l.Left == nil {
@@ -285,6 +287,9 @@ func (p *Panel) limitLines(l LimitRow, w int) []line {
 	}
 	bar := append(line{sg(t.Dim, strings.Repeat(" ", 7))}, p.wideMeter(l.Left, min(14, w-17))...)
 	out = append(out, append(bar, sg(t.Plain, " "+pctText(l.Left)+" left")))
+	if l.Detail != "" {
+		out = append(out, fitLine(line{sg(t.Dim, strings.Repeat(" ", 7)+l.Detail+" used")}, w))
+	}
 	if !l.Resets.IsZero() {
 		out = append(out, line{sg(t.Dim, strings.Repeat(" ", 7)+"resets "+resetText(l.Resets, p.now()))})
 	}

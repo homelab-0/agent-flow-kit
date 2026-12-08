@@ -206,6 +206,11 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	// The newer reading wins the plan's figure. The limits on some models
 	// alone are merged: each holds until a newer reading names it again.
 	vq, vok := vendorQuota(harnesses["claude"], e.Now.Unix())
+	if st := harnesses["claude"]; st.UsageSource == "" {
+		// Claude Code's own answer to a get_usage request: the same
+		// service's figures, read on its login without AFK opening it.
+		vq, vok = accountQuota(st, "claude_usage_command", e.Now.Unix())
+	}
 	if vok || len(vq.ModelLimits) > 0 {
 		runQ := claudeQ
 		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {

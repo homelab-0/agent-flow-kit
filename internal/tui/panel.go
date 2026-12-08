@@ -205,10 +205,11 @@ type StatusView struct {
 // weekly windows: a limit on some models alone (Claude's Fable weekly),
 // or one group's window (Antigravity's groups).
 type LimitRow struct {
-	// Label names the models ("Fable", "Gemini Models").
+	// Label names the models ("Fable", "Gemini Models"), or the limit
+	// when Plan is set ("Monthly credit limit").
 	Label string
-	// Window is "5h", "weekly", "other" for another length, or "" when
-	// the CLI gave no length.
+	// Window is "5h", "weekly", "monthly", "other" for another length,
+	// or "" when the CLI gave no length.
 	Window string
 	// Left is the headroom %; nil when the figure no longer holds (its
 	// window reset since the reading).
@@ -217,6 +218,14 @@ type LimitRow struct {
 	// Avoided says routing keeps off these models until the limit
 	// resets.
 	Avoided bool
+	// Plan marks a limit over the whole plan that the vendor names
+	// itself (Label is its name, such as "Monthly credit limit"), not
+	// one on some models. Window is then "monthly" when it resets every
+	// month.
+	Plan bool `json:",omitempty"`
+	// Detail is what was used of the limit, as the vendor reported it
+	// ("120.50 of 1000 credits").
+	Detail string `json:",omitempty"`
 }
 
 // PlanRow is one plan pool.

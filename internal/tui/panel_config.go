@@ -163,7 +163,7 @@ func cfgInfo(key string) cfgMeta {
 		}
 	case strings.HasPrefix(key, "harness.") && strings.HasSuffix(key, ".vendor_usage"):
 		h := strings.TrimSuffix(strings.TrimPrefix(key, "harness."), ".vendor_usage")
-		return cfgMeta{"Agent CLIs", h + " usage lookup", "Ask " + h + "'s vendor for your plan usage with the login " + h + " saved here. It asks before it turns on."}
+		return cfgMeta{"Agent CLIs", h + " usage lookup", "Ask " + h + "'s vendor for your plan usage with the login " + h + " uses here. It asks before it turns on."}
 	}
 	return cfgMeta{"Other", key, ""}
 }

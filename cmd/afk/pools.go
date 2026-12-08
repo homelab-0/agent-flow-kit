@@ -16,6 +16,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hooks"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
@@ -444,6 +445,8 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 			basis = ", reported by codex"
 		case pl.QuotaSource == "agy_usage_command":
 			basis = ", reported by agy"
+		case pl.QuotaSource == "claude_usage_command":
+			basis = ", reported by claude"
 		case pl.QuotaSource == router.SourceVendor:
 			basis = ", reported by the vendor's usage service"
 		case pl.QuotaSource == router.SourceUnknown && pl.UsageNote != "":
@@ -486,6 +489,11 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 		for _, m := range pl.ModelLimits {
 			basis += " · " + modelLimitText(m, loc)
 		}
+		for _, w := range p.Harnesses[router.PlanCLI(id)].Windows {
+			if w.Label != "" && w.Model == "" {
+				basis += " · " + labelLimitText(w, now, loc)
+			}
+		}
 		// A spent plan with extra usage left: billed beyond the plan,
 		// so routing uses it only as a last resort.
 		if router.OnExtra(pl) {
@@ -501,6 +509,27 @@ func poolsText(p *router.Probe, now time.Time, loc *time.Location, pacing bool) 
 		}
 	}
 	return b.String()
+}
+
+// labelLimitText is a limit over the whole plan that the vendor names
+// itself, for afk pools: "Monthly credit limit 12% used (120 of 1000
+// credits, resets Tue Dec 1 00:00)".
+func labelLimitText(w harness.Window, now time.Time, loc *time.Location) string {
+	if w.ResetsAt != 0 && w.ResetsAt <= now.Unix() {
+		return w.Label + " has reset since the reading"
+	}
+	t := fmt.Sprintf("%s %.0f%% used", w.Label, max(0, min(100, w.UsedPct)))
+	var more []string
+	if w.Amount != "" {
+		more = append(more, w.Amount)
+	}
+	if w.ResetsAt != 0 {
+		more = append(more, "resets "+time.Unix(w.ResetsAt, 0).In(loc).Format("Mon Jan 2 15:04"))
+	}
+	if len(more) > 0 {
+		t += " (" + strings.Join(more, ", ") + ")"
+	}
+	return t
 }
 
 // modelLimitText is one of a plan's limits on some models alone, for afk
