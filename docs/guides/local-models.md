@@ -218,7 +218,7 @@ The rules are the ones for [installing a CLI](../reference/cli.md#afk-harness): 
 
 **MLX** (`mlx_lm.server`) has the OpenAI chat API only. AFK starts and lists it, but agent CLIs need the Messages API, so its models show as needing a gateway; LM Studio runs MLX models and has that API.
 
-**An engine of your own.** For a server AFK doesn't know by name, give AFK its address: `afk local engine url add http://127.0.0.1:8081` (or `a` on the Engines view). It has to be on this machine. AFK then looks there beside the usual ports, and routes to its models when it has the Messages API. `localhost` and `127.0.0.1` count as the same address. `afk local engine url` lists the addresses and `url rm` removes one; they are `urls` under [`[local]`](../reference/configuration.md#local).
+**An engine of your own.** For a server AFK doesn't know by name, give AFK its address: `afk local engine url add http://127.0.0.1:8081` (or `a` on the Engines view). It has to be on this machine. Give the address up to the port and nothing after it: AFK adds `/v1` itself. AFK then looks there beside the usual ports, and routes to its models when it has the Messages API. `localhost` and `127.0.0.1` count as the same address. `afk local engine url` lists the addresses and `url rm` removes one; they are `urls` under [`[local]`](../reference/configuration.md#local).
 
 A server AFK starts, from the CLI, the control panel or the web UI, keeps running after the command, the panel or `afk host` exits, so a model stays loaded for the next prompt. `afk local engine stop <engine>` stops it.
 

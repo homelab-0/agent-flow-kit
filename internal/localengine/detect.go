@@ -523,6 +523,13 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	}
 	in.Running = true
 	le, found, msgs := router.ProbeAt(ctx, e.HTTP, in.URL)
+	if !in.Installed && (!found || le.Engine != man.Engine) {
+		// Something answers on the port, but nothing says it is this
+		// engine, which isn't installed (Strata and MLX share 8080 with
+		// many other programs).
+		in.Running = false
+		return
+	}
 	if !found {
 		return
 	}

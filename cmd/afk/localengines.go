@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -93,7 +94,7 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 		if man.SelfUpdates {
 			// Its program rewrites itself, so only where AFK put it says
 			// it's still AFK's install.
-			if !(r.Path != "" && r.Path == out[i].Path) && !(r.Launch != "" && r.Launch == out[i].Launch) {
+			if !(r.Path != "" && r.Path == out[i].Path) && !r.sameLink(e, out[i]) {
 				continue
 			}
 		} else if !r.sameProgram(out[i].Path) {
@@ -102,7 +103,7 @@ func applyRecords(e localengine.Env, out []localengine.Info) []localengine.Info 
 		switch {
 		case r.Method == out[i].Method:
 			out[i].ByAFK = true
-		case r.Path != "" && r.Path == out[i].Path, man.SelfUpdates && r.Launch != "" && r.Launch == out[i].Launch:
+		case r.Path != "" && r.Path == out[i].Path, man.SelfUpdates && r.sameLink(e, out[i]):
 			// The program AFK installed, where it put it: an installer
 			// whose files read as another way (winget's Ollama lands in
 			// Ollama's own folder) is still the way AFK used.
@@ -310,6 +311,29 @@ func (r engineRecord) sameProgram(path string) bool {
 	}
 	st, err := os.Stat(path)
 	return err == nil && st.Size() == r.Size && st.ModTime().Equal(r.Mod)
+}
+
+// sameLink reports whether the program found is the link r recorded,
+// still pointing into the folder the install put its program in: what
+// an engine that updates itself leaves the same. Another program put at
+// the link's place (a file, or a link elsewhere) isn't AFK's install.
+func (r engineRecord) sameLink(e localengine.Env, in localengine.Info) bool {
+	if r.Launch == "" || r.Launch != in.Launch || r.Path == "" {
+		return false
+	}
+	if fi, err := os.Lstat(in.Launch); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	// The folder both programs are under, which has to be the engine's
+	// own: at least two folders inside the home folder
+	// (~/.local/share/strata, ~/.lmstudio/bin).
+	a, b := strings.Split(filepath.ToSlash(r.Path), "/"), strings.Split(filepath.ToSlash(in.Path), "/")
+	n := 0
+	for n < len(a)-1 && n < len(b)-1 && a[n] == b[n] {
+		n++
+	}
+	rel, err := filepath.Rel(e.Home, filepath.FromSlash(strings.Join(a[:n], "/")))
+	return err == nil && !strings.HasPrefix(rel, "..") && len(strings.Split(filepath.ToSlash(rel), "/")) >= 3
 }
 
 func engineRecordsFile(e localengine.Env) string { return filepath.Join(e.State, "installed.json") }
@@ -726,7 +750,8 @@ func engineWayPlan(ctx context.Context, o hops, e localengine.Env, man localengi
 		dest := filepath.Join(e.Home, ".local", "bin", w.File)
 		// --proto and --proto-redir keep every hop on https; the program
 		// lands under another name and takes its place only when whole.
-		p.Command = []string{"curl", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--output", dest + ".part", w.URL}
+		// -q: no ~/.curlrc, so nothing there changes where it goes.
+		p.Command = []string{"curl", "-q", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--output", dest + ".part", w.URL}
 		p.Install = &installFile{From: dest + ".part", To: dest}
 		p.Notes = append(p.Notes,
 			"this is "+man.Display+"'s own program, saved as "+dest+" and made runnable",
@@ -1161,13 +1186,26 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		}
 	}
 	if len(p.Command) > 0 {
+		if p.Install != nil {
+			// A download that stops leaves no half of a program behind.
+			part := p.Install.From
+			defer os.Remove(part)
+		}
 		if o.isTTY && !f.json {
 			code, err := o.tty(p.Command)
 			if err != nil || code != 0 {
 				return fail(fmt.Errorf("%s failed (exit %d)", strings.Join(p.Command, " "), code))
 			}
 		} else {
-			out, code, err := o.run(ctx, p.Command)
+			rctx := ctx
+			if p.Install != nil {
+				// Hundreds of MB on a slow line take longer than a
+				// command's usual ten minutes.
+				var cancel context.CancelFunc
+				rctx, cancel = context.WithTimeout(ctx, 2*time.Hour)
+				defer cancel()
+			}
+			out, code, err := o.run(rctx, p.Command)
 			if err != nil || code != 0 {
 				return fail(fmt.Errorf("%s failed (exit %d): %s", strings.Join(p.Command, " "), code, strings.TrimSpace(firstLines(out, 6))))
 			}
@@ -1230,7 +1268,10 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		fmt.Fprintf(stdout, "The install finished, but AFK doesn't see %s yet. An installer often adds a folder to PATH: open a new terminal and run afk local engines.\n", man.Display)
 	case p.Verb == "add" || p.Verb == "update":
 		fmt.Fprintf(stdout, "Done: %s %s at %s.", man.Display, orVersion(after.Version), after.Path)
-		if !after.Running {
+		if next := engineNext(after); !after.Running && strings.HasPrefix(next, "start it with: ") {
+			// One whose start asks which model to run, or a system service.
+			fmt.Fprintf(stdout, " S%s", strings.TrimPrefix(next, "s"))
+		} else if !after.Running {
 			fmt.Fprintf(stdout, " Start it with: afk local engine start %s", man.Name)
 		}
 		fmt.Fprintln(stdout)
@@ -1443,27 +1484,35 @@ func localEngineURLCmd(argv []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	addr := strings.TrimRight(strings.TrimSpace(argv[1]), "/")
+	// One address: a scheme, a host and a port, and nothing after them
+	// (AFK adds /v1/... itself).
+	if u, err := url.Parse(addr); err != nil || strings.HasPrefix(addr, "-") || strings.ContainsAny(addr, ", \t") || u.Host == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		fmt.Fprintf(stderr, "afk local engine url: %q isn't an address like http://127.0.0.1:8081 (no path after the port: AFK adds /v1 itself)\n", argv[1])
+		return 2
+	}
 	next := slices.Clone(have)
 	said := ""
+	// localhost and 127.0.0.1 are one server, and a / at the end
+	// changes nothing.
+	same := func(u string) string {
+		return strings.Replace(strings.ToLower(strings.TrimRight(strings.TrimSpace(u), "/")), "//localhost", "//127.0.0.1", 1)
+	}
+	at := slices.IndexFunc(have, func(u string) bool { return same(u) == same(addr) })
 	if argv[0] == "add" {
-		// localhost and 127.0.0.1 are one server.
-		same := func(u string) string {
-			return strings.Replace(strings.ToLower(u), "//localhost", "//127.0.0.1", 1)
-		}
-		if i := slices.IndexFunc(have, func(u string) bool { return same(u) == same(addr) }); i >= 0 {
-			fmt.Fprintf(stdout, "%s is listed already.\n", have[i])
+		if at >= 0 {
+			fmt.Fprintf(stdout, "%s is listed already.\n", have[at])
 			return 0
 		}
 		next = append(next, addr)
 		said = "AFK looks for an engine at " + addr + " from now on. Its models are routed to when it has the Messages API; the Usage tab's Gateways & local models view shows what answers."
 	} else {
-		i := slices.Index(have, addr)
-		if i < 0 {
+		if at < 0 {
 			fmt.Fprintf(stderr, "afk local engine url: %s isn't listed\n", addr)
 			return 1
 		}
-		next = slices.Delete(next, i, i+1)
-		said = "AFK no longer looks at " + addr + "."
+		next = slices.Delete(next, at, at+1)
+		said = "AFK no longer looks at " + have[at] + "."
 	}
 	// config.toml refuses an address that isn't on this machine.
 	if _, err := config.SetKey(paths, "local.urls", strings.Join(next, ","), false); err != nil {

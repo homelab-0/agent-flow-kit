@@ -397,7 +397,7 @@ func TestLocalEngineAddDownload(t *testing.T) {
 	f := setupEngines(t, missing("koboldcpp"))
 	out, errs, code := runLocal("engine", "add", "koboldcpp", "--dry-run")
 	dest := filepath.Join(f.e.Home, ".local", "bin", "koboldcpp")
-	for _, w := range []string{"curl --fail --location --proto =https --proto-redir =https --output " + dest + ".part https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
+	for _, w := range []string{"curl -q --fail --location --proto =https --proto-redir =https --output " + dest + ".part https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
 		"then put it at " + dest + " and make it runnable", "publishes no checksum", "(dry run: nothing was run)"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("missing %q in\n%s%s", w, out, errs)
@@ -548,5 +548,72 @@ func TestLocalEngineStrataLinkInstall(t *testing.T) {
 	other.Path, other.Launch = "/opt/strata/strata", "/opt/strata/strata"
 	if in := applyRecords(f.e, []localengine.Info{other})[0]; in.ByAFK {
 		t.Errorf("another strata read as AFK's: %+v", in)
+	}
+}
+
+// An address is one server on this machine, with nothing after the port;
+// localhost and 127.0.0.1 are the same one, for rm as for add.
+func TestLocalEngineURLShapes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, bad := range []string{"http://127.0.0.1:8000/v1", "http://127.0.0.1:1,http://127.0.0.1:2", "--help", "127.0.0.1:8000?x=1", "http://u:p@127.0.0.1:8000"} {
+		if out, errs, code := runLocal("engine", "url", "add", bad); code != 2 || !strings.Contains(errs, "isn't an address like") {
+			t.Errorf("%s: %d %s%s", bad, code, out, errs)
+		}
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "No engine of your own") {
+		t.Errorf("a refused address was kept: %s", out)
+	}
+	if _, errs, code := runLocal("engine", "url", "add", "http://localhost:8081"); code != 0 {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	if out, _, code := runLocal("engine", "url", "add", "http://127.0.0.1:8081/"); code != 0 || !strings.Contains(out, "http://localhost:8081 is listed already") {
+		t.Errorf("the same server again: %d %s", code, out)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 0 || !strings.Contains(out, "no longer looks at http://localhost:8081") {
+		t.Errorf("rm by its other name: %d %s%s", code, out, errs)
+	}
+}
+
+// A program someone else put where Strata's link was isn't AFK's.
+func TestLocalEngineStaleLinkRecord(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links")
+	}
+	f := setupEngines(t)
+	old := filepath.Join(f.e.Home, ".local", "share", "strata", "versions", "1", "strata")
+	link := filepath.Join(f.e.Home, ".local", "bin", "strata")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeEngineRecord(f.e, "strata", &engineRecord{Method: "script", Path: old, Launch: link, InstalledAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	in := localengine.Info{Name: "strata", Display: "Strata", Installed: true, Bin: "strata", Method: "unknown", MethodText: "unknown"}
+	// A plain file at the link's place.
+	if err := os.WriteFile(link, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in.Path, in.Launch = link, link
+	if got := applyRecords(f.e, []localengine.Info{in})[0]; got.ByAFK {
+		t.Errorf("a file at the link's place read as AFK's: %+v", got)
+	}
+	// A link to a program somewhere else.
+	other := filepath.Join(f.e.Home, "src", "strata")
+	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	in.Path = other
+	if got := applyRecords(f.e, []localengine.Info{in})[0]; got.ByAFK {
+		t.Errorf("a link to another program read as AFK's: %+v", got)
 	}
 }
