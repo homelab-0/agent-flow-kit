@@ -102,7 +102,9 @@ func (e ProbeEnv) SignalsPath() string {
 	return filepath.Join(statedir.CacheDir(e.Home, e.getenv), "pool-signals.json")
 }
 
-// probeHarnesses are the CLIs the pool probe looks for.
+// probeHarnesses are the CLIs the pool probe looks for. Copilot is not
+// one: it has no routing pool, and its opt-in monthly allowance shows only
+// on its Usage card.
 var probeHarnesses = []string{"claude", "codex", "agy", "grok", "opencode", "pi", "devin"}
 
 // ProbePools works out the state of every subscription pool now: usage
@@ -206,6 +208,11 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	// The newer reading wins the plan's figure. The limits on some models
 	// alone are merged: each holds until a newer reading names it again.
 	vq, vok := vendorQuota(harnesses["claude"], e.Now.Unix())
+	if st := harnesses["claude"]; st.UsageSource == "" {
+		// Claude Code's own answer to a get_usage request: the same
+		// service's figures, read on its login without AFK opening it.
+		vq, vok = accountQuota(st, "claude_usage_command", e.Now.Unix())
+	}
 	if vok || len(vq.ModelLimits) > 0 {
 		runQ := claudeQ
 		if vok && (!runQ.OK || vq.FetchedEpochRaw >= runQ.FetchedEpochRaw) {
@@ -218,6 +225,11 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 		}
 		claudeQ.ModelLimits = mergeModelLimits(vq.ModelLimits, runQ.ModelLimits)
 	}
+	// A cap over the whole plan that the CLI names (a seat's monthly
+	// credit limit, a workspace stop) holds until a newer reading of it
+	// or its reset: a run's newer 5-hour figure doesn't lift it.
+	codexQ = withPlanCaps(codexQ, harnesses["codex"], "codex_app_server", e.Now.Unix())
+	claudeQ = withPlanCaps(claudeQ, harnesses["claude"], "claude_usage_command", e.Now.Unix())
 	grokQ, _ := vendorQuota(harnesses["grok"], e.Now.Unix())
 	// Antigravity's own /usage figures. Its plan is split into groups of
 	// models; the pool shows the fullest window of any group.

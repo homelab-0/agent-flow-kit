@@ -132,9 +132,13 @@ func TestAskSaysWhyThereIsNoUsage(t *testing.T) {
 fi
 read -r line
 case "$line" in *'"subtype":"list_models"'*) ;; *) exit 3;; esac
-if read -r more; then exit 4; fi
+read -r usage
+case "$usage" in *'"subtype":"get_usage"'*'"skip_behaviors":true'*) ;; *) exit 5;; esac
 echo '{"type":"system","subtype":"hook_started","session_id":"s1"}'
-echo '{"type":"control_response","response":{"subtype":"success","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},{"value":"opus","resolvedModel":"claude-opus-5-5"},{"value":"claude-fable-5-2"},{"value":"sonnet","resolvedModel":"claude-sonnet-5-5"}]}}}'`)
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"afk-models","response":{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)"},{"value":"opus","resolvedModel":"claude-opus-5-5"},{"value":"claude-fable-5-2"},{"value":"sonnet","resolvedModel":"claude-sonnet-5-5"}]}}}'
+echo '{"type":"control_response","response":{"subtype":"error","request_id":"afk-usage","error":"Unsupported control request subtype: get_usage"}}'
+# Claude Code ends when its input does.
+while read -r more; do :; done`)
 	stub(t, dir, "opencode", `exit 1`)
 	e := Env{BinDir: dir}
 	grok, _ := Ask(context.Background(), e, "grok")

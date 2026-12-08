@@ -54,6 +54,8 @@ interface Lane {
   name: string;
   window: string;
   limit?: string;
+  // plan: limit is a vendor's name for a limit over the whole plan.
+  plan?: boolean;
   cells: Cell[];
   resetDays: Set<number>;
   windows: ReportWindow[];
@@ -72,7 +74,7 @@ const monthName = (m: string) => {
   const [y, mo] = m.split("-").map(Number);
   return new Date(y, mo - 1, 1).toLocaleDateString([], { month: "long", year: "numeric" });
 };
-const winText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : "another length");
+const winText = (w: string) => (w === "5h" ? "5-hour" : w === "weekly" ? "weekly" : w === "monthly" ? "monthly" : "another length");
 const median = (xs: number[]) => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b);
@@ -113,6 +115,7 @@ function lanesOf(rep: Report, rs: Reading[], harnessOf: Record<string, string>, 
   for (const r of rs) {
     const reset = parseTime(r.resets_at)?.getTime() ?? 0;
     const l = lane(r.pool, r.window, r.limit);
+    if (r.whole_plan) l.plan = true;
     if (reset && reset <= now) {
       const rd = dayOf(reset);
       if (rd >= 0 && rd < days) l.resetDays.add(rd);
@@ -243,7 +246,7 @@ export function MonthReport() {
                       <div>
                         <b>{l.pool}</b>
                         <div style={{ fontSize: 12.5 }}>{l.name} · {winText(l.window)}</div>
-                        {l.limit && <div className="faint" style={{ fontSize: 12 }}>scoped to these models</div>}
+                        {l.limit && <div className="faint" style={{ fontSize: 12 }}>{l.plan ? "whole plan" : "scoped to these models"}</div>}
                       </div>
                     </div>
                     <Strip cells={l.cells} resets={l.resetDays} />
@@ -381,7 +384,7 @@ function headline(month: string, lanes: Lane[]): string {
     .sort((a, b) => b.n - a.n || b.days - a.days);
   if (!hit.length) return `In ${name}, no limit ran out on a day or at a reset AFK read.`;
   const top = hit[0];
-  const who = top.l.limit ? `${top.l.pool}'s ${top.l.name} limit` : `${top.l.pool}'s ${winText(top.l.window)} limit`;
+  const who = top.l.limit ? `${top.l.pool}'s ${top.l.name}${top.l.plan ? "" : " limit"}` : `${top.l.pool}'s ${winText(top.l.window)} limit`;
   const parts: string[] = [];
   if (top.n) parts.push(`was used up at ${top.n} of the ${top.of} resets AFK read`);
   if (top.days) parts.push(`was at the limit on ${top.days} day${top.days === 1 ? "" : "s"}`);

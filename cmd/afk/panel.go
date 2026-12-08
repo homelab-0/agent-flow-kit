@@ -777,6 +777,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		}
 		row.Limits = modelLimitRows(p.ModelLimits)
 		row.Limits = append(row.Limits, groupLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
+		row.Limits = append(row.Limits, labelLimitRows(r.Probe.Harnesses[h].Windows, v.Updated)...)
 		row.Pace, row.Leans = paceText(p.Pacing, v.Updated, settings.Pacing)
 		row.RunsToday = runsToday[h]
 		v.Plans = append(v.Plans, row)
@@ -1170,7 +1171,11 @@ func orNone(s string) string {
 // vendorUsageWarning is what the Config tab says before the vendor usage
 // lookup is switched on for a CLI.
 func vendorUsageWarning(l harness.VendorLookup) string {
-	return "On lets AFK read the login " + l.Display + " saved on this PC and ask " + l.Vendor +
+	login := "the login " + l.Display + " saved on this PC"
+	if l.Login != "" {
+		login = l.Login
+	}
+	return "On lets AFK read " + login + " and ask " + l.Vendor +
 		" for your plan usage, the way " + l.Display + "'s own usage screen does. " + l.Vendor +
 		"'s terms may not allow another tool to use that login, so AFK asks first. " +
 		"AFK only reads the login, sends it to " + l.Vendor + " alone, and never stores or renews it."
@@ -2478,6 +2483,14 @@ func extraText(x *harness.Extra) string {
 
 // extraUsageText is extraText without the free resets.
 func extraUsageText(x *harness.Extra) string {
+	t := extraUsageWords(x)
+	if x != nil && x.Enabled && x.Blocked {
+		t += ", blocked by the workspace"
+	}
+	return t
+}
+
+func extraUsageWords(x *harness.Extra) string {
 	switch {
 	case x == nil:
 		return ""
@@ -2745,6 +2758,7 @@ func (s panelSource) otherPlans(ctx context.Context, r *router.Router, settings 
 		if asked[i] {
 			planWindows(&row, a.Windows, now)
 			row.Limits = append(modelLimitRows(accountModelLimits(a.ModelWindows, now)), groupLimitRows(a.Windows, now)...)
+			row.Limits = append(row.Limits, labelLimitRows(a.Windows, now)...)
 		}
 		switch {
 		case !asked[i]:
@@ -2842,7 +2856,7 @@ func modelLimitRows(ms []router.ModelLimit) []tui.LimitRow {
 func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
 	groups := map[string]bool{}
 	for _, w := range ws {
-		if w.Scope != "" && w.Model == "" {
+		if w.Scope != "" && w.Model == "" && w.Label == "" {
 			groups[w.Scope] = true
 		}
 	}
@@ -2852,10 +2866,36 @@ func groupLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
 	}
 	var out []tui.LimitRow
 	for _, w := range ws {
-		if w.Scope == "" || w.Model != "" {
+		if w.Scope == "" || w.Model != "" || w.Label != "" {
 			continue
 		}
 		row := tui.LimitRow{Label: w.Scope, Window: router.WindowKind(w.Minutes)}
+		if w.ResetsAt == 0 || w.ResetsAt > now.Unix() {
+			left := 100 - max(0, min(100, w.UsedPct))
+			row.Left = &left
+		}
+		if w.ResetsAt != 0 {
+			row.Resets = time.Unix(w.ResetsAt, 0)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// labelLimitRows are the limits over a whole plan that a vendor names
+// itself, such as the monthly credit or spend cap of a business or
+// enterprise seat: one row each, with the amount used when the vendor
+// gave it.
+func labelLimitRows(ws []harness.Window, now time.Time) []tui.LimitRow {
+	var out []tui.LimitRow
+	for _, w := range ws {
+		if w.Label == "" || w.Model != "" {
+			continue
+		}
+		row := tui.LimitRow{Label: w.Label, Window: w.Period, Detail: w.Amount, Plan: true}
+		if row.Window == "" {
+			row.Window = router.WindowKind(w.Minutes)
+		}
 		if w.ResetsAt == 0 || w.ResetsAt > now.Unix() {
 			left := 100 - max(0, min(100, w.UsedPct))
 			row.Left = &left

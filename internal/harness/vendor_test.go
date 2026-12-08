@@ -202,7 +202,7 @@ func TestVendorLookups(t *testing.T) {
 	for _, l := range VendorLookups() {
 		names = append(names, l.Harness+"="+l.Vendor)
 	}
-	if strings.Join(names, ",") != "claude=Anthropic,grok=xAI" {
+	if strings.Join(names, ",") != "claude=Anthropic,copilot=GitHub,grok=xAI" {
 		t.Errorf("lookups = %v", names)
 	}
 	if HasVendorLookup("agy") || !HasVendorLookup("grok") {
