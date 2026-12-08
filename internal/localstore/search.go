@@ -38,15 +38,52 @@ func SearchGGUF(ctx context.Context, c *http.Client, words string, limit int, to
 	if words == "" || len(words) > 200 {
 		return nil, errors.New("search for one to 200 characters")
 	}
+	return listGGUF(ctx, c, words, "downloads", limit, token)
+}
+
+// Sorts of a list of GGUF repos: what is trending on Hugging Face now,
+// and the most downloaded.
+const (
+	SortTrending  = "trending"
+	SortDownloads = "downloads"
+)
+
+// ListGGUF asks Hugging Face for its GGUF model repos, trending first.
+// A Hugging Face that doesn't take that order gives the most downloaded
+// instead; the sort returned says which it was.
+func ListGGUF(ctx context.Context, c *http.Client, limit int, token string) ([]HFRepo, string, error) {
+	rs, err := listGGUF(ctx, c, "", "trendingScore", limit, token)
+	if err == nil {
+		return rs, SortTrending, nil
+	}
+	var bad badSort
+	if !errors.As(err, &bad) {
+		return nil, "", err
+	}
+	rs, err = listGGUF(ctx, c, "", "downloads", limit, token)
+	return rs, SortDownloads, err
+}
+
+// badSort is Hugging Face refusing the request itself (HTTP 400).
+type badSort struct{ error }
+
+func listGGUF(ctx context.Context, c *http.Client, words, sort string, limit int, token string) ([]HFRepo, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	q := url.Values{}
-	q.Set("search", words)
+	if words != "" {
+		q.Set("search", words)
+	}
 	q.Set("filter", "gguf")
-	q.Set("sort", "downloads")
+	q.Set("sort", sort)
 	q.Set("direction", "-1")
 	q.Set("limit", strconv.Itoa(limit))
+	// Hugging Face leaves gated out of a list unless asked, and with
+	// expand it sends only what is named.
+	for _, f := range []string{"downloads", "likes", "lastModified", "createdAt", "gated", "private", "pipeline_tag", "tags"} {
+		q.Add("expand[]", f)
+	}
 	ctx, cancel := context.WithTimeout(ctx, MetaTimeout)
 	defer cancel()
 	resp, err := hfGet(ctx, c, HFBase+"/api/models?"+q.Encode(), token, nil)
@@ -54,6 +91,9 @@ func SearchGGUF(ctx context.Context, c *http.Client, words string, limit int, to
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusBadRequest && words == "" {
+		return nil, badSort{hfStatusErr(resp, "the list")}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, hfStatusErr(resp, "the search")
 	}

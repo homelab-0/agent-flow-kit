@@ -18,9 +18,9 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/host"
-	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
 )
 
 // A browser signed in to the web UI changes the everyday settings and
@@ -177,27 +177,39 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 		t.Errorf("the audit log has %d saved route.prefer changes from the web: %+v", web, audit.Entries)
 	}
 
-	// Local models: none until the catalog is downloaded, which the page
-	// may do.
+	// Local models: what the sources that are on list. The registry is
+	// off until the page turns it on, and nothing is downloaded until
+	// the page asks.
 	testRegistry(t)
 	var lm struct {
 		Schema string `json:"schema"`
 		View   struct {
-			NoCatalog bool                `json:"no_catalog"`
-			Report    *localmodels.Report `json:"report"`
+			Sources *localsources.View `json:"sources"`
+			Token   string             `json:"huggingface_token"`
 		} `json:"view"`
 	}
 	getJSON(t, br, base+"/v1/afk/local/models", &lm)
-	if lm.Schema != "afk-local-models-view/1" || !lm.View.NoCatalog || lm.View.Report != nil {
-		t.Errorf("before a download: %+v", lm)
+	if v := lm.View.Sources; lm.Schema != "afk-local-models-view/2" || v == nil || len(v.Catalogs) != 0 || v.HuggingFace == nil || !v.HuggingFace.NotRead || v.Installed == nil || !strings.HasPrefix(lm.View.Token, "none") {
+		t.Errorf("before anything is read: %+v", lm)
 	}
-	if code, b := send(http.MethodPost, "/v1/afk/local/catalog/update", `{}`, true); code != http.StatusOK || !strings.Contains(b, "Downloaded the model catalog: 1 cards, 2 recipes.") {
+	if code, b := send(http.MethodPost, "/v1/afk/local/sources/registry/on", `{}`, true); code != http.StatusOK || !strings.Contains(b, "Local AI registry is on") {
+		t.Errorf("registry on: %d %s", code, b)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/local/sources/nope/on", `{}`, true); code != http.StatusBadRequest {
+		t.Errorf("an unknown source: %d %s", code, b)
+	}
+	lm.View.Sources = nil
+	getJSON(t, br, base+"/v1/afk/local/models", &lm)
+	if v := lm.View.Sources; v == nil || len(v.Catalogs) != 1 || !v.Catalogs[0].NotDownloaded {
+		t.Errorf("on, before a download: %+v", lm.View.Sources)
+	}
+	if code, b := send(http.MethodPost, "/v1/afk/local/catalog/update", `{}`, true); code != http.StatusOK || !strings.Contains(b, "Read Hugging Face's list: 2 repos.") || !strings.Contains(b, "Downloaded the Local AI registry's catalog: 1 cards, 2 recipes.") {
 		t.Errorf("catalog update: %d %s", code, b)
 	}
-	lm.View.NoCatalog = false
+	lm.View.Sources = nil
 	getJSON(t, br, base+"/v1/afk/local/models", &lm)
-	if lm.View.NoCatalog || lm.View.Report == nil || len(lm.View.Report.Groups) != 1 || lm.View.Report.Groups[0].Card != "rtx-5090-32gb" {
-		t.Errorf("after a download: %+v", lm.View)
+	if v := lm.View.Sources; v == nil || len(v.Catalogs) != 1 || v.Catalogs[0].Report == nil || len(v.Catalogs[0].Report.Groups) != 1 || v.Catalogs[0].Report.Groups[0].Card != "rtx-5090-32gb" || len(v.HuggingFace.Repos) != 2 {
+		t.Errorf("after a download: %+v", lm.View.Sources)
 	}
 	// A Hugging Face search, and one repo's quantizations checked here.
 	fakeSearchHF(t)

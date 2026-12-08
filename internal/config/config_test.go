@@ -572,6 +572,42 @@ func TestLocalEngines(t *testing.T) {
 	}
 }
 
+func TestLocalSources(t *testing.T) {
+	f := newEnv(t)
+	if s := resolve(t, f); s.LocalSources.HuggingFace != "" || s.LocalSources.Registry != "" || len(s.LocalSources.Catalogs) != 0 {
+		t.Errorf("unset: %+v", s.LocalSources)
+	}
+	f.config(t, "version = 1\n[local.sources]\nhuggingface = \"off\"\nregistry = \"on\"\nhuggingface_token = \"afk:hf.token\"\n[local.sources.catalogs.mine]\nurl = \"https://example.org/c.json\"\nname = \"Mine\"\nenabled = false\n[local.sources.catalogs.disk]\nfile = \"~/c.json\"\n")
+	ls := resolve(t, f).LocalSources
+	if ls.HuggingFace != "off" || ls.Registry != "on" || ls.HuggingFaceToken != "afk:hf.token" || len(ls.Catalogs) != 2 ||
+		ls.Catalogs["mine"].URL != "https://example.org/c.json" || ls.Catalogs["mine"].Enabled == nil || *ls.Catalogs["mine"].Enabled || ls.Catalogs["disk"].File != "~/c.json" {
+		t.Errorf("read: %+v", ls)
+	}
+	for k, want := range map[string]string{"local.sources.registry": "string", "local.sources.huggingface_token": "string", "local.sources.catalogs.mine.url": "string", "local.sources.catalogs.mine.enabled": "bool"} {
+		if got := KeyType(k); got != want {
+			t.Errorf("%s: %q, want %q", k, got, want)
+		}
+	}
+	for doc, want := range map[string]string{
+		"[local.sources]\nhuggingface = \"maybe\"\n":                                                "local.sources.huggingface",
+		"[local.sources]\nregistry = \"auto\"\n":                                                    "local.sources.registry",
+		"[local.sources]\nhuggingface_token = \"hf_abcdefghijklmnopqrstuvwxyz0123456789\"\n":        "local.sources.huggingface_token",
+		"[local.sources.catalogs.registry]\nurl = \"https://example.org/c.json\"\n":                 "built-in source's id",
+		"[local.sources.catalogs.Mine]\nurl = \"https://example.org/c.json\"\n":                     "lower-case letters",
+		"[local.sources.catalogs.mine]\nname = \"x\"\n":                                             "needs a url or a file",
+		"[local.sources.catalogs.mine]\nurl = \"https://example.org/c.json\"\nfile = \"/c.json\"\n": "not both",
+		"[local.sources.catalogs.mine]\nurl = \"http://example.org/c.json\"\n":                      "must be https://",
+		"[local.sources.catalogs.mine]\nurl = \"https://u:s3cr3tpw@example.org/c.json\"\n":          "must be https://",
+		"[local.sources.catalogs.mine]\nfile = \"c.json\"\n":                                        "absolute path",
+	} {
+		f.config(t, "version = 1\n"+doc)
+		_, err := Resolve(f.env())
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "s3cr3tpw") || strings.Contains(err.Error(), "hf_abc") {
+			t.Errorf("%q: %v, want %q", doc, err, want)
+		}
+	}
+}
+
 func TestBenchCustomValidation(t *testing.T) {
 	for _, c := range []struct {
 		toml string

@@ -445,6 +445,7 @@ export interface ModelFit {
   // AFK's own bench on this machine (afk local bench).
   prompt_tps?: number;
   measured?: boolean;
+  shadowed_by?: string;
   tools: boolean;
   reasoning: boolean;
   vision: boolean;
@@ -479,9 +480,58 @@ export interface ModelsReport {
   notes?: string[];
 }
 
-export interface LocalModelsView {
+// One place a list of local models comes from (afk local sources).
+export interface ModelSource {
+  id: string;
+  name: string;
+  kind: "repos" | "installed" | "catalog";
+  on: boolean;
+  why?: string;
+  about: string;
+  builtin: boolean;
+  setting: string;
+  urls?: string[];
+  file?: string;
+  fetched_at?: string;
+}
+
+export interface InstalledModel {
+  name: string;
+  status?: string;
+  check?: string;
+  checked_at?: string;
+  speed?: string;
+}
+
+export interface InstalledEngine {
+  name: string;
+  display: string;
+  running: boolean;
+  note?: string;
+  models: InstalledModel[];
+}
+
+export interface CatalogView {
+  source: string;
+  name: string;
   report?: ModelsReport;
-  no_catalog?: boolean;
+  not_downloaded?: boolean;
+  error?: string;
+}
+
+// What the sources that are on list (afk local models --json).
+export interface SourcesView {
+  schema: string;
+  read_at: string;
+  sources: ModelSource[];
+  installed?: { engines: InstalledEngine[] };
+  huggingface?: { sort?: string; fetched_at?: string; repos: HFRepo[] | null; not_read?: boolean; stale?: boolean; error?: string };
+  catalogs: CatalogView[] | null;
+}
+
+export interface LocalModelsView {
+  sources?: SourcesView;
+  huggingface_token?: string;
   error?: string;
 }
 

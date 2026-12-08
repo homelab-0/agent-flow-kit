@@ -453,7 +453,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		if cat == nil && pullCatalog(ctx) == nil {
 			// It may be a recipe key: there's no catalog here to say.
-			err = usageError{fmt.Errorf("%v; AFK has no model catalog here yet, so recipe keys aren't known: afk local catalog update downloads it", err)}
+			err = usageError{fmt.Errorf("%v; AFK has no catalog of recipes here, so recipe keys aren't known: afk local sources on registry turns the Local AI registry's on, and afk local catalog update downloads it", err)}
 		}
 		return fail(err)
 	}
@@ -1125,13 +1125,6 @@ func recipeWeights(cat *localmodels.Catalog, key string) ([]localstore.WeightSet
 	return ws, nil
 }
 
-func hfToken() string {
-	if t := os.Getenv("HF_TOKEN"); t != "" {
-		return t
-	}
-	return os.Getenv("HUGGING_FACE_HUB_TOKEN")
-}
-
 func pullRecipe(ctx context.Context, e localengine.Env, cat *localmodels.Catalog, key string, f pflags, stdout, stderr io.Writer, fail func(error) int, ask func(q, what string) (bool, error)) int {
 	ws, err := recipeWeights(cat, key)
 	if err != nil {
@@ -1328,41 +1321,8 @@ type pulledModel struct {
 
 func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	v := pulledView{Schema: "afk-local-pulled/1"}
-	checks := readChecks(e)
 	benches := readBenches(e)
-	checkOf := func(engine, model string) *modelCheck {
-		for i := range checks {
-			if checks[i].Engine == engine && checks[i].Model == model {
-				return &checks[i]
-			}
-		}
-		return nil
-	}
-	for _, in := range probeEngines(ctx, e, nil) {
-		pe := pulledEngine{Name: in.Name, Running: in.Running}
-		switch {
-		case !in.Installed:
-			pe.Note = "not installed"
-		case !in.Running:
-			pe.Note = "not running, so its models can't be listed"
-		case in.Name == "llama.cpp":
-			ms, err := localstore.LlamaRouter{Base: in.URL, Client: &http.Client{Timeout: 5 * time.Second}}.Models(ctx)
-			if err != nil {
-				pe.Note = err.Error()
-			}
-			for _, m := range ms {
-				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID), Bench: benchOf(benches, in.Name, m.ID, "")})
-			}
-		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
-			// Every model LM Studio has, loaded or not (its /v1/models
-			// lists only loaded ones when JIT loading is off).
-		default:
-			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
-				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
-			}
-		}
-		v.Engines = append(v.Engines, pe)
-	}
+	v.Engines = pulledEngines(ctx, e, probeEngines(ctx, e, nil), benches)
 	v.RecipeBenches = []benchRecord{}
 	for _, b := range benches {
 		if b.Recipe != "" {
@@ -1432,6 +1392,47 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 		}
 	}
 	return 0
+}
+
+// pulledEngines is each engine in infos with the models it holds, AFK's
+// last load of each and its last bench.
+func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.Info, benches []benchRecord) []pulledEngine {
+	checks := readChecks(e)
+	checkOf := func(engine, model string) *modelCheck {
+		for i := range checks {
+			if checks[i].Engine == engine && checks[i].Model == model {
+				return &checks[i]
+			}
+		}
+		return nil
+	}
+	var out []pulledEngine
+	for _, in := range infos {
+		pe := pulledEngine{Name: in.Name, Running: in.Running}
+		switch {
+		case !in.Installed:
+			pe.Note = "not installed"
+		case !in.Running:
+			pe.Note = "not running, so its models can't be listed"
+		case in.Name == "llama.cpp":
+			ms, err := localstore.LlamaRouter{Base: in.URL, Client: &http.Client{Timeout: 5 * time.Second}}.Models(ctx)
+			if err != nil {
+				pe.Note = err.Error()
+			}
+			for _, m := range ms {
+				pe.Models = append(pe.Models, pulledModel{Name: m.ID, Status: m.Status, Check: checkOf(in.Name, m.ID), Bench: benchOf(benches, in.Name, m.ID, "")})
+			}
+		case in.Name == "lmstudio" && lmStudioPulled(ctx, in, &pe, checkOf, benches):
+			// Every model LM Studio has, loaded or not (its /v1/models
+			// lists only loaded ones when JIT loading is off).
+		default:
+			for _, m := range append(append([]string{}, in.Models...), in.Embedding...) {
+				pe.Models = append(pe.Models, pulledModel{Name: m, Check: checkOf(in.Name, m), Bench: benchOf(benches, in.Name, m, "")})
+			}
+		}
+		out = append(out, pe)
+	}
+	return out
 }
 
 // lmStudioPulled fills pe from LM Studio's /api/v1 list, with "loaded"

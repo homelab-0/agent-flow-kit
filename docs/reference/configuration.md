@@ -175,6 +175,26 @@ Inference engines on this machine; see [local models](../guides/local-models.md)
 | `gpu` | string | the GPU with the most memory that counts for local models ([`afk local hw`](cli.md#afk-local)) | this machine's GPU, a short label for the route card |
 | `installs` | string | `on` | `off` turns [installing, updating and removing engines](../guides/local-models.md#engines) off; starting and stopping still work |
 
+### `[local.sources]`
+
+Where the lists of local models come from; see [sources](../guides/local-models.md#sources). `afk local sources`, the Local tab's Sources view and the web UI set these. Only `config.toml` can set them, never a repository.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `huggingface` | string | `on` | `off` stops AFK listing and searching GGUF repos on Hugging Face |
+| `huggingface_token` | string | | a [secret reference](#secrets) to your Hugging Face token, such as `afk:hf.token` (what `afk local sources token` writes), `op://...` or `vault://...`. Never the token itself. `HF_TOKEN` in the environment wins when set |
+| `installed` | string | `on` | `off` leaves the models your engines hold out of the list |
+| `registry` | string | `off`, or `on` when the registry's catalog is already kept here | the Local AI registry's catalog of tested recipes |
+
+`[local.sources.catalogs.<id>]` adds a catalog of your own in the registry's format, up to 16. The id is lower-case letters, digits and dashes, and not one of the built-in ids.
+
+| Key | Type | Meaning |
+|---|---|---|
+| `url` | string | an `https` address to download it from (plain `http` only for this machine: `localhost`, `127.0.0.1`, `::1`). A redirect is followed only to another `https` address. One of `url` and `file` |
+| `file` | string | a file on this machine, absolute or under `~`, 64 MB at most |
+| `name` | string | what to call it in lists. Unset: the id |
+| `enabled` | bool | `false` turns it off without forgetting it. Default `true` |
+
 ### `[harness.<name>]`
 
 | Key | Type | Meaning |

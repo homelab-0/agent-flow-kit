@@ -702,7 +702,7 @@ func TestLocalLoadHandRouterOwnCtxWithoutMark(t *testing.T) {
 func TestLocalPullNoCatalogSaysSo(t *testing.T) {
 	setupPull(t)
 	_, errb, code := runLocal("pull", "org/x/recipe.key", "-y")
-	if code != 2 || !strings.Contains(errb, "no model catalog here yet") || !strings.Contains(errb, "afk local catalog update") {
+	if code != 2 || !strings.Contains(errb, "no catalog of recipes here") || !strings.Contains(errb, "afk local sources on registry") || !strings.Contains(errb, "afk local catalog update") {
 		t.Errorf("%d %q", code, errb)
 	}
 }

@@ -110,7 +110,8 @@ type PanelSource interface {
 	// Local is this machine's hardware, for running models on it, and
 	// which models the kept catalog says can run here.
 	Local(ctx context.Context) (*LocalView, error)
-	// LocalCatalogUpdate downloads the model catalog again.
+	// LocalCatalogUpdate reads again what the model sources that are on
+	// list (Hugging Face's list, each catalog), and says what it did.
 	LocalCatalogUpdate(ctx context.Context) (string, error)
 	// LocalSearch searches Hugging Face for GGUF models (words), or reads
 	// one repo's quantizations and how each fits here (owner/name).
@@ -634,6 +635,10 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if p.tab != TabConfig {
 			return tea.Batch(p.load(TabConfig), p.load(p.tab))
 		}
+		if msg.err == nil && strings.HasPrefix(msg.set, "local.sources.") {
+			// The Local tab lists what the sources say: read again.
+			return tea.Batch(p.load(TabConfig), p.load(TabLocal))
+		}
 		return p.load(TabConfig)
 	case apiDoneMsg:
 		if msg.panel != p.id {
@@ -656,7 +661,7 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		}
 		p.notice = msg.text
 		if msg.err != nil {
-			p.notice = "catalog not downloaded: " + msg.err.Error()
+			p.notice = "sources not read: " + msg.err.Error()
 		}
 		return p.load(TabLocal)
 	case marksClearedMsg:
@@ -686,6 +691,11 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			if msg.cmd != "" {
 				p.notice = msg.cmd + " failed (" + p.notice + ")"
 			}
+		}
+		// What the command changed (a stored token, say) may be kept in
+		// this process too.
+		if r, ok := p.src.(interface{ Ran(cmd string) }); ok {
+			r.Ran(msg.cmd)
 		}
 		if p.files != nil && p.tab == TabHarnesses {
 			return tea.Batch(p.filesLoad(p.files.v.Harness), p.load(p.tab))
@@ -1177,6 +1187,9 @@ func (p *Panel) rowsOf(t Tab) int {
 			}
 			return 0
 		}
+		if p.viewOf(TabLocal) == localSourcesView {
+			return len(p.sources())
+		}
 		if p.data.local != nil {
 			return len(localItems(p.data.local))
 		}
@@ -1236,6 +1249,8 @@ func (p *Panel) Lines() []line {
 				}
 			case localEnginesView:
 				body, hint = p.enginesLines(w)
+			case localSourcesView:
+				body, hint = p.sourcesLines(w)
 			default:
 				body, hint = p.localLines(w)
 			}
@@ -1792,6 +1807,9 @@ func (p *Panel) askKey(k string) tea.Cmd {
 // refused comes back in the input to be fixed (key and value); next is the
 // row to fill in after this one (a new gateway's key).
 type configSavedMsg struct {
+	// set is the setting the save was for (key is only filled to put a
+	// typed value that failed back on its row).
+	set  string
 	text string
 	err  error
 
@@ -1882,7 +1900,7 @@ func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 		} else {
 			text, err = src.ConfigSet(ctx, key, value)
 		}
-		m := configSavedMsg{text: text, err: err, next: next}
+		m := configSavedMsg{text: text, err: err, next: next, set: key}
 		if typed && err != nil {
 			m.key, m.value = key, value
 			// A pasted key itself is not put back on the screen.

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localsearch"
+	"github.com/homelab-0/agent-flow-kit/internal/localsources"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
 )
 
@@ -44,7 +46,8 @@ engine, against the GPUs' free memory less 512 MiB each. A load
 
 Only a model that fits on the GPU (or with its experts on the CPU) at the
 target context, and whose chat template handles tools, is marked for
-agents. HF_TOKEN is sent when set, for gated repos.
+agents. Your Hugging Face token (afk local sources token, or HF_TOKEN) is sent
+when there is one, for gated repos.
 `
 
 // searchHTTP is the client for searches; tests replace it.
@@ -149,9 +152,19 @@ func localSearchCmd(argv []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// errHFOff is a search asked for while the Hugging Face source is off:
+// nothing was sent anywhere.
+var errHFOff = errors.New("the Hugging Face source is off, so AFK doesn't search it; afk local sources on huggingface turns it on")
+
 // runLocalSearch is a search for words, or one repo's quantizations
 // checked against this machine: the CLI's, the Local tab's and the web's.
 func runLocalSearch(ctx context.Context, q, rev string, ctxN, limit int) (localsearch.Report, error) {
+	// A search reads Hugging Face, which a source that is off never is.
+	if on, err := sourceOn(localsources.HuggingFace); err != nil {
+		return localsearch.Report{}, err
+	} else if !on {
+		return localsearch.Report{}, errHFOff
+	}
 	q = strings.TrimSpace(q)
 	if localsearch.LooksLikeRepo(q) {
 		return localsearch.Repo(ctx, searchHTTP, q, rev, hfToken(), probeMachine(ctx), ctxN, time.Now())
@@ -173,7 +186,7 @@ func printSearchWords(w io.Writer, r localsearch.Report) {
 		}
 		note := ""
 		if x.Gated {
-			note = "gated: accept its terms on huggingface.co, then set HF_TOKEN"
+			note = "gated: accept its terms on huggingface.co, then store your token (afk local sources token)"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", x.ID, countText(x.Downloads), x.Likes, up, note)
 	}

@@ -241,6 +241,18 @@ func Parse(raw []byte) (*Catalog, error) {
 
 // Load reads the catalog kept at path. A missing one is os.ErrNotExist.
 func Load(path string) (*Catalog, Meta, error) {
+	// A catalog can be a file the user named: only a regular file of a
+	// catalog's size is read.
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, Meta{}, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, Meta{}, fmt.Errorf("%s isn't a file", path)
+	}
+	if st.Size() > maxCatalog {
+		return nil, Meta{}, fmt.Errorf("%s is %d MB, more than a catalog can be (%d MB)", path, st.Size()>>20, maxCatalog>>20)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, Meta{}, err
@@ -268,7 +280,7 @@ func Load(path string) (*Catalog, Meta, error) {
 // replaces the one kept.
 func Fetch(ctx context.Context, client *http.Client, sources []string, path string, now time.Time) (*Catalog, Meta, error) {
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{Timeout: 60 * time.Second, CheckRedirect: httpsRedirects}
 	}
 	var errs []error
 	for _, url := range sources {
@@ -378,4 +390,16 @@ func sanitize(v reflect.Value) {
 		}
 		v.Set(out)
 	}
+}
+
+// httpsRedirects follows a redirect only to an https address, five at
+// most: a catalog asked for over https isn't then read over http.
+func httpsRedirects(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many redirects")
+	}
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("redirected to %s, which isn't https", req.URL.Redacted())
+	}
+	return nil
 }

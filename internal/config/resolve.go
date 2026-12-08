@@ -265,7 +265,10 @@ type Settings struct {
 	LocalGPU  string
 	// LocalInstalls is false when local.installs (or AFK_LOCAL_INSTALLS)
 	// is off: AFK installs, updates and removes no engine.
-	LocalInstalls      bool
+	LocalInstalls bool
+	// LocalSources is [local.sources] as written: where the lists of
+	// local models come from.
+	LocalSources       LocalSources
 	AllowMetered       bool
 	PreferFree         bool
 	AllowFreeReviewers bool
@@ -511,6 +514,7 @@ func Resolve(e Env) (Settings, error) {
 		}
 	}
 	s.LocalGPU = c.Local.GPU
+	s.LocalSources = c.Local.Sources
 	s.LocalInstalls = c.Local.Installs != "off" && e.getenv("AFK_LOCAL_INSTALLS") != "off"
 	s.AllowMetered = pick("AFK_ROUTER_ALLOW_METERED_API", nil, nil, c.Route.AllowMetered)
 	s.PreferFree = pick("AFK_ROUTER_PREFER_FREE", repo.PreferFree, lr.PreferFree, c.Route.PreferFree)
