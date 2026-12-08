@@ -62,6 +62,11 @@ type Bin struct {
 	// itself, as its start asks things only you can answer (Strata's
 	// launch picks a model).
 	StartHint string `toml:"start_hint"`
+	// VersionKept says asking the program for its version is slow or
+	// heavy (KoboldCpp unpacks itself, hundreds of MB, each time it
+	// runs), so AFK asks once and keeps the answer for as long as the
+	// file stays the same.
+	VersionKept bool `toml:"version_kept"`
 }
 
 // Install is one way the vendor says to install the engine.

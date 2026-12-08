@@ -10,11 +10,17 @@ docs = "https://github.com/LostRuins/koboldcpp/wiki"
 [[bin]]
 name = "koboldcpp"
 version = ["--version"]
+# It unpacks itself (over 400 MB) every time it runs, so the version is
+# asked once per file.
+version_kept = true
 start_hint = "koboldcpp --model <file.gguf> --port 5001 --skiplauncher"
 
 [[bin]]
 name = "koboldcpp-linux-x64"
 version = ["--version"]
+# It unpacks itself (over 400 MB) every time it runs, so the version is
+# asked once per file.
+version_kept = true
 start_hint = "koboldcpp-linux-x64 --model <file.gguf> --port 5001 --skiplauncher"
 
 # KoboldCpp has no installer: its releases are single programs.

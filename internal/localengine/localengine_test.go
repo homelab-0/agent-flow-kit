@@ -996,3 +996,51 @@ func TestLMStudioMarkWithoutStampFailsClosed(t *testing.T) {
 		t.Fatal("unstamped mark taken for AFK's")
 	}
 }
+
+// KoboldCpp unpacks itself each time it runs, so its version is asked
+// once per file and kept.
+func TestVersionKeptPerFile(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "koboldcpp")
+	if err := os.WriteFile(prog, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runs, says := 0, "1.126.2"
+	e := Env{State: filepath.Join(dir, "state"), Run: func(context.Context, ...string) ([]byte, int, error) {
+		runs++
+		return []byte(says + "\n"), 0, nil
+	}}
+	b := Bin{Name: "koboldcpp", Version: []string{"--version"}, VersionKept: true}
+	for i := 0; i < 3; i++ {
+		if v := version(context.Background(), e, prog, b); v != "1.126.2" {
+			t.Fatalf("version %q", v)
+		}
+	}
+	if runs != 1 {
+		t.Errorf("the program ran %d times", runs)
+	}
+	// A new file is asked again.
+	says = "1.127.0"
+	if err := os.WriteFile(prog, []byte("another one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(context.Background(), e, prog, b); v != "1.127.0" || runs != 2 {
+		t.Errorf("after an update: %q, %d runs", v, runs)
+	}
+	// A note someone else wrote isn't shown.
+	st, _ := os.Stat(prog)
+	note, _ := json.Marshal(map[string]versionNote{prog: {Version: "\x1b[31mx", Size: st.Size(), Mod: st.ModTime()}})
+	if err := os.WriteFile(versionsFile(e), note, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := version(context.Background(), e, prog, b); v != "1.127.0" || runs != 3 {
+		t.Errorf("after a bad note: %q, %d runs", v, runs)
+	}
+	// One that isn't kept runs each time.
+	b.VersionKept = false
+	version(context.Background(), e, prog, b)
+	version(context.Background(), e, prog, b)
+	if runs != 5 {
+		t.Errorf("an unkept version ran %d times in all", runs)
+	}
+}

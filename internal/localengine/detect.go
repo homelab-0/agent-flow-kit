@@ -259,11 +259,89 @@ func version(ctx context.Context, e Env, path string, b Bin) string {
 	if len(b.Version) == 0 {
 		return ""
 	}
+	if b.VersionKept {
+		if v, ok := keptVersion(e, path); ok {
+			return v
+		}
+		v := parseVersion(runVersion(ctx, e, path, b))
+		if v != "" {
+			keepVersion(e, path, v)
+		}
+		return v
+	}
+	return parseVersion(runVersion(ctx, e, path, b))
+}
+
+func runVersion(ctx context.Context, e Env, path string, b Bin) string {
 	out, _, err := e.Run(ctx, append([]string{path}, b.Version...)...)
 	if err != nil {
 		return ""
 	}
-	s := string(out)
+	return string(out)
+}
+
+// versionNote is a program's version as AFK last read it, with the
+// file's size and time then: a file that changed is asked again.
+type versionNote struct {
+	Version string    `json:"version"`
+	Size    int64     `json:"size"`
+	Mod     time.Time `json:"modified"`
+}
+
+// keptVersionRE is what version() returns: nothing else is read back.
+var keptVersionRE = regexp.MustCompile(`^(b\d{1,9}|\d{1,6}\.\d{1,6}\.\d{1,6})$`)
+
+func versionsFile(e Env) string { return filepath.Join(e.State, "versions.json") }
+
+func keptVersion(e Env, path string) (string, bool) {
+	st, err := os.Stat(path)
+	if err != nil || e.State == "" {
+		return "", false
+	}
+	b, err := os.ReadFile(versionsFile(e))
+	if err != nil {
+		return "", false
+	}
+	notes := map[string]versionNote{}
+	if json.Unmarshal(b, &notes) != nil {
+		return "", false
+	}
+	n, ok := notes[path]
+	if !ok || n.Size != st.Size() || !n.Mod.Equal(st.ModTime()) || !keptVersionRE.MatchString(n.Version) {
+		return "", false
+	}
+	return n.Version, true
+}
+
+// keepVersion is best effort: a note that can't be written only means
+// the program is asked again.
+func keepVersion(e Env, path, v string) {
+	st, err := os.Stat(path)
+	if err != nil || e.State == "" {
+		return
+	}
+	notes := map[string]versionNote{}
+	if b, err := os.ReadFile(versionsFile(e)); err == nil {
+		_ = json.Unmarshal(b, &notes)
+	}
+	for p := range notes {
+		// Programs that are gone drop out.
+		if _, err := os.Stat(p); err != nil {
+			delete(notes, p)
+		}
+	}
+	notes[path] = versionNote{Version: v, Size: st.Size(), Mod: st.ModTime()}
+	b, err := json.MarshalIndent(notes, "", "  ")
+	if err != nil || os.MkdirAll(e.State, 0o700) != nil {
+		return
+	}
+	tmp := versionsFile(e) + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		_ = os.Rename(tmp, versionsFile(e))
+	}
+}
+
+func parseVersion(s string) string {
 	// llama.cpp's builds are numbered: "build 13004", "version: 13004".
 	if m := buildRE.FindStringSubmatch(s); m != nil {
 		return "b" + m[1]
@@ -523,7 +601,14 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	}
 	in.Running = true
 	le, found, msgs := router.ProbeAt(ctx, e.HTTP, in.URL)
-	if !in.Installed && (!found || le.Engine != man.Engine) {
+	// An engine AFK doesn't start (it has only a start hint) is running
+	// only when what answers is an engine's API: a 200 from /health on a
+	// port many programs use says nothing.
+	hinted := false
+	for _, b := range man.Bins {
+		hinted = hinted || (b.StartHint != "" && len(b.Serve) == 0)
+	}
+	if (!in.Installed && (!found || le.Engine != man.Engine)) || (hinted && !found) {
 		// Something answers on the port, but nothing says it is this
 		// engine, which isn't installed (Strata and MLX share 8080 with
 		// many other programs).
