@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1046,20 +1047,15 @@ func TestVersionKeptPerFile(t *testing.T) {
 }
 
 // MLX's server lists models without saying whose they are. The one AFK
-// started counts as up once it answers and its process has stayed.
+// started counts as up once it answers and its process has stayed; AFK
+// starts nothing onto a port that something else already holds.
 func TestStartUnnamedServer(t *testing.T) {
 	e := fakeEnv(t)
 	man, ok := Lookup("mlx")
 	if !ok {
 		t.Fatal("no mlx manifest")
 	}
-	// The port is quiet until AFK's process is started.
-	var up atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !up.Load() {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
+	unnamed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
@@ -1068,15 +1064,32 @@ func TestStartUnnamedServer(t *testing.T) {
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
-	defer srv.Close()
-	u, _ := url.Parse(srv.URL)
-	man.Port, _ = strconv.Atoi(u.Port())
-	e.Start = func([]string, []string, string) (int, error) { up.Store(true); return 99, nil }
+	})
+	// A free port: the server comes up on it only when AFK starts it.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	man.Port = l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	serve := func(h http.Handler) *http.Server {
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &http.Server{Handler: h}
+		go func() { _ = srv.Serve(l) }()
+		return srv
+	}
+	var srv *http.Server
+	started := 0
+	e.Start = func([]string, []string, string) (int, error) { started++; srv = serve(unnamed); return 99, nil }
 	e.Alive = func(Proc) bool { return true }
 	e.Ident = func(int) string { return "x" }
+	in := Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}
 	began := time.Now()
-	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}); err != nil {
+	if _, err := Start(context.Background(), e, man, in); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	if d := time.Since(began); d < 2*time.Second || d > 20*time.Second {
@@ -1085,14 +1098,23 @@ func TestStartUnnamedServer(t *testing.T) {
 	// An unnamed server already on the port is somebody else's: nothing
 	// is started onto it, however alive AFK's process would be.
 	_ = os.Remove(procFile(e, man))
-	started := 0
-	e.Start = func([]string, []string, string) (int, error) { started++; return 99, nil }
-	if _, err := Start(context.Background(), e, man, Info{Installed: true, Bin: "mlx_lm.server", Path: "/x/mlx_lm.server"}); err == nil ||
-		!strings.Contains(err.Error(), "held by another server") || started != 0 {
+	started = 0
+	if _, err := Start(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "held by another server") || started != 0 {
 		t.Errorf("start onto somebody else's unnamed server: %v (started %d)", err, started)
 	}
 	// Without a process of AFK's, an unnamed server is somebody else's.
-	if err := waitUp(context.Background(), e, man, srv.URL, nil, 3*time.Second); err == nil {
+	if err := waitUp(context.Background(), e, man, "http://"+addr, nil, 3*time.Second); err == nil {
 		t.Error("an unnamed server nobody started counted as MLX")
+	}
+	srv.Close()
+	// So is a program that holds the port and answers as no engine yet:
+	// it could start answering as one while AFK's server comes up.
+	quiet := serve(http.NotFoundHandler())
+	defer quiet.Close()
+	if _, err := Start(context.Background(), e, man, in); err == nil || !strings.Contains(err.Error(), "held by another program") || started != 0 {
+		t.Errorf("start onto a port something else holds: %v (started %d)", err, started)
+	}
+	if _, ok := readProc(e, man); ok {
+		t.Error("a refused start left a pid record")
 	}
 }

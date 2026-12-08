@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -173,6 +174,10 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 			other = le.Engine
 		}
 		return "", fmt.Errorf("port %d is held by %s, so AFK didn't start %s", man.Port, other, man.Display)
+	} else if !found && portTaken(ctx, man.Port) {
+		// Something listens there that isn't an engine, or isn't one
+		// yet: it could start answering while AFK's server comes up.
+		return "", fmt.Errorf("port %d is held by another program, so AFK didn't start %s", man.Port, man.Display)
 	}
 	pid, err := start(run, env, log)
 	if err != nil {
@@ -374,6 +379,18 @@ func asksForKey(ctx context.Context, e Env, url string) bool {
 	}
 	resp.Body.Close()
 	return resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+}
+
+// portTaken reports whether anything accepts connections on the
+// loopback port.
+func portTaken(ctx context.Context, port int) bool {
+	d := net.Dialer{Timeout: time.Second}
+	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 // waitUp waits until man itself answers at url: something else holding
