@@ -1815,8 +1815,15 @@ func TestPanelLocalModels(t *testing.T) {
 	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench qwen3:8b --engine ollama" {
 		t.Errorf("b on an installed model ran %v", src.cmds)
 	}
+	// The keys line names b on a model AFK can time, and ↵ only on a repo.
+	if s := panelText(p); !strings.Contains(s, "b bench") || strings.Contains(s, "check repo") {
+		t.Errorf("keys on an installed model's row in\n%s", s)
+	}
 	// ↵ on a Hugging Face repo checks how it fits here.
 	p.Update(key("down"))
+	if s := panelText(p); strings.Contains(s, "b bench") || !strings.Contains(s, "↵ check repo") {
+		t.Errorf("keys on a repo's row in\n%s", s)
+	}
 	cmd := p.Update(key("enter"))
 	if cmd == nil {
 		t.Fatal("↵ on a repo should read it")
