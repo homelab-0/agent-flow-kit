@@ -296,6 +296,17 @@ func TestLocalModelsLMStudio(t *testing.T) {
 	if code := run("models"); code != 0 || !strings.Contains(out.String(), "couldn't read LM Studio's list") || !strings.Contains(out.String(), "qwen/qwen3.9-8b") {
 		t.Errorf("models with the list gone: %d %s", code, out.String())
 	}
+	// It isn't asked for again within the hour, unless you ask.
+	lmsPicksURL = strings.TrimSuffix(lmsPicksURL, "-gone")
+	if code := run("models"); code != 0 || !strings.Contains(out.String(), "less than an hour ago") || !strings.Contains(out.String(), "read 2026-12-08") {
+		t.Errorf("models soon after a failed read: %d %s", code, out.String())
+	}
+	if said, err := refreshSources(context.Background()); err != nil || !strings.Contains(said, "Read LM Studio's picks: 3 models.") {
+		t.Errorf("refresh after a failed read: %q %v", said, err)
+	}
+	if code := run("models"); code != 0 || strings.Contains(out.String(), "hour ago") || !strings.Contains(out.String(), "read 2026-12-10") {
+		t.Errorf("models after the refresh: %d %s", code, out.String())
+	}
 }
 
 func TestLocalSourcesCommand(t *testing.T) {

@@ -335,8 +335,12 @@ func lmsView(ctx context.Context, fetch bool, m hw.Machine) *localsources.LMSVie
 	if err != nil && !errors.Is(err, localsources.ErrNotDownloaded) {
 		lv.Error = err.Error()
 	}
-	if fetch && l.Stale(now) {
-		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	switch {
+	case !fetch || !l.Stale(now):
+	case localsources.LMSTriedLately(dir, now):
+		lv.Error = "LM Studio's list couldn't be read less than an hour ago, so AFK didn't ask again; afk local catalog update reads it now"
+	default:
+		fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		got, ferr := localsources.FetchLMSList(fctx, searchHTTP, lmsPicksURL, dir, now)
 		cancel()
 		if ferr != nil {
@@ -362,6 +366,10 @@ func machineMemory(m hw.Machine) int64 {
 		return 0
 	}
 	total := m.Memory.Total
+	if m.Memory.Limit > 0 && m.Memory.Limit < total {
+		// A container gets no more than its limit.
+		total = m.Memory.Limit
+	}
 	for _, g := range m.GPUs {
 		if g.VRAMKnown && !g.Unified {
 			total += g.VRAMTotal

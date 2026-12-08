@@ -612,7 +612,7 @@ func (p *Panel) fitDetail(g localmodels.Group, f localmodels.Fit, w int) []line 
 		weights += " · " + f.Format
 	}
 	if f.SizeGB > 0 {
-		weights += fmt.Sprintf(" · %.1f GiB", f.SizeGB)
+		weights += fmt.Sprintf(" · %.1f GB", f.SizeGB)
 	}
 	out = append(out, t.wrapField("weights", weights, w)...)
 	out = append(out, t.field("context", sg(t.Plain, fmt.Sprintf("%s, %d at once", ctxShort(f.Ctx), max(f.Seqs, 1)))))

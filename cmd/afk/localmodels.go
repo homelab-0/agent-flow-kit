@@ -653,7 +653,7 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 				weights += " · " + f.Format
 			}
 			if f.SizeGB > 0 {
-				weights += fmt.Sprintf(" · %.1f GiB", f.SizeGB)
+				weights += fmt.Sprintf(" · %.1f GB", f.SizeGB)
 			}
 			fmt.Fprintf(tw, "  weights\t%s\n", weights)
 			fmt.Fprintf(tw, "  context\t%s, %d at once\n", ctxLabel(f.Ctx), max(f.Seqs, 1))

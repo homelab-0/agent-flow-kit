@@ -73,6 +73,20 @@ const (
 	lmsBodyMax = 8 << 20
 )
 
+// LMSRetry is how long AFK waits after a read of the list failed before
+// it reads again by itself; asking for a read (u, afk local catalog
+// update) doesn't wait.
+const LMSRetry = time.Hour
+
+// lmsTriedPath is a file whose time is the last failed read.
+func lmsTriedPath(cacheDir string) string { return LMSListPath(cacheDir) + ".tried" }
+
+// LMSTriedLately says a read failed less than LMSRetry ago.
+func LMSTriedLately(cacheDir string, now time.Time) bool {
+	fi, err := os.Stat(lmsTriedPath(cacheDir))
+	return err == nil && !fi.ModTime().After(now.Add(time.Minute)) && now.Sub(fi.ModTime()) < LMSRetry
+}
+
 // LMSListPath is where the list is kept.
 func LMSListPath(cacheDir string) string { return filepath.Join(cacheDir, "lmstudio-picks.json") }
 
@@ -90,12 +104,21 @@ func ValidLMSKey(key string) bool { return lmsKeyRE.MatchString(key) && !strings
 
 // LoadLMSList reads the kept list; ErrNotDownloaded when there is none.
 func LoadLMSList(cacheDir string) (LMSList, error) {
-	b, err := os.ReadFile(LMSListPath(cacheDir))
+	f, err := os.Open(LMSListPath(cacheDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return LMSList{}, ErrNotDownloaded
 	}
 	if err != nil {
 		return LMSList{}, err
+	}
+	b, err := io.ReadAll(io.LimitReader(f, lmsBodyMax+1))
+	f.Close()
+	if err != nil {
+		return LMSList{}, err
+	}
+	if len(b) > lmsBodyMax {
+		// Larger than any list AFK wrote: as good as none.
+		return LMSList{}, ErrNotDownloaded
 	}
 	var l LMSList
 	if err := json.Unmarshal(b, &l); err != nil || l.Schema != lmsListSchema {
@@ -106,8 +129,11 @@ func LoadLMSList(cacheDir string) (LMSList, error) {
 	// The file sits in a cache anyone with the account can write, so it
 	// is cleaned like an answer from the network.
 	keep := l.Models[:0]
+	seen := map[string]bool{}
 	for _, m := range l.Models {
-		if m, ok := cleanLMS(m); ok {
+		m, ok := cleanLMS(m)
+		if k := strings.ToLower(m.Key); ok && !seen[k] && len(keep) < lmsListMax {
+			seen[k] = true
 			keep = append(keep, m)
 		}
 	}
@@ -119,13 +145,19 @@ func LoadLMSList(cacheDir string) (LMSList, error) {
 // request goes to lmstudio.ai: no token and nothing about the machine.
 func FetchLMSList(ctx context.Context, client *http.Client, url, cacheDir string, now time.Time) (LMSList, error) {
 	ms, err := fetchLMS(ctx, client, url)
+	if err == nil && len(ms) == 0 {
+		// Not kept: an empty answer would hide the list for a day.
+		err = errors.New("LM Studio listed no models AFK can read (its list isn't documented and may have changed)")
+	}
 	if err != nil {
+		// Noted, so a list that is gone isn't asked for on every run.
+		if os.MkdirAll(cacheDir, 0o700) == nil {
+			_ = os.WriteFile(lmsTriedPath(cacheDir), nil, 0o600)
+			_ = os.Chtimes(lmsTriedPath(cacheDir), now, now)
+		}
 		return LMSList{}, err
 	}
-	if len(ms) == 0 {
-		// Not kept: an empty answer would hide the list for a day.
-		return LMSList{}, errors.New("LM Studio listed no models AFK can read (its list isn't documented and may have changed)")
-	}
+	_ = os.Remove(lmsTriedPath(cacheDir))
 	l := LMSList{Schema: lmsListSchema, FetchedAt: now.UTC(), Models: ms}
 	b, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
@@ -261,7 +293,8 @@ func parseLMS(body []byte) ([]LMSModel, error) {
 				m.Vision = "yes"
 			}
 		case string:
-			if v != "" {
+			// "mixed": only some of its sizes see images.
+			if v == "mixed" {
 				m.Vision = "some"
 			}
 		}
