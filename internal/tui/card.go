@@ -264,7 +264,7 @@ func (t Theme) poolLine(c Card, r engine.Route) line {
 		if h := gatewayHost(r); h != "" {
 			where = "the gateway at " + h
 		}
-		return line{sg(t.Dim, "  runs on  "), t.logo(r), sg(t.Plain, " "+where), sg(t.Dim, " · state "+unknownText)}
+		return line{sg(t.Dim, "  runs on  "), t.gatewayLogo(r), sg(t.Plain, " "+where), sg(t.Dim, " · state "+unknownText)}
 	}
 	head, win, resets := c.poolFigure(r)
 	// A figure the CLI reported a while ago says when, so it isn't taken
@@ -346,7 +346,7 @@ func (t Theme) tableRow(c Card, i int, w int) line {
 		if host == "" {
 			host = "gateway"
 		}
-		row = append(row, t.logo(r), sg(t.Dim, " "+col(host, 14)))
+		row = append(row, t.gatewayLogo(r), sg(t.Dim, " "+col(host, 14)))
 	case r.PoolHeadroomPct == nil:
 		row = append(row, sg(t.Dim, unknownMeter), sg(t.Dim, " "+unknownText))
 	default:

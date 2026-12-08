@@ -159,7 +159,7 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 	for _, row := range rows {
 		nameW = max(nameW, min(ansiWidth(row.fit.ModelName)+4, 32))
 	}
-	nameW = max(min(nameW, w-4-13-6-10), 10)
+	nameW = max(min(nameW, w-4-13-6-10-3), 10)
 	i := 0
 	for gi, g := range r.Groups {
 		name := g.GPU
@@ -206,7 +206,12 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			if f.Measured {
 				tail += " · speed measured here"
 			}
-			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
+			// Whose model it is, where AFK knows the family.
+			fam, ok := t.familyLogo(f.ModelName)
+			if !ok {
+				fam = sg(t.Plain, "  ")
+			}
+			row := line{sg(t.Plain, " "), fitDot(t, f.Status), sg(t.Plain, " "), fam, sg(t.Plain, " "+col(label, nameW-1)+" "), sg(t.Plain, col(st, 13)),
 				sg(t.Plain, col(ctxShort(f.Ctx), 6)), sg(t.Plain, col(speed, 10)), sg(t.Dim, tail)}
 			if i == sel {
 				// The selected recipe opens in place, under its row, and

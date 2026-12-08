@@ -31,6 +31,45 @@ export function storeTheme(t: Theme | null) {
 
 const colour = new Set(["claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini"]);
 const mono = new Set(["grok", "ollama", "opencode", "pi", "cursor", "kimi", "copilot"]);
+
+// Model families with a logo: the TUI's table in logo_family.go, which a
+// Go test keeps this one equal to. Each is a name, the pattern the last
+// part of a model's lower-cased name must match, the logo, and whether
+// it is a single-colour mark.
+const families: [string, RegExp, string, boolean][] = [
+  ["Nemotron", /^(nemotron|llama-?[0-9.]+-nemotron)/, "nvidia", false],
+  ["Qwen", /^(qwen|qwq|qvq)([^a-z]|$)/, "qwen", false],
+  ["DeepSeek", /^deepseek([^a-z]|$)/, "deepseek", false],
+  ["Llama", /^((meta-)?llama-?v?[0-9]|codellama([^a-z]|$))/, "meta", false],
+  ["Gemma", /^(code|med)?gemma([^a-z]|$)/, "gemma", false],
+  ["Gemini", /^gemini-?([0-9]|pro|flash)/, "gemini", false],
+  ["Mistral", /^(mistral|mixtral|codestral|devstral|magistral|ministral|pixtral)([^a-z]|$)/, "mistral", false],
+  ["Phi", /^phi-?[0-9]/, "microsoft", false],
+  ["GLM", /^(chat)?glm-?[0-9]/, "zhipu", false],
+  ["MiniMax", /^(minimax[-_]|abab[0-9])/, "minimax", false],
+  ["Cohere", /^((c4ai-)?command-(r|a|light|nightly)([^a-z]|$)|(c4ai-)?aya-(expanse|vision|23|101))/, "cohere", false],
+  ["StepFun", /^step-?[0-9]([^0-9]|$)/, "stepfun", false],
+  ["Granite", /^granite(-code|-guardian|-embedding)?[-:]?[0-9]/, "ibm", true],
+  ["LFM", /^lfm-?[0-9]/, "liquid", true],
+  ["Hermes", /^(nous-)?hermes-?[0-9]/, "nousresearch", true],
+  ["Kimi", /^(kimi-|moonshot-v)/, "kimi", true],
+  ["GPT", /^(gpt-?[0-9][0-9.]*(o|-|:|$)|gpt-oss|chatgpt-|o[134](-(mini|pro|preview|high|deep-research))*(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$)/, "openai", true],
+  ["Claude", /^claude-(opus|sonnet|haiku|fable|mythos|instant|[0-9])/, "claude", false],
+  ["Grok", /^grok-?([0-9]|code|beta)/, "grok", true],
+];
+
+// familyLogo is the logo file and name of a model's family, or null. It
+// sits on the same dark tile as every logo.
+export function familyLogo(model: string | undefined): { file: string; name: string } | null {
+  // ASCII only, as the TUI reads it.
+  let n = (model ?? "").replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").replace(/[A-Z]/g, (c) => c.toLowerCase());
+  n = n.slice(n.lastIndexOf("/") + 1).replace(/^([a-z]+\.)+/, "").replaceAll(" ", "-");
+  for (const [name, re, logo, single] of families) {
+    if (re.test(n)) return { file: single ? `/logos/${logo}-light.png` : `/logos/${logo}.png`, name };
+  }
+  return null;
+}
+
 const display: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -54,15 +93,18 @@ export function cliName(h?: string): string {
   return display[h] ?? h;
 }
 
-export function logoFile(h: string | undefined, theme: Theme): string {
+// The tile behind a logo is dark in both themes, so a single-colour
+// mark is always its light copy.
+export function logoFile(h: string | undefined): string {
   if (!h) return "";
   if (colour.has(h)) return `/logos/${h}.png`;
-  if (mono.has(h)) return `/logos/${h}-${theme === "dark" ? "light" : "dark"}.png`;
+  if (mono.has(h)) return `/logos/${h}-light.png`;
   return "";
 }
 
-export function Logo({ h, theme, size }: { h?: string; theme: Theme; size?: "sm" | "md" }) {
-  const f = logoFile(h, theme);
+// theme is no longer read (the tile is dark in both themes); callers still pass it.
+export function Logo({ h, size }: { h?: string; theme?: Theme; size?: "sm" | "md" }) {
+  const f = logoFile(h);
   return (
     <span className={"lg" + (size ? " " + size : "")} title={cliName(h)}>
       {f ? <img src={f} alt={cliName(h)} /> : <span className="mono" style={{ fontSize: 10, color: "var(--fg2)" }}>{(h ?? "?").slice(0, 2).toUpperCase()}</span>}

@@ -259,7 +259,13 @@ const placeholderCells = placeholder + diac0 + diac0 + placeholder + diac0 + dia
 // logoName is the embedded logo for a route, or "" for none.
 func (t Theme) logoName(r engine.Route) string {
 	if r.IsGateway() {
-		return t.brandLogo(r.GatewayKind) // "" keeps the GW tag
+		// The gateway's own logo. One AFK couldn't name shows whose
+		// model it is, marked as a gateway's; where no image is drawn,
+		// and for a family AFK doesn't know, the row keeps the GW tag.
+		if n := t.brandLogo(r.GatewayKind); n != "" {
+			return n
+		}
+		return t.gatewayFamilyLogo(r.Model)
 	}
 	switch r.Harness {
 	case "claude", "codex", "vllm", "agy", "devin", "kiro", "qwen", "gemini":
@@ -284,6 +290,15 @@ func (t Theme) logo(r engine.Route) seg {
 	}
 	b := badge(r)
 	return sg(t.Badge(b), b)
+}
+
+// gatewayLogo is the logo of the gateway itself, for the place a route
+// runs: the gateway kind's, else the GW tag. Never the model's family.
+func (t Theme) gatewayLogo(r engine.Route) seg {
+	if s, ok := t.drawLogo(t.brandLogo(r.GatewayKind)); ok {
+		return s
+	}
+	return sg(t.Badge("GW"), "GW")
 }
 
 // drawLogo is a named logo as the terminal draws it: placeholder cells
