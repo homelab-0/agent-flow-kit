@@ -138,6 +138,9 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		case k == "b" && row.kind == rowFit:
 			// afk local bench says when the recipe isn't running.
 			return p.run("local", "bench", row.fit.Key)
+		case k == "b" && row.kind == rowInstalled && row.engine.Name != "ollama" && row.engine.Name != "llama.cpp" && row.engine.Name != "lmstudio":
+			// afk local bench refuses engines AFK only routes to.
+			p.notice = row.engine.Display + " loads its own models: AFK routes to them and doesn't time them"
 		case k == "b" && row.kind == rowInstalled:
 			return p.run("local", "bench", row.model.Name, "--engine", row.engine.Name)
 		case (k == "b" || k == "enter") && row.kind == rowPick:
