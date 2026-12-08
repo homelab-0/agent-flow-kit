@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.13.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.12.0...v0.13.0) (2026-12-08)
+
+
+### Features
+
+* **local:** afk local bench measures speed on this machine ([#354](https://github.com/homelab-0/agent-flow-kit/issues/354)) ([2094484](https://github.com/homelab-0/agent-flow-kit/commit/209448423692b83dee90aac1f57807678e333ff0))
+* **local:** bench LM Studio models, show servers AFK started, testing fixes ([#356](https://github.com/homelab-0/agent-flow-kit/issues/356)) ([c6a85b7](https://github.com/homelab-0/agent-flow-kit/commit/c6a85b78ed2c34f97275ba7a87c3fe6365a6cfc6))
+* **local:** install and run Ollama and llama.cpp engines ([#349](https://github.com/homelab-0/agent-flow-kit/issues/349)) ([7bfeec7](https://github.com/homelab-0/agent-flow-kit/commit/7bfeec72f4a525ba631251b48d3f73b775206f35))
+* **local:** LM Studio engine with install, server control and lms get ([#355](https://github.com/homelab-0/agent-flow-kit/issues/355)) ([8accd57](https://github.com/homelab-0/agent-flow-kit/commit/8accd57aacf4ffd86b4f6e9562f9ee28bd16fb45))
+* **local:** pull models into Ollama and llama.cpp and check they fit ([#350](https://github.com/homelab-0/agent-flow-kit/issues/350)) ([218fd86](https://github.com/homelab-0/agent-flow-kit/commit/218fd865f1671dcbbb2c652693e4d24bf30d5863))
+* **local:** read this machine's hardware for local models ([#345](https://github.com/homelab-0/agent-flow-kit/issues/345)) ([25015eb](https://github.com/homelab-0/agent-flow-kit/commit/25015ebee26fe121c718fe5df34ec6b6c0e49c9f))
+* **local:** run catalog recipes in containers ([#351](https://github.com/homelab-0/agent-flow-kit/issues/351)) ([b480ad6](https://github.com/homelab-0/agent-flow-kit/commit/b480ad6f28ddd9e957a68ee40ba14153f9b88c89))
+* **local:** run vLLM recipes natively in a per-release uv environment ([#352](https://github.com/homelab-0/agent-flow-kit/issues/352)) ([0639dda](https://github.com/homelab-0/agent-flow-kit/commit/0639dda3a5ee32d20a630256d13b614f61226fd3))
+* **local:** search Hugging Face for GGUF models and estimate each quantization's fit ([#353](https://github.com/homelab-0/agent-flow-kit/issues/353)) ([f714d12](https://github.com/homelab-0/agent-flow-kit/commit/f714d1200e7f94f74cc167407d54ae7cb4a6e2db))
+* **local:** show which models fit this machine, from the Local AI registry's recipes ([#348](https://github.com/homelab-0/agent-flow-kit/issues/348)) ([bd7187f](https://github.com/homelab-0/agent-flow-kit/commit/bd7187fe154d32ab9acce342ac3b995822cef4f6))
+* **usage:** read usage on business, team and enterprise plans ([#357](https://github.com/homelab-0/agent-flow-kit/issues/357)) ([be69a58](https://github.com/homelab-0/agent-flow-kit/commit/be69a58da9990d979421b0ddc449bb1d9f223a77))
+
+
+### Fixes
+
+* **local:** follow-ups from the local model testing ([#358](https://github.com/homelab-0/agent-flow-kit/issues/358)) ([f049b85](https://github.com/homelab-0/agent-flow-kit/commit/f049b85ddab60f7e405115b9c8e0442c1d246cfe))
+* **local:** show when the machine was read, and fit This machine on narrow screens ([#347](https://github.com/homelab-0/agent-flow-kit/issues/347)) ([b1b1eed](https://github.com/homelab-0/agent-flow-kit/commit/b1b1eed903adb01a9abfb3ff067e0ca74b4629ac))
+
 ## [0.12.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.11.1...v0.12.0) (2026-12-06)
 
 
