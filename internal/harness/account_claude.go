@@ -175,21 +175,24 @@ func ParseClaudeGetUsage(out []byte) (ClaudeUsage, bool) {
 
 // applyClaudeUsage puts what Claude Code's get_usage answered into rep.
 func applyClaudeUsage(rep *Account, u ClaudeUsage) {
-	rep.cliAnswered = true
 	if rep.Plan == "" {
 		rep.Plan = u.Subscription
 	}
 	switch {
 	case !u.Available && u.Subscription == "":
+		rep.cliAnswered = true
 		rep.UsageNote = "Claude Code isn't on a Claude plan here (an API key or a cloud provider), so there are no plan limits"
 		return
 	case !u.Available:
+		rep.cliAnswered = true
 		rep.UsageNote = "Claude Code says plan limits can't be read with this login"
 		return
 	case u.RateLimits == nil:
+		// The vendor lookup, where it is on, may still read it.
 		rep.UsageNote = "Claude Code couldn't read its plan usage just now"
 		return
 	}
+	rep.cliAnswered = true
 	applyClaudeLimits(rep, u.RateLimits, u.Subscription)
 }
 

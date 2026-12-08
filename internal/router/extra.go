@@ -19,7 +19,7 @@ import (
 // as a number counts as usable: the CLI's own answer decides, and a run
 // it refuses sets the plan aside like any failed run.
 func ExtraUsable(x *harness.Extra) bool {
-	if x == nil || !x.Enabled {
+	if x == nil || !x.Enabled || x.Blocked {
 		return false
 	}
 	if x.Unlimited {
@@ -94,6 +94,14 @@ func OnExtra(p Pool) bool {
 // ExtraText is a plan's extra usage in words: "credits 56656.97",
 // "12.50 of 50 USD used", "unlimited", "on".
 func ExtraText(x *harness.Extra) string {
+	t := extraText(x)
+	if t != "" && x.Blocked {
+		t += ", blocked by the workspace"
+	}
+	return t
+}
+
+func extraText(x *harness.Extra) string {
 	switch {
 	case x == nil || !x.Enabled:
 		return ""

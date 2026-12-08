@@ -2483,6 +2483,14 @@ func extraText(x *harness.Extra) string {
 
 // extraUsageText is extraText without the free resets.
 func extraUsageText(x *harness.Extra) string {
+	t := extraUsageWords(x)
+	if x != nil && x.Enabled && x.Blocked {
+		t += ", blocked by the workspace"
+	}
+	return t
+}
+
+func extraUsageWords(x *harness.Extra) string {
 	switch {
 	case x == nil:
 		return ""

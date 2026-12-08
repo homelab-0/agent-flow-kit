@@ -154,7 +154,9 @@ func copilotToken(ctx context.Context, e Env) (tok, from string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	args := []string{"auth", "token"}
-	if h, ok := copilotHostName(copilotHost(e)); ok && h != "github.com" {
+	if h, ok := copilotHostName(copilotHost(e)); ok {
+		// Always named, so gh never answers for another host it reads
+		// from GH_HOST.
 		args = append(args, "--hostname", h)
 	}
 	cmd := exec.CommandContext(ctx, copilotGH, args...)

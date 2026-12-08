@@ -468,9 +468,9 @@ function headline(all: { l: Line; p: PlanRow }[], plans: PlanRow[] | null): stri
     const when = l.resets ? ` Until it resets ${until(l.resets)},` : " Until it resets,";
     const what = scoped(l) ? `${l.name} work goes to another model` : "AFK routes around it";
     if (atLimit.length && scoped(l)) return `${l.name} has used its ${windowText(l.window)} limit.${when} ${what}.`;
-    if (atLimit.length) return `${l.pool} has used its ${l.plan ? `${windowText(l.window)} ${l.name.toLowerCase()}` : `${windowText(l.window)} limit`}.${when} ${what}.`;
+    if (atLimit.length) return `${l.pool} has used its ${l.plan ? l.name.toLowerCase() : `${windowText(l.window)} limit`}.${when} ${what}.`;
     const name = scoped(l) ? l.name : l.pool;
-    return `${name} has 10% or less left of its ${windowText(l.window)} limit.${when} ${what}.`;
+    return `${name} has 10% or less left of its ${l.plan ? l.name.toLowerCase() : `${windowText(l.window)} limit`}.${when} ${what}.`;
   }
   const aside = plans.find((p) => p.SetAside);
   if (aside) return `${cliName(aside.Harness)}'s plan is set aside${aside.Note ? `: ${aside.Note}` : "."}`;

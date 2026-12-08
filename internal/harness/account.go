@@ -96,6 +96,9 @@ const PeriodMonthly = "monthly"
 type Extra struct {
 	// Enabled: the account can keep going on credits or overage.
 	Enabled bool `json:"enabled"`
+	// Blocked: the CLI says the account can't use them right now (a
+	// workspace stop), though they are on.
+	Blocked bool `json:"blocked,omitempty"`
 	// Unlimited: no balance applies.
 	Unlimited bool `json:"unlimited,omitempty"`
 	// Balance is the credit balance as the CLI printed it ("" unknown).

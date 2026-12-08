@@ -259,13 +259,13 @@ func ParseCodexRateLimits(result []byte, rep *Account) {
 		stop = "your workspace's spend limit for you is reached"
 	}
 	if stop != "" {
-		// Always its own marker: an ordinary window that is full now
-		// resets, and must not decide when the workspace's stop ends. The
-		// credits can't carry on past a workspace stop either, so the plan
-		// is kept off the extra-usage route too.
-		rep.Windows = append(rep.Windows, Window{Label: "Workspace limit", UsedPct: 100})
+		// Always its own marker, and first, so that it is the figure: an
+		// ordinary window that is full now resets, and must not decide
+		// when the workspace's stop ends. The credits can't carry on past
+		// a workspace stop either: they stay shown, but blocked.
+		rep.Windows = append([]Window{{Label: "Workspace limit", UsedPct: 100}}, rep.Windows...)
 		if rep.Extra != nil {
-			rep.Extra.Enabled = false
+			rep.Extra.Blocked = true
 		}
 		rep.UsageNote = "Codex says " + stop
 		return

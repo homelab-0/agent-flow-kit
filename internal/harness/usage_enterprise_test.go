@@ -355,7 +355,7 @@ func TestCodexWorkspaceStopOutlastsWindows(t *testing.T) {
 	if !marker || len(rep.Windows) != 2 {
 		t.Errorf("windows = %+v", rep.Windows)
 	}
-	if rep.Extra == nil || rep.Extra.Enabled {
+	if rep.Extra == nil || !rep.Extra.Enabled || !rep.Extra.Blocked || rep.Windows[0].Label != "Workspace limit" {
 		t.Errorf("extra = %+v", rep.Extra)
 	}
 }
