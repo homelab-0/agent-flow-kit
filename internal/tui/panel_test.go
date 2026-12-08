@@ -2169,3 +2169,26 @@ func TestPanelLocalSearchFailureKeepsResults(t *testing.T) {
 		t.Error("ctrl+p should open the palette over the search")
 	}
 }
+
+// A model source switched in the Config tab reads the Local tab again,
+// so its Models view doesn't go on saying the source is off.
+func TestPanelSourceSaveReloadsLocal(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), src, NewTheme(true), TabConfig, "", nil)
+	for _, tc := range []struct {
+		key  string
+		want int
+	}{{"local.sources.huggingface", 2}, {"discovery.auto", 1}} {
+		msg, ok := p.configSave(tc.key, "on")().(configSavedMsg)
+		if !ok || msg.set != tc.key || msg.err != nil {
+			t.Fatalf("%s: the save said %+v", tc.key, msg)
+		}
+		n := 1
+		if b, ok := p.Update(msg)().(tea.BatchMsg); ok {
+			n = len(b)
+		}
+		if n != tc.want {
+			t.Errorf("%s: %d tabs read again, want %d", tc.key, n, tc.want)
+		}
+	}
+}

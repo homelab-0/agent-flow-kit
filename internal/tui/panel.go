@@ -635,7 +635,7 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if p.tab != TabConfig {
 			return tea.Batch(p.load(TabConfig), p.load(p.tab))
 		}
-		if msg.err == nil && strings.HasPrefix(msg.key, "local.sources.") {
+		if msg.err == nil && strings.HasPrefix(msg.set, "local.sources.") {
 			// The Local tab lists what the sources say: read again.
 			return tea.Batch(p.load(TabConfig), p.load(TabLocal))
 		}
@@ -1807,6 +1807,9 @@ func (p *Panel) askKey(k string) tea.Cmd {
 // refused comes back in the input to be fixed (key and value); next is the
 // row to fill in after this one (a new gateway's key).
 type configSavedMsg struct {
+	// set is the setting the save was for (key is only filled to put a
+	// typed value that failed back on its row).
+	set  string
 	text string
 	err  error
 
@@ -1897,7 +1900,7 @@ func (p *Panel) configSaveTyped(key, value string, typed bool) tea.Cmd {
 		} else {
 			text, err = src.ConfigSet(ctx, key, value)
 		}
-		m := configSavedMsg{text: text, err: err, next: next}
+		m := configSavedMsg{text: text, err: err, next: next, set: key}
 		if typed && err != nil {
 			m.key, m.value = key, value
 			// A pasted key itself is not put back on the screen.
