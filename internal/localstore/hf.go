@@ -115,6 +115,23 @@ func hfGet(ctx context.Context, c *http.Client, u, token string, extra http.Head
 	return c.Do(req)
 }
 
+// ErrRefused marks a read Hugging Face refused: a gated or private repo,
+// or a token it doesn't take. ErrNotFound marks a repo or file it doesn't
+// have. Callers tell them apart from Hugging Face being down.
+var (
+	ErrRefused  = errors.New("refused by Hugging Face")
+	ErrNotFound = errors.New("not found on Hugging Face")
+)
+
+// marked is err, answering errors.Is for kind without changing its text.
+type marked struct {
+	error
+	kind error
+}
+
+func (m marked) Is(target error) bool { return target == m.kind }
+func (m marked) Unwrap() error        { return m.error }
+
 func hfStatusErr(resp *http.Response, what string) error {
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	msg := strings.TrimSpace(cleanText(string(b), 512))
@@ -128,11 +145,11 @@ func hfStatusErr(resp *http.Response, what string) error {
 			why = "your Hugging Face token may be expired or wrong, or its account hasn't accepted a gated model's terms; a private or missing repo is refused the same way"
 		}
 		if msg != "" {
-			return fmt.Errorf("%s: Hugging Face refused (%s: %s); %s", what, resp.Status, msg, why)
+			return marked{fmt.Errorf("%s: Hugging Face refused (%s: %s); %s", what, resp.Status, msg, why), ErrRefused}
 		}
-		return fmt.Errorf("%s: Hugging Face refused (%s); %s", what, resp.Status, why)
+		return marked{fmt.Errorf("%s: Hugging Face refused (%s); %s", what, resp.Status, why), ErrRefused}
 	case http.StatusNotFound:
-		return fmt.Errorf("%s: not found on Hugging Face", what)
+		return marked{fmt.Errorf("%s: not found on Hugging Face", what), ErrNotFound}
 	}
 	return fmt.Errorf("%s: Hugging Face answered %s %s", what, resp.Status, msg)
 }
@@ -195,7 +212,7 @@ func Tree(ctx context.Context, c *http.Client, repo, rev, token string) ([]HFFil
 			if masked(e.LFS.OID) {
 				// A gated repo's list, read without access, hides each
 				// file's hash behind asterisks.
-				return nil, fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co with the account your Hugging Face token belongs to (afk local sources token stores one, or set HF_TOKEN)", repo, rev)
+				return nil, marked{fmt.Errorf("%s@%s: the repo is gated: accept its terms on huggingface.co with the account your Hugging Face token belongs to (afk local sources token stores one, or set HF_TOKEN)", repo, rev), ErrRefused}
 			}
 			if !validSHA256(f.SHA256) {
 				return nil, fmt.Errorf("%s@%s: %s has a sha256 %q that isn't one", repo, rev, e.Path, e.LFS.OID)

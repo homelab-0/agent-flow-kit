@@ -350,6 +350,14 @@ func webRoutes(api *host.API, h *hostDeps) {
 			// Nothing was asked of Hugging Face, so it isn't a 502.
 			return nil, host.Errorf(http.StatusConflict, "%v", err)
 		}
+		// A gated, private or missing repo is an answer about the repo
+		// asked for, not Hugging Face failing.
+		if errors.Is(err, localstore.ErrRefused) {
+			return nil, host.Errorf(http.StatusForbidden, "%v", err)
+		}
+		if errors.Is(err, localstore.ErrNotFound) {
+			return nil, host.Errorf(http.StatusNotFound, "%v", err)
+		}
 		if err != nil {
 			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
 		}

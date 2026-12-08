@@ -235,6 +235,18 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 			t.Errorf("search %q: %d", q, resp.StatusCode)
 		}
 	}
+	// A gated repo and a missing one are answers about the repo (403,
+	// 404), not Hugging Face failing (502).
+	for q, want := range map[string]int{"meta%2Fgated-GGUF": http.StatusForbidden, "nobody%2Fnothing-GGUF": http.StatusNotFound} {
+		resp, err := br.Get(base + "/v1/afk/local/search?q=" + q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("search %s: %d, want %d", q, resp.StatusCode, want)
+		}
+	}
 	// The engines, read when asked; a system service isn't started from here.
 	fe := setupEngines(t, ollamaPacman(), llamaMissing())
 	fe.infos[0].Running = false
