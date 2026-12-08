@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -62,6 +63,13 @@ func testRegistry(t *testing.T) *httptest.Server {
 	// Hugging Face's list, and the engines here, stand in too: listing
 	// models asks every source that is on.
 	hf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lms" {
+			if r.Header.Get("Authorization") != "" {
+				t.Error("a token went to LM Studio's list")
+			}
+			w.Write([]byte(testLMSPicks))
+			return
+		}
 		if r.URL.Path != "/api/models" || r.URL.Query().Get("filter") != "gguf" {
 			http.NotFound(w, r)
 			return
@@ -77,6 +85,9 @@ func testRegistry(t *testing.T) *httptest.Server {
 		localstore.HFBase, searchHTTP, probeEngines, hfListNow, storedHFToken = oldBase, oldHTTP, oldEng, oldHFNow, oldTok
 	})
 	localstore.HFBase, searchHTTP = hf.URL, hf.Client()
+	oldLMS := lmsPicksURL
+	t.Cleanup(func() { lmsPicksURL = oldLMS })
+	lmsPicksURL = hf.URL + "/lms"
 	hfListNow = func() time.Time { return time.Date(2026, 12, 8, 16, 40, 0, 0, time.UTC) }
 	storedHFToken = func(string) (string, error) { return "", nil }
 	t.Setenv("HF_TOKEN", "")
@@ -167,7 +178,7 @@ func TestLocalModelsCommand(t *testing.T) {
 		t.Fatal(code)
 	}
 	var v localsources.View
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil || v.Schema != localsources.ViewSchema || len(v.Sources) != 3 || v.Installed == nil || len(v.Installed.Engines) != 1 ||
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || v.Schema != localsources.ViewSchema || len(v.Sources) != 4 || v.LMStudio != nil || v.Installed == nil || len(v.Installed.Engines) != 1 ||
 		v.HuggingFace == nil || len(v.HuggingFace.Repos) != 2 || v.HuggingFace.Sort != localstore.SortTrending ||
 		len(v.Catalogs) != 1 || v.Catalogs[0].Source != "registry" || v.Catalogs[0].Report == nil || len(v.Catalogs[0].Report.Groups) != 1 || len(v.Catalogs[0].Report.Groups[0].Fits) != 2 {
 		t.Errorf("json: %v %+v", err, v)
@@ -196,6 +207,97 @@ func TestLocalModelsCommand(t *testing.T) {
 
 // Sources are listed, turned on and off, and added; a catalog that was
 // downloaded before sources could be chosen stays on until turned off.
+// testLMSPicks is LM Studio's list as its site sends it: one plain
+// entry, one whose vision differs by size, one too big for the test
+// machine, and entries AFK drops (a name that isn't one, no name).
+const testLMSPicks = `[
+ {"owner":"qwen","name":"qwen3.9-8b","description":"A small model\u001b[31m for\nagents.","downloads":250000,"likeCount":40,"url":"https://lmstudio.ai/models/qwen/qwen3.9-8b",
+  "metadata":{"architectures":["qwen3"],"compatibilityTypes":["gguf","safetensors"],"paramsStrings":["8B"],"minMemoryUsageBytes":5368709120,"trainedForToolUse":true,"vision":false,"reasoning":true,"contextLengths":[131072]}},
+ {"owner":"google","name":"gemma-5","downloads":90000,"metadata":{"compatibilityTypes":["gguf"],"paramsStrings":["4B","12B","27B"],"minMemoryUsageBytes":3221225472,"vision":"mixed","contextLengths":[32768,131072]}},
+ {"owner":"big","name":"giant-900b","metadata":{"compatibilityTypes":["gguf"],"paramsStrings":["900B"],"minMemoryUsageBytes":644245094400}},
+ {"owner":"bad","name":"x; rm -rf ~","metadata":{}},
+ {"owner":"","name":"","metadata":{}},
+ "not an entry"
+]`
+
+func TestLocalModelsLMStudio(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	testRegistry(t)
+	var out, errb bytes.Buffer
+	run := func(args ...string) int {
+		out.Reset()
+		errb.Reset()
+		return localCmd(args, &out, &errb)
+	}
+	// Without LM Studio the list is off, not read, and not hinted at.
+	if code := run("models"); code != 0 || strings.Contains(out.String(), "LM Studio's picks") {
+		t.Fatalf("models without LM Studio: %d %s %s", code, out.String(), errb.String())
+	}
+	if code := run("sources"); code != 0 || !strings.Contains(out.String(), "LM Studio's picks") || !strings.Contains(out.String(), "lmstudio") {
+		t.Errorf("sources: %d %s", code, out.String())
+	}
+	// Once LM Studio is here the list is on by itself.
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in lms is a Unix file")
+	}
+	bin := filepath.Join(home, ".lmstudio", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "lms"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := run("models"); code != 0 {
+		t.Fatalf("models: %d %s", code, errb.String())
+	}
+	for _, w := range []string{"LM Studio's picks · read 2026-12-08", "qwen/qwen3.9-8b", "8B", "5.0 GiB", "gguf mlx", "250K", "tools · reasoning",
+		"google/gemma-5", "4B 12B 27B", "vision in some sizes", "big/giant-900b", "600.0 GiB (more than this machine has)",
+		"AFK measured none of it", "afk local pull lmstudio:MODEL downloads one with LM Studio"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("missing %q in\n%s", w, out.String())
+		}
+	}
+	for _, w := range []string{"rm -rf", "\x1b", "not an entry"} {
+		if strings.Contains(out.String(), w) {
+			t.Errorf("%q reached the list:\n%s", w, out.String())
+		}
+	}
+	if code := run("models", "--json"); code != 0 {
+		t.Fatalf("json: %d %s", code, errb.String())
+	}
+	var v localsources.View
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || v.LMStudio == nil || len(v.LMStudio.Models) != 3 || !v.LMStudio.Installed ||
+		v.LMStudio.Models[0].Description != "A small model[31m for agents." || v.LMStudio.Models[0].MaxContext != 131072 || v.LMStudio.Models[1].Vision != "some" ||
+		v.LMStudio.MemoryBytes != 91<<30+32607<<20 || !v.LMStudio.TooBig(v.LMStudio.Models[2]) || v.LMStudio.TooBig(v.LMStudio.Models[0]) {
+		t.Errorf("json: %v %+v", err, v.LMStudio)
+	}
+	// Off stops the reads and hides the list; the kept copy stays.
+	if code := run("sources", "off", "lmstudio"); code != 0 || !strings.Contains(out.String(), "isn't read") {
+		t.Errorf("off: %d %s %s", code, out.String(), errb.String())
+	}
+	if code := run("models"); code != 0 || strings.Contains(out.String(), "qwen/qwen3.9-8b") || !strings.Contains(out.String(), "LM Studio's picks (lmstudio)") {
+		t.Errorf("models with the list off: %d %s", code, out.String())
+	}
+	if _, err := os.Stat(localsources.LMSListPath(afkCacheDir())); err != nil {
+		t.Errorf("the kept list: %v", err)
+	}
+	if code := run("sources", "on", "lmstudio"); code != 0 {
+		t.Errorf("on: %d %s", code, errb.String())
+	}
+	if said, err := refreshSources(context.Background()); err != nil || !strings.Contains(said, "Read LM Studio's picks: 3 models.") {
+		t.Errorf("refresh: %q %v", said, err)
+	}
+	// A list that stops answering keeps the copy and says why.
+	lmsPicksURL += "-gone"
+	hfListNow = func() time.Time { return time.Date(2026, 12, 10, 16, 40, 0, 0, time.UTC) }
+	if code := run("models"); code != 0 || !strings.Contains(out.String(), "couldn't read LM Studio's list") || !strings.Contains(out.String(), "qwen/qwen3.9-8b") {
+		t.Errorf("models with the list gone: %d %s", code, out.String())
+	}
+}
+
 func TestLocalSourcesCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -298,7 +400,7 @@ func TestLocalSourcesCommand(t *testing.T) {
 	if code := run("sources", "rm", "mine"); code != 0 {
 		t.Fatalf("rm: %d %s", code, errb.String())
 	}
-	if list, _ := localSources(); len(list) != 3 {
+	if list, _ := localSources(); len(list) != 4 {
 		t.Errorf("after rm: %+v", list)
 	}
 	if code := run("sources", "on", "nope"); code != 1 || !strings.Contains(errb.String(), "no source") {

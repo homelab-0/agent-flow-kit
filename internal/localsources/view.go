@@ -19,6 +19,8 @@ type View struct {
 	// Installed is nil when that source is off, and HuggingFace too.
 	Installed   *InstalledView `json:"installed,omitempty"`
 	HuggingFace *HFView        `json:"huggingface,omitempty"`
+	// LMStudio is nil when that source is off.
+	LMStudio *LMSView `json:"lmstudio,omitempty"`
 	// Catalogs are the catalogs that are on, each checked against the
 	// machine; empty when none is.
 	Catalogs []CatalogView `json:"catalogs"`
@@ -63,6 +65,31 @@ type HFView struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// LMSView is the kept list of LM Studio's picks.
+type LMSView struct {
+	FetchedAt time.Time  `json:"fetched_at,omitzero"`
+	Models    []LMSModel `json:"models"`
+	// Installed says LM Studio is on this machine, so afk local pull
+	// can download a model from the list.
+	Installed bool `json:"installed"`
+	// MemoryBytes is what LM Studio's least-memory figure is held
+	// against: the most this machine could give one model (its GPUs'
+	// memory and its RAM together; unified memory counted once). 0 when
+	// AFK couldn't read the machine's memory.
+	MemoryBytes int64 `json:"memory_bytes,omitempty"`
+	// NotRead, Stale and Error are as in HFView.
+	NotRead bool   `json:"not_read,omitempty"`
+	Stale   bool   `json:"stale,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// TooBig says LM Studio's least-memory figure for m is more than this
+// machine has in all. It says nothing about a model under that: LM
+// Studio's figure is for its smallest download.
+func (v *LMSView) TooBig(m LMSModel) bool {
+	return v != nil && v.MemoryBytes > 0 && m.MinMemory > v.MemoryBytes
+}
+
 // CatalogView is one catalog checked against the machine.
 type CatalogView struct {
 	Source string `json:"source"`
@@ -91,14 +118,15 @@ func (v *View) Fits() int {
 	return n
 }
 
-// Off are the sources that are off, for a hint of what else there is.
+// Off are the sources that are off, for a hint of what else there is;
+// one that goes with a program this machine lacks isn't hinted at.
 func (v *View) Off() []Source {
 	var out []Source
 	if v == nil {
 		return nil
 	}
 	for _, s := range v.Sources {
-		if !s.On {
+		if !s.On && !s.Absent {
 			out = append(out, s)
 		}
 	}

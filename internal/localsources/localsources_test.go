@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,10 @@ func find(t *testing.T, list []Source, id string) Source {
 func TestListDefaultsAndSettings(t *testing.T) {
 	cache, home := t.TempDir(), t.TempDir()
 	list := List(config.LocalSources{}, cache, home)
-	if len(list) != 3 || !find(t, list, HuggingFace).On || !find(t, list, Installed).On || find(t, list, Registry).On {
+	if lms := find(t, list, LMStudio); lms.On || !lms.Absent || !strings.Contains(lms.Why, "isn't installed") {
+		t.Errorf("LM Studio's picks without LM Studio: %+v", lms)
+	}
+	if len(list) != 4 || !find(t, list, HuggingFace).On || !find(t, list, Installed).On || find(t, list, Registry).On {
 		t.Fatalf("defaults: %+v", list)
 	}
 	// A catalog kept from before turns the registry on, and says why.
@@ -57,10 +61,10 @@ func TestListDefaultsAndSettings(t *testing.T) {
 	if find(t, list, HuggingFace).On || find(t, list, Installed).On {
 		t.Error("off settings ignored")
 	}
-	if len(list) != 5 || list[3].ID != "a-url" || list[4].ID != "b-file" {
+	if len(list) != 6 || list[4].ID != "a-url" || list[5].ID != "b-file" {
 		t.Fatalf("catalogs of one's own come last, by id: %+v", list)
 	}
-	u, f := list[3], list[4]
+	u, f := list[4], list[5]
 	if !u.On || u.Name != "Team" || u.Builtin || !u.IsCatalog() || u.Cache != filepath.Join(cache, "local-catalog-a-url.json") || u.Setting != "local.sources.catalogs.a-url.enabled" {
 		t.Errorf("url catalog: %+v", u)
 	}
@@ -171,5 +175,112 @@ func TestLoadCatalogOtherAddress(t *testing.T) {
 	}
 	if _, _, err := LoadCatalog(s); !errors.Is(err, ErrNotDownloaded) {
 		t.Errorf("a copy with no note of its address: %v", err)
+	}
+}
+
+func TestLMStudioSource(t *testing.T) {
+	cache, home := t.TempDir(), t.TempDir()
+	if LMStudioInstalled(home) || LMStudioInstalled("") {
+		t.Fatal("LM Studio found in an empty home")
+	}
+	// A setting wins either way.
+	if s := find(t, List(config.LocalSources{LMStudio: "on"}, cache, home), LMStudio); !s.On || s.Absent || s.Why != "" {
+		t.Errorf("on without LM Studio: %+v", s)
+	}
+	lms := "lms"
+	if runtime.GOOS == "windows" {
+		lms = "lms.exe"
+	}
+	// Its folder is where the pointer file says.
+	other := filepath.Join(t.TempDir(), "lmhome")
+	if err := os.MkdirAll(filepath.Join(other, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "bin", lms), []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".lmstudio-home-pointer"), []byte(other+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !LMStudioInstalled(home) {
+		t.Fatal("LM Studio not found through its pointer file")
+	}
+	if s := find(t, List(config.LocalSources{}, cache, home), LMStudio); !s.On || s.Absent || !strings.Contains(s.Why, "is installed") || s.Kind != KindPicks {
+		t.Errorf("with LM Studio: %+v", s)
+	}
+	if s := find(t, List(config.LocalSources{LMStudio: "off"}, cache, home), LMStudio); s.On || s.Absent {
+		t.Errorf("off with LM Studio: %+v", s)
+	}
+}
+
+func TestLMSListFetchAndLoad(t *testing.T) {
+	cache := t.TempDir()
+	if _, err := LoadLMSList(cache); !errors.Is(err, ErrNotDownloaded) {
+		t.Fatalf("no list: %v", err)
+	}
+	body := `[{"owner":"qwen","name":"qwen3-8b","description":"ok","downloads":12,"likeCount":3,"metadata":{"compatibilityTypes":["gguf","mlx","exe"],"paramsStrings":["8B"],"minMemoryUsageBytes":4294967296,"trainedForToolUse":true,"vision":true,"contextLengths":[4096,"x",32768]}},
+	 {"owner":"qwen","name":"QWEN3-8B","metadata":{}},
+	 {"owner":"a/b","name":"c","metadata":{}},
+	 {"owner":"x","name":"..","metadata":{}},
+	 {"owner":"neg","name":"m","downloads":-4,"metadata":{"minMemoryUsageBytes":1.5,"vision":"mixed","reasoning":"yes"}}]`
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch r.URL.Path {
+		case "/list":
+			w.Write([]byte(body))
+		case "/wrapped":
+			w.Write([]byte(`{"models":` + body + `}`))
+		case "/empty":
+			w.Write([]byte(`[]`))
+		case "/html":
+			w.Write([]byte(`<html>`))
+		case "/big":
+			w.Write([]byte(`["` + strings.Repeat("a", lmsBodyMax) + `"]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for _, bad := range []string{"/empty", "/html", "/big", "/none"} {
+		if _, err := FetchLMSList(context.Background(), srv.Client(), srv.URL+bad, cache, now); err == nil {
+			t.Errorf("%s was kept", bad)
+		}
+	}
+	if _, err := LoadLMSList(cache); !errors.Is(err, ErrNotDownloaded) {
+		t.Fatalf("a bad answer left a list: %v", err)
+	}
+	for _, path := range []string{"/list", "/wrapped"} {
+		l, err := FetchLMSList(context.Background(), srv.Client(), srv.URL+path, cache, now)
+		if err != nil || len(l.Models) != 2 {
+			t.Fatalf("%s: %v %+v", path, err, l)
+		}
+		m := l.Models[0]
+		if m.Key != "qwen/qwen3-8b" || m.Downloads != 12 || m.Likes != 3 || strings.Join(m.Formats, ",") != "gguf,mlx" || m.MinMemory != 4<<30 || !m.ToolUse || m.Vision != "yes" || m.MaxContext != 32768 {
+			t.Errorf("%s: %+v", path, m)
+		}
+		if n := l.Models[1]; n.Key != "neg/m" || n.Downloads != 0 || n.MinMemory != 0 || n.Vision != "some" || n.Reasoning {
+			t.Errorf("%s: %+v", path, n)
+		}
+	}
+	l, err := LoadLMSList(cache)
+	if err != nil || len(l.Models) != 2 || l.Stale(now.Add(time.Hour)) || !l.Stale(now.Add(25*time.Hour)) || !l.Stale(now.Add(-2*time.Hour)) {
+		t.Fatalf("kept list: %v %+v", err, l)
+	}
+	// A kept file someone else wrote is cleaned like the network's answer.
+	doc := `{"schema":"afk-lmstudio-list/1","fetched_at":"2026-12-08T12:00:00Z","models":[{"key":"a/b","description":"x\u001b]0;t\u0007y","vision":"<b>","min_memory_bytes":-1},{"key":"../../etc"},{"key":"-rf/x"}]}`
+	if err := os.WriteFile(LMSListPath(cache), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = LoadLMSList(cache)
+	if err != nil || len(l.Models) != 1 || l.Models[0].Description != "x]0;ty" || l.Models[0].Vision != "" || l.Models[0].MinMemory != 0 {
+		t.Fatalf("cleaned list: %v %+v", err, l)
+	}
+	if err := os.WriteFile(LMSListPath(cache), []byte(`{"schema":"other"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLMSList(cache); !errors.Is(err, ErrNotDownloaded) {
+		t.Errorf("another schema's file: %v", err)
 	}
 }

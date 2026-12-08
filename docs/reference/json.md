@@ -291,6 +291,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 
 - `installed` (absent when that source is off): `engines`, each with `name`, `display`, `running`, `note` (why it lists no models) and `models`: `name`, `status`, `check` (AFK's last load of it, in words), `checked_at` and `speed` (AFK's last bench). `check` and `speed` are absent when AFK never ran one.
 - `huggingface` (absent when that source is off): `sort` (`trending` or `downloads`), `fetched_at`, `repos` (each as in [`afk local search`](#local-search-afk-local-search1)), `not_read` (the list was never read on this machine), `stale` (it is over a day old) and `error` (why the last read failed; the kept list is still printed).
+- `lmstudio` (absent when that source is off): `fetched_at`, `models`, `installed` (LM Studio is on this machine), `memory_bytes` (this machine's RAM and GPU memory together, which a model's least-memory figure is held against; absent when the RAM wasn't read), and `not_read`, `stale` and `error` as for `huggingface`. Each model has `key` (owner/name, what `afk local pull lmstudio:` takes) and what LM Studio says of it, all optional: `description`, `downloads`, `likes`, `formats` (`gguf`, `mlx`), `architectures`, `params` (the sizes it comes in), `min_memory_bytes` (the least memory its smallest download takes), `tool_use`, `vision` (`yes`, or `some` when only some sizes have it), `reasoning` and `max_context`. AFK measured none of these.
 - `catalogs`, one per catalog that is on: `source` (its id), `name`, and `report`, or `not_downloaded`, or `error`.
 
 Version 1 printed one catalog's report at the top level. That report is now each catalog's `report`; it keeps `schema: "afk-local-models/1"` and adds `source` and `source_name`.
@@ -302,7 +303,7 @@ A `report` has `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` 
 
 ## Local sources (`afk-local-sources/1`)
 
-`afk local sources --json` prints `sources` and `huggingface_token` (where the token comes from, in words; never the token). Each source has `id`, `name`, `kind` (`repos`, `installed` or `catalog`), `on`, `why` (what decided `on` when no setting did), `about`, `builtin` (false for a catalog of your own), `setting` (the `config.toml` key that turns it on or off), `urls` (where it is read from, the first that answers), `file` (a catalog read from this machine), `cache` (where AFK keeps what it downloaded) and `fetched_at` (absent when nothing was downloaded).
+`afk local sources --json` prints `sources` and `huggingface_token` (where the token comes from, in words; never the token). Each source has `id`, `name`, `kind` (`repos`, `installed`, `picks` or `catalog`), `on`, `why` (what decided `on` when no setting did), `absent` (true for a source that goes with a program this machine doesn't have, such as LM Studio's picks without LM Studio), `about`, `builtin` (false for a catalog of your own), `setting` (the `config.toml` key that turns it on or off), `urls` (where it is read from, the first that answers), `file` (a catalog read from this machine), `cache` (where AFK keeps what it downloaded) and `fetched_at` (absent when nothing was downloaded).
 
 ## Local search (`afk-local-search/1`)
 

@@ -173,6 +173,21 @@ func refreshSources(ctx context.Context) (string, error) {
 			said = append(said, fmt.Sprintf("Read Hugging Face's list: %d repos.", len(l.Repos)))
 		}
 	}
+	if s, _ := localsources.Find(list, localsources.LMStudio); s.On {
+		// Asked again: Hugging Face's read may have taken a while.
+		if on, err := sourceOn(localsources.LMStudio); err != nil {
+			errs = append(errs, fmt.Errorf("LM Studio: %w", err))
+		} else if on {
+			fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			l, err := localsources.FetchLMSList(fctx, searchHTTP, lmsPicksURL, afkCacheDir(), hfListNow())
+			cancel()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("LM Studio: %w", err))
+			} else {
+				said = append(said, fmt.Sprintf("Read LM Studio's picks: %d models.", len(l.Models)))
+			}
+		}
+	}
 	for _, s := range list {
 		if !s.On || !s.IsCatalog() {
 			continue
@@ -301,7 +316,7 @@ func localModelsCmd(argv []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		// Naming a recipe asks about catalogs only.
-		v.Installed, v.HuggingFace = nil, nil
+		v.Installed, v.HuggingFace, v.LMStudio = nil, nil, nil
 		for i := range v.Catalogs {
 			if v.Catalogs[i].Report != nil {
 				v.Catalogs[i].Report = filterReport(v.Catalogs[i].Report, want)
@@ -410,6 +425,33 @@ func printModelsView(out io.Writer, v *localsources.View) error {
 			tw.Flush()
 			fmt.Fprintln(w, "  afk local search REPO shows how each of a repo's quantizations fits this machine; afk local search WORDS finds others")
 		} else if hv.Error == "" {
+			fmt.Fprintln(w, "  nothing listed")
+		}
+	}
+	if lv := v.LMStudio; lv != nil {
+		sep()
+		head := "LM Studio's picks"
+		if !lv.FetchedAt.IsZero() {
+			head += " · read " + lv.FetchedAt.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintln(w, head)
+		if lv.Error != "" {
+			fmt.Fprintln(w, "  "+lv.Error)
+		}
+		if len(lv.Models) > 0 {
+			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "  MODEL\tSIZES\tNEEDS AT LEAST\tFORMATS\tDOWNLOADS\t")
+			for _, x := range lv.Models {
+				fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", x.Key, orDash(strings.Join(x.Params, " ")), lmsNeeds(lv, x), orDash(strings.Join(x.Formats, " ")), lmsCount(x.Downloads), strings.Join(lmsTraits(x), " · "))
+			}
+			tw.Flush()
+			fmt.Fprintln(w, "  The list and its figures are LM Studio's own: \"needs at least\" is what it says a model's smallest download takes, and AFK measured none of it.")
+			if lv.Installed {
+				fmt.Fprintln(w, "  afk local pull lmstudio:MODEL downloads one with LM Studio, which picks the size for this machine")
+			} else {
+				fmt.Fprintln(w, "  LM Studio isn't installed here; afk local engine add lmstudio installs it, and afk local pull lmstudio:MODEL then downloads one")
+			}
+		} else if lv.Error == "" {
 			fmt.Fprintln(w, "  nothing listed")
 		}
 	}
@@ -611,7 +653,7 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 				weights += " · " + f.Format
 			}
 			if f.SizeGB > 0 {
-				weights += fmt.Sprintf(" · %.1f GB", f.SizeGB)
+				weights += fmt.Sprintf(" · %.1f GiB", f.SizeGB)
 			}
 			fmt.Fprintf(tw, "  weights\t%s\n", weights)
 			fmt.Fprintf(tw, "  context\t%s, %d at once\n", ctxLabel(f.Ctx), max(f.Seqs, 1))
@@ -661,4 +703,50 @@ func fitStatus(f localmodels.Fit) string {
 		s += "?"
 	}
 	return s
+}
+
+// lmsNeeds is LM Studio's least-memory figure for x, marked when it is
+// more than the machine has.
+func lmsNeeds(lv *localsources.LMSView, x localsources.LMSModel) string {
+	if x.MinMemory <= 0 {
+		return "-"
+	}
+	s := fmt.Sprintf("%.1f GiB", float64(x.MinMemory)/(1<<30))
+	if lv.TooBig(x) {
+		s += " (more than this machine has)"
+	}
+	return s
+}
+
+// lmsTraits are what LM Studio says a model can do, in words.
+func lmsTraits(x localsources.LMSModel) []string {
+	var out []string
+	if x.ToolUse {
+		out = append(out, "tools")
+	}
+	switch x.Vision {
+	case "yes":
+		out = append(out, "vision")
+	case "some":
+		out = append(out, "vision in some sizes")
+	}
+	if x.Reasoning {
+		out = append(out, "reasoning")
+	}
+	return out
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// lmsCount is a count LM Studio gave, "-" when it gave none.
+func lmsCount(n int64) string {
+	if n <= 0 {
+		return "-"
+	}
+	return countText(n)
 }
