@@ -278,7 +278,7 @@ func modelsView(ctx context.Context, o modelsOpts) (*localsources.View, error) {
 					first[k] = l.src.Name
 				}
 			}
-			applyBenches(&r, benches)
+			applyBenches(&r, benches, l.cat)
 			cv.Report = &r
 		}
 		v.Catalogs = append(v.Catalogs, cv)

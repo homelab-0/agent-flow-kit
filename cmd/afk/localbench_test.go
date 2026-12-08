@@ -137,7 +137,22 @@ func TestLocalBenchRecipe(t *testing.T) {
 	}
 	// The Models view shows it in place of the registry's figure.
 	rep := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40, SpeedFrom: "measured in the registry's run on this card"}, {Key: "other", TPS: 10}}}}}
-	applyBenches(rep, bs)
+	applyBenches(rep, bs, nil)
+	// Under the same key another catalog's recipe runs another image:
+	// the speed isn't its.
+	img, other := "vllm/vllm-openai:v1@sha256:aa", "vllm/vllm-openai:v1@sha256:bb"
+	withImg := append([]benchRecord{}, bs...)
+	withImg[0].Image = img
+	for _, tc := range []struct {
+		image string
+		shown bool
+	}{{img, true}, {other, false}} {
+		r2 := &localmodels.Report{Groups: []localmodels.Group{{Fits: []localmodels.Fit{{Key: "model-vllm", TPS: 40}}}}}
+		applyBenches(r2, withImg, &localmodels.Catalog{Recipes: map[string]localmodels.Recipe{"model-vllm": {Launch: localmodels.Launch{Image: &tc.image}}}})
+		if r2.Groups[0].Fits[0].Measured != tc.shown {
+			t.Errorf("recipe image %s: measured %v", tc.image, r2.Groups[0].Fits[0].Measured)
+		}
+	}
 	got := rep.Groups[0].Fits
 	if !got[0].Measured || got[0].TPS != 61.5 || got[0].PromptTPS != 2000 || !strings.Contains(got[0].SpeedFrom, "measured on this PC") || !strings.Contains(got[0].SpeedFrom, "registry's figure was 40 tok/s") {
 		t.Errorf("fit %+v", got[0])
