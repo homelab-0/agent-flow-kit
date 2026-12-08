@@ -635,6 +635,10 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 		if p.tab != TabConfig {
 			return tea.Batch(p.load(TabConfig), p.load(p.tab))
 		}
+		if msg.err == nil && strings.HasPrefix(msg.key, "local.sources.") {
+			// The Local tab lists what the sources say: read again.
+			return tea.Batch(p.load(TabConfig), p.load(TabLocal))
+		}
 		return p.load(TabConfig)
 	case apiDoneMsg:
 		if msg.panel != p.id {
@@ -687,6 +691,11 @@ func (p *Panel) Update(msg tea.Msg) tea.Cmd {
 			if msg.cmd != "" {
 				p.notice = msg.cmd + " failed (" + p.notice + ")"
 			}
+		}
+		// What the command changed (a stored token, say) may be kept in
+		// this process too.
+		if r, ok := p.src.(interface{ Ran(cmd string) }); ok {
+			r.Ran(msg.cmd)
 		}
 		if p.files != nil && p.tab == TabHarnesses {
 			return tea.Batch(p.filesLoad(p.files.v.Harness), p.load(p.tab))

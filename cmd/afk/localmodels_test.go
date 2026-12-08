@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,7 +117,7 @@ func TestLocalModelsCommand(t *testing.T) {
 		t.Fatalf("models: %d %s", code, errb.String())
 	}
 	s := out.String()
-	for _, w := range []string{"On this machine", "Ollama", "qwen3:8b: not loaded by AFK yet", "Hugging Face · trending GGUF repos · read 2026-12-08",
+	for _, w := range []string{"On this machine", "Ollama", "qwen3:8b: not loaded by AFK yet", "Hugging Face · trending GGUF repos · read " + hfListNow().Local().Format("2006-01-02"),
 		"unsloth/Qwen3.9-30B-GGUF", "1.2M", "gated", "afk local search REPO", "Off: Local AI registry (registry) · afk local sources on ID turns one on"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
@@ -272,6 +275,20 @@ func TestLocalSourcesCommand(t *testing.T) {
 		!strings.Contains(out.String(), "NVIDIA GeForce RTX 5090: the catalog's GeForce RTX 5090") {
 		t.Errorf("models with my catalog: %d %s\n%s", code, errb.String(), out.String())
 	}
+	// With the registry on too, both list the same keys: the registry is
+	// first, so by key afk means its recipes, and mine say so.
+	if code := run("sources", "on", "registry"); code != 0 {
+		t.Fatalf("registry on: %d %s", code, errb.String())
+	}
+	if code := run("models", "--json"); code != 0 || !strings.Contains(out.String(), `"shadowed_by": "Local AI registry"`) {
+		t.Errorf("the same recipes in two catalogs: %d %s", code, out.String())
+	}
+	if code := run("sources", "off", "registry"); code != 0 {
+		t.Fatalf("registry off: %d %s", code, errb.String())
+	}
+	if code := run("models", "--json"); code != 0 || strings.Contains(out.String(), `"shadowed_by"`) {
+		t.Errorf("one catalog on: %d %s", code, out.String())
+	}
 	if code := run("sources", "--json"); code != 0 || !strings.Contains(out.String(), `"afk-local-sources/1"`) || !strings.Contains(out.String(), `"id": "mine"`) {
 		t.Errorf("json: %d %s", code, out.String())
 	}
@@ -352,6 +369,61 @@ func TestHFToken(t *testing.T) {
 	}
 	if u := secretUsers(paths, hfTokenName); len(u) != 1 || u[0] != hfTokenKey {
 		t.Errorf("users of the stored token: %v", u)
+	}
+}
+
+// Callers who ask while the store is being read share that one read and
+// what it says; a read that failed isn't kept.
+func TestHFTokenOneRead(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_CONFIG", "")
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "")
+	if _, err := config.SetKey(config.PathsFor(home, os.Getenv), hfTokenKey, "env:SLOW_HF_TOKEN", false); err != nil {
+		t.Fatal(err)
+	}
+	old := storedHFToken
+	t.Cleanup(func() { storedHFToken = old; hfTokenForget() })
+	hfTokenForget()
+	var reads atomic.Int32
+	gate := make(chan struct{})
+	fail := true
+	storedHFToken = func(string) (string, error) {
+		reads.Add(1)
+		<-gate
+		if fail {
+			return "", errors.New("the store didn't answer")
+		}
+		return "hf_slow", nil
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, errs[i] = hfTokenFrom() }()
+	}
+	// All four are in, the first reading and the rest waiting on it.
+	for reads.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	close(gate)
+	wg.Wait()
+	for i, err := range errs {
+		if err == nil {
+			t.Errorf("caller %d got no error from the failed read", i)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("the store was read %d times for four callers", n)
+	}
+	fail = false
+	if tok, err := hfTokenFrom(); tok != "hf_slow" || err != nil || reads.Load() != 2 {
+		t.Errorf("after a failed read: %q %v, %d reads", tok, err, reads.Load())
+	}
+	if tok, _ := hfTokenFrom(); tok != "hf_slow" || reads.Load() != 2 {
+		t.Errorf("a read that worked is kept: %q, %d reads", tok, reads.Load())
 	}
 }
 

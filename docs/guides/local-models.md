@@ -101,7 +101,7 @@ afk local sources rm <id>         forget one of your own
 afk local sources token [--clear] store your Hugging Face token, or forget it
 ```
 
-The Local tab's Sources view (`]` past Engines) does the same: `↵` turns the selected source on or off, `a` adds a catalog, `x` removes one of yours, `t` stores the Hugging Face token and `T` forgets it. The Config tab has a row for each built-in source, and the web UI has a switch for each on Setup → Local models. They are settings under [`[local.sources]`](../reference/configuration.md#localsources).
+The Local tab's Sources view (`]` past Engines) does the same: `↵` turns the selected source on or off, `a` adds a catalog, `x` twice removes one of yours, `t` stores the Hugging Face token and `T` forgets it. The Config tab has a row for each built-in source, and the web UI has a switch for each on Setup → Local models. They are settings under [`[local.sources]`](../reference/configuration.md#localsources).
 
 **Hugging Face.** AFK asks Hugging Face for the GGUF repos trending now (the most downloaded ones if Hugging Face doesn't take that order), 30 of them, and keeps the list for a day. `afk local models` reads it again when it is older; the control panel and the web UI read it only when you press `u` or **Read sources again**. A repo is checked when you open it: AFK reads its file list and one file's header and works out the fit itself, as [`afk local search`](#any-gguf-model-on-hugging-face) does. AFK sends Hugging Face the search words or the repo name and nothing about your machine. With the source off, `afk local search` and the search box are off too.
 

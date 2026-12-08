@@ -1008,14 +1008,17 @@ function ModelSearch({ ask }: { ask: { q: string; n: number } }) {
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const [from, setFrom] = useState("");
+  const s = useLoad<{ view: SearchReport }>(q ? `/v1/afk/local/search?q=${encodeURIComponent(q)}` : null);
   // A repo picked from the Hugging Face list below is asked about here.
   useEffect(() => {
     if (!ask.q) return;
     setText(ask.q);
     setFrom("");
-    setQ(ask.q);
+    // The same repo again (after an error, say) asks again.
+    if (ask.q === q) s.reload();
+    else setQ(ask.q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask]);
-  const s = useLoad<{ view: SearchReport }>(q ? `/v1/afk/local/search?q=${encodeURIComponent(q)}` : null);
   const r = q ? s.data?.view : undefined;
   const run = (x: string, back = "") => {
     setFrom(back);

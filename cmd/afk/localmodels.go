@@ -177,6 +177,13 @@ func refreshSources(ctx context.Context) (string, error) {
 		if !s.On || !s.IsCatalog() {
 			continue
 		}
+		// Asked again: the source may have been turned off or removed
+		// while the ones before it were read.
+		if now, err := localSources(); err == nil {
+			if cur, ok := localsources.Find(now, s.ID); !ok || !cur.On {
+				continue
+			}
+		}
 		cat, _, err := fetchCatalog(ctx, s)
 		if err != nil {
 			errs = append(errs, err)

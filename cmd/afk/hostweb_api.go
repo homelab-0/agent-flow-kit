@@ -346,6 +346,10 @@ func webRoutes(api *host.API, h *hostDeps) {
 			return nil, host.Errorf(http.StatusBadRequest, "search for one to 200 characters")
 		}
 		rep, err := runLocalSearch(ctx, q, rev, ctxN, 20)
+		if errors.Is(err, errHFOff) {
+			// Nothing was asked of Hugging Face, so it isn't a 502.
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		}
 		if err != nil {
 			return nil, host.Errorf(http.StatusBadGateway, "%v", err)
 		}

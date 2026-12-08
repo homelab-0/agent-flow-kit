@@ -445,6 +445,7 @@ export interface ModelFit {
   // AFK's own bench on this machine (afk local bench).
   prompt_tps?: number;
   measured?: boolean;
+  shadowed_by?: string;
   tools: boolean;
   reasoning: boolean;
   vision: boolean;

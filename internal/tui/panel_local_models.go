@@ -107,7 +107,13 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		case "u":
 			return p.catalogUpdate()
 		case "s":
-			if v := p.data.models; v != nil && v.View != nil && v.View.HuggingFace == nil {
+			// Only once the sources are read and Hugging Face is on.
+			v := p.data.models
+			if v == nil || v.View == nil {
+				p.notice = "The sources aren't read yet; r reads them again"
+				return nil
+			}
+			if v.View.HuggingFace == nil {
 				p.notice = "The Hugging Face source is off; the Sources view turns it on"
 				return nil
 			}
@@ -119,6 +125,9 @@ func (p *Panel) localKey(k string) tea.Cmd {
 		}
 		row := rows[min(p.sel[TabLocal], len(rows)-1)]
 		switch {
+		case k == "b" && row.kind == rowFit && row.fit.ShadowedBy != "":
+			// afk local bench would time the other catalog's recipe.
+			p.notice = row.fit.ShadowedBy + " has a recipe with this key too, and that one is what afk local run and bench use; this one can't be timed"
 		case k == "b" && row.kind == rowFit:
 			// afk local bench says when the recipe isn't running.
 			return p.run("local", "bench", row.fit.Key)

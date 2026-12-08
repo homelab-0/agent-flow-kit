@@ -1812,6 +1812,10 @@ func (s panelSource) ConfigSet(ctx context.Context, key, value string) (string, 
 	}
 	if name, ok := keyRowStoreName(key); ok && value != "" {
 		if _, err := config.ParseSecretRef(value); errors.Is(err, config.ErrNotReference) {
+			if key == hfTokenKey {
+				// The same reference now holds another token.
+				defer hfTokenForget()
+			}
 			return s.storeGatewayKey(ctx, key, name, value)
 		}
 	}
@@ -1922,6 +1926,15 @@ func (s panelSource) trustReposValue(raw string) (string, error) {
 		}
 	}
 	return strings.Join(out, ", "), nil
+}
+
+// Ran is told the afk command the panel just ran in the terminal: one
+// that stored or forgot the Hugging Face token did so in its own
+// process, so the copy kept here is dropped.
+func (s panelSource) Ran(cmd string) {
+	if strings.HasPrefix(cmd, "afk local sources token") {
+		hfTokenForget()
+	}
 }
 
 func (s panelSource) Command(args ...string) []string {

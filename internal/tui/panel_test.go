@@ -131,7 +131,7 @@ func (p *fakePanel) LocalCatalogUpdate(context.Context) (string, error) {
 
 func (p *fakePanel) LocalSearch(_ context.Context, q string) (*localsearch.Report, error) {
 	p.ran = append(p.ran, []string{"search", q})
-	if q == "o/m-GGUF" {
+	if localsearch.LooksLikeRepo(q) {
 		sh := gguf.Shape{Arch: "qwen3", Name: "Qwen3 8B", Layers: 36, TrainCtx: 131072, KVPerToken: 147456, KVKnown: true, Tools: true, HasTemplate: true}
 		m := fakeMachine()
 		var qs []localsearch.Quant
@@ -1822,7 +1822,8 @@ func TestPanelLocalModels(t *testing.T) {
 		t.Fatal("↵ on a repo should read it")
 	}
 	p.Update(cmd())
-	if s = panelText(p); !strings.Contains(s, "unsloth/Qwen3.9-30B-GGUF") || p.search == nil {
+	// Its quantizations, not a list of repos the words found.
+	if s = panelText(p); !strings.Contains(s, "unsloth/Qwen3.9-30B-GGUF") || !strings.Contains(s, "Q4_K_M") || p.search == nil || p.search.r == nil || p.search.r.Repo == nil {
 		t.Errorf("the repo should be open in\n%s", s)
 	}
 	p.Update(key("esc"))
@@ -1964,6 +1965,13 @@ func TestPanelLocalSources(t *testing.T) {
 	p.Update(key("a"))
 	if p.ask == nil {
 		t.Fatal("a should ask for the catalog")
+	}
+	// A file's path may have spaces: everything after the id is the place.
+	if cmd := p.ask.done("mine /home/dev/My Models/catalog.json"); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], "|") != "local|sources|add|mine|/home/dev/My Models/catalog.json" {
+		t.Errorf("add with a path that has spaces ran %v", src.cmds)
+	}
+	if cmd := p.ask.done("mine"); cmd != nil || !strings.Contains(p.notice, "an id and") {
+		t.Errorf("add with no place: notice %q", p.notice)
 	}
 }
 

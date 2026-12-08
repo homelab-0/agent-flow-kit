@@ -2,6 +2,9 @@ package localsources
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -126,5 +129,32 @@ func TestHFList(t *testing.T) {
 	os.WriteFile(HFListPath(cache), []byte(`not json`), 0o600)
 	if _, err := LoadHFList(cache); !errors.Is(err, ErrNotDownloaded) {
 		t.Errorf("an unreadable file: %v", err)
+	}
+}
+
+// A catalog of your own whose address changed isn't read from the copy
+// downloaded from the old one.
+func TestLoadCatalogOtherAddress(t *testing.T) {
+	doc := map[string]any{"schema": "local-ai-registry/catalog/4", "models": map[string]any{}, "builds": map[string]any{}, "cards": map[string]any{}, "recipes": map[string]any{}}
+	text, _ := json.Marshal(doc)
+	sum := sha256.Sum256(text)
+	doc["sha256"] = hex.EncodeToString(sum[:])
+	body, _ := json.Marshal(doc)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(append(body, '\n')) }))
+	defer srv.Close()
+	s := Source{ID: "mine", Kind: KindCatalog, On: true, Cache: filepath.Join(t.TempDir(), "mine.json"), URLs: []string{srv.URL + "/c.json"}}
+	if _, _, err := FetchCatalog(context.Background(), srv.Client(), s, time.Now()); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if _, m, err := LoadCatalog(s); err != nil || m.URL != s.URLs[0] {
+		t.Fatalf("the kept copy: %v, from %q", err, m.URL)
+	}
+	s.URLs = []string{srv.URL + "/other.json"}
+	if _, _, err := LoadCatalog(s); !errors.Is(err, ErrNotDownloaded) {
+		t.Errorf("a copy from another address: %v", err)
+	}
+	s.Builtin = true
+	if _, _, err := LoadCatalog(s); err != nil {
+		t.Errorf("a built-in source keeps its copy: %v", err)
 	}
 }

@@ -223,6 +223,10 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord) {
 	for gi := range rep.Groups {
 		for fi := range rep.Groups[gi].Fits {
 			f := &rep.Groups[gi].Fits[fi]
+			if f.ShadowedBy != "" {
+				// The bench under this key timed the other catalog's recipe.
+				continue
+			}
 			b := benchOf(rs, "", "", f.Key)
 			if b == nil || b.DecodeTPS <= 0 {
 				continue

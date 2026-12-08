@@ -152,6 +152,10 @@ func localSearchCmd(argv []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// errHFOff is a search asked for while the Hugging Face source is off:
+// nothing was sent anywhere.
+var errHFOff = errors.New("the Hugging Face source is off, so AFK doesn't search it; afk local sources on huggingface turns it on")
+
 // runLocalSearch is a search for words, or one repo's quantizations
 // checked against this machine: the CLI's, the Local tab's and the web's.
 func runLocalSearch(ctx context.Context, q, rev string, ctxN, limit int) (localsearch.Report, error) {
@@ -159,7 +163,7 @@ func runLocalSearch(ctx context.Context, q, rev string, ctxN, limit int) (locals
 	if on, err := sourceOn(localsources.HuggingFace); err != nil {
 		return localsearch.Report{}, err
 	} else if !on {
-		return localsearch.Report{}, errors.New("the Hugging Face source is off, so AFK doesn't search it; afk local sources on huggingface turns it on")
+		return localsearch.Report{}, errHFOff
 	}
 	q = strings.TrimSpace(q)
 	if localsearch.LooksLikeRepo(q) {

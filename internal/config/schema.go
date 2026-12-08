@@ -905,7 +905,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 			bad(k, "takes a url or a file, not both")
 		case b.URL != "" && !benchURLOK(b.URL):
 			bad(k+".url", "must be https:// (or http:// on this machine), with no user name or password")
-		case b.File != "" && !strings.HasPrefix(b.File, "/") && !strings.HasPrefix(b.File, "~/"):
+		case b.File != "" && !strings.HasPrefix(b.File, "/") && !strings.HasPrefix(b.File, "~/") && !filepath.IsAbs(b.File):
 			bad(k+".file", "must be an absolute path or a path under ~")
 		}
 		if len(b.Name) > 40 || plain(b.Name) != b.Name {

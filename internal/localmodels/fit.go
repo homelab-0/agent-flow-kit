@@ -106,9 +106,12 @@ type Fit struct {
 	// figures are AFK's own bench on this machine (afk local bench).
 	PromptTPS float64 `json:"prompt_tps,omitempty"`
 	Measured  bool    `json:"measured,omitempty"`
-	Tools     bool    `json:"tools"`
-	Reasoning bool    `json:"reasoning"`
-	Vision    bool    `json:"vision"`
+	// ShadowedBy names an earlier catalog that has a recipe with the same
+	// key: run, pull and bench by key mean that one, not this.
+	ShadowedBy string `json:"shadowed_by,omitempty"`
+	Tools      bool   `json:"tools"`
+	Reasoning  bool   `json:"reasoning"`
+	Vision     bool   `json:"vision"`
 	// Runs is "container" or "host".
 	Runs      string `json:"runs"`
 	Basis     string `json:"basis"`

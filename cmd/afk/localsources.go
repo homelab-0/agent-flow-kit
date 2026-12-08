@@ -254,6 +254,8 @@ func modelsView(ctx context.Context, o modelsOpts) (*localsources.View, error) {
 	if s, _ := localsources.Find(list, localsources.HuggingFace); s.On && !o.catalogsOnly {
 		v.HuggingFace = hfView(ctx, o.fetch)
 	}
+	// first is the catalog a recipe key belongs to: the first that has it.
+	first := map[string]string{}
 	for _, l := range loadCatalogs(ctx, list, o.fetch) {
 		cv := localsources.CatalogView{Source: l.src.ID, Name: l.src.Name}
 		switch {
@@ -264,6 +266,18 @@ func modelsView(ctx context.Context, o modelsOpts) (*localsources.View, error) {
 		default:
 			r := localmodels.CheckMachine(l.cat, l.meta, m, o.fit)
 			r.Source, r.SourceName = l.src.ID, l.src.Name
+			for gi := range r.Groups {
+				for fi := range r.Groups[gi].Fits {
+					if by, ok := first[r.Groups[gi].Fits[fi].Key]; ok {
+						r.Groups[gi].Fits[fi].ShadowedBy = by
+					}
+				}
+			}
+			for k := range l.cat.Recipes {
+				if _, ok := first[k]; !ok {
+					first[k] = l.src.Name
+				}
+			}
 			applyBenches(&r, benches)
 			cv.Report = &r
 		}
@@ -334,6 +348,10 @@ func installedView(engines []pulledEngine) *localsources.InstalledView {
 // run (the control panel, afk host) takes up a token stored, replaced
 // or forgotten meanwhile, and a store that was locked is asked again.
 var hfTokenKept struct {
+	// flight is a read of the store under way, and gen counts the times
+	// the token was stored or forgotten here.
+	flight *hfTokenFlight
+	gen    int
 	sync.Mutex
 	ref string
 	val string
@@ -359,6 +377,9 @@ func hfToken() string {
 func hfTokenForget() {
 	hfTokenKept.Lock()
 	hfTokenKept.ref, hfTokenKept.val, hfTokenKept.at = "", "", time.Time{}
+	// A read under way began before the change: it isn't kept or joined.
+	hfTokenKept.flight = nil
+	hfTokenKept.gen++
 	hfTokenKept.Unlock()
 }
 
@@ -375,17 +396,43 @@ func hfTokenFrom() (string, error) {
 		return "", nil
 	}
 	hfTokenKept.Lock()
-	defer hfTokenKept.Unlock()
 	if hfTokenKept.ref == ref && time.Since(hfTokenKept.at) < hfTokenAge {
+		defer hfTokenKept.Unlock()
 		return hfTokenKept.val, nil
 	}
-	val, err := storedHFToken(ref)
-	if err != nil {
-		// Not kept: the next call asks the store again.
-		return "", err
+	// One read of the store at a time for a reference, shared by everyone
+	// who asks meanwhile: a token command that hangs is waited for once,
+	// not once per caller in turn.
+	if f := hfTokenKept.flight; f != nil && f.ref == ref {
+		hfTokenKept.Unlock()
+		<-f.done
+		return f.val, f.err
 	}
-	hfTokenKept.ref, hfTokenKept.val, hfTokenKept.at = ref, val, time.Now()
-	return val, nil
+	f := &hfTokenFlight{ref: ref, done: make(chan struct{})}
+	hfTokenKept.flight = f
+	gen := hfTokenKept.gen
+	hfTokenKept.Unlock()
+	f.val, f.err = storedHFToken(ref)
+	hfTokenKept.Lock()
+	if hfTokenKept.flight == f {
+		hfTokenKept.flight = nil
+	}
+	// A failed read isn't kept: the next call asks the store again. Nor
+	// is one the token was changed under.
+	if f.err == nil && hfTokenKept.gen == gen {
+		hfTokenKept.ref, hfTokenKept.val, hfTokenKept.at = ref, f.val, time.Now()
+	}
+	hfTokenKept.Unlock()
+	close(f.done)
+	return f.val, f.err
+}
+
+// hfTokenFlight is a read of the token store under way.
+type hfTokenFlight struct {
+	ref  string
+	done chan struct{}
+	val  string
+	err  error
 }
 
 // hfTokenRef is the reference the setting holds, "" when none.

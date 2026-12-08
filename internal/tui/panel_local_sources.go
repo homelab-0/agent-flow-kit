@@ -25,12 +25,13 @@ func (p *Panel) sourcesKey(k string) tea.Cmd {
 		p.ask = &panelAsk{tab: TabLocal, label: "Add a catalog", verb: "add",
 			hint: "An id and where it is, such as: mine https://example.org/catalog.json  (or a file's path). It has to be in the Local AI registry's catalog format.",
 			done: func(text string) tea.Cmd {
-				f := strings.Fields(text)
-				if len(f) != 2 {
+				// The id, then where it is: a file's path may have spaces.
+				id, where, _ := strings.Cut(strings.TrimSpace(text), " ")
+				if where = strings.TrimSpace(where); id == "" || where == "" {
 					p.notice = "Give an id and an https address or a file, with a space between"
 					return nil
 				}
-				return p.run("local", "sources", "add", f[0], f[1])
+				return p.run("local", "sources", "add", id, where)
 			}}
 		return nil
 	case "t":
