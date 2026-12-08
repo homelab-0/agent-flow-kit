@@ -15,7 +15,8 @@ function logos(): Plugin {
       const src = resolve(import.meta.dirname, "../internal/tui/logos");
       mkdirSync(resolve(out, "logos"), { recursive: true });
       for (const f of readdirSync(src)) {
-        if (f.endsWith(".png")) cpSync(resolve(src, f), resolve(out, "logos", f));
+        // The gw- copies are the TUI's only.
+        if (f.endsWith(".png") && !f.startsWith("gw-")) cpSync(resolve(src, f), resolve(out, "logos", f));
       }
     },
   };

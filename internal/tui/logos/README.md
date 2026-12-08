@@ -1,6 +1,6 @@
 # Route logos
 
-The 64×64 PNGs drawn in the route rows, the gateway row and the local engine rows on terminals that show images.
+The 64×64 PNGs drawn in the route rows, the gateway row, the local engine rows and the lists of local models on terminals that show images.
 
 Single-colour marks have a light copy (`-light`, for dark terminals) and a dark copy (`-dark`).
 
@@ -15,6 +15,8 @@ Single-colour marks have a light copy (`-light`, for dark terminals) and a dark 
 - From the projects' own repositories: `sglang` (sgl-project/sglang `assets/logo.png`) and `mlx-*` (ml-explore/mlx `docs/src/_static/mlx_logo*.png`), trimmed and given a transparent background.
 - `koboldcpp` is KoboldCpp's own icon (LostRuins/koboldcpp `niko.ico`), `lemonade` is Lemonade's (lemonade-sdk/lemonade `src/app/assets/logo.svg`) and `lmdeploy` is the mark cut from LMDeploy's logo (InternLM/lmdeploy `docs/en/_static/image/lmdeploy-logo.svg`).
 - `strata` is Strata's app icon (Niko1221/Strata `app/desktop/src-tauri/icons/Square310x310Logo.png`, MIT).
+- Model families, rendered from the static PNGs of lobe-icons 2.13.0 (MIT; the older marks above stay at v1.106.0): `deepseek`, `meta` (Llama), `gemma`, `mistral`, `microsoft` (Phi), `zhipu` (GLM), `nvidia` (Nemotron), `minimax`, `cohere`, `stepfun`, `ibm-*` (Granite), `liquid-*` (LFM) and `nousresearch-*` (Hermes). Qwen, Gemini, Kimi, GPT, Claude and Grok reuse `qwen`, `gemini`, `kimi-*`, `openai-*`, `claude` and `grok-*`. The lists of local models draw them for a model whose name matches the family's pattern in `logo_family.go`; `web/src/ui.tsx` holds the same table and a test keeps the two equal.
+- `gw-*` is each family mark again, a little smaller, with an indigo dot in a dark ring in the lower right corner. A gateway AFK can't name draws it, so a Qwen model on a gateway doesn't look like the Qwen CLI. `mkgw.py` in this folder makes them (Pillow); run it again when a family mark changes. They are the TUI's only: the web UI's build leaves them out, and they have no pixel mark.
 - TabbyAPI publishes no logo, so it keeps its `TA` text tag.
 - `portkey` is the hexagon mark cut from Portkey's logo in Portkey-AI/docs-core (`images/portkey-PANW-company-logo-positive.png`).
 - `agentgateway` is cut from the agentgateway wordmark.

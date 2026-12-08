@@ -248,7 +248,13 @@ Colour and animation follow your terminal: `NO_COLOR`, `TERM=dumb` or `AFK_MOTIO
 
 ## Logos
 
-Each route shows its CLI's logo, drawn the best way the terminal allows:
+Each route shows its CLI's logo. A local model's row shows its engine's, and a gateway's row the gateway's.
+
+A gateway AFK can't name shows the logo of the model's family instead, drawn a little smaller with an indigo dot in the corner so it doesn't read as that vendor's own CLI or API. AFK knows these families: Qwen, DeepSeek, Llama, Gemma, Gemini, Mistral, Phi, GLM, Nemotron, MiniMax, Cohere, StepFun, Granite, LFM, Hermes, Kimi, GPT, Claude and Grok. It reads the family from the start of the model's own name, after any `owner/` and any cloud's `vendor.` prefix. A family whose word is also an everyday word has to be followed by a version or a known variant, so `qwen36-27b` is Qwen and `phi-4` is Phi, while `phi-redactor`, `gpt4all-falcon` and `step-12000` are no family. A model of no family AFK knows keeps the `GW` tag. So does every unnamed gateway row in a terminal that draws no images or only pixel marks (`AFK_LOGOS=pixel`), and the text under the image in iTerm2 and Sixel terminals is `GW` too, because there the tag says where the model runs. The "runs on" line of the route card never shows a family: it shows the gateway's own logo or `GW`.
+
+The Local tab's Models view and the web UI's list of local models draw the family's logo, without the dot, beside each model. Where no image is drawn that is the family's two-letter tag, which for Qwen, Claude, Gemini, Kimi and Grok is the same tag their CLIs have.
+
+Logos are drawn the best way the terminal allows:
 
 - **kitty and Ghostty:** small images, sent once with the kitty graphics protocol and drawn with its Unicode placeholders.
 - **kitty or Ghostty inside tmux:** the same images, if tmux passes them through. That needs `set -g allow-passthrough on` and 24-bit colour (`set -as terminal-features ',*:RGB'`). If either is missing, AFK says so once and draws brand-coloured tags.

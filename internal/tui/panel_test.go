@@ -1769,7 +1769,7 @@ func TestPanelLocalModels(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
-		"Qwen3.8-27B", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
+		"QW Qwen3.8-27B", "   Inkling-2-Mini", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
 		"basis     tested on this card, 2026-09-25", "checks    ● card: matches the registry's GeForce RTX 5090", "u update catalog"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)

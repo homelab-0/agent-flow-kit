@@ -417,7 +417,8 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 			le := localEngineOf(r, c.EngineURL())
 			via.Engine, vk = le, "local:"+le
 		case gw:
-			via.GatewayKind, vk = gatewayKindFor(settings), "gw"
+			// The model too: a gateway AFK can't name shows its family's logo.
+			via.GatewayKind, via.Model, vk = gatewayKindFor(settings), c.Model, "gw"
 		}
 		if !a.vias[vk] {
 			a.vias[vk] = true

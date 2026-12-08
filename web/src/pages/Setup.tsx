@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
 import type { APIView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
-import { cliName, dayClock, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
+import { cliName, dayClock, familyLogo, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
 export function Setup({ view }: { view: string }) {
   if (view === "keys") return <Keys />;
@@ -959,10 +959,14 @@ function ModelSearch() {
 }
 
 function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: () => void }) {
+  const fam = familyLogo(f.model_name);
   return (
     <>
       <tr className="click" onClick={onToggle} aria-expanded={open}>
         <td>
+          {fam
+            ? <span className="lg sm" title={fam.name} style={{ marginRight: 8, verticalAlign: "middle" }}><img src={fam.file} alt={fam.name} /></span>
+            : <span aria-hidden="true" style={{ display: "inline-block", width: 28 }} />}
           <button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}>
             <b style={{ fontWeight: 600 }}>{f.model_name}</b>
           </button>
