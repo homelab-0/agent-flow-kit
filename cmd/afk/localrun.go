@@ -223,6 +223,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	}
 	store := modelStore(e)
 	spec, err := localrun.Plan(id, r, store.Dir)
+	spec.Print = r.Fingerprint()
 	if err != nil {
 		return fail(fmt.Errorf("AFK won't run %s: %v", id, err))
 	}
@@ -377,7 +378,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		return fail(err)

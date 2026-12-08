@@ -179,7 +179,7 @@ func fakeModels(m *hw.Machine) *localmodels.Report {
 			{Key: "nvidia/rtx-5090-32gb/qwen3.8-27b.tabbyapi.256k", Model: "qwen3.8-27b", ModelName: "Qwen3.8-27B", GoodFor: "Coding agents", Engine: "tabbyapi", Card: "rtx-5090-32gb", Cards: 1,
 				Weights: "turboderp/Qwen3.8-27B-exl3@f33f26d9", Format: "EXL3", SizeGB: 18.2, Ctx: 262144, Seqs: 1, TPS: 155, Tools: true, Runs: "container",
 				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-09-25", Status: localmodels.Fits, Agent: true,
-				Checks: []localmodels.Check{{Name: "card", State: "ok", Text: "matches the registry's GeForce RTX 5090"}, {Name: "disk", State: "ok", Text: "needs 18.2 GiB for the weights; 2.2 TiB free in /home/dev"}}},
+				Checks: []localmodels.Check{{Name: "card", State: "ok", Text: "matches the catalog's GeForce RTX 5090"}, {Name: "disk", State: "ok", Text: "needs 18.2 GiB for the weights; 2.2 TiB free in /home/dev"}}},
 			{Key: "nvidia/rtx-5090-32gb/inkling-2-mini.sglang.128k", Model: "inkling-2-mini", ModelName: "Inkling-2-Mini", Engine: "sglang", Card: "rtx-5090-32gb", Cards: 1, Pick: true,
 				Weights: "thinkingmachines/Inkling-2-Mini@ed40e7da", Ctx: 131072, Seqs: 1, TPS: 163.8, Tools: true, Runs: "container",
 				Basis: localmodels.Tested, BasisText: "tested on this card, 2026-11-23", Status: localmodels.Busy, Agent: true,
@@ -1795,7 +1795,7 @@ func TestPanelLocalModels(t *testing.T) {
 	s := panelText(p)
 	for _, w := range []string{"This machine", "Models", "NVIDIA GEFORCE RTX 5090", "the registry's GeForce RTX 5090",
 		"QW Qwen3.8-27B", "   Inkling-2-Mini", "QW unsloth/Qwen3.9-30B-GGUF", "256K", "155 tok/s", "tested · tabbyapi · agents", "Inkling-2-Mini ★", "GPU busy", "tested · sglang · agents",
-		"u read sources again",
+		"u reread sources",
 		// Every source that is on, in one list: what the engines hold,
 		// with the selected model's last load and bench…
 		"On this machine", "qwen3:8b", "Ollama · loaded here 2026-12-08", "load      fits on the GPU at 64K context: 6.1 GiB", "speed     85 tok/s decode",
@@ -1815,8 +1815,15 @@ func TestPanelLocalModels(t *testing.T) {
 	if cmd := p.Update(key("b")); cmd == nil || strings.Join(src.cmds[len(src.cmds)-1], " ") != "local bench qwen3:8b --engine ollama" {
 		t.Errorf("b on an installed model ran %v", src.cmds)
 	}
+	// The keys line names b on a model AFK can time, and ↵ only on a repo.
+	if s := panelText(p); !strings.Contains(s, "b bench") || strings.Contains(s, "check repo") {
+		t.Errorf("keys on an installed model's row in\n%s", s)
+	}
 	// ↵ on a Hugging Face repo checks how it fits here.
 	p.Update(key("down"))
+	if s := panelText(p); strings.Contains(s, "b bench") || !strings.Contains(s, "↵ check repo") {
+		t.Errorf("keys on a repo's row in\n%s", s)
+	}
 	cmd := p.Update(key("enter"))
 	if cmd == nil {
 		t.Fatal("↵ on a repo should read it")
@@ -1830,7 +1837,7 @@ func TestPanelLocalModels(t *testing.T) {
 	// The recipes follow: the first opens with its checks, then the next.
 	p.Update(key("down"))
 	p.Update(key("down"))
-	if s = panelText(p); !strings.Contains(s, "basis     tested on this card, 2026-09-25") || !strings.Contains(s, "checks    ● card: matches the registry's GeForce RTX 5090") {
+	if s = panelText(p); !strings.Contains(s, "basis     tested on this card, 2026-09-25") || !strings.Contains(s, "checks    ● card: matches the catalog's GeForce RTX 5090") {
 		t.Errorf("the first recipe should be open in\n%s", s)
 	}
 	p.Update(key("down"))
@@ -1889,7 +1896,7 @@ func TestPanelLocalModelsNoCatalog(t *testing.T) {
 	p.Update(key("]"))
 	s := panelText(p)
 	for _, w := range []string{"No engine is installed yet", "Press u to read what is trending, or s to search", "sends nothing about the machine",
-		"Local AI registry", "Not downloaded yet. Press u to download it.", "u read sources again"} {
+		"Local AI registry", "Not downloaded yet. Press u to download it.", "u reread sources"} {
 		if !strings.Contains(s, w) {
 			t.Errorf("missing %q in\n%s", w, s)
 		}

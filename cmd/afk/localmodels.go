@@ -338,10 +338,28 @@ func localModelsCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	var werr error
 	if len(want) > 0 {
+		// A recipe more than one catalog has is shown once per catalog,
+		// under the catalog's name, so the blocks can be told apart.
+		var with []localsources.CatalogView
 		for _, c := range v.Catalogs {
-			if c.Report != nil && werr == nil {
-				werr = printFitDetail(stdout, c.Report)
+			if c.Report == nil {
+				continue
 			}
+			for _, g := range c.Report.Groups {
+				if len(g.Fits) > 0 {
+					with = append(with, c)
+					break
+				}
+			}
+		}
+		for _, c := range with {
+			if werr != nil {
+				break
+			}
+			if len(with) > 1 {
+				fmt.Fprintf(stdout, "From %s\n", c.Name)
+			}
+			werr = printFitDetail(stdout, c.Report)
 		}
 	} else {
 		werr = printModelsView(stdout, v)
@@ -605,7 +623,12 @@ func printModelsReport(out io.Writer, r *localmodels.Report) error {
 				agents = "yes"
 			}
 			st := fitStatus(f)
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, f.BasisText)
+			basis := f.BasisText
+			if f.ShadowedBy != "" {
+				// The same key in an earlier catalog: that one runs.
+				basis += " · also in " + f.ShadowedBy + ", which runs"
+			}
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", st, name, f.Engine, ctxLabel(f.Ctx), speed, agents, basis)
 		}
 		tw.Flush()
 		// Why each one that doesn't simply fit doesn't, by name.
@@ -647,6 +670,9 @@ func printFitDetail(out io.Writer, r *localmodels.Report) error {
 			tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 			fmt.Fprintf(tw, "  recipe\t%s\n", f.Key)
 			fmt.Fprintf(tw, "  status\t%s\n", fitStatus(f))
+			if f.ShadowedBy != "" {
+				fmt.Fprintf(tw, "  runs\t%s has a recipe with this key too: afk local run, pull and bench use that one\n", f.ShadowedBy)
+			}
 			fmt.Fprintf(tw, "  basis\t%s\n", f.BasisText)
 			if f.GoodFor != "" {
 				fmt.Fprintf(tw, "  good for\t%s\n", f.GoodFor)

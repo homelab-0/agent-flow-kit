@@ -232,7 +232,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		_ = os.RemoveAll(plan.Root)
 		return fail(fmt.Errorf("starting vllm: %v", err))
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: localrun.Runtime{Name: localrun.Native, Path: bin}, Image: spec.Image, Print: spec.Print, ID: localrun.NativeRef(pid, ident), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.Remove(ctx, runRunner, rec.Runtime, rec.Ref())
 		_ = os.RemoveAll(plan.Root)

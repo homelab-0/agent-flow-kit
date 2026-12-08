@@ -371,7 +371,7 @@ func TestSixelImage(t *testing.T) {
 	b, _ := logoFS.ReadFile("logos/claude.png")
 	src, _ := png.Decode(bytes.NewReader(b))
 	bg := color.RGBA{0x10, 0x10, 0x20, 0xff}
-	img := decodeSixel(t, sixelImage(src, 20, 18, bg))
+	img := decodeSixel(t, sixelImage(src, 20, 18, bg, true))
 	if img.Bounds().Dx() != 20 || img.Bounds().Dy() != 18 {
 		t.Fatalf("size %v", img.Bounds())
 	}
@@ -390,6 +390,20 @@ func TestSixelImage(t *testing.T) {
 	}
 	mid := img.RGBAAt(10, 9)
 	if mid.R < 0x99 || mid.B > mid.R {
+		t.Errorf("middle %v, want the logo's colour", mid)
+	}
+	// The background is the terminal's own colour, not the cube's
+	// nearest shade (which would be a visible box).
+	if d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }; d(c.R, bg.R) > 3 || d(c.G, bg.G) > 3 || d(c.B, bg.B) > 3 {
+		t.Errorf("corner %v, want the background %v itself", c, bg)
+	}
+	// With the background only guessed, the pixels the logo leaves
+	// aren't drawn at all.
+	img = decodeSixel(t, sixelImage(src, 20, 18, color.Black, false))
+	if img.RGBAAt(0, 0).A != 0 {
+		t.Errorf("corner %v drawn on a guessed background", img.RGBAAt(0, 0))
+	}
+	if mid := img.RGBAAt(10, 9); mid.R < 0x99 || mid.A == 0 {
 		t.Errorf("middle %v, want the logo's colour", mid)
 	}
 }

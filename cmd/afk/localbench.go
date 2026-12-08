@@ -48,7 +48,7 @@ bench. A model that wasn't loaded is loaded for it (which may push others
 out) and unloaded after. In LM Studio a model already loaded with too
 little context for the prompt is left alone: the bench says so and stops.
 AFK keeps the figures, and afk local models, afk local pulled and the
-control panel show them as measured on this PC in place of the registry's
+control panel show them as measured on this PC in place of the catalog's
 figure.
 `
 
@@ -121,6 +121,9 @@ type benchRecord struct {
 	// Image is the image the recipe's run was started from: a key can
 	// name another recipe once the catalogs that are on change.
 	Image string `json:"image,omitempty"`
+	// Print is the fingerprint of the recipe that was timed (weights,
+	// engine and launch): two recipes can share an image.
+	Print string `json:"recipe_print,omitempty"`
 	// Ctx is the context Ollama ran it at (0: the server's own).
 	Ctx int `json:"ctx,omitempty"`
 	localbench.Result
@@ -236,14 +239,21 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord, cat *localmodels.Ca
 			if b == nil || b.DecodeTPS <= 0 {
 				continue
 			}
-			if cat != nil && b.Image != "" {
-				if r, ok := cat.Recipes[f.Key]; ok && r.Launch.Image != nil && *r.Launch.Image != b.Image {
+			if cat != nil {
+				// The speed belongs to the recipe that was timed: by its
+				// fingerprint, or for an older record by its image.
+				// One made from another list of fields goes by the image too.
+				r, ok := cat.Recipes[f.Key]
+				printed := strings.HasPrefix(b.Print, localmodels.PrintV)
+				if ok && printed && r.Fingerprint() != b.Print {
+					continue
+				} else if ok && !printed && b.Image != "" && r.Launch.Image != nil && *r.Launch.Image != b.Image {
 					continue
 				}
 			}
 			was := ""
 			if f.TPS > 0 {
-				was = fmt.Sprintf("; the registry's figure was %.0f tok/s, %s", f.TPS, f.SpeedFrom)
+				was = fmt.Sprintf("; the catalog's figure was %.0f tok/s, %s", f.TPS, f.SpeedFrom)
 			}
 			f.TPS = b.DecodeTPS
 			f.PromptTPS = b.PromptTPS
@@ -551,7 +561,7 @@ func benchRecipe(ctx context.Context, e localengine.Env, r localrun.Record, opts
 			return fail(err)
 		}
 	}
-	rec := benchRecord{Engine: "run", Model: model, Recipe: r.Recipe, Image: r.Image}
+	rec := benchRecord{Engine: "run", Model: model, Recipe: r.Recipe, Image: r.Image, Print: r.Print}
 	tgt := localbench.Target{Kind: localbench.OpenAI, Base: r.URL(), Model: model}
 	return finishBench(ctx, e, tgt, opts, rec, f, stdout, stderr, fail, benchProgress(stderr, f.json))
 }

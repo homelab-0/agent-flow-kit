@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -123,6 +124,9 @@ type Info struct {
 	URL     string `json:"url"`
 	Port    int    `json:"port"`
 	Running bool   `json:"running"`
+	// Unlisted: the server runs but AFK couldn't read its models (it
+	// asks for a key, or the list didn't answer); Notes says which.
+	Unlisted bool `json:"models_unread,omitempty"`
 	// Messages says whether the running server has the Anthropic
 	// Messages API (nil: not running, so not known).
 	Messages *bool `json:"messages_api,omitempty"`
@@ -166,10 +170,20 @@ type Proc struct {
 // Detect finds every engine AFK knows. m is the machine as read (for the
 // build each engine would get); nil skips that.
 func Detect(ctx context.Context, e Env, m *hw.Machine) []Info {
-	var out []Info
-	for _, man := range All() {
-		out = append(out, DetectOne(ctx, e, man, m))
+	// Side by side: each engine asks its program for a version and its
+	// port for an answer, and one that is slow to answer (a listener that
+	// says nothing) would hold up every engine after it.
+	mans := All()
+	out := make([]Info, len(mans))
+	var wg sync.WaitGroup
+	for i, man := range mans {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out[i] = DetectOne(ctx, e, man, m)
+		}()
 	}
+	wg.Wait()
 	return out
 }
 
@@ -319,7 +333,13 @@ func keptVersion(e Env, path string) (string, bool) {
 
 // keepVersion is best effort: a note that can't be written only means
 // the program is asked again.
+// versionsMu keeps two engines read side by side from writing the notes
+// over each other.
+var versionsMu sync.Mutex
+
 func keepVersion(e Env, path, v string) {
+	versionsMu.Lock()
+	defer versionsMu.Unlock()
 	st, err := os.Stat(path)
 	if err != nil || e.State == "" {
 		return
@@ -595,6 +615,7 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	if man.Name == "lmstudio" && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 		// LM Studio with an API key on: its server is up.
 		in.Running = true
+		in.Unlisted = true
 		in.Notes = append(in.Notes, "the server asks for an API key, so AFK can't list its models")
 		return
 	}
@@ -611,6 +632,7 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 	if !found && man.Name == "lemonade" && asksForKey(ctx, e, in.URL+"/v1/models") {
 		// Lemonade with LEMONADE_API_KEY set: /live answers without the
 		// key, everything else asks for it.
+		in.Unlisted = true
 		in.Notes = append(in.Notes, "the server asks for an API key, so AFK can't list its models")
 		return
 	}
@@ -637,6 +659,9 @@ func probe(ctx context.Context, e Env, man Manifest, in *Info) {
 		if in.Proc == nil && health == "/health" {
 			in.Running = false
 			in.Notes = append(in.Notes, "port "+strconv.Itoa(in.Port)+" answers, but not as "+man.Display+" or any engine AFK knows")
+		} else if health != "/health" {
+			in.Unlisted = true
+			in.Notes = append(in.Notes, "it answers, but its model list couldn't be read")
 		}
 		return
 	}

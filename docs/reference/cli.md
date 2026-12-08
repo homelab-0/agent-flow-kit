@@ -29,7 +29,7 @@ afk mcp serve [--mode|--dir|--from|--per-minute|--per-day|--concurrent]   AFK as
 afk acp [--mode|--per-minute|--per-day|--concurrent]   AFK as an agent for an editor that speaks ACP
 afk status [--tab <tab>]           the control panel on its own
 afk version                        the version of this build
-afk logos [--no-ask]               how this terminal gets AFK's logos, with every CLI's logo drawn
+afk logos [--no-ask]               how this terminal gets AFK's logos, with every logo drawn
 afk update [--check] [-y] [--dry-run]   update afk itself, the way it was installed
 afk config get|set|edit|path|migrate   your settings (config.toml)
 afk trust add|list|remove [dir]    where yolo may run
@@ -69,6 +69,8 @@ afk sessions [--all] [--json]      the CLI sessions AFK started, to open again
 afk attach <session>               open one in its CLI's own screen
 afk --help
 ```
+
+A line that starts with `secret`, `local` or `gateway` and goes on with a word that is nearly one of its commands is not run either, when that word stands alone or is followed only by what reads as arguments (an option, or a name with a dot, slash or colon): `afk secret list`, `afk local sourcs` and `afk local Models --json` say which command they look like (`afk secret ls`, `afk local sources`, `afk local models`) and exit 2, and `afk -- secret list` sends the words as a prompt. Plain words after it make the line a prompt as before (`afk local branch cleanup`, `afk secret santa ideas`).
 
 A prompt of one word that is not a command (`afk gateway`) is not run: AFK says it is not a command and how to send it, since it is most likely a typo or a command AFK doesn't have. `afk -p gateway`, `afk -- gateway` and `afk --prompt gateway` send it as a prompt, and `afk --explain gateway` shows its route. Other options (`-y`, `--harness`) don't change that. Two words or more (`afk fix it`) run as before, and so does an empty prompt (`afk ""` opens the composer, like `afk`). `afk bg`, `afk race` and `afk queue add` take their prompt as it is, one word included.
 
@@ -182,7 +184,7 @@ Prints the version of this build. It takes no arguments (exit 2 with one); `afk 
 
 ## `afk logos`
 
-Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the drawing method it picked, and what the terminal answers when asked (where the cursor is, whether it draws Sixel, the size of a cell). Then it draws every CLI's logo the way the TUI does, next to its tag, so you can see at a glance which ones work. `--no-ask` skips asking the terminal. See [Logos](../guides/route-card.md#logos).
+Shows how this terminal gets AFK's logos: the terminal variables AFK reads, the drawing method it picked, and what the terminal answers when asked (where the cursor is, whether it draws Sixel, the size of a cell). Then it draws every logo the way the TUI does, next to its tag, in three groups (the CLIs, the local engines and the model families), so you can see at a glance which ones work. An engine with no logo shows its tag alone. `--no-ask` skips asking the terminal. See [Logos](../guides/route-card.md#logos).
 
 ## `afk secret`
 

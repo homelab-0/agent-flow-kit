@@ -217,7 +217,7 @@ afk assist [shorten <file>]             the optional assist model: where its tex
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk secret [ls|set|rm|doctor ...]       AFK's own secret store: your keychain, or its encrypted vault
 afk sessions / afk attach <session>     the CLI sessions AFK started, and opening one again
-afk logos                               how this terminal draws AFK's logos
+afk logos                               how this terminal draws AFK's logos: the CLIs', the local engines' and the model families'
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git
 afk update [--check] [-y]               update afk itself
 afk version
@@ -237,7 +237,7 @@ afk version
 | `--yolo` | the same as `--mode yolo`; only in a trusted git repository (`afk trust add <dir>`) |
 | `--pass <arg>` | pass one argument through to the CLI unchanged (repeatable) |
 | `-y`, `--yes` | skip the route card |
-| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it. So does a prompt of one word, which otherwise gets "not an afk command" (`afk deploy`); `-p` sends one too; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI ([details](docs/reference/cli.md)) |
+| `--` | everything after it is the prompt. A prompt that starts with a command's name (`afk -- harness is slow`) needs it. So does a prompt of one word, which otherwise gets "not an afk command" (`afk deploy`); `-p` sends one too; `afk hooks add <event>`, and `afk pack add` with a url, a path or a flag, are always the command, so a mistake in one is reported as an error rather than sent to a CLI, and a short line that looks like a mistyped `secret`, `local` or `gateway` command (`afk secret list`) names the command it looks like instead of starting a run ([details](docs/reference/cli.md)) |
 
 The full reference is in the [command line reference](docs/reference/cli.md); everything else is in the [documentation](docs/README.md).
 

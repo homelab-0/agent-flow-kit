@@ -63,8 +63,8 @@ func hintOnce(marker, hint string) {
 }
 
 // logosCmd is `afk logos`: how this terminal gets AFK's logos, what it
-// answers when asked, and every CLI's logo drawn the way the TUI draws
-// it here.
+// answers when asked, and every logo (CLIs, local engines, model
+// families) drawn the way the TUI draws it here.
 func logosCmd(args []string, stdout, stderr io.Writer) int {
 	ask := true
 	for _, a := range args {
@@ -72,7 +72,7 @@ func logosCmd(args []string, stdout, stderr io.Writer) int {
 		case "--no-ask":
 			ask = false
 		case "-h", "--help":
-			fmt.Fprintln(stdout, "usage: afk logos [--no-ask]\n\nShows how this terminal gets AFK's logos and draws every CLI's logo.\n--no-ask skips asking the terminal what it supports.")
+			fmt.Fprintln(stdout, "usage: afk logos [--no-ask]\n\nShows how this terminal gets AFK's logos and draws every logo: the CLIs', the local engines' and the model families'.\n--no-ask skips asking the terminal what it supports.")
 			return 0
 		default:
 			fmt.Fprintf(stderr, "afk logos: unknown argument %q\n", a)
@@ -112,8 +112,17 @@ func logosCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, l)
 	}
 	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, "CLIs")
 	for _, cli := range tui.LogoCLIs {
 		fmt.Fprintln(stdout, c.Sample(cli))
+	}
+	fmt.Fprintln(stdout, "\nLocal engines")
+	for _, e := range tui.LogoEngines {
+		fmt.Fprintln(stdout, c.EngineSample(e))
+	}
+	fmt.Fprintln(stdout, "\nModel families")
+	for _, f := range tui.LogoFamilies() {
+		fmt.Fprintln(stdout, c.FamilySample(f))
 	}
 	fmt.Fprintln(stdout, "\nEach line shows the logo, then its tag. If a logo shows as a blank, a box or")
 	fmt.Fprintln(stdout, "broken characters, AFK_LOGOS=text turns images off; please report the lines above.")

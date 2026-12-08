@@ -94,7 +94,7 @@ func isSecretCommand(argv []string) bool {
 		return true
 	}
 	switch argv[1] {
-	case "ls", "set", "rotate", "rm", "test", "import", "doctor", "vault", "unlock", "lock", "where":
+	case "ls", "set", "rotate", "rm", "test", "import", "doctor", "vault", "unlock", "lock", "where", "help":
 		return true
 	}
 	return false

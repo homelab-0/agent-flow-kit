@@ -253,10 +253,13 @@ func (s Spec) WriteFiles(filesDir string) error {
 
 // Record is a container AFK started, kept in its state.
 type Record struct {
-	Recipe    string    `json:"recipe"`
-	Name      string    `json:"name"`
-	Runtime   Runtime   `json:"runtime"`
-	Image     string    `json:"image"`
+	Recipe  string  `json:"recipe"`
+	Name    string  `json:"name"`
+	Runtime Runtime `json:"runtime"`
+	Image   string  `json:"image"`
+	// Print is the fingerprint of the recipe that was started: a key
+	// can name another recipe once the catalogs that are on change.
+	Print     string    `json:"recipe_print,omitempty"`
 	ID        string    `json:"id"`
 	Port      int       `json:"port"` // on 127.0.0.1
 	Served    string    `json:"served,omitempty"`

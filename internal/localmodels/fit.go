@@ -185,7 +185,7 @@ func CheckMachine(cat *Catalog, meta Meta, m hw.Machine, o Options) Report {
 				for i := range gr.Fits {
 					for j, c := range gr.Fits[i].Checks {
 						if c.Name == "card" && c.State == "ok" {
-							gr.Fits[i].Checks[j] = Check{"card", "warn", fmt.Sprintf("the driver's name, %s, lists several cards; AFK takes it for the registry's %s by its memory", g.Name, gr.CardName)}
+							gr.Fits[i].Checks[j] = Check{"card", "warn", fmt.Sprintf("the driver's name, %s, lists several cards; AFK takes it for the catalog's %s by its memory", g.Name, gr.CardName)}
 						}
 					}
 				}
@@ -198,7 +198,7 @@ func CheckMachine(cat *Catalog, meta Meta, m hw.Machine, o Options) Report {
 			gr.Fits = dedupe(gr.Fits)
 			var why []string
 			if len(gr.Ambiguous) > 0 {
-				why = append(why, "the name the driver gives fits more than one of the registry's cards ("+strings.Join(gr.Ambiguous, ", ")+"), so AFK can't tell which this is")
+				why = append(why, "the name the driver gives fits more than one of the catalog's cards ("+strings.Join(gr.Ambiguous, ", ")+"), so AFK can't tell which this is")
 			}
 			switch {
 			case len(gr.Near) > 0:
@@ -291,7 +291,7 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		case p.Proxy != "":
 			f.SpeedFrom = "measured on " + p.Proxy
 		default:
-			f.SpeedFrom = "measured in the registry's run on this card"
+			f.SpeedFrom = "measured in the catalog's run on this card"
 		}
 	}
 	gates := strings.Fields(p.Gates)
@@ -310,7 +310,7 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 	case f.Cards > n:
 		add("cards", "fail", fmt.Sprintf("needs %d × %s; this machine has %d", f.Cards, cardName, n))
 	default:
-		add("card", "ok", fmt.Sprintf("%s matches the registry's %s", g.Name, cardName))
+		add("card", "ok", fmt.Sprintf("%s matches the catalog's %s", g.Name, cardName))
 	}
 	if p.Failed != "" {
 		add("run", "warn", fmt.Sprintf("its run failed the registry's %s check", p.Failed))
