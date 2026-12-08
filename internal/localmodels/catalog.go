@@ -120,6 +120,18 @@ type Recipe struct {
 	Launch  Launch  `json:"launch"`
 }
 
+// Fingerprint names what a recipe runs: its card, engine, model, weights
+// and launch, not the runs behind it. Two recipes under one key in
+// different catalogs, or one whose launch changed, differ in it.
+func (r Recipe) Fingerprint() string {
+	b, _ := json.Marshal(struct {
+		Card, Engine, Model, Weights string
+		Launch                       Launch
+	}{r.Card, r.Engine, r.Model, r.Weights, r.Launch})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
 // Proof is one run behind a recipe.
 type Proof struct {
 	At       *string  `json:"at"`

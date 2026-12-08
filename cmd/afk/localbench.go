@@ -121,6 +121,9 @@ type benchRecord struct {
 	// Image is the image the recipe's run was started from: a key can
 	// name another recipe once the catalogs that are on change.
 	Image string `json:"image,omitempty"`
+	// Print is the fingerprint of the recipe that was timed (weights,
+	// engine and launch): two recipes can share an image.
+	Print string `json:"recipe_print,omitempty"`
 	// Ctx is the context Ollama ran it at (0: the server's own).
 	Ctx int `json:"ctx,omitempty"`
 	localbench.Result
@@ -236,8 +239,12 @@ func applyBenches(rep *localmodels.Report, rs []benchRecord, cat *localmodels.Ca
 			if b == nil || b.DecodeTPS <= 0 {
 				continue
 			}
-			if cat != nil && b.Image != "" {
-				if r, ok := cat.Recipes[f.Key]; ok && r.Launch.Image != nil && *r.Launch.Image != b.Image {
+			if cat != nil {
+				// The speed belongs to the recipe that was timed: by its
+				// fingerprint, or for an older record by its image.
+				if r, ok := cat.Recipes[f.Key]; ok && b.Print != "" && r.Fingerprint() != b.Print {
+					continue
+				} else if ok && b.Print == "" && b.Image != "" && r.Launch.Image != nil && *r.Launch.Image != b.Image {
 					continue
 				}
 			}
@@ -551,7 +558,7 @@ func benchRecipe(ctx context.Context, e localengine.Env, r localrun.Record, opts
 			return fail(err)
 		}
 	}
-	rec := benchRecord{Engine: "run", Model: model, Recipe: r.Recipe, Image: r.Image}
+	rec := benchRecord{Engine: "run", Model: model, Recipe: r.Recipe, Image: r.Image, Print: r.Print}
 	tgt := localbench.Target{Kind: localbench.OpenAI, Base: r.URL(), Model: model}
 	return finishBench(ctx, e, tgt, opts, rec, f, stdout, stderr, fail, benchProgress(stderr, f.json))
 }

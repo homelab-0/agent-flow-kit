@@ -40,6 +40,9 @@ type File struct {
 // Spec is a recipe's launch as AFK runs it.
 type Spec struct {
 	Recipe string `json:"recipe"`
+	// Print is the recipe's fingerprint (localmodels.Recipe.Fingerprint):
+	// which recipe this was, whatever its key names later.
+	Print string `json:"-"`
 	// Name is the container's name: afk-<recipe>.
 	Name       string            `json:"name"`
 	Image      string            `json:"image"`
