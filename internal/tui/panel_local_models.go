@@ -55,6 +55,7 @@ type catalogDoneMsg struct {
 const (
 	rowInstalled = iota
 	rowRepo
+	rowPick
 	rowFit
 )
 
@@ -65,6 +66,7 @@ type modelRow struct {
 	engine localsources.InstalledEngine
 	model  localsources.InstalledModel
 	repo   localstore.HFRepo
+	pick   localsources.LMSModel
 	cat    int
 	group  int
 	fit    localmodels.Fit
@@ -85,6 +87,11 @@ func (m *LocalModels) rows() []modelRow {
 	if hv := m.View.HuggingFace; hv != nil {
 		for _, r := range hv.Repos {
 			out = append(out, modelRow{kind: rowRepo, repo: r})
+		}
+	}
+	if lv := m.View.LMStudio; lv != nil {
+		for _, x := range lv.Models {
+			out = append(out, modelRow{kind: rowPick, pick: x})
 		}
 	}
 	for ci, c := range m.View.Catalogs {
@@ -133,6 +140,8 @@ func (p *Panel) localKey(k string) tea.Cmd {
 			return p.run("local", "bench", row.fit.Key)
 		case k == "b" && row.kind == rowInstalled:
 			return p.run("local", "bench", row.model.Name, "--engine", row.engine.Name)
+		case (k == "b" || k == "enter") && row.kind == rowPick:
+			p.notice = "afk local pull lmstudio:" + row.pick.Key + " downloads it with LM Studio, which picks the size for this machine; b then times it"
 		case k == "b":
 			p.notice = "↵ shows how " + row.repo.ID + " fits here; afk local pull downloads a model, and then b times it"
 		case k == "enter" && row.kind == rowRepo:
@@ -321,6 +330,100 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 			}
 			row := line{sg(t.Plain, "   "), fam, sg(t.Plain, " "+col(r.ID, rw)+" "), sg(t.Plain, col(downloadsText(r.Downloads)+" ↓", 10)), sg(t.Dim, col(strconv.FormatInt(r.Likes, 10)+" ♥", 8)), sg(t.Warn, tail)}
 			out = append(out, p.selRow(row, i, w))
+			i++
+		}
+	}
+	if lv := v.LMStudio; lv != nil {
+		section()
+		sub := "its own figures"
+		if !lv.FetchedAt.IsZero() {
+			sub += " · read " + lv.FetchedAt.Local().Format("2006-01-02 15:04")
+		}
+		head := line{sg(t.Bold, " LM Studio's picks"), sg(t.Dim, "  "+sub)}
+		if lv.Stale {
+			head = append(head, sg(t.Warn, " · u reads it again"))
+		}
+		out = append(out, head)
+		if lv.Error != "" {
+			for _, l := range wrap(lv.Error, max(w-6, 20)) {
+				out = append(out, line{sg(t.Warn, "   "+l)})
+			}
+		}
+		if lv.NotRead && lv.Error == "" {
+			out = append(out, line{sg(t.Plain, "   Press "), sg(t.Key, "u"), sg(t.Plain, " to read the list.")})
+			for _, l := range wrap("AFK asks lmstudio.ai for the list LM Studio's own app shows, and sends nothing about the machine. The list isn't a documented one, so it can change.", max(w-6, 20)) {
+				out = append(out, line{sg(t.Dim, "   "+l)})
+			}
+		}
+		kw := 20
+		for _, x := range lv.Models {
+			kw = max(kw, min(ansiWidth(x.Key)+2, 44))
+		}
+		kw = max(min(kw, w-4-12-12-3), 12)
+		for _, x := range lv.Models {
+			need, tone := "", t.Dim
+			if x.MinMemory > 0 {
+				need = fmt.Sprintf("from %.1f GiB", float64(x.MinMemory)/(1<<30))
+			}
+			if lv.TooBig(x) {
+				tone = t.Warn
+			}
+			fam, ok := t.familyLogo(x.Key[strings.LastIndex(x.Key, "/")+1:])
+			if !ok {
+				fam = sg(t.Plain, "  ")
+			}
+			row := line{sg(t.Plain, "   "), fam, sg(t.Plain, " "+col(x.Key, kw)+" "), sg(t.Plain, col(strings.Join(x.Params, " "), 12)), sg(tone, need)}
+			if i != sel {
+				out = append(out, p.selRow(row, i, w))
+				i++
+				continue
+			}
+			out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
+			var d []line
+			if x.Description != "" {
+				d = append(d, t.wrapField("about", x.Description, w-4)...)
+			}
+			if x.MinMemory > 0 {
+				txt := fmt.Sprintf("LM Studio says its smallest download takes at least %.1f GiB of memory", float64(x.MinMemory)/(1<<30))
+				if lv.TooBig(x) {
+					txt += fmt.Sprintf(", more than this machine has (%.1f GiB)", float64(lv.MemoryBytes)/(1<<30))
+				}
+				d = append(d, t.wrapField("needs", txt+". AFK hasn't measured it.", w-4)...)
+			}
+			var can []string
+			if x.ToolUse {
+				can = append(can, "tool use")
+			}
+			switch x.Vision {
+			case "yes":
+				can = append(can, "vision")
+			case "some":
+				can = append(can, "vision in some sizes")
+			}
+			if x.Reasoning {
+				can = append(can, "reasoning")
+			}
+			if x.MaxContext > 0 {
+				can = append(can, "context up to "+ctxShort(int(min(x.MaxContext, 1<<31-1))))
+			}
+			if len(x.Formats) > 0 {
+				can = append(can, strings.Join(x.Formats, " and "))
+			}
+			if len(can) > 0 {
+				d = append(d, t.wrapField("says", strings.Join(can, " · "), w-4)...)
+			}
+			get := "afk local pull lmstudio:" + x.Key
+			if !lv.Installed {
+				get += " (after LM Studio is installed: the Engines view installs it)"
+			}
+			d = append(d, t.wrapField("get", get, w-4)...)
+			for k, l := range d {
+				l = append(line{sg(t.Plain, "    ")}, l...)
+				if k == len(d)-1 {
+					l = append(l, scrollAnchor())
+				}
+				out = append(out, l)
+			}
 			i++
 		}
 	}

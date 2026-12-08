@@ -1,6 +1,6 @@
 // Package localsources is where AFK's lists of local models come from:
-// Hugging Face, the models the installed engines already hold, the
-// Local AI registry's catalog of tested recipes, and catalogs of your
+// Hugging Face, the models the installed engines already hold, LM
+// Studio's picks, the Local AI registry's catalog of tested recipes, and catalogs of your
 // own in the registry's format. Each is a source the user turns on or
 // off ([local.sources]); nothing is downloaded from one that is off.
 package localsources
@@ -49,8 +49,12 @@ type Source struct {
 	Kind string `json:"kind"`
 	On   bool   `json:"on"`
 	// Why says what decided On when no setting did.
-	Why   string `json:"why,omitempty"`
-	About string `json:"about"`
+	Why string `json:"why,omitempty"`
+	// Absent is a source that goes with a program this machine doesn't
+	// have (LM Studio's picks without LM Studio): off unless turned on,
+	// and left out of hints about what else there is.
+	Absent bool   `json:"absent,omitempty"`
+	About  string `json:"about"`
 	// Builtin is a source AFK knows by itself; the others are catalogs
 	// config.toml names.
 	Builtin bool `json:"builtin"`
@@ -92,6 +96,28 @@ func List(cfg config.LocalSources, cacheDir, home string) []Source {
 			Setting: "local.sources.installed", SetOn: "on", SetOff: "off",
 		},
 	}
+	lms := Source{
+		ID: LMStudio, Name: "LM Studio's picks", Kind: KindPicks, Builtin: true,
+		About:   "The models LM Studio's staff picked, as its own app lists them, to download with LM Studio. The figures are LM Studio's; the list isn't a documented one, so it can change. Only the request goes to lmstudio.ai.",
+		Setting: "local.sources.lmstudio", SetOn: "on", SetOff: "off",
+		URLs:  []string{LMStudioPicksURL},
+		Cache: LMSListPath(cacheDir),
+	}
+	switch cfg.LMStudio {
+	case "on":
+		lms.On = true
+	case "off":
+	default:
+		// Unset, the list follows LM Studio: there once it is installed.
+		if LMStudioInstalled(home) {
+			lms.On = true
+			lms.Why = "on because LM Studio is installed here; " + lms.Setting + " = off turns it off"
+		} else {
+			lms.Absent = true
+			lms.Why = "off because LM Studio isn't installed here; " + lms.Setting + " = on lists its picks anyway"
+		}
+	}
+	out = append(out, lms)
 	reg := Source{
 		ID: Registry, Name: "Local AI registry", Kind: KindCatalog, Builtin: true,
 		About:   "Recipes tested on real GPU cards, with pinned images and launch settings: another project's catalog (MIT, by Sybil Solutions).",

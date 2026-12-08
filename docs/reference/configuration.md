@@ -184,6 +184,7 @@ Where the lists of local models come from; see [sources](../guides/local-models.
 | `huggingface` | string | `on` | `off` stops AFK listing and searching GGUF repos on Hugging Face |
 | `huggingface_token` | string | | a [secret reference](#secrets) to your Hugging Face token, such as `afk:hf.token` (what `afk local sources token` writes), `op://...` or `vault://...`. Never the token itself. `HF_TOKEN` in the environment wins when set |
 | `installed` | string | `on` | `off` leaves the models your engines hold out of the list |
+| `lmstudio` | string | `on` when LM Studio is installed, else `off` | the list of LM Studio's staff picks, read from `lmstudio.ai` |
 | `registry` | string | `off`, or `on` when the registry's catalog is already kept here | the Local AI registry's catalog of tested recipes |
 
 `[local.sources.catalogs.<id>]` adds a catalog of your own in the registry's format, up to 16. The id is lower-case letters, digits and dashes, and not one of the built-in ids.

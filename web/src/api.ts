@@ -526,7 +526,36 @@ export interface SourcesView {
   sources: ModelSource[];
   installed?: { engines: InstalledEngine[] };
   huggingface?: { sort?: string; fetched_at?: string; repos: HFRepo[] | null; not_read?: boolean; stale?: boolean; error?: string };
+  lmstudio?: LMSView;
   catalogs: CatalogView[] | null;
+}
+
+// One model on LM Studio's list of staff picks. Every figure is LM
+// Studio's own.
+export interface LMSModel {
+  key: string;
+  description?: string;
+  downloads?: number;
+  likes?: number;
+  formats?: string[];
+  architectures?: string[];
+  params?: string[];
+  min_memory_bytes?: number;
+  tool_use?: boolean;
+  vision?: "yes" | "some";
+  reasoning?: boolean;
+  max_context?: number;
+  updated?: string;
+}
+
+export interface LMSView {
+  fetched_at?: string;
+  models: LMSModel[] | null;
+  installed: boolean;
+  memory_bytes?: number;
+  not_read?: boolean;
+  stale?: boolean;
+  error?: string;
 }
 
 export interface LocalModelsView {

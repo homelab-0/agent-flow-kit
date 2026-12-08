@@ -70,6 +70,7 @@ Every figure is read from the machine, and each names where: `nvidia-smi` for NV
 |---|---|---|---|
 | Hugging Face | `huggingface` | GGUF model repos on huggingface.co: what is trending, and what you search for | on |
 | On this machine | `installed` | the models your installed engines already hold, with AFK's last load check and bench of each | on |
+| LM Studio's picks | `lmstudio` | the models LM Studio's staff picked, as its own app lists them, with LM Studio's figures | on once LM Studio is installed |
 | Local AI registry | `registry` | recipes another project tested on real GPU cards, with pinned images and launch settings | off |
 | A catalog of your own | the id you give it | recipes in the registry's format, from an `https` address or a file | on once added |
 
@@ -98,6 +99,7 @@ afk local sources on <source>     turn one on
 afk local sources off <source>    turn one off; nothing is downloaded from it
 afk local sources add <id> <https address or file> [name]
 afk local sources rm <id>         forget one of your own
+afk local sources refresh         read every source that is on again now
 afk local sources token [--clear] store your Hugging Face token, or forget it
 ```
 
@@ -108,6 +110,8 @@ The Local tab's Sources view (`]` past Engines) does the same: `↵` turns the s
 **Your Hugging Face token** is optional. Gated repos need one, and it raises Hugging Face's rate limits. `afk local sources token` asks for it without showing it (or reads it from a pipe) and stores it in [AFK's secret store](secrets.md) as `hf.token`; `config.toml` keeps only the reference, `local.sources.huggingface_token = "afk:hf.token"`. Any other reference works there too (`op://...`, `vault://...`). `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN` in the environment still wins when set. AFK sends the token to huggingface.co only. A recipe run in a container gets it only with `--hf-token`.
 
 **On this machine.** Every installed engine and the models it holds, as [`afk local pulled`](#models) lists them. An engine that isn't running says so.
+
+**LM Studio's picks.** LM Studio's app shows a list its staff picked, and AFK reads the same list from `lmstudio.ai` and keeps it for a day. After a read that fails, AFK waits an hour before it asks again by itself; `afk local sources refresh` (or `u`) asks at once. Each row is a model by the name LM Studio downloads it under, the sizes it comes in, and what LM Studio says about it: tool use, vision, reasoning, the longest context, and the least memory its smallest download takes. Those figures are LM Studio's own. AFK measured none of them and marks only a model whose least-memory figure is more than this machine's RAM and GPU memory together. `afk local pull lmstudio:<owner/name>` downloads one with `lms get`, and LM Studio picks the size for the machine. The source is on once LM Studio is installed and off otherwise; `afk local sources on lmstudio` lists the picks without it. LM Studio doesn't document this list, so it can change or stop answering, in which case AFK says so and shows the copy it kept. AFK sends only the request: no token and nothing about the machine.
 
 **Catalogs.** The Local AI registry's catalog, and any of your own: `afk local sources add lab https://example.org/catalog.json "Lab cards"` or a file path. A catalog of your own has to be in the registry's catalog format (`local-ai-registry/catalog/4`); AFK checks the sha256 it carries the same way. You can add up to 16.
 
