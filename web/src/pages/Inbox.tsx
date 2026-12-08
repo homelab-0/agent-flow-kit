@@ -126,7 +126,7 @@ export function Inbox() {
               <span className="faint">·</span>
               {running.slice(0, 3).map((r) => (
                 <span key={r.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                  <Logo h={r.harness} model={r.model} theme={theme} />
+                  <Logo h={r.harness} theme={theme} />
                   <span className="mono" style={{ fontSize: 12 }}>
                     {shortID(r.id)} · {shortSpan(since(r.started))}
                   </span>
@@ -141,7 +141,7 @@ export function Inbox() {
 
           {changes.map((r) => (
             <button key={r.id} type="button" className={"item" + (sel?.kind === "run" && sel.id === r.id ? " sel" : "")} onClick={() => pick({ kind: "run", id: r.id })}>
-              <span style={{ marginTop: 1 }}><Logo h={r.harness} model={r.model} theme={theme} /></span>
+              <span style={{ marginTop: 1 }}><Logo h={r.harness} theme={theme} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "flex" }}>
                   <span className="ititle">Changes ready to apply</span>
@@ -257,7 +257,7 @@ function ReviewRun({ run }: { run: RunItem }) {
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <span className="chip">
-          <Logo h={run.harness} model={run.model} theme={theme} size="sm" />
+          <Logo h={run.harness} theme={theme} size="sm" />
           {routeText(run.harness, run.model, route?.effort)}
         </span>
         {route?.entitlement_pool && (
@@ -347,7 +347,7 @@ function ReviewRace({ race }: { race: Race }) {
     return (
       <div className={"racecol" + (check === 0 ? " win" : "")}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Logo h={r.harness} model={r.model} theme={theme} />
+          <Logo h={r.harness} theme={theme} />
           <b style={{ fontWeight: 600 }}>Side {side}</b>
           <span className="muted">{routeText(r.harness, r.model)}</span>
         </div>

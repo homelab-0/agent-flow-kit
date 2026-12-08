@@ -77,7 +77,7 @@ export function Runs() {
                 <Link key={r.id} to={"/runs/" + r.id} className="mini" >
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <span className="dot pulse" />
-                    <Logo h={r.harness} model={r.model} theme={theme} size="sm" />
+                    <Logo h={r.harness} theme={theme} size="sm" />
                     <b style={{ fontWeight: 600 }}>{runTitle(r)}</b>
                     <span className="faint mono" style={{ marginLeft: "auto", fontSize: 12 }}>{shortID(r.id)} · {shortSpan(since(r.started))}</span>
                   </div>
@@ -159,7 +159,7 @@ export function Runs() {
                       </td>
                       <td>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          <Logo h={r.harness} model={r.model} theme={theme} size="sm" />
+                          <Logo h={r.harness} theme={theme} size="sm" />
                           {routeText(r.model || r.harness, rec?.route?.effort)}
                         </span>
                       </td>
@@ -207,7 +207,7 @@ function LiveCard({ run }: { run: RunItem }) {
   return (
     <div className="runcard">
       <div className="rhead">
-        <Logo h={run.harness} model={run.model} theme={theme} size="md" />
+        <Logo h={run.harness} theme={theme} size="md" />
         <div style={{ flex: 1, minWidth: 220 }}>
           <div className="muted" style={{ fontSize: 12.5, display: "flex", gap: 6, alignItems: "center" }}>
             <span className="dot pulse" /> Running {span(since(run.started))} · {whereName[run.where ?? ""] ?? run.where} · <span className="mono">{shortID(run.id)}</span>

@@ -430,7 +430,7 @@ function Keys() {
                     </td>
                     <td>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <Logo h={r.harness} model={r.model} theme={theme} size="sm" />
+                        <Logo h={r.harness} theme={theme} size="sm" />
                         <span className="mono" style={{ fontSize: 12 }}>{routeText(r.harness, r.model)}</span>
                       </span>
                     </td>
@@ -959,13 +959,14 @@ function ModelSearch() {
 }
 
 function FitRow({ f, open, onToggle }: { f: ModelFit; open: boolean; onToggle: () => void }) {
-  const { theme } = useShared();
-  const fam = familyLogo(f.model_name, theme);
+  const fam = familyLogo(f.model_name);
   return (
     <>
       <tr className="click" onClick={onToggle} aria-expanded={open}>
         <td>
-          {fam && <span className="lg sm" title={fam.name} style={{ marginRight: 8, verticalAlign: "middle" }}><img src={fam.file} alt={fam.name} /></span>}
+          {fam
+            ? <span className="lg sm" title={fam.name} style={{ marginRight: 8, verticalAlign: "middle" }}><img src={fam.file} alt={fam.name} /></span>
+            : <span aria-hidden="true" style={{ display: "inline-block", width: 28 }} />}
           <button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-expanded={open}>
             <b style={{ fontWeight: 600 }}>{f.model_name}</b>
           </button>

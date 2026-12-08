@@ -274,17 +274,14 @@ func TestLogoTokens(t *testing.T) {
 		t.Error("claude and grok should be drawn as their tokens")
 	}
 	for i := range text {
-		// The fixture's gateway has no kind, so where images are drawn its
-		// row shows whose model it is (Qwen's token) in place of GW.
-		if strings.Contains(text[i], "qwen36-27b") {
-			got[i] = strings.ReplaceAll(got[i], "QW ", "GW ")
-		}
 		if text[i] != got[i] {
 			t.Errorf("line %d reads %q with tokens, %q with tags", i, got[i], text[i])
 		}
 	}
-	if !strings.Contains(img, markSeg(m["qwen"]).s) {
-		t.Error("the unnamed gateway's qwen model should be drawn as Qwen's token")
+	// The fixture's gateway has no kind: its qwen model is drawn as the
+	// Qwen mark for gateways, whose token still reads GW.
+	if !strings.Contains(img, markSeg(m["gw-qwen"]).s) || markSeg(m["gw-qwen"]).s == markSeg(m["qwen"]).s {
+		t.Error("the unnamed gateway's qwen model should be drawn as the gateway's Qwen token")
 	}
 }
 

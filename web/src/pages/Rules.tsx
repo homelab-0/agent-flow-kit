@@ -343,7 +343,7 @@ function TestTask({ tasks, theme }: { tasks: string[]; theme: "dark" | "light" }
             <div className="sec" style={{ marginBottom: 6 }}>Routes after the rules</div>
             {routes.map((x, i) => (
               <div className="rr" key={x.harness + x.model + i}>
-                <Logo h={x.harness} model={x.model} theme={theme} size="sm" />
+                <Logo h={x.harness} theme={theme} size="sm" />
                 <span className="mono" style={{ fontSize: 12.5 }}>{routeText(x.harness, x.model, x.effort)}</span>
                 <span style={{ marginLeft: "auto", fontSize: 12 }} className={i === 0 ? "good" : "faint"}>{i === 0 ? "AFK would pick this" : "kept"}</span>
               </div>

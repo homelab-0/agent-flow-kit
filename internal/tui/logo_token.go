@@ -42,6 +42,11 @@ func tagMarks() map[string][2]markCell {
 // logoCode is the 2-letter tag of an embedded logo: the CLI's or the
 // engine's code, else the first two letters of its name.
 func logoCode(name string) string {
+	// A family's copy for gateway rows reads as the gateway's tag, which
+	// is what the row shows where no image is drawn.
+	if strings.HasPrefix(name, gatewayMark) {
+		return "GW"
+	}
 	base := strings.TrimSuffix(strings.TrimSuffix(name, "-light"), "-dark")
 	if c, ok := badgeCodes[base]; ok {
 		return c

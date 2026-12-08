@@ -1,40 +1,54 @@
 package tui
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
-// A model's family logo says whose model it is. It is drawn where the
-// row has no logo for where the model runs: a gateway AFK couldn't name,
-// a model listed before it is anywhere.
+// A model's family logo says whose model it is. It is drawn where a row
+// has no logo for where the model runs: a gateway AFK couldn't name, a
+// model in a list before it runs anywhere.
 
-// families are the model families with an embedded logo, each with the
-// words its models' names start with, the logo's file name, whether the
-// mark is single-colour (a -light and a -dark copy) and its text tag.
-// Longer words come first where one starts another.
-var families = []struct {
-	words []string
-	logo  string
-	mono  bool
-	code  string
-}{
-	{[]string{"qwen", "qwq", "qvq"}, "qwen", false, "QW"},
-	{[]string{"deepseek"}, "deepseek", false, "DS"},
-	{[]string{"llama", "meta-llama", "codellama"}, "meta", false, "LL"},
-	{[]string{"gemma", "codegemma", "medgemma"}, "gemma", false, "GM"},
-	{[]string{"gemini"}, "gemini", false, "GE"},
-	{[]string{"mistral", "mixtral", "codestral", "devstral", "magistral", "ministral", "pixtral"}, "mistral", false, "MS"},
-	{[]string{"phi"}, "microsoft", false, "PH"},
-	{[]string{"glm", "chatglm", "codegeex"}, "zhipu", false, "GL"},
-	{[]string{"nemotron"}, "nvidia", false, "NV"},
-	{[]string{"minimax", "abab"}, "minimax", false, "MM"},
-	{[]string{"command", "aya", "c4ai"}, "cohere", false, "CO"},
-	{[]string{"step"}, "stepfun", false, "SF"},
-	{[]string{"granite"}, "ibm", true, "GR"},
-	{[]string{"lfm"}, "liquid", true, "LF"},
-	{[]string{"hermes"}, "nousresearch", true, "HE"},
-	{[]string{"kimi", "moonshot"}, "kimi", true, "KM"},
-	{[]string{"gpt", "o1", "o3", "o4"}, "openai", true, "OA"},
-	{[]string{"claude"}, "claude", false, "CL"},
-	{[]string{"grok"}, "grok", true, "GK"},
+// family is one model family with an embedded logo.
+type family struct {
+	// name is how the family is written.
+	name string
+	// re matches the last part of a model's name, lower-cased. Each is
+	// anchored and asks for what follows the family's word (a version, a
+	// known model name), so a longer word that only starts the same way
+	// ("phind", "step-by-step", "command-line") isn't taken for it.
+	re *regexp.Regexp
+	// logo is the logo's file name; mono a single-colour mark, which has
+	// a -light and a -dark copy.
+	logo string
+	mono bool
+	// code is the family's 2-letter tag.
+	code string
+}
+
+// families are checked in order: NVIDIA's Nemotron comes before the
+// Llama it is sometimes named after. web/src/ui.tsx has the same table,
+// and a test keeps the two alike.
+var families = []family{
+	{"Nemotron", regexp.MustCompile(`^(nemotron|llama-?[0-9.]+-nemotron)`), "nvidia", false, "NV"},
+	{"Qwen", regexp.MustCompile(`^(qwen|qwq|qvq)([^a-z]|$)`), "qwen", false, "QW"},
+	{"DeepSeek", regexp.MustCompile(`^deepseek([^a-z]|$)`), "deepseek", false, "DS"},
+	{"Llama", regexp.MustCompile(`^((meta-)?llama-?[0-9]|codellama([^a-z]|$))`), "meta", false, "LL"},
+	{"Gemma", regexp.MustCompile(`^(code|med)?gemma([^a-z]|$)`), "gemma", false, "GM"},
+	{"Gemini", regexp.MustCompile(`^gemini-?[0-9]`), "gemini", false, "GE"},
+	{"Mistral", regexp.MustCompile(`^(mistral|mixtral|codestral|devstral|magistral|ministral|pixtral)([^a-z]|$)`), "mistral", false, "MI"},
+	{"Phi", regexp.MustCompile(`^phi-?[0-9]`), "microsoft", false, "PH"},
+	{"GLM", regexp.MustCompile(`^(chat)?glm-?[0-9]`), "zhipu", false, "GL"},
+	{"MiniMax", regexp.MustCompile(`^(minimax-|abab[0-9])`), "minimax", false, "MM"},
+	{"Cohere", regexp.MustCompile(`^((c4ai-)?command-(r|a|light|nightly)([^a-z]|$)|aya-(expanse|vision|23|101))`), "cohere", false, "CO"},
+	{"StepFun", regexp.MustCompile(`^step-?[0-9]`), "stepfun", false, "SF"},
+	{"Granite", regexp.MustCompile(`^granite-?[0-9]`), "ibm", true, "GR"},
+	{"LFM", regexp.MustCompile(`^lfm-?[0-9]`), "liquid", true, "LF"},
+	{"Hermes", regexp.MustCompile(`^hermes-?[0-9]`), "nousresearch", true, "HE"},
+	{"Kimi", regexp.MustCompile(`^(kimi-|moonshot-v)`), "kimi", true, "KM"},
+	{"GPT", regexp.MustCompile(`^(gpt-?[0-9][0-9.]*(o|-|:|$)|gpt-oss|o[134](-(mini|pro|preview))?$)`), "openai", true, "OA"},
+	{"Claude", regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable|mythos|instant|[0-9])`), "claude", false, "CL"},
+	{"Grok", regexp.MustCompile(`^grok-?[0-9]`), "grok", true, "GK"},
 }
 
 // familyCodes are the tags of the family logos by file name, for the
@@ -47,54 +61,60 @@ var familyCodes = func() map[string]string {
 	return m
 }()
 
-// modelFamily finds a model's family from its name: the name's last
-// path part ("openai/gpt-oss-20b", "hf.co/unsloth/Qwen3-8B-GGUF:Q4")
-// must start with one of the family's words, followed by something that
-// isn't a letter ("phi-4" is Phi, "phind" is not). ok is false when no
-// family fits.
-func modelFamily(model string) (logo string, mono bool, code string, ok bool) {
+// gatewayMark starts the name of a family logo's copy for gateway rows:
+// the same mark with the gateway's dot in its corner, so a model that
+// comes through a gateway never draws as the CLI or the gateway kind
+// whose logo its family shares.
+const gatewayMark = "gw-"
+
+// modelFamily finds a model's family from the last path part of its
+// name ("openai/gpt-oss-20b", "hf.co/unsloth/Qwen3-8B-GGUF:Q4").
+func modelFamily(model string) (family, bool) {
 	n := strings.ToLower(strings.TrimSpace(model))
 	if i := strings.LastIndexByte(n, '/'); i >= 0 {
 		n = n[i+1:]
 	}
+	n = strings.ReplaceAll(n, " ", "-")
 	for _, f := range families {
-		for _, w := range f.words {
-			if !strings.HasPrefix(n, w) {
-				continue
-			}
-			if rest := n[len(w):]; rest == "" || rest[0] < 'a' || rest[0] > 'z' {
-				return f.logo, f.mono, f.code, true
-			}
+		if f.re.MatchString(n) {
+			return f, true
 		}
 	}
-	return "", false, "", false
+	return family{}, false
 }
 
-// familyLogoName is the embedded logo of a model's family for this
-// terminal's background, or "" for none.
-func (t Theme) familyLogoName(model string) string {
-	logo, mono, _, ok := modelFamily(model)
+// file is the family's logo file for this terminal's background.
+func (f family) file(dark bool) string {
 	switch {
-	case !ok:
-		return ""
-	case !mono:
-		return logo
-	case t.Dark:
-		return logo + "-light"
+	case !f.mono:
+		return f.logo
+	case dark:
+		return f.logo + "-light"
 	}
-	return logo + "-dark"
+	return f.logo + "-dark"
+}
+
+// gatewayFamilyLogo is the logo for a model on a gateway AFK couldn't
+// name: its family's mark with the gateway's dot, or "" when the family
+// isn't known.
+func (t Theme) gatewayFamilyLogo(model string) string {
+	f, ok := modelFamily(model)
+	if !ok {
+		return ""
+	}
+	return gatewayMark + f.file(t.Dark)
 }
 
 // familyLogo is a model's family logo as a 2-cell segment: the image
 // where the terminal draws them, else the family's tag. ok is false
 // when the model's family isn't known.
 func (t Theme) familyLogo(model string) (seg, bool) {
-	_, _, code, ok := modelFamily(model)
+	f, ok := modelFamily(model)
 	if !ok {
 		return seg{}, false
 	}
-	if s, ok := t.drawLogo(t.familyLogoName(model)); ok {
+	if s, ok := t.drawLogo(f.file(t.Dark)); ok {
 		return s, true
 	}
-	return sg(t.Badge(code), code), true
+	return sg(t.Badge(f.code), f.code), true
 }

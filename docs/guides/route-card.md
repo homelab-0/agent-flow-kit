@@ -248,7 +248,11 @@ Colour and animation follow your terminal: `NO_COLOR`, `TERM=dumb` or `AFK_MOTIO
 
 ## Logos
 
-Each route shows its CLI's logo. A local model's row shows its engine's, and a gateway's row the gateway's. A gateway AFK can't name shows the logo of the model's family instead, read from the start of the model's name: Qwen, DeepSeek, Llama, Gemma, Gemini, Mistral, Phi, GLM, Nemotron, MiniMax, Cohere, StepFun, Granite, LFM, Hermes, Kimi, GPT, Claude and Grok. A model of no family AFK knows keeps the `GW` tag, and so does every unnamed gateway row in a terminal that draws no images, where the tag says where the model runs. The Local tab's Models view and the web UI's local models draw the family's logo beside each model.
+Each route shows its CLI's logo. A local model's row shows its engine's, and a gateway's row the gateway's.
+
+A gateway AFK can't name shows the logo of the model's family instead, with a small indigo dot in the corner so it doesn't read as that vendor's own CLI or API. AFK knows these families: Qwen, DeepSeek, Llama, Gemma, Gemini, Mistral, Phi, GLM, Nemotron, MiniMax, Cohere, StepFun, Granite, LFM, Hermes, Kimi, GPT, Claude and Grok. It reads the family from the start of the model's name and only when the family's word is followed by a version or a known variant, so `qwen36-27b` is Qwen while `phi-redactor` and `gpt4all-falcon` are no family. A model of no family AFK knows keeps the `GW` tag. So does every unnamed gateway row in a terminal that draws no images, and the text under the image in iTerm2 and Sixel terminals is `GW` too, because there the tag says where the model runs. The "runs on" line of the route card never shows a family: it shows the gateway's own logo or `GW`.
+
+The Local tab's Models view and the web UI's list of local models draw the family's logo, without the dot, beside each model.
 
 Logos are drawn the best way the terminal allows:
 
