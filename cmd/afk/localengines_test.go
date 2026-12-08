@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +383,94 @@ func TestLocalEngineServiceNeedsUserManager(t *testing.T) {
 	}
 	if m, _ := filepath.Glob(filepath.Join(f.e.Home, ".config", "systemd", "user", "*")); len(m) != 0 {
 		t.Errorf("left %v", m)
+	}
+}
+
+func missing(name string) localengine.Info {
+	man, _ := localengine.Lookup(name)
+	return localengine.Info{Name: man.Name, Display: man.Display, Port: man.Port, URL: "http://127.0.0.1:" + strconv.Itoa(man.Port)}
+}
+
+// KoboldCpp has no installer: AFK downloads its one program over https
+// under another name, then puts it in ~/.local/bin and makes it runnable.
+func TestLocalEngineAddDownload(t *testing.T) {
+	f := setupEngines(t, missing("koboldcpp"))
+	out, errs, code := runLocal("engine", "add", "koboldcpp", "--dry-run")
+	dest := filepath.Join(f.e.Home, ".local", "bin", "koboldcpp")
+	for _, w := range []string{"curl --fail --location --proto =https --proto-redir =https --output " + dest + ".part https://github.com/LostRuins/koboldcpp/releases/latest/download/koboldcpp-linux-x64",
+		"then put it at " + dest + " and make it runnable", "publishes no checksum", "(dry run: nothing was run)"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q in\n%s%s", w, out, errs)
+		}
+	}
+	if code != 0 || len(f.ran) != 0 {
+		t.Fatalf("dry run: %d ran %v", code, f.ran)
+	}
+	// The real thing: the "download" lands as .part and is moved.
+	f.o.tty = func(argv []string) (int, error) {
+		f.ran = append(f.ran, argv)
+		return 0, os.WriteFile(dest+".part", []byte("#!/bin/sh\necho 1.2.3\n"), 0o600)
+	}
+	if _, errs, code := runLocal("engine", "add", "koboldcpp", "-y"); code != 0 {
+		t.Fatalf("add: %d %s", code, errs)
+	}
+	st, err := os.Stat(dest)
+	if err != nil || st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("the program isn't in place and runnable: %v %v", st, err)
+	}
+	if _, err := os.Stat(dest + ".part"); err == nil {
+		t.Error("the .part file was left behind")
+	}
+	if r, ok := readEngineRecords(f.e)["koboldcpp"]; !ok || r.Method != "download" || r.Path != dest {
+		t.Errorf("record %+v", r)
+	}
+}
+
+// Lemonade's packages set up a system service: AFK shows the vendor's
+// steps and runs nothing. MLX is Apple silicon only.
+func TestLocalEngineAddManualAndUV(t *testing.T) {
+	f := setupEngines(t, missing("lemonade"), missing("mlx"), missing("strata"))
+	out, errs, code := runLocal("engine", "add", "lemonade")
+	if code != 0 || len(f.ran) != 0 || !strings.Contains(out, "runs nothing") || !strings.Contains(out, "sudo snap install lemonade-server") || !strings.Contains(out, "AFK finds it by itself") {
+		t.Errorf("lemonade: %d ran %v\n%s%s", code, f.ran, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "add", "mlx", "--dry-run"); code == 0 || !strings.Contains(errs, "knows no way to install MLX on this system") {
+		t.Errorf("mlx on linux: %d %s", code, errs)
+	}
+	f.o.env.OS, f.e.GOOS = "darwin", "darwin"
+	if runtime.GOARCH == "arm64" {
+		out, errs, code = runLocal("engine", "add", "mlx", "--dry-run")
+		if code != 0 || !strings.Contains(out, "uv tool install mlx-lm") || !strings.Contains(out, "no Messages API") {
+			t.Errorf("mlx: %d\n%s%s", code, out, errs)
+		}
+	}
+	// Strata's script is shown like any vendor script.
+	out, errs, code = runLocal("engine", "add", "strata", "--dry-run")
+	if code != 0 || !strings.Contains(out, "Niko1221/Strata/releases/latest/download/install.sh") || !strings.Contains(out, "strata launch then downloads the engine") {
+		t.Errorf("strata: %d\n%s%s", code, out, errs)
+	}
+}
+
+// An engine of your own is an address on this machine AFK looks at.
+func TestLocalEngineURL(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if out, _, code := runLocal("engine", "url"); code != 0 || !strings.Contains(out, "No engine of your own") {
+		t.Errorf("empty list: %d %s", code, out)
+	}
+	if out, errs, code := runLocal("engine", "url", "add", "http://127.0.0.1:8081/"); code != 0 || !strings.Contains(out, "looks for an engine at http://127.0.0.1:8081 ") {
+		t.Fatalf("add: %d %s%s", code, out, errs)
+	}
+	if _, errs, code := runLocal("engine", "url", "add", "http://example.org:8081"); code != 1 || !strings.Contains(errs, "on this machine") {
+		t.Errorf("another machine's address: %d %s", code, errs)
+	}
+	if out, _, _ := runLocal("engine", "url"); !strings.Contains(out, "http://127.0.0.1:8081\n") || strings.Contains(out, "example.org") {
+		t.Errorf("list: %s", out)
+	}
+	if out, errs, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 0 || !strings.Contains(out, "no longer looks") {
+		t.Errorf("rm: %d %s%s", code, out, errs)
+	}
+	if _, _, code := runLocal("engine", "url", "rm", "http://127.0.0.1:8081"); code != 1 {
+		t.Errorf("rm of one not listed: %d", code)
 	}
 }

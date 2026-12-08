@@ -119,6 +119,9 @@ func Start(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 	if len(bin.ServerOn) > 0 {
 		return startByDaemon(ctx, e, man, in, bin)
 	}
+	if len(bin.Serve) == 0 && bin.StartHint != "" {
+		return "", fmt.Errorf("AFK doesn't start %s itself: its start asks which model to run. Run: %s", man.Display, bin.StartHint)
+	}
 	if len(bin.Serve) == 0 {
 		return "", fmt.Errorf("AFK doesn't know how to start %s's %s", man.Display, in.Bin)
 	}
@@ -314,7 +317,7 @@ func startedByAFK(e Env, man Manifest, in Info) bool {
 
 func hasServerOn(man Manifest) bool {
 	for _, b := range man.Bins {
-		if len(b.ServerOn) > 0 {
+		if len(b.ServerOn) > 0 || len(b.ServerOff) > 0 {
 			return true
 		}
 	}
@@ -424,7 +427,13 @@ func Stop(ctx context.Context, e Env, man Manifest, in Info) (string, error) {
 		case !in.Running:
 			return "", fmt.Errorf("%s's server isn't running", man.Display)
 		case !startedByAFK(e, man, in):
-			return "", fmt.Errorf("%s's server at %s wasn't started by AFK (or AFK can't tell that it was), so AFK leaves it running; lms server stop stops it", man.Display, in.URL)
+			own := "its own command stops it"
+			for _, b := range man.Bins {
+				if b.Name == in.Bin && len(b.ServerOff) > 0 {
+					own = b.Name + " " + strings.Join(b.ServerOff, " ") + " stops it"
+				}
+			}
+			return "", fmt.Errorf("%s's server at %s wasn't started by AFK (or AFK can't tell that it was), so AFK leaves it running; %s", man.Display, in.URL, own)
 		}
 		for _, b := range man.Bins {
 			if b.Name == in.Bin && len(b.ServerOff) > 0 {

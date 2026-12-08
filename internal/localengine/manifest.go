@@ -58,12 +58,19 @@ type Bin struct {
 	// no process of its own. {port} is the port.
 	ServerOn  []string `toml:"server_on"`
 	ServerOff []string `toml:"server_off"`
+	// StartHint is the command to start a server AFK doesn't start
+	// itself, as its start asks things only you can answer (Strata's
+	// launch picks a model).
+	StartHint string `toml:"start_hint"`
 }
 
 // Install is one way the vendor says to install the engine.
 type Install struct {
 	// Method is script (a script the vendor serves, which AFK downloads
-	// and shows before it is run), brew or winget.
+	// and shows before it is run), brew, winget, uv (a Python tool that
+	// uv installs for you alone), download (one program the vendor
+	// publishes, saved to ~/.local/bin) or manual (steps AFK only shows:
+	// a system package, or an installer with windows to click through).
 	Method string   `toml:"method"`
 	OS     []string `toml:"os"`
 	// NotOn are os/arch pairs the way doesn't work on ("darwin/amd64").
@@ -71,8 +78,12 @@ type Install struct {
 	URL   string   `toml:"url"`
 	Shell string   `toml:"shell"`
 	Args  []string `toml:"args"`
-	// Package is the formula or winget id.
+	// Package is the formula, winget id or Python package.
 	Package string `toml:"package"`
+	// File is the name a download is saved under in ~/.local/bin.
+	File string `toml:"file"`
+	// Steps are the commands of a manual way, shown and never run.
+	Steps []string `toml:"steps"`
 	// Root says the way needs root (Ollama's Linux script): it runs in
 	// your terminal, never from the web UI, and sudo is the vendor's.
 	Root    bool   `toml:"root"`
@@ -81,15 +92,20 @@ type Install struct {
 }
 
 // Methods are the ways AFK can install an engine.
-var Methods = []string{"script", "brew", "winget"}
+var Methods = []string{"script", "brew", "winget", "uv", "download", "manual"}
 
 // On reports whether the way works on the system.
 func (i Install) On(goos string) bool { return len(i.OS) == 0 || slices.Contains(i.OS, goos) }
 
 // Tool is the program the way needs on PATH.
 func (i Install) Tool() string {
-	if i.Method == "script" {
+	switch i.Method {
+	case "script":
 		return i.Shell
+	case "download":
+		return "curl"
+	case "manual":
+		return ""
 	}
 	return i.Method
 }
@@ -127,6 +143,7 @@ var embedded embed.FS
 
 var (
 	nameRE = regexp.MustCompile(`^[a-z][a-z0-9.-]*$`)
+	binRE  = regexp.MustCompile(`^[a-z][a-z0-9._-]*$`)
 	pkgRE  = regexp.MustCompile(`^[A-Za-z0-9@][A-Za-z0-9@/._+-]*$`)
 	argRE  = regexp.MustCompile(`^[A-Za-z0-9{][A-Za-z0-9._+{}=:/-]*$`)
 	envRE  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*=[A-Za-z0-9._:{}/-]*$`)
@@ -154,13 +171,16 @@ func (m Manifest) validate(path string) error {
 		return fmt.Errorf("%s: at least one [[bin]] is needed", path)
 	}
 	for _, b := range m.Bins {
-		if !nameRE.MatchString(b.Name) {
+		if !binRE.MatchString(b.Name) {
 			return fmt.Errorf("%s: bin %q is no program name", path, b.Name)
 		}
 		for _, a := range slices.Concat(b.Version, b.Serve, b.ServerOn, b.ServerOff) {
 			if !argRE.MatchString(a) && !strings.HasPrefix(a, "--") {
 				return fmt.Errorf("%s: bin %s: argument %q isn't allowed", path, b.Name, a)
 			}
+		}
+		if len(b.StartHint) > 120 || strings.ContainsFunc(b.StartHint, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+			return fmt.Errorf("%s: bin %s: start_hint isn't allowed", path, b.Name)
 		}
 		for _, e := range b.ServeEnv {
 			if !envRE.MatchString(e) {
@@ -186,6 +206,22 @@ func (m Manifest) validate(path string) error {
 					return fmt.Errorf("%s: argument %q isn't allowed", at, a)
 				}
 			}
+		case "download":
+			if !strings.HasPrefix(i.URL, "https://") {
+				return fmt.Errorf("%s: a download's url must be https", at)
+			}
+			if !nameRE.MatchString(i.File) {
+				return fmt.Errorf("%s: a download needs a file name", at)
+			}
+		case "manual":
+			if len(i.Steps) == 0 {
+				return fmt.Errorf("%s: a manual way needs its steps", at)
+			}
+			for _, s := range i.Steps {
+				if s == "" || len(s) > 200 || strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+					return fmt.Errorf("%s: step %q isn't allowed", at, s)
+				}
+			}
 		default:
 			if !pkgRE.MatchString(i.Package) {
 				return fmt.Errorf("%s: %s needs a package name", at, i.Method)
@@ -198,7 +234,7 @@ func (m Manifest) validate(path string) error {
 // All are the engines AFK knows, in the order they are shown.
 func All() []Manifest {
 	var out []Manifest
-	for _, n := range []string{"ollama", "llamacpp", "lmstudio"} {
+	for _, n := range []string{"ollama", "llamacpp", "lmstudio", "strata", "koboldcpp", "lemonade", "mlx"} {
 		b, err := embedded.ReadFile("manifests/" + n + ".toml")
 		if err != nil {
 			panic(err)

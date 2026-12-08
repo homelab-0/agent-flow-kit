@@ -2,6 +2,7 @@ package tui
 
 import (
 	tea "charm.land/bubbletea/v2"
+	"strings"
 )
 
 // The Local tab's Engines view: Ollama, llama.cpp and LM Studio on this machine,
@@ -68,6 +69,18 @@ func (p *Panel) enginesKey(k string) tea.Cmd {
 		return nil
 	}
 	switch k {
+	case "a":
+		// An engine AFK doesn't know by name: where its server listens.
+		p.ask = &panelAsk{tab: TabLocal, label: "Add an engine of your own", verb: "add",
+			hint: "The address its server listens on, on this machine, such as http://127.0.0.1:8081. AFK looks there for models from then on.",
+			done: func(text string) tea.Cmd {
+				if f := strings.Fields(text); len(f) == 1 {
+					return p.run("local", "engine", "url", "add", f[0])
+				}
+				p.notice = "Give one address, such as http://127.0.0.1:8081"
+				return nil
+			}}
+		return nil
 	case "b":
 		if !e.Running {
 			p.notice = e.Display + " isn't running; s starts it"
@@ -175,7 +188,7 @@ func (p *Panel) enginesLines(w int) ([]line, line) {
 		}
 	}
 	out = append(out, nil)
-	for _, l := range wrap("i, u, x and S show what they will run and ask first. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Recipes AFK started (afk local run <recipe>, in a container or natively) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
+	for _, l := range wrap("i, u, x and S show what they will run and ask first. a adds an engine of your own by its address. A step that needs root runs in this terminal, where sudo asks for your password. AFK starts servers on 127.0.0.1 only, and never starts or stops a system service. Recipes AFK started (afk local run <recipe>, in a container or natively) are listed after the engines; s stops one. b times a model (afk local bench): it generates tokens, so the GPU is busy for a minute or so.", max(w-4, 20)) {
 		out = append(out, line{sg(t.Dim, " "+l)})
 	}
 	return out, keys

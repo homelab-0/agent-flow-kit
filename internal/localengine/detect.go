@@ -238,6 +238,10 @@ func fallbackPath(e Env, man Manifest, bin string) string {
 			cands = []string{filepath.Join(la, "Programs", "Ollama", "ollama.exe")}
 		}
 	}
+	if len(cands) == 0 && e.GOOS != "windows" {
+		// Where a per-user install puts a program, on PATH or not.
+		cands = []string{filepath.Join(e.Home, ".local", "bin", bin)}
+	}
 	for _, c := range cands {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
 			return c
@@ -302,6 +306,8 @@ func method(ctx context.Context, e Env, man Manifest, path string) (string, stri
 		return "app", "LM Studio's app"
 	case strings.Contains(slash, "/Cellar/") || strings.HasPrefix(slash, "/opt/homebrew/") || strings.HasPrefix(slash, "/home/linuxbrew/"):
 		return "brew", "Homebrew"
+	case strings.Contains(slash, "/uv/tools/") || strings.Contains(resolvedSlash(path), "/uv/tools/"):
+		return "uv", "uv tool"
 	case strings.Contains(slash, "/mise/installs/"):
 		return "mise", "mise"
 	case e.GOOS == "windows" && strings.Contains(strings.ToLower(slash), "/winget/"):

@@ -21,8 +21,29 @@ import (
 
 func TestManifests(t *testing.T) {
 	all := All()
-	if len(all) != 3 || all[0].Name != "ollama" || all[1].Name != "llama.cpp" || all[2].Name != "lmstudio" {
+	if strings.Join(Names(), " ") != "ollama llama.cpp lmstudio strata koboldcpp lemonade mlx" || len(all) != 7 {
 		t.Fatalf("engines %v", Names())
+	}
+	// Strata's launch asks for a model, so AFK only says how to start
+	// it; KoboldCpp is one program to download; Lemonade's packages are
+	// the vendor's to install; MLX comes through uv.
+	st, _ := Lookup("strata")
+	if st.Install[0].Method != "script" || st.Install[0].Root || st.Bins[0].StartHint != "strata launch" || strings.Join(st.Bins[0].ServerOff, " ") != "launch --stop" {
+		t.Errorf("strata manifest %+v", st)
+	}
+	kc, _ := Lookup("koboldcpp")
+	if kc.Install[0].Method != "download" || kc.Install[0].Tool() != "curl" || kc.Install[0].File != "koboldcpp" || !strings.HasPrefix(kc.Install[0].URL, "https://github.com/LostRuins/koboldcpp/releases/latest/download/") {
+		t.Errorf("koboldcpp manifest %+v", kc)
+	}
+	le, _ := Lookup("lemonade")
+	for _, w := range le.Install {
+		if w.Method != "manual" || w.Tool() != "" || len(w.Steps) == 0 {
+			t.Errorf("lemonade way %+v", w)
+		}
+	}
+	mx, _ := Lookup("MLX")
+	if mx.Install[0].Method != "uv" || mx.Install[0].Package != "mlx-lm" || mx.Bins[0].Name != "mlx_lm.server" || mx.Install[0].On("linux") {
+		t.Errorf("mlx manifest %+v", mx)
 	}
 	for _, n := range []string{"llama.cpp", "llamacpp", "llama-cpp", "LLAMA.CPP", "ollama", "Ollama"} {
 		if _, ok := Lookup(n); !ok {
@@ -45,13 +66,17 @@ func TestManifests(t *testing.T) {
 
 func TestManifestValidate(t *testing.T) {
 	bad := map[string]string{
-		"http script": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"http://x\"\nshell=\"sh\"\n",
-		"odd shell":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"https://x\"\nshell=\"python\"\n",
-		"npm":         "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"npm\"\npackage=\"x\"\n",
-		"option pkg":  "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"brew\"\npackage=\"--force\"\n",
-		"env":         "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\nserve_env=[\"LD_PRELOAD=/x;rm\"]\n",
-		"no bin":      "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n",
-		"unknown key": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\nsudo=true\n[[bin]]\nname=\"x\"\n",
+		"http script":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"http://x\"\nshell=\"sh\"\n",
+		"odd shell":     "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"script\"\nurl=\"https://x\"\nshell=\"python\"\n",
+		"npm":           "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"npm\"\npackage=\"x\"\n",
+		"option pkg":    "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"brew\"\npackage=\"--force\"\n",
+		"env":           "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\nserve_env=[\"LD_PRELOAD=/x;rm\"]\n",
+		"no bin":        "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n",
+		"http download": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"download\"\nurl=\"http://x\"\nfile=\"x\"\n",
+		"download path": "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"download\"\nurl=\"https://x\"\nfile=\"../x\"\n",
+		"no steps":      "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"manual\"\n",
+		"escape step":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\n[[bin]]\nname=\"x\"\n[[install]]\nmethod=\"manual\"\nsteps=[\"a\\u001bb\"]\n",
+		"unknown key":   "name=\"x\"\ndisplay=\"X\"\nengine=\"x\"\nport=1\nsudo=true\n[[bin]]\nname=\"x\"\n",
 	}
 	for name, doc := range bad {
 		if _, err := parse("t.toml", []byte(doc)); err == nil {

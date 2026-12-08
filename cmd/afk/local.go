@@ -30,7 +30,7 @@ const localUsage = `afk local: this machine, for running models on it
                             the catalogs of recipes kept here, or download
                             them again
   afk local engines [--json]
-                            Ollama, llama.cpp and LM Studio here: installed, running,
+                            the engines AFK knows, here: installed, running,
                             the build for this GPU, their models
   afk local engine add|update|remove|start|stop <engine>
   afk local engine service <engine> on|off

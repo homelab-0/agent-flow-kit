@@ -1,0 +1,21 @@
+# MLX LM: https://github.com/ml-explore/mlx-lm (MIT), Apple silicon only
+name = "mlx"
+display = "MLX"
+engine = "mlx"
+port = 8080
+docs = "https://github.com/ml-explore/mlx-lm"
+
+# mlx_lm.server loads the model a request names, from the Hugging Face
+# cache. It has the OpenAI chat API only, so agent CLIs reach it through
+# a gateway that speaks the Messages API.
+[[bin]]
+name = "mlx_lm.server"
+serve = ["--host", "127.0.0.1", "--port", "{port}"]
+
+[[install]]
+method = "uv"
+os = ["darwin"]
+not_on = ["darwin/amd64"]
+package = "mlx-lm"
+note = "MLX runs on Apple silicon only. Its server has no Messages API, so AFK lists it as needing a gateway; LM Studio runs MLX models with one"
+checked = "source read 2026-12-08"
