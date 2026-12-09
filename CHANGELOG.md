@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.14.0...v0.14.1) (2026-12-09)
+
+
+### Fixes
+
+* **local:** don't call a model too big when shared memory is only in use ([#366](https://github.com/homelab-0/agent-flow-kit/issues/366)) ([be822f6](https://github.com/homelab-0/agent-flow-kit/commit/be822f6c7c89a2f51ffd24ea9e10a1522229c6bf))
+
 ## [0.14.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.13.0...v0.14.0) (2026-12-09)
 
 
