@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.14.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.13.0...v0.14.0) (2026-12-09)
+
+
+### Features
+
+* **local:** add Strata, KoboldCpp, Lemonade and MLX engines, and engine URLs ([#363](https://github.com/homelab-0/agent-flow-kit/issues/363)) ([0b88853](https://github.com/homelab-0/agent-flow-kit/commit/0b88853688556a10cb7f544f45828dddfe0edebb))
+* **local:** choose where model lists come from, with Hugging Face first ([#361](https://github.com/homelab-0/agent-flow-kit/issues/361)) ([9adb889](https://github.com/homelab-0/agent-flow-kit/commit/9adb88908f67fb57a2c42aa897571d3d0b7a0990))
+* **local:** list LM Studio's staff picks as a model source ([#364](https://github.com/homelab-0/agent-flow-kit/issues/364)) ([b799994](https://github.com/homelab-0/agent-flow-kit/commit/b799994399286825965d04b6939b5e07c1ad0ba4))
+* **local:** read shared GPU memory on Macs, AMD integrated GPUs and Windows ([#359](https://github.com/homelab-0/agent-flow-kit/issues/359)) ([e8cea02](https://github.com/homelab-0/agent-flow-kit/commit/e8cea0211d92eef44470a434d37245f53cdb02da))
+* **tui:** show a model's family logo on unnamed gateways and local model rows ([#360](https://github.com/homelab-0/agent-flow-kit/issues/360)) ([241277d](https://github.com/homelab-0/agent-flow-kit/commit/241277d01fa5f9cb42364e46d317281ccd4b91c8))
+
+
+### Fixes
+
+* **local:** polish sweep for local models, logos and mistyped commands ([#365](https://github.com/homelab-0/agent-flow-kit/issues/365)) ([d40cf6a](https://github.com/homelab-0/agent-flow-kit/commit/d40cf6a4b087faf9fa05a88b17cb541d5b81d9a5))
+
 ## [0.13.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.12.0...v0.13.0) (2026-12-08)
 
 
