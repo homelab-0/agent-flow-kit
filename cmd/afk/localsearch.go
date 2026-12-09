@@ -35,14 +35,18 @@ cache, its tensor table the experts of a mixture of experts, and its chat
 template says whether it handles tools. Each quantization's size is the
 file's size on Hugging Face. The fit is AFK's estimate: weights, KV cache
 at the context (f16, as llama.cpp keeps it) and about 600 MB for the
-engine, against the GPUs' free memory less 512 MiB each. A load
+engine, against the GPUs' free memory less 512 MiB each (on a GPU that
+uses the machine's memory: the machine's available memory less 1 GiB,
+2 GiB on a Mac). A load
 (afk local pull, afk local load) measures the real figure.
 
   fits on GPU      all of it on the GPU at the context
   experts on CPU   a mixture of experts' experts in system memory, the
                    rest on the GPU: runs, more slowly
   CPU offload      some layers in system memory: runs, slowly
-  too big          more than GPU and system memory together
+  memory in use    the machine has room for it, but not with what is
+                   free now; closing other programs can make room
+  too big          more than the machine's GPU and system memory together
 
 Only a model that fits on the GPU (or with its experts on the CPU) at the
 target context, and whose chat template handles tools, is marked for
@@ -252,7 +256,12 @@ func printSearchRepo(w io.Writer, r localsearch.RepoReport) {
 			need = hw.Bytes(q.Fit.Need)
 		}
 		fit := localmodels.LevelText(q.Fit.Level)
-		if q.Fit.Level != localmodels.OnGPU && q.Fit.MaxCtx >= 4096 && q.Fit.MaxCtx < q.Fit.Ctx {
+		switch {
+		case q.Fit.Level == localmodels.Busy:
+			if q.Fit.NowCtx > 0 {
+				fit += ", fits now up to " + localmodels.CtxLabel(q.Fit.NowCtx)
+			}
+		case q.Fit.Level != localmodels.OnGPU && q.Fit.MaxCtx >= 4096 && q.Fit.MaxCtx < q.Fit.Ctx:
 			fit += ", GPU up to " + localmodels.CtxLabel(q.Fit.MaxCtx)
 		}
 		pull := q.Pull
@@ -268,7 +277,7 @@ func printSearchRepo(w io.Writer, r localsearch.RepoReport) {
 		if f.GPUUnread {
 			unread = ", counting a GPU whose use AFK can't read as idle"
 		}
-		fmt.Fprintf(w, "\nGPU memory free: %s · system memory free: %s (less reserves%s)\n", hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree), unread)
+		fmt.Fprintln(w, "\n"+localmodels.FreeText(f)+unread+")")
 		for _, n := range f.Notes {
 			fmt.Fprintln(w, "note:", n)
 		}

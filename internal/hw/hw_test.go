@@ -289,8 +289,8 @@ func TestDarwin(t *testing.T) {
 	if m.GPUs[0].Memory() != "shared with the machine" || m.GPUs[0].Shared() != "uses the machine's memory, up to a share macOS doesn't report" {
 		t.Errorf("memory: %q", m.GPUs[0].Memory())
 	}
-	// vm_stat's free and inactive pages, 16 KiB each.
-	if want := int64(120000+900000) * 16384; m.Memory.Total != 64<<30 || !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, vm_stat free + inactive pages" {
+	// vm_stat's free, inactive and speculative pages, 16 KiB each.
+	if want := int64(120000+900000+8000) * 16384; m.Memory.Total != 64<<30 || !m.Memory.AvailableKnown || m.Memory.Available != want || m.Memory.Source != "sysctl, vm_stat free + inactive + speculative pages" {
 		t.Errorf("memory: %+v, want %d available", m.Memory, want)
 	}
 	if m.GPUs[0].SharedLimit != 0 {
@@ -462,10 +462,21 @@ func TestDarwinLimitAndNoVMStat(t *testing.T) {
 func TestVMStatBad(t *testing.T) {
 	for _, s := range []string{"", "Pages free: 1.\n", "Mach Virtual Memory Statistics: (page size of 0 bytes)\nPages free: 1.\n",
 		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: x.\n",
-		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\n"} {
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\n",
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: 1.\nPages free: 2.\n",
+		"Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 1.\nPages inactive: 1.\nPages speculative: -3.\n"} {
 		if n, _, ok := parseVMStat(s); ok {
 			t.Errorf("%q read as %d", s, n)
 		}
+	}
+}
+
+// An older vm_stat without a speculative line still reads, and says what
+// it counted.
+func TestVMStatNoSpeculative(t *testing.T) {
+	n, src, ok := parseVMStat("Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 10.\nPages inactive: 5.\nPages purgeable: 99.\n")
+	if !ok || n != 15*4096 || src != "vm_stat free + inactive pages" {
+		t.Errorf("%d %q %v", n, src, ok)
 	}
 }
 

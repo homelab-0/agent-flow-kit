@@ -199,13 +199,18 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 		f := q.Fit
 		st := "ok"
 		switch f.Level {
-		case localmodels.ExpertsCPU, localmodels.CPUOffload:
+		case localmodels.ExpertsCPU, localmodels.CPUOffload, localmodels.Busy:
 			st = "partly"
 		case localmodels.TooBig, localmodels.Unknown:
 			st = "bad"
 		}
 		fit := localmodels.LevelText(f.Level)
-		if f.Level != localmodels.OnGPU && f.MaxCtx >= 4096 && f.MaxCtx < f.Ctx {
+		switch {
+		case f.Level == localmodels.Busy:
+			if f.NowCtx > 0 {
+				fit += " · now ≤" + ctxShort(f.NowCtx)
+			}
+		case f.Level != localmodels.OnGPU && f.MaxCtx >= 4096 && f.MaxCtx < f.Ctx:
 			fit += " · GPU ≤" + ctxShort(f.MaxCtx)
 		}
 		tail := ""
@@ -249,8 +254,26 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 		if f.GPUUnread {
 			unread = "; a GPU whose use AFK can't read is counted as idle"
 		}
-		for _, l := range wrap(fmt.Sprintf("AFK's estimate at %s of context, from %s's header: weights, KV cache and about 600 MB for llama.cpp, against %s free on the GPUs and %s of system memory (less reserves%s). A load measures the real figure.",
-			ctxShort(r.CheckCtx), r.HeaderFrom, hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree), unread), max(w-4, 20)) {
+		ram := hw.Bytes(f.RAMFree)
+		if f.FreeUnread {
+			ram = "an unread amount"
+		}
+		against := fmt.Sprintf("%s free on the GPUs and %s of system memory (less reserves%s)", hw.Bytes(f.GPUFree), ram, unread)
+		if f.Unified {
+			free := hw.Bytes(f.GPUFree) + " free"
+			if f.FreeUnread {
+				free = "an unread amount"
+			}
+			against = fmt.Sprintf("%s of the memory the GPU shares with the machine (less a %s reserve%s)", free, hw.Bytes(f.Reserve), unread)
+			if f.RAMFree > 0 {
+				against += fmt.Sprintf(", and %s past the GPU's limit for the CPU", hw.Bytes(f.RAMFree))
+			}
+			if f.Capacity > 0 {
+				against += fmt.Sprintf("; with nothing else running that would be %s", hw.Bytes(f.Capacity))
+			}
+		}
+		for _, l := range wrap(fmt.Sprintf("AFK's estimate at %s of context, from %s's header: weights, KV cache and about 600 MB for llama.cpp, against %s. A load measures the real figure.",
+			ctxShort(r.CheckCtx), r.HeaderFrom, against), max(w-4, 20)) {
 			out = append(out, line{sg(t.Dim, " "+l)})
 		}
 	}

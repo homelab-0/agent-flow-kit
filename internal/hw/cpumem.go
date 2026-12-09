@@ -309,9 +309,12 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 	return []GPU{g}
 }
 
-// darwinAvailable is vm_stat's free and inactive pages: the pages macOS
-// has no current use for. macOS has no figure of its own for what new
-// work can have, so this one is named for what it is.
+// darwinAvailable is the pages vm_stat says macOS has no current use
+// for: free and inactive ones, and where vm_stat lists them the
+// speculative ones (read ahead and not yet used; vm_stat leaves them out
+// of "free", though the kernel counts them free). Purgeable pages are not
+// added: they sit on the other lists already. macOS has no figure of its
+// own for what new work can have, so the source names the pages counted.
 func darwinAvailable(ctx context.Context, e Env) (int64, string, bool) {
 	if e.Run == nil {
 		return 0, "", false
@@ -323,11 +326,12 @@ func darwinAvailable(ctx context.Context, e Env) (int64, string, bool) {
 	return parseVMStat(string(out))
 }
 
-// parseVMStat reads vm_stat's page size and its free and inactive page
-// counts.
+// parseVMStat reads vm_stat's page size and the page counts
+// darwinAvailable names. Free and inactive must be there; speculative
+// is counted when it is.
 func parseVMStat(s string) (int64, string, bool) {
-	var page, pages int64
-	found := 0
+	var page int64
+	counts := map[string]int64{}
 	for i, ln := range strings.Split(s, "\n") {
 		if i == 0 {
 			_, rest, ok := strings.Cut(ln, "page size of ")
@@ -349,20 +353,29 @@ func parseVMStat(s string) (int64, string, bool) {
 		if !ok {
 			continue
 		}
-		switch strings.TrimSpace(k) {
-		case "Pages free", "Pages inactive":
+		switch k = strings.TrimSpace(k); k {
+		case "Pages free", "Pages inactive", "Pages speculative":
 			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64)
-			if err != nil || n < 0 || n > (1<<62)/page {
+			if err != nil || n < 0 || n > (1<<60)/page {
 				return 0, "", false
 			}
-			pages += n
-			found++
+			if _, dup := counts[k]; dup {
+				return 0, "", false
+			}
+			counts[k] = n
 		}
 	}
-	if found != 2 {
+	free, okF := counts["Pages free"]
+	inactive, okI := counts["Pages inactive"]
+	if !okF || !okI {
 		return 0, "", false
 	}
-	return pages * page, "vm_stat free + inactive pages", true
+	pages, src := free+inactive, "vm_stat free + inactive"
+	if n, ok := counts["Pages speculative"]; ok {
+		pages += n
+		src += " + speculative"
+	}
+	return pages * page, src + " pages", true
 }
 
 // statValue is one "key value" line of a cgroup stat file (0 if absent).

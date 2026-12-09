@@ -598,7 +598,7 @@ export interface GGUFShape {
 }
 
 export interface GGUFFit {
-  level: "gpu" | "experts" | "cpu" | "too-big" | "unknown";
+  level: "gpu" | "experts" | "cpu" | "busy" | "too-big" | "unknown";
   ctx: number;
   weights: number;
   kv: number;
@@ -606,6 +606,11 @@ export interface GGUFFit {
   gpu_free: number;
   ram_free: number;
   gpu_unread?: boolean;
+  unified?: boolean;
+  reserve?: number;
+  capacity?: number;
+  free_unread?: boolean;
+  now_ctx?: number;
   max_ctx?: number;
   agent: boolean;
   text: string;
