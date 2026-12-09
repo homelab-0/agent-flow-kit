@@ -1040,8 +1040,8 @@ function LocalModels() {
   );
 }
 
-const levelLabel: Record<GGUFFit["level"], string> = { gpu: "fits on GPU", experts: "experts on CPU", cpu: "CPU offload", "too-big": "too big", unknown: "unknown" };
-const levelClass: Record<GGUFFit["level"], string> = { gpu: "good", experts: "warn", cpu: "warn", "too-big": "bad", unknown: "faint" };
+const levelLabel: Record<GGUFFit["level"], string> = { gpu: "fits on GPU", experts: "experts on CPU", cpu: "CPU offload", busy: "memory in use", "too-big": "too big", unknown: "unknown" };
+const levelClass: Record<GGUFFit["level"], string> = { gpu: "good", experts: "warn", cpu: "warn", busy: "warn", "too-big": "bad", unknown: "faint" };
 
 function bytesText(n: number): string {
   const gib = n / 2 ** 30;

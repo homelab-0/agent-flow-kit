@@ -77,7 +77,7 @@ func TestFitGGUFLevels(t *testing.T) {
 	}
 	// Apple silicon: one pool of memory.
 	mac := hw.Machine{GPUs: []hw.GPU{{Vendor: "apple", Counts: true, Unified: true}}, Memory: hw.Memory{Available: 40 << 30, AvailableKnown: true}}
-	if f := FitGGUF(qwen3_8b(), 5<<30, mac, TargetCtx); f.Level != OnGPU || f.GPUFree != 36<<30 {
+	if f := FitGGUF(qwen3_8b(), 5<<30, mac, TargetCtx); f.Level != OnGPU || f.GPUFree != 39<<30 {
 		t.Errorf("unified: %+v", f)
 	}
 	// No GPU: the CPU.
@@ -128,7 +128,7 @@ func TestFitGGUFUnified(t *testing.T) {
 		Memory: hw.Memory{Total: 64 << 30, Available: 40 << 30, AvailableKnown: true},
 	}
 	f := FitGGUF(qwen3_8b(), 5_200_000_000, mac, TargetCtx)
-	if f.Level != OnGPU || !f.Agent || f.GPUFree != 36<<30 || f.RAMFree != 0 {
+	if f.Level != OnGPU || !f.Agent || f.GPUFree != 39<<30 || f.RAMFree != 0 || !f.Unified || f.Capacity != 63<<30 {
 		t.Fatalf("mac: %+v", f)
 	}
 	// macOS's own cap on the GPU isn't reported: the verdict says so.
@@ -155,15 +155,14 @@ func TestFitGGUFUnified(t *testing.T) {
 		Memory: hw.Memory{Total: 64 << 30, Available: 40 << 30, AvailableKnown: true},
 	}
 	f = FitGGUF(qwen3_8b(), 5_200_000_000, apu, TargetCtx)
-	if f.Level != CPUOffload || f.GPUFree != 14<<30 || f.RAMFree != 22<<30 {
+	if f.Level != CPUOffload || f.GPUFree != 14<<30 || f.RAMFree != 25<<30 {
 		t.Errorf("apu: %+v", f)
 	}
 	if f := FitGGUF(qwen3_8b(), 2<<30, apu, 16384); f.Level != OnGPU {
 		t.Errorf("apu small: %+v", f)
 	}
-	// Experts kept off the GPU still come out of the one pool: 24 GiB of
-	// them is more than the 22 GiB past the GPU's limit, but the rest of
-	// the model leaves the GPU's share half empty, so it all fits.
+	// Experts kept off the GPU still come out of the one pool: the rest
+	// of the model leaves the GPU's share half empty, so it all fits.
 	moe := qwen3_8b()
 	moe.Experts, moe.ExpertsUsed, moe.TensorBytes, moe.ExpertBytes = 128, 8, 100, 80
 	if f := FitGGUF(moe, 30<<30, apu, 16384); f.Level != ExpertsCPU {
@@ -172,5 +171,49 @@ func TestFitGGUFUnified(t *testing.T) {
 	// Past the pool it doesn't.
 	if f := FitGGUF(moe, 40<<30, apu, 16384); f.Level == ExpertsCPU || f.Level == OnGPU {
 		t.Errorf("apu experts past the pool: %+v", f)
+	}
+}
+
+// A 16 GiB Mac with most of its memory in use: a small model the machine
+// has room for reads "memory in use" with the context that fits now, and
+// never "too big"; one past the machine itself still does.
+func TestFitGGUFUnifiedBusy(t *testing.T) {
+	mac := hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "apple", Name: "Apple M1 Pro GPU", Counts: true, Unified: true}},
+		Memory: hw.Memory{Total: 16 << 30, Available: 3865470566, AvailableKnown: true}, // 3.6 GiB
+	}
+	small := gguf.Shape{Arch: "qwen3", Layers: 28, KVKnown: true, KVPerToken: 114688, TrainCtx: 40960, Tools: true, HasTemplate: true}
+	f := FitGGUF(small, 397<<20, mac, TargetCtx)
+	if f.Level != Busy || f.Agent || f.Ctx != 40960 || !f.Unified || f.Capacity != 15<<30 {
+		t.Fatalf("busy: %+v", f)
+	}
+	if f.GPUFree != 3865470566-1<<30 || f.RAMFree != 0 {
+		t.Errorf("free: %+v", f)
+	}
+	if f.MaxCtx < 12*1024 || f.MaxCtx >= f.Ctx {
+		t.Errorf("max ctx: %+v", f)
+	}
+	for _, want := range []string{"this machine has room for that (15.0 GiB)", "is free now", "fits up to " + CtxLabel(f.MaxCtx)} {
+		if !strings.Contains(f.Text, want) {
+			t.Errorf("text %q lacks %q", f.Text, want)
+		}
+	}
+	if LevelText(f.Level) != "memory in use" {
+		t.Errorf("label: %q", LevelText(f.Level))
+	}
+	// At a context that fits in what is free, it fits.
+	if f := FitGGUF(small, 397<<20, mac, 8192); f.Level != OnGPU || f.Ctx != 8192 {
+		t.Errorf("8K: %+v", f)
+	}
+	// More than the machine has: too big, whatever is free.
+	if f := FitGGUF(small, 20<<30, mac, TargetCtx); f.Level != TooBig || !strings.Contains(f.Text, "15.0 GiB") {
+		t.Errorf("too big: %+v", f)
+	}
+	// A card with memory of its own, full of something else: the same.
+	pc := forgeGGUF()
+	pc.GPUs[0].VRAMUsed, pc.GPUs[0].UsedKnown = pc.GPUs[0].VRAMTotal, true
+	pc.Memory.Available = 5 << 30
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, pc, TargetCtx); f.Level != Busy || f.Unified || f.Capacity == 0 {
+		t.Errorf("pc busy: %+v", f)
 	}
 }
