@@ -95,13 +95,15 @@ func matchLen(id string, c Card, n string) int {
 	return best
 }
 
-// gpuGB is a GPU's memory in GB as the catalog counts it (GiB).
+// gpuGB is a GPU's memory in GB as the catalog counts it (GiB). A GPU
+// that uses the machine's memory is the size of the machine, as the
+// catalog's unified cards are, whatever small part is its own.
 func gpuGB(g hw.GPU, m hw.Machine) float64 {
-	if g.VRAMKnown && g.VRAMTotal > 0 {
-		return float64(g.VRAMTotal) / (1 << 30)
-	}
 	if g.Unified && m.Memory.Total > 0 {
 		return float64(m.Memory.Total) / (1 << 30)
+	}
+	if g.VRAMKnown && g.VRAMTotal > 0 {
+		return float64(g.VRAMTotal) / (1 << 30)
 	}
 	return 0
 }
@@ -133,7 +135,9 @@ func MatchCard(cat *Catalog, g hw.GPU, m hw.Machine) (card string, ambiguous []s
 	names := gpuNames(g.Name)
 	var hits []hit
 	for id, c := range cat.Cards {
-		if !sameVendor(g.Vendor, c) || !memoryClose(c, gb) {
+		// A GPU that borrows the machine's memory is as large as the
+		// machine: only a card of that kind is the same thing.
+		if !sameVendor(g.Vendor, c) || !memoryClose(c, gb) || g.Integrated && !cardUnified(id, c) {
 			continue
 		}
 		l := 0

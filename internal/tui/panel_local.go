@@ -94,7 +94,11 @@ func (p *Panel) localDetail(m *hw.Machine, it localItem, w int) []line {
 	case "gpu":
 		g := it.gpu
 		out = append(out, t.field("gpu", sg(t.Bold, g.Name)))
-		out = append(out, t.field("memory", sg(t.Plain, g.Memory())))
+		if sh := g.Shared(); sh != "" {
+			out = append(out, t.wrapField("memory", sh, w)...)
+		} else {
+			out = append(out, t.field("memory", sg(t.Plain, g.Memory())))
+		}
 		if d := g.Detail(); d != "" {
 			out = append(out, t.field("details", sg(t.Plain, d)))
 		}

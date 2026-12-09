@@ -62,9 +62,21 @@ type GPU struct {
 	UsedKnown bool `json:"used_known"`
 	// Unified is a GPU that uses system memory as its own (Apple
 	// silicon, NVIDIA GB10): its memory is the machine's RAM.
-	Unified bool   `json:"unified,omitempty"`
-	Driver  string `json:"driver,omitempty"`
-	CUDA    string `json:"cuda,omitempty"`
+	Unified bool `json:"unified,omitempty"`
+	// SharedLimit is how much of the machine's memory a unified GPU may
+	// use, in bytes, where the OS says (an AMD integrated GPU's GTT
+	// size, macOS's iogpu.wired_limit_mb when someone set it); 0 when
+	// it wasn't read. SharedUsed is how much of that is in use, where
+	// SharedUsedKnown.
+	SharedLimit     int64 `json:"shared_limit,omitempty"`
+	SharedUsed      int64 `json:"shared_used,omitempty"`
+	SharedUsedKnown bool  `json:"shared_used_known,omitempty"`
+	// Integrated is a GPU built into the CPU that borrows system memory
+	// (an AMD or Intel one). It counts only when no GPU with memory of
+	// its own does.
+	Integrated bool   `json:"integrated,omitempty"`
+	Driver     string `json:"driver,omitempty"`
+	CUDA       string `json:"cuda,omitempty"`
 	// Compute is NVIDIA's compute capability ("12.0").
 	Compute string `json:"compute,omitempty"`
 	// Counts is whether the GPU counts for local models: enough memory
@@ -149,7 +161,14 @@ type Env struct {
 	// MemTotal and MemAvail read system memory where there is no
 	// /proc/meminfo (Windows); nil elsewhere.
 	SysMem func() (total, avail int64, ok bool)
-	Now    func() time.Time
+	// Adapters lists the display adapters Windows has present, with the
+	// memory each driver reports; nil elsewhere.
+	Adapters func() []Adapter
+	// AMDFusion asks the amdgpu driver whether a card (its render node
+	// under /dev/dri) is built into the CPU; ok is false when the driver
+	// couldn't be asked. nil where there is no such driver.
+	AMDFusion func(node string) (fusion, ok bool)
+	Now       func() time.Time
 }
 
 // DefaultEnv reads the real machine.
@@ -157,12 +176,14 @@ func DefaultEnv() Env {
 	home, _ := os.UserHomeDir()
 	return Env{
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Home: home,
-		Run:      run,
-		LookPath: exec.LookPath,
-		Getenv:   os.Getenv,
-		Statfs:   statfs,
-		SysMem:   sysMem,
-		Now:      time.Now,
+		Run:       run,
+		LookPath:  exec.LookPath,
+		Getenv:    os.Getenv,
+		Statfs:    statfs,
+		SysMem:    sysMem,
+		Adapters:  adapters,
+		AMDFusion: amdFusion,
+		Now:       time.Now,
 	}
 }
 
@@ -243,10 +264,13 @@ func probeGPUs(ctx context.Context, e Env) ([]GPU, []string) {
 		}
 	case "darwin":
 		out = append(out, probeAppleGPU(ctx, e)...)
+	case "windows":
+		out = append(out, probeWindowsGPUs(e, nv)...)
 	}
 	for i := range out {
 		judge(&out[i])
 	}
+	judgeIntegrated(out)
 	notes = uniq(notes)
 	// The GPUs that count first, the most memory first.
 	sort.SliceStable(out, func(i, j int) bool {
@@ -269,6 +293,28 @@ func judge(g *GPU) {
 		g.Counts, g.Why = false, "under 4 GiB of memory of its own, so not used for models"
 	default:
 		g.Counts = true
+	}
+}
+
+// integratedWhy is why an integrated GPU beside a real card isn't used.
+const integratedWhy = "an integrated GPU that borrows system memory; AFK doesn't count it beside a GPU with memory of its own"
+
+// judgeIntegrated leaves integrated GPUs out when a GPU with memory of
+// its own counts: that one is what a model is sized for.
+func judgeIntegrated(gpus []GPU) {
+	own := false
+	for _, g := range gpus {
+		if g.Counts && !g.Integrated {
+			own = true
+		}
+	}
+	if !own {
+		return
+	}
+	for i := range gpus {
+		if gpus[i].Integrated && gpus[i].Counts {
+			gpus[i].Counts, gpus[i].Why = false, integratedWhy
+		}
 	}
 }
 

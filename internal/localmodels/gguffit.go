@@ -75,12 +75,24 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Notes = append(f.Notes, "its recurrent layers keep a small fixed state that isn't counted")
 	}
 	gpus, unified, unmeasured := 0, false, false
+	var sharedRoom int64 = -1
+	appleCap := false
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
 		}
 		if g.Unified {
 			unified = true
+			switch {
+			case g.SharedLimit > 0:
+				// What the GPU may still take of the machine's memory.
+				sharedRoom = max(g.SharedLimit-g.SharedUsed, 0)
+				if !g.SharedUsedKnown {
+					unmeasured = true
+				}
+			case g.Vendor == "apple":
+				appleCap = true
+			}
 			continue
 		}
 		if !g.VRAMKnown {
@@ -101,9 +113,14 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.RAMFree = max(m.Memory.Available-ramReserve, 0)
 	}
 	if unified {
-		// The GPU uses the machine's memory: one pool.
-		f.GPUFree, gpus = f.RAMFree, 1
-		f.RAMFree = 0
+		// The GPU uses the machine's memory: one pool, of which the GPU
+		// may have a limit of its own; what is past it stays the CPU's.
+		pool := f.RAMFree
+		f.GPUFree, gpus = pool, 1
+		if sharedRoom >= 0 && sharedRoom < pool {
+			f.GPUFree = sharedRoom
+		}
+		f.RAMFree = pool - f.GPUFree
 	}
 	f.GPUUnread = unmeasured && gpus > 0
 	if !s.KVKnown || s.KVPerToken <= 0 {
@@ -130,14 +147,23 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		}
 	}
 	ctx := CtxLabel(f.Ctx)
+	// Where the experts may go. Beside a card it is system memory; on a
+	// GPU that shares the machine's memory it is whatever of the one pool
+	// the rest of the model leaves, the GPU's own limit or not.
+	expertRoom := f.RAMFree
+	if unified {
+		expertRoom = f.GPUFree + f.RAMFree - (f.Need - expertShare(s, weights))
+	}
 	switch {
+	case unified && !m.Memory.AvailableKnown:
+		f.Level, f.Text = Unknown, "the GPU uses the machine's memory, and AFK couldn't read how much of it is free"
 	case gpus == 0 && !m.Memory.AvailableKnown:
 		f.Level, f.Text = Unknown, "AFK couldn't read this machine's free memory"
 	case gpus > 0 && f.Need <= f.GPUFree:
 		f.Level = OnGPU
 		f.Text = fmt.Sprintf("fits on the GPU at %s: needs %s of %s free", ctx, hw.Bytes(f.Need), hw.Bytes(f.GPUFree))
 	case gpus > 0 && s.Experts > 0 && s.SplitCount <= 1 && s.ExpertBytes > 0 && s.TensorBytes > 0 && m.Memory.AvailableKnown &&
-		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= f.RAMFree:
+		f.Need-expertShare(s, weights) <= f.GPUFree && expertShare(s, weights) <= expertRoom:
 		f.Level = ExpertsCPU
 		f.Text = fmt.Sprintf("fits at %s with its experts in system memory (%s there, %s on the GPU); slower", ctx, hw.Bytes(expertShare(s, weights)), hw.Bytes(f.Need-expertShare(s, weights)))
 	case m.Memory.AvailableKnown && f.Need <= f.GPUFree+f.RAMFree:
@@ -162,6 +188,9 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		// it isn't known until a load measures it.
 		f.Level, f.Agent = Unknown, false
 		f.Text = "if the GPU were idle: " + f.Text + ". AFK couldn't read how much GPU memory is in use, so this isn't known until a load measures it"
+	}
+	if appleCap && (f.Level == OnGPU || f.Level == ExpertsCPU) {
+		f.Notes = append(f.Notes, "macOS holds the GPU to a share of the machine's memory that it doesn't report, so a load is what shows this fits under it")
 	}
 	if !s.Tools {
 		if s.HasTemplate {

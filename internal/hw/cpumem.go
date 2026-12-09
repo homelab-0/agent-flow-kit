@@ -231,6 +231,10 @@ func probeMemory(ctx context.Context, e Env) Memory {
 		if n, ok := sysctlInt(ctx, e, "hw.memsize"); ok {
 			m.Total, m.Source = n, "sysctl"
 		}
+		if a, src, ok := darwinAvailable(ctx, e); ok {
+			m.Available, m.AvailableKnown = a, true
+			m.Source += ", " + src
+		}
 	default:
 		if e.SysMem != nil {
 			if t, a, ok := e.SysMem(); ok {
@@ -296,7 +300,69 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 	if s, ok := sysctl(ctx, e, "machdep.cpu.brand_string"); ok && strings.HasPrefix(s, "Apple") {
 		name = clean(s) + " GPU"
 	}
-	return []GPU{{Vendor: "apple", Name: name, Index: -1, Unified: true, Source: "sysctl"}}
+	g := GPU{Vendor: "apple", Name: name, Index: -1, Unified: true, Source: "sysctl"}
+	// 0 is macOS's own default, a share of memory it doesn't report; a
+	// figure is one somebody set (macOS 14 and later).
+	if mb, ok := sysctlInt(ctx, e, "iogpu.wired_limit_mb"); ok && mb < 1<<40 {
+		g.SharedLimit = mb << 20
+	}
+	return []GPU{g}
+}
+
+// darwinAvailable is vm_stat's free and inactive pages: the pages macOS
+// has no current use for. macOS has no figure of its own for what new
+// work can have, so this one is named for what it is.
+func darwinAvailable(ctx context.Context, e Env) (int64, string, bool) {
+	if e.Run == nil {
+		return 0, "", false
+	}
+	out, err := e.Run(ctx, "vm_stat")
+	if err != nil {
+		return 0, "", false
+	}
+	return parseVMStat(string(out))
+}
+
+// parseVMStat reads vm_stat's page size and its free and inactive page
+// counts.
+func parseVMStat(s string) (int64, string, bool) {
+	var page, pages int64
+	found := 0
+	for i, ln := range strings.Split(s, "\n") {
+		if i == 0 {
+			_, rest, ok := strings.Cut(ln, "page size of ")
+			if !ok {
+				return 0, "", false
+			}
+			f := strings.Fields(rest)
+			if len(f) == 0 {
+				return 0, "", false
+			}
+			n, err := strconv.ParseInt(f[0], 10, 64)
+			if err != nil || n <= 0 || n > 1<<30 {
+				return 0, "", false
+			}
+			page = n
+			continue
+		}
+		k, v, ok := strings.Cut(ln, ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(k) {
+		case "Pages free", "Pages inactive":
+			n, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64)
+			if err != nil || n < 0 || n > (1<<62)/page {
+				return 0, "", false
+			}
+			pages += n
+			found++
+		}
+	}
+	if found != 2 {
+		return 0, "", false
+	}
+	return pages * page, "vm_stat free + inactive pages", true
 }
 
 // statValue is one "key value" line of a cgroup stat file (0 if absent).

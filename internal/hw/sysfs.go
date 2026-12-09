@@ -73,6 +73,21 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 				if u, ok := readInt(e, dev+"mem_info_vram_used"); ok {
 					g.VRAMUsed, g.UsedKnown = u, true
 				}
+				// A GPU built into the CPU has a small carve-out of its
+				// own and borrows the rest from system memory, up to the
+				// driver's GTT size. Every amdgpu card has a GTT size,
+				// so only the driver's own word says which one this is.
+				if gtt, ok := readInt(e, dev+"mem_info_gtt_total"); ok && t < MinModelVRAM && gtt >= MinModelVRAM {
+					switch fusion, asked := amdIntegrated(e, dev); {
+					case fusion:
+						g.Unified, g.Integrated, g.SharedLimit = true, true, gtt
+						if u, ok := readInt(e, dev+"mem_info_gtt_used"); ok {
+							g.SharedUsed, g.SharedUsedKnown = u, true
+						}
+					case !asked:
+						notes = append(notes, "AFK couldn't ask the amdgpu driver whether the AMD GPU at "+strings.ToLower(slot)+" is part of the CPU (can this user open its render node under /dev/dri?), so it is read as a card with only its own memory")
+					}
+				}
 			}
 		case pciIntel:
 			g.Vendor = "intel"
@@ -104,6 +119,26 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 		notes = append(notes, fmt.Sprintf("the kernel shows %d NVIDIA GPUs but nvidia-smi lists %d without PCI addresses, so the other %d can't be told apart and aren't listed", kernelNV, len(nv), kernelNV-len(nv)))
 	}
 	return out, notes
+}
+
+// amdIntegrated asks the driver whether the card at dev is built into
+// the CPU, through its render node; asked is false when the driver
+// couldn't be asked.
+func amdIntegrated(e Env, dev string) (fusion, asked bool) {
+	if e.AMDFusion == nil {
+		return false, false
+	}
+	ents, err := os.ReadDir(e.path(dev + "drm"))
+	if err != nil {
+		return false, false
+	}
+	for _, d := range ents {
+		if strings.HasPrefix(d.Name(), "renderD") {
+			f, ok := e.AMDFusion(d.Name())
+			return ok && f, ok
+		}
+	}
+	return false, false
 }
 
 func cardNum(s string) int {

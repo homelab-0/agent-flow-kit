@@ -28,15 +28,18 @@ func Bytes(n int64) string {
 }
 
 // Memory says a GPU's memory in a few words: "31.8 GiB · 28.9 GiB free",
-// "shares the machine's memory", "unknown".
+// "shared with the machine" (it uses the machine's memory), "shared · up
+// to 45.9 GiB", "unknown".
 func (g GPU) Memory() string {
 	switch {
+	case g.Unified && g.SharedLimit > 0:
+		return "shared · up to " + Bytes(g.SharedLimit)
+	case g.Unified:
+		return "shared with the machine"
 	case g.VRAMKnown && g.UsedKnown:
 		return Bytes(g.VRAMTotal) + " · " + Bytes(max(g.VRAMTotal-g.VRAMUsed, 0)) + " free"
 	case g.VRAMKnown:
 		return Bytes(g.VRAMTotal)
-	case g.Unified:
-		return "shares the machine's memory"
 	}
 	return "unknown"
 }
@@ -92,4 +95,29 @@ func (m Memory) Summary() string {
 		s += " · limited to " + Bytes(m.Limit)
 	}
 	return s
+}
+
+// Shared says, for a GPU that uses the machine's memory, what was read
+// about that in full: the part that is its own, how much of the
+// machine's it may take and how much of that it holds now. "" for
+// other GPUs.
+func (g GPU) Shared() string {
+	if !g.Unified {
+		return ""
+	}
+	var p []string
+	if g.VRAMKnown && g.VRAMTotal > 0 {
+		p = append(p, Bytes(g.VRAMTotal)+" of its own")
+	}
+	switch {
+	case g.SharedLimit > 0 && g.SharedUsedKnown:
+		p = append(p, "may take up to "+Bytes(g.SharedLimit)+" of the machine's memory, "+Bytes(g.SharedUsed)+" of it in use")
+	case g.SharedLimit > 0:
+		p = append(p, "may take up to "+Bytes(g.SharedLimit)+" of the machine's memory")
+	case g.Vendor == "apple":
+		p = append(p, "uses the machine's memory, up to a share macOS doesn't report")
+	default:
+		p = append(p, "uses the machine's memory")
+	}
+	return strings.Join(p, " · ")
 }

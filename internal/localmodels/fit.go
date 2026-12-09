@@ -322,14 +322,27 @@ func checkRecipe(cat *Catalog, key string, rec Recipe, s Setup, n int, g hw.GPU,
 		// much of it free.
 		if f.SizeGB > 0 && m.Memory.AvailableKnown {
 			want := int64(f.SizeGB * (1 << 30))
-			if m.Memory.Available < want {
-				state := "busy"
-				if m.Memory.Total < want {
-					state = "fail"
+			// The GPU may be held to less than the machine has.
+			free, most, have := m.Memory.Available, m.Memory.Total, hw.Bytes(m.Memory.Available)+" is free"
+			if g.SharedLimit > 0 {
+				most = min(most, g.SharedLimit)
+				if room := max(g.SharedLimit-g.SharedUsed, 0); g.SharedUsedKnown && room < free {
+					free, have = room, "the GPU may take "+hw.Bytes(room)+" more"
 				}
-				add("memory", state, fmt.Sprintf("the weights alone take %s of the machine's memory; %s is free", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
-			} else {
-				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s is free (the context needs more on top)", gbText(f.SizeGB), hw.Bytes(m.Memory.Available)))
+			}
+			switch {
+			case most < want:
+				add("memory", "fail", fmt.Sprintf("the weights alone take %s of the machine's memory; the GPU may use %s", gbText(f.SizeGB), hw.Bytes(most)))
+			case free < want:
+				add("memory", "busy", fmt.Sprintf("the weights alone take %s of the machine's memory; %s", gbText(f.SizeGB), have))
+			case g.SharedLimit > 0 && !g.SharedUsedKnown:
+				add("memory", "unknown", fmt.Sprintf("the weights take %s; the GPU may use %s of the machine's memory, and how much of that is in use wasn't read", gbText(f.SizeGB), hw.Bytes(g.SharedLimit)))
+			case g.SharedLimit == 0 && g.Vendor == "apple":
+				// macOS holds the GPU to a share of memory it doesn't
+				// report unless a limit was set by hand.
+				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s (the context needs more on top, and macOS holds the GPU to a share it doesn't report, so a load is what shows this fits under it)", gbText(f.SizeGB), have))
+			default:
+				add("memory", "ok", fmt.Sprintf("the weights take %s of the machine's memory; %s (the context needs more on top)", gbText(f.SizeGB), have))
 			}
 		} else {
 			add("memory", "unknown", "how much of the machine's memory the GPU can use now wasn't read")
