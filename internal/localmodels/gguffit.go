@@ -33,9 +33,14 @@ const gpuReserve = 512 << 20
 const ramReserve = 4 << 30
 
 // unifiedReserve is left free of the one pool a GPU shares with the
-// machine. What the OS calls available already leaves out what other
+// machine. Linux's available figure already leaves out what other
 // programs hold, so this is a margin, not room for them.
 const unifiedReserve = 1 << 30
+
+// appleReserve is that margin on a Mac, where the available figure
+// counts inactive pages, some of them other programs' that macOS would
+// have to compress or swap to hand over.
+const appleReserve = 2 << 30
 
 // GGUFFit is how one GGUF model fits this machine at a context (an AFK
 // estimate from its header, never a measurement).
@@ -59,6 +64,8 @@ type GGUFFit struct {
 	// of that one pool is free, and RAMFree only what a limit on the GPU
 	// leaves to the CPU.
 	Unified bool `json:"unified,omitempty"`
+	// Reserve is what AFK holds back from that one pool (unified only).
+	Reserve int64 `json:"reserve,omitempty"`
 	// Capacity is what the machine could give the model with nothing
 	// else running: its GPUs' and its own memory, less the reserves (0
 	// when that wasn't read).
@@ -91,13 +98,14 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	gpus, unified, unmeasured := 0, false, false
 	var sharedRoom, cards int64 = -1, 0
-	appleCap := false
+	appleCap, apple := false, false
 	for _, g := range m.GPUs {
 		if !g.Counts {
 			continue
 		}
 		if g.Unified {
 			unified = true
+			apple = apple || g.Vendor == "apple"
 			switch {
 			case g.SharedLimit > 0:
 				// What the GPU may still take of the machine's memory.
@@ -133,20 +141,24 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	if m.Memory.Limit > 0 && (total == 0 || m.Memory.Limit < total) {
 		total = m.Memory.Limit
 	}
+	reserve := int64(unifiedReserve)
+	if apple {
+		reserve = appleReserve
+	}
 	switch {
 	case total <= 0:
 	case unified:
-		f.Capacity = max(total-unifiedReserve, 0)
+		f.Capacity = max(total-reserve, 0)
 	default:
 		f.Capacity = cards + max(total-ramReserve, 0)
 	}
 	if unified {
 		// The GPU uses the machine's memory: one pool, of which the GPU
 		// may have a limit of its own; what is past it stays the CPU's.
-		f.Unified = true
+		f.Unified, f.Reserve = true, reserve
 		pool := int64(0)
 		if m.Memory.AvailableKnown {
-			pool = max(m.Memory.Available-unifiedReserve, 0)
+			pool = max(m.Memory.Available-reserve, 0)
 		}
 		f.GPUFree, gpus = pool, 1
 		if sharedRoom >= 0 && sharedRoom < pool {
@@ -207,11 +219,15 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		}
 	case !m.Memory.AvailableKnown:
 		f.Level, f.Text = Unknown, fmt.Sprintf("needs %s at %s, more than the GPU's %s free; AFK couldn't read system memory", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree))
+	case f.Capacity <= 0:
+		// Free memory was read and the model is past it, but not the
+		// machine's total: in use or too big can't be told apart.
+		f.Level, f.Text = Unknown, fmt.Sprintf("needs %s at %s, more than the %s free now; AFK couldn't read how much memory the machine has", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree+f.RAMFree))
 	case f.Need <= f.Capacity:
 		// The machine can hold it; what other programs hold now is in
 		// the way. Saying "too big" here would be wrong about the model.
 		f.Level = Busy
-		f.Text = fmt.Sprintf("needs %s at %s: this machine has room for that (%s), but only %s is free now", hw.Bytes(f.Need), ctx, hw.Bytes(f.Capacity), hw.Bytes(f.GPUFree+f.RAMFree))
+		f.Text = fmt.Sprintf("needs %s at %s: with nothing else running this machine could give it %s, but only %s is free now", hw.Bytes(f.Need), ctx, hw.Bytes(f.Capacity), hw.Bytes(f.GPUFree+f.RAMFree))
 	default:
 		f.Level = TooBig
 		f.Text = fmt.Sprintf("needs %s at %s, more than GPU and system memory together (%s)", hw.Bytes(f.Need), ctx, hw.Bytes(max(f.Capacity, f.GPUFree+f.RAMFree)))
@@ -229,8 +245,15 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Level, f.Agent = Unknown, false
 		f.Text = "if the GPU were idle: " + f.Text + ". AFK couldn't read how much GPU memory is in use, so this isn't known until a load measures it"
 	}
-	if appleCap && (f.Level == OnGPU || f.Level == ExpertsCPU) {
+	if unmeasured && gpus > 0 && f.Level == Busy {
+		// Still in use at best, but the free figure counts that GPU as idle.
+		f.Text += ". AFK couldn't read how much GPU memory is in use, so the free figure counts that GPU as idle"
+	}
+	switch {
+	case appleCap && (f.Level == OnGPU || f.Level == ExpertsCPU):
 		f.Notes = append(f.Notes, "macOS holds the GPU to a share of the machine's memory that it doesn't report, so a load is what shows this fits under it")
+	case apple && f.Level == Busy:
+		f.Notes = append(f.Notes, "macOS holds the GPU to a share of the machine's memory that it doesn't report, and uses some itself, so with other programs closed a load is what shows whether this fits")
 	}
 	if !s.Tools {
 		if s.HasTemplate {
@@ -280,5 +303,5 @@ func FreeText(f GGUFFit) string {
 	if f.Capacity > 0 {
 		s += fmt.Sprintf(" · with nothing else running: %s", hw.Bytes(f.Capacity))
 	}
-	return s + " (less a 1 GiB reserve"
+	return s + fmt.Sprintf(" (less a %s reserve", hw.Bytes(f.Reserve))
 }

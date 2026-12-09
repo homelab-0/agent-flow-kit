@@ -36,7 +36,8 @@ template says whether it handles tools. Each quantization's size is the
 file's size on Hugging Face. The fit is AFK's estimate: weights, KV cache
 at the context (f16, as llama.cpp keeps it) and about 600 MB for the
 engine, against the GPUs' free memory less 512 MiB each (on a GPU that
-uses the machine's memory: the machine's available memory less 1 GiB). A load
+uses the machine's memory: the machine's available memory less 1 GiB,
+2 GiB on a Mac). A load
 (afk local pull, afk local load) measures the real figure.
 
   fits on GPU      all of it on the GPU at the context
@@ -44,7 +45,7 @@ uses the machine's memory: the machine's available memory less 1 GiB). A load
                    rest on the GPU: runs, more slowly
   CPU offload      some layers in system memory: runs, slowly
   memory in use    the machine has room for it, but not with what is
-                   free now; closing other programs makes room
+                   free now; closing other programs can make room
   too big          more than the machine's GPU and system memory together
 
 Only a model that fits on the GPU (or with its experts on the CPU) at the

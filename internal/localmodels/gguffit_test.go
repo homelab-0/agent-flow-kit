@@ -77,7 +77,7 @@ func TestFitGGUFLevels(t *testing.T) {
 	}
 	// Apple silicon: one pool of memory.
 	mac := hw.Machine{GPUs: []hw.GPU{{Vendor: "apple", Counts: true, Unified: true}}, Memory: hw.Memory{Available: 40 << 30, AvailableKnown: true}}
-	if f := FitGGUF(qwen3_8b(), 5<<30, mac, TargetCtx); f.Level != OnGPU || f.GPUFree != 39<<30 {
+	if f := FitGGUF(qwen3_8b(), 5<<30, mac, TargetCtx); f.Level != OnGPU || f.GPUFree != 38<<30 {
 		t.Errorf("unified: %+v", f)
 	}
 	// No GPU: the CPU.
@@ -128,7 +128,7 @@ func TestFitGGUFUnified(t *testing.T) {
 		Memory: hw.Memory{Total: 64 << 30, Available: 40 << 30, AvailableKnown: true},
 	}
 	f := FitGGUF(qwen3_8b(), 5_200_000_000, mac, TargetCtx)
-	if f.Level != OnGPU || !f.Agent || f.GPUFree != 39<<30 || f.RAMFree != 0 || !f.Unified || f.Capacity != 63<<30 {
+	if f.Level != OnGPU || !f.Agent || f.GPUFree != 38<<30 || f.RAMFree != 0 || !f.Unified || f.Capacity != 62<<30 || f.Reserve != 2<<30 {
 		t.Fatalf("mac: %+v", f)
 	}
 	// macOS's own cap on the GPU isn't reported: the verdict says so.
@@ -184,29 +184,32 @@ func TestFitGGUFUnifiedBusy(t *testing.T) {
 	}
 	small := gguf.Shape{Arch: "qwen3", Layers: 28, KVKnown: true, KVPerToken: 114688, TrainCtx: 40960, Tools: true, HasTemplate: true}
 	f := FitGGUF(small, 397<<20, mac, TargetCtx)
-	if f.Level != Busy || f.Agent || f.Ctx != 40960 || !f.Unified || f.Capacity != 15<<30 {
+	if f.Level != Busy || f.Agent || f.Ctx != 40960 || !f.Unified || f.Capacity != 14<<30 {
 		t.Fatalf("busy: %+v", f)
 	}
-	if f.GPUFree != 3865470566-1<<30 || f.RAMFree != 0 {
+	if f.GPUFree != 3865470566-2<<30 || f.RAMFree != 0 {
 		t.Errorf("free: %+v", f)
 	}
-	if f.MaxCtx < 12*1024 || f.MaxCtx >= f.Ctx {
+	if f.MaxCtx < 4096 || f.MaxCtx >= f.Ctx {
 		t.Errorf("max ctx: %+v", f)
 	}
-	for _, want := range []string{"this machine has room for that (15.0 GiB)", "is free now", "fits up to " + CtxLabel(f.MaxCtx)} {
+	for _, want := range []string{"this machine could give it 14.0 GiB", "is free now", "fits up to " + CtxLabel(f.MaxCtx)} {
 		if !strings.Contains(f.Text, want) {
 			t.Errorf("text %q lacks %q", f.Text, want)
 		}
+	}
+	if n := strings.Join(f.Notes, "|"); !strings.Contains(n, "macOS holds the GPU to a share") {
+		t.Errorf("notes: %q", n)
 	}
 	if LevelText(f.Level) != "memory in use" {
 		t.Errorf("label: %q", LevelText(f.Level))
 	}
 	// At a context that fits in what is free, it fits.
-	if f := FitGGUF(small, 397<<20, mac, 8192); f.Level != OnGPU || f.Ctx != 8192 {
-		t.Errorf("8K: %+v", f)
+	if f := FitGGUF(small, 397<<20, mac, 4096); f.Level != OnGPU || f.Ctx != 4096 {
+		t.Errorf("4K: %+v", f)
 	}
 	// More than the machine has: too big, whatever is free.
-	if f := FitGGUF(small, 20<<30, mac, TargetCtx); f.Level != TooBig || !strings.Contains(f.Text, "15.0 GiB") {
+	if f := FitGGUF(small, 20<<30, mac, TargetCtx); f.Level != TooBig || !strings.Contains(f.Text, "14.0 GiB") {
 		t.Errorf("too big: %+v", f)
 	}
 	// A card with memory of its own, full of something else: the same.
@@ -215,5 +218,36 @@ func TestFitGGUFUnifiedBusy(t *testing.T) {
 	pc.Memory.Available = 5 << 30
 	if f := FitGGUF(qwen3_8b(), 5_200_000_000, pc, TargetCtx); f.Level != Busy || f.Unified || f.Capacity == 0 {
 		t.Errorf("pc busy: %+v", f)
+	}
+	// The card's use unread: still in use at best, and the text says the
+	// free figure counts the card as idle.
+	pc.GPUs[0].UsedKnown = false
+	pc.Memory.Available = 5 << 30
+	if f := FitGGUF(qwen3_8b(), 60<<30, pc, TargetCtx); f.Level != Busy || !f.GPUUnread || !strings.Contains(f.Text, "counts that GPU as idle") {
+		t.Errorf("pc busy, unread: %+v", f)
+	}
+	// The machine's total unread: in use or too big can't be told apart.
+	noTotal := mac
+	noTotal.Memory.Total = 0
+	if f := FitGGUF(small, 397<<20, noTotal, TargetCtx); f.Level != Unknown || f.Capacity != 0 || !strings.Contains(f.Text, "couldn't read how much memory") {
+		t.Errorf("no total: %+v", f)
+	}
+	// No GPU, memory in use.
+	cpu := hw.Machine{Memory: hw.Memory{Total: 64 << 30, Available: 6 << 30, AvailableKnown: true}}
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, cpu, TargetCtx); f.Level != Busy || f.Capacity != 60<<30 {
+		t.Errorf("cpu busy: %+v", f)
+	}
+	// A container's limit is the machine.
+	cpu.Memory.Limit = 16 << 30
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, cpu, TargetCtx); f.Level != TooBig || f.Capacity != 12<<30 {
+		t.Errorf("container: %+v", f)
+	}
+	// An AMD integrated GPU keeps the 1 GiB margin.
+	apu := hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "amd", Counts: true, Unified: true, Integrated: true, SharedLimit: 16 << 30, SharedUsedKnown: true}},
+		Memory: hw.Memory{Total: 32 << 30, Available: 4 << 30, AvailableKnown: true},
+	}
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, apu, TargetCtx); f.Level != Busy || f.Reserve != 1<<30 || f.Capacity != 31<<30 || len(f.Notes) != 0 {
+		t.Errorf("apu busy: %+v", f)
 	}
 }

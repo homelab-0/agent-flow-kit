@@ -255,7 +255,7 @@ func (p *Panel) searchRepoLines(out []line, r localsearch.RepoReport, w int) []l
 		}
 		against := fmt.Sprintf("%s free on the GPUs and %s of system memory (less reserves%s)", hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree), unread)
 		if f.Unified {
-			against = fmt.Sprintf("%s free of the memory the GPU shares with the machine (less a 1 GiB reserve%s)", hw.Bytes(f.GPUFree), unread)
+			against = fmt.Sprintf("%s free of the memory the GPU shares with the machine (less a %s reserve%s)", hw.Bytes(f.GPUFree), hw.Bytes(f.Reserve), unread)
 			if f.Capacity > 0 {
 				against += fmt.Sprintf("; with nothing else running that would be %s", hw.Bytes(f.Capacity))
 			}

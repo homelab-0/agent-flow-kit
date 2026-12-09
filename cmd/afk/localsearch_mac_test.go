@@ -28,7 +28,7 @@ func TestPrintSearchRepoSharedMemoryInUse(t *testing.T) {
 	printSearchRepo(&b, r)
 	out := b.String()
 	t.Log("\n" + out)
-	for _, want := range []string{"memory in use, fits now up to ", "memory free for the GPU, which uses the machine's: 2.6 GiB", "with nothing else running: 15.0 GiB", "(less a 1 GiB reserve)"} {
+	for _, want := range []string{"memory in use, fits now up to ", "memory free for the GPU, which uses the machine's: 1.6 GiB", "with nothing else running: 14.0 GiB", "(less a 2.0 GiB reserve)", "note: macOS holds the GPU to a share"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
 		}

@@ -607,6 +607,7 @@ export interface GGUFFit {
   ram_free: number;
   gpu_unread?: boolean;
   unified?: boolean;
+  reserve?: number;
   capacity?: number;
   max_ctx?: number;
   agent: boolean;
