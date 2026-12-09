@@ -190,10 +190,10 @@ func TestFitGGUFUnifiedBusy(t *testing.T) {
 	if f.GPUFree != 3865470566-2<<30 || f.RAMFree != 0 {
 		t.Errorf("free: %+v", f)
 	}
-	if f.MaxCtx < 4096 || f.MaxCtx >= f.Ctx {
+	if f.NowCtx < 4096 || f.NowCtx >= f.Ctx || f.NowCtx != f.MaxCtx {
 		t.Errorf("max ctx: %+v", f)
 	}
-	for _, want := range []string{"this machine could give it 14.0 GiB", "is free now", "fits up to " + CtxLabel(f.MaxCtx)} {
+	for _, want := range []string{"this machine could give it 14.0 GiB", "is free now", "fits up to " + CtxLabel(f.NowCtx)} {
 		if !strings.Contains(f.Text, want) {
 			t.Errorf("text %q lacks %q", f.Text, want)
 		}
@@ -249,5 +249,31 @@ func TestFitGGUFUnifiedBusy(t *testing.T) {
 	}
 	if f := FitGGUF(qwen3_8b(), 5_200_000_000, apu, TargetCtx); f.Level != Busy || f.Reserve != 1<<30 || f.Capacity != 31<<30 || len(f.Notes) != 0 {
 		t.Errorf("apu busy: %+v", f)
+	}
+	// A limit so low the reserve leaves nothing is still a total that
+	// was read: too big, not unknown.
+	cpu.Memory.Limit, cpu.Memory.Available = 2<<30, 1<<30
+	if f := FitGGUF(qwen3_8b(), 5_200_000_000, cpu, TargetCtx); f.Level != TooBig || f.Capacity != 0 {
+		t.Errorf("small container: %+v", f)
+	}
+	// Beside a card, what fits now counts system memory too: an idle
+	// 8 GiB card and 12 GiB available hold more context than the card.
+	small8 := hw.Machine{
+		GPUs:   []hw.GPU{{Vendor: "nvidia", Counts: true, VRAMKnown: true, UsedKnown: true, VRAMTotal: 8 << 30}},
+		Memory: hw.Memory{Total: 64 << 30, Available: 12 << 30, AvailableKnown: true},
+	}
+	f = FitGGUF(qwen3_8b(), 5<<30, small8, 131072)
+	if f.Level != Busy || f.NowCtx <= f.MaxCtx || f.NowCtx >= f.Ctx || !strings.Contains(f.Text, "fits up to "+CtxLabel(f.NowCtx)) {
+		t.Errorf("now ctx beside a card: %+v", f)
+	}
+	if got := FitGGUF(qwen3_8b(), 5<<30, small8, f.NowCtx); got.Level != CPUOffload && got.Level != OnGPU {
+		t.Errorf("at now ctx: %+v", got)
+	}
+	// Available memory unread on a Mac: said, not shown as zero.
+	unread := mac
+	unread.Memory.AvailableKnown, unread.Memory.Available = false, 0
+	f = FitGGUF(small, 397<<20, unread, TargetCtx)
+	if !f.FreeUnread || strings.Contains(FreeText(f), "0 B") || !strings.Contains(FreeText(f), "unknown") {
+		t.Errorf("free unread: %+v %q", f, FreeText(f))
 	}
 }

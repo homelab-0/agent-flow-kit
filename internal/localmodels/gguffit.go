@@ -70,6 +70,12 @@ type GGUFFit struct {
 	// else running: its GPUs' and its own memory, less the reserves (0
 	// when that wasn't read).
 	Capacity int64 `json:"capacity,omitempty"`
+	// FreeUnread says the machine's available memory wasn't read:
+	// RAMFree, and on a unified GPU GPUFree, are then 0 for "not known".
+	FreeUnread bool `json:"free_unread,omitempty"`
+	// NowCtx is, for a Busy fit, the most context that fits in what is
+	// free now, GPU and system memory together (0 when under 4K).
+	NowCtx int `json:"now_ctx,omitempty"`
 	// MaxCtx is the most context that fits on the GPUs (0 none, or
 	// unknown, as it is with GPUUnread).
 	MaxCtx int `json:"max_ctx,omitempty"`
@@ -135,6 +141,8 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 	}
 	if m.Memory.AvailableKnown {
 		f.RAMFree = max(m.Memory.Available-ramReserve, 0)
+	} else {
+		f.FreeUnread = true
 	}
 	// What the machine could give with nothing else running.
 	total := m.Memory.Total
@@ -219,7 +227,7 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		}
 	case !m.Memory.AvailableKnown:
 		f.Level, f.Text = Unknown, fmt.Sprintf("needs %s at %s, more than the GPU's %s free; AFK couldn't read system memory", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree))
-	case f.Capacity <= 0:
+	case total <= 0:
 		// Free memory was read and the model is past it, but not the
 		// machine's total: in use or too big can't be told apart.
 		f.Level, f.Text = Unknown, fmt.Sprintf("needs %s at %s, more than the %s free now; AFK couldn't read how much memory the machine has", hw.Bytes(f.Need), ctx, hw.Bytes(f.GPUFree+f.RAMFree))
@@ -232,9 +240,18 @@ func FitGGUF(s gguf.Shape, weights int64, m hw.Machine, target int) GGUFFit {
 		f.Level = TooBig
 		f.Text = fmt.Sprintf("needs %s at %s, more than GPU and system memory together (%s)", hw.Bytes(f.Need), ctx, hw.Bytes(max(f.Capacity, f.GPUFree+f.RAMFree)))
 	}
+	if f.Level == Busy && !f.GPUUnread {
+		// What runs now may be part on the CPU, so this counts both.
+		if room := f.GPUFree + f.RAMFree - weights - overhead; room > 0 {
+			if n := int(min(room/s.KVPerToken, int64(f.Ctx))) / 1024 * 1024; n >= 4096 && n < f.Ctx {
+				f.NowCtx = n
+			}
+		}
+	}
 	switch {
-	case f.Level == Busy && f.MaxCtx >= 4096 && f.MaxCtx < f.Ctx:
-		f.Text += fmt.Sprintf("; with what is free it fits up to %s of context", CtxLabel(f.MaxCtx))
+	case f.NowCtx > 0:
+		f.Text += fmt.Sprintf("; with what is free it fits up to %s of context", CtxLabel(f.NowCtx))
+	case f.Level == Busy:
 	case f.Level != OnGPU && f.MaxCtx >= 4096 && f.MaxCtx < f.Ctx:
 		f.Text += fmt.Sprintf("; on the GPU alone it fits up to %s", CtxLabel(f.MaxCtx))
 	}
@@ -294,7 +311,17 @@ func LevelText(l string) string {
 // beside it.
 func FreeText(f GGUFFit) string {
 	if !f.Unified {
+		if f.FreeUnread {
+			return fmt.Sprintf("GPU memory free: %s · system memory free: unknown (less reserves", hw.Bytes(f.GPUFree))
+		}
 		return fmt.Sprintf("GPU memory free: %s · system memory free: %s (less reserves", hw.Bytes(f.GPUFree), hw.Bytes(f.RAMFree))
+	}
+	if f.FreeUnread {
+		s := "memory free for the GPU, which uses the machine's: unknown"
+		if f.Capacity > 0 {
+			s += fmt.Sprintf(" · with nothing else running: %s", hw.Bytes(f.Capacity))
+		}
+		return s + fmt.Sprintf(" (less a %s reserve", hw.Bytes(f.Reserve))
 	}
 	s := fmt.Sprintf("memory free for the GPU, which uses the machine's: %s", hw.Bytes(f.GPUFree))
 	if f.RAMFree > 0 {

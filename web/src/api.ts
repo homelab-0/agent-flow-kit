@@ -609,6 +609,8 @@ export interface GGUFFit {
   unified?: boolean;
   reserve?: number;
   capacity?: number;
+  free_unread?: boolean;
+  now_ctx?: number;
   max_ctx?: number;
   agent: boolean;
   text: string;

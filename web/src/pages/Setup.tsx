@@ -1153,7 +1153,7 @@ function ModelSearch({ ask }: { ask: { q: string; n: number } }) {
             </table>
           </div>
           <div className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>
-            AFK's estimate from {r.repo.header_from}'s header: weights, KV cache at the context and about 600 MB for llama.cpp, against {r.repo.quants[0]?.fit.unified ? `the memory the GPU shares with the machine: ${bytesText(r.repo.quants[0].fit.gpu_free)} free now, less a ${bytesText(r.repo.quants[0].fit.reserve ?? 0)} reserve` : "the GPUs' free memory less 512 MiB each"}. Pulling one in a terminal loads it once and measures the real figure.
+            AFK's estimate from {r.repo.header_from}'s header: weights, KV cache at the context and about 600 MB for llama.cpp, against {r.repo.quants[0]?.fit.unified ? `the memory the GPU shares with the machine: ${r.repo.quants[0].fit.free_unread ? "an unread amount" : bytesText(r.repo.quants[0].fit.gpu_free)} free now, less a ${bytesText(r.repo.quants[0].fit.reserve ?? 0)} reserve` : "the GPUs' free memory less 512 MiB each"}. Pulling one in a terminal loads it once and measures the real figure.
           </div>
           {[...(r.repo.quants[0]?.fit.notes ?? []), ...(r.repo.notes ?? [])].map((n) => <div key={n} className="faint" style={{ fontSize: 12.5 }}>Note: {n}</div>)}
         </div>

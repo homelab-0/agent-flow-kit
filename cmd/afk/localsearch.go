@@ -256,12 +256,13 @@ func printSearchRepo(w io.Writer, r localsearch.RepoReport) {
 			need = hw.Bytes(q.Fit.Need)
 		}
 		fit := localmodels.LevelText(q.Fit.Level)
-		if q.Fit.Level != localmodels.OnGPU && q.Fit.MaxCtx >= 4096 && q.Fit.MaxCtx < q.Fit.Ctx {
-			if q.Fit.Level == localmodels.Busy {
-				fit += ", fits now up to " + localmodels.CtxLabel(q.Fit.MaxCtx)
-			} else {
-				fit += ", GPU up to " + localmodels.CtxLabel(q.Fit.MaxCtx)
+		switch {
+		case q.Fit.Level == localmodels.Busy:
+			if q.Fit.NowCtx > 0 {
+				fit += ", fits now up to " + localmodels.CtxLabel(q.Fit.NowCtx)
 			}
+		case q.Fit.Level != localmodels.OnGPU && q.Fit.MaxCtx >= 4096 && q.Fit.MaxCtx < q.Fit.Ctx:
+			fit += ", GPU up to " + localmodels.CtxLabel(q.Fit.MaxCtx)
 		}
 		pull := q.Pull
 		if pull == "" {
