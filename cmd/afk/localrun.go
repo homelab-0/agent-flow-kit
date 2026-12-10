@@ -413,18 +413,13 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		}
 		// Stopped midway, the container may be there without a record:
 		// removed even when the run's context was cancelled.
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		_ = localrun.RemoveStopped(cctx, runRunner, rt, spec.Name)
-		ccancel()
+		err = leftContainer(ctx, rt, spec.Name, err)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
 	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
 	if err := localrun.Save(e.State, rec); err != nil {
-		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		_ = localrun.RemoveStopped(cctx, runRunner, rt, spec.Name)
-		ccancel()
-		return fail(err)
+		return fail(leftContainer(ctx, rt, spec.Name, err))
 	}
 	// Started by you now: what AFK remembered of an earlier run of it goes.
 	forgetRun(e, spec.Name)
@@ -745,4 +740,18 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// leftContainer removes the stopped container a failed start may have
+// left without a record (even when the run was cancelled: within a
+// minute), and adds to err when one is still there. One that runs is
+// left alone: plain rm refuses it.
+func leftContainer(ctx context.Context, rt localrun.Runtime, name string, err error) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	rerr := localrun.RemoveStopped(cctx, runRunner, rt, name)
+	if rerr == nil || rt.Name == localrun.Native || localrun.Status(cctx, runRunner, rt, name) == "gone" {
+		return err
+	}
+	return fmt.Errorf("%w; AFK couldn't remove the container %s it may have left (%v): %s rm -f %s removes it", err, name, rerr, rt.Name, name)
 }

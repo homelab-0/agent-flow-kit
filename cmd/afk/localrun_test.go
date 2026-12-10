@@ -345,3 +345,32 @@ func TestCoversNeedsTheFiles(t *testing.T) {
 		t.Error("a finished whole-repo pull didn't cover the recipe")
 	}
 }
+
+// A container a failed start left that AFK can't remove is named in the
+// error; one that is gone isn't.
+func TestLeftContainer(t *testing.T) {
+	old := runRunner
+	t.Cleanup(func() { runRunner = old })
+	there := true
+	runRunner = localrun.Runner{Out: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "rm":
+			return nil, errors.New("container is running")
+		case "inspect":
+			if there {
+				return []byte("running\n"), nil
+			}
+			return nil, errors.New("no such container")
+		}
+		return nil, nil
+	}}
+	rt := localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}
+	base := errors.New("start failed")
+	if err := leftContainer(context.Background(), rt, "afk-x", base); !errors.Is(err, base) || !strings.Contains(err.Error(), "docker rm -f afk-x") {
+		t.Errorf("left: %v", err)
+	}
+	there = false
+	if err := leftContainer(context.Background(), rt, "afk-x", base); err != base {
+		t.Errorf("gone: %v", err)
+	}
+}

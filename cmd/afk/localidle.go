@@ -356,6 +356,9 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 				if _, ok := localrun.Find(e.State, p.Run); !ok {
 					_ = lease.SavePark(e.State, p)
 				}
+				if l := lastLine(buf.String()); strings.Contains(l, "couldn't remove") {
+					return false, fmt.Errorf("%w (%s)", ctx.Err(), l)
+				}
 				return false, ctx.Err()
 			}
 			// Routing would pick it again and again: it is left to you.
