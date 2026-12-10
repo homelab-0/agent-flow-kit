@@ -662,6 +662,16 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 			continue
 		}
 		release, err := localrun.Claim(e.State, r.Name)
+		if errors.Is(err, localrun.ErrBusy) {
+			// A route may be starting it again (it holds the claim until
+			// the server answers): wait for that start, then stop it.
+			lk, lerr := startLock(ctx, e, r.URL())
+			if lerr != nil {
+				return fail(fmt.Errorf("another AFK run is starting %s: %v", r.Name, lerr))
+			}
+			defer lk.Release()
+			release, err = localrun.Claim(e.State, r.Name)
+		}
 		if err != nil {
 			return fail(fmt.Errorf("%s: %v", r.Name, err))
 		}
