@@ -1,0 +1,211 @@
+package localengine
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+)
+
+// Who holds a GPU: AFK's own servers, engines someone else started, and
+// every other program. It is what tells a GPU AFK may load a model on
+// from one a game, a desktop or another tool is using.
+
+// Owner kinds.
+const (
+	OwnerAFK    = "afk"    // a server AFK started, or one of its workers
+	OwnerEngine = "engine" // a model engine AFK didn't start
+	OwnerOther  = "other"  // any other program
+)
+
+// Owner says whose a program on the GPU is, in words for a person.
+type Owner struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+}
+
+// RunRef is a model server `afk local run` started: its native pid, or
+// its container's ID.
+type RunRef struct {
+	Name        string
+	PID         int
+	ContainerID string
+}
+
+// StartedServer is an engine's server AFK started that still runs.
+type StartedServer struct {
+	Name, Display string
+	PID           int
+}
+
+// Started lists the engines' servers AFK started that still run.
+func Started(e Env) []StartedServer {
+	var out []StartedServer
+	for _, m := range All() {
+		if p, ok := readProc(e, m); ok {
+			out = append(out, StartedServer{Name: m.Name, Display: m.Display, PID: p.PID})
+		}
+	}
+	return out
+}
+
+// procRoot is where the system's process files are (tests replace it).
+var procRoot = "/proc"
+
+// enginePrograms are the program names of the engines AFK knows, and
+// the word a person knows each by.
+var enginePrograms = map[string]string{
+	"ollama":       "Ollama",
+	"llama-server": "llama.cpp",
+	"llama":        "llama.cpp",
+	"koboldcpp":    "KoboldCpp",
+	"lemond":       "Lemonade",
+	"strata":       "Strata",
+	"llmster":      "LM Studio",
+	"lm studio":    "LM Studio",
+	"lm-studio":    "LM Studio",
+	"lmstudio":     "LM Studio",
+}
+
+// engineWords are words in a Python program's command line that name
+// an engine (vLLM, SGLang and MLX run as python).
+var engineWords = []struct{ word, label string }{
+	{"vllm", "vLLM"},
+	{"sglang", "SGLang"},
+	{"mlx_lm", "MLX"},
+	{"llama_cpp", "llama.cpp"},
+}
+
+// Owners says whose each program in ps is: a server AFK started (or a
+// worker it spawned, or a process in a container AFK runs), another
+// engine, or any other program. started and runs are AFK's records.
+func Owners(goos string, started []StartedServer, runs []RunRef, ps []hw.GPUProc) []Owner {
+	out := make([]Owner, len(ps))
+	for i, p := range ps {
+		out[i] = owner(goos, started, runs, p)
+	}
+	return out
+}
+
+func owner(goos string, started []StartedServer, runs []RunRef, p hw.GPUProc) Owner {
+	if goos == "linux" {
+		chain := ancestors(p.PID)
+		for _, s := range started {
+			if containsPID(chain, s.PID) {
+				return Owner{OwnerAFK, s.Display + ", started by AFK"}
+			}
+		}
+		for _, r := range runs {
+			if r.PID > 0 && containsPID(chain, r.PID) {
+				return Owner{OwnerAFK, r.Name + ", run by AFK"}
+			}
+		}
+		if cg := readProcFile(p.PID, "cgroup"); cg != "" {
+			for _, r := range runs {
+				if len(r.ContainerID) >= 12 && strings.Contains(cg, r.ContainerID) {
+					return Owner{OwnerAFK, r.Name + ", run by AFK in a container"}
+				}
+			}
+		}
+	} else {
+		for _, s := range started {
+			if s.PID == p.PID {
+				return Owner{OwnerAFK, s.Display + ", started by AFK"}
+			}
+		}
+		for _, r := range runs {
+			if r.PID > 0 && r.PID == p.PID {
+				return Owner{OwnerAFK, r.Name + ", run by AFK"}
+			}
+		}
+	}
+	if label := engineOf(goos, p); label != "" {
+		return Owner{OwnerEngine, label + ", not started by AFK"}
+	}
+	label := "another program"
+	if p.Kind == "graphics" || p.Kind == "compute+graphics" {
+		label += " (graphics)"
+	}
+	return Owner{OwnerOther, label}
+}
+
+// engineOf names the engine a program is, by its name or (on Linux)
+// its command line; "" when it isn't one AFK knows.
+func engineOf(goos string, p hw.GPUProc) string {
+	name := strings.ToLower(strings.TrimSuffix(filepath.Base(p.Name), ".exe"))
+	if l, ok := enginePrograms[name]; ok {
+		return l
+	}
+	for _, w := range engineWords {
+		if strings.Contains(name, w.word) {
+			return w.label
+		}
+	}
+	if goos != "linux" {
+		return ""
+	}
+	cmd := strings.ToLower(strings.ReplaceAll(readProcFile(p.PID, "cmdline"), "\x00", " "))
+	if f := strings.Fields(cmd); len(f) > 0 {
+		if l, ok := enginePrograms[filepath.Base(f[0])]; ok {
+			return l
+		}
+	}
+	for _, w := range engineWords {
+		if strings.Contains(cmd, w.word) {
+			return w.label
+		}
+	}
+	return ""
+}
+
+func readProcFile(pid int, name string) string {
+	if pid <= 0 {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), name))
+	if err != nil {
+		return ""
+	}
+	// A command line can be long; the start says what program it is.
+	if len(b) > 4096 {
+		b = b[:4096]
+	}
+	return string(b)
+}
+
+// ancestors is pid and its parents, nearest first, up to 32 of them.
+func ancestors(pid int) []int {
+	var out []int
+	for i := 0; i < 32 && pid > 1; i++ {
+		out = append(out, pid)
+		pid = parentPID(pid)
+	}
+	return out
+}
+
+// parentPID reads a process's parent from /proc/<pid>/stat: the field
+// after the command, which is in parentheses and may hold spaces.
+func parentPID(pid int) int {
+	s := readProcFile(pid, "stat")
+	i := strings.LastIndexByte(s, ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(s[i+1:])
+	if len(f) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
+func containsPID(ps []int, pid int) bool {
+	for _, p := range ps {
+		if p == pid {
+			return true
+		}
+	}
+	return false
+}

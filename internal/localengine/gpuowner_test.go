@@ -1,0 +1,61 @@
+package localengine
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/hw"
+)
+
+func TestOwners(t *testing.T) {
+	root := t.TempDir()
+	old := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = old })
+	w := func(pid, name, s string) {
+		t.Helper()
+		d := filepath.Join(root, pid)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 200 is llama-server AFK started; 201 its child. 300 a native vLLM
+	// run's worker (parent 299). 400 a process in AFK's container. 500
+	// the system's Ollama. 600 python running sglang by hand. 700 a game.
+	w("200", "stat", "200 (llama-server) S 1 200")
+	w("201", "stat", "201 (llama-server child) S 200 200")
+	w("299", "stat", "299 (vllm) S 1 299")
+	w("300", "stat", "300 (VLLM::Worker) S 299 299")
+	w("400", "stat", "400 (python3) S 1 400")
+	w("400", "cgroup", "0::/system.slice/docker-abcdef0123456789abcdef.scope\n")
+	w("500", "stat", "500 (ollama) S 1 500")
+	w("600", "stat", "600 (python3) S 1 600")
+	w("600", "cmdline", "python3\x00-m\x00sglang.launch_server\x00--model\x00x")
+	w("700", "stat", "700 (Game) S 1 700")
+	started := []StartedServer{{Name: "llama.cpp", Display: "llama.cpp", PID: 200}}
+	runs := []RunRef{{Name: "qwen-vllm", PID: 299}, {Name: "lfm-sglang", ContainerID: "abcdef0123456789abcdef"}}
+	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}}
+	got := Owners("linux", started, runs, ps)
+	want := []Owner{
+		{OwnerAFK, "llama.cpp, started by AFK"},
+		{OwnerAFK, "qwen-vllm, run by AFK"},
+		{OwnerAFK, "lfm-sglang, run by AFK in a container"},
+		{OwnerEngine, "Ollama, not started by AFK"},
+		{OwnerEngine, "SGLang, not started by AFK"},
+		{OwnerOther, "another program (graphics)"},
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%d: %+v, want %+v", ps[i].PID, got[i], want[i])
+		}
+	}
+	// Elsewhere only exact pids and names count.
+	got = Owners("darwin", started, runs, []hw.GPUProc{{PID: 200, Name: "x"}, {PID: 9, Name: "ollama"}, {PID: 10, Name: "Python"}})
+	if got[0].Kind != OwnerAFK || got[1].Kind != OwnerEngine || got[2].Kind != OwnerOther || got[2].Label != "another program" {
+		t.Errorf("darwin %+v", got)
+	}
+}

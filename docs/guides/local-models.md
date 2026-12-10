@@ -62,7 +62,19 @@ Every figure is read from the machine, and each names where: `nvidia-smi` for NV
 - **Disk.** The free space on each filesystem that holds your home folder or a folder an engine keeps models in that exists here (`OLLAMA_MODELS`, `~/.ollama/models`, Ollama's service folders, the Hugging Face cache, llama.cpp's and LM Studio's), each folder named once under its filesystem.
 - **Containers.** Docker or Podman, and whether a container can be given an NVIDIA GPU (the NVIDIA container toolkit, or a CDI spec in `/etc/cdi` or `/var/run/cdi`).
 
-`afk local hw --json` prints the same record ([JSON](../reference/json.md#this-machine-afk-machine1)); the web UI shows it under Setup → This machine.
+`afk local hw --json` prints the same record ([JSON](../reference/json.md#this-machine-afk-machine1)); the web UI shows it under Setup → This machine. Each GPU also shows how busy it was when read, where the GPU says: `nvidia-smi`'s `utilization.gpu`, `amdgpu`'s `gpu_busy_percent`, or on a Mac the "Device Utilization %" macOS's IOAccelerator reports (read with `ioreg`, no root needed).
+
+### Who is using the GPU
+
+`afk local gpu` reads how busy each GPU is three times, a second apart (`--once` reads once), and lists the programs holding it with their memory and, on NVIDIA, their share of the cores. Each program is marked as one of three kinds:
+
+- **AFK's**: a server AFK started (`afk local engine start`), a worker of one, a native `afk local run`, or a process inside a container `afk local run` started.
+- **An engine AFK didn't start**: Ollama's system service, a llama-server, LM Studio, KoboldCpp, Lemonade, Strata, or vLLM, SGLang or MLX run by hand.
+- **Another program**: a game, the desktop, ComfyUI, anything else. "Other programs" adds these up, since they are what a model load would compete with.
+
+Where the lists come from: on NVIDIA, `nvidia-smi pmon`, which lists graphics programs (games, the desktop) as well as compute ones; when it doesn't answer, `nvidia-smi --query-compute-apps`, which lists compute programs only, and AFK says so. On AMD, the kernel's per-program DRM figures in `/proc/<pid>/fdinfo`; the kernel shows other users' programs only to root, so theirs count as "not listed". Memory the GPU has in use that no listed program accounts for (the driver, the desktop on some drivers, other users' programs) shows as "not listed". macOS doesn't say which program uses the GPU, so on a Mac only how busy it is shows. Intel GPUs and AMD on Windows show neither yet.
+
+`afk local gpu --json` prints `afk-gpu-now/1` ([JSON](../reference/json.md#gpus-now-afk-gpu-now1)); the web UI shows the same under Setup → This machine, in "Using the GPUs now".
 
 ## Which models fit
 

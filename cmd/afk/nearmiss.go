@@ -17,7 +17,7 @@ import (
 var subcommands = map[string][]string{
 	"secret":  {"ls", "set", "rotate", "rm", "test", "import", "doctor", "vault", "unlock", "lock", "where"},
 	"secrets": {"ls", "set", "rotate", "rm", "test", "import", "doctor", "vault", "unlock", "lock", "where"},
-	"local": {"hw", "hardware", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled",
+	"local": {"hw", "hardware", "gpu", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled",
 		"run", "stop", "ps", "vllm", "bench", "search"},
 	"gateway": {"models", "set", "unset"},
 }

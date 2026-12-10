@@ -71,6 +71,12 @@ type GPU struct {
 	SharedLimit     int64 `json:"shared_limit,omitempty"`
 	SharedUsed      int64 `json:"shared_used,omitempty"`
 	SharedUsedKnown bool  `json:"shared_used_known,omitempty"`
+	// Util is how busy the GPU was when read, in percent (nvidia-smi's
+	// utilization.gpu, amdgpu's gpu_busy_percent, macOS's IOAccelerator
+	// "Device Utilization %"), where UtilKnown. It is one moment's
+	// figure: ReadUse samples it a few times.
+	Util      int  `json:"util,omitempty"`
+	UtilKnown bool `json:"util_known,omitempty"`
 	// Integrated is a GPU built into the CPU that borrows system memory
 	// (an AMD or Intel one). It counts only when no GPU with memory of
 	// its own does.

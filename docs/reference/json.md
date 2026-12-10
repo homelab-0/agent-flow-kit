@@ -22,6 +22,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-keys-list/1` | `afk keys --json` |
 | `afk-serve-status/1` | `afk serve status --json` |
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
+| `afk-gpu-now/1` | `afk local gpu --json` ([below](#gpus-now-afk-gpu-now1)) |
 | `afk-local-models/2` | `afk local models --json` ([below](#local-models-afk-local-models2)) |
 | `afk-local-sources/1` | `afk local sources --json` ([below](#local-sources-afk-local-sources1)) |
 | `afk-local-search/1` | `afk local search --json` ([below](#local-search-afk-local-search1)) |
@@ -276,7 +277,7 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 
 `afk local hw --json` prints `os`, `arch`, `read_at`, and:
 
-- `gpus`: each GPU, those that count for local models first and then by memory: `vendor` (`nvidia`, `amd`, `intel`, `apple`), `name`, `index` (`nvidia-smi`'s, -1 otherwise), `pci`, `vram_known`, `vram_total` and `vram_used` in bytes (`used_known` says whether `vram_used` was read; for NVIDIA it is the total less `nvidia-smi`'s free figure, so it includes the driver's reserve), `unified` (the GPU uses the machine's memory: Apple silicon, a GPU the `amdgpu` driver says is part of the CPU, parts known to such as GB10 and Jetson), `shared_limit` (how much of it the GPU may use, in bytes, when the OS says: an AMD integrated GPU's GTT size, a Mac's `iogpu.wired_limit_mb` when set), `shared_used` with `shared_used_known`, `integrated` (a GPU built into the CPU, which counts only when no GPU with memory of its own does), `driver`, `cuda`, `compute`, `counts` (whether it counts for local models), `why` (why not) and `source`.
+- `gpus`: each GPU, those that count for local models first and then by memory: `vendor` (`nvidia`, `amd`, `intel`, `apple`), `name`, `index` (`nvidia-smi`'s, -1 otherwise), `pci`, `vram_known`, `vram_total` and `vram_used` in bytes (`used_known` says whether `vram_used` was read; for NVIDIA it is the total less `nvidia-smi`'s free figure, so it includes the driver's reserve), `unified` (the GPU uses the machine's memory: Apple silicon, a GPU the `amdgpu` driver says is part of the CPU, parts known to such as GB10 and Jetson), `shared_limit` (how much of it the GPU may use, in bytes, when the OS says: an AMD integrated GPU's GTT size, a Mac's `iogpu.wired_limit_mb` when set), `shared_used` with `shared_used_known`, `integrated` (a GPU built into the CPU, which counts only when no GPU with memory of its own does), `util` with `util_known` (how busy it was when read, in percent), `driver`, `cuda`, `compute`, `counts` (whether it counts for local models), `why` (why not) and `source`.
 - `cpu`: `model`, `threads` (CPUs AFK may run on), `cores`, `online` and `present` (from the kernel's lists), `limit` (a container's CPU quota), `features` (of `avx2`, `avx512f`, `avx_vnni`, `amx`) and `source`.
 - `memory`: `total`, `available` with `available_known` (in a container with a `memory.max`, what is left under that limit when it is less), `limit` (a container's `memory.max`, when lower) and `source`.
 - `disks`: one per filesystem (btrfs subvolumes with the same free and total space are one), `paths` and `labels` (the folders on it and what each is for), `free`, `total`, `source`.
@@ -284,6 +285,16 @@ Each entry: `name`, `display`, `vendor`, `installed`, `healthy`, `problem`, `bin
 - `notes`: what couldn't be read, in words.
 
 A figure with a flag (`vram_known`, `used_known`, `available_known`) is only read when the flag is true; then an absent figure is 0. A figure without a flag is absent when not read.
+
+## GPUs now (`afk-gpu-now/1`)
+
+`afk local gpu --json` prints `read_at`, `samples` (how many times utilization was read), `span_ms` (over how long), `notes`, and `gpus`. Each GPU has every field of a GPU in [`afk-machine/1`](#this-machine-afk-machine1) (`util` is the first read's), and:
+
+- `util_avg`, `util_max` and `util_reads`: over the reads that gave a figure (both 0 when `util_reads` is 0).
+- `procs_known` (a source listed the programs; an empty `procs` then means none), `procs_source` (`nvidia-smi pmon`, `nvidia-smi (compute programs only)` or `/proc fdinfo`), `procs_partial` (only this user's programs could be listed), and `procs`, most memory first: `pid`, `name`, `kind` (`compute`, `graphics` or `compute+graphics`, where the source says), `mem` with `mem_known` (bytes), `util` with `util_known` (its share of the cores over `nvidia-smi pmon`'s own sample).
+- `unlisted` with `unlisted_known`: memory in use that no listed program accounts for.
+- `owners`, one per program in `procs`, in the same order: `kind` (`afk`, `engine` or `other`) and `label`.
+- `others`: the programs of kind `other` added up: `programs`, `util` with `util_known`, `mem` with `mem_known` (each known only when every such program had it), and `compute_only` (the list left graphics programs out).
 
 ## Local models (`afk-local-models/2`)
 

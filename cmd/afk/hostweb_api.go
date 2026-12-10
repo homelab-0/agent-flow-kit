@@ -302,6 +302,11 @@ func webRoutes(api *host.API, h *hostDeps) {
 		m := probeMachine(ctx)
 		return map[string]any{"schema": "afk-machine-view/1", "machine": h.machine, "view": m}, nil
 	})
+	// What each GPU is doing now and whose programs hold it (afk local
+	// gpu --json, two reads half a second apart).
+	api.Get("/v1/afk/local/gpu", func(ctx context.Context, _ *host.Request) (any, error) {
+		return map[string]any{"schema": "afk-gpu-now-view/1", "machine": h.machine, "view": gpuNowRead(ctx, 2, 500*time.Millisecond)}, nil
+	})
 	// Which models can run here: what the sources that are on list,
 	// checked against the machine, read afresh. It downloads nothing.
 	api.Get("/v1/afk/local/models", func(ctx context.Context, _ *host.Request) (any, error) {

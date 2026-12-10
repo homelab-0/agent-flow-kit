@@ -68,6 +68,7 @@ func probeSysfsGPUs(ctx context.Context, e Env, nv []GPU) ([]GPU, []string) {
 		switch vendor {
 		case pciAMD:
 			g.Vendor = "amd"
+			g.Util, g.UtilKnown = amdBusy(e, dev)
 			if t, ok := readInt(e, dev+"mem_info_vram_total"); ok && t > 0 {
 				g.VRAMTotal, g.VRAMKnown = t, true
 				if u, ok := readInt(e, dev+"mem_info_vram_used"); ok {
@@ -153,6 +154,16 @@ func ueventValue(s, key string) string {
 		}
 	}
 	return ""
+}
+
+// amdBusy is how busy amdgpu says the card is now, in percent
+// (gpu_busy_percent; not every card or kernel has it).
+func amdBusy(e Env, dev string) (int, bool) {
+	s, ok := e.read(dev + "gpu_busy_percent")
+	if !ok {
+		return 0, false
+	}
+	return percent(s)
 }
 
 func readInt(e Env, p string) (int64, bool) {

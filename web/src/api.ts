@@ -408,6 +408,43 @@ export interface MachineGPU {
   counts: boolean;
   why?: string;
   source: string;
+  util?: number;
+  util_known?: boolean;
+}
+
+// What each GPU is doing now, as GET /v1/afk/local/gpu reads it (afk
+// local gpu --json).
+export interface GPUProc {
+  pid: number;
+  name: string;
+  kind?: string;
+  mem?: number;
+  mem_known: boolean;
+  util?: number;
+  util_known?: boolean;
+}
+
+export interface GPUNow extends MachineGPU {
+  util_avg: number;
+  util_max: number;
+  util_reads: number;
+  procs: GPUProc[];
+  procs_known: boolean;
+  procs_source?: string;
+  procs_partial?: boolean;
+  unlisted?: number;
+  unlisted_known?: boolean;
+  owners: { kind: "afk" | "engine" | "other"; label: string }[];
+  others: { programs: number; util?: number; util_known: boolean; mem?: number; mem_known: boolean; compute_only?: boolean };
+}
+
+export interface GPUNowView {
+  schema: string;
+  read_at: string;
+  samples: number;
+  span_ms: number;
+  gpus: GPUNow[];
+  notes?: string[];
 }
 
 export interface Machine {
