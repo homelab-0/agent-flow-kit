@@ -291,6 +291,18 @@ type Record struct {
 	// Keep says you started it with --keep: AFK never stops it for
 	// being idle.
 	Keep bool `json:"keep,omitempty"`
+	// Sleep says it runs vLLM in sleep mode (local.vllm_sleep): once
+	// idle AFK puts it to sleep rather than stopping it, and wakes it for
+	// the next run.
+	Sleep bool `json:"sleep,omitempty"`
+	// SleptAt is when AFK put it to sleep for being idle; zero once it
+	// woke it, and for a server put to sleep some other way, which AFK
+	// leaves alone.
+	SleptAt time.Time `json:"slept_at,omitzero"`
+	// WakeNeed is the GPU memory, in bytes, putting it to sleep freed
+	// (nvidia-smi's reads before and after), which waking takes back; 0
+	// when not read.
+	WakeNeed int64 `json:"wake_need,omitempty"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }

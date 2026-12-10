@@ -273,9 +273,13 @@ type Settings struct {
 	// (0: AFK never unloads one); LocalIdleOthers lets it unload models
 	// you loaded too. LocalStartOnRoute lets routing pick a server AFK
 	// stopped, or an engine AFK installed, and AFK starts it.
-	LocalIdle          time.Duration
-	LocalIdleOthers    bool
-	LocalStartOnRoute  bool
+	LocalIdle         time.Duration
+	LocalIdleOthers   bool
+	LocalStartOnRoute bool
+	// LocalBusyGate reads the GPUs before routing to a local model.
+	LocalBusyGate bool
+	// LocalVLLMSleep starts vLLM recipes in sleep mode.
+	LocalVLLMSleep     bool
 	AllowMetered       bool
 	PreferFree         bool
 	AllowFreeReviewers bool
@@ -526,6 +530,8 @@ func Resolve(e Env) (Settings, error) {
 	s.LocalIdle, _ = ParseIdle(c.Local.Idle) // checked when config is read
 	s.LocalIdleOthers = c.Local.IdleOthers == "on"
 	s.LocalStartOnRoute = c.Local.StartOnRoute != "off"
+	s.LocalBusyGate = c.Local.BusyGate != "off"
+	s.LocalVLLMSleep = c.Local.VLLMSleep == "on"
 	s.AllowMetered = pick("AFK_ROUTER_ALLOW_METERED_API", nil, nil, c.Route.AllowMetered)
 	s.PreferFree = pick("AFK_ROUTER_PREFER_FREE", repo.PreferFree, lr.PreferFree, c.Route.PreferFree)
 	s.AllowFreeReviewers = pick("AFK_ROUTER_ALLOW_FREE_REVIEWERS", nil, nil, c.Route.AllowFreeReviewers)

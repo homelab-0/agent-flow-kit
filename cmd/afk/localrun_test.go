@@ -374,3 +374,23 @@ func TestLeftContainer(t *testing.T) {
 		t.Errorf("gone: %v", err)
 	}
 }
+
+// local.vllm_sleep starts a vLLM recipe in sleep mode, and its record
+// says so.
+func TestLocalRunSleepMode(t *testing.T) {
+	f, c := setupRun(t)
+	markPulled(t, f)
+	old := vllmSleepOn
+	vllmSleepOn = func() bool { return true }
+	t.Cleanup(func() { vllmSleepOn = old })
+	if _, errb, code := runLocal("run", "model-vllm", "-y"); code != 0 {
+		t.Fatalf("run: %s", errb)
+	}
+	run := strings.Join(c.called("run"), " ")
+	if !strings.Contains(run, "--enable-sleep-mode") || !strings.Contains(run, "--env VLLM_SERVER_DEV_MODE=1") {
+		t.Errorf("run %s", run)
+	}
+	if recs := localrun.Records(f.e.State); len(recs) != 1 || !recs[0].Sleep {
+		t.Errorf("records %+v", recs)
+	}
+}

@@ -74,6 +74,7 @@ type runFlags struct {
 	hfToken                    bool
 	native                     bool
 	keep                       bool
+	sleep                      bool // local.vllm_sleep, for a vLLM recipe
 	gpuMem                     float64
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
@@ -278,6 +279,13 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		}
 		spec.SetVLLMMemory(f.gpuMem)
 	}
+	// Sleep mode, when on, for a vLLM server: AFK puts it to sleep once
+	// idle and wakes it for the next run.
+	sleep := spec.IsVLLM() && vllmSleepOn()
+	if sleep {
+		spec.SetSleepMode()
+	}
+	f.sleep = sleep
 	if f.native {
 		if f.runtime != "" {
 			return fail(usageError{errors.New("--native runs without a container, so --runtime doesn't apply")})
@@ -417,7 +425,7 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: idleNow().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: idleNow().UTC(), Again: f.again(port, rt.Name), Keep: f.keep, Sleep: sleep}
 	if err := localrun.Save(e.State, rec); err != nil {
 		return fail(leftContainer(ctx, rt, spec.Name, err))
 	}
@@ -797,4 +805,11 @@ func leftContainer(ctx context.Context, rt localrun.Runtime, name string, err er
 		return err
 	}
 	return fmt.Errorf("%w; AFK couldn't remove the container %s it may have left (%v): %s rm -f %s removes it", err, name, rerr, rt.Name, name)
+}
+
+// vllmSleepOn reads local.vllm_sleep; tests replace it.
+var vllmSleepOn = func() bool {
+	home, _ := os.UserHomeDir()
+	s, err := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
+	return err == nil && s.LocalVLLMSleep
 }

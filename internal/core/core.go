@@ -413,9 +413,13 @@ func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.P
 	if s.LocalStartOnRoute {
 		stopped = StoppedEngines
 	}
+	var busy func(context.Context) *router.GPUBusy
+	if s.LocalBusyGate {
+		busy = GPUBusy
+	}
 	return router.ProbeEnv{
-		Stopped: stopped,
-		Home:    c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
+		Stopped: stopped, GPUBusy: busy, CanWake: CanWake, WakeNeed: WakeNeed,
+		Home: c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
 		GatewayKind: gatewaySettings(s).Kind,
 		LocalURLs:   s.LocalURLs, GPU: gpuName(s.LocalGPU),
 		Installed: installed, Live: c.Live, CodexLoginMode: c.codexLoginMode(s.AutoDiscover), SignedIn: c.signedIn(s.AutoDiscover), Account: c.account(s.VendorUsage, s.AutoDiscover),

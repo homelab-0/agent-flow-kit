@@ -269,6 +269,12 @@ func explainText(ex *engine.Explain) string {
 	if st := r.ModelStateText(); r.IsLocal() && st != "" {
 		fmt.Fprintf(&b, "  model: %s\n", st)
 	}
+	if r.LocalBusy != "" {
+		fmt.Fprintf(&b, "  gpu: %s; it runs here as nothing else could take it\n", r.LocalBusy)
+	}
+	if r.LocalPassedOver != "" {
+		fmt.Fprintf(&b, "  local models passed over: %s\n", r.LocalPassedOver)
+	}
 	score := "-"
 	if r.EffectiveScore != nil && r.BenchmarkBasis != engine.BasisUnrated {
 		score = num(r.EffectiveScore)

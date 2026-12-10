@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/lease"
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
@@ -402,6 +404,170 @@ func TestIdleUnreadableNotOwned(t *testing.T) {
 		t.Errorf("leases %+v", ls)
 	}
 	release()
+}
+
+// local.vllm_sleep: a vLLM server AFK started in sleep mode is put to
+// sleep once idle, not stopped, and the next run wakes it.
+func TestVLLMSleepAndWake(t *testing.T) {
+	f, c := setupRun(t)
+	_, now := setupIdle(t, f)
+	var mu sync.Mutex
+	asleep := false
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/sleep":
+			asleep = true
+		case "/wake_up":
+			asleep = false
+		case "/is_sleeping":
+			_, _ = io.WriteString(w, `{"is_sleeping":`+strconv.FormatBool(asleep)+`}`)
+		}
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	rec := localrun.Record{Recipe: "model-vllm", Name: "afk-model-vllm", Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, ID: "c0ffee", Port: port, Served: "model-afk", StartedAt: idleNow().Add(-time.Hour), Sleep: true}
+	if err := localrun.Save(f.e.State, rec); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	r := localRoute("vllm", rec.URL(), "model-afk", "warm")
+	release, err := localLease(ctx, nil, r, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	*now = now.Add(11 * time.Minute)
+	if _, err := lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+		return idleDo(ctx, f.e, m, func(string, ...any) {})
+	}, func(_ lease.Mark, err error) { t.Error(err) }); err != nil {
+		t.Fatal(err)
+	}
+	if !asleep || c.called("rm") != nil || len(localrun.Records(f.e.State)) != 1 || len(stoppedEngines(nil)) != 0 {
+		t.Fatalf("not put to sleep: asleep %v calls %v", asleep, calls)
+	}
+	if got, _ := localrun.Find(f.e.State, rec.Name); got.SleptAt.IsZero() {
+		t.Fatal("no mark that AFK put it to sleep")
+	}
+	var out bytes.Buffer
+	if localIdleCmd(nil, &out, io.Discard) != 0 || !strings.Contains(out.String(), "Asleep (a route to its model wakes it):\n  model-vllm") {
+		t.Errorf("idle: %s", out.String())
+	}
+	// The next run wakes it, and the wake is kept as its load time.
+	r.EngineState, r.ModelState = "sleeping", "cold"
+	var notes bytes.Buffer
+	release, err = localLease(ctx, nil, r, noteTo(&notes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if asleep || !strings.Contains(notes.String(), "waking model-vllm") || !strings.Contains(notes.String(), "awake after") {
+		t.Fatalf("not woken: %s %v", notes.String(), calls)
+	}
+	if lt, ok := loadtime.Of(loadtime.Read(f.e.State), loadtime.Wake("vllm"), "model-afk"); !ok || lt.N != 1 {
+		t.Errorf("wake not timed: %+v", lt)
+	}
+	if got, _ := localrun.Find(f.e.State, rec.Name); !got.SleptAt.IsZero() {
+		t.Error("mark kept after the wake")
+	}
+	// Put to sleep some other way: AFK leaves it alone.
+	asleep = true
+	if _, ok := sleeperAt(f.e, rec.URL()); ok {
+		t.Error("a server AFK didn't put to sleep counts as AFK's")
+	}
+	var quiet bytes.Buffer
+	if err := wakeSleeper(ctx, f.e, r, noteTo(&quiet)); err != nil || !asleep || quiet.Len() != 0 {
+		t.Errorf("woke a server AFK didn't put to sleep: %v %q", err, quiet.String())
+	}
+}
+
+// A vLLM server that won't go to sleep is stopped as any other.
+func TestVLLMSleepFailsStops(t *testing.T) {
+	f, c := setupRun(t)
+	_, now := setupIdle(t, f)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sleep" {
+			w.WriteHeader(500)
+		}
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	rec := localrun.Record{Recipe: "model-vllm", Name: "afk-model-vllm", Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, ID: "afk-model-vllm", Port: port, Served: "model-afk", StartedAt: idleNow().Add(-time.Hour), Sleep: true}
+	if err := localrun.Save(f.e.State, rec); err != nil {
+		t.Fatal(err)
+	}
+	c.running["afk-model-vllm"] = true
+	ctx := context.Background()
+	release, err := localLease(ctx, nil, localRoute("vllm", rec.URL(), "model-afk", "warm"), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	*now = now.Add(11 * time.Minute)
+	if _, err := lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+		return idleDo(ctx, f.e, m, func(string, ...any) {})
+	}, func(_ lease.Mark, err error) { t.Error(err) }); err != nil {
+		t.Fatal(err)
+	}
+	if c.called("rm") == nil || len(localrun.Records(f.e.State)) != 0 || len(stoppedEngines(nil)) != 1 {
+		t.Fatalf("not stopped: %v", c.calls)
+	}
+}
+
+// A wake whose answer is cut short isn't taken as done.
+func TestVLLMPostCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "{")
+		if hj, ok := w.(http.Hijacker); ok {
+			c, _, _ := hj.Hijack()
+			_ = c.Close()
+		}
+	}))
+	defer srv.Close()
+	if err := vllmPost(context.Background(), srv.URL+"/wake_up"); err == nil {
+		t.Fatal("a cut-short answer passed")
+	}
+}
+
+// What sleeping freed is what waking takes back: with less free, AFK
+// says so before trying.
+func TestWakeRoom(t *testing.T) {
+	gs := func(free ...int) []localrun.GPUMem {
+		var out []localrun.GPUMem
+		for i, f := range free {
+			out = append(out, localrun.GPUMem{Index: i, TotalMiB: 32768, FreeMiB: f})
+		}
+		return out
+	}
+	if n := gpuFreed(gs(20000), gs(27168)); n != 7168<<20 {
+		t.Errorf("freed %d", n>>20)
+	}
+	if gpuFreed(nil, gs(1)) != 0 || gpuFreed(gs(5, 5), gs(6)) != 0 {
+		t.Error("freed from reads that don't match")
+	}
+	free := "3000"
+	oldR, oldL := runRunner, runLookPath
+	t.Cleanup(func() { runRunner, runLookPath = oldR, oldL })
+	runLookPath = func(n string) (string, error) { return "/usr/bin/" + n, nil }
+	runRunner = localrun.Runner{Out: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("0, 32768, " + free + "\n"), nil
+	}}
+	rec := localrun.Record{WakeNeed: 7168 << 20}
+	if why := wakeRoom(context.Background(), rec); !strings.Contains(why, "takes back 7.0 GB of GPU memory and other programs leave 2.9 GB") {
+		t.Errorf("short: %q", why)
+	}
+	free = "9000"
+	if why := wakeRoom(context.Background(), rec); why != "" {
+		t.Errorf("room: %q", why)
+	}
+	if wakeRoom(context.Background(), localrun.Record{}) != "" {
+		t.Error("judged without a figure")
+	}
 }
 
 // AFK stopped it for being idle: afk local stop forgets it, so no route

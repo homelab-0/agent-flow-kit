@@ -124,6 +124,20 @@ func (s Spec) VLLMMemory() (share float64, gpus int) {
 
 // SetVLLMMemory makes the recipe ask vLLM for share of each GPU's memory
 // instead of what it asks for.
+// SetSleepMode starts vLLM so AFK can put it to sleep when idle
+// (POST /sleep?level=1: its weights move to system memory and its GPU
+// memory is freed) and wake it for the next run: --enable-sleep-mode,
+// and VLLM_SERVER_DEV_MODE=1, under which vLLM serves those endpoints.
+func (s *Spec) SetSleepMode() {
+	if !slices.Contains(s.Args, "--enable-sleep-mode") {
+		s.Args = append(s.Args, "--enable-sleep-mode")
+	}
+	if s.Env == nil {
+		s.Env = map[string]string{}
+	}
+	s.Env["VLLM_SERVER_DEV_MODE"] = "1"
+}
+
 func (s *Spec) SetVLLMMemory(share float64) {
 	_, at, width := vllmOpts(s.Args, "--gpu-memory-utilization")
 	var args []string

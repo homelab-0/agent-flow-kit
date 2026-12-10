@@ -321,7 +321,10 @@ type Probe struct {
 	// LocalEmbed are engines found on this machine with embedding models
 	// and no chat models: afk serve passes embeddings calls on to them.
 	LocalEmbed []LocalEngine `json:"local_embed,omitempty"`
-	at         time.Time     // when the probe ran
+	// LocalBusy is what the GPUs were doing besides the local models
+	// when the probe ran (nil: not read).
+	LocalBusy *GPUBusy  `json:"local_busy,omitempty"`
+	at        time.Time // when the probe ran
 }
 
 // gateway is the probe's entry for the model gateway.

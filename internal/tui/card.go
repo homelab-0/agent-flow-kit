@@ -220,6 +220,15 @@ func (t Theme) routeBox(c Card, w int) []line {
 	if n := c.ModeNotes[r.Harness]; n != "" && !c.Yolo {
 		out = append(out, t.boxLine(w, t.Border, line{sg(t.Warn, "  "+n)}))
 	}
+	if n := gpuNote(r); n != "" {
+		ls := wrap(n, w-8)
+		if len(ls) > 2 {
+			ls = []string{ls[0], truncate(ls[1]+" "+ls[2], w-8)}
+		}
+		for _, l := range ls {
+			out = append(out, t.boxLine(w, t.Border, line{sg(t.Warn, "  "+l)}))
+		}
+	}
 	out = append(out, t.boxLine(w, t.Border, nil))
 	why := wrap(reasonText(c.Rows, c.Sel, c.Task, c.now().In(c.loc())), w-8)
 	for len(why) < 2 {
@@ -685,3 +694,19 @@ func (t Theme) SessionRule(r engine.Route) line {
 
 // EndRule closes the session in scrollback.
 func (t Theme) EndRule() line { return line{sg(t.Dim, "  "+strings.Repeat("─", 74))} }
+
+// gpuNote says what the GPU did to the route: local models passed over
+// for it, or a local route run on a busy GPU ("" for neither).
+func gpuNote(r engine.Route) string {
+	var n string
+	if r.LocalBusy != "" {
+		n = "nothing else could take it, so it runs here though " + r.LocalBusy
+	}
+	if r.LocalPassedOver != "" {
+		if n != "" {
+			n += "; "
+		}
+		n += "local models passed over: " + r.LocalPassedOver
+	}
+	return n
+}

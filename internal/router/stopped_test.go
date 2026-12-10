@@ -21,7 +21,7 @@ func TestStoppedEngines(t *testing.T) {
 			{Engine: "ollama", URL: "http://127.0.0.1:11435"},                        // no models
 		}
 	}}
-	got, _, _ := probeLocal(context.Background(), e)
+	got, _, _, _ := probeLocal(context.Background(), e)
 	if len(gotFound) != 1 || gotFound[0].Engine != "vllm" {
 		t.Fatalf("found handed over = %+v", gotFound)
 	}

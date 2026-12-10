@@ -73,11 +73,17 @@ type Route struct {
 	// ModelState is the local model's own state: warm (in memory now),
 	// cold (loaded first), "" unknown. LoadSeconds is how long AFK timed
 	// it to load here (nil: never timed), from LoadTimed timings.
-	ModelState   string   `json:"model_state"`
-	LoadSeconds  *float64 `json:"load_seconds"`
-	LoadTimed    int      `json:"load_timed"`
-	Pinned       bool     `json:"pinned"`
-	WindowTokens *float64 `json:"window_tokens"`
+	ModelState  string   `json:"model_state"`
+	LoadSeconds *float64 `json:"load_seconds"`
+	LoadTimed   int      `json:"load_timed"`
+	// LocalPassedOver says why local models were passed over for this
+	// route (the GPU busy with other programs, a model too big for the
+	// memory they leave); LocalBusy, on a local route, that the GPU was
+	// busy and it runs there anyway, nothing else being left.
+	LocalPassedOver string   `json:"local_passed_over,omitempty"`
+	LocalBusy       string   `json:"local_busy,omitempty"`
+	Pinned          bool     `json:"pinned"`
+	WindowTokens    *float64 `json:"window_tokens"`
 	// Pacing is the route's pool projection; PacingAdjustment is what it
 	// moved the score, nil when route.pacing is off or it moved nothing.
 	Pacing           *Pacing  `json:"pacing"`
@@ -713,6 +719,12 @@ func (r Route) ModelStateText() string {
 			return "stopped · AFK starts it first"
 		}
 		return "stopped · AFK starts it first · ready in " + loadtime.Text(*r.LoadSeconds)
+	}
+	if r.EngineState == "sleeping" {
+		if r.LoadSeconds == nil {
+			return "asleep · AFK wakes it first"
+		}
+		return "asleep · AFK wakes it first · awake in " + loadtime.Text(*r.LoadSeconds)
 	}
 	switch r.ModelState {
 	case "warm":

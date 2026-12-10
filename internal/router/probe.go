@@ -44,6 +44,17 @@ type ProbeEnv struct {
 	// idle, an engine it installed), given the engines that answered.
 	// Their models route as cold, the engine as stopped.
 	Stopped func(found []LocalEngine) []LocalEngine
+	// CanWake says AFK put the vLLM server at u to sleep and wakes it for
+	// a run (local.vllm_sleep). A sleeping server it can't wake isn't
+	// routed to. Nil: none.
+	CanWake func(u string) bool
+	// WakeNeed is the GPU memory, in bytes, the vLLM server AFK put to
+	// sleep at u takes back on waking (0: not known). Nil: none.
+	WakeNeed func(u string) int64
+	// GPUBusy reads what this machine's GPUs are doing besides the
+	// local models (nil: not read). It is read while the engines are
+	// probed, and kept only when one answers.
+	GPUBusy func(ctx context.Context) *GPUBusy
 	// GPU names this machine's GPU ("" when it can't tell); nil skips it.
 	// It is asked only when a local engine answers.
 	GPU func(ctx context.Context) string
@@ -146,11 +157,12 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	}
 	var gw HarnessState
 	var local, localNoAPI, localEmbed []LocalEngine
+	var busy *GPUBusy
 	var codexQ quota
 	codexMode := ""
 	wg.Add(4)
 	go func() { defer wg.Done(); gw = probeGateway(ctx, e) }()
-	go func() { defer wg.Done(); local, localNoAPI, localEmbed = probeLocal(ctx, e) }()
+	go func() { defer wg.Done(); local, localNoAPI, localEmbed, busy = probeLocal(ctx, e) }()
 	go func() { defer wg.Done(); codexQ = probeCodexQuota(e) }()
 	go func() {
 		defer wg.Done()
@@ -336,7 +348,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			unavailable[m] = v
 		}
 	}
-	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, at: e.Now}
+	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, LocalBusy: busy, at: e.Now}
 }
 
 func reauth(h string) string {

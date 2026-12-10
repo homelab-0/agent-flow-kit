@@ -1085,6 +1085,10 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["local.idle_others"] = tui.ConfigEdit{Choices: []string{"off", "on"}}
 	add("local.start_on_route", map[bool]string{true: "on", false: "off"}[st.LocalStartOnRoute])
 	v.Edit["local.start_on_route"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	add("local.busy_gate", map[bool]string{true: "on", false: "off"}[st.LocalBusyGate])
+	v.Edit["local.busy_gate"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	add("local.vllm_sleep", map[bool]string{true: "on", false: "off"}[st.LocalVLLMSleep])
+	v.Edit["local.vllm_sleep"] = tui.ConfigEdit{Choices: []string{"off", "on"}}
 	if st.LocalGPU != "" {
 		add("local.gpu", st.LocalGPU)
 	}

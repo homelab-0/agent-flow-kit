@@ -194,3 +194,8 @@ func Text(seconds float64) string {
 		return fmt.Sprintf("about %.0f min", seconds/60)
 	}
 }
+
+// Wake is the engine name a wake from sleep is kept under (vLLM's sleep
+// mode): a wake takes seconds where a start takes minutes, so the two
+// are never mixed.
+func Wake(engine string) string { return engine + "+wake" }

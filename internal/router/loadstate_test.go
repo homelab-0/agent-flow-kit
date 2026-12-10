@@ -65,7 +65,7 @@ func TestProbeLoadedModels(t *testing.T) {
 	defer tb.Close()
 	ls := fakeOpenAI(t, "llamacpp", true, "gemma-4-12b-Q4_K_M.gguf")
 	defer ls.Close()
-	got, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL, router.URL, lms.URL, vl.URL, tb.URL, ls.URL}})
+	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL, router.URL, lms.URL, vl.URL, tb.URL, ls.URL}})
 	if len(got) != 6 {
 		t.Fatalf("found %d engines: %+v", len(got), got)
 	}
