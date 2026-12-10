@@ -96,6 +96,8 @@ func hermesCmd(argv []string, stdout, stderr io.Writer) int {
 type hermesState struct {
 	Installed bool   `json:"installed"`
 	Path      string `json:"path,omitempty"`
+	// Home is HERMES_HOME when it is set: the Hermes this looked at.
+	Home string `json:"hermes_home,omitempty"`
 	// MCP says Hermes has an MCP server called afk; MCPOff that it is
 	// switched off there.
 	MCP    bool `json:"afk_mcp_server"`
@@ -149,7 +151,7 @@ func hermesFind(o hermesOps) hermesState {
 	if err != nil {
 		return st
 	}
-	st.Installed, st.Path = true, p
+	st.Installed, st.Path, st.Home = true, p, os.Getenv("HERMES_HOME")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	out, code, err := o.run(ctx, []string{p, "mcp", "list", "--json"}, "")
@@ -246,6 +248,9 @@ func hermesStatusText(st hermesState) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hermes Agent: %s\n", st.Path)
+	if st.Home != "" {
+		fmt.Fprintf(&b, "  Hermes home (HERMES_HOME): %s\n", st.Home)
+	}
 	switch {
 	case st.MCP && st.MCPOff:
 		b.WriteString("  ! AFK as an MCP server: switched off (afk hermes connect switches it on)\n")
