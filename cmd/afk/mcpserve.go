@@ -48,7 +48,8 @@ Its tools:
 A task never goes back to the CLI that asked, when AFK knows which CLI
 that is (it reads the name the CLI gives when it connects; --from names
 it when that name is one AFK doesn't know; without either, run and route
-may pick it, and second_opinion refuses). An afk mcp serve inside
+may pick it, and second_opinion refuses unless told whose model wrote
+the answer). An afk mcp serve inside
 a run it started hands nothing on, and a call that came through afk
 serve gets nothing from it.
 
@@ -81,6 +82,9 @@ var clientCLIs = []struct{ word, cli string }{
 	{"claude", "claude"}, {"codex", "codex"}, {"gemini", "gemini"}, {"grok", "grok"}, {"cursor", "cursor"},
 	{"copilot", "copilot"}, {"opencode", "opencode"}, {"qwen", "qwen"}, {"kimi", "kimi"}, {"devin", "devin"},
 	{"antigravity", "agy"},
+	// Hermes Agent says "hermes-agent". It isn't a CLI AFK routes to, and
+	// it runs models from many makers, like OpenCode or pi.
+	{"hermes", "hermes"},
 }
 
 // askerOf is the CLI that is calling: what its MCP client name says, and
@@ -104,6 +108,35 @@ func askerOf(from, client string) string {
 // one maker's models. A CLI not here (OpenCode, pi, Cursor, Copilot) runs
 // several, so AFK can't tell from the CLI whose model asked.
 var askerMaker = map[string]string{"claude": "anthropic", "codex": "openai", "gemini": "google", "agy": "google", "grok": "xai", "kimi": "moonshot", "qwen": "alibaba"}
+
+// knownMakers are the makers not_vendor may name.
+var knownMakers = []string{"alibaba", "anthropic", "google", "moonshot", "openai", "xai"}
+
+// notVendorMaker reads not_vendor: a maker AFK knows, or a model name whose
+// maker AFK can tell ("claude-opus-5-5", "openai/gpt-6.2-sol").
+func notVendorMaker(v string) (string, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if slices.Contains(knownMakers, v) {
+		return v, true
+	}
+	if f := router.FamilyOf(v); f != "" {
+		return f, true
+	}
+	m := v
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		m = m[i+1:]
+	}
+	for prefix, maker := range notVendorPrefixes {
+		if strings.HasPrefix(m, prefix) {
+			return maker, true
+		}
+	}
+	return "", false
+}
+
+// notVendorPrefixes are model names of knownMakers that router.FamilyOf
+// doesn't tell apart.
+var notVendorPrefixes = map[string]string{"qwen": "alibaba", "qwq": "alibaba", "kimi": "moonshot", "gemma": "google", "fable": "anthropic"}
 
 type mcpServeFlags struct {
 	mode, dir, from string
@@ -331,7 +364,8 @@ func (s *mcpServer) server() *mcpserve.Server {
 				Description: "Have a model from another vendor review an answer, plan or change, read-only, and return its review. Give the question and the answer to check.",
 				Schema: map[string]any{"type": "object", "properties": map[string]any{
 					"question": str("what was asked"), "answer": str("the answer, plan or change to review"),
-					"focus": str("what to look at most, if anything"),
+					"focus":      str("what to look at most, if anything"),
+					"not_vendor": str("who made the model that wrote the answer (" + strings.Join(knownMakers, ", ") + "), or its model name (claude, gpt, gemini, grok, kimi or qwen models): the review goes to another maker. Needed when you run models from more than one maker"),
 				}, "required": []string{"question", "answer"}},
 				Call: s.second},
 		},
@@ -347,6 +381,9 @@ type toolArgs struct {
 	Answer   string `json:"answer"`
 	Focus    string `json:"focus"`
 	Prefer   string `json:"prefer"`
+	// NotVendor is whose model wrote the answer, for a second opinion
+	// asked by a CLI or agent that runs several makers' models.
+	NotVendor string `json:"not_vendor"`
 }
 
 func readArgs(raw json.RawMessage) (toolArgs, string) {
@@ -389,7 +426,9 @@ func (s *mcpServer) route(ctx context.Context, ci mcpserve.CallInfo, raw json.Ra
 	}
 	text := explainText(ex)
 	if asker != "" {
-		text += "(" + asker + " asked, so AFK leaves it out.)\n"
+		if knownCLI(asker) {
+			text += "(" + asker + " asked, so AFK leaves it out.)\n"
+		}
 	} else {
 		text += askerUnknown(ci.Client)
 	}
@@ -410,6 +449,7 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 		return "pick_model needs what the sub-agent will do as prompt", true
 	}
 	cli := askerOf(s.from, ci.Client)
+	agent := cli != "" && !knownCLI(cli)
 	// Claude Desktop and claude.ai are Claude too, but they aren't
 	// Claude Code and have no Agent tool: only a client that says it is
 	// Claude Code is answered for claude's sub-agents unasked, and --from
@@ -417,10 +457,18 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 	if cli == "claude" && !strings.Contains(strings.ToLower(ci.Client), "claude-code") {
 		cli = ""
 	}
+	// An agent that isn't one of AFK's CLIs (Hermes) has no models of
+	// its own for AFK to pick from: it names the CLI a sub-agent runs in.
+	if cli != "" && !knownCLI(cli) {
+		cli = ""
+	}
 	if cli == "" {
 		cli = a.CLI
 	} else if a.CLI != "" && a.CLI != cli {
 		return fmt.Sprintf("you are %s, so pick_model answers for %s's own models; use route for another CLI", cli, cli), true
+	}
+	if cli == "" && agent {
+		return fmt.Sprintf("%s isn't one of AFK's CLIs: pass cli, the CLI the sub-agent runs in", ci.Client), true
 	}
 	if cli == "" {
 		return fmt.Sprintf("AFK can't tell which CLI is asking (it says it is %q): pass cli, or register the server with --from <cli>", ci.Client), true
@@ -569,12 +617,26 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 		return "second_opinion needs the question and the answer to review", true
 	}
 	asker := askerOf(s.from, ci.Client)
-	maker := askerMaker[asker]
-	if asker == "" {
-		return "AFK can't tell which CLI is asking (it says it is " + strconv.Quote(ci.Client) + "), so it can't be sure the review goes to another vendor; register the server with --from <cli>", true
+	// The review goes to a maker other than the asking CLI's and other
+	// than the one not_vendor names.
+	var not []string
+	if m := askerMaker[asker]; m != "" {
+		not = append(not, m)
 	}
-	if maker == "" {
-		return asker + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor", true
+	if a.NotVendor != "" {
+		m, ok := notVendorMaker(a.NotVendor)
+		if !ok {
+			return "not_vendor is one of " + strings.Join(knownMakers, ", ") + ", or a model name AFK can tell the maker of", true
+		}
+		if !slices.Contains(not, m) {
+			not = append(not, m)
+		}
+	}
+	if len(not) == 0 {
+		if asker == "" {
+			return "AFK can't tell which CLI is asking (it says it is " + strconv.Quote(ci.Client) + "), so it can't be sure the review goes to another vendor; pass not_vendor (who made the model that wrote the answer), or register the server with --from <cli>", true
+		}
+		return strings.ToUpper(asker[:1]) + asker[1:] + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor; pass not_vendor (who made the model that wrote the answer)", true
 	}
 	if s.guard.kind != guardNone {
 		return s.guard.why, true
@@ -596,18 +658,14 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 		if r.Harness == asker || !onPlan(r) || ex.ModeByHarness[r.Harness].Mode == "" {
 			continue
 		}
-		if !known || m == maker {
+		if !known || slices.Contains(not, m) {
 			continue
 		}
 		pick = r
 		break
 	}
 	if pick.Harness == "" {
-		who := maker
-		if who == "" {
-			who = asker
-		}
-		return "no CLI from a vendor other than " + who + " can review here, " + mode + " and on its own plan", true
+		return "no CLI from a vendor other than " + strings.Join(not, " or ") + " can review here, " + mode + " and on its own plan", true
 	}
 	release, why := s.begin()
 	if why != "" {

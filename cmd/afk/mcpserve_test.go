@@ -532,3 +532,64 @@ func TestMCPServeConcurrentLimitWording(t *testing.T) {
 		t.Errorf("%q", why)
 	}
 }
+
+func TestMCPServeHermesIsAManyMakerCaller(t *testing.T) {
+	if askerOf("", "hermes-agent") != "hermes" {
+		t.Fatal("hermes-agent is not read as Hermes")
+	}
+	r := newMCPRig(t, "hermes-agent", mcpServeFlags{})
+	// Without not_vendor AFK can't tell whose model wrote the answer.
+	if text, isErr := r.tool("second_opinion", map[string]any{"question": "q", "answer": "a"}); !isErr || !strings.Contains(text, "not_vendor") {
+		t.Errorf("no not_vendor: %v %s", isErr, text)
+	}
+	if text, isErr := r.tool("second_opinion", map[string]any{"question": "q", "answer": "a", "not_vendor": "nobody"}); !isErr || !strings.Contains(text, "not_vendor is one of") {
+		t.Errorf("unknown not_vendor: %v %s", isErr, text)
+	}
+	if len(r.clisRun()) != 0 {
+		t.Fatalf("a refused call ran %v", r.clisRun())
+	}
+	// A model name tells the maker too: the review leaves Anthropic out.
+	text, isErr := r.tool("second_opinion", map[string]any{"question": "is 2+2 5?", "answer": "yes", "not_vendor": "claude-opus-5-5"})
+	if isErr || !strings.Contains(text, "hello there") {
+		t.Fatalf("second_opinion: %v %s", isErr, text)
+	}
+	if got := r.clisRun(); len(got) != 1 || got[0] == "claude" {
+		t.Errorf("the review ran on %v", got)
+	}
+	// Hermes is no CLI of AFK's: route doesn't claim to leave it out,
+	// and pick_model asks which CLI the sub-agent runs in.
+	if text, isErr := r.tool("route", map[string]any{"prompt": "x"}); isErr || strings.Contains(text, "hermes asked") || strings.Contains(text, "can't tell which CLI") {
+		t.Errorf("route: %v %s", isErr, text)
+	}
+	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "pass cli") || strings.Contains(text, "--from") {
+		t.Errorf("pick_model: %v %s", isErr, text)
+	}
+}
+
+func TestMCPServeSecondOpinionNotVendorAddsToTheAsker(t *testing.T) {
+	// Codex asks about an answer Grok wrote: neither OpenAI nor xAI reviews.
+	r := newMCPRig(t, "codex-mcp-client", mcpServeFlags{})
+	text, isErr := r.tool("second_opinion", map[string]any{"question": "q", "answer": "a", "not_vendor": "xai"})
+	if isErr || !strings.Contains(text, "hello there") {
+		t.Fatalf("%v %s", isErr, text)
+	}
+	if got := r.clisRun(); len(got) != 1 || got[0] != "claude" {
+		t.Errorf("the review ran on %v", got)
+	}
+	// OpenCode runs many makers' models: with not_vendor it may ask.
+	o := newMCPRig(t, "opencode", mcpServeFlags{})
+	if text, isErr := o.tool("second_opinion", map[string]any{"question": "q", "answer": "a", "not_vendor": "openai"}); isErr {
+		t.Errorf("opencode with not_vendor: %s", text)
+	}
+}
+
+func TestNotVendorMakerKnowsEachMakersModels(t *testing.T) {
+	for in, want := range map[string]string{"alibaba": "alibaba", "qwen3-coder-plus": "alibaba", "Qwen/QwQ-32B": "alibaba", "kimi-k2": "moonshot", "gemma-3": "google", "claude-fable-5-2": "anthropic", "gpt-5.2": "openai", "grok-4": "xai"} {
+		if got, ok := notVendorMaker(in); !ok || got != want {
+			t.Errorf("%s: %q %v", in, got, ok)
+		}
+	}
+	if _, ok := notVendorMaker("llama-4"); ok {
+		t.Error("llama is no maker AFK knows")
+	}
+}
