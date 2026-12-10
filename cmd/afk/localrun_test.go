@@ -23,10 +23,21 @@ type fakeContainers struct {
 	mu      sync.Mutex
 	calls   [][]string
 	running map[string]bool
+	env     map[string][]string // extra env per verb
 }
 
 func (c *fakeContainers) runner() localrun.Runner {
-	return localrun.Runner{
+	var r localrun.Runner
+	r = localrun.Runner{
+		OutEnv: func(ctx context.Context, env []string, bin string, args ...string) ([]byte, error) {
+			c.mu.Lock()
+			if c.env == nil {
+				c.env = map[string][]string{}
+			}
+			c.env[args[0]] = env
+			c.mu.Unlock()
+			return r.Out(ctx, bin, args...)
+		},
 		Out: func(_ context.Context, bin string, args ...string) ([]byte, error) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -61,6 +72,7 @@ func (c *fakeContainers) runner() localrun.Runner {
 			return nil
 		},
 	}
+	return r
 }
 
 // ref is the name behind the ID run gives back (c0ffee: the last one
@@ -253,6 +265,28 @@ func TestLocalRunDryRunAndToken(t *testing.T) {
 	out, _, _ = runLocal("run", "model-vllm", "--dry-run", "--hf-token")
 	if !strings.Contains(out, "--env HF_TOKEN") || strings.Contains(out, "hf_secret") {
 		t.Errorf("with --hf-token: %q", out)
+	}
+}
+
+// The token goes to the container program's own environment for the
+// start, never into AFK's.
+func TestLocalRunTokenChildOnly(t *testing.T) {
+	f, c := setupRun(t)
+	markPulled(t, f)
+	cat := pullCatalog(context.Background())
+	r := cat.Recipes["model-vllm"]
+	r.Launch.Env = map[string]string{"HF_TOKEN": "${HF_TOKEN:-}"}
+	cat.Recipes["model-vllm"] = r
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "hf_secret")
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--hf-token"); code != 0 {
+		t.Fatalf("run %d %q", code, errb)
+	}
+	if env := strings.Join(c.env["run"], " "); env != "HF_TOKEN=hf_secret" {
+		t.Errorf("run env %q", env)
+	}
+	if v := os.Getenv("HF_TOKEN"); v != "" {
+		t.Errorf("AFK's own HF_TOKEN became %q", v)
 	}
 }
 

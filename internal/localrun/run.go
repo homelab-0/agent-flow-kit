@@ -34,23 +34,42 @@ type Runtime struct {
 type Runner struct {
 	Out    func(ctx context.Context, bin string, args ...string) ([]byte, error)
 	Stream func(ctx context.Context, w io.Writer, bin string, args ...string) error
+	// OutEnv is Out with extra variables (KEY=value) given to the program
+	// alone, never to AFK's own environment. Nil falls back to Out.
+	OutEnv func(ctx context.Context, env []string, bin string, args ...string) ([]byte, error)
+}
+
+// OutWith runs bin like Out, with env added to the program's environment.
+func (r Runner) OutWith(ctx context.Context, env []string, bin string, args ...string) ([]byte, error) {
+	if r.OutEnv != nil {
+		return r.OutEnv(ctx, env, bin, args...)
+	}
+	return r.Out(ctx, bin, args...)
+}
+
+func runOut(ctx context.Context, env []string, bin string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	var errb strings.Builder
+	cmd.Stderr = &errb
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(errb.String()); msg != "" {
+			return out, fmt.Errorf("%s %s: %s", filepath.Base(bin), args[0], lastLine(msg))
+		}
+		return out, fmt.Errorf("%s %s: %v", filepath.Base(bin), args[0], err)
+	}
+	return out, nil
 }
 
 // OS runs programs for real.
 var OS = Runner{
 	Out: func(ctx context.Context, bin string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, bin, args...)
-		var errb strings.Builder
-		cmd.Stderr = &errb
-		out, err := cmd.Output()
-		if err != nil {
-			if msg := strings.TrimSpace(errb.String()); msg != "" {
-				return out, fmt.Errorf("%s %s: %s", filepath.Base(bin), args[0], lastLine(msg))
-			}
-			return out, fmt.Errorf("%s %s: %v", filepath.Base(bin), args[0], err)
-		}
-		return out, nil
+		return runOut(ctx, nil, bin, args...)
 	},
+	OutEnv: runOut,
 	Stream: func(ctx context.Context, w io.Writer, bin string, args ...string) error {
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Stdout, cmd.Stderr = w, w

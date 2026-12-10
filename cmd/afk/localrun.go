@@ -384,32 +384,17 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 	}
 	_ = localrun.Forget(e.State, spec.Name)
-	var restoreToken []func()
+	var tokenEnv []string
 	if len(spec.TokenEnv) > 0 {
-		// Both names reach the container from AFK's environment, for the
-		// container's start only: AFK may go on to run other programs
-		// (a run that started this server), which mustn't get it.
+		// Both names reach the container from the container program's own
+		// environment, set for that one start: AFK's environment never
+		// holds the token, so nothing else AFK runs gets it.
 		if t := hfToken(); t != "" {
 			for _, k := range spec.TokenEnv {
-				old, had := os.LookupEnv(k)
-				_ = os.Setenv(k, t)
-				restoreToken = append(restoreToken, func() {
-					if had {
-						_ = os.Setenv(k, old)
-					} else {
-						_ = os.Unsetenv(k)
-					}
-				})
+				tokenEnv = append(tokenEnv, k+"="+t)
 			}
 		}
 	}
-	tokenBack := func() {
-		for _, f := range restoreToken {
-			f()
-		}
-		restoreToken = nil
-	}
-	defer tokenBack()
 	if err := spec.WriteFiles(filesDir); err != nil {
 		return fail(err)
 	}
@@ -419,8 +404,7 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 	if err := runRunner.Stream(sctx, stderr, rt.Path, "pull", spec.Image); err != nil {
 		return fail(fmt.Errorf("%s pull %s: %v", rt.Name, spec.Image, err))
 	}
-	out, err := runRunner.Out(sctx, rt.Path, argv2...)
-	tokenBack()
+	out, err := runRunner.OutWith(sctx, tokenEnv, rt.Path, argv2...)
 	if err != nil {
 		if strings.Contains(err.Error(), "already in use") {
 			// Another afk local run of this recipe got there first: its
