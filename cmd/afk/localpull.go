@@ -747,10 +747,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			_ = o.Unload(lctx, model)
 		}
 		keepAlive := "5m"
-		switch {
-		case keep:
-			keepAlive = "-1m" // until unloaded or Ollama stops
-		case was:
+		if was && !keep {
 			keepAlive = "" // loaded again, for Ollama's own default time
 		}
 		t0 := time.Now()
@@ -770,8 +767,22 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		if c.CPU < 0 {
 			c.CPU = 0
 		}
-		if !keep && !was {
+		switch {
+		case !keep && !was:
 			_ = o.Unload(lctx, model)
+		default:
+			// A request that sends no context (Claude Code's through
+			// Ollama's Anthropic API) runs at Ollama's default and makes
+			// Ollama load a model held at another context again. A model
+			// that stays loaded is loaded at that default, so a routed
+			// run finds it ready.
+			ka := ""
+			if keep {
+				ka = "-1m" // until unloaded or Ollama stops
+			}
+			if _, err := o.Load(lctx, model, 0, ka); err != nil {
+				fmt.Fprintf(stderr, "afk local load: %s stays loaded at %d context, and couldn't be loaded at Ollama's default context for routed runs (%v)\n", model, c.Ctx, err)
+			}
 		}
 	case "llama.cpp":
 		r := localstore.LlamaRouter{Base: in.URL, Client: loadHTTP}
@@ -1359,15 +1370,6 @@ func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	v := pulledView{Schema: "afk-local-pulled/1"}
 	benches := readBenches(e)
 	v.Engines = pulledEngines(ctx, e, probeEngines(ctx, e, nil), benches)
-	loads := loadtime.Read(e.State)
-	for i, pe := range v.Engines {
-		for j, m := range pe.Models {
-			eng := routeEngine(pe.Name)
-			if est, ok := loadtime.Of(loads, eng, routeModel(eng, m.Name)); ok {
-				v.Engines[i].Models[j].Load = &est
-			}
-		}
-	}
 	v.RecipeBenches = []benchRecord{}
 	for _, b := range benches {
 		if b.Recipe != "" {
@@ -1484,6 +1486,15 @@ func pulledEngines(ctx context.Context, e localengine.Env, infos []localengine.I
 			}
 		}
 		out = append(out, pe)
+	}
+	loads := loadtime.Read(e.State)
+	for i, pe := range out {
+		eng := routeEngine(pe.Name)
+		for j, m := range pe.Models {
+			if est, ok := loadtime.Of(loads, eng, routeModel(eng, m.Name)); ok {
+				out[i].Models[j].Load = &est
+			}
+		}
 	}
 	return out
 }

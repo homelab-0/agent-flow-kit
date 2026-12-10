@@ -157,7 +157,7 @@ func Run(ctx context.Context, c *http.Client, t Target, o Options, progress Prog
 	if c == nil {
 		c = http.DefaultClient
 	}
-	progress("warming up " + t.Model + " (a short request, so loading it isn't timed)")
+	progress("warming up " + t.Model + " (a short request, so the load isn't part of the speeds)")
 	warm, err := once(ctx, c, t, "Say hello.", 8)
 	if err != nil {
 		return Result{}, err

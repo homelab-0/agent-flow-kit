@@ -73,6 +73,8 @@ type fakeOllama struct {
 	have    map[string]bool
 	pulls   []string
 	deleted []string
+	// gens are the /api/generate bodies, in order.
+	gens []map[string]any
 }
 
 func newFakeOllama(t *testing.T) (*fakeOllama, string) {
@@ -89,6 +91,7 @@ func newFakeOllama(t *testing.T) (*fakeOllama, string) {
 			f.have[m] = true
 			_, _ = w.Write([]byte(`{"status":"pulling manifest"}` + "\n" + `{"status":"pulling x","digest":"sha256:x","total":100,"completed":100}` + "\n" + `{"status":"success"}` + "\n"))
 		case "/api/generate":
+			f.gens = append(f.gens, body)
 			if !f.have[m] {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":"model '` + m + `' not found"}`))
@@ -208,6 +211,17 @@ func TestLocalLoadKeepsLoadTime(t *testing.T) {
 	if !strings.Contains(out, "    load: under a second (the one load AFK timed here") {
 		t.Errorf("pulled %q", out)
 	}
+	// The Models view (TUI, web, afk local models --json) shows it too.
+	iv := installedView(pulledEngines(context.Background(), f.e, f.infos, nil))
+	found := false
+	for _, ie := range iv.Engines {
+		for _, im := range ie.Models {
+			found = found || (im.Name == "qwen3:8b" && strings.HasPrefix(im.LoadTime, "under a second"))
+		}
+	}
+	if !found {
+		t.Errorf("models view %+v", iv)
+	}
 	if routeModel("ollama", "llama3") != "llama3:latest" || routeEngine("llama.cpp") != "llamacpp" {
 		t.Error("route names")
 	}
@@ -221,6 +235,12 @@ func TestLocalLoadKeepAndMissing(t *testing.T) {
 	setupPull(t, in)
 	if out, errb, code := runLocal("load", "qwen3:8b", "--ctx", "8K", "--keep"); code != 0 || !fo.loaded["qwen3:8b"] {
 		t.Fatalf("load --keep %d %s %s %v", code, out, errb, fo.loaded)
+	}
+	// Checked at 8K, then kept at Ollama's default context (no num_ctx),
+	// the one a routed run asks for, for good.
+	last := fo.gens[len(fo.gens)-1]
+	if _, ctx := last["options"]; ctx || last["keep_alive"] != "-1m" || len(fo.gens) != 2 {
+		t.Errorf("generate calls %+v", fo.gens)
 	}
 	_, errb, code := runLocal("load", "nope:1b")
 	if code != 1 || !strings.Contains(errb, "not found") {
