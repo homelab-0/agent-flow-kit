@@ -324,18 +324,24 @@ func ollamaExpire(ctx context.Context, m lease.Mark, idle time.Duration) {
 	}
 }
 
+// startLock is held while AFK starts the server at u, so two runs that
+// pick it start it once. It is held as long as afk local run waits for a
+// server, and a little more.
+func startLock(ctx context.Context, e localengine.Env, u string) (*statefile.Lock, error) {
+	lockDir := filepath.Join(e.State, "locks")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		return nil, err
+	}
+	h := sha256.Sum256([]byte(strings.TrimRight(u, "/")))
+	return acquireCtx(ctx, filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
+}
+
 // startParked starts the server AFK stopped (or the engine AFK
 // installed) and waits for it, saying so. One start of a server runs at
 // a time: a run that waited for another's start finds it up and starts
 // nothing (started false).
 func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note func(string)) (started bool, err error) {
-	lockDir := filepath.Join(e.State, "locks")
-	if err := os.MkdirAll(lockDir, 0o700); err != nil {
-		return false, err
-	}
-	h := sha256.Sum256([]byte(strings.TrimRight(p.URL, "/")))
-	// As long as afk local run waits for a server, and a little more.
-	lk, err := acquireCtx(ctx, filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
+	lk, err := startLock(ctx, e, p.URL)
 	if err != nil {
 		return false, fmt.Errorf("another AFK run is starting %s: %v", p.URL, err)
 	}
