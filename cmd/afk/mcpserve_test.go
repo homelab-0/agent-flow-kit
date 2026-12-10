@@ -561,7 +561,7 @@ func TestMCPServeHermesIsAManyMakerCaller(t *testing.T) {
 	if text, isErr := r.tool("route", map[string]any{"prompt": "x"}); isErr || strings.Contains(text, "hermes asked") || strings.Contains(text, "can't tell which CLI") {
 		t.Errorf("route: %v %s", isErr, text)
 	}
-	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "pass cli") {
+	if text, isErr := r.tool("pick_model", map[string]any{"prompt": "x"}); !isErr || !strings.Contains(text, "pass cli") || strings.Contains(text, "--from") {
 		t.Errorf("pick_model: %v %s", isErr, text)
 	}
 }
@@ -580,5 +580,16 @@ func TestMCPServeSecondOpinionNotVendorAddsToTheAsker(t *testing.T) {
 	o := newMCPRig(t, "opencode", mcpServeFlags{})
 	if text, isErr := o.tool("second_opinion", map[string]any{"question": "q", "answer": "a", "not_vendor": "openai"}); isErr {
 		t.Errorf("opencode with not_vendor: %s", text)
+	}
+}
+
+func TestNotVendorMakerKnowsEachMakersModels(t *testing.T) {
+	for in, want := range map[string]string{"alibaba": "alibaba", "qwen3-coder-plus": "alibaba", "Qwen/QwQ-32B": "alibaba", "kimi-k2": "moonshot", "gemma-3": "google", "claude-fable-5-2": "anthropic", "gpt-5.2": "openai", "grok-4": "xai"} {
+		if got, ok := notVendorMaker(in); !ok || got != want {
+			t.Errorf("%s: %q %v", in, got, ok)
+		}
+	}
+	if _, ok := notVendorMaker("llama-4"); ok {
+		t.Error("llama is no maker AFK knows")
 	}
 }

@@ -122,8 +122,21 @@ func notVendorMaker(v string) (string, bool) {
 	if f := router.FamilyOf(v); f != "" {
 		return f, true
 	}
+	m := v
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		m = m[i+1:]
+	}
+	for prefix, maker := range notVendorPrefixes {
+		if strings.HasPrefix(m, prefix) {
+			return maker, true
+		}
+	}
 	return "", false
 }
+
+// notVendorPrefixes are model names of knownMakers that router.FamilyOf
+// doesn't tell apart.
+var notVendorPrefixes = map[string]string{"qwen": "alibaba", "qwq": "alibaba", "kimi": "moonshot", "gemma": "google", "fable": "anthropic"}
 
 type mcpServeFlags struct {
 	mode, dir, from string
@@ -352,7 +365,7 @@ func (s *mcpServer) server() *mcpserve.Server {
 				Schema: map[string]any{"type": "object", "properties": map[string]any{
 					"question": str("what was asked"), "answer": str("the answer, plan or change to review"),
 					"focus":      str("what to look at most, if anything"),
-					"not_vendor": str("who made the model that wrote the answer (" + strings.Join(knownMakers, ", ") + "), or its model name: the review goes to another maker. Needed when you run models from more than one maker"),
+					"not_vendor": str("who made the model that wrote the answer (" + strings.Join(knownMakers, ", ") + "), or its model name (claude, gpt, gemini, grok, kimi or qwen models): the review goes to another maker. Needed when you run models from more than one maker"),
 				}, "required": []string{"question", "answer"}},
 				Call: s.second},
 		},
@@ -436,6 +449,7 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 		return "pick_model needs what the sub-agent will do as prompt", true
 	}
 	cli := askerOf(s.from, ci.Client)
+	agent := cli != "" && !knownCLI(cli)
 	// Claude Desktop and claude.ai are Claude too, but they aren't
 	// Claude Code and have no Agent tool: only a client that says it is
 	// Claude Code is answered for claude's sub-agents unasked, and --from
@@ -452,6 +466,9 @@ func (s *mcpServer) pickModel(ctx context.Context, ci mcpserve.CallInfo, raw jso
 		cli = a.CLI
 	} else if a.CLI != "" && a.CLI != cli {
 		return fmt.Sprintf("you are %s, so pick_model answers for %s's own models; use route for another CLI", cli, cli), true
+	}
+	if cli == "" && agent {
+		return fmt.Sprintf("%s isn't one of AFK's CLIs: pass cli, the CLI the sub-agent runs in", ci.Client), true
 	}
 	if cli == "" {
 		return fmt.Sprintf("AFK can't tell which CLI is asking (it says it is %q): pass cli, or register the server with --from <cli>", ci.Client), true
