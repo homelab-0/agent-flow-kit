@@ -704,7 +704,7 @@ function GPUUse({ g }: { g: GPUNow }) {
                 <tr key={`${p.pid}:${j}`}>
                   <td className="mono">{p.pid}</td>
                   <td className="mono wrap">{p.name}</td>
-                  <td className="mono">{p.mem_known ? gib(p.mem) : "?"}</td>
+                  <td className="mono">{p.mem_known ? gib(p.mem ?? 0) : "?"}</td>
                   <td className="mono">{p.util_known ? `${p.util ?? 0}%` : "?"}</td>
                   <td className={g.owners[j]?.kind === "other" ? "wrap" : "muted wrap"}>{g.owners[j]?.label}</td>
                 </tr>
@@ -713,7 +713,7 @@ function GPUUse({ g }: { g: GPUNow }) {
                 <tr>
                   <td></td>
                   <td className="faint">not listed</td>
-                  <td className="mono">{gib(g.unlisted)}</td>
+                  <td className="mono">{gib(g.unlisted ?? 0)}</td>
                   <td></td>
                   <td className="faint wrap">the driver, the desktop, or programs {g.procs_source?.startsWith("nvidia-smi") ? "nvidia-smi" : "the kernel"} can't see</td>
                 </tr>
