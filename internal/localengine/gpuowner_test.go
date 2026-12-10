@@ -47,12 +47,21 @@ func TestOwners(t *testing.T) {
 	w("800", "comm", "bash\n")
 	w("800", "cmdline", "bash\x00/home/u/run-vllm-and-game.sh")
 	w("810", "stat", "810 (Game) S 800 800 800")
+	// 830: a CUDA program under a #! script: the kernel sets the script's
+	// comm to its file name (cut to 15 bytes), here run-vllm-test.s.
+	w("820", "stat", "820 (run-vllm-test.s) S 1 820 820")
+	w("820", "comm", "run-vllm-test.s\n")
+	w("820", "cmdline", "/bin/sh\x00/tmp/run-vllm-test.sh")
+	w("830", "stat", "830 (burn) S 820 820 820")
+	w("830", "comm", "burn\n")
+	// 840: a vLLM engine core someone started by hand.
+	w("840", "stat", "840 (VLLM::EngineCor) S 1 840 840")
 	// 310: a vLLM worker whose leader (299) is gone: reparented to init,
 	// still in 299's group.
 	w("310", "stat", "310 (VLLM::Worker) S 1 299 299")
 	started := []StartedServer{{Name: "llama.cpp", Display: "llama.cpp", PID: 200}}
 	runs := []RunRef{{Name: "qwen-vllm", PID: 299}, {Name: "lfm-sglang", ContainerID: "abcdef0123456789abcdef"}, {Name: "gone-leader", Left: []int{320}}}
-	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}, {PID: 310, Name: "VLLM::Worker"}, {PID: 510, Name: "llama-server"}, {PID: 320, Name: "VLLM::Worker"}, {PID: 810, Name: "Game"}}
+	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}, {PID: 310, Name: "VLLM::Worker"}, {PID: 510, Name: "llama-server"}, {PID: 320, Name: "VLLM::Worker"}, {PID: 810, Name: "Game"}, {PID: 830, Name: "burn"}, {PID: 840, Name: "VLLM::EngineCor"}}
 	got := Owners("linux", started, runs, ps)
 	want := []Owner{
 		{OwnerAFK, "llama.cpp, started by AFK"},
@@ -65,6 +74,8 @@ func TestOwners(t *testing.T) {
 		{OwnerEngine, "Ollama, not started by AFK"},
 		{OwnerAFK, "gone-leader, run by AFK"},
 		{OwnerOther, "another program"},
+		{OwnerOther, "another program"},
+		{OwnerEngine, "vLLM, not started by AFK"},
 	}
 	for i := range want {
 		if got[i] != want[i] {

@@ -163,10 +163,8 @@ func engineNamed(goos string, p hw.GPUProc) string {
 	if l, ok := enginePrograms[name]; ok {
 		return l
 	}
-	for _, w := range engineWords {
-		if strings.Contains(name, w.word) {
-			return w.label
-		}
+	if l := engineWord(name); l != "" {
+		return l
 	}
 	if goos != "linux" {
 		return ""
@@ -201,8 +199,19 @@ func engineInvoked(args []string) string {
 			}
 		}
 	}
+	return engineWord(target)
+}
+
+// engineWord names the engine a program or module name starts with: the
+// word itself, or the word then ".", "_", "-" or ":" (vllm.entrypoints,
+// sglang_router, VLLM::EngineCore). A word elsewhere in the name (a
+// script run-vllm-test.sh, whose comm is run-vllm-test.s) doesn't count.
+func engineWord(name string) string {
 	for _, w := range engineWords {
-		if target == w.word || strings.HasPrefix(target, w.word+".") || strings.HasPrefix(target, w.word+"_") || strings.HasPrefix(target, w.word+"-") {
+		if name == w.word {
+			return w.label
+		}
+		if rest, ok := strings.CutPrefix(name, w.word); ok && strings.ContainsRune(".-_:", rune(rest[0])) {
 			return w.label
 		}
 	}
