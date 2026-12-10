@@ -636,7 +636,7 @@ func (s *mcpServer) second(ctx context.Context, ci mcpserve.CallInfo, raw json.R
 		if asker == "" {
 			return "AFK can't tell which CLI is asking (it says it is " + strconv.Quote(ci.Client) + "), so it can't be sure the review goes to another vendor; pass not_vendor (who made the model that wrote the answer), or register the server with --from <cli>", true
 		}
-		return asker + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor; pass not_vendor (who made the model that wrote the answer)", true
+		return strings.ToUpper(asker[:1]) + asker[1:] + " runs models from more than one maker, so AFK can't tell whose model is asking or be sure the review goes to another vendor; pass not_vendor (who made the model that wrote the answer)", true
 	}
 	if s.guard.kind != guardNone {
 		return s.guard.why, true
