@@ -97,6 +97,22 @@ func TestLocalGPUJSONOnce(t *testing.T) {
 	}
 }
 
+func TestLocalGPUPartialList(t *testing.T) {
+	u := forgeUse()
+	u.GPUs[0].ProcsSource = "nvidia-smi (compute programs only)"
+	u.GPUs[0].Procs = u.GPUs[0].Procs[1:2] // ollama only
+	fakeGPU(t, u)
+	out, _, _ := runLocal("gpu", "--once")
+	if !strings.Contains(out, "Other programs: none listed, but the list can't show every program") || !strings.Contains(out, "graphics programs (games, the desktop) aren't listed") {
+		t.Errorf("partial list said as complete:\n%s", out)
+	}
+	u.GPUs[0].Procs = append(u.GPUs[0].Procs, hw.GPUProc{PID: 5, Name: "comfy", Mem: 1 << 30, MemKnown: true})
+	fakeGPU(t, u)
+	if out, _, _ := runLocal("gpu", "--once"); !strings.Contains(out, "Other programs: at least 1 program") {
+		t.Errorf("floor not said:\n%s", out)
+	}
+}
+
 func TestLocalGPUBadOption(t *testing.T) {
 	fakeGPU(t, forgeUse())
 	if _, errs, code := runLocal("gpu", "--watch"); code != 2 || !strings.Contains(errs, `unknown option "--watch"`) {

@@ -76,7 +76,7 @@ func ReadUse(ctx context.Context, e Env, samples int, gap time.Duration) Use {
 	if samples < 1 {
 		samples = 1
 	}
-	e.Quick = true
+	e.Quick, e.util = true, true
 	u := Use{Schema: UseSchema}
 	start := time.Now()
 	if e.Now != nil {
@@ -142,7 +142,12 @@ func unlisted(g *GPUUse) {
 		}
 		sum += p.Mem
 	}
-	g.Unlisted, g.UnlistedKnown = max(g.VRAMUsed-sum, 0), true
+	// Listed memory above what the GPU says is in use means some of it
+	// counted twice (memory shared between programs): no figure then.
+	if sum > g.VRAMUsed {
+		return
+	}
+	g.Unlisted, g.UnlistedKnown = g.VRAMUsed-sum, true
 }
 
 type utilRead struct {
@@ -251,6 +256,15 @@ func listProcs(ctx context.Context, e Env, gpus []GPUUse) []string {
 	}
 	if hasNV {
 		procs, src, ok := nvidiaProcs(ctx, e)
+		// pmon cuts names short ("1Passw", "renderD128 --cr"): the
+		// kernel has the program's own.
+		if e.GOOS == "linux" {
+			for i := range procs {
+				if c, ok := e.read("/proc/" + strconv.Itoa(procs[i].PID) + "/comm"); ok && strings.TrimSpace(c) != "" {
+					procs[i].Name = clean(c)
+				}
+			}
+		}
 		if !ok {
 			notes = append(notes, "nvidia-smi didn't list the programs on the NVIDIA GPUs, so who is using them is unknown")
 		}
@@ -269,19 +283,33 @@ func listProcs(ctx context.Context, e Env, gpus []GPUUse) []string {
 			sortProcs(g.Procs)
 		}
 	}
+	amdNone := false
 	if hasAMD && e.GOOS == "linux" {
-		procs, partial := amdProcs(e)
+		shared := map[string]bool{}
+		for _, g := range gpus {
+			if g.Vendor == "amd" && (g.Integrated || g.Unified) {
+				shared[pciKey(g.PCI)] = true
+			}
+		}
+		procs, partial := amdProcs(ctx, e, shared)
 		for i := range gpus {
 			g := &gpus[i]
 			if g.Vendor != "amd" {
 				continue
 			}
+			ps, ok := procs[pciKey(g.PCI)]
+			if !ok {
+				// No program's figures for this card: none uses it, or
+				// the kernel doesn't give them. AFK can't tell which.
+				amdNone = true
+				continue
+			}
 			g.ProcsKnown, g.ProcsSource, g.ProcsPartial = true, "/proc fdinfo", partial
-			g.Procs = append(g.Procs, procs[pciKey(g.PCI)]...)
+			g.Procs = append(g.Procs, ps...)
 			sortProcs(g.Procs)
 		}
-		if partial {
-			notes = append(notes, "the kernel shows only this user's programs on AMD GPUs, so other users' programs count as unlisted memory")
+		if amdNone {
+			notes = append(notes, "no program's GPU figures were readable for an AMD GPU (none uses it, or the kernel is older than 5.19), so who is using it is unknown")
 		}
 	}
 	return notes
@@ -371,7 +399,12 @@ func parsePmon(s string) ([]nvProc, bool) {
 			case "type":
 				p.Kind = pmonKind(v)
 			case "sm":
-				p.Util, p.UtilKnown = percent(v)
+				// "-" is a program with no work in pmon's sample.
+				if v == "-" {
+					p.Util, p.UtilKnown = 0, true
+				} else {
+					p.Util, p.UtilKnown = percent(v)
+				}
 			case "fb":
 				if m, good := mib(v); good {
 					p.Mem, p.MemKnown = m, true
@@ -415,8 +448,16 @@ func parseComputeApps(s string) []nvProc {
 		}
 		p := nvProc{pci: pciKey(strings.TrimSpace(f[0])), index: -1}
 		p.PID, p.Kind = pid, "compute"
-		p.Name = filepath.Base(strings.Fields(strings.TrimSpace(f[3]) + " x")[0])
-		p.Name = clean(p.Name)
+		// The executable's path ("[Insufficient Permissions]" when the
+		// driver won't say): a path can hold spaces (LM Studio's).
+		name := strings.TrimSpace(f[3])
+		if strings.HasPrefix(name, "[") {
+			name = ""
+		}
+		p.Name = clean(filepath.Base(name))
+		if name == "" {
+			p.Name = "(name not given)"
+		}
 		if m, ok := mib(f[2]); ok {
 			p.Mem, p.MemKnown = m, true
 		}
@@ -428,20 +469,29 @@ func parseComputeApps(s string) []nvProc {
 var procDirRe = regexp.MustCompile(`^[0-9]+$`)
 
 // amdProcs lists the programs holding amdgpu cards from the kernel's
-// per-file DRM figures (/proc/<pid>/fdinfo, drm-memory-vram), keyed by
+// per-file DRM figures (/proc/<pid>/fdinfo, drm-memory-vram, and
+// drm-memory-gtt for a card in shared, built into the CPU), keyed by
 // the card's PCI address. A program with several files on one card is
 // listed once, its clients' memory added up. partial is true when some
 // program's files couldn't be read (another user's).
-func amdProcs(e Env) (map[string][]GPUProc, bool) {
+func amdProcs(ctx context.Context, e Env, shared map[string]bool) (map[string][]GPUProc, bool) {
 	out := map[string][]GPUProc{}
 	ents, err := os.ReadDir(e.path("/proc"))
 	if err != nil {
 		return out, true
 	}
 	partial := false
+	// A client's file can be shared with a child (fork) or passed to
+	// another program: its memory counts once, for the first program
+	// read with it.
+	type key struct{ pci, client string }
+	seen := map[key]bool{}
 	for _, d := range ents {
 		if !procDirRe.MatchString(d.Name()) {
 			continue
+		}
+		if ctx.Err() != nil {
+			return out, true
 		}
 		pid, _ := strconv.Atoi(d.Name())
 		fdDir := e.path("/proc/" + d.Name() + "/fd")
@@ -450,9 +500,8 @@ func amdProcs(e Env) (map[string][]GPUProc, bool) {
 			partial = partial || os.IsPermission(err)
 			continue
 		}
-		type key struct{ pci, client string }
-		seen := map[key]bool{}
 		mem := map[string]int64{}
+		has := map[string]bool{}
 		for _, fd := range fds {
 			if t, err := os.Readlink(filepath.Join(fdDir, fd.Name())); err != nil || !strings.HasPrefix(t, "/dev/dri/") {
 				continue
@@ -466,18 +515,32 @@ func amdProcs(e Env) (map[string][]GPUProc, bool) {
 				continue
 			}
 			k := key{pciKey(f["drm-pdev"]), f["drm-client-id"]}
-			if k.pci == "" || seen[k] {
+			if k.pci == "" {
+				continue
+			}
+			// Kernels before the standard keys (5.19) don't say which
+			// card or how much: such a program can't be listed.
+			if _, ok := f["drm-memory-vram"]; !ok || k.client == "" {
+				continue
+			}
+			has[k.pci] = true
+			if seen[k] {
 				continue
 			}
 			seen[k] = true
 			mem[k.pci] += drmSize(f["drm-memory-vram"])
+			// A GPU built into the CPU keeps most of its memory in
+			// system memory (GTT).
+			if shared[k.pci] {
+				mem[k.pci] += drmSize(f["drm-memory-gtt"])
+			}
 		}
-		if len(mem) == 0 {
+		if len(has) == 0 {
 			continue
 		}
 		name, _ := e.read("/proc/" + d.Name() + "/comm")
-		for pci, m := range mem {
-			out[pci] = append(out[pci], GPUProc{PID: pid, Name: clean(name), Mem: m, MemKnown: true})
+		for pci := range has {
+			out[pci] = append(out[pci], GPUProc{PID: pid, Name: clean(name), Mem: mem[pci], MemKnown: true})
 		}
 	}
 	return out, partial

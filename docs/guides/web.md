@@ -95,7 +95,7 @@ The web UI uses the [host's API](host.md#the-api) through its own listener, at t
 | `GET /v1/afk/status` | the plans as the TUI's Usage tab shows them, and each CLI's plan pool |
 | `GET /v1/afk/harnesses` | the CLIs, as the TUI's CLIs tab shows them |
 | `GET /v1/afk/machine` | this machine's hardware, read when asked: `afk local hw --json`'s record under `view` |
-| `GET /v1/afk/local/gpu` | how busy each GPU is and whose programs hold it, two reads half a second apart: `afk local gpu --json`'s record under `view` |
+| `GET /v1/afk/local/gpu` | how busy each GPU is and whose programs hold it, one read kept for five seconds: `afk local gpu --once --json`'s record under `view` |
 | `GET /v1/afk/local/engines` | the engines here, read when asked: `view.engines`, each in words (`name`, `display`, `installed`, `running`, `installed_text`, `program`, `build`, `service`, `server`, `api`, `models`, `store`, `next`, `notes`, `can_stop`, `system_service`, `user_service`, `user_service_on`), and `view.runs`, the containers AFK started (`afk local ps --json`'s records, with `status`) |
 | `POST /v1/afk/local/engines/{name}/start`, `.../stop` | start or stop an engine's server, as `afk local engine start` and `stop`: start needs `manage+start-runs` (it runs a program), stop the manage level; a system service is refused with the command to run |
 | `POST /v1/afk/local/runs/{name}/stop` | stop and remove a container AFK started, as `afk local stop` (manage level). Starting one pulls an image, so it stays in a terminal (`afk local run <recipe>`) |

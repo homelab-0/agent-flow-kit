@@ -33,12 +33,19 @@ func TestOwners(t *testing.T) {
 	w("400", "stat", "400 (python3) S 1 400")
 	w("400", "cgroup", "0::/system.slice/docker-abcdef0123456789abcdef.scope\n")
 	w("500", "stat", "500 (ollama) S 1 500")
+	w("500", "comm", "ollama\n")
+	// 510: the llama-server Ollama 0.40 runs a model in.
+	w("510", "stat", "510 (llama-server) S 500 500")
+	w("510", "comm", "llama-server\n")
 	w("600", "stat", "600 (python3) S 1 600")
 	w("600", "cmdline", "python3\x00-m\x00sglang.launch_server\x00--model\x00x")
-	w("700", "stat", "700 (Game) S 1 700")
+	w("700", "stat", "700 (Game) S 1 700 700")
+	// 310: a vLLM worker whose leader (299) is gone: reparented to init,
+	// still in 299's group.
+	w("310", "stat", "310 (VLLM::Worker) S 1 299 299")
 	started := []StartedServer{{Name: "llama.cpp", Display: "llama.cpp", PID: 200}}
 	runs := []RunRef{{Name: "qwen-vllm", PID: 299}, {Name: "lfm-sglang", ContainerID: "abcdef0123456789abcdef"}}
-	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}}
+	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}, {PID: 310, Name: "VLLM::Worker"}, {PID: 510, Name: "llama-server"}}
 	got := Owners("linux", started, runs, ps)
 	want := []Owner{
 		{OwnerAFK, "llama.cpp, started by AFK"},
@@ -47,6 +54,8 @@ func TestOwners(t *testing.T) {
 		{OwnerEngine, "Ollama, not started by AFK"},
 		{OwnerEngine, "SGLang, not started by AFK"},
 		{OwnerOther, "another program (graphics)"},
+		{OwnerAFK, "qwen-vllm, run by AFK"},
+		{OwnerEngine, "Ollama, not started by AFK"},
 	}
 	for i := range want {
 		if got[i] != want[i] {

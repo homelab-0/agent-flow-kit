@@ -154,6 +154,8 @@ type Env struct {
 	// Quick skips nvidia-smi's second call (the CUDA version) for callers
 	// that only want a GPU's name and memory.
 	Quick bool
+	// util asks quick probes for how busy each GPU is too (ReadUse).
+	util bool
 	// Root is prefixed to /proc, /sys and /etc paths ("" the real ones).
 	Root string
 	Home string

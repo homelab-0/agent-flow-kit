@@ -91,14 +91,19 @@ func Owners(goos string, started []StartedServer, runs []RunRef, ps []hw.GPUProc
 
 func owner(goos string, started []StartedServer, runs []RunRef, p hw.GPUProc) Owner {
 	if goos == "linux" {
+		// A worker that outlived its leader is no longer under it, but
+		// keeps its process group and session: AFK starts each server
+		// as the leader of its own.
 		chain := ancestors(p.PID)
+		pgrp, sid := groups(p.PID)
+		ours := func(pid int) bool { return containsPID(chain, pid) || pid == pgrp || pid == sid }
 		for _, s := range started {
-			if containsPID(chain, s.PID) {
+			if ours(s.PID) {
 				return Owner{OwnerAFK, s.Display + ", started by AFK"}
 			}
 		}
 		for _, r := range runs {
-			if r.PID > 0 && containsPID(chain, r.PID) {
+			if r.PID > 0 && ours(r.PID) {
 				return Owner{OwnerAFK, r.Name + ", run by AFK"}
 			}
 		}
@@ -131,9 +136,26 @@ func owner(goos string, started []StartedServer, runs []RunRef, p hw.GPUProc) Ow
 	return Owner{OwnerOther, label}
 }
 
-// engineOf names the engine a program is, by its name or (on Linux)
-// its command line; "" when it isn't one AFK knows.
+// engineOf names the engine a program belongs to; "" when it isn't one
+// AFK knows. On Linux the outermost engine among its parents wins: a
+// llama-server that Ollama (or Lemonade, or LM Studio) runs a model in
+// is that engine's.
 func engineOf(goos string, p hw.GPUProc) string {
+	if goos == "linux" {
+		chain := ancestors(p.PID)
+		for i := len(chain) - 1; i >= 1; i-- {
+			comm := strings.TrimSpace(readProcFile(chain[i], "comm"))
+			if l := engineNamed(goos, hw.GPUProc{PID: chain[i], Name: comm}); l != "" {
+				return l
+			}
+		}
+	}
+	return engineNamed(goos, p)
+}
+
+// engineNamed names the engine a program is by its own name or (on
+// Linux) its command line.
+func engineNamed(goos string, p hw.GPUProc) string {
 	name := strings.ToLower(strings.TrimSuffix(filepath.Base(p.Name), ".exe"))
 	if l, ok := enginePrograms[name]; ok {
 		return l
@@ -185,20 +207,43 @@ func ancestors(pid int) []int {
 	return out
 }
 
-// parentPID reads a process's parent from /proc/<pid>/stat: the field
-// after the command, which is in parentheses and may hold spaces.
-func parentPID(pid int) int {
+// statFields are /proc/<pid>/stat's fields after the command, which is
+// in parentheses and may hold spaces: state, ppid, pgrp, session, ...
+func statFields(pid int) []string {
 	s := readProcFile(pid, "stat")
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
-		return 0
+		return nil
 	}
-	f := strings.Fields(s[i+1:])
+	return strings.Fields(s[i+1:])
+}
+
+// parentPID reads a process's parent.
+func parentPID(pid int) int {
+	f := statFields(pid)
 	if len(f) < 2 {
 		return 0
 	}
 	n, _ := strconv.Atoi(f[1])
 	return n
+}
+
+// groups reads a process's group and session (0 when unread). Group 1
+// or session 1 is init's and says nothing.
+func groups(pid int) (pgrp, sid int) {
+	f := statFields(pid)
+	if len(f) < 4 {
+		return 0, 0
+	}
+	pgrp, _ = strconv.Atoi(f[2])
+	sid, _ = strconv.Atoi(f[3])
+	if pgrp <= 1 {
+		pgrp = 0
+	}
+	if sid <= 1 {
+		sid = 0
+	}
+	return pgrp, sid
 }
 
 func containsPID(ps []int, pid int) bool {

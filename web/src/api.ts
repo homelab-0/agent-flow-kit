@@ -435,7 +435,7 @@ export interface GPUNow extends MachineGPU {
   unlisted?: number;
   unlisted_known?: boolean;
   owners: { kind: "afk" | "engine" | "other"; label: string }[];
-  others: { programs: number; util?: number; util_known: boolean; mem?: number; mem_known: boolean; compute_only?: boolean };
+  others: { programs: number; util?: number; util_known: boolean; mem?: number; mem_known: boolean; compute_only?: boolean; partial?: boolean };
 }
 
 export interface GPUNowView {

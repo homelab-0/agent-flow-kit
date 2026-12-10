@@ -643,8 +643,8 @@ function SettingRow({ r, value, changed, canManage, hi, onChange }: { r: ConfigR
 
 function gib(n?: number): string {
   if (n == null) return "unknown";
-  const units: [number, string][] = [[2 ** 40, "TiB"], [2 ** 30, "GiB"], [2 ** 20, "MiB"]];
-  for (const [u, name] of units) if (n >= u) return name === "MiB" ? `${Math.floor(n / u)} ${name}` : `${(n / u).toFixed(1)} ${name}`;
+  const units: [number, string][] = [[2 ** 40, "TiB"], [2 ** 30, "GiB"], [2 ** 20, "MiB"], [2 ** 10, "KiB"]];
+  for (const [u, name] of units) if (n >= u) return name === "MiB" || name === "KiB" ? `${Math.floor(n / u)} ${name}` : `${(n / u).toFixed(1)} ${name}`;
   return `${n} B`;
 }
 
@@ -683,7 +683,7 @@ function GPUUsers() {
 function GPUUse({ g }: { g: GPUNow }) {
   const busy = g.util_reads === 0 ? "how busy: unknown" : g.util_reads === 1 ? `busy ${g.util_avg}%` : `busy ${g.util_avg}% on average, ${g.util_max}% at most over ${g.util_reads} reads`;
   const o = g.others;
-  const others = o.programs === 0 ? "none" : [`${o.programs} program${o.programs === 1 ? "" : "s"}`, o.util_known && `${o.util ?? 0}% of the cores`, o.mem_known && gib(o.mem ?? 0)].filter(Boolean).join(", ");
+  const others = o.programs === 0 ? (o.partial ? "none listed, but the list can't show every program" : "none") : [`${o.partial ? "at least " : ""}${o.programs} program${o.programs === 1 ? "" : "s"}`, o.util_known && `${o.util ?? 0}% of the cores`, o.mem_known && gib(o.mem ?? 0)].filter(Boolean).join(", ");
   return (
     <div style={{ marginTop: 12 }}>
       <div>
@@ -701,7 +701,7 @@ function GPUUse({ g }: { g: GPUNow }) {
             <thead><tr><th>PID</th><th>Program</th><th>Memory</th><th>Cores</th><th>Whose</th></tr></thead>
             <tbody>
               {g.procs.map((p, j) => (
-                <tr key={p.pid}>
+                <tr key={`${p.pid}:${j}`}>
                   <td className="mono">{p.pid}</td>
                   <td className="mono wrap">{p.name}</td>
                   <td className="mono">{p.mem_known ? gib(p.mem) : "?"}</td>

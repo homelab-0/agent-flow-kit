@@ -294,7 +294,7 @@ A figure with a flag (`vram_known`, `used_known`, `available_known`) is only rea
 - `procs_known` (a source listed the programs; an empty `procs` then means none), `procs_source` (`nvidia-smi pmon`, `nvidia-smi (compute programs only)` or `/proc fdinfo`), `procs_partial` (only this user's programs could be listed), and `procs`, most memory first: `pid`, `name`, `kind` (`compute`, `graphics` or `compute+graphics`, where the source says), `mem` with `mem_known` (bytes), `util` with `util_known` (its share of the cores over `nvidia-smi pmon`'s own sample).
 - `unlisted` with `unlisted_known`: memory in use that no listed program accounts for.
 - `owners`, one per program in `procs`, in the same order: `kind` (`afk`, `engine` or `other`) and `label`.
-- `others`: the programs of kind `other` added up: `programs`, `util` with `util_known`, `mem` with `mem_known` (each known only when every such program had it), and `compute_only` (the list left graphics programs out).
+- `others`: the programs of kind `other` added up: `programs`, `util` with `util_known`, `mem` with `mem_known` (each known only when every such program had it), `compute_only` (the list left graphics programs out), and `partial` (the list can't show every program, so the figures are a floor).
 
 ## Local models (`afk-local-models/2`)
 

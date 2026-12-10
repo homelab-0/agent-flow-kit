@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -63,6 +64,10 @@ type othersUse struct {
 	MemKnown  bool  `json:"mem_known"`
 	// ComputeOnly is a list that left graphics programs out.
 	ComputeOnly bool `json:"compute_only,omitempty"`
+	// Partial says the list can't show every program (graphics ones left
+	// out, or other users' hidden), so the figures are a floor: "at
+	// least".
+	Partial bool `json:"partial,omitempty"`
 }
 
 // readGPUUse reads the GPUs; tests replace it.
@@ -78,14 +83,36 @@ var gpuOwners = func(ps []hw.GPUProc) []localengine.Owner {
 	for _, r := range localrun.Records(e.State) {
 		ref := localengine.RunRef{Name: r.Name}
 		if r.Runtime.Name == localrun.Native {
-			p, _, _ := strings.Cut(r.Ref(), " ")
-			ref.PID, _ = strconv.Atoi(p)
+			// A record outlives a crash, and the system can give its pid
+			// to another program: only the same process counts.
+			p, ident, _ := strings.Cut(r.Ref(), " ")
+			if pid, err := strconv.Atoi(p); err == nil && pid > 0 && ident != "" && localengine.ProcessIdent(pid) == ident {
+				ref.PID = pid
+			}
 		} else {
 			ref.ContainerID = r.ID
 		}
 		runs = append(runs, ref)
 	}
 	return localengine.Owners(e.GOOS, localengine.Started(e), runs, ps)
+}
+
+// gpuNowWeb is what the web UI shows: one read, kept for five seconds
+// and shared, so tabs that open together run nvidia-smi once.
+var gpuNowWeb struct {
+	sync.Mutex
+	at time.Time
+	v  gpuNowView
+}
+
+func gpuNowCached(ctx context.Context) gpuNowView {
+	gpuNowWeb.Lock()
+	defer gpuNowWeb.Unlock()
+	if !gpuNowWeb.at.IsZero() && time.Since(gpuNowWeb.at) < 5*time.Second {
+		return gpuNowWeb.v
+	}
+	gpuNowWeb.v, gpuNowWeb.at = gpuNowRead(ctx, 1, 0), time.Now()
+	return gpuNowWeb.v
 }
 
 // gpuNowRead reads the GPUs and says whose each program is.
@@ -108,6 +135,7 @@ func others(g gpuNow) othersUse {
 	if !g.ProcsKnown {
 		return o
 	}
+	o.Partial = o.ComputeOnly || g.ProcsPartial
 	o.UtilKnown, o.MemKnown = true, true
 	for i, p := range g.Procs {
 		if i >= len(g.Owners) || g.Owners[i].Kind != localengine.OwnerOther {
@@ -148,7 +176,9 @@ func localGPUCmd(argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	v := gpuNowRead(context.Background(), samples, time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	v := gpuNowRead(ctx, samples, time.Second)
 	if asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -170,16 +200,19 @@ func localGPUCmd(argv []string, stdout, stderr io.Writer) int {
 func busyLine(g hw.GPUUse, samples int, span int64) string {
 	switch {
 	case g.UtilReads == 0:
-		return "how busy: unknown (" + busySourceMissing(g.Vendor) + ")"
+		return "how busy: unknown (" + busySourceMissing(g) + ")"
 	case g.UtilReads == 1:
 		return fmt.Sprintf("busy %d%% (one read)", g.UtilAvg)
 	}
 	return fmt.Sprintf("busy %d%% on average, %d%% at most, over %d reads in %.1f s", g.UtilAvg, g.UtilMax, g.UtilReads, float64(span)/1000)
 }
 
-func busySourceMissing(vendor string) string {
-	switch vendor {
+func busySourceMissing(g hw.GPUUse) string {
+	switch g.Vendor {
 	case "nvidia":
+		if g.Source != "nvidia-smi" {
+			return "nvidia-smi isn't installed or didn't list this GPU"
+		}
 		return "nvidia-smi gave no utilization"
 	case "amd":
 		return "this card or kernel has no gpu_busy_percent"
@@ -242,10 +275,15 @@ func printGPUNow(out io.Writer, v gpuNowView) error {
 		tw.Flush()
 		o := g.Others
 		switch {
+		case o.Programs == 0 && o.Partial:
+			fmt.Fprintln(w, "  Other programs: none listed, but the list can't show every program")
 		case o.Programs == 0:
 			fmt.Fprintln(w, "  Other programs: none")
 		default:
 			parts := []string{fmt.Sprintf("%d program", o.Programs)}
+			if o.Partial {
+				parts[0] = "at least " + parts[0]
+			}
 			if o.Programs != 1 {
 				parts[0] += "s"
 			}

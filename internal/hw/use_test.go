@@ -16,7 +16,7 @@ const pmonOut = `# gpu         pid   type     sm    mem    enc    dec    jpg    
 # Idx           #    C/G      %      %      %      %      %      %     MB     MB    name
     0       1830     G      2      1      -      -      -      -    412      0    Xorg
     0       4411   C+G     61     30      -      -      -      -   6020      0    Game Main.exe
-    0       9001     C      0      0      -      -      -      -   5300      0    ollama
+    0       9001     C      -      -      -      -      -      -   5300      0    ollama
     1          -     -      -      -      -      -      -      -      -      -    -
 `
 
@@ -39,7 +39,7 @@ func useEnv(t *testing.T, utils []string, pmon string, pmonErr error) (Env, *[]s
 			return []byte("0, NVIDIA GeForce RTX 5090, 32607, 15000, 620.73.04, 12.0, 00000000:01:00.0, 17607, " + utils[0] + "\n"), nil
 		case name == "nvidia-smi" && len(args) > 0 && strings.HasPrefix(args[0], "--query-compute-apps="):
 			*ran = append(*ran, name+" "+strings.Join(args, " "))
-			return []byte("00000000:01:00.0, 9001, 5300, /usr/local/bin/ollama runner --model x\n"), nil
+			return []byte("00000000:01:00.0, 9001, 5300, /usr/local/bin/ollama\n00000000:01:00.0, 77, 100, [Insufficient Permissions]\n00000000:01:00.0, 78, 100, /opt/LM Studio/lms\n"), nil
 		}
 		return run(ctx, name, args...)
 	}
@@ -74,9 +74,29 @@ func TestReadUseNVIDIA(t *testing.T) {
 	if p := g.Procs[2]; p.Name != "Xorg" || p.Kind != "graphics" {
 		t.Errorf("last %+v", p)
 	}
+	// "-" in pmon's sm column is a program that did nothing.
+	if p := g.Procs[1]; !p.UtilKnown || p.Util != 0 {
+		t.Errorf("idle %+v", p)
+	}
 	// used 15000 MiB (32607 - 17607 free) less 412+6020+5300.
 	if !g.UnlistedKnown || g.Unlisted != (15000-412-6020-5300)<<20 {
 		t.Errorf("unlisted %v %d", g.UnlistedKnown, g.Unlisted>>20)
+	}
+}
+
+func TestReadUseNamesFromKernel(t *testing.T) {
+	e, _ := useEnv(t, []string{"1"}, "# gpu pid type sm fb command\n# Idx # C/G % MB name\n 0 4242 G - 80 1Passw\n", nil)
+	if err := os.MkdirAll(filepath.Join(e.Root, "proc", "4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.Root, "proc", "4242", "comm"), []byte("1password\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	u := ReadUse(context.Background(), e, 1, 0)
+	for _, g := range u.GPUs {
+		if g.Vendor == "nvidia" && (len(g.Procs) != 1 || g.Procs[0].Name != "1password") {
+			t.Errorf("procs %+v", g.Procs)
+		}
 	}
 }
 
@@ -87,11 +107,14 @@ func TestReadUseFallsBackToComputeApps(t *testing.T) {
 		if g.Vendor != "nvidia" {
 			continue
 		}
-		if !g.ProcsKnown || !strings.Contains(g.ProcsSource, "compute programs only") || len(g.Procs) != 1 {
+		if !g.ProcsKnown || !strings.Contains(g.ProcsSource, "compute programs only") || len(g.Procs) != 3 {
 			t.Fatalf("procs %+v source %q", g.Procs, g.ProcsSource)
 		}
 		if p := g.Procs[0]; p.Name != "ollama" || p.PID != 9001 || p.Mem != 5300<<20 {
 			t.Errorf("proc %+v", p)
+		}
+		if g.Procs[1].Name != "(name not given)" || g.Procs[2].Name != "lms" {
+			t.Errorf("names %q %q", g.Procs[1].Name, g.Procs[2].Name)
 		}
 		if g.UtilReads != 1 || g.UtilAvg != 5 {
 			t.Errorf("one read: %d %d", g.UtilReads, g.UtilAvg)
@@ -172,6 +195,29 @@ func TestReadUseAMD(t *testing.T) {
 		return
 	}
 	t.Fatal("no AMD GPU")
+}
+
+func TestReadUseAMDNoFigures(t *testing.T) {
+	// A kernel without the standard fdinfo keys (or nobody on the card):
+	// who uses it is unknown, never "none".
+	e, _ := useEnv(t, []string{"0"}, pmonOut, nil)
+	u := ReadUse(context.Background(), e, 1, 0)
+	for _, g := range u.GPUs {
+		if g.Vendor == "amd" && (g.ProcsKnown || g.UnlistedKnown) {
+			t.Errorf("AMD list should be unknown: %+v", g)
+		}
+	}
+	if !strings.Contains(strings.Join(u.Notes, "\n"), "older than 5.19") {
+		t.Errorf("notes %q", u.Notes)
+	}
+}
+
+func TestUnlistedOverCount(t *testing.T) {
+	g := GPUUse{GPU: GPU{VRAMKnown: true, UsedKnown: true, VRAMUsed: 100}, ProcsKnown: true, Procs: []GPUProc{{Mem: 80, MemKnown: true}, {Mem: 80, MemKnown: true}}}
+	unlisted(&g)
+	if g.UnlistedKnown {
+		t.Error("shared memory counted twice must not give a figure")
+	}
 }
 
 func TestParsePmonOldDriver(t *testing.T) {

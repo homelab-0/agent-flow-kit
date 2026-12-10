@@ -308,8 +308,10 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 	}
 	// Only how busy it is: the memory it holds counts in vm_stat's
 	// figures already, which is what fit uses.
-	if a, ok := appleAccel(ctx, e); ok {
-		g.Util, g.UtilKnown = a.util, a.utilOK
+	if !e.Quick || e.util {
+		if a, ok := appleAccel(ctx, e); ok {
+			g.Util, g.UtilKnown = a.util, a.utilOK
+		}
 	}
 	return []GPU{g}
 }

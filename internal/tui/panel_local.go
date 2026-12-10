@@ -51,7 +51,7 @@ func (p *Panel) localLines(w int) ([]line, line) {
 			st, use = "", "not counted"
 		}
 		if b := g.Busy(); b != "" {
-			use += " · " + b
+			use = b + " · " + use
 		}
 		row := line{sg(t.Plain, " "), t.dot(st), sg(t.Plain, " "+col(g.Name, nameW)), sg(t.Plain, col(g.Memory(), 26)), sg(t.Dim, use)}
 		out = append(out, p.selRow(row, i, w))
@@ -103,7 +103,7 @@ func (p *Panel) localDetail(m *hw.Machine, it localItem, w int) []line {
 			out = append(out, t.field("memory", sg(t.Plain, g.Memory())))
 		}
 		if b := g.Busy(); b != "" {
-			out = append(out, t.field("busy", sg(t.Plain, b+" when read"), sg(t.Dim, " · afk local gpu says who is using it")))
+			out = append(out, t.field("busy", sg(t.Plain, fmt.Sprintf("%d%% when read", g.Util)), sg(t.Dim, " · afk local gpu says who is using it")))
 		}
 		if d := g.Detail(); d != "" {
 			out = append(out, t.field("details", sg(t.Plain, d)))
