@@ -60,11 +60,24 @@ func (b *GPUBusy) tooBig(size int64) string {
 	}
 	// The weights and a tenth more for the engine's buffers: a floor,
 	// the context cache comes on top.
-	need := size + size/10
+	return b.short(size+size/10, "it needs at least")
+}
+
+// tooBigToWake says why a sleeping vLLM server can't wake now: waking
+// takes back the GPU memory sleeping freed, and other programs leave
+// less ("" when it may fit or a figure is unknown).
+func (b *GPUBusy) tooBigToWake(need int64) string {
+	if b == nil || !b.RoomKnown || need <= 0 {
+		return ""
+	}
+	return b.short(need, "waking it takes back")
+}
+
+func (b *GPUBusy) short(need int64, what string) string {
 	if need <= b.Room || need > b.Total {
 		return ""
 	}
-	return fmt.Sprintf("it needs at least %s and other programs leave %s of GPU memory", gib(need), gib(b.Room))
+	return fmt.Sprintf("%s %s and other programs leave %s of GPU memory", what, gib(need), gib(b.Room))
 }
 
 func gib(n int64) string {

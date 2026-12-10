@@ -48,6 +48,9 @@ type ProbeEnv struct {
 	// a run (local.vllm_sleep). A sleeping server it can't wake isn't
 	// routed to. Nil: none.
 	CanWake func(u string) bool
+	// WakeNeed is the GPU memory, in bytes, the vLLM server AFK put to
+	// sleep at u takes back on waking (0: not known). Nil: none.
+	WakeNeed func(u string) int64
 	// GPUBusy reads what this machine's GPUs are doing besides the
 	// local models (nil: not read). It is read while the engines are
 	// probed, and kept only when one answers.

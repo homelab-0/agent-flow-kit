@@ -299,6 +299,10 @@ type Record struct {
 	// woke it, and for a server put to sleep some other way, which AFK
 	// leaves alone.
 	SleptAt time.Time `json:"slept_at,omitzero"`
+	// WakeNeed is the GPU memory, in bytes, putting it to sleep freed
+	// (nvidia-smi's reads before and after), which waking takes back; 0
+	// when not read.
+	WakeNeed int64 `json:"wake_need,omitempty"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }

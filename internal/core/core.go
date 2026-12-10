@@ -418,7 +418,7 @@ func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.P
 		busy = GPUBusy
 	}
 	return router.ProbeEnv{
-		Stopped: stopped, GPUBusy: busy, CanWake: CanWake,
+		Stopped: stopped, GPUBusy: busy, CanWake: CanWake, WakeNeed: WakeNeed,
 		Home: c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
 		GatewayKind: gatewaySettings(s).Kind,
 		LocalURLs:   s.LocalURLs, GPU: gpuName(s.LocalGPU),

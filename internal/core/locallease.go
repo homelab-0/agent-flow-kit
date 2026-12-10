@@ -21,6 +21,9 @@ var (
 	// CanWake says AFK put the vLLM server at u to sleep, and wakes it
 	// for a run (router.ProbeEnv.CanWake).
 	CanWake func(u string) bool
+	// WakeNeed is the GPU memory such a server takes back on waking
+	// (router.ProbeEnv.WakeNeed).
+	WakeNeed func(u string) int64
 	// LocalLease is called before a run on a local route: it starts the
 	// route's server when AFK stopped it, and holds the model for the
 	// run. release, called when the run ends, lets AFK unload the model

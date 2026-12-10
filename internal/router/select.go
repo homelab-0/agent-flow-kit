@@ -921,7 +921,11 @@ func (r *Router) Select(in Input) Route {
 		if c.LaunchClass == LocalLaunch && !in.Pinned {
 			if ms, _ := r.modelState(probe, c); ms != "warm" {
 				le, _ := probe.localEngineAt(c.engineURL)
-				if why := probe.LocalBusy.tooBig(le.sizeOf(c.Model)); why != "" {
+				why := probe.LocalBusy.tooBig(le.sizeOf(c.Model))
+				if le.State == "sleeping" {
+					why = probe.LocalBusy.tooBigToWake(le.WakeNeed)
+				}
+				if why != "" {
 					blockWhy = c.Model + " may not fit now: " + why
 				}
 			}

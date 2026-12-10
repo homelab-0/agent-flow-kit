@@ -78,6 +78,10 @@ func init() {
 		_, ok := sleeperAt(idleEnv(), u)
 		return ok
 	}
+	core.WakeNeed = func(u string) int64 {
+		rec, _ := sleeperAt(idleEnv(), u)
+		return rec.WakeNeed
+	}
 }
 
 func idleEnv() localengine.Env {
@@ -439,12 +443,20 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 		forgetSlept(e, rec)
 		return nil // another run woke it meanwhile
 	}
+	// Waking takes back the memory sleeping freed: with other programs
+	// holding it, vLLM fails (CUDA out of memory). Said before trying.
+	if why := wakeRoom(ctx, rec); why != "" {
+		return fmt.Errorf("AFK can't wake %s now: %s; afk local stop %s stops it for good", rec.Recipe, why, rec.Recipe)
+	}
 	note("afk: waking " + rec.Recipe + " (AFK put it to sleep after it sat idle)")
 	start := time.Now()
 	wctx, wcancel := context.WithTimeout(ctx, vllmWakeWait)
 	err = vllmPost(wctx, strings.TrimRight(rec.URL(), "/")+"/wake_up")
 	wcancel()
 	if err != nil {
+		if why := wakeRoom(ctx, rec); why != "" {
+			err = fmt.Errorf("%v (%s)", err, why)
+		}
 		return fmt.Errorf("AFK couldn't wake %s: %v", rec.Recipe, err)
 	}
 	// It took the wake: only a server that still says it sleeps failed.
@@ -458,6 +470,46 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 	_ = loadtime.Add(e.State, loadtime.Record{Engine: loadtime.Wake("vllm"), Model: r.Model, Seconds: loadSecs(took), Source: "wake", At: time.Now().UTC()})
 	note("afk: " + rec.Recipe + " awake after " + loadtime.Text(took.Seconds()))
 	return nil
+}
+
+// gpuFreed is the GPU memory, in bytes, freed between two nvidia-smi
+// reads (0 when either is missing or the GPUs differ).
+func gpuFreed(before, after []localrun.GPUMem) int64 {
+	if len(before) == 0 || len(before) != len(after) {
+		return 0
+	}
+	var freed int64
+	for i := range before {
+		if before[i].Index != after[i].Index {
+			return 0
+		}
+		if d := after[i].FreeMiB - before[i].FreeMiB; d > 0 {
+			freed += int64(d) << 20
+		}
+	}
+	return freed
+}
+
+// wakeRoom says why rec can't wake now: the GPUs together lack the
+// memory sleeping freed ("" when they have it, or nothing is known). A
+// server across several GPUs takes back a share on each, so the sum is
+// the lenient side: it never refuses a wake that would fit.
+func wakeRoom(ctx context.Context, rec localrun.Record) string {
+	if rec.WakeNeed <= 0 {
+		return ""
+	}
+	gs := localrun.GPUMemory(ctx, runRunner, runLookPath)
+	if len(gs) == 0 {
+		return ""
+	}
+	free := 0
+	for _, g := range gs {
+		free += g.FreeMiB
+	}
+	if int64(free)<<20 >= rec.WakeNeed {
+		return ""
+	}
+	return fmt.Sprintf("waking it takes back %.1f GB of GPU memory and other programs leave %.1f GB", float64(rec.WakeNeed)/(1<<30), float64(free)/1024)
 }
 
 // forgetSlept clears the mark that AFK put rec to sleep, once it is
@@ -474,7 +526,7 @@ func forgetSlept(e localengine.Env, rec localrun.Record) {
 	if !ok || !cur.StartedAt.Equal(rec.StartedAt) || cur.SleptAt.IsZero() {
 		return
 	}
-	cur.SleptAt = time.Time{}
+	cur.SleptAt, cur.WakeNeed = time.Time{}, 0
 	_ = localrun.Save(e.State, cur)
 }
 
@@ -871,12 +923,15 @@ func idleStop(ctx context.Context, e localengine.Env, m lease.Mark, logf func(st
 		// stopped as any other.
 		// A minute at most, so the stop still has time.
 		sctx, scancel := context.WithTimeout(ctx, time.Minute)
+		before := localrun.GPUMemory(ctx, runRunner, runLookPath)
 		err := vllmPost(sctx, strings.TrimRight(r.URL(), "/")+"/sleep?level=1")
 		scancel()
 		if err == nil {
 			if asleep, _ := vllmSleeping(ctx, r.URL()); asleep {
-				// Marked, so routing and the next run know AFK may wake it.
+				// Marked, so routing and the next run know AFK may wake it,
+				// and what waking takes back.
 				r.SleptAt = idleNow().UTC()
+				r.WakeNeed = gpuFreed(before, localrun.GPUMemory(ctx, runRunner, runLookPath))
 				if err := localrun.Save(e.State, r); err != nil {
 					logf("couldn't note that %s sleeps (%v)", r.Name, err)
 				}

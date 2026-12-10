@@ -79,6 +79,17 @@ func TestBusyGate(t *testing.T) {
 	if rt := sel("big:70b", false); rt.IsFallback() {
 		t.Errorf("room unknown: %+v", rt)
 	}
+	// A vLLM server AFK put to sleep: waking takes back what sleeping
+	// freed, judged as such (no tenth on top).
+	probe.Local[0] = LocalEngine{Engine: "vllm", URL: url, Models: []string{"small:8b"}, State: "sleeping", LoadedRead: true, WakeNeed: 21 << 30}
+	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true, Total: 32 << 30}
+	if rt := sel("small:8b", false); rt.IsFallback() || !strings.Contains(rt.LocalBusy, "small:8b may not fit now: waking it takes back 21 GB and other programs leave 20 GB") {
+		t.Errorf("asleep, no room: %+v", rt)
+	}
+	probe.Local[0].WakeNeed = 19 << 30
+	if rt := sel("small:8b", false); rt.LocalBusy != "" {
+		t.Errorf("asleep, room: %+v", rt)
+	}
 }
 
 func TestGPUBusyText(t *testing.T) {
@@ -117,8 +128,9 @@ func TestVLLMAsleep(t *testing.T) {
 		t.Fatalf("someone else's: %+v", got)
 	}
 	wake := func(string) bool { return true }
-	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}, CanWake: wake})
-	if len(got) != 1 || got[0].State != "sleeping" || !got[0].LoadedRead || len(got[0].Loaded) != 0 {
+	need := func(string) int64 { return 7 << 30 }
+	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}, CanWake: wake, WakeNeed: need})
+	if len(got) != 1 || got[0].State != "sleeping" || !got[0].LoadedRead || len(got[0].Loaded) != 0 || got[0].WakeNeed != 7<<30 {
 		t.Fatalf("asleep: %+v", got)
 	}
 	asleep = false

@@ -533,3 +533,39 @@ func TestVLLMPostCutShort(t *testing.T) {
 		t.Fatal("a cut-short answer passed")
 	}
 }
+
+// What sleeping freed is what waking takes back: with less free, AFK
+// says so before trying.
+func TestWakeRoom(t *testing.T) {
+	gs := func(free ...int) []localrun.GPUMem {
+		var out []localrun.GPUMem
+		for i, f := range free {
+			out = append(out, localrun.GPUMem{Index: i, TotalMiB: 32768, FreeMiB: f})
+		}
+		return out
+	}
+	if n := gpuFreed(gs(20000), gs(27168)); n != 7168<<20 {
+		t.Errorf("freed %d", n>>20)
+	}
+	if gpuFreed(nil, gs(1)) != 0 || gpuFreed(gs(5, 5), gs(6)) != 0 {
+		t.Error("freed from reads that don't match")
+	}
+	free := "3000"
+	oldR, oldL := runRunner, runLookPath
+	t.Cleanup(func() { runRunner, runLookPath = oldR, oldL })
+	runLookPath = func(n string) (string, error) { return "/usr/bin/" + n, nil }
+	runRunner = localrun.Runner{Out: func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("0, 32768, " + free + "\n"), nil
+	}}
+	rec := localrun.Record{WakeNeed: 7168 << 20}
+	if why := wakeRoom(context.Background(), rec); !strings.Contains(why, "takes back 7.0 GB of GPU memory and other programs leave 2.9 GB") {
+		t.Errorf("short: %q", why)
+	}
+	free = "9000"
+	if why := wakeRoom(context.Background(), rec); why != "" {
+		t.Errorf("room: %q", why)
+	}
+	if wakeRoom(context.Background(), localrun.Record{}) != "" {
+		t.Error("judged without a figure")
+	}
+}

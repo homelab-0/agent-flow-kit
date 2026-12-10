@@ -59,6 +59,10 @@ type LocalEngine struct {
 	// Sizes are the bytes of each model's weights, where the engine says
 	// (Ollama). A model takes at least that much memory to load.
 	Sizes map[string]int64 `json:"sizes,omitempty"`
+	// WakeNeed is the GPU memory, in bytes, a sleeping vLLM server takes
+	// back when AFK wakes it (what putting it to sleep freed); 0 when not
+	// known.
+	WakeNeed int64 `json:"wake_need,omitempty"`
 	// noMessages marks an engine found without the Anthropic Messages API.
 	noMessages bool
 }
@@ -150,6 +154,9 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 		case f == nil:
 		case f.State == "sleeping" && (e.CanWake == nil || !e.CanWake(f.URL)):
 			// Asleep, and not AFK's to wake: a run there would fail.
+		case f.State == "sleeping" && e.WakeNeed != nil && len(f.Models) > 0:
+			f.WakeNeed = e.WakeNeed(f.URL)
+			usable = append(usable, *f)
 		case f.noMessages && len(f.Models) > 0:
 			noAPI = append(noAPI, *f)
 		case len(f.Models) > 0:
