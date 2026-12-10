@@ -182,8 +182,11 @@ func hermesListsAFK(out string) bool {
 // adopts the logins unless it says false. JSON it can't read is unknown.
 func hermesAdopts(out string) *bool {
 	t := true
+	// Hermes may print a notice before the value: the value is the
+	// last line.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
 	var v any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &v); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimSpace(lines[len(lines)-1])), &v); err != nil {
 		return nil
 	}
 	if m, ok := v.(map[string]any); ok {
@@ -333,6 +336,14 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 		cancel()
 		if err != nil || code != 0 {
 			fmt.Fprintf(stderr, "afk hermes connect: %s failed: %s\n", shellJoin(s[1:3]), hermesErr(out, err))
+			return 1
+		}
+	}
+	// hermes mcp add exits 0 without saving when it can't reach the
+	// server and has no terminal to ask "save anyway?": look again.
+	if !st.MCP {
+		if after := hermesFind(o); !after.MCP {
+			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server (it saves one only after reaching it); run %s to see why\n", shellJoin([]string{"hermes", "mcp", "add", "afk", "--command", self, "--args", strings.Join(serveArgs, " ")}))
 			return 1
 		}
 	}

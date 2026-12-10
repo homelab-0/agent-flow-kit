@@ -16,6 +16,7 @@ type fakeHermes struct {
 	adopt     string // hermes config get --json output
 	ran       [][]string
 	cwd       string
+	addFails  bool // hermes mcp add exits 0 but saves nothing
 }
 
 func (f *fakeHermes) ops(tty bool, in string) hermesOps {
@@ -34,6 +35,10 @@ func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 				return f.mcpList, 0, nil
 			case "config get":
 				return f.adopt, 0, nil
+			case "mcp add":
+				if !f.addFails {
+					f.mcpList = "afk  stdio\n"
+				}
 			}
 			return "ok", 0, nil
 		},
@@ -79,7 +84,7 @@ func TestHermesStatus(t *testing.T) {
 }
 
 func TestHermesAdopts(t *testing.T) {
-	for in, want := range map[string]string{"null": "true", "true": "true", "false": "false", `{"key":"auth.adopt_external_logins","value":false}`: "false", `"false"`: "false", "nonsense": "unknown"} {
+	for in, want := range map[string]string{"null": "true", "true": "true", "false": "false", `{"key":"auth.adopt_external_logins","value":false}`: "false", `"false"`: "false", "nonsense": "unknown", "a notice from Hermes\nfalse\n": "false"} {
 		got := "unknown"
 		if b := hermesAdopts(in); b != nil {
 			got = map[bool]string{true: "true", false: "false"}[*b]
@@ -118,6 +123,14 @@ func TestHermesConnectNeedsYesOutsideATerminal(t *testing.T) {
 	}
 	if got := f.changes(); len(got) != 1 || got[0] != "mcp add afk --command /opt/afk/bin/afk --args mcp serve --mode answer" {
 		t.Errorf("ran %q", got)
+	}
+}
+
+func TestHermesConnectSaysWhenHermesSavedNothing(t *testing.T) {
+	f := &fakeHermes{installed: true, adopt: "false", addFails: true, cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "didn't save") {
+		t.Errorf("%d %s", code, errb.String())
 	}
 }
 
