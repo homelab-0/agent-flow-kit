@@ -74,6 +74,10 @@ var (
 func init() {
 	core.StoppedEngines = stoppedEngines
 	core.LocalLease = localLease
+	core.CanWake = func(u string) bool {
+		_, ok := sleeperAt(idleEnv(), u)
+		return ok
+	}
 }
 
 func idleEnv() localengine.Env {
@@ -428,7 +432,7 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 		return fmt.Errorf("AFK couldn't wake %s: %v", rec.Recipe, err)
 	}
 	took := time.Since(start)
-	keepLoadTime(e, "vllm", r.Model, 0, took, "wake", nil)
+	_ = loadtime.Add(e.State, loadtime.Record{Engine: loadtime.Wake("vllm"), Model: r.Model, Seconds: loadSecs(took), Source: "wake", At: time.Now().UTC()})
 	note("afk: " + rec.Recipe + " awake after " + loadtime.Text(took.Seconds()))
 	return nil
 }
@@ -752,7 +756,7 @@ func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(stri
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	if m.Action == lease.Stop {
 		cancel()
-		ctx, cancel = context.WithTimeout(context.Background(), 90*time.Second)
+		ctx, cancel = context.WithTimeout(context.Background(), 150*time.Second)
 	}
 	defer cancel()
 	switch {
@@ -821,12 +825,21 @@ func idleStop(ctx context.Context, e localengine.Env, m lease.Mark, logf func(st
 	}
 	if r.Sleep {
 		// Asleep, not stopped: its weights go to system memory and its GPU
-		// memory is freed; the next run wakes it in seconds.
-		if err := vllmPost(ctx, strings.TrimRight(r.URL(), "/")+"/sleep?level=1"); err != nil {
-			return nil, err
+		// memory is freed; the next run wakes it in seconds. One that
+		// won't sleep (an older vLLM, no room in system memory) is
+		// stopped as any other.
+		// A minute at most, so the stop still has time.
+		sctx, scancel := context.WithTimeout(ctx, time.Minute)
+		err := vllmPost(sctx, strings.TrimRight(r.URL(), "/")+"/sleep?level=1")
+		scancel()
+		if err == nil {
+			if asleep, _ := vllmSleeping(ctx, r.URL()); asleep {
+				logf("put %s (%s) at %s to sleep after it sat idle since %s", r.Recipe, r.Name, r.URL(), m.Since.Format(time.RFC3339))
+				return nil, nil
+			}
+			err = errors.New("it doesn't say it is asleep")
 		}
-		logf("put %s (%s) at %s to sleep after it sat idle since %s", r.Recipe, r.Name, r.URL(), m.Since.Format(time.RFC3339))
-		return nil, nil
+		logf("couldn't put %s (%s) to sleep (%v), so AFK stops it", r.Recipe, r.Name, err)
 	}
 	if _, err := localrun.StopRecord(ctx, runRunner, r); err != nil {
 		return nil, err

@@ -18,7 +18,8 @@ func busyGPU(util, reads int, procs []hw.GPUProc, owners []localengine.Owner) gp
 
 var (
 	ownOther  = localengine.Owner{Kind: localengine.OwnerOther, Label: "another program"}
-	ownEngine = localengine.Owner{Kind: "engine", Label: "Ollama"}
+	ownEngine = localengine.Owner{Kind: "engine", Label: "Ollama, not started by AFK"}
+	ownVLLM   = localengine.Owner{Kind: "afk", Label: "afk-x, run by AFK"}
 )
 
 func TestOthersUtilAndRoom(t *testing.T) {
@@ -32,9 +33,19 @@ func TestOthersUtilAndRoom(t *testing.T) {
 	if u, ok, why := othersUtil(g, yes); !ok || u != 60 || why != "game.exe 70%" {
 		t.Errorf("per program: %d %v %q", u, ok, why)
 	}
-	// 32 total - 20 used + 10 the engine holds.
+	// 32 total - 20 used + 10 Ollama holds.
 	if room, ok := gpuRoom(g); !ok || room != 22<<30 {
 		t.Errorf("room %d %v", room>>30, ok)
+	}
+	// vLLM keeps what it took: its memory isn't room.
+	g.Owners = []localengine.Owner{ownOther, ownVLLM}
+	if room, ok := gpuRoom(g); !ok || room != 12<<30 {
+		t.Errorf("room beside vLLM %d %v", room>>30, ok)
+	}
+	// A list that hides other users' programs: room unknown.
+	g.ProcsPartial = true
+	if _, ok := gpuRoom(g); ok {
+		t.Error("room from a partial list")
 	}
 	// No per-program figures: the GPU's average, unless an engine is on
 	// it or an AFK run uses a local model.
@@ -92,6 +103,16 @@ func TestGPUBusyKeptAndMax(t *testing.T) {
 	if b == nil || !b.Busy() || b.Util != 80 || b.RoomKnown {
 		t.Fatalf("%+v", b)
 	}
+	// Another AFK process finds the read kept.
+	dir := t.TempDir()
+	oldPath := busyPath
+	busyPath = func() string { return dir + "/gpu-busy.json" }
+	t.Cleanup(func() { busyPath = oldPath })
+	busyKeepFile(b)
+	if got, _, ok := busyFile(); !ok || got.Util != 80 {
+		t.Errorf("kept file: %+v %v", got, ok)
+	}
+	busyPath = oldPath
 	if gpuBusy(context.Background()) != b || reads != 1 {
 		t.Errorf("read again within %s: %d", busyKeep, reads)
 	}
@@ -99,5 +120,28 @@ func TestGPUBusyKeptAndMax(t *testing.T) {
 	busyRead = func(context.Context) gpuNowView { reads++; return gpuNowView{} }
 	if gpuBusy(context.Background()) != nil || reads != 2 {
 		t.Error("no GPU read")
+	}
+}
+
+// A GPU in the CPU beside a discrete one: its desktop use doesn't count.
+func TestGPUBusySkipsIntegrated(t *testing.T) {
+	oldRead, oldRuns := busyRead, busyAFKRuns
+	t.Cleanup(func() { busyRead, busyAFKRuns = oldRead, oldRuns; busyKept.at, busyKept.b = time.Time{}, nil })
+	busyKept.at = time.Time{}
+	busyAFKRuns = func() bool { return false }
+	igpu := busyGPU(90, 4, nil, nil)
+	igpu.GPU.Integrated = true
+	dgpu := busyGPU(5, 4, []hw.GPUProc{}, []localengine.Owner{})
+	busyRead = func(context.Context) gpuNowView { return gpuNowView{GPUs: []gpuNow{igpu, dgpu}} }
+	b := gpuBusy(context.Background())
+	if b == nil || b.Busy() || !b.RoomKnown || b.Room != 12<<30 || b.Total != 32<<30 {
+		t.Fatalf("%+v", b)
+	}
+	// A cut-short read is no read.
+	busyKept.at = time.Time{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if gpuBusy(ctx) != nil {
+		t.Error("used a cut-short read")
 	}
 }

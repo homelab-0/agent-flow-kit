@@ -919,7 +919,7 @@ func (r *Router) Select(in Input) Route {
 			if ms, _ := r.modelState(probe, c); ms != "warm" {
 				le, _ := probe.localEngineAt(c.engineURL)
 				if why := probe.LocalBusy.tooBig(le.sizeOf(c.Model)); why != "" {
-					blockWhy = c.Model + " can't load now: " + why
+					blockWhy = c.Model + " may not fit now: " + why
 				}
 			}
 			gpuBusy = probe.LocalBusy.Busy()
@@ -1121,9 +1121,17 @@ func (r *Router) Select(in Input) Route {
 		routes = append(routes, route)
 	}
 	fromBusy := false
-	// A busy GPU comes before extra usage, which is paid for.
+	// A busy GPU comes before extra usage, which is paid for, and so
+	// does a model that may not fit beside other programs: the engine
+	// may split it with system memory, slower but running.
 	if len(routes) == 0 && len(busyLocal) > 0 {
 		routes, fromBusy = busyLocal, true
+	}
+	if len(routes) == 0 && len(blocked) > 0 {
+		routes, fromBusy = blocked, true
+		for i := range routes {
+			routes[i].LocalBusy, routes[i].LocalPassedOver = routes[i].LocalPassedOver, ""
+		}
 	}
 	if len(routes) == 0 {
 		routes = lastResort
@@ -1139,9 +1147,11 @@ func (r *Router) Select(in Input) Route {
 			}
 		}
 	}
-	note(blocked, func(x Route) string { return x.LocalPassedOver })
 	if !fromBusy {
+		note(blocked, func(x Route) string { return x.LocalPassedOver })
 		note(busyLocal, func(x Route) string { return x.LocalBusy })
+	} else if routes[0].LocalBusy != "" {
+		note(blocked, func(x Route) string { return x.LocalPassedOver })
 	}
 	if len(routes) > 0 {
 		routes[0].LocalPassedOver = strings.Join(passed, "; ")

@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/lease"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 func init() {
@@ -49,12 +53,66 @@ func gpuBusy(ctx context.Context) *router.GPUBusy {
 	if !busyKept.at.IsZero() && time.Since(busyKept.at) < busyKeep {
 		return busyKept.b
 	}
-	b := readBusy(ctx)
-	// A read cut short may lack figures: never kept.
-	if ctx.Err() == nil {
-		busyKept.at, busyKept.b = time.Now(), b
+	// Another AFK (each CLI run is a process of its own) may have read
+	// the GPUs just now.
+	if b, at, ok := busyFile(); ok {
+		busyKept.at, busyKept.b = at, b
+		return b
 	}
+	b := readBusy(ctx)
+	// A read cut short lacks figures (who holds the GPU, read last): it
+	// is no read at all.
+	if ctx.Err() != nil {
+		return nil
+	}
+	busyKept.at, busyKept.b = time.Now(), b
+	busyKeepFile(b)
 	return b
+}
+
+// busyPath is where the last read is kept for other AFK processes; ""
+// keeps none. Tests replace it.
+var busyPath = func() string {
+	_, e := engineOps()
+	if e.State == "" {
+		return ""
+	}
+	return filepath.Join(e.State, "gpu-busy.json")
+}
+
+type busyKeptFile struct {
+	At   time.Time       `json:"at"`
+	Busy *router.GPUBusy `json:"busy"`
+}
+
+// busyFile is the read another AFK made within busyKeep.
+func busyFile() (*router.GPUBusy, time.Time, bool) {
+	p := busyPath()
+	if p == "" {
+		return nil, time.Time{}, false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, time.Time{}, false
+	}
+	var f busyKeptFile
+	if json.Unmarshal(b, &f) != nil {
+		return nil, time.Time{}, false
+	}
+	if age := time.Since(f.At); age < 0 || age >= busyKeep {
+		return nil, time.Time{}, false
+	}
+	return f.Busy, f.At, true
+}
+
+func busyKeepFile(b *router.GPUBusy) {
+	p := busyPath()
+	if p == "" {
+		return
+	}
+	out, _ := json.Marshal(busyKeptFile{At: time.Now().UTC(), Busy: b})
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	_ = statefile.WriteFile(p, out)
 }
 
 func readBusy(ctx context.Context) *router.GPUBusy {
@@ -64,7 +122,17 @@ func readBusy(ctx context.Context) *router.GPUBusy {
 	}
 	b := &router.GPUBusy{SpanMS: v.SpanMS, RoomKnown: true}
 	afk := -1 // read once, when a GPU needs it
+	// A GPU in the CPU (sharing system memory) beside one with memory of
+	// its own isn't where models run: the desktop and the browser keep
+	// it busy, and that says nothing about the other.
+	discrete := false
 	for _, g := range v.GPUs {
+		discrete = discrete || !(g.Integrated || g.Unified)
+	}
+	for _, g := range v.GPUs {
+		if discrete && (g.Integrated || g.Unified) {
+			continue
+		}
 		util, known, why := othersUtil(g, func() bool {
 			if afk < 0 {
 				afk = 0
@@ -82,12 +150,13 @@ func readBusy(ctx context.Context) *router.GPUBusy {
 		}
 		if room, ok := gpuRoom(g); ok {
 			b.Room += room
+			b.Total += g.VRAMTotal
 		} else {
 			b.RoomKnown = false
 		}
 	}
 	if !b.RoomKnown {
-		b.Room = 0
+		b.Room, b.Total = 0, 0
 	}
 	return b
 }
@@ -161,25 +230,27 @@ func otherNames(g gpuNow, withUtil bool) string {
 	return strings.Join(names, ", ")
 }
 
-// gpuRoom is the memory a model may load into on one GPU: its memory
-// less what programs other than AFK and the engines hold (the engines'
-// own memory counts as room, since an engine lets its idle models go
-// for a new one). Known only for a GPU with memory of its own whose
-// programs were listed with their memory; a GPU that shares system
-// memory isn't counted here.
+// gpuRoom is the memory an Ollama model may load into on one GPU: its
+// free memory and what Ollama holds itself, since Ollama lets its idle
+// models go for a new one. Every other program's memory, other
+// engines' included (vLLM keeps what it took), is taken. Known only for
+// a GPU with memory of its own whose programs were all listed with
+// their memory (another user's Ollama service would be hidden, and its
+// memory counted as taken); a GPU that shares system memory isn't
+// counted here.
 func gpuRoom(g gpuNow) (int64, bool) {
-	if g.Unified || !g.VRAMKnown || !g.UsedKnown || !g.ProcsKnown {
+	if g.Unified || g.Integrated || !g.VRAMKnown || !g.UsedKnown || !g.ProcsKnown || g.ProcsPartial {
 		return 0, false
 	}
-	var engines int64
+	var ollama int64
 	for i, pr := range g.Procs {
-		if i < len(g.Owners) && g.Owners[i].Kind == localengine.OwnerOther {
+		if i >= len(g.Owners) || !strings.HasPrefix(g.Owners[i].Label, "Ollama") {
 			continue
 		}
 		if !pr.MemKnown {
 			return 0, false
 		}
-		engines += pr.Mem
+		ollama += pr.Mem
 	}
-	return max(g.VRAMTotal-g.VRAMUsed+engines, 0), true
+	return max(g.VRAMTotal-g.VRAMUsed+ollama, 0), true
 }

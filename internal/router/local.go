@@ -103,7 +103,7 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 	// seconds), and the read is dropped when no engine answers.
 	var busyDone chan struct{}
 	var read *GPUBusy
-	bctx, bcancel := context.WithTimeout(ctx, 6*time.Second)
+	bctx, bcancel := context.WithTimeout(ctx, 10*time.Second)
 	defer bcancel()
 	if e.GPUBusy != nil {
 		busyDone = make(chan struct{})
@@ -145,6 +145,8 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 	for _, f := range found {
 		switch {
 		case f == nil:
+		case f.State == "sleeping" && (e.CanWake == nil || !e.CanWake(f.URL)):
+			// Asleep, and not AFK's to wake: a run there would fail.
 		case f.noMessages && len(f.Models) > 0:
 			noAPI = append(noAPI, *f)
 		case len(f.Models) > 0:
@@ -275,8 +277,9 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	case router:
 		le.Loaded, le.LoadedRead = routerLoaded, true
 	case le.Engine == "vllm" && vllmAsleep(ctx, c, base):
-		// Put to sleep (its weights in system memory): AFK wakes it for
-		// a run, so its model routes as cold.
+		// Put to sleep (its weights in system memory): AFK wakes the ones
+		// it put to sleep for a run, so their model routes as cold.
+		// Another is passed over (probeLocal).
 		le.State, le.LoadedRead = "sleeping", true
 	case oneModelEngines[le.Engine]:
 		// One model per server, loaded before the server answers.
@@ -749,7 +752,11 @@ func (r *Router) modelState(probe *Probe, c Candidate) (string, *loadtime.Estima
 		return "", nil
 	}
 	var lt *loadtime.Estimate
-	if e, ok := r.LoadTimes[loadtime.Key{Engine: le.Engine, Model: strings.ToLower(c.Model)}]; ok {
+	eng := le.Engine
+	if le.State == "sleeping" {
+		eng = loadtime.Wake(eng)
+	}
+	if e, ok := r.LoadTimes[loadtime.Key{Engine: eng, Model: strings.ToLower(c.Model)}]; ok {
 		lt = &e
 	}
 	if !le.LoadedRead {

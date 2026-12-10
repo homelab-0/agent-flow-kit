@@ -43,12 +43,24 @@ func TestBusyGate(t *testing.T) {
 	if rt := sel("small:8b", false); rt.LocalBusy != "" {
 		t.Errorf("at the line: %q", rt.LocalBusy)
 	}
-	// Too big for the room other programs leave: not loaded.
-	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true}
+	// Too big for the room other programs leave: last of all, said.
+	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true, Total: 48 << 30}
 	rt = sel("big:70b", false)
-	if !rt.IsFallback() || !strings.Contains(rt.LocalPassedOver, "big:70b can't load now: it needs at least 44 GB and other programs leave 20 GB") {
+	if rt.IsFallback() || !strings.Contains(rt.LocalBusy, "big:70b may not fit now: it needs at least 44 GB and other programs leave 20 GB") {
 		t.Fatalf("too big: %+v", rt)
 	}
+	// Passed over for one that fits, and said.
+	rt = sel("", false)
+	if rt.Model != "small:8b" || rt.LocalBusy != "" {
+		t.Fatalf("both: %+v", rt)
+	}
+	// Bigger than the GPU: the engine splits it with system memory
+	// anyway, so other programs aren't why.
+	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true, Total: 24 << 30}
+	if rt := sel("big:70b", false); rt.LocalBusy != "" {
+		t.Errorf("bigger than the GPU: %+v", rt)
+	}
+	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true, Total: 48 << 30}
 	if rt := sel("small:8b", false); rt.IsFallback() || rt.Model != "small:8b" {
 		t.Errorf("small one: %+v", rt)
 	}
@@ -96,7 +108,12 @@ func TestVLLMAsleep(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
+	// Not AFK's to wake: passed over.
+	if got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}}); len(got) != 0 {
+		t.Fatalf("someone else's: %+v", got)
+	}
+	wake := func(string) bool { return true }
+	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}, CanWake: wake})
 	if len(got) != 1 || got[0].State != "sleeping" || !got[0].LoadedRead || len(got[0].Loaded) != 0 {
 		t.Fatalf("asleep: %+v", got)
 	}

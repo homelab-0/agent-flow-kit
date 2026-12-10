@@ -24,6 +24,8 @@ type GPUBusy struct {
 	// one.
 	Room      int64 `json:"room,omitempty"`
 	RoomKnown bool  `json:"room_known"`
+	// Total is the memory of the GPUs Room is on.
+	Total int64 `json:"total,omitempty"`
 	// SpanMS is how long the read sampled.
 	SpanMS int64 `json:"span_ms,omitempty"`
 }
@@ -48,8 +50,10 @@ func (b *GPUBusy) BusyText() string {
 }
 
 // tooBig says why a cold model can't load now: its weights alone take
-// more memory than other programs leave ("" when it may fit, or when
-// either figure is unknown).
+// more memory than other programs leave, though the GPUs would hold it
+// without them ("" when it may fit, when a model bigger than the GPUs
+// would be split with system memory anyway, or when a figure is
+// unknown).
 func (b *GPUBusy) tooBig(size int64) string {
 	if b == nil || !b.RoomKnown || size <= 0 {
 		return ""
@@ -57,7 +61,7 @@ func (b *GPUBusy) tooBig(size int64) string {
 	// The weights and a tenth more for the engine's buffers: a floor,
 	// the context cache comes on top.
 	need := size + size/10
-	if need <= b.Room {
+	if need <= b.Room || need > b.Total {
 		return ""
 	}
 	return fmt.Sprintf("it needs at least %s and other programs leave %s of GPU memory", gib(need), gib(b.Room))

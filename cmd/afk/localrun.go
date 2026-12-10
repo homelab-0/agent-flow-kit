@@ -74,6 +74,7 @@ type runFlags struct {
 	hfToken                    bool
 	native                     bool
 	keep                       bool
+	sleep                      bool // local.vllm_sleep, for a vLLM recipe
 	gpuMem                     float64
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
@@ -284,6 +285,7 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 	if sleep {
 		spec.SetSleepMode()
 	}
+	f.sleep = sleep
 	if f.native {
 		if f.runtime != "" {
 			return fail(usageError{errors.New("--native runs without a container, so --runtime doesn't apply")})
@@ -423,7 +425,7 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep, Sleep: spec.Env["VLLM_SERVER_DEV_MODE"] == "1" && slices.Contains(spec.Args, "--enable-sleep-mode")}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep, Sleep: sleep}
 	if err := localrun.Save(e.State, rec); err != nil {
 		return fail(leftContainer(ctx, rt, spec.Name, err))
 	}

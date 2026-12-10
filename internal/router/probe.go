@@ -44,6 +44,10 @@ type ProbeEnv struct {
 	// idle, an engine it installed), given the engines that answered.
 	// Their models route as cold, the engine as stopped.
 	Stopped func(found []LocalEngine) []LocalEngine
+	// CanWake says AFK put the vLLM server at u to sleep and wakes it for
+	// a run (local.vllm_sleep). A sleeping server it can't wake isn't
+	// routed to. Nil: none.
+	CanWake func(u string) bool
 	// GPUBusy reads what this machine's GPUs are doing besides the
 	// local models (nil: not read). It is read while the engines are
 	// probed, and kept only when one answers.

@@ -17,6 +17,7 @@ func TestMain(m *testing.M) {
 	// This machine's GPUs, and what runs on them, don't move a test's
 	// routes (TestGPUBusyKeptAndMax reads its own).
 	busyRead = func(context.Context) gpuNowView { return gpuNowView{} }
+	busyPath = func() string { return "" }
 	// A state folder you set for yourself is never written by a test.
 	os.Unsetenv("AFK_STATE_DIR")
 	// Nor is your config: a test that sets HOME alone would still write

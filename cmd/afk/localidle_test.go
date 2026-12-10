@@ -464,7 +464,40 @@ func TestVLLMSleepAndWake(t *testing.T) {
 	if asleep || !strings.Contains(notes.String(), "waking model-vllm") || !strings.Contains(notes.String(), "awake after") {
 		t.Fatalf("not woken: %s %v", notes.String(), calls)
 	}
-	if lt, ok := loadtime.Of(loadtime.Read(f.e.State), "vllm", "model-afk"); !ok || lt.N != 1 {
+	if lt, ok := loadtime.Of(loadtime.Read(f.e.State), loadtime.Wake("vllm"), "model-afk"); !ok || lt.N != 1 {
 		t.Errorf("wake not timed: %+v", lt)
+	}
+}
+
+// A vLLM server that won't go to sleep is stopped as any other.
+func TestVLLMSleepFailsStops(t *testing.T) {
+	f, c := setupRun(t)
+	_, now := setupIdle(t, f)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sleep" {
+			w.WriteHeader(500)
+		}
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	rec := localrun.Record{Recipe: "model-vllm", Name: "afk-model-vllm", Runtime: localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}, ID: "afk-model-vllm", Port: port, Served: "model-afk", StartedAt: idleNow().Add(-time.Hour), Sleep: true}
+	if err := localrun.Save(f.e.State, rec); err != nil {
+		t.Fatal(err)
+	}
+	c.running["afk-model-vllm"] = true
+	ctx := context.Background()
+	release, err := localLease(ctx, nil, localRoute("vllm", rec.URL(), "model-afk", "warm"), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	*now = now.Add(11 * time.Minute)
+	if _, err := lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+		return idleDo(ctx, f.e, m, func(string, ...any) {})
+	}, func(_ lease.Mark, err error) { t.Error(err) }); err != nil {
+		t.Fatal(err)
+	}
+	if c.called("rm") == nil || len(localrun.Records(f.e.State)) != 0 || len(stoppedEngines(nil)) != 1 {
+		t.Fatalf("not stopped: %v", c.calls)
 	}
 }

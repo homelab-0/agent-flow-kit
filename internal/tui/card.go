@@ -698,11 +698,15 @@ func (t Theme) EndRule() line { return line{sg(t.Dim, "  "+strings.Repeat("─",
 // gpuNote says what the GPU did to the route: local models passed over
 // for it, or a local route run on a busy GPU ("" for neither).
 func gpuNote(r engine.Route) string {
-	switch {
-	case r.LocalBusy != "":
-		return "nothing else could take it, so it runs here though " + r.LocalBusy
-	case r.LocalPassedOver != "":
-		return "local models passed over: " + r.LocalPassedOver
+	var n string
+	if r.LocalBusy != "" {
+		n = "nothing else could take it, so it runs here though " + r.LocalBusy
 	}
-	return ""
+	if r.LocalPassedOver != "" {
+		if n != "" {
+			n += "; "
+		}
+		n += "local models passed over: " + r.LocalPassedOver
+	}
+	return n
 }
