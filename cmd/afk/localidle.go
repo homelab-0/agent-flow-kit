@@ -442,10 +442,13 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 	if err != nil {
 		return fmt.Errorf("AFK couldn't wake %s: %v", rec.Recipe, err)
 	}
-	if asleep, ok := vllmSleeping(ctx, rec.URL()); !ok || asleep {
-		return fmt.Errorf("AFK asked %s to wake, but it doesn't say it is awake", rec.Recipe)
+	// It took the wake: only a server that still says it sleeps failed.
+	// One that doesn't answer keeps its mark, and the next run wakes it.
+	if asleep, ok := vllmSleeping(ctx, rec.URL()); ok && asleep {
+		return fmt.Errorf("AFK asked %s to wake, but it says it still sleeps", rec.Recipe)
+	} else if ok {
+		forgetSlept(e, rec)
 	}
-	forgetSlept(e, rec)
 	took := time.Since(start)
 	_ = loadtime.Add(e.State, loadtime.Record{Engine: loadtime.Wake("vllm"), Model: r.Model, Seconds: loadSecs(took), Source: "wake", At: time.Now().UTC()})
 	note("afk: " + rec.Recipe + " awake after " + loadtime.Text(took.Seconds()))
@@ -455,6 +458,13 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 // forgetSlept clears the mark that AFK put rec to sleep, once it is
 // awake, if the record is still that server's.
 func forgetSlept(e localengine.Env, rec localrun.Record) {
+	// Under the record's claim, so an idle stop in another AFK can't
+	// forget it between the read and the write.
+	release, err := localrun.Claim(e.State, rec.Name)
+	if err != nil {
+		return
+	}
+	defer release()
 	cur, ok := localrun.Find(e.State, rec.Name)
 	if !ok || !cur.StartedAt.Equal(rec.StartedAt) || cur.SleptAt.IsZero() {
 		return
