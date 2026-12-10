@@ -306,6 +306,13 @@ func probeAppleGPU(ctx context.Context, e Env) []GPU {
 	if mb, ok := sysctlInt(ctx, e, "iogpu.wired_limit_mb"); ok && mb < 1<<40 {
 		g.SharedLimit = mb << 20
 	}
+	// Only how busy it is: the memory it holds counts in vm_stat's
+	// figures already, which is what fit uses.
+	if !e.Quick || e.util {
+		if a, ok := appleAccel(ctx, e); ok {
+			g.Util, g.UtilKnown = a.util, a.utilOK
+		}
+	}
 	return []GPU{g}
 }
 

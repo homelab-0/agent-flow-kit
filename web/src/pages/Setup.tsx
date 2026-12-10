@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
-import type { APIView, CatalogView, ConfigData, ConfigRow, GGUFFit, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, ModelSource, SearchReport } from "../api";
+import type { APIView, CatalogView, ConfigData, ConfigRow, GGUFFit, GPUNow, GPUNowView, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, ModelSource, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, familyLogo, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
 
@@ -643,8 +643,8 @@ function SettingRow({ r, value, changed, canManage, hi, onChange }: { r: ConfigR
 
 function gib(n?: number): string {
   if (n == null) return "unknown";
-  const units: [number, string][] = [[2 ** 40, "TiB"], [2 ** 30, "GiB"], [2 ** 20, "MiB"]];
-  for (const [u, name] of units) if (n >= u) return name === "MiB" ? `${Math.floor(n / u)} ${name}` : `${(n / u).toFixed(1)} ${name}`;
+  const units: [number, string][] = [[2 ** 40, "TiB"], [2 ** 30, "GiB"], [2 ** 20, "MiB"], [2 ** 10, "KiB"]];
+  for (const [u, name] of units) if (n >= u) return name === "MiB" || name === "KiB" ? `${Math.floor(n / u)} ${name}` : `${(n / u).toFixed(1)} ${name}`;
   return `${n} B`;
 }
 
@@ -657,6 +657,75 @@ function gpuMemory(g: MachineGPU): string {
   if (g.vram_known && g.used_known) return `${gib(g.vram_total)} · ${gib(Math.max((g.vram_total ?? 0) - (g.vram_used ?? 0), 0))} free`;
   if (g.vram_known) return gib(g.vram_total);
   return "unknown";
+}
+
+// GPUUsers is what each GPU is doing now and whose programs hold it:
+// AFK's servers, engines AFK didn't start, and other programs (afk local
+// gpu).
+function GPUUsers() {
+  const r = useLoad<{ view: GPUNowView }>("/v1/afk/local/gpu");
+  const v = r.data?.view;
+  return (
+    <section className="box" style={{ padding: "12px 16px" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+        <b style={{ fontWeight: 600 }}>Using the GPUs now</b>
+        <span className="faint" style={{ fontSize: 12.5 }}>· who holds each GPU, as afk local gpu reads it</span>
+        <button className="btn sm" type="button" style={{ marginLeft: "auto" }} disabled={r.loading} onClick={() => r.reload()}>{r.loading ? "Reading…" : "Read again"}</button>
+      </div>
+      {r.error && <div className="err">{r.error}</div>}
+      {!v && r.loading && <div className="faint" style={{ marginTop: 8 }}>Reading the GPUs…</div>}
+      {v?.gpus.map((g, i) => <GPUUse key={g.pci || g.name + i} g={g} />)}
+      {v?.notes?.map((n) => <div key={n} className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>{n}</div>)}
+    </section>
+  );
+}
+
+function GPUUse({ g }: { g: GPUNow }) {
+  const busy = g.util_reads === 0 ? "how busy: unknown" : g.util_reads === 1 ? `busy ${g.util_avg}%` : `busy ${g.util_avg}% on average, ${g.util_max}% at most over ${g.util_reads} reads`;
+  const o = g.others;
+  const others = o.programs === 0 ? (o.partial ? "none listed, but the list can't show every program" : "none") : [`${o.partial ? "at least " : ""}${o.programs} program${o.programs === 1 ? "" : "s"}`, o.util_known && `${o.util ?? 0}% of the cores`, o.mem_known && gib(o.mem ?? 0)].filter(Boolean).join(", ");
+  return (
+    <div style={{ marginTop: 12 }}>
+      <div>
+        <b style={{ fontWeight: 600 }}>{g.name}</b>
+        <span className="muted"> · {busy}</span>
+        {g.procs_known && <span className="muted"> · other programs: {others}</span>}
+      </div>
+      {!g.procs_known ? (
+        <div className="faint" style={{ fontSize: 12.5 }}>{g.vendor === "apple" ? "macOS doesn't say which program uses the GPU." : "Which programs use it is unknown."}</div>
+      ) : g.procs.length === 0 && !g.unlisted_known ? (
+        <div className="faint" style={{ fontSize: 12.5 }}>No programs listed ({g.procs_source}).</div>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="tbl" style={{ marginTop: 6 }}>
+            <thead><tr><th>PID</th><th>Program</th><th>Memory</th><th>Cores</th><th>Whose</th></tr></thead>
+            <tbody>
+              {g.procs.map((p, j) => (
+                <tr key={`${p.pid}:${j}`}>
+                  <td className="mono">{p.pid}</td>
+                  <td className="mono wrap">{p.name}</td>
+                  <td className="mono">{p.mem_known ? gib(p.mem ?? 0) : "?"}</td>
+                  <td className="mono">{p.util_known ? `${p.util ?? 0}%` : "?"}</td>
+                  <td className={g.owners[j]?.kind === "other" ? "wrap" : "muted wrap"}>{g.owners[j]?.label}</td>
+                </tr>
+              ))}
+              {g.unlisted_known && (g.unlisted ?? 0) > 0 && (
+                <tr>
+                  <td></td>
+                  <td className="faint">not listed</td>
+                  <td className="mono">{gib(g.unlisted ?? 0)}</td>
+                  <td></td>
+                  <td className="faint wrap">the driver, the desktop, or programs {g.procs_source?.startsWith("nvidia-smi") ? "nvidia-smi" : "the kernel"} can't see</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {o.compute_only && <div className="faint" style={{ fontSize: 12.5 }}>nvidia-smi pmon didn't answer, so graphics programs (games, the desktop) aren't listed.</div>}
+      {g.procs_partial && <div className="faint" style={{ fontSize: 12.5 }}>Only this user's programs are listed: the kernel shows others' to root.</div>}
+    </div>
+  );
 }
 
 function ThisMachine() {
@@ -702,14 +771,15 @@ function ThisMachine() {
             <div style={{ overflowX: "auto" }}>
               <table className="tbl">
                 <thead>
-                  <tr><th>GPU</th><th>Memory</th><th>For models</th><th>Details</th><th>Read from</th></tr>
+                  <tr><th>GPU</th><th>Memory</th><th>Busy</th><th>For models</th><th>Details</th><th>Read from</th></tr>
                 </thead>
                 <tbody>
-                  {v.gpus.length === 0 && <tr><td colSpan={5} className="faint">None found.</td></tr>}
+                  {v.gpus.length === 0 && <tr><td colSpan={6} className="faint">None found.</td></tr>}
                   {v.gpus.map((g, i) => (
                     <tr key={g.pci || g.name + i}>
                       <td><b style={{ fontWeight: 600 }}>{g.name}</b></td>
                       <td className="mono wrap" style={{ minWidth: 220 }}>{gpuMemory(g)}</td>
+                      <td className="mono">{g.util_known ? `${g.util ?? 0}%` : <span className="faint">unknown</span>}</td>
                       <td className="wrap">{g.counts ? <span className="good">counts</span> : <span className="faint">not counted: {g.why}</span>}</td>
                       <td className="muted wrap" style={{ fontSize: 12.5 }}>{[g.driver && `driver ${g.driver}`, g.cuda && `CUDA ${g.cuda}`, g.compute && `compute ${g.compute}`].filter(Boolean).join(" · ") || "—"}</td>
                       <td className="faint mono" style={{ fontSize: 12 }}>{g.source}</td>
@@ -720,6 +790,7 @@ function ThisMachine() {
             </div>
           </section>
         )}
+        {v && v.gpus.length > 0 && <GPUUsers />}
         {v && (
           <section className="box" style={{ padding: "6px 16px" }}>
             <dl className="kv">

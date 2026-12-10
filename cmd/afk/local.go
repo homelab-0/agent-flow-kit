@@ -16,6 +16,9 @@ const localUsage = `afk local: this machine, for running models on it
 
   afk local hw [--json]     the GPUs and their memory, the CPU, memory, free
                             disk where models are kept, and container support
+  afk local gpu [--once] [--json]
+                            how busy each GPU is now and which programs hold
+                            it: AFK's servers, other engines, other programs
   afk local models [MODEL] [--all] [--json]
                             the models this machine can run, from every
                             source that is on: what your engines hold,
@@ -83,7 +86,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "gpu", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -115,6 +118,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localBenchCmd(argv[1:], stdout, stderr)
 	case "search":
 		return localSearchCmd(argv[1:], stdout, stderr)
+	case "gpu":
+		return localGPUCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
 		asJSON := false
 		for _, a := range argv[1:] {
@@ -180,6 +185,9 @@ func printMachine(out io.Writer, m hw.Machine) error {
 		use := "counts for models"
 		if !g.Counts {
 			use = "not counted: " + g.Why
+		}
+		if b := g.Busy(); b != "" {
+			use += " · " + b
 		}
 		if d := g.Detail(); d != "" {
 			use += " · " + d

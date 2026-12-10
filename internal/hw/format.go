@@ -44,6 +44,15 @@ func (g GPU) Memory() string {
 	return "unknown"
 }
 
+// Busy says how busy the GPU was when read: "busy 12%" ("" when no
+// source said).
+func (g GPU) Busy() string {
+	if !g.UtilKnown {
+		return ""
+	}
+	return fmt.Sprintf("busy %d%%", g.Util)
+}
+
 // Detail is a GPU's driver facts: "driver 620.73.04 · CUDA 13.5 ·
 // compute 12.0".
 func (g GPU) Detail() string {

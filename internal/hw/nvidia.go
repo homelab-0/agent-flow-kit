@@ -8,10 +8,11 @@ import (
 )
 
 // nvidiaQuery is what nvidia-smi is asked for each GPU, in this order.
-// memory.free comes last so older parsers of the first seven fields
-// still line up. Free, not total minus used, is what a model can have:
-// the driver keeps a reserve that neither figure counts as used.
-var nvidiaQuery = "index,name,memory.total,memory.used,driver_version,compute_cap,pci.bus_id,memory.free"
+// memory.free and utilization.gpu come last so older parsers of the
+// first seven fields still line up. Free, not total minus used, is what a
+// model can have: the driver keeps a reserve that neither figure counts
+// as used.
+var nvidiaQuery = "index,name,memory.total,memory.used,driver_version,compute_cap,pci.bus_id,memory.free,utilization.gpu"
 
 // probeNVIDIA asks nvidia-smi for each NVIDIA GPU. A machine without
 // nvidia-smi has no NVIDIA GPUs as far as this goes (sysfs may still
@@ -99,6 +100,9 @@ func parseNVIDIA(s string) []GPU {
 		if len(f) > 6 && !na(f[6]) {
 			g.PCI = strings.ToLower(clean(f[6]))
 		}
+		if len(f) > 8 {
+			g.Util, g.UtilKnown = percent(f[8])
+		}
 		out = append(out, g)
 	}
 	return out
@@ -133,6 +137,16 @@ func mib(s string) (int64, bool) {
 		return 0, false
 	}
 	return n << 20, true
+}
+
+// percent reads a whole percentage (0 to 100); ok is false for [N/A]
+// or anything out of range.
+func percent(s string) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%")))
+	if err != nil || n < 0 || n > 100 {
+		return 0, false
+	}
+	return n, true
 }
 
 func na(s string) bool {
