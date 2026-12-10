@@ -14,6 +14,10 @@ var (
 	// AFK starts for a route (router.ProbeEnv.Stopped). It is asked only
 	// when local.start_on_route is on.
 	StoppedEngines func(found []router.LocalEngine) []router.LocalEngine
+	// GPUBusy reads what the GPUs are doing besides the local models
+	// (router.ProbeEnv.GPUBusy). It is asked only when local.busy_gate
+	// is on.
+	GPUBusy func(ctx context.Context) *router.GPUBusy
 	// LocalLease is called before a run on a local route: it starts the
 	// route's server when AFK stopped it, and holds the model for the
 	// run. release, called when the run ends, lets AFK unload the model

@@ -55,6 +55,9 @@ type LocalEngine struct {
 	// Embedding are its models that make embeddings, which afk serve can
 	// pass an embeddings call on to. They are never chat models.
 	Embedding []string `json:"embedding,omitempty"`
+	// Sizes are the bytes of each model's weights, where the engine says
+	// (Ollama). A model takes at least that much memory to load.
+	Sizes map[string]int64 `json:"sizes,omitempty"`
 	// noMessages marks an engine found without the Anthropic Messages API.
 	noMessages bool
 }
@@ -81,7 +84,9 @@ func ProbeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 	if e.HTTP == nil {
 		e.HTTP = &http.Client{Timeout: 4 * time.Second}
 	}
-	return probeLocal(ctx, e)
+	e.GPUBusy = nil
+	usable, noAPI, embedOnly, _ = probeLocal(ctx, e)
+	return usable, noAPI, embedOnly
 }
 
 // probeLocal looks for an engine at each address, all at once. Only
@@ -89,10 +94,35 @@ func ProbeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 // are kept once. It returns the engines Claude Code can run on, and apart
 // from them the ones without the Anthropic Messages API, which need a
 // gateway in front, and the ones with embedding models only.
-func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []LocalEngine) {
+func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []LocalEngine, busy *GPUBusy) {
 	if !e.Live || len(e.LocalURLs) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
+	// The GPUs are read beside the engines (a read samples for a few
+	// seconds), and the read is dropped when no engine answers.
+	var busyDone chan struct{}
+	var read *GPUBusy
+	bctx, bcancel := context.WithTimeout(ctx, 6*time.Second)
+	defer bcancel()
+	if e.GPUBusy != nil {
+		busyDone = make(chan struct{})
+		go func() {
+			defer close(busyDone)
+			read = e.GPUBusy(bctx)
+		}()
+	}
+	defer func() {
+		if busyDone == nil {
+			return
+		}
+		if len(usable) == 0 {
+			bcancel()
+		}
+		<-busyDone
+		if len(usable) > 0 {
+			busy = read
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	found := make([]*LocalEngine, len(e.LocalURLs))
@@ -141,7 +171,7 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 			}
 		}
 	}
-	return usable, noAPI, embedOnly
+	return usable, noAPI, embedOnly, nil
 }
 
 // answeredAt reports whether an engine answered at u.
@@ -317,10 +347,19 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	var tags struct {
 		Models []struct {
 			Name string `json:"name"`
+			Size int64  `json:"size"`
 		} `json:"models"`
 	}
 	if !getJSON(ctx, c, base+"/api/tags", nil, &tags) {
 		return nil
+	}
+	for _, m := range tags.Models {
+		if okModelName(m.Name) && m.Size > 0 {
+			if le.Sizes == nil {
+				le.Sizes = map[string]int64{}
+			}
+			le.Sizes[m.Name] = m.Size
+		}
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
 )
@@ -13,6 +14,9 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		os.Unsetenv(k)
 	}
+	// This machine's GPUs, and what runs on them, don't move a test's
+	// routes (TestGPUBusyKeptAndMax reads its own).
+	busyRead = func(context.Context) gpuNowView { return gpuNowView{} }
 	// A state folder you set for yourself is never written by a test.
 	os.Unsetenv("AFK_STATE_DIR")
 	// Nor is your config: a test that sets HOME alone would still write

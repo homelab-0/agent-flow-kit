@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -173,8 +174,14 @@ type Route struct {
 	// AFK never timed a load of it.
 	LoadSeconds *float64 `json:"load_seconds,omitempty"`
 	LoadTimed   int      `json:"load_timed,omitempty"`
-	AuthAlerts  []any    `json:"auth_alerts"`
-	Reason      string   `json:"reason"`
+	// LocalPassedOver says why local models were passed over for this
+	// route (the GPU busy with other programs, a model too big for the
+	// memory they leave); LocalBusy, on a local route, that the GPU was
+	// busy and it ran there anyway, nothing else being left.
+	LocalPassedOver string `json:"local_passed_over,omitempty"`
+	LocalBusy       string `json:"local_busy,omitempty"`
+	AuthAlerts      []any  `json:"auth_alerts"`
+	Reason          string `json:"reason"`
 
 	// What your runs say about this CLI and model on this kind of task,
 	// when a signal has enough of them to count: the runs that gave a
@@ -750,7 +757,10 @@ func (r *Router) Select(in Input) Route {
 
 	cands := r.scoreReported(withReported(append(append(r.candidates(in.AllowMetered), r.localCandidates(probe)...), r.gatewayCandidates(probe)...), probe))
 	tally := newRuleTally(in.Rules)
-	var routes, lastResort []Route
+	// busyLocal are local routes on a GPU other programs keep busy, and
+	// blocked local models that can't load now (their reason in
+	// LocalPassedOver).
+	var routes, lastResort, busyLocal, blocked []Route
 	for _, c := range cands {
 		if !probe.Harnesses[c.Harness].Installed {
 			continue
@@ -900,6 +910,19 @@ func (r *Router) Select(in Input) Route {
 			if !gw.Online || !contains(gw.Models, c.Model) {
 				continue
 			}
+		}
+		// The GPU, unless you picked the model: a cold model too big for
+		// what other programs leave isn't loaded, and a GPU other
+		// programs keep busy is used only when nothing else is left.
+		gpuBusy, blockWhy := false, ""
+		if c.LaunchClass == LocalLaunch && !in.Pinned {
+			if ms, _ := r.modelState(probe, c); ms != "warm" {
+				le, _ := probe.localEngineAt(c.engineURL)
+				if why := probe.LocalBusy.tooBig(le.sizeOf(c.Model)); why != "" {
+					blockWhy = c.Model + " can't load now: " + why
+				}
+			}
+			gpuBusy = probe.LocalBusy.Busy()
 		}
 		// The rules come last, so what a rule is said to have removed is
 		// only ever a route that was usable without it.
@@ -1085,17 +1108,48 @@ func (r *Router) Select(in Input) Route {
 			lastResort = append(lastResort, route)
 			continue
 		}
+		if blockWhy != "" {
+			route.LocalPassedOver = blockWhy
+			blocked = append(blocked, route)
+			continue
+		}
+		if gpuBusy {
+			route.LocalBusy = probe.LocalBusy.BusyText()
+			busyLocal = append(busyLocal, route)
+			continue
+		}
 		routes = append(routes, route)
+	}
+	fromBusy := false
+	// A busy GPU comes before extra usage, which is paid for.
+	if len(routes) == 0 && len(busyLocal) > 0 {
+		routes, fromBusy = busyLocal, true
 	}
 	if len(routes) == 0 {
 		routes = lastResort
 	}
 	sortRoutes(routes)
+	// Said only of local models that would have ranked above the route
+	// picked: the ones that wouldn't have don't change the choice.
+	var passed []string
+	note := func(rs []Route, why func(Route) string) {
+		for _, x := range rs {
+			if w := why(x); w != "" && (len(routes) == 0 || ahead(x, routes[0])) && !slices.Contains(passed, w) {
+				passed = append(passed, w)
+			}
+		}
+	}
+	note(blocked, func(x Route) string { return x.LocalPassedOver })
+	if !fromBusy {
+		note(busyLocal, func(x Route) string { return x.LocalBusy })
+	}
 	if len(routes) > 0 {
+		routes[0].LocalPassedOver = strings.Join(passed, "; ")
 		routes[0].Rules = tally.effects()
 		return routes[0]
 	}
 	fb := r.fallback(in, tc, len(cands), alerts, probe)
+	fb.LocalPassedOver = strings.Join(passed, "; ")
 	fb.Rules = tally.effects()
 	return fb
 }
@@ -1184,12 +1238,15 @@ func contains(list []string, s string) bool {
 // below every rated one: its default places it among the unrated, never
 // above a measurement.
 func sortRoutes(routes []Route) {
-	sort.SliceStable(routes, func(i, j int) bool {
-		ui := routes[i].BenchmarkBasis == BasisUnrated && !routes[i].light
-		uj := routes[j].BenchmarkBasis == BasisUnrated && !routes[j].light
-		if ui != uj {
-			return uj
-		}
-		return routes[i].EffectiveScore > routes[j].EffectiveScore
-	})
+	sort.SliceStable(routes, func(i, j int) bool { return ahead(routes[i], routes[j]) })
+}
+
+// ahead reports whether route a ranks before route b.
+func ahead(a, b Route) bool {
+	ua := a.BenchmarkBasis == BasisUnrated && !a.light
+	ub := b.BenchmarkBasis == BasisUnrated && !b.light
+	if ua != ub {
+		return ub
+	}
+	return a.EffectiveScore > b.EffectiveScore
 }

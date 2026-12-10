@@ -44,6 +44,10 @@ type ProbeEnv struct {
 	// idle, an engine it installed), given the engines that answered.
 	// Their models route as cold, the engine as stopped.
 	Stopped func(found []LocalEngine) []LocalEngine
+	// GPUBusy reads what this machine's GPUs are doing besides the
+	// local models (nil: not read). It is read while the engines are
+	// probed, and kept only when one answers.
+	GPUBusy func(ctx context.Context) *GPUBusy
 	// GPU names this machine's GPU ("" when it can't tell); nil skips it.
 	// It is asked only when a local engine answers.
 	GPU func(ctx context.Context) string
@@ -146,11 +150,12 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 	}
 	var gw HarnessState
 	var local, localNoAPI, localEmbed []LocalEngine
+	var busy *GPUBusy
 	var codexQ quota
 	codexMode := ""
 	wg.Add(4)
 	go func() { defer wg.Done(); gw = probeGateway(ctx, e) }()
-	go func() { defer wg.Done(); local, localNoAPI, localEmbed = probeLocal(ctx, e) }()
+	go func() { defer wg.Done(); local, localNoAPI, localEmbed, busy = probeLocal(ctx, e) }()
 	go func() { defer wg.Done(); codexQ = probeCodexQuota(e) }()
 	go func() {
 		defer wg.Done()
@@ -336,7 +341,7 @@ func ProbePools(ctx context.Context, cat *Catalog, e ProbeEnv) *Probe {
 			unavailable[m] = v
 		}
 	}
-	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, at: e.Now}
+	return &Probe{Schema: PoolsSchema, Harnesses: harnesses, AuthAlerts: alerts, UnavailableModels: unavailable, Pools: pools, Bindings: binds, APIKey: keyed, KeySetAside: keyAside, Local: local, LocalNoAPI: localNoAPI, LocalEmbed: localEmbed, LocalGPU: gpu, LocalBusy: busy, at: e.Now}
 }
 
 func reauth(h string) string {

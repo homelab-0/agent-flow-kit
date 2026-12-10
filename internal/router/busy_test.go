@@ -1,0 +1,76 @@
+package router
+
+import (
+	"strings"
+	"testing"
+)
+
+// Other programs keeping the GPU busy: local work goes elsewhere when
+// something else can take it, and runs here, saying so, when nothing
+// can. A cold model too big for what they leave isn't loaded at all,
+// unless you picked it.
+func TestBusyGate(t *testing.T) {
+	const url = "http://127.0.0.1:11434"
+	probe := &Probe{
+		Harnesses: map[string]HarnessState{"claude": {Installed: true}},
+		Pools:     map[string]Pool{LocalPool: localPool([]LocalEngine{{}})},
+		Local: []LocalEngine{{Engine: "ollama", URL: url, Models: []string{"big:70b", "small:8b"},
+			State: "idle", LoadedRead: true, Sizes: map[string]int64{"big:70b": 40 << 30, "small:8b": 5 << 30}}},
+	}
+	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
+	stage, risk, _ := TaskRoute("coding", "balanced")
+	sel := func(model string, pinned bool) Route {
+		return r.Select(Input{Stage: stage, Risk: risk, Surfaces: []string{"code"}, OnlyPool: LocalPool, Pinned: pinned,
+			KeepModel: func(m, _ string) bool { return model == "" || m == model }})
+	}
+	// Nothing read: as before.
+	if rt := sel("big:70b", false); rt.IsFallback() || rt.LocalBusy != "" || rt.LocalPassedOver != "" {
+		t.Fatalf("unread: %+v", rt)
+	}
+	// Busy, nothing else: runs here and says so.
+	probe.LocalBusy = &GPUBusy{Util: 78, UtilKnown: true, Why: "game.exe 78%"}
+	rt := sel("small:8b", false)
+	if rt.IsFallback() || !strings.Contains(rt.LocalBusy, "78% busy with other programs (game.exe 78%)") {
+		t.Fatalf("busy: %+v", rt)
+	}
+	// Busy below the line: nothing said.
+	probe.LocalBusy = &GPUBusy{Util: BusyUtil, UtilKnown: true}
+	if rt := sel("small:8b", false); rt.LocalBusy != "" {
+		t.Errorf("at the line: %q", rt.LocalBusy)
+	}
+	// Too big for the room other programs leave: not loaded.
+	probe.LocalBusy = &GPUBusy{Room: 20 << 30, RoomKnown: true}
+	rt = sel("big:70b", false)
+	if !rt.IsFallback() || !strings.Contains(rt.LocalPassedOver, "big:70b can't load now: it needs at least 44 GB and other programs leave 20 GB") {
+		t.Fatalf("too big: %+v", rt)
+	}
+	if rt := sel("small:8b", false); rt.IsFallback() || rt.Model != "small:8b" {
+		t.Errorf("small one: %+v", rt)
+	}
+	// Picked by you: loaded anyway.
+	if rt := sel("big:70b", true); rt.IsFallback() {
+		t.Errorf("pinned: %+v", rt)
+	}
+	// Loaded already: no load to fit.
+	probe.Local[0].Loaded = []string{"big:70b"}
+	if rt := sel("big:70b", false); rt.IsFallback() {
+		t.Errorf("warm: %+v", rt)
+	}
+	// Room unknown: not judged.
+	probe.Local[0].Loaded = nil
+	probe.LocalBusy = &GPUBusy{Util: 5, UtilKnown: true}
+	if rt := sel("big:70b", false); rt.IsFallback() {
+		t.Errorf("room unknown: %+v", rt)
+	}
+}
+
+func TestGPUBusyText(t *testing.T) {
+	var b *GPUBusy
+	if b.Busy() || b.BusyText() != "" || b.tooBig(1<<30) != "" {
+		t.Error("nil busy")
+	}
+	b = &GPUBusy{Util: 31, UtilKnown: true}
+	if b.BusyText() != "the GPU is 31% busy with other programs" {
+		t.Errorf("%q", b.BusyText())
+	}
+}

@@ -78,7 +78,7 @@ func TestProbeLocalFindsEngines(t *testing.T) {
 	defer st.Close()
 	em := fakeOpenAI(t, "", false, "BAAI/bge-m3", "text-embedding-nomic-embed-text-v1.5")
 	defer em.Close()
-	got, noAPI, embedOnly := probeLocal(context.Background(), ProbeEnv{
+	got, noAPI, embedOnly, _ := probeLocal(context.Background(), ProbeEnv{
 		Live: true, HTTP: http.DefaultClient,
 		LocalURLs: []string{ol.URL, vl.URL + "/", lc.URL, old.URL, st.URL, em.URL, "http://127.0.0.1:1", "http://10.0.0.5:11434", ol.URL},
 	})
@@ -111,7 +111,7 @@ func TestProbeLocalFindsEngines(t *testing.T) {
 	if got[1].URL != vl.URL {
 		t.Errorf("url %q kept its slash", got[1].URL)
 	}
-	if u, n, eo := probeLocal(context.Background(), ProbeEnv{Live: false, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL}}); u != nil || n != nil || eo != nil {
+	if u, n, eo, _ := probeLocal(context.Background(), ProbeEnv{Live: false, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL}}); u != nil || n != nil || eo != nil {
 		t.Error("probed while not live")
 	}
 }

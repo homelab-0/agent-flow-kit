@@ -176,6 +176,7 @@ Inference engines on this machine; see [local models](../guides/local-models.md)
 | `installs` | string | `on` | `off` turns [installing, updating and removing engines](../guides/local-models.md#engines) off; starting and stopping still work |
 | `idle` | string | `10m` | how long a model AFK loaded for its runs stays after the last run ends before AFK [lets it go](../guides/local-models.md#loaded-for-the-task-unloaded-after) (unloads it, or stops the server AFK started); a duration from `1m` to `24h`, or `off` |
 | `idle_others` | string | `off` | `on` lets AFK also unload, once idle, a model it ran on that you loaded yourself; AFK never stops a server it didn't start |
+| `busy_gate` | string | `on` | `on` reads the GPUs before routing to a local model: a GPU other programs keep more than 30% busy gets local work only when nothing else can take it, and a cold model too big for the memory they leave isn't loaded ([details](../guides/local-models.md#when-other-programs-use-the-gpu)); `off` doesn't look |
 | `start_on_route` | string | `on` | `on` lets routing pick a model on a server AFK stopped for being idle, or on an engine AFK installed that isn't running, and AFK starts it first; `off` routes only to engines that run now |
 
 ### `[local.sources]`

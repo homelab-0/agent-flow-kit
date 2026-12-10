@@ -397,6 +397,11 @@ type Local struct {
 	// AFK stopped for being idle, or on an engine AFK installed that isn't
 	// running, and AFK starts it first; "off" routes only to running ones.
 	StartOnRoute string `toml:"start_on_route,omitempty"`
+	// BusyGate "on" (default) reads the GPUs before routing to a local
+	// model: one that other programs keep more than 30% busy gets local
+	// work only when nothing else can take it, and a model that can't
+	// fit beside them isn't loaded. "off" doesn't look.
+	BusyGate string `toml:"busy_gate,omitempty"`
 }
 
 // LocalSources is where AFK's lists of local models come from
@@ -888,6 +893,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	oneOf("local.idle_others", c.Local.IdleOthers, OnOff)
 	oneOf("local.start_on_route", c.Local.StartOnRoute, OnOff)
+	oneOf("local.busy_gate", c.Local.BusyGate, OnOff)
 	for _, u := range c.Local.URLs {
 		if !loopback(u) {
 			// Not quoted: it may carry user info.
