@@ -20,6 +20,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/serve"
 )
 
 // rigAncestors is what the rig's server sees above it (a test may set it).
@@ -188,7 +189,7 @@ func TestMCPServeOffersItsTools(t *testing.T) {
 	for _, tl := range m["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "route,pick_model,run,usage,second_opinion" {
+	if strings.Join(names, ",") != "route,pick_model,run,run_result,usage,second_opinion" {
 		t.Errorf("tools: %v", names)
 	}
 	if m := r.call("no/such", map[string]any{}); m["error"] == nil {
@@ -591,5 +592,62 @@ func TestNotVendorMakerKnowsEachMakersModels(t *testing.T) {
 	}
 	if _, ok := notVendorMaker("llama-4"); ok {
 		t.Error("llama is no maker AFK knows")
+	}
+}
+
+func TestMCPServeRunWithoutWaitingGivesAnIDForRunResult(t *testing.T) {
+	r := newMCPRig(t, "hermes-agent", mcpServeFlags{mode: "read-only", dir: t.TempDir(), limits: apikey.Limits{Concurrent: 1}})
+	text, isErr := r.tool("run", map[string]any{"prompt": "say hi", "wait": false})
+	if isErr || !strings.HasPrefix(text, "Started run mcp-") {
+		t.Fatalf("run: %v %s", isErr, text)
+	}
+	id := strings.TrimSuffix(strings.Fields(text)[2], ".")
+	text, isErr = r.tool("run_result", map[string]any{"id": id, "wait_s": 10})
+	if isErr || !strings.Contains(text, "hello there") {
+		t.Fatalf("run_result: %v %s", isErr, text)
+	}
+	// The run gave its slot back when it ended: another may start.
+	if text, isErr := r.tool("run", map[string]any{"prompt": "again"}); isErr {
+		t.Errorf("the slot was kept: %s", text)
+	}
+	if text, isErr := r.tool("run_result", map[string]any{"id": "mcp-nosuch"}); !isErr || !strings.Contains(text, "no run") {
+		t.Errorf("unknown id: %v %s", isErr, text)
+	}
+	if text, isErr := r.tool("run_result", map[string]any{"id": id, "wait_s": 9999}); !isErr || !strings.Contains(text, "wait_s") {
+		t.Errorf("wait_s too long: %v %s", isErr, text)
+	}
+}
+
+func TestMCPServeAFailedRunWithoutWaitingSaysSo(t *testing.T) {
+	r := newMCPRig(t, "claude-code", mcpServeFlags{})
+	text, _ := r.tool("run", map[string]any{"prompt": "PLEASE-FAIL", "wait": false})
+	id := strings.TrimSuffix(strings.Fields(text)[2], ".")
+	if text, isErr := r.tool("run_result", map[string]any{"id": id, "wait_s": 10}); !isErr {
+		t.Errorf("a failed run is not an error: %s", text)
+	}
+}
+
+func TestMCPJobsKeepTheLastThatEnded(t *testing.T) {
+	js := newMCPJobs()
+	var first string
+	for i := 0; i < mcpKeepJobs+1; i++ {
+		id := js.start(context.Background(), func(context.Context, *mcpJob) (serve.Outcome, bool) { return serve.Outcome{OK: true}, true }, func(bool) {}, "", "")
+		if i == 0 {
+			first = id
+		}
+		j, _ := js.get(id)
+		<-j.done
+		for { // ended1 runs just after done closes
+			js.mu.Lock()
+			n := len(js.ended)
+			js.mu.Unlock()
+			if n == min(i+1, mcpKeepJobs) {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	if _, ok := js.get(first); ok {
+		t.Error("the oldest ended run is still kept")
 	}
 }

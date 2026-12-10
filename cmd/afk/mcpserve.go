@@ -41,6 +41,8 @@ want to use it from, and the CLI starts it:
 Its tools:
   route           which CLI and model AFK would pick for a task, and why
   run             run a task on the route AFK picks, and return the answer
+                  (wait false: start it and return its id at once)
+  run_result      the answer of a run started with wait false
   usage           your plans' usage, as each CLI reports it
   second_opinion  a read-only review of an answer or plan, by a model from
                   another vendor
@@ -246,6 +248,11 @@ type mcpServer struct {
 	limiter *apikey.Limiter
 	from    string
 	guard   runGuard // whether this server may hand work on, and why not
+
+	// life ends with the server: runs started with wait false are
+	// stopped with it. jobs are those runs, by the id run gave back.
+	life context.Context
+	jobs *mcpJobs
 }
 
 func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
@@ -270,6 +277,7 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	// The first signal stops the server and lets runs settle; the next
 	// one ends the process as usual.
 	go func() { <-ctx.Done(); stop() }()
+	s.life = ctx
 	srv := s.server()
 	srv.Log = func(format string, a ...any) { fmt.Fprintf(stderr, "afk mcp serve: "+format+"\n", a...) }
 	if err := srv.Run(ctx, os.Stdin, stdout); err != nil {
@@ -285,6 +293,8 @@ func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, guar
 		key:     apikey.Key{Name: mcpServeKey, Kind: apikey.KindRouter, Limits: f.limits, Dir: f.dir, Mode: f.mode},
 		limiter: &apikey.Limiter{},
 		from:    f.from,
+		life:    context.Background(),
+		jobs:    newMCPJobs(),
 	}
 	if f.mode == "answer" {
 		s.key.Dir, s.key.Mode = "", ""
@@ -354,8 +364,16 @@ func (s *mcpServer) server() *mcpserve.Server {
 					"prompt": str("the whole task, with what it needs to know"), "task": tasks,
 					"cli":   str("run on this CLI instead of the one AFK picks"),
 					"model": str("with cli: the model to run, else the CLI's default"),
+					"wait":  map[string]any{"type": "boolean", "description": "true (default): wait for the answer. false: start the run and answer at once with its id, for a task that may take longer than your tool calls may wait; then call run_result with that id"},
 				}, "required": []string{"prompt"}},
 				Call: s.run},
+			{Name: "run_result", Title: "Result of a run", ReadOnly: true,
+				Description: "The answer of a run started with wait false: whether it is still going, on which CLI, and its answer once it ends. wait_s waits up to that many seconds for it to end.",
+				Schema: map[string]any{"type": "object", "properties": map[string]any{
+					"id":     str("the id run gave back"),
+					"wait_s": map[string]any{"type": "integer", "minimum": 0, "maximum": mcpMaxWait, "description": "how long to wait for the run to end, in seconds (default 0, at most " + strconv.Itoa(mcpMaxWait) + ")"},
+				}, "required": []string{"id"}},
+				Call: s.runResult},
 			{Name: "usage", Title: "Plan usage", ReadOnly: true,
 				Description: "How much of each plan is used and left, as each CLI reports it (unknown when a CLI doesn't say).",
 				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
@@ -384,6 +402,11 @@ type toolArgs struct {
 	// NotVendor is whose model wrote the answer, for a second opinion
 	// asked by a CLI or agent that runs several makers' models.
 	NotVendor string `json:"not_vendor"`
+	// Wait is run's wait: absent or true waits for the answer.
+	Wait *bool `json:"wait"`
+	// ID and WaitS are run_result's.
+	ID    string `json:"id"`
+	WaitS int    `json:"wait_s"`
 }
 
 func readArgs(raw json.RawMessage) (toolArgs, string) {
@@ -578,10 +601,48 @@ func (s *mcpServer) run(ctx context.Context, ci mcpserve.CallInfo, raw json.RawM
 			call.Model = a.CLI + "/default"
 		}
 	}
+	if a.Wait != nil && !*a.Wait {
+		// The run outlives this call: the job releases the limit's slot
+		// when the run ends.
+		id := s.jobs.start(s.life, func(ctx context.Context, j *mcpJob) (serve.Outcome, bool) {
+			call.Started = j.started
+			o := s.b.Run(ctx, call)
+			return o, ran(o)
+		}, release, asker, ci.Client)
+		reached = true
+		release = func(bool) {}
+		return "Started run " + id + ". Call run_result with id " + id + " for its answer (wait_s waits up to " + strconv.Itoa(mcpMaxWait) + " seconds a call). It stops if this server stops.\n", false
+	}
 	ci.Progress("running")
 	o := s.b.Run(ctx, call)
 	reached = ran(o)
 	return outcomeText(o, asker, ci.Client), !o.OK
+}
+
+// runResult answers for a run started with wait false.
+func (s *mcpServer) runResult(ctx context.Context, ci mcpserve.CallInfo, raw json.RawMessage) (string, bool) {
+	a, bad := readArgs(raw)
+	if bad != "" {
+		return bad, true
+	}
+	if a.WaitS < 0 || a.WaitS > mcpMaxWait {
+		return "wait_s is 0 to " + strconv.Itoa(mcpMaxWait), true
+	}
+	j, ok := s.jobs.get(strings.TrimSpace(a.ID))
+	if !ok {
+		return "no run " + strconv.Quote(a.ID) + " was started by this server with wait false (its runs are kept while it runs, the last " + strconv.Itoa(mcpKeepJobs) + " that ended)", true
+	}
+	if a.WaitS > 0 {
+		ci.Progress("waiting for " + j.id)
+		t := time.NewTimer(time.Duration(a.WaitS) * time.Second)
+		defer t.Stop()
+		select {
+		case <-j.done:
+		case <-t.C:
+		case <-ctx.Done():
+		}
+	}
+	return j.text(time.Now()), j.failed()
 }
 
 // httpHint is the part of a served call's error that points at the HTTP

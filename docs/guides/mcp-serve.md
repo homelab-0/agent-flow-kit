@@ -36,8 +36,11 @@ In the MCP tab, press `a` and type `afk afk mcp serve`, then `s` to sync.
 | `route` | which CLI and model AFK would pick for a task, and why, without running anything |
 | `pick_model` | which of the asking CLI's own models a sub-agent should run on, and the name to give it, without running anything (see [afk advise](advise.md)) |
 | `run` | runs a task on the route AFK picks and returns the answer, with the route and the run's id. `cli` (and `model`) pin it to one CLI |
+| `run_result` | the answer of a run started with `wait: false`: still going (and on which CLI), or its answer. `wait_s` waits up to 240 seconds for it to end |
 | `usage` | each plan's usage and what is left, as each CLI reports it, the same as `afk pools`. Anything a CLI doesn't report shows as unknown |
 | `second_opinion` | a model from another vendor reviews an answer, plan or change, read-only, and returns its review |
+
+A task that may take longer than your client waits for a tool call (Hermes waits 300 seconds by default) can start with `wait: false`. `run` then answers at once with an id such as `mcp-3f9a01c2`, and `run_result` with that id says whether the run is still going or gives its answer. The run holds one of the server's `--concurrent` places until it ends. The server keeps these runs in memory: they stop if the server stops, and it keeps the answers of the last 50 that ended.
 
 The model in your CLI sees only what it passes to the tool, so `run` and `second_opinion` say to give the whole task. The CLI that runs it starts fresh in the folder and knows nothing of your conversation.
 
