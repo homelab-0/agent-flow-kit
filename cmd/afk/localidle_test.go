@@ -516,3 +516,20 @@ func TestVLLMSleepFailsStops(t *testing.T) {
 		t.Fatalf("not stopped: %v", c.calls)
 	}
 }
+
+// A wake whose answer is cut short isn't taken as done.
+func TestVLLMPostCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(200)
+		_, _ = io.WriteString(w, "{")
+		if hj, ok := w.(http.Hijacker); ok {
+			c, _, _ := hj.Hijack()
+			_ = c.Close()
+		}
+	}))
+	defer srv.Close()
+	if err := vllmPost(context.Background(), srv.URL+"/wake_up"); err == nil {
+		t.Fatal("a cut-short answer passed")
+	}
+}

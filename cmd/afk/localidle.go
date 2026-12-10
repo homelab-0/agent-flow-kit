@@ -383,9 +383,14 @@ func vllmPost(ctx context.Context, u string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_, rerr := io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s answered %s", u, resp.Status)
+	}
+	// vLLM answers once the move is done: an answer cut short (or past
+	// the deadline) may not be.
+	if rerr != nil {
+		return fmt.Errorf("%s: %v", u, rerr)
 	}
 	return nil
 }
