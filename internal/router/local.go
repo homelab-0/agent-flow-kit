@@ -198,17 +198,18 @@ func answeredAt(found []LocalEngine, u string) bool {
 }
 
 // SameLocalURL reports whether a and b reach the same server on this
-// machine: both loopback, same scheme, host and port, where localhost,
-// 127.0.0.1 and ::1 count as one host (127.0.0.2 is another).
+// machine: both loopback, same scheme, host, port and base path, where
+// localhost, 127.0.0.1 and ::1 count as one host (127.0.0.2 is another)
+// and a trailing slash doesn't count.
 func SameLocalURL(a, b string) bool {
 	ca, oka := CanonLocalURL(a)
 	cb, okb := CanonLocalURL(b)
 	return oka && okb && ca == cb
 }
 
-// CanonLocalURL is a loopback URL as scheme://host:port, with localhost
-// and ::1 as 127.0.0.1 and the default port written out; false for any
-// other URL.
+// CanonLocalURL is a loopback URL as scheme://host:port/path, with
+// localhost and ::1 as 127.0.0.1, the default port written out and
+// trailing slashes dropped; false for any other URL.
 func CanonLocalURL(u string) (string, bool) {
 	if !IsLoopbackURL(u) {
 		return "", false
