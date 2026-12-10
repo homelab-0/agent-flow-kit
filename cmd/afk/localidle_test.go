@@ -420,3 +420,39 @@ func TestStopParked(t *testing.T) {
 		t.Error("still parked")
 	}
 }
+
+// A stop while a route starts the server again waits for that start
+// (which holds the run's claim until the server answers) and then stops it.
+func TestStopWaitsForStartAgain(t *testing.T) {
+	f, _ := setupRun(t)
+	setupIdle(t, f)
+	markPulled(t, f)
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--port", "18125"); code != 0 {
+		t.Fatalf("run: %s", errb)
+	}
+	rec := localrun.Records(f.e.State)[0]
+	lk, err := startLock(context.Background(), f.e, rec.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := localrun.Claim(f.e.State, rec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		release()
+		lk.Release()
+	}()
+	start := time.Now()
+	out, errb, code := runLocal("stop", "model-vllm")
+	if code != 0 || !strings.Contains(out, "Stopped") {
+		t.Fatalf("stop: %d %s %s", code, out, errb)
+	}
+	if time.Since(start) < 250*time.Millisecond {
+		t.Error("stop didn't wait for the start")
+	}
+	if len(localrun.Records(f.e.State)) != 0 {
+		t.Error("record kept")
+	}
+}
