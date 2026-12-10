@@ -17,13 +17,17 @@ func detach(cmd *exec.Cmd) {
 // processIdent is pid's creation time, which tells it from a later
 // process given the same pid ("" when it can't be read).
 func processIdent(pid int) string {
-	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
+	// The limited right is enough for the exit code and the times, and
+	// an unelevated AFK has it on an elevated one too.
+	h, err := syscall.OpenProcess(processQueryLimited, false, uint32(pid))
 	if err != nil {
 		return ""
 	}
 	defer syscall.CloseHandle(h)
 	return handleIdent(h)
 }
+
+const processQueryLimited = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
 
 func handleIdent(h syscall.Handle) string {
 	var code uint32

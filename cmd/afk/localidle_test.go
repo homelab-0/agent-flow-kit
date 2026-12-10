@@ -47,7 +47,7 @@ func noteTo(buf *bytes.Buffer) func(string) {
 // left as it is.
 func TestIdleOllamaKeepAlive(t *testing.T) {
 	fo, url := newFakeOllama(t)
-	fo.have["qwen3:8b"], fo.loaded["qwen3:8b"] = true, true
+	fo.have["qwen3:8b"] = true
 	f := setupEngines(t)
 	watches, _ := setupIdle(t, f)
 	var notes bytes.Buffer
@@ -55,6 +55,7 @@ func TestIdleOllamaKeepAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fo.loaded["qwen3:8b"] = true // the run loaded it
 	if live := lease.Live(f.e.State, leaseAlive); len(live) != 1 || !live[0].Owned || live[0].Action != lease.Expire {
 		t.Fatalf("leases = %+v", live)
 	}
@@ -62,8 +63,10 @@ func TestIdleOllamaKeepAlive(t *testing.T) {
 	if len(fo.gens) != 1 || fo.gens[0]["keep_alive"] != "10m0s" || fo.gens[0]["prompt"] != "" {
 		t.Fatalf("generate calls = %+v", fo.gens)
 	}
-	if *watches != 0 {
-		t.Fatal("Ollama needs no watcher")
+	// Only while the run held it, to see it end if it were killed: the
+	// wait after is Ollama's own.
+	if *watches != 1 {
+		t.Fatalf("watchers started: %d", *watches)
 	}
 	// Warm and never loaded by AFK: nothing is sent.
 	release, _ = localLease(context.Background(), nil, localRoute("ollama", url, "qwen3:8b", "warm"), noteTo(&notes))
@@ -77,6 +80,13 @@ func TestIdleOllamaKeepAlive(t *testing.T) {
 	release()
 	if len(fo.gens) != 2 {
 		t.Fatalf("touched a model you loaded: %+v", fo.gens[2:])
+	}
+	// A card that said cold, while you loaded it since: yours.
+	fo.have["late:1b"], fo.loaded["late:1b"] = true, true
+	release, _ = localLease(context.Background(), nil, localRoute("ollama", url, "late:1b", "cold"), noteTo(&notes))
+	release()
+	if len(fo.gens) != 2 {
+		t.Fatalf("touched a model you loaded after the card: %+v", fo.gens[2:])
 	}
 	// One Ollama unloaded meanwhile isn't loaded again by the keep_alive.
 	delete(fo.loaded, "qwen3:8b")
@@ -117,7 +127,9 @@ func TestIdleLlamaUnload(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if *watches != 1 {
+	// One while the run held it (to see it end if it is killed), one
+	// for the wait after.
+	if *watches != 2 {
 		t.Fatalf("watchers started: %d", *watches)
 	}
 	var logs bytes.Buffer
@@ -206,7 +218,7 @@ func TestStartOnRouteOffAndFailure(t *testing.T) {
 	}
 	var ran [][]string
 	oldRun := idleRun
-	idleRun = func(args []string, _, stderr io.Writer) int {
+	idleRun = func(_ context.Context, args []string, _, stderr io.Writer) int {
 		ran = append(ran, args)
 		io.WriteString(stderr, "Pulling...\nafk local run: not enough GPU memory free\n")
 		return 1
@@ -326,5 +338,32 @@ func TestIdleText(t *testing.T) {
 		if got := idleText(d); got != want {
 			t.Errorf("idleText(%v) = %q", d, got)
 		}
+	}
+}
+
+// A run killed mid-task: the watcher sees it gone and unloads the model
+// from Ollama once idle, since nobody set its keep_alive.
+func TestIdleKilledRunOllama(t *testing.T) {
+	fo, url := newFakeOllama(t)
+	fo.have["m:1b"], fo.loaded["m:1b"] = true, true
+	f := setupEngines(t)
+	_, now := setupIdle(t, f)
+	_, err := lease.Acquire(f.e.State, lease.Lease{Engine: "ollama", URL: url, Model: "m:1b", PID: 999999, Ident: "ticks:1", Owned: true, Action: lease.Expire}, idleNow(), 10*time.Minute, func(int, string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lease.Watching(f.e.State, func(int, string) bool { return true }) {
+		t.Fatal("the watcher has a run to watch")
+	}
+	act := func() {
+		lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+			return idleDo(context.Background(), f.e, m, func(string, ...any) {})
+		}, func(_ lease.Mark, err error) { t.Error(err) })
+	}
+	act() // pid 999999 is gone: the run ended now
+	*now = now.Add(11 * time.Minute)
+	act()
+	if fo.loaded["m:1b"] {
+		t.Fatalf("still loaded: %+v", fo.gens)
 	}
 }

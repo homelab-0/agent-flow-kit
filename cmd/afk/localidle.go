@@ -144,6 +144,9 @@ func parkedAt(e localengine.Env, u string) (lease.Parked, bool) {
 func idleAction(e localengine.Env, r engine.Route) (action, run string) {
 	for _, rec := range localrun.Records(e.State) {
 		if router.SameLocalURL(rec.URL(), r.EngineURL) {
+			if rec.Keep {
+				return "", "" // started with --keep: it stays
+			}
 			return lease.Stop, rec.Name
 		}
 	}
@@ -158,6 +161,51 @@ func idleAction(e localengine.Env, r engine.Route) (action, run string) {
 	}
 	// A server that holds one model, and that AFK didn't start, is left.
 	return "", ""
+}
+
+// loadedNow asks r's engine whether it has r's model loaded now; ok is
+// false when it can't tell.
+func loadedNow(ctx context.Context, r engine.Route) (loaded, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	switch r.Engine {
+	case "ollama":
+		ps, err := (localstore.Ollama{Base: r.EngineURL, Client: idleHTTP}).PS(ctx)
+		if err != nil {
+			return false, false
+		}
+		for _, x := range ps {
+			if strings.EqualFold(x.Name, r.Model) || strings.EqualFold(x.Model, r.Model) || strings.EqualFold(x.Name, r.Model+":latest") {
+				return true, true
+			}
+		}
+		return false, true
+	case "llamacpp":
+		ms, err := (localstore.LlamaRouter{Base: r.EngineURL, Client: idleHTTP}).Models(ctx)
+		if err != nil {
+			return false, false
+		}
+		for _, m := range ms {
+			if strings.EqualFold(m.ID, r.Model) {
+				return m.Status == "loaded" || m.Status == "loading" || m.Status == "sleeping", true
+			}
+		}
+		return false, true
+	case "lmstudio":
+		ms, err := (localstore.LMStudio{Base: r.EngineURL, Client: idleHTTP}).Models(ctx)
+		if err != nil {
+			return false, false
+		}
+		for _, m := range ms {
+			for _, in := range m.Loaded {
+				if strings.EqualFold(m.Key, r.Model) || strings.EqualFold(in.ID, r.Model) {
+					return true, true
+				}
+			}
+		}
+		return false, true
+	}
+	return false, false
 }
 
 // answers reports whether an engine answers at u now.
@@ -175,7 +223,15 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 	e := idleEnv()
 	idle, others, startOnRoute := idleSettings(c)
 	action, run := idleAction(e, r)
-	owned := r.ModelState == "cold" || run != "" || others
+	// Cold means AFK's run loads it: asked of the engine now, since the
+	// route card may be minutes old (you may have loaded it meanwhile).
+	cold := r.ModelState == "cold"
+	if cold {
+		if loaded, ok := loadedNow(ctx, r); ok && loaded {
+			cold = false
+		}
+	}
+	owned := cold || run != "" || others
 	l, err := lease.Acquire(e.State, lease.Lease{Engine: r.Engine, URL: r.EngineURL, Model: r.Model,
 		PID: os.Getpid(), Ident: localengine.ProcessIdent(os.Getpid()), Owned: owned, Action: action, Run: run}, idleNow(), idle, leaseAlive)
 	held := err == nil
@@ -189,7 +245,7 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 	}
 	// A run that ended without letting go (AFK was killed) was let go
 	// just now: its model may need the watcher.
-	if held && lease.Pending(e.State) {
+	if held && (lease.Pending(e.State) || l.Owned && l.Action != "") {
 		_ = idleWatch()
 	}
 	// Read after the lease: AFK may have stopped the server while this
@@ -272,7 +328,7 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 	}
 	h := sha256.Sum256([]byte(strings.TrimRight(p.URL, "/")))
 	// As long as afk local run waits for a server, and a little more.
-	lk, err := statefile.Acquire(filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
+	lk, err := acquireCtx(ctx, filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
 	if err != nil {
 		return false, fmt.Errorf("another AFK run is starting %s: %v", p.URL, err)
 	}
@@ -286,7 +342,10 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 	case p.Run != "":
 		note("afk: starting " + p.Recipe + " again (AFK stopped it after it sat idle); loading it can take a few minutes")
 		args := append([]string{p.Recipe, "-y"}, p.Again...)
-		if code := idleRun(args, io.Discard, &buf); code != 0 && !answers(ctx, p.URL) {
+		if code := idleRun(ctx, args, io.Discard, &buf); code != 0 && !answers(ctx, p.URL) {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
 			// Routing would pick it again and again: it is left to you.
 			forgetRun(e, p.Run)
 			return false, fmt.Errorf("AFK couldn't start %s again (%s), so routing leaves it out until you start it (afk local run %s)", p.Recipe, lastLine(buf.String()), p.Recipe)
@@ -314,9 +373,28 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 	return true, nil
 }
 
+// acquireCtx takes the lock at path, waiting up to wait, unless ctx ends
+// first.
+func acquireCtx(ctx context.Context, path string, wait, stale time.Duration) (*statefile.Lock, error) {
+	end := time.Now().Add(wait)
+	for {
+		lk, err := statefile.Acquire(path, 0, stale)
+		if err == nil || time.Now().After(end) {
+			return lk, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // Tests replace these.
 var (
-	idleRun         = func(args []string, stdout, stderr io.Writer) int { return localRunCmd("run", args, stdout, stderr) }
+	idleRun = func(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+		return localRunCmdCtx(ctx, "run", args, stdout, stderr)
+	}
 	idleEngineStart = func(name string, w io.Writer) int { return localEngineCmd([]string{"start", name}, w, w) }
 )
 
@@ -414,7 +492,7 @@ func localIdleCmd(argv []string, stdout, stderr io.Writer) int {
 	for _, l := range live {
 		mine := "you loaded it, so AFK leaves it"
 		if l.Owned && l.Action != "" {
-			mine = "AFK's to let go after"
+			mine = "AFK lets it go " + idleText(idle) + " after the last run on it"
 		} else if l.Owned {
 			mine = "AFK can't unload this engine's model"
 		}
@@ -485,7 +563,7 @@ func idleWatchCmd(stderr io.Writer) int {
 		lk.Release()
 		// A mark left just as this watcher was leaving, whose own watcher
 		// found the lock taken: take it up.
-		if code != 0 || ctx.Err() != nil || !lease.Pending(e.State) {
+		if code != 0 || ctx.Err() != nil || !lease.Watching(e.State, leaseAlive) {
 			return code
 		}
 	}
@@ -503,7 +581,7 @@ func watchIdle(ctx context.Context, e localengine.Env, lk *statefile.Lock, logf 
 			logf("afk local idle: %v", err)
 			return 1
 		}
-		if next.IsZero() && !lease.Pending(e.State) {
+		if next.IsZero() && !lease.Watching(e.State, leaseAlive) {
 			return 0
 		}
 		wait := 30 * time.Second
@@ -533,6 +611,23 @@ func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(stri
 	switch {
 	case m.Action == lease.Stop:
 		return idleStop(ctx, e, m, logf)
+	case m.Engine == "ollama":
+		// A run that was killed: unload it, if Ollama still has it (asking
+		// for one it doesn't have would load it).
+		o := localstore.Ollama{Base: m.URL, Client: idleHTTP}
+		ps, err := o.PS(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range ps {
+			if strings.EqualFold(x.Name, m.Model) || strings.EqualFold(x.Model, m.Model) || strings.EqualFold(x.Name, m.Model+":latest") {
+				if err := o.Unload(ctx, x.Name); err != nil {
+					return nil, err
+				}
+				logf("unloaded %s from Ollama at %s after it sat idle since %s", m.Model, m.URL, m.Since.Format(time.RFC3339))
+			}
+		}
+		return nil, nil
 	case m.Engine == "llamacpp":
 		if err := (localstore.LlamaRouter{Base: m.URL, Client: idleHTTP}).Unload(ctx, m.Model); err != nil {
 			return nil, err

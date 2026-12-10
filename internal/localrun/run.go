@@ -269,6 +269,9 @@ type Record struct {
 	// again (its port among them), for AFK to start it when a route
 	// picks it after AFK stopped it for being idle.
 	Again []string `json:"again,omitempty"`
+	// Keep says you started it with --keep: AFK never stops it for
+	// being idle.
+	Keep bool `json:"keep,omitempty"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }

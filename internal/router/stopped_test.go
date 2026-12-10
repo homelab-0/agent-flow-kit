@@ -51,6 +51,7 @@ func TestSameLocalURL(t *testing.T) {
 		{"http://127.0.0.1:8000", "http://127.0.0.1:8001", false},
 		{"https://127.0.0.1:8000", "http://127.0.0.1:8000", false},
 		{"http://10.0.0.2:8000", "http://10.0.0.2:8000", false},
+		{"http://127.0.0.2:8000", "http://127.0.0.1:8000", false},
 	} {
 		if got := SameLocalURL(c.a, c.b); got != c.want {
 			t.Errorf("SameLocalURL(%q, %q) = %v", c.a, c.b, got)

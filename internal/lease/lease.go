@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -68,10 +69,20 @@ func (l Lease) Key() string { return key(l.URL, l.Model) }
 
 // server is the server a lease is on: a Stop acts on the whole server,
 // whatever name a run asked for its model by.
-func (l Lease) server() string { return strings.TrimRight(l.URL, "/") }
+func (l Lease) server() string { return serverOf(l.URL) }
 
 func key(url, model string) string {
-	return strings.TrimRight(url, "/") + "|" + strings.ToLower(model)
+	return serverOf(url) + "|" + strings.ToLower(model)
+}
+
+// serverOf is the server a URL reaches: the same for localhost,
+// 127.0.0.1 and ::1 on one port, so runs that reach one server by
+// different names hold it together.
+func serverOf(u string) string {
+	if c, ok := router.CanonLocalURL(u); ok {
+		return c
+	}
+	return strings.TrimRight(u, "/")
 }
 
 // Mark is a model AFK's runs used and left: due, AFK acts on it.
@@ -88,7 +99,7 @@ type Mark struct {
 // Key is the model a mark is for.
 func (m Mark) Key() string { return key(m.URL, m.Model) }
 
-func (m Mark) server() string { return strings.TrimRight(m.URL, "/") }
+func (m Mark) server() string { return serverOf(m.URL) }
 
 // Parked is a server AFK stopped for being idle, or an engine AFK
 // installed, that routing may still pick: AFK starts it first.
@@ -310,6 +321,11 @@ func sweep(state string, d *Doc, now time.Time, idle time.Duration, alive Alive)
 			continue
 		}
 		_ = os.Remove(filepath.Join(leaseDir(state), l.ID+".json"))
+		// Nobody told Ollama how long to keep it (the run was killed):
+		// the watcher unloads it instead.
+		if l.Action == Expire {
+			l.Action = Unload
+		}
 		leave(state, d, l, now, idle, alive)
 	}
 	kept := d.Marks[:0]
@@ -372,6 +388,21 @@ func Act(state string, now time.Time, idle time.Duration, alive Alive, do func(M
 	return next, err
 }
 
+// Watching reports whether the idle watcher has work: a mark waits for
+// AFK to act on it, or a run holds a model AFK lets go of once idle (if
+// that run is killed, only the watcher sees it end).
+func Watching(state string, alive Alive) bool {
+	if Pending(state) {
+		return true
+	}
+	for _, l := range Live(state, alive) {
+		if l.Owned && l.Action != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Pending reports whether a mark waits for AFK to act on it.
 func Pending(state string) bool {
 	for _, m := range Read(state).Marks {
@@ -383,10 +414,10 @@ func Pending(state string) bool {
 }
 
 func park(d *Doc, p Parked) {
-	u := strings.TrimRight(p.URL, "/")
+	u := serverOf(p.URL)
 	kept := d.Parked[:0]
 	for _, x := range d.Parked {
-		if strings.TrimRight(x.URL, "/") != u {
+		if serverOf(x.URL) != u {
 			kept = append(kept, x)
 		}
 	}

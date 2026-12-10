@@ -155,24 +155,33 @@ func answeredAt(found []LocalEngine, u string) bool {
 }
 
 // SameLocalURL reports whether a and b reach the same server on this
-// machine: both loopback, same scheme and port (localhost, 127.0.0.1 and
-// ::1 count as one).
+// machine: both loopback, same scheme, host and port, where localhost,
+// 127.0.0.1 and ::1 count as one host (127.0.0.2 is another).
 func SameLocalURL(a, b string) bool {
-	if !IsLoopbackURL(a) || !IsLoopbackURL(b) {
-		return false
+	ca, oka := CanonLocalURL(a)
+	cb, okb := CanonLocalURL(b)
+	return oka && okb && ca == cb
+}
+
+// CanonLocalURL is a loopback URL as scheme://host:port, with localhost
+// and ::1 as 127.0.0.1 and the default port written out; false for any
+// other URL.
+func CanonLocalURL(u string) (string, bool) {
+	if !IsLoopbackURL(u) {
+		return "", false
 	}
-	pa, _ := url.Parse(a)
-	pb, _ := url.Parse(b)
-	port := func(p *url.URL) string {
-		if p.Port() != "" {
-			return p.Port()
-		}
-		if p.Scheme == "https" {
-			return "443"
-		}
-		return "80"
+	p, _ := url.Parse(u)
+	host := p.Hostname()
+	if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.Equal(net.IPv6loopback) {
+		host = "127.0.0.1"
+	} else if ip != nil {
+		host = ip.String()
 	}
-	return pa.Scheme == pb.Scheme && port(pa) == port(pb)
+	port := p.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[p.Scheme]
+	}
+	return p.Scheme + "://" + net.JoinHostPort(host, port), true
 }
 
 // probeEngine finds which engine answers at base and the chat models it

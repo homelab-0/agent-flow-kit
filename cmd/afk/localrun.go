@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/lease"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
@@ -28,7 +29,7 @@ const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a containe
 
   afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run]
                 [--no-wait] [--wait 30m] [--hf-token] [--gpu-memory F]
-                [--json] [-y]
+                [--keep] [--json] [-y]
                             start the recipe's container: its image pinned by
                             digest, the weights AFK pulled mounted read-only,
                             its server on 127.0.0.1 only, the GPU passed in.
@@ -58,6 +59,10 @@ other folders, several machines, an image built from source) is refused
 with the reason. --ipc host is replaced by a /dev/shm of the container's
 own. A recipe that asks for your Hugging Face token gets it only with
 --hf-token. Before it starts, AFK lists what already holds GPU memory.
+
+Once AFK's runs on it have been idle for local.idle (10m), AFK stops the
+server and starts it again when a route picks its model (afk local idle
+lists it); --keep leaves it running however long it sits idle.
 `
 
 type runFlags struct {
@@ -68,6 +73,7 @@ type runFlags struct {
 	dry, noWait, json, yes, hp bool
 	hfToken                    bool
 	native                     bool
+	keep                       bool
 	gpuMem                     float64
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
@@ -88,6 +94,9 @@ func (f runFlags) again(port int, runtime string) []string {
 	}
 	if f.hfToken {
 		out = append(out, "--hf-token")
+	}
+	if f.keep {
+		out = append(out, "--keep")
 	}
 	return out
 }
@@ -126,6 +135,8 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			f.hfToken, f.runOnly = on, name
 		case "--native":
 			f.native, f.runOnly = true, name
+		case "--keep":
+			f.keep, f.runOnly = true, name
 		case "--gpu-memory":
 			v, err := val()
 			if err != nil {
@@ -184,6 +195,12 @@ var (
 )
 
 func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
+	return localRunCmdCtx(context.Background(), verb, argv, stdout, stderr)
+}
+
+// localRunCmdCtx is localRunCmd for a caller whose own context can stop
+// it (AFK starting a stopped server for a run).
+func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, stderr io.Writer) int {
 	f, err := parseRunFlags(argv)
 	if err != nil || f.hp {
 		if f.hp {
@@ -206,7 +223,6 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	ctx := context.Background()
 	if verb != "run" && f.runOnly != "" {
 		return fail(usageError{fmt.Errorf("%s is for afk local run, not %s", f.runOnly, verb)})
 	}
@@ -368,14 +384,32 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 	}
 	_ = localrun.Forget(e.State, spec.Name)
+	var restoreToken []func()
 	if len(spec.TokenEnv) > 0 {
-		// Both names reach the container from AFK's environment.
+		// Both names reach the container from AFK's environment, for the
+		// container's start only: AFK may go on to run other programs
+		// (a run that started this server), which mustn't get it.
 		if t := hfToken(); t != "" {
 			for _, k := range spec.TokenEnv {
+				old, had := os.LookupEnv(k)
 				_ = os.Setenv(k, t)
+				restoreToken = append(restoreToken, func() {
+					if had {
+						_ = os.Setenv(k, old)
+					} else {
+						_ = os.Unsetenv(k)
+					}
+				})
 			}
 		}
 	}
+	tokenBack := func() {
+		for _, f := range restoreToken {
+			f()
+		}
+		restoreToken = nil
+	}
+	defer tokenBack()
 	if err := spec.WriteFiles(filesDir); err != nil {
 		return fail(err)
 	}
@@ -386,6 +420,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		return fail(fmt.Errorf("%s pull %s: %v", rt.Name, spec.Image, err))
 	}
 	out, err := runRunner.Out(sctx, rt.Path, argv2...)
+	tokenBack()
 	if err != nil {
 		if strings.Contains(err.Error(), "already in use") {
 			// Another afk local run of this recipe got there first: its
@@ -397,7 +432,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name)}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		return fail(err)
@@ -604,9 +639,18 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 		printHJSON(stdout, stderr, map[string]any{"runs": recs})
 		return 0
 	}
-	if len(recs) == 0 {
+	var parked []string
+	for _, p := range lease.Read(e.State).Parked {
+		if p.Run != "" {
+			parked = append(parked, p.Recipe+"  stopped by AFK for being idle  "+p.URL+"  (a route to it starts it again)")
+		}
+	}
+	if len(recs) == 0 && len(parked) == 0 {
 		fmt.Fprintln(stdout, "No recipes AFK started. afk local run <recipe> starts one.")
 		return 0
+	}
+	for _, l := range parked {
+		fmt.Fprintln(stdout, l)
 	}
 	for _, r := range recs {
 		how := r.Name + " (" + r.Runtime.Name + ")"
