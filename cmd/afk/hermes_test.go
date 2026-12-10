@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -228,6 +230,46 @@ func TestHermesConnectWithNothingToDoStillTestsTheServer(t *testing.T) {
 	f := &fakeHermes{installed: true, mcpList: `[{"name": "afk", "enabled": true}]`, adopt: "false", testFails: true, cwd: t.TempDir()}
 	var out, errb bytes.Buffer
 	if code := hermesRun(f.ops(false, ""), []string{"connect"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't reach it") {
+		t.Errorf("%d %s", code, errb.String())
+	}
+}
+
+func TestHermesConnectRefusesTheRootUnasked(t *testing.T) {
+	root := string(filepath.Separator)
+	if v := filepath.VolumeName(os.TempDir()); v != "" {
+		root = v + root
+	}
+	f := &fakeHermes{installed: true, adopt: "false", cwd: root}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 2 || len(f.ran) != 0 || !strings.Contains(errb.String(), "root of the disk") {
+		t.Errorf("%d %v %s", code, f.ran, errb.String())
+	}
+	errb.Reset()
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y", "--mode", "answer"}, &out, &errb); code != 0 {
+		t.Errorf("--mode answer at the root: %d %s", code, errb.String())
+	}
+}
+
+func TestHermesConnectKeptLoginsAreNotCalledOff(t *testing.T) {
+	f := &fakeHermes{installed: true, mcpList: `[{"name": "afk", "enabled": true}]`, adopt: "true", cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "--keep-logins"}, &out, &errb); code != 0 || strings.Contains(out.String(), "leaves your CLIs' logins alone") {
+		t.Errorf("%d %s", code, out.String())
+	}
+}
+
+func TestHermesConnectSaysWhenItCantCheckTheSave(t *testing.T) {
+	f := &fakeHermes{installed: true, mcpList: "[]", adopt: "false", cwd: t.TempDir()}
+	ops := f.ops(false, "")
+	run := ops.run
+	ops.run = func(ctx context.Context, argv []string, stdin string) (hermesOut, int, error) {
+		if argv[2] == "add" {
+			f.listFails = true
+		}
+		return run(ctx, argv, stdin)
+	}
+	var out, errb bytes.Buffer
+	if code := hermesRun(ops, []string{"connect", "-y"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't check") || strings.Contains(errb.String(), "didn't save") {
 		t.Errorf("%d %s", code, errb.String())
 	}
 }

@@ -309,8 +309,14 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 	}
 	// afk mcp serve's own checks, so a bad flag fails here, not in Hermes.
 	serveArgs := []string{"mcp", "serve"}
-	if dir == "" {
+	if dir == "" && mode != "answer" {
 		dir = o.cwd
+		// afk mcp serve refuses to make the root of the disk its folder
+		// unasked: so does connect.
+		if dir != "" && filepath.Dir(dir) == dir {
+			fmt.Fprintf(stderr, "afk hermes connect: you are in %s, the root of the disk; give runs a folder with --dir <folder>, or --mode answer for none\n", dir)
+			return 2
+		}
 	}
 	if dir != "" {
 		abs, err := filepath.Abs(dir)
@@ -370,7 +376,11 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 		if code := hermesTest(o, st.Path, stderr); code != 0 {
 			return code
 		}
-		fmt.Fprintln(stdout, "Hermes reaches AFK and leaves your CLIs' logins alone. Nothing to do.")
+		if st.AdoptsLogins != nil && !*st.AdoptsLogins {
+			fmt.Fprintln(stdout, "Hermes reaches AFK and leaves your CLIs' logins alone. Nothing to do.")
+		} else {
+			fmt.Fprintln(stdout, "Hermes reaches AFK. Nothing to do (--keep-logins leaves Hermes's login setting as it is).")
+		}
 		return 0
 	}
 	fmt.Fprintln(stdout, "afk hermes connect will run:")
@@ -408,7 +418,12 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 	// then have Hermes reach AFK.
 	if !st.MCP {
 		retry := shellJoin(append([]string{"hermes", "mcp", "add", "afk", "--command", self, "--args"}, serveArgs...))
-		if after := hermesFind(o); !after.MCP {
+		after := hermesFind(o)
+		if after.listFailed {
+			fmt.Fprintf(stderr, "afk hermes connect: can't check Hermes saved the afk MCP server: %s\n", after.Problem)
+			return 1
+		}
+		if !after.MCP {
 			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server; run %s to see why\n", retry)
 			return 1
 		}

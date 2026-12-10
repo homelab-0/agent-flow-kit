@@ -1390,7 +1390,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
 	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "bg", "queue", "sessions", "attach", "logos",
-	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state", "local"}
+	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state", "local", "hermes"}
 
 // flatHelp are the commands whose subcommands have no help of their own:
 // a --help after one of their subcommands shows the command's. Others

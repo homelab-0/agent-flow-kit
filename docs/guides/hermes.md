@@ -41,6 +41,8 @@ afk serve start       # or turn on host.serve and run afk host
 
 Then pick `afk/auto` (or `afk/<task>`) from the `afk` provider in `hermes model`.
 
+Hermes runs `afk keys show hermes --reveal` with no terminal. If your AFK vault is sealed with a passphrase, that works only while an `afk secret unlock` lasts (8 hours by default, `--ttl` to change it), so unlock before starting Hermes. A vault sealed with systemd-creds or held in the system keychain needs nothing. See [secrets](secrets.md).
+
 What to expect:
 
 - While `serve.plan_runs` is off, the default, these calls go only to local engines, gateways and free pools. That suits Hermes's side jobs (titles, summaries, compression) and a local model as its main model.
