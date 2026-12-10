@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
@@ -326,10 +327,12 @@ type modelCheck struct {
 	Host int64 `json:"host_bytes,omitempty"`
 	// Full says a GPU had under 1 GiB left after the load: some layers
 	// may have stayed in system memory.
-	Full    bool      `json:"gpu_full,omitempty"`
-	Devices []string  `json:"devices,omitempty"`
-	At      time.Time `json:"at"`
-	Error   string    `json:"error,omitempty"`
+	Full    bool     `json:"gpu_full,omitempty"`
+	Devices []string `json:"devices,omitempty"`
+	// LoadSeconds is how long the load took, from asking to loaded.
+	LoadSeconds float64   `json:"load_seconds,omitempty"`
+	At          time.Time `json:"at"`
+	Error       string    `json:"error,omitempty"`
 }
 
 func checksFile(e localengine.Env) string { return filepath.Join(e.State, "model-checks.json") }
@@ -583,6 +586,9 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if c.Error != "" || err == nil {
 			saveCheck(e, c)
 		}
+		if err == nil && c.LoadSeconds > 0 {
+			keepLoadTime(e, man.Name, t.Model, c.Ctx, time.Duration(c.LoadSeconds*float64(time.Second)), "load", stderr)
+		}
 		if f.json {
 			out := map[string]any{"verb": verb, "done": err == nil, "engine": man.Name, "model": t.Model, "check": c}
 			if err != nil {
@@ -600,6 +606,9 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "%s %s.\n", t.Model, c.text())
+		if c.LoadSeconds > 0 {
+			fmt.Fprintf(stdout, "Loading it took %s; routing counts that against a quick task when the model isn't loaded.\n", loadtime.Text(c.LoadSeconds))
+		}
 		return 0
 	case "rm":
 		q := fmt.Sprintf("Delete %s from %s", t.Model, man.Display)
@@ -626,6 +635,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		dropCheck(e, t.Engine, t.Model)
 		dropBench(e, t.Engine, t.Model)
+		forgetLoadTimes(e, t.Engine, t.Model)
 		if f.json {
 			return printHJSON(stdout, stderr, map[string]any{"verb": verb, "done": true, "engine": man.Name, "model": t.Model})
 		}
@@ -740,7 +750,9 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 		case was:
 			keepAlive = "" // loaded again, for Ollama's own default time
 		}
+		t0 := time.Now()
 		l, err := o.Load(lctx, model, want, keepAlive)
+		took := time.Since(t0)
 		if err != nil {
 			if strings.Contains(err.Error(), "not found") {
 				return c, notThere{err}
@@ -751,6 +763,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			return c, err
 		}
 		c.Ctx, c.GPU, c.CPU = l.Context, l.SizeVRAM, l.Size-l.SizeVRAM
+		c.LoadSeconds = loadSecs(took)
 		if c.CPU < 0 {
 			c.CPU = 0
 		}
@@ -948,6 +961,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 				return c, err
 			}
 		}
+		t0 := time.Now()
 		info, err := r.Load(lctx, model)
 		if err != nil {
 			if lctx.Err() == nil {
@@ -955,6 +969,7 @@ func checkLoad(ctx context.Context, e localengine.Env, man localengine.Manifest,
 			}
 			return c, err
 		}
+		c.LoadSeconds = loadSecs(time.Since(t0))
 		if unread && !held {
 			// A router started by hand that doesn't show its preset: the
 			// context it loaded at is the only word. Near the preset's
@@ -1332,12 +1347,24 @@ type pulledModel struct {
 	Check  *modelCheck `json:"check,omitempty"`
 	// Bench is AFK's last afk local bench of the model.
 	Bench *benchRecord `json:"bench,omitempty"`
+	// Load is how long the model took to load here, from the loads AFK
+	// timed (afk local load, bench); nil when it never timed one.
+	Load *loadtime.Estimate `json:"load,omitempty"`
 }
 
 func pulledReport(ctx context.Context, e localengine.Env) pulledView {
 	v := pulledView{Schema: "afk-local-pulled/1"}
 	benches := readBenches(e)
 	v.Engines = pulledEngines(ctx, e, probeEngines(ctx, e, nil), benches)
+	loads := loadtime.Read(e.State)
+	for i, pe := range v.Engines {
+		for j, m := range pe.Models {
+			eng := routeEngine(pe.Name)
+			if est, ok := loadtime.Of(loads, eng, routeModel(eng, m.Name)); ok {
+				v.Engines[i].Models[j].Load = &est
+			}
+		}
+	}
 	v.RecipeBenches = []benchRecord{}
 	for _, b := range benches {
 		if b.Recipe != "" {
@@ -1384,6 +1411,9 @@ func printPulled(ctx context.Context, e localengine.Env, asJSON bool, stdout, st
 			fmt.Fprintln(stdout, line)
 			if m.Bench != nil {
 				fmt.Fprintln(stdout, "    speed: "+m.Bench.text())
+			}
+			if m.Load != nil {
+				fmt.Fprintln(stdout, "    load: "+loadText(*m.Load))
 			}
 		}
 		fmt.Fprintln(stdout)

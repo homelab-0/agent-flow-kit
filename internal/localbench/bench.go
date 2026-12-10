@@ -100,6 +100,9 @@ type Sample struct {
 	// FirstMS is the time from sending the request to the first token,
 	// on AFK's clock (0 when the engine answered all at once).
 	FirstMS float64 `json:"first_token_ms,omitempty"`
+	// LoadMS is how long the engine says loading the model took for this
+	// request (Ollama's load_duration; 0 when it doesn't say).
+	LoadMS float64 `json:"-"`
 }
 
 // Result is what a bench measured.
@@ -114,6 +117,10 @@ type Result struct {
 	// includes the request's own overhead).
 	From    string   `json:"from"`
 	Samples []Sample `json:"samples"`
+	// WarmupLoadMS is how long the engine said the warm-up request spent
+	// loading the model (Ollama only; 0 when it didn't say). It is a
+	// load time only when the model wasn't loaded before.
+	WarmupLoadMS float64 `json:"-"`
 }
 
 // Text is the result in words.
@@ -151,10 +158,11 @@ func Run(ctx context.Context, c *http.Client, t Target, o Options, progress Prog
 		c = http.DefaultClient
 	}
 	progress("warming up " + t.Model + " (a short request, so loading it isn't timed)")
-	if _, err := once(ctx, c, t, "Say hello.", 8); err != nil {
+	warm, err := once(ctx, c, t, "Say hello.", 8)
+	if err != nil {
 		return Result{}, err
 	}
-	var r Result
+	r := Result{WarmupLoadMS: warm.LoadMS}
 	for i := 0; i < o.Runs; i++ {
 		progress(fmt.Sprintf("run %d of %d: a %d-token prompt, then %d tokens", i+1, o.Runs, o.Prompt, o.Gen))
 		s, err := once(ctx, c, t, Prompt(o.Prompt), o.Gen)
@@ -355,6 +363,7 @@ func ollamaOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 			PromptEvalDuration int64  `json:"prompt_eval_duration"` // ns
 			EvalCount          int    `json:"eval_count"`
 			EvalDuration       int64  `json:"eval_duration"`
+			LoadDuration       int64  `json:"load_duration"`
 			Error              string `json:"error"`
 		}
 	)
@@ -378,7 +387,7 @@ func ollamaOnce(ctx context.Context, c *http.Client, t Target, prompt string, ge
 		return sample{}, errors.New("Ollama's answer ended before it said it was done; the model may have been unloaded or the server stopped")
 	}
 	s := Sample{PromptTokens: end.PromptEvalCount, PromptMS: float64(end.PromptEvalDuration) / 1e6,
-		GenTokens: end.EvalCount, GenMS: float64(end.EvalDuration) / 1e6}
+		GenTokens: end.EvalCount, GenMS: float64(end.EvalDuration) / 1e6, LoadMS: float64(end.LoadDuration) / 1e6}
 	if !first.IsZero() {
 		s.FirstMS = ms(first.Sub(start))
 	}

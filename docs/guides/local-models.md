@@ -270,6 +270,8 @@ llama.cpp takes a model's context from a preset. AFK keeps its own preset file (
 
 **Removing.** `afk local rm <model>` asks the engine to delete it (Ollama unloads it first, so its memory is freed). For a recipe, AFK goes by its own record of what it pulled for that recipe (an older revision too, if the catalog has moved on since), and deletes only the files it put in the cache itself (it keeps a list in its state folder), and only once no other recipe it pulled them for needs them. A blob another snapshot still links to stays, and so does any file another tool put there. A download a stopped pull left half done goes too, even when the pull stopped in its first file; another revision's unfinished download stays. A recipe the catalog no longer lists can still be removed by its key, from AFK's record.
 
+**Load times.** Each load AFK makes is timed, from asking the engine to the model being ready: a load check (`afk local load`, and the one after a pull), the load before an `afk local bench` of a model that wasn't loaded (for Ollama, the `load_duration` it reports for the bench's warm-up), and an `afk local run` from start to ready. AFK keeps the last five per engine and model in `local-loads.json` in its state folder, and routing uses the median of the latest three ([below](#warm-and-cold-models)). `afk local load` and `afk local bench` say how long the load took; `afk local pulled`, the Local tab's Models view and the web UI's **Setup → Local models** show it as "the median of the last N loads AFK timed here". A load in the page cache is fast, and one off disk after a reboot slower, so the figure moves with how you use the model. `afk local rm` forgets a model's load times.
+
 `afk local pulled` lists each engine's models with AFK's check of each, and the recipe weights AFK pulled. `local.installs = off` turns `pull` and `rm` off; `load` still works. `--json` prints `afk-local-pulled/1` ([JSON](../reference/json.md#local-pulls-afk-local-pulled1)).
 
 ## Running a recipe in a container
@@ -348,6 +350,12 @@ A model the [benchmark catalog](../reference/benchmark-catalog.md) knows by its 
 
 Local models have no effort setting, so the card shows `—` and `tab` does nothing on their row.
 
+### Warm and cold models
+
+A local model is **warm** when it is in memory now and **cold** when its engine would load it first. AFK reads that from the engine: Ollama's `/api/ps`, a llama.cpp router's status for each model, and LM Studio's `state`. An engine that serves the one model it was started with (vLLM, SGLang, a plain `llama-server`) always has it loaded. Any other engine doesn't say, so its models' state is unknown, never taken as cold.
+
+On a quick task (a typo, a version bump, one tool call), a cold model loses points, so a warm model or a plan model takes the task when there is one: 15 points when AFK never timed a load of it or the load took 3 seconds or more, and 3 when AFK timed it loading in under 3 seconds (still in the page cache). The Why panel lists it as `cold load on a quick task`, with the load time when there is one. Any other task pays nothing for a cold load, since loading is short next to the run. AFK shows only load times it measured here: a model it never timed says `load not timed yet`.
+
 ## On the route card
 
 Each engine found is a row of its own, beside the CLIs on their plans, named after the engine with its logo, and the headroom column says where it runs:
@@ -356,7 +364,7 @@ Each engine found is a row of its own, beside the CLIs on their plans, named aft
    OL ollama       qwen36-14b       —      51.0   OL this PC · 5090 free
 ```
 
-The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is `local.gpu` when set, else the one with the most memory that counts for local models (see [this machine's hardware](#this-machines-hardware)); without either the card says `this PC`. Ollama says whether a model is loaded (`idle` or `loaded`); other engines show `state n/e`.
+The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is `local.gpu` when set, else the one with the most memory that counts for local models (see [this machine's hardware](#this-machines-hardware)); without either the card says `this PC`. The state is the model's own when its engine says ([warm and cold models](#warm-and-cold-models)): `warm (loaded)`, `cold · loads in about 8 s`, or `cold · load not timed yet`. Otherwise it is the engine's: Ollama says whether it has any model loaded (`idle` or `loaded`), and other engines show `state n/e`. `afk route --explain` prints the same as `model:` under the choice.
 
 ## How it launches
 

@@ -50,6 +50,9 @@ type InstalledModel struct {
 	Check     string    `json:"check,omitempty"`
 	CheckedAt time.Time `json:"checked_at,omitzero"`
 	Speed     string    `json:"speed,omitempty"`
+	// LoadTime is how long it took to load here, from the loads AFK
+	// timed; "" when it never timed one.
+	LoadTime string `json:"load_time,omitempty"`
 }
 
 // HFView is the kept list of Hugging Face repos.

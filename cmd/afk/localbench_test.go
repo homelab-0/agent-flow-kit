@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/localbench"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
@@ -23,7 +24,7 @@ func fakeBench(t *testing.T) *[]localbench.Target {
 	benchRun = func(_ context.Context, _ *http.Client, tg localbench.Target, o localbench.Options, p localbench.Progress) (localbench.Result, error) {
 		asked = append(asked, tg)
 		p("run 1 of 1")
-		return localbench.Result{PromptTokens: o.Prompt, PromptTPS: 2000, GenTokens: o.Gen, DecodeTPS: 61.5, From: "engine",
+		return localbench.Result{PromptTokens: o.Prompt, PromptTPS: 2000, GenTokens: o.Gen, DecodeTPS: 61.5, From: "engine", WarmupLoadMS: 4200,
 			Samples: []localbench.Sample{{PromptTokens: o.Prompt, PromptMS: 2000, GenTokens: o.Gen, GenMS: 4000}}}, nil
 	}
 	t.Cleanup(func() { benchRun = old })
@@ -52,6 +53,13 @@ func TestLocalBenchOllama(t *testing.T) {
 	}
 	if !strings.Contains(errb, "· run 1 of 1") {
 		t.Errorf("progress %q", errb)
+	}
+	// Ollama loaded it for the warm-up and said how long that took.
+	if lt := loadtime.Read(f.e.State); len(lt) != 1 || lt[0].Seconds != 4.2 || lt[0].Source != "bench" || lt[0].Model != "qwen3:8b" {
+		t.Errorf("load times %+v", lt)
+	}
+	if !strings.Contains(out, "Loading it took about 4 s") {
+		t.Errorf("out %q", out)
 	}
 	bs := readBenches(f.e)
 	if len(bs) != 1 || bs[0].DecodeTPS != 61.5 || bs[0].Engine != "ollama" {

@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
@@ -174,6 +176,40 @@ func TestLocalPullOllamaChecksFit(t *testing.T) {
 	}
 	if cs := readChecks(f.e); len(cs) != 0 {
 		t.Errorf("check outlived the model: %+v", cs)
+	}
+	if lt := loadtime.Read(f.e.State); len(lt) != 0 {
+		t.Errorf("load time outlived the model: %+v", lt)
+	}
+}
+
+// A load check times the load, keeps it for routing under the name the
+// engine lists, and says it.
+func TestLocalLoadKeepsLoadTime(t *testing.T) {
+	fo, url := newFakeOllama(t)
+	fo.have["qwen3:8b"] = true
+	in := ollamaPacman()
+	in.URL = url
+	f := setupPull(t, in)
+	out, errb, code := runLocal("load", "qwen3:8b", "--ctx", "8K")
+	if code != 0 {
+		t.Fatalf("load %d %s %s", code, out, errb)
+	}
+	lt := loadtime.Read(f.e.State)
+	if len(lt) != 1 || lt[0].Engine != "ollama" || lt[0].Model != "qwen3:8b" || lt[0].Source != "load" || lt[0].Seconds <= 0 {
+		t.Fatalf("load times %+v", lt)
+	}
+	if cs := readChecks(f.e); len(cs) != 1 || cs[0].LoadSeconds <= 0 {
+		t.Errorf("check %+v", cs)
+	}
+	if !strings.Contains(out, "Loading it took ") {
+		t.Errorf("out %q", out)
+	}
+	out, _, _ = runLocal("pulled")
+	if !strings.Contains(out, "    load: under a second (the one load AFK timed here") {
+		t.Errorf("pulled %q", out)
+	}
+	if routeModel("ollama", "llama3") != "llama3:latest" || routeEngine("llama.cpp") != "llamacpp" {
+		t.Error("route names")
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/localbench"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localmodels"
@@ -128,6 +129,11 @@ type benchRecord struct {
 	Ctx int `json:"ctx,omitempty"`
 	localbench.Result
 	At time.Time `json:"at"`
+	// loadTook is how long AFK's own load of the model took before the
+	// bench; coldOllama says Ollama loads it for the warm-up, which then
+	// says how long that took.
+	loadTook   time.Duration
+	coldOllama bool
 }
 
 func benchFile(e localengine.Env) string { return filepath.Join(e.State, "local-bench.json") }
@@ -429,6 +435,7 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			tgt.KeepAlive = "-1m" // loaded for good: it stays so
 		}
 		tgt.Ctx, rec.Ctx = ctxN, ctxN
+		rec.coldOllama = !was && perr == nil
 		if !was && perr == nil {
 			defer func() {
 				uctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -458,11 +465,13 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			}()
 			progress("loading " + t.Model + " in llama.cpp")
 			lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			t0 := time.Now()
 			_, err := r.Load(lctx, t.Model)
 			cancel()
 			if err != nil {
 				return fail(err)
 			}
+			rec.loadTook = time.Since(t0)
 		}
 	case "lmstudio":
 		tgt.Kind = localbench.OpenAI
@@ -497,7 +506,9 @@ func localBenchCmd(argv []string, stdout, stderr io.Writer) int {
 			}
 			progress("loading " + t.Model + " in LM Studio")
 			lctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			t0 := time.Now()
 			id, err := l.Load(lctx, t.Model, need)
+			rec.loadTook = time.Since(t0)
 			cut := lctx.Err() != nil
 			cancel()
 			if err != nil {
@@ -572,6 +583,13 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 		return fail(err) // 130 after Ctrl+C
 	}
 	rec.Result, rec.At = res, time.Now().UTC()
+	took := rec.loadTook
+	if rec.coldOllama && res.WarmupLoadMS > 0 {
+		took = time.Duration(res.WarmupLoadMS * float64(time.Millisecond))
+	}
+	if took > 0 && rec.Recipe == "" {
+		keepLoadTime(e, rec.Engine, rec.Model, rec.Ctx, took, "bench", stderr)
+	}
 	kept := true
 	if err := saveBench(e, rec); err != nil {
 		kept = false
@@ -591,6 +609,9 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 			who = man.Display
 		}
 		fmt.Fprintf(stdout, "%s ran it at %s context.\n", who, ctxLabel(rec.Ctx))
+	}
+	if took > 0 && rec.Recipe == "" {
+		fmt.Fprintf(stdout, "Loading it took %s (not part of the speeds).\n", loadtime.Text(took.Seconds()))
 	}
 	for i, s := range res.Samples {
 		line := fmt.Sprintf("  run %d: wrote %d tokens in %.1f s", i+1, s.GenTokens, s.GenMS/1000)

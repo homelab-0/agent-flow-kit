@@ -242,7 +242,10 @@ func (t Theme) poolLine(c Card, r engine.Route) line {
 		if r.EngineGPU != "" {
 			where += " (" + r.EngineGPU + ")"
 		}
-		state := r.EngineState
+		state := r.ModelStateText()
+		if state == "" {
+			state = r.EngineState
+		}
 		if state == "" {
 			state = "state " + unknownText
 		}
@@ -409,6 +412,9 @@ func (t Theme) CompactLines(c Card, width int, hints bool) []line {
 	}
 	if r.IsLocal() {
 		pool = "this PC"
+		if r.ModelState != "" {
+			pool += " · " + r.ModelState
+		}
 	}
 	out = append(out, fitLine(line{sg(t.Plain, "  "+scoreText(r.EffectiveScore)), sg(t.Dim, " · "+pool+" · "+costText(r.CostClass))}, width))
 	var also []string

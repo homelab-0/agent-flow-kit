@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 )
 
 // Input is one routing question.
@@ -164,8 +165,16 @@ type Route struct {
 	EngineURL   *string `json:"engine_url,omitempty"`
 	EngineGPU   string  `json:"engine_gpu,omitempty"`
 	EngineState string  `json:"engine_state,omitempty"`
-	AuthAlerts  []any   `json:"auth_alerts"`
-	Reason      string  `json:"reason"`
+	// ModelState is a local model's own state: warm (in memory now) or
+	// cold (the engine loads it first); "" when the engine didn't say.
+	ModelState string `json:"model_state,omitempty"`
+	// LoadSeconds is how long the model took to load here, the median of
+	// AFK's latest timings, and LoadTimed how many there were; nil when
+	// AFK never timed a load of it.
+	LoadSeconds *float64 `json:"load_seconds,omitempty"`
+	LoadTimed   int      `json:"load_timed,omitempty"`
+	AuthAlerts  []any    `json:"auth_alerts"`
+	Reason      string   `json:"reason"`
 
 	// What your runs say about this CLI and model on this kind of task,
 	// when a signal has enough of them to count: the runs that gave a
@@ -460,6 +469,9 @@ type Router struct {
 	// Gateway is your settings for the gateway in use: what its models
 	// are and what they cost (see GatewayModels).
 	Gateway GatewaySettings
+	// LoadTimes are how long local models took to load here, as AFK
+	// timed them (nil: none timed).
+	LoadTimes map[loadtime.Key]loadtime.Estimate
 }
 
 // probeOrder is the order the pool probe lists the CLIs in.
@@ -924,6 +936,14 @@ func (r *Router) Select(in Input) Route {
 				add("strong model kept for bigger work", -lightPoints)
 			}
 		}
+		var ms string
+		var lt *loadtime.Estimate
+		if c.LaunchClass == LocalLaunch {
+			ms, lt = r.modelState(probe, c)
+			if ms == "cold" && in.Light && in.Risk == "low" {
+				add(coldLabel(lt), coldPoints(lt))
+			}
+		}
 		if c.FrontierOnly && tc != "frontier_synthesis" && in.Risk != "critical" {
 			add("frontier model saved for the hardest work", -6)
 		}
@@ -1041,6 +1061,11 @@ func (r *Router) Select(in Input) Route {
 		if engURL != nil {
 			le, _ := probe.localEngineAt(*engURL)
 			route.EngineURL, route.Engine, route.EngineHost, route.EngineGPU, route.EngineState = engURL, le.Engine, "this PC", probe.LocalGPU, le.State
+			route.ModelState = ms
+			if lt != nil {
+				sec := lt.Seconds
+				route.LoadSeconds, route.LoadTimed = &sec, lt.N
+			}
 		}
 		route.Reason = reasonText(route, c, pool, ef, tc, cross, in.BuilderFamily, scoreText)
 		if outAdj != nil {

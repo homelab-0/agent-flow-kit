@@ -296,6 +296,9 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 					} else {
 						d = append(d, t.wrapField("load", "AFK hasn't loaded it: afk local load "+x.Name+" --engine "+e.Name+" loads it once and measures what it takes", w-4)...)
 					}
+					if x.LoadTime != "" {
+						d = append(d, t.wrapField("load time", x.LoadTime, w-4)...)
+					}
 					if x.Speed != "" {
 						d = append(d, t.wrapField("speed", x.Speed, w-4)...)
 					}

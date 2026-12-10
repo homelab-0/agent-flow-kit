@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 )
 
 // Route is one routing decision: the router's JSON object, kept whole so it
@@ -65,9 +67,15 @@ type Route struct {
 	EngineHost  string `json:"engine_host"`
 	// A local model's engine address, this machine's GPU, and whether the
 	// engine has a model loaded ("idle", "loaded"; "" unknown).
-	EngineURL    string   `json:"engine_url"`
-	EngineGPU    string   `json:"engine_gpu"`
-	EngineState  string   `json:"engine_state"`
+	EngineURL   string `json:"engine_url"`
+	EngineGPU   string `json:"engine_gpu"`
+	EngineState string `json:"engine_state"`
+	// ModelState is the local model's own state: warm (in memory now),
+	// cold (loaded first), "" unknown. LoadSeconds is how long AFK timed
+	// it to load here (nil: never timed), from LoadTimed timings.
+	ModelState   string   `json:"model_state"`
+	LoadSeconds  *float64 `json:"load_seconds"`
+	LoadTimed    int      `json:"load_timed"`
 	Pinned       bool     `json:"pinned"`
 	WindowTokens *float64 `json:"window_tokens"`
 	// Pacing is the route's pool projection; PacingAdjustment is what it
@@ -693,4 +701,19 @@ type BenchPart struct {
 type ScorePart struct {
 	Label  string  `json:"label"`
 	Points float64 `json:"points"`
+}
+
+// ModelStateText says a local model's own state in words: warm, or cold
+// with how long AFK timed it to load here; "" when the engine didn't say.
+func (r Route) ModelStateText() string {
+	switch r.ModelState {
+	case "warm":
+		return "warm (loaded)"
+	case "cold":
+		if r.LoadSeconds == nil {
+			return "cold · load not timed yet"
+		}
+		return "cold · loads in " + loadtime.Text(*r.LoadSeconds)
+	}
+	return ""
 }

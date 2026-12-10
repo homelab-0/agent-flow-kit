@@ -21,6 +21,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
@@ -368,6 +369,9 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
 	c.keepUsage(probe)
 	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing, Gateway: gatewaySettings(s)}
+	if len(probe.Local) > 0 {
+		r.LoadTimes = loadtime.All(loadtime.Read(filepath.Join(statedir.Dir(c.Home, c.getenv), "local-engines")))
+	}
 	if s.Learn {
 		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
 	}
