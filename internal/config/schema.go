@@ -402,6 +402,11 @@ type Local struct {
 	// work only when nothing else can take it, and a model that can't
 	// fit beside them isn't loaded. "off" doesn't look.
 	BusyGate string `toml:"busy_gate,omitempty"`
+	// VLLMSleep "on" starts vLLM recipes (afk local run) in sleep mode:
+	// once idle AFK puts the server to sleep (its weights move to system
+	// memory, which must have room for them) instead of stopping it, and
+	// wakes it in seconds for the next run. "off" (default) stops it.
+	VLLMSleep string `toml:"vllm_sleep,omitempty"`
 }
 
 // LocalSources is where AFK's lists of local models come from
@@ -894,6 +899,7 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	oneOf("local.idle_others", c.Local.IdleOthers, OnOff)
 	oneOf("local.start_on_route", c.Local.StartOnRoute, OnOff)
 	oneOf("local.busy_gate", c.Local.BusyGate, OnOff)
+	oneOf("local.vllm_sleep", c.Local.VLLMSleep, OnOff)
 	for _, u := range c.Local.URLs {
 		if !loopback(u) {
 			// Not quoted: it may carry user info.

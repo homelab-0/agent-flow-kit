@@ -1,6 +1,11 @@
 package router
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -72,5 +77,32 @@ func TestGPUBusyText(t *testing.T) {
 	b = &GPUBusy{Util: 31, UtilKnown: true}
 	if b.BusyText() != "the GPU is 31% busy with other programs" {
 		t.Errorf("%q", b.BusyText())
+	}
+}
+
+// A vLLM server in sleep mode routes as cold, its engine as sleeping.
+func TestVLLMAsleep(t *testing.T) {
+	asleep := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"model-afk","owned_by":"vllm"}]}`)
+		case "/is_sleeping":
+			_, _ = io.WriteString(w, `{"is_sleeping":`+strconv.FormatBool(asleep)+`}`)
+		case "/v1/messages":
+			w.WriteHeader(400)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got, _, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
+	if len(got) != 1 || got[0].State != "sleeping" || !got[0].LoadedRead || len(got[0].Loaded) != 0 {
+		t.Fatalf("asleep: %+v", got)
+	}
+	asleep = false
+	got, _, _, _ = probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
+	if len(got) != 1 || got[0].State == "sleeping" || len(got[0].Loaded) != 1 {
+		t.Fatalf("awake: %+v", got)
 	}
 }

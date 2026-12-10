@@ -291,6 +291,10 @@ type Record struct {
 	// Keep says you started it with --keep: AFK never stops it for
 	// being idle.
 	Keep bool `json:"keep,omitempty"`
+	// Sleep says it runs vLLM in sleep mode (local.vllm_sleep): once
+	// idle AFK puts it to sleep rather than stopping it, and wakes it for
+	// the next run.
+	Sleep bool `json:"sleep,omitempty"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }

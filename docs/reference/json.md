@@ -334,6 +334,7 @@ A `report` has `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` 
 - `held`: the runs holding a local model now, oldest first: `id`, `engine`, `url`, `model`, `pid` and `ident` (the AFK process that runs it, and its start time), `at`, `owned` (AFK may let the model go once idle: it loaded it, or started its server), `action` (what it does then: `expire` (Ollama's keep_alive), `unload` or `stop`; absent for an engine AFK leaves alone) and `run` (the `afk local run` record that serves it).
 - `idle`: the models whose last run ended, waiting out `local.idle`: `engine`, `url`, `model`, `action`, `run`, `since` (when the last run ended) and `due` (when AFK acts).
 - `stopped`: the engines routing may pick that don't run now: `engine`, `url`, `models`, `at`, and either `run`, `recipe` and `again` (a server AFK stopped for being idle, and the `afk local run` options that start it the same way), or `install` (an engine AFK installed, with the models it had when AFK last saw it running).
+- `asleep`: the recipes of the vLLM servers AFK put to sleep (`local.vllm_sleep`); a route to their model wakes them. An empty list when none is.
 
 ## Local engines (`afk-local-engines/1`)
 

@@ -720,6 +720,12 @@ func (r Route) ModelStateText() string {
 		}
 		return "stopped · AFK starts it first · ready in " + loadtime.Text(*r.LoadSeconds)
 	}
+	if r.EngineState == "sleeping" {
+		if r.LoadSeconds == nil {
+			return "asleep · AFK wakes it first"
+		}
+		return "asleep · AFK wakes it first · awake in " + loadtime.Text(*r.LoadSeconds)
+	}
 	switch r.ModelState {
 	case "warm":
 		return "warm (loaded)"

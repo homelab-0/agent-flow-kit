@@ -42,7 +42,8 @@ type LocalEngine struct {
 	URL    string   `json:"url"`
 	Models []string `json:"models"`
 	// State is "idle" or "loaded" when the engine says, "stopped" for one
-	// that doesn't run but that AFK starts when a route picks it; ""
+	// that doesn't run but that AFK starts when a route picks it,
+	// "sleeping" for a vLLM server in sleep mode (AFK wakes it); ""
 	// unknown.
 	State string `json:"state,omitempty"`
 	// Loaded are its chat models in memory now, when LoadedRead: the
@@ -273,6 +274,10 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		le.Models, le.Embedding = lmStudioModels(ctx, c, base, le.Models, le.Embedding, le)
 	case router:
 		le.Loaded, le.LoadedRead = routerLoaded, true
+	case le.Engine == "vllm" && vllmAsleep(ctx, c, base):
+		// Put to sleep (its weights in system memory): AFK wakes it for
+		// a run, so its model routes as cold.
+		le.State, le.LoadedRead = "sleeping", true
 	case oneModelEngines[le.Engine]:
 		// One model per server, loaded before the server answers.
 		le.Loaded, le.LoadedRead = append([]string(nil), le.Models...), true
@@ -778,4 +783,14 @@ func coldLabel(lt *loadtime.Estimate) string {
 		return "cold load on a quick task (load not timed yet)"
 	}
 	return "cold load on a quick task (loads in " + loadtime.Text(lt.Seconds) + ")"
+}
+
+// vllmAsleep reports whether a vLLM server is in sleep mode: started
+// with --enable-sleep-mode and VLLM_SERVER_DEV_MODE=1, it answers
+// GET /is_sleeping. Any other server doesn't, and is awake.
+func vllmAsleep(ctx context.Context, c *http.Client, base string) bool {
+	var st struct {
+		IsSleeping bool `json:"is_sleeping"`
+	}
+	return getJSON(ctx, c, base+"/is_sleeping", nil, &st) && st.IsSleeping
 }
