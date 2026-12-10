@@ -179,6 +179,7 @@ afk instructions [sync|link|adopt]      one set of project instructions
 afk skills [status|sync|diff|remove]    one copy of every skill, in every CLI
 afk mcp [status|sync|test|add|remove]   one list of MCP servers, in every CLI
 afk mcp serve                           AFK as an MCP server: your other plans, from inside a CLI
+afk hermes [connect]                    Hermes Agent: hand tasks to your CLIs, leave their logins alone
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways

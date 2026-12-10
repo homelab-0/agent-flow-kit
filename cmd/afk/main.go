@@ -106,6 +106,9 @@ func run(argv []string) int {
 	if isGatewayCommand(argv) {
 		return gatewayCmd(argv[1:], os.Stdout, os.Stderr)
 	}
+	if isHermesCommand(argv) {
+		return hermesCmd(argv[1:], os.Stdout, os.Stderr)
+	}
 	if isLocalCommand(argv) {
 		return localCmd(argv[1:], os.Stdout, os.Stderr)
 	}
