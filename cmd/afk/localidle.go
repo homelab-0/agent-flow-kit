@@ -226,9 +226,12 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 	action, run := idleAction(e, r)
 	// Cold means AFK's run loads it: asked of the engine now, since the
 	// route card may be minutes old (you may have loaded it meanwhile).
+	// An engine that can't say is taken for holding it already: AFK lets
+	// go only of what it knows it loaded (a server AFK starts for this run
+	// is owned below, once started).
 	cold := r.ModelState == "cold"
 	if cold {
-		if loaded, ok := loadedNow(ctx, r); ok && loaded {
+		if loaded, ok := loadedNow(ctx, r); !ok || loaded {
 			cold = false
 		}
 	}
@@ -361,6 +364,9 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 		}
 		forgetRun(e, p.Run)
 	case p.Install != "":
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
 		note("afk: starting " + p.Install + " (AFK installed it and it wasn't running)")
 		if code := idleEngineStart(p.Install, &buf); code != 0 && !answers(ctx, p.URL) {
 			forgetEngine(e, p.Install)

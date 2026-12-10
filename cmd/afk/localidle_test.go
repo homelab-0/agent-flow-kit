@@ -116,6 +116,10 @@ func TestIdleLlamaUnload(t *testing.T) {
 			_, _ = io.WriteString(w, `{"success":true}`)
 			return
 		}
+		if r.URL.Path == "/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"qwen","status":{"value":"unloaded"}}]}`)
+			return
+		}
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
@@ -379,4 +383,23 @@ func TestLeaseAliveNoIdent(t *testing.T) {
 	if leaseAlive(0, "") {
 		t.Error("pid 0 alive")
 	}
+}
+
+// A cold card for an engine that can't say what it holds now: AFK
+// doesn't take the model for its own.
+func TestIdleUnreadableNotOwned(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
+	defer srv.Close()
+	f := setupEngines(t)
+	setupIdle(t, f)
+	var notes bytes.Buffer
+	release, err := localLease(context.Background(), nil, localRoute("ollama", srv.URL, "m:1b", "cold"), noteTo(&notes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := lease.Leases(f.e.State)
+	if len(ls) != 1 || ls[0].Owned {
+		t.Errorf("leases %+v", ls)
+	}
+	release()
 }
