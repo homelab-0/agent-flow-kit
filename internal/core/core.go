@@ -409,8 +409,13 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 // probeEnv is what the pool probe reads, for these settings.
 func (c *Core) probeEnv(s config.Settings, installed func(string) bool) router.ProbeEnv {
 	key, refused := c.probeGatewayKey(s)
+	var stopped func([]router.LocalEngine) []router.LocalEngine
+	if s.LocalStartOnRoute {
+		stopped = StoppedEngines
+	}
 	return router.ProbeEnv{
-		Home: c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
+		Stopped: stopped,
+		Home:    c.Home, Getenv: c.getenv, Now: c.now(), GatewayURL: s.GatewayURL, GatewayKey: key, GatewayKeyRefused: refused,
 		GatewayKind: gatewaySettings(s).Kind,
 		LocalURLs:   s.LocalURLs, GPU: gpuName(s.LocalGPU),
 		Installed: installed, Live: c.Live, CodexLoginMode: c.codexLoginMode(s.AutoDiscover), SignedIn: c.signedIn(s.AutoDiscover), Account: c.account(s.VendorUsage, s.AutoDiscover),

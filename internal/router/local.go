@@ -41,7 +41,9 @@ type LocalEngine struct {
 	Engine string   `json:"engine"`
 	URL    string   `json:"url"`
 	Models []string `json:"models"`
-	// State is "idle" or "loaded" when the engine says; "" unknown.
+	// State is "idle" or "loaded" when the engine says, "stopped" for one
+	// that doesn't run but that AFK starts when a route picks it; ""
+	// unknown.
 	State string `json:"state,omitempty"`
 	// Loaded are its chat models in memory now, when LoadedRead: the
 	// engine said which (Ollama /api/ps, llama.cpp router status, LM
@@ -122,7 +124,55 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 			noAPI = append(noAPI, *f)
 		}
 	}
+	if e.Stopped != nil {
+		var answered []LocalEngine
+		for _, f := range found {
+			if f != nil {
+				answered = append(answered, *f)
+			}
+		}
+		for _, s := range e.Stopped(answered) {
+			if !IsLoopbackURL(s.URL) || answeredAt(answered, s.URL) {
+				continue
+			}
+			s.State, s.LoadedRead, s.Loaded = "stopped", true, nil
+			if len(s.Models) > 0 {
+				usable = append(usable, s)
+			}
+		}
+	}
 	return usable, noAPI, embedOnly
+}
+
+// answeredAt reports whether an engine answered at u.
+func answeredAt(found []LocalEngine, u string) bool {
+	for _, f := range found {
+		if SameLocalURL(f.URL, u) {
+			return true
+		}
+	}
+	return false
+}
+
+// SameLocalURL reports whether a and b reach the same server on this
+// machine: both loopback, same scheme and port (localhost, 127.0.0.1 and
+// ::1 count as one).
+func SameLocalURL(a, b string) bool {
+	if !IsLoopbackURL(a) || !IsLoopbackURL(b) {
+		return false
+	}
+	pa, _ := url.Parse(a)
+	pb, _ := url.Parse(b)
+	port := func(p *url.URL) string {
+		if p.Port() != "" {
+			return p.Port()
+		}
+		if p.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return pa.Scheme == pb.Scheme && port(pa) == port(pb)
 }
 
 // probeEngine finds which engine answers at base and the chat models it

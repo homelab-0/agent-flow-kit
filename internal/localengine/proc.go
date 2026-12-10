@@ -72,3 +72,9 @@ func StartDetached(argv, env []string, log string, extra ...*os.File) (pid int, 
 // ProcessIdent is what tells pid's process from a later one given the
 // same pid ("" when it can't be read).
 func ProcessIdent(pid int) string { return processIdent(pid) }
+
+// ProcessAlive reports whether pid still runs and is the process ident
+// named. Without an ident it can't tell, and says no.
+func ProcessAlive(pid int, ident string) bool {
+	return processAlive(Proc{PID: pid, Ident: ident})
+}

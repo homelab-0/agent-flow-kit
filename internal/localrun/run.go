@@ -265,6 +265,10 @@ type Record struct {
 	Served    string    `json:"served,omitempty"`
 	Ctx       int       `json:"ctx,omitempty"`
 	StartedAt time.Time `json:"started_at"`
+	// Again are the afk local run options that start it the same way
+	// again (its port among them), for AFK to start it when a route
+	// picks it after AFK stopped it for being idle.
+	Again []string `json:"again,omitempty"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }

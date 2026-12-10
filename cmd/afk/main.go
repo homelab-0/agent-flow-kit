@@ -1231,6 +1231,15 @@ func (s sessionInfo) run(before func(id string), after func(), receipt func(tui.
 	}
 	before(id)
 	hc := core.New().In(cwd)
+	// A local model is held for the session (its server started first
+	// when AFK stopped it for being idle).
+	release, lerr := hc.LeaseLocal(context.Background(), r, func(s string) { fmt.Fprintln(os.Stderr, s) })
+	if lerr != nil {
+		unreserve()
+		fmt.Fprintln(os.Stderr, "afk: not starting", r.Harness+":", lerr)
+		return 4
+	}
+	defer release()
 	chosen := core.RouteEvent("route.chosen", r)
 	chosen.Where, chosen.Dir, chosen.Text = "open", cwd, "AFK opens "+routeLabel(r)
 	hc.Fire(chosen)

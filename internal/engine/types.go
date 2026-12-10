@@ -706,6 +706,14 @@ type ScorePart struct {
 // ModelStateText says a local model's own state in words: warm, or cold
 // with how long AFK timed it to load here; "" when the engine didn't say.
 func (r Route) ModelStateText() string {
+	if r.EngineState == "stopped" {
+		// A server AFK stopped for being idle, or an engine it installed:
+		// AFK starts it before the run.
+		if r.LoadSeconds == nil {
+			return "stopped · AFK starts it first"
+		}
+		return "stopped · AFK starts it first · ready in " + loadtime.Text(*r.LoadSeconds)
+	}
 	switch r.ModelState {
 	case "warm":
 		return "warm (loaded)"

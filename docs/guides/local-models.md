@@ -356,6 +356,22 @@ A local model is **warm** when it is in memory now and **cold** when its engine 
 
 On a quick task (a typo, a version bump, one tool call), a cold model loses points, so a warm model or a plan model takes the task when there is one: 15 points when AFK never timed a load of it or the load took 3 seconds or more, and 3 when AFK timed it loading in under 3 seconds (still in the page cache). The Why panel lists it as `cold load on a quick task`, with the load time when there is one. Any other task pays nothing for a cold load, since loading is short next to the run. AFK shows only load times it measured here: a model it never timed says `load not timed yet`.
 
+### Loaded for the task, unloaded after
+
+A run on a local model holds it for as long as the run lasts, whether AFK runs it headless, in a session you work in, or for `afk serve`. When the last run on a model ends, AFK lets the model go after `local.idle` (10 minutes unless you set it; `off` leaves everything loaded):
+
+- **Ollama** unloads it itself: AFK sets the model's `keep_alive` to the idle time when the run ends. A model Ollama already unloaded isn't touched, since asking for it would load it again.
+- **llama.cpp's router** and **LM Studio** are asked to unload it once it has been idle that long.
+- **A server AFK started** with `afk local run` (a container, or vLLM natively) is stopped, and AFK remembers how it started it.
+
+AFK only lets go of what it took: a model that was cold when the run began (AFK's run loaded it), one an earlier AFK run loaded and that is still waiting out its idle time, and the servers AFK started. A model you loaded yourself stays loaded unless you turn `local.idle_others` on, and AFK never stops a server it didn't start. A run that starts on the model before its time is up keeps it, and the clock starts again when that run ends. If AFK is killed during a run, the next AFK command (or the idle watcher) sees the run is gone and counts it as ended.
+
+The unloading for llama.cpp, LM Studio and the servers AFK started is done by a small watcher AFK starts in the background (`afk local idle _watch`), which waits for the next model that is due, acts, and leaves when nothing is left. Its notes go to `idle-watch.log` in AFK's local-engines state folder. Ollama needs no watcher.
+
+**Starting on route.** A server AFK stopped for being idle stays in routing: its models route as cold, and the card says `stopped · AFK starts it first`, with how long it took to come up last time when AFK timed it. When a route picks one, AFK starts the server again before the run, the same way as before (same port, runtime and options), and says so (`starting <recipe> again ...`, then `up after 48s`). The same goes for an engine AFK installed (`afk local engine add`) that isn't running, for example after a reboot: AFK keeps the models it saw on it while it ran, and starts it (`afk local engine start`) when a route picks one of them. An engine you installed yourself is never started for a route. `local.start_on_route = off` routes only to engines that run now. A server that won't come up stops the run with its reason (`not enough GPU memory free`, say), and routing leaves it out from then on, until you start it yourself.
+
+`afk local idle` lists the models runs hold now, the ones waiting out their idle time (and what happens when it's up), and the servers AFK stopped. `--json` prints `afk-local-idle/1` ([JSON](../reference/json.md#local-idle-afk-local-idle1)). `afk local stop <recipe>` forgets a stopped server too, and removing an engine forgets its models. The three settings are on the Config tab under Local models.
+
 ## On the route card
 
 Each engine found is a row of its own, beside the CLIs on their plans, named after the engine with its logo, and the headroom column says where it runs:
@@ -364,7 +380,7 @@ Each engine found is a row of its own, beside the CLIs on their plans, named aft
    OL ollama       qwen36-14b       —      51.0   OL this PC · 5090 free
 ```
 
-The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is `local.gpu` when set, else the one with the most memory that counts for local models (see [this machine's hardware](#this-machines-hardware)); without either the card says `this PC`. The state is the model's own when its engine says ([warm and cold models](#warm-and-cold-models)): `warm (loaded)`, `cold · loads in about 8 s`, or `cold · load not timed yet`. Otherwise it is the engine's: Ollama says whether it has any model loaded (`idle` or `loaded`), and other engines show `state n/e`. `afk route --explain` prints the same as `model:` under the choice.
+The box for a local route says `Ollama on localhost · nothing leaves this PC` and `runs on  Ollama on this PC (RTX 5090) · idle`. The GPU is `local.gpu` when set, else the one with the most memory that counts for local models (see [this machine's hardware](#this-machines-hardware)); without either the card says `this PC`. The state is the model's own when its engine says ([warm and cold models](#warm-and-cold-models)): `warm (loaded)`, `cold · loads in about 8 s`, or `cold · load not timed yet`; for a server AFK stopped for being idle, or an engine AFK installed that isn't running, it is `stopped · AFK starts it first` ([starting on route](#loaded-for-the-task-unloaded-after)). Otherwise it is the engine's: Ollama says whether it has any model loaded (`idle` or `loaded`), and other engines show `state n/e`. `afk route --explain` prints the same as `model:` under the choice.
 
 ## How it launches
 

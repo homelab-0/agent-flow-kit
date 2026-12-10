@@ -73,6 +73,25 @@ type runFlags struct {
 	runOnly string
 }
 
+// again are the options that start a run the same way: on the same port
+// (so routing finds it where it was), the same runtime, and the same
+// choices about the GPU's memory and the token.
+func (f runFlags) again(port int, runtime string) []string {
+	out := []string{"--port", strconv.Itoa(port)}
+	if f.native {
+		out = append(out, "--native")
+	} else if runtime != "" {
+		out = append(out, "--runtime", runtime)
+	}
+	if f.gpuMem > 0 {
+		out = append(out, "--gpu-memory", strconv.FormatFloat(f.gpuMem, 'f', -1, 64))
+	}
+	if f.hfToken {
+		out = append(out, "--hf-token")
+	}
+	return out
+}
+
 func parseRunFlags(argv []string) (runFlags, error) {
 	f := runFlags{wait: 30 * time.Minute}
 	for i := 0; i < len(argv); i++ {
@@ -378,7 +397,7 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name)}
 	if err := localrun.Save(e.State, rec); err != nil {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		return fail(err)
@@ -620,6 +639,7 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		}
 		_ = localrun.Forget(e.State, r.Name)
 		_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", r.Name))
+		forgetRun(e, r.Name)
 		if asJSON {
 			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": r.Name, "was_gone": gone})
 		} else if gone {

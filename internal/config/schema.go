@@ -385,6 +385,18 @@ type Local struct {
 	Installs string `toml:"installs,omitempty"`
 	// Sources is where the lists of models to run come from.
 	Sources LocalSources `toml:"sources,omitempty"`
+	// Idle is how long a model AFK loaded (or a server AFK started) for
+	// its runs stays after the last run ends, before AFK unloads it (or
+	// stops the server): a duration like "10m" (the default), or "off".
+	Idle string `toml:"idle,omitempty"`
+	// IdleOthers "on" lets AFK unload, after Idle, a model it ran on that
+	// it didn't load itself (you loaded it); "off" (default) leaves it.
+	// AFK never stops a server it didn't start.
+	IdleOthers string `toml:"idle_others,omitempty"`
+	// StartOnRoute "on" (default) lets routing pick a model on a server
+	// AFK stopped for being idle, or on an engine AFK installed that isn't
+	// running, and AFK starts it first; "off" routes only to running ones.
+	StartOnRoute string `toml:"start_on_route,omitempty"`
 }
 
 // LocalSources is where AFK's lists of local models come from
@@ -871,6 +883,11 @@ func (c *Config) validate(file string, lines map[string]int) []Problem {
 	}
 	oneOf("local.engines", c.Local.Engines, LocalModes)
 	oneOf("local.installs", c.Local.Installs, LocalInstallModes)
+	if _, err := ParseIdle(c.Local.Idle); err != nil {
+		bad("local.idle", "%v", err)
+	}
+	oneOf("local.idle_others", c.Local.IdleOthers, OnOff)
+	oneOf("local.start_on_route", c.Local.StartOnRoute, OnOff)
 	for _, u := range c.Local.URLs {
 		if !loopback(u) {
 			// Not quoted: it may carry user info.
@@ -1203,4 +1220,24 @@ func loopback(u string) bool {
 	}
 	ip := net.ParseIP(h)
 	return ip != nil && ip.IsLoopback()
+}
+
+// DefaultIdle is how long an idle model AFK loaded stays, unless
+// local.idle says otherwise.
+const DefaultIdle = 10 * time.Minute
+
+// ParseIdle reads local.idle: "" is DefaultIdle, "off" is 0 (never
+// unload), and a duration from one minute to a day is itself.
+func ParseIdle(v string) (time.Duration, error) {
+	switch v {
+	case "":
+		return DefaultIdle, nil
+	case "off":
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < time.Minute || d > 24*time.Hour {
+		return 0, fmt.Errorf("a duration from 1m to 24h (like 10m), or off")
+	}
+	return d, nil
 }

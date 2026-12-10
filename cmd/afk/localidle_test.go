@@ -1,0 +1,274 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/lease"
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
+	"github.com/homelab-0/agent-flow-kit/internal/localrun"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
+)
+
+// setupIdle points the idle code at a temp state, with local.idle at
+// 10 minutes, and counts the idle watchers started.
+func setupIdle(t *testing.T, f *fakeEngines) (*int, *time.Time) {
+	t.Helper()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	watches := 0
+	oldNow, oldWatch, oldSet := idleNow, idleWatch, idleSettings
+	idleNow = func() time.Time { return now }
+	idleWatch = func() error { watches++; return nil }
+	idleSettings = func(*core.Core) (time.Duration, bool, bool) { return 10 * time.Minute, false, true }
+	t.Cleanup(func() { idleNow, idleWatch, idleSettings = oldNow, oldWatch, oldSet })
+	return &watches, &now
+}
+
+func localRoute(eng, url, model, state string) engine.Route {
+	return engine.Route{Harness: "claude", LaunchClass: router.LocalLaunch, Engine: eng, EngineURL: url, Model: model, ModelState: state}
+}
+
+func noteTo(buf *bytes.Buffer) func(string) {
+	return func(s string) { buf.WriteString(s + "\n") }
+}
+
+// A model AFK loaded for a run is let go after local.idle: Ollama is
+// told how long to keep it when the run ends. A model you loaded is
+// left as it is.
+func TestIdleOllamaKeepAlive(t *testing.T) {
+	fo, url := newFakeOllama(t)
+	fo.have["qwen3:8b"], fo.loaded["qwen3:8b"] = true, true
+	f := setupEngines(t)
+	watches, _ := setupIdle(t, f)
+	var notes bytes.Buffer
+	release, err := localLease(context.Background(), nil, localRoute("ollama", url, "qwen3:8b", "cold"), noteTo(&notes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live := lease.Live(f.e.State, leaseAlive); len(live) != 1 || !live[0].Owned || live[0].Action != lease.Expire {
+		t.Fatalf("leases = %+v", live)
+	}
+	release()
+	if len(fo.gens) != 1 || fo.gens[0]["keep_alive"] != "10m0s" || fo.gens[0]["prompt"] != "" {
+		t.Fatalf("generate calls = %+v", fo.gens)
+	}
+	if *watches != 0 {
+		t.Fatal("Ollama needs no watcher")
+	}
+	// Warm and never loaded by AFK: nothing is sent.
+	release, _ = localLease(context.Background(), nil, localRoute("ollama", url, "qwen3:8b", "warm"), noteTo(&notes))
+	// The mark from the first run says AFK loaded it, so this run owns it.
+	release()
+	if len(fo.gens) != 2 {
+		t.Fatalf("a model AFK loaded (and still has its mark) is AFK's: %+v", fo.gens)
+	}
+	fo.have["mine:1b"], fo.loaded["mine:1b"] = true, true
+	release, _ = localLease(context.Background(), nil, localRoute("ollama", url, "mine:1b", "warm"), noteTo(&notes))
+	release()
+	if len(fo.gens) != 2 {
+		t.Fatalf("touched a model you loaded: %+v", fo.gens[2:])
+	}
+	// One Ollama unloaded meanwhile isn't loaded again by the keep_alive.
+	delete(fo.loaded, "qwen3:8b")
+	release, _ = localLease(context.Background(), nil, localRoute("ollama", url, "qwen3:8b", "cold"), noteTo(&notes))
+	release()
+	if len(fo.gens) != 2 {
+		t.Fatalf("loaded an unloaded model: %+v", fo.gens[2:])
+	}
+	if notes.Len() != 0 {
+		t.Fatalf("notes: %s", notes.String())
+	}
+}
+
+// llama.cpp's router: the watcher unloads the model once due, and not
+// while another run holds it.
+func TestIdleLlamaUnload(t *testing.T) {
+	var mu sync.Mutex
+	var unloads []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models/unload" {
+			var b map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			mu.Lock()
+			unloads = append(unloads, b["model"])
+			mu.Unlock()
+			_, _ = io.WriteString(w, `{"success":true}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	f := setupEngines(t)
+	watches, now := setupIdle(t, f)
+	ctx := context.Background()
+	r := localRoute("llamacpp", srv.URL, "qwen", "cold")
+	release, err := localLease(ctx, nil, r, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if *watches != 1 {
+		t.Fatalf("watchers started: %d", *watches)
+	}
+	var logs bytes.Buffer
+	logf := func(format string, a ...any) { logs.WriteString(strings.TrimSpace(format) + "\n") }
+	act := func() time.Time {
+		next, err := lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+			return idleDo(ctx, f.e, m, logf)
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	if next := act(); len(unloads) != 0 || !next.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("unloaded before due: %v next %v", unloads, next)
+	}
+	*now = now.Add(10 * time.Minute)
+	if next := act(); len(unloads) != 1 || unloads[0] != "qwen" || !next.IsZero() {
+		t.Fatalf("unloads %v next %v", unloads, next)
+	}
+}
+
+// A server AFK started is stopped once idle and kept as stopped: routing
+// still finds its model, and the next run on it starts it again the
+// same way.
+func TestIdleStopAndStartOnRoute(t *testing.T) {
+	f, c := setupRun(t)
+	_, now := setupIdle(t, f)
+	markPulled(t, f)
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--port", "18123"); code != 0 {
+		t.Fatalf("run: %s", errb)
+	}
+	recs := localrun.Records(f.e.State)
+	if len(recs) != 1 || strings.Join(recs[0].Again, " ") != "--port 18123 --runtime docker" {
+		t.Fatalf("records = %+v", recs)
+	}
+	ctx := context.Background()
+	r := localRoute("vllm", recs[0].URL(), "model-afk", "warm")
+	release, err := localLease(ctx, nil, r, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := lease.Live(f.e.State, leaseAlive); len(l) != 1 || !l[0].Owned || l[0].Action != lease.Stop || l[0].Run != recs[0].Name {
+		t.Fatalf("lease = %+v", l)
+	}
+	release()
+	*now = now.Add(11 * time.Minute)
+	if _, err := lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+		return idleDo(ctx, f.e, m, func(string, ...any) {})
+	}, func(_ lease.Mark, err error) { t.Error(err) }); err != nil {
+		t.Fatal(err)
+	}
+	if c.called("rm") == nil || len(localrun.Records(f.e.State)) != 0 {
+		t.Fatalf("not stopped: %v", c.calls)
+	}
+	stopped := stoppedEngines(nil)
+	if len(stopped) != 1 || stopped[0].Engine != "vllm" || stopped[0].Models[0] != "model-afk" {
+		t.Fatalf("stopped = %+v", stopped)
+	}
+	// The next route to it starts it again, on the same port.
+	r.EngineState, r.ModelState = "stopped", "cold"
+	var notes bytes.Buffer
+	release, err = localLease(ctx, nil, r, noteTo(&notes))
+	if err != nil {
+		t.Fatalf("%v: %s", err, notes.String())
+	}
+	defer release()
+	recs = localrun.Records(f.e.State)
+	if len(recs) != 1 || recs[0].Port != 18123 {
+		t.Fatalf("not started again: %+v", recs)
+	}
+	if !strings.Contains(notes.String(), "starting model-vllm again") || !strings.Contains(notes.String(), "up after") {
+		t.Fatalf("notes: %s", notes.String())
+	}
+	if len(stoppedEngines(nil)) != 0 {
+		t.Fatal("still kept as stopped")
+	}
+}
+
+func TestStartOnRouteOffAndFailure(t *testing.T) {
+	f := setupEngines(t)
+	setupIdle(t, f)
+	p := lease.Parked{Engine: "vllm", URL: "http://127.0.0.1:1", Models: []string{"m"}, Run: "afk-x", Recipe: "x", Again: []string{"--port", "1"}}
+	if err := lease.SavePark(f.e.State, p); err != nil {
+		t.Fatal(err)
+	}
+	var ran [][]string
+	oldRun := idleRun
+	idleRun = func(args []string, _, stderr io.Writer) int {
+		ran = append(ran, args)
+		io.WriteString(stderr, "Pulling...\nafk local run: not enough GPU memory free\n")
+		return 1
+	}
+	t.Cleanup(func() { idleRun = oldRun })
+	r := localRoute("vllm", p.URL, "m", "cold")
+	r.EngineState = "stopped"
+	_, err := localLease(context.Background(), nil, r, func(string) {})
+	if err == nil || !strings.Contains(err.Error(), "not enough GPU memory free") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(ran) != 1 || strings.Join(ran[0], " ") != "x -y --port 1" {
+		t.Fatalf("ran %v", ran)
+	}
+	if len(lease.Live(f.e.State, leaseAlive)) != 0 {
+		t.Fatal("a run that didn't start kept its lease")
+	}
+	if len(stoppedEngines(nil)) != 0 {
+		t.Fatal("a server that won't start still routes")
+	}
+	_ = lease.SavePark(f.e.State, p)
+	idleSettings = func(*core.Core) (time.Duration, bool, bool) { return 10 * time.Minute, false, false }
+	if _, err := localLease(context.Background(), nil, r, func(string) {}); err == nil || !strings.Contains(err.Error(), "start_on_route is off") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// An engine AFK installed is remembered with its models while it runs;
+// routing sees it as stopped only when it doesn't answer.
+func TestRememberInstalledEngine(t *testing.T) {
+	f := setupEngines(t)
+	setupIdle(t, f)
+	yes := true
+	rememberEngines(f.e, []localengine.Info{
+		{Name: "ollama", Engine: "ollama", URL: "http://127.0.0.1:11434", Running: true, ByAFK: true, Messages: &yes, Models: []string{"a"}},
+		{Name: "lmstudio", Engine: "lmstudio", URL: "http://127.0.0.1:1234", Running: true, Messages: &yes, Models: []string{"b"}}, // not AFK's
+	})
+	found := []router.LocalEngine{{Engine: "ollama", URL: "http://localhost:11434/", Models: []string{"a", "c"}}}
+	if got := stoppedEngines(found); len(got) != 0 {
+		t.Fatalf("a running engine is not stopped: %+v", got)
+	}
+	got := stoppedEngines(nil)
+	if len(got) != 1 || strings.Join(got[0].Models, ",") != "a,c" {
+		t.Fatalf("stopped = %+v", got)
+	}
+	forgetEngine(f.e, "ollama")
+	if len(stoppedEngines(nil)) != 0 {
+		t.Fatal("forgotten engine still routes")
+	}
+}
+
+func TestLocalIdleCmd(t *testing.T) {
+	f := setupEngines(t)
+	setupIdle(t, f)
+	_ = lease.SavePark(f.e.State, lease.Parked{Engine: "vllm", URL: "http://127.0.0.1:8000", Models: []string{"m"}, Run: "afk-x", Recipe: "x"})
+	out, errb, code := runLocal("idle")
+	if code != 0 || !strings.Contains(out, "go after 10m with no run") || !strings.Contains(out, "afk local run x") {
+		t.Fatalf("exit %d: %s %s", code, out, errb)
+	}
+	out, _, code = runLocal("idle", "--json")
+	var doc map[string]any
+	if code != 0 || json.Unmarshal([]byte(out), &doc) != nil || doc["schema"] != "afk-local-idle/1" || doc["idle_seconds"] != 600.0 {
+		t.Fatalf("json: %s", out)
+	}
+}
