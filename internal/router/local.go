@@ -154,7 +154,7 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 		case f == nil:
 		case f.State == "sleeping" && (e.CanWake == nil || !e.CanWake(f.URL)):
 			// Asleep, and not AFK's to wake: a run there would fail.
-		case f.State == "sleeping" && e.WakeNeed != nil && len(f.Models) > 0:
+		case f.State == "sleeping" && e.WakeNeed != nil && len(f.Models) > 0 && !f.noMessages:
 			f.WakeNeed = e.WakeNeed(f.URL)
 			usable = append(usable, *f)
 		case f.noMessages && len(f.Models) > 0:

@@ -444,9 +444,12 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 		return nil // another run woke it meanwhile
 	}
 	// Waking takes back the memory sleeping freed: with other programs
-	// holding it, vLLM fails (CUDA out of memory). Said before trying.
+	// holding it, vLLM fails (CUDA out of memory). Routing passes such a
+	// server over; picked anyway (nothing else could take the run), AFK
+	// says so and still tries, since the figure may count memory another
+	// program let go of while the server went to sleep.
 	if why := wakeRoom(ctx, rec); why != "" {
-		return fmt.Errorf("AFK can't wake %s now: %s; afk local stop %s stops it for good", rec.Recipe, why, rec.Recipe)
+		note("afk: " + why + ", so waking " + rec.Recipe + " may fail")
 	}
 	note("afk: waking " + rec.Recipe + " (AFK put it to sleep after it sat idle)")
 	start := time.Now()
