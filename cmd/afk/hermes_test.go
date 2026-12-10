@@ -18,36 +18,42 @@ type fakeHermes struct {
 	cwd       string
 	addFails  bool // hermes mcp add exits 0 but saves nothing
 	testFails bool // hermes mcp test can't reach the server
+	listFails bool // hermes mcp list exits 1
 	stdin     []string
 }
 
 func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 	return hermesOps{
 		cwd: f.cwd,
-		lookPath: func(string) (string, error) {
-			if !f.installed {
+		lookPath: func(name string) (string, error) {
+			if !f.installed || name != "hermes" {
 				return "", errors.New("not found")
 			}
 			return "/usr/bin/hermes", nil
 		},
-		run: func(_ context.Context, argv []string, stdin string) (string, int, error) {
+		run: func(_ context.Context, argv []string, stdin string) (hermesOut, int, error) {
 			f.ran = append(f.ran, argv)
 			f.stdin = append(f.stdin, stdin)
 			switch strings.Join(argv[1:3], " ") {
 			case "mcp list":
-				return f.mcpList, 0, nil
+				if f.listFails {
+					return hermesOut{stderr: "config.yaml: bad YAML"}, 1, nil
+				}
+				return hermesOut{stdout: f.mcpList}, 0, nil
 			case "config get":
-				return f.adopt, 0, nil
+				return hermesOut{stdout: f.adopt}, 0, nil
 			case "mcp add":
 				if !f.addFails {
-					f.mcpList = "afk  stdio\n"
+					f.mcpList = `[{"name": "afk", "transport": "stdio", "enabled": true}]`
 				}
+			case "mcp enable":
+				f.mcpList = strings.Replace(f.mcpList, "false", "true", 1)
 			case "mcp test":
 				if f.testFails {
-					return "  ✗ Connection failed: afk exited", 1, nil
+					return hermesOut{stdout: "  ✗ Connection failed: afk exited"}, 1, nil
 				}
 			}
-			return "ok", 0, nil
+			return hermesOut{stdout: "ok"}, 0, nil
 		},
 		self:  func() (string, error) { return "/opt/afk/bin/afk", nil },
 		isTTY: tty,
@@ -58,7 +64,7 @@ func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 func (f *fakeHermes) changes() []string {
 	var out []string
 	for _, a := range f.ran {
-		if a[1] == "mcp" && a[2] == "add" || a[1] == "config" && a[2] == "set" {
+		if a[1] == "mcp" && (a[2] == "add" || a[2] == "enable") || a[1] == "config" && a[2] == "set" {
 			out = append(out, strings.Join(a[1:], " "))
 		}
 	}
@@ -174,5 +180,54 @@ func TestHermesConnectWithNothingToDo(t *testing.T) {
 	}
 	if code := hermesRun(f.ops(false, ""), []string{"connect", "--mode", "sideways"}, &out, &errb); code != 2 {
 		t.Errorf("a bad mode: %d", code)
+	}
+}
+
+func TestHermesListsAFK(t *testing.T) {
+	for in, want := range map[string][2]bool{
+		`[{"name": "afk", "enabled": true}]`:                                  {true, false},
+		`[{"name": "afk", "enabled": false}]`:                                 {true, true},
+		`[{"name": "afk2", "enabled": true}, {"name": "x", "target": "afk"}]`: {false, false},
+		`[]`:                        {false, false},
+		"  afk   stdio  /bin/afk\n": {true, false},
+		"  afk2  stdio  /bin/afk\n": {false, false},
+	} {
+		if found, off := hermesListsAFK(in); found != want[0] || off != want[1] {
+			t.Errorf("%q: %v %v", in, found, off)
+		}
+	}
+}
+
+func TestHermesConnectSwitchesOnADisabledServerAndTestsIt(t *testing.T) {
+	f := &fakeHermes{installed: true, mcpList: `[{"name": "afk", "enabled": false}]`, adopt: "false", cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"status"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "switched off") {
+		t.Errorf("status: %d %s", code, out.String())
+	}
+	out.Reset()
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y", "--mode", "edits"}, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	if got := strings.Join(f.changes(), "|"); got != "mcp enable afk" {
+		t.Errorf("changes: %s", got)
+	}
+	if !strings.Contains(out.String(), "apply only to a new one") {
+		t.Errorf("didn't say --mode was not applied:\n%s", out.String())
+	}
+}
+
+func TestHermesConnectStopsWhenTheListFails(t *testing.T) {
+	f := &fakeHermes{installed: true, listFails: true, adopt: "false", cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 1 || len(f.changes()) != 0 || !strings.Contains(errb.String(), "bad YAML") {
+		t.Errorf("%d %v %s", code, f.changes(), errb.String())
+	}
+}
+
+func TestHermesConnectWithNothingToDoStillTestsTheServer(t *testing.T) {
+	f := &fakeHermes{installed: true, mcpList: `[{"name": "afk", "enabled": true}]`, adopt: "false", testFails: true, cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't reach it") {
+		t.Errorf("%d %s", code, errb.String())
 	}
 }

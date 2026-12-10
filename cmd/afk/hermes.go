@@ -42,8 +42,8 @@ folder) and what they may do there (read-only by default).
 type hermesOps struct {
 	lookPath func(string) (string, error)
 	// run runs a hermes command with stdin as its input and gives its
-	// output and exit code.
-	run   func(ctx context.Context, argv []string, stdin string) (string, int, error)
+	// stdout, its stderr and its exit code.
+	run   func(ctx context.Context, argv []string, stdin string) (hermesOut, int, error)
 	self  func() (string, error)
 	cwd   string
 	isTTY bool
@@ -55,15 +55,18 @@ func defaultHermesOps() hermesOps {
 	fi, _ := os.Stdin.Stat()
 	return hermesOps{
 		lookPath: exec.LookPath,
-		run: func(ctx context.Context, argv []string, stdin string) (string, int, error) {
+		run: func(ctx context.Context, argv []string, stdin string) (hermesOut, int, error) {
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 			cmd.Stdin = strings.NewReader(stdin)
-			out, err := cmd.CombinedOutput()
+			var out, errOut strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &errOut
+			err := cmd.Run()
+			o := hermesOut{out.String(), errOut.String()}
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
-				return string(out), ee.ExitCode(), nil
+				return o, ee.ExitCode(), nil
 			}
-			return string(out), 0, err
+			return o, 0, err
 		},
 		self:  os.Executable,
 		cwd:   cwd,
@@ -71,6 +74,9 @@ func defaultHermesOps() hermesOps {
 		in:    os.Stdin,
 	}
 }
+
+// hermesOut is what a hermes command printed.
+type hermesOut struct{ stdout, stderr string }
 
 func isHermesCommand(argv []string) bool {
 	if len(argv) == 0 || argv[0] != "hermes" {
@@ -90,13 +96,17 @@ func hermesCmd(argv []string, stdout, stderr io.Writer) int {
 type hermesState struct {
 	Installed bool   `json:"installed"`
 	Path      string `json:"path,omitempty"`
-	// MCP says Hermes has an MCP server called afk.
-	MCP bool `json:"afk_mcp_server"`
+	// MCP says Hermes has an MCP server called afk; MCPOff that it is
+	// switched off there.
+	MCP    bool `json:"afk_mcp_server"`
+	MCPOff bool `json:"afk_mcp_server_disabled,omitempty"`
 	// AdoptsLogins says Hermes takes over Claude Code's and Codex's
 	// logins (auth.adopt_external_logins, true when unset). Unknown when
 	// Hermes didn't answer.
 	AdoptsLogins *bool  `json:"adopts_cli_logins"`
 	Problem      string `json:"problem,omitempty"`
+	// listFailed says hermes mcp list didn't answer, so MCP is a guess.
+	listFailed bool
 }
 
 func hermesRun(o hermesOps, argv []string, stdout, stderr io.Writer) int {
@@ -142,11 +152,11 @@ func hermesFind(o hermesOps) hermesState {
 	st.Installed, st.Path = true, p
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, code, err := o.run(ctx, []string{p, "mcp", "list"}, "")
+	out, code, err := o.run(ctx, []string{p, "mcp", "list", "--json"}, "")
 	if err != nil || code != 0 {
-		st.Problem = "hermes mcp list failed: " + hermesErr(out, err)
+		st.Problem, st.listFailed = "hermes mcp list failed: "+hermesErr(out, err), true
 	} else {
-		st.MCP = hermesListsAFK(out)
+		st.MCP, st.MCPOff = hermesListsAFK(out.stdout)
 	}
 	out, code, err = o.run(ctx, []string{p, "config", "get", "auth.adopt_external_logins", "--json"}, "")
 	if err != nil || code != 0 {
@@ -155,29 +165,50 @@ func hermesFind(o hermesOps) hermesState {
 		}
 		return st
 	}
-	st.AdoptsLogins = hermesAdopts(out)
+	st.AdoptsLogins = hermesAdopts(out.stdout)
 	return st
 }
 
-func hermesErr(out string, err error) string {
+// hermesErr is the first line of what a failed hermes command said,
+// stderr first.
+func hermesErr(out hermesOut, err error) string {
 	if err != nil {
 		return err.Error()
 	}
-	l, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	return l
+	for _, t := range []string{out.stderr, out.stdout} {
+		if t = strings.TrimSpace(t); t != "" {
+			l, _, _ := strings.Cut(t, "\n")
+			return strings.TrimSpace(l)
+		}
+	}
+	return "no output"
 }
 
-// hermesListsAFK reads hermes mcp list: a server called afk is a line
-// whose first word is afk.
-func hermesListsAFK(out string) bool {
+// hermesListsAFK reads hermes mcp list --json, a list of {name,
+// enabled}: whether there is a server called afk, and whether it is
+// switched off. Without JSON (an older Hermes) a server called afk is a
+// line whose first word is afk.
+func hermesListsAFK(out string) (found, off bool) {
+	var list []struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if t := strings.TrimSpace(out); strings.HasPrefix(t, "[") && json.Unmarshal([]byte(t), &list) == nil {
+		for _, s := range list {
+			if s.Name == "afk" {
+				return true, s.Enabled != nil && !*s.Enabled
+			}
+		}
+		return false, false
+	}
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
 		f := strings.Fields(strings.Trim(sc.Text(), " │|•*-"))
 		if len(f) > 0 && strings.Trim(f[0], ":") == "afk" {
-			return true
+			return true, false
 		}
 	}
-	return false
+	return false, false
 }
 
 // hermesAdopts reads hermes config get --json for the setting: Hermes
@@ -215,9 +246,12 @@ func hermesStatusText(st hermesState) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Hermes Agent: %s\n", st.Path)
-	if st.MCP {
+	switch {
+	case st.MCP && st.MCPOff:
+		b.WriteString("  ! AFK as an MCP server: switched off (afk hermes connect switches it on)\n")
+	case st.MCP:
 		b.WriteString("  AFK as an MCP server: yes\n")
-	} else {
+	default:
 		b.WriteString("  AFK as an MCP server: no (afk hermes connect adds it)\n")
 	}
 	switch {
@@ -236,7 +270,7 @@ func hermesStatusText(st hermesState) string {
 
 func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 	var dir, mode string
-	yes, keep := false, false
+	yes, keep, dirMode := false, false, false
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		next := func() (string, bool) {
@@ -253,10 +287,12 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 			if dir, ok = next(); !ok {
 				return 2
 			}
+			dirMode = true
 		case "--mode":
 			if mode, ok = next(); !ok {
 				return 2
 			}
+			dirMode = true
 		case "-y", "--yes":
 			yes = true
 		case "--keep-logins":
@@ -297,7 +333,13 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk hermes connect: Hermes Agent (hermes) is not on PATH")
 		return 1
 	}
-	self, err := o.self()
+	if st.listFailed {
+		// Without the list, an add could meet an afk already there and
+		// Hermes's "overwrite?" prompt: stop instead of guessing.
+		fmt.Fprintf(stderr, "afk hermes connect: %s\n", st.Problem)
+		return 1
+	}
+	self, err := hermesSelf(o)
 	if err != nil {
 		fmt.Fprintf(stderr, "afk hermes connect: can't tell where afk is: %v\n", err)
 		return 1
@@ -305,20 +347,33 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 	var steps [][]string
 	if !st.MCP {
 		steps = append(steps, append([]string{st.Path, "mcp", "add", "afk", "--command", self, "--args"}, serveArgs...))
+	} else if st.MCPOff {
+		steps = append(steps, []string{st.Path, "mcp", "enable", "afk"})
 	}
 	if !keep && (st.AdoptsLogins == nil || *st.AdoptsLogins) {
 		steps = append(steps, []string{st.Path, "config", "set", "auth.adopt_external_logins", "false"})
 	}
+	kept := ""
+	if st.MCP {
+		kept = "Hermes already has an MCP server called afk; it is kept as it is."
+		if dirMode {
+			kept += " --dir and --mode apply only to a new one: hermes mcp remove afk, then connect again, to change them."
+		}
+	}
 	if len(steps) == 0 {
-		fmt.Fprintln(stdout, "Hermes already has AFK as an MCP server and leaves your CLIs' logins alone. Nothing to do.")
+		fmt.Fprintln(stdout, kept)
+		if code := hermesTest(o, st.Path, stderr); code != 0 {
+			return code
+		}
+		fmt.Fprintln(stdout, "Hermes reaches AFK and leaves your CLIs' logins alone. Nothing to do.")
 		return 0
 	}
 	fmt.Fprintln(stdout, "afk hermes connect will run:")
 	for _, s := range steps {
 		fmt.Fprintln(stdout, "  "+shellJoin(s))
 	}
-	if st.MCP {
-		fmt.Fprintln(stdout, "(Hermes already has an MCP server called afk; it is left as it is.)")
+	if kept != "" {
+		fmt.Fprintln(stdout, "("+kept+")")
 	}
 	if !yes {
 		if !o.isTTY {
@@ -352,14 +407,44 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server; run %s to see why\n", retry)
 			return 1
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		out, code, err := o.run(ctx, []string{st.Path, "mcp", "test", "afk"}, "")
-		cancel()
-		if err != nil || code != 0 {
-			fmt.Fprintf(stderr, "afk hermes connect: Hermes saved the afk MCP server but can't reach it: %s\n(hermes mcp test afk tries again; hermes mcp remove afk takes it out)\n", hermesErr(out, err))
-			return 1
-		}
+	}
+	if code := hermesTest(o, st.Path, stderr); code != 0 {
+		return code
 	}
 	fmt.Fprintln(stdout, "Done. Restart Hermes's gateway (hermes gateway restart) if it is running, so it picks up the change.")
 	return 0
+}
+
+// hermesTest has Hermes reach the afk MCP server.
+func hermesTest(o hermesOps, hermes string, stderr io.Writer) int {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, code, err := o.run(ctx, []string{hermes, "mcp", "test", "afk"}, "")
+	if err != nil || code != 0 {
+		fmt.Fprintf(stderr, "afk hermes connect: Hermes has the afk MCP server but can't reach it: %s\n(hermes mcp test afk tries again; hermes mcp remove afk takes it out)\n", hermesErr(out, err))
+		return 1
+	}
+	return 0
+}
+
+// hermesSelf is the afk Hermes should start: the afk on PATH when it is
+// this same program, since that path survives an upgrade (os.Executable
+// gives the resolved, often versioned, file), else this program.
+func hermesSelf(o hermesOps) (string, error) {
+	self, err := o.self()
+	if err != nil {
+		return "", err
+	}
+	p, err := o.lookPath("afk")
+	if err != nil {
+		return self, nil
+	}
+	a, err1 := os.Stat(p)
+	b, err2 := os.Stat(self)
+	if err1 == nil && err2 == nil && os.SameFile(a, b) {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs, nil
+		}
+	}
+	return self, nil
 }
