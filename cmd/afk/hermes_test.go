@@ -17,6 +17,8 @@ type fakeHermes struct {
 	ran       [][]string
 	cwd       string
 	addFails  bool // hermes mcp add exits 0 but saves nothing
+	testFails bool // hermes mcp test can't reach the server
+	stdin     []string
 }
 
 func (f *fakeHermes) ops(tty bool, in string) hermesOps {
@@ -28,8 +30,9 @@ func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 			}
 			return "/usr/bin/hermes", nil
 		},
-		run: func(_ context.Context, argv []string) (string, int, error) {
+		run: func(_ context.Context, argv []string, stdin string) (string, int, error) {
 			f.ran = append(f.ran, argv)
+			f.stdin = append(f.stdin, stdin)
 			switch strings.Join(argv[1:3], " ") {
 			case "mcp list":
 				return f.mcpList, 0, nil
@@ -38,6 +41,10 @@ func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 			case "mcp add":
 				if !f.addFails {
 					f.mcpList = "afk  stdio\n"
+				}
+			case "mcp test":
+				if f.testFails {
+					return "  ✗ Connection failed: afk exited", 1, nil
 				}
 			}
 			return "ok", 0, nil
@@ -130,6 +137,31 @@ func TestHermesConnectSaysWhenHermesSavedNothing(t *testing.T) {
 	f := &fakeHermes{installed: true, adopt: "false", addFails: true, cwd: t.TempDir()}
 	var out, errb bytes.Buffer
 	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "didn't save") {
+		t.Errorf("%d %s", code, errb.String())
+	}
+}
+
+func TestHermesConnectAnswersTheToolPromptAndChecksHermesReachesAFK(t *testing.T) {
+	f := &fakeHermes{installed: true, adopt: "false", cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	var add, test bool
+	for i, a := range f.ran {
+		switch strings.Join(a[1:3], " ") {
+		case "mcp add":
+			add = f.stdin[i] == "y\n"
+		case "mcp test":
+			test = true
+		}
+	}
+	if !add || !test {
+		t.Errorf("add answered y: %v, tested: %v (%v)", add, test, f.ran)
+	}
+	g := &fakeHermes{installed: true, adopt: "false", testFails: true, cwd: t.TempDir()}
+	errb.Reset()
+	if code := hermesRun(g.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't reach it") || !strings.Contains(errb.String(), "Connection failed") {
 		t.Errorf("%d %s", code, errb.String())
 	}
 }

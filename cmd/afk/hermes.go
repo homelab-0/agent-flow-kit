@@ -41,8 +41,9 @@ folder) and what they may do there (read-only by default).
 // stand in for it.
 type hermesOps struct {
 	lookPath func(string) (string, error)
-	// run runs a hermes command and gives its output and exit code.
-	run   func(ctx context.Context, argv []string) (string, int, error)
+	// run runs a hermes command with stdin as its input and gives its
+	// output and exit code.
+	run   func(ctx context.Context, argv []string, stdin string) (string, int, error)
 	self  func() (string, error)
 	cwd   string
 	isTTY bool
@@ -54,8 +55,9 @@ func defaultHermesOps() hermesOps {
 	fi, _ := os.Stdin.Stat()
 	return hermesOps{
 		lookPath: exec.LookPath,
-		run: func(ctx context.Context, argv []string) (string, int, error) {
+		run: func(ctx context.Context, argv []string, stdin string) (string, int, error) {
 			cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+			cmd.Stdin = strings.NewReader(stdin)
 			out, err := cmd.CombinedOutput()
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
@@ -140,13 +142,13 @@ func hermesFind(o hermesOps) hermesState {
 	st.Installed, st.Path = true, p
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	out, code, err := o.run(ctx, []string{p, "mcp", "list"})
+	out, code, err := o.run(ctx, []string{p, "mcp", "list"}, "")
 	if err != nil || code != 0 {
 		st.Problem = "hermes mcp list failed: " + hermesErr(out, err)
 	} else {
 		st.MCP = hermesListsAFK(out)
 	}
-	out, code, err = o.run(ctx, []string{p, "config", "get", "auth.adopt_external_logins", "--json"})
+	out, code, err = o.run(ctx, []string{p, "config", "get", "auth.adopt_external_logins", "--json"}, "")
 	if err != nil || code != 0 {
 		if st.Problem == "" {
 			st.Problem = "hermes config get failed: " + hermesErr(out, err)
@@ -332,18 +334,29 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 	}
 	for _, s := range steps {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		out, code, err := o.run(ctx, s)
+		// hermes mcp add reaches the server, lists its tools and asks
+		// "Enable all N tools? [Y/n/select]"; the y answers that.
+		out, code, err := o.run(ctx, s, "y\n")
 		cancel()
 		if err != nil || code != 0 {
 			fmt.Fprintf(stderr, "afk hermes connect: %s failed: %s\n", shellJoin(s[1:3]), hermesErr(out, err))
 			return 1
 		}
 	}
-	// hermes mcp add exits 0 without saving when it can't reach the
-	// server and has no terminal to ask "save anyway?": look again.
+	// hermes mcp add can exit 0 without saving, and the y above also
+	// answers "save anyway?" when it can't reach the server: look again,
+	// then have Hermes reach AFK.
 	if !st.MCP {
+		retry := shellJoin(append([]string{"hermes", "mcp", "add", "afk", "--command", self, "--args"}, serveArgs...))
 		if after := hermesFind(o); !after.MCP {
-			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server (it saves one only after reaching it); run %s to see why\n", shellJoin([]string{"hermes", "mcp", "add", "afk", "--command", self, "--args", strings.Join(serveArgs, " ")}))
+			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server; run %s to see why\n", retry)
+			return 1
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		out, code, err := o.run(ctx, []string{st.Path, "mcp", "test", "afk"}, "")
+		cancel()
+		if err != nil || code != 0 {
+			fmt.Fprintf(stderr, "afk hermes connect: Hermes saved the afk MCP server but can't reach it: %s\n(hermes mcp test afk tries again; hermes mcp remove afk takes it out)\n", hermesErr(out, err))
 			return 1
 		}
 	}
