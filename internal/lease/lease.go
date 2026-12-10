@@ -395,7 +395,9 @@ func Watching(state string, alive Alive) bool {
 	if Pending(state) {
 		return true
 	}
-	for _, l := range Live(state, alive) {
+	// Every lease file, not only live ones: one whose run just died is
+	// turned into a mark by the next sweep, which the watcher makes.
+	for _, l := range Leases(state) {
 		if l.Owned && l.Action != "" {
 			return true
 		}

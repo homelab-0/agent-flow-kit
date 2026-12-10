@@ -224,7 +224,8 @@ func CanonLocalURL(u string) (string, bool) {
 	if port == "" {
 		port = map[string]string{"http": "80", "https": "443"}[p.Scheme]
 	}
-	return p.Scheme + "://" + net.JoinHostPort(host, port), true
+	// Two prefixes on one port (local.urls) are two engines to AFK.
+	return p.Scheme + "://" + net.JoinHostPort(host, port) + strings.TrimRight(p.EscapedPath(), "/"), true
 }
 
 // probeEngine finds which engine answers at base and the chat models it
