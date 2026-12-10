@@ -417,7 +417,7 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: idleNow().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
 	if err := localrun.Save(e.State, rec); err != nil {
 		return fail(leftContainer(ctx, rt, spec.Name, err))
 	}
@@ -680,6 +680,17 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 			} else {
 				fmt.Fprintf(stdout, "Stopped and removed %s.\n", r.Name)
 			}
+		}
+		return 0
+	}
+	// A server AFK stopped for being idle has no record, only its entry
+	// for starting it again: stopping it forgets that.
+	if p, ok := lease.Find(e.State, func(p lease.Parked) bool { return p.Run != "" && (p.Recipe == which || p.Run == which) }); ok {
+		forgetRun(e, p.Run)
+		if asJSON {
+			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": p.Run, "was_gone": true})
+		} else {
+			fmt.Fprintf(stdout, "%s was stopped already (AFK stopped it after it sat idle); AFK won't start it again for a route.\n", p.Run)
 		}
 		return 0
 	}
