@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/core"
@@ -38,18 +37,25 @@ var busyAFKRuns = func() bool {
 // the TUI and afk serve route many times a minute, and a read samples
 // for three seconds.
 var busyKept struct {
-	sync.Mutex
-	at time.Time
-	b  *router.GPUBusy
+	turn chan struct{} // held by the one read under way
+	at   time.Time
+	b    *router.GPUBusy
 }
+
+func init() { busyKept.turn = make(chan struct{}, 1) }
 
 const busyKeep = 10 * time.Second
 
 // gpuBusy is what the GPUs are doing besides the local models, for
 // routing (core.GPUBusy). Nil when no GPU was read.
 func gpuBusy(ctx context.Context) *router.GPUBusy {
-	busyKept.Lock()
-	defer busyKept.Unlock()
+	// One read at a time; a caller that gives up stops waiting for it.
+	select {
+	case busyKept.turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	defer func() { <-busyKept.turn }()
 	if !busyKept.at.IsZero() && time.Since(busyKept.at) < busyKeep {
 		return busyKept.b
 	}
@@ -252,5 +258,12 @@ func gpuRoom(g gpuNow) (int64, bool) {
 		}
 		ollama += pr.Mem
 	}
-	return max(g.VRAMTotal-g.VRAMUsed+ollama, 0), true
+	// The programs are read a moment before the card's use: Ollama's
+	// memory larger than the card's use now, or room past the card's
+	// size, means one moved in between, and the room isn't known.
+	room := g.VRAMTotal - g.VRAMUsed + ollama
+	if ollama > g.VRAMUsed || room > g.VRAMTotal {
+		return 0, false
+	}
+	return max(room, 0), true
 }

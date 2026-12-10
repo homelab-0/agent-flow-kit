@@ -449,6 +449,9 @@ func TestVLLMSleepAndWake(t *testing.T) {
 	if !asleep || c.called("rm") != nil || len(localrun.Records(f.e.State)) != 1 || len(stoppedEngines(nil)) != 0 {
 		t.Fatalf("not put to sleep: asleep %v calls %v", asleep, calls)
 	}
+	if got, _ := localrun.Find(f.e.State, rec.Name); got.SleptAt.IsZero() {
+		t.Fatal("no mark that AFK put it to sleep")
+	}
 	var out bytes.Buffer
 	if localIdleCmd(nil, &out, io.Discard) != 0 || !strings.Contains(out.String(), "Asleep (a route to its model wakes it):\n  model-vllm") {
 		t.Errorf("idle: %s", out.String())
@@ -466,6 +469,18 @@ func TestVLLMSleepAndWake(t *testing.T) {
 	}
 	if lt, ok := loadtime.Of(loadtime.Read(f.e.State), loadtime.Wake("vllm"), "model-afk"); !ok || lt.N != 1 {
 		t.Errorf("wake not timed: %+v", lt)
+	}
+	if got, _ := localrun.Find(f.e.State, rec.Name); !got.SleptAt.IsZero() {
+		t.Error("mark kept after the wake")
+	}
+	// Put to sleep some other way: AFK leaves it alone.
+	asleep = true
+	if _, ok := sleeperAt(f.e, rec.URL()); ok {
+		t.Error("a server AFK didn't put to sleep counts as AFK's")
+	}
+	var quiet bytes.Buffer
+	if err := wakeSleeper(ctx, f.e, r, noteTo(&quiet)); err != nil || !asleep || quiet.Len() != 0 {
+		t.Errorf("woke a server AFK didn't put to sleep: %v %q", err, quiet.String())
 	}
 }
 

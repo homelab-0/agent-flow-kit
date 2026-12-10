@@ -117,11 +117,14 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 			return
 		}
 		if len(usable) == 0 {
+			// No engine to judge: the read isn't waited for.
 			bcancel()
+			return
 		}
-		<-busyDone
-		if len(usable) > 0 {
+		select {
+		case <-busyDone:
 			busy = read
+		case <-bctx.Done():
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -271,16 +274,23 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	if le.Engine == "" {
 		le.Engine = engineFromProbe(ctx, c, base)
 	}
+	sleep := vllmAwake
+	if le.Engine == "vllm" {
+		sleep = vllmSleepState(ctx, c, base)
+	}
 	switch {
 	case le.Engine == "lmstudio":
 		le.Models, le.Embedding = lmStudioModels(ctx, c, base, le.Models, le.Embedding, le)
 	case router:
 		le.Loaded, le.LoadedRead = routerLoaded, true
-	case le.Engine == "vllm" && vllmAsleep(ctx, c, base):
-		// Put to sleep (its weights in system memory): AFK wakes the ones
-		// it put to sleep for a run, so their model routes as cold.
-		// Another is passed over (probeLocal).
-		le.State, le.LoadedRead = "sleeping", true
+	case sleep != vllmAwake:
+		if sleep == vllmAsleep {
+			// Put to sleep (its weights in system memory): AFK wakes the
+			// ones it put to sleep for a run, so their model routes as
+			// cold. Another is passed over (probeLocal).
+			le.State, le.LoadedRead = "sleeping", true
+		}
+		// Unknown: whether its model is in memory isn't known either.
 	case oneModelEngines[le.Engine]:
 		// One model per server, loaded before the server answers.
 		le.Loaded, le.LoadedRead = append([]string(nil), le.Models...), true
@@ -792,12 +802,39 @@ func coldLabel(lt *loadtime.Estimate) string {
 	return "cold load on a quick task (loads in " + loadtime.Text(lt.Seconds) + ")"
 }
 
-// vllmAsleep reports whether a vLLM server is in sleep mode: started
+type vllmSleep int
+
+const (
+	vllmAwake vllmSleep = iota
+	vllmAsleep
+	vllmSleepUnknown
+)
+
+// vllmSleepState says whether a vLLM server is in sleep mode: started
 // with --enable-sleep-mode and VLLM_SERVER_DEV_MODE=1, it answers
-// GET /is_sleeping. Any other server doesn't, and is awake.
-func vllmAsleep(ctx context.Context, c *http.Client, base string) bool {
-	var st struct {
-		IsSleeping bool `json:"is_sleeping"`
+// GET /is_sleeping. A server without that endpoint (404) is awake; a
+// failed read leaves it unknown.
+func vllmSleepState(ctx context.Context, c *http.Client, base string) vllmSleep {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/is_sleeping", nil)
+	if err != nil {
+		return vllmSleepUnknown
 	}
-	return getJSON(ctx, c, base+"/is_sleeping", nil, &st) && st.IsSleeping
+	resp, err := c.Do(req)
+	if err != nil {
+		return vllmSleepUnknown
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return vllmAwake
+	}
+	var st struct {
+		IsSleeping *bool `json:"is_sleeping"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&st) != nil || st.IsSleeping == nil {
+		return vllmSleepUnknown
+	}
+	if *st.IsSleeping {
+		return vllmAsleep
+	}
+	return vllmAwake
 }

@@ -353,10 +353,10 @@ func startLock(ctx context.Context, e localengine.Env, u string) (*statefile.Loc
 	return acquireCtx(ctx, filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
 }
 
-// sleeperAt is the vLLM server AFK started in sleep mode at u.
+// sleeperAt is the vLLM server AFK put to sleep at u.
 func sleeperAt(e localengine.Env, u string) (localrun.Record, bool) {
 	for _, rec := range localrun.Records(e.State) {
-		if rec.Sleep && router.SameLocalURL(rec.URL(), u) {
+		if rec.Sleep && !rec.SleptAt.IsZero() && router.SameLocalURL(rec.URL(), u) {
 			return rec, true
 		}
 	}
@@ -364,9 +364,13 @@ func sleeperAt(e localengine.Env, u string) (localrun.Record, bool) {
 }
 
 // vllmHTTP asks vLLM to sleep or wake: either can take a while for a
-// big model (its weights move between GPU and system memory), so only
-// the caller's context bounds it.
+// big model (its weights move between GPU and system memory), so the
+// callers give each a deadline of its own (vllmWakeWait for a wake).
 var vllmHTTP = &http.Client{}
+
+// vllmWakeWait bounds a wake: vLLM measured seconds for big models, so
+// a server still waking after this is stuck.
+var vllmWakeWait = 5 * time.Minute
 
 // vllmPost POSTs to one of vLLM's sleep endpoints.
 func vllmPost(ctx context.Context, u string) error {
@@ -415,7 +419,10 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 	if !ok {
 		return nil
 	}
-	if asleep, _ := vllmSleeping(ctx, rec.URL()); !asleep {
+	// Asleep or not known (a failed read): only a server that says it is
+	// awake isn't woken. Waking an awake server changes nothing.
+	if asleep, ok := vllmSleeping(ctx, rec.URL()); ok && !asleep {
+		forgetSlept(e, rec)
 		return nil
 	}
 	lk, err := startLock(ctx, e, rec.URL())
@@ -423,18 +430,37 @@ func wakeSleeper(ctx context.Context, e localengine.Env, r engine.Route, note fu
 		return fmt.Errorf("another AFK run is waking %s: %v", rec.URL(), err)
 	}
 	defer lk.Release()
-	if asleep, _ := vllmSleeping(ctx, rec.URL()); !asleep {
+	if asleep, ok := vllmSleeping(ctx, rec.URL()); ok && !asleep {
+		forgetSlept(e, rec)
 		return nil // another run woke it meanwhile
 	}
 	note("afk: waking " + rec.Recipe + " (AFK put it to sleep after it sat idle)")
 	start := time.Now()
-	if err := vllmPost(ctx, strings.TrimRight(rec.URL(), "/")+"/wake_up"); err != nil {
+	wctx, wcancel := context.WithTimeout(ctx, vllmWakeWait)
+	err = vllmPost(wctx, strings.TrimRight(rec.URL(), "/")+"/wake_up")
+	wcancel()
+	if err != nil {
 		return fmt.Errorf("AFK couldn't wake %s: %v", rec.Recipe, err)
 	}
+	if asleep, ok := vllmSleeping(ctx, rec.URL()); !ok || asleep {
+		return fmt.Errorf("AFK asked %s to wake, but it doesn't say it is awake", rec.Recipe)
+	}
+	forgetSlept(e, rec)
 	took := time.Since(start)
 	_ = loadtime.Add(e.State, loadtime.Record{Engine: loadtime.Wake("vllm"), Model: r.Model, Seconds: loadSecs(took), Source: "wake", At: time.Now().UTC()})
 	note("afk: " + rec.Recipe + " awake after " + loadtime.Text(took.Seconds()))
 	return nil
+}
+
+// forgetSlept clears the mark that AFK put rec to sleep, once it is
+// awake, if the record is still that server's.
+func forgetSlept(e localengine.Env, rec localrun.Record) {
+	cur, ok := localrun.Find(e.State, rec.Name)
+	if !ok || !cur.StartedAt.Equal(rec.StartedAt) || cur.SleptAt.IsZero() {
+		return
+	}
+	cur.SleptAt = time.Time{}
+	_ = localrun.Save(e.State, cur)
 }
 
 // startParked starts the server AFK stopped (or the engine AFK
@@ -590,7 +616,7 @@ func localIdleCmd(argv []string, stdout, stderr io.Writer) int {
 	// The vLLM servers AFK put to sleep (local.vllm_sleep).
 	asleep := []string{}
 	for _, rec := range localrun.Records(e.State) {
-		if !rec.Sleep {
+		if !rec.Sleep || rec.SleptAt.IsZero() {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -834,6 +860,11 @@ func idleStop(ctx context.Context, e localengine.Env, m lease.Mark, logf func(st
 		scancel()
 		if err == nil {
 			if asleep, _ := vllmSleeping(ctx, r.URL()); asleep {
+				// Marked, so routing and the next run know AFK may wake it.
+				r.SleptAt = idleNow().UTC()
+				if err := localrun.Save(e.State, r); err != nil {
+					logf("couldn't note that %s sleeps (%v)", r.Name, err)
+				}
 				logf("put %s (%s) at %s to sleep after it sat idle since %s", r.Recipe, r.Name, r.URL(), m.Since.Format(time.RFC3339))
 				return nil, nil
 			}

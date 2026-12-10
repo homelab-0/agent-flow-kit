@@ -12,8 +12,8 @@ import (
 
 // Other programs keeping the GPU busy: local work goes elsewhere when
 // something else can take it, and runs here, saying so, when nothing
-// can. A cold model too big for what they leave isn't loaded at all,
-// unless you picked it.
+// can. A cold model that may not fit in what they leave is used last,
+// and never held back when you picked it.
 func TestBusyGate(t *testing.T) {
 	const url = "http://127.0.0.1:11434"
 	probe := &Probe{
@@ -51,7 +51,7 @@ func TestBusyGate(t *testing.T) {
 	}
 	// Passed over for one that fits, and said.
 	rt = sel("", false)
-	if rt.Model != "small:8b" || rt.LocalBusy != "" {
+	if rt.Model != "small:8b" || rt.LocalBusy != "" || !strings.Contains(rt.LocalPassedOver, "big:70b may not fit now") {
 		t.Fatalf("both: %+v", rt)
 	}
 	// Bigger than the GPU: the engine splits it with system memory
@@ -94,8 +94,12 @@ func TestGPUBusyText(t *testing.T) {
 
 // A vLLM server in sleep mode routes as cold, its engine as sleeping.
 func TestVLLMAsleep(t *testing.T) {
-	asleep := true
+	asleep, broken := true, false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken && r.URL.Path == "/is_sleeping" {
+			w.WriteHeader(500)
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/models":
 			_, _ = io.WriteString(w, `{"data":[{"id":"model-afk","owned_by":"vllm"}]}`)
@@ -121,5 +125,29 @@ func TestVLLMAsleep(t *testing.T) {
 	got, _, _, _ = probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
 	if len(got) != 1 || got[0].State == "sleeping" || len(got[0].Loaded) != 1 {
 		t.Fatalf("awake: %+v", got)
+	}
+	// A failed read: whether its model is in memory isn't known.
+	broken = true
+	got, _, _, _ = probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
+	if len(got) != 1 || got[0].State == "sleeping" || got[0].LoadedRead {
+		t.Fatalf("unknown: %+v", got)
+	}
+	// No sleep endpoint (404): an ordinary server, awake.
+	broken = false
+	srv.Close()
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"model-afk","owned_by":"vllm"}]}`)
+		case "/v1/messages":
+			w.WriteHeader(400)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	got, _, _, _ = probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{srv.URL}})
+	if len(got) != 1 || !got[0].LoadedRead || len(got[0].Loaded) != 1 {
+		t.Fatalf("no endpoint: %+v", got)
 	}
 }

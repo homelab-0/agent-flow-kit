@@ -399,8 +399,9 @@ type Local struct {
 	StartOnRoute string `toml:"start_on_route,omitempty"`
 	// BusyGate "on" (default) reads the GPUs before routing to a local
 	// model: one that other programs keep more than 30% busy gets local
-	// work only when nothing else can take it, and a model that can't
-	// fit beside them isn't loaded. "off" doesn't look.
+	// work only when nothing else can take it, and a cold model that may
+	// not fit beside them is passed over, used only as the last local
+	// choice. "off" doesn't look.
 	BusyGate string `toml:"busy_gate,omitempty"`
 	// VLLMSleep "on" starts vLLM recipes (afk local run) in sleep mode:
 	// once idle AFK puts the server to sleep (its weights move to system

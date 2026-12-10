@@ -37,6 +37,14 @@ func TestOthersUtilAndRoom(t *testing.T) {
 	if room, ok := gpuRoom(g); !ok || room != 22<<30 {
 		t.Errorf("room %d %v", room>>30, ok)
 	}
+	// Ollama read holding more than the card's use now: it let go (and
+	// something else may have taken it) between the reads.
+	used := g.VRAMUsed
+	g.VRAMUsed = 8 << 30
+	if _, ok := gpuRoom(g); ok {
+		t.Error("room from reads that disagree")
+	}
+	g.VRAMUsed = used
 	// vLLM keeps what it took: its memory isn't room.
 	g.Owners = []localengine.Owner{ownOther, ownVLLM}
 	if room, ok := gpuRoom(g); !ok || room != 12<<30 {

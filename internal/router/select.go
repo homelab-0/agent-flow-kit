@@ -206,6 +206,9 @@ type Route struct {
 	// effective score even unrated, since on a quick task the light model
 	// is the point, not its benchmark.
 	light bool
+	// seq is the route's place among the candidates, which breaks a tie
+	// (the sort keeps their order).
+	seq int
 
 	// Set on the fallback route only.
 	NoEligibleCandidate  bool              `json:"no_eligible_candidate,omitempty"`
@@ -761,7 +764,7 @@ func (r *Router) Select(in Input) Route {
 	// blocked local models that can't load now (their reason in
 	// LocalPassedOver).
 	var routes, lastResort, busyLocal, blocked []Route
-	for _, c := range cands {
+	for seq, c := range cands {
 		if !probe.Harnesses[c.Harness].Installed {
 			continue
 		}
@@ -1058,6 +1061,7 @@ func (r *Router) Select(in Input) Route {
 			spec = &s
 		}
 		route := Route{
+			seq:   seq,
 			Stage: in.Stage, Round: in.Round, TaskClass: tc, Risk: in.Risk,
 			CandidateID: c.ID, Harness: c.Harness, LaunchClass: c.LaunchClass, Model: c.Model,
 			CanonicalModel: c.CanonicalModel, ModelFamily: c.ModelFamily, SpecialistDomain: spec,
@@ -1138,11 +1142,13 @@ func (r *Router) Select(in Input) Route {
 	}
 	sortRoutes(routes)
 	// Said only of local models that would have ranked above the route
-	// picked: the ones that wouldn't have don't change the choice.
+	// picked (or tied with it and come first, which the sort keeps): the
+	// ones that wouldn't have don't change the choice.
 	var passed []string
+	before := func(x, y Route) bool { return ahead(x, y) || !ahead(y, x) && x.seq < y.seq }
 	note := func(rs []Route, why func(Route) string) {
 		for _, x := range rs {
-			if w := why(x); w != "" && (len(routes) == 0 || ahead(x, routes[0])) && !slices.Contains(passed, w) {
+			if w := why(x); w != "" && (len(routes) == 0 || before(x, routes[0])) && !slices.Contains(passed, w) {
 				passed = append(passed, w)
 			}
 		}

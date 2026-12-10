@@ -295,6 +295,10 @@ type Record struct {
 	// idle AFK puts it to sleep rather than stopping it, and wakes it for
 	// the next run.
 	Sleep bool `json:"sleep,omitempty"`
+	// SleptAt is when AFK put it to sleep for being idle; zero once it
+	// woke it, and for a server put to sleep some other way, which AFK
+	// leaves alone.
+	SleptAt time.Time `json:"slept_at,omitzero"`
 	// Status is what the container program says now (filled by List).
 	Status string `json:"status,omitempty"`
 }
