@@ -9,6 +9,17 @@ claude mcp add afk -- afk mcp serve
 codex mcp add afk -- afk mcp serve
 ```
 
+In [Hermes Agent](https://github.com/NousResearch/hermes-agent), add it under `mcp_servers` in `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  afk:
+    command: afk
+    args: [mcp, serve]
+```
+
+Hermes connects as `hermes-agent`. It isn't a CLI AFK routes to, so a run can't go back to it, and it runs many makers' models, so its `second_opinion` calls name `not_vendor` (below) and its `pick_model` calls name `cli`.
+
 Or add it to every CLI AFK manages, through [AFK's own list](mcp.md):
 
 ```sh
@@ -35,7 +46,7 @@ The model in your CLI sees only what it passes to the tool, so `run` and `second
 ## It never asks itself
 
 - A task never goes back to the CLI that asked, as long as AFK knows which CLI that is. AFK reads the CLI's name when it connects (Claude Code says `claude-code`, Codex says `codex-mcp-client`). The name wins over `--from`, so one registration synced into every CLI still knows each one. `--from <cli>` is for a CLI whose name AFK doesn't know. Without it, `run` and `route` say they may route back to that CLI, and `second_opinion` refuses, because AFK can't be sure the review goes to another vendor.
-- `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only. A CLI that runs several makers' models (OpenCode, pi, Cursor, Copilot) can't ask for one, since AFK can't tell whose model is asking.
+- `second_opinion` goes to a CLI whose model comes from another maker. From Claude Code, Codex or Grok may review, but Claude may not. The reviewer has to be on its own plan and able to run read-only. A CLI or agent that runs several makers' models (OpenCode, pi, Cursor, Copilot, Hermes) passes `not_vendor`: who made the model that wrote the answer (`anthropic`, `openai`, `google`, `xai`, `moonshot`, `alibaba`), or that model's name. Without it AFK can't tell whose model is asking, and refuses. A CLI that runs one maker's models may pass it too, when the answer came from someone else: Codex asking about Grok's answer with `not_vendor: xai` gets neither OpenAI nor xAI.
 - An `afk mcp serve` inside a run another `afk mcp serve` started refuses `run` and `second_opinion`, so CLIs can't hand a task back and forth through it. Each CLI a run starts is told so in its environment. Codex keeps most variables from its MCP servers, so AFK also looks at the processes above it: if one of them is `afk mcp serve`, it refuses. This guard is for `afk mcp serve` only. A run in `edits`, `auto` or `yolo` can still start a CLI from its shell, as any command can.
 - A call that came through [`afk serve`](serve.md) is refused by every tool, found the same two ways. Whoever called `afk serve` isn't you, and through `afk mcp serve` they could reach your plans whatever `serve.plan_runs` says.
 - AFK reads the processes above it from `/proc` on Linux and with `ps` on macOS. When it can't read them, `run` and `second_opinion` refuse rather than risk it; `route` and `usage` still answer, since they run nothing. Windows gives a process's name but not its command line, so there, inside any `afk` (its own TUI included), `run` and `second_opinion` refuse as well.

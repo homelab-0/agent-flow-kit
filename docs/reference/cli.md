@@ -485,7 +485,7 @@ See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `impo
 
 ## `afk mcp serve`
 
-`afk mcp serve` is an MCP server on stdin and stdout, for a CLI to start: `claude mcp add afk -- afk mcp serve`. Its tools are `route`, `run`, `usage` and `second_opinion`. `--mode` (`read-only` by default, or `answer`, `edits`, `auto`, `yolo`), `--dir` (default: the folder it starts in), `--from <cli>` and `--per-minute`, `--per-day`, `--concurrent` set what its runs may do. See [AFK inside your CLI](../guides/mcp-serve.md).
+`afk mcp serve` is an MCP server on stdin and stdout, for a CLI to start: `claude mcp add afk -- afk mcp serve`. Its tools are `route`, `pick_model`, `run`, `usage` and `second_opinion` (which takes `not_vendor` when the caller runs several makers' models, as Hermes does). `--mode` (`read-only` by default, or `answer`, `edits`, `auto`, `yolo`), `--dir` (default: the folder it starts in), `--from <cli>` and `--per-minute`, `--per-day`, `--concurrent` set what its runs may do. See [AFK inside your CLI](../guides/mcp-serve.md).
 
 `afk mcp tools --spec <file> --calls <file>` is the MCP server [`afk serve`](../guides/serve.md#tool-calling) starts for a call with tools. It offers the tools in the spec, writes each call the model makes to the calls file and never answers it. It isn't for running by hand.
 
