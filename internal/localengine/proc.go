@@ -92,3 +92,8 @@ func ProcessMayRun(pid int, ident string) bool {
 	}
 	return pidRuns(pid)
 }
+
+// PIDRuns reports whether some process has pid now, whoever it is.
+func PIDRuns(pid int) bool {
+	return pid > 0 && pidRuns(pid)
+}

@@ -80,11 +80,12 @@ func idleEnv() localengine.Env {
 }
 
 // leaseAlive reports whether the AFK process that holds a lease still
-// runs. One whose start time couldn't be read is taken for alive only
-// when it is this process.
+// runs. One whose start time couldn't be read (ps timed out on a busy
+// Mac) is alive while its pid runs: a reused pid keeps a model a little
+// longer, which is safer than letting go of one a run still uses.
 func leaseAlive(pid int, ident string) bool {
 	if ident == "" {
-		return pid == os.Getpid()
+		return pid == os.Getpid() || localengine.PIDRuns(pid)
 	}
 	return localengine.ProcessMayRun(pid, ident)
 }
@@ -273,8 +274,11 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 		// This run started it: AFK lets it go once idle.
 		action, run = idleAction(e, r)
 		if action != "" {
-			_ = lease.Own(e.State, l.ID, action, run)
-			l.Owned, l.Action, l.Run = true, action, run
+			if lease.Own(e.State, l.ID, action, run) == nil {
+				l.Owned, l.Action, l.Run = true, action, run
+				// Watched while this run lasts, in case it is killed.
+				_ = idleWatch()
+			}
 		}
 	}
 	return release, nil
@@ -344,6 +348,11 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 		args := append([]string{p.Recipe, "-y"}, p.Again...)
 		if code := idleRun(ctx, args, io.Discard, &buf); code != 0 && !answers(ctx, p.URL) {
 			if ctx.Err() != nil {
+				// The run gave up (its route was cancelled): the server is
+				// still AFK's to start next time, unless it runs now.
+				if _, ok := localrun.Find(e.State, p.Run); !ok {
+					_ = lease.SavePark(e.State, p)
+				}
 				return false, ctx.Err()
 			}
 			// Routing would pick it again and again: it is left to you.
@@ -600,6 +609,10 @@ func watchIdle(ctx context.Context, e localengine.Env, lk *statefile.Lock, logf 
 }
 
 // idleDo unloads an idle model, or stops the idle server AFK started.
+// killedGrace is how long Ollama keeps a model of a killed run once
+// AFK's idle wait is over.
+const killedGrace = time.Minute
+
 func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(string, ...any)) (*lease.Parked, error) {
 	// Each is bounded: the idle file is locked while AFK acts.
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -612,8 +625,11 @@ func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(stri
 	case m.Action == lease.Stop:
 		return idleStop(ctx, e, m, logf)
 	case m.Engine == "ollama":
-		// A run that was killed: unload it, if Ollama still has it (asking
-		// for one it doesn't have would load it).
+		// A run that was killed: nobody told Ollama when to let it go.
+		// It goes a minute from now, unless something asks for it
+		// meanwhile (your own use resets that, as on any release): a hard
+		// unload could pull it from under you. Asking for one Ollama
+		// doesn't have would load it, so only a listed one is told.
 		o := localstore.Ollama{Base: m.URL, Client: idleHTTP}
 		ps, err := o.PS(ctx)
 		if err != nil {
@@ -621,10 +637,10 @@ func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(stri
 		}
 		for _, x := range ps {
 			if strings.EqualFold(x.Name, m.Model) || strings.EqualFold(x.Model, m.Model) || strings.EqualFold(x.Name, m.Model+":latest") {
-				if err := o.Unload(ctx, x.Name); err != nil {
+				if _, err := o.Load(ctx, x.Name, 0, killedGrace.String()); err != nil {
 					return nil, err
 				}
-				logf("unloaded %s from Ollama at %s after it sat idle since %s", m.Model, m.URL, m.Since.Format(time.RFC3339))
+				logf("told Ollama at %s to let %s go in %s (the run on it ended without letting go; idle since %s)", m.URL, m.Model, killedGrace, m.Since.Format(time.RFC3339))
 			}
 		}
 		return nil, nil
@@ -666,8 +682,8 @@ func idleStop(ctx context.Context, e localengine.Env, m lease.Mark, logf func(st
 	}
 	defer release()
 	r, ok := localrun.Find(e.State, m.Run)
-	if !ok || !router.SameLocalURL(r.URL(), m.URL) || r.StartedAt.After(m.Since) {
-		return nil, nil // stopped, or started again (by you), meanwhile
+	if !ok || !router.SameLocalURL(r.URL(), m.URL) || r.StartedAt.After(m.Since) || r.Keep {
+		return nil, nil // stopped, started again (by you) meanwhile, or kept
 	}
 	if _, err := localrun.StopRecord(ctx, runRunner, r); err != nil {
 		return nil, err

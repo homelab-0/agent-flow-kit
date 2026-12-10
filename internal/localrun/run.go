@@ -145,7 +145,7 @@ func (s Spec) Argv(rt Runtime, hostPort int, snapshot func(repo, rev string) str
 	}
 	sort.Strings(s.TokenEnv)
 	for _, k := range s.TokenEnv {
-		a = append(a, "--env", k) // its value comes from AFK's environment
+		a = append(a, "--env", k) // its value comes from the container program's environment (set for this start only)
 	}
 	mounts, err := s.mounts(snapshot)
 	if err != nil {

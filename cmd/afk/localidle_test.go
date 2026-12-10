@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -341,8 +342,9 @@ func TestIdleText(t *testing.T) {
 	}
 }
 
-// A run killed mid-task: the watcher sees it gone and unloads the model
-// from Ollama once idle, since nobody set its keep_alive.
+// A run killed mid-task: the watcher sees it gone and, once idle, tells
+// Ollama to let the model go a minute later (your own use would reset
+// that), since nobody set its keep_alive.
 func TestIdleKilledRunOllama(t *testing.T) {
 	fo, url := newFakeOllama(t)
 	fo.have["m:1b"], fo.loaded["m:1b"] = true, true
@@ -363,7 +365,18 @@ func TestIdleKilledRunOllama(t *testing.T) {
 	act() // pid 999999 is gone: the run ended now
 	*now = now.Add(11 * time.Minute)
 	act()
-	if fo.loaded["m:1b"] {
-		t.Fatalf("still loaded: %+v", fo.gens)
+	if len(fo.gens) != 1 || fo.gens[0]["keep_alive"] != "1m0s" {
+		t.Fatalf("keep_alive not set: %+v", fo.gens)
+	}
+}
+
+// A lease whose holder's start time couldn't be read stays while its pid
+// runs.
+func TestLeaseAliveNoIdent(t *testing.T) {
+	if !leaseAlive(os.Getppid(), "") {
+		t.Error("a running pid with no ident was taken for gone")
+	}
+	if leaseAlive(0, "") {
+		t.Error("pid 0 alive")
 	}
 }

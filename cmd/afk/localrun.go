@@ -411,14 +411,19 @@ func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, std
 			// container isn't this run's to remove.
 			return fail(fmt.Errorf("a container named %s appeared while AFK started it (another afk local run of %s?); afk local ps shows it", spec.Name, id))
 		}
-		// Stopped midway, the container may be there without a record.
-		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
+		// Stopped midway, the container may be there without a record:
+		// removed even when the run's context was cancelled.
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		_ = localrun.RemoveStopped(cctx, runRunner, rt, spec.Name)
+		ccancel()
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
 	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
 	if err := localrun.Save(e.State, rec); err != nil {
-		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		_ = localrun.RemoveStopped(cctx, runRunner, rt, spec.Name)
+		ccancel()
 		return fail(err)
 	}
 	// Started by you now: what AFK remembered of an earlier run of it goes.
