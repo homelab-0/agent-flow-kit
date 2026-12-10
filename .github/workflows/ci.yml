@@ -53,6 +53,7 @@ jobs:
             ./internal/session/... ./internal/skills/... ./internal/statefile/... \
             ./internal/tui/...
           go test ./internal/worktree/ -run 'TestCreateApplyDiscard$'
+          go test ./internal/localengine/ -run 'TestPIDRuns$'
 
   lint:
     name: staticcheck and govulncheck
