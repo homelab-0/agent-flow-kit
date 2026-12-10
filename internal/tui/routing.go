@@ -100,7 +100,10 @@ func (m *Model) routingLines() []line {
 				if x.EngineGPU != "" {
 					bench += " · " + x.EngineGPU
 				}
-				if x.EngineState != "" {
+				switch {
+				case x.ModelState != "":
+					bench += " " + x.ModelState
+				case x.EngineState != "":
 					bench += " " + x.EngineState
 				}
 			}

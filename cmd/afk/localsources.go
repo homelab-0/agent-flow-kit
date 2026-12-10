@@ -399,6 +399,9 @@ func installedView(engines []pulledEngine) *localsources.InstalledView {
 			if pm.Bench != nil {
 				im.Speed = pm.Bench.text()
 			}
+			if pm.Load != nil {
+				im.LoadTime = loadText(*pm.Load)
+			}
 			ie.Models = append(ie.Models, im)
 		}
 		iv.Engines = append(iv.Engines, ie)

@@ -266,6 +266,9 @@ func explainText(ex *engine.Explain) string {
 		}
 	}
 	fmt.Fprintf(&b, "  pool: %s %s\n", pool, head)
+	if st := r.ModelStateText(); r.IsLocal() && st != "" {
+		fmt.Fprintf(&b, "  model: %s\n", st)
+	}
 	score := "-"
 	if r.EffectiveScore != nil && r.BenchmarkBasis != engine.BasisUnrated {
 		score = num(r.EffectiveScore)
@@ -292,6 +295,9 @@ func explainText(ex *engine.Explain) string {
 			name, where := a.Harness, ""
 			if a.IsLocal() {
 				name, where = a.Engine, ", on this PC ("+a.EngineURL+") through claude"
+				if st := a.ModelStateText(); st != "" {
+					where += ", " + st
+				}
 				if name == "" {
 					name = "local"
 				}

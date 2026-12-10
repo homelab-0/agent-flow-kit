@@ -290,11 +290,14 @@ func (p *Panel) modelsLines(w int) ([]line, line) {
 					out = append(out, append(p.selRow(row, i, w), scrollAnchor()))
 					var d []line
 					if x.Check != "" {
-						d = append(d, t.wrapField("load", x.Check, w-4)...)
+						d = append(d, t.wrapField("fit", x.Check, w-4)...)
 					} else if !loads {
-						d = append(d, t.wrapField("load", e.Display+" loads its own models: AFK routes to them and doesn't load or time them", w-4)...)
+						d = append(d, t.wrapField("fit", e.Display+" loads its own models: AFK routes to them and doesn't load or time them", w-4)...)
 					} else {
-						d = append(d, t.wrapField("load", "AFK hasn't loaded it: afk local load "+x.Name+" --engine "+e.Name+" loads it once and measures what it takes", w-4)...)
+						d = append(d, t.wrapField("fit", "AFK hasn't loaded it: afk local load "+x.Name+" --engine "+e.Name+" loads it once and measures what it takes", w-4)...)
+					}
+					if x.LoadTime != "" {
+						d = append(d, t.wrapField("load time", x.LoadTime, w-4)...)
 					}
 					if x.Speed != "" {
 						d = append(d, t.wrapField("speed", x.Speed, w-4)...)

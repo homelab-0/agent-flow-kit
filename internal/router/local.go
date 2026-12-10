@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 )
 
 // Local models: inference engines running on this machine (Ollama, LM
@@ -41,6 +43,13 @@ type LocalEngine struct {
 	Models []string `json:"models"`
 	// State is "idle" or "loaded" when the engine says; "" unknown.
 	State string `json:"state,omitempty"`
+	// Loaded are its chat models in memory now, when LoadedRead: the
+	// engine said which (Ollama /api/ps, llama.cpp router status, LM
+	// Studio state), or it serves one model that is always loaded
+	// (vLLM, SGLang, a plain llama-server). Unread, a model's state is
+	// unknown, never cold.
+	Loaded     []string `json:"loaded,omitempty"`
+	LoadedRead bool     `json:"loaded_read,omitempty"`
 	// Embedding are its models that make embeddings, which afk serve can
 	// pass an embeddings call on to. They are never chat models.
 	Embedding []string `json:"embedding,omitempty"`
@@ -136,15 +145,26 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		Data []struct {
 			ID      string `json:"id"`
 			OwnedBy string `json:"owned_by"`
+			// Status is a llama.cpp router's: loaded, loading, unloaded.
+			Status *struct {
+				Value string `json:"value"`
+			} `json:"status"`
 		} `json:"data"`
 	}
 	if !getJSON(ctx, c, base+"/v1/models", nil, &list) || list.Data == nil {
 		return nil
 	}
 	le := &LocalEngine{URL: base, Models: []string{}, noMessages: !hasMessages(ctx, c, base)}
+	router, routerLoaded := false, []string{}
 	for _, m := range list.Data {
 		if le.Engine == "" {
 			le.Engine = engineFromOwner(m.OwnedBy)
+		}
+		if m.Status != nil {
+			router = true
+			if m.Status.Value == "loaded" {
+				routerLoaded = append(routerLoaded, m.ID)
+			}
 		}
 		switch {
 		case !okModelName(m.ID):
@@ -159,13 +179,37 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	if le.Engine == "" {
 		le.Engine = engineFromProbe(ctx, c, base)
 	}
-	if le.Engine == "lmstudio" {
-		le.Models, le.Embedding = lmStudioModels(ctx, c, base, le.Models, le.Embedding)
+	switch {
+	case le.Engine == "lmstudio":
+		le.Models, le.Embedding = lmStudioModels(ctx, c, base, le.Models, le.Embedding, le)
+	case router:
+		le.Loaded, le.LoadedRead = routerLoaded, true
+	case oneModelEngines[le.Engine]:
+		// One model per server, loaded before the server answers.
+		le.Loaded, le.LoadedRead = append([]string(nil), le.Models...), true
 	}
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
+	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
 }
+
+// chatOnly keeps the loaded models that are chat models (an engine's
+// list of loaded models has its embedding models too), sorted.
+func chatOnly(loaded, chat []string) []string {
+	var out []string
+	for _, m := range loaded {
+		if contains(chat, m) && !contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// oneModelEngines serve the one model they were started with, loaded
+// before the server answers, so whatever they list is in memory.
+var oneModelEngines = map[string]bool{"vllm": true, "sglang": true, "llamacpp": true, "tgi": true, "lmdeploy": true}
 
 // isKoboldCpp tells KoboldCpp from Ollama, whose API it imitates
 // (/api/version and /api/tags answer there too): only KoboldCpp says
@@ -256,20 +300,25 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 		if getJSON(ctx, c, base+"/api/ps", nil, &ps) {
 			mu.Lock()
 			le.State = map[bool]string{true: "loaded", false: "idle"}[len(ps.Models) > 0]
+			le.LoadedRead = true
+			for _, m := range ps.Models {
+				le.Loaded = append(le.Loaded, m.Name)
+			}
 			mu.Unlock()
 		}
 	}()
 	wg.Wait()
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
+	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
 }
 
 // lmStudioModels sorts LM Studio's models by what its own API says they
 // are: language models for chat, embeddings models for embeddings. When
 // it doesn't answer, the lists are left as the names suggest.
-func lmStudioModels(ctx context.Context, c *http.Client, base string, models, embed []string) (chat, embedding []string) {
-	chat = lmStudioChat(ctx, c, base, models, &embedding)
+func lmStudioModels(ctx context.Context, c *http.Client, base string, models, embed []string, le *LocalEngine) (chat, embedding []string) {
+	chat = lmStudioChat(ctx, c, base, models, &embedding, le)
 	if embedding == nil {
 		embedding = embed
 	}
@@ -279,15 +328,20 @@ func lmStudioModels(ctx context.Context, c *http.Client, base string, models, em
 // lmStudioChat keeps the models LM Studio lists as language models (its
 // own API says which are embeddings); all of them when it doesn't answer.
 // The embeddings models it lists go to embed.
-func lmStudioChat(ctx context.Context, c *http.Client, base string, models []string, embed *[]string) []string {
+func lmStudioChat(ctx context.Context, c *http.Client, base string, models []string, embed *[]string, le *LocalEngine) []string {
 	var v0 struct {
 		Data []struct {
 			ID   string `json:"id"`
 			Type string `json:"type"`
+			// State is loaded or not-loaded.
+			State string `json:"state"`
 		} `json:"data"`
 	}
 	if !getJSON(ctx, c, base+"/api/v0/models", nil, &v0) || v0.Data == nil {
 		return models
+	}
+	if le != nil {
+		le.LoadedRead = true
 	}
 	llm := map[string]bool{}
 	*embed = []string{}
@@ -295,6 +349,9 @@ func lmStudioChat(ctx context.Context, c *http.Client, base string, models []str
 		switch m.Type {
 		case "llm", "vlm":
 			llm[m.ID] = true
+			if le != nil && m.State == "loaded" {
+				le.Loaded = append(le.Loaded, m.ID)
+			}
 		case "embeddings":
 			if okModelName(m.ID) {
 				*embed = append(*embed, m.ID)
@@ -579,4 +636,48 @@ func ProbeAt(ctx context.Context, c *http.Client, base string) (le LocalEngine, 
 		return LocalEngine{}, false, false
 	}
 	return *f, true, !f.noMessages
+}
+
+// modelState is a local candidate's model state (warm, cold, or ""
+// when its engine didn't say) and how long AFK timed it to load here.
+func (r *Router) modelState(probe *Probe, c Candidate) (string, *loadtime.Estimate) {
+	le, ok := probe.localEngineAt(c.engineURL)
+	if !ok {
+		return "", nil
+	}
+	var lt *loadtime.Estimate
+	if e, ok := r.LoadTimes[loadtime.Key{Engine: le.Engine, Model: strings.ToLower(c.Model)}]; ok {
+		lt = &e
+	}
+	if !le.LoadedRead {
+		return "", lt
+	}
+	for _, m := range le.Loaded {
+		if strings.EqualFold(m, c.Model) {
+			return "warm", lt
+		}
+	}
+	return "cold", lt
+}
+
+// fastLoad is a load short enough not to count against a quick task:
+// a model still in the page cache.
+const fastLoad = 3.0
+
+// coldPoints are what a cold load costs a quick task: a measured fast
+// load little, any other (slow, or never timed) as much as a plan near
+// its limit, so a warm model or a plan model takes the task when there
+// is one.
+func coldPoints(lt *loadtime.Estimate) float64 {
+	if lt != nil && lt.Seconds < fastLoad {
+		return -3
+	}
+	return -15
+}
+
+func coldLabel(lt *loadtime.Estimate) string {
+	if lt == nil {
+		return "cold load on a quick task (load not timed yet)"
+	}
+	return "cold load on a quick task (loads in " + loadtime.Text(lt.Seconds) + ")"
 }

@@ -1798,7 +1798,7 @@ func TestPanelLocalModels(t *testing.T) {
 		"u reread sources",
 		// Every source that is on, in one list: what the engines hold,
 		// with the selected model's last load and bench…
-		"On this machine", "qwen3:8b", "Ollama · loaded here 2026-12-08", "load      fits on the GPU at 64K context: 6.1 GiB", "speed     85 tok/s decode",
+		"On this machine", "qwen3:8b", "Ollama · loaded here 2026-12-08", "fit       fits on the GPU at 64K context: 6.1 GiB", "speed     85 tok/s decode",
 		"llama.cpp: not running, so its models can't be listed",
 		// …Hugging Face's list…
 		"Hugging Face  trending GGUF repos · read 2026-12-08 16:40", "unsloth/Qwen3.9-30B-GGUF", "1.2M ↓", "340 ♥", "gated",

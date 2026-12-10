@@ -542,6 +542,7 @@ export interface InstalledModel {
   check?: string;
   checked_at?: string;
   speed?: string;
+  load_time?: string;
 }
 
 export interface InstalledEngine {
