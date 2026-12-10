@@ -88,6 +88,10 @@ var gpuOwners = func(ps []hw.GPUProc) []localengine.Owner {
 			p, ident, _ := strings.Cut(r.Ref(), " ")
 			if pid, err := strconv.Atoi(p); err == nil && pid > 0 && ident != "" && localengine.ProcessIdent(pid) == ident {
 				ref.PID = pid
+			} else {
+				// Its first process is gone: workers that outlived it
+				// are still the run's.
+				ref.Left = localrun.NativeLeft(r.Ref())
 			}
 		} else {
 			ref.ContainerID = r.ID
@@ -111,8 +115,12 @@ func gpuNowCached(ctx context.Context) gpuNowView {
 	if !gpuNowWeb.at.IsZero() && time.Since(gpuNowWeb.at) < 5*time.Second {
 		return gpuNowWeb.v
 	}
-	gpuNowWeb.v, gpuNowWeb.at = gpuNowRead(ctx, 1, 0), time.Now()
-	return gpuNowWeb.v
+	v := gpuNowRead(ctx, 1, 0)
+	// A read cut short (the page closed) may lack figures: never kept.
+	if ctx.Err() == nil {
+		gpuNowWeb.v, gpuNowWeb.at = v, time.Now()
+	}
+	return v
 }
 
 // gpuNowRead reads the GPUs and says whose each program is.

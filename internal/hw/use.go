@@ -119,8 +119,14 @@ func ReadUse(ctx context.Context, e Env, samples int, gap time.Duration) Use {
 		}
 	}
 	u.Notes = append(u.Notes, listProcs(ctx, e, u.GPUs)...)
+	// Used memory read again after the programs were listed, so the
+	// remainder compares figures of the same moment.
+	fresh := usedNow(ctx, e, gpus, cards)
 	for i := range u.GPUs {
-		unlisted(&u.GPUs[i])
+		if f := fresh[i]; f.ok {
+			u.GPUs[i].VRAMUsed = f.used
+			unlisted(&u.GPUs[i])
+		}
 	}
 	u.Notes = uniq(u.Notes)
 	if u.GPUs == nil {
@@ -148,6 +154,70 @@ func unlisted(g *GPUUse) {
 		return
 	}
 	g.Unlisted, g.UnlistedKnown = g.VRAMUsed-sum, true
+}
+
+type usedRead struct {
+	used int64
+	ok   bool
+}
+
+// usedNow reads each GPU's used memory once more, in gpus' order (NVIDIA
+// through nvidia-smi as total less free, AMD from sysfs); ok is false
+// where it couldn't be read again.
+func usedNow(ctx context.Context, e Env, gpus []GPU, cards map[string]string) []usedRead {
+	out := make([]usedRead, len(gpus))
+	var nv map[string]int64
+	for i, g := range gpus {
+		switch {
+		case g.Vendor == "nvidia" && g.Source == "nvidia-smi" && g.VRAMKnown:
+			if nv == nil {
+				nv = nvidiaUsed(ctx, e)
+			}
+			k := pciKey(g.PCI)
+			if k == "" {
+				k = "#" + strconv.Itoa(g.Index)
+			}
+			if v, ok := nv[k]; ok {
+				out[i] = usedRead{v, true}
+			}
+		case g.Vendor == "amd" && g.VRAMKnown:
+			if dir, ok := cards[pciKey(g.PCI)]; ok {
+				if v, ok := readInt(e, dir+"mem_info_vram_used"); ok {
+					out[i] = usedRead{v, true}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// nvidiaUsed asks nvidia-smi for every GPU's used memory (total less
+// free, as the probe counts it), keyed as nvidiaUtil keys.
+func nvidiaUsed(ctx context.Context, e Env) map[string]int64 {
+	out := map[string]int64{}
+	if e.Run == nil {
+		return out
+	}
+	b, err := e.Run(ctx, "nvidia-smi", "--query-gpu=index,pci.bus_id,memory.total,memory.free", "--format=csv,noheader,nounits")
+	if err != nil {
+		return out
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		f := strings.Split(ln, ",")
+		if len(f) < 4 {
+			continue
+		}
+		total, ok1 := mib(f[2])
+		free, ok2 := mib(f[3])
+		if !ok1 || !ok2 || free > total {
+			continue
+		}
+		if k := pciKey(strings.TrimSpace(f[1])); k != "" {
+			out[k] = total - free
+		}
+		out["#"+strings.TrimSpace(f[0])] = total - free
+	}
+	return out
 }
 
 type utilRead struct {

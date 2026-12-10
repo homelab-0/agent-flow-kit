@@ -20,6 +20,10 @@ const pmonOut = `# gpu         pid   type     sm    mem    enc    dec    jpg    
     1          -     -      -      -      -      -      -      -      -      -    -
 `
 
+// freeAfter is the free MiB nvidia-smi gives when asked again after the
+// programs are listed.
+var freeAfter = "17607"
+
 func useEnv(t *testing.T, utils []string, pmon string, pmonErr error) (Env, *[]string) {
 	t.Helper()
 	e, ran := forgeLike(t)
@@ -34,6 +38,9 @@ func useEnv(t *testing.T, utils []string, pmon string, pmonErr error) (Env, *[]s
 			*ran = append(*ran, name+" "+strings.Join(args, " "))
 			n++
 			return []byte("0, 00000000:01:00.0, " + utils[n] + "\n"), nil
+		case name == "nvidia-smi" && len(args) > 0 && args[0] == "--query-gpu=index,pci.bus_id,memory.total,memory.free":
+			*ran = append(*ran, name+" "+strings.Join(args, " "))
+			return []byte("0, 00000000:01:00.0, 32607, " + freeAfter + "\n"), nil
 		case name == "nvidia-smi" && len(args) > 0 && strings.HasPrefix(args[0], "--query-gpu="):
 			*ran = append(*ran, name+" "+strings.Join(args, " "))
 			return []byte("0, NVIDIA GeForce RTX 5090, 32607, 15000, 620.73.04, 12.0, 00000000:01:00.0, 17607, " + utils[0] + "\n"), nil
@@ -96,6 +103,21 @@ func TestReadUseNamesFromKernel(t *testing.T) {
 	for _, g := range u.GPUs {
 		if g.Vendor == "nvidia" && (len(g.Procs) != 1 || g.Procs[0].Name != "1password") {
 			t.Errorf("procs %+v", g.Procs)
+		}
+	}
+}
+
+func TestReadUseUnlistedFromFreshRead(t *testing.T) {
+	// A model unloaded while the reads ran: the remainder uses the used
+	// memory read after the list, not the first read's.
+	old := freeAfter
+	freeAfter = "20607" // 12000 MiB used now
+	t.Cleanup(func() { freeAfter = old })
+	e, _ := useEnv(t, []string{"10"}, pmonOut, nil)
+	u := ReadUse(context.Background(), e, 1, 0)
+	for _, g := range u.GPUs {
+		if g.Vendor == "nvidia" && (!g.UnlistedKnown || g.Unlisted != (12000-412-6020-5300)<<20 || g.VRAMUsed != 12000<<20) {
+			t.Errorf("unlisted %d used %d", g.Unlisted>>20, g.VRAMUsed>>20)
 		}
 	}
 }

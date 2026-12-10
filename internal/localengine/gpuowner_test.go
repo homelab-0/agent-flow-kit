@@ -3,6 +3,7 @@ package localengine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -40,12 +41,18 @@ func TestOwners(t *testing.T) {
 	w("600", "stat", "600 (python3) S 1 600")
 	w("600", "cmdline", "python3\x00-m\x00sglang.launch_server\x00--model\x00x")
 	w("700", "stat", "700 (Game) S 1 700 700")
+	w("320", "stat", "320 (VLLM::Worker) S 1 320 320")
+	// 810: a game under a script whose name has "vllm" in it.
+	w("800", "stat", "800 (bash) S 1 800 800")
+	w("800", "comm", "bash\n")
+	w("800", "cmdline", "bash\x00/home/u/run-vllm-and-game.sh")
+	w("810", "stat", "810 (Game) S 800 800 800")
 	// 310: a vLLM worker whose leader (299) is gone: reparented to init,
 	// still in 299's group.
 	w("310", "stat", "310 (VLLM::Worker) S 1 299 299")
 	started := []StartedServer{{Name: "llama.cpp", Display: "llama.cpp", PID: 200}}
-	runs := []RunRef{{Name: "qwen-vllm", PID: 299}, {Name: "lfm-sglang", ContainerID: "abcdef0123456789abcdef"}}
-	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}, {PID: 310, Name: "VLLM::Worker"}, {PID: 510, Name: "llama-server"}}
+	runs := []RunRef{{Name: "qwen-vllm", PID: 299}, {Name: "lfm-sglang", ContainerID: "abcdef0123456789abcdef"}, {Name: "gone-leader", Left: []int{320}}}
+	ps := []hw.GPUProc{{PID: 201, Name: "llama-server"}, {PID: 300, Name: "VLLM::Worker"}, {PID: 400, Name: "python3"}, {PID: 500, Name: "ollama"}, {PID: 600, Name: "python3"}, {PID: 700, Name: "Game", Kind: "graphics"}, {PID: 310, Name: "VLLM::Worker"}, {PID: 510, Name: "llama-server"}, {PID: 320, Name: "VLLM::Worker"}, {PID: 810, Name: "Game"}}
 	got := Owners("linux", started, runs, ps)
 	want := []Owner{
 		{OwnerAFK, "llama.cpp, started by AFK"},
@@ -56,10 +63,25 @@ func TestOwners(t *testing.T) {
 		{OwnerOther, "another program (graphics)"},
 		{OwnerAFK, "qwen-vllm, run by AFK"},
 		{OwnerEngine, "Ollama, not started by AFK"},
+		{OwnerAFK, "gone-leader, run by AFK"},
+		{OwnerOther, "another program"},
 	}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("%d: %+v, want %+v", ps[i].PID, got[i], want[i])
+		}
+	}
+	for args, want := range map[string]string{
+		"python3\x00-m\x00vllm.entrypoints.openai.api_server": "vLLM",
+		"/venv/bin/python\x00/venv/bin/vllm\x00serve\x00m":    "vLLM",
+		"python\x00-u\x00-m\x00sglang.launch_server":          "SGLang",
+		"python3\x00train.py\x00--note\x00vllm":               "",
+		"bash\x00run-vllm-and-game.sh":                        "",
+		"/usr/lib/ollama/llama-server\x00--model\x00x":        "llama.cpp",
+		"python3.12\x00-m\x00mlx_lm.server":                   "MLX",
+	} {
+		if got := engineInvoked(strings.Split(args, "\x00")); got != want {
+			t.Errorf("%q: %q, want %q", args, got, want)
 		}
 	}
 	// Elsewhere only exact pids and names count.

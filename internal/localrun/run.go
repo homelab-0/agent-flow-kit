@@ -269,6 +269,11 @@ type Record struct {
 	Status string `json:"status,omitempty"`
 }
 
+// NativeLeft are the workers of a native run whose first process is
+// gone, each checked to be in its group and started after it (Linux;
+// none elsewhere).
+func NativeLeft(ref string) []int { return nativeLeft(ref) }
+
 // URL is where the server answers.
 func (r Record) URL() string { return "http://127.0.0.1:" + strconv.Itoa(r.Port) }
 

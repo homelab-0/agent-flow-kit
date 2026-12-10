@@ -32,6 +32,9 @@ type RunRef struct {
 	Name        string
 	PID         int
 	ContainerID string
+	// Left are workers that outlived the run's first process, each
+	// checked to be the run's (localrun.NativeLeft).
+	Left []int
 }
 
 // StartedServer is an engine's server AFK started that still runs.
@@ -103,7 +106,7 @@ func owner(goos string, started []StartedServer, runs []RunRef, p hw.GPUProc) Ow
 			}
 		}
 		for _, r := range runs {
-			if r.PID > 0 && ours(r.PID) {
+			if (r.PID > 0 && ours(r.PID)) || containsPID(r.Left, p.PID) {
 				return Owner{OwnerAFK, r.Name + ", run by AFK"}
 			}
 		}
@@ -168,14 +171,38 @@ func engineNamed(goos string, p hw.GPUProc) string {
 	if goos != "linux" {
 		return ""
 	}
-	cmd := strings.ToLower(strings.ReplaceAll(readProcFile(p.PID, "cmdline"), "\x00", " "))
-	if f := strings.Fields(cmd); len(f) > 0 {
-		if l, ok := enginePrograms[filepath.Base(f[0])]; ok {
-			return l
+	return engineInvoked(strings.Split(strings.ToLower(readProcFile(p.PID, "cmdline")), "\x00"))
+}
+
+// engineInvoked names the engine a command line runs: its program, or
+// for a Python program the module (-m) or script it runs. Words in other
+// arguments (a script named run-vllm-and-game.sh passed to bash) don't
+// count.
+func engineInvoked(args []string) string {
+	if len(args) == 0 || args[0] == "" {
+		return ""
+	}
+	prog := filepath.Base(args[0])
+	if l, ok := enginePrograms[prog]; ok {
+		return l
+	}
+	target := prog
+	if strings.HasPrefix(prog, "python") {
+		target = ""
+		for i := 1; i < len(args); i++ {
+			a := args[i]
+			if a == "-m" && i+1 < len(args) {
+				target = args[i+1]
+				break
+			}
+			if a != "" && !strings.HasPrefix(a, "-") {
+				target = filepath.Base(a)
+				break
+			}
 		}
 	}
 	for _, w := range engineWords {
-		if strings.Contains(cmd, w.word) {
+		if target == w.word || strings.HasPrefix(target, w.word+".") || strings.HasPrefix(target, w.word+"_") || strings.HasPrefix(target, w.word+"-") {
 			return w.label
 		}
 	}
