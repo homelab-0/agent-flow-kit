@@ -402,6 +402,8 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 		return fail(err)
 	}
+	// Started by you now: what AFK remembered of an earlier run of it goes.
+	forgetRun(e, spec.Name)
 	if f.noWait {
 		return runDone(stdout, stderr, f.json, rec, false)
 	}

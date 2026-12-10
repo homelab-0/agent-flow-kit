@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -84,7 +86,7 @@ func leaseAlive(pid int, ident string) bool {
 	if ident == "" {
 		return pid == os.Getpid()
 	}
-	return localengine.ProcessAlive(pid, ident)
+	return localengine.ProcessMayRun(pid, ident)
 }
 
 // stoppedEngines are the servers AFK stopped for being idle, and the
@@ -99,7 +101,7 @@ func stoppedEngines(found []router.LocalEngine) []router.LocalEngine {
 			if i := slices.IndexFunc(found, func(f router.LocalEngine) bool { return router.SameLocalURL(f.URL, p.URL) }); i >= 0 {
 				if f := found[i]; len(f.Models) > 0 && !slices.Equal(f.Models, p.Models) {
 					p.Models, p.At = f.Models, idleNow().UTC()
-					_ = lease.SavePark(e.State, p)
+					lease.Remember(e.State, p)
 				}
 				continue
 			}
@@ -117,7 +119,7 @@ func rememberEngines(e localengine.Env, infos []localengine.Info) {
 		if !in.ByAFK || !in.Running || len(in.Models) == 0 || in.Messages == nil || !*in.Messages || in.URL == "" {
 			continue
 		}
-		_ = lease.SavePark(e.State, lease.Parked{Engine: in.Engine, URL: in.URL, Models: in.Models, Install: in.Name, At: idleNow().UTC()})
+		lease.Remember(e.State, lease.Parked{Engine: in.Engine, URL: in.URL, Models: in.Models, Install: in.Name, At: idleNow().UTC()})
 	}
 }
 
@@ -126,9 +128,11 @@ func forgetEngine(e localengine.Env, name string) {
 	_ = lease.Forget(e.State, func(p lease.Parked) bool { return p.Install == name })
 }
 
-// forgetRun drops a stopped server once you stopped or ran it yourself.
+// forgetRun drops a stopped server once you stopped or ran it yourself,
+// and any wait to stop it: a server you stop or start is yours to stop.
 func forgetRun(e localengine.Env, name string) {
 	_ = lease.Forget(e.State, func(p lease.Parked) bool { return p.Run == name })
+	_ = lease.DropMarks(e.State, func(m lease.Mark) bool { return m.Run == name })
 }
 
 func parkedAt(e localengine.Env, u string) (lease.Parked, bool) {
@@ -171,11 +175,7 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 	e := idleEnv()
 	idle, others, startOnRoute := idleSettings(c)
 	action, run := idleAction(e, r)
-	p, parked := parkedAt(e, r.EngineURL)
-	owned := r.ModelState == "cold" || r.EngineState == "stopped" || run != "" || others
-	if parked && p.Run != "" {
-		owned = true
-	}
+	owned := r.ModelState == "cold" || run != "" || others
 	l, err := lease.Acquire(e.State, lease.Lease{Engine: r.Engine, URL: r.EngineURL, Model: r.Model,
 		PID: os.Getpid(), Ident: localengine.ProcessIdent(os.Getpid()), Owned: owned, Action: action, Run: run}, idleNow(), idle, leaseAlive)
 	held := err == nil
@@ -192,16 +192,33 @@ func localLease(ctx context.Context, c *core.Core, r engine.Route, note func(str
 	if held && lease.Pending(e.State) {
 		_ = idleWatch()
 	}
-	// Read again: AFK may have stopped the server while this run waited
-	// for the lease.
-	if p, parked = parkedAt(e, r.EngineURL); parked && !answers(ctx, r.EngineURL) {
-		if !startOnRoute {
-			release()
-			return nil, errors.New("AFK stopped " + r.EngineURL + " after it sat idle, and local.start_on_route is off; afk local idle lists it")
+	// Read after the lease: AFK may have stopped the server while this
+	// run waited for it.
+	p, parked := parkedAt(e, r.EngineURL)
+	if !parked || answers(ctx, r.EngineURL) {
+		return release, nil
+	}
+	drop := func() {
+		if held {
+			// Nothing ran: no wait to let anything go.
+			_, _, _ = lease.Release(e.State, l.ID, idleNow(), 0, leaseAlive)
 		}
-		if err := startParked(ctx, e, p, note); err != nil {
-			release()
-			return nil, err
+	}
+	if !startOnRoute {
+		drop()
+		return nil, errors.New("AFK stopped " + r.EngineURL + " after it sat idle, and local.start_on_route is off; afk local idle lists it")
+	}
+	started, err := startParked(ctx, e, p, note)
+	if err != nil {
+		drop()
+		return nil, err
+	}
+	if started && held {
+		// This run started it: AFK lets it go once idle.
+		action, run = idleAction(e, r)
+		if action != "" {
+			_ = lease.Own(e.State, l.ID, action, run)
+			l.Owned, l.Action, l.Run = true, action, run
 		}
 	}
 	return release, nil
@@ -245,8 +262,24 @@ func ollamaExpire(ctx context.Context, m lease.Mark, idle time.Duration) {
 }
 
 // startParked starts the server AFK stopped (or the engine AFK
-// installed) and waits for it, saying so.
-func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note func(string)) error {
+// installed) and waits for it, saying so. One start of a server runs at
+// a time: a run that waited for another's start finds it up and starts
+// nothing (started false).
+func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note func(string)) (started bool, err error) {
+	lockDir := filepath.Join(e.State, "locks")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		return false, err
+	}
+	h := sha256.Sum256([]byte(strings.TrimRight(p.URL, "/")))
+	// As long as afk local run waits for a server, and a little more.
+	lk, err := statefile.Acquire(filepath.Join(lockDir, "start-"+hex.EncodeToString(h[:6])+".lock"), 35*time.Minute, 35*time.Minute)
+	if err != nil {
+		return false, fmt.Errorf("another AFK run is starting %s: %v", p.URL, err)
+	}
+	defer lk.Release()
+	if answers(ctx, p.URL) {
+		return false, nil
+	}
 	var buf bytes.Buffer
 	start := idleNow()
 	switch {
@@ -256,29 +289,29 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 		if code := idleRun(args, io.Discard, &buf); code != 0 && !answers(ctx, p.URL) {
 			// Routing would pick it again and again: it is left to you.
 			forgetRun(e, p.Run)
-			return fmt.Errorf("AFK couldn't start %s again (%s), so routing leaves it out until you start it (afk local run %s)", p.Recipe, lastLine(buf.String()), p.Recipe)
+			return false, fmt.Errorf("AFK couldn't start %s again (%s), so routing leaves it out until you start it (afk local run %s)", p.Recipe, lastLine(buf.String()), p.Recipe)
 		}
 		forgetRun(e, p.Run)
 	case p.Install != "":
 		note("afk: starting " + p.Install + " (AFK installed it and it wasn't running)")
 		if code := idleEngineStart(p.Install, &buf); code != 0 && !answers(ctx, p.URL) {
 			forgetEngine(e, p.Install)
-			return fmt.Errorf("AFK couldn't start %s (%s), so routing leaves it out until it runs again (afk local engine start %s)", p.Install, lastLine(buf.String()), p.Install)
+			return false, fmt.Errorf("AFK couldn't start %s (%s), so routing leaves it out until it runs again (afk local engine start %s)", p.Install, lastLine(buf.String()), p.Install)
 		}
 		wctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 		for !answers(wctx, p.URL) {
 			select {
 			case <-wctx.Done():
-				return fmt.Errorf("%s didn't answer at %s within 2 minutes of starting", p.Install, p.URL)
+				return true, fmt.Errorf("%s didn't answer at %s within 2 minutes of starting", p.Install, p.URL)
 			case <-time.After(time.Second):
 			}
 		}
 	default:
-		return errors.New("AFK doesn't know how to start the server at " + p.URL)
+		return false, errors.New("AFK doesn't know how to start the server at " + p.URL)
 	}
 	note("afk: up after " + idleNow().Sub(start).Round(time.Second).String())
-	return nil
+	return true, nil
 }
 
 // Tests replace these.
@@ -490,7 +523,12 @@ func watchIdle(ctx context.Context, e localengine.Env, lk *statefile.Lock, logf 
 
 // idleDo unloads an idle model, or stops the idle server AFK started.
 func idleDo(ctx context.Context, e localengine.Env, m lease.Mark, logf func(string, ...any)) (*lease.Parked, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// Each is bounded: the idle file is locked while AFK acts.
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	if m.Action == lease.Stop {
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), 90*time.Second)
+	}
 	defer cancel()
 	switch {
 	case m.Action == lease.Stop:
@@ -533,8 +571,8 @@ func idleStop(ctx context.Context, e localengine.Env, m lease.Mark, logf func(st
 	}
 	defer release()
 	r, ok := localrun.Find(e.State, m.Run)
-	if !ok || !router.SameLocalURL(r.URL(), m.URL) {
-		return nil, nil // stopped (or started elsewhere) meanwhile
+	if !ok || !router.SameLocalURL(r.URL(), m.URL) || r.StartedAt.After(m.Since) {
+		return nil, nil // stopped, or started again (by you), meanwhile
 	}
 	if _, err := localrun.StopRecord(ctx, runRunner, r); err != nil {
 		return nil, err

@@ -185,3 +185,51 @@ func TestSavePark(t *testing.T) {
 		t.Fatalf("parked = %+v", d.Parked)
 	}
 }
+
+// Overlapping runs: the run that loaded the model ends first, and the
+// one that found it warm lets it go when it ends.
+func TestOwnershipPassesToRunStillOnIt(t *testing.T) {
+	st := t.TempDir()
+	a, _ := Acquire(st, Lease{Engine: "llamacpp", URL: "http://127.0.0.1:9931", Model: "m", PID: 1, Owned: true, Action: Unload}, t0, time.Minute, alive(1))
+	b, _ := Acquire(st, Lease{Engine: "llamacpp", URL: "http://127.0.0.1:9931", Model: "m", PID: 2}, t0, time.Minute, alive(1, 2))
+	if !b.Owned || b.Action != Unload {
+		t.Fatalf("second run's lease = %+v", b)
+	}
+	// Even one that came in owned by nobody takes it over on the hand-off.
+	c, _ := Acquire(st, Lease{URL: "http://127.0.0.1:1", Model: "x", PID: 3}, t0, time.Minute, alive(1, 2, 3))
+	d, _ := Acquire(st, Lease{URL: "http://127.0.0.1:1", Model: "x", PID: 4, Owned: true, Action: Unload}, t0, time.Minute, alive(1, 2, 3, 4))
+	if _, ok, _ := Release(st, d.ID, t0, time.Minute, alive(1, 2, 3)); ok {
+		t.Fatal("marked while run 3 holds it")
+	}
+	if _, ok, _ := Release(st, c.ID, t0, time.Minute, alive(1, 2)); !ok {
+		t.Fatal("run 3 ended last and should let it go")
+	}
+	if _, ok, _ := Release(st, a.ID, t0, time.Minute, alive(2)); ok {
+		t.Fatal("marked while run 2 holds it")
+	}
+	if m, ok, _ := Release(st, b.ID, t0, time.Minute, alive()); !ok || m.Action != Unload {
+		t.Fatalf("last run: %+v %v", m, ok)
+	}
+}
+
+// A server is stopped only when no run uses it under any name.
+func TestStopWaitsForEveryNameOnServer(t *testing.T) {
+	st := t.TempDir()
+	a, _ := Acquire(st, Lease{URL: "http://127.0.0.1:8000", Model: "org/model", PID: 1, Owned: true, Action: Stop, Run: "r"}, t0, time.Minute, alive(1))
+	Acquire(st, Lease{URL: "http://127.0.0.1:8000", Model: "model-afk", PID: 2, Owned: true, Action: Stop, Run: "r"}, t0, time.Minute, alive(1, 2))
+	if _, ok, _ := Release(st, a.ID, t0, time.Minute, alive(2)); ok {
+		t.Fatal("marked a server another run uses")
+	}
+	DropMarks(st, func(Mark) bool { return true })
+	if Pending(st) {
+		t.Fatal("dropped")
+	}
+}
+
+func TestRememberNeverWaits(t *testing.T) {
+	st := t.TempDir()
+	Remember(st, Parked{URL: "http://127.0.0.1:11434", Models: []string{"a"}, Install: "ollama"})
+	if d := Read(st); len(d.Parked) != 1 {
+		t.Fatalf("parked = %+v", d.Parked)
+	}
+}

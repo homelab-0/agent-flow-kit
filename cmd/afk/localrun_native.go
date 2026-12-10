@@ -238,6 +238,7 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		_ = os.RemoveAll(plan.Root)
 		return fail(err)
 	}
+	forgetRun(e, spec.Name)
 	// Recorded: afk local vllm rm sees it from here on, and other runs
 	// of this release may start.
 	releaseV()

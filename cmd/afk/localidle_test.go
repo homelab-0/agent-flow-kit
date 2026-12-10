@@ -272,3 +272,59 @@ func TestLocalIdleCmd(t *testing.T) {
 		t.Fatalf("json: %s", out)
 	}
 }
+
+// A server you stop and start again yourself is yours: the wait AFK's
+// run left on it goes, and nothing stops it later.
+func TestIdleLeavesServerYouRestarted(t *testing.T) {
+	f, c := setupRun(t)
+	_, now := setupIdle(t, f)
+	markPulled(t, f)
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--port", "18124"); code != 0 {
+		t.Fatalf("run: %s", errb)
+	}
+	rec := localrun.Records(f.e.State)[0]
+	release, err := localLease(context.Background(), nil, localRoute("vllm", rec.URL(), "model-afk", "warm"), func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if !lease.Pending(f.e.State) {
+		t.Fatal("no stop pending")
+	}
+	if _, errb, code := runLocal("stop", "model-vllm"); code != 0 {
+		t.Fatal(errb)
+	}
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--port", "18124"); code != 0 {
+		t.Fatal(errb)
+	}
+	if lease.Pending(f.e.State) {
+		t.Fatal("the stop AFK's run left still waits on the server you started")
+	}
+	*now = now.Add(time.Hour)
+	rms := 0
+	for _, x := range c.calls {
+		if len(x) > 1 && x[1] == "rm" {
+			rms++
+		}
+	}
+	lease.Act(f.e.State, idleNow(), 10*time.Minute, leaseAlive, func(m lease.Mark) (*lease.Parked, error) {
+		return idleDo(context.Background(), f.e, m, func(string, ...any) {})
+	}, nil)
+	after := 0
+	for _, x := range c.calls {
+		if len(x) > 1 && x[1] == "rm" {
+			after++
+		}
+	}
+	if after != rms || len(localrun.Records(f.e.State)) != 1 {
+		t.Fatal("stopped the server you started")
+	}
+}
+
+func TestIdleText(t *testing.T) {
+	for d, want := range map[time.Duration]string{10 * time.Minute: "10m", time.Hour: "1h", 90 * time.Second: "1m30s", 2*time.Hour + 30*time.Minute: "2h30m"} {
+		if got := idleText(d); got != want {
+			t.Errorf("idleText(%v) = %q", d, got)
+		}
+	}
+}

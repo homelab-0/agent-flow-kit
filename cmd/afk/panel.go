@@ -2990,12 +2990,11 @@ func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
 // idleText is a duration as you would type it: 10m, 1h30m.
 func idleText(d time.Duration) string {
 	t := d.String()
-	t = strings.TrimSuffix(t, "0s")
+	if strings.HasSuffix(t, "m0s") {
+		t = strings.TrimSuffix(t, "0s")
+	}
 	if strings.HasSuffix(t, "h0m") {
 		t = strings.TrimSuffix(t, "0m")
-	}
-	if t == "" {
-		return "0s"
 	}
 	return t
 }

@@ -78,3 +78,13 @@ func ProcessIdent(pid int) string { return processIdent(pid) }
 func ProcessAlive(pid int, ident string) bool {
 	return processAlive(Proc{PID: pid, Ident: ident})
 }
+
+// ProcessMayRun reports whether pid may still be the process ident
+// names: it is, or its start time can't be read now (ps timed out) while
+// some process has the pid. For holds that must not be dropped early.
+func ProcessMayRun(pid int, ident string) bool {
+	if processAlive(Proc{PID: pid, Ident: ident}) {
+		return true
+	}
+	return processIdent(pid) == "" && pidRuns(pid)
+}

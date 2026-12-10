@@ -66,6 +66,10 @@ type Lease struct {
 // Key is the model a lease holds.
 func (l Lease) Key() string { return key(l.URL, l.Model) }
 
+// server is the server a lease is on: a Stop acts on the whole server,
+// whatever name a run asked for its model by.
+func (l Lease) server() string { return strings.TrimRight(l.URL, "/") }
+
 func key(url, model string) string {
 	return strings.TrimRight(url, "/") + "|" + strings.ToLower(model)
 }
@@ -83,6 +87,8 @@ type Mark struct {
 
 // Key is the model a mark is for.
 func (m Mark) Key() string { return key(m.URL, m.Model) }
+
+func (m Mark) server() string { return strings.TrimRight(m.URL, "/") }
 
 // Parked is a server AFK stopped for being idle, or an engine AFK
 // installed, that routing may still pick: AFK starts it first.
@@ -127,23 +133,33 @@ func Read(state string) Doc {
 }
 
 // lockWait is how long a change waits for the file: AFK holds it while
-// it stops an idle server, which can take half a minute, so a run that
-// starts meanwhile finds the server stopped (and starts it) instead of
-// losing it under its feet.
-const lockWait = 2 * time.Minute
+// it unloads an idle model or stops an idle server (each bounded to a
+// minute or so), so a run that starts meanwhile finds the server stopped
+// (and starts it) instead of losing it under its feet.
+const lockWait = 3 * time.Minute
+
+// lockStale is when a lock left by a killed AFK is taken over. The
+// holder touches it after each action, so a held lock is never this old.
+const lockStale = 3 * time.Minute
 
 // update changes the idle file under its lock.
 func update(state string, fn func(*Doc) error) error {
+	return updateWait(state, lockWait, func(d *Doc, _ func()) error { return fn(d) })
+}
+
+// updateWait is update waiting at most wait for the lock; fn may call
+// touch to show it still holds it.
+func updateWait(state string, wait time.Duration, fn func(d *Doc, touch func()) error) error {
 	if err := os.MkdirAll(filepath.Join(state, "locks"), 0o700); err != nil {
 		return err
 	}
-	l, err := statefile.Acquire(filepath.Join(state, "locks", "local-idle.lock"), lockWait, 10*time.Minute)
+	l, err := statefile.Acquire(filepath.Join(state, "locks", "local-idle.lock"), wait, lockStale)
 	if err != nil {
 		return err
 	}
 	defer l.Release()
 	d := Read(state)
-	if err := fn(&d); err != nil {
+	if err := fn(&d, l.Touch); err != nil {
 		return err
 	}
 	b, _ := json.MarshalIndent(d, "", "  ")
@@ -201,6 +217,16 @@ func Acquire(state string, l Lease, now time.Time, idle time.Duration, alive Ali
 	l.At = now
 	err := update(state, func(d *Doc) error {
 		sweep(state, d, now, idle, alive)
+		// A run already on the model: whoever loaded it, this run's lease
+		// says the same, so the model is let go whichever run ends last.
+		for _, o := range Live(state, alive) {
+			if o.Key() == l.Key() && o.Owned {
+				l.Owned = true
+				if l.Action == "" {
+					l.Action, l.Run = o.Action, o.Run
+				}
+			}
+		}
 		kept := d.Marks[:0]
 		for _, m := range d.Marks {
 			if m.Key() == l.Key() {
@@ -254,9 +280,16 @@ func leave(state string, d *Doc, l Lease, now time.Time, idle time.Duration, ali
 		return Mark{}, false
 	}
 	for _, o := range Live(state, alive) {
-		if o.ID != l.ID && o.Key() == l.Key() {
-			return Mark{}, false
+		if o.ID == l.ID || !(o.Key() == l.Key() || l.Action == Stop && o.server() == l.server()) {
+			continue
 		}
+		// Another run still uses it: that run lets it go when it ends.
+		if !o.Owned || o.Action == "" {
+			o.Owned, o.Action, o.Run = true, l.Action, l.Run
+			b, _ := json.MarshalIndent(o, "", "  ")
+			_ = statefile.WriteFile(filepath.Join(leaseDir(state), o.ID+".json"), b)
+		}
+		return Mark{}, false
 	}
 	m := Mark{Engine: l.Engine, URL: l.URL, Model: l.Model, Action: l.Action, Run: l.Run, Since: now, Due: now.Add(idle)}
 	kept := d.Marks[:0]
@@ -298,11 +331,12 @@ func sweep(state string, d *Doc, now time.Time, idle time.Duration, alive Alive)
 // try again and again. Left are the marks not due yet: next is the
 // soonest (zero when none is left).
 func Act(state string, now time.Time, idle time.Duration, alive Alive, do func(Mark) (*Parked, error), failed func(Mark, error)) (next time.Time, err error) {
-	err = update(state, func(d *Doc) error {
+	err = updateWait(state, lockWait, func(d *Doc, touch func()) error {
 		sweep(state, d, now, idle, alive)
 		held := map[string]bool{}
 		for _, l := range Live(state, alive) {
 			held[l.Key()] = true
+			held[l.server()] = true
 		}
 		kept := d.Marks[:0]
 		var parked []Parked
@@ -311,7 +345,7 @@ func Act(state string, now time.Time, idle time.Duration, alive Alive, do func(M
 			case m.Action != Unload && m.Action != Stop:
 				kept = append(kept, m)
 				continue
-			case held[m.Key()]:
+			case held[m.Key()], m.Action == Stop && held[m.server()]:
 				continue // in use again: its lease marks it when it ends
 			case now.Before(m.Due):
 				kept = append(kept, m)
@@ -321,6 +355,7 @@ func Act(state string, now time.Time, idle time.Duration, alive Alive, do func(M
 				continue
 			}
 			p, err := do(m)
+			touch()
 			if err != nil && failed != nil {
 				failed(m, err)
 			}
@@ -381,6 +416,58 @@ func SavePark(state string, p Parked) error {
 		return err
 	}
 	return nil
+}
+
+// Remember is SavePark that never waits: routing asks it while it
+// probes, and a busy file only means the models are kept next time.
+func Remember(state string, p Parked) {
+	for _, x := range Read(state).Parked {
+		if x.URL == p.URL && x.Install == p.Install && slicesEqual(x.Models, p.Models) {
+			return
+		}
+	}
+	_ = updateWait(state, 0, func(d *Doc, _ func()) error { park(d, p); return nil })
+}
+
+// DropMarks forgets the idle marks match picks (a server you stopped
+// or started again yourself is no longer AFK's to stop).
+func DropMarks(state string, match func(Mark) bool) error {
+	found := false
+	for _, m := range Read(state).Marks {
+		found = found || match(m)
+	}
+	if !found {
+		return nil
+	}
+	return update(state, func(d *Doc) error {
+		kept := d.Marks[:0]
+		for _, m := range d.Marks {
+			if !match(m) {
+				kept = append(kept, m)
+			}
+		}
+		d.Marks = kept
+		return nil
+	})
+}
+
+// Own makes lease id AFK's to let go of, with action: the run started
+// its server.
+func Own(state, id, action, run string) error {
+	p := filepath.Join(leaseDir(state), id+".json")
+	return update(state, func(*Doc) error {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		var l Lease
+		if err := json.Unmarshal(b, &l); err != nil {
+			return err
+		}
+		l.Owned, l.Action, l.Run = true, action, run
+		b, _ = json.MarshalIndent(l, "", "  ")
+		return statefile.WriteFile(p, b)
+	})
 }
 
 // Forget drops the stopped engines match picks.

@@ -74,3 +74,7 @@ func ownedSignal(p Proc, _ bool) (bool, error) {
 func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 
 func newProcessIdent(pid int) string { return processIdent(pid) }
+
+// pidRuns: on Windows a process's creation time can always be read, so
+// an unreadable one means it is gone.
+func pidRuns(int) bool { return false }
