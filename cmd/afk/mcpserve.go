@@ -277,15 +277,28 @@ func mcpServeCmd(argv []string, stdout, stderr io.Writer) int {
 	// The first signal stops the server and lets runs settle; the next
 	// one ends the process as usual.
 	go func() { <-ctx.Done(); stop() }()
-	s.life = ctx
+	// Runs started with wait false end with the server: when the client
+	// closes stdin or a signal comes, nobody is left to ask for their
+	// answer, so they are stopped and waited for before the process ends.
+	life, endRuns := context.WithCancel(ctx)
+	s.life = life
 	srv := s.server()
 	srv.Log = func(format string, a ...any) { fmt.Fprintf(stderr, "afk mcp serve: "+format+"\n", a...) }
-	if err := srv.Run(ctx, os.Stdin, stdout); err != nil {
+	err = srv.Run(ctx, os.Stdin, stdout)
+	endRuns()
+	if !s.jobs.wait(mcpStopWait) {
+		fmt.Fprintf(stderr, "afk mcp serve: runs started without waiting still going after %s; leaving them\n", mcpStopWait)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "afk mcp serve:", err)
 		return 1
 	}
 	return 0
 }
+
+// mcpStopWait is how long afk mcp serve waits, once it stops, for the
+// stopped background runs to put their CLI and worktree away.
+const mcpStopWait = time.Minute
 
 func newMCPServer(c *core.Core, f mcpServeFlags, runsDir, worktrees string, guard runGuard) *mcpServer {
 	s := &mcpServer{

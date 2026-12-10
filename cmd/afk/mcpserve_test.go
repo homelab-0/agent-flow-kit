@@ -651,3 +651,30 @@ func TestMCPJobsKeepTheLastThatEnded(t *testing.T) {
 		t.Error("the oldest ended run is still kept")
 	}
 }
+
+func TestMCPJobsStopWithTheServer(t *testing.T) {
+	js := newMCPJobs()
+	life, end := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	released := false
+	js.start(life, func(ctx context.Context, _ *mcpJob) (serve.Outcome, bool) {
+		<-ctx.Done()
+		close(stopped)
+		return serve.Outcome{}, true
+	}, func(bool) { released = true }, "", "")
+	if js.wait(20 * time.Millisecond) {
+		t.Fatal("wait said a running job had ended")
+	}
+	end()
+	if !js.wait(5 * time.Second) {
+		t.Fatal("the job didn't end when the server's life did")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Error("the run's context wasn't cancelled")
+	}
+	if !released {
+		t.Error("the run's limit slot wasn't given back")
+	}
+}

@@ -27,6 +27,7 @@ type mcpJobs struct {
 	mu    sync.Mutex
 	byID  map[string]*mcpJob
 	ended []string // ids of ended jobs, oldest first
+	wg    sync.WaitGroup
 }
 
 type mcpJob struct {
@@ -53,7 +54,9 @@ func (js *mcpJobs) start(life context.Context, fn func(context.Context, *mcpJob)
 	js.mu.Lock()
 	js.byID[j.id] = j
 	js.mu.Unlock()
+	js.wg.Add(1)
 	go func() {
+		defer js.wg.Done()
 		o, reached := fn(life, j)
 		release(!reached)
 		j.mu.Lock()
@@ -63,6 +66,20 @@ func (js *mcpJobs) start(life context.Context, fn func(context.Context, *mcpJob)
 		js.ended1(j.id)
 	}()
 	return j.id
+}
+
+// wait waits up to max for every started run to end, and says whether
+// they all did. The server calls it after cancelling their life, so each
+// CLI is stopped and its worktree put away before the process ends.
+func (js *mcpJobs) wait(max time.Duration) bool {
+	done := make(chan struct{})
+	go func() { js.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(max):
+		return false
+	}
 }
 
 // ended1 keeps the answers of the last mcpKeepJobs runs that ended.

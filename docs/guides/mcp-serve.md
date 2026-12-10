@@ -40,7 +40,7 @@ In the MCP tab, press `a` and type `afk afk mcp serve`, then `s` to sync.
 | `usage` | each plan's usage and what is left, as each CLI reports it, the same as `afk pools`. Anything a CLI doesn't report shows as unknown |
 | `second_opinion` | a model from another vendor reviews an answer, plan or change, read-only, and returns its review |
 
-A task that may take longer than your client waits for a tool call (Hermes waits 300 seconds by default) can start with `wait: false`. `run` then answers at once with an id such as `mcp-3f9a01c2`, and `run_result` with that id says whether the run is still going or gives its answer. The run holds one of the server's `--concurrent` places until it ends. The server keeps these runs in memory: they stop if the server stops, and it keeps the answers of the last 50 that ended.
+A task that may take longer than your client waits for a tool call (Hermes waits 300 seconds by default) can start with `wait: false`. `run` then answers at once with an id such as `mcp-3f9a01c2`, and `run_result` with that id says whether the run is still going or gives its answer. The run holds one of the server's `--concurrent` places until it ends. The server keeps these runs in memory and keeps the answers of the last 50 that ended. When the server stops (your client closes it, or it gets a signal) it stops the runs still going and waits up to a minute for each CLI to put its work away. With `--concurrent 0` nothing caps how many run at once apart from the per-minute and per-day limits.
 
 The model in your CLI sees only what it passes to the tool, so `run` and `second_opinion` say to give the whole task. The CLI that runs it starts fresh in the folder and knows nothing of your conversation.
 
