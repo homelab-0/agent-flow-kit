@@ -351,9 +351,9 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 	}
 	// afk local stop may have forgotten it while this run waited.
 	if p.Run != "" {
-		q, ok := lease.Find(e.State, func(q lease.Parked) bool { return q.Run == p.Run })
+		q, ok := lease.Find(e.State, func(q lease.Parked) bool { return q.Run == p.Run && router.SameLocalURL(q.URL, p.URL) })
 		if !ok {
-			return false, fmt.Errorf("AFK no longer starts %s for routes (it was stopped with afk local stop, or a start failed); afk local run %s starts it", p.Recipe, p.Recipe)
+			return false, fmt.Errorf("AFK no longer starts %s for routes (afk local stop forgot it, a start failed, or it now runs on another port); afk local run %s starts it", p.Recipe, p.Recipe)
 		}
 		p = q
 	}

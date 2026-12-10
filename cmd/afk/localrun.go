@@ -648,13 +648,20 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 }
 
 func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, stdout, stderr io.Writer, fail func(error) int) int {
+	return runStopHeld(ctx, e, which, asJSON, false, stdout, stderr, fail)
+}
+
+// runStopHeld is runStop; held says this process already holds the
+// server's start lock (the parked path), so a busy claim isn't waited
+// out on that lock again.
+func runStopHeld(ctx context.Context, e localengine.Env, which string, asJSON, held bool, stdout, stderr io.Writer, fail func(error) int) int {
 	ok := false
 	for _, r := range localrun.Records(e.State) {
 		if r.Recipe != which && r.Name != which {
 			continue
 		}
 		release, err := localrun.Claim(e.State, r.Name)
-		if errors.Is(err, localrun.ErrBusy) {
+		if errors.Is(err, localrun.ErrBusy) && !held {
 			// A route may be starting it again (it holds the claim until
 			// the server answers): wait for that start, then stop it.
 			lk, lerr := startLock(ctx, e, r.URL())
@@ -705,7 +712,7 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		}
 		defer lk.Release()
 		if _, ok := localrun.Find(e.State, p.Run); ok {
-			return runStop(ctx, e, which, asJSON, stdout, stderr, fail)
+			return runStopHeld(ctx, e, which, asJSON, true, stdout, stderr, fail)
 		}
 		if p, ok = lease.Find(e.State, parked); !ok {
 			return fail(fmt.Errorf("AFK started no container for %s (afk local ps lists them)", which))
