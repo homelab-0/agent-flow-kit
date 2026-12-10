@@ -72,3 +72,28 @@ func StartDetached(argv, env []string, log string, extra ...*os.File) (pid int, 
 // ProcessIdent is what tells pid's process from a later one given the
 // same pid ("" when it can't be read).
 func ProcessIdent(pid int) string { return processIdent(pid) }
+
+// ProcessAlive reports whether pid still runs and is the process ident
+// named. Without an ident it can't tell, and says no.
+func ProcessAlive(pid int, ident string) bool {
+	return processAlive(Proc{PID: pid, Ident: ident})
+}
+
+// ProcessMayRun reports whether pid may still be the process ident
+// names: its start time, read once, is ident's, or can't be read now
+// (ps timed out) while some process has the pid. For holds that must not
+// be dropped early.
+func ProcessMayRun(pid int, ident string) bool {
+	if pid <= 0 || ident == "" {
+		return false
+	}
+	if id := processIdent(pid); id != "" {
+		return id == ident
+	}
+	return pidRuns(pid)
+}
+
+// PIDRuns reports whether some process has pid now, whoever it is.
+func PIDRuns(pid int) bool {
+	return pid > 0 && pidRuns(pid)
+}

@@ -1075,6 +1075,16 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["local.engines"] = tui.ConfigEdit{Choices: []string{"auto", "off"}}
 	add("local.installs", map[bool]string{true: "on", false: "off"}[st.LocalInstalls])
 	v.Edit["local.installs"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
+	idle := "off"
+	if st.LocalIdle > 0 {
+		idle = idleText(st.LocalIdle)
+	}
+	add("local.idle", idle)
+	v.Edit["local.idle"] = tui.ConfigEdit{Value: idle, Hint: "how long a model AFK loaded stays after its last run: 10m, 30m, 1h, or off"}
+	add("local.idle_others", map[bool]string{true: "on", false: "off"}[st.LocalIdleOthers])
+	v.Edit["local.idle_others"] = tui.ConfigEdit{Choices: []string{"off", "on"}}
+	add("local.start_on_route", map[bool]string{true: "on", false: "off"}[st.LocalStartOnRoute])
+	v.Edit["local.start_on_route"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	if st.LocalGPU != "" {
 		add("local.gpu", st.LocalGPU)
 	}
@@ -2975,4 +2985,16 @@ func (s panelSource) LocalSearch(ctx context.Context, q string) (*localsearch.Re
 
 func (s panelSource) LocalCatalogUpdate(ctx context.Context) (string, error) {
 	return refreshSources(ctx)
+}
+
+// idleText is a duration as you would type it: 10m, 1h30m.
+func idleText(d time.Duration) string {
+	t := d.String()
+	if strings.HasSuffix(t, "m0s") {
+		t = strings.TrimSuffix(t, "0s")
+	}
+	if strings.HasSuffix(t, "h0m") {
+		t = strings.TrimSuffix(t, "0m")
+	}
+	return t
 }

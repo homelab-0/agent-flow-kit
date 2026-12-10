@@ -38,6 +38,7 @@ afk advise --cli <cli> task        which of that CLI's models a sub-agent should
 afk gateway models [--json]        what the gateway's models are, cost, and if routing can pick them
 afk local hw [--json]              this machine's GPUs, CPU, memory and disk, for local models
 afk local gpu [--once] [--json]    how busy each GPU is now and whose programs hold it
+afk local idle [--json]            the local models AFK lets go after local.idle
 afk local models [--all] [--json] [model]   the models you have, Hugging Face repos, and recipes from catalogs you turned on
 afk local sources [on|off|add|rm|refresh|token]   where those lists come from
 afk local catalog [update [id]] [--json]  the recipe catalogs kept here, or download them again
@@ -278,6 +279,7 @@ afk gateway unset <model> is|cost       back to what the gateway reports
 ```
 afk local hw [--json]                   this machine's hardware, for running models on it
 afk local gpu [--once] [--json]         how busy each GPU is now and whose programs hold it
+afk local idle [--json]                 the local models runs hold, the ones AFK lets go after local.idle, and the servers it stopped
 afk local models [--all] [--json] [MODEL|RECIPE]   which models can run here
 afk local sources [--json]              where the lists of models come from
 afk local sources on|off <source>       turn one on or off
@@ -310,6 +312,8 @@ afk local bench <model|recipe> [--engine ollama|llama.cpp|lmstudio] [--prompt N]
 `afk local hw` reads the GPUs (from `nvidia-smi`, the kernel's GPU list under `/sys/class/drm` with `lspci` for names, `sysctl` on a Mac, or the display drivers on Windows), the CPU (`/proc/cpuinfo` and the kernel's lists of online and present CPUs), memory (`/proc/meminfo`, `sysctl` and `vm_stat` on a Mac, or Windows' own call), a container's CPU and memory limits (cgroup v2), the free space on each filesystem that holds your home folder or a folder an engine keeps models in, and whether Docker or Podman and the NVIDIA container toolkit (or a CDI spec) are installed. Each figure names where it was read; one nothing gave is unknown, never guessed. `--json` prints the record as `afk-machine/1` ([JSON](json.md#this-machine-afk-machine1)). Exit status: 0; 2 for an unknown command or option.
 
 `afk local gpu` reads how busy each GPU is (three reads a second apart; `--once` reads once) and lists the programs holding it, each marked as AFK's, an engine AFK didn't start, or another program, and adds up the other programs' share of the cores and memory; see [who is using the GPU](../guides/local-models.md#who-is-using-the-gpu). `--json` prints `afk-gpu-now/1` ([JSON](json.md#gpus-now-afk-gpu-now1)). Exit status: 0; 2 for an unknown option.
+
+`afk local idle` lists the local models AFK's runs hold now, the ones whose last run ended and that AFK lets go after `local.idle` (with when and how: Ollama's keep_alive, an unload, or stopping the server AFK started), and the servers AFK stopped for being idle, which a route starts again; see [loaded for the task, unloaded after](../guides/local-models.md#loaded-for-the-task-unloaded-after). `--json` prints `afk-local-idle/1` ([JSON](json.md#local-idle-afk-local-idle1)). Exit status: 0; 2 for an unknown option.
 
 `afk local models` prints what the [sources](../guides/local-models.md#sources) that are on list: the models your engines hold, GGUF repos trending on Hugging Face, LM Studio's picks when that source is on, and for each catalog that is on its recipes for this machine's GPUs, checked against what `afk local hw` reads and printed by status, best first; see [which models fit](../guides/local-models.md#which-models-fit). Name a model (its id or name) or a recipe to print every check of it. `--all` adds the recipes for more cards than this machine has. `--json` prints `afk-local-models/2` ([JSON](json.md#local-models-afk-local-models2)). It reads Hugging Face's list again when the kept one is over a day old, and downloads a catalog that is on and not kept yet. Exit status: 0, also when a source couldn't be read (the list says so); 1 when nothing matches the model named; 2 for an unknown option.
 

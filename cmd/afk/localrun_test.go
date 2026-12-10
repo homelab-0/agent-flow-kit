@@ -23,10 +23,21 @@ type fakeContainers struct {
 	mu      sync.Mutex
 	calls   [][]string
 	running map[string]bool
+	env     map[string][]string // extra env per verb
 }
 
 func (c *fakeContainers) runner() localrun.Runner {
-	return localrun.Runner{
+	var r localrun.Runner
+	r = localrun.Runner{
+		OutEnv: func(ctx context.Context, env []string, bin string, args ...string) ([]byte, error) {
+			c.mu.Lock()
+			if c.env == nil {
+				c.env = map[string][]string{}
+			}
+			c.env[args[0]] = env
+			c.mu.Unlock()
+			return r.Out(ctx, bin, args...)
+		},
 		Out: func(_ context.Context, bin string, args ...string) ([]byte, error) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -61,6 +72,7 @@ func (c *fakeContainers) runner() localrun.Runner {
 			return nil
 		},
 	}
+	return r
 }
 
 // ref is the name behind the ID run gives back (c0ffee: the last one
@@ -256,6 +268,28 @@ func TestLocalRunDryRunAndToken(t *testing.T) {
 	}
 }
 
+// The token goes to the container program's own environment for the
+// start, never into AFK's.
+func TestLocalRunTokenChildOnly(t *testing.T) {
+	f, c := setupRun(t)
+	markPulled(t, f)
+	cat := pullCatalog(context.Background())
+	r := cat.Recipes["model-vllm"]
+	r.Launch.Env = map[string]string{"HF_TOKEN": "${HF_TOKEN:-}"}
+	cat.Recipes["model-vllm"] = r
+	t.Setenv("HF_TOKEN", "")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "hf_secret")
+	if _, errb, code := runLocal("run", "model-vllm", "-y", "--hf-token"); code != 0 {
+		t.Fatalf("run %d %q", code, errb)
+	}
+	if env := strings.Join(c.env["run"], " "); env != "HF_TOKEN=hf_secret" {
+		t.Errorf("run env %q", env)
+	}
+	if v := os.Getenv("HF_TOKEN"); v != "" {
+		t.Errorf("AFK's own HF_TOKEN became %q", v)
+	}
+}
+
 // Weights a recipe names by branch are pinned to the commit AFK pulled.
 func TestWeightsPulledPinsBranch(t *testing.T) {
 	f, _ := setupRun(t)
@@ -309,5 +343,34 @@ func TestCoversNeedsTheFiles(t *testing.T) {
 	part.Complete = []string{"mine"}
 	if !covers(part, localstore.WeightSet{}, "mine") {
 		t.Error("a finished whole-repo pull didn't cover the recipe")
+	}
+}
+
+// A container a failed start left that AFK can't remove is named in the
+// error; one that is gone isn't.
+func TestLeftContainer(t *testing.T) {
+	old := runRunner
+	t.Cleanup(func() { runRunner = old })
+	there := true
+	runRunner = localrun.Runner{Out: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "rm":
+			return nil, errors.New("container is running")
+		case "inspect":
+			if there {
+				return []byte("running\n"), nil
+			}
+			return nil, errors.New("no such container")
+		}
+		return nil, nil
+	}}
+	rt := localrun.Runtime{Name: "docker", Path: "/usr/bin/docker"}
+	base := errors.New("start failed")
+	if err := leftContainer(context.Background(), rt, "afk-x", base); !errors.Is(err, base) || !strings.Contains(err.Error(), "docker rm -f afk-x") {
+		t.Errorf("left: %v", err)
+	}
+	there = false
+	if err := leftContainer(context.Background(), rt, "afk-x", base); err != base {
+		t.Errorf("gone: %v", err)
 	}
 }

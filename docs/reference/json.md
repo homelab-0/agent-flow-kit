@@ -28,6 +28,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-local-search/1` | `afk local search --json` ([below](#local-search-afk-local-search1)) |
 | `afk-local-catalog/2` | `afk local catalog --json` ([CLI](cli.md#afk-local)) |
 | `afk-local-engines/1` | `afk local engines --json` ([below](#local-engines-afk-local-engines1)) |
+| `afk-local-idle/1` | `afk local idle --json` ([below](#local-idle-afk-local-idle1)) |
 | `afk-local-pulled/1` | `afk local pulled --json` ([below](#local-pulls-afk-local-pulled1)) |
 | `afk-local-bench/1` | `afk local bench --json` ([below](#local-bench-afk-local-bench1)) |
 
@@ -324,6 +325,14 @@ A `report` has `catalog` (`url`, `fetched_at`, `sha256`, `bytes`), `target_ctx` 
 - `id`, `revision` (as asked), `commit` (what it pointed to), `header_from` (the file whose header AFK read), `target_ctx` (as asked), `check_ctx` (what the fits are checked at: `target_ctx`, or the model's trained context when that is less), `read_at`, `notes`.
 - `shape`, from the header: `arch`, `name`, `layers`, `train_ctx`, `kv_per_token` (bytes of f16 KV cache per token, over all layers) with `kv_known` (false when the header doesn't say enough; then every fit is `unknown`), `kv_layers`, `sliding_window`, `recurrent`, `mla` (the file was converted for latent attention), `experts` and `experts_used` (absent for a dense model), `params` (absent for a split file, whose first part holds only some tensors), `tensor_bytes` and `expert_bytes` (the tensors in that file, and the experts' share; absent when a type's size isn't known), `tools` (the chat template handles tools), `has_template`, `split_count` and `file_type`.
 - `quants`, smallest first: `quant` (the name llama.cpp picks it by), `files`, `bytes`, `pull` (the `afk local pull` argument; absent when the file name names no quantization, or another file has the same name) and `fit`: `level` (`gpu`, `experts`, `cpu`, `busy` (the machine has room, but not with what is free now), `too-big` or `unknown`), `ctx` (the context checked), `weights`, `kv`, `need` (bytes), `gpu_free` and `ram_free` (less AFK's reserves), `gpu_unread` (true when a GPU's use couldn't be read, so `gpu_free` counts it as idle; a fit that would lean on that GPU is `unknown`, while `busy` and `too-big` stay as they are), `free_unread` (true when the machine's available memory wasn't read: `ram_free`, and on a shared-memory GPU `gpu_free`, are then 0 for not known), `now_ctx` (for `busy`: the most context that fits in what is free now, GPU and system memory together; absent under 4K), `unified` (true when the GPU uses the machine's memory: `gpu_free` is then what of that one pool is free, and `ram_free` only what a limit on the GPU leaves to the CPU), `reserve` (bytes AFK holds back from that pool), `capacity` (bytes the machine could give the model with nothing else running; absent when its memory wasn't read), `max_ctx` (the most context that fits on the GPUs; absent when none does or a GPU's use is unread), `agent`, `text` and `notes`. All of it is AFK's estimate.
+
+## Local idle (`afk-local-idle/1`)
+
+`afk local idle --json` prints `idle_seconds` (`local.idle`; 0 for `off`), `idle_others` and `start_on_route` (the settings in effect), and:
+
+- `held`: the runs holding a local model now, oldest first: `id`, `engine`, `url`, `model`, `pid` and `ident` (the AFK process that runs it, and its start time), `at`, `owned` (AFK may let the model go once idle: it loaded it, or started its server), `action` (what it does then: `expire` (Ollama's keep_alive), `unload` or `stop`; absent for an engine AFK leaves alone) and `run` (the `afk local run` record that serves it).
+- `idle`: the models whose last run ended, waiting out `local.idle`: `engine`, `url`, `model`, `action`, `run`, `since` (when the last run ended) and `due` (when AFK acts).
+- `stopped`: the engines routing may pick that don't run now: `engine`, `url`, `models`, `at`, and either `run`, `recipe` and `again` (a server AFK stopped for being idle, and the `afk local run` options that start it the same way), or `install` (an engine AFK installed, with the models it had when AFK last saw it running).
 
 ## Local engines (`afk-local-engines/1`)
 

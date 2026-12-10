@@ -59,6 +59,10 @@ const localUsage = `afk local: this machine, for running models on it
   afk local stop <recipe>   stop and remove it
   afk local ps [--json]     the containers AFK started
                             (afk local run --help says more)
+  afk local idle [--json]   the local models AFK's runs hold, the ones it
+                            lets go after local.idle (10m), and the servers
+                            it stopped for being idle (afk local idle
+                            --help says more)
   afk local bench <model|recipe>
                             time how fast a model reads a prompt and writes
                             tokens here; AFK keeps the figures as measured
@@ -86,7 +90,7 @@ func isLocalCommand(argv []string) bool {
 	if len(argv) == 1 || strings.HasPrefix(argv[1], "-") {
 		return true
 	}
-	return slices.Contains([]string{"hw", "hardware", "gpu", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "help"}, argv[1])
+	return slices.Contains([]string{"hw", "hardware", "gpu", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled", "run", "stop", "ps", "vllm", "bench", "search", "idle", "help"}, argv[1])
 }
 
 // probeMachine reads this machine; tests replace it.
@@ -120,6 +124,8 @@ func localCmd(argv []string, stdout, stderr io.Writer) int {
 		return localSearchCmd(argv[1:], stdout, stderr)
 	case "gpu":
 		return localGPUCmd(argv[1:], stdout, stderr)
+	case "idle":
+		return localIdleCmd(argv[1:], stdout, stderr)
 	case "hw", "hardware":
 		asJSON := false
 		for _, a := range argv[1:] {

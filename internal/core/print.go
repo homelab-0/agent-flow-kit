@@ -530,6 +530,13 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			}
 		}
 	}
+	// A local route's model is held for the run, its server started
+	// first when AFK stopped it for being idle.
+	release, lerr := c.leaseLocal(ctx, r, note)
+	if lerr != nil {
+		return oneshot.Output{Exit: 127, LaunchError: fmt.Sprintf("cannot launch %s / %s here: %v", r.Harness, r.Model, lerr)}, false
+	}
+	defer release()
 	if req.hooks != nil {
 		e := RouteEvent("run.start", r)
 		e.Text = routeText(r) + " started"

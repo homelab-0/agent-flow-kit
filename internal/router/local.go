@@ -41,7 +41,9 @@ type LocalEngine struct {
 	Engine string   `json:"engine"`
 	URL    string   `json:"url"`
 	Models []string `json:"models"`
-	// State is "idle" or "loaded" when the engine says; "" unknown.
+	// State is "idle" or "loaded" when the engine says, "stopped" for one
+	// that doesn't run but that AFK starts when a route picks it; ""
+	// unknown.
 	State string `json:"state,omitempty"`
 	// Loaded are its chat models in memory now, when LoadedRead: the
 	// engine said which (Ollama /api/ps, llama.cpp router status, LM
@@ -122,7 +124,66 @@ func probeLocal(ctx context.Context, e ProbeEnv) (usable, noAPI, embedOnly []Loc
 			noAPI = append(noAPI, *f)
 		}
 	}
+	if e.Stopped != nil {
+		var answered []LocalEngine
+		for _, f := range found {
+			if f != nil {
+				answered = append(answered, *f)
+			}
+		}
+		for _, s := range e.Stopped(answered) {
+			if !IsLoopbackURL(s.URL) || answeredAt(answered, s.URL) {
+				continue
+			}
+			s.State, s.LoadedRead, s.Loaded = "stopped", true, nil
+			if len(s.Models) > 0 {
+				usable = append(usable, s)
+			}
+		}
+	}
 	return usable, noAPI, embedOnly
+}
+
+// answeredAt reports whether an engine answered at u.
+func answeredAt(found []LocalEngine, u string) bool {
+	for _, f := range found {
+		if SameLocalURL(f.URL, u) {
+			return true
+		}
+	}
+	return false
+}
+
+// SameLocalURL reports whether a and b reach the same server on this
+// machine: both loopback, same scheme, host, port and base path, where
+// localhost, 127.0.0.1 and ::1 count as one host (127.0.0.2 is another)
+// and a trailing slash doesn't count.
+func SameLocalURL(a, b string) bool {
+	ca, oka := CanonLocalURL(a)
+	cb, okb := CanonLocalURL(b)
+	return oka && okb && ca == cb
+}
+
+// CanonLocalURL is a loopback URL as scheme://host:port/path, with
+// localhost and ::1 as 127.0.0.1, the default port written out and
+// trailing slashes dropped; false for any other URL.
+func CanonLocalURL(u string) (string, bool) {
+	if !IsLoopbackURL(u) {
+		return "", false
+	}
+	p, _ := url.Parse(u)
+	host := p.Hostname()
+	if ip := net.ParseIP(host); host == "localhost" || ip != nil && ip.Equal(net.IPv6loopback) {
+		host = "127.0.0.1"
+	} else if ip != nil {
+		host = ip.String()
+	}
+	port := p.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[p.Scheme]
+	}
+	// Two prefixes on one port (local.urls) are two engines to AFK.
+	return p.Scheme + "://" + net.JoinHostPort(host, port) + strings.TrimRight(p.EscapedPath(), "/"), true
 }
 
 // probeEngine finds which engine answers at base and the chat models it

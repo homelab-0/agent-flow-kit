@@ -17,13 +17,17 @@ func detach(cmd *exec.Cmd) {
 // processIdent is pid's creation time, which tells it from a later
 // process given the same pid ("" when it can't be read).
 func processIdent(pid int) string {
-	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
+	// The limited right is enough for the exit code and the times, and
+	// an unelevated AFK has it on an elevated one too.
+	h, err := syscall.OpenProcess(processQueryLimited, false, uint32(pid))
 	if err != nil {
 		return ""
 	}
 	defer syscall.CloseHandle(h)
 	return handleIdent(h)
 }
+
+const processQueryLimited = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
 
 func handleIdent(h syscall.Handle) string {
 	var code uint32
@@ -74,3 +78,18 @@ func ownedSignal(p Proc, _ bool) (bool, error) {
 func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 
 func newProcessIdent(pid int) string { return processIdent(pid) }
+
+// pidRuns says a process runs as pid: it opens and hasn't exited. A
+// process AFK may not open at all (access denied) runs too.
+func pidRuns(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	h, err := syscall.OpenProcess(processQueryLimited, false, uint32(pid))
+	if err != nil {
+		return err == syscall.ERROR_ACCESS_DENIED
+	}
+	defer syscall.CloseHandle(h)
+	var code uint32
+	return syscall.GetExitCodeProcess(h, &code) == nil && code == 259 // STILL_ACTIVE
+}

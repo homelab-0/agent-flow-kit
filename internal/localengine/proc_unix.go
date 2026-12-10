@@ -103,3 +103,12 @@ func signalProcess(pid int, kill bool) error {
 	}
 	return syscall.Kill(pid, sig)
 }
+
+// pidRuns reports whether some process has pid now.
+func pidRuns(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}

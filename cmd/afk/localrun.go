@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/lease"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 	"github.com/homelab-0/agent-flow-kit/internal/localstore"
@@ -28,7 +29,7 @@ const localRunUsage = `afk local run|stop|ps: run a catalog recipe in a containe
 
   afk local run <recipe> [--runtime docker|podman] [--port N] [--dry-run]
                 [--no-wait] [--wait 30m] [--hf-token] [--gpu-memory F]
-                [--json] [-y]
+                [--keep] [--json] [-y]
                             start the recipe's container: its image pinned by
                             digest, the weights AFK pulled mounted read-only,
                             its server on 127.0.0.1 only, the GPU passed in.
@@ -58,6 +59,10 @@ other folders, several machines, an image built from source) is refused
 with the reason. --ipc host is replaced by a /dev/shm of the container's
 own. A recipe that asks for your Hugging Face token gets it only with
 --hf-token. Before it starts, AFK lists what already holds GPU memory.
+
+Once AFK's runs on it have been idle for local.idle (10m), AFK stops the
+server and starts it again when a route picks its model (afk local idle
+lists it); --keep leaves it running however long it sits idle.
 `
 
 type runFlags struct {
@@ -68,9 +73,32 @@ type runFlags struct {
 	dry, noWait, json, yes, hp bool
 	hfToken                    bool
 	native                     bool
+	keep                       bool
 	gpuMem                     float64
 	// runOnly names an option only run takes, for stop and ps to refuse.
 	runOnly string
+}
+
+// again are the options that start a run the same way: on the same port
+// (so routing finds it where it was), the same runtime, and the same
+// choices about the GPU's memory and the token.
+func (f runFlags) again(port int, runtime string) []string {
+	out := []string{"--port", strconv.Itoa(port)}
+	if f.native {
+		out = append(out, "--native")
+	} else if runtime != "" {
+		out = append(out, "--runtime", runtime)
+	}
+	if f.gpuMem > 0 {
+		out = append(out, "--gpu-memory", strconv.FormatFloat(f.gpuMem, 'f', -1, 64))
+	}
+	if f.hfToken {
+		out = append(out, "--hf-token")
+	}
+	if f.keep {
+		out = append(out, "--keep")
+	}
+	return out
 }
 
 func parseRunFlags(argv []string) (runFlags, error) {
@@ -107,6 +135,8 @@ func parseRunFlags(argv []string) (runFlags, error) {
 			f.hfToken, f.runOnly = on, name
 		case "--native":
 			f.native, f.runOnly = true, name
+		case "--keep":
+			f.keep, f.runOnly = true, name
 		case "--gpu-memory":
 			v, err := val()
 			if err != nil {
@@ -165,6 +195,12 @@ var (
 )
 
 func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
+	return localRunCmdCtx(context.Background(), verb, argv, stdout, stderr)
+}
+
+// localRunCmdCtx is localRunCmd for a caller whose own context can stop
+// it (AFK starting a stopped server for a run).
+func localRunCmdCtx(ctx context.Context, verb string, argv []string, stdout, stderr io.Writer) int {
 	f, err := parseRunFlags(argv)
 	if err != nil || f.hp {
 		if f.hp {
@@ -187,7 +223,6 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	ctx := context.Background()
 	if verb != "run" && f.runOnly != "" {
 		return fail(usageError{fmt.Errorf("%s is for afk local run, not %s", f.runOnly, verb)})
 	}
@@ -349,11 +384,14 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
 	}
 	_ = localrun.Forget(e.State, spec.Name)
+	var tokenEnv []string
 	if len(spec.TokenEnv) > 0 {
-		// Both names reach the container from AFK's environment.
+		// Both names reach the container from the container program's own
+		// environment, set for that one start: AFK's environment never
+		// holds the token, so nothing else AFK runs gets it.
 		if t := hfToken(); t != "" {
 			for _, k := range spec.TokenEnv {
-				_ = os.Setenv(k, t)
+				tokenEnv = append(tokenEnv, k+"="+t)
 			}
 		}
 	}
@@ -366,23 +404,25 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 	if err := runRunner.Stream(sctx, stderr, rt.Path, "pull", spec.Image); err != nil {
 		return fail(fmt.Errorf("%s pull %s: %v", rt.Name, spec.Image, err))
 	}
-	out, err := runRunner.Out(sctx, rt.Path, argv2...)
+	out, err := runRunner.OutWith(sctx, tokenEnv, rt.Path, argv2...)
 	if err != nil {
 		if strings.Contains(err.Error(), "already in use") {
 			// Another afk local run of this recipe got there first: its
 			// container isn't this run's to remove.
 			return fail(fmt.Errorf("a container named %s appeared while AFK started it (another afk local run of %s?); afk local ps shows it", spec.Name, id))
 		}
-		// Stopped midway, the container may be there without a record.
-		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
+		// Stopped midway, the container may be there without a record:
+		// removed even when the run's context was cancelled.
+		err = leftContainer(ctx, rt, spec.Name, err)
 		_ = os.RemoveAll(filepath.Join(filesDir, spec.Name))
 		return fail(err)
 	}
-	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: time.Now().UTC()}
+	rec := localrun.Record{Recipe: id, Name: spec.Name, Runtime: rt, Image: spec.Image, Print: spec.Print, ID: strings.TrimSpace(string(out)), Port: port, Served: spec.Served, Ctx: spec.Ctx, StartedAt: idleNow().UTC(), Again: f.again(port, rt.Name), Keep: f.keep}
 	if err := localrun.Save(e.State, rec); err != nil {
-		_ = localrun.RemoveStopped(ctx, runRunner, rt, spec.Name)
-		return fail(err)
+		return fail(leftContainer(ctx, rt, spec.Name, err))
 	}
+	// Started by you now: what AFK remembered of an earlier run of it goes.
+	forgetRun(e, spec.Name)
 	if f.noWait {
 		return runDone(stdout, stderr, f.json, rec, false)
 	}
@@ -583,9 +623,18 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 		printHJSON(stdout, stderr, map[string]any{"runs": recs})
 		return 0
 	}
-	if len(recs) == 0 {
+	var parked []string
+	for _, p := range lease.Read(e.State).Parked {
+		if p.Run != "" {
+			parked = append(parked, p.Recipe+"  stopped by AFK for being idle  "+p.URL+"  (a route to it starts it again)")
+		}
+	}
+	if len(recs) == 0 && len(parked) == 0 {
 		fmt.Fprintln(stdout, "No recipes AFK started. afk local run <recipe> starts one.")
 		return 0
+	}
+	for _, l := range parked {
+		fmt.Fprintln(stdout, l)
 	}
 	for _, r := range recs {
 		how := r.Name + " (" + r.Runtime.Name + ")"
@@ -599,12 +648,29 @@ func runPS(ctx context.Context, e localengine.Env, asJSON bool, stdout, stderr i
 }
 
 func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, stdout, stderr io.Writer, fail func(error) int) int {
+	return runStopHeld(ctx, e, which, asJSON, false, stdout, stderr, fail)
+}
+
+// runStopHeld is runStop; held says this process already holds the
+// server's start lock (the parked path), so a busy claim isn't waited
+// out on that lock again.
+func runStopHeld(ctx context.Context, e localengine.Env, which string, asJSON, held bool, stdout, stderr io.Writer, fail func(error) int) int {
 	ok := false
 	for _, r := range localrun.Records(e.State) {
 		if r.Recipe != which && r.Name != which {
 			continue
 		}
 		release, err := localrun.Claim(e.State, r.Name)
+		if errors.Is(err, localrun.ErrBusy) && !held {
+			// A route may be starting it again (it holds the claim until
+			// the server answers): wait for that start, then stop it.
+			lk, lerr := startLock(ctx, e, r.URL())
+			if lerr != nil {
+				return fail(fmt.Errorf("another AFK run is starting %s: %v", r.Name, lerr))
+			}
+			defer lk.Release()
+			release, err = localrun.Claim(e.State, r.Name)
+		}
 		if err != nil {
 			return fail(fmt.Errorf("%s: %v", r.Name, err))
 		}
@@ -620,6 +686,7 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 		}
 		_ = localrun.Forget(e.State, r.Name)
 		_ = os.RemoveAll(filepath.Join(localrun.Dir(e.State), "files", r.Name))
+		forgetRun(e, r.Name)
 		if asJSON {
 			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": r.Name, "was_gone": gone})
 		} else if gone {
@@ -630,6 +697,32 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 			} else {
 				fmt.Fprintf(stdout, "Stopped and removed %s.\n", r.Name)
 			}
+		}
+		return 0
+	}
+	// A server AFK stopped for being idle has no record, only its entry
+	// for starting it again: stopping it forgets that.
+	parked := func(p lease.Parked) bool { return p.Run != "" && (p.Recipe == which || p.Run == which) }
+	if p, ok := lease.Find(e.State, parked); ok {
+		// Under the lock a route takes to start it again: a start under
+		// way finishes first, and then the server has a record to stop.
+		lk, err := startLock(ctx, e, p.URL)
+		if err != nil {
+			return fail(fmt.Errorf("another AFK run is starting %s: %v", p.Run, err))
+		}
+		defer lk.Release()
+		if _, ok := localrun.Find(e.State, p.Run); ok {
+			return runStopHeld(ctx, e, which, asJSON, true, stdout, stderr, fail)
+		}
+		if p, ok = lease.Find(e.State, parked); !ok {
+			return fail(fmt.Errorf("AFK started no container for %s (afk local ps lists them)", which))
+		}
+		_ = lease.Forget(e.State, parked)
+		forgetRun(e, p.Run)
+		if asJSON {
+			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": p.Run, "was_gone": true})
+		} else {
+			fmt.Fprintf(stdout, "%s was stopped already (AFK stopped it after it sat idle); AFK won't start it again for a route.\n", p.Run)
 		}
 		return 0
 	}
@@ -690,4 +783,18 @@ func runRows(ctx context.Context, e localengine.Env) []tui.LocalEngineRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// leftContainer removes the stopped container a failed start may have
+// left without a record (even when the run was cancelled: within a
+// minute), and adds to err when one is still there. One that runs is
+// left alone: plain rm refuses it.
+func leftContainer(ctx context.Context, rt localrun.Runtime, name string, err error) error {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	rerr := localrun.RemoveStopped(cctx, runRunner, rt, name)
+	if rerr == nil || rt.Name == localrun.Native || localrun.Status(cctx, runRunner, rt, name) == "gone" {
+		return err
+	}
+	return fmt.Errorf("%w; AFK couldn't remove the container %s it may have left (%v): %s rm -f %s removes it", err, name, rerr, rt.Name, name)
 }

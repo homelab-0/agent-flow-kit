@@ -39,6 +39,11 @@ type ProbeEnv struct {
 	// LocalURLs are where to look for inference engines on this machine
 	// (none: don't look). Only loopback addresses are probed.
 	LocalURLs []string
+	// Stopped, when set, are the local engines that don't run now but
+	// that AFK would start for a route (a server it stopped for being
+	// idle, an engine it installed), given the engines that answered.
+	// Their models route as cold, the engine as stopped.
+	Stopped func(found []LocalEngine) []LocalEngine
 	// GPU names this machine's GPU ("" when it can't tell); nil skips it.
 	// It is asked only when a local engine answers.
 	GPU func(ctx context.Context) string

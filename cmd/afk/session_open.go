@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
@@ -97,6 +98,12 @@ func openIn(eng tui.Backend, he harness.Env, route engine.Route, sess, dir, fall
 	}
 	lipgloss.Println(theme.NoteText("opening " + route.Harness + " session " + sess + " · exit the CLI to come back"))
 	lipgloss.Println(theme.SessionRuleText(route))
+	release, lerr := core.New().In(cwd).LeaseLocal(context.Background(), route, func(s string) { fmt.Fprintln(os.Stderr, s) })
+	if lerr != nil {
+		fmt.Fprintln(os.Stderr, "afk: not opening", route.Harness+":", lerr)
+		return 4
+	}
+	defer release()
 	spec := launch.Spec{Argv: append([]string{bin}, a.Manifest.ResumeArgv(sess)...), Env: env, Dir: cwd, TTY: os.Stdin}
 	saved, _ := term.GetState(os.Stdin.Fd())
 	res, runErr := launch.Run(spec)

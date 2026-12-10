@@ -80,7 +80,9 @@ var detectOne = localengine.DetectOne
 
 // probeEngines reads every engine; tests replace it.
 var probeEngines = func(ctx context.Context, e localengine.Env, m *hw.Machine) []localengine.Info {
-	return applyRecords(e, localengine.Detect(ctx, e, m))
+	infos := applyRecords(e, localengine.Detect(ctx, e, m))
+	rememberEngines(e, infos)
+	return infos
 }
 
 // applyRecords marks the engines AFK installed, from its records.
@@ -1245,6 +1247,7 @@ func carryOutEngine(ctx context.Context, o hops, e localengine.Env, man localeng
 		if err := writeEngineRecord(e, man.Name, nil); err != nil {
 			return fail(err)
 		}
+		forgetEngine(e, man.Name)
 	case p.record != nil && after.Installed:
 		r := *p.record
 		r.Path, r.InstalledAt = after.Path, time.Now().UTC()
