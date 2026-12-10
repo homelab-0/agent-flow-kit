@@ -569,3 +569,20 @@ func TestWakeRoom(t *testing.T) {
 		t.Error("judged without a figure")
 	}
 }
+
+// AFK stopped it for being idle: afk local stop forgets it, so no route
+// starts it again.
+func TestStopParked(t *testing.T) {
+	f, _ := setupRun(t)
+	setupIdle(t, f)
+	if err := lease.Park(f.e.State, lease.Parked{Engine: "vllm", URL: "http://127.0.0.1:18123", Models: []string{"model-afk"}, Run: "afk-model-vllm", Recipe: "model-vllm"}); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, code := runLocal("stop", "model-vllm")
+	if code != 0 || !strings.Contains(out, "stopped already") {
+		t.Fatalf("stop: %d %s %s", code, out, errb)
+	}
+	if _, ok := lease.Find(f.e.State, func(lease.Parked) bool { return true }); ok {
+		t.Error("still parked")
+	}
+}
