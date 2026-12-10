@@ -58,3 +58,19 @@ func TestSameLocalURL(t *testing.T) {
 		}
 	}
 }
+
+// One engine however its loopback address is spelled; two prefixes on
+// one port are two engines.
+func TestCanonLocalURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://localhost:11434/":   "http://127.0.0.1:11434",
+		"http://[::1]:11434":        "http://127.0.0.1:11434",
+		"http://127.0.0.1:11434/a/": "http://127.0.0.1:11434/a",
+		"http://127.0.0.1:11434/b":  "http://127.0.0.1:11434/b",
+		"http://localhost/x":        "http://127.0.0.1:80/x",
+	} {
+		if got, ok := CanonLocalURL(in); !ok || got != want {
+			t.Errorf("%s: %q %v", in, got, ok)
+		}
+	}
+}

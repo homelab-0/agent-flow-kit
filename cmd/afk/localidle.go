@@ -349,6 +349,12 @@ func startParked(ctx context.Context, e localengine.Env, p lease.Parked, note fu
 	if answers(ctx, p.URL) {
 		return false, nil
 	}
+	// afk local stop may have forgotten it while this run waited.
+	if p.Run != "" {
+		if _, ok := lease.Find(e.State, func(q lease.Parked) bool { return q.Run == p.Run }); !ok {
+			return false, fmt.Errorf("%s was stopped for good (afk local stop) and AFK won't start it again; afk local run %s starts it", p.Recipe, p.Recipe)
+		}
+	}
 	var buf bytes.Buffer
 	start := idleNow()
 	switch {

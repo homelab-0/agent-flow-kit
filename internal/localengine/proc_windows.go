@@ -79,6 +79,17 @@ func killGroup(cmd *exec.Cmd) error { return cmd.Process.Kill() }
 
 func newProcessIdent(pid int) string { return processIdent(pid) }
 
-// pidRuns: on Windows a process's creation time can always be read, so
-// an unreadable one means it is gone.
-func pidRuns(int) bool { return false }
+// pidRuns says a process runs as pid: it opens and hasn't exited. A
+// process AFK may not open at all (access denied) runs too.
+func pidRuns(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	h, err := syscall.OpenProcess(processQueryLimited, false, uint32(pid))
+	if err != nil {
+		return err == syscall.ERROR_ACCESS_DENIED
+	}
+	defer syscall.CloseHandle(h)
+	var code uint32
+	return syscall.GetExitCodeProcess(h, &code) == nil && code == 259 // STILL_ACTIVE
+}
