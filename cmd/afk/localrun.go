@@ -441,7 +441,6 @@ func localRunCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		}
 		return code
 	}
-	keepRunLoad(e, rec, stderr)
 	return runDone(stdout, stderr, f.json, rec, true)
 }
 

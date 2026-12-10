@@ -586,7 +586,10 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 		if c.Error != "" || err == nil {
 			saveCheck(e, c)
 		}
-		if err == nil && c.LoadSeconds > 0 {
+		// The check right after a pull reads the file the download just
+		// put in the page cache: faster than a load will be later, so it
+		// isn't kept as the model's load time.
+		if err == nil && c.LoadSeconds > 0 && verb == "load" {
 			keepLoadTime(e, man.Name, t.Model, c.Ctx, time.Duration(c.LoadSeconds*float64(time.Second)), "load", stderr)
 		}
 		if f.json {
@@ -606,7 +609,7 @@ func localPullCmd(verb string, argv []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "%s %s.\n", t.Model, c.text())
-		if c.LoadSeconds > 0 {
+		if c.LoadSeconds > 0 && verb == "load" {
 			fmt.Fprintf(stdout, "Loading it took %s; routing counts that against a quick task when the model isn't loaded.\n", loadtime.Text(c.LoadSeconds))
 		}
 		return 0

@@ -19,11 +19,15 @@ func TestProbeLoadedModels(t *testing.T) {
 		case "/api/version":
 			io.WriteString(w, `{"version":"0.40.0"}`)
 		case "/api/tags":
-			io.WriteString(w, `{"models":[{"name":"qwen3:8b"},{"name":"gpt-oss:20b"}]}`)
+			io.WriteString(w, `{"models":[{"name":"qwen3:8b"},{"name":"gpt-oss:20b"},{"name":"nomic-embed-text:latest"}]}`)
 		case "/api/show":
+			if strings.Contains(readAll(r), "nomic") {
+				io.WriteString(w, `{"capabilities":["embedding"]}`)
+				return
+			}
 			io.WriteString(w, `{"capabilities":["completion","tools"]}`)
 		case "/api/ps":
-			io.WriteString(w, `{"models":[{"name":"qwen3:8b"}]}`)
+			io.WriteString(w, `{"models":[{"name":"qwen3:8b"},{"name":"nomic-embed-text:latest"}]}`)
 		case "/v1/messages":
 			w.WriteHeader(http.StatusBadRequest)
 		default:
@@ -59,8 +63,10 @@ func TestProbeLoadedModels(t *testing.T) {
 	defer vl.Close()
 	tb := fakeOpenAI(t, "koboldcpp", true, "some-model")
 	defer tb.Close()
-	got, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL, router.URL, lms.URL, vl.URL, tb.URL}})
-	if len(got) != 5 {
+	ls := fakeOpenAI(t, "llamacpp", true, "gemma-4-12b-Q4_K_M.gguf")
+	defer ls.Close()
+	got, _, _ := probeLocal(context.Background(), ProbeEnv{Live: true, HTTP: http.DefaultClient, LocalURLs: []string{ol.URL, router.URL, lms.URL, vl.URL, tb.URL, ls.URL}})
+	if len(got) != 6 {
 		t.Fatalf("found %d engines: %+v", len(got), got)
 	}
 	want := []struct {
@@ -72,6 +78,7 @@ func TestProbeLoadedModels(t *testing.T) {
 		{"lmstudio", "m2", true},
 		{"vllm", "Qwen/Qwen3-8B", true},
 		{"koboldcpp", "", false},
+		{"llamacpp", "gemma-4-12b-Q4_K_M.gguf", true}, // a plain llama-server
 	}
 	for i, w := range want {
 		if got[i].Engine != w.engine || strings.Join(got[i].Loaded, ",") != w.loaded || got[i].LoadedRead != w.read {
@@ -137,4 +144,9 @@ func TestColdLoadOnQuickTask(t *testing.T) {
 	if rt := route("cold:8b", true); rt.ModelState != "" || cold(rt) != 0 {
 		t.Errorf("unread state: %+v", rt)
 	}
+}
+
+func readAll(r *http.Request) string {
+	b, _ := io.ReadAll(r.Body)
+	return string(b)
 }

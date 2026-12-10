@@ -190,13 +190,26 @@ func probeEngine(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	}
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
-	sort.Strings(le.Loaded)
+	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
+}
+
+// chatOnly keeps the loaded models that are chat models (an engine's
+// list of loaded models has its embedding models too), sorted.
+func chatOnly(loaded, chat []string) []string {
+	var out []string
+	for _, m := range loaded {
+		if contains(chat, m) && !contains(out, m) {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // oneModelEngines serve the one model they were started with, loaded
 // before the server answers, so whatever they list is in memory.
-var oneModelEngines = map[string]bool{"vllm": true, "sglang": true, "llamacpp": true, "tgi": true, "lmdeploy": true, "mlx": true}
+var oneModelEngines = map[string]bool{"vllm": true, "sglang": true, "llamacpp": true, "tgi": true, "lmdeploy": true}
 
 // isKoboldCpp tells KoboldCpp from Ollama, whose API it imitates
 // (/api/version and /api/tags answer there too): only KoboldCpp says
@@ -297,7 +310,7 @@ func probeOllama(ctx context.Context, c *http.Client, base string) *LocalEngine 
 	wg.Wait()
 	sort.Strings(le.Models)
 	sort.Strings(le.Embedding)
-	sort.Strings(le.Loaded)
+	le.Loaded = chatOnly(le.Loaded, le.Models)
 	return le
 }
 

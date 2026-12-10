@@ -9,7 +9,6 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
-	"github.com/homelab-0/agent-flow-kit/internal/localrun"
 )
 
 // routeEngine is an engine's name as routing knows it (the probe's).
@@ -46,26 +45,6 @@ func keepLoadTime(e localengine.Env, engine, model string, ctx int, took time.Du
 func forgetLoadTimes(e localengine.Env, engine, model string) {
 	engine = routeEngine(engine)
 	_ = loadtime.Forget(e.State, engine, routeModel(engine, model))
-}
-
-// runEngine is the engine a run's server is, as routing names it.
-func runEngine(r localrun.Record) string {
-	img := strings.ToLower(r.Image)
-	switch {
-	case r.Runtime.Name == localrun.Native || strings.Contains(img, "vllm"):
-		return "vllm"
-	case strings.Contains(img, "sglang"):
-		return "sglang"
-	}
-	return ""
-}
-
-// keepRunLoad keeps how long a run took from start to ready.
-func keepRunLoad(e localengine.Env, r localrun.Record, stderr io.Writer) {
-	if r.Served == "" || r.StartedAt.IsZero() {
-		return
-	}
-	keepLoadTime(e, runEngine(r), r.Served, r.Ctx, time.Since(r.StartedAt), "run", stderr)
 }
 
 // loadSecs is a load time in seconds to the millisecond; any load that

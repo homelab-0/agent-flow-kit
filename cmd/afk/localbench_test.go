@@ -73,14 +73,31 @@ func TestLocalBenchOllama(t *testing.T) {
 	if s := engineSpeeds(f.e, in); len(s) != 1 || !strings.HasPrefix(s[0], "qwen3:8b: 62 tok/s") {
 		t.Errorf("speeds %v", s)
 	}
+	// A model Ollama already had: a few milliseconds of load_duration is
+	// no load, and nothing is kept.
+	fo.loaded["qwen3:8b"] = true
+	old := benchRun
+	benchRun = func(ctx context.Context, c *http.Client, tg localbench.Target, o localbench.Options, p localbench.Progress) (localbench.Result, error) {
+		r, err := old(ctx, c, tg, o, p)
+		r.WarmupLoadMS = 12
+		return r, err
+	}
+	if _, _, code := runLocal("bench", "qwen3:8b", "--runs", "1"); code != 0 {
+		t.Fatal("bench of a loaded model")
+	}
+	benchRun = old
+	if lt := loadtime.Read(f.e.State); len(lt) != 1 {
+		t.Errorf("kept a load for a model Ollama had: %+v", lt)
+	}
+	delete(fo.loaded, "qwen3:8b")
 	// A second bench replaces the first.
 	if _, _, code := runLocal("bench", "qwen3:8b", "--json"); code != 0 || len(readBenches(f.e)) != 1 {
 		t.Fatalf("second bench %d %d", code, len(readBenches(f.e)))
 	}
 	// Without a check, the context is just enough for the prompt.
 	saveCheck(f.e, modelCheck{Engine: "ollama", Model: "qwen3:8b"})
-	if _, _, code := runLocal("bench", "qwen3:8b", "--prompt", "1000", "--tokens", "100"); code != 0 || (*asked)[2].Ctx != 1000+100+512 {
-		t.Fatalf("ctx %d %+v", code, (*asked)[2])
+	if _, _, code := runLocal("bench", "qwen3:8b", "--prompt", "1000", "--tokens", "100"); code != 0 || (*asked)[3].Ctx != 1000+100+512 {
+		t.Fatalf("ctx %d %+v", code, (*asked)[3])
 	}
 }
 

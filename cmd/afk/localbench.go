@@ -584,7 +584,10 @@ func finishBench(ctx context.Context, e localengine.Env, tgt localbench.Target, 
 	}
 	rec.Result, rec.At = res, time.Now().UTC()
 	took := rec.loadTook
-	if rec.coldOllama && res.WarmupLoadMS > 0 {
+	// Ollama reports a few milliseconds of load_duration for a model it
+	// already had: under minOllamaLoad the warm-up found it loaded (another
+	// program loaded it after AFK looked), and nothing is kept.
+	if rec.coldOllama && res.WarmupLoadMS >= minOllamaLoad {
 		took = time.Duration(res.WarmupLoadMS * float64(time.Millisecond))
 	}
 	if took > 0 && rec.Recipe == "" {
@@ -645,12 +648,16 @@ func ollamaLoaded(ctx context.Context, o localstore.Ollama, model string) (local
 		return localstore.Loaded{}, false, err
 	}
 	for _, l := range ps {
-		if l.Name == model || l.Model == model || l.Name == model+":latest" {
+		if strings.EqualFold(l.Name, model) || strings.EqualFold(l.Model, model) || strings.EqualFold(l.Name, model+":latest") {
 			return l, true, nil
 		}
 	}
 	return localstore.Loaded{}, false, nil
 }
+
+// minOllamaLoad is the least load_duration, in milliseconds, that is a
+// load and not a model Ollama already had.
+const minOllamaLoad = 100
 
 // pinnedForGood says Ollama keeps a model loaded for good (keep_alive -1 shows
 // as an expiry years ahead).

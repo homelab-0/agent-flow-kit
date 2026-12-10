@@ -296,7 +296,6 @@ func runNative(ctx context.Context, o hops, e localengine.Env, f runFlags, id st
 		}
 		return code
 	}
-	keepRunLoad(e, rec, stderr)
 	return runDone(stdout, stderr, f.json, rec, true)
 }
 
