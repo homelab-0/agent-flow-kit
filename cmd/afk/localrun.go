@@ -693,7 +693,22 @@ func runStop(ctx context.Context, e localengine.Env, which string, asJSON bool, 
 	}
 	// A server AFK stopped for being idle has no record, only its entry
 	// for starting it again: stopping it forgets that.
-	if p, ok := lease.Find(e.State, func(p lease.Parked) bool { return p.Run != "" && (p.Recipe == which || p.Run == which) }); ok {
+	parked := func(p lease.Parked) bool { return p.Run != "" && (p.Recipe == which || p.Run == which) }
+	if p, ok := lease.Find(e.State, parked); ok {
+		// Under the lock a route takes to start it again: a start under
+		// way finishes first, and then the server has a record to stop.
+		lk, err := startLock(ctx, e, p.URL)
+		if err != nil {
+			return fail(fmt.Errorf("another AFK run is starting %s: %v", p.Run, err))
+		}
+		defer lk.Release()
+		if _, ok := localrun.Find(e.State, p.Run); ok {
+			return runStop(ctx, e, which, asJSON, stdout, stderr, fail)
+		}
+		if p, ok = lease.Find(e.State, parked); !ok {
+			return fail(fmt.Errorf("AFK started no container for %s (afk local ps lists them)", which))
+		}
+		_ = lease.Forget(e.State, parked)
 		forgetRun(e, p.Run)
 		if asJSON {
 			printHJSON(stdout, stderr, map[string]any{"verb": "stop", "done": true, "name": p.Run, "was_gone": true})
