@@ -221,7 +221,13 @@ func (t Theme) routeBox(c Card, w int) []line {
 		out = append(out, t.boxLine(w, t.Border, line{sg(t.Warn, "  "+n)}))
 	}
 	if n := gpuNote(r); n != "" {
-		out = append(out, t.boxLine(w, t.Border, line{sg(t.Warn, "  "+truncate(n, w-6))}))
+		ls := wrap(n, w-8)
+		if len(ls) > 2 {
+			ls = []string{ls[0], truncate(ls[1]+" "+ls[2], w-8)}
+		}
+		for _, l := range ls {
+			out = append(out, t.boxLine(w, t.Border, line{sg(t.Warn, "  "+l)}))
+		}
 	}
 	out = append(out, t.boxLine(w, t.Border, nil))
 	why := wrap(reasonText(c.Rows, c.Sel, c.Task, c.now().In(c.loc())), w-8)
@@ -694,7 +700,7 @@ func (t Theme) EndRule() line { return line{sg(t.Dim, "  "+strings.Repeat("─",
 func gpuNote(r engine.Route) string {
 	switch {
 	case r.LocalBusy != "":
-		return "runs here though " + r.LocalBusy + ": nothing else could take it"
+		return "nothing else could take it, so it runs here though " + r.LocalBusy
 	case r.LocalPassedOver != "":
 		return "local models passed over: " + r.LocalPassedOver
 	}
