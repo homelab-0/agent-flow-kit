@@ -20,6 +20,7 @@ var subcommands = map[string][]string{
 	"local": {"hw", "hardware", "gpu", "models", "catalog", "sources", "engines", "engine", "pull", "load", "rm", "pulled",
 		"run", "stop", "ps", "vllm", "bench", "search"},
 	"gateway": {"models", "set", "unset"},
+	"hermes":  {"status", "connect"},
 }
 
 // subAliases are words people type for a subcommand that goes by another

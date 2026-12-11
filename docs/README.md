@@ -19,6 +19,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [AFK's state on your terminal tab](guides/terminal-status.md): idle, working, done or error shown on AFK's tab in a terminal that reads it, such as Orca
 - [Which model a sub-agent should use](guides/advise.md): `afk advise` and the `pick_model` tool answer, for the CLI you are in, which of its own models a sub-agent should run on
 - [AFK inside your CLI](guides/mcp-serve.md): `afk mcp serve`, so the CLI you are in can hand a task to your other plans or ask another vendor for a second opinion
+- [AFK with Hermes Agent](guides/hermes.md): `afk hermes connect` lets Hermes hand tasks to your CLIs and stops it taking over their logins; `afk serve` as Hermes's model
 - [Project instructions](guides/instructions.md): one `AGENTS.md` that reaches every CLI, and a warning before a CLI starts without it
 - [How routing works](guides/routing.md): task kinds, scoring, the rules no route can break, your own route rules (`afk rules`), effort
 - [The assist model](guides/assist.md): `afk assist`, an optional local, gateway or plan model that proposes (a shorter instruction file, as a diff) while AFK's code decides

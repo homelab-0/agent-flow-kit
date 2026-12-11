@@ -489,6 +489,10 @@ See [MCP servers](../guides/mcp.md#commands). `status`, `sync`, `test` and `impo
 
 `afk mcp tools --spec <file> --calls <file>` is the MCP server [`afk serve`](../guides/serve.md#tool-calling) starts for a call with tools. It offers the tools in the spec, writes each call the model makes to the calls file and never answers it. It isn't for running by hand.
 
+## `afk hermes`
+
+`afk hermes` (or `afk hermes status`, `--json` for a document) says whether [Hermes Agent](../guides/hermes.md) is on `PATH`, whether it has an MCP server called `afk`, and whether it takes over Claude Code's and Codex's logins (`auth.adopt_external_logins`). `afk hermes connect` shows and then runs `hermes mcp add afk --command <afk> --args mcp serve ...` and `hermes config set auth.adopt_external_logins false`, leaving out what is already done. Options: `--dir <folder>` and `--mode <mode>` (passed to `afk mcp serve`), `--keep-logins` (leave the login setting alone) and `-y` (don't ask; needed outside a terminal). An `afk` server that Hermes has switched off is switched back on (`hermes mcp enable afk`); one already there keeps its `--dir` and `--mode`. Either way `connect` ends with `hermes mcp test afk`. When Hermes can't say how the login setting stands, `connect` sets it to false unless `--keep-logins` is given. Running `connect` from the root of the disk needs `--dir` or `--mode answer`. Exit 1 when Hermes isn't found, a Hermes command fails, Hermes can't reach AFK or you answer no; 2 for a bad option, or when it would ask outside a terminal without `-y`.
+
 ## `afk acp`
 
 `afk acp` is an Agent Client Protocol agent on stdin and stdout, for an editor to start. Each prompt is routed and run on the CLI AFK picks, in the session's folder; a follow-up carries on the conversation. The editor's model picker sets the route: AFK's pick, AFK's pick for a kind of task, or one installed CLI with AFK picking its model or one it reports. `--mode` (`edits` by default, or `read-only`, `auto`, `yolo`) is the mode sessions start in and the most they can be moved to, and `--per-minute`, `--per-day`, `--concurrent` limit its turns. See [AFK in your editor](../guides/acp.md).
