@@ -78,6 +78,14 @@ func TestLinkAfterSkipsEarlierLinks(t *testing.T) {
 	}
 }
 
+func TestLastLineMasksCodesBeforeCutting(t *testing.T) {
+	l := lastLine{mask: func(s string) string { return scrub(s, remote(t, "codex")) }}
+	l.Write([]byte(strings.Repeat("x", 195) + " ABCD-EFGH2\n"))
+	if got := l.String(); strings.Contains(got, "ABCD") {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestLastLineMasksQueries(t *testing.T) {
 	var l lastLine
 	l.Write([]byte("one\nError: open https://claude.ai/oauth/authorize?state=secret failed\n\n"))
@@ -104,7 +112,7 @@ func TestFindOddText(t *testing.T) {
 
 func TestFindRefusesCallbacksToThisMachine(t *testing.T) {
 	claude := remote(t, "claude")
-	for _, cb := range []string{"http%3A%2F%2F%5B%3A%3A1%5D%3A5%2Fcb", "http%3A%2F%2FLOCALHOST%3A5%2Fcb", "http%3A%2F%2F127.0.0.2%3A5%2Fcb", "http%3A%2F%2Fa.localhost%2Fcb"} {
+	for _, cb := range []string{"http%3A%2F%2F%5B%3A%3A1%5D%3A5%2Fcb", "http%3A%2F%2FLOCALHOST%3A5%2Fcb", "http%3A%2F%2F127.0.0.2%3A5%2Fcb", "http%3A%2F%2Fa.localhost%2Fcb", "http%3A%2F%2F0.0.0.0%3A5%2Fcb", "http%3A%2F%2F127.1%3A5%2Fcb", "http%3A%2F%2F2130706433%3A5%2Fcb", "http%3A%2F%2F%5B%3A%3A%5D%2Fcb"} {
 		if link, _, ok := Find(claude, "https://claude.ai/oauth/authorize?redirect_uri="+cb+"\n"); ok {
 			t.Errorf("offered %s", link)
 		}

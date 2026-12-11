@@ -76,12 +76,13 @@ const scanMax = 8 << 10
 
 // Errors a client can act on.
 var (
-	ErrBusy     = errors.New("another sign-in is going on this machine; finish or cancel it first")
-	ErrNotFound = errors.New("no such sign-in")
-	ErrNoCode   = errors.New("this sign-in doesn't take a code")
-	ErrBadCode  = errors.New("the code is one line of printable text, at most 512 characters")
-	ErrPartCode = errors.New("not the whole code")
-	ErrEnded    = errors.New("this sign-in has already ended")
+	ErrBusy      = errors.New("another sign-in is going on this machine; finish or cancel it first")
+	ErrNotFound  = errors.New("no such sign-in")
+	ErrNoCode    = errors.New("this sign-in doesn't take a code")
+	ErrBadCode   = errors.New("the code is one line of printable text, at most 512 characters")
+	ErrPartCode  = errors.New("not the whole code")
+	ErrEnded     = errors.New("this sign-in has already ended")
+	ErrFinishing = errors.New("the CLI has finished; AFK is checking whether it is signed in")
 )
 
 // Start is what a sign-in needs: the CLI, where its program is, how it
@@ -143,6 +144,7 @@ func (r *Relay) Start(s Start) (Flow, error) {
 	}
 	now := r.now()
 	f := &flow{Flow: Flow{ID: newID(), CLI: s.CLI, State: Starting, Kind: rem.Kind, Started: now, Deadline: now.Add(rem.RemoteTimeout())}, ended: s.Ended, rem: rem, done: make(chan struct{})}
+	f.life, f.stopLife = context.WithCancel(context.Background())
 	ctx, cancel := context.WithDeadline(context.Background(), f.Deadline)
 	f.cancel = cancel
 	cmd := r.command(ctx, s.Bin, rem.Login[1:])
@@ -174,7 +176,7 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 	rem := s.Remote
 	found := make(chan struct{})
 	readDone := make(chan struct{})
-	tail := &lastLine{}
+	tail := &lastLine{mask: func(t string) string { return scrub(t, rem) }}
 	go func() {
 		defer close(readDone)
 		var scanned []byte
@@ -248,7 +250,7 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 		return
 	case state == Starting:
 		r.mu.Unlock()
-		r.end(f, Failed, "the CLI ended without a sign-in link AFK accepts: "+scrub(tail.String(), rem))
+		r.end(f, Failed, "the CLI ended without a sign-in link AFK accepts: "+tail.String())
 		return
 	}
 	f.State = Checking
@@ -269,7 +271,7 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 	}
 	known := false
 	if s.Check != nil {
-		cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cctx, cancel := context.WithTimeout(f.life, 20*time.Second)
 		in, k := s.Check(cctx)
 		cancel()
 		if k && !in {
@@ -372,6 +374,12 @@ func (r *Relay) Cancel(id string) error {
 		r.mu.Unlock()
 		return ErrEnded
 	}
+	if f.State == Checking {
+		// The CLI has ended and may have saved its login: let the check
+		// say how it went.
+		r.mu.Unlock()
+		return ErrFinishing
+	}
 	r.mu.Unlock()
 	r.end(f, Canceled, "")
 	return nil
@@ -391,6 +399,7 @@ func (r *Relay) Stop() {
 	if live == nil {
 		return
 	}
+	live.stopLife()
 	r.end(live, Canceled, "")
 	select {
 	case <-live.done:
@@ -537,7 +546,10 @@ func allowed(rem harness.Remote, raw string) (string, bool) {
 	// use elsewhere.
 	if rd, err := url.Parse(u.Query().Get("redirect_uri")); err == nil {
 		h := strings.ToLower(strings.TrimSuffix(rd.Hostname(), "."))
-		if ip := net.ParseIP(h); h == "localhost" || strings.HasSuffix(h, ".localhost") || (ip != nil && ip.IsLoopback()) {
+		// A host of digits and dots only (127.1, 2130706433) is an
+		// address a browser may take as this machine too.
+		numeric := h != "" && strings.Trim(h, "0123456789.") == ""
+		if ip := net.ParseIP(h); h == "localhost" || strings.HasSuffix(h, ".localhost") || numeric || (ip != nil && (ip.IsLoopback() || ip.IsUnspecified())) {
 			return "", false
 		}
 	}
@@ -550,6 +562,8 @@ func allowed(rem harness.Remote, raw string) (string, bool) {
 type lastLine struct {
 	mu   sync.Mutex
 	tail []byte
+	// mask, when set, takes codes out of the line before it is cut.
+	mask func(string) string
 }
 
 func (l *lastLine) Write(p []byte) {
@@ -568,6 +582,9 @@ func (l *lastLine) String() string {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if t := strings.TrimSpace(strings.ReplaceAll(lines[i], "\r", "")); t != "" {
 			t = queryRE.ReplaceAllString(t, "$1?…")
+			if l.mask != nil {
+				t = l.mask(t)
+			}
 			if len(t) > 200 {
 				t = t[:200] + "…"
 			}

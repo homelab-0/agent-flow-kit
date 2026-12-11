@@ -101,7 +101,7 @@ func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 		return f, nil
 	})
 	api.Do(http.MethodDelete, "/v1/afk/signin/{id}", "signin.cancel", host.StartRuns, nil, func(_ context.Context, r *host.Request) (any, error) {
-		if err := relay.Cancel(r.PathValue("id")); errors.Is(err, signin.ErrEnded) {
+		if err := relay.Cancel(r.PathValue("id")); errors.Is(err, signin.ErrEnded) || errors.Is(err, signin.ErrFinishing) {
 			return nil, host.Errorf(http.StatusConflict, "%v", err)
 		} else if err != nil {
 			return nil, host.Errorf(http.StatusNotFound, "%v", err)
