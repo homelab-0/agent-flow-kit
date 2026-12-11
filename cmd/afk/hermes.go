@@ -327,6 +327,10 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 		dir = abs
 	}
 	if mode == "answer" {
+		if dir != "" {
+			fmt.Fprintln(stderr, "afk hermes connect: --mode answer runs with no folder; leave out --dir")
+			return 2
+		}
 		dir = ""
 	}
 	if dir != "" {
@@ -426,6 +430,17 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 		if !after.MCP {
 			fmt.Fprintf(stderr, "afk hermes connect: Hermes didn't save the afk MCP server; run %s to see why\n", retry)
 			return 1
+		}
+		if after.MCPOff {
+			// Saved switched off (hermes mcp add can save it that way when
+			// it couldn't reach the server): switch it on.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			out, code, err := o.run(ctx, []string{st.Path, "mcp", "enable", "afk"}, "")
+			cancel()
+			if err != nil || code != 0 {
+				fmt.Fprintf(stderr, "afk hermes connect: Hermes saved the afk MCP server switched off and hermes mcp enable afk failed: %s\n", hermesErr(out, err))
+				return 1
+			}
 		}
 	}
 	if code := hermesTest(o, st.Path, stderr); code != 0 {

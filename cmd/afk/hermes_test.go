@@ -19,6 +19,7 @@ type fakeHermes struct {
 	ran       [][]string
 	cwd       string
 	addFails  bool // hermes mcp add exits 0 but saves nothing
+	addsOff   bool // hermes mcp add saves the server switched off
 	testFails bool // hermes mcp test can't reach the server
 	listFails bool // hermes mcp list exits 1
 	stdin     []string
@@ -45,7 +46,9 @@ func (f *fakeHermes) ops(tty bool, in string) hermesOps {
 			case "config get":
 				return hermesOut{stdout: f.adopt}, 0, nil
 			case "mcp add":
-				if !f.addFails {
+				if f.addsOff {
+					f.mcpList = `[{"name": "afk", "transport": "stdio", "enabled": false}]`
+				} else if !f.addFails {
 					f.mcpList = `[{"name": "afk", "transport": "stdio", "enabled": true}]`
 				}
 			case "mcp enable":
@@ -271,5 +274,25 @@ func TestHermesConnectSaysWhenItCantCheckTheSave(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := hermesRun(ops, []string{"connect", "-y"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't check") || strings.Contains(errb.String(), "didn't save") {
 		t.Errorf("%d %s", code, errb.String())
+	}
+}
+
+func TestHermesConnectSwitchesOnAServerSavedOff(t *testing.T) {
+	f := &fakeHermes{installed: true, adopt: "false", addsOff: true, cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y"}, &out, &errb); code != 0 {
+		t.Fatalf("%d %s", code, errb.String())
+	}
+	got := f.changes()
+	if len(got) != 2 || got[1] != "mcp enable afk" || !strings.Contains(f.mcpList, "true") {
+		t.Errorf("changes %v, list %s", got, f.mcpList)
+	}
+}
+
+func TestHermesConnectRefusesAFolderWithAnswerMode(t *testing.T) {
+	f := &fakeHermes{installed: true, adopt: "false", cwd: t.TempDir()}
+	var out, errb bytes.Buffer
+	if code := hermesRun(f.ops(false, ""), []string{"connect", "-y", "--dir", t.TempDir(), "--mode", "answer"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "leave out --dir") || len(f.changes()) != 0 {
+		t.Errorf("%d %s %v", code, errb.String(), f.changes())
 	}
 }
