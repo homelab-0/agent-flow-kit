@@ -31,7 +31,7 @@ Hermes can also sign in to Anthropic, OpenAI and xAI itself and call their servi
 
 ## AFK as Hermes's model
 
-Make a router key for Hermes and keep a copy, so Hermes can read it from AFK each time instead of keeping it in a file:
+Make a router key for Hermes and keep a copy, so Hermes can read it from AFK each time instead of keeping it in a file (on a server with no keychain, make AFK's vault first with `afk secret vault init`, or no copy can be kept; if `afk keys add` says so, make the vault and run `afk keys rotate hermes --keep`):
 
 ```sh
 afk keys add hermes --keep
