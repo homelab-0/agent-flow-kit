@@ -225,6 +225,28 @@ export interface HarnessRow {
   Note: string;
   Login: string;
   LoginNote: string;
+  Remote?: boolean;
+}
+
+// A sign-in afk host runs for someone on another computer.
+export interface SigninFlow {
+  id: string;
+  cli: string;
+  state: "starting" | "waiting" | "checking" | "signed_in" | "failed" | "cancelled";
+  kind: "device" | "paste";
+  link?: string;
+  code?: string;
+  needs_code?: boolean;
+  started: string;
+  deadline: string;
+  ended?: string;
+  unconfirmed?: boolean;
+  error?: string;
+}
+
+export interface SigninList {
+  clis: { cli: string; kind: string; installed: boolean }[];
+  current?: SigninFlow;
 }
 
 export interface KeyRow {

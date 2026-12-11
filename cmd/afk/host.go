@@ -611,6 +611,8 @@ type hostDeps struct {
 	serve   string
 	logf    func(string, ...any)
 	newCore func() *core.Core
+	// forgetWeb drops the web UI's kept views, after a change they show.
+	forgetWeb func()
 
 	mu     sync.Mutex
 	probe  *router.Probe

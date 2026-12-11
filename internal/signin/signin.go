@@ -80,7 +80,7 @@ var (
 	ErrNotFound  = errors.New("no such sign-in")
 	ErrNoCode    = errors.New("this sign-in doesn't take a code")
 	ErrBadCode   = errors.New("the code is one line of printable text, at most 512 characters")
-	ErrPartCode  = errors.New("not the whole code")
+	ErrPartCode  = errors.New("that isn't the whole code")
 	ErrEnded     = errors.New("this sign-in has already ended")
 	ErrFinishing = errors.New("the CLI has finished; AFK is checking whether it is signed in")
 )

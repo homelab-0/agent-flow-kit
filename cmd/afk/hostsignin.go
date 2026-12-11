@@ -28,6 +28,15 @@ type signinCLI struct {
 // route needs the highest control level.
 func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 	env := harness.HostEnv()
+	// seen drops the web UI's kept CLIs view before an ended sign-in is
+	// shown, so a page that reloads its CLIs on seeing it gets the new
+	// status, even when signinEnded hasn't run yet.
+	seen := func(f signin.Flow) signin.Flow {
+		if f.State.Done() && h.forgetWeb != nil {
+			h.forgetWeb()
+		}
+		return f
+	}
 	api.GetAt("/v1/afk/signin", host.StartRuns, func(context.Context, *host.Request) (any, error) {
 		clis := []signinCLI{}
 		for _, a := range harness.All() {
@@ -49,7 +58,7 @@ func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 		if !ok {
 			return nil, host.Errorf(http.StatusNotFound, "no sign-in %s (an ended one is kept 10 minutes)", r.PathValue("id"))
 		}
-		return f, nil
+		return seen(f), nil
 	})
 	cliOf := func(r *host.Request) string { return r.PathValue("cli") }
 	api.Do(http.MethodPost, "/v1/afk/signin/{cli}/start", "signin.start", host.StartRuns, cliOf, func(_ context.Context, r *host.Request) (any, error) {
@@ -98,7 +107,7 @@ func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 			return nil, host.Errorf(http.StatusConflict, "%v", err)
 		}
 		f, _ := relay.Get(r.PathValue("id"))
-		return f, nil
+		return seen(f), nil
 	})
 	api.Do(http.MethodDelete, "/v1/afk/signin/{id}", "signin.cancel", host.StartRuns, nil, func(_ context.Context, r *host.Request) (any, error) {
 		if err := relay.Cancel(r.PathValue("id")); errors.Is(err, signin.ErrEnded) || errors.Is(err, signin.ErrFinishing) {
@@ -143,6 +152,9 @@ func signinCheck(ctx context.Context, env harness.Env, a harness.Adapter) (signe
 func signinEnded(api *host.API, h *hostDeps, who string, f signin.Flow) {
 	if err := core.ForgetSignIns(h.home, os.Getenv); err != nil && h.logf != nil {
 		h.logf("sign-in of %s: couldn't drop the kept sign-in answers: %v", f.CLI, err)
+	}
+	if h.forgetWeb != nil {
+		h.forgetWeb()
 	}
 	e := host.Entry{Who: who, Action: "signin.end", Target: f.CLI + " " + f.ID + " " + string(f.State), OK: f.State == signin.SignedIn, Error: f.Error}
 	api.Audit.Add(e)
