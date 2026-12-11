@@ -661,6 +661,12 @@ type Remote struct {
 	// digits joined by dashes).
 	CodeAfter   string `toml:"code_after"`
 	CodePattern string `toml:"code_pattern"`
+	// PastePattern, for a paste sign-in, is what the whole code someone
+	// pastes must look like, and PasteHint what to tell them when it
+	// doesn't: a CLI that finds a code cut short may wait for another
+	// one rather than end.
+	PastePattern string `toml:"paste_pattern"`
+	PasteHint    string `toml:"paste_hint"`
 	// Timeout is how long the whole sign-in may take (default 10m).
 	Timeout string `toml:"timeout"`
 	// Checked says what the output was checked against.
@@ -1718,6 +1724,14 @@ func (r Remote) validate() error {
 			return fmt.Errorf("code_pattern: %v", err)
 		}
 	}
+	if r.PastePattern != "" {
+		if r.Kind != "paste" {
+			return errors.New("paste_pattern is for a paste sign-in")
+		}
+		if _, err := regexp.Compile(r.PastePattern); err != nil {
+			return fmt.Errorf("paste_pattern: %v", err)
+		}
+	}
 	if r.Timeout != "" {
 		if d, err := time.ParseDuration(r.Timeout); err != nil || d <= 0 || d > time.Hour {
 			return errors.New("timeout is a duration up to 1h, such as 15m")
@@ -1731,6 +1745,15 @@ func (r Remote) codePattern() string {
 		return r.CodePattern
 	}
 	return DefaultCodePattern
+}
+
+// PasteOK reports whether a pasted code looks whole.
+func (r Remote) PasteOK(code string) bool {
+	if r.PastePattern == "" {
+		return true
+	}
+	re, err := regexp.Compile(`^(?:` + r.PastePattern + `)$`)
+	return err == nil && re.MatchString(code)
 }
 
 // CodeRE is the device code's pattern.

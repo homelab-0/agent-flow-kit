@@ -167,8 +167,9 @@ AFK only ever runs the `auth` commands and reads their exit code, or the one JSO
 | `kind` | `device`: the CLI prints a link and a code to type on the vendor's page, and ends once you have; `paste`: it prints a link, then waits for the code the vendor's page shows |
 | `link_hosts` | the only hosts a link may point at (lowercase host names). Required |
 | `link_paths` | when set, the only paths a link may have |
-| `link_after`, `code_after` | text the link, or the device code, comes after; anything before it is never offered |
+| `link_after`, `code_after` | text the link, or the device code, comes after; anything before it is never offered. Without `code_after`, the code is looked for after the link |
 | `code_pattern` | what a device code looks like, a Go regular expression (default `[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+`) |
+| `paste_pattern`, `paste_hint` | for a paste sign-in: what the whole pasted code looks like (a Go regular expression the code must match in full), and what to say when it doesn't. Claude Code's code has a `#` in the middle, and given part of it Claude keeps waiting rather than failing |
 | `timeout` | how long the whole sign-in may take, up to `1h` (default `10m`) |
 | `checked` | what the output was checked against |
 

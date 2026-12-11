@@ -1,6 +1,7 @@
 package signin
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -82,5 +83,37 @@ func TestLastLineMasksQueries(t *testing.T) {
 	l.Write([]byte("one\nError: open https://claude.ai/oauth/authorize?state=secret failed\n\n"))
 	if got := l.String(); got != "Error: open https://claude.ai/oauth/authorize?… failed" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestFindOddText(t *testing.T) {
+	codex := remote(t, "codex")
+	// Lowercasing these would change their length: no panic, and the
+	// code is still found after its marker.
+	out := "https://auth.openai.com/codex/device \n" + strings.Repeat("\xff", 20) + "İ one-time code\n  ABCD-EFGH2\n"
+	if _, code, ok := Find(codex, out); !ok || code != "ABCD-EFGH2" {
+		t.Fatalf("got %q %v", code, ok)
+	}
+	// A code-like word before the link is never the code.
+	cp := remote(t, "copilot")
+	out = "Copilot CLI v1.0.124 BUILD-2026A\nvisit https://github.com/login/device and enter code WXYZ-1234.\n"
+	if _, code, ok := Find(cp, out); !ok || code != "WXYZ-1234" {
+		t.Fatalf("got %q %v", code, ok)
+	}
+}
+
+func TestFindRefusesCallbacksToThisMachine(t *testing.T) {
+	claude := remote(t, "claude")
+	for _, cb := range []string{"http%3A%2F%2F%5B%3A%3A1%5D%3A5%2Fcb", "http%3A%2F%2FLOCALHOST%3A5%2Fcb", "http%3A%2F%2F127.0.0.2%3A5%2Fcb", "http%3A%2F%2Fa.localhost%2Fcb"} {
+		if link, _, ok := Find(claude, "https://claude.ai/oauth/authorize?redirect_uri="+cb+"\n"); ok {
+			t.Errorf("offered %s", link)
+		}
+	}
+}
+
+func TestClaudeCodeMustBeWhole(t *testing.T) {
+	r := remote(t, "claude")
+	if r.PasteOK("abc") || r.PasteOK("abc#") || r.PasteOK("a#b c") || !r.PasteOK("abcDEF123#xyz456") {
+		t.Fatal("paste_pattern")
 	}
 }

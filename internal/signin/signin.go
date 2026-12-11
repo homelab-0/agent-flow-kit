@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os/exec"
 	"regexp"
@@ -79,6 +80,8 @@ var (
 	ErrNotFound = errors.New("no such sign-in")
 	ErrNoCode   = errors.New("this sign-in doesn't take a code")
 	ErrBadCode  = errors.New("the code is one line of printable text, at most 512 characters")
+	ErrPartCode = errors.New("not the whole code")
+	ErrEnded    = errors.New("this sign-in has already ended")
 )
 
 // Start is what a sign-in needs: the CLI, where its program is, how it
@@ -111,6 +114,9 @@ type flow struct {
 	stdin  io.WriteCloser
 	sent   bool
 	ended  func(Flow)
+	rem    harness.Remote
+	// done is closed once the CLI and everything AFK runs for it ended.
+	done chan struct{}
 }
 
 // New is a relay with nothing going on.
@@ -136,7 +142,7 @@ func (r *Relay) Start(s Start) (Flow, error) {
 		}
 	}
 	now := r.now()
-	f := &flow{Flow: Flow{ID: newID(), CLI: s.CLI, State: Starting, Kind: rem.Kind, Started: now, Deadline: now.Add(rem.RemoteTimeout())}, ended: s.Ended}
+	f := &flow{Flow: Flow{ID: newID(), CLI: s.CLI, State: Starting, Kind: rem.Kind, Started: now, Deadline: now.Add(rem.RemoteTimeout())}, ended: s.Ended, rem: rem, done: make(chan struct{})}
 	ctx, cancel := context.WithDeadline(context.Background(), f.Deadline)
 	f.cancel = cancel
 	cmd := r.command(ctx, s.Bin, rem.Login[1:])
@@ -164,6 +170,7 @@ func (r *Relay) Start(s Start) (Flow, error) {
 // run reads the CLI's output for the link, waits for it to end, then
 // asks the CLI whether it is signed in.
 func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *io.PipeReader) {
+	defer close(f.done)
 	rem := s.Remote
 	found := make(chan struct{})
 	readDone := make(chan struct{})
@@ -182,7 +189,7 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 					if len(scanned) > scanMax {
 						scanned = scanned[len(scanned)-scanMax:]
 					}
-					if link, code, ok := Find(rem, string(scanned)); ok {
+					if link, code, ok := safeFind(rem, string(scanned)); ok {
 						got = true
 						clear(scanned)
 						scanned = nil
@@ -206,6 +213,8 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 	exited := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
+		// Anything the CLI left running in its group goes with it.
+		killGroup(cmd)
 		cmd.Stdout.(*io.PipeWriter).Close()
 		<-readDone
 		exited <- err
@@ -221,25 +230,37 @@ func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *i
 		return
 	case waitErr = <-exited:
 	}
+	if errors.Is(waitErr, exec.ErrWaitDelay) && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		// The CLI ended well; something it started still held its
+		// output. That is stopped with the rest when the sign-in ends.
+		waitErr = nil
+	}
 	r.mu.Lock()
 	state := f.State
-	r.mu.Unlock()
-	switch {
-	case state == Canceled:
+	if state.Done() {
+		r.mu.Unlock()
 		return
+	}
+	switch {
 	case ctx.Err() == context.DeadlineExceeded:
+		r.mu.Unlock()
 		r.end(f, Failed, "the sign-in took too long; start it again")
 		return
 	case state == Starting:
-		r.end(f, Failed, "the CLI ended without a sign-in link AFK accepts: "+tail.String())
+		r.mu.Unlock()
+		r.end(f, Failed, "the CLI ended without a sign-in link AFK accepts: "+scrub(tail.String(), rem))
 		return
 	}
-	r.mu.Lock()
 	f.State = Checking
 	sent := f.sent
 	r.mu.Unlock()
 	if waitErr != nil {
-		msg := fmt.Sprintf("%s ended: %s", strings.Join(rem.Login, " "), tail.String())
+		// Once a link was out, the CLI's own words may hold its code:
+		// they are not repeated.
+		msg := fmt.Sprintf("%s ended with an error", strings.Join(rem.Login, " "))
+		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+			msg = fmt.Sprintf("%s exited %d", strings.Join(rem.Login, " "), cmd.ProcessState.ExitCode())
+		}
 		if rem.Kind == "paste" && sent {
 			msg = "the CLI didn't take that code; start the sign-in again"
 		}
@@ -325,6 +346,13 @@ func (r *Relay) Code(id, code string) error {
 	if f.State != Waiting || f.sent {
 		return errors.New("this sign-in isn't waiting for a code")
 	}
+	if !f.rem.PasteOK(code) {
+		hint := f.rem.PasteHint
+		if hint == "" {
+			hint = "that doesn't look like the whole code"
+		}
+		return fmt.Errorf("%w: %s", ErrPartCode, hint)
+	}
 	if _, err := io.WriteString(f.stdin, code+"\n"); err != nil {
 		return fmt.Errorf("couldn't give the code to the CLI: %v", err)
 	}
@@ -342,17 +370,31 @@ func (r *Relay) Cancel(id string) error {
 	}
 	if f.State.Done() {
 		r.mu.Unlock()
-		return nil
+		return ErrEnded
 	}
 	r.mu.Unlock()
 	r.end(f, Canceled, "")
 	return nil
 }
 
-// Stop cancels whatever is going on, for when the host stops.
+// Stop cancels whatever is going on, for when the host stops, and waits
+// (up to ten seconds) for the CLI to be gone.
 func (r *Relay) Stop() {
-	if f, ok := r.Current(); ok {
-		r.Cancel(f.ID)
+	r.mu.Lock()
+	var live *flow
+	for _, f := range r.flows {
+		if !f.State.Done() {
+			live = f
+		}
+	}
+	r.mu.Unlock()
+	if live == nil {
+		return
+	}
+	r.end(live, Canceled, "")
+	select {
+	case <-live.done:
+	case <-time.After(10 * time.Second):
 	}
 }
 
@@ -386,21 +428,22 @@ func Plain(s string) string { return escRE.ReplaceAllString(s, "") }
 // path one of LinkPaths, when set).
 func Find(rem harness.Remote, out string) (link, code string, ok bool) {
 	plain := Plain(out)
-	searchable := plain
+	start := 0
 	if rem.LinkAfter != "" {
-		i := strings.Index(strings.ToLower(plain), strings.ToLower(rem.LinkAfter))
-		if i < 0 {
+		end, found := after(plain, rem.LinkAfter)
+		if !found {
 			return "", "", false
 		}
-		searchable = plain[i+len(rem.LinkAfter):]
+		start = end
 	}
-	for _, loc := range linkRE.FindAllStringIndex(searchable, -1) {
-		if loc[1] >= len(searchable) {
+	linkEnd := 0
+	for _, loc := range linkRE.FindAllStringIndex(plain[start:], -1) {
+		if start+loc[1] >= len(plain) {
 			break // not yet followed by anything: maybe cut
 		}
-		raw := strings.TrimRight(searchable[loc[0]:loc[1]], ".,;:)]")
+		raw := strings.TrimRight(plain[start+loc[0]:start+loc[1]], ".,;:)]")
 		if l, good := allowed(rem, raw); good {
-			link = l
+			link, linkEnd = l, start+loc[1]
 			break
 		}
 	}
@@ -410,29 +453,54 @@ func Find(rem harness.Remote, out string) (link, code string, ok bool) {
 	if rem.Kind != "device" {
 		return link, "", true
 	}
-	after := plain
+	// The code comes after its marker, or else after the link: never
+	// from a banner or notice before it.
+	from := linkEnd
 	if rem.CodeAfter != "" {
-		i := strings.Index(strings.ToLower(plain), strings.ToLower(rem.CodeAfter))
-		if i < 0 {
+		end, found := after(plain, rem.CodeAfter)
+		if !found {
 			return "", "", false
 		}
-		after = plain[i+len(rem.CodeAfter):]
+		from = end
 	}
-	re := rem.CodeRE()
-	for _, loc := range re.FindAllStringIndex(after, -1) {
+	rest := plain[from:]
+	for _, loc := range rem.CodeRE().FindAllStringIndex(rest, -1) {
 		// Whole word, and followed by something: not cut.
-		if loc[1] >= len(after) {
+		if loc[1] >= len(rest) {
 			break
 		}
-		if (loc[0] > 0 && isWord(after[loc[0]-1])) || isWord(after[loc[1]]) {
+		if (loc[0] > 0 && isWord(rest[loc[0]-1])) || isWord(rest[loc[1]]) {
 			continue
 		}
-		if strings.Contains(link, after[loc[0]:loc[1]]) && rem.CodeAfter == "" {
-			continue // part of the link, not the code
-		}
-		return link, after[loc[0]:loc[1]], true
+		return link, rest[loc[0]:loc[1]], true
 	}
 	return "", "", false
+}
+
+// safeFind is Find, where a fault in it can't stop the host.
+func safeFind(rem harness.Remote, out string) (link, code string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			link, code, ok = "", "", false
+		}
+	}()
+	return Find(rem, out)
+}
+
+// scrub takes out of s anything that looks like a device code.
+func scrub(s string, rem harness.Remote) string {
+	return rem.CodeRE().ReplaceAllString(s, "…")
+}
+
+// after is where the first marker in s ends, matched ignoring case. A
+// regular expression keeps the offsets right for any text, where
+// lowercasing s could change its length.
+func after(s, marker string) (int, bool) {
+	loc := regexp.MustCompile("(?i)" + regexp.QuoteMeta(marker)).FindStringIndex(s)
+	if loc == nil {
+		return 0, false
+	}
+	return loc[1], true
 }
 
 func isWord(c byte) bool {
@@ -467,8 +535,11 @@ func allowed(rem harness.Remote, raw string) (string, bool) {
 	}
 	// A link back to this machine is the CLI's own browser callback, no
 	// use elsewhere.
-	if rd, err := url.Parse(u.Query().Get("redirect_uri")); err == nil && (rd.Hostname() == "localhost" || rd.Hostname() == "127.0.0.1") {
-		return "", false
+	if rd, err := url.Parse(u.Query().Get("redirect_uri")); err == nil {
+		h := strings.ToLower(strings.TrimSuffix(rd.Hostname(), "."))
+		if ip := net.ParseIP(h); h == "localhost" || strings.HasSuffix(h, ".localhost") || (ip != nil && ip.IsLoopback()) {
+			return "", false
+		}
 	}
 	return u.String(), true
 }

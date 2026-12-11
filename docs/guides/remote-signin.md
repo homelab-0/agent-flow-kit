@@ -18,13 +18,13 @@ The manifest's [`[auth.remote]`](../reference/harness-manifests.md#signing-in-fr
 ## How it works
 
 1. A client asks the host to start a CLI's sign-in. The host runs the CLI's sign-in command with no browser (`BROWSER` does nothing, `DISPLAY` is unset) and reads what it prints.
-2. The CLI has a minute to print a link AFK accepts: https, no port or user name, a host the manifest lists (and a path, where it lists those), and not a link back to this machine. Any other link is never shown.
-3. The client shows the link, and the code for a device sign-in. You sign in on the vendor's page. For Claude Code, you paste the code the page gives you, and the host types it into the CLI once.
+2. The CLI has a minute to print a link AFK accepts: https, no port or user name, a host the manifest lists (and a path, where it lists those), and no `redirect_uri` back to this machine (localhost or a loopback address). Any other link is never shown.
+3. The client shows the link, and the code for a device sign-in. You sign in on the vendor's page. For Claude Code, you paste the code the page gives you, and the host types it into the CLI once. Claude's code has a `#` in the middle; a code without one is refused before it reaches the CLI, so you can paste the whole code again.
 4. When the CLI ends, AFK asks it whether it is signed in ([`auth.status`](../reference/harness-manifests.md)), forgets the sign-in answers it had kept, and says how it went.
 
-One sign-in runs at a time on a machine. A sign-in that takes longer than ten minutes (fifteen for Codex) is stopped, along with everything the CLI started. Cancelling stops it the same way, and the CLI's login is left as it was before.
+One sign-in runs at a time on a machine. A sign-in that takes longer than ten minutes (fifteen for Codex) is stopped, along with everything the CLI started. Cancelling stops it the same way. A CLI stopped while it was still writing its login could leave it half written; run the sign-in again if the CLI then says it isn't signed in.
 
-The audit log records who started a sign-in, for which CLI, and how it ended. It never holds the link or a code. The link and code are dropped as soon as the sign-in ends.
+The audit log records who started a sign-in, for which CLI, and how it ended. It never holds the link or a code, and once a link is out a failed sign-in reports only the CLI's exit status, not its words. The link and code are dropped as soon as the sign-in ends.
 
 ## Using it
 

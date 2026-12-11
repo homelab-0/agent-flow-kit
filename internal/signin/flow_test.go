@@ -186,3 +186,54 @@ func TestBadCodes(t *testing.T) {
 		t.Errorf("unknown id: %v", err)
 	}
 }
+
+func TestFailedDeviceSignInDoesNotRepeatTheCode(t *testing.T) {
+	r := relay(`echo "https://auth.openai.com/codex/device"; echo "one-time code"; echo "ABCD-EFGH2"; sleep 0.2; exit 4`)
+	f := start(t, r, device, true, &ends{})
+	end := until(t, r, f.ID, done)
+	if end.State != Failed || strings.Contains(end.Error, "ABCD") || !strings.Contains(end.Error, "exited 4") {
+		t.Fatalf("end: %+v", end)
+	}
+	if err := r.Cancel(f.ID); !errors.Is(err, ErrEnded) {
+		t.Fatalf("cancel after the end: %v", err)
+	}
+}
+
+func TestAHelperHoldingOutputDoesNotFailTheSignIn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits out WaitDelay")
+	}
+	r := relay(`echo "https://auth.openai.com/codex/device"; echo "one-time code"; echo "ABCD-EFGH2"; (sleep 30 &); exit 0`)
+	f := start(t, r, device, true, &ends{})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		g, _ := r.Get(f.ID)
+		if g.State.Done() {
+			if g.State != SignedIn {
+				t.Fatalf("end: %+v", g)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stuck: %+v", g)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestAPartCodeIsRefusedAndAnotherTaken(t *testing.T) {
+	rem := paste
+	rem.PastePattern, rem.PasteHint = `[^#\s]+#[^#\s]+`, "copy all of it"
+	r := relay(`echo "https://claude.ai/oauth/authorize?tok"; read code; [ "$code" = "a#b" ]`)
+	f := start(t, r, rem, true, &ends{})
+	until(t, r, f.ID, waiting)
+	if err := r.Code(f.ID, "ab"); !errors.Is(err, ErrPartCode) || !strings.Contains(err.Error(), "copy all of it") {
+		t.Fatalf("part code: %v", err)
+	}
+	if err := r.Code(f.ID, "a#b"); err != nil {
+		t.Fatal(err)
+	}
+	if end := until(t, r, f.ID, done); end.State != SignedIn {
+		t.Fatalf("end: %+v", end)
+	}
+}

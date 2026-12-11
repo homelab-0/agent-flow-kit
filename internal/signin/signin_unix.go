@@ -24,4 +24,12 @@ func command(ctx context.Context, bin string, args []string) *exec.Cmd {
 	return cmd
 }
 
+// killGroup stops what is left of the CLI's process group once the CLI
+// itself has ended.
+func killGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
+
 func supported() error { return nil }

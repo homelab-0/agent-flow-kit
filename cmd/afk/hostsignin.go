@@ -89,11 +89,10 @@ func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 			return nil, err
 		}
 		err := relay.Code(r.PathValue("id"), body.Code)
-		clear([]byte(body.Code)) // a copy, but the one AFK holds is dropped here
 		switch {
 		case errors.Is(err, signin.ErrNotFound):
 			return nil, host.Errorf(http.StatusNotFound, "%v", err)
-		case errors.Is(err, signin.ErrBadCode), errors.Is(err, signin.ErrNoCode):
+		case errors.Is(err, signin.ErrBadCode), errors.Is(err, signin.ErrNoCode), errors.Is(err, signin.ErrPartCode):
 			return nil, host.Errorf(http.StatusBadRequest, "%v", err)
 		case err != nil:
 			return nil, host.Errorf(http.StatusConflict, "%v", err)
@@ -102,7 +101,9 @@ func signinRoutes(api *host.API, h *hostDeps, relay *signin.Relay) {
 		return f, nil
 	})
 	api.Do(http.MethodDelete, "/v1/afk/signin/{id}", "signin.cancel", host.StartRuns, nil, func(_ context.Context, r *host.Request) (any, error) {
-		if err := relay.Cancel(r.PathValue("id")); err != nil {
+		if err := relay.Cancel(r.PathValue("id")); errors.Is(err, signin.ErrEnded) {
+			return nil, host.Errorf(http.StatusConflict, "%v", err)
+		} else if err != nil {
 			return nil, host.Errorf(http.StatusNotFound, "%v", err)
 		}
 		f, _ := relay.Get(r.PathValue("id"))
