@@ -116,6 +116,10 @@ type flow struct {
 	sent   bool
 	ended  func(Flow)
 	rem    harness.Remote
+	// life ends with the host: the CLI's own sign-in check after it
+	// ended runs under it.
+	life     context.Context
+	stopLife context.CancelFunc
 	// done is closed once the CLI and everything AFK runs for it ended.
 	done chan struct{}
 }
@@ -173,6 +177,7 @@ func (r *Relay) Start(s Start) (Flow, error) {
 // asks the CLI whether it is signed in.
 func (r *Relay) run(ctx context.Context, f *flow, s Start, cmd *exec.Cmd, out *io.PipeReader) {
 	defer close(f.done)
+	defer f.stopLife()
 	rem := s.Remote
 	found := make(chan struct{})
 	readDone := make(chan struct{})

@@ -62,7 +62,7 @@ The API is plain JSON under `/v1/afk/`, the namespace `afk serve` already uses f
 | `POST /v1/afk/signin/<cli>/start` | start a CLI's sign-in (audited; one at a time; 409 while another runs) |
 | `GET /v1/afk/signin/<id>` | a sign-in: its state (`starting`, `waiting`, `checking`, `signed_in`, `failed`, `cancelled`), the vendor's link, a device code, whether it waits for a code, and its error. An ended one is kept ten minutes, without its link or code |
 | `POST /v1/afk/signin/<id>/code` | `{"code": "..."}`: the code the vendor's page showed, typed into the CLI once (audited, without the code). A code the manifest's `paste_pattern` says is cut short gets 400 and the sign-in keeps waiting |
-| `DELETE /v1/afk/signin/<id>` | cancel a sign-in (audited; 409 once it has ended) |
+| `DELETE /v1/afk/signin/<id>` | cancel a sign-in (audited; 409 once it has ended, or while AFK checks a CLI that has already finished) |
 | `GET /v1/afk/events` | a stream of [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): `run.event` (a run's event), `runs.changed` (a background job was queued, started or ended), `plans.changed` (the plans were read again) and `audit`. `?run=<run>` and `?kinds=a,b` narrow it. A client that reconnects with `Last-Event-ID` gets what it missed, from the last thousand; when it missed more than that, a `gap` event comes first, to say it should read again what it shows. A client too slow to keep up is disconnected, so it reconnects and catches up rather than missing events without knowing |
 
 From a shell:
