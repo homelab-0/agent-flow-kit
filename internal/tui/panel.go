@@ -146,6 +146,9 @@ type HarnessRow struct {
 	// Login is the command that signs in to it ("" when it has none AFK
 	// can run); LoginNote says how to sign in otherwise.
 	Login, LoginNote string
+	// Remote says afk host can run its sign-in for someone elsewhere
+	// (afk harness login --remote).
+	Remote bool
 }
 
 // BenchView is the Benchmarks tab for one task kind.
@@ -972,6 +975,12 @@ func (p *Panel) key(k string) tea.Cmd {
 				return nil
 			}
 			return p.run("harness", "login", h.Name)
+		case "L":
+			if !h.Remote {
+				p.notice = h.Name + " has no sign-in afk host can run; press l to sign in here"
+				return nil
+			}
+			return p.run("harness", "login", "--remote", h.Name)
 		case "d":
 			return p.run("harness", "doctor", h.Name)
 		}
@@ -1635,6 +1644,16 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 	// The note says more about the sign-in, so it sits under it.
 	if h.Note != "" {
 		for _, l := range wrap(h.Note, max(w-10, 20)) {
+			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)+l)})
+		}
+	}
+	if h.Remote {
+		// The vendor's page can be opened on another computer.
+		for i, l := range wrap("L signs in through afk host: you get the vendor's link and code, to open on any computer", max(w-10, 20)) {
+			if i == 0 {
+				out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)), sg(t.Key, "L"), sg(t.Dim, strings.TrimPrefix(l, "L"))})
+				continue
+			}
 			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)+l)})
 		}
 	}

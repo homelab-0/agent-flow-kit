@@ -371,7 +371,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in, or an agent such as Hermes, can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
 - [x] Sign a CLI in on another machine: `afk host` runs Claude Code's, Codex's, Grok's or Copilot's own sign-in on a server and hands you the vendor's link and code, with no login copied ([guide](docs/guides/remote-signin.md))
-- [ ] The same sign-in from the web UI and `afk harness login --remote`
+- [x] The same sign-in from the web UI (Setup → CLIs and tools), the TUI (`L` on the Harnesses tab) and `afk harness login --remote`
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes

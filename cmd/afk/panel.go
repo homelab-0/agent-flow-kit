@@ -217,6 +217,7 @@ func (s panelSource) Harnesses(ctx context.Context) (*tui.HarnessesView, error) 
 		}
 		if a, ok := harness.Lookup(h.Name); ok {
 			row.Login, row.LoginNote = strings.Join(a.Manifest.Auth.Login, " "), a.Manifest.LoginNote
+			row.Remote = a.Manifest.Auth.Remote.Offered()
 		}
 		if h.Problem != "" {
 			row.Note = h.Problem

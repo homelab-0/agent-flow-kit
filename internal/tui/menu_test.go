@@ -207,3 +207,37 @@ func TestInstallFromTheHarnessesTab(t *testing.T) {
 		t.Errorf("the palette:\n%s", s)
 	}
 }
+
+// remotePanel is fakePanel whose first CLI afk host can sign in.
+type remotePanel struct{ *fakePanel }
+
+func (s remotePanel) Harnesses(ctx context.Context) (*HarnessesView, error) {
+	v, err := s.fakePanel.Harnesses(ctx)
+	if err == nil && len(v.Rows) > 0 {
+		v.Rows[0].Remote = true
+	}
+	return v, err
+}
+
+// L signs a CLI in through afk host, by afk harness login --remote; a
+// CLI the host can't sign in says so and runs nothing.
+func TestRemoteSignInFromTheHarnessesTab(t *testing.T) {
+	src := &fakePanel{}
+	p := NewPanel(context.Background(), remotePanel{src}, NewTheme(true), TabHarnesses, "0.2.0", nil)
+	p.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if cmd := p.Init(); cmd != nil {
+		p.Update(cmd())
+	}
+	press := func(k string) tea.Cmd { return p.Update(tea.KeyPressMsg{Code: rune(k[0]), Text: k}) }
+	if s := panelText(p); !strings.Contains(s, "signs in through afk host") {
+		t.Errorf("no L hint:\n%s", s)
+	}
+	if cmd := press("L"); cmd == nil || len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "harness login --remote claude" {
+		t.Fatalf("L on claude ran %v", src.cmds)
+	}
+	p.Update(key("down"))
+	src.cmds = nil
+	if cmd := press("L"); cmd != nil || len(src.cmds) != 0 || !strings.Contains(p.notice, "no sign-in afk host can run") {
+		t.Fatalf("L on codex: ran %v, notice %q", src.cmds, p.notice)
+	}
+}

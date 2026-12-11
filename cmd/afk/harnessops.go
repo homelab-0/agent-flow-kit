@@ -36,6 +36,10 @@ const harnessOpsHelp = `
                                             exit code only) and its mode flags
   afk harness login <name> [--device]       run the CLI's own sign-in in this
                                             terminal, then check it worked
+  afk harness login <name> --remote         sign it in through afk host: the
+                                            host runs the sign-in and AFK
+                                            shows the vendor's link and code
+                                            to open on any computer
   afk harness add <name> [--method M] [--version V] [-y] [--dry-run] [--json]
                                             install it the way its vendor says
                                             to: the first of the vendor's ways
@@ -79,6 +83,10 @@ type hops struct {
 	scripts string
 	// head asks for a URL's status without its body (nil: don't ask).
 	head func(ctx context.Context, url string) (status int, err error)
+	// host is afk host on this machine, for a sign-in run through it
+	// (nil when none answers); line reads one line someone types.
+	host func(ctx context.Context) hostCaller
+	line func() (string, error)
 }
 
 // errNoLockChange ends an EditLock that has nothing to write.
@@ -137,6 +145,19 @@ func hostOps() hops {
 			ans = strings.ToLower(strings.TrimSpace(ans))
 			return ans == "y" || ans == "yes"
 		},
+		host: func(ctx context.Context) hostCaller {
+			if c := hostClient(ctx); c != nil {
+				return c
+			}
+			return nil
+		},
+		line: func() (string, error) {
+			s, err := in.ReadString('\n')
+			if err != nil && s == "" {
+				return "", err
+			}
+			return strings.TrimSpace(s), nil
+		},
 		isTTY:   tty,
 		lock:    config.PathsFor(home, os.Getenv).Lock,
 		now:     time.Now,
@@ -149,6 +170,7 @@ func hostOps() hops {
 
 type hflags struct {
 	json, yes, dryRun, device bool
+	remote                    bool
 	all                       bool
 	version, method           string
 	args                      []string
@@ -168,6 +190,8 @@ func parseHFlags(argv []string) (hflags, error) {
 			f.dryRun = true
 		case a == "--device":
 			f.device = true
+		case a == "--remote":
+			f.remote = true
 		case a == "--version":
 			if i+1 >= len(argv) {
 				return f, errors.New("--version needs a version")
@@ -219,6 +243,12 @@ func harnessOp(o hops, verb string, argv []string, stdout, stderr io.Writer) int
 		a, ok := needOne()
 		if !ok {
 			return fail(2, "needs the name of a CLI AFK knows (afk harness --all)")
+		}
+		if f.remote {
+			if f.device {
+				return fail(2, "--remote and --device go separately: --remote already signs in with no browser here")
+			}
+			return loginRemote(ctx, o, a, stdout, stderr)
 		}
 		return login(o, a, f, stdout, stderr)
 	case "add", "update", "remove":

@@ -28,9 +28,22 @@ The audit log records who started a sign-in, for which CLI, and how it ended. It
 
 ## Using it
 
-The sign-in routes are part of [`afk host`'s API](host.md#the-api) and need the highest control level: the host's socket, or a [web UI](web.md) with `web.control` set to `manage+start-runs`. To reach a host on another machine, forward its web UI with SSH (`ssh -L 8485:127.0.0.1:8485 server`) or reach it over Tailscale; the host listens on no new address for this.
+Every way in needs the highest control level: the host's socket (the CLI and the TUI), or a [web UI](web.md) with `web.control` set to `manage+start-runs`. `afk host` must be running on the machine the CLI is on.
 
-From a shell on the machine itself:
+**Web UI.** On **Setup → CLIs and tools**, each CLI that can be signed in this way has a **Sign in** button (**Sign in again** once it is signed in). A box above the table shows the vendor's link, the device code with a **Copy** button, or, for Claude Code, a field for the code the page gives you. It moves on by itself once you've finished on the vendor's page, and **Cancel** stops the sign-in. To use it from another computer, forward the server's web UI over SSH and open it with a one-time link:
+
+```sh
+ssh -L 8485:127.0.0.1:8485 server       # on your computer; keep it open
+afk web open --print                    # on the server, in that SSH session
+```
+
+Open the printed link in your browser. The forwarded port must be the same number as `web.listen`'s. Tailscale works the same way, through an SSH session on the tailnet; the host listens on no new address for this.
+
+**CLI.** `afk harness login <cli> --remote` asks afk host to run the sign-in and prints the link and code. For Claude Code it asks you to paste the page's code. Ctrl+C cancels the sign-in. Over SSH (`ssh -t server afk harness login codex --remote`) this signs in a CLI on the server from any terminal, in the host's own environment.
+
+**TUI.** On the Harnesses tab, `L` runs `afk harness login --remote` for the selected CLI (`l` still runs the CLI's own sign-in in your terminal). The CLI's detail pane says when `L` is offered.
+
+**API.** The routes are listed under [`afk host`'s API](host.md#the-api). From a shell on the machine:
 
 ```sh
 sock="$XDG_RUNTIME_DIR/afk/host.sock"
@@ -38,12 +51,7 @@ curl --unix-socket "$sock" -X POST http://afk/v1/afk/signin/codex/start
 # {"id":"si-…","cli":"codex","state":"starting",…}
 curl --unix-socket "$sock" http://afk/v1/afk/signin/si-…
 # {"state":"waiting","link":"https://auth.openai.com/codex/device","code":"ABCD-EFGH2",…}
-```
-
-For Claude Code, send the code from the page:
-
-```sh
-curl --unix-socket "$sock" -X POST http://afk/v1/afk/signin/si-…/code -d '{"code":"…"}'
+curl --unix-socket "$sock" -X POST http://afk/v1/afk/signin/si-…/code -d '{"code":"…"}'   # Claude Code
 ```
 
 ## What it can't do

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { post } from "../api";
+import { SigninBox, useSignin } from "./RemoteSignIn";
 import type { APIView, CatalogView, ConfigData, ConfigRow, GGUFFit, GPUNow, GPUNowView, HarnessRow, LocalEngine, LocalModelsView, LocalRun, Machine, MachineGPU, ModelFit, ModelSource, SearchReport } from "../api";
 import { Bar, Link, navigate, useLoad, useShared } from "../App";
 import { cliName, dayClock, familyLogo, Icon, Logo, routeText, shortID, span, Toggle } from "../ui";
@@ -84,8 +85,9 @@ const cellClass = (c: string) => {
 };
 
 function Tools() {
-  const { theme, tick, canManage, say } = useShared();
+  const { theme, tick, canManage, canStart, say } = useShared();
   const h = useLoad<HarnessesResp>("/v1/afk/harnesses", [tick.config]);
+  const si = useSignin(() => h.reload());
   const sk = useLoad<{ view: Matrix }>("/v1/afk/skills", [tick.config]);
   const mcp = useLoad<{ view: Matrix }>("/v1/afk/mcp", [tick.config]);
   const [panel, setPanel] = useState<"mcp" | "skills">("mcp");
@@ -130,10 +132,11 @@ function Tools() {
             {h.data ? `${installed.length} CLI${installed.length === 1 ? "" : "s"} installed.${look ? ` ${look} thing${look === 1 ? " needs" : "s need"} a look.` : " Nothing needs a look."}` : "CLIs and tools"}
           </h1>
           <p className="muted" style={{ margin: "6px 0 0", maxWidth: 760 }}>
-            What AFK found on this computer, as each CLI reports it. Installing, updating and signing in run code, so they stay in a terminal or the TUI's CLIs tab.
+            What AFK found on this computer, as each CLI reports it. Installing and updating run code, so they stay in a terminal or the TUI's CLIs tab. {canStart ? "Sign in runs a CLI's own sign-in here and shows you the vendor's link, to open on any computer." : "Signing in from here needs web.control set to manage+start-runs."}
           </p>
         </div>
         {h.error && <div className="err">{h.error}</div>}
+        <SigninBox flow={si.flow} err={si.err} setFlow={si.setFlow} setErr={si.setErr} />
         <section className="box" style={{ overflow: "hidden" }}>
           <div style={{ overflowX: "auto" }}>
             <table className="tbl clis">
@@ -156,8 +159,13 @@ function Tools() {
                     <td>
                       <div>{r.SignIn}</div>
                       {r.Note && <div className="faint" style={{ fontSize: 12 }}>{r.Note}</div>}
-                      {/signed out|expired|no login/i.test(r.SignIn) && (r.Login || r.LoginNote) && (
+                      {/signed out|expired|no login/i.test(r.SignIn) && (r.Login || r.LoginNote) && !(r.Remote && canStart) && (
                         <div className="faint" style={{ fontSize: 12 }}>{r.Login ? <>sign in: <span className="mono">{r.Login}</span></> : r.LoginNote}</div>
+                      )}
+                      {r.Remote && canStart && (
+                        <button className={/signed out|expired|no login/i.test(r.SignIn) ? "btn sm pri" : "btn sm ghost"} type="button" style={{ marginTop: 4 }} disabled={si.busy} title={si.busy ? "another sign-in is going on" : undefined} onClick={() => si.start(r.Name)}>
+                          {/signed out|expired|no login/i.test(r.SignIn) ? "Sign in" : "Sign in again"}
+                        </button>
                       )}
                     </td>
                     <td className="muted">{r.Routes}</td>
