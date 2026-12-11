@@ -1647,7 +1647,7 @@ func (p *Panel) harnessDetail(h HarnessRow, w int) []line {
 			out = append(out, line{sg(t.Dim, strings.Repeat(" ", 10)+l)})
 		}
 	}
-	if h.Remote {
+	if h.Remote && h.Installed {
 		// The vendor's page can be opened on another computer.
 		for i, l := range wrap("L signs in through afk host: you get the vendor's link and code, to open on any computer", max(w-10, 20)) {
 			if i == 0 {

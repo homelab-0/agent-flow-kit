@@ -163,8 +163,8 @@ function Tools() {
                         <div className="faint" style={{ fontSize: 12 }}>{r.Login ? <>sign in: <span className="mono">{r.Login}</span></> : r.LoginNote}</div>
                       )}
                       {r.Remote && canStart && (
-                        <button className={/signed out|expired|no login/i.test(r.SignIn) ? "btn sm pri" : "btn sm ghost"} type="button" style={{ marginTop: 4 }} disabled={si.busy} title={si.busy ? "another sign-in is going on" : undefined} onClick={() => si.start(r.Name)}>
-                          {/signed out|expired|no login/i.test(r.SignIn) ? "Sign in" : "Sign in again"}
+                        <button className={/^signed in/i.test(r.SignIn) ? "btn sm ghost" : "btn sm pri"} type="button" style={{ marginTop: 4 }} disabled={si.busy} title={si.busy ? "another sign-in is going on" : undefined} onClick={() => si.start(r.Name)}>
+                          {/^signed in/i.test(r.SignIn) ? "Sign in again" : "Sign in"}
                         </button>
                       )}
                     </td>

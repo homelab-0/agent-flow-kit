@@ -144,6 +144,9 @@ func signinEnded(api *host.API, h *hostDeps, who string, f signin.Flow) {
 	if err := core.ForgetSignIns(h.home, os.Getenv); err != nil && h.logf != nil {
 		h.logf("sign-in of %s: couldn't drop the kept sign-in answers: %v", f.CLI, err)
 	}
+	if h.forgetWeb != nil {
+		h.forgetWeb()
+	}
 	e := host.Entry{Who: who, Action: "signin.end", Target: f.CLI + " " + f.ID + " " + string(f.State), OK: f.State == signin.SignedIn, Error: f.Error}
 	api.Audit.Add(e)
 	if api.Bus != nil {

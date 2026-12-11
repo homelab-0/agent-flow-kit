@@ -143,3 +143,48 @@ func TestLoginRemoteNeedsTheHost(t *testing.T) {
 		t.Errorf("pi: %d", code)
 	}
 }
+
+// Input closing before a code is a failure, and the host's sign-in is
+// cancelled, so the next one isn't refused.
+func TestLoginRemoteInputClosed(t *testing.T) {
+	old := remotePoll
+	remotePoll = 20 * time.Millisecond
+	defer func() { remotePoll = old }()
+	c, _ := remoteHost(t)
+	o := hops{host: func(context.Context) hostCaller { return c }, line: func() (string, error) { return "", io.EOF }}
+	a, _ := harness.Lookup("claude")
+	var out, errb bytes.Buffer
+	if code := loginRemote(context.Background(), o, a, &out, &errb); code != 1 || !strings.Contains(errb.String(), "input closed") || !strings.Contains(out.String(), "Sign-in cancelled") {
+		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errb.String())
+	}
+	var list struct {
+		Current *signin.Flow `json:"current"`
+	}
+	if err := c.Call(context.Background(), "GET", "/v1/afk/signin", nil, &list); err != nil || list.Current != nil {
+		t.Fatalf("still going: %+v %v", list.Current, err)
+	}
+}
+
+// A host that lost the sign-in (it restarted) is said so, not waited on.
+func TestLoginRemoteHostForgot(t *testing.T) {
+	old := remotePoll
+	remotePoll = 20 * time.Millisecond
+	defer func() { remotePoll = old }()
+	c, _ := remoteHost(t)
+	gone := goneCaller{c}
+	a, _ := harness.Lookup("codex")
+	var out, errb bytes.Buffer
+	if code := loginRemote(context.Background(), hops{host: func(context.Context) hostCaller { return gone }}, a, &out, &errb); code != 1 || !strings.Contains(errb.String(), "did it restart") {
+		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errb.String())
+	}
+}
+
+// goneCaller starts sign-ins, then answers 404 for them.
+type goneCaller struct{ httpCaller }
+
+func (g goneCaller) Call(ctx context.Context, method, path string, body, out any) error {
+	if method == "GET" {
+		return &host.Error{Status: 404, Msg: "no such sign-in"}
+	}
+	return g.httpCaller.Call(ctx, method, path, body, out)
+}

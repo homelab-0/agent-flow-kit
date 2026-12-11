@@ -23,11 +23,14 @@ type hostCaller interface {
 // remotePoll is how often a remote sign-in is read again.
 var remotePoll = time.Second
 
+// errGone: afk host no longer has the sign-in (it restarted).
+var errGone = errors.New("afk host no longer has this sign-in (did it restart?); start it again")
+
 // loginRemote signs a CLI in through afk host, the way the web UI does:
 // the host runs the CLI's own sign-in with no browser, and this shows the
 // vendor's link and code to open on any computer. For a CLI that waits
 // for the code the vendor's page shows, it asks for it here and the host
-// types it in. Ctrl+C cancels the sign-in.
+// types it in. Ctrl+C cancels the sign-in (exit 1).
 func loginRemote(ctx context.Context, o hops, a harness.Adapter, stdout, stderr io.Writer) int {
 	if !a.Manifest.Auth.Remote.Offered() {
 		fmt.Fprintf(stderr, "afk harness login: %s has no sign-in AFK can relay; run afk harness login %s without --remote\n", a.Name, a.Name)
@@ -47,83 +50,144 @@ func loginRemote(ctx context.Context, o hops, a harness.Adapter, stdout, stderr 
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
+	r := &remoteRun{c: c, name: name, stdout: stdout, stderr: stderr, stop: stop}
 
-	var f signin.Flow
-	if err := c.Call(ctx, http.MethodPost, "/v1/afk/signin/"+a.Name+"/start", nil, &f); err != nil {
+	// The start isn't cut short by ctrl+c: a sign-in the host began is
+	// then cancelled, not left to block the next one.
+	sctx, sdone := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	err := c.Call(sctx, http.MethodPost, "/v1/afk/signin/"+a.Name+"/start", nil, &r.f)
+	sdone()
+	if err != nil {
 		fmt.Fprintf(stderr, "afk harness login: %v\n", hostErr(err))
 		return 1
 	}
-	cancel := func() int {
-		// The terminal's ctrl+c ended ctx; the cancel needs its own.
-		cctx, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		_ = c.Call(cctx, http.MethodDelete, "/v1/afk/signin/"+f.ID, nil, nil)
-		fmt.Fprintln(stdout, "\nSign-in cancelled.")
-		return 0
+	if ctx.Err() != nil {
+		return r.cancel()
 	}
 	fmt.Fprintf(stdout, "afk host is running %s's own sign-in. Waiting for its link…\n", name)
 	shown := false
-	for {
-		if f.State == signin.Waiting && !shown {
+	for !r.f.State.Done() {
+		if r.f.State == signin.Waiting && !shown {
 			shown = true
-			fmt.Fprintf(stdout, "\nOpen this link on any computer and sign in:\n\n  %s\n\n", f.Link)
-			if f.Code != "" {
-				fmt.Fprintf(stdout, "The page asks for this code:\n\n  %s\n\n", f.Code)
+			fmt.Fprintf(stdout, "\nOpen this link on any computer and sign in:\n\n  %s\n\n", r.f.Link)
+			if r.f.Code != "" {
+				fmt.Fprintf(stdout, "The page asks for this code:\n\n  %s\n\n", r.f.Code)
 			}
-			if f.NeedsCode {
-				ok, n := askCode(ctx, o, c, f.ID, stdout, stderr)
-				if n != 0 {
+			if r.f.NeedsCode {
+				if n, end := r.askCode(ctx, o); end {
 					return n
-				}
-				if !ok {
-					return cancel()
 				}
 			} else {
 				fmt.Fprintln(stdout, "Waiting for you to finish on that page (ctrl+c cancels)…")
 			}
 		}
-		if f.State.Done() {
+		if r.f.State.Done() {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			return cancel()
+			return r.cancel()
 		case <-time.After(remotePoll):
 		}
-		if err := c.Call(ctx, http.MethodGet, "/v1/afk/signin/"+f.ID, nil, &f); err != nil {
+		if err := r.read(ctx); err != nil {
 			if ctx.Err() != nil {
-				return cancel()
+				return r.cancel()
 			}
 			fmt.Fprintf(stderr, "afk harness login: %v\n", hostErr(err))
 			return 1
 		}
 	}
-	switch f.State {
+	return r.outcome()
+}
+
+type remoteRun struct {
+	c              hostCaller
+	f              signin.Flow
+	name           string
+	stdout, stderr io.Writer
+	stop           func()
+}
+
+// read reads the sign-in again; errGone when the host has none by its id.
+func (r *remoteRun) read(ctx context.Context) error {
+	var f signin.Flow
+	err := r.c.Call(ctx, http.MethodGet, "/v1/afk/signin/"+r.f.ID, nil, &f)
+	var he *host.Error
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		return errGone
+	}
+	if err == nil {
+		r.f = f
+	}
+	return err
+}
+
+// outcome says how the sign-in ended, as an exit code.
+func (r *remoteRun) outcome() int {
+	switch r.f.State {
 	case signin.SignedIn:
-		if f.Unconfirmed {
-			fmt.Fprintf(stdout, "Done. %s finished its sign-in; it has no check AFK can read, so AFK can't confirm it.\n", name)
+		if r.f.Unconfirmed {
+			fmt.Fprintf(r.stdout, "Done. %s finished its sign-in; it has no check AFK can read, so AFK can't confirm it.\n", r.name)
 		} else {
-			fmt.Fprintf(stdout, "%s is signed in.\n", name)
+			fmt.Fprintf(r.stdout, "%s is signed in.\n", r.name)
 		}
 		return 0
 	case signin.Canceled:
-		fmt.Fprintln(stdout, "The sign-in was cancelled.")
+		fmt.Fprintln(r.stdout, "The sign-in was cancelled.")
 		return 1
 	}
-	fmt.Fprintf(stderr, "afk harness login: %s\n", f.Error)
+	fmt.Fprintf(r.stderr, "afk harness login: %s\n", r.f.Error)
+	return 1
+}
+
+// cancel asks the host to stop the sign-in and says what became of it:
+// one the CLI had already finished is followed to its end.
+func (r *remoteRun) cancel() int {
+	// A second ctrl+c now ends afk itself.
+	r.stop()
+	ctx, done := context.WithTimeout(context.Background(), 30*time.Second)
+	defer done()
+	err := r.c.Call(ctx, http.MethodDelete, "/v1/afk/signin/"+r.f.ID, nil, nil)
+	var he *host.Error
+	switch {
+	case err == nil:
+		fmt.Fprintln(r.stdout, "\nSign-in cancelled.")
+		return 1
+	case errors.As(err, &he) && he.Status == http.StatusConflict:
+		// Ended already, or the CLI finished and is being checked.
+		fmt.Fprintln(r.stdout, "\nThe CLI had already finished; waiting for how it went…")
+		for {
+			if err := r.read(ctx); err != nil {
+				fmt.Fprintf(r.stderr, "afk harness login: %v\n", hostErr(err))
+				return 1
+			}
+			if r.f.State.Done() {
+				return r.outcome()
+			}
+			select {
+			case <-ctx.Done():
+				fmt.Fprintln(r.stderr, "afk harness login: the host didn't say how the sign-in ended")
+				return 1
+			case <-time.After(remotePoll):
+			}
+		}
+	case errors.As(err, &he) && he.Status == http.StatusNotFound:
+		fmt.Fprintf(r.stderr, "\nafk harness login: %v\n", errGone)
+		return 1
+	}
+	fmt.Fprintf(r.stderr, "\nafk harness login: couldn't cancel the sign-in: %v\n", hostErr(err))
 	return 1
 }
 
 // askCode asks for the code the vendor's page shows until the host takes
-// one. ok is false when the person cancelled; n is an exit code when the
-// sign-in can't go on.
-func askCode(ctx context.Context, o hops, c hostCaller, id string, stdout, stderr io.Writer) (ok bool, n int) {
+// one, or the sign-in ends. end says loginRemote returns n.
+func (r *remoteRun) askCode(ctx context.Context, o hops) (n int, end bool) {
 	if o.line == nil {
-		fmt.Fprintln(stderr, "afk harness login: this sign-in needs the code from the vendor's page typed in, and nothing here can read it")
-		return false, 1
+		fmt.Fprintln(r.stderr, "afk harness login: this sign-in needs the code from the vendor's page typed in, and nothing here can read it")
+		return r.cancel(), true
 	}
 	for {
-		fmt.Fprint(stdout, "Paste the code the page shows, then Enter: ")
+		fmt.Fprint(r.stdout, "Paste the code the page shows, then Enter: ")
 		got := make(chan string, 1)
 		failed := make(chan error, 1)
 		go func() {
@@ -141,20 +205,26 @@ func askCode(ctx context.Context, o hops, c hostCaller, id string, stdout, stder
 			select {
 			case <-ctx.Done():
 				tick.Stop()
-				return false, 0
+				return r.cancel(), true
 			case <-failed:
 				tick.Stop()
-				return false, 0
+				fmt.Fprintln(r.stderr, "\nafk harness login: the input closed before a code was given")
+				return r.cancel(), true
 			case s = <-got:
 				break wait
 			case <-tick.C:
-				// It may end without a code: run out of time, or be
-				// cancelled from the web UI.
-				var f signin.Flow
-				if c.Call(ctx, http.MethodGet, "/v1/afk/signin/"+id, nil, &f) == nil && f.State.Done() {
+				// It may end without a code here: run out of time, or
+				// be cancelled from the web UI.
+				err := r.read(ctx)
+				if errors.Is(err, errGone) {
 					tick.Stop()
-					fmt.Fprintln(stdout)
-					return true, 0
+					fmt.Fprintf(r.stderr, "\nafk harness login: %v\n", errGone)
+					return 1, true
+				}
+				if err == nil && r.f.State.Done() {
+					tick.Stop()
+					fmt.Fprintln(r.stdout)
+					return 0, false
 				}
 			}
 		}
@@ -162,18 +232,28 @@ func askCode(ctx context.Context, o hops, c hostCaller, id string, stdout, stder
 		if s == "" {
 			continue
 		}
-		err := c.Call(ctx, http.MethodPost, "/v1/afk/signin/"+id+"/code", map[string]string{"code": s}, nil)
+		err := r.c.Call(ctx, http.MethodPost, "/v1/afk/signin/"+r.f.ID+"/code", map[string]string{"code": s}, nil)
+		if ctx.Err() != nil {
+			return r.cancel(), true
+		}
 		var he *host.Error
 		switch {
 		case err == nil:
-			fmt.Fprintln(stdout, "Given to the CLI. Checking…")
-			return true, 0
+			fmt.Fprintln(r.stdout, "Given to the CLI. Checking…")
+			return 0, false
 		case errors.As(err, &he) && he.Status == http.StatusBadRequest:
 			// Cut short or the wrong shape: the sign-in still waits.
-			fmt.Fprintln(stderr, he.Msg)
+			fmt.Fprintln(r.stderr, he.Msg)
+		case errors.As(err, &he) && he.Status == http.StatusConflict:
+			// A code came from elsewhere, or it ended: follow it.
+			fmt.Fprintln(r.stderr, he.Msg)
+			return 0, false
+		case errors.As(err, &he) && he.Status == http.StatusNotFound:
+			fmt.Fprintf(r.stderr, "afk harness login: %v\n", errGone)
+			return 1, true
 		default:
-			fmt.Fprintf(stderr, "afk harness login: %v\n", hostErr(err))
-			return false, 1
+			fmt.Fprintf(r.stderr, "afk harness login: %v\n", hostErr(err))
+			return r.cancel(), true
 		}
 	}
 }
@@ -184,5 +264,8 @@ func hostErr(err error) string {
 	if errors.As(err, &he) {
 		return he.Msg
 	}
-	return err.Error()
+	if errors.Is(err, errGone) {
+		return err.Error()
+	}
+	return "can't reach afk host: " + err.Error()
 }

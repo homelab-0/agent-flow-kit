@@ -262,6 +262,7 @@ func emptyIfNil[T any](s []T) []T {
 // resources. Each calls the code the TUI and the commands call.
 func webRoutes(api *host.API, h *hostDeps) {
 	d := &webDeps{h: h}
+	h.forgetWeb = d.forget
 	fresh := func(r *host.Request) bool { return r.URL.Query().Get("fresh") == "1" }
 
 	api.Get("/v1/afk/status", func(ctx context.Context, r *host.Request) (any, error) {

@@ -37,9 +37,9 @@ ssh -L 8485:127.0.0.1:8485 server       # on your computer; keep it open
 afk web open --print                    # on the server, in that SSH session
 ```
 
-Open the printed link in your browser. The forwarded port must be the same number as `web.listen`'s. Tailscale works the same way, through an SSH session on the tailnet; the host listens on no new address for this.
+The web UI must be on there (`afk config set web.enabled true`, and `web.control` set to `manage+start-runs`). Open the printed link in your browser within two minutes; it works once. The port on your computer must be the same number as `web.listen`'s, since the web UI refuses a request for another port; if something on your computer already uses it, change `web.listen` on the server. When `web.listen` is `[::1]:8485`, forward to `[::1]:8485` instead. Tailscale works the same way, through an SSH session on the tailnet; the host listens on no new address for this.
 
-**CLI.** `afk harness login <cli> --remote` asks afk host to run the sign-in and prints the link and code. For Claude Code it asks you to paste the page's code. Ctrl+C cancels the sign-in. Over SSH (`ssh -t server afk harness login codex --remote`) this signs in a CLI on the server from any terminal, in the host's own environment.
+**CLI.** `afk harness login <cli> --remote` asks afk host to run the sign-in and prints the link and code. For Claude Code it asks you to paste the page's code. Ctrl+C cancels the sign-in and exits 1; a sign-in the CLI had already finished is followed to its end instead. Over SSH (`ssh -t server afk harness login codex --remote`) this signs in a CLI on the server from any terminal, in the host's own environment.
 
 **TUI.** On the Harnesses tab, `L` runs `afk harness login --remote` for the selected CLI (`l` still runs the CLI's own sign-in in your terminal). The CLI's detail pane says when `L` is offered.
 

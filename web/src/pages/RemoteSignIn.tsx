@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { call, get, post } from "../api";
+import { APIError, call, get, post } from "../api";
 import type { SigninFlow, SigninList } from "../api";
 import { useShared } from "../App";
 import { cliName } from "../ui";
+
+const gone = "afk host no longer has this sign-in (did it restart?); start it again";
 
 const done = (f: SigninFlow) => f.state === "signed_in" || f.state === "failed" || f.state === "cancelled";
 
@@ -26,19 +28,34 @@ export function useSignin(onEnd: () => void) {
   useEffect(() => {
     if (!id) return;
     let stop = false;
-    const t = setInterval(async () => {
+    let t = 0;
+    // One read at a time, each after the last: an old answer never lands
+    // after a newer one.
+    const next = async () => {
       try {
         const f = await get<SigninFlow>(`/v1/afk/signin/${encodeURIComponent(id)}`);
         if (stop) return;
         setFlow(f);
-        if (done(f)) ended.current();
+        setErr("");
+        if (done(f)) {
+          ended.current();
+          return;
+        }
       } catch (e) {
-        if (!stop) setErr(String((e as Error).message ?? e));
+        if (stop) return;
+        if (e instanceof APIError && e.status === 404) {
+          setFlow((f) => (f ? { ...f, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone } : f));
+          setErr("");
+          return;
+        }
+        setErr(e instanceof APIError ? e.message : "Can't reach afk host; trying again…");
       }
-    }, 1000);
+      t = window.setTimeout(next, 1000);
+    };
+    t = window.setTimeout(next, 1000);
     return () => {
       stop = true;
-      clearInterval(t);
+      clearTimeout(t);
     };
   }, [id]);
 
@@ -48,6 +65,18 @@ export function useSignin(onEnd: () => void) {
       setFlow(await post<SigninFlow>(`/v1/afk/signin/${encodeURIComponent(cli)}/start`));
     } catch (e) {
       setErr(String((e as Error).message ?? e));
+      // Another sign-in, started from the TUI or a terminal: show it, so
+      // it can be followed or cancelled here.
+      if (e instanceof APIError && e.status === 409) {
+        get<SigninList>("/v1/afk/signin")
+          .then((l) => {
+            if (l.current) {
+              setFlow(l.current);
+              setErr("");
+            }
+          })
+          .catch(() => {});
+      }
     }
   };
   return { flow, err, start, setFlow, setErr, busy: !!id };
@@ -59,6 +88,8 @@ export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | n
   const [code, setCode] = useState("");
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
+  const fid = flow?.id ?? "";
+  useEffect(() => setCode(""), [fid]);
   if (!flow && !err) return null;
   const name = flow ? cliName(flow.cli) : "";
 
@@ -80,7 +111,8 @@ export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | n
     try {
       setFlow(await call<SigninFlow>("DELETE", `/v1/afk/signin/${encodeURIComponent(flow.id)}`));
     } catch (e) {
-      setErr(String((e as Error).message ?? e));
+      if (e instanceof APIError && e.status === 404) setFlow({ ...flow, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone });
+      else setErr(String((e as Error).message ?? e));
     }
   };
   const copy = async (s: string) => {
