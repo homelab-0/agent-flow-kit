@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.15.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.14.1...v0.15.0) (2026-12-11)
+
+
+### Features
+
+* **hermes:** afk hermes connect, and stop Hermes taking over the CLIs' logins ([#375](https://github.com/homelab-0/agent-flow-kit/issues/375)) ([381b5b5](https://github.com/homelab-0/agent-flow-kit/commit/381b5b5b9d2c65ac8d1b476f60f1fead3fac99f4))
+* **host:** sign a CLI in from another machine ([#377](https://github.com/homelab-0/agent-flow-kit/issues/377)) ([62afb00](https://github.com/homelab-0/agent-flow-kit/commit/62afb004db694bd6a03240c973bbcd47ffdde943))
+* **local:** afk local gpu shows how busy each GPU is and who holds it ([#368](https://github.com/homelab-0/agent-flow-kit/issues/368)) ([10a8678](https://github.com/homelab-0/agent-flow-kit/commit/10a8678a42d09f97062eb7a445f3fe901677b5f9))
+* **local:** hold local models per run, let them go when idle, start stopped servers on route ([#371](https://github.com/homelab-0/agent-flow-kit/issues/371)) ([23772c6](https://github.com/homelab-0/agent-flow-kit/commit/23772c61c0206a03ba58de0d464c5df8ea98025c))
+* **local:** route around a busy GPU and let idle vLLM sleep ([#372](https://github.com/homelab-0/agent-flow-kit/issues/372)) ([fc8dfec](https://github.com/homelab-0/agent-flow-kit/commit/fc8dfecb36f6b75cbc5565e32ec49f79da3f240b))
+* **local:** time model loads and route quick tasks around cold loads ([#370](https://github.com/homelab-0/agent-flow-kit/issues/370)) ([1590c07](https://github.com/homelab-0/agent-flow-kit/commit/1590c076d5b71b7bffcb3bb95f43bc171a306c18))
+* **mcp:** know Hermes as a caller and let second_opinion take not_vendor ([#373](https://github.com/homelab-0/agent-flow-kit/issues/373)) ([5133a8a](https://github.com/homelab-0/agent-flow-kit/commit/5133a8a935c309b90cc704dc0c6d2b5c80e1735a))
+* **mcp:** start a run without waiting and read its answer with run_result ([#374](https://github.com/homelab-0/agent-flow-kit/issues/374)) ([3749e50](https://github.com/homelab-0/agent-flow-kit/commit/3749e507288b8c49e8803883c840dcc70b3aa319))
+* remote sign-in from the web UI, the TUI and afk harness login --remote ([#379](https://github.com/homelab-0/agent-flow-kit/issues/379)) ([dff9765](https://github.com/homelab-0/agent-flow-kit/commit/dff97655a94127eec0a4b8994a4e4b54f0cf798d))
+
+
+### Fixes
+
+* **hermes:** connect switches on a server saved off, refuses --dir with answer mode ([#378](https://github.com/homelab-0/agent-flow-kit/issues/378)) ([1e6a1bc](https://github.com/homelab-0/agent-flow-kit/commit/1e6a1bc2abb20919e710f701c3a0d33824e4ad0b))
+
 ## [0.14.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.14.0...v0.14.1) (2026-12-09)
 
 
