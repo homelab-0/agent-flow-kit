@@ -633,6 +633,59 @@ type Auth struct {
 	APIKeyWhen    string   `toml:"api_key_when"`
 	APIKeyRuns    string   `toml:"api_key_runs"`
 	APIKeyChecked string   `toml:"api_key_checked"`
+	// Remote is how the CLI signs in on a machine with no browser, for
+	// AFK's sign-in relay ([auth.remote]).
+	Remote Remote `toml:"remote"`
+}
+
+// Remote is a sign-in the CLI can finish without a browser on its own
+// machine: it prints a link to open elsewhere and either a code to type
+// on the vendor's page (device) or a prompt for the code the vendor's
+// page shows (paste). AFK's relay runs Login on the server, passes on
+// only a link whose host is in LinkHosts, and, for paste, types the
+// code it is given into the CLI. The CLI writes its own login; AFK never
+// reads it.
+type Remote struct {
+	Login []string `toml:"login"`
+	// Kind is "device" or "paste".
+	Kind string `toml:"kind"`
+	// LinkHosts are the only hosts a link may point at; LinkPaths, when
+	// set, the only paths.
+	LinkHosts []string `toml:"link_hosts"`
+	LinkPaths []string `toml:"link_paths"`
+	// LinkAfter, when set, is the text the link comes after: a link
+	// before it (an update notice, say) is never offered.
+	LinkAfter string `toml:"link_after"`
+	// CodeAfter is the text the device code follows, CodePattern what
+	// the code looks like (default: groups of 4 or more capitals and
+	// digits joined by dashes).
+	CodeAfter   string `toml:"code_after"`
+	CodePattern string `toml:"code_pattern"`
+	// PastePattern, for a paste sign-in, is what the whole code someone
+	// pastes must look like, and PasteHint what to tell them when it
+	// doesn't: a CLI that finds a code cut short may wait for another
+	// one rather than end.
+	PastePattern string `toml:"paste_pattern"`
+	PasteHint    string `toml:"paste_hint"`
+	// Timeout is how long the whole sign-in may take (default 10m).
+	Timeout string `toml:"timeout"`
+	// Checked says what the output was checked against.
+	Checked string `toml:"checked"`
+}
+
+// Offered reports whether the CLI has a sign-in the relay can run.
+func (r Remote) Offered() bool { return len(r.Login) > 0 && len(r.LinkHosts) > 0 }
+
+// DefaultCodePattern is what a device code looks like when the manifest
+// doesn't say.
+const DefaultCodePattern = `[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+`
+
+// RemoteTimeout is how long a sign-in may take.
+func (r Remote) RemoteTimeout() time.Duration {
+	if d, err := time.ParseDuration(r.Timeout); err == nil && d > 0 {
+		return d
+	}
+	return 10 * time.Minute
 }
 
 // Modes are the flags for each permission mode. A mode a harness can't do
@@ -1083,7 +1136,10 @@ func (m Manifest) validate(path string) error {
 			return fmt.Errorf("%s: policy_checked is a day (2026-12-04)", path)
 		}
 	}
-	for _, f := range [][]string{m.Auth.Login, m.Auth.DeviceLogin, m.Auth.Status, m.Auth.Expiry} {
+	if err := m.Auth.Remote.validate(); err != nil {
+		return fmt.Errorf("%s: auth.remote: %v", path, err)
+	}
+	for _, f := range [][]string{m.Auth.Login, m.Auth.DeviceLogin, m.Auth.Status, m.Auth.Expiry, m.Auth.Remote.Login} {
 		if len(f) > 0 && strings.TrimSpace(f[0]) == "" {
 			return fmt.Errorf("%s: an auth command needs a program", path)
 		}
@@ -1285,6 +1341,10 @@ func merge(base, over Manifest) Manifest {
 		list(&base.Auth.SignedIn, over.Auth.SignedIn)
 		list(&base.Auth.SignedOut, over.Auth.SignedOut)
 		set(&base.Auth.StatusVia, over.Auth.StatusVia)
+	}
+	if over.Auth.Remote.Login != nil {
+		// A sign-in command comes with its own way of being read.
+		base.Auth.Remote = over.Auth.Remote
 	}
 	list(&base.Auth.Expiry, over.Auth.Expiry)
 	list(&base.Auth.Errors, over.Auth.Errors)
@@ -1635,3 +1695,66 @@ func (e Env) existingPath(spec string) string {
 	}
 	return e.expandPath(spec)
 }
+
+func (r Remote) validate() error {
+	if len(r.Login) == 0 {
+		if len(r.LinkHosts)+len(r.LinkPaths) > 0 || r.Kind != "" {
+			return errors.New("needs login")
+		}
+		return nil
+	}
+	if r.Kind != "device" && r.Kind != "paste" {
+		return errors.New("kind is device or paste")
+	}
+	if len(r.LinkHosts) == 0 {
+		return errors.New("needs link_hosts: the hosts a sign-in link may point at")
+	}
+	for _, h := range r.LinkHosts {
+		if h == "" || strings.ContainsAny(h, "/:@ *") || h != strings.ToLower(h) {
+			return fmt.Errorf("link_hosts holds host names, such as auth.openai.com (not %q)", h)
+		}
+	}
+	for _, p := range r.LinkPaths {
+		if !strings.HasPrefix(p, "/") {
+			return fmt.Errorf("link_paths start with / (not %q)", p)
+		}
+	}
+	if r.Kind == "device" {
+		if _, err := regexp.Compile(r.codePattern()); err != nil {
+			return fmt.Errorf("code_pattern: %v", err)
+		}
+	}
+	if r.PastePattern != "" {
+		if r.Kind != "paste" {
+			return errors.New("paste_pattern is for a paste sign-in")
+		}
+		if _, err := regexp.Compile(r.PastePattern); err != nil {
+			return fmt.Errorf("paste_pattern: %v", err)
+		}
+	}
+	if r.Timeout != "" {
+		if d, err := time.ParseDuration(r.Timeout); err != nil || d <= 0 || d > time.Hour {
+			return errors.New("timeout is a duration up to 1h, such as 15m")
+		}
+	}
+	return nil
+}
+
+func (r Remote) codePattern() string {
+	if r.CodePattern != "" {
+		return r.CodePattern
+	}
+	return DefaultCodePattern
+}
+
+// PasteOK reports whether a pasted code looks whole.
+func (r Remote) PasteOK(code string) bool {
+	if r.PastePattern == "" {
+		return true
+	}
+	re, err := regexp.Compile(`^(?:` + r.PastePattern + `)$`)
+	return err == nil && re.MatchString(code)
+}
+
+// CodeRE is the device code's pattern.
+func (r Remote) CodeRE() *regexp.Regexp { return regexp.MustCompile(r.codePattern()) }

@@ -22,6 +22,20 @@ errors = ["authentication_failed", "invalid api key", "please run /login"]
 api_key_env = ["ANTHROPIC_API_KEY"]
 api_key_checked = "docs 2026-11-29"
 
+# Sign-in from another machine (afk host): `claude auth login --claudeai`
+# prints the claude.ai link, then waits for the code the page shows to be
+# pasted in. It keeps waiting when stdin closes (2.1.341).
+[auth.remote]
+login = ["claude", "auth", "login", "--claudeai"]
+kind = "paste"
+link_hosts = ["claude.ai", "claude.com"]
+link_paths = ["/oauth/authorize", "/cai/oauth/authorize"]
+# The page's code has a # in the middle. Given one without it, Claude Code
+# says "That doesn't look like the full code" and keeps waiting.
+paste_pattern = '[^#\s]+#[^#\s]+'
+paste_hint = "Claude's code has a # in the middle; copy all of it"
+checked = "claude 2.1.341, 2026-12-11"
+
 [session]
 resume = ["claude", "--resume", "{id}"]
 verified = "2.1.332"

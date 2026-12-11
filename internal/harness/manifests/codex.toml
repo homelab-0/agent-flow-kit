@@ -24,6 +24,17 @@ api_key_env = ["CODEX_API_KEY"]
 api_key_runs = "codex exec"
 api_key_checked = "docs 2026-11-29"
 
+# Sign-in from another machine (afk host): the device flow prints the
+# link and, on the line after "one-time code", the code (0.175.0; the
+# code lasts 15 minutes).
+[auth.remote]
+login = ["codex", "login", "--device-auth"]
+kind = "device"
+link_hosts = ["auth.openai.com"]
+code_after = "one-time code"
+timeout = "15m"
+checked = "codex 0.175.0, 2026-12-11"
+
 # Reopens a session, including one `codex exec` started.
 [session]
 resume = ["codex", "resume", "{id}"]

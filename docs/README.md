@@ -43,6 +43,7 @@ Anything not built yet is marked **Planned**. The [roadmap](roadmap.md) specifie
 - [AFK as an API](guides/serve.md): `afk serve` and API keys, so a gateway can route through AFK or use one CLI's subscription, and embeddings from a local engine
 - [The web UI](guides/web.md): your runs as they happen, their changes to apply or throw away, a timeline of every plan limit (Claude's Fable limit included), the month's report, route rules and settings, in a browser on this computer
 - [afk host](guides/host.md): one AFK process in the background that runs queued work, reads your plans' usage near each reset, passes every run's steps on as they happen, and offers AFK's local API on a socket only you can open
+- [Signing a CLI in on another machine](guides/remote-signin.md): `afk host` runs the CLI's own sign-in on a server and hands you the vendor's link and code; no login is ever copied
 - [Sessions](guides/sessions.md): `afk sessions` lists every CLI session AFK started, and `afk attach` opens one again, background runs included
 - [Run records and receipts](guides/runs.md): what is saved after each session
 - [Scripting AFK](guides/scripting.md): `--explain --json` and `--launch-plan` for scripts and front ends

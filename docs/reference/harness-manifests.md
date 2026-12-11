@@ -157,4 +157,22 @@ See [MCP servers](../guides/mcp.md).
 
 AFK only ever runs the `auth` commands and reads their exit code, or the one JSON field or words named above, then drops the output. It never reads the credentials a CLI writes.
 
+### Signing in from another machine
+
+`[auth.remote]` says how [`afk host` runs the CLI's sign-in for someone on another machine](../guides/remote-signin.md). A CLI without it isn't offered.
+
+| Field | Meaning |
+|---|---|
+| `login` | the sign-in command, one that prints a link instead of needing a browser on this machine |
+| `kind` | `device`: the CLI prints a link and a code to type on the vendor's page, and ends once you have; `paste`: it prints a link, then waits for the code the vendor's page shows |
+| `link_hosts` | the only hosts a link may point at (lowercase host names). Required |
+| `link_paths` | when set, the only paths a link may have |
+| `link_after`, `code_after` | text the link, or the device code, comes after; anything before it is never offered. Without `code_after`, the code is looked for after the link |
+| `code_pattern` | what a device code looks like, a Go regular expression (default `[A-Z0-9]{4,}(?:-[A-Z0-9]{4,})+`) |
+| `paste_pattern`, `paste_hint` | for a paste sign-in: what the whole pasted code looks like (a Go regular expression the code must match in full), and what to say when it doesn't. Claude Code's code has a `#` in the middle, and given part of it Claude keeps waiting rather than failing |
+| `timeout` | how long the whole sign-in may take, up to `1h` (default `10m`) |
+| `checked` | what the output was checked against |
+
+An override that sets `auth.remote.login` replaces the whole table.
+
 `afk harness login` runs `auth.login` (or `auth.device_login` with `--device`) in your terminal, and `afk harness doctor` and `login` run `auth.status` and read its answer the same way discovery does. An override that sets `auth.status` replaces the whole check: the default's `status_json`, words and `status_via` don't carry over to the new command. `auth.expiry` and `auth.errors` are recorded but not used yet.
