@@ -89,7 +89,7 @@ func loginRemote(ctx context.Context, o hops, a harness.Adapter, stdout, stderr 
 			return r.cancel()
 		case <-time.After(remotePoll):
 		}
-		if err := r.read(ctx); err != nil {
+		if err := r.poll(ctx); err != nil {
 			if ctx.Err() != nil {
 				return r.cancel()
 			}
@@ -106,6 +106,34 @@ type remoteRun struct {
 	name           string
 	stdout, stderr io.Writer
 	stop           func()
+	lost           time.Time // when the host stopped answering
+}
+
+// remoteGrace is how long a host that doesn't answer (restarting, say)
+// is waited for before the sign-in is given up on.
+var remoteGrace = 30 * time.Second
+
+// poll reads the sign-in again, riding out a host that doesn't answer
+// for up to remoteGrace: it says so once and leaves the flow as it was.
+func (r *remoteRun) poll(ctx context.Context) error {
+	err := r.read(ctx)
+	var he *host.Error
+	if err == nil || errors.Is(err, errGone) || errors.As(err, &he) || ctx.Err() != nil {
+		if err == nil && !r.lost.IsZero() {
+			r.lost = time.Time{}
+			fmt.Fprintln(r.stderr, "afk harness login: afk host answers again")
+		}
+		return err
+	}
+	if r.lost.IsZero() {
+		r.lost = time.Now()
+		fmt.Fprintf(r.stderr, "\nafk harness login: %s; trying again for %s\n", hostErr(err), remoteGrace)
+		return nil
+	}
+	if time.Since(r.lost) > remoteGrace {
+		return err
+	}
+	return nil
 }
 
 // read reads the sign-in again; errGone when the host has none by its id.
@@ -199,7 +227,6 @@ func (r *remoteRun) askCode(ctx context.Context, o hops) (n int, end bool) {
 			got <- s
 		}()
 		var s string
-		lost := false
 		tick := time.NewTicker(remotePoll)
 	wait:
 		for {
@@ -216,20 +243,11 @@ func (r *remoteRun) askCode(ctx context.Context, o hops) (n int, end bool) {
 			case <-tick.C:
 				// It may end without a code here: run out of time, or
 				// be cancelled from the web UI.
-				err := r.read(ctx)
-				if errors.Is(err, errGone) {
+				err := r.poll(ctx)
+				if err != nil && ctx.Err() == nil {
 					tick.Stop()
-					fmt.Fprintf(r.stderr, "\nafk harness login: %v\n", errGone)
+					fmt.Fprintf(r.stderr, "\nafk harness login: %v\n", hostErr(err))
 					return 1, true
-				}
-				if err != nil && ctx.Err() == nil && !lost {
-					// Say so once; the code can still be pasted when
-					// the host answers again.
-					lost = true
-					fmt.Fprintf(r.stderr, "\nafk harness login: %s; still trying\n", hostErr(err))
-				}
-				if err == nil {
-					lost = false
 				}
 				if err == nil && r.f.State.Done() {
 					tick.Stop()

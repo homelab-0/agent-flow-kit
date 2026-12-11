@@ -6,12 +6,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,4 +189,45 @@ func (g goneCaller) Call(ctx context.Context, method, path string, body, out any
 		return &host.Error{Status: 404, Msg: "no such sign-in"}
 	}
 	return g.httpCaller.Call(ctx, method, path, body, out)
+}
+
+// flakyCaller fails its first n GETs the way a stopped host does.
+type flakyCaller struct {
+	httpCaller
+	n *int32
+}
+
+func (f flakyCaller) Call(ctx context.Context, method, path string, body, out any) error {
+	if method == "GET" && atomic.AddInt32(f.n, -1) >= 0 {
+		return errors.New("dial unix host.sock: connect: no such file or directory")
+	}
+	return f.httpCaller.Call(ctx, method, path, body, out)
+}
+
+func TestLoginRemoteHostAway(t *testing.T) {
+	oldP, oldG := remotePoll, remoteGrace
+	remotePoll = 20 * time.Millisecond
+	defer func() { remotePoll, remoteGrace = oldP, oldG }()
+	a, _ := harness.Lookup("codex")
+
+	// Away for a few reads: waited out, the sign-in still finishes.
+	remoteGrace = 5 * time.Second
+	c, _ := remoteHost(t)
+	n := int32(3)
+	var out, errb bytes.Buffer
+	if code := loginRemote(context.Background(), hops{host: func(context.Context) hostCaller { return flakyCaller{c, &n} }}, a, &out, &errb); code != 0 {
+		t.Fatalf("brief: exit %d\n%s\n%s", code, out.String(), errb.String())
+	}
+	if strings.Count(errb.String(), "trying again") != 1 || !strings.Contains(errb.String(), "answers again") {
+		t.Errorf("brief: stderr:\n%s", errb.String())
+	}
+
+	// Away for good: given up on after the grace, exit 1.
+	remoteGrace = 100 * time.Millisecond
+	n = 1 << 30
+	out.Reset()
+	errb.Reset()
+	if code := loginRemote(context.Background(), hops{host: func(context.Context) hostCaller { return flakyCaller{c, &n} }}, a, &out, &errb); code != 1 || !strings.Contains(errb.String(), "can't reach afk host") {
+		t.Fatalf("gone: exit %d\n%s\n%s", code, out.String(), errb.String())
+	}
 }
