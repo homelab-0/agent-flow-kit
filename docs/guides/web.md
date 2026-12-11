@@ -58,7 +58,7 @@ Some things stay in the TUI or the terminal at every level, because they cost mo
 - settings that ask before they turn on
 - making or rotating an API key (its secret is shown once, so it never passes through a browser)
 - adding an MCP server, changing its command, or switching a server or skill back on
-- installing, updating or signing in to a CLI
+- installing, updating or signing in to a CLI, except the **Sign in** button on Setup → CLIs and tools: at `manage+start-runs` it has [afk host run a CLI's own sign-in](remote-signin.md) and shows the vendor's link and code, for the CLIs that support it
 - auto and yolo runs
 
 The host reads `web.control` again every few seconds, so lowering it takes effect at once.
