@@ -435,7 +435,7 @@ func hermesConnect(o hermesOps, argv []string, stdout, stderr io.Writer) int {
 			// Saved switched off (hermes mcp add can save it that way when
 			// it couldn't reach the server): switch it on.
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			out, code, err := o.run(ctx, []string{st.Path, "mcp", "enable", "afk"}, "")
+			out, code, err := o.run(ctx, []string{st.Path, "mcp", "enable", "afk"}, "y\n")
 			cancel()
 			if err != nil || code != 0 {
 				fmt.Fprintf(stderr, "afk hermes connect: Hermes saved the afk MCP server switched off and hermes mcp enable afk failed: %s\n", hermesErr(out, err))
