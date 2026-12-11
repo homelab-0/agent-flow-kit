@@ -102,6 +102,12 @@ func (a *API) Get(pattern string, fn Handler) {
 	a.routes = append(a.routes, route{method: http.MethodGet, pattern: pattern, level: Look, fn: fn})
 }
 
+// GetAt adds a read that needs level, such as one that shows a sign-in
+// link.
+func (a *API) GetAt(pattern string, level Level, fn Handler) {
+	a.routes = append(a.routes, route{method: http.MethodGet, pattern: pattern, level: level, fn: fn})
+}
+
 // Do adds a change: it needs level, and each call is written to the
 // audit log as action, with target(r) (r.PathValue("id") when nil).
 func (a *API) Do(method, pattern, action string, level Level, target func(r *Request) string, fn Handler) {

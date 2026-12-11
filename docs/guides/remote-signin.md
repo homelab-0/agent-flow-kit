@@ -1,0 +1,54 @@
+# Signing a CLI in on another machine
+
+A CLI on a server, a VM or a homelab box still has to be signed in to its plan, and its sign-in wants a browser on the same machine. `afk host` can run the CLI's own sign-in there and hand you the vendor's link, and the code when there is one, so you finish it in the browser you're sitting at.
+
+AFK never sees or copies a login. The CLI signs itself in and writes its own login file on that machine, the way it would if you ran its sign-in there in a terminal. AFK only reads the link and code the CLI prints and, for Claude Code, types in the code you paste back. Nothing is copied between machines, so each machine keeps its own sign-in, which is what [each vendor asks for](safety.md).
+
+## Which CLIs
+
+| CLI | How it signs in | What you do |
+|---|---|---|
+| Claude Code | `claude auth login --claudeai` | open the link, sign in, copy the code the page shows, give it to AFK |
+| Codex | `codex login --device-auth` | open the link and type the code AFK shows (it lasts 15 minutes) |
+| Grok | `grok login --device-auth` | open the link and confirm the code AFK shows |
+| GitHub Copilot | `copilot login --device-code` | open the link and type the code AFK shows |
+
+The manifest's [`[auth.remote]`](../reference/harness-manifests.md#signing-in-from-another-machine) says how each one signs in and which hosts its link may point at. A CLI without one isn't offered.
+
+## How it works
+
+1. A client asks the host to start a CLI's sign-in. The host runs the CLI's sign-in command with no browser (`BROWSER` does nothing, `DISPLAY` is unset) and reads what it prints.
+2. The CLI has a minute to print a link AFK accepts: https, no port or user name, a host the manifest lists (and a path, where it lists those), and not a link back to this machine. Any other link is never shown.
+3. The client shows the link, and the code for a device sign-in. You sign in on the vendor's page. For Claude Code, you paste the code the page gives you, and the host types it into the CLI once.
+4. When the CLI ends, AFK asks it whether it is signed in ([`auth.status`](../reference/harness-manifests.md)), forgets the sign-in answers it had kept, and says how it went.
+
+One sign-in runs at a time on a machine. A sign-in that takes longer than ten minutes (fifteen for Codex) is stopped, along with everything the CLI started. Cancelling stops it the same way, and the CLI's login is left as it was before.
+
+The audit log records who started a sign-in, for which CLI, and how it ended. It never holds the link or a code. The link and code are dropped as soon as the sign-in ends.
+
+## Using it
+
+The sign-in routes are part of [`afk host`'s API](host.md#the-api) and need the highest control level: the host's socket, or a [web UI](web.md) with `web.control` set to `manage+start-runs`. To reach a host on another machine, forward its web UI with SSH (`ssh -L 8485:127.0.0.1:8485 server`) or reach it over Tailscale; the host listens on no new address for this.
+
+From a shell on the machine itself:
+
+```sh
+sock="$XDG_RUNTIME_DIR/afk/host.sock"
+curl --unix-socket "$sock" -X POST http://afk/v1/afk/signin/codex/start
+# {"id":"si-…","cli":"codex","state":"starting",…}
+curl --unix-socket "$sock" http://afk/v1/afk/signin/si-…
+# {"state":"waiting","link":"https://auth.openai.com/codex/device","code":"ABCD-EFGH2",…}
+```
+
+For Claude Code, send the code from the page:
+
+```sh
+curl --unix-socket "$sock" -X POST http://afk/v1/afk/signin/si-…/code -d '{"code":"…"}'
+```
+
+## What it can't do
+
+- It doesn't run on a Windows host.
+- It runs the sign-in a CLI offers. Cursor, OpenCode, Antigravity, Qwen Code, Kimi Code, Kiro and Devin have no `[auth.remote]` yet; sign them in on the machine itself with [`afk harness login`](harnesses.md).
+- A CLI's own sign-in may still change. When the link it prints no longer matches its manifest, the sign-in fails with "no sign-in link AFK accepts" rather than showing a link AFK can't vouch for.
+- Copilot's status check goes through `gh`, so after a Copilot sign-in AFK can't confirm it. The sign-in ends as `signed_in` with `"unconfirmed": true` once the CLI exits cleanly, and the same goes for any CLI whose check gives no answer.

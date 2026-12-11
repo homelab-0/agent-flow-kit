@@ -24,6 +24,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/secrets"
+	"github.com/homelab-0/agent-flow-kit/internal/signin"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -409,6 +410,9 @@ func hostRun(ctx context.Context, stderr io.Writer) int {
 	}
 	hostRoutes(api, h)
 	webRoutes(api, h)
+	relay := signin.New()
+	defer relay.Stop()
+	signinRoutes(api, h, relay)
 
 	var stateMu sync.Mutex
 	state := hostState{PID: os.Getpid(), Socket: sock, Started: h.started.Format(time.RFC3339), Version: afkVersion(), Serve: h.serve}

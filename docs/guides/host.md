@@ -58,6 +58,11 @@ The API is plain JSON under `/v1/afk/`, the namespace `afk serve` already uses f
 | `GET /v1/afk/plans` | the plans as `afk pools --json` shows them, from the host's last reading, and when it was read |
 | `GET /v1/afk/usage/history?from=&to=` | the usage readings kept between two times |
 | `GET /v1/afk/audit?limit=` | the newest changes made through the API |
+| `GET /v1/afk/signin` | the CLIs whose [sign-in can be run from another machine](remote-signin.md), whether each is installed, and the sign-in going on (highest level only) |
+| `POST /v1/afk/signin/<cli>/start` | start a CLI's sign-in (audited; one at a time; 409 while another runs) |
+| `GET /v1/afk/signin/<id>` | a sign-in: its state (`starting`, `waiting`, `checking`, `signed_in`, `failed`, `cancelled`), the vendor's link, a device code, whether it waits for a code, and its error. An ended one is kept ten minutes, without its link or code |
+| `POST /v1/afk/signin/<id>/code` | `{"code": "..."}`: the code the vendor's page showed, typed into the CLI once (audited, without the code) |
+| `DELETE /v1/afk/signin/<id>` | cancel a sign-in (audited) |
 | `GET /v1/afk/events` | a stream of [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html): `run.event` (a run's event), `runs.changed` (a background job was queued, started or ended), `plans.changed` (the plans were read again) and `audit`. `?run=<run>` and `?kinds=a,b` narrow it. A client that reconnects with `Last-Event-ID` gets what it missed, from the last thousand; when it missed more than that, a `gap` event comes first, to say it should read again what it shows. A client too slow to keep up is disconnected, so it reconnects and catches up rather than missing events without knowing |
 
 From a shell:

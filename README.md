@@ -183,7 +183,7 @@ afk hermes [connect]                    Hermes Agent: hand tasks to your CLIs, l
 afk acp                                 AFK as an agent for an editor that speaks ACP (Zed and others)
 afk keys [add|set|rotate|revoke]        AFK's own API keys
 afk serve [--listen host:port]          AFK as a model API for gateways
-afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API
+afk host [start|stop|restart|status|install|uninstall]  AFK in the background: queued runs, usage readings, the local API, sign-ins from another machine
 afk web [open|status|signout]           the web UI: runs, their changes, every plan limit, settings
 afk gateway models                      what each gateway model is and costs, and whether routing can pick it
 afk local hw [--json]                   this machine's GPUs and their memory, CPU, memory and disk, for local models
@@ -370,6 +370,8 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [x] Hooks: your own commands on run, limit and conversation events (`afk hooks`, the Config tab)
 - [x] Packs: someone else's route rules and leaderboards from a git repository, pinned in `afk.lock` and shown before each install and update (`afk pack`, the Config tab)
 - [x] `afk mcp serve`: a CLI you are in, or an agent such as Hermes, can route a task, run it on your other plans, read their usage or get a second opinion from another vendor
+- [x] Sign a CLI in on another machine: `afk host` runs Claude Code's, Codex's, Grok's or Copilot's own sign-in on a server and hands you the vendor's link and code, with no login copied ([guide](docs/guides/remote-signin.md))
+- [ ] The same sign-in from the web UI and `afk harness login --remote`
 - [x] Sub-agent models: `afk advise` and the `pick_model` tool tell the CLI you are in which of its own models a sub-agent should use, from the benchmarks and that plan's usage; `afk serve` answers the same at `POST /v1/afk/advise`
 - [x] Each CLI's own files where it keeps them: global instructions, sub-agents and declared settings (`afk harness files`, `afk harness settings`, `f` on the Harnesses tab), with changes made outside AFK shown
 - [x] Adopt an existing setup: `afk harness adopt` lists the MCP servers, skills and files your CLIs already have and takes them on after one yes
@@ -428,6 +430,7 @@ internal/statefile/ the lock and atomic write for the small state files
 internal/gitstat/   files changed and commits for receipts
 internal/hw/        this machine: GPUs and their memory, CPU, memory, disk, container support
 internal/host/      afk host: the local API, its socket, the event stream and the audit log
+internal/signin/    running a CLI's own sign-in for someone on another machine: its link, code and end
 internal/web/       the web UI's listener: one-time links, sessions, CSRF and origin checks
 internal/webui/     the web UI's built pages, embedded in the binary
 web/                the web UI's source (React and TypeScript), built into internal/webui/dist

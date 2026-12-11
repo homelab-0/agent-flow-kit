@@ -20,6 +20,15 @@ device_login = ["copilot", "login", "--device-code"]
 status = ["gh", "auth", "status"]
 status_via = "gh"
 
+# Sign-in from another machine (afk host): one line, "visit
+# https://github.com/login/device and enter code XXXX-XXXX" (1.0.124).
+[auth.remote]
+login = ["copilot", "login", "--device-code"]
+kind = "device"
+link_hosts = ["github.com"]
+link_paths = ["/login/device"]
+checked = "copilot 1.0.124, 2026-12-11"
+
 [skills]
 # From Copilot CLI's documentation, not checked against an install.
 dir = "~/.copilot/skills"
