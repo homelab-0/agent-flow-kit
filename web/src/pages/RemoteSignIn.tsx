@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { APIError, call, get, post } from "../api";
 import type { SigninFlow, SigninList } from "../api";
 import { useShared } from "../App";
@@ -12,16 +13,47 @@ const done = (f: SigninFlow) => f.state === "signed_in" || f.state === "failed" 
 // this page started, or one already going when it opened.
 export function useSignin(onEnd: () => void) {
   const [flow, setFlow] = useState<SigninFlow | null>(null);
+  // err is what the user did (a code refused, a start refused); pollErr
+  // is the host not answering, which clears itself once it answers.
   const [err, setErr] = useState("");
+  const [pollErr, setPollErr] = useState("");
   const ended = useRef(onEnd);
   ended.current = onEnd;
   const { canStart } = useShared();
 
+  // A sign-in this page saw running has ended, whichever answer said so
+  // (a poll, the code's reply, cancel): the CLIs' rows change.
+  const running = useRef("");
+  useEffect(() => {
+    if (!flow) return;
+    if (!done(flow)) running.current = flow.id;
+    else if (running.current === flow.id) {
+      running.current = "";
+      ended.current();
+    }
+  }, [flow]);
+
   useEffect(() => {
     if (!canStart) return;
-    get<SigninList>("/v1/afk/signin")
-      .then((l) => l.current && setFlow(l.current))
-      .catch(() => {});
+    let stop = false;
+    let t = 0;
+    const look = () =>
+      get<SigninList>("/v1/afk/signin")
+        .then((l) => {
+          if (stop) return;
+          setPollErr("");
+          if (l.current) setFlow((f) => f ?? l.current!);
+        })
+        .catch((e) => {
+          if (stop) return;
+          setPollErr(e instanceof APIError ? e.message : "Can't reach afk host; trying again…");
+          t = window.setTimeout(look, 2000);
+        });
+    look();
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
   }, [canStart]);
 
   const id = flow && !done(flow) ? flow.id : "";
@@ -35,20 +67,17 @@ export function useSignin(onEnd: () => void) {
       try {
         const f = await get<SigninFlow>(`/v1/afk/signin/${encodeURIComponent(id)}`);
         if (stop) return;
-        setFlow(f);
-        setErr("");
-        if (done(f)) {
-          ended.current();
-          return;
-        }
+        setFlow((cur) => (cur && cur.id !== f.id ? cur : f));
+        setPollErr("");
+        if (done(f)) return;
       } catch (e) {
         if (stop) return;
         if (e instanceof APIError && e.status === 404) {
-          setFlow((f) => (f ? { ...f, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone } : f));
-          setErr("");
+          setFlow((f) => (f && f.id === id ? { ...f, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone } : f));
+          setPollErr("");
           return;
         }
-        setErr(e instanceof APIError ? e.message : "Can't reach afk host; trying again…");
+        setPollErr(e instanceof APIError ? e.message : "Can't reach afk host; trying again…");
       }
       t = window.setTimeout(next, 1000);
     };
@@ -79,12 +108,12 @@ export function useSignin(onEnd: () => void) {
       }
     }
   };
-  return { flow, err, start, setFlow, setErr, busy: !!id };
+  return { flow, err: err || pollErr, start, setFlow, setErr, busy: !!id };
 }
 
 // SigninBox shows a sign-in afk host is running: the vendor's link, the
 // device code, or a box for the code the vendor's page shows.
-export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | null; err: string; setFlow: (f: SigninFlow | null) => void; setErr: (s: string) => void }) {
+export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | null; err: string; setFlow: Dispatch<SetStateAction<SigninFlow | null>>; setErr: (s: string) => void }) {
   const [code, setCode] = useState("");
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -98,7 +127,8 @@ export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | n
     setSending(true);
     setErr("");
     try {
-      setFlow(await post<SigninFlow>(`/v1/afk/signin/${encodeURIComponent(flow.id)}/code`, { code }));
+      const f = await post<SigninFlow>(`/v1/afk/signin/${encodeURIComponent(flow.id)}/code`, { code });
+      setFlow((cur) => (cur && cur.id === f.id ? f : cur));
       setCode("");
     } catch (e) {
       setErr(String((e as Error).message ?? e));
@@ -109,9 +139,12 @@ export function SigninBox({ flow, err, setFlow, setErr }: { flow: SigninFlow | n
   const cancel = async () => {
     if (!flow) return;
     try {
-      setFlow(await call<SigninFlow>("DELETE", `/v1/afk/signin/${encodeURIComponent(flow.id)}`));
+      // A late answer about a sign-in that was since replaced is dropped.
+      const f = await call<SigninFlow>("DELETE", `/v1/afk/signin/${encodeURIComponent(flow.id)}`);
+      setFlow((cur) => (cur && cur.id === f.id ? f : cur));
     } catch (e) {
-      if (e instanceof APIError && e.status === 404) setFlow({ ...flow, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone });
+      const id = flow.id;
+      if (e instanceof APIError && e.status === 404) setFlow((cur) => (cur && cur.id === id ? { ...cur, state: "failed", link: undefined, code: undefined, needs_code: false, error: gone } : cur));
       else setErr(String((e as Error).message ?? e));
     }
   };

@@ -199,6 +199,7 @@ func (r *remoteRun) askCode(ctx context.Context, o hops) (n int, end bool) {
 			got <- s
 		}()
 		var s string
+		lost := false
 		tick := time.NewTicker(remotePoll)
 	wait:
 		for {
@@ -220,6 +221,15 @@ func (r *remoteRun) askCode(ctx context.Context, o hops) (n int, end bool) {
 					tick.Stop()
 					fmt.Fprintf(r.stderr, "\nafk harness login: %v\n", errGone)
 					return 1, true
+				}
+				if err != nil && ctx.Err() == nil && !lost {
+					// Say so once; the code can still be pasted when
+					// the host answers again.
+					lost = true
+					fmt.Fprintf(r.stderr, "\nafk harness login: %s; still trying\n", hostErr(err))
+				}
+				if err == nil {
+					lost = false
 				}
 				if err == nil && r.f.State.Done() {
 					tick.Stop()
