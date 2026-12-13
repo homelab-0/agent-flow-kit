@@ -382,3 +382,23 @@ func TestKeepRefusesASettledOrForeignRace(t *testing.T) {
 		t.Fatal("a serve record was read as a race")
 	}
 }
+
+func TestRaceCheckTracksRewritesAndRemovals(t *testing.T) {
+	r := newRaceRig(t)
+	tr, err := worktree.Create(t.Context(), r.rc.root, r.repo, "r-beef", "race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, tr.Path, "report.go", "first edit")
+	writeIn(t, tr.Path, "discarded", "temporary")
+	ch := r.rc.check(t.Context(), &tr, raceOpts{Check: "printf another >report.go; rm discarded; touch generated", CheckTimeout: time.Minute})
+	if !ch.Passed || strings.Join(ch.Wrote, ",") != "discarded,generated,report.go" {
+		t.Fatalf("missed check changes: %+v", ch)
+	}
+}
+func TestRaceCheckBoundsOutput(t *testing.T) {
+	out, exit, err := runShell(t.Context(), t.TempDir(), "printf '%100000s' start; printf done")
+	if err != nil || exit != 0 || len(out) > 4097 || !bytes.HasSuffix(out, []byte("done")) {
+		t.Fatalf("output %d, exit %d, error %v", len(out), exit, err)
+	}
+}
