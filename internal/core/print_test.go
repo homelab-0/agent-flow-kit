@@ -317,3 +317,31 @@ func TestSharedPlanFullRoutesUnpinnedRunElsewhere(t *testing.T) {
 		t.Fatalf("ran %v", *ran)
 	}
 }
+
+func TestSharedPlanAllFullSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, _, _ := printCore(t, func(argv []string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":false,"result":"ok"}` + "\n"), nil, 0
+	})
+	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version=1\n[limits.plan]\nshared=true\nper_hour=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := PrintRequest{Where: "print", Prompt: "fix the failing test"}
+	var last oneshot.Result
+	for i := 0; i < 8; i++ {
+		res, err := c.Print(context.Background(), req, nil)
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		last = res
+	}
+	if !last.AdmissionDenied || !strings.Contains(last.Error, "per_hour") {
+		t.Fatalf("with every plan full the run should be refused for the shared limit: %+v", last)
+	}
+}

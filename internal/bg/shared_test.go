@@ -208,3 +208,13 @@ func TestSharedSettleOutlastsAStaleLock(t *testing.T) {
 		t.Fatalf("slot still held: %v", slots)
 	}
 }
+
+func TestSharedUnreadableStartTimeKeepsOwner(t *testing.T) {
+	old := processIdent
+	processIdent = func(int) string { return "" }
+	defer func() { processIdent = old }()
+	r := Reservation{ID: "x", Pool: "a", PID: os.Getpid(), Ident: "ticks:1"}
+	if !OwnerAlive(r, func(int) bool { return true }) {
+		t.Fatal("an unreadable start time freed a live owner")
+	}
+}

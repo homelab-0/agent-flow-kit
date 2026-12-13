@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/localengine"
@@ -36,8 +37,18 @@ func OwnerAlive(r Reservation, pidAlive func(int) bool) bool {
 	if r.PID <= 0 || !pidAlive(r.PID) {
 		return false
 	}
-	return r.Ident == "" || processIdent(r.PID) == r.Ident
+	if r.Ident == "" {
+		return true
+	}
+	// A start time that can't be read now (ps timed out on macOS, say)
+	// proves nothing: keep the owner alive rather than free its slot.
+	cur := processIdent(r.PID)
+	return cur == "" || cur == r.Ident
 }
+
+// selfIdent is this process's own start time, read once: reservations
+// are taken under the state file's lock, and on macOS each read is a ps.
+var selfIdent = sync.OnceValue(func() string { return processIdent(os.Getpid()) })
 
 // inHour is whether a start at at counts in the hour before now. A start
 // stamped in the future (the clock was ahead when it was written) counts
@@ -149,7 +160,7 @@ func ReservePlan(dir, pool string, l Limits, clock func() time.Time) (finish fun
 		if msg := s.blocked(l, now)[pool]; msg != "" {
 			return errors.New(msg)
 		}
-		s.Attempts = append(s.Attempts, Reservation{ID: id, Pool: pool, At: now, PID: os.Getpid(), Ident: processIdent(os.Getpid())})
+		s.Attempts = append(s.Attempts, Reservation{ID: id, Pool: pool, At: now, PID: os.Getpid(), Ident: selfIdent()})
 		return nil
 	})
 	if err != nil {

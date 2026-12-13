@@ -1015,12 +1015,14 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	// left out of an unpinned route, so the run takes another plan
 	// instead of picking that one and being refused at the start. A
 	// pinned CLI keeps its pick and gets the refusal, which says why.
+	var sharedBusy []string
 	if pinH == "" && st.settings.SharedPlanLimits {
 		if lim := bg.Limits(st.settings.PlanLimits); lim.Concurrent > 0 || lim.PerHour > 0 {
 			if busy, err := bg.SharedBlocked(c.stateDir(), lim, c.now()); err == nil {
 				for pool := range busy {
-					d.exclude = append(d.exclude, pool)
+					sharedBusy = append(sharedBusy, pool)
 				}
+				sort.Strings(sharedBusy)
 			}
 		}
 	}
@@ -1195,7 +1197,22 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			d.list, d.mcpHave = need.Have, need.Have
 		}
 	}
-	r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)})
+	in := router.Input{OnlyHarnesses: d.list, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: subagentFilter(f.SubagentsOf)}
+	var r router.Route
+	ok, err := false, error(nil)
+	if len(sharedBusy) > 0 {
+		// Try the plans with shared room first. When none is left, route
+		// as before: the pick is then refused at admission with the
+		// shared limit as the reason, not a misleading "no route".
+		roomy := in
+		roomy.ExcludePools = append(slices.Clone(d.exclude), sharedBusy...)
+		if r, ok, err = st.routeIn(task, prefer, roomy); ok && err == nil {
+			d.exclude = roomy.ExcludePools
+		}
+	}
+	if !ok || err != nil {
+		r, ok, err = st.routeIn(task, prefer, in)
+	}
 	if ok && err == nil && d.mcpNote != "" {
 		r.Reason += " (" + d.mcpNote + ")"
 	}

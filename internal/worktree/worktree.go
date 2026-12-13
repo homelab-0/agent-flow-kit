@@ -43,6 +43,9 @@ import (
 // processIdent is swapped in tests.
 var processIdent = localengine.ProcessIdent
 
+// selfIdent is this process's own start time, read once.
+var selfIdent = sync.OnceValue(func() string { return processIdent(os.Getpid()) })
+
 // BranchPrefix is the start of every branch AFK makes for a run.
 const BranchPrefix = "afk/"
 
@@ -92,7 +95,15 @@ func (t Tree) Busy() bool {
 	// A queued worktree can be old when its new owner adopts it.
 	// Age alone never proves that a live writer has stopped. The
 	// owner's start time does: a reused PID has a different one.
-	return alive(t.PID) && (t.PIDIdent == "" || processIdent(t.PID) == t.PIDIdent)
+	if !alive(t.PID) {
+		return false
+	}
+	if t.PIDIdent == "" {
+		return true
+	}
+	// A start time that can't be read now proves nothing: stay busy.
+	cur := processIdent(t.PID)
+	return cur == "" || cur == t.PIDIdent
 }
 
 // Root is where the worktrees are kept: $XDG_STATE_HOME/afk/worktrees, or
@@ -309,7 +320,7 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 	t := Tree{
 		Run: run, Repo: top, Sub: sub, Path: filepath.Join(root, run), Branch: BranchPrefix + run,
 		Base: base, Created: time.Now().UTC().Format(time.RFC3339), Where: where,
-		Running: true, PID: os.Getpid(), PIDIdent: processIdent(os.Getpid()),
+		Running: true, PID: os.Getpid(), PIDIdent: selfIdent(),
 	}
 	for _, path := range []string{t.Path, metaPath(root, run)} {
 		if _, err := os.Lstat(path); err == nil {
@@ -736,6 +747,6 @@ func remove(ctx context.Context, t Tree) error {
 // Adopt marks the worktree as run by this process, for a run made in one
 // process and run in another (afk bg makes it, its supervisor runs it).
 func Adopt(root string, t *Tree) error {
-	t.Running, t.PID, t.PIDIdent = true, os.Getpid(), processIdent(os.Getpid())
+	t.Running, t.PID, t.PIDIdent = true, os.Getpid(), selfIdent()
 	return writeMeta(root, *t)
 }
