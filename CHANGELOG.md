@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.16.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.15.0...v0.16.0) (2026-12-13)
+
+
+### Features
+
+* **queue:** share plan start and concurrency limits across headless runs ([#381](https://github.com/homelab-0/agent-flow-kit/issues/381)) ([d0b5547](https://github.com/homelab-0/agent-flow-kit/commit/d0b5547c8f3118b85c17c7209992cd8ec55990b9))
+* **runs:** trace saved composer turns across CLI switches and rollovers ([#382](https://github.com/homelab-0/agent-flow-kit/issues/382)) ([aa98536](https://github.com/homelab-0/agent-flow-kit/commit/aa98536f62af84fcde54b1774bf7b44e7e342f3d))
+* **serve:** add direct inference for agent loops with scoped keys ([#380](https://github.com/homelab-0/agent-flow-kit/issues/380)) ([5169510](https://github.com/homelab-0/agent-flow-kit/commit/51695106f296ec0f815e44f055f19147ff82028e))
+
+
+### Fixes
+
+* **mcp:** update retained jobs before signaling completion ([#385](https://github.com/homelab-0/agent-flow-kit/issues/385)) ([4fc92f1](https://github.com/homelab-0/agent-flow-kit/commit/4fc92f1e01090be7eed663a816e079d8eb8050a4))
+
 ## [0.15.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.14.1...v0.15.0) (2026-12-11)
 
 
