@@ -52,6 +52,10 @@ afk/auto or afk/<task> and AFK picks the CLI and model; a harness key
 asks for <cli>/<model> on its one CLI. Each call runs that CLI headless
 and returns its answer, streamed when the caller asks for a stream.
 
+An agent key (afk keys add <name> --agent) only reaches afk/agent
+via Chat Completions. Set serve.agent_gateway and serve.agent_model
+to use a configured free OpenAI Chat gateway without starting a CLI.
+
 Your CLIs' own sign-ins (your subscriptions) answer calls only when
 serve.plan_runs is on:  afk config set serve.plan_runs true
 Off, only a gateway, a local engine or a free pool answers.

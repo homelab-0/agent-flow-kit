@@ -169,3 +169,41 @@ func TestKeysKeep(t *testing.T) {
 		t.Errorf("--keep on revoke: %d %q", code, errs)
 	}
 }
+
+func TestRejectedKeyEditPreservesLimits(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_KEYS_FILE", filepath.Join(home, "keys.json"))
+	var out bytes.Buffer
+	if keysCmd([]string{"add", "test", "--per-day", "17"}, &out, &out) != 0 {
+		t.Fatal("add failed")
+	}
+	if keysCmd([]string{"set", "test", "--no-limits", "--models", "invalid-for-router"}, &out, &out) == 0 {
+		t.Fatal("accepted invalid model list")
+	}
+	store, _ := keysEnv()
+	k, err := store.Get("test")
+	if err != nil || k.Limits.PerDay != 17 {
+		t.Fatalf("rejected edit changed limits: %+v, %v", k.Limits, err)
+	}
+}
+
+func TestAgentKeyScope(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AFK_KEYS_FILE", filepath.Join(home, "keys.json"))
+	var out, alerts bytes.Buffer
+	if keysCmd([]string{"add", "brain", "--agent"}, &out, &alerts) != 0 || !strings.Contains(alerts.String(), "afk/agent") {
+		t.Fatal(alerts.String())
+	}
+	for _, args := range [][]string{{"set", "brain", "--dir", home}, {"set", "brain", "--models", "x"}, {"add", "bad", "--agent", "--harness", "codex"}, {"set", "brain", "--agent", "--no-limits"}} {
+		if keysCmd(args, &out, &alerts) == 0 {
+			t.Fatalf("allowed %v", args)
+		}
+	}
+	store, _ := keysEnv()
+	k, err := store.Get("brain")
+	if err != nil || k.Kind != "agent" || k.Dir != "" || len(k.Models) > 0 || k.Limits.Off() {
+		t.Fatal("agent scope changed")
+	}
+}

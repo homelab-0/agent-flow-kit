@@ -96,3 +96,16 @@ func (c *Core) probeGatewayKey(s config.Settings) (key func(ctx context.Context)
 	}
 	return key, refused
 }
+
+// DirectGatewayKey resolves only the selected gateway's own reference. A
+// process-wide default for another gateway must never be sent to this one.
+func (c *Core) DirectGatewayKey(ctx context.Context, g config.Gateway) (string, error) {
+	if g.Key == "" {
+		return "", nil
+	}
+	ref, err := config.ParseSecretRef(g.Key)
+	if err != nil || (ref.Kind == "env" && !gatewayKeyVarOK(ref.Arg)) {
+		return "", errors.New("invalid gateway credential reference")
+	}
+	return config.ResolveSecret(ctx, ref, config.SecretEnv{Home: c.Home, Getenv: c.getenv, Run: config.RunSecretQuiet})
+}

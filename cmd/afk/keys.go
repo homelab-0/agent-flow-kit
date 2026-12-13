@@ -27,10 +27,11 @@ client calls afk serve with one of these keys.
 
   afk keys add <name> [options]
       make a key and print it. It is shown this once (unless --keep);
-      the keys file holds only a hash. Without --harness it is a router
+      the keys file holds only a hash. Without --agent or --harness it is a router
       key: the caller asks for afk/auto (or afk/coding, afk/review, ...)
       and AFK picks the CLI and model, as afk -p does.
 
+      --agent             afk/agent only, direct Chat Completions without a CLI
       --harness <cli>     a harness key instead: it reaches that one CLI,
                           the caller names the model (grok/<model>), and
                           AFK makes no routing decision
@@ -77,6 +78,7 @@ func keysEnv() (store *apikey.Store, paths config.Paths) {
 }
 
 type keyFlags struct {
+	agent             bool
 	json              bool
 	harness           string
 	models            []string
@@ -117,6 +119,11 @@ func parseKeyFlags(argv []string) (keyFlags, error) {
 		var err error
 		var v string
 		switch name {
+		case "--agent":
+			if hasVal {
+				return f, errors.New("--agent takes no value")
+			}
+			f.agent = true
 		case "--json":
 			f.json = true
 		case "--no-limits":
@@ -204,6 +211,10 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 	f, err := parseKeyFlags(argv)
 	if err != nil {
 		fmt.Fprintln(stderr, "afk keys:", err)
+		return 2
+	}
+	if f.agent && (sub != "add" && sub != "new" && sub != "create" || f.harness != "" || f.modelsSet || f.dirSet || f.modeSet || f.noDir) {
+		fmt.Fprintln(stderr, "afk keys: --agent is for add only, without a harness, models, folder or mode")
 		return 2
 	}
 	store, paths := keysEnv()
@@ -302,6 +313,9 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		kind := apikey.KindRouter
+		if f.agent {
+			kind = apikey.KindAgent
+		}
 		if f.harness != "" {
 			kind = apikey.KindHarness
 			if err := checkKeyHarness(f.harness); err != nil {
@@ -404,38 +418,33 @@ func keysCmd(argv []string, stdout, stderr io.Writer) int {
 		if f.harness != "" {
 			return fail(errors.New("a key's harness can't be changed; make another key"))
 		}
-		changed := f.noKeep
+		var edit apikey.Edit
 		if f.limitsGiven() {
-			if k, err = store.SetLimits(n, f.limits(k.Limits)); err != nil {
-				return fail(err)
-			}
-			changed = true
+			limits := f.limits(k.Limits)
+			edit.Limits = &limits
 		}
 		if f.modelsSet {
-			if k, err = store.SetModels(n, f.models); err != nil {
+			edit.Models = &f.models
+		}
+		if f.dirSet {
+			dir, err := keyDir(f.dir)
+			if err != nil {
 				return fail(err)
 			}
-			changed = true
+			edit.Dir = &dir
 		}
-		if f.dirSet || f.modeSet || f.noDir {
-			dir, mode := k.Dir, k.Mode
-			if f.dirSet {
-				if dir, err = keyDir(f.dir); err != nil {
-					return fail(err)
-				}
-			}
-			if f.modeSet {
-				mode = f.mode
-			}
-			if f.noDir {
-				dir, mode = "", ""
-			}
-			if k, err = store.SetRun(n, dir, mode); err != nil {
+		if f.modeSet {
+			edit.Mode = &f.mode
+		}
+		if f.noDir {
+			empty := ""
+			edit.Dir, edit.Mode = &empty, &empty
+		}
+		if edit != (apikey.Edit{}) {
+			if k, err = store.Edit(n, edit); err != nil {
 				return fail(err)
 			}
-			changed = true
-		}
-		if !changed {
+		} else if !f.noKeep {
 			fmt.Fprintln(stderr, "afk keys set: nothing to change (see afk keys --help)")
 			return 2
 		}
@@ -512,6 +521,9 @@ func printNewKey(stdout, stderr io.Writer, k apikey.Key, token string, asJSON bo
 }
 
 func keyModelHint(k apikey.Key) string {
+	if k.Kind == apikey.KindAgent {
+		return serve.AgentModel
+	}
 	if k.Kind == apikey.KindRouter {
 		return "afk/auto, or afk/<task> (" + strings.Join(serve.RouterModels()[1:], ", ") + ")"
 	}
@@ -521,6 +533,9 @@ func keyModelHint(k apikey.Key) string {
 // keyLine is one key on one line.
 func keyLine(k apikey.Key) string {
 	what := "router · afk/auto and afk/<task>"
+	if k.Kind == apikey.KindAgent {
+		what = "agent · " + serve.AgentModel
+	}
 	if k.Kind == apikey.KindHarness {
 		what = "harness · " + k.Harness
 		if len(k.Models) > 0 {

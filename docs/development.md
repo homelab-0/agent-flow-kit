@@ -43,6 +43,18 @@ CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, m
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.
 
+## Optional Hermes protocol check
+
+This Linux integration test uses an installed Hermes CLI and agentgateway, plus a simulated Chat Completions model. It needs a Python 3.11+ interpreter, user namespaces, `unshare` and `ip`. It runs with a temporary HOME and loopback-only networking. No subscription, GPU or cluster is needed. Use paths to installed binaries that can run offline. Tested with the Hermes v1.0.3 virtual environment entry point and agentgateway v1.8.1.
+
+```sh
+go build -o /tmp/afk-smoke ./cmd/afk
+unshare -Urnpf --mount-proc sh -c 'ip link set lo up && exec python3 internal/serve/testdata/hermes_smoke.py "$@"' \
+  smoke /tmp/afk-smoke /path/to/venv/bin/hermes /path/to/agentgateway
+```
+
+Hermes must read four temporary files, return each result with the correct tool-call ID and finish on the fifth streamed request. The test then stops agentgateway and expects HTTP 502. This verifies protocol compatibility, not the behavior of a production model or the Desktop UI.
+
 ## Parity fixtures
 
 AFK started as a bash engine and lifecycle scripts, and the Go code was ported from them and checked against them. The bash code is gone; its last version is at the [`legacy-bash-final`](https://github.com/homelab-0/agent-flow-kit/tree/legacy-bash-final) tag, for anyone who needs the old scripts. What it decided is kept as frozen fixtures, which can't be regenerated:

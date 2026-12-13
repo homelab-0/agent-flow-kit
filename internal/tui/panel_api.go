@@ -299,7 +299,10 @@ func (k KeyRow) fields() []apiField {
 		{id: "per-day", label: "Requests a day", value: limitText(k.PerDay), start: num(k.PerDay), hint: "a count, or 0 for no limit",
 			desc: "How many calls are let through in any 24 hours."},
 		{id: "concurrent", label: "Runs at once", value: limitText(k.Concurrent), start: num(k.Concurrent), hint: "a count, or 0 for no limit",
-			desc: "How many calls may be running at the same moment. Each one is a CLI run on this machine."},
+			desc: "How many calls may be running at the same moment."},
+	}
+	if k.Kind == "agent" {
+		return out
 	}
 	if k.Kind == "harness" {
 		models := "any " + k.Display + " offers"
@@ -491,6 +494,9 @@ func (p *Panel) apiLines(w int) ([]line, line) {
 }
 
 func (k KeyRow) reaches() string {
+	if k.Kind == "agent" {
+		return "afk/agent only"
+	}
 	if k.Kind == "harness" {
 		if k.Display != "" {
 			return k.Display + " only"

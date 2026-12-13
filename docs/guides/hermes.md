@@ -31,6 +31,20 @@ Hermes can also sign in to Anthropic, OpenAI and xAI itself and call their servi
 
 ## AFK as Hermes's model
 
+### Direct model for the Hermes loop
+
+Set up [direct inference](serve.md#direct-inference-for-agents) first. Give each instance its own agent key. On a PC with AFK's secret store available, use:
+
+```sh
+afk keys add hermes-pc --agent --keep
+hermes config set providers.afk '{base_url: "http://127.0.0.1:8484/v1", api_mode: chat_completions, key_cmd: "afk keys show hermes-pc --reveal"}'
+afk serve start
+```
+
+Select `afk/agent` in Hermes. Verify the real model context, streaming function calls and tool results before relying on it. Route auxiliary inference through the same provider or disable it, including any fallback to paid endpoints. In Kubernetes use a private authenticated connection and an AFK agent key available to that instance. Keep the separate MCP registration for delegated tasks. Neither registering MCP nor issuing a provider key changes the other path.
+
+### CLI-backed provider
+
 Make a router key for Hermes and keep a copy, so Hermes can read it from AFK each time instead of keeping it in a file (on a server with no keychain, make AFK's vault first with `afk secret vault init`, or no copy can be kept; if `afk keys add` says so, make the vault and run `afk keys rotate hermes --keep`):
 
 ```sh

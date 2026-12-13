@@ -1125,6 +1125,10 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	}
 	// afk serve: where it listens, and whether a call through an AFK key
 	// may run a CLI on its own sign-in (on shows the warning first).
+	add("serve.agent_gateway", st.ServeAgentGateway)
+	v.Edit["serve.agent_gateway"] = tui.ConfigEdit{Value: st.ServeAgentGateway, Hint: "configured free OpenAI Chat gateway name for afk/agent"}
+	add("serve.agent_model", st.ServeAgentModel)
+	v.Edit["serve.agent_model"] = tui.ConfigEdit{Value: st.ServeAgentModel, Hint: "exact upstream model name for afk/agent"}
 	add("serve.listen", st.ServeListen)
 	v.Edit["serve.listen"] = tui.ConfigEdit{Value: st.ServeListen, Hint: "where afk serve listens: 127.0.0.1:8484 is this PC only, 0.0.0.0:8484 every network"}
 	add("serve.plan_runs", yes[st.ServePlanRuns])

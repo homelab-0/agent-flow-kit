@@ -562,7 +562,7 @@ func unattended(spans []span, lines Lines, loc *time.Location, from time.Time) L
 // call can still be refused when it is made (the CLI's version, an API
 // key in the CLI's place, a folder that is gone); this is what is set up.
 func Reaches(k apikey.Key, p Plan) bool {
-	if !k.Active() || p.CLI == "" {
+	if !k.Active() || k.Kind == apikey.KindAgent || p.CLI == "" {
 		return false
 	}
 	if k.Kind == apikey.KindHarness && k.Harness != p.CLI {

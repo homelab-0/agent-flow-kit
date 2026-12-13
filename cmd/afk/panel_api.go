@@ -89,6 +89,7 @@ func (s panelSource) API(context.Context) (*tui.APIView, error) {
 	}
 	v.Kinds = []tui.KeyKind{{ID: apikey.KindRouter, Label: "Any (AFK picks)",
 		Desc: "a router key: the caller asks for afk/auto or afk/<task> and AFK picks the CLI and model"}}
+	v.Kinds = append(v.Kinds, tui.KeyKind{ID: apikey.KindAgent, Label: "Direct inference only", Desc: "afk/agent on the configured free gateway. No CLI or folder."})
 	for _, h := range core.Routable {
 		display, vendor := keyHarnessNames(h)
 		warn := serve.HarnessKeyWarning(display, vendor, apikey.DefaultLimits(apikey.KindHarness))
@@ -111,6 +112,9 @@ func keyUse(k apikey.Key, paths config.Paths, listen string) []string {
 		"Address: http://" + addr + "/v1  (OpenAI format at /v1/chat/completions, Anthropic format at /v1/messages)",
 		"Model to ask for: " + keyModelHint(k),
 		"Limits: " + k.Limits.String() + ". Enter on the key changes them.",
+	}
+	if k.Kind == apikey.KindAgent {
+		out[0] = "Address: http://" + addr + "/v1  (OpenAI Chat Completions only)"
 	}
 	if !running {
 		out = append(out, "The server is stopped. s on this tab starts it.")
@@ -144,7 +148,9 @@ func (s panelSource) APIDo(ctx context.Context, op string, args ...string) (*tui
 			return nil, err
 		}
 		n := apikey.New{Name: strings.ToLower(args[0]), Kind: apikey.KindRouter}
-		if args[1] != apikey.KindRouter {
+		if args[1] == apikey.KindAgent {
+			n.Kind = apikey.KindAgent
+		} else if args[1] != apikey.KindRouter {
 			if err := checkKeyHarness(args[1]); err != nil {
 				return nil, err
 			}

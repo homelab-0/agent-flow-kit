@@ -21,6 +21,8 @@ type cfgMeta struct {
 }
 
 var cfgKnown = map[string]cfgMeta{
+	"serve.agent_gateway":              {"Gateways", "Agent inference gateway", "The named free gateway with openai-chat enabled for afk/agent. Agent keys never run a CLI."},
+	"serve.agent_model":                {"Gateways", "Agent inference model", "The exact upstream model for afk/agent. Changes affect all agent keys on the next request."},
 	"route.prefer":                     {"Routing", "Prefer", "How AFK weighs quality against cost. balanced weighs both, cheap puts free and local models first, best takes the strongest model for the kind of task. --prefer and /prefer win for one run."},
 	"route.failover":                   {"Routing", "When a run fails", "Where a failed one-shot run goes next: any (the next best route), same-pool (another model on the same CLI and plan) or none (report the failure)."},
 	"route.learn":                      {"Routing", "Learn from your runs", "Let your ratings and the other signals from your runs (races, exits, card picks) move route scores."},
