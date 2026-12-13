@@ -68,8 +68,8 @@ calls do agent work in one folder instead.
 
 Limits. A new router key starts at 10 a minute, 500 a day and 2 at once;
 a harness key at 6, 200 and 1; an agent key at 60, 5000 and 2, since
-each step of its caller's tool loop is one request. A call over a limit gets HTTP 429, so a
-gateway moves on to its next provider.
+each step of its caller's tool loop is one request. A call over a limit
+gets HTTP 429, so a gateway moves on to its next provider.
 `
 
 func keysEnv() (store *apikey.Store, paths config.Paths) {
