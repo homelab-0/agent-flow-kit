@@ -78,6 +78,11 @@ func DefaultLimits(kind string) Limits {
 	if kind == KindHarness {
 		return Limits{PerMinute: 6, PerDay: 200, Concurrent: 1}
 	}
+	if kind == KindAgent {
+		// Every step of the caller's tool loop is one request, and an
+		// agent key only reaches the free pinned model, never a plan.
+		return Limits{PerMinute: 60, PerDay: 5000, Concurrent: 2}
+	}
 	return Limits{PerMinute: 10, PerDay: 500, Concurrent: 2}
 }
 

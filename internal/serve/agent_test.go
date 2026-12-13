@@ -209,3 +209,24 @@ func TestAgentMalformedAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentStreamSkipsSSEFields(t *testing.T) {
+	r := newRig(t, true)
+	key := r.key(apikey.New{Name: "hermes", Kind: apikey.KindAgent})
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "retry: 1000\n\nid: 1\nevent: message\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\nid: 2\ndata: [DONE]\n\n")
+	}))
+	defer gw.Close()
+	r.agentConfig(gw.URL, "")
+	res, got := r.post(agentPath, key, strings.Replace(agentBody, "{", `{"stream":true,`, 1))
+	if res.StatusCode != 200 || !strings.Contains(got, `"content":"hi"`) || !strings.HasSuffix(got, "data: [DONE]\n\n") || strings.Contains(got, "interrupted") {
+		t.Fatalf("SSE id/event/retry fields broke the stream: %s", got)
+	}
+}
+
+func TestAgentKeyDefaultsFitAToolLoop(t *testing.T) {
+	if l := apikey.DefaultLimits(apikey.KindAgent); l.PerMinute < 60 || l.PerDay < 5000 {
+		t.Fatalf("agent key defaults too tight for a tool loop: %+v", l)
+	}
+}

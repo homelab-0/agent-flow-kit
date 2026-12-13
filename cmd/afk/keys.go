@@ -67,7 +67,8 @@ with no folder can't reach the others. --dir and --mode let one key's
 calls do agent work in one folder instead.
 
 Limits. A new router key starts at 10 a minute, 500 a day and 2 at once;
-a harness key at 6, 200 and 1. A call over a limit gets HTTP 429, so a
+a harness key at 6, 200 and 1; an agent key at 60, 5000 and 2, since
+each step of its caller's tool loop is one request. A call over a limit gets HTTP 429, so a
 gateway moves on to its next provider.
 `
 
@@ -543,7 +544,9 @@ func keyLine(k apikey.Key) string {
 		}
 	}
 	does := "answers only"
-	if k.Dir != "" {
+	if k.Kind == apikey.KindAgent {
+		does = "inference only, no CLI"
+	} else if k.Dir != "" {
 		does = k.RunMode() + " in " + k.Dir
 	}
 	state := ""
@@ -561,6 +564,10 @@ func keyDoc(k apikey.Key) map[string]any {
 	if k.Dir == "" {
 		// A key with no folder runs in answer mode, whatever it says.
 		doc["mode"] = "answer"
+	}
+	if k.Kind == apikey.KindAgent {
+		// An agent key never starts a CLI, so it has no run mode at all.
+		doc["mode"] = "inference"
 	}
 	if k.Harness != "" {
 		doc["harness"] = k.Harness

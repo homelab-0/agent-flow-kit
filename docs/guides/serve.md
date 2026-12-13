@@ -44,7 +44,7 @@ curl -sS http://127.0.0.1:8484/v1/chat/completions \
 - Discovery lists the alias when the configuration qualifies. It does not probe availability. An unconfigured profile returns 503 on chat. The response names the alias, with the actual model in `X-AFK-Route` and run ID in `X-AFK-Run`.
 - Text messages, function schemas, call IDs, tool results, sampling settings, structured output requests and streamed tool arguments travel as Chat Completions JSON. The upstream must support the requested features. The caller executes tools. Unsupported top-level options are rejected. No vision, Responses or Anthropic endpoint for this key.
 - The HTTP request, nonstreaming answer and individual SSE line are bounded at 8 MiB each. The CLI prompt limit does not apply. The upstream sets its own context limit. The ten-minute gateway timeout includes streaming. A partial stream fails explicitly without replay.
-- Limits start at 10 requests per minute, 500 per day and two simultaneous calls. Each inference step counts. The separate [MCP server](mcp-serve.md) still has its own limits and can run approved plan tasks.
+- Limits start at 60 requests per minute, 5,000 per day and two simultaneous calls, because each inference step of the caller's tool loop is one request. Change them per key with `afk keys set` or Enter on the key in the API tab. Agent keys made with an older AFK keep the 10 a minute and 500 a day they were made with. The separate [MCP server](mcp-serve.md) still has its own limits and can run approved plan tasks.
 
 ## CLI-backed keys and their limits
 
