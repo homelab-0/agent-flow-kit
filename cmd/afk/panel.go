@@ -969,6 +969,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("alerts.desktop", yes[al.Desktop])
 	// The limits on each plan's unattended runs (afk bg, afk queue).
 	pl := st.PlanLimits
+	add("limits.plan.shared", yes[st.SharedPlanLimits])
+	v.Edit["limits.plan.shared"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	offOr := func(n int, unit string) string {
 		if n == 0 {
 			return "off"

@@ -58,6 +58,24 @@ A run pinned with `--harness` and `--model` to a plan that has no room waits for
 
 The reserve is checked against the figure each plan's own CLI reported, the one the Usage tab shows. AFK never estimates one. When a plan's CLI reports no figure, AFK can't tell how full it is, so only the other two limits hold for it. A window that has reset since its figure was read doesn't count.
 
+## Shared plan limits
+
+To apply the same concurrency and hourly start ceilings across AFK's headless clients on one machine, enable **Share plan limits** in the Config tab or use:
+
+```sh
+afk config set limits.plan.shared true
+afk queue slots
+```
+
+The default is off. All participating processes must use this version, the same owner configuration and the same local state directory. Finish current jobs and restart long-running AFK processes after upgrading. Admission begins with the first attempt under this setting. It cannot count older runs retroactively.
+
+- Each plan has its own shared counters. They cover AFK's headless CLI launches from the composer, print, background queue, race sides, MCP, ACP and the model API. Two separate clients cannot reserve the last slot together. A retry is a new attempt. A CLI that never starts gives its reservation back.
+- A queue check can exclude a busy plan before routing. Capacity is checked again at dispatch. If another client took the last slot, that attempt stops with a local refusal. AFK does not mark the vendor down or send the task to a different account. A served request refused before streaming returns HTTP 429.
+- Background jobs still use their own queue limits, including `limits.plan.reserve`. That percentage does **not** apply to other clients. API key and MCP limits still apply independently. These counters measure starts and simultaneous processes, not usage inside a CLI. Direct `afk/agent` calls, local models, gateways, vendor sessions opened directly and other machines are outside this shared plan count.
+- `plan-attempts.json` under AFK's state directory holds IDs, plan pools, start times and AFK owner PIDs. Its lock protects updates. Unreadable history blocks new plan starts. Closed attempts expire after one hour. Active ones remain until settled, even after a crash.
+
+If a slot appears stuck, inspect `afk queue slots --json`. A dead AFK owner does not prove its child CLI has stopped. Once you have checked both, use `afk queue release <id> --confirmed-stopped` with the exact slot ID. This refuses a live owner and preserves the hourly charge. It never stops a process or retries work.
+
 ## Queuing a task: `afk queue`
 
 `afk queue add "<prompt>"` queues a task as a background run, with `afk bg`'s options. It starts as soon as a plan has room for it.

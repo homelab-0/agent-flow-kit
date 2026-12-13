@@ -519,6 +519,8 @@ type Limits struct {
 // PlanLimits are the limits on one plan's unattended runs. 0 turns one
 // off.
 type PlanLimits struct {
+	// Shared extends the start and concurrency limits to all headless attempts.
+	Shared *bool `toml:"shared,omitempty"`
 	// Concurrent is how many may run on the plan at once (default 1).
 	Concurrent *int `toml:"concurrent,omitempty"`
 	// PerHour is how many may start on the plan in an hour (default 30).

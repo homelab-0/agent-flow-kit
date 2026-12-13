@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -256,6 +257,22 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	deps := oneshot.Deps{
 		Run: func(ctx context.Context, r engine.Route, mode string) oneshot.Output {
 			cur = r
+			var started bool
+			if d.st.settings.SharedPlanLimits {
+				pool := router.RunPlan(r)
+				finish, err := bg.ReservePlan(c.stateDir(), pool, bg.Limits(d.st.settings.PlanLimits), c.now)
+				if err != nil {
+					return oneshot.Output{AdmissionDenied: true, LaunchError: "AFK shared plan admission refused: " + err.Error()}
+				}
+				defer func() {
+					if err := finish(started); err != nil && note != nil {
+						note("afk: could not settle shared plan attempt: " + err.Error())
+					}
+				}()
+				if ctx.Err() != nil {
+					return oneshot.Output{Exit: 130}
+				}
+			}
 			if req.Started != nil {
 				req.Started(r)
 			}

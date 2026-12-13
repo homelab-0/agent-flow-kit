@@ -367,7 +367,8 @@ type Settings struct {
 	Alerts AlertSettings
 	// PlanLimits are the limits on each plan's unattended runs
 	// ([limits.plan]). Only config.toml sets them, never a repository.
-	PlanLimits PlanLimitSettings
+	PlanLimits       PlanLimitSettings
+	SharedPlanLimits bool
 	// Assist is [assist]. Only config.toml sets it, never a repository:
 	// it decides where your text goes and what it may spend.
 	Assist AssistSettings
@@ -612,6 +613,7 @@ func Resolve(e Env) (Settings, error) {
 	s.ServeWorktrees = c.Serve.Worktrees == nil || *c.Serve.Worktrees
 	s.Alerts = c.Alerts.settings()
 	s.PlanLimits = c.Limits.Plan.settings()
+	s.SharedPlanLimits = c.Limits.Plan.Shared != nil && *c.Limits.Plan.Shared
 	s.Assist = c.Assist.settings()
 	s.Hooks = c.Hooks
 	for _, ru := range c.Route.Rules {
