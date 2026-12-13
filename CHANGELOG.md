@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.16.0...v0.17.0) (2026-12-13)
+
+
+### Features
+
+* **runs:** compare a trusted check before and after a patch ([#390](https://github.com/homelab-0/agent-flow-kit/issues/390)) ([b436409](https://github.com/homelab-0/agent-flow-kit/commit/b4364092b76587348738ddfe1c56da83074a53f4))
+
+
+### Fixes
+
+* **race:** detect check rewrites and bound log reads ([#391](https://github.com/homelab-0/agent-flow-kit/issues/391)) ([f738c3a](https://github.com/homelab-0/agent-flow-kit/commit/f738c3a1310b389c1124fca487205fc73bb135ed))
+* **worktree:** preserve existing branches and live worktrees on collisions ([#387](https://github.com/homelab-0/agent-flow-kit/issues/387)) ([389602f](https://github.com/homelab-0/agent-flow-kit/commit/389602f2a2ac14727630a5ebcb834308457cc4a4))
+
 ## [0.16.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.15.0...v0.16.0) (2026-12-13)
 
 
