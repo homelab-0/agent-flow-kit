@@ -489,6 +489,9 @@ type conversation struct {
 	// first is the run id of its first turn; turns is how many it has had.
 	first string
 	turns int
+	// task survives a new CLI session started from a handoff. Its root
+	// is the first successfully persisted run, never a reserved ID.
+	task string
 	// log is its turns as AFK showed them, and base the repository as it
 	// was when it began: what a handoff note is built from.
 	log  []handoff.Turn
@@ -864,6 +867,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			// Built on the note as sent, edits and all, not on what it
 			// was made from.
 			next.earlier = sentNote
+			next.task, next.last = ho.Task, ho.FromRun
 			if conv != nil {
 				next.base = conv.base
 			}
@@ -993,6 +997,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	h.last = out
 	if next == nil {
+		// A destination can answer without returning a resumable session.
+		if notePath != "" && ho.Task != "" {
+			out.rec.Task, out.rec.Previous = ho.Task, ho.FromRun
+		}
 		if err := out.save(""); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
@@ -1003,6 +1011,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if n.saved == 0 {
 		n.first = id
 	}
+	if n.task == "" {
+		n.task = id
+	}
+	out.rec.Task, out.rec.Previous = n.task, n.last
 	out.rec.Conversation, out.rec.Turn = n.first, n.saved+1
 	if n.link > 1 {
 		out.rec.Link = n.link

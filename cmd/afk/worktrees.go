@@ -33,6 +33,7 @@ the CLI in it can still read and write anything you can.
 
 const runsUsage = `afk runs — follow a run, and what to do with its changes
 
+  afk runs task <run> [--json]      saved composer history up to this run
   afk runs follow <run>             what the run does, as it does it: each
                                     tool call and file change its CLI
                                     reports, until it ends
@@ -128,6 +129,9 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	sub := argv[0]
+	if sub == "task" {
+		return runsTaskCmd(argv[1:], stdout, stderr)
+	}
 	if sub == "follow" || sub == "events" {
 		return runsEventsCmd(sub, argv[1:], stdout, stderr)
 	}
@@ -147,7 +151,7 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "diff", "apply", "discard":
 	default:
-		fmt.Fprintf(stderr, "afk runs: unknown command %q (follow, events, diff, apply or discard)\n", sub)
+		fmt.Fprintf(stderr, "afk runs: unknown command %q (task, follow, events, diff, apply or discard)\n", sub)
 		return 2
 	}
 	if len(ids) != 1 {

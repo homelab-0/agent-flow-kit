@@ -54,6 +54,10 @@ type Record struct {
 	// Both are absent for a run that is no part of one.
 	Conversation string `json:"conversation,omitempty"`
 	Turn         int    `json:"turn,omitempty"`
+	// Task is the first saved composer run, across CLI switches and
+	// rollovers. Previous is its immediate saved predecessor, if any.
+	Task     string `json:"task_id,omitempty"`
+	Previous string `json:"previous_run,omitempty"`
 	// Handoff is the path of the /switch note this run was sent after,
 	// for the first turn of a conversation moved from another CLI.
 	Handoff string `json:"handoff,omitempty"`

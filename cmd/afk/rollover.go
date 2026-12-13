@@ -79,7 +79,7 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 	if effort != "low" && effort != "medium" && effort != "high" {
 		effort = ""
 	}
-	ho := &tui.Handoff{To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last}
+	ho := &tui.Handoff{To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last, Task: conv.task}
 	return ho, "the next task starts a fresh " + cli + " session after the note: edit " + path + " first if you like, or /new to drop it"
 }
 

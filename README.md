@@ -204,6 +204,7 @@ afk local vllm [rm <version>]           the vLLM environments AFK installed for 
 afk local bench <model|recipe>          time how fast a model reads and writes here; kept as measured on this PC
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
+afk runs task <run> [--json]            trace saved turns across /switch and /rollover up to this run
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--check cmd] prompt           the task on two vendors at once; keep one

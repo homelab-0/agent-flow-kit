@@ -821,7 +821,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		v.Engines = append(v.Engines, tui.EngineRow{Engine: le.Engine, State: le.State, Where: "this PC", Embedding: le.Embedding, EmbedOnly: true})
 	}
 	for _, rec := range recs {
-		row := tui.RunRow{ID: rec.ID, Where: rec.Where, CLI: rec.Route.Harness, Model: rec.Route.Model, Effort: rec.Route.Effort, Exit: rec.Exit,
+		row := tui.RunRow{ID: rec.ID, Task: rec.Task, Previous: rec.Previous, Where: rec.Where, CLI: rec.Route.Harness, Model: rec.Route.Model, Effort: rec.Route.Effort, Exit: rec.Exit,
 			Duration: time.Duration(rec.DurationS) * time.Second, PoolBefore: rec.PoolBefore, PoolAfter: rec.PoolAfter,
 			Files: rec.FilesChanged, Commits: rec.Commits}
 		if rec.Route.IsLocal() && rec.Route.Engine != "" {

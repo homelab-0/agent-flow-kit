@@ -60,7 +60,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 		From: &hooks.Route{CLI: conv.route.Harness, Model: conv.route.Model},
 		Text: "the conversation moves from " + tui.RouteLabel(conv.route) + " to " + to}
 	h.c.Fire(ev)
-	return &tui.Handoff{To: to, Path: path}, "the next task goes to " + to + " after this note: edit " + path + " first if you like, or /new to drop it"
+	return &tui.Handoff{To: to, Path: path, FromRun: conv.last, Task: conv.task}, "the next task goes to " + to + " after this note: edit " + path + " first if you like, or /new to drop it"
 }
 
 // writeNote writes the handoff note that carries conv on to the CLI to,
