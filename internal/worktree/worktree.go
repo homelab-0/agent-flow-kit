@@ -81,11 +81,8 @@ func (t Tree) Busy() bool {
 	if !t.Running || t.PID <= 0 {
 		return false
 	}
-	// A process id can be reused once the run's process is gone; no run
-	// goes on for a day, so an older mark is a stale one.
-	if c, err := time.Parse(time.RFC3339, t.Created); err == nil && time.Since(c) > 24*time.Hour {
-		return false
-	}
+	// A queued worktree can be old when its new owner adopts it.
+	// Age alone never proves that a live writer has stopped.
 	return alive(t.PID)
 }
 
@@ -305,16 +302,19 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 		Base: base, Created: time.Now().UTC().Format(time.RFC3339), Where: where,
 		Running: true, PID: os.Getpid(),
 	}
-	if _, err := os.Lstat(t.Path); err == nil {
-		return Tree{}, fmt.Errorf("a worktree for %s is already there", run)
+	for _, path := range []string{t.Path, metaPath(root, run)} {
+		if _, err := os.Lstat(path); err == nil {
+			return Tree{}, fmt.Errorf("a worktree for %s is already there", run)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Tree{}, err
+		}
 	}
 	mu.Lock()
 	_, err = git(ctx, top, nil, "worktree", "add", "--quiet", "-b", t.Branch, t.Path, base)
 	mu.Unlock()
 	if err != nil {
-		// A cut-off add can leave a branch and a locked half-made
-		// worktree behind, with no note to find it by.
-		cleanup(t)
+		// A collision can mean the branch or path belongs to another
+		// run. Only a successful add gives us ownership for cleanup.
 		return Tree{}, fmt.Errorf("git worktree add: %v", err)
 	}
 	// Read the git folder now, before anything has run in the worktree.
