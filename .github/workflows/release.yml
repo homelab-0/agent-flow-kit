@@ -104,6 +104,8 @@ jobs:
   # platform package, say) "Re-run failed jobs" runs only this, with the
   # packages built above, and doesn't upload the GitHub release again.
   npm:
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -126,6 +128,7 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
       - name: Publish to npm
+        id: publish
         if: env.NPM_TOKEN != ''
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -166,3 +169,43 @@ jobs:
             echo "$name@$version downloads"
           done
           publish out/afk
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # Registry propagation can outlast a successful npm publish. Retry this
+  # job on its own, without any signing or publishing credentials.
+  install-check:
+    needs: npm
+    if: needs.npm.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-packages
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check a clean npm install against the build
+        run: |
+          set -euo pipefail
+          tar -xf npm-packages.tar
+          version="${GITHUB_REF_NAME#v}"
+          deadline=$((SECONDS + 900))
+          while true; do
+            dest=$(mktemp -d)
+            if timeout 60 npm install --prefix "$dest" --prefer-online --fetch-retries=1 \
+              --ignore-scripts --no-audit --no-fund "@homelab0/afk@$version" &&
+              test -x "$dest/node_modules/.bin/afk" &&
+              test -x "$dest/node_modules/@homelab0/afk-linux-x64/bin/afk"; then
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::npm install of @homelab0/afk@$version did not return both the launcher and Linux binary. Re-run failed jobs to retry."
+              exit 1
+            fi
+            sleep 15
+          done
+          cmp out/afk/bin/afk.js "$dest/node_modules/.bin/afk"
+          cmp out/afk-linux-x64/bin/afk "$dest/node_modules/@homelab0/afk-linux-x64/bin/afk"
