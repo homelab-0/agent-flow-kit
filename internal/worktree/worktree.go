@@ -463,8 +463,26 @@ func List(root string) ([]Tree, error) {
 // made (ignored files left out, as git leaves them out). The worktree's
 // own index is not touched.
 func Changes(ctx context.Context, t Tree) ([]string, error) {
+	return ChangesSince(ctx, t, t.Base)
+}
+
+// Mark records the Git tree of the visible files, without a commit or a
+// change to either live index. The object is unreferenced and short-lived.
+func Mark(ctx context.Context, t Tree) (string, error) {
 	out, err := withIndex(ctx, t, func(env []string) (string, error) {
-		return inTree(ctx, t, env, nil, "diff-index", "--cached", "--no-renames", "--name-only", "-z", t.Base, "--")
+		return inTree(ctx, t, env, nil, "write-tree")
+	})
+	return strings.TrimSpace(out), err
+}
+
+// ChangesSince compares the current files with a commit or earlier Mark.
+// A path edited twice or restored by a check is still a change from Mark.
+func ChangesSince(ctx context.Context, t Tree, base string) ([]string, error) {
+	if !validSHA.MatchString(base) {
+		return nil, errors.New("invalid worktree comparison base")
+	}
+	out, err := withIndex(ctx, t, func(env []string) (string, error) {
+		return inTree(ctx, t, env, nil, "diff-index", "--cached", "--no-renames", "--name-only", "-z", base, "--")
 	})
 	if err != nil {
 		return nil, err

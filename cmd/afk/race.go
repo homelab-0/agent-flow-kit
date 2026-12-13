@@ -271,8 +271,8 @@ type raceCheck struct {
 	Error    string `json:"error,omitempty"`
 	// Output is the end of what it printed.
 	Output string `json:"output"`
-	// Wrote are files the check itself changed or added (build output,
-	// say). They are part of the side's changes.
+	// Wrote includes every net change made by the check, including
+	// rewrites and removals of files the CLI touched.
 	Wrote []string `json:"wrote,omitempty"`
 }
 
@@ -543,7 +543,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 // check runs the check command in the side's worktree, and says which
 // files it changed beyond what the CLI did.
 func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceCheck {
-	before, berr := worktree.Changes(ctx, *t)
+	before, berr := worktree.Mark(ctx, *t)
 	cctx, cancel := context.WithTimeout(ctx, o.CheckTimeout)
 	defer cancel()
 	shell := rc.shell
@@ -564,19 +564,8 @@ func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceC
 	default:
 		ch.Passed = exit == 0
 	}
-	after, aerr := worktree.Changes(ctx, *t)
-	if berr != nil || aerr != nil {
-		// Which files the check wrote can't be told apart: say nothing.
-		return ch
-	}
-	had := map[string]bool{}
-	for _, f := range before {
-		had[f] = true
-	}
-	for _, f := range after {
-		if !had[f] {
-			ch.Wrote = append(ch.Wrote, f)
-		}
+	if berr == nil {
+		ch.Wrote, _ = worktree.ChangesSince(ctx, *t, before)
 	}
 	return ch
 }
@@ -603,7 +592,13 @@ func runShell(ctx context.Context, dir, command string) ([]byte, int, error) {
 	// What the check started and left behind (a watcher, the test
 	// binaries of a stopped go test) goes with it.
 	afterCheck(cmd)
-	out, _ := os.ReadFile(f.Name())
+	// Read one extra byte so tail can mark a truncated prefix. Keep
+	// memory bounded even when the check printed a very large log.
+	var out []byte
+	if info, statErr := f.Stat(); statErr == nil {
+		const keep = 4097
+		out, _ = io.ReadAll(io.NewSectionReader(f, max(0, info.Size()-keep), keep))
+	}
 	if cmd.ProcessState != nil && (err == nil || errors.As(err, new(*exec.ExitError))) {
 		return out, cmd.ProcessState.ExitCode(), nil
 	}
@@ -1026,7 +1021,7 @@ func (rc *racer) show(w io.Writer, rs *race) {
 				fmt.Fprintf(w, "   check failed (exit %d): %s\n", ch.Exit, cutLine(tailLines(ch.Output, 3), 200))
 			}
 			if len(ch.Wrote) > 0 {
-				fmt.Fprintf(w, "   the check itself wrote %s, which is part of this side's changes\n", strings.Join(ch.Wrote, ", "))
+				fmt.Fprintf(w, "   the check itself changed %s (including any rewrites or removals)\n", strings.Join(ch.Wrote, ", "))
 			}
 		}
 		if s.Output != "" {
