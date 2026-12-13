@@ -40,9 +40,37 @@ Apply is all or nothing. AFK checks the whole patch against your checkout as it 
 
 Binary files apply byte for byte, and symlinks as symlinks.
 
-The control panel shows the same thing. On the Usage tab's run history (`afk status`, then `]` to the runs), a run whose changes are waiting shows its branch, and three keys act on it: `d` shows the diff, `a` applies it and removes the worktree, and `x` twice discards it.
+The control panel shows the same thing. On the Usage tab's run history (`afk status`, then `]` to the runs), a run whose changes are waiting shows its branch, and the following keys act on it: `d` shows the diff, `a` applies it and removes the worktree, and `x` twice discards it. Use `v` to compare a check or `V` to compare and conditionally apply.
 
 `afk worktrees --json` prints each worktree with its repository, branch, starting commit and changed files.
+
+## Compare a check before and after
+
+Use `afk runs prove` on a finished background run, race side or served edit with a retained worktree. Inspect the patch first. Supply a check you trust that reproduces the failure on the original code. Use an existing regression test or an independent assertion against a command’s output.
+
+```sh
+afk runs diff r-1c04
+afk runs prove r-1c04 --check "go test ./parser -run TestEscapes" --show-output
+afk runs prove r-1c04 --check "go test ./parser -run TestEscapes" --apply
+```
+
+The Runs panel prompts for a command with `v` or `V`. Each invocation freezes the run’s current binary patch, including nonignored new files. AFK exports fresh copies of the base commit and of that commit plus the patch. It runs the same shell command in the corresponding project subdirectory. The default is two pairs with the second order reversed. Use `--repeat 1` through `--repeat 5` and a per-command `--timeout` up to one hour (default ten minutes).
+
+| Verdict | Observation |
+|---|---|
+| `improved` | The original failed and the patched version passed. |
+| `already-passing` | Both passed. This check does not demonstrate a fix. |
+| `regressed` | Only the original passed. |
+| `still-failing` | Both failed. |
+| `unstable` | Identical inputs gave different exit codes across repetitions. |
+| `check-modified-files` | A check changed tracked files or added nonignored output. |
+| `inconclusive` | The comparison could not finish reliably, for example after a timeout, exit code 126 or higher, or patch drift. |
+
+Only the first two return success, and with `--apply` only a successful application does. Usage errors exit 2. `--apply` requires at least two pairs and an improvement. It rechecks the patch digest, original commit and checkout status, then uses the same checked patch for an uncommitted apply. It leaves the worktree available. Avoid concurrent edits. Manual `afk runs apply` is unchanged.
+
+**Trust and limits.** Checks can run repository code with your permissions, read files outside the temporary folder and use the network. Only use trusted projects and commands. AFK gives each invocation a new home and temporary directory, passes through the executable search path, locale and essential system variables, and provides no Git metadata or inherited API keys. Use a self-contained check. Ignored output and writes outside the copy are outside the comparison. A passing exit code alone cannot tell whether the agent weakened tests, a dependency was unavailable on the baseline, or the result meets the full task. Review the diff and failure reason.
+
+`--json` prints the run, base, SHA-256 hashes of the patch and command, per-side exit codes, elapsed milliseconds, change flags, verdict and apply status. No check command or check output is included. `--show-output` displays the last line of the final 2 KiB per command locally. It may include sensitive output. Neither option saves an approval for later.
 
 ## Switching it off
 

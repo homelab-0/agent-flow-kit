@@ -451,7 +451,7 @@ func (p *Panel) runLines(w int) ([]line, line) {
 	}
 	out = append(out, t.bottom(bw, t.Border))
 	if r.Worktree != "" {
-		return out, line{sg(t.Key, "d"), sg(t.Dim, " diff  "), sg(t.Key, "a"), sg(t.Dim, " apply  "), sg(t.Key, "x"), sg(t.Dim, " discard  ")}
+		return out, line{sg(t.Key, "d"), sg(t.Dim, " diff  "), sg(t.Key, "v"), sg(t.Dim, " prove  "), sg(t.Key, "V"), sg(t.Dim, " prove + apply  "), sg(t.Key, "a"), sg(t.Dim, " apply  "), sg(t.Key, "x"), sg(t.Dim, " discard  ")}
 	}
 	return out, nil
 }

@@ -159,6 +159,17 @@ AFK is also where you manage your agent CLIs. In AFK, press `2` to `8` on an emp
   </tr>
 </table>
 
+### Did the agent actually fix it?
+
+After a background run, compare the same trusted check on the original commit and the proposed patch. AFK runs both twice in fresh folders, reverses the order on the second pair and reports inconsistent results. This uses no model calls.
+
+```sh
+afk runs diff r-1c04
+afk runs prove r-1c04 --check "go test ./parser -run TestEscapes"
+```
+
+A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
+
 ## Usage
 
 ```
@@ -204,6 +215,7 @@ afk local vllm [rm <version>]           the vLLM environments AFK installed for 
 afk local bench <model|recipe>          time how fast a model reads and writes here; kept as measured on this PC
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
+afk runs prove <run> --check "command"  compare the same check before and after a patch
 afk runs task <run> [--json]            trace saved turns across /switch and /rollover up to this run
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes

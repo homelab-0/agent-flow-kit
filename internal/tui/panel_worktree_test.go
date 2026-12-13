@@ -40,4 +40,9 @@ func TestRunHistoryWorktreeKeys(t *testing.T) {
 	if len(src.cmds) != 3 || strings.Join(src.cmds[2], " ") != "runs discard r-7f3c" {
 		t.Fatalf("cmds = %v", src.cmds)
 	}
+	key('v')
+	key('V')
+	if len(src.cmds) != 5 || strings.Join(src.cmds[3], " ") != "runs prove r-7f3c" || strings.Join(src.cmds[4], " ") != "runs prove r-7f3c --apply" {
+		t.Fatalf("proof commands = %v", src.cmds)
+	}
 }
