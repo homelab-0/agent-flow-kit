@@ -62,8 +62,7 @@ func (js *mcpJobs) start(life context.Context, fn func(context.Context, *mcpJob)
 		j.mu.Lock()
 		j.out, j.endedAt = o, time.Now()
 		j.mu.Unlock()
-		close(j.done)
-		js.ended1(j.id)
+		js.finish(j)
 	}()
 	return j.id
 }
@@ -82,15 +81,17 @@ func (js *mcpJobs) wait(max time.Duration) bool {
 	}
 }
 
-// ended1 keeps the answers of the last mcpKeepJobs runs that ended.
-func (js *mcpJobs) ended1(id string) {
+// Publish completion under the retention lock. A waiter observing done
+// must see the updated history, even when it was already at capacity.
+func (js *mcpJobs) finish(j *mcpJob) {
 	js.mu.Lock()
 	defer js.mu.Unlock()
-	js.ended = append(js.ended, id)
+	js.ended = append(js.ended, j.id)
 	for len(js.ended) > mcpKeepJobs {
 		delete(js.byID, js.ended[0])
 		js.ended = js.ended[1:]
 	}
+	close(j.done)
 }
 
 func (js *mcpJobs) get(id string) (*mcpJob, bool) {

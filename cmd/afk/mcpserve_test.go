@@ -637,14 +637,12 @@ func TestMCPJobsKeepTheLastThatEnded(t *testing.T) {
 		}
 		j, _ := js.get(id)
 		<-j.done
-		for { // ended1 runs just after done closes
-			js.mu.Lock()
-			n := len(js.ended)
-			js.mu.Unlock()
-			if n == min(i+1, mcpKeepJobs) {
-				break
-			}
-			time.Sleep(time.Millisecond)
+		js.mu.Lock()
+		n := len(js.ended)
+		latest := n > 0 && js.ended[n-1] == id
+		js.mu.Unlock()
+		if n != min(i+1, mcpKeepJobs) || !latest {
+			t.Fatalf("completion published before history update at job %d", i)
 		}
 	}
 	if _, ok := js.get(first); ok {
