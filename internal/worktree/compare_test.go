@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -95,3 +96,17 @@ func TestCompareExports(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCapBufferHoldsTheCapThroughCopy(t *testing.T) {
+	var b capBuffer
+	if _, err := io.Copy(&b, io.LimitReader(zeroReader{}, MaxComparePatch+1)); err != nil {
+		t.Fatal(err)
+	}
+	if !b.over || b.Len() > MaxComparePatch {
+		t.Fatalf("over=%v len=%d", b.over, b.Len())
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }

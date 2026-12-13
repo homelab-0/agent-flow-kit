@@ -59,18 +59,23 @@ func Capture(ctx context.Context, t Tree) (*Candidate, error) {
 }
 
 // capBuffer keeps at most MaxComparePatch bytes and notes when more came.
+// The buffer is a named field, not embedded: an embedded bytes.Buffer
+// would promote ReadFrom, which io.Copy prefers and which skips the cap.
 type capBuffer struct {
-	bytes.Buffer
+	buf  bytes.Buffer
 	over bool
 }
 
 func (b *capBuffer) Write(p []byte) (int, error) {
-	if b.over || b.Len()+len(p) > MaxComparePatch {
+	if b.over || b.buf.Len()+len(p) > MaxComparePatch {
 		b.over = true
 		return len(p), nil
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
+
+func (b *capBuffer) Len() int      { return b.buf.Len() }
+func (b *capBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 func (c *Candidate) Close()         { _ = RemoveAll(c.dir) }
 func (c *Candidate) Digest() string { return c.digest }
