@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
@@ -1009,6 +1010,19 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	if f.Pools != nil {
 		d.exclude = append(d.exclude, f.Pools.Avoid...)
 		d.only = f.Pools.Only
+	}
+	// With shared plan limits on, a plan that has no shared room now is
+	// left out of an unpinned route, so the run takes another plan
+	// instead of picking that one and being refused at the start. A
+	// pinned CLI keeps its pick and gets the refusal, which says why.
+	if pinH == "" && st.settings.SharedPlanLimits {
+		if lim := bg.Limits(st.settings.PlanLimits); lim.Concurrent > 0 || lim.PerHour > 0 {
+			if busy, err := bg.SharedBlocked(c.stateDir(), lim, c.now()); err == nil {
+				for pool := range busy {
+					d.exclude = append(d.exclude, pool)
+				}
+			}
+		}
 	}
 	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {
 		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {

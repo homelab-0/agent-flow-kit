@@ -400,3 +400,17 @@ func TestCreatePreservesExistingNote(t *testing.T) {
 		t.Fatal("creation overwrote existing metadata")
 	}
 }
+
+func TestBusyIgnoresReusedPID(t *testing.T) {
+	tr := Tree{Running: true, PID: os.Getpid(), PIDIdent: processIdent(os.Getpid())}
+	if tr.PIDIdent == "" {
+		t.Skip("no process start time on this platform")
+	}
+	if !tr.Busy() {
+		t.Fatal("live owner not busy")
+	}
+	tr.PIDIdent = "ticks:someone-else"
+	if tr.Busy() {
+		t.Fatal("a reused PID kept the run busy")
+	}
+}

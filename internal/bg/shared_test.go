@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 func TestSharedPlanWindow(t *testing.T) {
@@ -136,5 +138,73 @@ func TestSharedPlanRelease(t *testing.T) {
 	}
 	if _, err := ReservePlan(dir, "a", limits, time.Now); err == nil || !strings.Contains(err.Error(), "per_hour") {
 		t.Fatal("lost hourly charge")
+	}
+}
+
+func TestSharedSlotReusedPIDCanBeReleased(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ReservePlan(dir, "a", Limits{Concurrent: 1}, time.Now); err != nil {
+		t.Fatal(err)
+	}
+	slots, err := ActiveSlots(dir)
+	if err != nil || len(slots) != 1 {
+		t.Fatalf("%v %v", slots, err)
+	}
+	always := func(int) bool { return true }
+	if slots[0].Ident != "" && !OwnerAlive(slots[0], always) {
+		t.Fatal("live owner reported gone")
+	}
+	if err := ReleaseStopped(dir, slots[0].ID, always); err == nil {
+		t.Fatal("released a live owner")
+	}
+	// The same PID now belongs to another process: a different start time.
+	old := processIdent
+	processIdent = func(int) string { return "ticks:other" }
+	defer func() { processIdent = old }()
+	if slots[0].Ident == "" {
+		t.Skip("no process start time on this platform")
+	}
+	if OwnerAlive(slots[0], always) {
+		t.Fatal("reused PID taken for the owner")
+	}
+	if err := ReleaseStopped(dir, slots[0].ID, always); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedFutureStartDoesNotHoldHourlyCap(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	ahead := func() time.Time { return now.Add(24 * time.Hour) }
+	done, err := ReservePlan(dir, "a", Limits{PerHour: 1}, ahead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := done(true); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := SharedBlocked(dir, Limits{PerHour: 1}, now.Add(5*time.Hour))
+	if err != nil || blocked["a"] != "" {
+		t.Fatalf("future start still counted: %v %v", blocked, err)
+	}
+}
+
+func TestSharedSettleOutlastsAStaleLock(t *testing.T) {
+	dir := t.TempDir()
+	done, err := ReservePlan(dir, "a", Limits{Concurrent: 1}, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another writer holds the lock past the single 5 s wait, then lets go.
+	lock, err := statefile.Acquire(filepath.Join(dir, sharedFile)+".lock", time.Second, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { time.Sleep(7 * time.Second); lock.Release() }()
+	if err := done(false); err != nil {
+		t.Fatal(err)
+	}
+	if slots, _ := ActiveSlots(dir); len(slots) != 0 {
+		t.Fatalf("slot still held: %v", slots)
 	}
 }

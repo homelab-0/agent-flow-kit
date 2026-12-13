@@ -32,7 +32,7 @@ afk runs apply r-1c04 --discard  # the same, then remove the worktree and branch
 afk runs discard r-1c04          # throw them away
 ```
 
-`afk worktrees` lists a run that is still going as "still running", and `afk runs` leaves it alone until it ends. AFK keeps a live owner busy however old its worktree is. A run whose `afk serve` stopped part way counts as ended. If Git refuses to create a worktree, AFK leaves any existing branch and directory alone. An interrupted Git operation may need manual inspection with `git worktree list`.
+`afk worktrees` lists a run that is still going as "still running", and `afk runs` leaves it alone until it ends. AFK keeps a live owner busy however old its worktree is. It checks the owner's process start time as well as its PID, so a PID that another process got after a reboot doesn't keep a crashed run busy. A run whose `afk serve` stopped part way counts as ended. If Git refuses to create a worktree, AFK leaves any existing branch and directory alone. An interrupted Git operation may need manual inspection with `git worktree list`.
 
 `afk runs diff` shows the patch through your pager (`$PAGER`, or `less`) when it writes to a terminal.
 

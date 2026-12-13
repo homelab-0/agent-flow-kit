@@ -289,3 +289,31 @@ func TestSharedPlanAcrossClients(t *testing.T) {
 		t.Fatal("local denial degraded vendor")
 	}
 }
+
+func TestSharedPlanFullRoutesUnpinnedRunElsewhere(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, _ := printCore(t, func(argv []string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":false,"result":"ok"}` + "\n"), nil, 0
+	})
+	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version=1\n[limits.plan]\nshared=true\nper_hour=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := PrintRequest{Where: "print", Prompt: "fix the failing test"}
+	first, err := c.Print(context.Background(), req, nil)
+	if err != nil || !first.OK {
+		t.Fatalf("%+v %v", first, err)
+	}
+	second, err := c.Print(context.Background(), req, nil)
+	if err != nil || !second.OK || second.AdmissionDenied {
+		t.Fatalf("a full plan refused an unpinned run instead of routing around it: %+v %v", second, err)
+	}
+	if len(*ran) != 2 || filepath.Base((*ran)[0][0]) == filepath.Base((*ran)[1][0]) {
+		t.Fatalf("ran %v", *ran)
+	}
+}
