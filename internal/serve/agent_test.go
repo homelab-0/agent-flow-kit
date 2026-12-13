@@ -126,7 +126,7 @@ func TestAgentNoFallback(t *testing.T) {
 	var calls atomic.Int32
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		calls.Add(1)
-		http.Redirect(w, q, "/unexpected", 307)
+		http.Redirect(w, q, "/unexpected", http.StatusTemporaryRedirect)
 	}))
 	defer gw.Close()
 	for _, cost := range []string{"subscription", "unknown", "metered"} {
