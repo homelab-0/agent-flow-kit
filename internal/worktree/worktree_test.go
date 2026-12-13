@@ -373,3 +373,30 @@ func TestIgnoreStatDoesntHideARunsEdits(t *testing.T) {
 		t.Fatalf("kept=%v files=%v err=%v", kept, files, err)
 	}
 }
+
+func TestCreatePreservesExistingBranch(t *testing.T) {
+	ctx := context.Background()
+	dir, root := repo(t), t.TempDir()
+	run(t, dir, "branch", "afk/r-used")
+	if _, err := Create(ctx, root, dir, "r-used", "bg"); err == nil {
+		t.Fatal("reused another run's branch")
+	}
+	if got := run(t, dir, "branch", "--list", "afk/r-used"); !strings.Contains(got, "afk/r-used") {
+		t.Fatal("failed creation deleted an existing branch")
+	}
+}
+func TestOldLiveWorktreeIsBusy(t *testing.T) {
+	tr := Tree{PID: os.Getpid(), Running: true, Created: "2020-01-01T00:00:00Z"}
+	if !tr.Busy() {
+		t.Fatal("age allowed a live worktree to be discarded")
+	}
+}
+
+func TestCreatePreservesExistingNote(t *testing.T) {
+	root, dir := t.TempDir(), repo(t)
+	note := metaPath(root, "r-01")
+	write(t, note, "other run")
+	if _, err := Create(context.Background(), root, dir, "r-01", "bg"); err == nil || read(t, note) != "other run" {
+		t.Fatal("creation overwrote existing metadata")
+	}
+}
