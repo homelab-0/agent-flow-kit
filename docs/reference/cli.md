@@ -59,6 +59,7 @@ afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in th
 afk web open [--print]             sign this computer's browser in to the web UI and open it
 afk web status [--json] | signout  is the web UI on, and where; sign every browser out
 afk worktrees [--json]             runs whose changes wait in a worktree
+afk runs task <run> [--json]       trace saved composer turns up to this run
 afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
 afk race [options] prompt          the task on two vendors at once; keep one
@@ -348,6 +349,7 @@ AFK keeps run records, background runs, sign-in answers and the like in one [sta
 
 | Command | What it does |
 |---|---|
+| `afk runs task <run> [--json]` | show saved composer turns up to the selected run in order, including explicit switches and rollovers. The task ID is the first saved run. The Runs panel shows it and the previous run. History excludes unsaved attempts, prompts, note contents and paths. A missing link, an older unlinked record or a cycle returns an error instead of guessing from timestamps or session IDs. |
 | `afk runs follow <run>` | print what the run does as it does it (each tool call and file change its CLI reports) until it ends. A background run still queued is waited for. See [following a run](../guides/runs.md#following-a-run) |
 | `afk runs events <run> [--json]` | the same for a run that is over, all at once; `--json` prints the `afk-event/1` lines |
 | `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |

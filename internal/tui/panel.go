@@ -284,6 +284,7 @@ type EngineRow struct {
 // RunRow is one recorded session.
 type RunRow struct {
 	ID, Where, CLI, Model, Outcome string
+	Task, Previous                 string
 	Effort                         string
 	Exit                           int
 	Started                        time.Time

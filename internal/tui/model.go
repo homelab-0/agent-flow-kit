@@ -126,7 +126,7 @@ type Handoff struct {
 	Rollover      bool
 	Model, Effort string
 	Link          int
-	FromRun       string
+	FromRun, Task string
 	// PinHarness and PinModel are the pins as they were before /switch
 	// moved them, put back when the note is dropped.
 	PinHarness, PinModel string

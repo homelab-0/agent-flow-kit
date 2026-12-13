@@ -94,6 +94,9 @@ func TestAConversationRollsOverAtTheThreshold(t *testing.T) {
 	if !strings.Contains(strings.Join(argv, "\x00"), "We are adding a --since flag") {
 		t.Error("the note was not sent")
 	}
+	if ran.rec.Task != conv.first || ran.rec.Previous != conv.last {
+		t.Fatal("rollover lost the task")
+	}
 	if ran.rec.Link != 2 || ran.rec.RolledFrom != conv.last || ran.rec.Handoff != pend.Path || fresh.link != 2 {
 		t.Errorf("record: link %d from %q handoff %q", ran.rec.Link, ran.rec.RolledFrom, ran.rec.Handoff)
 	}

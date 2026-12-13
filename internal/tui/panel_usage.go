@@ -409,6 +409,13 @@ func (p *Panel) runLines(w int) ([]line, line) {
 	r := v.Runs[min(p.sel[TabRuns], len(v.Runs)-1)]
 	bw := boxW(w)
 	body := []line{t.field("run", sg(t.Plain, r.ID))}
+	if r.Task != "" {
+		task := r.Task
+		if r.Previous != "" {
+			task += "  from " + r.Previous
+		}
+		body = append(body, t.field("task", sg(t.Plain, task)))
+	}
 	route := line{harnessLogo(t, r.CLI), sg(t.Plain, " "+r.CLI+" · "+r.Model)}
 	if r.Effort != "" {
 		route = append(route, sg(t.Plain, " · "+r.Effort))
