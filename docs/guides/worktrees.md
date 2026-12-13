@@ -46,7 +46,7 @@ The control panel shows the same thing. On the Usage tab's run history (`afk sta
 
 ## Compare a check before and after
 
-Use `afk runs prove` on a finished background run, race side or served edit with a retained worktree. Inspect the patch first. Supply a check you trust that reproduces the failure on the original code. Use an existing regression test or an independent assertion against a command’s output.
+Use `afk runs prove` on a finished background run, race side or served edit with a retained worktree. A run whose AFK process stopped without settling it counts as finished, as it does for `afk runs diff`. Inspect the patch first. Supply a check you trust that reproduces the failure on the original code. Use an existing regression test or an independent assertion against a command’s output.
 
 ```sh
 afk runs diff r-1c04
@@ -66,9 +66,9 @@ The Runs panel prompts for a command with `v` or `V`. Each invocation freezes th
 | `check-modified-files` | A check changed tracked files or added nonignored output. |
 | `inconclusive` | The comparison could not finish reliably, for example after a timeout, exit code 126 or higher, or patch drift. |
 
-Only the first two return success, and with `--apply` only a successful application does. Usage errors exit 2. `--apply` requires at least two pairs and an improvement. It rechecks the patch digest, original commit and checkout status, then uses the same checked patch for an uncommitted apply. It leaves the worktree available. Avoid concurrent edits. Manual `afk runs apply` is unchanged.
+Only the first two return success, and with `--apply` only a successful application does. Usage errors exit 2. `--apply` requires at least two pairs and an improvement. It rechecks the patch digest, original commit and checkout status, then applies the same checked patch for an uncommitted apply. AFK keeps that patch in memory and hands it to Git directly, so nothing a check leaves running can swap it on disk before the apply. Patches over 64 MiB are refused. It leaves the worktree available. Avoid concurrent edits. Manual `afk runs apply` is unchanged.
 
-**Trust and limits.** Checks can run repository code with your permissions, read files outside the temporary folder and use the network. Only use trusted projects and commands. AFK gives each invocation a new home and temporary directory, passes through the executable search path, locale and essential system variables, and provides no Git metadata or inherited API keys. Use a self-contained check. Ignored output and writes outside the copy are outside the comparison. A passing exit code alone cannot tell whether the agent weakened tests, a dependency was unavailable on the baseline, or the result meets the full task. Review the diff and failure reason.
+**Trust and limits.** Checks can run repository code with your permissions, read files outside the temporary folder and use the network. Only use trusted projects and commands. AFK gives each invocation a new home and temporary directory (on Windows also new `LOCALAPPDATA` and `APPDATA` folders inside it), passes through the executable search path, locale, proxy and certificate settings and essential system variables, and provides no Git metadata or inherited API keys. The home and scratch copies are removed afterward, even when a tool left read-only folders in them (Go's module cache does), and when you press Ctrl+C, close the terminal or stop afk. Use a self-contained check. Ignored output and writes outside the copy are outside the comparison. A passing exit code alone cannot tell whether the agent weakened tests, a dependency was unavailable on the baseline, or the result meets the full task. Review the diff and failure reason.
 
 `--json` prints the run, base, SHA-256 hashes of the patch and command, per-side exit codes, elapsed milliseconds, change flags, verdict and apply status. No check command or check output is included. `--show-output` displays the last line of the final 2 KiB per command locally. It may include sensitive output. Neither option saves an approval for later.
 

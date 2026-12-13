@@ -42,9 +42,10 @@ func TestCompareStalePatch(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "a.txt")); got != "one\n" {
 		t.Fatal(got)
 	}
-	write(t, c.file, "other bytes")
-	if c.Validate(ctx) == nil {
-		t.Fatal("accepted replaced patch")
+	// The checked patch lives only in memory: nothing on disk that a
+	// process left behind by the check could swap before the apply.
+	if left, _ := filepath.Glob(filepath.Join(c.dir, "*")); len(left) != 0 {
+		t.Fatalf("patch left on disk: %v", left)
 	}
 }
 

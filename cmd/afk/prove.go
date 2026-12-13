@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/charmbracelet/x/term"
@@ -53,13 +54,22 @@ func sampleCheck(ctx context.Context, dir, command string, timeout time.Duration
 	if err != nil {
 		return s, err
 	}
-	defer os.RemoveAll(home)
+	defer worktree.RemoveAll(home)
+	for _, sub := range []string{"Local", "Roaming"} {
+		_ = os.MkdirAll(filepath.Join(home, "AppData", sub), 0o700)
+	}
 	child, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := shellCommand(child, command)
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "TMPDIR=" + home, "TEMP=" + home, "TMP=" + home, "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}
-	for _, key := range []string{"PATH", "SystemRoot", "ComSpec", "PATHEXT", "LANG", "LC_ALL"} {
+	// Windows tools (Go's build cache among them) find their folders
+	// through LOCALAPPDATA and APPDATA: point those into the fresh home
+	// too. Proxy settings pass through so a check that downloads works
+	// behind the same proxy as the user.
+	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "LOCALAPPDATA=" + filepath.Join(home, "AppData", "Local"), "APPDATA=" + filepath.Join(home, "AppData", "Roaming"),
+		"TMPDIR=" + home, "TEMP=" + home, "TMP=" + home, "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)}
+	for _, key := range []string{"PATH", "SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "LANG", "LC_ALL",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if v, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+v)
 		}
@@ -217,7 +227,7 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if _, busy := bgBusy(id); busy || t.Running {
+	if _, busy := bgBusy(id); busy || t.Busy() {
 		fmt.Fprintln(stderr, "run has no confirmed end")
 		return 1
 	}
@@ -241,7 +251,9 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 	if *asJSON {
 		progress = io.Discard
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	// A closed terminal or a stop signal cancels the check like ctrl+c,
+	// so its process group is killed and the scratch copies removed.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	r := compareRun(ctx, t, *command, *timeout, *repeat, *apply, *showOutput, progress)
 	if *asJSON {

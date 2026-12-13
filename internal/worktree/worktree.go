@@ -190,8 +190,19 @@ func inTree(ctx context.Context, t Tree, env []string, out io.Writer, args ...st
 	return gitRun(ctx, append([]string{"-C", t.Path}, args...), env, out)
 }
 
+// inTreeIn is inTree with stdin.
+func inTreeIn(ctx context.Context, t Tree, env []string, in io.Reader, args ...string) (string, error) {
+	env = append([]string{"GIT_DIR=" + t.GitDir, "GIT_WORK_TREE=" + t.Path}, env...)
+	return gitRunIn(ctx, append([]string{"-C", t.Path}, args...), env, nil, in)
+}
+
 func gitRun(ctx context.Context, args, env []string, w io.Writer) (string, error) {
+	return gitRunIn(ctx, args, env, w, nil)
+}
+
+func gitRunIn(ctx context.Context, args, env []string, w io.Writer, in io.Reader) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append(safety(), args...)...)
+	cmd.Stdin = in
 	// Git's messages in English: "not a git repository" is read below.
 	cmd.Env = append(append(cleanEnv(), "LC_ALL=C", "LANGUAGE="), env...)
 	var out, errb bytes.Buffer
@@ -672,6 +683,21 @@ func applyPatch(ctx context.Context, repo, p string) error {
 		return fmt.Errorf("the changes don't apply to %s as it is now:\n%v", repo, err)
 	}
 	if _, err := git(ctx, repo, nil, "apply", "--binary", "--whitespace=nowarn", p); err != nil {
+		return fmt.Errorf("git apply: %v", err)
+	}
+	return nil
+}
+
+// applyPatchData is applyPatch for a patch held in memory, given to git
+// on stdin so no file can change between the check and the apply.
+func applyPatchData(ctx context.Context, repo string, data []byte) error {
+	gitIn := func(args ...string) (string, error) {
+		return gitRunIn(ctx, append([]string{"-C", repo}, args...), nil, nil, bytes.NewReader(data))
+	}
+	if _, err := gitIn("apply", "--check", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		return fmt.Errorf("the changes don't apply to %s as it is now:\n%v", repo, err)
+	}
+	if _, err := gitIn("apply", "--binary", "--whitespace=nowarn", "-"); err != nil {
 		return fmt.Errorf("git apply: %v", err)
 	}
 	return nil
