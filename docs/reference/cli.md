@@ -65,6 +65,8 @@ afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
 afk bg [options] prompt            send a task to the background
 afk bg list|show|stop|remove       the background runs
+afk queue slots [--json]            active shared plan attempts
+afk queue release <id> --confirmed-stopped   reconcile a dead owner's slot
 afk queue add [--when reset] prompt hold a task until a plan has room
 afk queue [list]                   the runs waiting to start, and why
 afk sessions [--all] [--json]      the CLI sessions AFK started, to open again

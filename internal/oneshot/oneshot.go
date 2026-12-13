@@ -72,6 +72,8 @@ type Output struct {
 	Exit int
 	// LaunchError is set when the route could not be launched at all.
 	LaunchError string
+	// AdmissionDenied is a local decision. Never mark a vendor down or fail over.
+	AdmissionDenied bool
 	// Mode is the permission mode it ran in; ModeNote says why when it is
 	// stricter than asked.
 	Mode, ModeNote string
@@ -331,7 +333,8 @@ type Result struct {
 	// Launched: a CLI was started at all. A route that couldn't be
 	// launched counts as an attempt and starts nothing. The caller that
 	// launches sets it.
-	Launched bool
+	Launched        bool
+	AdmissionDenied bool
 }
 
 // Do runs the request: the first route, then, on a failure that is not
@@ -369,6 +372,9 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		triedSet[id] = true
 		if ctx.Err() != nil {
 			return Result{Tried: tried, Attempts: attempt, Exit: 130, Error: "interrupted", Interrupted: true}
+		}
+		if out.AdmissionDenied {
+			return Result{Tried: tried, Attempts: attempt, Exit: 1, Error: out.LaunchError, ErrorText: out.LaunchError, AdmissionDenied: true}
 		}
 		rc := out.Exit
 		var text string

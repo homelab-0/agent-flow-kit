@@ -12,6 +12,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // bgCore is the core a background job is routed and run with: in its
@@ -58,6 +59,15 @@ func admitBG(newCore func() *core.Core) bg.Admitter {
 		}
 		plans := planReadings(cached, nil)
 		noRoom := bg.NoRoom(lim, plans, jobs, starts, now)
+		if st.SharedPlanLimits && (lim.Concurrent > 0 || lim.PerHour > 0) {
+			shared, err := bg.SharedBlocked(statedir.Dir(c.Home, c.Getenv), lim, now)
+			if err != nil {
+				return j, "cannot read shared plan limits: " + err.Error()
+			}
+			for pool, why := range shared {
+				noRoom[pool] = why
+			}
+		}
 		keep := &engine.PoolLimits{Avoid: sortedPools(noRoom)}
 		if j.When == "reset" {
 			keep.Only = bg.Resetting(plans, noRoom, func(w string) time.Duration { return alerts.UnusedSpan(st.Alerts, w) }, now)

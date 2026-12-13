@@ -232,6 +232,7 @@ The limits on what AFK runs unattended on each plan: the runs `afk bg` and `afk 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `shared` | bool | `false` | apply concurrency and hourly start caps across [headless plan attempts on this machine](../guides/background.md#shared-plan-limits). The percentage reserve stays background-only |
 | `concurrent` | whole number | `1` | how many background runs go on one plan at once, up to 16 |
 | `per_hour` | whole number | `30` | how many background runs start on one plan in an hour, up to 600 |
 | `reserve` | whole number | `30` | the share of each of the plan's windows, in percent, left for you, up to 99: no background run starts on the plan while its CLI reports a window fuller than 100 minus this. A plan whose CLI reports no figure has no reserve AFK can check |

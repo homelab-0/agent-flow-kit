@@ -201,6 +201,7 @@ var Defaults = map[string]any{
 	"alerts.unused":              DefaultAlertUnused,
 	"alerts.unused_within":       "6h",
 	"alerts.desktop":             false,
+	"limits.plan.shared":         false,
 	"limits.plan.concurrent":     DefaultPlanConcurrent,
 	"limits.plan.per_hour":       DefaultPlanPerHour,
 	"limits.plan.reserve":        DefaultPlanReserve,

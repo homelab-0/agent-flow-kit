@@ -662,6 +662,8 @@ func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
 	}
 	tried := strings.Join(res.Tried, ", ")
 	switch {
+	case res.AdmissionDenied:
+		out.Status, out.Kind, out.Error = 429, KindRateLimit, res.Error
 	case res.Interrupted && ctx.Err() == context.DeadlineExceeded:
 		out.Status, out.Kind, out.Error = 504, KindUpstream, fmt.Sprintf("the run on %s passed AFK's limit of %s and was stopped", tried, timeout)
 	case res.Interrupted:

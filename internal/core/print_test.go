@@ -254,3 +254,38 @@ func TestAFollowUpWhoseCLINeverStartedCarriedNothingOn(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedPlanAcrossClients(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, signals := printCore(t, func([]string) ([]byte, []byte, int) {
+		return []byte(`{"type":"result","is_error":false,"result":"ok"}`), nil, 0
+	})
+	cfg := filepath.Join(c.Home, ".config", "afk", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("version=1\n[limits.plan]\nshared=true\nper_hour=1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := PrintRequest{Where: "mcp", Prompt: "hi", Flags: engine.RouteFlags{Harness: "claude", Model: "sonnet"}}
+	res, err := c.Print(context.Background(), req, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("%+v %v", res, err)
+	}
+	req.Started = func(engine.Route) { t.Error("denied attempt reported as started") }
+	for _, where := range []string{"serve", "race", "bg", "acp", "print"} {
+		req.Where = where
+		res, err = c.Print(context.Background(), req, nil)
+		if err != nil || !res.AdmissionDenied || res.Launched || !strings.Contains(res.Error, "per_hour") {
+			t.Fatalf("%s: %+v %v", where, res, err)
+		}
+	}
+	if len(*ran) != 1 {
+		t.Fatal("launched a denied attempt")
+	}
+	if data, _ := os.ReadFile(signals); strings.Contains(string(data), "degraded_kind") {
+		t.Fatal("local denial degraded vendor")
+	}
+}
