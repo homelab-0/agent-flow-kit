@@ -1034,6 +1034,10 @@ func (p *Panel) key(k string) tea.Cmd {
 	case TabRuns:
 		if r, ok := p.runWithWorktree(); ok {
 			switch k {
+			case "v":
+				return p.run("runs", "prove", r.ID)
+			case "V":
+				return p.run("runs", "prove", r.ID, "--apply")
 			case "d":
 				return p.run("runs", "diff", r.ID)
 			case "a":

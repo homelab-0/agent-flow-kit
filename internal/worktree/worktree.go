@@ -640,16 +640,23 @@ func Apply(ctx context.Context, t Tree) ([]string, error) {
 	if err := patch(ctx, t, p); err != nil {
 		return nil, err
 	}
+	if err := applyPatch(ctx, t.Repo, p); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func applyPatch(ctx context.Context, repo, p string) error {
 	// --check first: git apply without --index stops at the first file
 	// that fails, but may already have written others. Checking first keeps
 	// it all or nothing.
-	if _, err := git(ctx, t.Repo, nil, "apply", "--check", "--binary", "--whitespace=nowarn", p); err != nil {
-		return nil, fmt.Errorf("the changes don't apply to %s as it is now:\n%v", t.Repo, err)
+	if _, err := git(ctx, repo, nil, "apply", "--check", "--binary", "--whitespace=nowarn", p); err != nil {
+		return fmt.Errorf("the changes don't apply to %s as it is now:\n%v", repo, err)
 	}
-	if _, err := git(ctx, t.Repo, nil, "apply", "--binary", "--whitespace=nowarn", p); err != nil {
-		return nil, fmt.Errorf("git apply: %v", err)
+	if _, err := git(ctx, repo, nil, "apply", "--binary", "--whitespace=nowarn", p); err != nil {
+		return fmt.Errorf("git apply: %v", err)
 	}
-	return files, nil
+	return nil
 }
 
 // Discard removes a run's worktree, its branch and AFK's note of it.
