@@ -190,6 +190,12 @@ var modelNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}$`
 // models that CLI reported for this account, never a catalog's guess: a
 // CLI that reports no list has only the key's own model list, if any.
 func (b *CoreBackend) Models(ctx context.Context, k apikey.Key) ([]Model, error) {
+	if k.Kind == apikey.KindAgent {
+		if _, _, err := b.agentTarget(); err != nil {
+			return nil, nil
+		}
+		return []Model{{ID: AgentModel, Owner: "afk"}}, nil
+	}
 	if k.Kind == apikey.KindRouter {
 		var out []Model
 		for _, id := range RouterModels() {
@@ -353,6 +359,9 @@ func (b *CoreBackend) resolveCLI(ctx context.Context, k apikey.Key) (task, model
 
 // Run answers one call.
 func (b *CoreBackend) Run(ctx context.Context, call Call) (o Outcome) {
+	if call.Key.Kind == apikey.KindAgent {
+		return failure(403, KindPermission, "agent keys cannot launch a CLI")
+	}
 	// A call that failed after changing files says where its changes
 	// wait, in the error itself: a failure has no afk object, and a
 	// stream's headers are long gone by then.

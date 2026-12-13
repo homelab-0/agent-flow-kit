@@ -215,6 +215,7 @@ A prompt that starts with "secret" needs `--` only when the next word is one of 
 | Command | What it does |
 |---|---|
 | `afk keys add <name>` | makes a router key (the caller asks for `afk/auto` or `afk/<task>`) and prints it once |
+| `afk keys add <name> --agent` | [direct Chat Completions](../guides/serve.md#direct-inference-for-agents) on `afk/agent` only, without a CLI or workspace |
 | `afk keys add <name> --harness <cli>` | makes a key for that one CLI (the caller asks for `<cli>/<model>`), after a note about the vendor's terms |
 | `afk keys set <name> ...` | changes limits, models or folder |
 | `afk keys show <name> [--reveal]` | one key; `--reveal` prints the copy kept with `--keep` |

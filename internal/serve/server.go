@@ -1,9 +1,9 @@
 // Package serve is afk serve: AFK's own model API. A gateway (LiteLLM,
 // OpenRouter-style proxies, any OpenAI- or Anthropic-compatible client)
-// calls it with an AFK key, and AFK answers by running an agent CLI
-// headless.
+// calls it with an AFK key. Agent keys use direct inference in agent.go.
+// Router and harness keys run an agent CLI headless.
 //
-// The package has three parts. translate.go turns a chat request into the
+// For the CLI path, translate.go turns a chat request into the
 // one prompt a CLI takes. backend.go runs it: routed for a router key,
 // on one named CLI and model for a harness key. openai.go and
 // anthropic.go write the answer back in the caller's own API, whole or
@@ -122,6 +122,14 @@ func (s *Server) auth(r *http.Request) (apikey.Key, *Outcome) {
 		o := failure(401, KindAuth, "that is not a working AFK key (revoked, rotated or mistyped)")
 		return apikey.Key{}, &o
 	}
+	if k.Kind == apikey.KindAgent {
+		switch r.Pattern {
+		case "GET /v1/models", "GET /v1/models/{id...}", "POST /v1/chat/completions":
+		default:
+			o := failure(403, KindPermission, "an agent key only supports model discovery and Chat Completions")
+			return apikey.Key{}, &o
+		}
+	}
 	return k, nil
 }
 
@@ -201,6 +209,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, a api) {
 		}
 		a.fail(w, o)
 		s.log(k.Name, "-", o, started)
+		return
+	}
+	if k.Kind == apikey.KindAgent {
+		s.agent(w, r, k, body, started)
 		return
 	}
 	req, err := a.parse(body)

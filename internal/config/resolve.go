@@ -353,8 +353,9 @@ type Settings struct {
 	DefaultMode string
 	// ServeListen is where afk serve listens; ServePlanRuns is whether a
 	// call through an AFK key may run a CLI on its own sign-in.
-	ServeListen   string
-	ServePlanRuns bool
+	ServeAgentGateway, ServeAgentModel string
+	ServeListen                        string
+	ServePlanRuns                      bool
 	// ServeWorktrees is serve.worktrees: a served call that may edit
 	// works in a worktree of its own (default true).
 	ServeWorktrees bool
@@ -604,6 +605,7 @@ func Resolve(e Env) (Settings, error) {
 	if c.Bench.Autosync != nil {
 		s.BenchAutosync = *c.Bench.Autosync
 	}
+	s.ServeAgentGateway, s.ServeAgentModel = c.Serve.AgentGateway, c.Serve.AgentModel
 	s.ServeListen = c.Serve.Listen
 	if s.ServeListen == "" {
 		s.ServeListen = DefaultServeListen

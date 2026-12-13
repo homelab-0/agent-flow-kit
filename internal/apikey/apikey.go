@@ -1,7 +1,7 @@
 // Package apikey is AFK's own API keys: the keys a gateway (LiteLLM, any
 // OpenAI- or Anthropic-compatible client) uses to call afk serve.
 //
-// There are two kinds. A router key reaches the model names afk/auto and
+// An agent key reaches only direct inference on afk/agent. A router key reaches the model names afk/auto and
 // afk/<task>: AFK picks the harness and model from the benchmarks, the
 // way afk -p does. A harness key is locked to one harness (grok, codex,
 // ...): the caller names a model that harness serves, or its default, and
@@ -36,6 +36,7 @@ const Schema = "afk-keys/1"
 
 // The kinds of key.
 const (
+	KindAgent   = "agent"
 	KindRouter  = "router"
 	KindHarness = "harness"
 )
@@ -263,6 +264,10 @@ func (s *Store) Create(n New) (Key, string, error) {
 		return Key{}, "", errors.New("a key name is lower-case letters, digits, - or _ (at most 40)")
 	}
 	switch n.Kind {
+	case KindAgent:
+		if n.Harness != "" || len(n.Models) > 0 || n.Dir != "" || n.Mode != "" {
+			return Key{}, "", errors.New("an agent key only reaches afk/agent and cannot have a harness, model list, folder or mode")
+		}
 	case KindRouter:
 		if n.Harness != "" || len(n.Models) > 0 {
 			return Key{}, "", errors.New("a router key reaches afk/auto and afk/<task>; a key for one harness is --harness")
@@ -272,7 +277,7 @@ func (s *Store) Create(n New) (Key, string, error) {
 			return Key{}, "", errors.New("a harness key needs its harness")
 		}
 	default:
-		return Key{}, "", fmt.Errorf("a key is a %s or a %s key", KindRouter, KindHarness)
+		return Key{}, "", fmt.Errorf("a key is a %s, %s or %s key", KindRouter, KindHarness, KindAgent)
 	}
 	if err := checkRun(n.Dir, n.Mode); err != nil {
 		return Key{}, "", err
@@ -351,34 +356,57 @@ func (s *Store) Delete(ref string) error {
 	})
 }
 
-// SetLimits changes a key's limits.
-func (s *Store) SetLimits(ref string, l Limits) (Key, error) {
-	if err := checkLimits(l); err != nil {
-		return Key{}, err
-	}
-	return s.update(ref, func(k *Key) error { k.Limits = l; return nil })
+// Edit applies all requested settings in one transaction. A failed check
+// leaves the old limits and permissions intact.
+type Edit struct {
+	Limits    *Limits
+	Models    *[]string
+	Dir, Mode *string
 }
 
-// SetModels changes the models a harness key may name (none: all).
-func (s *Store) SetModels(ref string, models []string) (Key, error) {
-	if err := checkModels(models); err != nil {
-		return Key{}, err
-	}
+func (s *Store) Edit(ref string, e Edit) (Key, error) {
 	return s.update(ref, func(k *Key) error {
-		if k.Kind != KindHarness && len(models) > 0 {
-			return errors.New("only a harness key has a model list")
+		if e.Limits != nil {
+			if err := checkLimits(*e.Limits); err != nil {
+				return err
+			}
+			k.Limits = *e.Limits
 		}
-		k.Models = models
+		if e.Models != nil {
+			if err := checkModels(*e.Models); err != nil {
+				return err
+			}
+			if k.Kind != KindHarness && len(*e.Models) > 0 {
+				return errors.New("only a harness key has a model list")
+			}
+			k.Models = *e.Models
+		}
+		if e.Dir != nil || e.Mode != nil {
+			if k.Kind == KindAgent {
+				return errors.New("an agent key cannot have a folder or mode")
+			}
+			if e.Dir != nil {
+				k.Dir = *e.Dir
+			}
+			if e.Mode != nil {
+				k.Mode = *e.Mode
+			}
+			return checkRun(k.Dir, k.Mode)
+		}
 		return nil
 	})
 }
 
-// SetRun changes where a key's runs work and in which mode.
+func (s *Store) SetLimits(ref string, l Limits) (Key, error) {
+	return s.Edit(ref, Edit{Limits: &l})
+}
+
+func (s *Store) SetModels(ref string, models []string) (Key, error) {
+	return s.Edit(ref, Edit{Models: &models})
+}
+
 func (s *Store) SetRun(ref, dir, mode string) (Key, error) {
-	if err := checkRun(dir, mode); err != nil {
-		return Key{}, err
-	}
-	return s.update(ref, func(k *Key) error { k.Dir, k.Mode = dir, mode; return nil })
+	return s.Edit(ref, Edit{Dir: &dir, Mode: &mode})
 }
 
 func (s *Store) update(ref string, fn func(*Key) error) (Key, error) {

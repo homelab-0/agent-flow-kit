@@ -395,6 +395,7 @@ AFK is becoming a standalone tool. Work is tracked in pull requests against `mas
 - [ ] AFK as an agent in Orca's Chat view, through `afk acp`, once Orca lets you add your own ACP agent
 - [ ] Packs with skills, MCP servers and CLI manifests
 - [x] Tool calling in `afk serve`: a caller's own tools offered to Claude Code, and its calls returned in the caller's format
+- [x] [Direct inference for agents](docs/guides/serve.md#direct-inference-for-agents). Give Hermes or another agent an `afk/agent` key for streaming tool calls through a pinned free gateway. Delegate whole tasks to the CLIs separately over MCP.
 - [ ] Tool calling through Codex, JSON answers and `/v1/responses` in `afk serve`
 - [x] Background runs: `afk bg` runs a task in its own worktree on a supervisor that outlives the terminal; `afk queue` holds tasks under per-plan limits (`limits.plan.*`). In a race or background run in `edits`, a CLI that has no `edits` mode but has `auto` (Codex) works in `auto` inside the run's worktree instead of a read-only sandbox. A repository's own stricter `permissions.default` caps the default mode of races and background runs, as it does any mode you didn't pass with `--mode`
 - [ ] The run queue and per-plan limits for unattended runs, and the Runs view in the TUI

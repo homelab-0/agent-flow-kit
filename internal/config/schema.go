@@ -494,6 +494,9 @@ type BenchSource struct {
 
 // Serve is afk serve: AFK's own model API for gateways and other clients.
 type Serve struct {
+	// Agent keys can only call this named gateway and its pinned model.
+	AgentGateway string `toml:"agent_gateway,omitempty"`
+	AgentModel   string `toml:"agent_model,omitempty"`
 	// Listen is the address it listens on, host:port (default
 	// 127.0.0.1:8484, this machine only).
 	Listen string `toml:"listen,omitempty"`

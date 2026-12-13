@@ -1,15 +1,52 @@
 # AFK as an API: `afk serve` and API keys
 
-`afk serve` turns AFK into a model API. A gateway such as LiteLLM, or any client that speaks the OpenAI or Anthropic format, calls it with an AFK key. AFK answers by running one of your agent CLIs headless and sending back what it said.
+`afk serve` turns AFK into a model API. A gateway such as LiteLLM, or any client that speaks the OpenAI or Anthropic format, calls it with an AFK key. AFK can send structured chat directly to a configured model or run one of your agent CLIs headless.
 
-There are two kinds of key:
+There are three kinds of key.
 
+- An **agent key** uses [direct inference](#direct-inference-for-agents) on a fixed model without a CLI.
 - A **router key** lets AFK decide. The caller asks for the model `afk/auto` and AFK picks the CLI and model from the benchmarks and what each plan has left, the same way `afk -p` does.
 - A **harness key** is tied to one CLI. The caller asks for `grok/<model>` (or `claude/<model>`, `codex/<model>`, and so on) and AFK runs exactly that. It makes no routing decision.
 
 So a gateway can treat AFK as one smart provider, or take each of your subscriptions as its own provider with its own key and limits.
 
-## What this is for, and what it can't do
+## Direct inference for agents
+
+Use `afk keys add hermes --agent` when the caller owns the tool loop. The key reaches only `afk/agent` on OpenAI Chat Completions and model discovery. No vendor CLI starts, even when `serve.plan_runs` is on. No folder, harness or model list can be granted to this key. Router and harness keys keep their existing behavior.
+
+Pick one trusted, already running local endpoint or a dedicated agentgateway route with **only local upstreams**. In the owner's `config.toml`, merge these fields into the existing sections. Replace the example model with the exact name served by that endpoint.
+
+```toml
+[gateway.gpu]
+url = "http://127.0.0.1:8080"
+formats = ["openai-chat"]
+cost = "free"
+# key = "env:GPU_GATEWAY_KEY"
+
+[serve]
+agent_gateway = "gpu"
+agent_model = "local-instruct"
+plan_runs = false
+```
+
+The base URL excludes `/v1/chat/completions`. AFK appends it. Use HTTPS outside loopback. The gateway's own key is optional. Never point this route back to AFK. A sole configured gateway can become the default for other AFK features, so check [gateway selection](gateways.md) before adding it.
+
+**Billing boundary.** Mark a gateway free only if you control its upstreams and it cannot fall back to a paid model. AFK checks the configured cost and refuses conflicting per-model overrides. It cannot verify the gateway's internal billing or retry rules. Agent keys share the current pinned model. Config changes affect the next request, including a conversation in progress.
+
+With `afk serve` running, give the client the AFK key, base URL `http://127.0.0.1:8484/v1` and explicit model `afk/agent`. Keep the listener private. A local check with the key already in `AFK_KEY` is:
+
+```sh
+curl -sS http://127.0.0.1:8484/v1/chat/completions \
+  -H "Authorization: Bearer $AFK_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"afk/agent","messages":[{"role":"user","content":"Reply OK"}]}'
+```
+
+- Discovery lists the alias when the configuration qualifies. It does not probe availability. An unconfigured profile returns 503 on chat. The response names the alias, with the actual model in `X-AFK-Route` and run ID in `X-AFK-Run`.
+- Text messages, function schemas, call IDs, tool results, sampling settings, structured output requests and streamed tool arguments travel as Chat Completions JSON. The upstream must support the requested features. The caller executes tools. Unsupported top-level options are rejected. No vision, Responses or Anthropic endpoint for this key.
+- The HTTP request, nonstreaming answer and individual SSE line are bounded at 8 MiB each. The CLI prompt limit does not apply. The upstream sets its own context limit. The ten-minute gateway timeout includes streaming. A partial stream fails explicitly without replay.
+- Limits start at 10 requests per minute, 500 per day and two simultaneous calls. Each inference step counts. The separate [MCP server](mcp-serve.md) still has its own limits and can run approved plan tasks.
+
+## CLI-backed keys and their limits
 
 An agent CLI does one thing: it takes a prompt and writes back text. So a subscription reached through AFK can answer chat-style calls, and, through Claude Code, call the tools a request offers ([Tool calling](#tool-calling)). That covers a gateway's chat models, summarising, classifying, extraction, review, and agents that send a conversation and read the reply or run the tools the model asks for.
 
@@ -71,6 +108,7 @@ The API is plain HTTP. On a network you don't control, keep it on a private netw
 
 | Key | Model | What runs |
 |---|---|---|
+| agent | `afk/agent` | direct Chat Completions to the configured free model, no CLI |
 | router | `afk/auto` | AFK guesses the kind of task from the prompt and routes it |
 | router | `afk/coding`, `afk/quick`, `afk/complex`, `afk/review`, `afk/architecture`, `afk/webdev`, `afk/research`, `afk/security` | routed as that [kind of task](routing.md) |
 | harness | `<cli>/<model>`, or just `<model>` | that model on the key's CLI |
@@ -81,6 +119,8 @@ The API is plain HTTP. On a network you don't control, keep it on a private netw
 `reasoning_effort` (OpenAI) and `output_config.effort` (Anthropic) set the CLI's effort: `low`, `medium` or `high`.
 
 ## How a chat request becomes a CLI run
+
+This section applies to router and harness keys. Agent keys use [direct inference](#direct-inference-for-agents).
 
 A gateway sends a list of chat messages. An agent CLI takes one prompt. AFK's translation layer sits between them:
 
