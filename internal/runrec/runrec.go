@@ -200,8 +200,18 @@ type Proof struct {
 
 // Adaptive records why the race stopped after one attempt.
 type Adaptive struct {
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
+	Verdict   string     `json:"verdict"`
+	Reason    string     `json:"reason"`
+	Consensus *Consensus `json:"consensus,omitempty"`
+}
+
+// Consensus is a decision before a possible second launch. Both records
+// get the same anonymous counts, never the order of the blind sides.
+type Consensus struct {
+	Basis    string `json:"basis"`
+	Trials   int    `json:"trials"`
+	Rescues  int    `json:"rescues"`
+	Excluded int    `json:"excluded"`
 }
 
 func (r Record) AdaptiveSolo() bool {
@@ -213,6 +223,10 @@ type Race struct {
 	ID      string `json:"id"`
 	Blind   bool   `json:"blind,omitempty"`
 	Verdict string `json:"verdict,omitempty"`
+	// Trial captures stable blind checks with --learn, including unchanged
+	// outcomes. Only Record.Proof contributes to individual route scores.
+	Trial     *Proof     `json:"trial,omitempty"`
+	Consensus *Consensus `json:"consensus,omitempty"`
 	// Side is "a" or "b"; Other is the other side's run id.
 	Side  string `json:"side"`
 	Other string `json:"other,omitempty"`

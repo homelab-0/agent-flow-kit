@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/core"
@@ -74,6 +75,12 @@ func judgePatch(ctx context.Context, o raceOpts, s *raceSide) {
 	s.verdict = r.Verdict
 	if o.Learn && s.OK {
 		s.rec.Proof = r.proof(s.tree.Repo)
+		switch r.Verdict {
+		case "improved", "regressed", "already-passing", "still-failing":
+			trial := *s.rec.Proof
+			trial.Checkout = trialScope(filepath.Join(s.tree.Repo, s.tree.Sub))
+			s.trial = &trial
+		}
 		if !core.ValidProof(s.rec) {
 			s.rec.Proof = nil
 		}
@@ -90,13 +97,17 @@ type blindSide struct {
 	Evidence bool   `json:"evidence_saved"`
 }
 type blindBallot struct {
-	Schema string      `json:"schema"`
-	Race   string      `json:"race"`
-	Sides  []blindSide `json:"sides"`
+	Schema    string            `json:"schema"`
+	Race      string            `json:"race"`
+	Sides     []blindSide       `json:"sides"`
+	Consensus *runrec.Consensus `json:"consensus,omitempty"`
 }
 
 func ballot(rs *race) blindBallot {
 	b := blindBallot{Schema: "afk-blind-race/1", Race: rs.ID}
+	if len(rs.Sides) > 0 && rs.Sides[0].rec.Race != nil {
+		b.Consensus = rs.Sides[0].rec.Race.Consensus
+	}
 	for _, s := range rs.Sides {
 		count := len(s.Files)
 		if s.rec.FilesChanged != nil {
@@ -109,7 +120,11 @@ func ballot(rs *race) blindBallot {
 
 func showBallot(w io.Writer, rs *race) {
 	fmt.Fprintln(w, "Race", rs.ID)
-	for _, s := range ballot(rs).Sides {
+	b := ballot(rs)
+	if d := b.Consensus; d != nil {
+		fmt.Fprintln(w, consensusLine(*d))
+	}
+	for _, s := range b.Sides {
 		status := "finished"
 		if !s.OK {
 			status = "failed"

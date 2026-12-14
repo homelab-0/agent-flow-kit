@@ -326,10 +326,11 @@ func TestAdaptiveUsesPlanWithRoom(t *testing.T) {
 	setConfig(t, c.Home, "[limits.plan]\nshared = true\nconcurrent = 1\nper_hour = 0\n")
 	o := adaptiveOpts(t, "true", "--json", "--allow-second")
 	f := engine.RouteFlags{Repo: r.repo, Perm: o.Mode, NotYourPin: true, PermIsDefault: true}
-	pick, ok := r.rc.adaptivePick(t.Context(), f, o, nil)
-	if !ok {
+	starts := r.rc.adaptiveOptions(t.Context(), f, o, nil)
+	if len(starts) == 0 {
 		t.Fatal("no first choice")
 	}
+	pick := starts[0]
 	finish, err := bg.ReservePlan(statedir.Dir(c.Home, c.Getenv), router.RunPlan(pick), bg.Limits{Concurrent: 1}, c.Now)
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +357,22 @@ func TestAdaptiveUsesPlanWithRoom(t *testing.T) {
 
 type onRead func()
 
+func TestAbandonPreservesPopulatedRun(t *testing.T) {
+	r := newRaceRig(t)
+	side, err := r.rc.prepareAdaptive(t.Context(), engine.Route{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := runrec.Write(r.rc.runs, runrec.Record{ID: side.Run, Where: "bg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.rc.abandon(&race{Sides: []*raceSide{side}})
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f onRead) Read(p []byte) (int, error) { f(); return copy(p, "yes\n"), nil }
 
 func TestAdaptiveRechecksOnApproval(t *testing.T) {
@@ -374,6 +391,10 @@ func TestAdaptiveRechecksOnApproval(t *testing.T) {
 		var out bytes.Buffer
 		code := r.rc.main(ctx, adaptiveOpts(t, "false"), reader, true, &out, &out)
 		cancel()
+		paths, err := filepath.Glob(filepath.Join(r.rc.runs, "r-*.json"))
+		if err != nil || len(paths) != 1 {
+			t.Fatal("leaked challenger reservation", paths, err)
+		}
 		if len(r.dirs) != 1 || (cancelRun && code != 130) || (!cancelRun && (code != 1 || !strings.Contains(out.String(), "verified again"))) {
 			t.Fatal(code, out.String())
 		}

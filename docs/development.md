@@ -39,6 +39,8 @@ CGO_ENABLED=0 go build -o /tmp/afk ./cmd/afk
 
 Tests run offline and never start a real agent CLI or contact a provider: CLIs are shell stubs in temporary directories, and network calls go to `httptest` servers.
 
+Linux CI also runs the compiled binary against two offline CLIs in a temporary Git checkout. It counts exact launches, checks that preview starts nothing, and compares the prediction with the live decision after three successes and three misses. Run it locally with `python3 cmd/afk/testdata/consensus_smoke.py /tmp/afk` after building the binary.
+
 CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet` and `go test` on Linux, macOS and Windows for every pull request, runs `staticcheck` and `govulncheck`, and builds and vets `cmd/afk` for Linux, macOS and Windows on amd64 and arm64. Most tests stand in for the vendor CLIs with shell stubs and check unix file modes, so on Windows CI runs only the packages that don't depend on either (the list is in the workflow) plus the worktree round trip. When you make a package's tests portable, add it to that list. Run `staticcheck ./...` before pushing; its settings are in `staticcheck.conf`.
 
 On Windows, `internal/launch` starts the CLI on afk's own console without unix job control: there is no ctrl+z suspend, and ctrl+c reaches the CLI directly while afk waits.

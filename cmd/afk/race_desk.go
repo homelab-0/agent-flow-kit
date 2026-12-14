@@ -271,7 +271,8 @@ func (m *raceDesk) render() string {
 	}
 	rs := m.pairs[m.index]
 	add(t.Bold, fmt.Sprintf("%s    ·    %d of %d     ← → switch races", rs.ID, m.index+1, len(m.pairs)))
-	for _, side := range ballot(rs).Sides {
+	b := ballot(rs)
+	for _, side := range b.Sides {
 		status := "finished"
 		if !side.OK {
 			status = "failed"
@@ -334,6 +335,9 @@ func (m *raceDesk) render() string {
 			add(style, l)
 		}
 	default:
+		if d := b.Consensus; d != nil {
+			add(t.Accent, consensusLine(*d))
+		}
 		add(t.Bold, "Where do the patches agree?")
 		add(t.Plain, "c   Compare final files without showing names")
 		add(t.Plain, "d   See what changes from A to B")

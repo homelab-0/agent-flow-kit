@@ -19,7 +19,7 @@ import (
 
 // Resolve one slot at a time. No second login is required for the first
 // attempt. A named challenger is a constraint, never a suggestion.
-func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOpts, first *raceSide) (engine.Route, bool) {
+func (rc *racer) adaptiveOptions(ctx context.Context, f engine.RouteFlags, o raceOpts, first *raceSide) []engine.Route {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	f.OwnSignIn = true
@@ -33,15 +33,15 @@ func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOp
 	}
 	ex, err := rc.c.Explain(ctx, f, o.Prompt)
 	if err != nil {
-		return engine.Route{}, false
+		return nil
 	}
 	// The winning route accounts for shared plan headroom. Per-CLI
-	// scores alone can put a full plan back on top. Consult those rows
-	// only if the winner is ineligible for a blind comparison.
+	// scores alone can put a full plan back on top. Keep the winner
+	// first and filter every alternative before considering history.
 	rows := []engine.Route{ex.Choice}
 	if f.Harness != "" {
 		if ex.Choice.Harness != f.Harness {
-			return engine.Route{}, false
+			return nil
 		}
 	} else {
 		rows = append(rows, ex.ByHarness...)
@@ -50,12 +50,14 @@ func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOp
 	// its winner when everything is busy. Don't offer an unusable slot.
 	settings, err := rc.c.LoadSettings(rc.repo)
 	if err != nil {
-		return engine.Route{}, false
+		return nil
 	}
 	blocked, err := rc.c.SharedPlanBlocks(settings)
 	if err != nil {
-		return engine.Route{}, false
+		return nil
 	}
+	var options []engine.Route
+	seen := map[string]bool{}
 	for _, r := range rows {
 		if !nativePlan(r) || blocked[router.RunPlan(r)] != "" {
 			continue
@@ -63,9 +65,12 @@ func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOp
 		if first != nil && (r.Harness == first.Route.Harness || makerOf(r) == makerOf(first.Route) || router.RunPlan(r) == router.RunPlan(first.Route)) {
 			continue
 		}
-		return r, true
+		if !seen[r.Harness] {
+			options = append(options, r)
+			seen[r.Harness] = true
+		}
 	}
-	return engine.Route{}, false
+	return options
 }
 
 func (rc *racer) prepareAdaptive(ctx context.Context, r engine.Route) (*raceSide, error) {
@@ -103,14 +108,15 @@ func approveChallenger(ctx context.Context, in *bufio.Reader, out io.Writer) boo
 // A single result is a run, never a one-sided ballot. Deliberately omit
 // the prompt, agent, diagnostic output, filenames and check command.
 type adaptiveRun struct {
-	Schema   string `json:"schema"`
-	Run      string `json:"run"`
-	Launched bool   `json:"launched"`
-	OK       bool   `json:"ok"`
-	Files    int    `json:"files"`
-	Verdict  string `json:"verdict"`
-	Evidence bool   `json:"evidence_saved"`
-	Reason   string `json:"reason"`
+	Schema    string            `json:"schema"`
+	Run       string            `json:"run"`
+	Launched  bool              `json:"launched"`
+	OK        bool              `json:"ok"`
+	Files     int               `json:"files"`
+	Verdict   string            `json:"verdict"`
+	Evidence  bool              `json:"evidence_saved"`
+	Reason    string            `json:"reason"`
+	Consensus *runrec.Consensus `json:"consensus,omitempty"`
 }
 
 func (rc *racer) adaptive(ctx context.Context, o raceOpts, f engine.RouteFlags, in *bufio.Reader, ask bool, stdout, stderr io.Writer) (*race, int) {
@@ -121,10 +127,23 @@ func (rc *racer) adaptive(ctx context.Context, o raceOpts, f engine.RouteFlags, 
 		}
 		return nil, 1
 	}
-	pick, ok := rc.adaptivePick(ctx, f, o, nil)
-	if !ok {
+	starts := rc.adaptiveOptions(ctx, f, o, nil)
+	if len(starts) == 0 {
 		return fail(errors.New("no eligible native plan for the first attempt, check afk status"))
 	}
+	pick := starts[0]
+	if o.Preview {
+		history, err := rc.history(o.Check, pick)
+		if err != nil {
+			return fail(errors.New("cannot read consensus history"))
+		}
+		choices := rc.adaptiveOptions(ctx, f, o, &raceSide{Route: pick})
+		if ctx.Err() != nil {
+			return fail(ctx.Err())
+		}
+		return nil, previewConsensus(history, choices, o.JSON, stdout, stderr)
+	}
+	var decision *runrec.Consensus
 	first, err := rc.prepareAdaptive(ctx, pick)
 	if err != nil {
 		return fail(err)
@@ -145,12 +164,12 @@ func (rc *racer) adaptive(ctx context.Context, o raceOpts, f engine.RouteFlags, 
 		if !rc.refreshFirst(first) {
 			return fail(errors.New("first run record changed, inspect afk worktrees"))
 		}
-		first.rec.Adaptive = &runrec.Adaptive{Verdict: first.verdict, Reason: reason}
+		first.rec.Adaptive = &runrec.Adaptive{Verdict: first.verdict, Reason: reason, Consensus: decision}
 		if _, err := runrec.Write(rc.runs, first.rec); err != nil {
 			return fail(errors.New("cannot save the adaptive result, inspect afk worktrees"))
 		}
 		if o.JSON {
-			result := adaptiveRun{Schema: "afk-adaptive-run/1", Run: first.Run, Launched: first.launched, OK: first.OK, Files: len(first.Files), Verdict: first.verdict, Evidence: first.rec.Proof != nil, Reason: reason}
+			result := adaptiveRun{Schema: "afk-adaptive-run/1", Run: first.Run, Launched: first.launched, OK: first.OK, Files: len(first.Files), Verdict: first.verdict, Evidence: first.rec.Proof != nil, Reason: reason, Consensus: decision}
 			if c := printJSON(stdout, stderr, result); c != 0 {
 				return nil, c
 			}
@@ -172,11 +191,32 @@ func (rc *racer) adaptive(ctx context.Context, o raceOpts, f engine.RouteFlags, 
 		return stop("passed", "The patch passed both checks.")
 	case first.verdict != "still-failing" && first.verdict != "regressed":
 		return stop("unverified", "No repeatable patch failure.")
-	case !o.AllowSecond && !ask:
+	case !o.Consensus && !o.AllowSecond && !ask:
 		return stop("approval-required", "A challenger requires explicit approval.")
 	}
-	next, ok := rc.adaptivePick(ctx, f, o, first)
-	if !ok {
+	options := rc.adaptiveOptions(ctx, f, o, first)
+	var next engine.Route
+	if o.Consensus {
+		history, err := rc.history(o.Check, pick)
+		if err != nil {
+			return stop("unavailable", "Cannot read consensus history.")
+		}
+		selected, d := history.choose(options, first.verdict)
+		decision = &d
+		next = selected
+		if !o.JSON {
+			fmt.Fprintln(stdout, consensusLine(d))
+		}
+		if d.Basis == "skip" {
+			return stop("consensus-skip", "No challenger cleared the history check.")
+		}
+		if !o.AllowSecond && !ask && len(options) > 0 {
+			return stop("approval-required", "A challenger requires explicit approval.")
+		}
+	} else if len(options) > 0 {
+		next = options[0]
+	}
+	if next.Harness == "" {
 		return stop("no-challenger", "No eligible challenger on a different plan.")
 	}
 	if (!o.AllowSecond && !approveChallenger(ctx, in, stdout)) || ctx.Err() != nil {
@@ -208,7 +248,7 @@ func (rc *racer) adaptive(ctx context.Context, o raceOpts, f engine.RouteFlags, 
 		return stop("not-started", "The challenger could not launch. Check afk status and plan limits.")
 	}
 	judgePatch(ctx, o, second)
-	rs := &race{adaptive: true, Sides: []*raceSide{first, second}}
+	rs := &race{adaptive: true, consensus: decision, Sides: []*raceSide{first, second}}
 	if order[0].Harness != pick.Harness {
 		rs.Sides[0], rs.Sides[1] = second, first
 	}
