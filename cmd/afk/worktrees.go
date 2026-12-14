@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -243,13 +244,31 @@ func pageOut(stdout io.Writer, write func(io.Writer) error) error {
 	if err := cmd.Start(); err != nil {
 		return write(stdout)
 	}
-	werr := write(in)
+	return writePaged(cmd, in, write)
+}
+
+// Drain the producer on an early pager exit. Only a broken pipe from
+// the pager is expected. A Git or verification error must still reach
+// the user even when the pager successfully read an empty stream.
+type pagerInput struct {
+	dst io.Writer
+}
+
+func (p *pagerInput) Write(b []byte) (int, error) {
+	n, err := p.dst.Write(b)
+	if pagerClosed(err) || errors.Is(err, io.ErrClosedPipe) {
+		p.dst = io.Discard
+		return len(b), nil
+	}
+	return n, err
+}
+
+func writePaged(cmd *exec.Cmd, in io.WriteCloser, write func(io.Writer) error) error {
+	werr := write(&pagerInput{dst: in})
 	in.Close()
 	cerr := cmd.Wait()
-	if cerr != nil && werr != nil {
+	if werr != nil {
 		return werr
 	}
-	// A pager you quit early ends the write with a broken pipe; that's
-	// not an error.
-	return nil
+	return cerr
 }

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,32 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
+
+func TestPagerDoesNotHideVerificationFailure(t *testing.T) {
+	// A successful pager with no input must not turn a failed
+	// comparison into an empty (identical) result.
+	cmd := exec.CommandContext(t.Context(), "git", "--version")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stale := errors.New("stale patch")
+	if err := writePaged(cmd, in, func(io.Writer) error { return stale }); !errors.Is(err, stale) {
+		t.Fatal(err)
+	}
+	r, w := io.Pipe()
+	_ = r.Close()
+	defer w.Close()
+	p := &pagerInput{dst: w}
+	for range 2 {
+		if n, err := p.Write([]byte("patch")); err != nil || n != 5 {
+			t.Fatal(n, err)
+		}
+	}
+}
 
 func TestWorktreesAndRunsCommands(t *testing.T) {
 	state := t.TempDir()

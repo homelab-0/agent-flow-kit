@@ -111,7 +111,7 @@ Shipped for served calls, described in [worktrees](guides/worktrees.md). A call 
 
 [Adaptive races](guides/race.md#adaptive-races) start one agent and offer a blind challenger when a patch repeatedly fails verification.
 
-`afk race` has shipped, described in [racing two routes](guides/race.md): two vendors at once in worktrees of their own, `--check`, keep one side or neither (now or with `afk race keep`), and the choice saved in both run records. `/second` has shipped too, described in [a second opinion](guides/route-card.md#a-second-opinion): the last answer and the changes since its task go to another vendor's CLI, read-only, and the review is printed under the answer. Still planned: the race suggestion, and a race view in the TUI.
+`afk race` has shipped, described in [racing two routes](guides/race.md): two vendors at once in worktrees of their own, `--check`, keep one side or neither (now or with `afk race keep`), and the choice saved in both run records. `/second` has shipped too, described in [a second opinion](guides/route-card.md#a-second-opinion): the last answer and the changes since its task go to another vendor's CLI, read-only, and the review is printed under the answer. The [terminal inbox](guides/race.md#race-inbox) compares finished patches and handles blind decisions. Automatic race suggestions are still planned.
 
 **What you see.**
 

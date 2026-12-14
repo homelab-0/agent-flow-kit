@@ -71,6 +71,37 @@ Blind decisions, including `none`, retain the worktrees with changes. This prese
 
 Add `--learn` with `--blind --check` to save [verification evidence](routing.md#learn-from-a-verified-fix) for eligible patches. The verdict and your choice are separate signals. A passing test alone never chooses a winner.
 
+## Race inbox
+
+Run `afk race inbox`, or press **i** on the Usage tab. This opens pending blind decisions across your saved checkouts, including adaptive pairs. Solo attempts stay in Run history. The inbox skips incomplete or settled pairs and pairs with a discarded worktree. The initial listing reads local records and worktree metadata. Review starts no agents and runs no test commands.
+
+| Key | Action |
+|---|---|
+| ← or → | Move between races |
+| **c** | Compare changed paths without filenames |
+| **a** or **b** | Inspect a patch against the base |
+| **d** | Inspect the direct diff from A to B |
+| ↑ or ↓, PgUp or PgDown | Scroll a preview |
+| **1**, **2** or **0** | Propose A, B or neither. Enter confirms and reveals the agents. Esc cancels. |
+| **r**, **q** | Refresh or quit |
+
+You can cancel a slow inspection and quit with **q**, Esc or Ctrl+C. Once you confirm a decision, wait for AFK to finish applying it and saving the result.
+
+Check the destination checkout before confirming. AFK verifies both patches again and uses the same application rules as `afk race keep`. A decision retains the worktrees with changes. You can still inspect them in Run history after the ballot closes.
+
+Without a terminal the inbox prints the pending ballots. Use the following commands for scripts or a full diff.
+
+```sh
+afk race inbox --json
+afk race compare r-3a91
+afk race compare r-3a91 --json
+afk race compare r-3a91 --diff
+```
+
+**Same** counts paths both sides changed to the same Git entry, including matching deletions. **Different** counts paths both changed with distinct outcomes. **A only** and **B only** count the paths changed by just one agent. A rename counts as a deletion and an addition. Matching files say nothing about whether the solution is correct.
+
+Comparison needs two retained patches from the same base and checkout. AFK uses temporary Git indexes to reconstruct the final trees without staging changes or switching branches. In the direct diff, removed lines belong to A and added lines belong to B. Matching paths drop out. An empty diff means identical trees. Diff contents can identify the agents. The terminal preview is limited to 256 KiB and clips long lines to fit. Use `--diff` for the full comparison or `afk race diff <race> a` for a full individual patch.
+
 ## Which two routes
 
 AFK routes the task as usual and takes the best route it has. The other side is the best route from a different vendor: another model maker, on another plan. Claude Code and OpenCode running a Claude model are the same vendor, so they never race each other. The maker comes from the model the route runs (Anthropic, OpenAI, xAI, Google), or from the CLI's vendor when the model's name doesn't say.
@@ -139,4 +170,4 @@ Inspect your choices and verification signals with `afk bench mine --json`.
 
 ## Not yet
 
-AFK doesn't yet suggest a race by itself (when the top two scores are close and a window is about to reset with quota left), and the TUI has no race view. See the [roadmap](../roadmap.md#second-opinion-and-race).
+AFK doesn't yet suggest a race when the top two scores are close and a window is about to reset with quota left. See the [roadmap](../roadmap.md#second-opinion-and-race).

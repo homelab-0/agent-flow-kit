@@ -188,6 +188,14 @@ afk race --blind --check "go test ./parser -run TestEscapes" "Fix escaped delimi
 
 Two CLIs work from the same commit on separate plans. AFK randomizes A and B, tests each patch against the original twice, and shows the verdicts. Type `d a` or `d b` to inspect a diff, or use **Inspect patch** in the web Inbox. Choose a patch or neither to reveal the agents. [Blind review and its limits](docs/guides/race.md#blind-patch-review).
 
+### See where two agents disagree
+
+```sh
+afk race inbox
+```
+
+Reopen pending blind and adaptive pairs from the terminal, or press **i** on the Usage tab. Press **c** to count identical and different file changes without showing names. Press **d** to see how A's finished patch differs from B's. Review uses the saved worktrees and starts no agents. [Race inbox and comparison](docs/guides/race.md#race-inbox).
+
 ### Pick up where another CLI stopped
 
 When a background job leaves a partial fix, inspect it with `afk runs diff <run>`, then press **R** in Runs or use `afk runs recover <run>`. Pick a CLI and give it a fresh instruction. AFK queues a copy of the patch on that CLI's own plan and keeps the original for comparison. Use `afk runs task <new-run>` to trace the handoff and `afk runs prove` to check the combined result. [How recovery works](docs/guides/background.md#recover-a-patch).
@@ -244,6 +252,8 @@ afk runs follow|events <run>            what a run does, step by step, live or a
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--blind] [--check cmd] prompt compare two vendors and choose a patch
 afk race --adaptive --check cmd prompt  offer a challenger if checks fail twice
+afk race inbox [--json]                 review pending blind races
+afk race compare <race> [--diff|--json] compare the two finished patches
 afk bg prompt                           send a task to the background, in its own worktree
 afk queue add [--when reset] prompt     hold a task until a plan has room
 afk config get|set|edit|path|migrate    your settings

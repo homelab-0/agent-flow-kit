@@ -38,6 +38,9 @@ const raceUsage = `afk race — the same task on two routes from different vendo
                                        changes, or neither
   afk race diff <race> a|b             inspect a blind candidate's patch
   afk race review <race> [--json]      reopen a blind comparison
+  afk race inbox [--json]              review pending blind pairs
+  afk race compare <race> [--json | --diff]
+                                       count matching changes or see A → B
   afk race reveal <race>               show routes after a blind decision
 
 Options:
@@ -862,6 +865,10 @@ func raceCmd(argv []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return 0
 		case "keep":
 			return raceKeepCmd(argv[1:], stdout, stderr)
+		case "inbox":
+			return raceInboxCmd(argv[1:], stdin, stdout, stderr)
+		case "compare":
+			return raceCompareCmd(argv[1:], stdout, stderr)
 		case "diff", "reveal", "review":
 			return raceReviewCmd(argv, stdout, stderr)
 		}
@@ -1050,20 +1057,17 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		line string
 		err  error
 	}
-	answers := make(chan answer)
-	go func() {
-		for {
-			line, err := in.ReadString('\n')
-			answers <- answer{line, err}
-			if err != nil {
-				return
-			}
-		}
-	}()
 	for {
 		// A ctrl+c in the pager, or while a side was kept, was for that.
 		drain(rc.sigs)
 		fmt.Fprint(stdout, "\nKeep a, b or none? (d a or d b shows a side's diff; enter decides later) ")
+		// Read one answer at a time. Reading ahead steals input from
+		// the diff pager and leaves a blocked reader after a decision.
+		answers := make(chan answer, 1)
+		go func() {
+			line, err := in.ReadString('\n')
+			answers <- answer{line, err}
+		}()
 		var a answer
 		select {
 		case a = <-answers:

@@ -9,6 +9,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
+func TestUsageOpensRaceInbox(t *testing.T) {
+	p := panelAt(t, TabRuns)
+	if cmd := p.Update(key("i")); cmd == nil {
+		t.Fatal("missing inbox action")
+	}
+	src := p.src.(*fakePanel)
+	if len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "race inbox" {
+		t.Fatal(src.cmds)
+	}
+}
+
 // A run whose changes wait in a worktree shows the branch, and d, a and x
 // hand the terminal to afk runs diff, apply and discard; x asks twice.
 func TestRunHistoryWorktreeKeys(t *testing.T) {
