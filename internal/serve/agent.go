@@ -299,6 +299,11 @@ func agentStream(w http.ResponseWriter, body io.Reader, o *Outcome) bool {
 		}
 		data, ok := strings.CutPrefix(line, "data:")
 		if !ok {
+			// SSE's other fields (event, id, retry) carry no chunk;
+			// some OpenAI-compatible servers send them.
+			if field, _, _ := strings.Cut(line, ":"); field == "event" || field == "id" || field == "retry" {
+				continue
+			}
 			break
 		}
 		data = strings.TrimSpace(data)

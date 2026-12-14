@@ -19,7 +19,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-skills/1`, `afk-skills-sync/1` | `afk skills status --json`, `afk skills sync --json` |
 | `afk-mcp/1`, `afk-mcp-sync/1`, `afk-mcp-test/1` | `afk mcp status --json`, `afk mcp sync --json`, `afk mcp test --json` |
 | `afk-mcp-found/1`, `afk-mcp-import/1` | `afk mcp import --json`: the servers it found (`found`), or with `--all` or names the ones it added (`imported`) |
-| `afk-keys-list/1` | `afk keys --json` |
+| `afk-keys-list/1` | `afk keys --json`; each key's `mode` is `answer`, `read-only`, `edits`, `auto` or `yolo`, or `inference` for an agent key, which never starts a CLI |
 | `afk-serve-status/1` | `afk serve status --json` |
 | `afk-machine/1` | `afk local hw --json` ([below](#this-machine-afk-machine1)) |
 | `afk-gpu-now/1` | `afk local gpu --json` ([below](#gpus-now-afk-gpu-now1)) |

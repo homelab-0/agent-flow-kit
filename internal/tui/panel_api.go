@@ -507,6 +507,9 @@ func (k KeyRow) reaches() string {
 }
 
 func (k KeyRow) mayDo() string {
+	if k.Kind == "agent" {
+		return "inference only"
+	}
 	if k.Dir == "" {
 		return "answer only"
 	}
