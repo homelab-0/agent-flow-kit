@@ -230,6 +230,16 @@ func (c *Core) LoadSettings(repo string) (Settings, error) {
 	return config.Resolve(config.Env{Home: c.Home, Getenv: c.getenv, Repo: repo})
 }
 
+// SharedPlanBlocks previews current capacity without reserving a start.
+// Print still enforces the limit immediately before launching the CLI.
+func (c *Core) SharedPlanBlocks(s Settings) (map[string]string, error) {
+	lim := bg.Limits(s.PlanLimits)
+	if !s.SharedPlanLimits || (lim.Concurrent == 0 && lim.PerHour == 0) {
+		return nil, nil
+	}
+	return bg.SharedBlocked(c.stateDir(), lim, c.now())
+}
+
 // InstalledRoutable lists the routable CLIs found on this machine.
 func (c *Core) InstalledRoutable() []string {
 	var out []string
@@ -1045,14 +1055,12 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	// instead of picking that one and being refused at the start. A
 	// pinned CLI keeps its pick and gets the refusal, which says why.
 	var sharedBusy []string
-	if pinH == "" && st.settings.SharedPlanLimits {
-		if lim := bg.Limits(st.settings.PlanLimits); lim.Concurrent > 0 || lim.PerHour > 0 {
-			if busy, err := bg.SharedBlocked(c.stateDir(), lim, c.now()); err == nil {
-				for pool := range busy {
-					sharedBusy = append(sharedBusy, pool)
-				}
-				sort.Strings(sharedBusy)
+	if pinH == "" {
+		if busy, err := c.SharedPlanBlocks(st.settings); err == nil {
+			for pool := range busy {
+				sharedBusy = append(sharedBusy, pool)
 			}
+			sort.Strings(sharedBusy)
 		}
 	}
 	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {

@@ -149,6 +149,14 @@ type runItem struct {
 	Record  *runrec.Record `json:"record,omitempty"`
 }
 
+// Only paired candidates use the Inbox's "pick a side" action.
+func runLocation(r *runrec.Record) string {
+	if r.AdaptiveSolo() {
+		return "adaptive"
+	}
+	return r.Where
+}
+
 // listRuns is the runs since since, newest first: background jobs that
 // haven't ended, runs going on in AFK, and every run record.
 func listRuns(home string, since time.Time, limit int) []runItem {
@@ -184,7 +192,7 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 		}
 		seen[r.ID] = true
 		r := r
-		it := runItem{ID: r.ID, Where: r.Where, Title: r.Title, Harness: r.Route.Harness, Model: r.Route.Model, Started: r.StartedAt, Ended: r.EndedAt, Record: &r}
+		it := runItem{ID: r.ID, Where: runLocation(&r), Title: r.Title, Harness: r.Route.Harness, Model: r.Route.Model, Started: r.StartedAt, Ended: r.EndedAt, Record: &r}
 		it.Status = runrec.StatusOf(r)
 		out = append(out, it)
 	}
@@ -267,7 +275,7 @@ func runDetail(home, id string) (runView, bool) {
 	switch {
 	case v.Record != nil:
 		r := v.Record
-		v.Run.Where, v.Run.Title, v.Run.Harness, v.Run.Model, v.Run.Started, v.Run.Ended = r.Where, r.Title, r.Route.Harness, r.Route.Model, r.StartedAt, r.EndedAt
+		v.Run.Where, v.Run.Title, v.Run.Harness, v.Run.Model, v.Run.Started, v.Run.Ended = runLocation(r), r.Title, r.Route.Harness, r.Route.Model, r.StartedAt, r.EndedAt
 		v.Run.Status = runrec.StatusOf(*r)
 	case v.Job != nil:
 		v.Run.Where, v.Run.Title, v.Run.Started, v.Run.Waiting = "bg", runrec.TitleOf(v.Job.Prompt), v.Job.Started, v.Job.Waiting

@@ -52,6 +52,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk runs recover <run>            continue a retained background patch
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--blind] [--check cmd] prompt   compare patches from two vendors
+  afk race --adaptive --check cmd prompt    offer a challenger if checks fail twice
   afk bg prompt                      send a task to the background, in its own worktree
   afk queue add prompt               hold a task until a plan has room (--when reset)
   afk sessions [--all] [--json]      the CLI sessions AFK started, to open again

@@ -33,6 +33,7 @@ import (
 const raceUsage = `afk race — the same task on two routes from different vendors
 
   afk race [options] [--] "<prompt>"   run it on both, side by side
+  afk race --adaptive --check "<cmd>" "<prompt>"   start with one plan
   afk race keep <race> a|b|none        choose later: bring in one side's
                                        changes, or neither
   afk race diff <race> a|b             inspect a blind candidate's patch
@@ -40,6 +41,9 @@ const raceUsage = `afk race — the same task on two routes from different vendo
   afk race reveal <race>               show routes after a blind decision
 
 Options:
+  --adaptive            blind review, starting one CLI. Offer another
+                        plan only for a repeatable failing patch.
+  --allow-second        preapprove one such challenger with --adaptive
   --blind               randomize the sides and judge patches without
                         route labels. --check compares fresh copies twice.
   --learn               with --blind --check, save verified outcomes
@@ -54,13 +58,15 @@ Options:
                         auto, such as codex, runs in auto inside its
                         side's worktree)
   --keep a|b|none       choose now, without being asked
-  --json                one JSON object with both sides, and no question
+  --json                one JSON result, no questions
 
 AFK picks the best route it has for the task, then the best one from a
 different vendor (another model maker, on another plan). Each side starts
 from your checkout's last commit in a git worktree of its own, on
 afk/<run>, so your working copy is untouched until you choose. Both run
-at the same time, one session on each plan.
+at the same time unless you use --adaptive. In adaptive mode the first
+--harness goes first. Without a terminal or with --json, a second start
+requires --allow-second. No patch or uncertain checks stop after one.
 
 Keeping a side brings its changes in as uncommitted changes. Blind
 review retains both patches for explicit cleanup with afk runs discard.
@@ -82,10 +88,11 @@ type raceOpts struct {
 	Task, Mode   string
 	// ModeGiven is whether --mode was given; without it Mode is the
 	// default, which the repository's permissions.default can tighten.
-	ModeGiven    bool
-	Keep         string
-	JSON         bool
-	Blind, Learn bool
+	ModeGiven             bool
+	Keep                  string
+	JSON                  bool
+	Blind, Learn          bool
+	Adaptive, AllowSecond bool
 }
 
 func parseRace(argv []string) (raceOpts, error) {
@@ -112,18 +119,22 @@ func parseRace(argv []string) (raceOpts, error) {
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
 			continue
-		case "--blind", "--learn":
+		case "--blind", "--learn", "--adaptive", "--allow-second", "--json":
 			if name != a {
 				return o, fmt.Errorf("%s takes no value", name)
 			}
-			if name == "--blind" {
+			switch name {
+			case "--blind":
 				o.Blind = true
-			} else {
+			case "--learn":
 				o.Learn = true
+			case "--adaptive":
+				o.Adaptive, o.Blind = true, true
+			case "--allow-second":
+				o.AllowSecond = true
+			case "--json":
+				o.JSON = true
 			}
-			continue
-		case "--json":
-			o.JSON = true
 			continue
 		case "--check", "--check-timeout", "--harness", "--task", "--mode", "--keep", "-p", "--prompt":
 			if v, err = value(&i, name); err != nil {
@@ -146,6 +157,9 @@ func parseRace(argv []string) (raceOpts, error) {
 			}
 			o.CheckTimeout = d
 		case "--harness":
+			if strings.TrimSpace(v) == "" {
+				return o, errors.New("--harness needs a CLI name")
+			}
 			if len(o.Harnesses) == 2 {
 				return o, errors.New("a race has two sides: --harness at most twice")
 			}
@@ -169,6 +183,12 @@ func parseRace(argv []string) (raceOpts, error) {
 		}
 	}
 	o.Prompt = strings.TrimSpace(strings.Join(words, " "))
+	if o.AllowSecond && !o.Adaptive {
+		return o, errors.New("--allow-second requires --adaptive")
+	}
+	if o.Adaptive && o.Check == "" {
+		return o, errors.New("--adaptive requires --check")
+	}
 	if o.Blind && o.Keep != "" {
 		return o, errors.New("--blind requires a decision after review, omit --keep")
 	}
@@ -322,18 +342,20 @@ type raceSide struct {
 	Patch string     `json:"patch,omitempty"`
 	Check *raceCheck `json:"check,omitempty"`
 
-	tree    *worktree.Tree
-	record  bool
-	rec     runrec.Record
-	blind   bool
-	verdict string
+	tree     *worktree.Tree
+	record   bool
+	rec      runrec.Record
+	blind    bool
+	launched bool
+	verdict  string
 }
 
 // race is a race as it ended.
 type race struct {
-	ID    string      `json:"race,omitempty"`
-	Sides []*raceSide `json:"sides"`
-	Kept  string      `json:"kept,omitempty"`
+	ID       string      `json:"race,omitempty"`
+	Sides    []*raceSide `json:"sides"`
+	Kept     string      `json:"kept,omitempty"`
+	adaptive bool
 }
 
 // racer runs a race from the checkout at repo.
@@ -527,6 +549,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()
 	res, err := c.Print(ctx, req, func(line string) { rc.say("%s: %s", label, line) })
+	s.launched = res.Launched
 	ended := time.Now()
 	s.Seconds = int64(ended.Sub(started).Round(time.Second) / time.Second)
 	switch {
@@ -683,11 +706,7 @@ func tail(s string, n int) string {
 	return "…" + strings.ToValidUTF8(s[len(s)-n:], "")
 }
 
-// save writes a side's run record, with the race it was part of.
-func (rc *racer) save(rs *race, s *raceSide) {
-	if !s.record {
-		return
-	}
+func (rs *race) link(s *raceSide) {
 	other := ""
 	for _, o := range rs.Sides {
 		if o != s && o.record {
@@ -699,6 +718,14 @@ func (rc *racer) save(rs *race, s *raceSide) {
 		e := s.Check.Exit
 		s.rec.Race.Check = &e
 	}
+}
+
+// save writes a side's run record, with the race it was part of.
+func (rc *racer) save(rs *race, s *raceSide) {
+	if !s.record {
+		return
+	}
+	rs.link(s)
 	if _, err := runrec.Write(rc.runs, s.rec); err != nil {
 		rc.say("side %s's run record couldn't be saved: %v", s.Side, err)
 		_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
@@ -875,6 +902,52 @@ func isTerminal(w io.Writer) bool {
 	return ok && term.IsTerminal(f.Fd())
 }
 
+func (rc *racer) parallel(ctx context.Context, o raceOpts, f engine.RouteFlags, stderr io.Writer) (*race, int) {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	eligible := onPlan
+	if o.Blind {
+		eligible = nativePlan
+	}
+	sides, err := eligibleRace(pctx, rc.c, f, o.Prompt, o.Harnesses, eligible)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "afk race: interrupted")
+			return nil, 130
+		}
+		if o.Blind {
+			fmt.Fprintln(stderr, "afk race: could not select two eligible plans for a blind race. Check afk status.")
+		} else {
+			fmt.Fprintln(stderr, "afk race:", err)
+		}
+		code := core.ExitCode(err)
+		if code == 0 || code == 5 {
+			code = 1
+		}
+		return nil, code
+	}
+	if o.Blind {
+		if err := shuffleRace(&sides); err != nil {
+			fmt.Fprintln(stderr, err)
+			return nil, 1
+		}
+		fmt.Fprintln(stderr, "Blind race on two plans. Edits may use auto in isolated worktrees. Ctrl+C stops both.")
+	}
+	for i, r := range sides {
+		rc.say("%c  %s", 'a'+i, routeName(r))
+	}
+	rc.say("Both are working, each in a worktree of its own. ctrl+c stops both.")
+	rs, err := rc.run(ctx, o, sides)
+	if err != nil {
+		fmt.Fprintln(stderr, "afk race:", err)
+		if errors.Is(err, errInterrupted) {
+			return nil, 130
+		}
+		return nil, 1
+	}
+	return rs, 0
+}
+
 // main runs the race, shows it, and keeps what you choose.
 func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask bool, stdout, stderr io.Writer) int {
 	var mu sync.Mutex
@@ -887,47 +960,15 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		fmt.Fprintln(stderr, line)
 	}
 	f := engine.RouteFlags{Repo: rc.repo, Perm: o.Mode, PermIsDefault: !o.ModeGiven, Task: o.Task, NotYourPin: true}
-	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	eligible := onPlan
-	if o.Blind {
-		eligible = nativePlan
+	var rs *race
+	var code int
+	if o.Adaptive {
+		rs, code = rc.adaptive(ctx, o, f, in, ask && !o.JSON, stdout, stderr)
+	} else {
+		rs, code = rc.parallel(ctx, o, f, stderr)
 	}
-	sides, err := eligibleRace(pctx, rc.c, f, o.Prompt, o.Harnesses, eligible)
-	cancel()
-	if err != nil {
-		if ctx.Err() != nil {
-			fmt.Fprintln(stderr, "afk race: interrupted")
-			return 130
-		}
-		if o.Blind {
-			fmt.Fprintln(stderr, "afk race: could not select two eligible plans for a blind race. Check afk status.")
-		} else {
-			fmt.Fprintln(stderr, "afk race:", err)
-		}
-		code := core.ExitCode(err)
-		if code == 0 || code == 5 {
-			code = 1
-		}
+	if rs == nil {
 		return code
-	}
-	if o.Blind {
-		if err := shuffleRace(&sides); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		fmt.Fprintln(stderr, "Blind race on two plans. Edits may use auto in isolated worktrees. Ctrl+C stops both.")
-	}
-	for i, r := range sides {
-		rc.say("%c  %s", 'a'+i, routeName(r))
-	}
-	rc.say("Both are working, each in a worktree of its own. ctrl+c stops both.")
-	rs, err := rc.run(ctx, o, sides)
-	if err != nil {
-		fmt.Fprintln(stderr, "afk race:", err)
-		if errors.Is(err, errInterrupted) {
-			return 130
-		}
-		return 1
 	}
 	interrupted := ctx.Err() != nil
 	// The sides are done: from here ctrl+c at the question ends afk race,
@@ -1076,12 +1117,16 @@ func drain(c chan os.Signal) {
 }
 
 func raceExit(rs *race) int {
+	code := 5
 	for _, s := range rs.Sides {
 		if s.OK {
-			return 0
+			if !rs.adaptive || s.verdict == "improved" || s.verdict == "already-passing" {
+				return 0
+			}
+			code = 1
 		}
 	}
-	return 5
+	return code
 }
 
 func keptLine(w io.Writer, choice string, applied []string, repo string) {
