@@ -203,6 +203,14 @@ type Adaptive struct {
 	Verdict   string     `json:"verdict"`
 	Reason    string     `json:"reason"`
 	Consensus *Consensus `json:"consensus,omitempty"`
+	Autopilot *PilotStep `json:"autopilot,omitempty"`
+}
+
+// PilotStep describes one bounded attempt on the task's original base.
+type PilotStep struct {
+	Action    string `json:"action"`
+	MaxStarts int    `json:"max_starts"`
+	Launched  bool   `json:"launched"`
 }
 
 // Consensus is a decision before a possible second launch. Both records

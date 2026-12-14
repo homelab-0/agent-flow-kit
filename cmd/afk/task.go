@@ -14,11 +14,12 @@ import (
 // Only export the fields the history view needs. Run records can contain
 // private titles, paths and vendor session identifiers.
 type taskTurn struct {
-	Run    string `json:"run"`
-	CLI    string `json:"cli"`
-	Model  string `json:"model"`
-	Status string `json:"status"`
-	Via    string `json:"via"`
+	Run      string           `json:"run"`
+	CLI      string           `json:"cli"`
+	Model    string           `json:"model"`
+	Status   string           `json:"status"`
+	Via      string           `json:"via"`
+	Decision *runrec.Adaptive `json:"decision,omitempty"`
 }
 
 type taskHistory struct {
@@ -62,7 +63,12 @@ func traceTask(dir, id string) (taskHistory, error) {
 		case r.Handoff != "":
 			via = "switch"
 		}
-		history.Turns = append(history.Turns, taskTurn{Run: r.ID, CLI: r.Route.Harness, Model: r.Route.Model, Status: runrec.StatusOf(r), Via: via})
+		turn := taskTurn{Run: r.ID, CLI: r.Route.Harness, Model: r.Route.Model, Status: runrec.StatusOf(r), Via: via}
+		if r.AdaptiveSolo() && r.Adaptive.Autopilot != nil {
+			turn.Via = r.Adaptive.Autopilot.Action
+			turn.Decision = r.Adaptive
+		}
+		history.Turns = append(history.Turns, turn)
 		if r.ID == history.Task {
 			slices.Reverse(history.Turns)
 			return history, nil
@@ -88,7 +94,13 @@ func runsTaskCmd(args []string, stdout, stderr io.Writer) int {
 	} else if err == nil {
 		fmt.Fprintln(stdout, "Task", tui.CleanOutput(history.Task))
 		for _, r := range history.Turns {
-			fmt.Fprintf(stdout, "%s  %-8s  %-7s  %s\n", tui.CleanOutput(r.Run), r.Via, r.Status, tui.CleanOutput(strings.TrimSpace(r.CLI+" "+r.Model)))
+			fmt.Fprintf(stdout, "%s  %-8s  %-7s  %s\n", tui.CleanOutput(r.Run), tui.CleanOutput(r.Via), r.Status, tui.CleanOutput(strings.TrimSpace(r.CLI+" "+r.Model)))
+			if d := r.Decision; d != nil {
+				fmt.Fprintf(stdout, "  %s · %s · limit %d\n", tui.CleanOutput(d.Verdict), tui.CleanOutput(d.Reason), d.Autopilot.MaxStarts)
+				if d.Consensus != nil {
+					fmt.Fprintln(stdout, "  "+consensusLine(*d.Consensus))
+				}
+			}
 		}
 	}
 	if err != nil {

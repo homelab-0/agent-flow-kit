@@ -102,6 +102,31 @@ func RemoveAll(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// Baseline exports just the starting commit for a preflight check. The
+// command never runs in the new agent worktree or the original checkout.
+func Baseline(ctx context.Context, t Tree, check func(string) error) (bool, error) {
+	dir, err := os.MkdirTemp("", "afk-baseline-")
+	if err != nil {
+		return false, err
+	}
+	c := &Candidate{tree: t, dir: dir}
+	defer c.Close()
+	return c.Snapshot(ctx, false, check)
+}
+
+// CheckStart requires the original commit and an untouched new worktree.
+func CheckStart(ctx context.Context, t Tree) error {
+	current, err := Load(filepath.Dir(t.Path), t.Run)
+	if err != nil || current != t {
+		return errors.New("worktree metadata changed before launch")
+	}
+	head, err := git(ctx, t.Repo, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil || strings.TrimSpace(head) != t.Base {
+		return errors.New("source checkout moved before launch")
+	}
+	return CheckSeed(ctx, t, fmt.Sprintf("%x", sha256.Sum256(nil)))
+}
+
 // Snapshot exports the original commit or the commit plus the frozen
 // patch. The scratch index is outside the export and never the run's own.
 // Return true if the check changed tracked files or added nonignored files.

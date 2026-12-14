@@ -40,7 +40,7 @@ jobs:
       - name: go test
         if: runner.os != 'Windows'
         run: go test ./...
-      - name: Check consensus decisions and exact CLI starts
+      - name: Check Autopilot budgets, consensus decisions and exact CLI starts
         if: runner.os == 'Linux'
         run: |
           go build -o "$RUNNER_TEMP/afk" ./cmd/afk

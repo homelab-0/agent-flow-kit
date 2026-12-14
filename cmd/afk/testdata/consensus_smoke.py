@@ -60,6 +60,34 @@ def smoke(home, binary):
         "commit", "-qm", "initial")
     starts = home / "starts"
 
+    def pilot(command, expected, status, *flags):
+        starts.write_text("")
+        (home / "number").write_text("1")
+        result = run(binary, "autopilot", "--json", "--check", command,
+                     "--harness", "claude", *flags, "fix the parser for example 7", status=status)
+        assert "".join(starts.read_text().splitlines()) == expected, result
+        receipt = json.loads(result.stdout)
+        assert receipt["starts"] == len(expected) <= receipt["max_starts"], receipt
+        assert not run("git", "status", "--porcelain").stdout
+        for private in ("private", "draft", "finished", "example"):
+            assert private not in result.stdout + result.stderr, result
+        return receipt
+
+    cap = ["--max-starts", "3"]
+    assert pilot('echo x > "$HOME/marker"', "", 0, "--preview", *cap)["preview"]
+    assert not (home / "marker").exists()
+    assert pilot("true", "", 1, *cap)["reason"] == "already-passing"
+    assert pilot("echo x > artifact", "", 1, *cap)["reason"] == "check-modified-files"
+    assert pilot("false", "A", 1)["reason"] == "budget-exhausted"
+    assert pilot("test -f draft", "A", 0, *cap)["reason"] == "improved"
+    win = pilot("test -f finished", "AB", 0, *cap)
+    trace = json.loads(run(binary, "runs", "task", win["verified_run"], "--json").stdout)
+    assert [t["via"] for t in trace["turns"]] == ["start", "independent"]
+    retry = pilot("false", "ABA", 1, *cap)
+    assert retry["reason"] == "duplicate-patch", retry
+    assert retry["attempts"][-1]["action"] == "retry"
+    print("PASS autopilot preview, zero starts, caps, retry, verification and history")
+
     def race(number, command, expected, status, *flags):
         starts.write_text("")
         (home / "number").write_text(str(number))
@@ -92,6 +120,8 @@ def smoke(home, binary):
             saved = run(binary, "race", "review", final["race"], "--json")
             assert json.loads(saved.stdout) == final
         print("PASS", basis, forecast)
+    assert pilot("false", "A", 1, *cap)["reason"] == "consensus-skip"
+    print("PASS autopilot respects consensus exclusions")
 
 
 if __name__ == "__main__":

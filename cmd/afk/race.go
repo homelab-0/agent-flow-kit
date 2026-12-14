@@ -103,9 +103,14 @@ type raceOpts struct {
 	Blind, Learn          bool
 	Adaptive, AllowSecond bool
 	Consensus, Preview    bool
+	MaxStarts             int // nonzero only for autopilot
 }
 
 func parseRace(argv []string) (raceOpts, error) {
+	return parseAttempts(argv, false)
+}
+
+func parseAttempts(argv []string, pilot bool) (raceOpts, error) {
 	o := raceOpts{CheckTimeout: 10 * time.Minute, Mode: "edits"}
 	var words []string
 	value := func(i *int, name string) (string, error) {
@@ -128,6 +133,9 @@ func parseRace(argv []string) (raceOpts, error) {
 		var err error
 		switch name {
 		case "--":
+			if a != "--" {
+				return o, errors.New("use -- before the prompt")
+			}
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
 			continue
@@ -152,6 +160,16 @@ func parseRace(argv []string) (raceOpts, error) {
 				o.JSON = true
 			}
 			continue
+		case "--max-starts":
+			if !pilot || o.MaxStarts != 0 {
+				return o, errors.New("--max-starts is only valid once with autopilot")
+			}
+			v, err = value(&i, name)
+			if err != nil || len(v) != 1 || v[0] < '1' || v[0] > '3' {
+				return o, errors.New("--max-starts must be 1, 2 or 3")
+			}
+			o.MaxStarts = int(v[0] - '0')
+			continue
 		case "--check", "--check-timeout", "--harness", "--task", "--mode", "--keep", "-p", "--prompt":
 			if v, err = value(&i, name); err != nil {
 				return o, err
@@ -165,6 +183,9 @@ func parseRace(argv []string) (raceOpts, error) {
 		}
 		switch name {
 		case "--check":
+			if pilot && o.Check != "" {
+				return o, errors.New("give --check only once")
+			}
 			o.Check = strings.TrimSpace(v)
 			if o.Check == "" || strings.HasPrefix(o.Check, "-") {
 				return o, errors.New("--check needs a command")
@@ -202,6 +223,21 @@ func parseRace(argv []string) (raceOpts, error) {
 		}
 	}
 	o.Prompt = strings.TrimSpace(strings.Join(words, " "))
+	if pilot {
+		if o.Blind || o.AllowSecond || o.Keep != "" || len(o.Harnesses) > 1 || o.Learn && o.Preview {
+			return o, errors.New("autopilot accepts one starter, no race or keep flags and no learning in preview")
+		}
+		if o.Check == "" || o.Prompt == "" || o.CheckTimeout > time.Hour {
+			return o, errors.New("provide --check, a task and a check timeout of at most 1h")
+		}
+		if o.MaxStarts == 0 {
+			o.MaxStarts = 1
+		}
+		// Use the native plan guard and frozen patch path, never the
+		// standard race check in the agent's own working tree.
+		o.Blind = true
+		return o, nil
+	}
 	if o.Preview && (!o.Consensus || o.AllowSecond || o.Learn) {
 		return o, errors.New("--preview requires --consensus without --learn or --allow-second")
 	}
@@ -364,13 +400,14 @@ type raceSide struct {
 	Patch string     `json:"patch,omitempty"`
 	Check *raceCheck `json:"check,omitempty"`
 
-	tree     *worktree.Tree
-	record   bool
-	rec      runrec.Record
-	blind    bool
-	launched bool
-	verdict  string
-	trial    *runrec.Proof
+	tree        *worktree.Tree
+	record      bool
+	rec         runrec.Record
+	blind       bool
+	launched    bool
+	verdict     string
+	trial       *runrec.Proof
+	beforeStart func(context.Context) error
 }
 
 // race is a race as it ended.
@@ -573,7 +610,16 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
 	if o.Blind {
 		req.Flags.OwnSignIn = true
-		req.BeforeAttempt = blindPlan(s.Route)
+		plan := blindPlan(s.Route)
+		req.BeforeAttempt = func(ctx context.Context, r engine.Route) error {
+			if err := plan(ctx, r); err != nil {
+				return err
+			}
+			if s.beforeStart != nil {
+				return s.beforeStart(ctx)
+			}
+			return nil
+		}
 	}
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()

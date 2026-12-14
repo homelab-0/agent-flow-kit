@@ -1032,6 +1032,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	case TabAPI:
 		return p.apiKey(k)
 	case TabRuns:
+		if k == "P" {
+			return p.run("autopilot")
+		}
 		if k == "i" {
 			return p.run("race", "inbox")
 		}
