@@ -189,75 +189,85 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 	if v.Source != "" {
 		out = append(out, line{sg(t.Dim, " scored by  "), sg(t.Plain, v.Source)})
 	}
-	bw := 7
-	if w >= 100 {
-		bw = 20
+	summary := Coverage(v.Rows)
+	out = append(out, line{sg(t.Bold, fmt.Sprintf(" %d models", summary.Total)), sg(t.OK, fmt.Sprintf("  %d free", summary.Free)), sg(t.Accent, fmt.Sprintf("  %d local", summary.Local)), sg(t.Plain, fmt.Sprintf("  %d tested", summary.Tested)), sg(t.Dim, "   f free · L local · m measured")}, line{sg(t.Plain, " "+summary.Text()), sg(t.Dim, "   p personal · t tested")})
+	if p.benchPersonal {
+		out = append(out, line{sg(t.Accent, " Personal order"), sg(t.Dim, " · benchmark plus learned adjustments where available")})
 	}
-	// The bars start a little under the lowest score shown, so close
-	// scores look different; the header says where.
-	lo := 100.0
-	for _, r := range v.Rows {
-		if r.Score != nil {
-			lo = min(lo, *r.Score)
+	var ref *BenchRow
+	if p.benchCompare != "" && p.raw.bench != nil {
+		for i := range p.raw.bench.Rows {
+			r := &p.raw.bench.Rows[i]
+			if r.identity() == p.benchCompare {
+				ref = r
+				break
+			}
 		}
 	}
-	lo = max(0, float64(int((lo-5)/10))*10)
-	if lo >= 100 {
-		lo = 0
+	if ref != nil {
+		out = append(out, line{sg(t.Accent, " Compare with "), sg(t.Bold, CleanOutput(ref.Model)), sg(t.Dim, " · space clears")})
 	}
+	modelW := min(42, max(20, w-60))
+	bw := min(15, max(0, w-modelW-57))
 	scoreHead := "score"
-	if lo > 0 && bw >= 15 {
-		scoreHead = fmt.Sprintf("score (bars from %.0f)", lo)
+	if p.benchPersonal {
+		scoreHead = "yours"
 	}
-	out = append(out, nil, line{sg(t.Dim, "   #  "+col("model", 20)+col("via", 10)+col("cost", 9)+col(scoreHead, bw+8)+col("basis", 10)+"your runs")})
+	out = append(out, line{sg(t.Dim, "   #  "+col("model", modelW)+col("via", 10)+col("cost", 9)+col(scoreHead, bw+8)+col("basis", 10)+"runs")})
 	for i, r := range v.Rows {
+		score := r.DisplayScore(p.benchPersonal)
 		rank := "  —  "
-		if r.Score != nil {
+		if score != nil {
 			rank = fmt.Sprintf(" %2d  ", i+1)
 		}
-		row := append(line{sg(t.Dim, rank), sg(t.Plain, gapCol(r.Model, 20))}, t.viaLogos(r.Via)...)
-		row = append(row, sg(t.Plain, " "+col(r.Cost, 9)))
-		if r.Score != nil {
-			pct := *r.Score
-			row = append(row, p.wideMeterAccent((pct-lo)*100/(100-lo), bw)...)
-			row = append(row, sg(t.Plain, fmt.Sprintf("  %5.1f ", pct)))
-		} else {
-			row = append(row, sg(t.Dim, strings.Repeat("·", bw)+"    n/a "))
+		if p.filter[TabBench] == "tested" {
+			rank = fmt.Sprintf(" %2d  ", i+1)
 		}
-		bst := t.OK
+		name := r.Model
+		if r.Harness == "opencode" {
+			name = strings.TrimPrefix(name, "opencode/")
+		}
+		row := append(line{sg(t.Dim, rank), sg(t.Plain, gapCol(CleanOutput(name), modelW))}, t.viaLogos(r.Via)...)
+		row = append(row, sg(t.Plain, " "+col(r.Cost, 9)))
+		bst := t.Dim
 		switch r.Basis {
-		case "estimate", "stale", "unrated":
-			bst = t.Dim
-		case "capped", "partial":
+		case "measured":
+			bst = t.OK
+		case "inferred", "capped", "partial":
 			bst = t.Warn
 		}
-		row = append(row, sg(bst, " "+col(r.Basis, 10)), sg(t.Plain, ratingsText(r)))
+		if score != nil {
+			if bw > 0 {
+				// A dim bar for estimates and a consistent 0–100 scale.
+				meter := p.wideMeterAccent(*score, bw)
+				if r.Basis != "measured" {
+					meter[0].st = bst
+				}
+				row = append(row, meter...)
+			}
+			row = append(row, sg(bst, fmt.Sprintf("  %5.1f ", *score)))
+		} else {
+			row = append(row, sg(t.Dim, strings.Repeat(" ", bw)+"      — "))
+		}
+		rating := ratingsText(r)
+		if r.Trial != nil {
+			rating = r.TrialText()
+		}
+		row = append(row, sg(bst, " "+col(CleanOutput(r.Basis), 10)), sg(t.Plain, rating))
 		selected := p.selRow(row, i, w)
 		if i == p.sel[TabBench] && r.Source != "" {
 			out = append(out, append(selected, scrollAnchor()))
-			more := []string{r.Model, r.Harness, r.Source}
-			if r.Endpoint != "" {
-				more = append(more, r.Endpoint)
+			if ref != nil {
+				compare := "no comparable score"
+				if other := ref.DisplayScore(p.benchPersonal); score != nil && other != nil {
+					compare = fmt.Sprintf("%+.2f points", *score-*other)
+				}
+				if ref.Trial != nil && r.Trial != nil {
+					compare += " · trials " + r.TrialText() + " vs " + ref.TrialText()
+				}
+				out = append(out, line{sg(t.Accent, "     "+CleanOutput(ref.Model)+" · "+compare), scrollAnchor()})
 			}
-			if r.Price != "" {
-				more = append(more, r.Price)
-			}
-			if r.Note != "" {
-				more = append(more, r.Note)
-			}
-			if r.Evidence != "" {
-				more = append(more, r.Evidence)
-			}
-			if r.Rank != nil && r.Listed > 0 {
-				more = append(more, fmt.Sprintf("rank %.0f of %d fetched rows", *r.Rank, r.Listed))
-			}
-			if r.Synced != "" {
-				more = append(more, "synced "+r.Synced)
-			}
-			if len(r.Measured) > 0 {
-				more = append(more, "Measured for "+strings.Join(r.Measured, ", "))
-			}
-			for _, s := range wrap(CleanOutput(strings.Join(more, " · ")), max(w-6, 20)) {
+			for _, s := range wrap(CleanOutput(r.Model+" · "+r.Details()), max(w-6, 20)) {
 				out = append(out, line{sg(t.Dim, "     "+s), scrollAnchor()})
 			}
 		} else {
@@ -286,11 +296,8 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 	if v.Problems != "" {
 		out = append(out, nil, line{sg(t.Warn, " "+v.Problems)})
 	}
-	out = append(out, nil,
-		line{sg(t.OK, " measured"), sg(t.Dim, " read off a leaderboard   "), sg(t.Warn, "capped"), sg(t.Dim, " the board doesn't list it")},
-		line{sg(t.Dim, " estimate AFK's catalog figure, not measured")},
-		line{sg(t.Dim, " your runs: your ratings after runs, ✓ solved  ~ partly  ✗ wrong pick")})
-	return out, line{sg(t.Key, "←→"), sg(t.Dim, " task  "), sg(t.Key, "s"), sg(t.Dim, " sync  "), sg(t.Key, "/"), sg(t.Dim, " filter · cost:free")}
+	out = append(out, nil, line{sg(t.OK, " measured"), sg(t.Dim, " board result   "), sg(t.Warn, "inferred"), sg(t.Dim, " dated match   estimate · catalog")}, line{sg(t.Dim, " runs · trial passes or your ratings   t tested · p personal order")})
+	return out, line{sg(t.Key, "←→"), sg(t.Dim, " task "), sg(t.Key, "b"), sg(t.Dim, " evaluate "), sg(t.Key, "space"), sg(t.Dim, " compare "), sg(t.Key, "s"), sg(t.Dim, " sync ")}
 }
 
 // wideMeterAccent is a 0-100 score as a bar n cells wide with eighth
@@ -658,4 +665,58 @@ func splitArgs(s string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+func (r BenchRow) identity() string {
+	return strings.Join([]string{r.Harness, r.Model, r.Cost, r.Endpoint}, "\x00")
+}
+
+func (p *Panel) benchBoardKey(k string) tea.Cmd {
+	if filter := map[string]string{"f": "cost:free", "L": "cost:local", "m": "basis:measured", "t": "tested"}[k]; filter != "" {
+		if p.filter[TabBench] == filter {
+			filter = ""
+		}
+		p.setFilter(filter)
+		return nil
+	}
+	if k == "p" {
+		p.benchPersonal = !p.benchPersonal
+		p.refilter(TabBench)
+		p.sel[TabBench] = 0
+		return nil
+	}
+	if !p.loaded(TabBench) || len(p.data.bench.Rows) == 0 {
+		return nil
+	}
+	p.clampSel()
+	r := p.data.bench.Rows[p.sel[TabBench]]
+	if k == " " || k == "space" {
+		if p.benchCompare != "" {
+			p.benchCompare = ""
+		} else {
+			p.benchCompare = r.identity()
+		}
+		return nil
+	}
+	args := []string{"bench", "eval"}
+	target := ""
+	switch r.Cost {
+	case "free":
+		args = append(args, "--free", r.Model)
+		target = "Remote OpenCode will receive five fixed questions. Provider limits and data policies apply."
+	case "local":
+		args = append(args, "--local", r.Model, "--endpoint", r.Endpoint)
+		target = "Five fixed questions on your local engine at " + r.Endpoint + "."
+	default:
+		p.notice = "Choose a verified free or local model (f or L) to evaluate."
+		return nil
+	}
+	p.ask = &panelAsk{tab: TabBench, label: "type RUN", verb: "evaluate", hint: CleanOutput(r.Model + " · " + target + " No fallback. Up to 90 seconds per question."), done: func(text string) tea.Cmd {
+		if text != "RUN" {
+			p.notice = "Evaluation cancelled."
+			return nil
+		}
+		return p.run(append(args, "--run")...)
+	}}
+	return nil
 }

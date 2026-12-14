@@ -22,6 +22,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/assist"
+	"github.com/homelab-0/agent-flow-kit/internal/benchtrial"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -366,6 +367,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 	tc := router.TaskClass(stage, risk, []string{"code"}, 1, 0)
 	outcomes, _ := core.OutcomeReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo)
 	v := &tui.BenchView{Task: task}
+	trialDir := statedir.Dir(s.c.Home, s.getenv)
 	names := map[string]bool{}
 	// Some installed harnesses report a list even though automatic
 	// selection doesn't support their plans. Include those for inspection.
@@ -458,7 +460,8 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 				row.Basis = "stale"
 			}
 			if bm.Name != "" {
-				names[bm.Name] = true
+				name, _, _ := strings.Cut(bm.Name, " #")
+				names[name] = true
 			}
 		}
 		for kind, b := range c.Benchmarks {
@@ -469,17 +472,33 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		sort.Strings(row.Measured)
 		st := outcomes[router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]
 		row.Solved, row.Partly, row.Wrong = st.Solved, st.Partly, st.Wrong
+		row.Seen = st.Seen
+		if learned := r.Outcomes[router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]; learned.Moves() {
+			adj := learned.Adjustment()
+			row.Adjustment = &adj
+			row.Seen = learned.Seen
+		}
+		if cost == "free" || cost == "local" {
+			row.Trial = benchtrial.Latest(trialDir, c.Model, cost, c.EngineURL())
+		}
+		row.Confidence = row.Basis
+		if row.Basis == "measured" {
+			row.Confidence = "single board"
+			if len(row.Parts) > 1 {
+				row.Confidence = "blend"
+			}
+		}
 		v.Rows = append(v.Rows, row)
 	}
-	sort.SliceStable(v.Rows, func(i, j int) bool {
-		a, b := v.Rows[i].Score, v.Rows[j].Score
-		return a != nil && (b == nil || *a > *b)
-	})
+	tui.SortBench(v.Rows, false, false)
 	var bn []string
 	for n := range names {
 		bn = append(bn, n)
 	}
 	sort.Strings(bn)
+	if len(bn) > 1 && bn[0] == router.EstimateName {
+		bn = append(bn[1:], bn[0])
+	}
 	src := ""
 	if len(bn) > 0 {
 		src = bn[0]

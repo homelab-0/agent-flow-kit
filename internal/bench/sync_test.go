@@ -630,8 +630,10 @@ func TestPaginatedCodingBoard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		found := false
 		for _, m := range cat.Models {
 			if m.Name == "Example" {
+				found = true
 				standard := m.Benchmarks["coding_standard"]
 				if standard.Listed != 2 || *standard.Rank != 30 || *m.Benchmarks["research"].Rank != 1 || m.Benchmarks["coding_complex"].Score != nil {
 					t.Fatalf("wrong category %+v", m)
@@ -642,7 +644,7 @@ func TestPaginatedCodingBoard(t *testing.T) {
 				}
 			}
 		}
-		if len(cat.Models) != 2 {
+		if !found || len(cat.Models) != 2 {
 			t.Fatal("missing board models")
 		}
 	}

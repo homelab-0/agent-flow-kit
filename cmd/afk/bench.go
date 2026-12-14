@@ -19,7 +19,9 @@ import (
 
 const benchUsage = `afk bench — the benchmark catalog the router scores models with
 
-  afk bench models [--task KIND] [--harness NAME] [--free] [--local] [--json]
+  afk bench models [--task KIND] [--harness NAME] [--free] [--local]
+                   [--measured] [--tested] [--personal] [--details] [--json]
+  afk bench eval (--local ID | --free opencode/ID) [--run] [--json]
   afk bench sync [--json]   refresh it now from the public leaderboards
   afk bench source ...      list, add, test or turn off a leaderboard
   afk bench weight ...      set a leaderboard's weight in the blend
@@ -44,6 +46,8 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch argv[0] {
+	case "eval":
+		return benchEval(core.New(), argv[1:], stdout, stderr)
 	case "models":
 		return benchModels(core.New(), argv[1:], stdout, stderr)
 	case "source", "sources":
