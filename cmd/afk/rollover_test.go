@@ -342,3 +342,40 @@ func TestPredictiveRolloverNeedsComparableReadings(t *testing.T) {
 		t.Fatal("off forecast a rollover")
 	}
 }
+
+func TestAutomaticHandoffHonorsNewModelAndEffort(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 720000, false), 0 }
+	cv := h.began(t, "claude")
+	cv.route.Model, cv.route.Effort = "sonnet", "high"
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("no automatic handoff")
+	}
+	h.handoff = pend
+	_, next, _, out := h.send(t, "continue", engine.RouteFlags{Model: "opus", Effort: "low"}, cv)
+	argv := stubs.last()
+	if next == nil || !slices.Contains(argv, "opus") || !slices.Contains(argv, "low") || slices.Contains(argv, "--resume") {
+		t.Fatalf("%q\n%s", argv, out)
+	}
+}
+
+func TestNoGrowthForecastAcrossFailedModelChange(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 320000, false), 0 }
+	cv := h.began(t, "claude")
+	cv.route.Model = "sonnet"
+	stubs.answer = func(string, []string) (string, int) {
+		s := strings.ReplaceAll(saidWithContext("connection lost", 300000, false), "claude-sonnet", "claude-opus")
+		return strings.Replace(s, `"is_error":false`, `"is_error":true`, 1), 1
+	}
+	_, same, _, out := h.send(t, "try opus", engine.RouteFlags{Model: "opus"}, cv)
+	if same != cv || cv.ctx == nil || cv.ctx.Used != 300000 || cv.ctxModel != "opus" || cv.route.Model != "sonnet" {
+		t.Fatalf("model %s: %s", cv.ctxModel, out)
+	}
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 650000, false), 0 }
+	_, next, _, _ := h.send(t, "continue", engine.RouteFlags{Model: "sonnet"}, cv)
+	if next == nil || next.growth != 0 || rolloverDue(sessionSettings(h.c, ""), next) != "" {
+		t.Fatal("forecast across failed model change")
+	}
+}

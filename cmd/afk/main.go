@@ -509,6 +509,7 @@ type conversation struct {
 	// the CLI reported it (nil when it reported nothing), and compactions
 	// how often the CLI said it compacted the session.
 	ctx         *session.Context
+	ctxModel    string // model of this reading, even on failed follow-ups
 	compactions int
 	// link is its place in a chain of sessions rolled over one into the
 	// next (0 or 1 for the first), rolledFrom the last run of the session
@@ -687,7 +688,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			if flags.Harness != "" {
 				lipgloss.Println(theme.NoteText("the handoff note goes to " + h.handoff.To + ", not " + flags.Harness + " as pinned: /switch " + flags.Harness + " sends it there instead"))
 			}
-			flags.Harness, flags.Model = h.handoff.To, ""
+			if !h.handoff.Rollover || flags.Harness != "" {
+				flags.Model = ""
+			}
+			flags.Harness = h.handoff.To
 		}
 		if ho := h.handoff; ho.Rollover {
 			// A fresh session of the same CLI goes on with the model and
@@ -701,10 +705,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			} else {
 				lipgloss.Println(theme.NoteText("the fresh session runs " + flags.Model + ", as pinned, not " + ho.Model))
 			}
-			if ho.Effort != "" {
+			if ho.Effort != "" && flags.Effort == "" {
 				flags.Effort = ho.Effort
 			}
 			flags.NotYourPin = true
+			flags.OwnSignIn = true // a handoff must stay on the native login
 		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
@@ -825,7 +830,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// A turn that ended before the CLI named its window (one stopped
 	// before its result) keeps the window the same CLI and model
 	// reported before: still the CLI's own figure.
-	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model == conv.route.Model {
+	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model != "" && route.Model == conv.ctxModel {
 		cx.Window = prevCtx.Window
 	}
 	// compactions is the session's count so far; fresh the ones this
@@ -836,9 +841,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	switch {
 	case next != nil && next != conv:
-		next.ctx, next.compactions = cx, compactions
+		next.ctx, next.compactions, next.ctxModel = cx, compactions, route.Model
 		next.growth = 0
-		if fresh == 0 && prevCtx != nil && cx != nil && cx.Source == prevCtx.Source && cx.Window == prevCtx.Window && route.Model == conv.route.Model {
+		if fresh == 0 && prevCtx != nil && cx != nil && cx.Source == prevCtx.Source && cx.Window == prevCtx.Window && route.Model != "" && route.Model == conv.ctxModel {
 			next.growth = max(0, cx.Used-prevCtx.Used)
 		}
 		if next.turns == 1 {
@@ -848,7 +853,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		// A follow-up that failed: the conversation stays, and so does
 		// what its session reported.
 		if cx != nil || fresh > 0 {
-			conv.ctx = cx
+			conv.ctx, conv.ctxModel, conv.growth = cx, route.Model, 0
 		}
 		conv.compactions = compactions
 	}

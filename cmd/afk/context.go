@@ -67,7 +67,7 @@ func compactedNote(cli string, n int) string {
 // a turn's. A CLI that reports only in a headless turn's stream (Claude
 // Code) is unknown until the next turn.
 func (cv *conversation) reopened(home string, getenv func(string) string) {
-	cv.growth = 0
+	cv.growth, cv.ctxModel = 0, "" // the vendor screen may have changed models
 	if cv.route.Harness == "codex" {
 		if cx, comp, err := session.CodexContext(home, getenv, cv.session); err == nil {
 			cv.ctx, cv.compactions = cx, comp
