@@ -172,6 +172,14 @@ Add `--learn` to let repeatable improvements and regressions guide future routin
 
 A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
 
+### Give a fix a start budget
+
+```sh
+afk autopilot --max-starts 2 --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
+```
+
+AFK verifies the bug twice on the last commit before spending a start. If the check already passes, it starts no agent. It can try an independent solution or retry once within your budget, stops on a verified fix and leaves the patch for review. The default is one start. Add `--preview` to see a possible path without running the check or any agents. Press **P** on the Usage tab for guided setup. [Autopilot decisions and limits](docs/guides/autopilot.md).
+
 ### Start with one agent
 
 ```sh
@@ -260,6 +268,7 @@ afk runs task <run> [--json]            trace saved turns across switches, rollo
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--blind] [--check cmd] prompt compare two vendors and choose a patch
+afk autopilot --check cmd prompt        verify a fix within --max-starts 1..3
 afk race --adaptive --check cmd prompt  offer a challenger if checks fail twice
 afk race --consensus --check cmd prompt use paired history or add --preview
 afk race inbox [--json]                 review pending blind races

@@ -102,6 +102,31 @@ func RemoveAll(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// Baseline exports just the starting commit for a preflight check. The
+// command never runs in the new agent worktree or the original checkout.
+func Baseline(ctx context.Context, t Tree, check func(string) error) (bool, error) {
+	dir, err := os.MkdirTemp("", "afk-baseline-")
+	if err != nil {
+		return false, err
+	}
+	c := &Candidate{tree: t, dir: dir}
+	defer c.Close()
+	return c.Snapshot(ctx, false, check)
+}
+
+// CheckStart requires the original commit and an untouched new worktree.
+func CheckStart(ctx context.Context, t Tree) error {
+	current, err := Load(filepath.Dir(t.Path), t.Run)
+	if err != nil || current != t {
+		return errors.New("worktree metadata changed before launch")
+	}
+	head, err := git(ctx, t.Repo, nil, "rev-parse", "--verify", "HEAD")
+	if err != nil || strings.TrimSpace(head) != t.Base {
+		return errors.New("source checkout moved before launch")
+	}
+	return CheckSeed(ctx, t, fmt.Sprintf("%x", sha256.Sum256(nil)))
+}
+
 // Snapshot exports the original commit or the commit plus the frozen
 // patch. The scratch index is outside the export and never the run's own.
 // Return true if the check changed tracked files or added nonignored files.
@@ -118,12 +143,17 @@ func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(strin
 	t := c.tree
 	t.Path = top
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(temp, "index")}
-	gitCmd := func(args ...string) (string, error) { return inTree(ctx, t, env, nil, args...) }
+	// core.ignoreStat lets checkout-index -u mark tracked files as
+	// assume-unchanged. A check that rewrites them must never look clean.
+	snapshotGit := func(input io.Reader, args ...string) (string, error) {
+		return inTreeIn(ctx, t, env, input, append([]string{"-c", "core.ignoreStat=false"}, args...)...)
+	}
+	gitCmd := func(args ...string) (string, error) { return snapshotGit(nil, args...) }
 	if _, err = gitCmd("read-tree", t.Base); err != nil {
 		return false, err
 	}
 	if patched {
-		if _, err = inTreeIn(ctx, t, env, bytes.NewReader(c.data), "apply", "--cached", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		if _, err = snapshotGit(bytes.NewReader(c.data), "apply", "--cached", "--binary", "--whitespace=nowarn", "-"); err != nil {
 			return false, err
 		}
 	}

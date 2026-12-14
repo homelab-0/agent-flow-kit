@@ -12,6 +12,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-adopt/1` | `afk harness adopt --json` ([below](#adopt-afk-adopt1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
+| `afk-autopilot/1` | [Autopilot](../guides/autopilot.md) with `--json` returns `preview`, `max_starts`, actual `starts`, `baseline`, stop `reason`, `attempts` and optional `verified_run`. Each attempt identifies the CLI, model, `action` (start, independent or retry), `launched`, decision `reason` and optional `consensus`, `run`, `verdict` and `evidence_saved`. A preview has no run IDs or verdicts. Saved task turns expose the `decision` including `autopilot.action`, `max_starts` and `launched`. |
 | `afk-race-inbox/1` | `afk race inbox --json` returns `races`, an array of pending `afk-blind-race/1` ballots. |
 | `afk-race-compare/1` | `afk race compare <race> --json` returns `race` and `paths` with counts `only_a`, `same`, `different` and `only_b`. [Comparison rules](../guides/race.md#race-inbox). |
 | `afk-consensus-preview/1` | `afk race --consensus --preview --check cmd --json prompt` returns `still-failing` and `regressed` decisions. Each has `basis` (`adaptive`, `preferred`, `skip` or `no-challenger`), `trials` and `rescues` for the selected challenger, and the number `excluded`. A skip totals trials across excluded challengers. A live decision appears as optional `consensus` on solo results and blind ballots. [Decision rules](../guides/race.md#consensus-routing). |
