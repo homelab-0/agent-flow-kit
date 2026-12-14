@@ -101,8 +101,12 @@ func Load(home string, getenv func(string) string) Snapshot {
 	return Snapshot{}
 }
 
+func (s Snapshot) Fresh(now time.Time) bool {
+	return s.Models != nil && !s.Checked.IsZero() && !now.Before(s.Checked) && now.Sub(s.Checked) < MaxAge
+}
+
 func (s Snapshot) Cost(id string, now time.Time) string {
-	if !strings.HasPrefix(id, "opencode/") || now.Before(s.Checked) || now.Sub(s.Checked) >= MaxAge {
+	if !strings.HasPrefix(id, "opencode/") || !s.Fresh(now) {
 		return Unknown
 	}
 	switch s.Models[id] {

@@ -4,7 +4,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 
 | Schema | Written by |
 |---|---|
-| `afk-bench-models/1` | `afk bench models --json` returns the task and a models array. Each row identifies the harness, inventory source, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
+| `afk-bench-models/1` | `afk bench models --json` returns the task and a models array. Each row identifies the harness, inventory source, redacted local endpoint when applicable, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
 | `afk-route-explain/2` | `afk --explain --json` |
 | `afk-launch-plan/1` | `afk --launch-plan` |
 | `afk-harnesses/3` | `afk harness --json` |

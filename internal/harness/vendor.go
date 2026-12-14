@@ -48,6 +48,8 @@ type VendorReporter interface {
 
 // AskOptions are what the person allowed for one Ask.
 type AskOptions struct {
+	// ModelDir scopes a manifest's model list to its launch directory.
+	ModelDir string
 	// VendorUsage lets the harness's module read the CLI's saved login
 	// and ask the vendor for usage, when the CLI itself reported none.
 	VendorUsage bool

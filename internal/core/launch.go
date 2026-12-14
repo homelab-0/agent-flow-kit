@@ -718,7 +718,16 @@ func (e *costDenied) Error() string { return e.reason }
 func (c *Core) admitCost(ctx context.Context, r engine.Route, pass []string) error {
 	s, err := c.LoadSettings(c.Cwd)
 	if err != nil {
-		return err
+		return &costDenied{err.Error()}
+	}
+	if s.ZeroSpend && r.IsLocal() {
+		for _, arg := range pass {
+			flag, _, _ := strings.Cut(arg, "=")
+			switch flag {
+			case "--settings", "--setting-sources", "--model":
+				return &costDenied{"cannot override local settings or model via --pass with route.zero_spend"}
+			}
+		}
 	}
 	free := r.Harness == "opencode" && !r.IsGateway() && (r.CostClass == "free" || r.EntitlementPool == "opencode-free")
 	if s.ZeroSpend && !r.IsLocal() && !free {
@@ -736,10 +745,13 @@ func (c *Core) admitCost(ctx context.Context, r engine.Route, pass []string) err
 	if c.Accounts != nil {
 		a, _ = c.Accounts(ctx, "opencode")
 	} else {
-		a, _ = harness.Ask(ctx, c.Harness, "opencode")
+		a, _ = harness.AskWith(ctx, c.Harness, "opencode", harness.AskOptions{ModelDir: c.Cwd})
 	}
-	if !s.BenchSourceOn("modelsdev") || !a.ModelsKnown || !slices.Contains(a.Models, r.Model) || modelprice.Load(c.Home, c.getenv).Cost(r.Model, c.now()) != modelprice.Free {
-		return &costDenied{"OpenCode no longer lists this model with a verified zero price. Run afk bench sync and check afk bench models"}
+	if !a.ModelsKnown || !slices.Contains(a.Models, r.Model) {
+		return &costDenied{"OpenCode did not list this model in the launch directory. Check opencode models in this project"}
+	}
+	if !s.BenchSourceOn("modelsdev") || modelprice.Load(c.Home, c.getenv).Cost(r.Model, c.now()) != modelprice.Free {
+		return &costDenied{"This OpenCode model no longer has a verified zero price. Run afk bench sync and check afk bench models"}
 	}
 	return nil
 }

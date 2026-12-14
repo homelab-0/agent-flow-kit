@@ -82,7 +82,7 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 	if auto {
 		// The daily refresh afk starts in the background: quiet, and only
 		// when it is due.
-		bench.AutoSync(ctx, bench.Env{Home: home, Getenv: os.Getenv}, func(ctx context.Context) int {
+		bench.AutoSync(ctx, autoBenchEnv(home), func(ctx context.Context) int {
 			_, rc := runSync(ctx, home)
 			return rc
 		})
@@ -96,6 +96,11 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, receiptText(rec))
 	return rc
+}
+
+func autoBenchEnv(home string) bench.Env {
+	s, err := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
+	return bench.Env{Home: home, Getenv: os.Getenv, RefreshPrices: err == nil && s.BenchSourceOn("modelsdev")}
 }
 
 func runSync(ctx context.Context, home string) (bench.Receipt, int) {

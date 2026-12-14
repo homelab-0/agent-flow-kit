@@ -557,3 +557,36 @@ func TestPricesRefreshWithoutLeaderboards(t *testing.T) {
 		t.Fatal("overwrote measurements")
 	}
 }
+
+func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
+	e := Env{Home: t.TempDir(), Now: time.Now().Add(time.Second)}
+	path := CatalogPath(e.Home, nil)
+	sync(t, path, fixtures(t, FeedAgent), e.Now, DefaultCarry)
+	if Due(e) {
+		t.Fatal("disabled prices triggered sync")
+	}
+	e.RefreshPrices = true
+	if !Due(e) {
+		t.Fatal("missing prices ignored")
+	}
+	prices := modelprice.Snapshot{Checked: e.Now.Add(-modelprice.MaxAge - time.Hour), Models: map[string]string{}}
+	if err := prices.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if !Due(e) {
+		t.Fatal("expired prices ignored")
+	}
+	if !AutoSync(t.Context(), e, func(context.Context) int { return ExitError }) || Due(e) {
+		t.Fatal("retry throttle")
+	}
+	if err := os.Remove(path + ".sync-attempt"); err != nil {
+		t.Fatal(err)
+	}
+	prices.Checked = e.Now
+	if err := prices.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if Due(e) {
+		t.Fatal("fresh price and scores")
+	}
+}

@@ -106,14 +106,12 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 				continue
 			}
 			var result struct {
-				Data []json.RawMessage `json:"data"`
-				Next *string           `json:"nextCursor"`
+				Next *string `json:"nextCursor"`
 			}
-			if json.Unmarshal(msg.Result, &result) != nil || result.Data == nil {
+			if json.Unmarshal(msg.Result, &result) != nil || !ParseCodexModels(msg.Result, &listed) {
 				models = true
 				continue
 			}
-			ParseCodexModels(msg.Result, &listed)
 			if result.Next == nil || *result.Next == "" {
 				rep.Models, rep.ModelsKnown, rep.DefaultModel = listed.Models, listed.ModelsKnown, listed.DefaultModel
 				models = true
@@ -380,7 +378,7 @@ func codexWorkspacePlan(plan string) bool {
 }
 
 // ParseCodexModels reads a model/list result into rep.
-func ParseCodexModels(result []byte, rep *Account) {
+func ParseCodexModels(result []byte, rep *Account) bool {
 	var d struct {
 		Data []struct {
 			ID        string `json:"id"`
@@ -389,8 +387,8 @@ func ParseCodexModels(result []byte, rep *Account) {
 			IsDefault bool   `json:"isDefault"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(result, &d) != nil {
-		return
+	if json.Unmarshal(result, &d) != nil || d.Data == nil {
+		return false
 	}
 	seen := map[string]bool{}
 	for _, m := range rep.Models {
@@ -413,4 +411,5 @@ func ParseCodexModels(result []byte, rep *Account) {
 		}
 	}
 	rep.ModelsKnown = len(rep.Models) > 0
+	return true
 }

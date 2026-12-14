@@ -695,6 +695,7 @@ func (p *Pools) Headroom(id string) *float64 {
 
 // BenchPart is one leaderboard's share of a blended benchmark score.
 type BenchPart struct {
+	Listed  int     `json:"listed,omitempty"`
 	Source  string  `json:"source"`
 	Name    string  `json:"name"`
 	Label   string  `json:"label"`

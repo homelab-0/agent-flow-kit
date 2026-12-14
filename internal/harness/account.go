@@ -153,7 +153,7 @@ func AskWith(ctx context.Context, e Env, name string, opt AskOptions) (Account, 
 	}
 	r, own := reporters[a.Name]
 	if !own {
-		r = manifestReporter{a.Manifest}
+		r = manifestReporter{a.Manifest, opt.ModelDir}
 	}
 	rctx, cancel := context.WithTimeout(ctx, ReportLimit)
 	if opt.NoUsageCommand {
@@ -181,20 +181,27 @@ func AskWith(ctx context.Context, e Env, name string, opt AskOptions) (Account, 
 
 // manifestReporter is the generic Reporter: the model list command in the
 // manifest, and nothing about usage.
-type manifestReporter struct{ m Manifest }
+type manifestReporter struct {
+	m   Manifest
+	dir string
+}
 
 func (r manifestReporter) Report(ctx context.Context, _ Env, bin string) Account {
 	var rep Account
-	rep.Models, rep.ModelsKnown = listModels(ctx, bin, r.m.ModelList)
+	rep.Models, rep.ModelsKnown = listModelsIn(ctx, bin, r.m.ModelList, r.dir)
 	return rep
 }
 
 // listModels runs a manifest's model list command.
 func listModels(ctx context.Context, bin string, ml ModelList) ([]string, bool) {
+	return listModelsIn(ctx, bin, ml, "")
+}
+
+func listModelsIn(ctx context.Context, bin string, ml ModelList, dir string) ([]string, bool) {
 	if len(ml.Command) < 2 {
 		return nil, false
 	}
-	out, ok := run(ctx, bin, ml.Command[1:]...)
+	out, ok := runEnvDir(ctx, bin, dir, nil, nil, ml.Command[1:]...)
 	if !ok {
 		return nil, false
 	}
@@ -215,7 +222,12 @@ func runIn(ctx context.Context, bin string, in []byte, args ...string) ([]byte, 
 
 // runEnv is runIn with more environment variables ("K=V") for the CLI.
 func runEnv(ctx context.Context, bin string, in []byte, env []string, args ...string) ([]byte, bool) {
+	return runEnvDir(ctx, bin, "", in, env, args...)
+}
+
+func runEnvDir(ctx context.Context, bin, dir string, in []byte, env []string, args ...string) ([]byte, bool) {
 	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
 	cmd.Env = append(QuietEnv(), env...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, nil

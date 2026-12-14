@@ -81,7 +81,7 @@ func TestBenchModelsInventory(t *testing.T) {
 		t.Fatal("cross-task score or hidden model")
 	}
 	free := list("--free", "--task", "complex")
-	if len(free) != 2 || free[0].Score == nil || free[1].Model != "opencode/big-pickle" || free[1].Price == "" || free[1].Score != nil {
+	if len(free) != 2 || free[0].Score == nil || free[1].Model != "opencode/big-pickle" || !strings.Contains(free[1].Note, "remote") || !strings.Contains(free[1].Note, "temporary free offer") || free[1].Price == "" || free[1].Score != nil {
 		t.Fatalf("free rows %+v", free)
 	}
 }

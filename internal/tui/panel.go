@@ -186,6 +186,7 @@ type MineSignal struct {
 
 // BenchRow is one model.
 type BenchRow struct {
+	Endpoint string             `json:"endpoint,omitempty"`
 	Model    string             `json:"model"`
 	Harness  string             `json:"harness"`
 	Via      []engine.Route     `json:"-"`

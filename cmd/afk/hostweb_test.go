@@ -121,7 +121,7 @@ func TestTheWebUIChangesOnlyWhatItMay(t *testing.T) {
 	if code, _ := send(http.MethodPost, "/v1/afk/config/route.prefer", `{"value":"most"}`, true); code != http.StatusBadRequest {
 		t.Errorf("a value that isn't a choice: %d", code)
 	}
-	for _, key := range []string{"route.allow_metered", "web.control", "web.enabled", "host.serve"} {
+	for _, key := range []string{"route.allow_metered", "route.zero_spend", "web.control", "web.enabled", "host.serve"} {
 		if code, b := send(http.MethodPost, "/v1/afk/config/"+key, `{"value":"on"}`, true); code != http.StatusForbidden && code != http.StatusNotFound {
 			t.Errorf("%s changed from the web: %d %s", key, code, b)
 		}

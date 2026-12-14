@@ -78,7 +78,7 @@ func benchModels(c *core.Core, args []string, out, errs io.Writer) int {
 			score = fmt.Sprintf("%.1f", *r.Score)
 		}
 		detail := []string{r.Source}
-		for _, s := range []string{r.Evidence, r.Price, r.Note} {
+		for _, s := range []string{r.Endpoint, r.Evidence, r.Price, r.Note} {
 			if s != "" {
 				detail = append(detail, s)
 			}

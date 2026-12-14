@@ -2,11 +2,15 @@ package core
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/bench"
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
@@ -89,5 +93,63 @@ func TestZeroSpendPrintRechecksPriceBeforeStarting(t *testing.T) {
 	res, err = c.Print(t.Context(), req, nil)
 	if err != nil || !res.AdmissionDenied || res.Launched || starts != 1 || attempts != 1 || !strings.Contains(res.Error, "verified zero price") {
 		t.Fatalf("price changed: %+v %v, starts=%d attempts=%d", res, err, starts, attempts)
+	}
+}
+
+func TestZeroSpendLocalPass(t *testing.T) {
+	c := rulesCore(t, "[route]\nzero_spend=true\n")
+	r := engine.Route{Harness: "claude", LaunchClass: "claude-local", Model: "local", EngineURL: "http://127.0.0.1:11434"}
+	if err := c.admitCost(t.Context(), r, []string{"--verbose"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{"--settings", "--settings=other.json", "--setting-sources", "--model=other"} {
+		if err := c.admitCost(t.Context(), r, []string{arg}); err == nil {
+			t.Errorf("allowed %s", arg)
+		}
+	}
+}
+
+func TestCostSettingsFailureIsAdmissionDenial(t *testing.T) {
+	c := rulesCore(t, "[route]\nzero_spend=true\n")
+	freeOpenCode(t, c)
+	res, err := c.Print(t.Context(), PrintRequest{Prompt: "fix the failing test", BeforeAttempt: func(context.Context, engine.Route) error {
+		path := config.PathsFor(c.Home, c.Getenv).Config
+		if err := os.WriteFile(path, []byte("version=1\n[route]\nprefer=\"unknown model\"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}}, nil)
+	if err != nil || !res.AdmissionDenied || res.Launched || !strings.Contains(res.Error, "unknown model") {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+func TestOpenCodeProjectModelDiscoveryAndAdmission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stub")
+	}
+	c := rulesCore(t, "[route]\nzero_spend=true\n")
+	freeOpenCode(t, c)
+	c.Accounts = nil
+	c.Live = true
+	bin := filepath.Join(c.Harness.BinDir, "opencode")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n[ \"$1\" = models ] || exit 1\nif [ -f has-free ]; then echo opencode/big-pickle; else echo other/paid; fi\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r := engine.Route{Harness: "opencode", Model: "opencode/big-pickle", CostClass: "free"}
+	for _, free := range []bool{true, false} {
+		c.Cwd = t.TempDir()
+		if free {
+			if err := os.WriteFile(filepath.Join(c.Cwd, "has-free"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a, ok := c.account(nil, false)(t.Context(), "opencode")
+		if !ok || len(a.Models) != 1 || (a.Models[0] == r.Model) != free {
+			t.Fatalf("%v %+v", free, a)
+		}
+		if err := c.admitCost(t.Context(), r, nil); (err == nil) != free {
+			t.Fatalf("%v %v", free, err)
+		}
 	}
 }

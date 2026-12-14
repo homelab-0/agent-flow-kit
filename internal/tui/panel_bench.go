@@ -236,6 +236,9 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 		if i == p.sel[TabBench] && r.Source != "" {
 			out = append(out, append(selected, scrollAnchor()))
 			more := []string{r.Model, r.Harness, r.Source}
+			if r.Endpoint != "" {
+				more = append(more, r.Endpoint)
+			}
 			if r.Price != "" {
 				more = append(more, r.Price)
 			}

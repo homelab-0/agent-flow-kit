@@ -384,12 +384,19 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		}
 		via := engine.Route{Harness: c.Harness, LaunchClass: c.LaunchClass}
 		cost, note := r.InventoryCost(c)
-		source, price := "catalog", ""
+		source, price, endpoint := "catalog", "", ""
+		addNote := func(s string) {
+			if note != "" {
+				note += " · "
+			}
+			note += s
+		}
 		label := c.Harness
 		switch {
 		case via.IsLocal():
 			via.Engine = localEngineOf(r, c.EngineURL())
 			source = "local engine · " + via.Engine
+			endpoint = engine.Route{GatewayURL: c.EngineURL()}.Redacted().GatewayURL
 		case via.IsGateway():
 			if !r.Probe.Harnesses[router.GatewayKey].Online {
 				continue
@@ -410,30 +417,31 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 			if !hs.ModelsKnown {
 				continue
 			}
-			note = p.State
+			addNote(p.State)
 		}
 		if c.Harness == "opencode" && strings.HasPrefix(c.Model, "opencode/") {
 			if prices := r.Probe.OpenCodePrices; prices != nil && !prices.Checked.IsZero() {
 				price = "models.dev " + prices.Checked.UTC().Format("2006-01-02 15:04 UTC")
 			}
 			if cost == "unknown" {
-				note = "price unverified · run afk bench sync"
-				if !settings.BenchSourceOn("modelsdev") {
-					note = "price unverified · models.dev disabled"
+				if settings.BenchSourceOn("modelsdev") {
+					addNote("price unverified · run afk bench sync")
+				} else {
+					addNote("price unverified · models.dev disabled")
 				}
 			}
 			if cost == "free" {
-				note = "remote · provider receives prompts"
-			}
-			if c.Model == "opencode/big-pickle" && cost == "free" {
-				note = "temporary free offer · OpenCode may use data to improve the model"
+				addNote("remote · provider receives prompts")
+				if c.Model == "opencode/big-pickle" {
+					addNote("temporary free offer · OpenCode may use data to improve the model")
+				}
 			}
 		}
 		if settings.ZeroSpend && cost != "local" && cost != "free" {
-			note = "excluded by route.zero_spend"
+			addNote("excluded by route.zero_spend")
 		}
 		bm := c.Benchmarks[tc]
-		row := tui.BenchRow{Model: c.Model, Harness: label, Via: []engine.Route{via}, Cost: cost, Source: source, Price: price, Note: note, Score: bm.Score, Basis: bm.Basis}
+		row := tui.BenchRow{Endpoint: endpoint, Model: c.Model, Harness: label, Via: []engine.Route{via}, Cost: cost, Source: source, Price: price, Note: note, Score: bm.Score, Basis: bm.Basis}
 		switch {
 		case bm.Score == nil:
 			row.Basis = router.BasisUnrated
