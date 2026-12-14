@@ -196,3 +196,46 @@ func TestConcurrentRatingAndCheckpoint(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestRateAfterFailedSave(t *testing.T) {
+	for _, mode := range []string{"original", "replaced", "corrupt"} {
+		t.Run(mode, func(t *testing.T) {
+			d := t.TempDir()
+			id, info, err := ReserveTracked(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(d, id+".json")
+			switch mode {
+			case "replaced":
+				if err := os.Rename(path, path+".bak"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "corrupt":
+				if err := os.WriteFile(path, []byte("bad"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := Rate(d, id, Solved); err == nil {
+				t.Fatal("allowed remote recovery")
+			}
+			_, err = RateReserved(d, Record{ID: id, Title: "retry"}, info, Solved)
+			if mode != "original" {
+				if err == nil {
+					t.Fatal("overwrote unknown file")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := Get(d, id)
+			if err != nil || r.Title != "retry" || r.Outcome == nil || *r.Outcome != Solved {
+				t.Fatal(r, err)
+			}
+		})
+	}
+}

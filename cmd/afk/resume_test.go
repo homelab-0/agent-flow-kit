@@ -202,3 +202,81 @@ func TestResumeOnAnotherNativePlan(t *testing.T) {
 		t.Fatal(stubs.names(), out)
 	}
 }
+
+func TestCheckpointInterruptedWrite(t *testing.T) {
+	h, _, _ := hereWith(t, keepTurns)
+	cv := h.began(t, "claude")
+	r := h.last
+	if err := r.saveCheckpoint(cv); err != nil {
+		t.Fatal(err)
+	}
+	path := checkpointPath(r.dir, r.rec)
+	if err := os.Truncate(path, 8); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.saveCheckpoint(cv); err == nil {
+		t.Fatal("reported truncated note saved")
+	}
+	if _, err := prepareResume(r.dir, r.rec.Dir, r.rec.ID); err == nil {
+		t.Fatal("resumed partial note")
+	}
+	var errs bytes.Buffer
+	if code := resumeCmd([]string{"--forget", r.rec.ID}, nil, &errs, &errs); code != 0 {
+		t.Fatal(errs.String())
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("partial note retained")
+	}
+}
+
+func TestCheckpointStorePinned(t *testing.T) {
+	dir := t.TempDir()
+	checkout := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skip(err)
+	}
+	store, err := checkpointStore(alias, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(checkout, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFile("note", []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(checkout, "note")); !os.IsNotExist(err) {
+		t.Fatal("redirected private data")
+	}
+	if err := store.Remove("note"); err != nil {
+		t.Fatal(err)
+	}
+	if unsafe, err := checkpointStore(alias, checkout); err == nil {
+		unsafe.Close()
+		t.Fatal("allowed storage inside checkout")
+	}
+}
+
+func TestResumeFolderAlias(t *testing.T) {
+	h, _, home := hereWith(t, keepTurns)
+	h.began(t, "claude")
+	a := h.last
+	alias := filepath.Join(home, "link")
+	if err := os.Symlink(a.rec.Dir, alias); err != nil {
+		t.Skip(err)
+	}
+	p, err := prepareResume(a.dir, alias, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(alias)
+	t.Setenv("PWD", alias)
+	if err := p.admit(t.Context(), a.route); err != nil {
+		t.Fatal(err)
+	}
+}

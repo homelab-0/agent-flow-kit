@@ -15,6 +15,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
 
@@ -64,7 +65,8 @@ func (r *ranHere) saveCheckpoint(cv *conversation) error {
 		return errors.New("a checkpoint needs a completed native plan conversation")
 	}
 	if checkpointAvailable(r.rec) {
-		return nil
+		_, err := readCheckpoint(r.dir, r.rec)
+		return err
 	}
 	state, err := gitstat.Inspect(r.rec.Dir)
 	if err != nil {
@@ -91,33 +93,88 @@ func (r *ranHere) saveCheckpoint(cv *conversation) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	store, err := checkpointStore(filepath.Dir(path), state.Root)
 	if err != nil {
 		return err
 	}
-	if rel, err := filepath.Rel(state.Root, parent); err == nil && (rel == "." || filepath.IsLocal(rel)) {
-		return errors.New("keep AFK state outside the checkout to save private notes")
+	defer store.Close()
+	// Persist the address BEFORE creating any private bytes. If AFK
+	// stops mid-write, --forget can still locate the incomplete file.
+	// Readers validate the full digest before accepting the note.
+	rec, err = runrec.AttachCheckpoint(r.dir, rec.ID, rec.Checkpoint)
+	if err != nil {
+		return err
 	}
-	// The run's digest publishes a fully written, immutable file. An old
-	// rating or another run cannot replace the checkpoint's bytes.
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	r.rec = rec
+	name := filepath.Base(path)
+	file, err := store.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
 	closeErr := file.Close()
 	if err == nil {
 		err = closeErr
 	}
-	if err == nil {
-		rec, err = runrec.AttachCheckpoint(r.dir, rec.ID, rec.Checkpoint)
-	}
 	if err != nil {
-		_ = os.Remove(path)
-		return err
+		_ = store.Remove(name)
 	}
-	r.rec = rec
-	return nil
+	return err
+}
+
+// Pin the directory before checking its resolved location. Replacing a
+// link in the original path cannot redirect creation or cleanup.
+func checkpointStore(dir, checkout string) (*os.Root, error) {
+	store, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := store.Stat(".")
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	current, err := os.Stat(resolved)
+	if err != nil || !os.SameFile(pinned, current) {
+		store.Close()
+		return nil, errors.New("checkpoint directory changed")
+	}
+	root, err := os.Stat(checkout)
+	if err != nil {
+		store.Close()
+		return nil, err
+	}
+	// Compare ancestor identities to catch case aliases and linked paths.
+	for {
+		if os.SameFile(current, root) {
+			store.Close()
+			return nil, errors.New("keep AFK state outside the checkout to save private notes")
+		}
+		parent := filepath.Dir(resolved)
+		if parent == resolved {
+			break
+		}
+		resolved = parent
+		current, err = os.Stat(parent)
+		if err != nil {
+			store.Close()
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 func readCheckpoint(dir string, r runrec.Record) (checkpoint, error) {
@@ -126,11 +183,17 @@ func readCheckpoint(dir string, r runrec.Record) (checkpoint, error) {
 	if path == "" || !checkpointSource(r) {
 		return cp, errors.New("no checkpoint for this turn. Use /checkpoint after a successful native turn")
 	}
-	st, err := os.Lstat(path)
+	store, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return cp, err
+	}
+	defer store.Close()
+	name := filepath.Base(path)
+	st, err := store.Lstat(name)
 	if err != nil || !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0) {
 		return cp, errors.New("checkpoint missing or not private")
 	}
-	f, err := os.Open(path)
+	f, err := statefile.OpenRegular(store, name, st)
 	if err != nil {
 		return cp, err
 	}

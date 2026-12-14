@@ -13,6 +13,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/cli"
+	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
@@ -75,7 +76,7 @@ func (p *resumePlan) admit(_ context.Context, r engine.Route) error {
 		return err
 	}
 	cwd, err := os.Getwd()
-	if err != nil || cwd != p.cp.Dir {
+	if err != nil || !config.SameFile(cwd, p.cp.Dir) {
 		return errors.New("resume folder changed")
 	}
 	now, err := gitstat.Inspect(cwd)
@@ -93,7 +94,7 @@ type resumeEntry struct {
 func resumeEntries(dir, cwd string) []resumeEntry {
 	var entries []resumeEntry
 	for _, r := range runrec.LoadAll(dir, time.Time{}) {
-		if r.Dir != cwd || r.Checkpoint == "" || !checkpointSource(r) {
+		if r.Checkpoint == "" || !checkpointSource(r) || !config.SameFile(r.Dir, cwd) {
 			continue
 		}
 		st, err := os.Lstat(checkpointPath(dir, r))
@@ -118,7 +119,7 @@ func prepareResume(dir, cwd, id string) (*resumePlan, error) {
 		return nil, err
 	}
 	r := history[len(history)-1]
-	if r.Dir != cwd {
+	if !config.SameFile(r.Dir, cwd) {
 		return nil, errors.New("open the original working folder to resume this run")
 	}
 	cp, err := readCheckpoint(dir, r)

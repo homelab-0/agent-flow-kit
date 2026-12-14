@@ -2,7 +2,9 @@ package gitstat
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -111,5 +113,34 @@ func TestNestedRepoOnlyBlocksStrictCheckpoint(t *testing.T) {
 	write(t, d, "tracked", "next")
 	if files, ok := snap.ChangedFiles(); !ok || len(files) != 1 || files[0] != "tracked" {
 		t.Fatalf("lost unrelated change: %q %t", files, ok)
+	}
+}
+
+func TestConflictStageFingerprint(t *testing.T) {
+	d := reviewRepo(t, true, "tracked")
+	write(t, d, "tracked", "other")
+	gitIn(t, d, "commit", "-qam", "other")
+	cmd := exec.Command("git", "-C", d, "rev-parse", "HEAD:tracked", "HEAD^:tracked")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := strings.Fields(string(out))
+	set := func(theirs string) Checkout {
+		t.Helper()
+		cmd := exec.Command("git", "-C", d, "update-index", "--index-info")
+		cmd.Stdin = strings.NewReader("0 " + strings.Repeat("0", len(ids[0])) + "\ttracked\n100644 " + ids[0] + " 2\ttracked\n100644 " + theirs + " 3\ttracked\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
+		}
+		state, err := Inspect(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	before, after := set(ids[0]), set(ids[1])
+	if before.Index == after.Index || before.Work != after.Work {
+		t.Fatal("conflict stage change lost")
 	}
 }

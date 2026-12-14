@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 // maxHashed caps how many already-dirty files are fingerprinted up front.
@@ -445,7 +447,7 @@ func fingerprints(c context.Context, dir string, paths []string, strict bool) (m
 			if strict && st.Size() > remaining {
 				return nil, errors.New("changed files exceed 256 MiB")
 			}
-			f, err := tree.Open(file)
+			f, err := statefile.OpenRegular(tree, file, st)
 			if err != nil {
 				return nil, err
 			}

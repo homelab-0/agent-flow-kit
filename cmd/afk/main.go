@@ -473,8 +473,9 @@ func resumeNote(r engine.Route, code int) string {
 // ranHere is the record of the last turn run inside AFK, kept so /rate can
 // rate it.
 type ranHere struct {
-	dir string
-	rec runrec.Record
+	reservation os.FileInfo // only until the first successful write
+	dir         string
+	rec         runrec.Record
 	// route is the route that answered, as it ran (the record keeps a
 	// redacted copy).
 	route engine.Route
@@ -493,6 +494,9 @@ func (r *ranHere) save() error {
 		return errors.New("no place for run records")
 	}
 	_, err := runrec.Write(r.dir, r.rec)
+	if err == nil {
+		r.reservation = nil
+	}
 	return err
 }
 
@@ -500,8 +504,9 @@ func (r *ranHere) rate(outcome string) error {
 	if r.dir == "" {
 		return errors.New("no place for run records")
 	}
-	rec, err := runrec.Rate(r.dir, r.rec.ID, outcome)
+	rec, err := runrec.RateReserved(r.dir, r.rec, r.reservation, outcome)
 	if err == nil {
+		r.reservation = nil
 		r.rec = rec
 	}
 	return err
@@ -660,8 +665,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	dir, err := runrec.Dir()
 	id := ""
+	var reservation os.FileInfo
 	if err == nil {
-		id, err = runrec.Reserve(dir)
+		id, reservation, err = runrec.ReserveTracked(dir)
 	}
 	if err != nil {
 		dir, id = "", runrec.Fallback()
@@ -1114,7 +1120,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	ch := snap.Since()
 	rc.Files, rc.Commits = ch.Files, ch.Commits
 	lipgloss.Println(theme.ReceiptText(rc))
-	out := &ranHere{dir: dir, route: ranOn, rec: runrec.Record{
+	out := &ranHere{dir: dir, reservation: reservation, route: ranOn, rec: runrec.Record{
 		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),

@@ -48,7 +48,12 @@ func Inspect(dir string) (Checkout, error) {
 	if err != nil || over {
 		return s, errors.New("cannot fingerprint staged changes")
 	}
-	s.Index = fmt.Sprintf("%x", sha256.Sum256([]byte(index)))
+	// A cached diff's U entry omits the base, ours and theirs blobs.
+	stages, over, err := gitUpTo(c, s.Root, 4<<20, "ls-files", "--unmerged", "-z")
+	if err != nil || over {
+		return s, errors.New("cannot fingerprint conflict stages")
+	}
+	s.Index = fmt.Sprintf("%x", sha256.Sum256([]byte(index+"\x00"+stages)))
 	status, over, err := gitUpTo(c, s.Root, 4<<20, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil || over {
 		return s, errors.New("cannot fingerprint working files")
