@@ -13,11 +13,13 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/bench"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
 const benchUsage = `afk bench — the benchmark catalog the router scores models with
 
+  afk bench models [--task KIND] [--harness NAME] [--free] [--local] [--json]
   afk bench sync [--json]   refresh it now from the public leaderboards
   afk bench source ...      list, add, test or turn off a leaderboard
   afk bench weight ...      set a leaderboard's weight in the blend
@@ -42,6 +44,8 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch argv[0] {
+	case "models":
+		return benchModels(core.New(), argv[1:], stdout, stderr)
 	case "source", "sources":
 		return benchSourceCmd(argv[1:], stdout, stderr)
 	case "weight":
@@ -78,7 +82,7 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 	if auto {
 		// The daily refresh afk starts in the background: quiet, and only
 		// when it is due.
-		bench.AutoSync(ctx, bench.Env{Home: home, Getenv: os.Getenv}, func(ctx context.Context) int {
+		bench.AutoSync(ctx, autoBenchEnv(home), func(ctx context.Context) int {
 			_, rc := runSync(ctx, home)
 			return rc
 		})
@@ -92,6 +96,11 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, receiptText(rec))
 	return rc
+}
+
+func autoBenchEnv(home string) bench.Env {
+	s, err := config.Resolve(config.Env{Home: home, Getenv: os.Getenv})
+	return bench.Env{Home: home, Getenv: os.Getenv, RefreshPrices: err == nil && s.BenchSourceOn("modelsdev")}
 }
 
 func runSync(ctx context.Context, home string) (bench.Receipt, int) {

@@ -2,6 +2,37 @@
 
 The router scores models from a catalog of candidates: each model a CLI can run, with a benchmark score per kind of work.
 
+## Inspect coverage
+
+```sh
+afk bench sync
+afk bench models --task complex --harness codex
+afk bench models --free --local
+afk bench models --task review --json
+```
+
+AFK uses CLI model reports, including the visible pages of Codex's model picker, and marks catalog fallbacks when no list is available. A list is a snapshot. The CLI report time and benchmark refresh time can differ. Discovery uses AFK's existing account cache. Refresh discovery from Harnesses after changing accounts. Each harness keeps its own rows, including models with no score for the current task. An inventory entry does not override authentication, spend limits, project rules, model capabilities or headroom.
+
+For example, a Codex report containing `gpt-6.3-astra` can match the GPT-6.3 Astra leaderboard row even when the bundled catalog only names an older Astra. **Complex** and **Review** use the agent board. **Architecture** also uses that board and blends reasoning when available. These are correlated signals. **Coding** and **Quick** use standard coding. Missing measurements on a newly reported model stay unrated. A normalized rank of 97 does not predict a 97% pass rate on your project. Use `afk bench mine` to compare your own results.
+
+## Free and local models
+
+`afk bench models --free` selects remote free offers. `--local` selects local engines. Combining them returns both. The Benchmarks tab also supports filtering with `/` followed by `cost:free` or `cost:local`. The selected row shows the full model ID and source.
+
+For OpenCode, AFK intersects the CLI's model IDs with the exact `opencode` provider on [models.dev](https://models.dev/). A free offer requires explicit zero input and output prices, zero for any other reported charges, and a snapshot under 24 hours old. Missing prices, unfamiliar tariffs and conflicting provider IDs do not qualify. A `-free` suffix alone proves nothing. For a verified offer only, AFK can try the base ID without that suffix for a leaderboard match. Prices are never borrowed across providers.
+
+AFK stores prices beside the benchmark file in `benchmarks.json.prices` and refreshes them independently of score availability. Automatic refresh retries missing or expired price data after the usual retry interval, even when scores are fresh. After upgrading, run `afk bench sync`. Disabling the models.dev source disables automatic OpenCode free discovery. AFK checks the CLI list again and reads the latest saved prices at launch. A price change between syncs or a provider-side billing change can still go undetected.
+
+**Free remote models send prompts off the machine.** [OpenCode lists Big Pickle as temporarily free and describes how data may be used](https://opencode.ai/docs/console/models/). AFK does not assume a permanent offer. Use a local-only route rule for work that must stay on the device.
+
+To limit AFK's model selection, use **Config → Routing → Local or verified free only** or run
+
+```sh
+afk config set route.zero_spend true
+```
+
+This adds a routing rule for local or free models. Existing rules and the reviewer restrictions still apply. If no model qualifies, routing stops. Subscriptions and gateways are excluded even when metered routing is enabled. This governs AFK's route selection. It cannot enforce provider billing, tools used inside a vendor session, or a later manual model switch. Set the same key to `false` to restore normal routing. Use `--prefer cheap` for a preference that allows other eligible routes.
+
 ## Which catalog is used
 
 1. `AFK_ROUTER_BENCHMARKS_FILE`, when set.
@@ -19,7 +50,7 @@ The router scores models from a catalog of candidates: each model a CLI can run,
 | LMArena agent leaderboard | `coding_complex`, `coding_review`, and the agent half of `architecture` |
 | LMArena webdev leaderboard | `webdev` |
 | LMArena text leaderboard | `research`, and the reasoning half of `architecture` |
-| models.dev | `window_tokens` |
+| models.dev | `window_tokens` and provider-specific OpenCode price evidence |
 | SWE-bench Verified (on by default) | `coding_complex`, `coding_standard`, `coding_review`: the share of 500 real GitHub issues solved, a model's best result across agents |
 | Aider Polyglot (on by default) | `coding_standard`, `coding_complex`: the share of 225 coding exercises passed in six languages |
 | Artificial Analysis (off by default) | `research`, `frontier_synthesis`, `architecture`: its Intelligence Index. Needs your own free key in `ARTIFICIAL_ANALYSIS_API_KEY`; the data is credited to [artificialanalysis.ai](https://artificialanalysis.ai) |

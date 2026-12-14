@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -24,9 +24,10 @@ const (
 
 // accountEntry is one cached report and the binary it came from.
 type accountEntry struct {
-	Account harness.Account `json:"account"`
-	Bin     string          `json:"bin"`
-	Mtime   string          `json:"mtime"`
+	ModelDir string          `json:"model_dir,omitempty"`
+	Account  harness.Account `json:"account"`
+	Bin      string          `json:"bin"`
+	Mtime    string          `json:"mtime"`
 	// Vendor is whether the vendor usage lookup was on for this report.
 	// Switching it makes the report stale.
 	Vendor bool `json:"vendor,omitempty"`
@@ -39,7 +40,8 @@ type accountEntry struct {
 // the limits on some models alone (Account.ModelWindows), 3 since they
 // carry the limits a vendor names over a whole plan (Window.Label) and
 // Claude Code's own usage reading.
-const accountFormat = 3
+// Version 4 includes all visible Codex model pages.
+const accountFormat = 4
 
 // accountsPath is where account reports are kept between runs:
 // AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds
@@ -80,13 +82,17 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 		if fi, err := os.Stat(bin); err == nil {
 			mt = strconv.FormatInt(fi.ModTime().UnixNano(), 10)
 		}
+		dir := ""
+		if h == "opencode" {
+			dir = c.Cwd
+		}
 		now := c.now().Unix()
 		fresh := func(e accountEntry) bool {
 			ttl := accountTTL
 			if !e.Account.ModelsKnown && len(e.Account.Windows) == 0 && e.Account.Plan == "" {
 				ttl = accountEmptyTTL
 			}
-			if e.Format < accountFormat || e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
+			if e.ModelDir != dir || e.Format < accountFormat || e.Bin != bin || e.Mtime != mt || e.Vendor != vendor[h] || e.Account.At <= 0 || now < e.Account.At {
 				return false
 			}
 			return !auto || now-e.Account.At < int64(ttl/time.Second)
@@ -101,13 +107,13 @@ func (c *Core) account(vendor map[string]bool, auto bool) func(ctx context.Conte
 		// A CLI that once answered its usage command as a prompt is never
 		// given that command again on the same install.
 		off := found && hit.Bin == bin && hit.Mtime == mt && hit.Account.UsageCommandSpent
-		acct, ok := harness.AskWith(ctx, c.Harness, h, harness.AskOptions{VendorUsage: vendor[h], NoUsageCommand: off})
+		acct, ok := harness.AskWith(ctx, c.Harness, h, harness.AskOptions{ModelDir: dir, VendorUsage: vendor[h], NoUsageCommand: off})
 		if !ok || ctx.Err() != nil {
 			return acct, ok
 		}
 		acct.At = now
 		c.acctMu.Lock()
-		c.acctMemo[h] = accountEntry{Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h], Format: accountFormat}
+		c.acctMemo[h] = accountEntry{ModelDir: dir, Account: acct, Bin: bin, Mtime: mt, Vendor: vendor[h], Format: accountFormat}
 		if b, err := json.Marshal(c.acctMemo); err == nil {
 			p := c.accountsPath()
 			if os.MkdirAll(filepath.Dir(p), 0o700) == nil {

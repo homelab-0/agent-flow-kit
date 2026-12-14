@@ -80,8 +80,11 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 	}
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
-	got := 0
-	for got < 2 && sc.Scan() {
+	limits, models := false, false
+	page := 3
+	cursors := map[string]bool{}
+	var listed Account
+	for (!limits || !models) && sc.Scan() {
 		var msg struct {
 			ID     int             `json:"id"`
 			Result json.RawMessage `json:"result"`
@@ -92,18 +95,42 @@ func codexAppServer(ctx context.Context, bin string) (Account, bool) {
 		}
 		switch msg.ID {
 		case 2:
-			got++
+			limits = true
 			if len(msg.Result) == 0 || string(msg.Result) == "null" {
 				rep.UsageNote = codexLimitsError(msg.Error)
 				continue
 			}
 			ParseCodexRateLimits(msg.Result, &rep)
-		case 3:
-			got++
-			ParseCodexModels(msg.Result, &rep)
+		case page:
+			if models {
+				continue
+			}
+			var result struct {
+				Next *string `json:"nextCursor"`
+			}
+			if json.Unmarshal(msg.Result, &result) != nil || !ParseCodexModels(msg.Result, &listed) {
+				models = true
+				continue
+			}
+			if result.Next == nil || *result.Next == "" {
+				rep.Models, rep.ModelsKnown, rep.DefaultModel = listed.Models, listed.ModelsKnown, listed.DefaultModel
+				models = true
+				continue
+			}
+			// Never let a partial list remove valid models from routing.
+			if page >= 34 || cursors[*result.Next] || len(*result.Next) > 8192 {
+				models = true
+				continue
+			}
+			cursors[*result.Next] = true
+			page++
+			if err := json.NewEncoder(stdin).Encode(map[string]any{"id": page, "method": "model/list", "params": map[string]string{"cursor": *result.Next}}); err != nil {
+				return rep, limits
+			}
+
 		}
 	}
-	return rep, got > 0
+	return rep, limits || rep.ModelsKnown
 }
 
 // codexLimitsError says why Codex answered account/rateLimits/read with
@@ -351,7 +378,7 @@ func codexWorkspacePlan(plan string) bool {
 }
 
 // ParseCodexModels reads a model/list result into rep.
-func ParseCodexModels(result []byte, rep *Account) {
+func ParseCodexModels(result []byte, rep *Account) bool {
 	var d struct {
 		Data []struct {
 			ID        string `json:"id"`
@@ -360,8 +387,12 @@ func ParseCodexModels(result []byte, rep *Account) {
 			IsDefault bool   `json:"isDefault"`
 		} `json:"data"`
 	}
-	if json.Unmarshal(result, &d) != nil {
-		return
+	if json.Unmarshal(result, &d) != nil || d.Data == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range rep.Models {
+		seen[m] = true
 	}
 	for _, m := range d.Data {
 		name := m.Model
@@ -371,10 +402,14 @@ func ParseCodexModels(result []byte, rep *Account) {
 		if m.Hidden || !modelNameRE.MatchString(name) {
 			continue
 		}
-		rep.Models = append(rep.Models, name)
+		if !seen[name] {
+			rep.Models = append(rep.Models, name)
+			seen[name] = true
+		}
 		if m.IsDefault {
 			rep.DefaultModel = name
 		}
 	}
 	rep.ModelsKnown = len(rep.Models) > 0
+	return true
 }

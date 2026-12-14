@@ -170,6 +170,7 @@ var Defaults = map[string]any{
 	"version":                    Version,
 	"route.prefer":               "balanced",
 	"route.failover":             "any",
+	"route.zero_spend":           false,
 	"route.prefer_free":          false,
 	"route.allow_metered":        false,
 	"route.allow_free_reviewers": false,

@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -157,6 +158,11 @@ func TestSyncBlendsSources(t *testing.T) {
 	}
 	arena, own := parts[0].(map[string]any), parts[1].(map[string]any)
 	want(t, "arena first", arena["source"], "lmarena")
+	b, err := json.Marshal(cc)
+	var decoded router.Benchmark
+	if err != nil || json.Unmarshal(b, &decoded) != nil || len(decoded.Parts) != 2 || decoded.Parts[0].Listed == 0 {
+		t.Fatalf("lost board count in blend: %s", b)
+	}
 	want(t, "own second", own["source"], "evals")
 	want(t, "own score", own["score"], RankScore(97.5, 2))
 	want(t, "average", cc["score"], r1((arena["score"].(float64)+own["score"].(float64))/2))

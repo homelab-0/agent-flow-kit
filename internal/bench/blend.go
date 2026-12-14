@@ -146,7 +146,7 @@ func (s *syncer) arenaPart(cur map[string]any, kind, match string) map[string]an
 		label = str(base["label"])
 	}
 	p := map[string]any{"source": "lmarena", "name": "LMArena", "label": label,
-		"feed": base["feed"], "rank": base["rank"], "value": base["value"], "match": match,
+		"listed": base["listed"], "feed": base["feed"], "rank": base["rank"], "value": base["value"], "match": match,
 		"synced_at": base["synced_at"], "synced_epoch": base["synced_epoch"], "score": base["score"]}
 	if kind == "architecture" {
 		p["text_score"], p["text_synced_epoch"] = base["text_score"], base["text_synced_epoch"]

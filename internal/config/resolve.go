@@ -281,6 +281,7 @@ type Settings struct {
 	// LocalVLLMSleep starts vLLM recipes in sleep mode.
 	LocalVLLMSleep     bool
 	AllowMetered       bool
+	ZeroSpend          bool
 	PreferFree         bool
 	AllowFreeReviewers bool
 	SecurityModels     []string
@@ -619,6 +620,7 @@ func Resolve(e Env) (Settings, error) {
 	s.SharedPlanLimits = c.Limits.Plan.Shared != nil && *c.Limits.Plan.Shared
 	s.Assist = c.Assist.settings()
 	s.Hooks = c.Hooks
+	s.ZeroSpend = c.Route.ZeroSpend != nil && *c.Route.ZeroSpend
 	for _, ru := range c.Route.Rules {
 		s.Rules = append(s.Rules, Rule{RouteRule: ru})
 	}

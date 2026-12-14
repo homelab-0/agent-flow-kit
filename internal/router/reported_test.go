@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 )
 
 // reportedProbe is a probe where every plan CLI is installed and signed
@@ -187,6 +188,7 @@ func TestOnlyOpenCodesFreeModelsComeFromItsList(t *testing.T) {
 	st := p.Harnesses["opencode"]
 	st.account(harness.Account{ModelsKnown: true, Models: []string{"opencode/beam-free", "anthropic/claude-opus-5-5", "opencode/paid-pro"}})
 	p.Harnesses["opencode"] = st
+	p.OpenCodePrices = &modelprice.Snapshot{Checked: p.now(), Models: map[string]string{"opencode/beam-free": "free"}}
 	var got []string
 	for _, c := range withReported(nil, p) {
 		if c.Harness == "opencode" {
@@ -249,5 +251,32 @@ func TestAllCandidatesLeavesOutModelsACLIDidNotList(t *testing.T) {
 	}
 	if !contains(agy, "gemini-4-hydrogen") {
 		t.Errorf("AllCandidates lost a model agy listed: %v", agy)
+	}
+}
+
+func TestCodexLiteralSuffixRemainsPartOfModelID(t *testing.T) {
+	const plain, full = "gpt-5.1-codex", "gpt-5.1-codex-max"
+	catalog := []Candidate{{Harness: "codex", Model: plain}}
+	for _, models := range [][]string{{full}, {plain, full}} {
+		p := reportedProbe(t, map[string]harness.Account{"codex": {ModelsKnown: true, Models: models}})
+		got := withReported(catalog, p)
+		if len(got) != len(models) {
+			t.Fatalf("%q became %+v", models, got)
+		}
+		for i, m := range models {
+			if got[i].Model != m {
+				t.Fatalf("%q became %q", m, got[i].Model)
+			}
+		}
+	}
+}
+
+func TestAntigravityLiteralIDsDoNotGainAnEffortSuffix(t *testing.T) {
+	for _, id := range []string{"gemini-4-carbon", "gemini-4-hydrogen", "test-minimal", "test-xhigh", "test-max"} {
+		p := reportedProbe(t, map[string]harness.Account{"agy": {ModelsKnown: true, Models: []string{id}}})
+		rt := routeFor(t, p, "agy")
+		if rt.IsFallback() || rt.Model != id || rt.Effort != "" {
+			t.Errorf("reported %q, routed as %q effort %q", id, rt.Model, rt.Effort)
+		}
 	}
 }

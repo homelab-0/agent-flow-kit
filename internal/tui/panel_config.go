@@ -27,6 +27,7 @@ var cfgKnown = map[string]cfgMeta{
 	"route.failover":                   {"Routing", "When a run fails", "Where a failed one-shot run goes next: any (the next best route), same-pool (another model on the same CLI and plan) or none (report the failure)."},
 	"route.learn":                      {"Routing", "Learn from your runs", "Let your ratings and the other signals from your runs (races, exits, card picks) move route scores."},
 	"route.pacing":                     {"Routing", "Plan pacing", "Lean toward a plan whose quota is about to reset unused, and away from one that will run out first."},
+	"route.zero_spend":                 {"Routing", "Local or verified free only", "Exclude plans, gateways and metered routes. Free remote models receive your prompts."},
 	"route.prefer_free":                {"Routing", "Free first for small work", "Prefer free and local models for low-risk tasks."},
 	"route.allow_metered":              {"Routing", "Pay-per-token models", "Allow routes billed per token: API models, and a CLI that runs on an API key. Off keeps routing on your plans, gateways and local models."},
 	"route.allow_free_reviewers":       {"Routing", "Free reviewers", "Let free and local models take reviews."},

@@ -100,6 +100,7 @@ tasks = ["coding_complex", "coding_review"]
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `prefer` | string | `balanced` | `balanced`, `cheap` (free and local first) or `best` (strongest model for the kind); `--prefer` wins |
+| `zero_spend` | bool | `false` | restrict model routing to local engines and [verified free OpenCode offers](benchmark-catalog.md#free-and-local-models), including pins and retries. User setting only. |
 | `prefer_free` | bool | `false` | prefer free and local models for low-risk work |
 | `allow_metered` | bool | `false` | allow pay-per-token routes: API models, a CLI that [runs on an API key](../guides/pools.md#a-cli-on-an-api-key) in place of its plan, and a spent plan's [extra usage](../guides/pools.md#extra-usage) as a last resort |
 | `allow_free_reviewers` | bool | `false` | let free and local models take reviews |

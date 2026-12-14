@@ -21,7 +21,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
-
 	"github.com/homelab-0/agent-flow-kit/internal/assist"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
@@ -352,6 +351,10 @@ func usageText(p router.Pool) string {
 }
 
 func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchView, error) {
+	return s.benchmarkInventory(ctx, task, true)
+}
+
+func (s panelSource) benchmarkInventory(ctx context.Context, task string, explain bool) (*tui.BenchView, error) {
 	r, settings, err := s.c.Router(ctx, s.repo)
 	if err != nil {
 		return nil, err
@@ -362,90 +365,116 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 	}
 	tc := router.TaskClass(stage, risk, []string{"code"}, 1, 0)
 	outcomes, _ := core.OutcomeReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo)
-	type acc struct {
-		row     tui.BenchRow
-		vias    map[string]bool
-		counted map[router.OutcomeKey]bool // outcome keys already in the row
-	}
-	rows := map[string]*acc{}
-	var order []string
+	v := &tui.BenchView{Task: task}
 	names := map[string]bool{}
-	for _, c := range r.AllCandidates(settings.AllowMetered) {
-		if !r.Probe.Harnesses[c.Harness].Installed || settings.Disabled[c.Harness] {
+	// Some installed harnesses report a list even though automatic
+	// selection doesn't support their plans. Include those for inspection.
+	for _, h := range harness.Names() {
+		if _, asked := r.Probe.Harnesses[h]; asked || settings.Disabled[h] {
 			continue
 		}
-		gw := strings.HasSuffix(c.LaunchClass, "-gateway")
-		if gw && !r.Probe.Harnesses[router.GatewayKey].Online {
+		if a, ok := s.c.AccountOf(ctx, settings, h); ok && a.ModelsKnown {
+			r.Probe.Harnesses[h] = router.HarnessState{Installed: true, ModelsKnown: true, Models: a.Models, AskedAt: a.At}
+		}
+	}
+	for _, c := range r.Inventory(settings.AllowMetered) {
+		hs := r.Probe.Harnesses[c.Harness]
+		if !hs.Installed || settings.Disabled[c.Harness] {
 			continue
 		}
-		// The same pools routing skips: a spent or signed-out plan is
-		// no route today. A CLI on an API key is a pay-per-token route,
-		// whatever its plan has left: listed when those are on and the
-		// key isn't set aside.
+		via := engine.Route{Harness: c.Harness, LaunchClass: c.LaunchClass}
+		cost, note := r.InventoryCost(c)
+		source, price, endpoint := "catalog", "", ""
+		addNote := func(s string) {
+			if note != "" {
+				note += " · "
+			}
+			note += s
+		}
+		label := c.Harness
+		switch {
+		case via.IsLocal():
+			via.Engine = localEngineOf(r, c.EngineURL())
+			source = "local engine · " + via.Engine
+			endpoint = engine.Route{GatewayURL: c.EngineURL()}.Redacted().GatewayURL
+		case via.IsGateway():
+			if !r.Probe.Harnesses[router.GatewayKey].Online {
+				continue
+			}
+			via.GatewayKind, via.Model = gatewayKindFor(settings), c.Model
+			source = "gateway · " + via.GatewayKind
+		case hs.ModelsKnown:
+			source = "CLI report"
+			if hs.AskedAt > 0 {
+				source += " " + time.Unix(hs.AskedAt, 0).UTC().Format("2006-01-02 15:04 UTC")
+			}
+		}
 		if r.Keyed(c) {
 			if _, aside := r.KeySetAside(c.Harness); aside || !settings.AllowMetered {
 				continue
 			}
 		} else if p, ok := r.Probe.Pools[c.EntitlementPool]; ok && (p.State == "exhausted" || p.State == "offline" || p.State == "auth_required") {
-			continue
-		}
-		bm, ok := c.Benchmarks[tc]
-		if !ok || bm.Score == nil {
-			continue
-		}
-		key := c.Model
-		a := rows[key]
-		if a == nil {
-			basis := bm.Basis
-			if basis == "" {
-				basis = "estimate"
+			if !hs.ModelsKnown {
+				continue
 			}
-			sc := *bm.Score
-			a = &acc{row: tui.BenchRow{Model: c.Model, Score: &sc, Basis: basis}, vias: map[string]bool{}, counted: map[router.OutcomeKey]bool{}}
-			rows[key] = a
-			order = append(order, key)
-			switch {
-			case basis == "estimate":
-				// Its label may name the board it was guessed from.
-				names[router.EstimateName] = true
-			case bm.Name != "":
+			addNote(p.State)
+		}
+		if c.Harness == "opencode" && strings.HasPrefix(c.Model, "opencode/") {
+			if prices := r.Probe.OpenCodePrices; prices != nil && !prices.Checked.IsZero() {
+				price = "models.dev " + prices.Checked.UTC().Format("2006-01-02 15:04 UTC")
+			}
+			if cost == "unknown" {
+				if settings.BenchSourceOn("modelsdev") {
+					addNote("price unverified · run afk bench sync")
+				} else {
+					addNote("price unverified · models.dev disabled")
+				}
+			}
+			if cost == "free" {
+				addNote("remote · provider receives prompts")
+				if c.Model == "opencode/big-pickle" {
+					addNote("temporary free offer · OpenCode may use data to improve the model")
+				}
+			}
+		}
+		if settings.ZeroSpend && cost != "local" && cost != "free" {
+			addNote("excluded by route.zero_spend")
+		}
+		bm := c.Benchmarks[tc]
+		row := tui.BenchRow{Endpoint: endpoint, Model: c.Model, Harness: label, Via: []engine.Route{via}, Cost: cost, Source: source, Price: price, Note: note, Score: bm.Score, Basis: bm.Basis}
+		switch {
+		case bm.Score == nil:
+			row.Basis = router.BasisUnrated
+		case bm.Basis == "" || bm.Basis == "estimate":
+			row.Basis = "estimate"
+			names[router.EstimateName] = true
+		default:
+			row.Evidence, row.Rank, row.Parts = bm.Name, bm.Rank, bm.Parts
+			row.Raw, row.Listed = bm.Value, bm.Listed
+			if bm.SyncedAt != nil {
+				row.Synced = *bm.SyncedAt
+			}
+			if (bm.Basis == "measured" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
+				row.Basis = "stale"
+			}
+			if bm.Name != "" {
 				names[bm.Name] = true
 			}
 		}
-		via := engine.Route{Harness: c.Harness, LaunchClass: c.LaunchClass}
-		vk := c.Harness
-		switch {
-		case c.LaunchClass == router.LocalLaunch:
-			le := localEngineOf(r, c.EngineURL())
-			via.Engine, vk = le, "local:"+le
-		case gw:
-			// The model too: a gateway AFK can't name shows its family's logo.
-			via.GatewayKind, via.Model, vk = gatewayKindFor(settings), c.Model, "gw"
+		for kind, b := range c.Benchmarks {
+			if b.Score != nil && b.Basis == "measured" {
+				row.Measured = append(row.Measured, kind)
+			}
 		}
-		if !a.vias[vk] {
-			a.vias[vk] = true
-			a.row.Via = append(a.row.Via, via)
-		}
-		// Two endpoints serving one model share its ratings: count them once.
-		okey := router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)
-		if a.counted[okey] {
-			continue
-		}
-		a.counted[okey] = true
-		if st, found := outcomes[okey]; found {
-			a.row.Solved += st.Solved
-			a.row.Partly += st.Partly
-			a.row.Wrong += st.Wrong
-		}
+		sort.Strings(row.Measured)
+		st := outcomes[router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]
+		row.Solved, row.Partly, row.Wrong = st.Solved, st.Partly, st.Wrong
+		v.Rows = append(v.Rows, row)
 	}
-	v := &tui.BenchView{Task: task}
-	for _, k := range order {
-		v.Rows = append(v.Rows, rows[k].row)
-	}
-	sort.SliceStable(v.Rows, func(i, j int) bool { return *v.Rows[i].Score > *v.Rows[j].Score })
-	if len(v.Rows) > 12 {
-		v.Rows = v.Rows[:12]
-	}
+	sort.SliceStable(v.Rows, func(i, j int) bool {
+		a, b := v.Rows[i].Score, v.Rows[j].Score
+		return a != nil && (b == nil || *a > *b)
+	})
 	var bn []string
 	for n := range names {
 		bn = append(bn, n)
@@ -465,6 +494,9 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 		src += "catalog " + r.Catalog.UpdatedAt
 	}
 	v.Source = src
+	if !explain {
+		return v, nil
+	}
 	ex, err := s.c.Explain(ctx, engine.RouteFlags{Task: task, Repo: s.repo}, "")
 	if err != nil {
 		v.Problems = "effective scores: " + err.Error()
@@ -532,9 +564,9 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "complex, review, webdev, research",
 			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + when,
 			About: "Three LMArena boards: Agent for complex builds, reviews and architecture; WebDev for web work; Text (reasoning) for research and half of architecture. A model's rank on the board becomes a 0-98 score, so the top model scores highest."},
-		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context window sizes", UsedFor: "fitting tasks to windows",
+		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context windows and OpenCode prices", UsedFor: "window fit, free models",
 			On: on("modelsdev"), Read: true, Status: feed("models_dev") + when,
-			About: "Each model's context window, so AFK doesn't route a large task to a model that can't hold it. It gives no score."},
+			About: "Context windows and OpenCode provider prices. Disabling this source stops automatic free OpenCode routing."},
 		{Key: "route.learn", Name: "Your runs", Measures: "ratings, races, exits, picks", UsedFor: "every task, after a few runs",
 			On: st.Learn, Read: true,
 			About: "What your run records say moves that model's routes for that kind of task up or down: your ratings after runs (the strongest), the side of a race you kept and its check, the exit status, whether you launched AFK's pick from the route card or another row, and the same task sent again elsewhere. Each counts once it has a few runs; Your runs ( ] ) shows them all."},
@@ -878,7 +910,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 		"permissions.default": {Choices: []string{"read-only", "ask", "edits", "auto"}},
 		"trust.repos":         {Value: strings.Join(st.TrustedDirs, ", "), Hint: "folders where yolo is allowed, separated by commas"},
 	}
-	for _, k := range []string{"alerts.pace", "alerts.desktop", "route.learn", "route.pacing", "route.prefer_free", "route.allow_metered", "route.allow_free_reviewers", "bench.autosync", "discovery.auto"} {
+	for _, k := range []string{"alerts.pace", "alerts.desktop", "route.learn", "route.pacing", "route.prefer_free", "route.zero_spend", "route.allow_metered", "route.allow_free_reviewers", "bench.autosync", "discovery.auto"} {
 		v.Edit[k] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	}
 	add("route.prefer", st.Prefer)
@@ -886,6 +918,7 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	add("route.learn", yes[st.Learn])
 	add("route.pacing", yes[st.Pacing])
 	add("route.prefer_free", yes[st.PreferFree])
+	add("route.zero_spend", yes[st.ZeroSpend])
 	add("route.allow_metered", yes[st.AllowMetered])
 	add("route.allow_free_reviewers", yes[st.AllowFreeReviewers])
 	// Route rules: each of yours field by field, the project's as they

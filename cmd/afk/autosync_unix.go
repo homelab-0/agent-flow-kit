@@ -13,8 +13,8 @@ import (
 // refreshBenchmarks starts the daily catalog refresh in the background
 // when it is due, so routing never waits on the network for it: this run
 // routes with the catalog it has, the next one with the refreshed one.
-func refreshBenchmarks(home string) {
-	if !bench.Due(bench.Env{Home: home, Getenv: os.Getenv}) {
+func refreshBenchmarks(home string, prices bool) {
+	if !bench.Due(bench.Env{Home: home, Getenv: os.Getenv, RefreshPrices: prices}) {
 		return
 	}
 	exe, err := os.Executable()

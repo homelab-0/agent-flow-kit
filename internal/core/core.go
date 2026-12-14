@@ -23,6 +23,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
@@ -322,11 +323,21 @@ func (st *state) appliesNote(ru config.Rule) string {
 	return ""
 }
 
+// The spend limit participates in selection and explanations only.
+// It must never shadow a pack rule or become an editable route.rule.
+func (st *state) routingRules() []config.Rule {
+	if !st.settings.ZeroSpend {
+		return st.settings.Rules
+	}
+	limit := config.Rule{RouteRule: config.RouteRule{Name: "route.zero_spend", Use: []string{"local", "free"}}}
+	return append([]config.Rule{limit}, st.settings.Rules...)
+}
+
 // rulesFor are the route rules whose conditions hold for a kind of task
 // here. A rule with no effect yet is left out.
 func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
-	for _, ru := range st.settings.Rules {
+	for _, ru := range st.routingRules() {
 		if ru.Does() && st.applies(ru, task) {
 			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Pack: ru.Pack, Use: ru.Use, Never: ru.Never})
 		}
@@ -343,7 +354,7 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 	// the nth rule that applies is the nth effect: two project files can
 	// each have a rule of the same name.
 	nth := 0
-	for _, ru := range st.settings.Rules {
+	for _, ru := range st.routingRules() {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
 			Applies: ru.Does() && st.applies(ru, task)}
 		switch {
@@ -378,6 +389,11 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 		installed = router.VerifyBinaries(ctx, c.Harness, c.getenv)
 	}
 	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
+	prices := modelprice.Snapshot{}
+	if s.BenchSourceOn("modelsdev") {
+		prices = modelprice.Load(c.Home, c.getenv)
+	}
+	probe.OpenCodePrices = &prices
 	c.keepUsage(probe)
 	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing, Gateway: gatewaySettings(s)}
 	if len(probe.Local) > 0 {
@@ -1186,6 +1202,10 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		} else if name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
 		}
+		if pinH == "opencode" && st.r.Probe.OpenCodeCost(pinM) != modelprice.Free && !st.settings.AllowMetered &&
+			(held != nil || f.NotYourPin || f.Harness == "" || strings.HasPrefix(pinM, "opencode/")) {
+			return nil, &NoRouteError{"OpenCode price is unverified or metered for " + pinM + ". Run afk bench sync and check afk bench models"}
+		}
 		// A conversation that began on the plan is not carried on to an
 		// API key unasked. The CLI was AFK's pick, and with pay-per-token
 		// routes off AFK doesn't pick one that bills a key.
@@ -1202,6 +1222,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		choice := map[string]any{
 			"harness": pinH, "model": pinM, "effort": nilIfEmpty(f.Effort), "entitlement_pool": nil,
 			"reason": "pinned by --harness and --model", "pinned": true,
+		}
+		if pinH == "opencode" && st.r.Probe.OpenCodeCost(pinM) == modelprice.Free {
+			choice["entitlement_pool"], choice["cost_class"], choice["is_free"] = "opencode-free", "free", true
 		}
 		// A pin is yours to make, on a CLI that bills an API key too.
 		// The route says what it will cost.

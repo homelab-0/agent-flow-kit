@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -180,5 +181,27 @@ func TestModelListCommandMustBeTheCLIsOwn(t *testing.T) {
 	}
 	if err := a.Manifest.validate("grok.toml"); err != nil {
 		t.Errorf("grok's own manifest: %v", err)
+	}
+}
+
+func TestCodexPaginatedModels(t *testing.T) {
+	for _, tc := range []struct{ next, hidden, want string }{
+		{"null", "true", "gpt-6-astra gpt-6.3-astra"},
+		{`"again"`, "true", ""},
+		{"null", `"false"`, ""},
+	} {
+		dir := t.TempDir()
+		stub(t, dir, "codex", `[ "$1" = app-server ] || exit 2
+while read -r l; do
+ case "$l" in
+ *'"id":2'*) echo '{"id":2,"result":{}}';;
+ *'"id":3'*) echo '{"id":3,"result":{"data":[{"id":"gpt-6-astra"}],"nextCursor":"again"}}';;
+ *'"id":4'*'"cursor":"again"'*) echo '{"id":4,"result":{"data":[{"id":"gpt-6-astra"},{"id":"gpt-6.3-astra","isDefault":true},{"id":"hidden","hidden":`+tc.hidden+`}],"nextCursor":`+tc.next+`}}';;
+ esac
+done`)
+		rep, _ := Ask(t.Context(), Env{BinDir: dir}, "codex")
+		if strings.Join(rep.Models, " ") != tc.want || rep.ModelsKnown != (tc.want != "") {
+			t.Fatal(rep.Models)
+		}
 	}
 }

@@ -290,6 +290,8 @@ type Discovery struct {
 type Route struct {
 	// Prefer is balanced (default), cheap or best.
 	Prefer string `toml:"prefer,omitempty"`
+	// ZeroSpend restricts routing to local engines and verified free models.
+	ZeroSpend *bool `toml:"zero_spend,omitempty"`
 	// PreferFree sends low-risk work to free and local models first.
 	PreferFree *bool `toml:"prefer_free,omitempty"`
 	// AllowMetered lets pay-per-token API models be picked.

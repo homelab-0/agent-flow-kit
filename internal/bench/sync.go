@@ -31,6 +31,7 @@ import (
 	gosync "sync"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -379,6 +380,9 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 	mdLive := false
 	if b, err := o.Feeds.Fetch(ctx, FeedModelsDev); err == nil {
 		if m, ok := ParseModelsDev(b); ok {
+			if err := modelprice.Parse(b, o.Now).Save(o.Out); err != nil {
+				return Receipt{Schema: SchemaReceipt, Result: "error", CatalogPath: o.Out, SyncedAt: ts, Reason: "cannot save OpenCode price evidence"}, ExitError
+			}
 			mdev, mdLive = m, true
 			feeds.ModelsDev = "live_synced"
 		}

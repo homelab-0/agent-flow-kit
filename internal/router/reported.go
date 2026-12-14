@@ -3,6 +3,9 @@ package router
 import (
 	"regexp"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 )
 
 // A CLI that reported its models (HarnessState.ModelsKnown) is routed
@@ -17,38 +20,41 @@ var planPool = map[string]string{
 	"agy": "antigravity-pool", "opencode": "opencode-free",
 }
 
-// reEffortTier is the effort tier some CLIs put at the end of a model
-// name (Antigravity: gemini-4-hydrogen-high).
-var reEffortTier = regexp.MustCompile(`-(minimal|low|medium|high|xhigh|max)$`)
+// Only split suffixes that launchArgv can reconstruct for Antigravity.
+// Other IDs must reach --model exactly as the CLI reported them.
+var reEffortTier = regexp.MustCompile(`-(low|medium|high)$`)
 
 // baseModel is a reported model name without its effort tier, and the
 // tier ("" when it has none).
-func baseModel(name string) (base, effort string) {
+func baseModel(h, name string) (base, effort string) {
+	// Only Antigravity reconstructs the tier at launch. Elsewhere a
+	// suffix like "-max" is part of the exact ID the model picker gave.
+	if h != "agy" {
+		return name, ""
+	}
 	if m := reEffortTier.FindStringSubmatch(name); m != nil {
 		return strings.TrimSuffix(name, m[0]), m[1]
 	}
 	return name, ""
 }
 
-// modelReported says whether a CLI's reported list has the model: by its
-// name, or by its name with an effort tier.
-func modelReported(list []string, model string) bool {
-	want, _ := baseModel(model)
-	for _, m := range list {
-		if m == model {
-			return true
-		}
-		if b, _ := baseModel(m); b == want {
-			return true
-		}
-	}
-	return false
-}
-
 // native reports whether a candidate runs on its CLI's own account (not
 // through a gateway or a local engine), so that CLI's list covers it.
 func native(c Candidate) bool {
 	return !c.RequiresGateway && c.LaunchClass != LocalLaunch && !strings.HasSuffix(c.LaunchClass, "-gateway")
+}
+
+// OpenCodeCost joins an exact provider/model ID to the CLI's report.
+// Price evidence alone never enables a model that isn't listed.
+func (p *Probe) OpenCodeCost(id string) string {
+	if p == nil || p.OpenCodePrices == nil {
+		return modelprice.Unknown
+	}
+	hs := p.Harnesses["opencode"]
+	if !hs.ModelsKnown || !contains(hs.Models, id) {
+		return modelprice.Unknown
+	}
+	return p.OpenCodePrices.Cost(id, p.now())
 }
 
 // withReported applies what the CLIs reported to the candidates: it drops
@@ -72,10 +78,14 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 		}
 		l := listed{efforts: map[string][]string{}}
 		for _, m := range hs.Models {
-			b, e := baseModel(m)
+			b, e := baseModel(h, m)
 			if _, seen := l.efforts[b]; !seen {
 				l.order = append(l.order, b)
 				l.efforts[b] = nil
+				if h == "agy" {
+					// A bare ID must stay bare even if no other model has tiers.
+					l.efforts[b] = []string{}
+				}
 			}
 			if e != "" && !contains(l.efforts[b], e) {
 				l.efforts[b] = append(l.efforts[b], e)
@@ -87,16 +97,27 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 	covered := map[string]bool{} // harness + "\x00" + base model
 	for _, c := range cands {
 		hs := probe.Harnesses[c.Harness]
-		if native(c) && hs.ModelsKnown && !modelReported(hs.Models, c.Model) {
-			continue
+		// Legacy discovery files and the built-in catalog cannot establish
+		// the current price of a provider served by OpenCode.
+		if native(c) && c.Harness == "opencode" && probe.OpenCodePrices != nil {
+			if probe.OpenCodeCost(c.Model) != modelprice.Free {
+				continue
+			}
+			free := true
+			c.IsFree, c.CostClass, c.EntitlementPool = &free, "free", "opencode-free"
 		}
 		if native(c) {
-			b, _ := baseModel(c.Model)
+			b, _ := baseModel(c.Harness, c.Model)
+			if _, ok := lists[c.Harness].efforts[b]; hs.ModelsKnown && !ok {
+				continue
+			}
 			covered[c.Harness+"\x00"+b] = true
 			// A catalog model is offered only at the tiers its CLI
 			// listed for it, never at one the plan doesn't have.
 			if tiers := lists[c.Harness].efforts[b]; len(tiers) > 0 {
 				c = atListedTiers(c, tiers)
+			} else if tiers != nil {
+				c.Model, c.Effort, c.SupportedEfforts = b, "", tiers
 			}
 		}
 		out = append(out, c)
@@ -108,12 +129,6 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			continue
 		}
 		efforts, order := l.efforts, l.order
-		// A CLI that names effort tiers in its model names sets the
-		// effort that way only: its models without a tier have none.
-		tiered := false
-		for _, e := range efforts {
-			tiered = tiered || len(e) > 0
-		}
 		for _, b := range order {
 			if covered[h+"\x00"+b] {
 				continue
@@ -122,11 +137,8 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			// with, and its list carries no price. Only its own free
 			// models are known to be free; the rest are not offered,
 			// since AFK can't tell what they cost.
-			if h == "opencode" && !(strings.HasPrefix(b, "opencode/") && strings.HasSuffix(b, "-free")) {
+			if h == "opencode" && probe.OpenCodeCost(b) != modelprice.Free {
 				continue
-			}
-			if tiered && efforts[b] == nil {
-				efforts[b] = []string{}
 			}
 			c := Candidate{
 				ID: h + ":" + b, Harness: h, LaunchClass: h + "-native", EntitlementPool: pool,
@@ -162,7 +174,13 @@ func (r *Router) scoreReported(cands []Candidate) []Candidate {
 		if !c.unrated || !native(c) {
 			continue
 		}
-		if sm, ok := boards.find(modelKey(c.Model)); ok {
+		sm, ok := boards.find(modelKey(c.Model))
+		// The suffix describes the offer. Only remove it for a confirmed
+		// OpenCode offer, after trying the literal leaderboard ID.
+		if !ok && c.Harness == "opencode" && c.CostClass == modelprice.Free && strings.HasSuffix(c.Model, "-free") {
+			sm, ok = boards.find(modelKey(strings.TrimSuffix(c.Model, "-free")))
+		}
+		if ok {
 			c.Benchmarks, c.unrated, c.measuredOnly = sm.Benchmarks, false, true
 			cands[i] = c
 		}
@@ -214,4 +232,56 @@ func FamilyOf(model string) string {
 		return "xai"
 	}
 	return ""
+}
+
+// Inventory includes display-only entries for provider models the CLI
+// reports but AFK cannot safely offer for automatic routing.
+func (r *Router) Inventory(allowMetered bool) []Candidate {
+	out := r.AllCandidates(allowMetered)
+	if r.Probe == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	for _, c := range out {
+		if native(c) {
+			seen[c.Harness+"\x00"+c.Model] = true
+		}
+	}
+	for _, h := range harness.Names() {
+		if planPool[h] != "" && h != "opencode" {
+			continue
+		}
+		hs := r.Probe.Harnesses[h]
+		if !hs.ModelsKnown {
+			continue
+		}
+		for _, model := range hs.Models {
+			key := h + "\x00" + model
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			cost := modelprice.Unknown
+			if h == "opencode" {
+				cost = r.Probe.OpenCodeCost(model)
+			}
+			out = append(out, Candidate{Harness: h, Model: model, CanonicalModel: model, LaunchClass: h + "-native", CostClass: cost, unrated: true, pinOnly: true})
+		}
+	}
+	return r.scoreReported(out)
+}
+
+// InventoryCost is the same account classification used by route rules.
+func (r *Router) InventoryCost(c Candidate) (cost, reason string) {
+	if c.pinOnly {
+		return c.CostClass, "reported only · no automatic route"
+	}
+	s := r.subjectFor(c, r.Probe)
+	if !s.known() {
+		return modelprice.Unknown, "login unknown"
+	}
+	if s.class == RuleGateway && c.CostClass == MeteredPool {
+		return RuleMetered, "gateway"
+	}
+	return s.class, ""
 }

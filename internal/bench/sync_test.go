@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
 
@@ -536,5 +537,56 @@ func TestSyncSaysWhyABoardIsOffline(t *testing.T) {
 	want(t, "agent", rec.Feeds.Why["lmarena_agent"], "HTTP 503")
 	if w := rec.Feeds.Why["lmarena_text"]; w == "" || strings.Contains(w, "127.0.0.1") {
 		t.Errorf("text: %q", w)
+	}
+}
+
+func TestPricesRefreshWithoutLeaderboards(t *testing.T) {
+	home := t.TempDir()
+	path := CatalogPath(home, nil)
+	sync(t, path, fixtures(t, FeedAgent), t0, DefaultCarry)
+	before, _ := os.ReadFile(path)
+	for _, tc := range []struct{ price, want string }{{"0", "free"}, {"2", "metered"}} {
+		doc := []byte(`{"opencode":{"id":"opencode","models":{"big-pickle":{"id":"big-pickle","cost":{"input":0,"output":` + tc.price + `}}}}}`)
+		sync(t, path, mapFeeds{FeedModelsDev: doc}, t0.Add(time.Hour), DefaultCarry)
+		s := modelprice.Load(home, nil)
+		if got := s.Cost("opencode/big-pickle", t0.Add(time.Hour)); got != tc.want {
+			t.Fatal(got)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatal("overwrote measurements")
+	}
+}
+
+func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
+	e := Env{Home: t.TempDir(), Now: time.Now().Add(time.Second)}
+	path := CatalogPath(e.Home, nil)
+	sync(t, path, fixtures(t, FeedAgent), e.Now, DefaultCarry)
+	if Due(e) {
+		t.Fatal("disabled prices triggered sync")
+	}
+	e.RefreshPrices = true
+	if !Due(e) {
+		t.Fatal("missing prices ignored")
+	}
+	prices := modelprice.Snapshot{Checked: e.Now.Add(-modelprice.MaxAge - time.Hour), Models: map[string]string{}}
+	if err := prices.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if !Due(e) {
+		t.Fatal("expired prices ignored")
+	}
+	if !AutoSync(t.Context(), e, func(context.Context) int { return ExitError }) || Due(e) {
+		t.Fatal("retry throttle")
+	}
+	if err := os.Remove(path + ".sync-attempt"); err != nil {
+		t.Fatal(err)
+	}
+	prices.Checked = e.Now
+	if err := prices.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if Due(e) {
+		t.Fatal("fresh price and scores")
 	}
 }

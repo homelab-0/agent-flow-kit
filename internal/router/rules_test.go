@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 )
 
 func rulesRouter() *Router {
@@ -141,6 +143,7 @@ func TestAPinnedFreeModelIsFreeToARule(t *testing.T) {
 	probe := &Probe{Harnesses: map[string]HarnessState{
 		"opencode": {Installed: true, ModelsKnown: true, Models: []string{"opencode/big-pickle-free"}},
 	}, Pools: map[string]Pool{}}
+	probe.OpenCodePrices = &modelprice.Snapshot{Checked: probe.now(), Models: map[string]string{"opencode/big-pickle-free": "free"}}
 	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
 	never := []Rule{{Name: "client code stays on paid plans", Never: []string{RuleFree}}}
 
@@ -160,13 +163,13 @@ func TestAPinnedFreeModelIsFreeToARule(t *testing.T) {
 			t.Errorf("%q let the pinned free model through (got %q, unsure=%v)", rules[0].Name, name, unsure)
 		}
 	}
-	// A free model the CLI didn't list is still known by its name.
+	// A suffix without price evidence cannot authorize a free-only route.
 	r.Probe = &Probe{Harnesses: map[string]HarnessState{"opencode": {Installed: true}}, Pools: map[string]Pool{}}
 	if name, _ := r.RuledOut("opencode", "opencode/other-free", never); name == "" {
 		t.Error("an unlisted opencode free model passed never=[free]")
 	}
-	if name, _ := r.RuledOut("opencode", "opencode/other-free", []Rule{{Name: "free only", Use: []string{RuleFree}}}); name != "" {
-		t.Errorf("use=[free] stopped a free model: %q", name)
+	if name, _ := r.RuledOut("opencode", "opencode/other-free", []Rule{{Name: "free only", Use: []string{RuleFree}}}); name == "" {
+		t.Error("unverified name passed the free-only rule")
 	}
 }
 

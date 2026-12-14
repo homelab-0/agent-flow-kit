@@ -2207,3 +2207,16 @@ func TestPanelSourceSaveReloadsLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestFilterByVerifiedCost(t *testing.T) {
+	p := panelAt(t, TabBench)
+	p.raw.bench.Rows = []BenchRow{{Model: "opencode/big-pickle", Cost: "free", Basis: "unrated", Source: "CLI report", Price: "models.dev today"}, {Model: "opencode/paid-free", Cost: "metered"}}
+	p.setFilter("cost:free")
+	if len(p.data.bench.Rows) != 1 || p.data.bench.Rows[0].Model != "opencode/big-pickle" {
+		t.Fatal("cost filter trusted a suffix")
+	}
+	s := panelText(p)
+	if !strings.Contains(s, "unrated") || !strings.Contains(s, "models.dev today") {
+		t.Fatal(s)
+	}
+}

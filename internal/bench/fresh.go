@@ -8,14 +8,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 // Env is what the freshness check reads.
 type Env struct {
-	Home   string
-	Getenv func(string) string
-	Now    time.Time
+	// RefreshPrices includes price expiry even when scores are fresh.
+	RefreshPrices bool
+	Home          string
+	Getenv        func(string) string
+	Now           time.Time
 }
 
 func (e Env) getenv(k string) string {
@@ -67,7 +70,8 @@ func Due(e Env) bool {
 		// A file dated in the future (a volume restored from a skewed
 		// clock) is stale, not fresh until the clock catches up.
 		age := now.Sub(fi.ModTime())
-		if age >= 0 && age < ttl && measuredScores(cat) > 0 {
+		if age >= 0 && age < ttl && measuredScores(cat) > 0 &&
+			(!e.RefreshPrices || modelprice.Load(e.Home, e.getenv).Fresh(now)) {
 			return false
 		}
 	}

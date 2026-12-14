@@ -186,11 +186,26 @@ type MineSignal struct {
 
 // BenchRow is one model.
 type BenchRow struct {
-	Model                 string
-	Via                   []engine.Route // the routes that serve it (for logos)
-	Score                 *float64
-	Basis                 string
-	Solved, Partly, Wrong int
+	Endpoint string             `json:"endpoint,omitempty"`
+	Model    string             `json:"model"`
+	Harness  string             `json:"harness"`
+	Via      []engine.Route     `json:"-"`
+	Cost     string             `json:"cost"`
+	Source   string             `json:"inventory"`
+	Note     string             `json:"note,omitempty"`
+	Price    string             `json:"price_source,omitempty"`
+	Score    *float64           `json:"score"`
+	Basis    string             `json:"basis"`
+	Evidence string             `json:"evidence,omitempty"`
+	Raw      any                `json:"raw_value,omitempty"`
+	Listed   int                `json:"listed,omitempty"`
+	Rank     *float64           `json:"rank,omitempty"`
+	Synced   string             `json:"synced,omitempty"`
+	Parts    []engine.BenchPart `json:"parts,omitempty"`
+	Measured []string           `json:"measured_tasks,omitempty"`
+	Solved   int                `json:"solved"`
+	Partly   int                `json:"partly"`
+	Wrong    int                `json:"wrong_pick"`
 }
 
 // StatusView is the Usage tab (and `afk status`).
