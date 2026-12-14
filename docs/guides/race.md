@@ -41,6 +41,38 @@ Give each option its own value. AFK rejects a missing check command before selec
 
 The web Inbox shows the solo verdict. Web Apply requires the recorded patch and a clean checkout at the original commit. It retains the worktree, so you can review the applied changes before discarding that copy. You can choose to apply even a failing patch manually.
 
+## Consensus routing
+
+Use `--consensus` when you repeat the same check across tasks. It turns on adaptive mode and changes only the decision about the challenger. AFK picks the starter as usual.
+
+```sh
+afk race --consensus --preview --check "go test ./parser" "Fix escaped delimiters"
+afk race --consensus --learn --check "go test ./parser" "Fix escaped delimiters"
+```
+
+**Preview** checks current route availability and shows the choices for two possible failures. It runs neither agent, creates no worktrees and never executes the check. Omit `--learn` and `--allow-second` in a preview. Eligibility and available history can change before the real decision.
+
+**A rescue** means the other agent passed twice when the starter failed twice. If the base failed, the other patch must improve it. If the base passed, the other patch must preserve that pass. AFK keeps these cases separate. Two failing patches can look very different in Git. Agreement here concerns the check result alone.
+
+| Past results for an eligible challenger | Decision |
+|---|---|
+| Fewer than three matching pairs | Keep the normal adaptive order. |
+| At least three pairs and zero rescues | Exclude this challenger. Stop after one agent if all are excluded. |
+| At least three pairs and more than half rescued | Prefer the highest rescue fraction. Keep normal order on ties. |
+| Other mixed results | Keep the normal adaptive order behind preferred challengers. |
+
+For example, after three misses with one challenger, AFK can offer a different eligible plan. If you pinned that challenger with a second `--harness`, AFK stops instead of substituting another CLI. Use plain `--adaptive` to try again without the history rule. A skip leaves the failed patch available and exits 1.
+
+Passing, uncertain and missing patches still stop after one agent. AFK needs your approval or `--allow-second` before launching a challenger, even with a perfect history. In scripts, add `--json --allow-second` to authorize at most one challenger. The [race inbox](#race-inbox) shows the anonymous counts behind a consensus pair. You choose what to apply.
+
+### Teaching AFK
+
+Add `--learn` to checked blind, adaptive or consensus races. Only completed pairs with two successful CLI runs and stable repeated checks can teach consensus. AFK saves the base, patch and check digests, a hash of the working directory, the verdict and repeat count in each side's local `race.trial`. It keeps these separate from the individual improvement and regression signals. No check command or output is saved in the trial. Without `--learn`, consensus can read previous trials but adds none. Older races lack these receipts and start with normal adaptive behavior.
+
+AFK uses up to 12 recent pairs per failure type and challenger from the last 90 days. The check command, checkout directory including subfolder, task class, CLIs and models must match. Within a pair both sides must share a base, task and baseline result. Repeated prompt hashes and identical patch pairs on the same commit count once. Prompts shorter than 16 characters have no task hash and are ignored. Blind labels and your choice of winner do not affect these counts.
+
+Use a reliable, focused check. Historical counts describe past attempts. A broken test environment can make both agents fail, and passing a narrow test does not prove a patch is correct.
+
 ## Blind patch review
 
 Use this for a coding task with a clear test. Each race explicitly starts two agents and can consume quota on two subscriptions. AFK requires different vendors and native plans, even when metered routing is enabled. The usual race permissions apply, including the automatic step from `edits` to `auto` on CLIs such as Codex.
@@ -164,6 +196,7 @@ Both sides get a [run record](runs.md) with `where` set to `race`, and a `race` 
 | `other` | the other side's run id |
 | `check` | Exit status for a standard race check that ran successfully or failed normally without changing files. Errors, uncertain file changes and shell exits of 126 or higher earn no check credit. |
 | `blind`, `verdict` | Blind review and its comparison result, when applicable |
+| `trial`, `consensus` | Optional learned check receipt and anonymous challenger decision, described under [consensus routing](#consensus-routing) |
 | `kept` | absent until you choose; then `true` on the side you kept and `false` on the other. Keeping neither sets `false` on both |
 
 Inspect your choices and verification signals with `afk bench mine --json`.

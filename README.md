@@ -188,6 +188,15 @@ afk race --blind --check "go test ./parser -run TestEscapes" "Fix escaped delimi
 
 Two CLIs work from the same commit on separate plans. AFK randomizes A and B, tests each patch against the original twice, and shows the verdicts. Type `d a` or `d b` to inspect a diff, or use **Inspect patch** in the web Inbox. Choose a patch or neither to reveal the agents. [Blind review and its limits](docs/guides/race.md#blind-patch-review).
 
+### Is a second agent worth a plan start?
+
+```sh
+afk race --consensus --preview --check "go test ./parser" "Fix escaped delimiters"
+afk race --consensus --learn --check "go test ./parser" "Fix escaped delimiters"
+```
+
+Preview shows what AFK would do if the first patch still failed or broke a passing test. It launches no agents or checks. On a real run, a repeatable failure can trigger an offer to use a different plan. AFK prefers challengers that passed when the first agent failed and can skip a second start after repeated misses. [Consensus rules and limits](docs/guides/race.md#consensus-routing).
+
 ### See where two agents disagree
 
 ```sh
@@ -252,6 +261,7 @@ afk runs follow|events <run>            what a run does, step by step, live or a
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--blind] [--check cmd] prompt compare two vendors and choose a patch
 afk race --adaptive --check cmd prompt  offer a challenger if checks fail twice
+afk race --consensus --check cmd prompt use paired history or add --preview
 afk race inbox [--json]                 review pending blind races
 afk race compare <race> [--diff|--json] compare the two finished patches
 afk bg prompt                           send a task to the background, in its own worktree
