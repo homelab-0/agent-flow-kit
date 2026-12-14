@@ -74,12 +74,21 @@ const maxFeed = 32 << 20
 // HTTPFetcher reads the feeds from the public endpoints.
 type HTTPFetcher struct{ Client *http.Client }
 
-// Fetch is a plain GET with an 8-second limit.
+// Fetch bounds a whole board, including subsequent pages.
 func (h HTTPFetcher) Fetch(ctx context.Context, name string) ([]byte, error) {
 	u, ok := FeedURLs[name]
 	if !ok {
 		return nil, fmt.Errorf("unknown feed %s", name)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	if name != FeedModelsDev {
+		return h.arenaPages(ctx, u, name)
+	}
+	return h.get(ctx, u)
+}
+
+func (h HTTPFetcher) get(ctx context.Context, u string) ([]byte, error) {
 	cl := h.Client
 	if cl == nil {
 		cl = &http.Client{Timeout: 8 * time.Second}
@@ -96,9 +105,13 @@ func (h HTTPFetcher) Fetch(ctx context.Context, name string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", name, resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxFeed))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxFeed+1))
+	if len(b) > maxFeed {
+		return nil, fmt.Errorf("feed exceeds size limit")
+	}
+	return b, err
 }
 
 // DirFetcher reads <dir>/<name>.json (AFK_BENCHMARK_FEED_DIR, for tests and
@@ -130,6 +143,7 @@ type Options struct {
 
 // Feeds is the state of each feed in a receipt.
 type Feeds struct {
+	Coding             string `json:"lmarena_coding,omitempty"`
 	Agent              string `json:"lmarena_agent"`
 	Webdev             string `json:"lmarena_webdev"`
 	Text               string `json:"lmarena_text"`
@@ -178,6 +192,10 @@ type Row struct {
 // document is not JSON or lists no usable row: the board counts as
 // unreachable.
 func ParseBoard(b []byte) ([]Row, bool) {
+	return parseCategory(b, "overall")
+}
+
+func parseCategory(b []byte, category string) ([]Row, bool) {
 	var doc struct {
 		Rows []struct {
 			Row map[string]any `json:"row"`
@@ -193,7 +211,7 @@ func ParseBoard(b []byte) ([]Row, bool) {
 			continue
 		}
 		rank, ok := m["rank"].(float64)
-		if !ok {
+		if !ok || rank < 1 {
 			continue
 		}
 		cat := "overall"
@@ -202,10 +220,13 @@ func ParseBoard(b []byte) ([]Row, bool) {
 		} else if m["category"] != nil {
 			continue
 		}
-		if strings.ToLower(cat) != "overall" {
+		if strings.ToLower(cat) != category {
 			continue
 		}
 		name, _ := m["model_name"].(string)
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
 		var value any
 		if v, ok := m["score"]; ok && v != nil && v != false {
 			value = v
@@ -288,14 +309,12 @@ func Best(rows []Row, name string) *Row {
 	return &hits[0]
 }
 
-// RankScore turns a board rank into a score: top for #1, 0.9 less per
-// rank, never below 80, to one decimal.
+// RankScore preserves the historical scale through rank 17. Logarithmic
+// decay beyond it has the same slope at the join and avoids a flat tail.
 func RankScore(top, rank float64) float64 {
-	v := top - (rank-1)*0.9
-	if v < 80 {
-		return 80
-	}
-	return r1(v)
+	n := max(0, rank-1)
+	v := top - 0.9*min(n, 16) - 5*math.Log1p(0.18*max(0, n-16))
+	return math.Round(max(0, v)*100) / 100
 }
 
 func r1(v float64) float64 { return math.Round(v*10) / 10 }
@@ -345,7 +364,7 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 		return Receipt{Schema: SchemaReceipt, Result: "error", Reason: "the built-in catalog is missing or unreadable", CatalogPath: o.Out}, ExitError
 	}
 
-	feeds := Feeds{Agent: "offline", Webdev: "offline", Text: "offline", SWEBench: "not_scored", ModelsDev: "offline",
+	feeds := Feeds{Coding: "offline", Agent: "offline", Webdev: "offline", Text: "offline", SWEBench: "not_scored", ModelsDev: "offline",
 		// Artificial Analysis needs an API key, and AFK never handles one.
 		ArtificialAnalysis: "not_used"}
 	boards := map[string][]Row{}
@@ -363,6 +382,12 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 		if err != nil {
 			why(f.key, feedError(err, f.name))
 			continue
+		}
+		if f.name == FeedText {
+			if coding, ok := parseCategory(b, "coding"); ok {
+				boards["coding"] = coding
+				feeds.Coding = fmt.Sprintf("live_synced (%d rows)", len(coding))
+			}
 		}
 		rows, ok := ParseBoard(b)
 		if !ok {
@@ -443,7 +468,7 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 	if anyBoard || prev == nil {
 		s := &syncer{
 			now: o.Now.Unix(), ts: ts, carry: int64(o.Carry / time.Second),
-			ag: boards[FeedAgent], wd: boards[FeedWebdev], tx: boards[FeedText],
+			coding: boards["coding"], ag: boards[FeedAgent], wd: boards[FeedWebdev], tx: boards[FeedText],
 			agLive: boards[FeedAgent] != nil, wdLive: boards[FeedWebdev] != nil, txLive: boards[FeedText] != nil,
 			md: mdev, mdLive: mdLive, prev: prevByID(prev),
 			sources: srcs, weights: o.Weights,

@@ -134,7 +134,7 @@ func runSync(ctx context.Context, home string) (bench.Receipt, int) {
 }
 
 // onlyEnabled skips the feeds config.toml turns off: lmarena covers the
-// three LMArena boards, modelsdev the models.dev feed.
+// LMArena boards, modelsdev the models.dev feed.
 type onlyEnabled struct {
 	next bench.Fetcher
 	s    config.Settings
@@ -180,6 +180,7 @@ func receiptText(r bench.Receipt) string {
 			}
 			return st
 		}
+		fmt.Fprintf(&b, "  Arena coding:    %s\n", f.Coding)
 		fmt.Fprintf(&b, "  LMArena agent:   %s\n", state("lmarena_agent", f.Agent))
 		fmt.Fprintf(&b, "  LMArena webdev:  %s\n", state("lmarena_webdev", f.Webdev))
 		fmt.Fprintf(&b, "  LMArena text:    %s\n", state("lmarena_text", f.Text))

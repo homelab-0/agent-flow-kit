@@ -140,10 +140,10 @@ func TestSyncMeasuresScoresFromTheBoards(t *testing.T) {
 	// Grok 4.5 is not on the board: it does not borrow Grok 4.7's row, and
 	// its estimate is capped below the last rank.
 	g45 := c.entry(t, "opencode-grok-native", "coding_complex")
-	want(t, "grok 4.5 capped", []any{g45["score"], g45["basis"], g45["live"]}, []any{80.0, "capped", false})
+	want(t, "grok 4.5 capped", []any{g45["score"], g45["basis"], g45["live"]}, []any{74.46, "capped", false})
 	// The local model takes no other Qwen row (3.8-27B is #43).
 	local := c.entry(t, "litellm-local-coding", "coding_complex")
-	want(t, "local model capped", []any{local["rank"], local["score"], local["basis"]}, []any{nil, 80.0, "capped"})
+	want(t, "local model capped", []any{local["rank"], local["score"], local["basis"]}, []any{nil, 74.46, "capped"})
 
 	review := c.entry(t, "claude-opus-native", "coding_review")
 	want(t, "review is the measured agent score", []any{review["score"], review["basis"], review["rank"]}, []any{97.1, "measured", 2.0})
@@ -362,7 +362,12 @@ func TestNormAndBest(t *testing.T) {
 		t.Error("a partial or empty name matched")
 	}
 	want(t, "rank 1", RankScore(98, 1), 98.0)
-	want(t, "floor", RankScore(98, 40), 80.0)
+	want(t, "tail", RankScore(98, 40), 75.41)
+	for i := 2; i <= 422; i++ {
+		if RankScore(98, float64(i)) >= RankScore(98, float64(i-1)) {
+			t.Fatalf("rank %d tied", i)
+		}
+	}
 }
 func mustRead(t *testing.T, p string) []byte {
 	t.Helper()
@@ -588,5 +593,57 @@ func TestDailyPriceRefreshIndependentOfCatalog(t *testing.T) {
 	}
 	if Due(e) {
 		t.Fatal("fresh price and scores")
+	}
+}
+
+func TestPaginatedCodingBoard(t *testing.T) {
+	pages := map[string]string{
+		"0": `{"num_rows_total":4,"rows":[{"row_idx":0,"row":{"model_name":"Example","category":"overall","rank":1}},{"row_idx":1,"row":{"model_name":"Other","category":"coding","rank":1}}]}`,
+		"2": `{"num_rows_total":4,"rows":[{"row_idx":2,"row":{"model_name":"Example","category":"coding","rank":30}},{"row_idx":3,"row":{"model_name":"Example","category":"english","rank":2}}]}`,
+	}
+	for _, broken := range []bool{false, true} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			offset := r.URL.Query().Get("offset")
+			if broken {
+				offset = "0"
+			}
+			_, _ = w.Write([]byte(pages[offset]))
+		}))
+		data, err := (HTTPFetcher{}).arenaPages(t.Context(), srv.URL+"?offset=0", FeedText)
+		srv.Close()
+		if broken {
+			if err == nil || data != nil {
+				t.Fatal("accepted repeated page")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "board.json")
+		rec, rc := sync(t, path, mapFeeds{FeedText: data}, t0, DefaultCarry)
+		if rc != ExitSynced || rec.Feeds.Coding != "live_synced (2 rows)" {
+			t.Fatalf("%+v", rec.Feeds)
+		}
+		raw, _ := os.ReadFile(path)
+		cat, err := router.ParseCatalog(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range cat.Models {
+			if m.Name == "Example" {
+				standard := m.Benchmarks["coding_standard"]
+				if standard.Listed != 2 || *standard.Rank != 30 || *m.Benchmarks["research"].Rank != 1 || m.Benchmarks["coding_complex"].Score != nil {
+					t.Fatalf("wrong category %+v", m)
+				}
+
+				if standard.Basis != "measured" {
+					t.Fatal(standard)
+				}
+			}
+		}
+		if len(cat.Models) != 2 {
+			t.Fatal("missing board models")
+		}
 	}
 }

@@ -403,3 +403,19 @@ func TestBoardIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestDatedMatchesArePerTaskAndExplicit(t *testing.T) {
+	models := []ScoredModel{
+		{ID: "board:test 20260910", Name: "test-20260910", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(87), Basis: "measured"}, "webdev": {Score: f64(80), Basis: "measured"}}},
+		{ID: "board:test 20261017", Name: "test-20261017", Benchmarks: map[string]Benchmark{"webdev": {Score: f64(85), Basis: "measured"}}},
+	}
+	ix := indexBoards(models)
+	m, ok := ix.find("test")
+	if !ok || m.Benchmarks["coding_standard"].Basis != "inferred" || *m.Benchmarks["webdev"].Score != 85 {
+		t.Fatal(m)
+	}
+	exact, _ := ix.find("test20261017")
+	if exact.Benchmarks["webdev"].Basis != "measured" || exact.Benchmarks["coding_standard"].Score != nil {
+		t.Fatal(exact)
+	}
+}

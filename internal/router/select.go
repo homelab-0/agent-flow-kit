@@ -1038,7 +1038,7 @@ func (r *Router) Select(in Input) Route {
 			basis, bname, scoreText = BasisUnrated, "no benchmark", "none"
 		} else if bm.Score == nil {
 			basis = "estimate"
-		} else if (basis == "measured" || basis == "capped") && in.Now.Unix()-bm.SyncedEpoch > in.CarrySec {
+		} else if (basis == "measured" || basis == "inferred" || basis == "capped") && in.Now.Unix()-bm.SyncedEpoch > in.CarrySec {
 			basis = "stale"
 		}
 		if basis == "estimate" {

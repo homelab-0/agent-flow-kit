@@ -654,7 +654,7 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 			if sm, ok := boards.find(modelKey(m)); ok {
 				for tc, b := range sm.Benchmarks {
 					prev := bm[tc]
-					if b.Basis == "measured" && b.Score != nil && (prev.Score == nil || prev.Basis == "" || prev.Basis == "estimate") {
+					if (b.Basis == "measured" || b.Basis == "inferred") && b.Score != nil && (prev.Score == nil || prev.Basis == "" || prev.Basis == "estimate") {
 						bm[tc] = b
 					}
 				}

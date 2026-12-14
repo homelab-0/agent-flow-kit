@@ -454,7 +454,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 			if bm.SyncedAt != nil {
 				row.Synced = *bm.SyncedAt
 			}
-			if (bm.Basis == "measured" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
+			if (bm.Basis == "measured" || bm.Basis == "inferred" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
 				row.Basis = "stale"
 			}
 			if bm.Name != "" {
@@ -561,9 +561,9 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 	}
 	on := func(src string) bool { return st.BenchSourceOn(src) }
 	out := []tui.BenchSource{
-		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "complex, review, webdev, research",
+		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_standard", "coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "coding, complex, review, architecture, webdev, research",
 			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + when,
-			About: "Three LMArena boards: Agent for complex builds, reviews and architecture; WebDev for web work; Text (reasoning) for research and half of architecture. A model's rank on the board becomes a 0-98 score, so the top model scores highest."},
+			About: "Coding measures preference on coding conversations. Agent informs complex builds, reviews and architecture. WebDev covers web work. Text informs research and 40% of architecture."},
 		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context windows and OpenCode prices", UsedFor: "window fit, free models",
 			On: on("modelsdev"), Read: true, Status: feed("models_dev") + when,
 			About: "Context windows and OpenCode provider prices. Disabling this source stops automatic free OpenCode routing."},

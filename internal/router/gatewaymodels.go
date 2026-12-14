@@ -677,16 +677,16 @@ var reDated = regexp.MustCompile(`^(.*?) (20\d{2} ?(?:0[1-9]|1[0-2]) ?(?:0[1-9]|
 // 20261017" where a gateway names "deepseek-v4.1-flash".
 type boardIndex struct {
 	byKey  map[string]ScoredModel
-	newest map[string]datedBoard
+	newest map[string]map[string]datedBoard
 }
 
 type datedBoard struct {
-	date string
-	sm   ScoredModel
+	date      string
+	benchmark Benchmark
 }
 
 func indexBoards(models []ScoredModel) boardIndex {
-	ix := boardIndex{byKey: map[string]ScoredModel{}, newest: map[string]datedBoard{}}
+	ix := boardIndex{byKey: map[string]ScoredModel{}, newest: map[string]map[string]datedBoard{}}
 	var scored []ScoredModel
 	for _, sm := range models {
 		if len(sm.Benchmarks) > 0 {
@@ -706,8 +706,20 @@ func indexBoards(models []ScoredModel) boardIndex {
 		}
 		if m := reDated.FindStringSubmatch(id); m != nil {
 			base, date := modelKey(m[1]), strings.ReplaceAll(m[2], " ", "")
-			if cur, ok := ix.newest[base]; base != "" && (!ok || date > cur.date) {
-				ix.newest[base] = datedBoard{date, sm}
+			if base == "" {
+				continue
+			}
+			if ix.newest[base] == nil {
+				ix.newest[base] = map[string]datedBoard{}
+			}
+			for task, bm := range sm.Benchmarks {
+				if date > ix.newest[base][task].date && bm.Score != nil {
+					if bm.Basis == "measured" {
+						bm.Basis = "inferred"
+						bm.Name += " · dated match " + sm.Name
+					}
+					ix.newest[base][task] = datedBoard{date, bm}
+				}
 			}
 		}
 	}
@@ -725,8 +737,12 @@ func (ix boardIndex) find(key string) (ScoredModel, bool) {
 	if sm, ok := ix.byKey[key]; ok {
 		return sm, true
 	}
-	if d, ok := ix.newest[key]; ok {
-		return d.sm, true
+	if dated := ix.newest[key]; len(dated) > 0 {
+		sm := ScoredModel{Benchmarks: map[string]Benchmark{}}
+		for task, d := range dated {
+			sm.Benchmarks[task] = d.benchmark
+		}
+		return sm, true
 	}
 	return ScoredModel{}, false
 }
