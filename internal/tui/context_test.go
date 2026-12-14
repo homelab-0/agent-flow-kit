@@ -96,3 +96,21 @@ func TestSessionsAndOpenCommands(t *testing.T) {
 		t.Errorf("/open 3: %+v", d)
 	}
 }
+
+func TestAutomaticContinuationIsQuietUntilRequested(t *testing.T) {
+	cv := &Conversation{Harness: "claude", Label: "claude", Turn: 6}
+	m, _ := pinnedCompose(t, cv, nil)
+	line := convLineOf(m)
+	m.opt.Handoff = &Handoff{To: "claude", Rollover: true, Automatic: true, Link: 2, Reason: "window full", Path: "private.md"}
+	if got := convLineOf(m); got != line {
+		t.Fatal(got)
+	}
+	m.width = 48
+	m.notice = m.contextCmd()
+	if !strings.Contains(m.Render(), "private.md") {
+		t.Fatal("editable path clipped at terminal width")
+	}
+	if got := m.contextCmd(); !strings.Contains(got, "window full") || !strings.Contains(got, "private.md") {
+		t.Fatal(got)
+	}
+}

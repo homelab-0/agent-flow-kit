@@ -501,10 +501,15 @@ type conversation struct {
 	// earlier is the handoff note it began with, as it was sent (your
 	// edits and any summary in it), for a conversation /switch started.
 	earlier string
+	// offset keeps the visible turn count continuous across session IDs.
+	offset int
+	goal   string
+	growth int // last measured increase within one model and window
 	// ctx is how full its session's window was after the last turn, as
 	// the CLI reported it (nil when it reported nothing), and compactions
 	// how often the CLI said it compacted the session.
 	ctx         *session.Context
+	ctxModel    string // model of this reading, even on failed follow-ups
 	compactions int
 	// link is its place in a chain of sessions rolled over one into the
 	// next (0 or 1 for the first), rolledFrom the last run of the session
@@ -526,7 +531,7 @@ func (cv *conversation) info(reroute bool) *tui.Conversation {
 	if cv == nil {
 		return nil
 	}
-	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.turns + 1, Reroute: reroute,
+	return &tui.Conversation{Harness: cv.route.Harness, Label: tui.RouteLabel(cv.route), Route: cv.route, Turn: cv.offset + cv.turns + 1, Reroute: reroute,
 		Context: cv.ctx, Compactions: cv.compactions}
 }
 
@@ -652,6 +657,35 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	snap := gitstat.Take(cwd)
 	started := time.Now()
 
+	h.overflow, h.answered = false, false
+	// Explicit routing or leaving the conversation overrides a pending
+	// automatic note. Never send it to a newly pinned CLI.
+	if ho := h.handoff; ho != nil && ho.Automatic && (conv == nil || dec.Reroute || (dec.Flags.Harness != "" && dec.Flags.Harness != ho.To)) {
+		h.handoff = nil
+	}
+	// Check a new model pin as the composer previews it, before reading
+	// the note. A different CLI, gateway or engine starts with no history.
+	if ho := h.handoff; ho != nil && ho.Automatic && dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel {
+		pin := dec.Flags
+		if pin.Harness == "" {
+			pin.Stay = ho.To
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		pick, _, pickErr := c.PickRoute(ctx, pin, dec.Prompt)
+		cancel()
+		if pickErr != nil {
+			unreserve()
+			lipgloss.Println(theme.WarnText("cannot resolve the pinned model. The draft and conversation are kept. " + tui.CleanOutput(pickErr.Error())))
+			return nil, conv, dec.Prompt
+		}
+		if !pick.SameLaunch(conv.route) {
+			h.handoff = nil
+		} else {
+			// A model-only pin can be a catalog name. Use the CLI's
+			// spelling when the note turns it into a complete pin.
+			dec.Flags.Model = pick.Model
+		}
+	}
 	follow := conv
 	if follow != nil && dec.Flags.Harness != "" && dec.Flags.Harness != follow.route.Harness {
 		follow = nil // pinned to another CLI: a new conversation, there
@@ -677,7 +711,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			if flags.Harness != "" {
 				lipgloss.Println(theme.NoteText("the handoff note goes to " + h.handoff.To + ", not " + flags.Harness + " as pinned: /switch " + flags.Harness + " sends it there instead"))
 			}
-			flags.Harness, flags.Model = h.handoff.To, ""
+			if !h.handoff.Rollover || flags.Harness != "" {
+				flags.Model = ""
+			}
+			flags.Harness = h.handoff.To
 		}
 		if ho := h.handoff; ho.Rollover {
 			// A fresh session of the same CLI goes on with the model and
@@ -691,16 +728,16 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			} else {
 				lipgloss.Println(theme.NoteText("the fresh session runs " + flags.Model + ", as pinned, not " + ho.Model))
 			}
-			if ho.Effort != "" {
+			if ho.Effort != "" && flags.Effort == "" {
 				flags.Effort = ho.Effort
 			}
 			flags.NotYourPin = true
+			flags.OwnSignIn = true // a handoff must stay on the native login
 		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
 	}
 	ho := h.handoff
-	h.overflow, h.answered = false, false
 	var res oneshot.Result
 	var runErr error
 	// The terminal hears the turn's end once its transcript is printed:
@@ -816,7 +853,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// A turn that ended before the CLI named its window (one stopped
 	// before its result) keeps the window the same CLI and model
 	// reported before: still the CLI's own figure.
-	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model == conv.route.Model {
+	if cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model != "" && route.Model == conv.ctxModel {
 		cx.Window = prevCtx.Window
 	}
 	// compactions is the session's count so far; fresh the ones this
@@ -825,17 +862,27 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if total {
 		compactions, fresh = comp, max(comp-prev, 0)
 	}
+	readingModel := route.Model
+	if total && (!res.OK || stopped || (prevCtx != nil && cx != nil && *prevCtx == *cx && conv.ctxModel != route.Model)) {
+		// A Codex session file can still end at a previous turn's
+		// usage. Keep it visible but never relabel it for prediction.
+		readingModel = ""
+	}
 	switch {
 	case next != nil && next != conv:
-		next.ctx, next.compactions = cx, compactions
+		next.ctx, next.compactions, next.ctxModel = cx, compactions, readingModel
+		next.growth = 0
+		if fresh == 0 && prevCtx != nil && cx != nil && cx.Source == prevCtx.Source && cx.Window == prevCtx.Window && readingModel != "" && readingModel == conv.ctxModel {
+			next.growth = max(0, cx.Used-prevCtx.Used)
+		}
 		if next.turns == 1 {
 			next.start = cx
 		}
 	case same && next == conv && (cx != nil || compactions != prev):
 		// A follow-up that failed: the conversation stays, and so does
 		// what its session reported.
-		if cx != nil {
-			conv.ctx = cx
+		if cx != nil || fresh > 0 {
+			conv.ctx, conv.ctxModel, conv.growth = cx, readingModel, 0
 		}
 		conv.compactions = compactions
 	}
@@ -875,8 +922,19 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			}
 			if ho != nil && ho.Rollover {
 				next.link, next.rolledFrom = ho.Link, ho.FromRun
+				if conv != nil {
+					next.offset = conv.offset + conv.turns
+					// An edit can remove sensitive context. Never restore
+					// the old goal after the user changes the note.
+					if sentNote == ho.Original {
+						next.goal = conv.goal
+					}
+				}
 			}
 		}
+	}
+	if next != nil && next != conv && next.goal == "" {
+		next.goal = dec.Prompt
 	}
 	switch {
 	case next != nil && res.OK:
@@ -915,8 +973,8 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	case res.OK:
 		where := "ran here"
 		switch {
-		case res.Continued:
-			where = fmt.Sprintf("same conversation · turn %d", next.turns)
+		case next != nil && (res.Continued || (ho != nil && ho.Automatic)):
+			where = fmt.Sprintf("same conversation · turn %d", next.offset+next.turns)
 		case ho != nil && ho.Rollover && notePath != "":
 			where = "fresh session after the note"
 		}
@@ -932,7 +990,12 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		if res.Continued || (follow != nil && next == conv) {
 			// A follow-up that failed, or that no CLI was run for.
-			h.overflow = res.Continued && failsig.Overflow(res.ErrorText)
+			// An overflow after tools ran is not a refused prompt.
+			// Replaying it automatically could repeat a side effect.
+			h.overflow = res.Continued && len(log.Steps) == 0 && failsig.Overflow(res.ErrorText)
+			if res.Continued && len(log.Steps) > 0 && failsig.Overflow(res.ErrorText) {
+				lipgloss.Println(theme.WarnText("context ran out after tool activity. Review the work before retrying or using /rollover"))
+			}
 			lipgloss.Println(theme.NoteText("the conversation is still open: send the task again, or /new for a fresh one"))
 			if offer := h.switchOffer(dec.Flags.Repo, follow, res.Error); offer != "" {
 				lipgloss.Println(theme.NoteText(offer))

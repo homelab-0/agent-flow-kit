@@ -117,6 +117,7 @@ func CodexContext(home string, getenv func(string) string, thread string) (*Cont
 		if !tooLong {
 			if c, compacted := codexLine(line); compacted {
 				compactions++
+				ctx = nil // the preceding usage no longer describes this session
 			} else if c != nil {
 				ctx = c
 			}

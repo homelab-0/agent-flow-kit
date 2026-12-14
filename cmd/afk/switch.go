@@ -43,7 +43,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	}
 	sum := ""
 	if dec.SwitchSummary {
-		sum = h.summary(dec, conv, summaryPrompt)
+		sum = h.summary(dec, conv, summaryPrompt, false)
 	}
 	text, path, err := h.writeNote(conv, to, sum)
 	if err != nil {
@@ -67,7 +67,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 // with the outgoing CLI's summary when there is one, and returns its text
 // and where it was written.
 func (h *here) writeNote(conv *conversation, to, summary string) (text, path string, err error) {
-	note := handoff.Note{From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier, Summary: summary}
+	note := handoff.Note{Goal: conv.goal, From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier, Summary: summary}
 	note.Dir, _ = os.Getwd()
 	note.Files, note.FilesKnown = conv.base.ChangedFiles()
 	if note.FilesKnown {
@@ -94,8 +94,10 @@ func (h *here) writeNote(conv *conversation, to, summary string) (text, path str
 // summary asks the outgoing CLI for a summary of the conversation, one
 // more turn on its session. "" when it gave none; the note is made
 // without it.
-func (h *here) summary(dec tui.Decision, conv *conversation, prompt string) string {
-	lipgloss.Println(h.theme.NoteText("asking " + conv.route.Harness + " for a summary first (one more turn there, billed as the conversation is; ctrl+c skips it)"))
+func (h *here) summary(dec tui.Decision, conv *conversation, prompt string, quiet bool) string {
+	if !quiet {
+		lipgloss.Println(h.theme.NoteText("asking " + conv.route.Harness + " for a summary first (one more turn there, billed as the conversation is; ctrl+c skips it)"))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)

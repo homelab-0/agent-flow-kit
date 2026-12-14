@@ -73,7 +73,7 @@ func TestAConversationRollsOverAtTheThreshold(t *testing.T) {
 	if !rolled || pend == nil || !pend.Rollover || pend.To != "claude" || pend.Model != "sonnet" || pend.Effort != "high" || pend.Link != 2 || pend.FromRun != conv.last || conv.last == "" {
 		t.Fatalf("no rollover: %+v %q\n%s", pend, notice, out)
 	}
-	if next != conv || !summaryAsked || !strings.Contains(out, "past session.rollover_at (10%)") || !strings.Contains(out, "the note is "+pend.Path) {
+	if next != conv || !summaryAsked || !strings.Contains(pend.Reason, "past session.rollover_at (10%)") || strings.Contains(out, pend.Path) || !pend.Automatic || notice != "" {
 		t.Errorf("summary %v\n%s", summaryAsked, out)
 	}
 	b, _ := os.ReadFile(pend.Path)
@@ -172,7 +172,7 @@ func TestAThresholdTooLowRollsOverOnce(t *testing.T) {
 	}
 	h.handoff = pend
 	_, fresh, _, out := h.send(t, "go on", engine.RouteFlags{}, conv)
-	if fresh == nil || fresh.link != 2 || !strings.Contains(out, "fresh session after the note") {
+	if fresh == nil || fresh.link != 2 || !strings.Contains(out, "same conversation · turn 2") {
 		t.Fatalf("fresh: %+v\n%s", fresh, out)
 	}
 	pend, notice, _, _, _, rolled, _ := h.afterTurnNow(t, fresh, "")
@@ -235,5 +235,170 @@ func TestRolloverGuards(t *testing.T) {
 	h.send(t, "go on", engine.RouteFlags{}, conv)
 	if h.overflow {
 		t.Error("an answer was read as an overflow")
+	}
+}
+
+func TestPredictiveContinuationAndRearm(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary = false\n")
+	used := 100000
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("latest", used, false), 0 }
+	cv := h.began(t, "claude")
+	used = 590000
+	_, cv, _, _ = h.send(t, "continue", engine.RouteFlags{}, cv)
+	for i := 0; i < 4; i++ {
+		pend, notice, _, _, _, rolled, out := h.afterTurnNow(t, cv, "")
+		if !rolled || pend == nil || !pend.Automatic || notice != "" || strings.Contains(out, "the note is") {
+			t.Fatalf("step %d: %v %s %q", i, pend, out, notice)
+		}
+		if i == 0 && !strings.Contains(pend.Reason, "could fill") {
+			t.Fatal(pend.Reason)
+		}
+		if !strings.Contains(pend.Original, "add a flag") || !strings.Contains(pend.Original, "latest") {
+			t.Fatal("lost goal or answer")
+		}
+		used = 710000
+		h.handoff = pend
+		_, next, _, out := h.send(t, "follow up", engine.RouteFlags{}, cv)
+		if next == nil || next.info(false).Turn != cv.info(false).Turn+1 || strings.Contains(out, "fresh session") || slices.Contains(stubs.last(), "--resume") {
+			t.Fatalf("handoff %d: %s", i, out)
+		}
+		if _, _, _, _, _, rolled, _ := h.afterTurnNow(t, next, ""); rolled {
+			t.Fatal("startup loop")
+		}
+		used = 750000
+		_, cv, _, _ = h.send(t, "more", engine.RouteFlags{}, next)
+	}
+}
+func TestAutomaticNoteRespectsEditsAndSkipsHotSummary(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("latest", 910000, false), 0 }
+	cv := h.began(t, "claude")
+	n := len(stubs.ran)
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil || len(stubs.ran) != n {
+		t.Fatal("asked a near-full session for a summary")
+	}
+	if err := os.WriteFile(pend.Path, []byte("redacted"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.handoff = pend
+	_, next, _, _ := h.send(t, "continue", engine.RouteFlags{}, cv)
+	if next == nil || next.goal != "continue" || next.earlier != "redacted" {
+		t.Fatal("edit ignored")
+	}
+}
+func TestOverflowAfterToolActivityNeverReplays(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	cv := h.began(t, "claude")
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"echo test"}}]}}
+{"type":"result","is_error":true,"result":"Prompt is too long"}
+`, 1
+	}
+	_, next, draft, out := h.send(t, "do once", engine.RouteFlags{}, cv)
+	if h.overflow || draft != "do once" || next != cv || !strings.Contains(out, "after tool activity") {
+		t.Fatalf("draft %q overflow %v: %s", draft, h.overflow, out)
+	}
+}
+
+func TestAutomaticContinuationDoesNotOverrideANewHarness(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(name string, _ []string) (string, int) {
+		if name == "claude" {
+			return saidWithContext("private goal", 730000, false), 0
+		}
+		return said(name, "done"), 0
+	}
+	cv := h.began(t, "claude")
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("missing pending automatic note")
+	}
+	h.handoff = pend
+	_, next, _, out := h.send(t, "new work", engine.RouteFlags{Harness: "codex"}, cv)
+	if next == nil || next.route.Harness != "codex" || next.task == cv.task || strings.Contains(strings.Join(stubs.last(), " "), "private goal") {
+		t.Fatalf("unexpected continuity after changing harness: %s", out)
+	}
+}
+
+func TestPredictiveRolloverNeedsComparableReadings(t *testing.T) {
+	s := config.Settings{Rollover: "auto", RolloverAt: 70}
+	cv := &conversation{ctx: &session.Context{Used: 600000, Window: 1000000}, growth: 410000}
+	if !strings.Contains(rolloverDue(s, cv), "could fill") {
+		t.Fatal("missed growth")
+	}
+	s.RolloverAt = 0
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("disabled threshold forecast a rollover")
+	}
+	s.RolloverAt = 70
+	cv.ctx.Window = 0
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("forecast without a window")
+	}
+	cv.ctx.Window = 1000000
+	s.Rollover = "off"
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("off forecast a rollover")
+	}
+}
+
+func TestAutomaticHandoffHonorsNewModelAndEffort(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("done", 720000, false), 0 }
+	cv := h.began(t, "claude")
+	cv.route.Model, cv.route.Effort = "sonnet", "high"
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("no automatic handoff")
+	}
+	for _, model := range []string{"opus", "anthropic/claude-opus-5-5"} {
+		h.handoff = pend
+		_, next, _, out := h.send(t, "continue", engine.RouteFlags{Model: model, Effort: "low"}, cv)
+		argv := stubs.last()
+		if next == nil || !slices.Contains(argv, "opus") || !slices.Contains(argv, "low") || slices.Contains(argv, "--resume") {
+			t.Fatalf("%q\n%s", argv, out)
+		}
+	}
+
+}
+
+func TestNoGrowthForecastAcrossFailedModelChange(t *testing.T) {
+	h, stubs, _ := hereWith(t, "")
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 320000, false), 0 }
+	cv := h.began(t, "claude")
+	cv.route.Model = "sonnet"
+	stubs.answer = func(string, []string) (string, int) {
+		s := strings.ReplaceAll(saidWithContext("connection lost", 300000, false), "claude-sonnet", "claude-opus")
+		return strings.Replace(s, `"is_error":false`, `"is_error":true`, 1), 1
+	}
+	_, same, _, out := h.send(t, "try opus", engine.RouteFlags{Model: "opus"}, cv)
+	if same != cv || cv.ctx == nil || cv.ctx.Used != 300000 || cv.ctxModel != "opus" || cv.route.Model != "sonnet" {
+		t.Fatalf("model %s: %s", cv.ctxModel, out)
+	}
+	stubs.answer = func(string, []string) (string, int) { return saidWithContext("ok", 650000, false), 0 }
+	_, next, _, _ := h.send(t, "continue", engine.RouteFlags{Model: "sonnet"}, cv)
+	if next == nil || next.growth != 0 || rolloverDue(sessionSettings(h.c, ""), next) != "" {
+		t.Fatal("forecast across failed model change")
+	}
+}
+
+func TestAutomaticNoteStaysOffOtherModelRoutes(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(name string, _ []string) (string, int) {
+		if name == "claude" {
+			return saidWithContext("private history", 720000, false), 0
+		}
+		return said(name, "new task"), 0
+	}
+	cv := h.began(t, "claude")
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("no handoff")
+	}
+	h.handoff = pend
+	_, next, draft, out := h.send(t, "start here", engine.RouteFlags{Model: "gpt-6.1-sol"}, cv)
+	if draft != "" || next == nil || next.route.Harness != "codex" || next.task == cv.task || strings.Contains(strings.Join(stubs.last(), " "), "private history") || slices.Contains(stubs.last(), stubClaudeSession) {
+		t.Fatal(out)
 	}
 }

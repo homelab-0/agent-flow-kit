@@ -40,11 +40,12 @@ jobs:
       - name: go test
         if: runner.os != 'Windows'
         run: go test ./...
-      - name: Check Autopilot budgets, consensus decisions and exact CLI starts
+      - name: Check native starts, consensus, Autopilot and composer continuity
         if: runner.os == 'Linux'
         run: |
           go build -o "$RUNNER_TEMP/afk" ./cmd/afk
           python3 cmd/afk/testdata/consensus_smoke.py "$RUNNER_TEMP/afk"
+          python3 cmd/afk/testdata/continuity_smoke.py "$RUNNER_TEMP/afk"
       # Most tests stand in for the vendor CLIs with shell scripts and
       # check unix file modes, so on Windows only the packages that don't
       # rely on either run. The list grows as tests are made portable.

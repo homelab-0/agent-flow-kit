@@ -30,14 +30,34 @@ func rolloverDue(s config.Settings, cv *conversation) string {
 	if s.RolloverTokens > 0 && cv.ctx.Used >= s.RolloverTokens {
 		return fmt.Sprintf("%s's session is at %s tokens, past session.rollover_tokens (%s)", cv.route.Harness, tui.TokenText(cv.ctx.Used), tui.TokenText(s.RolloverTokens))
 	}
+	if s.RolloverAt > 0 && cv.ctx.Window > 0 && cv.growth > 0 && cv.growth >= cv.ctx.Window-cv.ctx.Used {
+		return fmt.Sprintf("another turn growing by %s tokens like the last one could fill the window", tui.TokenText(cv.growth))
+	}
 	return ""
+}
+
+// A threshold below the startup cost should not loop forever, nor should
+// it disable rollover for the entire session. Wait for growth of a tenth
+// of the remaining window, or half a configured token budget.
+func belowStartupMargin(s config.Settings, cv *conversation) bool {
+	if cv.link <= 1 || cv.start == nil || cv.ctx == nil || cv.start.Window != cv.ctx.Window || rolloverDue(s, &conversation{ctx: cv.start}) == "" {
+		return false
+	}
+	delta := cv.ctx.Used - cv.start.Used
+	if s.RolloverTokens > 0 && delta >= max(1, s.RolloverTokens/2) {
+		return false
+	}
+	if cv.ctx.Window <= 0 {
+		return true
+	}
+	return delta < max(1, (cv.start.Window-cv.start.Used)/10) && (cv.growth == 0 || cv.growth < cv.ctx.Window-cv.ctx.Used)
 }
 
 // rollover writes the note that carries the conversation on in a fresh
 // session of the same CLI, model and effort, and returns the handoff the
 // next task goes with and the composer's notice. With summary the
 // outgoing session is asked for one first; show prints the whole note
-// (ask, /rollover), else one line says where it is. A nil handoff means
+// (ask, /rollover), automatic transitions are quiet. A nil handoff means
 // nothing was written, and the conversation stays as it is.
 func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summary, show bool) (*tui.Handoff, string) {
 	theme := h.theme
@@ -45,13 +65,19 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 		return nil, "no conversation to roll over"
 	}
 	cli := conv.route.Harness
-	if why != "" {
+	if conv.route.IsGateway() || conv.route.IsLocal() {
+		return nil, "AFK can't roll a gateway or local conversation over to a fresh session yet: /new starts one"
+	}
+	automatic := !show && !h.overflow
+	if !automatic && why != "" {
 		lipgloss.Println(theme.NoteText(why + ": AFK carries the conversation on in a fresh " + cli + " session"))
 	}
 	sum := ""
-	if summary {
+	// Avoid adding another model turn to an almost full session.
+	percent, known := conv.ctx.Percent()
+	if summary && (!known || percent < 85) {
 		h.status.Report(progstat.Working, "asking "+cli+" for a summary")
-		sum = h.summary(dec, conv, rolloverPrompt)
+		sum = h.summary(dec, conv, rolloverPrompt, automatic)
 		h.status.Report(progstat.Done, "note written")
 	}
 	text, path, err := h.writeNote(conv, cli, sum)
@@ -65,7 +91,7 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 		fmt.Println(strings.TrimRight(text, "\n"))
 		lipgloss.Println(theme.EndRuleText())
 		fmt.Println()
-	} else {
+	} else if !automatic {
 		lipgloss.Println(theme.NoteText("the note is " + path))
 	}
 	dir, _ := os.Getwd()
@@ -79,7 +105,10 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 	if effort != "low" && effort != "medium" && effort != "high" {
 		effort = ""
 	}
-	ho := &tui.Handoff{To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last, Task: conv.task}
+	ho := &tui.Handoff{Automatic: automatic, Reason: why, Original: text, To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last, Task: conv.task}
+	if automatic {
+		return ho, ""
+	}
 	return ho, "the next task starts a fresh " + cli + " session after the note: edit " + path + " first if you like, or /new to drop it"
 }
 
@@ -143,7 +172,10 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 		// session for more.
 		return nil, "", nil, next, back, false
 	}
-	if conv.link > 1 && rolloverDue(s, &conversation{route: conv.route, ctx: conv.start}) != "" {
+	if belowStartupMargin(s, conv) {
+		if conv.turns > 1 {
+			return nil, "", nil, next, back, false
+		}
 		// A fresh session already past the threshold on its first turn
 		// would roll over again and again: the threshold is below what a
 		// session starts with (its CLI's own instructions and tools).

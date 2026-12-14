@@ -71,5 +71,8 @@ func (m *Model) contextCmd() string {
 	case cv.Compactions > 1:
 		b.WriteString(fmt.Sprintf(" · %s compacted it %d times", cv.Harness, cv.Compactions))
 	}
+	if h := m.opt.Handoff; h != nil && h.Automatic {
+		fmt.Fprintf(&b, " · %s · next turn continues in session %d · note %s", h.Reason, h.Link, h.Path)
+	}
 	return b.String()
 }
