@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.21.0...v0.22.0) (2026-12-14)
+
+
+### Features
+
+* **race:** route challengers using verified consensus history and preview decisions ([#412](https://github.com/homelab-0/agent-flow-kit/issues/412)) ([8b44b52](https://github.com/homelab-0/agent-flow-kit/commit/8b44b523d33ab0596a02e93894beac259e4c51d7))
+
 ## [0.21.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.20.1...v0.21.0) (2026-12-14)
 
 
