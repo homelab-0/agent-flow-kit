@@ -33,7 +33,24 @@ func CheckoutID(dir string) string {
 // Checkout membership is checked separately against the routing context.
 func ValidProof(r runrec.Record) bool {
 	p := r.Proof
-	if p == nil || p.Pairs < 2 || p.Pairs > 5 || (p.Verdict != "improved" && p.Verdict != "regressed") ||
+	return p != nil && (p.Verdict == "improved" || p.Verdict == "regressed") && validReceipt(r, p)
+}
+
+// ValidTrial accepts stable unchanged outcomes for paired comparisons
+// without counting them as individual wins or regressions.
+func ValidTrial(r runrec.Record) bool {
+	if r.Where != "race" || r.Race == nil || !r.Race.Blind || r.Race.Trial == nil || r.Race.Trial.Verdict != r.Race.Verdict {
+		return false
+	}
+	switch r.Race.Verdict {
+	case "improved", "regressed", "already-passing", "still-failing":
+		return validReceipt(r, r.Race.Trial)
+	}
+	return false
+}
+
+func validReceipt(r runrec.Record, p *runrec.Proof) bool {
+	if p.Pairs < 2 || p.Pairs > 5 ||
 		(r.Where != "bg" && r.Where != "race") || r.Exit != 0 || r.RecoveryDigest != "" || r.ID == "" ||
 		r.Route.Harness == "" || r.Route.Model == "" || r.Route.TaskClass == "" ||
 		p.Patch != r.Patch || p.Base != r.Base || (len(p.Base) != 40 && len(p.Base) != 64) {

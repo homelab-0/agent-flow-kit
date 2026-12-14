@@ -34,6 +34,8 @@ const raceUsage = `afk race — the same task on two routes from different vendo
 
   afk race [options] [--] "<prompt>"   run it on both, side by side
   afk race --adaptive --check "<cmd>" "<prompt>"   start with one plan
+  afk race --consensus [--preview] --check "<cmd>" "<prompt>"
+                                       use prior paired checks
   afk race keep <race> a|b|none        choose later: bring in one side's
                                        changes, or neither
   afk race diff <race> a|b             inspect a blind candidate's patch
@@ -46,10 +48,14 @@ const raceUsage = `afk race — the same task on two routes from different vendo
 Options:
   --adaptive            blind review, starting one CLI. Offer another
                         plan only for a repeatable failing patch.
-  --allow-second        preapprove one such challenger with --adaptive
+  --consensus           adaptive, prefer challengers that rescued failures
+                        and skip those with repeated misses
+  --preview             with --consensus, show both failure scenarios
+                        without running the check or either agent
+  --allow-second        preapprove one adaptive or consensus challenger
   --blind               randomize the sides and judge patches without
                         route labels. --check compares fresh copies twice.
-  --learn               with --blind --check, save verified outcomes
+  --learn               save verified outcomes and paired check history
   --check "<command>"   run this in each side's worktree once its CLI is
                         done ("go test ./..."), and show whether it passed
   --check-timeout <d>   how long the check may take (default 10m)
@@ -96,6 +102,7 @@ type raceOpts struct {
 	JSON                  bool
 	Blind, Learn          bool
 	Adaptive, AllowSecond bool
+	Consensus, Preview    bool
 }
 
 func parseRace(argv []string) (raceOpts, error) {
@@ -124,7 +131,7 @@ func parseRace(argv []string) (raceOpts, error) {
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
 			continue
-		case "--blind", "--learn", "--adaptive", "--allow-second", "--json":
+		case "--blind", "--learn", "--adaptive", "--consensus", "--preview", "--allow-second", "--json":
 			if name != a {
 				return o, fmt.Errorf("%s takes no value", name)
 			}
@@ -135,6 +142,10 @@ func parseRace(argv []string) (raceOpts, error) {
 				o.Learn = true
 			case "--adaptive":
 				o.Adaptive, o.Blind = true, true
+			case "--consensus":
+				o.Consensus, o.Adaptive, o.Blind = true, true, true
+			case "--preview":
+				o.Preview = true
 			case "--allow-second":
 				o.AllowSecond = true
 			case "--json":
@@ -191,6 +202,9 @@ func parseRace(argv []string) (raceOpts, error) {
 		}
 	}
 	o.Prompt = strings.TrimSpace(strings.Join(words, " "))
+	if o.Preview && (!o.Consensus || o.AllowSecond || o.Learn) {
+		return o, errors.New("--preview requires --consensus without --learn or --allow-second")
+	}
 	if o.AllowSecond && !o.Adaptive {
 		return o, errors.New("--allow-second requires --adaptive")
 	}
@@ -356,14 +370,16 @@ type raceSide struct {
 	blind    bool
 	launched bool
 	verdict  string
+	trial    *runrec.Proof
 }
 
 // race is a race as it ended.
 type race struct {
-	ID       string      `json:"race,omitempty"`
-	Sides    []*raceSide `json:"sides"`
-	Kept     string      `json:"kept,omitempty"`
-	adaptive bool
+	ID        string      `json:"race,omitempty"`
+	Sides     []*raceSide `json:"sides"`
+	Kept      string      `json:"kept,omitempty"`
+	adaptive  bool
+	consensus *runrec.Consensus
 }
 
 // racer runs a race from the checkout at repo.
@@ -500,7 +516,12 @@ func (rc *racer) abandon(rs *race) {
 	for _, s := range rs.Sides {
 		_, _, _ = worktree.Settle(ctx, rc.root, s.tree)
 		if s.record {
-			_ = os.Remove(filepath.Join(rc.runs, s.Run+".json"))
+			// Only release our empty reservation. Never delete a
+			// populated record if state changed while waiting.
+			path := filepath.Join(rc.runs, s.Run+".json")
+			if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == 0 {
+				_ = os.Remove(path)
+			}
 		}
 	}
 }
@@ -722,6 +743,7 @@ func (rs *race) link(s *raceSide) {
 		}
 	}
 	s.rec.Race = &runrec.Race{ID: rs.ID, Side: s.Side, Other: other, Blind: s.blind, Verdict: s.verdict}
+	s.rec.Race.Trial, s.rec.Race.Consensus = s.trial, rs.consensus
 	if s.Check != nil && s.Check.reliable() {
 		e := s.Check.Exit
 		s.rec.Race.Check = &e
