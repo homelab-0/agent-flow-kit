@@ -186,7 +186,7 @@ AFK tests the first patch and its base twice each. If the patch fails both times
 afk race --blind --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
 ```
 
-Two CLIs work from the same commit on separate plans. AFK randomizes A and B, tests each patch against the original twice, and shows the verdicts. Type `d a` or `d b` to inspect a diff. Choose a patch or neither to reveal the agents. [Blind review and its limits](docs/guides/race.md#blind-patch-review).
+Two CLIs work from the same commit on separate plans. AFK randomizes A and B, tests each patch against the original twice, and shows the verdicts. Type `d a` or `d b` to inspect a diff, or use **Inspect patch** in the web Inbox. Choose a patch or neither to reveal the agents. [Blind review and its limits](docs/guides/race.md#blind-patch-review).
 
 ### Pick up where another CLI stopped
 

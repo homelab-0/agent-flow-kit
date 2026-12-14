@@ -182,10 +182,10 @@ export function useChangeActions(run: RunItem | null, after?: () => void) {
     setBusy(what);
     inFlight.add(run.id);
     try {
-      const r = await post<{ applied?: string[]; repo?: string; warning?: string }>(`/v1/afk/runs/${encodeURIComponent(run.id)}/${what}`);
+      const r = await post<{ applied?: string[]; repo?: string; warning?: string; retained?: boolean }>(`/v1/afk/runs/${encodeURIComponent(run.id)}/${what}`);
       if (what === "apply") {
         const n = r.applied?.length ?? 0;
-        say(`Applied ${n} ${n === 1 ? "file" : "files"} to ${r.repo}, uncommitted.` + (r.warning ? " " + r.warning : ""), !!r.warning);
+        say(`Applied ${n} ${n === 1 ? "file" : "files"} to ${r.repo}, uncommitted.` + (r.retained ? " Worktree retained for review." : "") + (r.warning ? " " + r.warning : ""), !!r.warning);
       } else say(`Discarded ${run.id}'s changes.`);
       reloadRuns();
       after?.();
@@ -204,6 +204,10 @@ export function ChangeButtons({ run, after }: { run: RunItem; after?: () => void
   if (!run.changes) return null;
   // A race side's changes are kept by picking its side, not one by one.
   if (run.where === "race") {
+    if (run.record?.race?.blind && run.record.race.kept != null) {
+      return <span className="muted">Retained copy · remove with <code>afk runs discard {run.id}</code></span>;
+    }
+    if (!run.record?.race) return <span className="muted">Race comparison pending</span>;
     return (
       <Link to="/" className="btn">
         Pick a side in the Inbox

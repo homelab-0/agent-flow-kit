@@ -303,6 +303,10 @@ func TestParseRace(t *testing.T) {
 	for _, bad := range [][]string{
 		{"--keep", "c", "x"}, {"--mode", "wild", "x"}, {"--harness", "claude", "--harness", "claude", "x"},
 		{"--check-timeout", "soon", "x"}, {"--nope", "x"}, {"--check"},
+		{"--check", "--adaptive", "fix"}, {"--task", "--adaptive", "fix"},
+		{"--adaptive", "--allow-second", "--check", "--json", "fix"},
+		{"--check=--json", "fix"}, {"--check", "  -x", "fix"}, {"--check=", "fix"},
+		{"-p", "--adaptive", "fix"}, {"--harness", "--", "fix"},
 		{"--harness", "a", "--harness", "b", "--harness", "c", "x"},
 	} {
 		if _, err := parseRace(bad); err == nil {

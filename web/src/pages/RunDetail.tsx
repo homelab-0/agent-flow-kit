@@ -81,6 +81,8 @@ export function RunDetail({ id }: { id: string }) {
                 </span>
               )}
               {rec?.race?.check != null && (rec.race.check === 0 ? <span className="good">check passed</span> : <span className="bad">check failed</span>)}
+              {rec?.race?.verdict && <span>Check · {rec.race.verdict}</span>}
+              {rec?.adaptive && <span>Check · {rec.adaptive.verdict} · {rec.adaptive.reason}</span>}
               <span className={st.cls === "fail" ? "bad" : ""}>{st.label}</span>
             </div>
           </div>

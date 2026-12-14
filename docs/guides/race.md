@@ -37,6 +37,10 @@ afk race --adaptive --allow-second --json --check "go test ./parser" "Fix escape
 
 Adaptive mode exits 0 if a successful CLI produced a patch that passed twice, 1 for no passing patch or setup errors, 5 if no CLI finished successfully, and 130 on interruption. Inspect the [JSON schema](../reference/json.md) and verdicts even on a nonzero exit. No patch is applied automatically.
 
+Give each option its own value. AFK rejects a missing check command before selecting agents. For a prompt starting with a dash, use `--` before the prompt or `--prompt="..."`.
+
+The web Inbox shows the solo verdict. Web Apply requires the recorded patch and a clean checkout at the original commit. It retains the worktree, so you can review the applied changes before discarding that copy. You can choose to apply even a failing patch manually.
+
 ## Blind patch review
 
 Use this for a coding task with a clear test. Each race explicitly starts two agents and can consume quota on two subscriptions. AFK requires different vendors and native plans, even when metered routing is enabled. The usual race permissions apply, including the automatic step from `edits` to `auto` on CLIs such as Codex.
@@ -58,6 +62,8 @@ afk race reveal r-3a91
 ```
 
 The comparison hides identities, filenames, timing, logs and answers. Diffs can still identify their authors. AFK's local run records, hooks, worktrees and other history views retain attribution. This is a way to reduce reviewer bias. It provides no security isolation.
+
+The web Inbox also offers blind review. **Inspect patch** opens a diff in the comparison without taking you to the attributed run history. After you choose, the Inbox reveals the agents and keeps the patches available.
 
 The review command reopens the saved comparison. The diff and keep commands check the patch hashes again. A keep verifies both sides and applies the selected patch on a clean checkout at the original commit. AFK holds the Git index lock during application. Avoid simultaneous file edits or direct changes to Git references. A side with no patch cannot win. If a patch exceeds 64 MiB, has nested repository changes or cannot be verified, inspect `afk worktrees` and review it manually.
 
