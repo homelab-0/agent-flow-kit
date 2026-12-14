@@ -36,8 +36,15 @@ import (
 	"sync"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
+
+// processIdent is swapped in tests.
+var processIdent = localengine.ProcessIdent
+
+// selfIdent is this process's own start time, read once.
+var selfIdent = sync.OnceValue(func() string { return processIdent(os.Getpid()) })
 
 // BranchPrefix is the start of every branch AFK makes for a run.
 const BranchPrefix = "afk/"
@@ -64,6 +71,10 @@ type Tree struct {
 	// it; afk runs leaves such a worktree alone.
 	Running bool `json:"running,omitempty"`
 	PID     int  `json:"pid,omitempty"`
+	// PIDIdent is that process's start time as the OS reports it, so a
+	// later process given the same PID (after a reboot, say) isn't taken
+	// for the run's owner.
+	PIDIdent string `json:"pid_ident,omitempty"`
 }
 
 // Dir is the folder the run works in: the worktree's copy of the folder
@@ -82,8 +93,17 @@ func (t Tree) Busy() bool {
 		return false
 	}
 	// A queued worktree can be old when its new owner adopts it.
-	// Age alone never proves that a live writer has stopped.
-	return alive(t.PID)
+	// Age alone never proves that a live writer has stopped. The
+	// owner's start time does: a reused PID has a different one.
+	if !alive(t.PID) {
+		return false
+	}
+	if t.PIDIdent == "" {
+		return true
+	}
+	// A start time that can't be read now proves nothing: stay busy.
+	cur := processIdent(t.PID)
+	return cur == "" || cur == t.PIDIdent
 }
 
 // Root is where the worktrees are kept: $XDG_STATE_HOME/afk/worktrees, or
@@ -311,7 +331,7 @@ func Create(ctx context.Context, root, dir, run, where string) (Tree, error) {
 	t := Tree{
 		Run: run, Repo: top, Sub: sub, Path: filepath.Join(root, run), Branch: BranchPrefix + run,
 		Base: base, Created: time.Now().UTC().Format(time.RFC3339), Where: where,
-		Running: true, PID: os.Getpid(),
+		Running: true, PID: os.Getpid(), PIDIdent: selfIdent(),
 	}
 	for _, path := range []string{t.Path, metaPath(root, run)} {
 		if _, err := os.Lstat(path); err == nil {
@@ -614,7 +634,7 @@ func withIndex(ctx context.Context, t Tree, fn func(env []string) (string, error
 // longer running, and removes it with its branch when the run changed
 // nothing; kept says it is still there.
 func Settle(ctx context.Context, root string, t *Tree) (kept bool, files []string, err error) {
-	t.Running, t.PID = false, 0
+	t.Running, t.PID, t.PIDIdent = false, 0, ""
 	files, err = Changes(ctx, *t)
 	if err != nil {
 		_ = writeMeta(root, *t)
@@ -753,6 +773,6 @@ func remove(ctx context.Context, t Tree) error {
 // Adopt marks the worktree as run by this process, for a run made in one
 // process and run in another (afk bg makes it, its supervisor runs it).
 func Adopt(root string, t *Tree) error {
-	t.Running, t.PID = true, os.Getpid()
+	t.Running, t.PID, t.PIDIdent = true, os.Getpid(), selfIdent()
 	return writeMeta(root, *t)
 }

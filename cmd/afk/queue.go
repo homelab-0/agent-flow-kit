@@ -29,8 +29,10 @@ Every background run (afk bg, afk queue) keeps to limits for each plan, set in
 config.toml or the Config tab (0 turns one off):
 
   limits.plan.shared      also cap all headless AFK starts on this host (default off)
-  limits.plan.concurrent  how many run on one plan at once (default 1)
-  limits.plan.per_hour    how many start on one plan in an hour (default 30)
+  limits.plan.concurrent  how many run on one plan at once (default 1);
+                          with shared on, every headless start counts
+  limits.plan.per_hour    how many start on one plan in an hour (default 30);
+                          with shared on, every headless start counts
   limits.plan.reserve     the share of each window left for you, in
                           percent (default 30)
 
@@ -166,7 +168,7 @@ func queueSlots(sub string, argv []string, stdout, stderr io.Writer) int {
 	}
 	for _, a := range active {
 		status := "running"
-		if !processAlive(a.PID) {
+		if !bg.OwnerAlive(a, processAlive) {
 			status = "owner gone, verify CLI stopped"
 		}
 		fmt.Fprintf(stdout, "%s  %s  %s  PID %d  %s\n", a.ID, a.Pool, a.At.Format(time.RFC3339), a.PID, status)

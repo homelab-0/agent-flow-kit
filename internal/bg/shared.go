@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/localengine"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -20,6 +22,41 @@ type Reservation struct {
 	Pool string    `json:"pool"`
 	At   time.Time `json:"at"`
 	PID  int       `json:"pid"` // AFK owner, zero once finished
+	// Ident is the owner's start time as the OS reports it. It tells the
+	// owner from a later process given the same PID (after a reboot, say).
+	Ident string `json:"ident,omitempty"`
+}
+
+// processIdent is swapped in tests.
+var processIdent = localengine.ProcessIdent
+
+// OwnerAlive reports whether the slot's AFK owner still runs. With an
+// identity it must match, so a reused PID doesn't keep a slot forever;
+// a slot written before identities were kept has only pidAlive.
+func OwnerAlive(r Reservation, pidAlive func(int) bool) bool {
+	if r.PID <= 0 || !pidAlive(r.PID) {
+		return false
+	}
+	if r.Ident == "" {
+		return true
+	}
+	// A start time that can't be read now (ps timed out on macOS, say)
+	// proves nothing: keep the owner alive rather than free its slot.
+	cur := processIdent(r.PID)
+	return cur == "" || cur == r.Ident
+}
+
+// selfIdent is this process's own start time, read once: reservations
+// are taken under the state file's lock, and on macOS each read is a ps.
+var selfIdent = sync.OnceValue(func() string { return processIdent(os.Getpid()) })
+
+// inHour is whether a start at at counts in the hour before now. A start
+// stamped in the future (the clock was ahead when it was written) counts
+// only within a small allowance, so a skewed clock can't hold a plan's
+// hourly cap for as long as the skew.
+func inHour(now, at time.Time) bool {
+	d := now.Sub(at)
+	return d < time.Hour && d > -5*time.Minute
 }
 
 type sharedState struct {
@@ -43,7 +80,7 @@ func readShared(path string, now time.Time) (sharedState, error) {
 		if a.ID == "" || a.Pool == "" || a.At.IsZero() || a.PID < 0 {
 			return sharedState{}, errors.New("invalid shared plan entry")
 		}
-		if a.PID != 0 || now.Sub(a.At) < time.Hour {
+		if a.PID != 0 || inHour(now, a.At) {
 			keep = append(keep, a)
 		}
 	}
@@ -58,7 +95,7 @@ func (s sharedState) blocked(l Limits, now time.Time) map[string]string {
 		if a.PID != 0 {
 			active[a.Pool]++
 		}
-		if now.Sub(a.At) < time.Hour {
+		if inHour(now, a.At) {
 			starts[a.Pool]++
 		}
 	}
@@ -123,28 +160,44 @@ func ReservePlan(dir, pool string, l Limits, clock func() time.Time) (finish fun
 		if msg := s.blocked(l, now)[pool]; msg != "" {
 			return errors.New(msg)
 		}
-		s.Attempts = append(s.Attempts, Reservation{ID: id, Pool: pool, At: now, PID: os.Getpid()})
+		s.Attempts = append(s.Attempts, Reservation{ID: id, Pool: pool, At: now, PID: os.Getpid(), Ident: selfIdent()})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	return func(started bool) error {
-		return changeShared(dir, clock, func(s *sharedState, now time.Time) error {
-			for i, a := range s.Attempts {
-				if a.ID != id || a.PID == 0 {
-					continue
-				}
-				if started && now.Sub(a.At) < time.Hour && l.PerHour > 0 {
-					s.Attempts[i].PID = 0
-				} else {
-					s.Attempts = append(s.Attempts[:i], s.Attempts[i+1:]...)
-				}
-				return nil
+		// A writer killed while holding the lock leaves it in place until
+		// it counts as stale (30 s): keep trying past that, or the slot
+		// stays held under this live process and no one can release it.
+		var err error
+		for deadline := time.Now().Add(settleWait); ; {
+			err = settle(dir, clock, id, started, l)
+			if err == nil || !errors.Is(err, statefile.ErrBusy) || time.Now().After(deadline) {
+				return err
+			}
+		}
+	}, nil
+}
+
+// settleWait is how long a finished attempt keeps trying to record itself.
+var settleWait = 45 * time.Second
+
+func settle(dir string, clock func() time.Time, id string, started bool, l Limits) error {
+	return changeShared(dir, clock, func(s *sharedState, now time.Time) error {
+		for i, a := range s.Attempts {
+			if a.ID != id || a.PID == 0 {
+				continue
+			}
+			if started && inHour(now, a.At) && l.PerHour > 0 {
+				s.Attempts[i].PID = 0
+			} else {
+				s.Attempts = append(s.Attempts[:i], s.Attempts[i+1:]...)
 			}
 			return nil
-		})
-	}, nil
+		}
+		return nil
+	})
 }
 
 // ActiveSlots returns the attempts that have not reported a final result.
@@ -164,13 +217,13 @@ func ActiveSlots(dir string) ([]Reservation, error) {
 
 // ReleaseStopped is for manually reconciled attempts only. Keep the start
 // in the hourly history even if the AFK process died before recording it.
-func ReleaseStopped(dir, id string, alive func(int) bool) error {
+func ReleaseStopped(dir, id string, pidAlive func(int) bool) error {
 	return changeShared(dir, time.Now, func(s *sharedState, now time.Time) error {
 		for i, a := range s.Attempts {
 			if a.ID != id || a.PID == 0 {
 				continue
 			}
-			if alive(a.PID) {
+			if OwnerAlive(a, pidAlive) {
 				return fmt.Errorf("AFK owner PID %d is still running", a.PID)
 			}
 			s.Attempts[i].PID = 0
