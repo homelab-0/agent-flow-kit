@@ -90,6 +90,29 @@ func TestBlindReviewThenReveal(t *testing.T) {
 		if err != nil || rec.Race.Kept == nil || *rec.Race.Kept != (winner == s.Side) {
 			t.Fatal(rec, err)
 		}
+		if _, err := os.Stat(filepath.Join(rec.Dir, s.Route.Harness+"-secret.txt")); err != nil {
+			t.Fatal("blind vote deleted a patch", err)
+		}
+	}
+}
+
+func TestBlindFiltersBeforePairing(t *testing.T) {
+	r := newRaceRig(t)
+	if err := os.MkdirAll(filepath.Join(r.rc.c.Home, ".grok"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, r.rc.c.Home, ".grok/auth.json", `{"fixture":true}`)
+	r.rc.c.Installed = func(name string) bool { return name == "codex" || name == "claude" || name == "grok" }
+	// Simulate a metered top candidate. Both remaining plans are eligible.
+	filter := func(route engine.Route) bool {
+		if route.Harness == "claude" {
+			route.CostClass = "api-metered"
+		}
+		return nativePlan(route)
+	}
+	got, err := eligibleRace(t.Context(), r.rc.c, engine.RouteFlags{Repo: r.repo, Task: "complex", Perm: "edits", NotYourPin: true}, "add a report", nil, filter)
+	if err != nil || got[0].Harness == "claude" || got[1].Harness == "claude" || got[0].Harness == got[1].Harness {
+		t.Fatal(routeName(got[0]), routeName(got[1]), err)
 	}
 }
 

@@ -123,6 +123,16 @@ func showBallot(w io.Writer, rs *race) {
 	fmt.Fprintf(w, "Inspect with afk race diff %s a or b. Patch contents may identify the author.\n", rs.ID)
 }
 
+func blindDecision(w io.Writer, choice string, applied []string, sides []*raceSide) {
+	if choice == "none" {
+		fmt.Fprintln(w, "Kept neither.")
+	} else {
+		fmt.Fprintf(w, "Kept side %s. Applied %s as uncommitted changes.\n", choice, files(len(applied)))
+	}
+	revealSides(w, sides)
+	fmt.Fprintln(w, "Retained patches stay in afk worktrees. Remove a reviewed copy with afk runs discard <run>.")
+}
+
 func revealSides(w io.Writer, sides []*raceSide) {
 	for _, s := range sides {
 		fmt.Fprintf(w, "  %s  %s  (%s)\n", s.Side, tui.CleanOutput(routeName(s.Route)), s.Run)
@@ -169,8 +179,8 @@ func blindDiff(stdout io.Writer, root string, sides []*raceSide, letter string) 
 	return errors.New("choose side a or b")
 }
 
-// A decision also discards the other side. Verify both patches first,
-// then apply only the frozen bytes of the selected candidate.
+// Verify the pair the user judged and apply only the frozen bytes of
+// the selected candidate. Leave both worktrees for explicit cleanup.
 func applyBlind(ctx context.Context, root string, sides []*raceSide, chosen *raceSide) ([]string, error) {
 	var selected *worktree.Candidate
 	for _, s := range sides {

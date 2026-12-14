@@ -4,9 +4,49 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+func TestVerifiedApplyHonorsIndexLock(t *testing.T) {
+	ctx := t.Context()
+	dir, root := repo(t), t.TempDir()
+	tr, err := Create(ctx, root, dir, "r-check", "bg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(tr.Path, "new-file"), "test")
+	if _, _, err = Settle(ctx, root, &tr); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Capture(ctx, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	unlock, err := lockIndex(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if err = c.Apply(ctx); err == nil {
+		t.Fatal("applied despite another index writer")
+	}
+	if err = exec.Command("git", "-C", dir, "reset", "--hard", "HEAD").Run(); err == nil {
+		t.Fatal("reset proceeded during verified apply")
+	}
+	unlock()
+	if err = c.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Lstat(filepath.Join(dir, ".git", "index.lock")); !os.IsNotExist(err) {
+		t.Fatal("index lock leaked", err)
+	}
+	if got := run(t, dir, "diff", "--cached", "--name-only"); got != "" {
+		t.Fatal("staged changes", got)
+	}
+}
 
 func TestCompareStalePatch(t *testing.T) {
 	ctx := context.Background()

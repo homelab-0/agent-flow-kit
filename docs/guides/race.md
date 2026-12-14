@@ -30,7 +30,9 @@ afk race reveal r-3a91
 
 The comparison hides identities, filenames, timing, logs and answers. Diffs can still identify their authors. AFK's local run records, hooks, worktrees and other history views retain attribution. This is a way to reduce reviewer bias. It provides no security isolation.
 
-The review command reopens the saved comparison. The diff and keep commands check the patch hashes again. A keep verifies both sides, including the patch it would discard. Applying requires a clean checkout still at the original commit. A side with no patch cannot win. If a patch exceeds 64 MiB, has nested repository changes or cannot be verified, inspect `afk worktrees` and review it manually.
+The review command reopens the saved comparison. The diff and keep commands check the patch hashes again. A keep verifies both sides and applies the selected patch on a clean checkout at the original commit. AFK holds the Git index lock during application. Avoid simultaneous file edits or direct changes to Git references. A side with no patch cannot win. If a patch exceeds 64 MiB, has nested repository changes or cannot be verified, inspect `afk worktrees` and review it manually.
+
+Blind decisions, including `none`, retain the worktrees with changes. This preserves any edits made while the decision was being processed. After reviewing them, remove each copy explicitly with `afk runs discard <run>` using the IDs shown at reveal.
 
 Add `--learn` with `--blind --check` to save [verification evidence](routing.md#learn-from-a-verified-fix) for eligible patches. The verdict and your choice are separate signals. A passing test alone never chooses a winner.
 
@@ -72,7 +74,7 @@ Then AFK asks: `Keep a, b or none?`. `d a` or `d b` shows that side's full diff 
 
 `--keep a|b|none` chooses without being asked. `--json` prints one object with both sides, their patches included, and asks nothing. Without a terminal, AFK doesn't ask either: both sides wait, and the output names the command that chooses.
 
-## Keeping a side
+## Keeping a side in a standard race
 
 ```sh
 afk race keep r-3a91 a       # bring in side a's changes

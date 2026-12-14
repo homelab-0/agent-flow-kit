@@ -179,6 +179,13 @@ func (c *Candidate) Apply(ctx context.Context) error {
 		return err
 	}
 	repo := c.tree.Repo
+	// Serialize with Git operations such as reset --hard and checkout.
+	// Use this checkout's own index (a linked worktree has a separate one).
+	unlock, err := lockIndex(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	head, err := git(ctx, repo, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return err
@@ -186,12 +193,34 @@ func (c *Candidate) Apply(ctx context.Context) error {
 	if strings.TrimSpace(head) != c.tree.Base {
 		return errors.New("checkout moved from the original commit")
 	}
-	status, err := git(ctx, repo, nil, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none")
+	status, err := git(ctx, repo, nil, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
 	if status != "" {
 		return errors.New("checkout has local changes, leaving the patch for review")
 	}
-	return applyPatchData(ctx, repo, c.data)
+	return applyPatchData(ctx, repo, c.tree.Base, c.data)
+}
+
+func lockIndex(ctx context.Context, repo string) (func(), error) {
+	index, err := git(ctx, repo, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return nil, err
+	}
+	path := strings.TrimSpace(index) + ".lock"
+	if !filepath.IsAbs(path) {
+		return nil, errors.New("could not locate checkout index")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("cannot lock checkout index: %w", err)
+	}
+	return func() {
+		owned, e := f.Stat()
+		_ = f.Close()
+		if now, err := os.Lstat(path); e == nil && err == nil && os.SameFile(now, owned) {
+			_ = os.Remove(path)
+		}
+	}, nil
 }

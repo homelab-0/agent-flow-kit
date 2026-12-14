@@ -62,10 +62,11 @@ from your checkout's last commit in a git worktree of its own, on
 afk/<run>, so your working copy is untouched until you choose. Both run
 at the same time, one session on each plan.
 
-Keeping a side brings its changes in as uncommitted changes and removes
-both worktrees. When they don't apply to your checkout as it is now, AFK
+Keeping a side brings its changes in as uncommitted changes. Blind
+review retains both patches for explicit cleanup with afk runs discard.
+Standard races remove both worktrees. When changes don't apply, AFK
 says which file and why and changes nothing. Keeping neither removes
-both. Which side you kept is saved with the two runs' records.
+both in standard races. The two run records save which side you kept.
 
 A worktree keeps changes out of your working copy. It is not a sandbox:
 the CLIs, and your check command, can still read and write anything you
@@ -216,6 +217,10 @@ func onPlan(r engine.Route) bool {
 // best one from another vendor on another plan. Named CLIs take their
 // best route each.
 func pickRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, named []string) ([2]engine.Route, error) {
+	return eligibleRace(ctx, c, f, prompt, named, onPlan)
+}
+
+func eligibleRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt string, named []string, eligible func(engine.Route) bool) ([2]engine.Route, error) {
 	var sides [2]engine.Route
 	// Each side is a CLI on its own plan: a CLI named takes its best plan
 	// route, even when a gateway it can reach scores higher.
@@ -237,7 +242,7 @@ func pickRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt str
 	}
 	planned := func(h string) (engine.Route, error) {
 		r, err := best(h)
-		if err == nil && !onPlan(r) {
+		if err == nil && !eligible(r) {
 			err = fmt.Errorf("%s's best route for this task is not on its own plan (%s); a race is between CLIs on their own sign-ins", h, routeName(r))
 		}
 		return r, err
@@ -264,7 +269,7 @@ func pickRace(ctx context.Context, c *core.Core, f engine.RouteFlags, prompt str
 	}
 	var rows []engine.Route
 	for _, r := range ex.ByHarness {
-		if onPlan(r) {
+		if eligible(r) {
 			rows = append(rows, r)
 		}
 	}
@@ -703,7 +708,7 @@ func (rc *racer) save(rs *race, s *raceSide) {
 }
 
 // keep brings in the chosen side's changes ("a", "b") or neither
-// ("none"), removes both worktrees, and records the choice. The side's
+// ("none"), cleans up standard races, and records the choice. The side's
 // changes go in all or none; when they don't apply, nothing is changed,
 // nothing is removed and the choice is not recorded.
 func keep(ctx context.Context, root, runs string, sides []*raceSide, choice string) (applied []string, warn []string, err error) {
@@ -787,6 +792,11 @@ func keep(ctx context.Context, root, runs string, sides []*raceSide, choice stri
 		}
 	}
 	for _, s := range sides {
+		// The decision lock excludes other keep commands, not editors.
+		// A blind review must never force-delete an intervening edit.
+		if s.blind {
+			continue
+		}
 		t, err := tree(s)
 		if err == nil && t != nil {
 			err = worktree.Discard(ctx, root, *t)
@@ -878,7 +888,11 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 	}
 	f := engine.RouteFlags{Repo: rc.repo, Perm: o.Mode, PermIsDefault: !o.ModeGiven, Task: o.Task, NotYourPin: true}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	sides, err := pickRace(pctx, rc.c, f, o.Prompt, o.Harnesses)
+	eligible := onPlan
+	if o.Blind {
+		eligible = nativePlan
+	}
+	sides, err := eligibleRace(pctx, rc.c, f, o.Prompt, o.Harnesses, eligible)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1042,9 +1056,10 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 			fmt.Fprintf(stdout, "Side %s not kept: %v\n", line, kerr)
 			continue
 		}
-		keptLine(stdout, line, applied, rc.repo)
 		if o.Blind {
-			revealSides(stdout, rs.Sides)
+			blindDecision(stdout, line, applied, rs.Sides)
+		} else {
+			keptLine(stdout, line, applied, rc.repo)
 		}
 		return raceExit(rs)
 	}
@@ -1233,9 +1248,10 @@ func raceKeepCmd(argv []string, stdout, stderr io.Writer) int {
 	if len(applied) > 0 {
 		repo = "your checkout"
 	}
-	keptLine(stdout, choice, applied, repo)
 	if sides[0].blind {
-		revealSides(stdout, sides)
+		blindDecision(stdout, choice, applied, sides)
+	} else {
+		keptLine(stdout, choice, applied, repo)
 	}
 	return 0
 }
