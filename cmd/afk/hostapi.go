@@ -185,6 +185,10 @@ func listRuns(home string, since time.Time, limit int) []runItem {
 		seen[r.ID] = true
 		r := r
 		it := runItem{ID: r.ID, Where: r.Where, Title: r.Title, Harness: r.Route.Harness, Model: r.Route.Model, Started: r.StartedAt, Ended: r.EndedAt, Record: &r}
+		// Only paired candidates use the Inbox's "pick a side" action.
+		if r.AdaptiveSolo() {
+			it.Where = "adaptive"
+		}
 		it.Status = runrec.StatusOf(r)
 		out = append(out, it)
 	}

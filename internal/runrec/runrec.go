@@ -77,6 +77,9 @@ type Record struct {
 	// the check command's result and, once you chose, whether this side
 	// was the one kept.
 	Race *Race `json:"race,omitempty"`
+	// Adaptive is present only once a single run has finished without
+	// becoming a pair. Pending challengers never set it.
+	Adaptive *Adaptive `json:"adaptive,omitempty"`
 	// Reviews is set on a /second run: the id of the run whose answer it
 	// reviewed.
 	Reviews string `json:"reviews,omitempty"`
@@ -193,6 +196,16 @@ type Proof struct {
 	Base     string `json:"base"`
 	Pairs    int    `json:"pairs"`
 	Verdict  string `json:"verdict"`
+}
+
+// Adaptive records why the race stopped after one attempt.
+type Adaptive struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+}
+
+func (r Record) AdaptiveSolo() bool {
+	return r.Where == "race" && r.Race == nil && r.Adaptive != nil && r.Adaptive.Reason != ""
 }
 
 // Race is one side of a race between two routes on the same task.

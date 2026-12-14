@@ -1,0 +1,234 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+)
+
+func adaptiveOpts(t *testing.T, check string, flags ...string) raceOpts {
+	t.Helper()
+	o, err := parseRace(append([]string{"--adaptive", "--check", check, "fix the parser"}, flags...))
+	if err != nil || !o.Blind || !o.Adaptive {
+		t.Fatal(o, err)
+	}
+	return o
+}
+
+func TestAdaptiveFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--adaptive"}, {"--adaptive", "--check", " "}, {"--allow-second"}, {"--blind", "--allow-second"},
+		{"--adaptive", "--check", "true", "--allow-second=false"}, {"--adaptive", "--check", "true", "--keep", "none"},
+		{"--adaptive", "--check", "true", "--harness="}, {"--adaptive=false"}, {"--json=false"},
+	} {
+		if _, err := parseRace(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestAdaptiveStops(t *testing.T) {
+	for _, tt := range []struct {
+		check, verdict, reason string
+		code                   int
+	}{
+		{"test -f claude-secret.txt", "improved", "passed", 0},
+		{"true", "already-passing", "passed", 0},
+		{"touch junk", "check-modified-files", "unverified", 1},
+		{"exit 127", "inconclusive", "unverified", 1},
+		{"sleep 5", "inconclusive", "unverified", 1},
+		{"false", "still-failing", "no-challenger", 1},
+	} {
+		t.Run(tt.check, func(t *testing.T) {
+			r := blindRig(t)
+			o := adaptiveOpts(t, tt.check, "--json", "--allow-second", "--learn", "--harness", "claude")
+			if tt.check == "sleep 5" {
+				o.CheckTimeout = 30 * time.Millisecond
+			}
+			if tt.reason == "no-challenger" {
+				r.rc.c.Installed = func(h string) bool { return h == "claude" }
+			}
+			code, out, errs := r.race(t, o, "yes\n")
+			noIdentity(t, out+errs)
+			var a adaptiveRun
+			if err := json.Unmarshal([]byte(out), &a); err != nil || code != tt.code || a.Schema != "afk-adaptive-run/1" || !a.OK || !a.Launched || a.Files != 1 || a.Reason != tt.reason || a.Verdict != tt.verdict || a.Evidence != (a.Verdict == "improved") {
+				t.Fatal(code, out, errs, err)
+			}
+			rec, err := runrec.Get(r.rc.runs, a.Run)
+			if err != nil || !rec.AdaptiveSolo() || rec.Adaptive.Reason != a.Reason || (rec.Proof != nil) != a.Evidence || rec.Patch == "" || len(r.dirs) != 1 || r.dirs["claude"] == "" {
+				t.Fatal(rec, r.dirs, err)
+			}
+			items := listRuns(r.rc.c.Home, time.Time{}, 10)
+			if len(items) != 1 || items[0].Where != "adaptive" || !items[0].Changes {
+				t.Fatal(items)
+			}
+			if _, err = os.Stat(filepath.Join(r.repo, "claude-secret.txt")); !os.IsNotExist(err) {
+				t.Fatal("applied without consent")
+			}
+			if _, err = os.Stat(filepath.Join(rec.Dir, "claude-secret.txt")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAdaptiveRequiresApproval(t *testing.T) {
+	for _, answer := range []string{"", "\n", "y\n", "yes", "no\nyes\n", "yes\n"} {
+		t.Run("answer="+answer, func(t *testing.T) {
+			r := blindRig(t)
+			o := adaptiveOpts(t, "false")
+			o.JSON = answer == "yes\n" || answer == ""
+			code, out, errs := r.race(t, o, answer)
+			noIdentity(t, out+errs)
+			if code != 1 || len(r.dirs) != 1 || !strings.Contains(out, "still-failing") {
+				t.Fatal(code, out, errs, r.dirs)
+			}
+			if o.JSON && !strings.Contains(out, "approval-required") {
+				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func TestAdaptivePair(t *testing.T) {
+	for _, interactive := range []bool{true, false} {
+		r := newRaceRig(t)
+		var calls []string
+		r.edit = func(name, dir string) {
+			if _, err := os.Stat(filepath.Join(dir, "claude-secret.txt")); !os.IsNotExist(err) {
+				t.Error("second inherited first patch")
+			}
+			calls = append(calls, name)
+			writeIn(t, dir, name+"-secret.txt", name)
+		}
+		o := adaptiveOpts(t, "test -f codex-secret.txt", "--harness", "claude", "--harness", "codex", "--learn")
+		var answer string
+		if interactive {
+			answer = "yes\n\n"
+		} else {
+			o.AllowSecond, o.JSON = true, true
+		}
+		code, out, errs := r.race(t, o, answer)
+		noIdentity(t, out+errs)
+		if code != 0 || strings.Join(calls, ",") != "claude,codex" {
+			t.Fatal(code, out, errs, calls)
+		}
+		var ballot blindBallot
+		if interactive {
+			if !strings.Contains(out, "Type yes") {
+				t.Fatal(out)
+			}
+			code, out = blindReview(t, "review", raceID(t, out), "--json")
+		}
+		if err := json.Unmarshal([]byte(out), &ballot); err != nil || code != 0 || ballot.Schema != "afk-blind-race/1" || len(ballot.Sides) != 2 {
+			t.Fatal(err, code, out)
+		}
+		sides, err := raceSides(r.rc.runs, ballot.Race)
+		if err != nil || sides[0].rec.Base != sides[1].rec.Base {
+			t.Fatal(err)
+		}
+		var winner string
+		for _, item := range listRuns(r.rc.c.Home, time.Time{}, 10) {
+			if item.Where != "race" || item.Record == nil || item.Record.AdaptiveSolo() {
+				t.Fatal(item)
+			}
+		}
+		for i, row := range ballot.Sides {
+			if sides[i].Route.Harness == "codex" {
+				winner = row.Side
+				if row.Verdict != "improved" || !row.Evidence {
+					t.Fatal(out)
+				}
+			} else if row.Verdict != "still-failing" || row.Evidence {
+				t.Fatal(out)
+			}
+		}
+		if c, s := blindReview(t, "reveal", ballot.Race); c == 0 {
+			t.Fatal(s)
+		}
+		if c, s := blindReview(t, "keep", ballot.Race, winner); c != 0 {
+			t.Fatal(s)
+		}
+		if _, err = os.Stat(filepath.Join(r.repo, "codex-secret.txt")); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAdaptiveNeverEscalatesUnverifiedWork(t *testing.T) {
+	for _, what := range []string{"empty", "failed", "unstable", "changed-base", "missing-challenger"} {
+		t.Run(what, func(t *testing.T) {
+			r := blindRig(t)
+			o := adaptiveOpts(t, "false", "--json", "--allow-second", "--harness", "claude")
+			want := "unverified"
+			switch what {
+			case "empty":
+				r.edit = nil
+			case "failed":
+				want = "agent-failed"
+				initial := r.rc.c.Headless
+				r.rc.c.Headless = func(ctx context.Context, argv, env []string, dir string) ([]byte, []byte, int) {
+					initial(ctx, argv, env, dir)
+					return nil, []byte("secret"), 1
+				}
+			case "unstable":
+				flag := filepath.Join(t.TempDir(), "flag")
+				o.Check = "if test -f '" + flag + "'; then exit 1; fi; touch '" + flag + "'"
+			case "changed-base":
+				want = "changed"
+				r.edit = func(name, dir string) {
+					writeIn(t, dir, name+"-secret.txt", name)
+					cmd := exec.Command("git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "new base")
+					cmd.Dir = r.repo
+					if b, err := cmd.CombinedOutput(); err != nil {
+						t.Error(string(b), err)
+					}
+				}
+			case "missing-challenger":
+				want = "no-challenger"
+				o.Harnesses = append(o.Harnesses, "uninstalled")
+			}
+			code, out, errs := r.race(t, o, "")
+			noIdentity(t, out+errs)
+			var a adaptiveRun
+			if err := json.Unmarshal([]byte(out), &a); err != nil || code == 0 || a.Reason != want || len(r.dirs) != 1 || (what == "unstable" && a.Verdict != "unstable") {
+				t.Fatal(code, out, errs, err)
+			}
+		})
+	}
+}
+
+type onRead func()
+
+func (f onRead) Read(p []byte) (int, error) { f(); return copy(p, "yes\n"), nil }
+
+func TestAdaptiveRechecksOnApproval(t *testing.T) {
+	for _, cancelRun := range []bool{true, false} {
+		r := blindRig(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		reader := bufio.NewReader(onRead(func() {
+			if cancelRun {
+				cancel()
+			} else {
+				for _, dir := range r.dirs {
+					writeIn(t, dir, "drift", "later")
+				}
+			}
+		}))
+		var out bytes.Buffer
+		code := r.rc.main(ctx, adaptiveOpts(t, "false"), reader, true, &out, &out)
+		cancel()
+		if len(r.dirs) != 1 || (cancelRun && code != 130) || (!cancelRun && (code != 1 || !strings.Contains(out.String(), "verified again"))) {
+			t.Fatal(code, out.String())
+		}
+	}
+}

@@ -707,7 +707,10 @@ func webRoutes(api *host.API, h *hostDeps) {
 			return t, host.Errorf(http.StatusConflict, "%s is still running", id)
 		}
 		if t.Where == "race" {
-			return t, host.Errorf(http.StatusConflict, "%s is a side of a race: pick a side instead", id)
+			rec, err := runrec.Get(runrec.DirFor(h.home, os.Getenv), id)
+			if err != nil || !rec.AdaptiveSolo() || rec.Worktree != t.Branch || rec.Dir != t.Dir() {
+				return t, host.Errorf(http.StatusConflict, "%s is a side of a race: pick a side instead", id)
+			}
 		}
 		return t, nil
 	}

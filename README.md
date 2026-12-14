@@ -172,6 +172,14 @@ Add `--learn` to let repeatable improvements and regressions guide future routin
 
 A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
 
+### Start with one agent
+
+```sh
+afk race --adaptive --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
+```
+
+AFK tests the first patch and its base twice each. If the patch fails both times and the results are stable, AFK offers a challenger on another subscription. Type `yes` to start it. Passing patches, missing patches and uncertain checks stop after one agent. [Adaptive races and automation](docs/guides/race.md#adaptive-races).
+
 ### Judge the patches before you see the names
 
 ```sh
@@ -235,6 +243,7 @@ afk runs task <run> [--json]            trace saved turns across switches, rollo
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--blind] [--check cmd] prompt compare two vendors and choose a patch
+afk race --adaptive --check cmd prompt  offer a challenger if checks fail twice
 afk bg prompt                           send a task to the background, in its own worktree
 afk queue add [--when reset] prompt     hold a task until a plan has room
 afk config get|set|edit|path|migrate    your settings

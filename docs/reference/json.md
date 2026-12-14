@@ -12,6 +12,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-adopt/1` | `afk harness adopt --json` ([below](#adopt-afk-adopt1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
+| `afk-adaptive-run/1` | [Adaptive races](../guides/race.md#adaptive-races) with no challenger launched return `run`, `launched`, CLI success `ok`, file count `files`, `verdict`, `evidence_saved` and `reason` (`passed`, `approval-required`, `declined`, `no-challenger`, `agent-failed`, `unverified`, `changed`, `unavailable`, `not-started` or `interrupted`). Two launches return `afk-blind-race/1`. |
 | `afk-blind-race/1` | `afk race --blind --json` and `afk race review <race> --json` return a `race` ID and two `sides` with `side`, `ok`, file count `files`, `verdict` and `evidence_saved`. |
 | `afk-recovery/1` | `afk runs recover <run> --harness CLI --json` returns `source`, `base`, `patch_sha256`, file count `files`, `harness`, permission ceiling `mode` and `status` (`preview` or `queued`). A queued receipt adds the new `run`. Its saved run record includes `task_id`, `previous_run` and `recovery_patch_sha256`. |
 | `afk-event/1` | each line of a run's events file, and `afk runs events --json` ([below](#run-events-afk-event1)) |

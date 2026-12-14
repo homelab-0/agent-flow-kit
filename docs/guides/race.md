@@ -8,6 +8,35 @@ afk race --check "go test ./..." "fix the flaky retry test"
 afk race --harness claude --harness codex "port the parser to the new API"
 ```
 
+## Adaptive races
+
+Start with one agent when a focused check can tell you whether you need another attempt. This saves a plan start on the first pass. A two-agent run takes longer because the agents work in sequence.
+
+```sh
+afk race --adaptive --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
+```
+
+Use a trusted, repeatable check. AFK runs it twice on the original commit and twice with the first patch, alternating the order in fresh copies. Each invocation has its own `--check-timeout`. The command runs with your privileges. A stable nonzero exit can also mean a broken test environment. Check your command before preapproving another start.
+
+| First result | What happens |
+|---|---|
+| `improved` or `already-passing` | Stop. The latter means the check already passed on the base. |
+| `still-failing` or `regressed` after a successful CLI run | Offer a second agent if eligible. Type `yes` and press Enter to approve. Anything else stops. |
+| No patch, failed CLI, timeout, unstable result, unavailable check or modified files | Stop and report the result. |
+
+One eligible native subscription is enough to begin. The first `--harness` pins the starter and the second pins the optional challenger. Both follow the native plan restrictions below. The challenger gets the original task on the same commit, in a separate worktree. AFK checks the first patch again before starting it. No transcript or first patch is passed to the challenger.
+
+With `--json` or without a terminal, AFK never asks. Add `--allow-second` to preapprove **at most one** challenger under the same failure conditions. The flag applies only to this invocation.
+
+```sh
+afk race --adaptive --allow-second --json --check "go test ./parser" "Fix escaped delimiters"
+```
+
+- **One agent** gives you a run ID. Inspect with `afk runs diff <run>`. Use `afk runs prove <run> --check "go test ./parser" --apply` to recheck and apply a repeatable improvement. The saved record has `adaptive.reason` and `adaptive.verdict` instead of a pair. Add `--learn` to opt into verification evidence.
+- **Two agents** give you the usual randomized [blind review](#blind-patch-review). You choose the winner. Launch order, pinned CLIs and knowing the first patch failed may still let you infer identities.
+
+Adaptive mode exits 0 if a successful CLI produced a patch that passed twice, 1 for no passing patch or setup errors, 5 if no CLI finished successfully, and 130 on interruption. Inspect the [JSON schema](../reference/json.md) and verdicts even on a nonzero exit. No patch is applied automatically.
+
 ## Blind patch review
 
 Use this for a coding task with a clear test. Each race explicitly starts two agents and can consume quota on two subscriptions. AFK requires different vendors and native plans, even when metered routing is enabled. The usual race permissions apply, including the automatic step from `edits` to `auto` on CLIs such as Codex.
@@ -44,17 +73,17 @@ A race is between CLIs on their own sign-ins. Gateway and local-model routes don
 
 `--harness <cli>` names one side's CLI, and AFK picks the other. A CLI you name runs its best route on its own plan, even when a gateway or local model it can reach scores higher. Give it twice to name both. Two CLIs that draw on the same plan can't race, since a race runs one session on each of two plans.
 
-When only one vendor can take the task, `afk race` says so and runs nothing.
+When only one vendor can take the task, a parallel race runs nothing. Adaptive mode can run that vendor alone.
 
 ## While it runs
 
-Both sides start from your checkout's last commit, so changes you haven't committed are not in either worktree. The worktrees are `~/.local/state/afk/worktrees/<run>`, on the branches `afk/<run>`. AFK makes both before either CLI starts, so a race never runs one side alone because the other had nowhere to work.
+Both sides start from your checkout's last commit, so uncommitted changes stay out of both worktrees. The worktrees are `~/.local/state/afk/worktrees/<run>`, on the branches `afk/<run>`. Parallel races prepare both before either CLI starts. Adaptive races prepare the second only after approval.
 
 The sides run with `--mode edits` unless you give another mode, or unless the repository's own `permissions.default` (in `.afk/config.json`) is stricter, in which case they run in that and say so; `--mode` wins over it. In `edits`, a CLI that has no `edits` mode but has `auto`, such as Codex, runs that side in `auto` inside its worktree rather than in a read-only sandbox that could change nothing, and the side's lines say so ([why](permissions.md#edits-in-a-runs-own-worktree)). Each worktree is as trusted as your checkout: `afk trust` on the checkout covers it, for `yolo` and for the project settings a CLI only loads in a trusted folder. Neither side fails over to another route. A side that fails is shown as failed.
 
 ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AFK tells you how to choose later. Once both sides are done, ctrl+c at the question ends `afk race` and leaves both worktrees for `afk race keep`. A ctrl+c in the diff pager, or while a side is being kept, is left to them and doesn't end `afk race`.
 
-## The check command
+## The standard race check command
 
 `--check "<command>"` runs the command in each side's worktree once its CLI is done, with `sh -c` (`cmd /C` on Windows). The result is shown for each side: passed, failed with the exit code and the end of what it printed, or stopped when it ran past `--check-timeout` (10 minutes unless you give another). The check runs in a session of its own with no terminal, so a prompt in it (a git password, say) fails at once instead of waiting for the timeout. On Linux and macOS whatever it started (the test binaries of `go test`, a watcher) is stopped with it, on a timeout and when it ends. On Windows a timeout stops the check and everything it started, but something it leaves running after it ends keeps running. AFK compares file contents and modes before and after the check. Its list includes new build output, rewrites of files the CLI already edited and changes the check undid. Only the final changes remain on that side. The check result keeps the final 4 KiB of output.
 
