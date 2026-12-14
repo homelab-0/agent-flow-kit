@@ -84,6 +84,41 @@ func deskKey(m *raceDesk, k rune) tea.Cmd {
 	return cmd
 }
 
+func writeDeskFrame(t *testing.T, m *raceDesk) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "frame")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out := &deskScreen{File: f, desk: m}
+	if _, err = out.Write([]byte(m.render())); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeskCancelsReadOnlyWork(t *testing.T) {
+	for _, key := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: tea.KeyEscape}, {Code: 'c', Mod: tea.ModCtrl}} {
+		// A real operation keeps its cleanup and late result on the
+		// normal command path, even after the user asks to quit.
+		r := blindRig(t)
+		r.race(t, raceOpts{Prompt: "fix parser", Blind: true}, "")
+		m := pendingDesk(t, r)
+		read := deskKey(m, 'd')
+		m.Update(key)
+		if !m.quitting {
+			t.Fatal("inspection ignored quit", key)
+		}
+		result := read().(deskResult)
+		if result.err == nil {
+			t.Fatal("read was not canceled")
+		}
+		if _, quit := m.Update(result); quit == nil || m.result.err != nil {
+			t.Fatal("late result shown")
+		}
+	}
+}
+
 func TestDeskInspectAndConfirm(t *testing.T) {
 	r := blindRig(t)
 	o := adaptiveOpts(t, "test -f codex-secret.txt", "--json", "--harness", "claude", "--harness", "codex", "--allow-second")
@@ -114,11 +149,13 @@ func TestDeskInspectAndConfirm(t *testing.T) {
 	}
 	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
 	deskKey(m, '1')
-	if _, cmd := m.Update(enter); cmd != nil {
-		t.Fatal("confirmed before rendering")
-	}
-	deskKey(m, '0')
 	m.render()
+	if _, cmd := m.Update(enter); cmd != nil {
+		t.Fatal("confirmed before the frame reached the terminal")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	deskKey(m, '0')
+	writeDeskFrame(t, m)
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if m.choice != "" {
 		t.Fatal("Escape did not cancel")
@@ -133,12 +170,19 @@ func TestDeskInspectAndConfirm(t *testing.T) {
 	if s := m.render(); !strings.Contains(s, "confirm and reveal") || !strings.Contains(s, "Checkout") {
 		t.Fatal(s)
 	}
+	if _, cmd := m.Update(enter); cmd != nil {
+		t.Fatal("reused a previous confirmation")
+	}
+	writeDeskFrame(t, m)
 	if _, err := os.Stat(filepath.Join(r.repo, "codex-secret.txt")); !os.IsNotExist(err) {
 		t.Fatal("early apply")
 	}
 	_, cmd := m.Update(enter)
 	if cmd == nil {
 		t.Fatal("no decision")
+	}
+	if quit := deskKey(m, 'q'); quit != nil || m.quitting {
+		t.Fatal("quit interrupted settlement")
 	}
 	m.Update(cmd())
 	if s := m.render(); !m.result.settled || !strings.Contains(s, "codex") || !strings.Contains(s, "claude") {
@@ -178,7 +222,7 @@ func TestDeskBlocksDrift(t *testing.T) {
 	r.race(t, raceOpts{Prompt: "fix this bug", Blind: true}, "")
 	m := pendingDesk(t, r)
 	deskKey(m, '1')
-	m.render()
+	writeDeskFrame(t, m)
 	rs := m.pairs[0]
 	writeIn(t, rs.Sides[1].rec.Dir, "other", "drift")
 	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -229,6 +273,7 @@ func TestDeskIdenticalAndNoPatch(t *testing.T) {
 		t.Fatal("allowed empty patch")
 	}
 	deskKey(m, '0')
+	writeDeskFrame(t, m)
 	m.Update(tea.WindowSizeMsg{Width: 32, Height: 8})
 	m.render()
 	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); cmd != nil {

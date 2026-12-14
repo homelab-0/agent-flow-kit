@@ -4,11 +4,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
 	"syscall"
+
+	"golang.org/x/sys/windows"
 )
+
+func pagerClosed(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_NO_DATA)
+}
 
 // shellCommand runs a race's check with cmd /S /C, the command line passed
 // as written, since cmd.exe doesn't read Go's quoting of an argument.

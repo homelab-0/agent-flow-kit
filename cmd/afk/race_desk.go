@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -25,8 +27,32 @@ type raceDesk struct {
 	theme                        tui.Theme
 	width, height, index, offset int
 	busy, choice                 string
-	shown                        bool
+	confirmation                 atomic.Pointer[deskPrompt]
+	cancelRead                   context.CancelFunc
+	quitting                     bool
 	result                       deskResult
+}
+
+// Bubble Tea can coalesce several views before flushing a frame. Drawing
+// the prompt in View isn't evidence that the terminal received it. The
+// circled choice in the last line identifies the confirmation frame.
+type deskPrompt struct {
+	mark    string
+	written atomic.Bool
+}
+
+type deskScreen struct {
+	term.File
+	desk *raceDesk
+}
+
+func (s *deskScreen) Write(b []byte) (int, error) {
+	p := s.desk.confirmation.Load()
+	n, err := s.File.Write(b)
+	if p != nil && err == nil && n == len(b) && bytes.Contains(b, []byte(p.mark)) {
+		p.written.Store(true)
+	}
+	return n, err
 }
 
 type deskResult struct {
@@ -42,25 +68,43 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
-		m.shown = false
+		m.choice = ""
+		m.confirmation.Store(nil)
 	case deskResult:
-		m.busy, m.choice, m.shown, m.offset = "", "", false, 0
+		m.cancelRead = nil
+		if m.quitting {
+			return m, tea.Quit
+		}
+		m.busy, m.choice, m.offset = "", "", 0
+		m.confirmation.Store(nil)
 		m.result = v
 	case tea.KeyPressMsg:
+		k := v.String()
 		if m.busy != "" {
+			// Never interrupt a settlement. For inspection, wait for Git
+			// and the temporary indexes to clean up before leaving.
+			if m.cancelRead != nil && (k == "q" || k == "esc" || k == "ctrl+c") {
+				m.quitting = true
+				m.cancelRead()
+				m.busy = "Canceling inspection…"
+			}
 			return m, nil
 		}
-		k := v.String()
 		if k == "q" || k == "ctrl+c" {
 			return m, tea.Quit
 		}
 		if m.choice != "" {
-			if k == "enter" && m.shown {
+			if k == "enter" {
+				if prompt := m.confirmation.Load(); prompt == nil || !prompt.written.Load() {
+					return m, nil
+				}
+				m.confirmation.Store(nil)
 				rs, choice := m.pairs[m.index], m.choice
 				m.busy = "Saving decision…"
 				return m, func() tea.Msg { return settleDesk(m.root, m.runs, rs, choice) }
 			}
-			m.choice, m.shown = "", false
+			m.choice = ""
+			m.confirmation.Store(nil)
 			return m, nil
 		}
 		if k == "r" || m.result.settled && k == "enter" {
@@ -92,7 +136,12 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.offset = max(0, min(m.offset+step, len(m.result.lines)-m.room()))
 		case "a", "b", "c", "d":
 			m.busy = "Checking saved patches…"
-			return m, func() tea.Msg { return inspectDesk(m.root, rs, k) }
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			m.cancelRead = cancel
+			return m, func() tea.Msg {
+				defer cancel()
+				return inspectDesk(ctx, m.root, rs, k)
+			}
 		case "1", "2", "0":
 			choice := map[string]string{"1": "a", "2": "b", "0": "none"}[k]
 			if choice != "none" {
@@ -102,7 +151,8 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 			}
-			m.choice, m.shown = choice, false
+			m.choice = choice
+			m.confirmation.Store(nil)
 		}
 	}
 	return m, nil
@@ -134,9 +184,7 @@ func (w *deskPreview) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func inspectDesk(root string, rs *race, k string) deskResult {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+func inspectDesk(ctx context.Context, root string, rs *race, k string) deskResult {
 	w := &deskPreview{capWriter{max: 256 << 10}}
 	var title string
 	if k == "a" || k == "b" {
@@ -192,7 +240,6 @@ func (m *raceDesk) View() tea.View {
 }
 
 func (m *raceDesk) render() string {
-	m.shown = false
 	if m.small() {
 		return "Race inbox needs 64 × 16. Resize or press q."
 	}
@@ -259,8 +306,12 @@ func (m *raceDesk) render() string {
 			prompt = "Apply " + strings.ToUpper(m.choice) + " to its original checkout? Both patches stay."
 		}
 		add(t.Warn, prompt)
-		add(t.Key, "Enter  confirm and reveal     Esc  cancel")
-		m.shown = true
+		p := m.confirmation.Load()
+		if p == nil {
+			p = &deskPrompt{mark: map[string]string{"a": "①", "b": "②", "none": "⓪"}[m.choice]}
+			m.confirmation.Store(p)
+		}
+		add(t.Key, p.mark+"  Enter  confirm and reveal     Esc  cancel")
 	case m.result.err != nil:
 		add(t.Bad, tui.CleanOutput(m.result.err.Error()))
 		add(t.Dim, "Check afk worktrees or refresh with r.")

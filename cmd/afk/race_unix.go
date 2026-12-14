@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"syscall"
 )
+
+func pagerClosed(err error) bool { return errors.Is(err, syscall.EPIPE) }
 
 // shellCommand runs a race's check with sh -c in a session of its own:
 // stopping it stops everything it started, and with no terminal a

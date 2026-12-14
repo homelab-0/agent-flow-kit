@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/charmbracelet/x/term"
@@ -257,7 +256,7 @@ type pagerInput struct {
 
 func (p *pagerInput) Write(b []byte) (int, error) {
 	n, err := p.dst.Write(b)
-	if errors.Is(err, syscall.EPIPE) || errors.Is(err, io.ErrClosedPipe) {
+	if pagerClosed(err) || errors.Is(err, io.ErrClosedPipe) {
 		p.dst = io.Discard
 		return len(b), nil
 	}

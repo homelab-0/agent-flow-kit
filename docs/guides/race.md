@@ -85,6 +85,8 @@ Run `afk race inbox`, or press **i** on the Usage tab. This opens pending blind 
 | **1**, **2** or **0** | Propose A, B or neither. Enter confirms and reveals the agents. Esc cancels. |
 | **r**, **q** | Refresh or quit |
 
+You can cancel a slow inspection and quit with **q**, Esc or Ctrl+C. Once you confirm a decision, wait for AFK to finish applying it and saving the result.
+
 Check the destination checkout before confirming. AFK verifies both patches again and uses the same application rules as `afk race keep`. A decision retains the worktrees with changes. You can still inspect them in Run history after the ballot closes.
 
 Without a terminal the inbox prints the pending ballots. Use the following commands for scripts or a full diff.

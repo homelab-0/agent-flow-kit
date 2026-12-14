@@ -95,7 +95,8 @@ func raceInboxCmd(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	}
 	dark := os.Getenv("NO_COLOR") != "" || lipgloss.HasDarkBackground(stdin, out)
 	desk := &raceDesk{pairs: pairs, root: worktreeRoot(), runs: runs, theme: tui.NewTheme(dark)}
-	if _, err := tea.NewProgram(desk, tea.WithInput(stdin), tea.WithOutput(stdout)).Run(); err != nil {
+	screen := &deskScreen{File: out, desk: desk}
+	if _, err := tea.NewProgram(desk, tea.WithInput(stdin), tea.WithOutput(screen)).Run(); err != nil {
 		fmt.Fprintln(stderr, "afk race inbox:", err)
 		return 1
 	}
