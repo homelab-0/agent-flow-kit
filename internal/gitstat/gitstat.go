@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,7 +116,7 @@ func Take(dir string) Snapshot {
 	if len(paths) > maxHashed {
 		return s
 	}
-	hashes, err := fingerprints(c, dir, paths, math.MaxInt64)
+	hashes, err := fingerprints(c, dir, paths, false)
 	if err != nil {
 		return s
 	}
@@ -358,7 +357,7 @@ func (s Snapshot) since() (Change, map[string]bool) {
 		}
 	}
 	if len(recheck) > 0 {
-		hs, err := fingerprints(c, s.Dir, recheck, math.MaxInt64)
+		hs, err := fingerprints(c, s.Dir, recheck, false)
 		if err != nil {
 			return ch, nil
 		}
@@ -410,7 +409,8 @@ func dirty(c context.Context, dir string) ([]string, error) {
 // fingerprints reads status paths literally (including embedded newlines).
 // A tracked directory replaced with a symlink can leave deleted child
 // paths in Git status. Confine those reads to the original checkout.
-func fingerprints(c context.Context, dir string, paths []string, remaining int64) (map[string]string, error) {
+func fingerprints(c context.Context, dir string, paths []string, strict bool) (map[string]string, error) {
+	var remaining int64 = 256 << 20
 	out := make(map[string]string, len(paths))
 	if len(paths) == 0 {
 		return out, nil
@@ -442,7 +442,7 @@ func fingerprints(c context.Context, dir string, paths []string, remaining int64
 			}
 			io.WriteString(h, target)
 		case st.Mode().IsRegular():
-			if st.Size() > remaining {
+			if strict && st.Size() > remaining {
 				return nil, errors.New("changed files exceed 256 MiB")
 			}
 			f, err := tree.Open(file)
@@ -457,6 +457,11 @@ func fingerprints(c context.Context, dir string, paths []string, remaining int64
 				return nil, errors.New("files changed while fingerprinting")
 			}
 			remaining -= n
+		case st.IsDir() && !strict:
+			// Ordinary receipts historically count the rest of the checkout
+			// even with a dirty submodule or an untracked nested repository.
+			out[file] = ""
+			continue
 		default:
 			return nil, errors.New("cannot fingerprint a dirty submodule or special file")
 		}

@@ -64,7 +64,7 @@ func Inspect(dir string) (Checkout, error) {
 		}
 		paths = append(paths, entry[3:])
 	}
-	hashes, err := fingerprints(c, s.Root, paths, 256<<20)
+	hashes, err := fingerprints(c, s.Root, paths, true)
 	if err != nil {
 		return s, err
 	}

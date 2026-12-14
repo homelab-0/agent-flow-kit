@@ -93,3 +93,23 @@ func TestSnapshotLiteralFilename(t *testing.T) {
 		t.Fatal(names, ok)
 	}
 }
+
+func TestNestedRepoOnlyBlocksStrictCheckpoint(t *testing.T) {
+	d := reviewRepo(t, true, "tracked")
+	nested := filepath.Join(d, "nested")
+	if err := os.Mkdir(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, nested, "init", "-q")
+	write(t, nested, "file", "nested")
+	gitIn(t, nested, "add", "file")
+	gitIn(t, nested, "-c", "user.email=test@example.com", "-c", "user.name=Tester", "commit", "-qm", "nested")
+	if _, err := Inspect(d); err == nil {
+		t.Fatal("accepted nested repository")
+	}
+	snap := Take(d)
+	write(t, d, "tracked", "next")
+	if files, ok := snap.ChangedFiles(); !ok || len(files) != 1 || files[0] != "tracked" {
+		t.Fatalf("lost unrelated change: %q %t", files, ok)
+	}
+}
