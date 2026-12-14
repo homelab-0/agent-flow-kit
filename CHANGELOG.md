@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.24.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.23.0...v0.24.0) (2026-12-14)
+
+
+### Features
+
+* **runs:** inspect task timelines and replay Autopilot policies with Flight Recorder ([#420](https://github.com/homelab-0/agent-flow-kit/issues/420)) ([484b468](https://github.com/homelab-0/agent-flow-kit/commit/484b4689b4977e666d83c58442832b4623ac6cdd))
+* **session:** keep conversations continuous across measured context limits ([#419](https://github.com/homelab-0/agent-flow-kit/issues/419)) ([b172c3b](https://github.com/homelab-0/agent-flow-kit/commit/b172c3bdce130f094c6c8396ae86539110658e64))
+
 ## [0.23.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.22.0...v0.23.0) (2026-12-14)
 
 
