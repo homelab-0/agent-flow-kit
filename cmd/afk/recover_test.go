@@ -167,6 +167,7 @@ func TestRecoveryRequiresOwnPlan(t *testing.T) {
 	j := bg.Job{Harness: "codex", Recovery: &bg.Recovery{}}
 	check := recoveryCheck(j, worktree.Tree{})
 	for _, r := range []engine.Route{
+		{Harness: "codex", Pinned: true}, // no admitted pool
 		{Harness: "codex", CostClass: "api-metered"},
 		{Harness: "codex", Pinned: true, ExtraUsage: true},
 		{Harness: "claude", Pinned: true},
@@ -178,5 +179,32 @@ func TestRecoveryRequiresOwnPlan(t *testing.T) {
 	}
 	if bgCore(core.New, j).OwnWorktree || !bgFlags(j).OwnSignIn || !bgFlags(j).PermIsDefault {
 		t.Fatal("recovery bypassed permissions")
+	}
+}
+
+func TestRecoveryFromFailedAttempt(t *testing.T) {
+	r := newRaceRig(t)
+	r.rc.c.Headless = func(_ context.Context, _, _ []string, dir string) ([]byte, []byte, int) {
+		writeIn(t, dir, "notes", "half done")
+		return nil, []byte("interrupted work"), 1
+	}
+	j, err := queueBG(r.repo, bg.Job{Prompt: "draft", Harness: "claude", Mode: "read-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := runRecoveryQueue(t, r, j.ID)
+	if got.Status != bg.Failed || got.Route.Harness != "claude" || got.Branch == "" {
+		t.Fatalf("%+v", got)
+	}
+	history, err := traceTask(r.rc.runs, j.ID)
+	if err != nil || history.Turns[0].CLI != "claude" || history.Turns[0].Status != "failed" {
+		t.Fatal(history, err)
+	}
+	var out, errb bytes.Buffer
+	if runsCmd([]string{"recover", j.ID, "--harness", "codex", "--auto"}, &out, &errb) == 0 || !strings.Contains(errb.String(), "permissions") {
+		t.Fatal(out.String(), errb.String())
+	}
+	if runsCmd([]string{"recover", j.ID, "--harness", "codex", "--json"}, &out, &errb) != 0 || !strings.Contains(out.String(), "read-only") {
+		t.Fatal(out.String(), errb.String())
 	}
 }

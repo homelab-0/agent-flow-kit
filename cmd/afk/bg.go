@@ -203,10 +203,10 @@ func parseBG(argv []string, when bool) (bg.Job, error) {
 // The worktree is made here, so a folder that can't have one is said at
 // once rather than found later.
 func queueBG(repo string, j bg.Job) (bg.Job, error) {
-	return queueWithPatch(repo, j, nil)
+	return queueWithPatch(context.Background(), repo, j, nil)
 }
 
-func queueWithPatch(repo string, j bg.Job, patch *worktree.Candidate) (bg.Job, error) {
+func queueWithPatch(parent context.Context, repo string, j bg.Job, patch *worktree.Candidate) (bg.Job, error) {
 	if (patch == nil) != (j.Recovery == nil) || patch != nil && patch.Digest() != j.Recovery.Digest {
 		return j, errors.New("missing or mismatched recovery patch")
 	}
@@ -219,7 +219,7 @@ func queueWithPatch(repo string, j bg.Job, patch *worktree.Candidate) (bg.Job, e
 		return j, fmt.Errorf("the run's record can't be made: %v", err)
 	}
 	unreserve := func() { _ = os.Remove(filepath.Join(runs, id+".json")) }
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	var t worktree.Tree
 	if patch != nil {
@@ -241,7 +241,10 @@ func queueWithPatch(repo string, j bg.Job, patch *worktree.Candidate) (bg.Job, e
 	}
 	j.ID, j.Repo, j.Dir = id, repo, t.Dir()
 	j.Status, j.Created = bg.Queued, bg.Stamp(time.Now())
-	if err := bg.Save(bgDir(), j); err != nil {
+	if err = ctx.Err(); err == nil {
+		err = bg.Save(bgDir(), j)
+	}
+	if err != nil {
 		sctx, scancel := context.WithTimeout(context.Background(), time.Minute)
 		t.Running = false
 		err = errors.Join(err, worktree.Discard(sctx, worktreeRoot(), t))

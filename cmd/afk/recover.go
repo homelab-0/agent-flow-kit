@@ -39,7 +39,7 @@ and the patch. A worktree is not a sandbox. No chat history is forwarded.
 func recoveryCheck(j bg.Job, t worktree.Tree) func(context.Context, engine.Route) error {
 	return func(ctx context.Context, r engine.Route) error {
 		pool := router.RunPlan(r)
-		if r.Harness != j.Harness || pool == "" || pool != router.OwnPlan(j.Harness) || r.IsGateway() || r.IsLocal() || r.PoolQuotaSource == router.SourceAPIKey || j.Pool != "" && j.Pool != pool {
+		if r.Harness != j.Harness || pool == "" || pool != router.OwnPlan(j.Harness) || r.IsGateway() || r.IsLocal() || r.PoolQuotaSource == router.SourceAPIKey || j.Pool != pool {
 			return errors.New("recovery requires the selected CLI on its own subscription, without API billing or extra usage")
 		}
 		if t.Base != j.Recovery.Base || t.Dir() != j.Dir || filepath.Join(t.Repo, t.Sub) != j.Repo || t.Where != "bg" {
@@ -112,9 +112,7 @@ func runsRecoverCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	patch, err := worktree.Capture(ctx, t)
 	if err != nil {
@@ -193,17 +191,18 @@ func runsRecoverCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "To queue, repeat with --start "+patch.Digest()+" --prompt \"next instruction\"")
 		return 0
 	}
-	if err := ctx.Err(); err != nil {
-		return fail(err)
-	}
 	if !bg.CanRecover(bgDir()) {
 		return fail(errors.New("an older supervisor is running, retry after its jobs finish"))
 	}
-	if now, _, err := recoverySource(id); err != nil || now != t {
+	if now, latest, err := recoverySource(id); err != nil || now != t || latest.Mode != parent.Mode {
 		return fail(errors.New("source run changed during review"))
 	}
 	job := bg.Job{Prompt: strings.TrimSpace(*prompt), Mode: mode, Harness: *cli, Recovery: &bg.Recovery{From: id, Task: history.Task, Digest: *digest, Base: t.Base}}
-	job, err = queueWithPatch(filepath.Join(t.Repo, t.Sub), job, patch)
+	// Review time is unbounded. Give the fork its own clock and cancel
+	// Git on interrupt so the incomplete worktree can be removed.
+	start, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	job, err = queueWithPatch(start, filepath.Join(t.Repo, t.Sub), job, patch)
 	if err != nil {
 		return fail(err)
 	}
