@@ -72,6 +72,9 @@ func classify(cost map[string]json.RawMessage) string {
 		}
 		if *n > 0 {
 			status = Metered
+		} else if significand, _, _ := strings.Cut(strings.ToLower(string(val)), "e"); strings.ContainsAny(significand, "123456789") {
+			// A tiny nonzero JSON number can round to zero as a float.
+			return Unknown
 		}
 	}
 	return status

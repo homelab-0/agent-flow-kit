@@ -259,3 +259,18 @@ func TestProbeLemonade(t *testing.T) {
 		t.Errorf("no model downloaded: %v %+v", found, le)
 	}
 }
+
+func TestLocalBoardFillsEstimatesWithoutChangingCatalog(t *testing.T) {
+	original := map[string]Benchmark{"coding_complex": {Score: f64(60), Basis: "estimate"}, "review": {Score: f64(75), Basis: "measured"}}
+	r := Router{Catalog: &Catalog{
+		Candidates: []Candidate{{Model: "qwen3.6-27b", RequiresGateway: true, Benchmarks: original}},
+		Models: []ScoredModel{{Name: "Qwen3.6-27B", Benchmarks: map[string]Benchmark{
+			"coding_complex": {Score: f64(90), Basis: "measured"}, "review": {Score: f64(22), Basis: "measured"},
+		}}},
+	}}
+	probe := &Probe{Local: []LocalEngine{{Models: []string{"qwen3.6:27b"}}}}
+	bm := r.localCandidates(probe)[0].Benchmarks
+	if *bm["coding_complex"].Score != 90 || bm["coding_complex"].Basis != "measured" || *bm["review"].Score != 75 || *original["coding_complex"].Score != 60 {
+		t.Fatalf("local scores %+v, catalog %+v", bm, original)
+	}
+}

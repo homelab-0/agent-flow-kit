@@ -60,3 +60,34 @@ func TestStrictCostRouting(t *testing.T) {
 		t.Fatal("unexpected fallback")
 	}
 }
+
+func TestZeroSpendPrintRechecksPriceBeforeStarting(t *testing.T) {
+	c := rulesCore(t, "[route]\nzero_spend=true\n")
+	freeOpenCode(t, c)
+	starts := 0
+	c.Headless = func(_ context.Context, argv, _ []string, _ string) ([]byte, []byte, int) {
+		starts++
+		if !strings.Contains(strings.Join(argv, " "), "run --format json -m opencode/big-pickle ") {
+			t.Fatalf("wrong model: %q", argv)
+		}
+		return []byte(`{"type":"text","part":{"type":"text","text":"done"}}` + "\n"), nil, 0
+	}
+	req := PrintRequest{Prompt: "fix the failing test"}
+	res, err := c.Print(t.Context(), req, nil)
+	if err != nil || !res.OK || res.Output != "done" || starts != 1 {
+		t.Fatalf("free run: %+v %v, starts=%d", res, err, starts)
+	}
+	attempts := 0
+	req.BeforeAttempt = func(context.Context, engine.Route) error {
+		attempts++
+		s := modelprice.Snapshot{Checked: c.now(), Models: map[string]string{"opencode/big-pickle": modelprice.Metered}}
+		if err := s.Save(bench.CatalogPath(c.Home, c.Getenv)); err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
+	res, err = c.Print(t.Context(), req, nil)
+	if err != nil || !res.AdmissionDenied || res.Launched || starts != 1 || attempts != 1 || !strings.Contains(res.Error, "verified zero price") {
+		t.Fatalf("price changed: %+v %v, starts=%d attempts=%d", res, err, starts, attempts)
+	}
+}

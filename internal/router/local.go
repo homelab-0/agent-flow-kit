@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -613,8 +614,8 @@ func modelKey(s string) string {
 var reQuant = regexp.MustCompile(`[-_.:](q\d[\w]*|iq\d[\w]*|f16|bf16|fp16|fp8|awq|gptq|int4|int8|mlx|gguf|instruct)$`)
 
 // localCandidates are the local engines' models as candidates. A model the
-// catalog knows (by its open-weights name) takes the catalog's scores; any
-// other is a flat estimate, below every plan model.
+// catalog knows takes the catalog's scores. Direct board measurements
+// can fill gaps and replace estimates for individual tasks.
 func (r *Router) localCandidates(probe *Probe) []Candidate {
 	if len(probe.Local) == 0 {
 		return nil
@@ -641,7 +642,7 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 	var out []Candidate
 	for _, le := range probe.Local {
 		for _, m := range le.Models {
-			bm := known[modelKey(m)]
+			bm := maps.Clone(known[modelKey(m)])
 			// A matching board can supply evidence for a local model too.
 			// Keep local estimates for tasks the board didn't measure.
 			if bm == nil {
@@ -649,11 +650,12 @@ func (r *Router) localCandidates(probe *Probe) []Candidate {
 				for _, tc := range taskClasses {
 					bm[tc] = Benchmark{Score: f64(localEstimate), Name: "Local model estimate"}
 				}
-				if sm, ok := boards.find(modelKey(m)); ok {
-					for tc, b := range sm.Benchmarks {
-						if b.Basis == "measured" && b.Score != nil {
-							bm[tc] = b
-						}
+			}
+			if sm, ok := boards.find(modelKey(m)); ok {
+				for tc, b := range sm.Benchmarks {
+					prev := bm[tc]
+					if b.Basis == "measured" && b.Score != nil && (prev.Score == nil || prev.Basis == "" || prev.Basis == "estimate") {
+						bm[tc] = b
 					}
 				}
 			}
