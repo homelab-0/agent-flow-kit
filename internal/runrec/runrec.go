@@ -59,6 +59,10 @@ type Record struct {
 	Task           string `json:"task_id,omitempty"`
 	Previous       string `json:"previous_run,omitempty"`
 	RecoveryDigest string `json:"recovery_patch_sha256,omitempty"`
+	// Patch and Base bind verification to the work the run left behind.
+	Patch string `json:"patch_sha256,omitempty"`
+	Base  string `json:"base_commit,omitempty"`
+	Proof *Proof `json:"verification,omitempty"`
 	// Handoff is the path of the /switch note this run was sent after,
 	// for the first turn of a conversation moved from another CLI.
 	Handoff string `json:"handoff,omitempty"`
@@ -179,6 +183,16 @@ func TitleOf(prompt string) string {
 		return strings.TrimRight(string(r[:TitleMax-1]), " ") + "…"
 	}
 	return ""
+}
+
+// Proof holds a repeated comparison without its shell command or output.
+type Proof struct {
+	Checkout string `json:"checkout_sha256"`
+	Check    string `json:"check_sha256"`
+	Patch    string `json:"patch_sha256"`
+	Base     string `json:"base"`
+	Pairs    int    `json:"pairs"`
+	Verdict  string `json:"verdict"`
 }
 
 // Race is one side of a race between two routes on the same task.

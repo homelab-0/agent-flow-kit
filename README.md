@@ -168,6 +168,8 @@ afk runs diff r-1c04
 afk runs prove r-1c04 --check "go test ./parser -run TestEscapes"
 ```
 
+Add `--learn` to let repeatable improvements and regressions guide future routing in this checkout. AFK waits for three distinct patches per CLI, model and task class. Inspect the evidence with `afk bench mine --json` or [remove a vote](docs/guides/routing.md#learn-from-a-verified-fix).
+
 A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
 
 ### Pick up where another CLI stopped

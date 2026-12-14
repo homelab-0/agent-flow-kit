@@ -33,8 +33,9 @@ the CLI in it can still read and write anything you can.
 
 const runsUsage = `afk runs — follow a run, and what to do with its changes
 
-  afk runs prove <run> --check "command" [--apply] [--json]
+  afk runs prove <run> --check "command" [--apply] [--learn] [--json]
                                     compare the starting commit and patch
+  afk runs prove <run> --forget     remove a saved verification vote
   afk runs recover <run> [--harness CLI]
                                     continue a background patch in a fresh worktree
   afk runs task <run> [--json]      composer or recovery history up to this run

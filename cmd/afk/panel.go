@@ -361,7 +361,7 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 		return nil, err
 	}
 	tc := router.TaskClass(stage, risk, []string{"code"}, 1, 0)
-	outcomes := core.Outcomes(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)))
+	outcomes, _ := core.OutcomeReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo)
 	type acc struct {
 		row     tui.BenchRow
 		vias    map[string]bool

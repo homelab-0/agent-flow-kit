@@ -32,6 +32,25 @@ func TestOutcomeKeyPrefersTheCanonicalModel(t *testing.T) {
 	}
 }
 
+func TestVerificationReordersEligibleRoutes(t *testing.T) {
+	r := &Router{Catalog: DefaultCatalog(), Probe: &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}, "codex": {Installed: true}}, Pools: map[string]Pool{}}}
+	in := Input{Stage: "build", Risk: "medium"}
+	first := r.Select(in)
+	key := OutcomeKeyFor(first.Harness, first.CanonicalModel, first.Model, first.TaskClass)
+	r.Outcomes = map[OutcomeKey]OutcomeStats{key: {Seen: 20, Regressed: 20}}
+	if next := r.Select(in); next.IsFallback() || next.CandidateID == first.CandidateID {
+		t.Fatalf("regressions did not change selection: %s", next.Reason)
+	}
+	r.Outcomes[key] = OutcomeStats{Seen: 20, Improved: 20}
+	if next := r.Select(in); next.OutcomeAdjustment == nil || *next.OutcomeAdjustment <= 0 || next.CandidateID != first.CandidateID {
+		t.Fatal(next.Reason)
+	}
+	in.ExcludePools = []string{first.EntitlementPool}
+	if next := r.Select(in); next.CandidateID == first.CandidateID {
+		t.Fatal("proof bypassed plan exclusion")
+	}
+}
+
 func TestRatingsMoveTheScore(t *testing.T) {
 	probe := &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}, "codex": {Installed: true}}, Pools: map[string]Pool{}}
 	r := &Router{Catalog: DefaultCatalog(), Probe: probe}
@@ -68,6 +87,7 @@ func TestEachSignalMovesTheScore(t *testing.T) {
 		{"ratings", OutcomeStats{Solved: 6}, OutcomeStats{Wrong: 6}, OutcomeStats{Solved: 1}},
 		{"races", OutcomeStats{Kept: 6}, OutcomeStats{NotKept: 6}, OutcomeStats{Kept: 1}},
 		{"checks", OutcomeStats{CheckPass: 6}, OutcomeStats{CheckFail: 6}, OutcomeStats{CheckPass: 1}},
+		{"verified", OutcomeStats{Improved: 6}, OutcomeStats{Regressed: 6}, OutcomeStats{Improved: 2}},
 		{"exit", OutcomeStats{ExitOK: 20}, OutcomeStats{ExitOK: 10, ExitFailed: 10}, OutcomeStats{ExitFailed: 4}},
 		{"picks", OutcomeStats{Taken: 6}, OutcomeStats{PassedOver: 6}, OutcomeStats{PassedOver: 2}},
 		{"asked again", OutcomeStats{Asked: 6}, OutcomeStats{Asked: 6, AskedAgain: 6}, OutcomeStats{Asked: 2, AskedAgain: 2}},

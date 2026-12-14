@@ -42,6 +42,7 @@ const mineMinRuns = 5
 // mineColumns are the signals as columns, in Signals' order.
 var mineColumns = []struct{ name, head string }{
 	{"ratings", "rated well"},
+	{"verified", "improved here"},
 	{"races", "kept"},
 	{"checks", "check passed"},
 	{"exit", "exit ok"},
@@ -58,6 +59,7 @@ type mineRow struct {
 	Stats      router.OutcomeStats `json:"-"`
 	Counts     mineCounts          `json:"counts"`
 	Signals    []mineSignal        `json:"signals"`
+	ProofRuns  []string            `json:"verification_runs,omitempty"`
 	Adjustment float64             `json:"adjustment"`
 	Cells      map[string]string   `json:"-"`
 	Key        router.OutcomeKey   `json:"-"`
@@ -77,6 +79,8 @@ type mineCounts struct {
 	PassedOver int `json:"passed_over"`
 	Asked      int `json:"asked"`
 	AskedAgain int `json:"asked_again"`
+	Improved   int `json:"improved"`
+	Regressed  int `json:"regressed"`
 }
 
 type mineSignal struct {
@@ -111,7 +115,7 @@ func mineRows(stats map[router.OutcomeKey]router.OutcomeStats, taskClass string)
 			continue
 		}
 		row := mineRow{TaskClass: k.TaskClass, Harness: k.Harness, Model: k.Model, Runs: st.Seen, Stats: st, Key: k, Cells: map[string]string{}, Adjustment: st.Adjustment(),
-			Counts: mineCounts{st.Solved, st.Partly, st.Wrong, st.Kept, st.NotKept, st.CheckPass, st.CheckFail, st.ExitOK, st.ExitFailed, st.Taken, st.PassedOver, st.Asked, st.AskedAgain}}
+			Counts: mineCounts{st.Solved, st.Partly, st.Wrong, st.Kept, st.NotKept, st.CheckPass, st.CheckFail, st.ExitOK, st.ExitFailed, st.Taken, st.PassedOver, st.Asked, st.AskedAgain, st.Improved, st.Regressed}}
 		row.Signals = []mineSignal{}
 		for _, sig := range st.Signals() {
 			row.Cells[sig.Name] = mineCell(sig)
@@ -203,7 +207,11 @@ func benchMineCmd(argv []string, stdout, stderr io.Writer) int {
 		learn = s.Learn
 	}
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
-	rows := mineRows(core.Outcomes(runrec.Load(dir, since)), task)
+	stats, refs := core.OutcomeReport(runrec.Load(dir, since), core.New().Cwd)
+	rows := mineRows(stats, task)
+	for i := range rows {
+		rows[i].ProofRuns = refs[rows[i].Key]
+	}
 	if asJSON {
 		out := struct {
 			Schema string    `json:"schema"`
