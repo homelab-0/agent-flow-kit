@@ -143,12 +143,17 @@ func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(strin
 	t := c.tree
 	t.Path = top
 	env := []string{"GIT_INDEX_FILE=" + filepath.Join(temp, "index")}
-	gitCmd := func(args ...string) (string, error) { return inTree(ctx, t, env, nil, args...) }
+	// core.ignoreStat lets checkout-index -u mark tracked files as
+	// assume-unchanged. A check that rewrites them must never look clean.
+	snapshotGit := func(input io.Reader, args ...string) (string, error) {
+		return inTreeIn(ctx, t, env, input, append([]string{"-c", "core.ignoreStat=false"}, args...)...)
+	}
+	gitCmd := func(args ...string) (string, error) { return snapshotGit(nil, args...) }
 	if _, err = gitCmd("read-tree", t.Base); err != nil {
 		return false, err
 	}
 	if patched {
-		if _, err = inTreeIn(ctx, t, env, bytes.NewReader(c.data), "apply", "--cached", "--binary", "--whitespace=nowarn", "-"); err != nil {
+		if _, err = snapshotGit(bytes.NewReader(c.data), "apply", "--cached", "--binary", "--whitespace=nowarn", "-"); err != nil {
 			return false, err
 		}
 	}

@@ -78,6 +78,11 @@ def smoke(home, binary):
     assert not (home / "marker").exists()
     assert pilot("true", "", 1, *cap)["reason"] == "already-passing"
     assert pilot("echo x > artifact", "", 1, *cap)["reason"] == "check-modified-files"
+    run("git", "config", "core.ignoreStat", "true")
+    overwrite = "printf changed > baseline; exit 1"
+    assert pilot(overwrite, "", 1, *cap)["reason"] == "check-modified-files"
+    assert pilot("test -f draft && " + overwrite, "A", 1, *cap)["reason"] == "check-modified-files"
+    run("git", "config", "--unset", "core.ignoreStat")
     assert pilot("false", "A", 1)["reason"] == "budget-exhausted"
     assert pilot("test -f draft", "A", 0, *cap)["reason"] == "improved"
     win = pilot("test -f finished", "AB", 0, *cap)
