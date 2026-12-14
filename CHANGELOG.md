@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.24.0...v0.25.0) (2026-12-14)
+
+
+### Features
+
+* **session:** resume from a private checkpoint in Flight Recorder ([#423](https://github.com/homelab-0/agent-flow-kit/issues/423)) ([4bc84eb](https://github.com/homelab-0/agent-flow-kit/commit/4bc84eb36b11b503f53db072024c435b44757ad2))
+
 ## [0.24.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.23.0...v0.24.0) (2026-12-14)
 
 
