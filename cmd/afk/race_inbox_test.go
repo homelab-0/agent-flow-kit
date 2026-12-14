@@ -16,7 +16,7 @@ import (
 
 func pendingDesk(t *testing.T, r *raceRig) *raceDesk {
 	t.Helper()
-	pairs, err := pendingRaces(r.rc.runs)
+	pairs, err := pendingRaces(r.rc.runs, r.rc.root)
 	if err != nil || len(pairs) != 1 {
 		t.Fatal(pairs, err)
 	}
@@ -150,6 +150,26 @@ func TestDeskInspectAndConfirm(t *testing.T) {
 	m.Update(enter)
 	if len(m.pairs) != 0 {
 		t.Fatal(m.render())
+	}
+}
+
+func TestInboxSkipsDiscardedCandidates(t *testing.T) {
+	r := blindRig(t)
+	r.race(t, raceOpts{Prompt: "fix the parser", Blind: true}, "")
+	m := pendingDesk(t, r)
+	rs := m.pairs[0]
+	if err := worktree.Discard(t.Context(), m.root, *rs.Sides[1].tree); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := blindReview(t, "compare", rs.ID, "--diff"); code == 0 || !strings.Contains(out, "no longer matches") {
+		t.Fatal(code, out)
+	}
+	deskKey(m, 'r')
+	if len(m.pairs) != 0 {
+		t.Fatal("discarded candidate remained in inbox")
+	}
+	if _, err := os.Stat(rs.Sides[0].rec.Dir); err != nil {
+		t.Fatal("sibling was removed", err)
 	}
 }
 

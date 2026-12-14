@@ -24,13 +24,14 @@ var inboxID = regexp.MustCompile(`^r-[0-9a-f]{4,16}$`)
 // Discover from records, never from checkout contents. Even older open
 // ballots must survive the recent-run display limit. Reopen both records
 // through the same checks as race keep. Do not run Git until requested.
-func pendingRaces(runs string) ([]*race, error) {
+func pendingRaces(runs, root string) ([]*race, error) {
 	records, _, err := runrec.LoadAllCounted(runs, time.Time{})
 	if err != nil {
 		return nil, err
 	}
 	var out []*race
 	seen := map[string]bool{}
+nextPair:
 	for _, r := range records {
 		pair := r.Race
 		if r.Where != "race" || pair == nil || !pair.Blind || pair.Kept != nil || !inboxID.MatchString(pair.ID) || seen[pair.ID] {
@@ -40,6 +41,19 @@ func pendingRaces(runs string) ([]*race, error) {
 		sides, err := raceSides(runs, pair.ID)
 		if err != nil || !sides[0].blind || !inboxID.MatchString(sides[1].Run) {
 			continue
+		}
+		for _, s := range sides {
+			if s.Branch == "" {
+				continue // the CLI produced no patch
+			}
+			t, err := blindTree(root, s)
+			if err != nil {
+				continue nextPair // discarded or no longer matches
+			}
+			if info, err := os.Lstat(t.Path); err != nil || !info.IsDir() {
+				continue nextPair
+			}
+			s.tree = &t
 		}
 		out = append(out, &race{ID: pair.ID, Sides: sides})
 	}
@@ -57,7 +71,7 @@ func raceInboxCmd(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "afk race inbox:", err)
 		return 1
 	}
-	pairs, err := pendingRaces(runs)
+	pairs, err := pendingRaces(runs, worktreeRoot())
 	if err != nil {
 		fmt.Fprintln(stderr, "afk race inbox:", err)
 		return 1

@@ -14,7 +14,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
-	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 // Keep the identity-bearing records behind the ballot until a decision.
@@ -65,7 +64,7 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if k == "r" || m.result.settled && k == "enter" {
-			pairs, err := pendingRaces(m.runs)
+			pairs, err := pendingRaces(m.runs, m.root)
 			if err != nil {
 				m.result = deskResult{err: err}
 				return m, nil
@@ -98,13 +97,10 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			choice := map[string]string{"1": "a", "2": "b", "0": "none"}[k]
 			if choice != "none" {
 				s := rs.Sides[int(choice[0]-'a')]
-				t, err := worktree.Load(m.root, s.Run)
-				if err != nil || s.Branch == "" || t.Branch != s.Branch || t.Base != s.rec.Base || t.Dir() != s.rec.Dir {
+				if _, err := blindTree(m.root, s); err != nil || s.tree == nil {
 					m.result = deskResult{err: errors.New("that side has no verifiable patch")}
 					return m, nil
 				}
-				// Bind the confirmation to this exact checkout and worktree.
-				s.tree = &t
 			}
 			m.choice, m.shown = choice, false
 		}

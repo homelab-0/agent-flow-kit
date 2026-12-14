@@ -139,10 +139,18 @@ func revealSides(w io.Writer, sides []*raceSide) {
 	}
 }
 
-func blindCandidate(ctx context.Context, root string, s *raceSide) (*worktree.Candidate, error) {
+func blindTree(root string, s *raceSide) (worktree.Tree, error) {
 	t, err := worktree.Load(root, s.Run)
 	if err != nil || t.Running || t.Where != "race" || t.Branch != s.Branch || t.Base != s.rec.Base || t.Dir() != s.rec.Dir || s.tree != nil && t != *s.tree {
-		return nil, fmt.Errorf("side %s no longer matches its original worktree", s.Side)
+		return worktree.Tree{}, fmt.Errorf("side %s no longer matches its original worktree", s.Side)
+	}
+	return t, nil
+}
+
+func blindCandidate(ctx context.Context, root string, s *raceSide) (*worktree.Candidate, error) {
+	t, err := blindTree(root, s)
+	if err != nil {
+		return nil, err
 	}
 	c, err := worktree.Capture(ctx, t)
 	if err != nil {

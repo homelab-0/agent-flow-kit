@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,11 @@ func comparisonPair(t *testing.T, edit func(Tree, string)) (*Candidate, *Candida
 
 func TestResultComparison(t *testing.T) {
 	a, b := comparisonPair(t, func(tr Tree, side string) {
-		write(t, filepath.Join(tr.Path, "same\nname"), "\x00abc")
+		name := "same\nname"
+		if runtime.GOOS == "windows" {
+			name = "same name"
+		}
+		write(t, filepath.Join(tr.Path, name), "\x00abc")
 		write(t, filepath.Join(tr.Path, "a.txt"), "result "+side+"\n")
 		write(t, filepath.Join(tr.Path, side+" only"), "only here")
 		if err := os.Remove(filepath.Join(tr.Path, "sub", "b.txt")); err != nil {

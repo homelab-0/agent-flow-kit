@@ -73,7 +73,7 @@ Add `--learn` with `--blind --check` to save [verification evidence](routing.md#
 
 ## Race inbox
 
-Run `afk race inbox`, or press **i** on the Usage tab. This opens pending blind decisions across your saved checkouts, including adaptive pairs. Solo attempts stay in Run history. The inbox skips incomplete or settled pairs. The initial listing reads local run records. Review starts no agents and runs no test commands.
+Run `afk race inbox`, or press **i** on the Usage tab. This opens pending blind decisions across your saved checkouts, including adaptive pairs. Solo attempts stay in Run history. The inbox skips incomplete or settled pairs and pairs with a discarded worktree. The initial listing reads local records and worktree metadata. Review starts no agents and runs no test commands.
 
 | Key | Action |
 |---|---|
