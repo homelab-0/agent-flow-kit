@@ -110,7 +110,7 @@ func (p *Panel) usageLines(w int) ([]line, line) {
 	default:
 		body, hint = p.runLines(w)
 	}
-	return append(out, body...), hint
+	return append(out, body...), append(hint, sg(t.Key, " i"), sg(t.Dim, " race inbox"))
 }
 
 // planCards are the plans side by side, as many to a row as fit.

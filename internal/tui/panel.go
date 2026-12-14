@@ -1032,6 +1032,9 @@ func (p *Panel) key(k string) tea.Cmd {
 	case TabAPI:
 		return p.apiKey(k)
 	case TabRuns:
+		if k == "i" {
+			return p.run("race", "inbox")
+		}
 		if r, ok := p.runWithWorktree(); ok {
 			switch k {
 			case "R":
@@ -1079,7 +1082,8 @@ func (p *Panel) run(args ...string) tea.Cmd {
 	// config, mcp, skills or harness files edit: the editor was the point
 	editor := len(args) > 1 && args[1] == "edit" || len(args) > 2 && args[1] == "files" && args[2] == "edit"
 	cmd := "afk " + strings.Join(args, " ")
-	return tea.Exec(p.paused(argv, editor), func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
+	inbox := len(args) == 2 && args[0] == "race" && args[1] == "inbox"
+	return tea.Exec(p.paused(argv, editor || inbox), func(err error) tea.Msg { return panelExecMsg{panel: id, cmd: cmd, err: err} })
 }
 
 // paused is how run hands the terminal over: on a clear screen when the
