@@ -20,6 +20,7 @@ case "$0" in
         test -f baseline
         echo A >> "$HOME/starts"
         cat "$HOME/number" > draft
+        echo '{"type":"assistant","message":{"id":"m","model":"claude-sonnet-5-5","content":[{"type":"text","text":"private"}],"usage":{"input_tokens":9000,"output_tokens":20}}}'
         echo '{"type":"result","is_error":false,"result":"private"}';;
     */codex)
         test "$1" = exec || exit 0
@@ -88,9 +89,31 @@ def smoke(home, binary):
     win = pilot("test -f finished", "AB", 0, *cap)
     trace = json.loads(run(binary, "runs", "task", win["verified_run"], "--json").stdout)
     assert [t["via"] for t in trace["turns"]] == ["start", "independent"]
+    flight = [binary, "runs", "flight", win["verified_run"]]
+    saved = run(*flight, "--json")
+    report = json.loads(saved.stdout)
+    assert report["schema"] == "afk-flight/1"
+    assert report["budget"] == {"max_starts": 3, "starts": 2, "unused": 1}
+    assert report["steps"][0]["context"]["used"] == 9020, report
+    assert report["steps"][1]["decision"]["autopilot"]["patch_exits"] == [0, 0]
+    assert report["steps"][1]["overlap"]["only_b"] == 1, report
+    assert [r["result"] for r in report["replay"]] == [
+        "budget-exhausted", "improved", "improved", "improved"]
+    display = run(*flight).stdout
+    assert "Flight Recorder" in display and "Policy replay" in display
+    for private in ("private", "draft", "finished", "example", str(repo)):
+        assert private not in display + saved.stdout + saved.stderr
+    diff = run(*flight, "--diff").stdout
+    assert "draft" in diff and "finished" in diff
+    assert starts.read_text() == "A\nB\n"
+    assert not run("git", "status", "--porcelain").stdout
+    print("PASS Flight Recorder, policy replay, patch comparison and no new starts")
     retry = pilot("false", "ABA", 1, *cap)
     assert retry["reason"] == "duplicate-patch", retry
     assert retry["attempts"][-1]["action"] == "retry"
+    replay = run(binary, "runs", "flight", retry["attempts"][-1]["run"], "--json")
+    assert json.loads(replay.stdout)["replay"][-1]["result"] == "retry-disabled"
+    assert starts.read_text() == "A\nB\nA\n"
     print("PASS autopilot preview, zero starts, caps, retry, verification and history")
 
     def race(number, command, expected, status, *flags):

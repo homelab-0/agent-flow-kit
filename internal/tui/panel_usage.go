@@ -415,6 +415,11 @@ func (p *Panel) runLines(w int) ([]line, line) {
 			task += "  from " + r.Previous
 		}
 		body = append(body, t.field("task", sg(t.Plain, task)))
+		keys := line{sg(t.Key, "F"), sg(t.Dim, " Flight Recorder")}
+		if r.Where == "race" && r.Previous != "" && r.Worktree != "" {
+			keys = append(keys, sg(t.Key, "   D"), sg(t.Dim, " compare with previous patch"))
+		}
+		body = append(body, t.field("history", keys...))
 	}
 	route := line{harnessLogo(t, r.CLI), sg(t.Plain, " "+r.CLI+" · "+r.Model)}
 	if r.Effort != "" {
@@ -463,12 +468,17 @@ func (p *Panel) runLines(w int) ([]line, line) {
 // runWithWorktree is the selected run on the Usage tab's runs view, when
 // its changes wait in a worktree.
 func (p *Panel) runWithWorktree() (RunRow, bool) {
+	r, ok := p.selectedUsageRun()
+	return r, ok && r.Worktree != ""
+}
+
+func (p *Panel) selectedUsageRun() (RunRow, bool) {
 	v := p.data.status
 	if v == nil || p.viewOf(TabRuns) != usageRuns || len(v.Runs) == 0 {
 		return RunRow{}, false
 	}
 	r := v.Runs[min(p.sel[TabRuns], len(v.Runs)-1)]
-	return r, r.Worktree != ""
+	return r, true
 }
 
 func runResult(t Theme, r RunRow) (string, lipgloss.Style) {

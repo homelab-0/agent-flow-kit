@@ -39,6 +39,7 @@ const runsUsage = `afk runs — follow a run, and what to do with its changes
   afk runs prove <run> --forget     remove a saved verification vote
   afk runs recover <run> [--harness CLI]
                                     continue a background patch in a fresh worktree
+  afk runs flight <run> [--json | --diff]   Flight Recorder and policy replay
   afk runs task <run> [--json]      Autopilot, composer or recovery history
   afk runs follow <run>             what the run does, as it does it: each
                                     tool call and file change its CLI
@@ -141,6 +142,9 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	if sub == "prove" {
 		return runsProveCmd(argv[1:], stdout, stderr)
 	}
+	if sub == "flight" {
+		return flightCmd(argv[1:], stdout, stderr)
+	}
 	if sub == "task" {
 		return runsTaskCmd(argv[1:], stdout, stderr)
 	}
@@ -163,7 +167,7 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "diff", "apply", "discard":
 	default:
-		fmt.Fprintf(stderr, "afk runs: unknown command %q (recover, prove, task, follow, events, diff, apply or discard)\n", sub)
+		fmt.Fprintf(stderr, "afk runs: unknown command %q (recover, prove, task, flight, follow, events, diff, apply or discard)\n", sub)
 		return 2
 	}
 	if len(ids) != 1 {

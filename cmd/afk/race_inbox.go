@@ -107,12 +107,17 @@ func compareBlind(ctx context.Context, root string, sides []*raceSide, w io.Writ
 	if len(sides) != 2 || !sides[0].blind || !sides[1].blind || sides[0].Branch == "" || sides[1].Branch == "" {
 		return worktree.Overlap{}, errors.New("comparison needs two retained blind patches")
 	}
-	a, err := blindCandidate(ctx, root, sides[0])
+	return compareRetained(ctx, root, sides[0], sides[1], w)
+}
+
+// Both views require the original branch, base, checkout and patch digest.
+func compareRetained(ctx context.Context, root string, left, right *raceSide, w io.Writer) (worktree.Overlap, error) {
+	a, err := blindCandidate(ctx, root, left)
 	if err != nil {
 		return worktree.Overlap{}, err
 	}
 	defer a.Close()
-	b, err := blindCandidate(ctx, root, sides[1])
+	b, err := blindCandidate(ctx, root, right)
 	if err != nil {
 		return worktree.Overlap{}, err
 	}

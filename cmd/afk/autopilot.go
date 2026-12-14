@@ -164,7 +164,7 @@ func (r pilotReceipt) show(out io.Writer) {
 		fmt.Fprintf(out, "Review with afk runs diff %s. Recheck and apply with afk runs prove %s --check \"<command>\" --apply.\n", r.Verified, r.Verified)
 	}
 	if !r.Preview && len(r.Attempts) > 0 && r.Reason != "save-failed" {
-		fmt.Fprintln(out, "History · afk runs task", r.Attempts[len(r.Attempts)-1].Run)
+		fmt.Fprintln(out, "Flight Recorder · afk runs flight", r.Attempts[len(r.Attempts)-1].Run)
 	}
 }
 
@@ -351,7 +351,8 @@ func (rc *racer) autopilot(ctx context.Context, o raceOpts, out, errs io.Writer)
 		if len(prior) > 0 {
 			s.rec.Previous = prior[len(prior)-1].Run
 		}
-		a.Verdict = pilotVerdict(ctx, s, o, baseline, changed, prior)
+		step := &runrec.PilotStep{Action: a.Action, MaxStarts: o.MaxStarts, Launched: s.launched}
+		a.Verdict = pilotVerdict(ctx, s, o, baseline, changed, prior, step)
 		reason = a.Verdict
 		next = pilotRoute{}
 		if ctx.Err() != nil {
@@ -360,7 +361,7 @@ func (rc *racer) autopilot(ctx context.Context, o raceOpts, out, errs io.Writer)
 			next, a.Consensus, reason = rc.pilotNext(ctx, o, f, used)
 		}
 		a.Reason = reason
-		s.rec.Adaptive = &runrec.Adaptive{Verdict: a.Verdict, Reason: reason, Consensus: a.Consensus, Autopilot: &runrec.PilotStep{Action: a.Action, MaxStarts: o.MaxStarts, Launched: s.launched}}
+		s.rec.Adaptive = &runrec.Adaptive{Verdict: a.Verdict, Reason: reason, Consensus: a.Consensus, Autopilot: step}
 		if _, err := runrec.Write(rc.runs, s.rec); err != nil {
 			a.Reason = "save-failed"
 			receipt.Attempts = append(receipt.Attempts, a)
@@ -383,7 +384,7 @@ func (rc *racer) autopilot(ctx context.Context, o raceOpts, out, errs io.Writer)
 	return finish(reason, 1)
 }
 
-func pilotVerdict(ctx context.Context, s *raceSide, o raceOpts, baseline int, changed bool, prior []*raceSide) string {
+func pilotVerdict(ctx context.Context, s *raceSide, o raceOpts, baseline int, changed bool, prior []*raceSide, step *runrec.PilotStep) string {
 	switch {
 	case changed:
 		return "changed"
@@ -403,6 +404,12 @@ func pilotVerdict(ctx context.Context, s *raceSide, o raceOpts, baseline int, ch
 	r := compareRun(ctx, *s.tree, o.Check, o.CheckTimeout, 2, false, false, io.Discard)
 	if r.Problem != "" || r.Patch != s.rec.Patch {
 		return "inconclusive"
+	}
+	for _, sample := range r.Before {
+		step.Before = append(step.Before, sample.Exit)
+	}
+	for _, sample := range r.After {
+		step.After = append(step.After, sample.Exit)
 	}
 	if r.Verdict == "unstable" || r.Verdict == "check-modified-files" {
 		return r.Verdict

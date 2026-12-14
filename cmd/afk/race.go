@@ -25,6 +25,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
@@ -608,6 +609,14 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 		defer evs.Close()
 	}
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
+	var usage session.Log
+	if o.MaxStarts > 0 {
+		req.Events = eventsOf(evs, func(_ engine.Route, e session.Event) {
+			if e.Kind == session.Ctx || e.Kind == session.Compacted {
+				usage.Add(e)
+			}
+		})
+	}
 	if o.Blind {
 		req.Flags.OwnSignIn = true
 		plan := blindPlan(s.Route)
@@ -680,6 +689,10 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 		ID: s.Run, Where: "race", Route: s.Route.Redacted(), Exit: s.Exit, Session: res.Session, Worktree: s.Branch,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended), DurationS: s.Seconds,
 		PromptHash: runrec.HashPrompt(o.Prompt), Title: runTitle(rc.c, rc.repo, o.Prompt),
+	}
+	if o.MaxStarts > 0 && s.launched {
+		cx, comp, _ := turnContext(c.Home, c.Getenv, s.Route, res.Session, &usage)
+		s.rec.Context = recordContext(cx, comp)
 	}
 	if s.Files != nil {
 		n := len(s.Files)

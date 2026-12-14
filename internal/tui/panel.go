@@ -1038,6 +1038,14 @@ func (p *Panel) key(k string) tea.Cmd {
 		if k == "i" {
 			return p.run("race", "inbox")
 		}
+		if r, ok := p.selectedUsageRun(); ok && r.Task != "" {
+			if k == "F" {
+				return p.run("runs", "flight", r.ID)
+			}
+			if k == "D" && r.Where == "race" && r.Previous != "" && r.Worktree != "" {
+				return p.run("runs", "flight", r.ID, "--diff")
+			}
+		}
 		if r, ok := p.runWithWorktree(); ok {
 			switch k {
 			case "R":
