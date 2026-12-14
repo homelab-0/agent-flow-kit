@@ -125,8 +125,8 @@ export function Inbox() {
               {running.length > 0 && <span className="dot pulse" />}
               <span style={{ color: "var(--fg)" }}>{running.length} running</span>
               {queued.length > 0 && <span className="faint">· {queued.length} queued</span>}
-              <span className="faint">·</span>
-              {running.slice(0, 3).map((r) => (
+              {/* A blind ballot's ID is side A's run ID. The live event has no blind flag yet. */}
+              {running.filter((r) => r.where !== "race").slice(0, 3).map((r) => (
                 <span key={r.id} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <Logo h={r.harness} theme={theme} />
                   <span className="mono" style={{ fontSize: 12 }}>

@@ -204,6 +204,10 @@ export function ChangeButtons({ run, after }: { run: RunItem; after?: () => void
   if (!run.changes) return null;
   // A race side's changes are kept by picking its side, not one by one.
   if (run.where === "race") {
+    if (run.record?.race?.blind && run.record.race.kept != null) {
+      return <span className="muted">Retained copy · remove with <code>afk runs discard {run.id}</code></span>;
+    }
+    if (!run.record?.race) return <span className="muted">Race comparison pending</span>;
     return (
       <Link to="/" className="btn">
         Pick a side in the Inbox
