@@ -74,6 +74,12 @@ func replayFlight(steps []flightStep, limit int, retry bool) flightReplay {
 			replay.Result = "budget-exhausted"
 			return replay
 		}
+		// pilotNext checks the cap first and then forbids a second
+		// retry, even if a larger budget would have room for one.
+		if s.Via == "retry" {
+			replay.Result = "retry-exhausted"
+			return replay
+		}
 		switch d.Reason {
 		case "retry":
 			if !retry {

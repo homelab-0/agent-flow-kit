@@ -103,3 +103,33 @@ func TestFlightAdmissionAndUnknown(t *testing.T) {
 		t.Fatal("accepted blind pair")
 	}
 }
+
+func TestFlightLargerLimitCannotAuthorizeSecondRetry(t *testing.T) {
+	rig := newRaceRig(t)
+	rig.rc.c.Installed = func(name string) bool { return name == "claude" }
+	calls := 0
+	rig.edit = func(name, dir string) {
+		calls++
+		writeIn(t, dir, "candidate", strings.Repeat("x", calls))
+	}
+	receipt := rig.pilot(t, t.Context(), pilotOpts(t, "false", "--max-starts", "2"), 1)
+	if len(receipt.Attempts) != 2 || receipt.Attempts[1].Action != "retry" || receipt.Reason != "budget-exhausted" {
+		t.Fatal(receipt)
+	}
+	records, err := taskRecords(rig.rc.runs, receipt.Attempts[1].Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := buildFlight(t.Context(), rig.rc.root, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"budget-exhausted", "budget-exhausted", "retry-exhausted", "retry-disabled"} {
+		if report.Replay[i].Result != want {
+			t.Fatal(report.Replay)
+		}
+	}
+	if calls != 2 || report.Replay[2].Starts != 2 || report.Replay[3].Starts != 1 {
+		t.Fatal(calls, report.Replay)
+	}
+}
