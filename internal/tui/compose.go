@@ -512,7 +512,7 @@ func (m *Model) composeLines() []line {
 	rows, _ := m.alertLines(composeAlertIndent)
 	out = append(out, rows...)
 	if m.notice != "" {
-		out = append(out, fitLine(line{sg(t.Warn, "  "+m.notice)}, w))
+		out = append(out, m.cardNotice()...)
 	}
 	return out
 }

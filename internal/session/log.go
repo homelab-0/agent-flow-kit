@@ -71,6 +71,7 @@ func (l *Log) Add(ev Event) {
 		}
 	case Compacted:
 		l.Compactions++
+		l.Context = nil
 	case Tool, File:
 		if ev.Step == nil {
 			return

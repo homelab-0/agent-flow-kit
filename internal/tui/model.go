@@ -1069,15 +1069,13 @@ func (m *Model) busyLine(what, detail string) line {
 	return l
 }
 
-// cardNotice is the notice under the card: as wide as the card, on as
-// many rows as it takes. Elsewhere a notice is one row.
+// cardNotice wraps notices under both the card and the composer. Keep
+// the end of a path or a suggested command visible on narrow terminals.
 func (m *Model) cardNotice() []line {
 	if m.notice == "" {
 		return nil
 	}
-	if m.st != sCard {
-		return []line{nil}
-	}
+
 	bw := boxW(max(m.width, 1))
 	var out []line
 	for _, part := range wrapAll(m.notice, max(bw-1, 1)) {

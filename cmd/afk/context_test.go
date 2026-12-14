@@ -84,7 +84,7 @@ func TestACodexTurnReadsItsSessionFile(t *testing.T) {
 	f.WriteString(`{"type":"compacted","payload":{}}` + "\n")
 	f.Close()
 	_, next, _, out := h.send(t, "go on", engine.RouteFlags{}, conv)
-	if next.compactions != 1 || !strings.Contains(out, "codex compacted this session") {
+	if next.ctx != nil || next.compactions != 1 || !strings.Contains(out, "codex compacted this session") {
 		t.Errorf("compaction: %d\n%s", next.compactions, out)
 	}
 	_, next, _, out = h.send(t, "again", engine.RouteFlags{}, next)

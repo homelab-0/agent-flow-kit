@@ -300,3 +300,45 @@ func TestOverflowAfterToolActivityNeverReplays(t *testing.T) {
 		t.Fatalf("draft %q overflow %v: %s", draft, h.overflow, out)
 	}
 }
+
+func TestAutomaticContinuationDoesNotOverrideANewHarness(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(name string, _ []string) (string, int) {
+		if name == "claude" {
+			return saidWithContext("private goal", 730000, false), 0
+		}
+		return said(name, "done"), 0
+	}
+	cv := h.began(t, "claude")
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("missing pending automatic note")
+	}
+	h.handoff = pend
+	_, next, _, out := h.send(t, "new work", engine.RouteFlags{Harness: "codex"}, cv)
+	if next == nil || next.route.Harness != "codex" || next.task == cv.task || strings.Contains(strings.Join(stubs.last(), " "), "private goal") {
+		t.Fatalf("unexpected continuity after changing harness: %s", out)
+	}
+}
+
+func TestPredictiveRolloverNeedsComparableReadings(t *testing.T) {
+	s := config.Settings{Rollover: "auto", RolloverAt: 70}
+	cv := &conversation{ctx: &session.Context{Used: 600000, Window: 1000000}, growth: 410000}
+	if !strings.Contains(rolloverDue(s, cv), "could fill") {
+		t.Fatal("missed growth")
+	}
+	s.RolloverAt = 0
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("disabled threshold forecast a rollover")
+	}
+	s.RolloverAt = 70
+	cv.ctx.Window = 0
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("forecast without a window")
+	}
+	cv.ctx.Window = 1000000
+	s.Rollover = "off"
+	if rolloverDue(s, cv) != "" {
+		t.Fatal("off forecast a rollover")
+	}
+}

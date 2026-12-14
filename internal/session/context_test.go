@@ -174,3 +174,20 @@ func TestClaudeContextOneModel(t *testing.T) {
 		t.Fatalf("context %+v", c)
 	}
 }
+
+func TestNoStaleUsageAfterCompaction(t *testing.T) {
+	d := NewDecoder("claude-events")
+	var log Log
+	for _, line := range []string{
+		`{"type":"assistant","message":{"id":"m","model":"sonnet","usage":{"input_tokens":99000,"output_tokens":3}}}`,
+		`{"type":"system","subtype":"compact_boundary"}`,
+		`{"type":"result","modelUsage":{"sonnet":{"contextWindow":100000}}}`,
+	} {
+		for _, ev := range d.Line([]byte(line)) {
+			log.Add(ev)
+		}
+	}
+	if d.Context() != nil || log.Context != nil || log.Compactions != 1 {
+		t.Fatal("pre-compaction reading survived")
+	}
+}

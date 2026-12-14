@@ -847,7 +847,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	case same && next == conv && (cx != nil || compactions != prev):
 		// A follow-up that failed: the conversation stays, and so does
 		// what its session reported.
-		if cx != nil {
+		if cx != nil || fresh > 0 {
 			conv.ctx = cx
 		}
 		conv.compactions = compactions

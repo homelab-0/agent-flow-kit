@@ -105,6 +105,11 @@ func TestAutomaticContinuationIsQuietUntilRequested(t *testing.T) {
 	if got := convLineOf(m); got != line {
 		t.Fatal(got)
 	}
+	m.width = 48
+	m.notice = m.contextCmd()
+	if !strings.Contains(m.Render(), "private.md") {
+		t.Fatal("editable path clipped at terminal width")
+	}
 	if got := m.contextCmd(); !strings.Contains(got, "window full") || !strings.Contains(got, "private.md") {
 		t.Fatal(got)
 	}
