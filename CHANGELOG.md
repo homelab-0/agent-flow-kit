@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.20.1...v0.21.0) (2026-12-14)
+
+
+### Features
+
+* **race:** review blind pairs in a terminal inbox and compare their final patches ([#409](https://github.com/homelab-0/agent-flow-kit/issues/409)) ([fbed35a](https://github.com/homelab-0/agent-flow-kit/commit/fbed35a9ef9c02515d579ef7cf1e4ed9880ceec4))
+
 ## [0.20.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.20.0...v0.20.1) (2026-12-14)
 
 
