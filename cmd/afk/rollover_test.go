@@ -379,3 +379,23 @@ func TestNoGrowthForecastAcrossFailedModelChange(t *testing.T) {
 		t.Fatal("forecast across failed model change")
 	}
 }
+
+func TestAutomaticNoteStaysOffOtherModelRoutes(t *testing.T) {
+	h, stubs, _ := hereWith(t, "[session]\nrollover_summary=false\n")
+	stubs.answer = func(name string, _ []string) (string, int) {
+		if name == "claude" {
+			return saidWithContext("private history", 720000, false), 0
+		}
+		return said(name, "new task"), 0
+	}
+	cv := h.began(t, "claude")
+	pend, _, _, _, _, _, _ := h.afterTurnNow(t, cv, "")
+	if pend == nil {
+		t.Fatal("no handoff")
+	}
+	h.handoff = pend
+	_, next, draft, out := h.send(t, "start here", engine.RouteFlags{Model: "gpt-6.1-sol"}, cv)
+	if draft != "" || next == nil || next.route.Harness != "codex" || next.task == cv.task || strings.Contains(strings.Join(stubs.last(), " "), "private history") || slices.Contains(stubs.last(), stubClaudeSession) {
+		t.Fatal(out)
+	}
+}

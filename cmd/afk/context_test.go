@@ -168,3 +168,34 @@ func TestReopenedSessionContext(t *testing.T) {
 		t.Errorf("claude after /open: %+v, want unknown", cv.ctx)
 	}
 }
+
+func TestCodexFailedTurnCannotReattributeOldUsage(t *testing.T) {
+	h, stubs, home := hereWith(t, "")
+	dir := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rollout-1-"+stubCodexSession+".jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100000},"model_context_window":1000000}}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cv := h.began(t, "codex")
+	pin := engine.RouteFlags{Harness: "codex", Model: "gpt-5.4"}
+	stubs.answer = func(string, []string) (string, int) {
+		return `{"type":"thread.started","thread_id":"` + stubCodexSession + `"}
+{"type":"turn.failed","error":{"message":"connection lost"}}
+`, 1
+	}
+	_, same, _, out := h.send(t, "try the new model", pin, cv)
+	if same != cv || cv.ctx == nil || cv.ctxModel != "" {
+		t.Fatalf("retained stale model %q: %s", cv.ctxModel, out)
+	}
+	if err := os.WriteFile(path, []byte(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":600000},"model_context_window":1000000}}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stubs.answer = func(name string, _ []string) (string, int) { return said(name, "done"), 0 }
+	_, next, _, out := h.send(t, "retry", pin, cv)
+	if next == nil || next.ctx == nil || next.ctx.Used != 600000 || next.growth != 0 {
+		t.Fatal(out)
+	}
+}

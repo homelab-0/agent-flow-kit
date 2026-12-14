@@ -663,6 +663,25 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if ho := h.handoff; ho != nil && ho.Automatic && (conv == nil || dec.Reroute || (dec.Flags.Harness != "" && dec.Flags.Harness != ho.To)) {
 		h.handoff = nil
 	}
+	// Check a new model pin as the composer previews it, before reading
+	// the note. A different CLI, gateway or engine starts with no history.
+	if ho := h.handoff; ho != nil && ho.Automatic && dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel {
+		pin := dec.Flags
+		if pin.Harness == "" {
+			pin.Stay = ho.To
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		pick, _, pickErr := c.PickRoute(ctx, pin, dec.Prompt)
+		cancel()
+		if pickErr != nil {
+			unreserve()
+			lipgloss.Println(theme.WarnText("cannot resolve the pinned model. The draft and conversation are kept. " + tui.CleanOutput(pickErr.Error())))
+			return nil, conv, dec.Prompt
+		}
+		if !pick.SameLaunch(conv.route) {
+			h.handoff = nil
+		}
+	}
 	follow := conv
 	if follow != nil && dec.Flags.Harness != "" && dec.Flags.Harness != follow.route.Harness {
 		follow = nil // pinned to another CLI: a new conversation, there
@@ -839,11 +858,17 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if total {
 		compactions, fresh = comp, max(comp-prev, 0)
 	}
+	readingModel := route.Model
+	if total && (!res.OK || stopped || (prevCtx != nil && cx != nil && *prevCtx == *cx && conv.ctxModel != route.Model)) {
+		// A Codex session file can still end at a previous turn's
+		// usage. Keep it visible but never relabel it for prediction.
+		readingModel = ""
+	}
 	switch {
 	case next != nil && next != conv:
-		next.ctx, next.compactions, next.ctxModel = cx, compactions, route.Model
+		next.ctx, next.compactions, next.ctxModel = cx, compactions, readingModel
 		next.growth = 0
-		if fresh == 0 && prevCtx != nil && cx != nil && cx.Source == prevCtx.Source && cx.Window == prevCtx.Window && route.Model != "" && route.Model == conv.ctxModel {
+		if fresh == 0 && prevCtx != nil && cx != nil && cx.Source == prevCtx.Source && cx.Window == prevCtx.Window && readingModel != "" && readingModel == conv.ctxModel {
 			next.growth = max(0, cx.Used-prevCtx.Used)
 		}
 		if next.turns == 1 {
@@ -853,7 +878,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		// A follow-up that failed: the conversation stays, and so does
 		// what its session reported.
 		if cx != nil || fresh > 0 {
-			conv.ctx, conv.ctxModel, conv.growth = cx, route.Model, 0
+			conv.ctx, conv.ctxModel, conv.growth = cx, readingModel, 0
 		}
 		conv.compactions = compactions
 	}
