@@ -649,3 +649,39 @@ func TestPaginatedCodingBoard(t *testing.T) {
 		}
 	}
 }
+
+func TestDisabledArenaRemovesAllMeasurements(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	data := fixtures(t, allFeeds...)
+	data[FeedText] = []byte(`{"rows":[{"row":{"model_name":"Claude Opus 5.5","rank":1,"category":"coding"}},{"row":{"model_name":"Claude Opus 5.5","rank":2,"category":"overall"}}]}`)
+	sync(t, path, data, t0, DefaultCarry)
+	want(t, "initial coding", read(t, path).entry(t, "claude-opus-native", "coding_standard")["basis"], "measured")
+	sync(t, path, fixtures(t, FeedWebdev), t0.Add(time.Hour), DefaultCarry)
+	want(t, "outage carries coding", read(t, path).entry(t, "claude-opus-native", "coding_standard")["basis"], "measured")
+	rec, rc := Sync(t.Context(), Options{Base: router.DefaultCatalogJSON(), Out: path, Feeds: data, DisableArena: true, Now: t0.Add(2 * time.Hour), Carry: DefaultCarry})
+	if rc != ExitSynced || rec.Feeds.Coding != "disabled" || rec.Feeds.Agent != "disabled" {
+		t.Fatalf("%+v", rec)
+	}
+	after := read(t, path)
+	for _, c := range after.Candidates {
+		for kind, b := range c.Benchmarks {
+			if b["basis"] == "measured" || b["basis"] == "capped" {
+				t.Errorf("disabled source retained on %s %s", c.ID, kind)
+			}
+		}
+	}
+	want(t, "board-only models removed", after.Receipt["scored_models"], float64(0))
+}
+
+func TestRejectNonpositivePageTotals(t *testing.T) {
+	for _, total := range []string{"0", "-1", "null"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"num_rows_total":` + total + `,"rows":[{"row_idx":0,"row":{"model_name":"Example","category":"overall","rank":1}}]}`))
+		}))
+		data, err := (HTTPFetcher{}).arenaPages(t.Context(), srv.URL, FeedAgent)
+		srv.Close()
+		if err == nil || data != nil {
+			t.Fatal("accepted inconsistent total", total)
+		}
+	}
+}

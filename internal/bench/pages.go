@@ -43,8 +43,8 @@ func (h HTTPFetcher) arenaPages(ctx context.Context, raw, feed string) ([]byte, 
 		}
 		if page == 0 {
 			total = doc.Total
-			if total == 0 {
-				return b, nil
+			if total <= 0 {
+				return nil, fmt.Errorf("invalid leaderboard total")
 			}
 		}
 		if doc.Total != total || offset+len(doc.Rows) > total {

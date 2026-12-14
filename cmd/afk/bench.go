@@ -36,8 +36,9 @@ score is their weighted average. A score no board measures keeps its fixed
 estimate. afk also refreshes the catalog in the
 background once a day; AFK_SKIP_BENCHMARK_AUTOSYNC=1 turns that off.
 
-Exit status: 0 synced, 3 no leaderboard was reachable (the previous
-catalog is kept), 1 the catalog could not be written.
+Exit status 0 means synced, 3 means no leaderboard was reachable, and 1
+means the catalog could not be written. An Arena opt-out applies even
+when the other leaderboards are offline.
 `
 
 func benchCmd(argv []string, stdout, stderr io.Writer) int {
@@ -133,7 +134,7 @@ func runSync(ctx context.Context, home string) (bench.Receipt, int) {
 	}
 	return bench.Sync(ctx, bench.Options{
 		Base: router.DefaultCatalogJSON(), Out: bench.CatalogPath(home, os.Getenv), Now: time.Now(), Carry: carry, Feeds: feeds,
-		Sources: srcs, Weights: s.BenchWeights,
+		Sources: srcs, Weights: s.BenchWeights, DisableArena: !s.BenchSourceOn("lmarena"),
 	})
 }
 
@@ -172,7 +173,7 @@ func receiptText(r bench.Receipt) string {
 		fmt.Fprintf(&b, "afk bench sync: %s\n", r.Reason)
 		return b.String()
 	case "feeds_unavailable":
-		b.WriteString("No leaderboard was reachable, so nothing was measured this time. Any scores from an earlier sync are kept.\n")
+		b.WriteString("No leaderboard was reachable, so nothing was measured this time. Earlier scores can still appear for enabled boards.\n")
 	default:
 		fmt.Fprintf(&b, "Synced %d candidates, %d measured scores.\n", deref(r.CandidatesCount), deref(r.LiveScores))
 	}

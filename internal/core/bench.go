@@ -41,7 +41,7 @@ func (c *Core) EvaluationRoute(ctx context.Context, model, cost, endpoint string
 	if st.settings.Disabled[h] {
 		return none, fmt.Errorf("%s is disabled", h)
 	}
-	r, ok, err := st.routeIn("coding", "balanced", router.Input{OnlyHarnesses: []string{h}, OnlyPool: pool, OnlyEngineURL: endpoint, KeepModel: func(id, _ string) bool { return id == model }})
+	r, ok, err := st.routeIn("coding", "balanced", router.Input{DirectLocalTrial: cost == "local", OnlyHarnesses: []string{h}, OnlyPool: pool, OnlyEngineURL: endpoint, KeepModel: func(id, _ string) bool { return id == model }})
 	if err != nil {
 		return none, err
 	}

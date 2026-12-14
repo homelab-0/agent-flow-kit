@@ -355,6 +355,27 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 	return s.benchmarkInventory(ctx, task, true)
 }
 
+func scoreSources(b router.Benchmark) []string {
+	var sources []string
+	for _, part := range b.Parts {
+		if part.Weight <= 0 {
+			continue
+		}
+		name := part.Name
+		if name == "" {
+			name = part.Source
+		}
+		if name != "" {
+			sources = append(sources, name)
+		}
+	}
+	if len(sources) == 0 && b.Name != "" {
+		name, _, _ := strings.Cut(b.Name, " #")
+		sources = append(sources, name)
+	}
+	return sources
+}
+
 func (s panelSource) benchmarkInventory(ctx context.Context, task string, explain bool) (*tui.BenchView, error) {
 	r, settings, err := s.c.Router(ctx, s.repo)
 	if err != nil {
@@ -381,7 +402,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 	}
 	for _, c := range r.Inventory(settings.AllowMetered) {
 		hs := r.Probe.Harnesses[c.Harness]
-		if !hs.Installed || settings.Disabled[c.Harness] {
+		if (!hs.Installed && c.LaunchClass != router.LocalLaunch) || settings.Disabled[c.Harness] {
 			continue
 		}
 		via := engine.Route{Harness: c.Harness, LaunchClass: c.LaunchClass}
@@ -398,6 +419,10 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		case via.IsLocal():
 			via.Engine = localEngineOf(r, c.EngineURL())
 			source = "local engine · " + via.Engine
+			if !hs.Installed {
+				label = "direct"
+				addNote("direct trial only · CLI unavailable for routing")
+			}
 			endpoint = engine.Route{GatewayURL: c.EngineURL()}.Redacted().GatewayURL
 		case via.IsGateway():
 			if !r.Probe.Harnesses[router.GatewayKey].Online {
@@ -459,8 +484,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 			if (bm.Basis == "measured" || bm.Basis == "inferred" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
 				row.Basis = "stale"
 			}
-			if bm.Name != "" {
-				name, _, _ := strings.Cut(bm.Name, " #")
+			for _, name := range scoreSources(bm) {
 				names[name] = true
 			}
 		}
@@ -484,7 +508,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		row.Confidence = row.Basis
 		if row.Basis == "measured" {
 			row.Confidence = "single board"
-			if len(row.Parts) > 1 {
+			if len(scoreSources(bm)) > 1 {
 				row.Confidence = "blend"
 			}
 		}
@@ -581,7 +605,7 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 	on := func(src string) bool { return st.BenchSourceOn(src) }
 	out := []tui.BenchSource{
 		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_standard", "coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "coding, complex, review, architecture, webdev, research",
-			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + when,
+			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + ", coding " + feed("lmarena_coding") + when,
 			About: "Coding measures preference on coding conversations. Agent informs complex builds, reviews and architecture. WebDev covers web work. Text informs research and 40% of architecture."},
 		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context windows and OpenCode prices", UsedFor: "window fit, free models",
 			On: on("modelsdev"), Read: true, Status: feed("models_dev") + when,

@@ -35,7 +35,7 @@ afk bench eval --local qwen3:8b
 Add `--run` to send five fixed questions, one at a time, with a 90-second timeout per question. The `coding-trace-v1` suite checks exact JSON arrays for boundary cases, cache hits, shortest paths, mutation and rollback. Each answer is worth one point. Formatting errors count as misses. AFK never executes answers. This is a small check of tracing and instruction following. It cannot establish how well a model will edit a repository or use tools.
 
 - Free trials send the questions to a remote provider. Provider limits and data policies apply. AFK starts OpenCode with a temporary profile, requests denied tool permissions and rechecks the exact model and current saved price for every question. A CLI without standalone support or a model unavailable in that profile can fail.
-- Local trials call a loopback engine's `/v1/messages` directly. Use `--endpoint URL` to select among engines offering the same ID. Check that your engine runs the model locally. AFK cannot control where the engine forwards requests.
+- Local trials call a loopback engine's `/v1/messages` directly. Rows marked `direct` can run trials without Claude Code. The normal router still requires its CLI. Use `--endpoint URL` to select among engines offering the same ID. Check that your engine runs the model locally. AFK cannot control where the engine forwards requests.
 - No automatic trials or fallback to another model. A failed request stops the trial and preserves the previous complete result. AFK stores the latest complete result per model, cost class, endpoint and suite under its state directory, including per-question outcomes and elapsed times. Times include discovery and startup. The report excludes prompts and replies.
 
 Use `afk bench models --tested --details` to order tested models by pass count and inspect missed cases. The trial column always refers to the same five questions, even when viewing another task. Trials have no effect on routing or public scores.
@@ -92,7 +92,7 @@ How a board becomes a score:
 - For the agent, web development and overall text boards, an unlisted catalog estimate can be held to the score of the rank after the board's last (basis `capped`), so an unranked model can't outscore a ranked one on a guess. The Coding category never caps a missing score.
 - Security specialists are never rescored from a general board, and `frontier_only` models are excluded from agent-board scoring.
 - When a board is unreachable, the scores it gave last time are carried for 14 days (`AFK_BENCHMARK_CARRY_SEC`), then fall back to the estimates. A score carried for a model whose `arena_match` has since changed is dropped.
-- When no board is reachable, an existing catalog is left exactly as it is.
+- When no board is reachable, AFK keeps the existing catalog. An explicit Arena opt-out removes its old measurements at the next sync, even during an outage.
 
 On Linux, macOS and other Unix systems, `afk` also refreshes the catalog by itself: when it routes and the catalog is missing, has no measured score, or is more than a day old (`AFK_BENCHMARK_TTL_SEC`), it starts `afk bench sync` in the background and routes with the catalog it has. A failed refresh is retried no sooner than 15 minutes later (`AFK_BENCHMARK_RETRY_SEC`). `AFK_SKIP_BENCHMARK_AUTOSYNC=1`, or naming your own catalog in `AFK_ROUTER_BENCHMARKS_FILE`, turns this off. On other systems there is no background refresh: run `afk bench sync` yourself to keep the catalog current.
 

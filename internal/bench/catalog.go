@@ -9,6 +9,7 @@ import (
 
 // syncer builds one refreshed catalog.
 type syncer struct {
+	disableArena           bool
 	now, carry             int64
 	ts                     string
 	ag, wd, tx, coding     []Row
@@ -51,10 +52,11 @@ func (s *syncer) catalog(base map[string]any, feeds Feeds) map[string]any {
 		unmatched = []any{}
 	}
 	doc["sync_receipt"] = map[string]any{
-		"synced_at":      s.ts,
-		"lmarena_agent":  feeds.Agent,
-		"lmarena_webdev": feeds.Webdev,
-		"lmarena_text":   feeds.Text, "lmarena_coding": feeds.Coding,
+		"synced_at":           s.ts,
+		"lmarena_agent":       feeds.Agent,
+		"lmarena_webdev":      feeds.Webdev,
+		"lmarena_text":        feeds.Text,
+		"lmarena_coding":      feeds.Coding,
 		"swe_bench_official":  feeds.SWEBench,
 		"swe_bench_entries":   0,
 		"models_dev":          feeds.ModelsDev,
@@ -187,7 +189,7 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 	// the score of the model it replaced.
 	carried := func(e map[string]any) map[string]any {
 		// A carry of 0 keeps nothing, even a score from this very second.
-		if e == nil || s.carry <= 0 {
+		if s.disableArena || e == nil || s.carry <= 0 {
 			return nil
 		}
 		basis := "estimate"

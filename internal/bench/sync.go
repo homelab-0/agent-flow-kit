@@ -135,6 +135,8 @@ type Options struct {
 	// 0 keeps none (callers pass DefaultCarry for the usual 14 days).
 	Carry time.Duration
 	Feeds Fetcher
+	// DisableArena removes Arena scores even if all other sources are offline.
+	DisableArena bool
 	// Sources are the extra leaderboards that are turned on, and Weights
 	// their weight per task kind (bench.weights.<kind>.<source>).
 	Sources []Source
@@ -352,7 +354,7 @@ func numText(v any) string {
 }
 
 // Sync refreshes the catalog. When no leaderboard is reachable, an
-// existing catalog is left exactly as it is (rewriting it would replace the
+// existing catalog is left alone unless Arena was explicitly disabled (rewriting it would replace the
 // last measured scores with estimates and make it look fresh for a day).
 func Sync(ctx context.Context, o Options) (Receipt, int) {
 	if o.Now.IsZero() {
@@ -378,6 +380,10 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 		name, key string
 		state     *string
 	}{{FeedAgent, "lmarena_agent", &feeds.Agent}, {FeedWebdev, "lmarena_webdev", &feeds.Webdev}, {FeedText, "lmarena_text", &feeds.Text}} {
+		if o.DisableArena {
+			*f.state, feeds.Coding = "disabled", "disabled"
+			continue
+		}
 		b, err := o.Feeds.Fetch(ctx, f.name)
 		if err != nil {
 			why(f.key, feedError(err, f.name))
@@ -462,12 +468,16 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 		}
 	}
 	result, rc := "synced", ExitSynced
-	if !anyBoard {
+	if !anyBoard && !(o.DisableArena && len(srcs) == 0) {
 		result, rc = "feeds_unavailable", ExitUnavailable
 	}
-	if anyBoard || prev == nil {
+	// An explicit opt-out invalidates the previous Arena scores. Do this
+	// once even if the remaining feeds are unavailable.
+	receipt, _ := prev["sync_receipt"].(map[string]any)
+	dropArena := o.DisableArena && receipt["lmarena_agent"] != "disabled"
+	if anyBoard || prev == nil || dropArena {
 		s := &syncer{
-			now: o.Now.Unix(), ts: ts, carry: int64(o.Carry / time.Second),
+			disableArena: o.DisableArena, now: o.Now.Unix(), ts: ts, carry: int64(o.Carry / time.Second),
 			coding: boards["coding"], ag: boards[FeedAgent], wd: boards[FeedWebdev], tx: boards[FeedText],
 			agLive: boards[FeedAgent] != nil, wdLive: boards[FeedWebdev] != nil, txLive: boards[FeedText] != nil,
 			md: mdev, mdLive: mdLive, prev: prevByID(prev),

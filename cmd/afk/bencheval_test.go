@@ -133,3 +133,48 @@ echo '{"type":"text","part":{"type":"text","text":"[0,1,2,4,4,5]"}}'
 		t.Fatal("lost previous result")
 	}
 }
+
+func TestEvalDirectWithoutCLIRespectsRules(t *testing.T) {
+	c := panelCore(t)
+	c.Live = true
+	c.Installed = func(string) bool { return false }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			_, _ = w.Write([]byte(`{"version":"1"}`))
+		case "/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"demo:8b"}]}`))
+		case "/api/show":
+			_, _ = w.Write([]byte(`{"capabilities":["completion","tools"]}`))
+		case "/v1/messages":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg := filepath.Join(c.Home, "config.toml")
+	if err := os.WriteFile(cfg, []byte("[local]\nengines=\"off\"\nurls=[\""+srv.URL+"\"]\nbusy_gate=\"off\"\nstart_on_route=\"off\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.Getenv = func(k string) string {
+		if k == "AFK_CONFIG" {
+			return cfg
+		}
+		return ""
+	}
+	preview := func() error { _, err := c.EvaluationRoute(t.Context(), "demo:8b", "local", srv.URL); return err }
+	if err := preview(); err != nil {
+		t.Fatal(err)
+	}
+	v, err := newPanelSource(c, c.Cwd).benchmarkInventory(t.Context(), "coding", false)
+	if err != nil || len(v.Rows) != 1 || v.Rows[0].Harness != "direct" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if rc, _, msg := runRules(t, c, "add", "skip local", "--never", "local"); rc != 0 {
+		t.Fatal(msg)
+	}
+	if err := preview(); err == nil {
+		t.Fatal("direct trial bypassed local rule")
+	}
+}
