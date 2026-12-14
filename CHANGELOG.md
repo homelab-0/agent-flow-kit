@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.26.0...v0.27.0) (2026-12-14)
+
+
+### Features
+
+* **bench:** expand coding coverage and compare models with opt-in trials ([#430](https://github.com/homelab-0/agent-flow-kit/issues/430)) ([6c97dc7](https://github.com/homelab-0/agent-flow-kit/commit/6c97dc78d413e0ab1786d15bfff831f7ff12fc85))
+
 ## [0.26.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.25.0...v0.26.0) (2026-12-14)
 
 
