@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.22.0...v0.23.0) (2026-12-14)
+
+
+### Features
+
+* **autopilot:** verify fixes within a hard native plan start budget ([#415](https://github.com/homelab-0/agent-flow-kit/issues/415)) ([2a862ae](https://github.com/homelab-0/agent-flow-kit/commit/2a862ae5482a1322de76ea5011c25458e8d12f9c))
+
 ## [0.22.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.21.0...v0.22.0) (2026-12-14)
 
 
