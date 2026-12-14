@@ -65,6 +65,8 @@ afk runs recover <run>             continue a retained background patch
 afk runs task <run> [--json]       trace saved turns up to this run
 afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
+afk autopilot --check cmd prompt   verify a fix within --max-starts 1..3
+afk autopilot --preview --check cmd prompt   forecast the path without running it
 afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
 afk race review <race> [--json]    reopen a blind comparison
@@ -360,7 +362,7 @@ AFK keeps run records, background runs, sign-in answers and the like in one [sta
 |---|---|
 | `afk runs prove <run> --check "command" [--timeout 10m] [--repeat 2] [--apply] [--json]` | [Compare fresh copies](../guides/worktrees.md#compare-a-check-before-and-after) of the base and the patch with a trusted command. Use `--show-output` instead of JSON for the last output line. |
 | `afk runs recover <run> [--harness CLI] [--auto] [--start PATCH_SHA256 --prompt "instruction"] [--json]` | [Preview or continue a background patch](../guides/background.md#recover-a-patch). With just the ID, a terminal asks for the CLI and confirmation. |
-| `afk runs task <run> [--json]` | Show saved turns up to the selected run in order, including switches, rollovers and background recovery. The task ID is the first saved run. The Runs panel shows it and the previous run. History excludes unsaved attempts, prompts, note contents and paths. A missing link or a cycle returns an error. Older background runs count as roots. |
+| `afk runs task <run> [--json]` | Show saved turns up to the selected run in order, including [Autopilot decisions](../guides/autopilot.md), switches, rollovers and background recovery. The task ID is the first saved run. The Runs panel shows it and the previous run. History excludes unsaved attempts, prompts, note contents and paths. A missing link or a cycle returns an error. Older background runs count as roots. |
 | `afk runs follow <run>` | print what the run does as it does it (each tool call and file change its CLI reports) until it ends. A background run still queued is waited for. See [following a run](../guides/runs.md#following-a-run) |
 | `afk runs events <run> [--json]` | the same for a run that is over, all at once; `--json` prints the `afk-event/1` lines |
 | `afk runs diff <run>` | print the run's changes as a patch, against the commit it started from |
