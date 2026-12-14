@@ -41,6 +41,51 @@ func TestAdaptiveFlags(t *testing.T) {
 	}
 }
 
+func TestWebRaceDiffNeedsRecord(t *testing.T) {
+	r := blindRig(t)
+	code, out, errs := r.race(t, adaptiveOpts(t, "true", "--json"), "")
+	var a adaptiveRun
+	if code != 0 || json.Unmarshal([]byte(out), &a) != nil {
+		t.Fatal(code, out, errs)
+	}
+	tree, err := worktree.Load(r.rc.root, a.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := runrec.Get(r.rc.runs, a.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		w := &capWriter{max: 4096}
+		err := webRunDiff(t.Context(), r.rc.runs, tree, w)
+		if (err == nil) != want || (w.b.Len() > 0) != want {
+			t.Fatalf("wanted diff %t, got %d bytes and %v", want, w.b.Len(), err)
+		}
+	}
+	check(true)
+	writeIn(t, tree.Dir(), "unchecked", "late edit")
+	check(false)
+	path := filepath.Join(r.rc.runs, a.Run+".json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	writeIn(t, r.rc.runs, a.Run+".json", "{")
+	check(false)
+	rec.Adaptive = nil
+	if _, err := runrec.Write(r.rc.runs, rec); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	rec.Race = &runrec.Race{ID: a.Run, Side: "a", Other: "r-other"}
+	if _, err := runrec.Write(r.rc.runs, rec); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}
+
 func TestWebAdaptivePatch(t *testing.T) {
 	for _, change := range []string{"none", "edit", "base", "paired"} {
 		t.Run(change, func(t *testing.T) {

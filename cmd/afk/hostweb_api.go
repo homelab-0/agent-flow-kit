@@ -270,6 +270,29 @@ func webRacePatch(ctx context.Context, t worktree.Tree, rec runrec.Record, apply
 	return c, nil
 }
 
+// A missing or incomplete record cannot establish that this is a
+// standard race. Never show a mutable diff beside a cached verdict.
+func webRunDiff(ctx context.Context, runs string, t worktree.Tree, w *capWriter) error {
+	if t.Where == "race" {
+		rec, err := runrec.Get(runs, t.Run)
+		if err != nil || rec.Where != "race" {
+			return host.Errorf(http.StatusConflict, "cannot read the race record for review")
+		}
+		if rec.Race == nil || rec.Race.Blind || rec.Adaptive != nil {
+			c, err := webRacePatch(ctx, t, rec, false)
+			if err != nil {
+				return host.Errorf(http.StatusConflict, "%v", err)
+			}
+			defer c.Close()
+			return c.Show(w)
+		}
+		if rec.Race.ID == "" || rec.Race.Other == "" || (rec.Race.Side != "a" && rec.Race.Side != "b") {
+			return host.Errorf(http.StatusConflict, "incomplete race record")
+		}
+	}
+	return worktree.Patch(ctx, t, w)
+}
+
 func applyWebRun(ctx context.Context, runs string, t worktree.Tree) ([]string, error) {
 	if t.Where != "race" {
 		return worktree.Apply(ctx, t)
@@ -764,24 +787,10 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		// The patch is cut at 2 MiB as it comes, not after: a huge diff
-		// isn't held in memory.
+		// Cap the response at 2 MiB. Reviewed candidates are separately
+		// bounded by worktree.MaxComparePatch before verifying the digest.
 		w := &capWriter{max: 2 << 20}
-		if t.Where == "race" {
-			rec, readErr := runrec.Get(runrec.DirFor(h.home, os.Getenv), id)
-			if readErr == nil && (rec.AdaptiveSolo() || rec.Race != nil && rec.Race.Blind) {
-				c, err := webRacePatch(ctx, t, rec, false)
-				if err != nil {
-					return nil, host.Errorf(http.StatusConflict, "%v", err)
-				}
-				defer c.Close()
-				if err := c.Show(w); err != nil && !w.cut {
-					return nil, err
-				}
-				return map[string]any{"run": id, "waiting": true, "repo": t.Repo, "branch": t.Branch, "where": t.Where, "patch": w.b.String(), "cut": w.cut}, nil
-			}
-		}
-		if err := worktree.Patch(ctx, t, w); err != nil && !w.cut {
+		if err := webRunDiff(ctx, runrec.DirFor(h.home, os.Getenv), t, w); err != nil && !w.cut {
 			return nil, err
 		}
 		cut, patch := w.cut, w.b.String()
