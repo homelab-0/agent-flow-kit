@@ -67,6 +67,9 @@ afk runs follow|events <run>       what a run does, live or after
 afk runs diff|apply|discard <run>  look at, bring in or remove those changes
 afk race [options] prompt          the task on two vendors at once; keep one
 afk race keep <race> a|b|none      choose a race's side later
+afk race review <race> [--json]    reopen a blind comparison
+afk race diff <race> a|b           inspect a blind candidate
+afk race reveal <race>             show both routes after deciding
 afk bg [options] prompt            send a task to the background
 afk bg list|show|stop|remove       the background runs
 afk queue slots [--json]            active shared plan attempts
@@ -382,13 +385,15 @@ AFK keeps run records, background runs, sign-in answers and the like in one [sta
 
 | Option | Meaning |
 |---|---|
-| `--check "<command>"` | run this in each side's worktree once its CLI is done, and show whether it passed |
+| `--blind` | [Review randomized patches](../guides/race.md#blind-patch-review) and reveal the routes after the decision. Excludes `--keep`. |
+| `--learn` | With `--blind --check`, save repeatable improvements and regressions for local routing. |
+| `--check "<command>"` | Check each worktree in standard mode. Blind mode compares fresh base and patch copies twice. |
 | `--check-timeout <d>` | how long the check may take (`10m` unless given) |
 | `--harness <cli>` | race this CLI; give it twice to name both sides |
 | `--task <kind>` | the kind of task, as for `afk --task` |
 | `--mode <mode>` | the permission mode for both sides (`edits` unless given) |
 | `--keep a\|b\|none` | choose now, without being asked |
-| `--json` | one object with both sides (route, time, exit, files, patch, check) and no question; `files` is `null` when what a side changed couldn't be read |
+| `--json` | Standard mode includes routes and patches. Blind mode returns only the race ID and a summary of each side. Both defer the decision by default. |
 
 `afk race keep <race> a|b|none` chooses later. Exit status: 0 when at least one side finished, 5 when both failed, 1 when the race couldn't start or the kept side didn't apply, 2 a usage error (yolo outside a trusted folder too), 3 a CLI you named isn't installed, 4 no route AFK will start (as for `afk -p`), 130 when you stopped it before the sides were done.
 

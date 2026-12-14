@@ -8,6 +8,34 @@ afk race --check "go test ./..." "fix the flaky retry test"
 afk race --harness claude --harness codex "port the parser to the new API"
 ```
 
+## Blind patch review
+
+Use this for a coding task with a clear test. Each race explicitly starts two agents and can consume quota on two subscriptions. AFK requires different vendors and native plans, even when metered routing is enabled. The usual race permissions apply, including the automatic step from `edits` to `auto` on CLIs such as Codex.
+
+```sh
+afk race --blind --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
+```
+
+AFK randomizes A and B before launch. Both worktrees must start at the same commit. Once both CLIs finish, AFK runs the same trusted check twice on each patch and twice on its original base using disposable copies. [Proof verdicts](worktrees.md#compare-a-check-before-and-after) distinguish improvements, regressions, unstable checks and checks that modify files. No additional model judges the results. Without a check, patches are marked `unchecked`.
+
+Review the verdicts and file counts, then type `d a` or `d b` to see a patch. Choose `a`, `b` or `none` to reveal both routes. Enter postpones the decision. With `--json` or no terminal, AFK always waits for a later choice. Blind mode refuses a preselected `--keep`.
+
+```sh
+afk race review r-3a91 --json
+afk race diff r-3a91 a
+afk race diff r-3a91 b
+afk race keep r-3a91 a
+afk race reveal r-3a91
+```
+
+The comparison hides identities, filenames, timing, logs and answers. Diffs can still identify their authors. AFK's local run records, hooks, worktrees and other history views retain attribution. This is a way to reduce reviewer bias. It provides no security isolation.
+
+The review command reopens the saved comparison. The diff and keep commands check the patch hashes again. A keep verifies both sides and applies the selected patch on a clean checkout at the original commit. AFK holds the Git index lock during application. Avoid simultaneous file edits or direct changes to Git references. A side with no patch cannot win. If a patch exceeds 64 MiB, has nested repository changes or cannot be verified, inspect `afk worktrees` and review it manually.
+
+Blind decisions, including `none`, retain the worktrees with changes. This preserves any edits made while the decision was being processed. After reviewing them, remove each copy explicitly with `afk runs discard <run>` using the IDs shown at reveal.
+
+Add `--learn` with `--blind --check` to save [verification evidence](routing.md#learn-from-a-verified-fix) for eligible patches. The verdict and your choice are separate signals. A passing test alone never chooses a winner.
+
 ## Which two routes
 
 AFK routes the task as usual and takes the best route it has. The other side is the best route from a different vendor: another model maker, on another plan. Claude Code and OpenCode running a Claude model are the same vendor, so they never race each other. The maker comes from the model the route runs (Anthropic, OpenAI, xAI, Google), or from the CLI's vendor when the model's name doesn't say.
@@ -32,7 +60,7 @@ ctrl+c stops both. Whatever they changed so far stays in their worktrees, and AF
 
 The check runs code the CLI just wrote, with your permissions. A worktree is not a sandbox.
 
-## What you see
+## What you see in a standard race
 
 For each side, `a` and `b`:
 
@@ -46,7 +74,7 @@ Then AFK asks: `Keep a, b or none?`. `d a` or `d b` shows that side's full diff 
 
 `--keep a|b|none` chooses without being asked. `--json` prints one object with both sides, their patches included, and asks nothing. Without a terminal, AFK doesn't ask either: both sides wait, and the output names the command that chooses.
 
-## Keeping a side
+## Keeping a side in a standard race
 
 ```sh
 afk race keep r-3a91 a       # bring in side a's changes
@@ -68,10 +96,11 @@ Both sides get a [run record](runs.md) with `where` set to `race`, and a `race` 
 | `id` | the race id |
 | `side` | `a` or `b` |
 | `other` | the other side's run id |
-| `check` | the check command's exit status in this side's worktree; absent when no check was given, or it couldn't start, ran past its timeout or was stopped |
+| `check` | Exit status for a standard race check that ran successfully or failed normally without changing files. Errors, uncertain file changes and shell exits of 126 or higher earn no check credit. |
+| `blind`, `verdict` | Blind review and its comparison result, when applicable |
 | `kept` | absent until you choose; then `true` on the side you kept and `false` on the other. Keeping neither sets `false` on both |
 
-Which side you kept is the head-to-head result that [your own leaderboard](../roadmap.md#your-own-leaderboard) will read when it ships.
+Inspect your choices and verification signals with `afk bench mine --json`.
 
 ## Not yet
 

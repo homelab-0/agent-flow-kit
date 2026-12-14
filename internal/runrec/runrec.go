@@ -197,7 +197,9 @@ type Proof struct {
 
 // Race is one side of a race between two routes on the same task.
 type Race struct {
-	ID string `json:"id"`
+	ID      string `json:"id"`
+	Blind   bool   `json:"blind,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
 	// Side is "a" or "b"; Other is the other side's run id.
 	Side  string `json:"side"`
 	Other string `json:"other,omitempty"`

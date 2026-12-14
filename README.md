@@ -172,6 +172,14 @@ Add `--learn` to let repeatable improvements and regressions guide future routin
 
 A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
 
+### Judge the patches before you see the names
+
+```sh
+afk race --blind --check "go test ./parser -run TestEscapes" "Fix escaped delimiters"
+```
+
+Two CLIs work from the same commit on separate plans. AFK randomizes A and B, tests each patch against the original twice, and shows the verdicts. Type `d a` or `d b` to inspect a diff. Choose a patch or neither to reveal the agents. [Blind review and its limits](docs/guides/race.md#blind-patch-review).
+
 ### Pick up where another CLI stopped
 
 When a background job leaves a partial fix, inspect it with `afk runs diff <run>`, then press **R** in Runs or use `afk runs recover <run>`. Pick a CLI and give it a fresh instruction. AFK queues a copy of the patch on that CLI's own plan and keeps the original for comparison. Use `afk runs task <new-run>` to trace the handoff and `afk runs prove` to check the combined result. [How recovery works](docs/guides/background.md#recover-a-patch).
@@ -226,7 +234,7 @@ afk runs recover <run>                  continue a background patch in another w
 afk runs task <run> [--json]            trace saved turns across switches, rollovers and recovery
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
-afk race [--check cmd] prompt           the task on two vendors at once; keep one
+afk race [--blind] [--check cmd] prompt compare two vendors and choose a patch
 afk bg prompt                           send a task to the background, in its own worktree
 afk queue add [--when reset] prompt     hold a task until a plan has room
 afk config get|set|edit|path|migrate    your settings
