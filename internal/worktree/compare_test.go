@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,9 +43,10 @@ func TestCompareStalePatch(t *testing.T) {
 	if got := read(t, filepath.Join(dir, "a.txt")); got != "one\n" {
 		t.Fatal(got)
 	}
-	write(t, c.file, "other bytes")
-	if c.Validate(ctx) == nil {
-		t.Fatal("accepted replaced patch")
+	// The checked patch lives only in memory: nothing on disk that a
+	// process left behind by the check could swap before the apply.
+	if left, _ := filepath.Glob(filepath.Join(c.dir, "*")); len(left) != 0 {
+		t.Fatalf("patch left on disk: %v", left)
 	}
 }
 
@@ -94,3 +96,17 @@ func TestCompareExports(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCapBufferHoldsTheCapThroughCopy(t *testing.T) {
+	var b capBuffer
+	if _, err := io.Copy(&b, io.LimitReader(zeroReader{}, MaxComparePatch+1)); err != nil {
+		t.Fatal(err)
+	}
+	if !b.over || b.Len() > MaxComparePatch {
+		t.Fatalf("over=%v len=%d", b.over, b.Len())
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }

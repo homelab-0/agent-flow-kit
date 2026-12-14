@@ -1,25 +1,34 @@
 package worktree
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+// MaxComparePatch is the largest patch afk runs prove holds for a check.
+const MaxComparePatch = 64 << 20
+
 // Candidate freezes one binary patch for comparison. Only the caller's
 // check runs in the exported folders. No branch or Git checkout is created.
+//
+// The patch is held in memory and handed to git on stdin, never read back
+// from a file: the check runs as the same user, and a process it leaves
+// behind could otherwise swap a file between the digest check and git apply.
 type Candidate struct {
-	tree              Tree
-	dir, file, digest string
+	tree        Tree
+	dir, digest string
+	data        []byte
 }
 
 func Capture(ctx context.Context, t Tree) (*Candidate, error) {
-	if t.Running {
+	if t.Busy() {
 		return nil, errors.New("run has no confirmed end, cannot compare")
 	}
 	nested, err := Nested(ctx, t)
@@ -33,34 +42,57 @@ func Capture(ctx context.Context, t Tree) (*Candidate, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Candidate{tree: t, dir: dir, file: filepath.Join(dir, "changes.patch")}
-	if err = patch(ctx, t, c.file); err == nil {
-		c.digest, err = c.fileDigest()
+	c := &Candidate{tree: t, dir: dir}
+	var buf capBuffer
+	if err = Patch(ctx, t, &buf); err == nil && buf.over {
+		err = fmt.Errorf("the patch is over %d MiB, too large to compare", MaxComparePatch>>20)
+	} else if err == nil && buf.Len() == 0 {
+		err = errors.New("no patch to compare")
 	}
 	if err != nil {
 		c.Close()
 		return nil, err
 	}
+	c.data = buf.Bytes()
+	c.digest = fmt.Sprintf("%x", sha256.Sum256(c.data))
 	return c, nil
 }
 
-func (c *Candidate) Close()         { _ = os.RemoveAll(c.dir) }
+// capBuffer keeps at most MaxComparePatch bytes and notes when more came.
+// The buffer is a named field, not embedded: an embedded bytes.Buffer
+// would promote ReadFrom, which io.Copy prefers and which skips the cap.
+type capBuffer struct {
+	buf  bytes.Buffer
+	over bool
+}
+
+func (b *capBuffer) Write(p []byte) (int, error) {
+	if b.over || b.buf.Len()+len(p) > MaxComparePatch {
+		b.over = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *capBuffer) Len() int      { return b.buf.Len() }
+func (b *capBuffer) Bytes() []byte { return b.buf.Bytes() }
+
+func (c *Candidate) Close()         { _ = RemoveAll(c.dir) }
 func (c *Candidate) Digest() string { return c.digest }
-func (c *Candidate) fileDigest() (string, error) {
-	f, err := os.Open(c.file)
-	if err != nil {
-		return "", err
+
+// RemoveAll is os.RemoveAll that also clears folders a check made
+// read-only (Go's module cache is), so a scratch copy never stays behind.
+func RemoveAll(dir string) error {
+	if err := os.RemoveAll(dir); err == nil {
+		return nil
 	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, f)
-	if err != nil {
-		return "", err
-	}
-	if n == 0 {
-		return "", errors.New("no patch to compare")
-	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Type()&fs.ModeSymlink == 0 {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // Snapshot exports the original commit or the commit plus the frozen
@@ -71,7 +103,7 @@ func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(strin
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(temp)
+	defer RemoveAll(temp)
 	top := filepath.Join(temp, "src")
 	if err = os.Mkdir(top, 0700); err != nil {
 		return false, err
@@ -84,10 +116,7 @@ func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(strin
 		return false, err
 	}
 	if patched {
-		if sum, err := c.fileDigest(); err != nil || sum != c.digest {
-			return false, errors.New("comparison patch changed")
-		}
-		if _, err = gitCmd("apply", "--cached", "--binary", "--whitespace=nowarn", c.file); err != nil {
+		if _, err = inTreeIn(ctx, t, env, bytes.NewReader(c.data), "apply", "--cached", "--binary", "--whitespace=nowarn", "-"); err != nil {
 			return false, err
 		}
 	}
@@ -123,15 +152,8 @@ func (c *Candidate) Validate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if now != c.tree {
+	if now.Busy() || now != c.tree {
 		return errors.New("worktree changed during comparison")
-	}
-	sum, err := c.fileDigest()
-	if err != nil {
-		return err
-	}
-	if sum != c.digest {
-		return errors.New("comparison patch changed")
 	}
 	h := sha256.New()
 	if err = Patch(ctx, c.tree, h); err != nil {
@@ -164,5 +186,5 @@ func (c *Candidate) Apply(ctx context.Context) error {
 	if status != "" {
 		return errors.New("checkout has local changes, leaving the patch for review")
 	}
-	return applyPatch(ctx, repo, c.file)
+	return applyPatchData(ctx, repo, c.data)
 }
