@@ -402,6 +402,14 @@ func (m *Model) command(text string) string {
 		return ""
 	case "switch":
 		return m.switchCmd(arg)
+	case "checkpoint":
+		if arg != "" {
+			return "use /checkpoint without arguments"
+		}
+		if m.opt.Checkpoint == nil || m.conversation() == nil {
+			return "start a conversation before saving a checkpoint"
+		}
+		return m.opt.Checkpoint()
 	case "context":
 		return m.contextCmd()
 	case "rollover":
@@ -550,6 +558,9 @@ func (m *Model) inputBar(w int) line {
 // open: on with it, or to a new one. Nil when there is none.
 func (m *Model) convLine() line {
 	t := m.theme
+	if h := m.opt.Handoff; h != nil && h.Resume && m.opt.RunHere {
+		return line{sg(t.Plain, "  ↳ Resume "+h.FromRun+" · "+h.To+" / "+h.Model), sg(t.Dim, " · type the next step · /new to cancel")}
+	}
 	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover && !h.Automatic {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "fresh "+h.To+" session"), sg(t.Dim, " · the next task starts it after the note (edit it at "+h.Path+"; /new drops it)")}
 	}

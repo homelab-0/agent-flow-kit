@@ -156,6 +156,8 @@ func run(argv []string) int {
 			return bgCmd(argv[1:], os.Stdout, os.Stderr)
 		case "queue":
 			return queueCmd(argv[1:], os.Stdout, os.Stderr)
+		case "resume":
+			return resumeCmd(argv[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "sessions":
 			return sessionsCmd(argv[1:], os.Stdout, os.Stderr)
 		case "attach":
@@ -178,6 +180,10 @@ func termWidth() int {
 }
 
 func interactive(eng tui.Backend, args cli.Args, width int) int {
+	return interactiveFrom(eng, args, width, nil)
+}
+
+func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePlan) int {
 	// Below 40 columns, or on a dumb terminal, there is no card and no
 	// Bubble Tea program: plain lines, the way the bash afk prints.
 	if width < 40 || strings.EqualFold(os.Getenv("TERM"), "dumb") {
@@ -236,12 +242,23 @@ func interactive(eng tui.Backend, args cli.Args, width int) int {
 	var pend *tui.Handoff
 	// The list /sessions last printed, which /open <#> numbers by.
 	var shownSessions []sessionRow
-	runner := &here{c: c, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
+	if resume != nil {
+		pend = resume.handoff()
+		opt.Resumed = true
+		opt.Notice = "Nothing has run yet. Enter your next instruction to continue."
+	}
+	opt.Checkpoint = func() string {
+		if err := ran.saveCheckpoint(conv); err != nil {
+			return "Checkpoint unavailable · " + tui.CleanOutput(err.Error())
+		}
+		return "Saved a private local checkpoint · afk resume " + ran.rec.ID
+	}
+	runner := &here{c: c, resume: resume, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
 			return "nothing to rate yet"
 		}
-		if err := ran.save(outcome); err != nil {
+		if err := ran.rate(outcome); err != nil {
 			return "rating not saved: " + err.Error()
 		}
 		return "rated " + ran.rec.ID + ": " + outcome
@@ -456,8 +473,9 @@ func resumeNote(r engine.Route, code int) string {
 // ranHere is the record of the last turn run inside AFK, kept so /rate can
 // rate it.
 type ranHere struct {
-	dir string
-	rec runrec.Record
+	reservation os.FileInfo // only until the first successful write
+	dir         string
+	rec         runrec.Record
 	// route is the route that answered, as it ran (the record keeps a
 	// redacted copy).
 	route engine.Route
@@ -471,15 +489,26 @@ type ranHere struct {
 	tried []string
 }
 
-func (r *ranHere) save(outcome string) error {
+func (r *ranHere) save() error {
 	if r.dir == "" {
 		return errors.New("no place for run records")
 	}
-	r.rec.Outcome = nil
-	if outcome != "" {
-		r.rec.Outcome = &outcome
-	}
 	_, err := runrec.Write(r.dir, r.rec)
+	if err == nil {
+		r.reservation = nil
+	}
+	return err
+}
+
+func (r *ranHere) rate(outcome string) error {
+	if r.dir == "" {
+		return errors.New("no place for run records")
+	}
+	rec, err := runrec.RateReserved(r.dir, r.rec, r.reservation, outcome)
+	if err == nil {
+		r.reservation = nil
+		r.rec = rec
+	}
 	return err
 }
 
@@ -594,6 +623,7 @@ type here struct {
 	// handoff is a /switch note for the next turn: it is sent ahead of
 	// the task, to its CLI, and set to nil once it has been.
 	handoff *tui.Handoff
+	resume  *resumePlan
 	// last is the last turn that started a CLI, what /second reviews. It
 	// is set even for a turn that failed and left no record.
 	last *ranHere
@@ -635,8 +665,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	dir, err := runrec.Dir()
 	id := ""
+	var reservation os.FileInfo
 	if err == nil {
-		id, err = runrec.Reserve(dir)
+		id, reservation, err = runrec.ReserveTracked(dir)
 	}
 	if err != nil {
 		dir, id = "", runrec.Fallback()
@@ -695,7 +726,27 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// what is sent.
 	prompt, flags, notePath, sentNote := dec.Prompt, dec.Flags, "", ""
 	if h.handoff != nil {
-		text, err := handoff.Read(h.handoff.Path)
+		var text string
+		var err error
+		if ho := h.handoff; ho.Resume {
+			p := h.resume
+			if p == nil || p.cp.Run != ho.FromRun || !following || (flags.Harness != "" && flags.Harness != ho.To) || (flags.Model != "" && flags.Model != ho.Model) {
+				unreserve()
+				lipgloss.Println(theme.WarnText("resume needs session.follow and the selected route. /clear resets pins, /new cancels resume"))
+				return nil, conv, dec.Prompt
+			}
+			text = p.cp.Note
+			if p.changes() != "" {
+				text += "\nThe checkout changed after this checkpoint. Inspect current files first. Treat the note as historical context.\n"
+			}
+			flags.Harness, flags.Model = ho.To, ho.Model
+			flags.NotYourPin, flags.OwnSignIn = true, true
+			if flags.Effort == "" {
+				flags.Effort = pinnable(p.route.Effort)
+			}
+		} else {
+			text, err = handoff.Read(h.handoff.Path)
+		}
 		if err != nil {
 			unreserve()
 			lipgloss.Println(theme.WarnText("the handoff note can't be read: " + err.Error()))
@@ -734,6 +785,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			flags.NotYourPin = true
 			flags.OwnSignIn = true // a handoff must stay on the native login
 		}
+		// Permissions can depend on the task. Never let historical
+		// instructions or filenames classify the new request.
+		if flags.Task == "" {
+			flags.Task = router.GuessTask(dec.Prompt)
+		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
 	}
@@ -763,6 +819,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 				log.Add(e)
 				ev(tui.RunEvent{Event: &e})
 			})}
+		if ho != nil && ho.Resume {
+			req.BeforeAttempt = h.resume.admit
+		}
 		if follow != nil {
 			req.Continue = &core.Conversation{Route: follow.route, Session: follow.session, Reroute: dec.Reroute}
 		}
@@ -809,7 +868,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText(note))
 			return nil, conv, dec.Prompt
 		}
-		if notePath != "" {
+		if ho != nil && ho.Resume {
+			return nil, conv, dec.Prompt
+		}
+		if ho != nil {
 			lipgloss.Println(theme.NoteText("the handoff note is kept and the task is back in the input: /switch picks another CLI, or /new drops the note"))
 			return nil, conv, dec.Prompt
 		}
@@ -904,7 +966,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		next = nil
 		endState, endMsg = progstat.Error, "no answer"
 	}
-	if notePath != "" && (res.OK || (next != nil && next != conv)) {
+	if ho != nil && (res.OK || (next != nil && next != conv)) {
 		h.handoff = nil // the note was taken; a turn that failed keeps it for the next try
 	}
 	if next != nil && next != conv && (conv == nil || next.first != conv.first) {
@@ -912,15 +974,19 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		// a note started carries on the one the note was from, so a
 		// second /switch hands over all of it.
 		next.base, next.log = snap, nil
-		if notePath != "" {
+		if ho != nil {
 			// Built on the note as sent, edits and all, not on what it
 			// was made from.
 			next.earlier = sentNote
+			if ho.Resume {
+				next.goal = h.resume.cp.Goal
+				next.offset = h.resume.cp.Turns
+			}
 			next.task, next.last = ho.Task, ho.FromRun
 			if conv != nil {
 				next.base = conv.base
 			}
-			if ho != nil && ho.Rollover {
+			if ho.Rollover {
 				next.link, next.rolledFrom = ho.Link, ho.FromRun
 				if conv != nil {
 					next.offset = conv.offset + conv.turns
@@ -975,7 +1041,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		switch {
 		case next != nil && (res.Continued || (ho != nil && ho.Automatic)):
 			where = fmt.Sprintf("same conversation · turn %d", next.offset+next.turns)
-		case ho != nil && ho.Rollover && notePath != "":
+		case ho != nil && ho.Resume:
+			where = fmt.Sprintf("resumed %s · turn %d", ho.FromRun, h.resume.cp.Turns+1)
+		case ho != nil && ho.Rollover:
 			where = "fresh session after the note"
 		}
 		lipgloss.Println(theme.LaunchText(res.Route, where, id, false, width))
@@ -1001,7 +1069,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 				lipgloss.Println(theme.NoteText(offer))
 			}
 			draft = dec.Prompt
-		} else if notePath != "" {
+		} else if ho != nil && ho.Resume {
+			lipgloss.Println(theme.NoteText("Checkpoint retained. Retry the draft or use /new to cancel resume."))
+			draft = dec.Prompt
+		} else if ho != nil {
 			lipgloss.Println(theme.NoteText("the handoff note is kept for the next try: send the task again, /switch to pick another CLI, or /new to drop the note"))
 			draft = dec.Prompt
 		}
@@ -1049,7 +1120,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	ch := snap.Since()
 	rc.Files, rc.Commits = ch.Files, ch.Commits
 	lipgloss.Println(theme.ReceiptText(rc))
-	out := &ranHere{dir: dir, route: ranOn, rec: runrec.Record{
+	out := &ranHere{dir: dir, reservation: reservation, route: ranOn, rec: runrec.Record{
 		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
 		StartedAt: runrec.Stamp(started), EndedAt: runrec.Stamp(ended),
 		DurationS:  int64(ended.Sub(started).Round(time.Second) / time.Second),
@@ -1060,13 +1131,16 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
 	}
+	if ho != nil && ho.Resume && (res.OK || (next != nil && next != conv)) {
+		out.rec.ResumedFrom = ho.FromRun
+	}
 	h.last = out
 	if next == nil {
 		// A destination can answer without returning a resumable session.
-		if notePath != "" && ho.Task != "" {
+		if ho != nil && ho.Task != "" {
 			out.rec.Task, out.rec.Previous = ho.Task, ho.FromRun
 		}
-		if err := out.save(""); err != nil && dir != "" {
+		if err := out.save(); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
 		return out, nil, draft
@@ -1087,7 +1161,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			out.rec.RolledFrom = n.rolledFrom
 		}
 	}
-	if err := out.save(""); err != nil {
+	if err := out.save(); err != nil {
 		if dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
@@ -1095,6 +1169,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	n.saved++
 	n.last = id
+	if res.OK && checkpointSource(out.rec) && sessionSettings(c, dec.Flags.Repo).SessionCheckpoints {
+		if err := out.saveCheckpoint(&n); err != nil {
+			lipgloss.Println(theme.WarnText("checkpoint not saved · " + tui.CleanOutput(err.Error())))
+		}
+	}
 	return out, &n, draft
 }
 
@@ -1466,7 +1545,7 @@ func yoloBlock(eng tui.Backend, repo string) string {
 // helpCommands are the commands afk help <command> and <command> ...
 // --help show the help of.
 var helpCommands = []string{"harness", "harnesses", "bench", "config", "trust", "pools", "rules", "instructions",
-	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "autopilot", "bg", "queue", "sessions", "attach", "logos",
+	"skills", "mcp", "acp", "status", "keys", "serve", "host", "web", "worktrees", "runs", "race", "autopilot", "bg", "queue", "sessions", "resume", "attach", "logos",
 	"update", "report", "insights", "safety", "assist", "hooks", "pack", "packs", "secret", "secrets", "advise", "gateway", "state", "local", "hermes"}
 
 // flatHelp are the commands whose subcommands have no help of their own:

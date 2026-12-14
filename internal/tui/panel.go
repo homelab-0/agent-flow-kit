@@ -285,6 +285,7 @@ type EngineRow struct {
 type RunRow struct {
 	ID, Where, CLI, Model, Outcome string
 	Task, Previous                 string
+	Checkpoint                     bool
 	Effort                         string
 	Exit                           int
 	Started                        time.Time
@@ -1039,6 +1040,9 @@ func (p *Panel) key(k string) tea.Cmd {
 			return p.run("race", "inbox")
 		}
 		if r, ok := p.selectedUsageRun(); ok && r.Task != "" {
+			if k == "C" && r.Checkpoint {
+				return p.run("resume", r.ID)
+			}
 			if k == "F" {
 				return p.run("runs", "flight", r.ID)
 			}

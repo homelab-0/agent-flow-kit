@@ -67,6 +67,8 @@ func savedTurn(r runrec.Record) taskTurn {
 	switch {
 	case r.ID == r.Task:
 		via = "start"
+	case r.ResumedFrom != "":
+		via = "resume"
 	case r.RecoveryDigest != "":
 		via = "recover"
 	case r.RolledFrom != "":

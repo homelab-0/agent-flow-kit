@@ -60,6 +60,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk bg prompt                      send a task to the background, in its own worktree
   afk queue add prompt               hold a task until a plan has room (--when reset)
   afk sessions [--all] [--json]      the CLI sessions AFK started, to open again
+  afk resume [run] [--preview]       resume a checkpoint in this checkout
   afk attach <session>               open one in its CLI's own screen, from the folder it ran in
   afk report [--month YYYY-MM]       a month on your plans: runs, windows used
   afk insights [checks|usage]        your setup against best practices, runs by task and model
@@ -108,7 +109,7 @@ y twice for yolo · ? why · esc cancel.
 
 A prompt that starts with "harness", "bench", "config", "trust", "pools",
 "rules", "instructions", "skills", "mcp", "acp", "status", "keys", "serve",
-"worktrees", "runs", "race", "bg", "queue", "sessions", "attach" or "version" needs "--" before
+"worktrees", "runs", "race", "bg", "queue", "sessions", "resume", "attach" or "version" needs "--" before
 it, and so do the prompts "update", "report", "insights" and "safety" on their own
 (or with only their options), "host" alone or followed by one of its
 commands (start, stop, restart, status, install, uninstall), "secret"

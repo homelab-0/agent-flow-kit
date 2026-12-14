@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 // Schema is the run record version.
@@ -56,8 +57,11 @@ type Record struct {
 	Turn         int    `json:"turn,omitempty"`
 	// Task is the first saved run across switches, rollovers or patch
 	// recovery. Previous is its immediate saved predecessor, if any.
-	Task           string `json:"task_id,omitempty"`
-	Previous       string `json:"previous_run,omitempty"`
+	Task     string `json:"task_id,omitempty"`
+	Previous string `json:"previous_run,omitempty"`
+	// Checkpoint is a digest only. The private note lives outside runs.
+	Checkpoint     string `json:"checkpoint_sha256,omitempty"`
+	ResumedFrom    string `json:"resumed_from,omitempty"`
 	RecoveryDigest string `json:"recovery_patch_sha256,omitempty"`
 	// Patch and Base bind verification to the work the run left behind.
 	Patch string `json:"patch_sha256,omitempty"`
@@ -384,14 +388,21 @@ const StalePlaceholder = 7 * 24 * time.Hour
 // empty <id>.json created with O_EXCL), so two sessions starting together
 // never share one. The record written later replaces the placeholder.
 func Reserve(dir string) (string, error) {
+	id, _, err := ReserveTracked(dir)
+	return id, err
+}
+
+// ReserveTracked also captures the empty file's identity so the
+// composer can retry a failed initial write when rating the run.
+func ReserveTracked(dir string) (string, os.FileInfo, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	for n := 2; n <= 8; n++ {
 		for try := 0; try < 8; try++ {
 			b := make([]byte, n)
 			if _, err := rand.Read(b); err != nil {
-				return "", err
+				return "", nil, err
 			}
 			id := "r-" + hex.EncodeToString(b)
 			f, err := os.OpenFile(filepath.Join(dir, id+".json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -399,13 +410,17 @@ func Reserve(dir string) (string, error) {
 				continue
 			}
 			if err != nil {
-				return "", err
+				return "", nil, err
 			}
+			info, err := f.Stat()
 			f.Close()
-			return id, nil
+			if err != nil {
+				return "", nil, err
+			}
+			return id, info, nil
 		}
 	}
-	return "", errors.New("no free run id")
+	return "", nil, errors.New("no free run id")
 }
 
 // Fallback is an id for a session whose record cannot be saved.
@@ -455,9 +470,62 @@ func Write(dir string, r Record) (string, error) {
 	return path, nil
 }
 
+// update serializes post-run edits across the composer, web host and
+// other AFK processes. A stale in-memory receipt must never replace a
+// newer rating or lose the pointer to a private file.
+func update(dir, id string, original os.FileInfo, retry *Record, change func(*Record)) (Record, error) {
+	if !validID(id) {
+		return Record{}, fmt.Errorf("%q is not a run id", id)
+	}
+	lock, err := statefile.FileLock(dir, filepath.Join(dir, id+".json"))
+	if err != nil {
+		return Record{}, err
+	}
+	defer lock.Release()
+	r, err := Get(dir, id)
+	if err != nil {
+		if original == nil || retry == nil || retry.ID != id {
+			return Record{}, err
+		}
+		info, statErr := os.Lstat(filepath.Join(dir, id+".json"))
+		if statErr != nil || !info.Mode().IsRegular() || info.Size() != 0 || !os.SameFile(info, original) {
+			return Record{}, err
+		}
+		r = *retry
+	}
+	change(&r)
+	_, err = Write(dir, r)
+	return r, err
+}
+
+// Rate sets or clears a recorded outcome.
+func Rate(dir, id, outcome string) (Record, error) {
+	return RateReserved(dir, Record{ID: id}, nil, outcome)
+}
+
+// RateReserved can recover only a still-empty placeholder belonging
+// to this turn. A published record always takes precedence.
+func RateReserved(dir string, rec Record, original os.FileInfo, outcome string) (Record, error) {
+	return update(dir, rec.ID, original, &rec, func(r *Record) {
+		r.Outcome = nil
+		if outcome != "" {
+			r.Outcome = &outcome
+		}
+	})
+}
+
+// AttachCheckpoint records where a private note can be found.
+func AttachCheckpoint(dir, id, digest string) (Record, error) {
+	return update(dir, id, nil, nil, func(r *Record) { r.Checkpoint = digest })
+}
+
+func validID(id string) bool {
+	return strings.HasPrefix(id, "r-") && !strings.ContainsAny(id, `/\:`) && !strings.Contains(id, "..")
+}
+
 // Get reads one record by its id.
 func Get(dir, id string) (Record, error) {
-	if !strings.HasPrefix(id, "r-") || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+	if !validID(id) {
 		return Record{}, fmt.Errorf("%q is not a run id", id)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, id+".json"))

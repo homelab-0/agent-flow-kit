@@ -824,6 +824,7 @@ func (s panelSource) Status(ctx context.Context) (*tui.StatusView, error) {
 		row := tui.RunRow{ID: rec.ID, Task: rec.Task, Previous: rec.Previous, Where: rec.Where, CLI: rec.Route.Harness, Model: rec.Route.Model, Effort: rec.Route.Effort, Exit: rec.Exit,
 			Duration: time.Duration(rec.DurationS) * time.Second, PoolBefore: rec.PoolBefore, PoolAfter: rec.PoolAfter,
 			Files: rec.FilesChanged, Commits: rec.Commits}
+		row.Checkpoint = checkpointAvailable(rec)
 		if rec.Route.IsLocal() && rec.Route.Engine != "" {
 			row.CLI = rec.Route.Engine
 		}
@@ -997,6 +998,8 @@ func (s panelSource) Config(ctx context.Context) (*tui.ConfigView, error) {
 	v.Edit["session.rollover_at"] = tui.ConfigEdit{Value: strconv.Itoa(st.RolloverAt), Hint: fmt.Sprintf("percent of the window the CLI reported, up to %d; 0 or off to never roll over by share", config.MaxRolloverAt)}
 	add("session.rollover_tokens", offOr(st.RolloverTokens, "tokens"))
 	v.Edit["session.rollover_tokens"] = tui.ConfigEdit{Value: strconv.Itoa(st.RolloverTokens), Hint: "tokens the session may hold before AFK rolls over, for any CLI; 0 or off for none"}
+	add("session.checkpoints", yes[st.SessionCheckpoints])
+	v.Edit["session.checkpoints"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("session.rollover_summary", yes[st.RolloverSummary])
 	v.Edit["session.rollover_summary"] = tui.ConfigEdit{Choices: []string{"on", "off"}}
 	add("terminal.status", st.TerminalStatus)

@@ -180,6 +180,7 @@ var Defaults = map[string]any{
 	"discovery.auto":             true,
 	"instructions.warn":          true,
 	"instructions.commit":        false,
+	"session.checkpoints":        false,
 	"session.follow":             true,
 	"session.no_compact":         true,
 	"session.rollover":           "auto",

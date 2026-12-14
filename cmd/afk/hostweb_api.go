@@ -857,16 +857,10 @@ func webRoutes(api *host.API, h *hostDeps) {
 			return nil, host.Errorf(http.StatusBadRequest, "outcome is solved, partly, wrong-pick or empty")
 		}
 		dir := runrec.DirFor(h.home, os.Getenv)
-		rec, err := runrec.Get(dir, id)
-		if err != nil {
-			return nil, host.Errorf(http.StatusNotFound, "no run record %s", id)
-		}
-		rec.Outcome = nil
-		if in.Outcome != "" {
-			o := in.Outcome
-			rec.Outcome = &o
-		}
-		if _, err := runrec.Write(dir, rec); err != nil {
+		if _, err := runrec.Rate(dir, id, in.Outcome); err != nil {
+			if _, readErr := runrec.Get(dir, id); readErr != nil {
+				return nil, host.Errorf(http.StatusNotFound, "no run record %s", id)
+			}
 			return nil, err
 		}
 		api.Bus.Publish(host.RunsChanged, id, nil)

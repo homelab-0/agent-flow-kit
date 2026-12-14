@@ -71,6 +71,13 @@ def smoke(home, binary):
         (tools / name).symlink_to(shutil.which(name))
     env = dict(HOME=str(home), PATH=str(tools), TERM="xterm-256color", NO_COLOR="1",
                AFK_SKIP_BENCHMARK_AUTOSYNC="1", AFK_LOCAL_ENGINES="off", GIT_CONFIG_NOSYSTEM="1")
+    def command(*args):
+        return subprocess.check_output(args, env=env, cwd=repo, text=True, timeout=30)
+
+    command("git", "init", "-q")
+    command("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            "commit", "-qm", "initial", "--allow-empty")
+    command(binary, "config", "set", "session.checkpoints", "true")
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 120, 0, 0))
     proc = subprocess.Popen([binary, "--harness", "claude"], cwd=repo, env=env,
@@ -107,6 +114,55 @@ def smoke(home, binary):
     assert [s["via"] for s in json.loads(out)["turns"]] == [
         "start", "turn", "rollover", "turn", "rollover", "turn", "rollover", "turn"]
     print("PASS composer · 8 turns, 4 sessions, 1 task, 0 extra agent starts")
+
+    # Restart at an earlier turn. Later turns stay on their own branch
+    # of history and current files stay untouched.
+    selected = json.loads(out)["turns"][3]["run"]
+    assert "Resume from here" in command(binary, "runs", "flight", selected)
+    entries = command(binary, "resume", "--list")
+    assert selected in entries and end["id"] in entries
+    preview = command(binary, "resume", "--preview")
+    assert end["id"] in preview and "matches" in preview
+    assert "create parser" not in preview
+    assert "matches" in command(binary, "resume", selected, "--preview", "--auto")
+    (repo / "overnight").write_text("preserve this")
+    assert "working files" in command(binary, "resume", selected, "--preview")
+    for confirm in (False, True):
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 120, 0, 0))
+        proc = subprocess.Popen([binary, "resume", selected], cwd=repo, env=env,
+                                stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        os.close(slave)
+        try:
+            until(master, b"Type yes")
+            os.write(master, b"yes\r" if confirm else b"no\r")
+            if confirm:
+                until(master, b"type the next step")
+                os.write(master, b"finish this")
+                until(master, b"finish this")
+                os.write(master, b"\r")
+                display = until(master, "same conversation · turn 6".encode())
+                assert b"answer-9" in display, display
+                os.write(master, b"\x04")
+            proc.wait(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            os.close(master)
+        calls = [json.loads(line) for line in (home / "calls").read_text().splitlines()]
+        assert len(calls) == 8 + int(confirm)
+    args, no_auto = calls[-1]
+    assert no_auto == "1" and "--resume" not in args
+    assert "create parser" in str(args) and "answer-4" in str(args)
+    assert "answer-5" not in str(args) and "finish this" in str(args)
+    assert (repo / "overnight").read_text() == "preserve this"
+    records = [json.loads(p.read_text()) for p in home.rglob("r-*.json") if p.parent.name == "runs"]
+    resumed, = [r for r in records if r.get("resumed_from") == selected]
+    trace = json.loads(command(binary, "runs", "flight", resumed["id"], "--json"))
+    assert trace["task_id"] == end["task_id"] and len(trace["steps"]) == 5
+    assert trace["steps"][-1]["via"] == "resume"
+    print("PASS restart · checkout drift, cancel, resume from turn four and preserve later history")
 
 
 if __name__ == "__main__":

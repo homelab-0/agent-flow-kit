@@ -98,3 +98,33 @@ func TestUsageFlightRecorder(t *testing.T) {
 		t.Fatal(src.cmds)
 	}
 }
+
+func TestUsageResumeFromHere(t *testing.T) {
+	p := panelAt(t, TabRuns)
+	p.view[TabRuns] = usageRuns
+	r := &p.data.status.Runs[0]
+	r.Task = r.ID
+	src := p.src.(*fakePanel)
+	p.Update(key("C"))
+	if len(src.cmds) != 0 {
+		t.Fatal("offered a missing checkpoint")
+	}
+	r.Checkpoint = true
+	if !strings.Contains(panelText(p), "Resume from here") || p.Update(key("C")) == nil {
+		t.Fatal(panelText(p))
+	}
+	if len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "resume "+r.ID {
+		t.Fatal(src.cmds)
+	}
+}
+
+func TestCheckpointCommand(t *testing.T) {
+	cv := &Conversation{Harness: "claude", Label: "claude", Turn: 2}
+	m, _ := pinnedCompose(t, cv, nil)
+	count := 0
+	m.opt.Checkpoint = func() string { count++; return "Saved checkpoint" }
+	run(m, "/checkpoint")
+	if count != 1 || m.notice != "Saved checkpoint" {
+		t.Fatalf("calls %d: %s", count, m.notice)
+	}
+}

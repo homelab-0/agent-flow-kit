@@ -19,6 +19,7 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/exit` | exit AFK |
 | `/open [#]` | reopen the last run's session in its CLI's own screen, or the one numbered `#` in `/sessions`; exit the CLI to come back |
 | `/sessions` | every session AFK started, numbered for `/open #` ([sessions](sessions.md)) |
+| `/checkpoint` | save this turn locally for [Resume from here](resume.md) |
 | `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
 | `/context` | how full the conversation's context window is, by the CLI's own figures, and where they came from |
 | `?` | shortcuts (on an empty input) |

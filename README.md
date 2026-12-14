@@ -180,6 +180,8 @@ afk autopilot --max-starts 2 --check "go test ./parser -run TestEscapes" "Fix es
 
 AFK verifies the bug twice on the last commit before spending a start. If the check already passes, it starts no agent. It can try an independent solution or retry once within your budget, stops on a verified fix and leaves the patch for review. The default is one start. Add `--preview` to see a possible path without running the check or any agents. Press **P** on the Usage tab for guided setup. [Autopilot decisions and limits](docs/guides/autopilot.md).
 
+**Resume from here.** Type `/checkpoint` after a turn, close AFK and run `afk resume` in the same Git folder tomorrow. Press **C** on a saved turn in Usage → Runs to try another direction. AFK checks for file changes and waits for your next instruction. [Saving checkpoints and choosing a new agent](docs/guides/resume.md).
+
 **Flight Recorder** shows why AFK spent each start. Select a task in Usage → Runs and press **F**, or use `afk runs flight <run>`. See verification, remaining starts, patch differences and what a smaller budget would have changed. Replay uses the saved results and starts no agents. [Reading a flight](docs/guides/autopilot.md#flight-recorder).
 
 ### Start with one agent
@@ -288,6 +290,7 @@ afk safety [--days n]                   how each plan is being used: sessions at
 afk assist [shorten <file>]             the optional assist model: where its text goes, a shorter instruction file as a diff
 afk hooks [add|remove|test]             your own commands when a run ends, fails or needs you
 afk secret [ls|set|rm|doctor ...]       AFK's own secret store: your keychain, or its encrypted vault
+afk resume [run] [--auto] [--preview]   continue from a private checkpoint in this Git folder
 afk sessions / afk attach <session>     the CLI sessions AFK started, and opening one again
 afk logos                               how this terminal draws AFK's logos: the CLIs', the local engines' and the model families'
 afk pack add|list|show|update|remove    someone else's route rules and leaderboards, from git

@@ -314,7 +314,8 @@ type Settings struct {
 	WebControl string
 	// SessionFollow is session.follow: a prompt after an answer carries
 	// on the conversation with the CLI that gave it.
-	SessionFollow bool
+	SessionFollow      bool
+	SessionCheckpoints bool
 	// SessionNoCompact is session.no_compact: turn the CLI's own
 	// auto-compaction off for each session AFK starts, where it can.
 	SessionNoCompact bool
@@ -631,6 +632,9 @@ func Resolve(e Env) (Settings, error) {
 		s.InstructionsWarn = *c.Instructions.Warn
 	}
 	s.InstructionsCommit = c.Instructions.Commit != nil && *c.Instructions.Commit
+	if c.Session.Checkpoints != nil {
+		s.SessionCheckpoints = *c.Session.Checkpoints
+	}
 	if c.Session.Follow != nil {
 		s.SessionFollow = *c.Session.Follow
 	}
