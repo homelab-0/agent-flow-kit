@@ -35,6 +35,24 @@ Replace the ID with the verified run. Use the last run ID for history when none 
 
 Autopilot never applies changes. The separate [prove and apply](worktrees.md#compare-a-check-before-and-after) command rechecks the current candidate and requires a clean checkout at the original commit. Review and discard retained copies individually with `afk runs discard <run>`.
 
+## Flight Recorder
+
+Select a run under **Usage → Runs** and press **F**. From the command line, use the ID printed at the end of Autopilot.
+
+```sh
+afk runs flight r-3a91
+afk runs flight r-3a91 --json
+afk runs flight r-3a91 --diff
+```
+
+The timeline ends at the selected run. Choose the last attempt for the whole task. A filled square represents a native agent start. An empty square is a start still unused at this point. Each attempt shows its action, route, CLI status, check verdict and decision. For example, base exits `[1 1]` and patch exits `[0 0]` mean the same check failed twice on the original and passed twice on the patch. Older records may have only the verdict.
+
+**Policy replay** walks the recorded attempts with one, two and three starts and with retries disabled at the original limit. A result is unknown if another start would require evidence beyond this history. Replay keeps the recorded routing choices, never asks an agent, and never reruns your check. A task stopped before any attempt has only its original receipt.
+
+**Compare patches** with **D** or `--diff` to see the changes from the preceding attempt to the selected one. This explicitly displays file names and content. The ordinary timeline shows only counts of identical, different and one-sided paths. AFK verifies the retained worktrees and patch digests against the original base. If a patch changed or was discarded, historical verdicts stay visible and direct comparison is unavailable. Use `afk runs diff <run>` for a single patch against its base.
+
+**Conversations** show the same timeline across turns, switches, rollovers and recovery, with reported context and session compactions when available. A missing window stays unknown. There is no Autopilot start budget for a chat.
+
 ## Options and limits
 
 - `--check-timeout` defaults to 10 minutes per invocation and accepts a positive duration up to one hour. A three-start run can execute the check 14 times. This option does not limit the agent's runtime.

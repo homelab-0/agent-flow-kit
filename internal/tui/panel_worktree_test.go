@@ -80,3 +80,21 @@ func TestRunHistoryWorktreeKeys(t *testing.T) {
 		t.Fatal(src.cmds)
 	}
 }
+
+func TestUsageFlightRecorder(t *testing.T) {
+	p := panelAt(t, TabRuns)
+	p.view[TabRuns] = usageRuns
+	r := &p.data.status.Runs[0]
+	r.Task = r.ID
+	if !strings.Contains(panelText(p), "Flight Recorder") || p.Update(key("F")) == nil {
+		t.Fatal(panelText(p))
+	}
+	src := p.src.(*fakePanel)
+	if len(src.cmds) != 1 || strings.Join(src.cmds[0], " ") != "runs flight "+r.ID {
+		t.Fatal(src.cmds)
+	}
+	r.Where, r.Previous, r.Worktree = "race", "r-a", "afk/"+r.ID
+	if p.Update(key("D")) == nil || len(src.cmds) != 2 || strings.Join(src.cmds[1], " ") != "runs flight "+r.ID+" --diff" {
+		t.Fatal(src.cmds)
+	}
+}
