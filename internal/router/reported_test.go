@@ -270,3 +270,13 @@ func TestCodexLiteralSuffixRemainsPartOfModelID(t *testing.T) {
 		}
 	}
 }
+
+func TestAntigravityLiteralIDsDoNotGainAnEffortSuffix(t *testing.T) {
+	for _, id := range []string{"gemini-4-carbon", "gemini-4-hydrogen", "test-minimal", "test-xhigh", "test-max"} {
+		p := reportedProbe(t, map[string]harness.Account{"agy": {ModelsKnown: true, Models: []string{id}}})
+		rt := routeFor(t, p, "agy")
+		if rt.IsFallback() || rt.Model != id || rt.Effort != "" {
+			t.Errorf("reported %q, routed as %q effort %q", id, rt.Model, rt.Effort)
+		}
+	}
+}

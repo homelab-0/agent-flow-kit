@@ -20,9 +20,9 @@ var planPool = map[string]string{
 	"agy": "antigravity-pool", "opencode": "opencode-free",
 }
 
-// reEffortTier is the effort tier some CLIs put at the end of a model
-// name (Antigravity: gemini-4-hydrogen-high).
-var reEffortTier = regexp.MustCompile(`-(minimal|low|medium|high|xhigh|max)$`)
+// Only split suffixes that launchArgv can reconstruct for Antigravity.
+// Other IDs must reach --model exactly as the CLI reported them.
+var reEffortTier = regexp.MustCompile(`-(low|medium|high)$`)
 
 // baseModel is a reported model name without its effort tier, and the
 // tier ("" when it has none).
@@ -82,6 +82,10 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			if _, seen := l.efforts[b]; !seen {
 				l.order = append(l.order, b)
 				l.efforts[b] = nil
+				if h == "agy" {
+					// A bare ID must stay bare even if no other model has tiers.
+					l.efforts[b] = []string{}
+				}
 			}
 			if e != "" && !contains(l.efforts[b], e) {
 				l.efforts[b] = append(l.efforts[b], e)
@@ -112,6 +116,8 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			// listed for it, never at one the plan doesn't have.
 			if tiers := lists[c.Harness].efforts[b]; len(tiers) > 0 {
 				c = atListedTiers(c, tiers)
+			} else if tiers != nil {
+				c.Model, c.Effort, c.SupportedEfforts = b, "", tiers
 			}
 		}
 		out = append(out, c)
@@ -123,12 +129,6 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			continue
 		}
 		efforts, order := l.efforts, l.order
-		// A CLI that names effort tiers in its model names sets the
-		// effort that way only: its models without a tier have none.
-		tiered := false
-		for _, e := range efforts {
-			tiered = tiered || len(e) > 0
-		}
 		for _, b := range order {
 			if covered[h+"\x00"+b] {
 				continue
@@ -139,9 +139,6 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			// since AFK can't tell what they cost.
 			if h == "opencode" && probe.OpenCodeCost(b) != modelprice.Free {
 				continue
-			}
-			if tiered && efforts[b] == nil {
-				efforts[b] = []string{}
 			}
 			c := Candidate{
 				ID: h + ":" + b, Harness: h, LaunchClass: h + "-native", EntitlementPool: pool,
