@@ -56,3 +56,40 @@ func TestCheckpointFingerprints(t *testing.T) {
 		t.Fatal("accepted non-checkout")
 	}
 }
+
+func TestCheckpointRefusesEscapingDirectoryLink(t *testing.T) {
+	d := reviewRepo(t, true, "tracked")
+	if err := os.Mkdir(filepath.Join(d, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, d, "nested/file", "tracked")
+	gitIn(t, d, "add", "nested/file")
+	gitIn(t, d, "commit", "-qm", "nested")
+	if err := os.RemoveAll(filepath.Join(d, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	write(t, outside, "file", "outside")
+	if err := os.Symlink(outside, filepath.Join(d, "nested")); err != nil {
+		t.Skip(err)
+	}
+	if Take(d).OK() {
+		t.Fatal("session snapshot followed a directory link out of the checkout")
+	}
+	if _, err := Inspect(d); err == nil {
+		t.Fatal("accepted tracked path through a directory link out of the checkout")
+	}
+}
+
+func TestSnapshotLiteralFilename(t *testing.T) {
+	d := reviewRepo(t, true, "tracked")
+	name := "two\nlines"
+	if err := os.WriteFile(filepath.Join(d, name), []byte("first"), 0600); err != nil {
+		t.Skip(err)
+	}
+	snapshot := Take(d)
+	write(t, d, name, "second")
+	if names, ok := snapshot.ChangedFiles(); !ok || len(names) != 1 || names[0] != name {
+		t.Fatal(names, ok)
+	}
+}

@@ -110,7 +110,7 @@ func (r *ranHere) saveCheckpoint(cv *conversation) error {
 		err = closeErr
 	}
 	if err == nil {
-		_, err = runrec.Write(r.dir, rec)
+		rec, err = runrec.AttachCheckpoint(r.dir, rec.ID, rec.Checkpoint)
 	}
 	if err != nil {
 		_ = os.Remove(path)

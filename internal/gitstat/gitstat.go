@@ -6,6 +6,11 @@ package gitstat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,7 +104,7 @@ func Take(dir string) Snapshot {
 	// git status lists paths from the top of the work tree, so everything
 	// below works from there, whichever subdirectory afk started in.
 	if out, err := git(c, dir, "rev-parse", "--show-toplevel"); err == nil && strings.TrimSpace(out) != "" {
-		dir = strings.TrimSpace(out)
+		dir = strings.TrimSuffix(out, "\n")
 		s.Dir = dir
 	}
 	if out, err := git(c, dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
@@ -112,7 +117,7 @@ func Take(dir string) Snapshot {
 	if len(paths) > maxHashed {
 		return s
 	}
-	hashes, err := hashFiles(c, dir, paths)
+	hashes, err := fingerprints(c, dir, paths, math.MaxInt64)
 	if err != nil {
 		return s
 	}
@@ -353,7 +358,7 @@ func (s Snapshot) since() (Change, map[string]bool) {
 		}
 	}
 	if len(recheck) > 0 {
-		hs, err := hashFiles(c, s.Dir, recheck)
+		hs, err := fingerprints(c, s.Dir, recheck, math.MaxInt64)
 		if err != nil {
 			return ch, nil
 		}
@@ -402,39 +407,62 @@ func dirty(c context.Context, dir string) ([]string, error) {
 	return paths, nil
 }
 
-// hashFiles fingerprints the working-tree content of paths without writing
-// any object. A deleted file hashes to "".
-func hashFiles(c context.Context, dir string, paths []string) (map[string]string, error) {
+// fingerprints reads status paths literally (including embedded newlines).
+// A tracked directory replaced with a symlink can leave deleted child
+// paths in Git status. Confine those reads to the original checkout.
+func fingerprints(c context.Context, dir string, paths []string, remaining int64) (map[string]string, error) {
 	out := make(map[string]string, len(paths))
 	if len(paths) == 0 {
 		return out, nil
 	}
-	cmd := exec.CommandContext(c, "git", append(append([]string{"-C", dir}, quiet...), "hash-object", "--no-filters", "--stdin-paths")...)
-	var in, res bytes.Buffer
-	var present []string
-	for _, p := range paths {
-		if fileExists(dir, p) {
-			present = append(present, p)
-			in.WriteString(p + "\n")
-		} else {
-			out[p] = ""
-		}
-	}
-	if len(present) == 0 {
-		return out, nil
-	}
-	cmd.Stdin, cmd.Stdout = &in, &res
-	if err := cmd.Run(); err != nil {
+	tree, err := os.OpenRoot(dir)
+	if err != nil {
 		return nil, err
 	}
-	lines := strings.Split(strings.TrimSpace(res.String()), "\n")
-	if len(lines) != len(present) {
-		return nil, exec.ErrNotFound
+	defer tree.Close()
+	for _, file := range paths {
+		if err := c.Err(); err != nil {
+			return nil, err
+		}
+		st, err := tree.Lstat(file)
+		if os.IsNotExist(err) {
+			out[file] = ""
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		h := sha256.New()
+		fmt.Fprintf(h, "%o:", st.Mode())
+		switch {
+		case st.Mode()&os.ModeSymlink != 0:
+			target, err := tree.Readlink(file)
+			if err != nil {
+				return nil, err
+			}
+			io.WriteString(h, target)
+		case st.Mode().IsRegular():
+			if st.Size() > remaining {
+				return nil, errors.New("changed files exceed 256 MiB")
+			}
+			f, err := tree.Open(file)
+			if err != nil {
+				return nil, err
+			}
+			stop := context.AfterFunc(c, func() { _ = f.Close() })
+			n, err := io.Copy(h, io.LimitReader(f, st.Size()+1))
+			stop()
+			f.Close()
+			if err != nil || n != st.Size() {
+				return nil, errors.New("files changed while fingerprinting")
+			}
+			remaining -= n
+		default:
+			return nil, errors.New("cannot fingerprint a dirty submodule or special file")
+		}
+		out[file] = fmt.Sprintf("%x", h.Sum(nil))
 	}
-	for i, p := range present {
-		out[p] = lines[i]
-	}
-	return out, nil
+	return out, c.Err()
 }
 
 func splitZ(s string) []string {
@@ -453,9 +481,4 @@ func atoi(s string) *int {
 		return nil
 	}
 	return &n
-}
-
-func fileExists(dir, p string) bool {
-	st, err := os.Lstat(filepath.Join(dir, p))
-	return err == nil && !st.IsDir()
 }

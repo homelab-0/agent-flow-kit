@@ -258,7 +258,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if ran == nil {
 			return "nothing to rate yet"
 		}
-		if err := ran.save(outcome); err != nil {
+		if err := ran.rate(outcome); err != nil {
 			return "rating not saved: " + err.Error()
 		}
 		return "rated " + ran.rec.ID + ": " + outcome
@@ -488,15 +488,22 @@ type ranHere struct {
 	tried []string
 }
 
-func (r *ranHere) save(outcome string) error {
+func (r *ranHere) save() error {
 	if r.dir == "" {
 		return errors.New("no place for run records")
 	}
-	r.rec.Outcome = nil
-	if outcome != "" {
-		r.rec.Outcome = &outcome
-	}
 	_, err := runrec.Write(r.dir, r.rec)
+	return err
+}
+
+func (r *ranHere) rate(outcome string) error {
+	if r.dir == "" {
+		return errors.New("no place for run records")
+	}
+	rec, err := runrec.Rate(r.dir, r.rec.ID, outcome)
+	if err == nil {
+		r.rec = rec
+	}
 	return err
 }
 
@@ -771,6 +778,11 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			}
 			flags.NotYourPin = true
 			flags.OwnSignIn = true // a handoff must stay on the native login
+		}
+		// Permissions can depend on the task. Never let historical
+		// instructions or filenames classify the new request.
+		if flags.Task == "" {
+			flags.Task = router.GuessTask(dec.Prompt)
 		}
 		// conv stays: a turn that fails leaves it as it was.
 		prompt, notePath, sentNote, follow = handoff.Prompt(text, dec.Prompt), h.handoff.Path, text, nil
@@ -1122,7 +1134,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if ho != nil && ho.Task != "" {
 			out.rec.Task, out.rec.Previous = ho.Task, ho.FromRun
 		}
-		if err := out.save(""); err != nil && dir != "" {
+		if err := out.save(); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
 		return out, nil, draft
@@ -1143,7 +1155,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			out.rec.RolledFrom = n.rolledFrom
 		}
 	}
-	if err := out.save(""); err != nil {
+	if err := out.save(); err != nil {
 		if dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
@@ -1151,7 +1163,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	n.saved++
 	n.last = id
-	if res.OK && checkpointSource(out.rec) && snap.OK() && snap.Head != "" && sessionSettings(c, dec.Flags.Repo).SessionCheckpoints {
+	if res.OK && checkpointSource(out.rec) && sessionSettings(c, dec.Flags.Repo).SessionCheckpoints {
 		if err := out.saveCheckpoint(&n); err != nil {
 			lipgloss.Println(theme.WarnText("checkpoint not saved · " + tui.CleanOutput(err.Error())))
 		}

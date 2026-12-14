@@ -176,3 +176,23 @@ func TestTitleOf(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentRatingAndCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	const id = "r-7788"
+	if _, err := Write(dir, Record{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	go func() { _, err := Rate(dir, id, Solved); errs <- err }()
+	go func() { _, err := AttachCheckpoint(dir, id, "digest"); errs <- err }()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	r, err := Get(dir, id)
+	if err != nil || r.Checkpoint != "digest" || r.Outcome == nil || *r.Outcome != Solved {
+		t.Fatal(r, err)
+	}
+}

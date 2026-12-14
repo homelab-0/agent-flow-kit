@@ -25,7 +25,7 @@ func TestResumeFromEarlierTurn(t *testing.T) {
 	if b == nil || !checkpointAvailable(b.rec) {
 		t.Fatal("second turn missing")
 	}
-	if err := a.save("solved"); err != nil {
+	if err := a.rate("solved"); err != nil {
 		t.Fatal(err)
 	}
 	path := checkpointPath(a.dir, a.rec)
@@ -135,5 +135,70 @@ func TestResumeStateOutsideRepo(t *testing.T) {
 	cv := h.began(t, "claude")
 	if err := h.last.saveCheckpoint(cv); err == nil || !strings.Contains(err.Error(), "outside") {
 		t.Fatal(err)
+	}
+}
+
+func TestResumePermissionsUseCurrentInstruction(t *testing.T) {
+	h, stubs, _ := hereWith(t, keepTurns+"[permissions]\ntask = { research = \"read-only\", coding = \"edits\" }\n")
+	a, _, _, _ := h.send(t, "implement this feature", engine.RouteFlags{Harness: "claude"}, nil)
+	if a == nil {
+		t.Fatal("missing initial run")
+	}
+	p, err := prepareResume(a.dir, a.rec.Dir, a.rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ task, mode string }{{"", "plan"}, {"coding", "acceptEdits"}} {
+		h.handoff, h.resume = p.handoff(), p
+		r, _, _, out := h.send(t, "explain this function", engine.RouteFlags{Task: tc.task}, nil)
+		if r == nil || !slices.Contains(stubs.last(), tc.mode) {
+			t.Fatalf("wanted %s: %q %s", tc.mode, stubs.last(), out)
+		}
+	}
+}
+
+func TestCheckpointPreservesRating(t *testing.T) {
+	h, _, _ := hereWith(t, "")
+	cv := h.began(t, "claude")
+	a := h.last
+	web := *a
+	if err := web.rate(runrec.Partly); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveCheckpoint(cv); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		rec, err := runrec.Get(a.dir, a.rec.ID)
+		if err != nil || rec.Outcome == nil || *rec.Outcome != want || !checkpointAvailable(rec) {
+			t.Fatalf("lost rating or note: %+v %v", rec, err)
+		}
+	}
+	check(runrec.Partly)
+	if err := web.rate(runrec.Solved); err != nil {
+		t.Fatal(err)
+	}
+	check(runrec.Solved)
+}
+
+func TestResumeOnAnotherNativePlan(t *testing.T) {
+	h, stubs, _ := hereWith(t, keepTurns)
+	h.began(t, "claude")
+	a := h.last
+	p, err := prepareResume(a.dir, a.rec.Dir, a.rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc := &racer{c: h.c, repo: a.rec.Dir}
+	options := rc.adaptiveOptions(t.Context(), engine.RouteFlags{Repo: a.rec.Dir}, raceOpts{Prompt: p.cp.Goal, Harnesses: []string{"codex"}}, nil)
+	if len(options) != 1 || options[0].Harness != "codex" {
+		t.Fatal(options)
+	}
+	p.route = options[0]
+	h.handoff, h.resume = p.handoff(), p
+	r, _, _, out := h.send(t, "test the flag", engine.RouteFlags{}, nil)
+	if r == nil || !slices.Equal(stubs.names(), []string{"claude", "codex"}) || !strings.Contains(strings.Join(stubs.last(), " "), "add a flag") || r.rec.ResumedFrom != a.rec.ID || !nativePlan(r.route) {
+		t.Fatal(stubs.names(), out)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 // Schema is the run record version.
@@ -458,9 +459,49 @@ func Write(dir string, r Record) (string, error) {
 	return path, nil
 }
 
+// update serializes post-run edits across the composer, web host and
+// other AFK processes. A stale in-memory receipt must never replace a
+// newer rating or lose the pointer to a private file.
+func update(dir, id string, change func(*Record)) (Record, error) {
+	if !validID(id) {
+		return Record{}, fmt.Errorf("%q is not a run id", id)
+	}
+	lock, err := statefile.FileLock(dir, filepath.Join(dir, id+".json"))
+	if err != nil {
+		return Record{}, err
+	}
+	defer lock.Release()
+	r, err := Get(dir, id)
+	if err != nil {
+		return Record{}, err
+	}
+	change(&r)
+	_, err = Write(dir, r)
+	return r, err
+}
+
+// Rate sets or clears a recorded outcome.
+func Rate(dir, id, outcome string) (Record, error) {
+	return update(dir, id, func(r *Record) {
+		r.Outcome = nil
+		if outcome != "" {
+			r.Outcome = &outcome
+		}
+	})
+}
+
+// AttachCheckpoint publishes the digest after the private note is complete.
+func AttachCheckpoint(dir, id, digest string) (Record, error) {
+	return update(dir, id, func(r *Record) { r.Checkpoint = digest })
+}
+
+func validID(id string) bool {
+	return strings.HasPrefix(id, "r-") && !strings.ContainsAny(id, `/\:`) && !strings.Contains(id, "..")
+}
+
 // Get reads one record by its id.
 func Get(dir, id string) (Record, error) {
-	if !strings.HasPrefix(id, "r-") || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+	if !validID(id) {
 		return Record{}, fmt.Errorf("%q is not a run id", id)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, id+".json"))

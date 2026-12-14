@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -58,50 +57,21 @@ func Inspect(dir string) (Checkout, error) {
 	if len(entries) > maxHashed {
 		return s, errors.New("too many changed files to fingerprint")
 	}
-	h := sha256.New()
-	io.WriteString(h, status)
-	var total int64
+	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if len(entry) < 4 || c.Err() != nil {
+		if len(entry) < 4 {
 			return s, errors.New("incomplete Git status")
 		}
-		file := filepath.Join(s.Root, entry[3:])
-		st, err := os.Lstat(file)
-		if os.IsNotExist(err) {
-			io.WriteString(h, "missing\x00")
-			continue
-		}
-		if err != nil {
-			return s, err
-		}
-		fmt.Fprintf(h, "%o:", st.Mode())
-		content := sha256.New()
-		switch {
-		case st.Mode()&os.ModeSymlink != 0:
-			target, err := os.Readlink(file)
-			if err != nil {
-				return s, err
-			}
-			io.WriteString(content, target)
-		case st.Mode().IsRegular():
-			const limit = 256 << 20
-			if st.Size() > limit-total {
-				return s, errors.New("changed files exceed 256 MiB")
-			}
-			f, err := os.Open(file)
-			if err != nil {
-				return s, err
-			}
-			n, err := io.Copy(content, io.LimitReader(f, st.Size()+1))
-			f.Close()
-			if err != nil || n != st.Size() {
-				return s, errors.New("files changed while fingerprinting")
-			}
-			total += n
-		default:
-			return s, errors.New("cannot fingerprint a dirty submodule or special file")
-		}
-		h.Write(content.Sum(nil))
+		paths = append(paths, entry[3:])
+	}
+	hashes, err := fingerprints(c, s.Root, paths, 256<<20)
+	if err != nil {
+		return s, err
+	}
+	h := sha256.New()
+	io.WriteString(h, status)
+	for _, file := range paths {
+		io.WriteString(h, hashes[file]+"\x00")
 	}
 	s.Work = fmt.Sprintf("%x", h.Sum(nil))
 	return s, nil
