@@ -27,54 +27,71 @@ type taskHistory struct {
 	Turns []taskTurn `json:"turns"`
 }
 
-func traceTask(dir, id string) (taskHistory, error) {
-	var history taskHistory
+func taskRecords(dir, id string) ([]runrec.Record, error) {
+	var task string
+	var records []runrec.Record
 	seen := make(map[string]bool)
 	for {
 		if seen[id] {
-			return taskHistory{}, fmt.Errorf("cycle at run %q", id)
+			return nil, fmt.Errorf("cycle at run %q", id)
 		}
 		seen[id] = true
 		r, err := runrec.Get(dir, id)
 		if err != nil {
-			return taskHistory{}, err
+			return nil, err
 		}
 		if r.Task == "" && r.Where == "bg" && r.Previous == "" {
 			// Background runs saved before recovery are roots too.
 			r.Task = r.ID
 		}
 		if r.Task == "" {
-			return taskHistory{}, fmt.Errorf("run %q has no recorded task history", id)
+			return nil, fmt.Errorf("run %q has no recorded task history", id)
 		}
-		if history.Task == "" {
-			history.Task = r.Task
+		if task == "" {
+			task = r.Task
 		}
-		if r.Task != history.Task || (r.Previous == "") != (r.ID == r.Task) {
-			return taskHistory{}, fmt.Errorf("inconsistent task history at run %q", id)
+		if r.Task != task || (r.Previous == "") != (r.ID == r.Task) {
+			return nil, fmt.Errorf("inconsistent task history at run %q", id)
 		}
-		via := "turn"
-		switch {
-		case r.ID == r.Task:
-			via = "start"
-		case r.RecoveryDigest != "":
-			via = "recover"
-		case r.RolledFrom != "":
-			via = "rollover"
-		case r.Handoff != "":
-			via = "switch"
-		}
-		turn := taskTurn{Run: r.ID, CLI: r.Route.Harness, Model: r.Route.Model, Status: runrec.StatusOf(r), Via: via}
-		if r.AdaptiveSolo() && r.Adaptive.Autopilot != nil {
-			turn.Via = r.Adaptive.Autopilot.Action
-			turn.Decision = r.Adaptive
-		}
-		history.Turns = append(history.Turns, turn)
-		if r.ID == history.Task {
-			slices.Reverse(history.Turns)
-			return history, nil
+		records = append(records, r)
+		if r.ID == task {
+			slices.Reverse(records)
+			return records, nil
 		}
 		id = r.Previous
 	}
+}
+
+func savedTurn(r runrec.Record) taskTurn {
+	via := "turn"
+	switch {
+	case r.ID == r.Task:
+		via = "start"
+	case r.RecoveryDigest != "":
+		via = "recover"
+	case r.RolledFrom != "":
+		via = "rollover"
+	case r.Handoff != "":
+		via = "switch"
+	}
+	turn := taskTurn{Run: r.ID, CLI: r.Route.Harness, Model: r.Route.Model, Status: runrec.StatusOf(r), Via: via}
+	if r.AdaptiveSolo() && r.Adaptive.Autopilot != nil {
+		turn.Via = r.Adaptive.Autopilot.Action
+		turn.Decision = r.Adaptive
+	}
+	return turn
+}
+
+func traceTask(dir, id string) (taskHistory, error) {
+	records, err := taskRecords(dir, id)
+	if err != nil {
+		return taskHistory{}, err
+	}
+	history := taskHistory{Task: records[0].Task}
+	for _, r := range records {
+		history.Turns = append(history.Turns, savedTurn(r))
+	}
+	return history, nil
 }
 
 func runsTaskCmd(args []string, stdout, stderr io.Writer) int {

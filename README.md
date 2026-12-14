@@ -180,6 +180,8 @@ afk autopilot --max-starts 2 --check "go test ./parser -run TestEscapes" "Fix es
 
 AFK verifies the bug twice on the last commit before spending a start. If the check already passes, it starts no agent. It can try an independent solution or retry once within your budget, stops on a verified fix and leaves the patch for review. The default is one start. Add `--preview` to see a possible path without running the check or any agents. Press **P** on the Usage tab for guided setup. [Autopilot decisions and limits](docs/guides/autopilot.md).
 
+**Flight Recorder** shows why AFK spent each start. Select a task in Usage → Runs and press **F**, or use `afk runs flight <run>`. See verification, remaining starts, patch differences and what a smaller budget would have changed. Replay uses the saved results and starts no agents. [Reading a flight](docs/guides/autopilot.md#flight-recorder).
+
 ### Start with one agent
 
 ```sh
@@ -264,6 +266,7 @@ afk state [move]                        where AFK keeps its state, and moving it
 afk worktrees                           runs whose changes wait in a worktree
 afk runs prove <run> --check "command"  compare the same check before and after a patch
 afk runs recover <run>                  continue a background patch in another worktree
+afk runs flight <run> [--json | --diff]  inspect a timeline, replay budgets or compare patches
 afk runs task <run> [--json]            trace saved turns across switches, rollovers and recovery
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes

@@ -211,6 +211,10 @@ type PilotStep struct {
 	Action    string `json:"action"`
 	MaxStarts int    `json:"max_starts"`
 	Launched  bool   `json:"launched"`
+	// Only numeric results, never the command or output. Omitted for
+	// older receipts and checks that were not run.
+	Before []int `json:"base_exits,omitempty"`
+	After  []int `json:"patch_exits,omitempty"`
 }
 
 // Consensus is a decision before a possible second launch. Both records
