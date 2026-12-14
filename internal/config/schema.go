@@ -100,6 +100,7 @@ func AssistSource(v string, plan bool) error {
 
 // Session is how prompts typed into AFK make a conversation.
 type Session struct {
+	Checkpoints *bool `toml:"checkpoints,omitempty"`
 	// Follow false makes every prompt a new conversation, routed afresh.
 	// On (the default), a prompt after an answer carries on the
 	// conversation with the CLI that gave it.

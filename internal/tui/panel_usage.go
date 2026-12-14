@@ -416,6 +416,9 @@ func (p *Panel) runLines(w int) ([]line, line) {
 		}
 		body = append(body, t.field("task", sg(t.Plain, task)))
 		keys := line{sg(t.Key, "F"), sg(t.Dim, " Flight Recorder")}
+		if r.Checkpoint {
+			keys = append(keys, sg(t.Key, "   C"), sg(t.Dim, " Resume from here"))
+		}
 		if r.Where == "race" && r.Previous != "" && r.Worktree != "" {
 			keys = append(keys, sg(t.Key, "   D"), sg(t.Dim, " compare with previous patch"))
 		}

@@ -56,8 +56,11 @@ type Record struct {
 	Turn         int    `json:"turn,omitempty"`
 	// Task is the first saved run across switches, rollovers or patch
 	// recovery. Previous is its immediate saved predecessor, if any.
-	Task           string `json:"task_id,omitempty"`
-	Previous       string `json:"previous_run,omitempty"`
+	Task     string `json:"task_id,omitempty"`
+	Previous string `json:"previous_run,omitempty"`
+	// Checkpoint is a digest only. The private note lives outside runs.
+	Checkpoint     string `json:"checkpoint_sha256,omitempty"`
+	ResumedFrom    string `json:"resumed_from,omitempty"`
 	RecoveryDigest string `json:"recovery_patch_sha256,omitempty"`
 	// Patch and Base bind verification to the work the run left behind.
 	Patch string `json:"patch_sha256,omitempty"`

@@ -67,7 +67,8 @@ type Options struct {
 	Rate func(outcome string) string
 	// CanOpen says whether the last run here left a session its CLI can
 	// reopen: "" when it can, else why not. Nil: nothing ran yet.
-	CanOpen func() string
+	CanOpen    func() string
+	Checkpoint func() string
 	// CanSecond says whether there is an answer here that /second can
 	// send for review ("" when there is; otherwise why not).
 	CanSecond func() string
@@ -123,6 +124,7 @@ type Handoff struct {
 	// CLI (session.rollover, /rollover): the task goes to Model at Effort,
 	// as the conversation did, and the conversation that begins is link
 	// Link of the chain, rolled from the run FromRun.
+	Resume        bool // a verified checkpoint waiting for a fresh task
 	Rollover      bool
 	Automatic     bool   // quiet continuation, visible on /context
 	Original      string // detect edits before carrying forward the original goal

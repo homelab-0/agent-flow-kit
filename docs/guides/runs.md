@@ -35,6 +35,7 @@ Schema `afk-run/1`:
 | `link`, `rolled_from` | for a conversation AFK [rolled over](route-card.md#starting-afresh-when-the-session-fills) from a full session: its place in the chain (2 for the first fresh session) on each of its runs, and, on its first run, the last run of the session it carries on. Absent otherwise |
 | `dir` | the folder the run ran in, which is where its CLI keeps the session |
 | `context` | how full the session's context window was when the run ended, as the CLI reported it: `used` (tokens), `window` (`null` when the CLI reported no window size), `source` (`claude stream` or `codex session file`) and `compactions` (how many times the CLI has compacted the session so far). Absent when the CLI reported nothing. See [context and compaction](route-card.md#context-and-compaction) |
+| `checkpoint_sha256`, `resumed_from` | digest of a [private checkpoint](resume.md) when saved, and the source run on the first resumed turn. The digest remains after forgetting a note. |
 | `handoff` | for the first turn of a conversation moved with [`/switch`](route-card.md#moving-a-conversation-to-another-cli): the path of the handoff note it was sent after. Absent otherwise |
 
 Values AFK couldn't know are `null`, never zero.

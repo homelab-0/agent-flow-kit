@@ -270,6 +270,7 @@ How AFK looks after a project's [instructions](../guides/instructions.md). Only 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `follow` | bool | `true` | a prompt typed after an answer [carries on the conversation](../guides/route-card.md#conversations) with the same CLI. `false` routes every prompt on its own. A project file can't set it |
+| `checkpoints` | bool | `false` | automatically save private [resume notes](../guides/resume.md) with prompts and answers for eligible native conversation turns. User setting only |
 | `rollover` | string | `auto` | what AFK does when a conversation's session passes `rollover_at` or `rollover_tokens`: `auto` [starts a fresh session](../guides/route-card.md#starting-afresh-when-the-session-fills) with the context carried over in a note, `ask` only says so (`/rollover` does it), `off` never. A project file can't set it |
 | `rollover_at` | int | `70` | the share of the window the CLI reported, in percent, at which a session rolls over. AFK can act sooner if repeating the last measured increase would fill it. `0` turns both off. At most 99 |
 | `rollover_tokens` | int | `0` | a token count, by the CLI's own figure, at which a session rolls over whatever its window; the only way for a CLI that reports no window size. `0` is off |
