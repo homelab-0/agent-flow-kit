@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/homelab-0/agent-flow-kit/compare/v0.20.0...v0.20.1) (2026-12-14)
+
+
+### Fixes
+
+* **race:** protect adaptive starts and verified patch review in the inbox ([#406](https://github.com/homelab-0/agent-flow-kit/issues/406)) ([b785670](https://github.com/homelab-0/agent-flow-kit/commit/b7856709da1c768deefa8b0f3d0d49d9a8667c6b))
+
 ## [0.20.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.19.0...v0.20.0) (2026-12-14)
 
 
