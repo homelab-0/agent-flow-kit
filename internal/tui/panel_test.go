@@ -2271,3 +2271,13 @@ func TestBenchCompareAndTrials(t *testing.T) {
 		}
 	}
 }
+
+func TestBenchTrialRedactedEndpoint(t *testing.T) {
+	p := panelAt(t, TabBench)
+	p.raw.bench.Rows = []BenchRow{{Harness: "direct", Model: "demo", Cost: "local", Endpoint: "http://localhost:1234", TrialBlocked: true}}
+	p.refilter(TabBench)
+	p.Update(key("b"))
+	if p.ask != nil || !strings.Contains(p.notice, "loopback") {
+		t.Fatal("offered trial on a redacted endpoint")
+	}
+}

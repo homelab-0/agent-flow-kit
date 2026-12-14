@@ -38,7 +38,7 @@ func TestEvalLocalTransport(t *testing.T) {
 	if err != nil || a != "[3]" {
 		t.Fatal(a, err)
 	}
-	for _, u := range []string{s.URL + "/redirect", "https://somewhere.invalid"} {
+	for _, u := range []string{s.URL + "/redirect", s.URL + "?secret=1", s.URL + "#fragment", "https://somewhere.invalid"} {
 		r.EngineURL = u
 		if _, err := localQuestion(t.Context(), r, "test"); err == nil {
 			t.Fatal("unsafe destination")
@@ -86,7 +86,7 @@ echo '{"type":"text","part":{"type":"text","text":"[0,1,2,4,4,5]"}}'
 		rc := benchEval(c, args, &buf, &buf)
 		return rc, buf.String()
 	}
-	if rc, msg := call(model, false); rc != 0 || !strings.Contains(msg, `"preview":true`) {
+	if rc, msg := call(model, false); rc != 0 || !strings.Contains(msg, `"preview":true`) || !strings.Contains(msg, benchtrial.Schema) {
 		t.Fatal(msg)
 	}
 	if rc, _ := call("other/paid", true); rc == 0 {
@@ -97,7 +97,7 @@ echo '{"type":"text","part":{"type":"text","text":"[0,1,2,4,4,5]"}}'
 	}
 	rc, msg := call(model, true)
 	var result benchtrial.Report
-	if rc != 0 || json.Unmarshal([]byte(msg), &result) != nil || result.Passed != 1 || len(result.Results) != 5 {
+	if rc != 0 || json.Unmarshal([]byte(msg), &result) != nil || result.Schema != benchtrial.Schema || result.Passed != 1 || len(result.Results) != 5 {
 		t.Fatal(msg)
 	}
 	os.Remove(log)

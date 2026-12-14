@@ -20,7 +20,6 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
-	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 )
@@ -73,7 +72,7 @@ func benchEval(c *core.Core, args []string, out, errs io.Writer) int {
 	}
 	if !*run {
 		if *machine {
-			if err := json.NewEncoder(out).Encode(map[string]any{"preview": true, "suite": benchtrial.Suite, "model": model, "cost": cost, "target": target, "questions": benchtrial.Names(), "requests": benchtrial.Count()}); err != nil {
+			if err := json.NewEncoder(out).Encode(map[string]any{"schema": benchtrial.Schema, "preview": true, "suite": benchtrial.Suite, "model": model, "cost": cost, "target": target, "questions": benchtrial.Names(), "requests": benchtrial.Count()}); err != nil {
 				return fail(err)
 			}
 		} else {
@@ -127,7 +126,7 @@ func benchEval(c *core.Core, args []string, out, errs io.Writer) int {
 // The engine already speaks /v1/messages for AFK's local routes. Keep
 // evaluation independent of any plan login, proxy or redirection.
 func localQuestion(ctx context.Context, r engine.Route, prompt string) (string, error) {
-	if !r.IsLocal() || !router.IsLoopbackURL(r.EngineURL) {
+	if !r.IsLocal() || !core.TrialEndpoint(r.EngineURL) {
 		return "", fmt.Errorf("expected a loopback engine")
 	}
 	b, err := json.Marshal(map[string]any{"model": r.Model, "max_tokens": 2048, "messages": []map[string]string{{"role": "user", "content": prompt}}})

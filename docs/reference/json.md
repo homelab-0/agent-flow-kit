@@ -4,6 +4,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 
 | Schema | Written by |
 |---|---|
+| `afk-bench-eval/1` | `afk bench eval --json` includes `suite`, `model` and `cost`. A preview adds `preview: true`, `target`, `questions` and planned `requests`. A completed `--run` adds `at`, total `passed` and `results` with `name`, `passed` and `ms` per question. |
 | `afk-bench-models/1` | `afk bench models --json` returns the task, filtered `coverage` totals, `personal` and a models array. With `--personal`, `personal_score` includes any learned adjustment and `score` retains its original value. Optional `trial` contains the latest complete local report. `evidence_type` distinguishes a single board, blend, inference and other bases. Each row identifies the harness, inventory source, redacted local endpoint when applicable, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
 | `afk-route-explain/2` | `afk --explain --json` |
 | `afk-launch-plan/1` | `afk --launch-plan` |

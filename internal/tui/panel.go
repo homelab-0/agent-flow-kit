@@ -187,6 +187,7 @@ type MineSignal struct {
 
 // BenchRow is one model.
 type BenchRow struct {
+	TrialBlocked  bool               `json:"trial_blocked,omitempty"`
 	Trial         *benchtrial.Report `json:"trial,omitempty"`
 	Seen          int                `json:"runs,omitempty"`
 	Adjustment    *float64           `json:"learned_adjustment,omitempty"`

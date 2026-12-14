@@ -354,7 +354,7 @@ func numText(v any) string {
 }
 
 // Sync refreshes the catalog. When no leaderboard is reachable, an
-// existing catalog is left alone unless Arena was explicitly disabled (rewriting it would replace the
+// existing catalog is left alone unless a source was explicitly disabled (rewriting it would replace the
 // last measured scores with estimates and make it look fresh for a day).
 func Sync(ctx context.Context, o Options) (Receipt, int) {
 	if o.Now.IsZero() {
@@ -471,11 +471,18 @@ func Sync(ctx context.Context, o Options) (Receipt, int) {
 	if !anyBoard && !(o.DisableArena && len(srcs) == 0) {
 		result, rc = "feeds_unavailable", ExitUnavailable
 	}
-	// An explicit opt-out invalidates the previous Arena scores. Do this
-	// once even if the remaining feeds are unavailable.
+	// Rebuild once when a source is removed, even in a total outage.
+	// Only enabled sources can contribute carried measurements.
 	receipt, _ := prev["sync_receipt"].(map[string]any)
-	dropArena := o.DisableArena && receipt["lmarena_agent"] != "disabled"
-	if anyBoard || prev == nil || dropArena {
+	removed := o.DisableArena && receipt["lmarena_agent"] != "disabled"
+	previousSources, _ := receipt["sources"].(map[string]any)
+	for id := range previousSources {
+		if _, on := feeds.Sources[id]; !on {
+			removed = true
+			break
+		}
+	}
+	if prev == nil || removed || rc == ExitSynced {
 		s := &syncer{
 			disableArena: o.DisableArena, now: o.Now.Unix(), ts: ts, carry: int64(o.Carry / time.Second),
 			coding: boards["coding"], ag: boards[FeedAgent], wd: boards[FeedWebdev], tx: boards[FeedText],

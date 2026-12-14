@@ -14,6 +14,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
+const Schema = "afk-bench-eval/1"
 const Suite = "coding-trace-v1"
 const Timeout = 90 * time.Second
 
@@ -47,6 +48,7 @@ type Result struct {
 	MS     int64  `json:"ms"`
 }
 type Report struct {
+	Schema  string    `json:"schema"`
 	Suite   string    `json:"suite"`
 	Model   string    `json:"model"`
 	Cost    string    `json:"cost"`
@@ -57,7 +59,7 @@ type Report struct {
 type Ask func(context.Context, string) (string, error)
 
 func Run(ctx context.Context, model, cost string, ask Ask, progress func(Result)) (Report, error) {
-	r := Report{Suite: Suite, Model: model, Cost: cost}
+	r := Report{Schema: Schema, Suite: Suite, Model: model, Cost: cost}
 	for _, c := range cases {
 		if err := ctx.Err(); err != nil {
 			return r, err
@@ -94,7 +96,7 @@ func path(dir, model, cost, endpoint string) string {
 }
 
 func (r Report) valid() bool {
-	if r.Suite != Suite || len(r.Results) != Count() || r.At.IsZero() {
+	if r.Schema != Schema || r.Suite != Suite || len(r.Results) != Count() || r.At.IsZero() {
 		return false
 	}
 	n := 0

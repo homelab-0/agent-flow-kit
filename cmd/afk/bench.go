@@ -37,7 +37,7 @@ estimate. afk also refreshes the catalog in the
 background once a day; AFK_SKIP_BENCHMARK_AUTOSYNC=1 turns that off.
 
 Exit status 0 means synced, 3 means no leaderboard was reachable, and 1
-means the catalog could not be written. An Arena opt-out applies even
+means the catalog could not be written. A source opt-out applies even
 when the other leaderboards are offline.
 `
 

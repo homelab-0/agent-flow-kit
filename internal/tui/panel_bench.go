@@ -698,6 +698,10 @@ func (p *Panel) benchBoardKey(k string) tea.Cmd {
 		}
 		return nil
 	}
+	if r.TrialBlocked {
+		p.notice = "Trials require a plain loopback URL without credentials, query or fragment."
+		return nil
+	}
 	args := []string{"bench", "eval"}
 	target := ""
 	switch r.Cost {

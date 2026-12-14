@@ -4,10 +4,17 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 )
+
+// TrialEndpoint accepts only unambiguous local bases. A query or
+// fragment would swallow the appended API path or expose credentials.
+func TrialEndpoint(endpoint string) bool {
+	return router.IsLoopbackURL(endpoint) && !strings.ContainsAny(endpoint, "?#") && (engine.Route{GatewayURL: endpoint}).Redacted().GatewayURL == endpoint
+}
 
 // EvaluationRoute restricts selection before scoring. A pin alone would
 // also allow a model with this name on a plan or paid gateway.
@@ -27,7 +34,7 @@ func (c *Core) EvaluationRoute(ctx context.Context, model, cost, endpoint string
 				found = append(found, le.URL)
 			}
 		}
-		if len(found) != 1 || !router.IsLoopbackURL(found[0]) {
+		if len(found) != 1 || !TrialEndpoint(found[0]) {
 			return none, fmt.Errorf("need exactly one matching local engine, check afk bench models --local and use --endpoint to choose")
 		}
 		endpoint = found[0]

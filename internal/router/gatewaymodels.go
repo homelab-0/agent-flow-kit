@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -734,15 +735,22 @@ func indexBoards(models []ScoredModel) boardIndex {
 }
 
 func (ix boardIndex) find(key string) (ScoredModel, bool) {
-	if sm, ok := ix.byKey[key]; ok {
-		return sm, true
+	sm, ok := ix.byKey[key]
+	dated := ix.newest[key]
+	if len(dated) == 0 {
+		return sm, ok
 	}
-	if dated := ix.newest[key]; len(dated) > 0 {
-		sm := ScoredModel{Benchmarks: map[string]Benchmark{}}
-		for task, d := range dated {
+	// A new undated row for one board must not hide a dated result
+	// from another. Never mutate the exact board shared by lookups.
+	if ok {
+		sm.Benchmarks = maps.Clone(sm.Benchmarks)
+	} else {
+		sm.Benchmarks = map[string]Benchmark{}
+	}
+	for task, d := range dated {
+		if sm.Benchmarks[task].Score == nil {
 			sm.Benchmarks[task] = d.benchmark
 		}
-		return sm, true
 	}
-	return ScoredModel{}, false
+	return sm, true
 }

@@ -503,6 +503,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 			row.Seen = learned.Seen
 		}
 		if cost == "free" || cost == "local" {
+			row.TrialBlocked = cost == "local" && !core.TrialEndpoint(c.EngineURL())
 			row.Trial = benchtrial.Latest(trialDir, c.Model, cost, c.EngineURL())
 		}
 		row.Confidence = row.Basis

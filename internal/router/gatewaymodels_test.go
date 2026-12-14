@@ -419,3 +419,17 @@ func TestDatedMatchesArePerTaskAndExplicit(t *testing.T) {
 		t.Fatal(exact)
 	}
 }
+
+func TestExactAndDatedTaskCoverage(t *testing.T) {
+	ix := indexBoards([]ScoredModel{
+		{ID: "board:demo", Name: "Demo", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(84), Basis: "measured"}}},
+		{ID: "board:demo 20261017", Name: "Demo-20261017", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(80), Basis: "measured"}, "coding_complex": {Score: f64(81), Basis: "measured"}}},
+	})
+	sm, ok := ix.find("demo")
+	if !ok || *sm.Benchmarks["coding_standard"].Score != 84 || sm.Benchmarks["coding_complex"].Basis != "inferred" || len(ix.byKey["demo"].Benchmarks) != 1 {
+		t.Fatal(sm)
+	}
+	if _, ok := ix.find("demo20261018"); ok {
+		t.Fatal("borrowed another date")
+	}
+}
