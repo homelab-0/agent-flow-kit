@@ -749,7 +749,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	pf := st.settings.PreferFree || prefer == "cheap" || task == "quick"
 	r := st.r.Select(router.Input{
 		Stage: stage, Risk: risk, Round: routeRound, Surfaces: routeSurfaces,
-		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL,
+		OnlyHarnesses: lim.OnlyHarnesses, OnlyPool: lim.OnlyPool, ExcludePools: lim.ExcludePools, OnlyPools: lim.OnlyPools, OnlyEngineURL: lim.OnlyEngineURL, DirectLocalTrial: lim.DirectLocalTrial,
 		KeepModel: lim.KeepModel, Pinned: lim.Pinned,
 		Light:      task == "quick",
 		Rules:      st.rulesFor(task),

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/homelab-0/agent-flow-kit/internal/benchtrial"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/gguf"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -2218,5 +2219,65 @@ func TestFilterByVerifiedCost(t *testing.T) {
 	s := panelText(p)
 	if !strings.Contains(s, "unrated") || !strings.Contains(s, "models.dev today") {
 		t.Fatal(s)
+	}
+}
+
+func TestBenchCompareAndTrials(t *testing.T) {
+	p := panelAt(t, TabBench)
+	high, low, adj := 86., 83., 4.
+	p.raw.bench.Rows = []BenchRow{
+		{Harness: "codex", Model: "plan", Cost: "plan", Basis: "measured", Score: &high, Source: "CLI report"},
+		{Harness: "opencode", Model: "opencode/free", Cost: "free", Basis: "inferred", Score: &low, Adjustment: &adj, Source: "CLI report"},
+		{Harness: "claude", Model: "local", Cost: "local", Basis: "unrated", Source: "engine", Trial: &benchtrial.Report{Passed: 1, Results: []benchtrial.Result{{Passed: true}}}},
+	}
+	p.refilter(TabBench)
+	hit := func(k string) { p.Update(key(k)) }
+	hit("b")
+	if p.ask != nil {
+		t.Fatal("plan trial offered")
+	}
+	hit(" ")
+	hit("down")
+	if !strings.Contains(panelText(p), "-3.00 points") {
+		t.Fatal(panelText(p))
+	}
+	hit("p")
+	if p.data.bench.Rows[0].Cost != "free" || p.raw.bench.Rows[0].Cost != "plan" || low != 83 {
+		t.Fatal("personal sort changed underlying board")
+	}
+	hit("f")
+	if len(p.data.bench.Rows) != 1 {
+		t.Fatal("free filter")
+	}
+	hit("b")
+	if p.ask == nil || !strings.Contains(panelText(p), "type RUN") {
+		t.Fatal(panelText(p))
+	}
+	if p.ask.done("run") != nil {
+		t.Fatal("accepted lowercase confirmation")
+	}
+	if p.ask.done("RUN") == nil {
+		t.Fatal("no command for confirmed trial")
+	}
+	hit("esc")
+	if p.ask != nil {
+		t.Fatal("cancel failed")
+	}
+	for k, want := range map[string]string{"m": "plan", "L": "local", "t": "local"} {
+		p.setFilter("")
+		hit(k)
+		if rows := p.data.bench.Rows; len(rows) != 1 || rows[0].Cost != want {
+			t.Fatalf("filter %s: %+v", k, rows)
+		}
+	}
+}
+
+func TestBenchTrialRedactedEndpoint(t *testing.T) {
+	p := panelAt(t, TabBench)
+	p.raw.bench.Rows = []BenchRow{{Harness: "direct", Model: "demo", Cost: "local", Endpoint: "http://localhost:1234", TrialBlocked: true}}
+	p.refilter(TabBench)
+	p.Update(key("b"))
+	if p.ask != nil || !strings.Contains(p.notice, "loopback") {
+		t.Fatal("offered trial on a redacted endpoint")
 	}
 }

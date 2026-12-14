@@ -9,9 +9,10 @@ import (
 
 // syncer builds one refreshed catalog.
 type syncer struct {
+	disableArena           bool
 	now, carry             int64
 	ts                     string
-	ag, wd, tx             []Row
+	ag, wd, tx, coding     []Row
 	agLive, wdLive, txLive bool
 	md                     map[string]map[string]any
 	mdLive                 bool
@@ -55,6 +56,7 @@ func (s *syncer) catalog(base map[string]any, feeds Feeds) map[string]any {
 		"lmarena_agent":       feeds.Agent,
 		"lmarena_webdev":      feeds.Webdev,
 		"lmarena_text":        feeds.Text,
+		"lmarena_coding":      feeds.Coding,
 		"swe_bench_official":  feeds.SWEBench,
 		"swe_bench_entries":   0,
 		"models_dev":          feeds.ModelsDev,
@@ -110,7 +112,7 @@ func (s *syncer) models() []any {
 	for _, n := range prevNames {
 		add(n)
 	}
-	for _, rows := range [][]Row{s.ag, s.wd, s.tx} {
+	for _, rows := range [][]Row{s.ag, s.wd, s.tx, s.coding} {
 		for _, r := range rows {
 			add(r.Name)
 		}
@@ -175,7 +177,7 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 		return e
 	}
 	measured := func(feed string, hit *Row, score float64, label string) map[string]any {
-		listed := map[string]int{"lmarena_agent": len(s.ag), "lmarena_text": len(s.tx), "lmarena_webdev": len(s.wd)}[feed]
+		listed := map[string]int{"lmarena_coding": len(s.coding), "lmarena_agent": len(s.ag), "lmarena_text": len(s.tx), "lmarena_webdev": len(s.wd)}[feed]
 		return map[string]any{
 			"score": score, "benchmark": label, "live": true, "basis": "measured", "feed": feed,
 			"listed": listed, "rank": hit.Rank, "value": hit.Value, "match": match, "synced_at": s.ts, "synced_epoch": s.now,
@@ -187,7 +189,7 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 	// the score of the model it replaced.
 	carried := func(e map[string]any) map[string]any {
 		// A carry of 0 keeps nothing, even a score from this very second.
-		if e == nil || s.carry <= 0 {
+		if s.disableArena || e == nil || s.carry <= 0 {
 			return nil
 		}
 		basis := "estimate"
@@ -345,6 +347,16 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 				set(k, unlisted(entry(base, k), feed, 97.5, rows, boardName))
 			default:
 				set(k, or(carried(entry(pcb, k)), estimate(entry(base, k))))
+			}
+		}
+		// Arena Coding measures preference on coding conversations. It
+		// supplies evidence only for standard coding and never caps a
+		// model omitted by that board.
+		if hit := Best(s.coding, match); hit != nil {
+			set("coding_standard", measured("lmarena_coding", hit, RankScore(97.5, hit.Rank), "Arena Coding #"+numText(hit.Rank)+elo(hit)))
+		} else if len(s.coding) == 0 {
+			if old := carried(entry(pcb, "coding_standard")); old != nil {
+				set("coding_standard", old)
 			}
 		}
 		board("webdev", "lmarena_webdev", s.wdLive, wdHit, s.wd, "LMArena WebDev", "LMArena WebDev")

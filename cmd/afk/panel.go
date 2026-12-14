@@ -22,6 +22,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 	"github.com/homelab-0/agent-flow-kit/internal/assist"
+	"github.com/homelab-0/agent-flow-kit/internal/benchtrial"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
@@ -354,6 +355,27 @@ func (s panelSource) Benchmarks(ctx context.Context, task string) (*tui.BenchVie
 	return s.benchmarkInventory(ctx, task, true)
 }
 
+func scoreSources(b router.Benchmark) []string {
+	var sources []string
+	for _, part := range b.Parts {
+		if part.Weight <= 0 {
+			continue
+		}
+		name := part.Name
+		if name == "" {
+			name = part.Source
+		}
+		if name != "" {
+			sources = append(sources, name)
+		}
+	}
+	if len(sources) == 0 && b.Name != "" {
+		name, _, _ := strings.Cut(b.Name, " #")
+		sources = append(sources, name)
+	}
+	return sources
+}
+
 func (s panelSource) benchmarkInventory(ctx context.Context, task string, explain bool) (*tui.BenchView, error) {
 	r, settings, err := s.c.Router(ctx, s.repo)
 	if err != nil {
@@ -366,6 +388,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 	tc := router.TaskClass(stage, risk, []string{"code"}, 1, 0)
 	outcomes, _ := core.OutcomeReport(runrec.Load(runrec.DirFor(s.c.Home, s.getenv), time.Now().Add(-core.OutcomeMaxAge)), s.repo)
 	v := &tui.BenchView{Task: task}
+	trialDir := statedir.Dir(s.c.Home, s.getenv)
 	names := map[string]bool{}
 	// Some installed harnesses report a list even though automatic
 	// selection doesn't support their plans. Include those for inspection.
@@ -379,7 +402,7 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 	}
 	for _, c := range r.Inventory(settings.AllowMetered) {
 		hs := r.Probe.Harnesses[c.Harness]
-		if !hs.Installed || settings.Disabled[c.Harness] {
+		if (!hs.Installed && c.LaunchClass != router.LocalLaunch) || settings.Disabled[c.Harness] {
 			continue
 		}
 		via := engine.Route{Harness: c.Harness, LaunchClass: c.LaunchClass}
@@ -396,6 +419,10 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		case via.IsLocal():
 			via.Engine = localEngineOf(r, c.EngineURL())
 			source = "local engine · " + via.Engine
+			if !hs.Installed {
+				label = "direct"
+				addNote("direct trial only · CLI unavailable for routing")
+			}
 			endpoint = engine.Route{GatewayURL: c.EngineURL()}.Redacted().GatewayURL
 		case via.IsGateway():
 			if !r.Probe.Harnesses[router.GatewayKey].Online {
@@ -454,11 +481,11 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 			if bm.SyncedAt != nil {
 				row.Synced = *bm.SyncedAt
 			}
-			if (bm.Basis == "measured" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
+			if (bm.Basis == "measured" || bm.Basis == "inferred" || bm.Basis == "capped") && time.Since(time.Unix(bm.SyncedEpoch, 0)) > 14*24*time.Hour {
 				row.Basis = "stale"
 			}
-			if bm.Name != "" {
-				names[bm.Name] = true
+			for _, name := range scoreSources(bm) {
+				names[name] = true
 			}
 		}
 		for kind, b := range c.Benchmarks {
@@ -469,17 +496,34 @@ func (s panelSource) benchmarkInventory(ctx context.Context, task string, explai
 		sort.Strings(row.Measured)
 		st := outcomes[router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]
 		row.Solved, row.Partly, row.Wrong = st.Solved, st.Partly, st.Wrong
+		row.Seen = st.Seen
+		if learned := r.Outcomes[router.OutcomeKeyFor(c.Harness, c.CanonicalModel, c.Model, tc)]; learned.Moves() {
+			adj := learned.Adjustment()
+			row.Adjustment = &adj
+			row.Seen = learned.Seen
+		}
+		if cost == "free" || cost == "local" {
+			row.TrialBlocked = cost == "local" && !core.TrialEndpoint(c.EngineURL())
+			row.Trial = benchtrial.Latest(trialDir, c.Model, cost, c.EngineURL())
+		}
+		row.Confidence = row.Basis
+		if row.Basis == "measured" {
+			row.Confidence = "single board"
+			if len(scoreSources(bm)) > 1 {
+				row.Confidence = "blend"
+			}
+		}
 		v.Rows = append(v.Rows, row)
 	}
-	sort.SliceStable(v.Rows, func(i, j int) bool {
-		a, b := v.Rows[i].Score, v.Rows[j].Score
-		return a != nil && (b == nil || *a > *b)
-	})
+	tui.SortBench(v.Rows, false, false)
 	var bn []string
 	for n := range names {
 		bn = append(bn, n)
 	}
 	sort.Strings(bn)
+	if len(bn) > 1 && bn[0] == router.EstimateName {
+		bn = append(bn[1:], bn[0])
+	}
 	src := ""
 	if len(bn) > 0 {
 		src = bn[0]
@@ -561,9 +605,9 @@ func benchSources(cat *router.Catalog, st core.Settings) []tui.BenchSource {
 	}
 	on := func(src string) bool { return st.BenchSourceOn(src) }
 	out := []tui.BenchSource{
-		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "complex, review, webdev, research",
-			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + when,
-			About: "Three LMArena boards: Agent for complex builds, reviews and architecture; WebDev for web work; Text (reasoning) for research and half of architecture. A model's rank on the board becomes a 0-98 score, so the top model scores highest."},
+		{Key: "bench.sources.lmarena.enabled", ID: "lmarena", Weight: weightText(st.BenchWeights, "lmarena", []string{"coding_standard", "coding_complex", "coding_review", "architecture", "webdev", "research"}, 1), Name: "LMArena", Measures: "rank on human-vote leaderboards", UsedFor: "coding, complex, review, architecture, webdev, research",
+			On: on("lmarena"), Read: true, Status: "agent " + feed("lmarena_agent") + ", webdev " + feed("lmarena_webdev") + ", text " + feed("lmarena_text") + ", coding " + feed("lmarena_coding") + when,
+			About: "Coding measures preference on coding conversations. Agent informs complex builds, reviews and architecture. WebDev covers web work. Text informs research and 40% of architecture."},
 		{Key: "bench.sources.modelsdev.enabled", Name: "models.dev", Measures: "context windows and OpenCode prices", UsedFor: "window fit, free models",
 			On: on("modelsdev"), Read: true, Status: feed("models_dev") + when,
 			About: "Context windows and OpenCode provider prices. Disabling this source stops automatic free OpenCode routing."},

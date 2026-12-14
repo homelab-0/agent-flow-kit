@@ -4,7 +4,8 @@ Every machine-readable output carries a `schema` field with a name and a version
 
 | Schema | Written by |
 |---|---|
-| `afk-bench-models/1` | `afk bench models --json` returns the task and a models array. Each row identifies the harness, inventory source, redacted local endpoint when applicable, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
+| `afk-bench-eval/1` | `afk bench eval --json` includes `suite`, `model` and `cost`. A preview adds `preview: true`, `target`, `questions` and planned `requests`. A completed `--run` adds `at`, total `passed` and `results` with `name`, `passed` and `ms` per question. |
+| `afk-bench-models/1` | `afk bench models --json` returns the task, filtered `coverage` totals, `personal` and a models array. With `--personal`, `personal_score` includes any learned adjustment and `score` retains its original value. Optional `trial` contains the latest complete local report. `evidence_type` distinguishes a single board, blend, inference and other bases. Each row identifies the harness, inventory source, redacted local endpoint when applicable, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
 | `afk-route-explain/2` | `afk --explain --json` |
 | `afk-launch-plan/1` | `afk --launch-plan` |
 | `afk-harnesses/3` | `afk harness --json` |
@@ -84,7 +85,7 @@ With `--harness` and `--model` together, `choice` is a pinned route (`harness`, 
 | `entitlement_pool`, `pool_state`, `pool_used_pct`, `pool_headroom_pct` | the [pool](../guides/pools.md) and its state when routed. The two figures are `null` or absent unless the plan's CLI reported them |
 | `pool_quota_source` | where the pool figures came from: `codex_rate_limits` or `claude_rate_limit_event` (reported by the CLI; the only sources with figures), `runtime_signal:<kind>`, `gateway_probe`, `unauthenticated`, `api_key` (the CLI runs on an API key, so no plan is drawn on) or `unknown` |
 | `extra_usage` | `true` when the plan is spent and the route draws on its [extra usage](../guides/pools.md#extra-usage), billed beyond the plan; `cost_class` is then `api-metered` and `pool_usage_note` says so with the balance or cap the CLI reported. Absent otherwise |
-| `benchmark_name`, `benchmark_score`, `benchmark_basis`, `benchmark_live`, `benchmark_synced_at` | the score used and where it came from (`measured`, `capped`, `estimate`, `stale`, or `unrated` for a model the CLI listed that the catalog has no score for: it ranks at a default, which is a place in the order and not a measurement, so `benchmark_score` and `effective_score` are `null` for it) |
+| `benchmark_name`, `benchmark_score`, `benchmark_basis`, `benchmark_live`, `benchmark_synced_at` | the score used and where it came from (`measured`, `inferred`, `capped`, `estimate`, `stale`, or `unrated` for a model the CLI listed that the catalog has no score for: it ranks at a default, which is a place in the order and not a measurement, so `benchmark_score` and `effective_score` are `null` for it) |
 | `effective_score` | the score after adjustments; routes are ranked by it |
 | `outcome_runs`, `outcome_adjustment` | when a signal from [your runs](../guides/routing.md#your-runs) counts for this route: how many runs gave one, and the points all of them added or took away (absent otherwise). `score_parts` has each signal on its own |
 | `pacing`, `pacing_adjustment` | where the route's measured plan window is heading (below), and the points [plan pacing](../guides/routing.md#plan-pacing) moved the score (absent when pacing is off or moved nothing) |

@@ -624,7 +624,7 @@ func TestBenchSources(t *testing.T) {
 	for _, s := range src {
 		by[s.Name] = s
 	}
-	if s := by["LMArena"]; !s.On || !strings.Contains(s.Status, "agent read, webdev offline, text never synced") {
+	if s := by["LMArena"]; !s.On || !strings.Contains(s.Status, "agent read, webdev offline, text never synced, coding never synced") {
 		t.Errorf("lmarena %+v", s)
 	}
 	if by["models.dev"].On || !by["Your runs"].On {
@@ -737,5 +737,17 @@ func TestHooksFromTheConfigTab(t *testing.T) {
 	}
 	if st, _ := c.LoadSettings(""); len(st.Hooks) != 0 {
 		t.Fatalf("%+v", st.Hooks)
+	}
+}
+
+func TestScoreSources(t *testing.T) {
+	b := router.Benchmark{Name: "First #2 (80) + Second #4 (65)", Parts: []engine.BenchPart{
+		{Name: "First", Weight: 1}, {Name: "Second", Weight: 2}, {Name: "Off", Weight: 0},
+	}}
+	if got := strings.Join(scoreSources(b), ","); got != "First,Second" {
+		t.Fatal(got)
+	}
+	if got := strings.Join(scoreSources(router.Benchmark{Name: "Arena Coding #3 (1543 Elo)"}), ","); got != "Arena Coding" {
+		t.Fatal(got)
 	}
 }

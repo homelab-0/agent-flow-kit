@@ -9,11 +9,36 @@ afk bench sync
 afk bench models --task complex --harness codex
 afk bench models --free --local
 afk bench models --task review --json
+afk bench models --measured --details
+afk bench models --personal
 ```
 
 AFK uses CLI model reports, including the visible pages of Codex's model picker, and marks catalog fallbacks when no list is available. A list is a snapshot. The CLI report time and benchmark refresh time can differ. Discovery uses AFK's existing account cache. Refresh discovery from Harnesses after changing accounts. Each harness keeps its own rows, including models with no score for the current task. An inventory entry does not override authentication, spend limits, project rules, model capabilities or headroom.
 
 For example, a Codex report containing `gpt-6.3-astra` can match the GPT-6.3 Astra leaderboard row even when the bundled catalog only names an older Astra. **Complex** and **Review** use the agent board. **Architecture** also uses that board and blends reasoning when available. These are correlated signals. **Coding** and **Quick** use standard coding. Missing measurements on a newly reported model stay unrated. A normalized rank of 97 does not predict a 97% pass rate on your project. Use `afk bench mine` to compare your own results.
+
+The totals count models in your current filter. `--details` shows sources, dates, raw rank when available, price notices and other tasks with measurements. `--measured` keeps direct matches, including weighted blends. A single board can measure human preference or performance on a specific exercise. The evidence label describes the source and makes no statistical confidence claim.
+
+For reported model IDs, AFK prefers an exact normalized match. If an undated ID has only dated matches for a particular task, AFK uses the newest matching release for that task and labels it **inferred**. A dated ID cannot borrow a different release's score. Check the source date before relying on an inference.
+
+`--personal` sorts by the benchmark plus the router's learned adjustment when learning is enabled and enough outcomes exist. Unrated models stay unrated. This comparison leaves the public scores intact and excludes live headroom and cost adjustments. See **Why AFK picks** for the complete routing decision.
+
+## Try a model yourself
+
+Preview an eligible target first. Both commands below check availability without sending evaluation prompts.
+
+```sh
+afk bench eval --free opencode/big-pickle
+afk bench eval --local qwen3:8b
+```
+
+Add `--run` to send five fixed questions, one at a time, with a 90-second timeout per question. The `coding-trace-v1` suite checks exact JSON arrays for boundary cases, cache hits, shortest paths, mutation and rollback. Each answer is worth one point. Formatting errors count as misses. AFK never executes answers. This is a small check of tracing and instruction following. It cannot establish how well a model will edit a repository or use tools.
+
+- Free trials send the questions to a remote provider. Provider limits and data policies apply. AFK starts OpenCode with a temporary profile, requests denied tool permissions and rechecks the exact model and current saved price for every question. A CLI without standalone support or a model unavailable in that profile can fail.
+- Local trials call a loopback engine's `/v1/messages` directly. Rows marked `direct` can run trials without Claude Code. The normal router still requires its CLI. Use a plain loopback URL without credentials, query or fragment. Use `--endpoint URL` to select among engines offering the same ID. Check that your engine runs the model locally. AFK cannot control where the engine forwards requests.
+- No automatic trials or fallback to another model. A failed request stops the trial and preserves the previous complete result. AFK stores the latest complete result per model, cost class, endpoint and suite under its state directory, including per-question outcomes and elapsed times. Times include discovery and startup. The report excludes prompts and replies.
+
+Use `afk bench models --tested --details` to order tested models by pass count and inspect missed cases. The trial column always refers to the same five questions, even when viewing another task. Trials have no effect on routing or public scores.
 
 ## Free and local models
 
@@ -49,31 +74,31 @@ This adds a routing rule for local or free models. Existing rules and the review
 |---|---|
 | LMArena agent leaderboard | `coding_complex`, `coding_review`, and the agent half of `architecture` |
 | LMArena webdev leaderboard | `webdev` |
-| LMArena text leaderboard | `research`, and the reasoning half of `architecture` |
+| LMArena text leaderboard | Coding category for `coding_standard`, overall category for `research` and the reasoning part of `architecture` |
 | models.dev | `window_tokens` and provider-specific OpenCode price evidence |
 | SWE-bench Verified (on by default) | `coding_complex`, `coding_standard`, `coding_review`: the share of 500 real GitHub issues solved, a model's best result across agents |
 | Aider Polyglot (on by default) | `coding_standard`, `coding_complex`: the share of 225 coding exercises passed in six languages |
 | Artificial Analysis (off by default) | `research`, `frontier_synthesis`, `architecture`: its Intelligence Index. Needs your own free key in `ARTIFICIAL_ANALYSIS_API_KEY`; the data is credited to [artificialanalysis.ai](https://artificialanalysis.ai) |
 | your own sources | the tasks you give each one |
 
-Every other score keeps its fixed estimate. Requests are plain HTTPS GETs. The only key AFK ever sends is one you gave a source yourself (Artificial Analysis, or `--key` on your own), read from the environment variable you named at the moment of the sync, sent only to that source's host, and never written anywhere.
+AFK reads successive pages of the [Arena data](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) through the relevant categories. An inconsistent page sequence or an exceeded page, size or time limit fails that feed. Other tasks retain existing estimates when available. Requests are plain HTTPS GETs. The only key AFK ever sends is one you gave a source yourself (Artificial Analysis, or `--key` on your own), read from the environment variable you named at the moment of the sync, sent only to that source's host, and never written anywhere.
 
-Public boards are slow to add new models. A board that doesn't list a model adds nothing for it: it isn't capped or marked down for that, as it is on the LMArena boards. `afk bench sync` says how many of AFK's models each source matched (`swebench: live synced (80 models, 0 matched)`), so you can tell a board that scores your models from one that doesn't list them yet.
+Public boards may take time to add new models. An absent result contributes no weight to a blend. `afk bench sync` says how many of AFK's models each source matched (`swebench: live synced (80 models, 0 matched)`), so you can tell a board that scores your models from one that doesn't list them yet.
 
 How a board becomes a score:
 
 - A candidate's `arena_match` is compared whole with each row's model name, ignoring case, punctuation and an effort suffix such as `(Max)` or `(High, thinking)`. The best-ranked row wins. A partial name never matches, so `Grok 4.5` can't take the row of `Grok 4.7`.
-- Rank 1 scores 98 on the agent board and 97.5 on the others, 0.9 less per rank, never below 80. `architecture` is 60% agent rank and 40% reasoning rank.
-- A model a reachable board doesn't list is held to the score of the rank after the board's last (basis `capped`), so an unranked model can't outscore a ranked one on a guess.
-- Security specialists are never rescored from a general board, and `frontier_only` models keep their fixed coding scores.
+- Rank 1 scores 98 on the agent board and 97.5 on the others, with 0.9 less per rank through rank 17. Beyond 17 the score drops from the rank-17 value by `5 × ln(1 + 0.18 × (rank − 17))`. This keeps lower ranks distinct without making the score depend on page length. `architecture` is 60% agent rank and 40% reasoning rank.
+- For the agent, web development and overall text boards, an unlisted catalog estimate can be held to the score of the rank after the board's last (basis `capped`), so an unranked model can't outscore a ranked one on a guess. The Coding category never caps a missing score.
+- Security specialists are never rescored from a general board, and `frontier_only` models are excluded from agent-board scoring.
 - When a board is unreachable, the scores it gave last time are carried for 14 days (`AFK_BENCHMARK_CARRY_SEC`), then fall back to the estimates. A score carried for a model whose `arena_match` has since changed is dropped.
-- When no board is reachable, an existing catalog is left exactly as it is.
+- When no board is reachable, AFK keeps the existing catalog. An explicit source opt-out removes its old measurements at the next sync, even during an outage.
 
 On Linux, macOS and other Unix systems, `afk` also refreshes the catalog by itself: when it routes and the catalog is missing, has no measured score, or is more than a day old (`AFK_BENCHMARK_TTL_SEC`), it starts `afk bench sync` in the background and routes with the catalog it has. A failed refresh is retried no sooner than 15 minutes later (`AFK_BENCHMARK_RETRY_SEC`). `AFK_SKIP_BENCHMARK_AUTOSYNC=1`, or naming your own catalog in `AFK_ROUTER_BENCHMARKS_FILE`, turns this off. On other systems there is no background refresh: run `afk bench sync` yourself to keep the catalog current.
 
 ## Blending several sources
 
-When more than one source scores the same model for the same kind of task, its score for that task is their weighted average. Each source's place on its own board becomes a score the way LMArena's ranks do (97.5 for #1, 0.9 less per rank, never below 80), so boards measured in different units (a percentage, an Elo, an index) average on one scale. Every weight is 1 unless `bench.weights.<task>.<source>` says otherwise (`afk bench weight`, or `w` on the Sources view); a weight of 0 leaves the source out.
+When more than one source scores the same model for the same kind of task, its score for that task is their weighted average. Each source's place on its own board becomes a score the way LMArena's ranks do (starting at 97.5 for #1), so boards measured in different units (a percentage, an Elo, an index) average on one scale. Every weight is 1 unless `bench.weights.<task>.<source>` says otherwise (`afk bench weight`, or `w` on the Sources view); a weight of 0 leaves the source out.
 
 - An estimate is never averaged with a measurement: a measured score replaces it.
 - The entry keeps each part (`parts`: the source, its rank and raw result, its score and weight), and a route shows them as `benchmark_parts`; **Why AFK picks** in the Benchmarks tab lists them.

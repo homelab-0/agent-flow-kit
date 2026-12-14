@@ -19,7 +19,9 @@ import (
 
 const benchUsage = `afk bench — the benchmark catalog the router scores models with
 
-  afk bench models [--task KIND] [--harness NAME] [--free] [--local] [--json]
+  afk bench models [--task KIND] [--harness NAME] [--free] [--local]
+                   [--measured] [--tested] [--personal] [--details] [--json]
+  afk bench eval (--local ID | --free opencode/ID) [--run] [--json]
   afk bench sync [--json]   refresh it now from the public leaderboards
   afk bench source ...      list, add, test or turn off a leaderboard
   afk bench weight ...      set a leaderboard's weight in the blend
@@ -34,8 +36,9 @@ score is their weighted average. A score no board measures keeps its fixed
 estimate. afk also refreshes the catalog in the
 background once a day; AFK_SKIP_BENCHMARK_AUTOSYNC=1 turns that off.
 
-Exit status: 0 synced, 3 no leaderboard was reachable (the previous
-catalog is kept), 1 the catalog could not be written.
+Exit status 0 means synced, 3 means no leaderboard was reachable, and 1
+means the catalog could not be written. A source opt-out applies even
+when the other leaderboards are offline.
 `
 
 func benchCmd(argv []string, stdout, stderr io.Writer) int {
@@ -44,6 +47,8 @@ func benchCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch argv[0] {
+	case "eval":
+		return benchEval(core.New(), argv[1:], stdout, stderr)
 	case "models":
 		return benchModels(core.New(), argv[1:], stdout, stderr)
 	case "source", "sources":
@@ -129,12 +134,12 @@ func runSync(ctx context.Context, home string) (bench.Receipt, int) {
 	}
 	return bench.Sync(ctx, bench.Options{
 		Base: router.DefaultCatalogJSON(), Out: bench.CatalogPath(home, os.Getenv), Now: time.Now(), Carry: carry, Feeds: feeds,
-		Sources: srcs, Weights: s.BenchWeights,
+		Sources: srcs, Weights: s.BenchWeights, DisableArena: !s.BenchSourceOn("lmarena"),
 	})
 }
 
 // onlyEnabled skips the feeds config.toml turns off: lmarena covers the
-// three LMArena boards, modelsdev the models.dev feed.
+// LMArena boards, modelsdev the models.dev feed.
 type onlyEnabled struct {
 	next bench.Fetcher
 	s    config.Settings
@@ -168,7 +173,7 @@ func receiptText(r bench.Receipt) string {
 		fmt.Fprintf(&b, "afk bench sync: %s\n", r.Reason)
 		return b.String()
 	case "feeds_unavailable":
-		b.WriteString("No leaderboard was reachable, so nothing was measured this time. Any scores from an earlier sync are kept.\n")
+		b.WriteString("No leaderboard was reachable, so nothing was measured this time. Earlier scores can still appear for enabled boards.\n")
 	default:
 		fmt.Fprintf(&b, "Synced %d candidates, %d measured scores.\n", deref(r.CandidatesCount), deref(r.LiveScores))
 	}
@@ -180,6 +185,7 @@ func receiptText(r bench.Receipt) string {
 			}
 			return st
 		}
+		fmt.Fprintf(&b, "  Arena coding:    %s\n", f.Coding)
 		fmt.Fprintf(&b, "  LMArena agent:   %s\n", state("lmarena_agent", f.Agent))
 		fmt.Fprintf(&b, "  LMArena webdev:  %s\n", state("lmarena_webdev", f.Webdev))
 		fmt.Fprintf(&b, "  LMArena text:    %s\n", state("lmarena_text", f.Text))

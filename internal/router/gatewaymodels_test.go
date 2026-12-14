@@ -403,3 +403,33 @@ func TestBoardIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestDatedMatchesArePerTaskAndExplicit(t *testing.T) {
+	models := []ScoredModel{
+		{ID: "board:test 20260910", Name: "test-20260910", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(87), Basis: "measured"}, "webdev": {Score: f64(80), Basis: "measured"}}},
+		{ID: "board:test 20261017", Name: "test-20261017", Benchmarks: map[string]Benchmark{"webdev": {Score: f64(85), Basis: "measured"}}},
+	}
+	ix := indexBoards(models)
+	m, ok := ix.find("test")
+	if !ok || m.Benchmarks["coding_standard"].Basis != "inferred" || *m.Benchmarks["webdev"].Score != 85 {
+		t.Fatal(m)
+	}
+	exact, _ := ix.find("test20261017")
+	if exact.Benchmarks["webdev"].Basis != "measured" || exact.Benchmarks["coding_standard"].Score != nil {
+		t.Fatal(exact)
+	}
+}
+
+func TestExactAndDatedTaskCoverage(t *testing.T) {
+	ix := indexBoards([]ScoredModel{
+		{ID: "board:demo", Name: "Demo", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(84), Basis: "measured"}}},
+		{ID: "board:demo 20261017", Name: "Demo-20261017", Benchmarks: map[string]Benchmark{"coding_standard": {Score: f64(80), Basis: "measured"}, "coding_complex": {Score: f64(81), Basis: "measured"}}},
+	})
+	sm, ok := ix.find("demo")
+	if !ok || *sm.Benchmarks["coding_standard"].Score != 84 || sm.Benchmarks["coding_complex"].Basis != "inferred" || len(ix.byKey["demo"].Benchmarks) != 1 {
+		t.Fatal(sm)
+	}
+	if _, ok := ix.find("demo20261018"); ok {
+		t.Fatal("borrowed another date")
+	}
+}

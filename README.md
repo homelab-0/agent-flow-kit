@@ -31,6 +31,7 @@ AFK finds the agent CLIs you have installed (Claude Code, Codex, OpenCode, Grok,
 
 If you pay for more than one AI coding plan, or use a mix of plans, free models and a local gateway, you're choosing between them all day: which CLI, which model, how much effort, and whether that subscription has anything left this window. AFK makes that choice for you, shows you why, and gets out of the way.
 
+- **Compare models on your machine.** Press Space in Benchmarks to pin a model and compare scores across tasks. Preview a [five-question trial](docs/reference/benchmark-catalog.md#try-a-model-yourself) with `afk bench eval --free opencode/big-pickle`. Only `--run` sends the questions to OpenCode. `afk bench models --tested` compares completed trials.
 - **See every reported model.** `afk bench models --task complex` lists scores, sources and unranked models. `afk bench models --free --local` shows remote zero-price offers and local engines. [How AFK checks prices](docs/reference/benchmark-catalog.md#free-and-local-models).
 - **Routes on evidence.** It weighs each model's benchmark score for the kind of work, how much is left in each subscription pool, and cost. Quick tasks (a typo, one tool call) run at low effort on a light model, free and local ones first; reviews never go to them. A prompt that names an MCP server goes to a CLI that has it.
 - **Shows its work.** A route card shows the pick, the reason, the pool headroom, and the best option from every other installed CLI before anything starts. You can take it, pick another, or change the effort.
@@ -284,6 +285,7 @@ afk queue add [--when reset] prompt     hold a task until a plan has room
 afk config get|set|edit|path|migrate    your settings
 afk trust add|list|remove [dir]         where yolo may run
 afk bench models [--free] [--local]    inspect models, prices and task coverage
+afk bench eval --local MODEL          preview a coding trial, add --run to start
 afk bench sync [--json]                 refresh the benchmark catalog
 afk bench mine [--json]                 how each CLI and model did on your own runs
 afk report [--month YYYY-MM]            a month on your plans: runs, windows used, tokens

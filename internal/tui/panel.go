@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/homelab-0/agent-flow-kit/internal/benchtrial"
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
@@ -186,26 +187,32 @@ type MineSignal struct {
 
 // BenchRow is one model.
 type BenchRow struct {
-	Endpoint string             `json:"endpoint,omitempty"`
-	Model    string             `json:"model"`
-	Harness  string             `json:"harness"`
-	Via      []engine.Route     `json:"-"`
-	Cost     string             `json:"cost"`
-	Source   string             `json:"inventory"`
-	Note     string             `json:"note,omitempty"`
-	Price    string             `json:"price_source,omitempty"`
-	Score    *float64           `json:"score"`
-	Basis    string             `json:"basis"`
-	Evidence string             `json:"evidence,omitempty"`
-	Raw      any                `json:"raw_value,omitempty"`
-	Listed   int                `json:"listed,omitempty"`
-	Rank     *float64           `json:"rank,omitempty"`
-	Synced   string             `json:"synced,omitempty"`
-	Parts    []engine.BenchPart `json:"parts,omitempty"`
-	Measured []string           `json:"measured_tasks,omitempty"`
-	Solved   int                `json:"solved"`
-	Partly   int                `json:"partly"`
-	Wrong    int                `json:"wrong_pick"`
+	TrialBlocked  bool               `json:"trial_blocked,omitempty"`
+	Trial         *benchtrial.Report `json:"trial,omitempty"`
+	Seen          int                `json:"runs,omitempty"`
+	Adjustment    *float64           `json:"learned_adjustment,omitempty"`
+	PersonalScore *float64           `json:"personal_score,omitempty"`
+	Confidence    string             `json:"evidence_type,omitempty"`
+	Endpoint      string             `json:"endpoint,omitempty"`
+	Model         string             `json:"model"`
+	Harness       string             `json:"harness"`
+	Via           []engine.Route     `json:"-"`
+	Cost          string             `json:"cost"`
+	Source        string             `json:"inventory"`
+	Note          string             `json:"note,omitempty"`
+	Price         string             `json:"price_source,omitempty"`
+	Score         *float64           `json:"score"`
+	Basis         string             `json:"basis"`
+	Evidence      string             `json:"evidence,omitempty"`
+	Raw           any                `json:"raw_value,omitempty"`
+	Listed        int                `json:"listed,omitempty"`
+	Rank          *float64           `json:"rank,omitempty"`
+	Synced        string             `json:"synced,omitempty"`
+	Parts         []engine.BenchPart `json:"parts,omitempty"`
+	Measured      []string           `json:"measured_tasks,omitempty"`
+	Solved        int                `json:"solved"`
+	Partly        int                `json:"partly"`
+	Wrong         int                `json:"wrong_pick"`
 }
 
 // StatusView is the Usage tab (and `afk status`).
@@ -418,14 +425,16 @@ var panelIDs int
 // Panel is the full-screen tabs. It runs on its own (`afk status`) or
 // inside the card's Model (from the composer).
 type Panel struct {
-	src     PanelSource
-	theme   Theme
-	tab     Tab
-	width   int
-	height  int
-	sel     map[Tab]int
-	view    map[Tab]int // the open view of a tab with views ([ and ])
-	taskIdx int
+	src           PanelSource
+	theme         Theme
+	tab           Tab
+	width         int
+	height        int
+	sel           map[Tab]int
+	view          map[Tab]int // the open view of a tab with views ([ and ])
+	taskIdx       int
+	benchPersonal bool
+	benchCompare  string
 	// skillCol is the selected CLI column on the Skills tab.
 	skillCol int
 	mcpCol   int
@@ -1002,6 +1011,12 @@ func (p *Panel) key(k string) tea.Cmd {
 			return p.run("harness", "doctor", h.Name)
 		}
 	case TabBench:
+		if p.viewOf(TabBench) == benchBoard {
+			switch k {
+			case "f", "L", "m", "t", "p", "b", "space", " ":
+				return p.benchBoardKey(k)
+			}
+		}
 		switch k {
 		case "left", "h":
 			p.taskIdx = (p.taskIdx + len(benchTasks) - 1) % len(benchTasks)
@@ -1329,6 +1344,9 @@ func (p *Panel) Lines() []line {
 	}
 	if f := p.filter[p.tab]; f != "" && p.loaded(p.tab) && p.rows() == 0 && p.data.err[p.tab] == "" {
 		body = []line{{sg(t.Dim, " Nothing matches “"+f+"”. "), sg(t.Key, "esc"), sg(t.Dim, " clears the filter.")}}
+		if p.tab == TabBench && p.viewOf(TabBench) == benchBoard && f == "tested" {
+			body = []line{{sg(t.Dim, " No completed trials. Press f or L to find a model, then b to evaluate.")}}
+		}
 		p.askDrawn = false
 	}
 	// A question is waiting for its yes. The frame shows all of it or none

@@ -35,6 +35,8 @@ type Input struct {
 	OnlyPools []string
 	// OnlyEngineURL limits the choice to the local engine at this address.
 	OnlyEngineURL string
+	// DirectLocalTrial checks a specific HTTP engine without launching a CLI.
+	DirectLocalTrial bool
 	// KeepModel, when set, keeps only the models it says yes to (afk
 	// advise: the ones a harness's sub-agents can be put on).
 	KeepModel func(model, canonical string) bool
@@ -771,7 +773,8 @@ func (r *Router) Select(in Input) Route {
 	// LocalPassedOver).
 	var routes, lastResort, busyLocal, blocked []Route
 	for seq, c := range cands {
-		if !probe.Harnesses[c.Harness].Installed {
+		direct := in.DirectLocalTrial && in.OnlyPool == LocalPool && in.OnlyEngineURL != "" && c.LaunchClass == LocalLaunch && c.engineURL == in.OnlyEngineURL
+		if !probe.Harnesses[c.Harness].Installed && !direct {
 			continue
 		}
 		// A CLI whose runs are billed to an API key runs its plan's
@@ -1038,7 +1041,7 @@ func (r *Router) Select(in Input) Route {
 			basis, bname, scoreText = BasisUnrated, "no benchmark", "none"
 		} else if bm.Score == nil {
 			basis = "estimate"
-		} else if (basis == "measured" || basis == "capped") && in.Now.Unix()-bm.SyncedEpoch > in.CarrySec {
+		} else if (basis == "measured" || basis == "inferred" || basis == "capped") && in.Now.Unix()-bm.SyncedEpoch > in.CarrySec {
 			basis = "stale"
 		}
 		if basis == "estimate" {

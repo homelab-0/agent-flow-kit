@@ -348,3 +348,17 @@ func TestFetchSourceReadsKeyFrom(t *testing.T) {
 		t.Errorf("unreadable key: %v", err)
 	}
 }
+
+func TestDisableLastBoard(t *testing.T) {
+	opts := Options{Base: router.DefaultCatalogJSON(), Out: filepath.Join(t.TempDir(), "bench.json"), Now: t0, Carry: DefaultCarry, DisableArena: true,
+		Sources: []Source{{ID: "evals", Name: "Evals", Tasks: []string{"coding_standard"}, Weight: 1}},
+		Feeds:   srcFeeds{src: map[string][]byte{"evals": []byte(`{"rows":[{"model":"Claude 5.5 Opus","pct":75}]}`)}}}
+	_, rc := Sync(t.Context(), opts)
+	want(t, "extra source read", rc, ExitSynced)
+	want(t, "live", read(t, opts.Out).entry(t, "claude-opus-native", "coding_standard")["basis"], "measured")
+	opts.Sources = nil
+	opts.Now = t0.Add(time.Hour)
+	_, rc = Sync(t.Context(), opts)
+	want(t, "reset", rc, ExitSynced)
+	want(t, "estimate", read(t, opts.Out).entry(t, "claude-opus-native", "coding_standard")["score"], baseScore(t, "claude-opus-native", "coding_standard"))
+}
