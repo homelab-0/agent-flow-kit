@@ -96,6 +96,7 @@ func TestLaunchPlansMatchBash(t *testing.T) {
 	}
 	c, bin := testCore(t)
 	trustRepo(t, c)
+	freeOpenCode(t, c)
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			var r engine.Route
@@ -107,6 +108,13 @@ func TestLaunchPlansMatchBash(t *testing.T) {
 				perm = "yolo"
 			}
 			p, err := c.LaunchPlan(context.Background(), r, tc.Mode, perm, tc.Pass, tc.Prompt)
+			if tc.Name == "opencode-pass-model" {
+				// The legacy plan let a second -m override a verified free choice.
+				if err == nil || !strings.Contains(err.Error(), "override the destination") {
+					t.Fatalf("allowed model substitution: %v", err)
+				}
+				return
+			}
 			if !tc.Want.OK {
 				var pe *engine.PlanError
 				if !errors.As(err, &pe) || pe.Reason != tc.Want.Error {
@@ -410,7 +418,8 @@ func TestUntrustedDirectoryKeepsProjectConfigOut(t *testing.T) {
 
 	// A CLI with no such flag gets the note alone; one that checks trust
 	// itself gets nothing.
-	oc := engine.Route{Harness: "opencode", Model: "m", LaunchClass: "opencode", CostClass: "free", EntitlementPool: "opencode-free"}
+	freeOpenCode(t, c)
+	oc := engine.Route{Harness: "opencode", Model: "opencode/big-pickle", LaunchClass: "opencode", CostClass: "free", EntitlementPool: "opencode-free"}
 	p, err = c.LaunchPlan(context.Background(), oc, "print", "ask", nil, "x")
 	if err != nil || !strings.Contains(p.ConfigNote, "afk can't keep opencode") {
 		t.Fatalf("opencode: %+v %v", p, err)

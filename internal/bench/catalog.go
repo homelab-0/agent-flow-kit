@@ -175,9 +175,10 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 		return e
 	}
 	measured := func(feed string, hit *Row, score float64, label string) map[string]any {
+		listed := map[string]int{"lmarena_agent": len(s.ag), "lmarena_text": len(s.tx), "lmarena_webdev": len(s.wd)}[feed]
 		return map[string]any{
 			"score": score, "benchmark": label, "live": true, "basis": "measured", "feed": feed,
-			"rank": hit.Rank, "value": hit.Value, "match": match, "synced_at": s.ts, "synced_epoch": s.now,
+			"listed": listed, "rank": hit.Rank, "value": hit.Value, "match": match, "synced_at": s.ts, "synced_epoch": s.now,
 		}
 	}
 	// A score an earlier sync read off a reachable board, for the same
@@ -216,7 +217,7 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 			return nil
 		}
 		out := clone(e)
-		for _, k := range []string{"feed", "rank", "value", "match", "synced_at", "synced_epoch", "text_score", "text_synced_epoch"} {
+		for _, k := range []string{"feed", "rank", "listed", "value", "match", "synced_at", "synced_epoch", "text_score", "text_synced_epoch"} {
 			delete(out, k)
 		}
 		out["live"], out["basis"] = false, "estimate"
@@ -239,7 +240,7 @@ func (s *syncer) candidate(c map[string]any) map[string]any {
 		limit := RankScore(top, last+1)
 		if score, _ := number(e["score"]); score > limit {
 			out := clone(e)
-			for _, k := range []string{"rank", "value", "text_score", "text_synced_epoch"} {
+			for _, k := range []string{"rank", "listed", "value", "text_score", "text_synced_epoch"} {
 				delete(out, k)
 			}
 			name := "Estimate"

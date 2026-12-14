@@ -292,6 +292,12 @@ func (r *Router) PoolFor(harness, model string) string {
 	if planPool[harness] != "" && planHome[planPool[harness]] == harness && onAPIKey(r.Probe, harness) {
 		return MeteredPool
 	}
+	if harness == "opencode" && r.Probe != nil && r.Probe.OpenCodePrices != nil {
+		if r.Probe.OpenCodeCost(model) == RuleFree {
+			return "opencode-free"
+		}
+		return ""
+	}
 	var cands []Candidate
 	if r.Catalog != nil {
 		cands = r.Catalog.Candidates

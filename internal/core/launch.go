@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,7 +15,9 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 var (
@@ -93,6 +94,9 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 		return planError("the " + pool + " plan login is never used for a local model")
 	}
 
+	if err := c.admitCost(ctx, r, pass); err != nil {
+		return nil, err
+	}
 	if perm == "" {
 		perm = "ask"
 	}
@@ -704,4 +708,38 @@ func (c *Core) repoMode(s Settings) string {
 		}
 	}
 	return out
+}
+
+// A card may stay open past a price refresh or a change of account.
+// Repeat the exact membership and price checks when building the launch.
+type costDenied struct{ reason string }
+
+func (e *costDenied) Error() string { return e.reason }
+func (c *Core) admitCost(ctx context.Context, r engine.Route, pass []string) error {
+	s, err := c.LoadSettings(c.Cwd)
+	if err != nil {
+		return err
+	}
+	free := r.Harness == "opencode" && !r.IsGateway() && (r.CostClass == "free" || r.EntitlementPool == "opencode-free")
+	if s.ZeroSpend && !r.IsLocal() && !free {
+		return &costDenied{"route.zero_spend requires a local engine or a verified free model"}
+	}
+	if !free {
+		return nil
+	}
+	for _, arg := range pass {
+		if strings.HasPrefix(arg, "-m") || strings.HasPrefix(arg, "--model") || strings.HasPrefix(arg, "--server") || strings.HasPrefix(arg, "--attach") || strings.HasPrefix(arg, "--agent") {
+			return &costDenied{"cannot override the destination of a verified free route via --pass"}
+		}
+	}
+	var a harness.Account
+	if c.Accounts != nil {
+		a, _ = c.Accounts(ctx, "opencode")
+	} else {
+		a, _ = harness.Ask(ctx, c.Harness, "opencode")
+	}
+	if !s.BenchSourceOn("modelsdev") || !a.ModelsKnown || !slices.Contains(a.Models, r.Model) || modelprice.Load(c.Home, c.getenv).Cost(r.Model, c.now()) != modelprice.Free {
+		return &costDenied{"OpenCode no longer lists this model with a verified zero price. Run afk bench sync and check afk bench models"}
+	}
+	return nil
 }

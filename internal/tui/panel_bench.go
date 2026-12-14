@@ -6,9 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/homelab-0/agent-flow-kit/internal/engine"
-
 	tea "charm.land/bubbletea/v2"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 // The Benchmarks tab's views, switched with [ and ].
@@ -190,7 +189,7 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 	if v.Source != "" {
 		out = append(out, line{sg(t.Dim, " scored by  "), sg(t.Plain, v.Source)})
 	}
-	bw := 12
+	bw := 7
 	if w >= 100 {
 		bw = 20
 	}
@@ -207,13 +206,17 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 		lo = 0
 	}
 	scoreHead := "score"
-	if lo > 0 {
+	if lo > 0 && bw >= 15 {
 		scoreHead = fmt.Sprintf("score (bars from %.0f)", lo)
 	}
-	out = append(out, nil, line{sg(t.Dim, "   #  "+col("model", 20)+col("via", 10)+col(scoreHead, bw+8)+col("basis", 10)+"your runs")})
+	out = append(out, nil, line{sg(t.Dim, "   #  "+col("model", 20)+col("via", 10)+col("cost", 9)+col(scoreHead, bw+8)+col("basis", 10)+"your runs")})
 	for i, r := range v.Rows {
-		row := append(line{sg(t.Dim, fmt.Sprintf(" %2d  ", i+1)), sg(t.Plain, gapCol(r.Model, 20))}, t.viaLogos(r.Via)...)
-		row = append(row, sg(t.Plain, " "))
+		rank := "  —  "
+		if r.Score != nil {
+			rank = fmt.Sprintf(" %2d  ", i+1)
+		}
+		row := append(line{sg(t.Dim, rank), sg(t.Plain, gapCol(r.Model, 20))}, t.viaLogos(r.Via)...)
+		row = append(row, sg(t.Plain, " "+col(r.Cost, 9)))
 		if r.Score != nil {
 			pct := *r.Score
 			row = append(row, p.wideMeterAccent((pct-lo)*100/(100-lo), bw)...)
@@ -223,16 +226,43 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 		}
 		bst := t.OK
 		switch r.Basis {
-		case "estimate", "stale":
+		case "estimate", "stale", "unrated":
 			bst = t.Dim
 		case "capped", "partial":
 			bst = t.Warn
 		}
 		row = append(row, sg(bst, " "+col(r.Basis, 10)), sg(t.Plain, ratingsText(r)))
-		out = append(out, p.selRow(row, i, w))
+		selected := p.selRow(row, i, w)
+		if i == p.sel[TabBench] && r.Source != "" {
+			out = append(out, append(selected, scrollAnchor()))
+			more := []string{r.Model, r.Harness, r.Source}
+			if r.Price != "" {
+				more = append(more, r.Price)
+			}
+			if r.Note != "" {
+				more = append(more, r.Note)
+			}
+			if r.Evidence != "" {
+				more = append(more, r.Evidence)
+			}
+			if r.Rank != nil && r.Listed > 0 {
+				more = append(more, fmt.Sprintf("rank %.0f of %d fetched rows", *r.Rank, r.Listed))
+			}
+			if r.Synced != "" {
+				more = append(more, "synced "+r.Synced)
+			}
+			if len(r.Measured) > 0 {
+				more = append(more, "Measured for "+strings.Join(r.Measured, ", "))
+			}
+			for _, s := range wrap(CleanOutput(strings.Join(more, " · ")), max(w-6, 20)) {
+				out = append(out, line{sg(t.Dim, "     "+s), scrollAnchor()})
+			}
+		} else {
+			out = append(out, selected)
+		}
 	}
 	if len(v.Rows) == 0 {
-		out = append(out, line{sg(t.Dim, "   no model on your CLIs is scored for "+cur)})
+		out = append(out, line{sg(t.Dim, "   no matching models for "+cur)})
 	}
 	if best, ok := bestRoute(v.Routes); ok {
 		bx := boxW(w)
@@ -257,7 +287,7 @@ func (p *Panel) benchBoardLines(w int) ([]line, line) {
 		line{sg(t.OK, " measured"), sg(t.Dim, " read off a leaderboard   "), sg(t.Warn, "capped"), sg(t.Dim, " the board doesn't list it")},
 		line{sg(t.Dim, " estimate AFK's catalog figure, not measured")},
 		line{sg(t.Dim, " your runs: your ratings after runs, ✓ solved  ~ partly  ✗ wrong pick")})
-	return out, line{sg(t.Key, "←→"), sg(t.Dim, " task  "), sg(t.Key, "s"), sg(t.Dim, " sync  ")}
+	return out, line{sg(t.Key, "←→"), sg(t.Dim, " task  "), sg(t.Key, "s"), sg(t.Dim, " sync  "), sg(t.Key, "/"), sg(t.Dim, " filter · cost:free")}
 }
 
 // wideMeterAccent is a 0-100 score as a bar n cells wide with eighth

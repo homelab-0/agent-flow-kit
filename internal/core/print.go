@@ -460,7 +460,8 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		if errors.As(err, &pe) {
 			reason = pe.Reason
 		}
-		return oneshot.Output{Exit: 127, LaunchError: fmt.Sprintf("cannot launch %s / %s here: %s", r.Harness, r.Model, reason)}, false
+		var denied *costDenied
+		return oneshot.Output{AdmissionDenied: errors.As(err, &denied), Exit: 127, LaunchError: fmt.Sprintf("cannot launch %s / %s here: %s", r.Harness, r.Model, reason)}, false
 	}
 	answerFile := ""
 	var ans struct {

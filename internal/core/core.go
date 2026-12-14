@@ -23,6 +23,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/hw"
 	"github.com/homelab-0/agent-flow-kit/internal/loadtime"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
@@ -378,6 +379,11 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 		installed = router.VerifyBinaries(ctx, c.Harness, c.getenv)
 	}
 	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
+	prices := modelprice.Snapshot{}
+	if s.BenchSourceOn("modelsdev") {
+		prices = modelprice.Load(c.Home, c.getenv)
+	}
+	probe.OpenCodePrices = &prices
 	c.keepUsage(probe)
 	r := &router.Router{Catalog: cat, Probe: probe, Discovered: c.discovered(), Pacing: s.Pacing, Gateway: gatewaySettings(s)}
 	if len(probe.Local) > 0 {
@@ -1186,6 +1192,10 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		} else if name != "" {
 			return nil, &NoRouteError{fmt.Sprintf("the rule %q doesn't allow %s / %s for this task here; AFK never sets a rule aside (afk rules lists them)", name, pinH, pinM)}
 		}
+		if pinH == "opencode" && st.r.Probe.OpenCodeCost(pinM) != modelprice.Free && !st.settings.AllowMetered &&
+			(held != nil || f.NotYourPin || f.Harness == "" || strings.HasPrefix(pinM, "opencode/")) {
+			return nil, &NoRouteError{"OpenCode price is unverified or metered for " + pinM + ". Run afk bench sync and check afk bench models"}
+		}
 		// A conversation that began on the plan is not carried on to an
 		// API key unasked. The CLI was AFK's pick, and with pay-per-token
 		// routes off AFK doesn't pick one that bills a key.
@@ -1202,6 +1212,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		choice := map[string]any{
 			"harness": pinH, "model": pinM, "effort": nilIfEmpty(f.Effort), "entitlement_pool": nil,
 			"reason": "pinned by --harness and --model", "pinned": true,
+		}
+		if pinH == "opencode" && st.r.Probe.OpenCodeCost(pinM) == modelprice.Free {
+			choice["entitlement_pool"], choice["cost_class"], choice["is_free"] = "opencode-free", "free", true
 		}
 		// A pin is yours to make, on a CLI that bills an API key too.
 		// The route says what it will cost.

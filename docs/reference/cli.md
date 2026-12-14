@@ -12,6 +12,7 @@ afk harness files|settings ...     each CLI's own instruction file, sub-agents a
 afk harness adopt [--dry-run]      take on the MCP servers, skills and files your CLIs already have
 afk harness extensions [on|off]    each CLI's hooks, plugins and commands, switched in place
 afk harness update --all            update every installed CLI with something newer
+afk bench models [--task KIND] [--harness NAME] [--free] [--local] [--json]  inspect task scores and costs
 afk bench sync [--json]            refresh the benchmark catalog now
 afk bench source list|add|test|on|off|rm   the leaderboards AFK blends
 afk bench weight <source> <weight> [tasks]  a leaderboard's weight in the blend

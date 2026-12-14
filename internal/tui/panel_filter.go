@@ -89,7 +89,10 @@ func (p *Panel) refilter(t Tab) {
 				for _, x := range r.Via {
 					via = append(via, x.Harness, x.GatewayKind, x.Engine)
 				}
-				return match(append(via, r.Model)...)
+				if strings.HasPrefix(f, "cost:") {
+					return r.Cost == strings.TrimPrefix(f, "cost:")
+				}
+				return match(append(via, r.Harness, r.Model, r.Cost, r.Basis, r.Evidence)...)
 			})
 			c.Mine = keep(v.Mine, func(r MineRow) bool { return match(r.Harness, r.Model) })
 			p.data.bench = &c

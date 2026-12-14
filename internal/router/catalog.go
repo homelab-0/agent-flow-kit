@@ -19,6 +19,9 @@ var defaultCatalog []byte
 
 // Benchmark is one score for one task class.
 type Benchmark struct {
+	Value       any      `json:"value,omitempty"`
+	Listed      int      `json:"listed,omitempty"`
+	Rank        *float64 `json:"rank,omitempty"`
 	Score       *float64 `json:"score"`
 	Name        string   `json:"benchmark"`
 	Source      string   `json:"source,omitempty"`

@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
@@ -39,7 +39,8 @@ type accountEntry struct {
 // the limits on some models alone (Account.ModelWindows), 3 since they
 // carry the limits a vendor names over a whole plan (Window.Label) and
 // Claude Code's own usage reading.
-const accountFormat = 3
+// Version 4 includes all visible Codex model pages.
+const accountFormat = 4
 
 // accountsPath is where account reports are kept between runs:
 // AFK_ACCOUNTS_FILE, else ~/.local/state/afk/accounts.json. It holds

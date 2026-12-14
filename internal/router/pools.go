@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 )
 
 // PoolsSchema is the version of the pool probe document.
@@ -293,6 +294,9 @@ func vendorQuota(st HarnessState, now int64) (quota, bool) {
 
 // Probe is the state of every pool and CLI at routing time.
 type Probe struct {
+	// OpenCodePrices is attached by the live router. A serialized pool
+	// report is not evidence for prices on another machine.
+	OpenCodePrices    *modelprice.Snapshot    `json:"-"`
 	Schema            string                  `json:"schema"`
 	Harnesses         map[string]HarnessState `json:"harnesses"`
 	AuthAlerts        []any                   `json:"auth_alerts"`

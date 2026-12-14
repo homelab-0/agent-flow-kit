@@ -278,7 +278,7 @@ func (r *Router) pinSubject(harness, model string) (s ruleSubject, known bool) {
 	case harness == "opencode":
 		// OpenCode's own free models are the only ones of its models
 		// whose price is known.
-		if !(strings.HasPrefix(model, "opencode/") && strings.HasSuffix(model, "-free")) {
+		if r.Probe.OpenCodeCost(model) != RuleFree {
 			return s, false
 		}
 		s.pool, s.class, s.unsure = pool, RuleFree, false

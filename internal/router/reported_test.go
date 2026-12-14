@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
+	"github.com/homelab-0/agent-flow-kit/internal/modelprice"
 )
 
 // reportedProbe is a probe where every plan CLI is installed and signed
@@ -187,6 +188,7 @@ func TestOnlyOpenCodesFreeModelsComeFromItsList(t *testing.T) {
 	st := p.Harnesses["opencode"]
 	st.account(harness.Account{ModelsKnown: true, Models: []string{"opencode/beam-free", "anthropic/claude-opus-5-5", "opencode/paid-pro"}})
 	p.Harnesses["opencode"] = st
+	p.OpenCodePrices = &modelprice.Snapshot{Checked: p.now(), Models: map[string]string{"opencode/beam-free": "free"}}
 	var got []string
 	for _, c := range withReported(nil, p) {
 		if c.Harness == "opencode" {
