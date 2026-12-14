@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.18.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.17.0...v0.18.0) (2026-12-14)
+
+
+### Features
+
+* **runs:** recover a background patch on another CLI's plan ([#397](https://github.com/homelab-0/agent-flow-kit/issues/397)) ([d9a4d22](https://github.com/homelab-0/agent-flow-kit/commit/d9a4d22d6b0adddfb763d1c7acb58d82e39e7043))
+
+
+### Fixes
+
+* **queue:** shared plan slots survive PID reuse, stale locks and clock skew ([#393](https://github.com/homelab-0/agent-flow-kit/issues/393)) ([70620fc](https://github.com/homelab-0/agent-flow-kit/commit/70620fc351a7a75804ba9582733dedb63a8c411c))
+* **runs:** prove applies only the patch it checked, and always cleans up ([#392](https://github.com/homelab-0/agent-flow-kit/issues/392)) ([c4bde40](https://github.com/homelab-0/agent-flow-kit/commit/c4bde40d674bd21c43823a927d7e25447eb29342))
+* **serve:** agent keys fit a tool loop and read every SSE stream ([#394](https://github.com/homelab-0/agent-flow-kit/issues/394)) ([d3050cf](https://github.com/homelab-0/agent-flow-kit/commit/d3050cfef43f0926c7734c07e37aa76bf7fc3f54))
+
 ## [0.17.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.16.0...v0.17.0) (2026-12-13)
 
 
