@@ -25,6 +25,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runevents"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -34,8 +35,14 @@ const raceUsage = `afk race — the same task on two routes from different vendo
   afk race [options] [--] "<prompt>"   run it on both, side by side
   afk race keep <race> a|b|none        choose later: bring in one side's
                                        changes, or neither
+  afk race diff <race> a|b             inspect a blind candidate's patch
+  afk race review <race> [--json]      reopen a blind comparison
+  afk race reveal <race>               show routes after a blind decision
 
 Options:
+  --blind               randomize the sides and judge patches without
+                        route labels. --check compares fresh copies twice.
+  --learn               with --blind --check, save verified outcomes
   --check "<command>"   run this in each side's worktree once its CLI is
                         done ("go test ./..."), and show whether it passed
   --check-timeout <d>   how long the check may take (default 10m)
@@ -74,9 +81,10 @@ type raceOpts struct {
 	Task, Mode   string
 	// ModeGiven is whether --mode was given; without it Mode is the
 	// default, which the repository's permissions.default can tighten.
-	ModeGiven bool
-	Keep      string
-	JSON      bool
+	ModeGiven    bool
+	Keep         string
+	JSON         bool
+	Blind, Learn bool
 }
 
 func parseRace(argv []string) (raceOpts, error) {
@@ -102,6 +110,16 @@ func parseRace(argv []string) (raceOpts, error) {
 		case "--":
 			words = append(words, argv[i+1:]...)
 			i = len(argv)
+			continue
+		case "--blind", "--learn":
+			if name != a {
+				return o, fmt.Errorf("%s takes no value", name)
+			}
+			if name == "--blind" {
+				o.Blind = true
+			} else {
+				o.Learn = true
+			}
 			continue
 		case "--json":
 			o.JSON = true
@@ -150,6 +168,12 @@ func parseRace(argv []string) (raceOpts, error) {
 		}
 	}
 	o.Prompt = strings.TrimSpace(strings.Join(words, " "))
+	if o.Blind && o.Keep != "" {
+		return o, errors.New("--blind requires a decision after review, omit --keep")
+	}
+	if o.Learn && (!o.Blind || o.Check == "") {
+		return o, errors.New("--learn requires --blind and --check")
+	}
 	if len(o.Harnesses) == 2 && o.Harnesses[0] == o.Harnesses[1] {
 		return o, fmt.Errorf("both sides are %s; a race needs two different CLIs", o.Harnesses[0])
 	}
@@ -293,9 +317,11 @@ type raceSide struct {
 	Patch string     `json:"patch,omitempty"`
 	Check *raceCheck `json:"check,omitempty"`
 
-	tree   *worktree.Tree
-	record bool
-	rec    runrec.Record
+	tree    *worktree.Tree
+	record  bool
+	rec     runrec.Record
+	blind   bool
+	verdict string
 }
 
 // race is a race as it ended.
@@ -352,8 +378,11 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 			rc.say("the runs' records couldn't be saved, so choose before afk race ends")
 		}
 	}
+	if o.Blind && ids[0] == "" {
+		return nil, errors.New("blind review needs two saved run records")
+	}
 	for i, r := range sides {
-		s := &raceSide{Side: string(rune('a' + i)), Route: r}
+		s := &raceSide{Side: string(rune('a' + i)), Route: r, blind: o.Blind}
 		id := ids[i]
 		s.record = id != ""
 		if id == "" {
@@ -384,6 +413,11 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 		s.Run, s.tree = id, &t
 		rs.Sides = append(rs.Sides, s)
 	}
+	a, b := rs.Sides[0].tree, rs.Sides[1].tree
+	if a.Base != b.Base || a.Repo != b.Repo || a.Sub != b.Sub {
+		rc.abandon(rs)
+		return nil, errors.New("checkout changed between race worktrees, neither CLI was started")
+	}
 	if rs.Sides[0].record {
 		rs.ID = rs.Sides[0].Run
 	}
@@ -396,6 +430,11 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 		}()
 	}
 	wg.Wait()
+	if o.Blind {
+		for _, s := range rs.Sides {
+			judgePatch(ctx, o, s)
+		}
+	}
 	for _, s := range rs.Sides {
 		rc.save(rs, s)
 	}
@@ -408,6 +447,9 @@ func (rc *racer) run(ctx context.Context, o raceOpts, sides [2]engine.Route) (*r
 			}
 		}
 		rs.ID = ""
+		if o.Blind {
+			return nil, errors.New("could not save blind race, retained patches are listed by afk worktrees")
+		}
 		rc.say("the runs' records couldn't be saved, so choose before afk race ends")
 	}
 	return rs, nil
@@ -473,6 +515,10 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 		defer evs.Close()
 	}
 	req := core.PrintRequest{Where: "race", Flags: f, Prompt: o.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
+	if o.Blind {
+		req.Flags.OwnSignIn = true
+		req.BeforeAttempt = blindPlan(s.Route)
+	}
 	label := s.Side + " " + s.Route.Harness
 	started := time.Now()
 	res, err := c.Print(ctx, req, func(line string) { rc.say("%s: %s", label, line) })
@@ -507,7 +553,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	} else {
 		rc.say("%s failed in %s (exit %d)", label, (time.Duration(s.Seconds) * time.Second).String(), s.Exit)
 	}
-	if o.Check != "" && ctx.Err() == nil {
+	if !o.Blind && o.Check != "" && ctx.Err() == nil {
 		s.Check = rc.check(ctx, t, o)
 		pass := "passed"
 		if !s.Check.Passed {
@@ -519,7 +565,7 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 		rc.say("%s: the check %s", label, pass)
 	}
 	settle()
-	if s.tree != nil {
+	if s.tree != nil && !o.Blind {
 		pctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		var b bytes.Buffer
 		if err := worktree.Patch(pctx, *s.tree, &b); err == nil {
@@ -538,6 +584,14 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	}
 	if s.tree != nil {
 		s.rec.Dir = s.tree.Dir()
+		if o.Blind {
+			pctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if c, err := worktree.Capture(pctx, *s.tree); err == nil {
+				s.rec.Patch, s.rec.Base = c.Digest(), s.tree.Base
+				c.Close()
+			}
+		}
 		if s.OK && s.Patch != "" && (s.Check == nil || s.Check.reliable()) {
 			s.rec.Patch, s.rec.Base = fmt.Sprintf("%x", sha256.Sum256([]byte(s.Patch))), s.tree.Base
 		}
@@ -635,7 +689,7 @@ func (rc *racer) save(rs *race, s *raceSide) {
 			other = o.Run
 		}
 	}
-	s.rec.Race = &runrec.Race{ID: rs.ID, Side: s.Side, Other: other}
+	s.rec.Race = &runrec.Race{ID: rs.ID, Side: s.Side, Other: other, Blind: s.blind, Verdict: s.verdict}
 	if s.Check != nil && s.Check.reliable() {
 		e := s.Check.Exit
 		s.rec.Race.Check = &e
@@ -653,6 +707,26 @@ func (rc *racer) save(rs *race, s *raceSide) {
 // changes go in all or none; when they don't apply, nothing is changed,
 // nothing is removed and the choice is not recorded.
 func keep(ctx context.Context, root, runs string, sides []*raceSide, choice string) (applied []string, warn []string, err error) {
+	// A terminal and a later "race keep" can both have loaded the same
+	// undecided pair. Serialize the re-read, application and decision.
+	if runs != "" && len(sides) > 0 && sides[0].Run != "" {
+		lock, err := statefile.FileLock(runs, filepath.Join(runs, sides[0].Run+".json"))
+		if err != nil {
+			return nil, nil, err
+		}
+		defer lock.Release()
+		if sides[0].blind {
+			current, err := raceSides(runs, sides[0].Run)
+			if err != nil {
+				return nil, nil, err
+			}
+			for i, s := range current {
+				if !s.blind || s.Run != sides[i].Run || s.rec.Patch != sides[i].rec.Patch {
+					return nil, nil, errors.New("blind race records changed")
+				}
+			}
+		}
+	}
 	if runs != "" {
 		for _, s := range sides {
 			if s.Run == "" {
@@ -675,7 +749,7 @@ func keep(ctx context.Context, root, runs string, sides []*raceSide, choice stri
 		}
 	}
 	tree := func(s *raceSide) (*worktree.Tree, error) {
-		if s.Run == "" {
+		if s.Run == "" || s.blind && s.Branch == "" {
 			return nil, nil
 		}
 		t, err := worktree.Load(root, s.Run)
@@ -693,7 +767,12 @@ func keep(ctx context.Context, root, runs string, sides []*raceSide, choice stri
 		}
 		return &t, nil
 	}
-	if chosen != nil {
+	if len(sides) > 0 && sides[0].blind {
+		applied, err = applyBlind(ctx, root, sides, chosen)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else if chosen != nil {
 		t, err := tree(chosen)
 		if err != nil {
 			return nil, nil, err
@@ -741,6 +820,8 @@ func raceCmd(argv []string, stdin *os.File, stdout, stderr io.Writer) int {
 			return 0
 		case "keep":
 			return raceKeepCmd(argv[1:], stdout, stderr)
+		case "diff", "reveal", "review":
+			return raceReviewCmd(argv, stdout, stderr)
 		}
 	}
 	o, err := parseRace(argv)
@@ -759,7 +840,9 @@ func raceCmd(argv []string, stdin *os.File, stdout, stderr io.Writer) int {
 		return 1
 	}
 	for _, w := range s.Warnings {
-		fmt.Fprintln(stderr, "afk: warning:", w)
+		if !o.Blind {
+			fmt.Fprintln(stderr, "afk: warning:", w)
+		}
 	}
 	runs, err := runrec.Dir()
 	if err != nil {
@@ -786,6 +869,9 @@ func isTerminal(w io.Writer) bool {
 func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask bool, stdout, stderr io.Writer) int {
 	var mu sync.Mutex
 	rc.note = func(line string) {
+		if o.Blind {
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		fmt.Fprintln(stderr, line)
@@ -799,12 +885,23 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 			fmt.Fprintln(stderr, "afk race: interrupted")
 			return 130
 		}
-		fmt.Fprintln(stderr, "afk race:", err)
+		if o.Blind {
+			fmt.Fprintln(stderr, "afk race: could not select two eligible plans for a blind race. Check afk status.")
+		} else {
+			fmt.Fprintln(stderr, "afk race:", err)
+		}
 		code := core.ExitCode(err)
 		if code == 0 || code == 5 {
 			code = 1
 		}
 		return code
+	}
+	if o.Blind {
+		if err := shuffleRace(&sides); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stderr, "Blind race on two plans. Edits may use auto in isolated worktrees. Ctrl+C stops both.")
 	}
 	for i, r := range sides {
 		rc.say("%c  %s", 'a'+i, routeName(r))
@@ -859,6 +956,15 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		return raceExit(rs)
 	}
 	if o.JSON {
+		if o.Blind {
+			if code := printJSON(stdout, stderr, ballot(rs)); code != 0 {
+				return code
+			}
+			if interrupted {
+				return 130
+			}
+			return raceExit(rs)
+		}
 		if code := printJSON(stdout, stderr, rs); code != 0 {
 			return code
 		}
@@ -867,7 +973,11 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 		}
 		return raceExit(rs)
 	}
-	rc.show(stdout, rs)
+	if o.Blind {
+		showBallot(stdout, rs)
+	} else {
+		rc.show(stdout, rs)
+	}
 	if interrupted {
 		fmt.Fprintln(stdout, "\nStopped.", later(rs))
 		return 130
@@ -933,6 +1043,9 @@ func (rc *racer) main(ctx context.Context, o raceOpts, in *bufio.Reader, ask boo
 			continue
 		}
 		keptLine(stdout, line, applied, rc.repo)
+		if o.Blind {
+			revealSides(stdout, rs.Sides)
+		}
 		return raceExit(rs)
 	}
 }
@@ -1061,6 +1174,12 @@ func tailLines(s string, n int) string {
 }
 
 func (rc *racer) diff(stdout, stderr io.Writer, rs *race, side string) {
+	if rs.Sides[0].blind {
+		if err := blindDiff(stdout, rc.root, rs.Sides, side); err != nil {
+			fmt.Fprintln(stderr, err)
+		}
+		return
+	}
 	for _, s := range rs.Sides {
 		if s.Side != side {
 			continue
@@ -1115,11 +1234,18 @@ func raceKeepCmd(argv []string, stdout, stderr io.Writer) int {
 		repo = "your checkout"
 	}
 	keptLine(stdout, choice, applied, repo)
+	if sides[0].blind {
+		revealSides(stdout, sides)
+	}
 	return 0
 }
 
 // raceSides reads a race's two sides back from their run records.
 func raceSides(runs, id string) ([]*raceSide, error) {
+	return loadRace(runs, id, false)
+}
+
+func loadRace(runs, id string, reveal bool) ([]*raceSide, error) {
 	first, err := runrec.Get(runs, id)
 	if err != nil || first.Where != "race" || first.Race == nil || first.Race.ID != id || first.Race.Side != "a" {
 		return nil, fmt.Errorf("%s is not a race (afk race prints its id)", id)
@@ -1129,9 +1255,15 @@ func raceSides(runs, id string) ([]*raceSide, error) {
 		return nil, fmt.Errorf("the other side of %s (%q) has no matching record", id, first.Race.Other)
 	}
 	recs := []runrec.Record{first, other}
+	if first.Race.Blind != other.Race.Blind {
+		return nil, errors.New("mismatched blind race records")
+	}
+	if reveal && (!first.Race.Blind || first.Race.Kept == nil || other.Race.Kept == nil) {
+		return nil, errors.New("reveal requires a settled blind race")
+	}
 	var sides []*raceSide
 	for _, r := range recs {
-		if r.Race.Kept != nil {
+		if !reveal && r.Race.Kept != nil {
 			was := "neither"
 			for _, x := range recs {
 				if x.Race.Kept != nil && *x.Race.Kept {
@@ -1140,7 +1272,7 @@ func raceSides(runs, id string) ([]*raceSide, error) {
 			}
 			return nil, fmt.Errorf("race %s was already settled: you kept %s", id, was)
 		}
-		sides = append(sides, &raceSide{Side: r.Race.Side, Run: r.ID, Branch: r.Worktree, Route: r.Route})
+		sides = append(sides, &raceSide{Side: r.Race.Side, Run: r.ID, Branch: r.Worktree, Route: r.Route, rec: r, blind: r.Race.Blind, verdict: r.Race.Verdict})
 	}
 	return sides, nil
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -79,6 +80,12 @@ func (b *capBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 func (c *Candidate) Close()         { _ = RemoveAll(c.dir) }
 func (c *Candidate) Digest() string { return c.digest }
+
+// Show writes the frozen diff, so review never displays a later patch.
+func (c *Candidate) Show(w io.Writer) error {
+	_, err := io.Copy(w, bytes.NewReader(c.data))
+	return err
+}
 
 // RemoveAll is os.RemoveAll that also clears folders a check made
 // read-only (Go's module cache is), so a scratch copy never stays behind.

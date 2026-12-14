@@ -38,8 +38,7 @@ and the patch. A worktree is not a sandbox. No chat history is forwarded.
 // cannot tell us what that route will cost when a slot opens.
 func recoveryCheck(j bg.Job, t worktree.Tree) func(context.Context, engine.Route) error {
 	return func(ctx context.Context, r engine.Route) error {
-		pool := router.RunPlan(r)
-		if r.Harness != j.Harness || pool == "" || pool != router.OwnPlan(j.Harness) || r.IsGateway() || r.IsLocal() || r.PoolQuotaSource == router.SourceAPIKey || j.Pool != pool {
+		if r.Harness != j.Harness || !nativePlan(r) || j.Pool != router.RunPlan(r) {
 			return errors.New("recovery requires the selected CLI on its own subscription, without API billing or extra usage")
 		}
 		if t.Base != j.Recovery.Base || t.Dir() != j.Dir || filepath.Join(t.Repo, t.Sub) != j.Repo || t.Where != "bg" {
