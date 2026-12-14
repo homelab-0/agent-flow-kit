@@ -12,7 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/bg"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 )
 
 func adaptiveOpts(t *testing.T, check string, flags ...string) raceOpts {
@@ -70,6 +74,9 @@ func TestAdaptiveStops(t *testing.T) {
 			items := listRuns(r.rc.c.Home, time.Time{}, 10)
 			if len(items) != 1 || items[0].Where != "adaptive" || !items[0].Changes {
 				t.Fatal(items)
+			}
+			if view, ok := runDetail(r.rc.c.Home, a.Run); !ok || view.Run.Where != items[0].Where {
+				t.Fatal("solo run detail disagrees with the inbox", view.Run.Where)
 			}
 			if _, err = os.Stat(filepath.Join(r.repo, "claude-secret.txt")); !os.IsNotExist(err) {
 				t.Fatal("applied without consent")
@@ -204,6 +211,40 @@ func TestAdaptiveNeverEscalatesUnverifiedWork(t *testing.T) {
 				t.Fatal(code, out, errs, err)
 			}
 		})
+	}
+}
+
+func TestAdaptiveUsesPlanWithRoom(t *testing.T) {
+	r := blindRig(t)
+	c := r.rc.c
+	setConfig(t, c.Home, "[limits.plan]\nshared = true\nconcurrent = 1\nper_hour = 0\n")
+	o := adaptiveOpts(t, "true", "--json", "--allow-second")
+	f := engine.RouteFlags{Repo: r.repo, Perm: o.Mode, NotYourPin: true, PermIsDefault: true}
+	pick, ok := r.rc.adaptivePick(t.Context(), f, o, nil)
+	if !ok {
+		t.Fatal("no first choice")
+	}
+	finish, err := bg.ReservePlan(statedir.Dir(c.Home, c.Getenv), router.RunPlan(pick), bg.Limits{Concurrent: 1}, c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish(false)
+	code, out, errs := r.race(t, o, "")
+	if code != 0 || len(r.dirs) != 1 || r.dirs[pick.Harness] != "" {
+		t.Fatal("failed to use remaining plan", code, out, errs, r.dirs)
+	}
+	o.Check = "false"
+	r.dirs = map[string]string{}
+	code, out, errs = r.race(t, o, "")
+	if code != 1 || len(r.dirs) != 1 || !strings.Contains(out, "no-challenger") {
+		t.Fatal("offered a full plan", code, out, errs, r.dirs)
+	}
+	// Pinning the full plan must not start either CLI.
+	o.Harnesses = []string{pick.Harness}
+	r.dirs = map[string]string{}
+	code, out, errs = r.race(t, o, "")
+	if code == 0 || len(r.dirs) != 0 {
+		t.Fatal(code, out, errs, r.dirs)
 	}
 }
 

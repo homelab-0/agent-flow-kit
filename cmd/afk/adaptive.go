@@ -26,6 +26,7 @@ func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOp
 	slot := 0
 	if first != nil {
 		slot = 1
+		f.Pools = &engine.PoolLimits{Avoid: []string{router.RunPlan(first.Route)}}
 	}
 	if len(o.Harnesses) > slot {
 		f.Harness = o.Harnesses[slot]
@@ -34,15 +35,29 @@ func (rc *racer) adaptivePick(ctx context.Context, f engine.RouteFlags, o raceOp
 	if err != nil {
 		return engine.Route{}, false
 	}
-	rows := ex.ByHarness
+	// The winning route accounts for shared plan headroom. Per-CLI
+	// scores alone can put a full plan back on top. Consult those rows
+	// only if the winner is ineligible for a blind comparison.
+	rows := []engine.Route{ex.Choice}
 	if f.Harness != "" {
 		if ex.Choice.Harness != f.Harness {
 			return engine.Route{}, false
 		}
-		rows = []engine.Route{ex.Choice}
+	} else {
+		rows = append(rows, ex.ByHarness...)
+	}
+	// Explain can include a full plan for diagnostic purposes, even as
+	// its winner when everything is busy. Don't offer an unusable slot.
+	settings, err := rc.c.LoadSettings(rc.repo)
+	if err != nil {
+		return engine.Route{}, false
+	}
+	blocked, err := rc.c.SharedPlanBlocks(settings)
+	if err != nil {
+		return engine.Route{}, false
 	}
 	for _, r := range rows {
-		if !nativePlan(r) {
+		if !nativePlan(r) || blocked[router.RunPlan(r)] != "" {
 			continue
 		}
 		if first != nil && (r.Harness == first.Route.Harness || makerOf(r) == makerOf(first.Route) || router.RunPlan(r) == router.RunPlan(first.Route)) {
