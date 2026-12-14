@@ -680,6 +680,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		if !pick.SameLaunch(conv.route) {
 			h.handoff = nil
+		} else {
+			// A model-only pin can be a catalog name. Use the CLI's
+			// spelling when the note turns it into a complete pin.
+			dec.Flags.Model = pick.Model
 		}
 	}
 	follow := conv

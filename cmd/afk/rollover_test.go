@@ -352,12 +352,15 @@ func TestAutomaticHandoffHonorsNewModelAndEffort(t *testing.T) {
 	if pend == nil {
 		t.Fatal("no automatic handoff")
 	}
-	h.handoff = pend
-	_, next, _, out := h.send(t, "continue", engine.RouteFlags{Model: "opus", Effort: "low"}, cv)
-	argv := stubs.last()
-	if next == nil || !slices.Contains(argv, "opus") || !slices.Contains(argv, "low") || slices.Contains(argv, "--resume") {
-		t.Fatalf("%q\n%s", argv, out)
+	for _, model := range []string{"opus", "anthropic/claude-opus-5-5"} {
+		h.handoff = pend
+		_, next, _, out := h.send(t, "continue", engine.RouteFlags{Model: model, Effort: "low"}, cv)
+		argv := stubs.last()
+		if next == nil || !slices.Contains(argv, "opus") || !slices.Contains(argv, "low") || slices.Contains(argv, "--resume") {
+			t.Fatalf("%q\n%s", argv, out)
+		}
 	}
+
 }
 
 func TestNoGrowthForecastAcrossFailedModelChange(t *testing.T) {
