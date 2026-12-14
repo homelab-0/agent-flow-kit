@@ -17,6 +17,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
+	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
 func adaptiveOpts(t *testing.T, check string, flags ...string) raceOpts {
@@ -37,6 +38,66 @@ func TestAdaptiveFlags(t *testing.T) {
 		if _, err := parseRace(args); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestWebAdaptivePatch(t *testing.T) {
+	for _, change := range []string{"none", "edit", "base", "paired"} {
+		t.Run(change, func(t *testing.T) {
+			r := blindRig(t)
+			o := adaptiveOpts(t, "test -f claude-secret.txt", "--harness", "claude", "--json")
+			code, out, errs := r.race(t, o, "")
+			var a adaptiveRun
+			if code != 0 || json.Unmarshal([]byte(out), &a) != nil || a.Verdict != "improved" {
+				t.Fatal(code, out, errs)
+			}
+			tree, err := worktree.Load(r.rc.root, a.Run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := runrec.Get(r.rc.runs, a.Run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "edit":
+				writeIn(t, tree.Dir(), "unchecked", "late edit")
+				if c, err := webRacePatch(t.Context(), tree, rec, false); err == nil {
+					c.Close()
+					t.Fatal("showed a different patch alongside the original verdict")
+				}
+			case "base":
+				cmd := exec.Command("git", "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "moved")
+				cmd.Dir = r.repo
+				if b, err := cmd.CombinedOutput(); err != nil {
+					t.Fatal(string(b), err)
+				}
+			case "paired":
+				rec.Adaptive = nil
+				rec.Race = &runrec.Race{Blind: true, Side: "a", ID: rec.ID}
+				if _, err := runrec.Write(r.rc.runs, rec); err != nil {
+					t.Fatal(err)
+				}
+				c, err := webRacePatch(t.Context(), tree, rec, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Close()
+			}
+			_, err = applyWebRun(t.Context(), r.rc.runs, tree)
+			if (err == nil) != (change == "none") {
+				t.Fatalf("apply after %s: %v", change, err)
+			}
+			if _, err = os.Stat(filepath.Join(r.repo, "unchecked")); !os.IsNotExist(err) {
+				t.Fatal("applied late edit")
+			}
+			if _, err = os.Stat(filepath.Join(r.repo, "claude-secret.txt")); (err == nil) != (change == "none") {
+				t.Fatal("wrong checkout state", err)
+			}
+			if _, err = os.Stat(filepath.Join(tree.Dir(), "claude-secret.txt")); err != nil {
+				t.Fatal("lost retained patch", err)
+			}
+		})
 	}
 }
 

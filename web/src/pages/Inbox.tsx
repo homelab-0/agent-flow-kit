@@ -18,6 +18,7 @@ function waitingChanges(runs: RunItem[]): RunItem[] {
 
 interface Race {
   id: string;
+  blind: boolean;
   a: RunItem;
   b: RunItem;
   ended: string;
@@ -38,7 +39,8 @@ function races(runs: RunItem[]): Race[] {
     const b = sides.find((s) => s.record?.race?.side === "b");
     if (!a || !b) continue;
     if (!a.changes && !b.changes) continue;
-    out.push({ id, a, b, ended: [a.ended, b.ended].sort().reverse()[0] ?? "" });
+    const blind = !!(a.record?.race?.blind || b.record?.race?.blind);
+    out.push({ id, a, b, blind, ended: [a.ended, b.ended].sort().reverse()[0] ?? "" });
   }
   return out;
 }
@@ -144,7 +146,7 @@ export function Inbox() {
               <span style={{ marginTop: 1 }}><Logo h={r.harness} theme={theme} /></span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: "flex" }}>
-                  <span className="ititle">Changes ready to apply</span>
+                  <span className="ititle">{r.record?.adaptive ? "Review patch · " + r.record.adaptive.verdict : "Changes ready to apply"}</span>
                   <span className="itime mono">{clock(r.ended)}</span>
                 </span>
                 <span className="imeta"><span>{runTitle(r)}</span></span>
@@ -163,13 +165,13 @@ export function Inbox() {
             const said = ca != null || cb != null ? `${cliName(rc.a.harness)} ${ca === 0 ? "passed" : ca == null ? "didn't run" : "failed"} the check, ${cliName(rc.b.harness)} ${cb === 0 ? "passed" : cb == null ? "didn't run it" : "failed it"}` : `${cliName(rc.a.harness)} against ${cliName(rc.b.harness)}`;
             return (
               <button key={rc.id} type="button" className={"item" + (sel?.kind === "race" && sel.id === rc.id ? " sel" : "")} onClick={() => pick({ kind: "race", id: rc.id })}>
-                <span style={{ marginTop: 1 }}><Logo h={ca === 0 ? rc.a.harness : cb === 0 ? rc.b.harness : rc.a.harness} theme={theme} /></span>
+                <span style={{ marginTop: 1 }}>{rc.blind ? <Icon name="race" /> : <Logo h={ca === 0 ? rc.a.harness : cb === 0 ? rc.b.harness : rc.a.harness} theme={theme} />}</span>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: "flex" }}>
-                    <span className="ititle">Race finished, pick a side</span>
-                    <span className="itime mono">{clock(rc.ended)}</span>
+                    <span className="ititle">{rc.blind ? "Blind patch review" : "Race finished, pick a side"}</span>
+                    {!rc.blind && <span className="itime mono">{clock(rc.ended)}</span>}
                   </span>
-                  <span className="imeta"><span>{said}</span></span>
+                  <span className="imeta"><span>{rc.blind ? `A · ${rc.a.record?.race?.verdict ?? "unchecked"} / B · ${rc.b.record?.race?.verdict ?? "unchecked"}` : said}</span></span>
                 </span>
               </button>
             );
@@ -217,7 +219,7 @@ export function Inbox() {
             <Icon name="back" size={14} /> Inbox
           </button>
           {sel?.kind === "run" && selRun && <ReviewRun key={selRun.id} run={selRun} />}
-          {sel?.kind === "race" && raceList.find((r) => r.id === sel.id) && <ReviewRace race={raceList.find((r) => r.id === sel.id)!} />}
+          {sel?.kind === "race" && raceList.find((r) => r.id === sel.id) && <ReviewRace key={sel.id} race={raceList.find((r) => r.id === sel.id)!} />}
           {sel?.kind === "plan" && aside.find((p) => p.Harness === sel.id) && <ReviewPlan plan={aside.find((p) => p.Harness === sel.id)!} reload={status.reload} />}
           {!sel && <div className="empty" style={{ marginTop: 60 }}>Pick something on the left. Nothing waits for you now.</div>}
           <div className="foot" style={{ marginTop: "auto" }}>
@@ -255,6 +257,7 @@ function ReviewRun({ run }: { run: RunItem }) {
         </div>
         <ChangeButtons run={run} />
       </div>
+      {rec?.adaptive && <div>Check · <b>{rec.adaptive.verdict}</b> · {rec.adaptive.reason}. Applying retains the worktree for review.</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <span className="chip">
           <Logo h={run.harness} theme={theme} size="sm" />
@@ -310,6 +313,8 @@ export function RecordKV({ run, repo }: { run: RunItem; repo?: string }) {
     ["Commits", r.commits == null ? "not recorded" : String(r.commits)],
     ["Rating", r.outcome ?? "not rated"],
   ];
+  if (r.adaptive) rows.push(["Adaptive check", r.adaptive.verdict], ["Stopped", r.adaptive.reason]);
+  if (r.race?.verdict) rows.push(["Patch check", r.race.verdict]);
   if (repo) rows.push(["Checkout", <span className="mono">{repo}</span>]);
   if (r.dir) rows.push(["Folder", <span className="mono">{r.dir}</span>]);
   if (r.tokens) rows.push(["Tokens", `${r.tokens.input.toLocaleString()} in · ${r.tokens.output.toLocaleString()} out`]);
@@ -328,13 +333,18 @@ export function RecordKV({ run, repo }: { run: RunItem; repo?: string }) {
 function ReviewRace({ race }: { race: Race }) {
   const { theme, canManage, say, reloadRuns } = useShared();
   const [busy, setBusy] = useState("");
-  const ev = { a: useEvents(race.a.id, false), b: useEvents(race.b.id, false) };
+  const { blind } = race;
+  const ev = { a: useEvents(blind ? null : race.a.id, false), b: useEvents(blind ? null : race.b.id, false) };
+  const [inspect, setInspect] = useState<"a" | "b" | null>(null);
+  const diff = useDiff(inspect ? race[inspect].id : null);
   const keep = async (side: string) => {
-    if (side === "none" && !window.confirm("Keep neither side? Both worktrees are removed.")) return;
+    if (side === "none" && !window.confirm(blind ? "Keep neither side? The patches remain available for review." : "Keep neither side? Both worktrees are removed.")) return;
     setBusy(side);
     try {
       const r = await post<{ applied: string[]; warnings: string[] }>(`/v1/afk/races/${encodeURIComponent(race.id)}/keep`, { side });
-      say(side === "none" ? "Kept neither side; both worktrees are gone." : `Kept side ${side}: ${r.applied.length} files applied, uncommitted.` + (r.warnings.length ? " " + r.warnings.join(" ") : ""), r.warnings.length > 0);
+      const result = side === "none" ? "Kept neither side." : `Kept side ${side}. Applied ${r.applied.length} files as uncommitted changes.`;
+      const reveal = blind ? ` A · ${cliName(race.a.harness)} / B · ${cliName(race.b.harness)}. Patches retained for review.` : "";
+      say(result + reveal + (r.warnings.length ? " " + r.warnings.join(" ") : ""), r.warnings.length > 0);
       reloadRuns();
     } catch (e: any) {
       say(e.message, true);
@@ -347,19 +357,20 @@ function ReviewRace({ race }: { race: Race }) {
     return (
       <div className={"racecol" + (check === 0 ? " win" : "")}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Logo h={r.harness} theme={theme} />
+          {!blind && <Logo h={r.harness} theme={theme} />}
           <b style={{ fontWeight: 600 }}>Side {side}</b>
-          <span className="muted">{routeText(r.harness, r.model)}</span>
+          {!blind && <span className="muted">{routeText(r.harness, r.model)}</span>}
         </div>
         <div className="faint" style={{ fontSize: 12.5 }}>
-          {check == null ? "no check ran" : check === 0 ? <span className="good">passed the check</span> : <span className="bad">failed the check (exit {check})</span>}
+          {blind ? r.record?.race?.verdict ?? "unchecked" : check == null ? "no check ran" : check === 0 ? <span className="good">passed the check</span> : <span className="bad">failed the check (exit {check})</span>}
+          {blind && r.record?.exit !== 0 && <span className="bad"> · agent failed</span>}
           {r.record?.files_changed != null ? ` · ${r.record.files_changed} files` : ""}
-          {r.record?.duration_s ? ` · ${span(r.record.duration_s)}` : ""}
+          {!blind && r.record?.duration_s ? ` · ${span(r.record.duration_s)}` : ""}
         </div>
-        <Steps events={ev[side].events} max={6} />
+        {!blind && <Steps events={ev[side].events} max={6} />}
         <div style={{ display: "flex", gap: 8 }}>
-          <Link to={"/runs/" + r.id} className="btn sm">Look at its changes</Link>
-          <button className="btn sm pri" type="button" disabled={!canManage || !!busy} onClick={() => keep(side)}>
+          {blind ? <button className="btn sm" type="button" disabled={!r.changes} onClick={() => setInspect(inspect === side ? null : side)}>{inspect === side ? "Hide patch" : "Inspect patch"}</button> : <Link to={"/runs/" + r.id} className="btn sm">Look at its changes</Link>}
+          <button className="btn sm pri" type="button" disabled={!canManage || !!busy || (blind && !r.changes)} onClick={() => keep(side)}>
             {busy === side ? "Keeping…" : "Keep " + side}
           </button>
         </div>
@@ -369,13 +380,15 @@ function ReviewRace({ race }: { race: Race }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       <div>
-        <div className="faint" style={{ fontSize: 12.5 }}>Race <span className="mono">{shortID(race.id)}</span> · finished {clock(race.ended)}</div>
-        <h1 style={{ margin: "6px 0 0", fontSize: 22, fontWeight: 600 }}>{runTitle(race.a)}</h1>
+        <div className="faint" style={{ fontSize: 12.5 }}>Race <span className="mono">{shortID(race.id)}</span>{!blind && ` · finished ${clock(race.ended)}`}</div>
+        <h1 style={{ margin: "6px 0 0", fontSize: 22, fontWeight: 600 }}>{blind ? "Blind patch review" : runTitle(race.a)}</h1>
+        {blind && <p className="muted">Inspecting a patch may reveal its author. Your decision keeps the worktrees with changes.</p>}
       </div>
       <div className="racecols">
         {col("a", race.a)}
         {col("b", race.b)}
       </div>
+      {inspect && <div><h2>Patch {inspect}</h2><Changes files={diff.files} cut={diff.data?.cut} loading={diff.loading} error={diff.error} /></div>}
       <div>
         <button className="btn danger" type="button" disabled={!canManage || !!busy} onClick={() => keep("none")}>Keep neither</button>
       </div>

@@ -103,7 +103,9 @@ func parseRace(argv []string) (raceOpts, error) {
 		if v, ok := strings.CutPrefix(a, name+"="); ok {
 			return v, nil
 		}
-		if *i+1 >= len(argv) {
+		// Never swallow an approval or routing flag as the preceding
+		// option's value. In particular, losing --adaptive starts two CLIs.
+		if *i+1 >= len(argv) || strings.HasPrefix(argv[*i+1], "-") {
 			return "", fmt.Errorf("%s needs a value", name)
 		}
 		*i++
@@ -150,6 +152,9 @@ func parseRace(argv []string) (raceOpts, error) {
 		switch name {
 		case "--check":
 			o.Check = strings.TrimSpace(v)
+			if o.Check == "" || strings.HasPrefix(o.Check, "-") {
+				return o, errors.New("--check needs a command")
+			}
 		case "--check-timeout":
 			d, err := time.ParseDuration(v)
 			if err != nil || d <= 0 {

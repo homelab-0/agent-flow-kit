@@ -251,6 +251,45 @@ func (d *webDeps) configRows(ctx context.Context) (map[string]any, map[string]we
 	return map[string]any{"schema": "afk-config/1", "path": v.Path, "groups": tui.ConfigGroups(), "rows": rows, "warnings": emptyIfNil(v.Warnings)}, byKey, nil
 }
 
+// webRacePatch binds both review and apply to the recorded candidate.
+// A blind pair can only be applied via the race decision handler.
+func webRacePatch(ctx context.Context, t worktree.Tree, rec runrec.Record, apply bool) (*worktree.Candidate, error) {
+	if t.Running || t.Where != "race" || rec.Where != "race" || t.Run != rec.ID ||
+		t.Dir() != rec.Dir || t.Branch != rec.Worktree || t.Base != rec.Base ||
+		(!rec.AdaptiveSolo() && (apply || rec.Race == nil || !rec.Race.Blind)) {
+		return nil, errors.New("cannot verify this candidate against its race record")
+	}
+	c, err := worktree.Capture(ctx, t)
+	if err != nil {
+		return nil, errors.New("cannot capture this candidate for review")
+	}
+	if c.Digest() != rec.Patch {
+		c.Close()
+		return nil, errors.New("patch changed after review, inspect afk worktrees")
+	}
+	return c, nil
+}
+
+func applyWebRun(ctx context.Context, runs string, t worktree.Tree) ([]string, error) {
+	if t.Where != "race" {
+		return worktree.Apply(ctx, t)
+	}
+	rec, err := runrec.Get(runs, t.Run)
+	if err != nil {
+		return nil, err
+	}
+	c, err := webRacePatch(ctx, t, rec, true)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	files, err := worktree.Changes(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return files, c.Apply(ctx)
+}
+
 func emptyIfNil[T any](s []T) []T {
 	if s == nil {
 		return []T{}
@@ -728,6 +767,20 @@ func webRoutes(api *host.API, h *hostDeps) {
 		// The patch is cut at 2 MiB as it comes, not after: a huge diff
 		// isn't held in memory.
 		w := &capWriter{max: 2 << 20}
+		if t.Where == "race" {
+			rec, readErr := runrec.Get(runrec.DirFor(h.home, os.Getenv), id)
+			if readErr == nil && (rec.AdaptiveSolo() || rec.Race != nil && rec.Race.Blind) {
+				c, err := webRacePatch(ctx, t, rec, false)
+				if err != nil {
+					return nil, host.Errorf(http.StatusConflict, "%v", err)
+				}
+				defer c.Close()
+				if err := c.Show(w); err != nil && !w.cut {
+					return nil, err
+				}
+				return map[string]any{"run": id, "waiting": true, "repo": t.Repo, "branch": t.Branch, "where": t.Where, "patch": w.b.String(), "cut": w.cut}, nil
+			}
+		}
 		if err := worktree.Patch(ctx, t, w); err != nil && !w.cut {
 			return nil, err
 		}
@@ -751,12 +804,14 @@ func webRoutes(api *host.API, h *hostDeps) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		files, err := worktree.Apply(ctx, t)
+		files, err := applyWebRun(ctx, runrec.DirFor(h.home, os.Getenv), t)
 		if err != nil {
 			return nil, host.Errorf(http.StatusConflict, "%v", err)
 		}
 		out := map[string]any{"run": id, "applied": emptyIfNil(files), "repo": t.Repo}
-		if !in.Keep {
+		if t.Where == "race" {
+			out["retained"] = true
+		} else if !in.Keep {
 			if err := worktree.Discard(ctx, worktreeRoot(), t); err != nil {
 				out["warning"] = "applied, but the worktree couldn't be removed: " + err.Error()
 			}

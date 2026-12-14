@@ -91,7 +91,8 @@ export interface RunRecord {
   outcome: string | null;
   worktree?: string;
   key?: string;
-  race?: { id: string; side: string; other?: string; check?: number | null; kept?: boolean | null };
+  race?: { id: string; side: string; other?: string; check?: number | null; kept?: boolean | null; blind?: boolean; verdict?: string };
+  adaptive?: { verdict: string; reason: string };
   reviews?: string;
   title?: string;
   pick?: string;

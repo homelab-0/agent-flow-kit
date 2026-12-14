@@ -182,10 +182,10 @@ export function useChangeActions(run: RunItem | null, after?: () => void) {
     setBusy(what);
     inFlight.add(run.id);
     try {
-      const r = await post<{ applied?: string[]; repo?: string; warning?: string }>(`/v1/afk/runs/${encodeURIComponent(run.id)}/${what}`);
+      const r = await post<{ applied?: string[]; repo?: string; warning?: string; retained?: boolean }>(`/v1/afk/runs/${encodeURIComponent(run.id)}/${what}`);
       if (what === "apply") {
         const n = r.applied?.length ?? 0;
-        say(`Applied ${n} ${n === 1 ? "file" : "files"} to ${r.repo}, uncommitted.` + (r.warning ? " " + r.warning : ""), !!r.warning);
+        say(`Applied ${n} ${n === 1 ? "file" : "files"} to ${r.repo}, uncommitted.` + (r.retained ? " Worktree retained for review." : "") + (r.warning ? " " + r.warning : ""), !!r.warning);
       } else say(`Discarded ${run.id}'s changes.`);
       reloadRuns();
       after?.();
