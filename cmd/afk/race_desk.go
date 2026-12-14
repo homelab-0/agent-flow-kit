@@ -153,6 +153,9 @@ func (m *raceDesk) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.choice = choice
 			m.confirmation.Store(nil)
+			// Cancel and reselect can land in one frame. Redraw even
+			// an identical prompt so this choice gets its own write.
+			return m, tea.ClearScreen
 		}
 	}
 	return m, nil

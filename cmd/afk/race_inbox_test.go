@@ -174,6 +174,16 @@ func TestDeskInspectAndConfirm(t *testing.T) {
 		t.Fatal("reused a previous confirmation")
 	}
 	writeDeskFrame(t, m)
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	// No intervening render. The new frame is identical to the old one.
+	if redraw := deskKey(m, key); redraw == nil || redraw() != tea.ClearScreen() {
+		t.Fatal("reselecting the same side must force a fresh frame")
+	}
+	m.render()
+	if _, cmd := m.Update(enter); cmd != nil {
+		t.Fatal("reselection reused the canceled frame")
+	}
+	writeDeskFrame(t, m)
 	if _, err := os.Stat(filepath.Join(r.repo, "codex-secret.txt")); !os.IsNotExist(err) {
 		t.Fatal("early apply")
 	}
