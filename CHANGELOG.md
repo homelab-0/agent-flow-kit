@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.18.0...v0.19.0) (2026-12-14)
+
+
+### Features
+
+* **race:** judge randomized patches before revealing the agents ([#401](https://github.com/homelab-0/agent-flow-kit/issues/401)) ([47881aa](https://github.com/homelab-0/agent-flow-kit/commit/47881aaa83c35bf59369ab2e3455467648b57a1f))
+* **routing:** learn from repeated checkout-specific verification ([#400](https://github.com/homelab-0/agent-flow-kit/issues/400)) ([543aa3d](https://github.com/homelab-0/agent-flow-kit/commit/543aa3d2b26674b25ba7f8c632546084abda16ef))
+
 ## [0.18.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.17.0...v0.18.0) (2026-12-14)
 
 
