@@ -253,3 +253,20 @@ func TestAllCandidatesLeavesOutModelsACLIDidNotList(t *testing.T) {
 		t.Errorf("AllCandidates lost a model agy listed: %v", agy)
 	}
 }
+
+func TestCodexLiteralSuffixRemainsPartOfModelID(t *testing.T) {
+	const plain, full = "gpt-5.1-codex", "gpt-5.1-codex-max"
+	catalog := []Candidate{{Harness: "codex", Model: plain}}
+	for _, models := range [][]string{{full}, {plain, full}} {
+		p := reportedProbe(t, map[string]harness.Account{"codex": {ModelsKnown: true, Models: models}})
+		got := withReported(catalog, p)
+		if len(got) != len(models) {
+			t.Fatalf("%q became %+v", models, got)
+		}
+		for i, m := range models {
+			if got[i].Model != m {
+				t.Fatalf("%q became %q", m, got[i].Model)
+			}
+		}
+	}
+}

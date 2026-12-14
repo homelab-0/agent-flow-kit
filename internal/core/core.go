@@ -323,11 +323,21 @@ func (st *state) appliesNote(ru config.Rule) string {
 	return ""
 }
 
+// The spend limit participates in selection and explanations only.
+// It must never shadow a pack rule or become an editable route.rule.
+func (st *state) routingRules() []config.Rule {
+	if !st.settings.ZeroSpend {
+		return st.settings.Rules
+	}
+	limit := config.Rule{RouteRule: config.RouteRule{Name: "route.zero_spend", Use: []string{"local", "free"}}}
+	return append([]config.Rule{limit}, st.settings.Rules...)
+}
+
 // rulesFor are the route rules whose conditions hold for a kind of task
 // here. A rule with no effect yet is left out.
 func (st *state) rulesFor(task string) []router.Rule {
 	var out []router.Rule
-	for _, ru := range st.settings.Rules {
+	for _, ru := range st.routingRules() {
 		if ru.Does() && st.applies(ru, task) {
 			out = append(out, router.Rule{Name: ru.Name, Project: ru.Project, Pack: ru.Pack, Use: ru.Use, Never: ru.Never})
 		}
@@ -344,7 +354,7 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 	// the nth rule that applies is the nth effect: two project files can
 	// each have a rule of the same name.
 	nth := 0
-	for _, ru := range st.settings.Rules {
+	for _, ru := range st.routingRules() {
 		info := engine.RuleInfo{Name: ru.Name, Source: "config", Task: ru.Task, Repo: ru.Repo, Use: ru.Use, Never: ru.Never,
 			Applies: ru.Does() && st.applies(ru, task)}
 		switch {

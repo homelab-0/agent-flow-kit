@@ -26,26 +26,16 @@ var reEffortTier = regexp.MustCompile(`-(minimal|low|medium|high|xhigh|max)$`)
 
 // baseModel is a reported model name without its effort tier, and the
 // tier ("" when it has none).
-func baseModel(name string) (base, effort string) {
+func baseModel(h, name string) (base, effort string) {
+	// Only Antigravity reconstructs the tier at launch. Elsewhere a
+	// suffix like "-max" is part of the exact ID the model picker gave.
+	if h != "agy" {
+		return name, ""
+	}
 	if m := reEffortTier.FindStringSubmatch(name); m != nil {
 		return strings.TrimSuffix(name, m[0]), m[1]
 	}
 	return name, ""
-}
-
-// modelReported says whether a CLI's reported list has the model: by its
-// name, or by its name with an effort tier.
-func modelReported(list []string, model string) bool {
-	want, _ := baseModel(model)
-	for _, m := range list {
-		if m == model {
-			return true
-		}
-		if b, _ := baseModel(m); b == want {
-			return true
-		}
-	}
-	return false
 }
 
 // native reports whether a candidate runs on its CLI's own account (not
@@ -88,10 +78,7 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 		}
 		l := listed{efforts: map[string][]string{}}
 		for _, m := range hs.Models {
-			b, e := baseModel(m)
-			if h == "opencode" {
-				b, e = m, ""
-			} // provider IDs can end in a literal effort word
+			b, e := baseModel(h, m)
 			if _, seen := l.efforts[b]; !seen {
 				l.order = append(l.order, b)
 				l.efforts[b] = nil
@@ -115,13 +102,10 @@ func withReported(cands []Candidate, probe *Probe) []Candidate {
 			free := true
 			c.IsFree, c.CostClass, c.EntitlementPool = &free, "free", "opencode-free"
 		}
-		if native(c) && hs.ModelsKnown && !modelReported(hs.Models, c.Model) {
-			continue
-		}
 		if native(c) {
-			b, _ := baseModel(c.Model)
-			if c.Harness == "opencode" {
-				b = c.Model
+			b, _ := baseModel(c.Harness, c.Model)
+			if _, ok := lists[c.Harness].efforts[b]; hs.ModelsKnown && !ok {
+				continue
 			}
 			covered[c.Harness+"\x00"+b] = true
 			// A catalog model is offered only at the tiers its CLI

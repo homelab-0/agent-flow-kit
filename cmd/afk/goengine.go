@@ -162,7 +162,7 @@ func runGo(args cli.Args) int {
 			fmt.Fprintln(os.Stderr, "afk: note:", w)
 		}
 		if s.BenchAutosync {
-			refreshBenchmarks(c.Home)
+			refreshBenchmarks(c.Home, s.BenchSourceOn("modelsdev"))
 		}
 	}
 	switch {

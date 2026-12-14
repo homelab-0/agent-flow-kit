@@ -153,3 +153,18 @@ func TestOpenCodeProjectModelDiscoveryAndAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroSpendDoesNotShadowConfiguredRules(t *testing.T) {
+	c := rulesCore(t, "[route]\nzero_spend=true\n")
+	s, err := c.LoadSettings(c.Cwd)
+	if err != nil || len(s.Rules) != 0 {
+		t.Fatalf("spend limit leaked into editable rules: %+v, %v", s.Rules, err)
+	}
+	s.Rules = []config.Rule{{Pack: "privacy", RouteRule: config.RouteRule{Name: "route.zero_spend", Use: []string{"local"}}}}
+	st := state{settings: s}
+	got := st.rulesFor("coding")
+	info := st.ruleInfo("coding", nil)
+	if len(got) != 2 || got[1].Pack != "privacy" || len(info) != 2 || info[1].Source != "pack" || len(st.settings.Rules) != 1 {
+		t.Fatalf("lost same-named rule: %+v %+v", got, info)
+	}
+}
