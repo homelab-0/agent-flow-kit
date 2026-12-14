@@ -39,6 +39,14 @@ const (
 // Ended says the job won't run again.
 func (s Status) Ended() bool { return s == Done || s == Failed || s == Stopped }
 
+// Recovery identifies a frozen input patch. No provider session is replayed.
+type Recovery struct {
+	Task   string `json:"task_id"`
+	From   string `json:"previous_run"`
+	Digest string `json:"patch_sha256"`
+	Base   string `json:"base"`
+}
+
 // Job is one background run.
 type Job struct {
 	// ID is the run's id, the same as its run record's and worktree's.
@@ -53,12 +61,13 @@ type Job struct {
 	// What afk bg was asked for. ModeGiven is whether --mode was given:
 	// without it Mode is afk bg's default, which the repository's
 	// permissions.default can tighten.
-	Mode      string `json:"mode"`
-	ModeGiven bool   `json:"mode_given,omitempty"`
-	Task      string `json:"task,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	Model     string `json:"model,omitempty"`
-	Effort    string `json:"effort,omitempty"`
+	Mode      string    `json:"mode"`
+	ModeGiven bool      `json:"mode_given,omitempty"`
+	Task      string    `json:"task,omitempty"`
+	Harness   string    `json:"harness,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	Effort    string    `json:"effort,omitempty"`
+	Recovery  *Recovery `json:"recovery,omitempty"`
 	// When is "reset" for a run queued to wait for a plan's window that
 	// is about to reset with quota unused (afk queue add --when reset),
 	// and "" for one that starts as soon as a plan has room.
@@ -108,6 +117,11 @@ func Save(dir string, j Job) error {
 	if !validID.MatchString(j.ID) {
 		return fmt.Errorf("%q is not a run id", j.ID)
 	}
+	// Older supervisors must never dispatch a job without checking its
+	// input and plan. They only start jobs whose disk status is "queued".
+	if j.Recovery != nil && j.Status == Queued {
+		j.Status = "queued-recovery"
+	}
 	b, err := json.MarshalIndent(j, "", "  ")
 	if err != nil {
 		return err
@@ -133,6 +147,12 @@ func Load(dir, id string) (Job, error) {
 	var j Job
 	if err := json.Unmarshal(b, &j); err != nil {
 		return Job{}, fmt.Errorf("the background run %s can't be read: %v", id, err)
+	}
+	if j.Status == "queued-recovery" {
+		if j.Recovery == nil {
+			return Job{}, fmt.Errorf("missing recovery details for %s", id)
+		}
+		j.Status = Queued
 	}
 	return j, nil
 }
@@ -625,8 +645,14 @@ func queued(jobs []Job) bool {
 	return false
 }
 
+// CanRecover reports whether the active supervisor understands recovery.
+func CanRecover(dir string) bool {
+	_, token, held := supervisor(dir)
+	return !held || strings.HasPrefix(token, "v2-")
+}
+
 func newToken() string {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
+	return "v2-" + hex.EncodeToString(b)
 }

@@ -45,4 +45,16 @@ func TestRunHistoryWorktreeKeys(t *testing.T) {
 	if len(src.cmds) != 5 || strings.Join(src.cmds[3], " ") != "runs prove r-7f3c" || strings.Join(src.cmds[4], " ") != "runs prove r-7f3c --apply" {
 		t.Fatalf("proof commands = %v", src.cmds)
 	}
+	key('R')
+	if len(src.cmds) != 5 {
+		t.Fatal("offered recovery outside a background run")
+	}
+	p.data.status.Runs[0].Where = "bg"
+	if !strings.Contains(panelText(p), "R recover") {
+		t.Fatal("missing recovery key")
+	}
+	key('R')
+	if len(src.cmds) != 6 || strings.Join(src.cmds[5], " ") != "runs recover r-7f3c" {
+		t.Fatal(src.cmds)
+	}
 }

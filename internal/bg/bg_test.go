@@ -2,11 +2,37 @@ package bg
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestRecoveryNeedsNewSupervisor(t *testing.T) {
+	dir := t.TempDir()
+	held, err := claim(dir, "legacy")
+	if err != nil || held == nil {
+		t.Fatal(err)
+	}
+	defer release(held)
+	if CanRecover(dir) {
+		t.Fatal("legacy supervisor accepted")
+	}
+	j := Job{ID: "r-next", Status: Queued, Recovery: &Recovery{From: "r-parent"}}
+	if err = Save(dir, j); err != nil {
+		t.Fatal(err)
+	}
+	var old Job
+	data, err := os.ReadFile(jobPath(dir, j.ID))
+	if err != nil || json.Unmarshal(data, &old) != nil || old.Status == Queued {
+		t.Fatal("old supervisor could dispatch recovery")
+	}
+	got, err := Load(dir, j.ID)
+	if err != nil || got.Status != Queued || got.Recovery.From != "r-parent" {
+		t.Fatal(got, err)
+	}
+}
 
 func queue(t *testing.T, dir, id string) {
 	t.Helper()

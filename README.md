@@ -170,6 +170,10 @@ afk runs prove r-1c04 --check "go test ./parser -run TestEscapes"
 
 A check that already passed gets its own verdict. Add `--apply` to bring in a repeatable fail-to-pass change only if your checkout is clean and still at the original commit. The check runs with your user privileges. [See the limits and all verdicts](docs/guides/worktrees.md#compare-a-check-before-and-after).
 
+### Pick up where another CLI stopped
+
+When a background job leaves a partial fix, inspect it with `afk runs diff <run>`, then press **R** in Runs or use `afk runs recover <run>`. Pick a CLI and give it a fresh instruction. AFK queues a copy of the patch on that CLI's own plan and keeps the original for comparison. Use `afk runs task <new-run>` to trace the handoff and `afk runs prove` to check the combined result. [How recovery works](docs/guides/background.md#recover-a-patch).
+
 ## Usage
 
 ```
@@ -216,7 +220,8 @@ afk local bench <model|recipe>          time how fast a model reads and writes h
 afk state [move]                        where AFK keeps its state, and moving it on purpose
 afk worktrees                           runs whose changes wait in a worktree
 afk runs prove <run> --check "command"  compare the same check before and after a patch
-afk runs task <run> [--json]            trace saved turns across /switch and /rollover up to this run
+afk runs recover <run>                  continue a background patch in another worktree
+afk runs task <run> [--json]            trace saved turns across switches, rollovers and recovery
 afk runs follow|events <run>            what a run does, step by step, live or after
 afk runs diff|apply|discard <run>       look at, bring in or remove those changes
 afk race [--check cmd] prompt           the task on two vendors at once; keep one

@@ -49,6 +49,7 @@ const usage = `afk — run the best agent CLI on this machine for the task
   afk acp [--mode edits]             AFK as an agent for an editor (ACP)
   afk worktrees                      runs whose changes wait in a worktree
   afk runs prove <run> --check cmd  compare the same check before and after
+  afk runs recover <run>            continue a retained background patch
   afk runs diff|apply|discard <run>  look at, bring in or remove those changes
   afk race [--check cmd] prompt      the task on two vendors at once; keep one
   afk bg prompt                      send a task to the background, in its own worktree

@@ -34,6 +34,9 @@ type PrintRequest struct {
 	Pass   []string
 	// Started, when set, is told the route of each attempt as it starts.
 	Started func(engine.Route)
+	// BeforeAttempt can veto the actual route and inputs immediately
+	// before each launch, including after a wait in the queue.
+	BeforeAttempt func(context.Context, engine.Route) error
 	// Line, when set, is given each line the CLI prints as it prints it
 	// (afk serve reads a streamed answer from them). The run also asks
 	// the CLI for its partial output, where its manifest has flags for
@@ -257,6 +260,11 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 	deps := oneshot.Deps{
 		Run: func(ctx context.Context, r engine.Route, mode string) oneshot.Output {
 			cur = r
+			if req.BeforeAttempt != nil {
+				if err := req.BeforeAttempt(ctx, r); err != nil {
+					return oneshot.Output{AdmissionDenied: true, LaunchError: err.Error()}
+				}
+			}
 			var started bool
 			if d.st.settings.SharedPlanLimits {
 				pool := router.RunPlan(r)
