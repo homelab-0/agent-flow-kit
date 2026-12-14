@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.25.0...v0.26.0) (2026-12-14)
+
+
+### Features
+
+* **bench:** match reported models and route to verified free offers ([#427](https://github.com/homelab-0/agent-flow-kit/issues/427)) ([e83bfd9](https://github.com/homelab-0/agent-flow-kit/commit/e83bfd9f10cb05bdd12722a3dd4c40e2aa4f3c23))
+
 ## [0.25.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.24.0...v0.25.0) (2026-12-14)
 
 
