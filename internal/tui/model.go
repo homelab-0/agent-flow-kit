@@ -124,6 +124,9 @@ type Handoff struct {
 	// as the conversation did, and the conversation that begins is link
 	// Link of the chain, rolled from the run FromRun.
 	Rollover      bool
+	Automatic     bool   // quiet continuation, visible on /context
+	Original      string // detect edits before carrying forward the original goal
+	Reason        string
 	Model, Effort string
 	Link          int
 	FromRun, Task string

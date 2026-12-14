@@ -550,10 +550,10 @@ func (m *Model) inputBar(w int) line {
 // open: on with it, or to a new one. Nil when there is none.
 func (m *Model) convLine() line {
 	t := m.theme
-	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover {
+	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover && !h.Automatic {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "fresh "+h.To+" session"), sg(t.Dim, " · the next task starts it after the note (edit it at "+h.Path+"; /new drops it)")}
 	}
-	if h := m.opt.Handoff; h != nil && m.opt.RunHere {
+	if h := m.opt.Handoff; h != nil && m.opt.RunHere && !h.Automatic {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "handoff to "+h.To), sg(t.Dim, " · the next task goes there after the note (edit it at "+h.Path+"; /new drops it)")}
 	}
 	cv := m.conversation()

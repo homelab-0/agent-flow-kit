@@ -86,3 +86,15 @@ func TestLongPathsStayUnderTheLimit(t *testing.T) {
 		t.Errorf("%d bytes", len(s))
 	}
 }
+
+func TestKeepGoalAndLastExchange(t *testing.T) {
+	n := Note{Goal: "original", Earlier: strings.Repeat("earlier", 10000), Diff: strings.Repeat("+x\n", MaxDiff/3), Summary: strings.Repeat("s", maxSummary), Turns: make([]Turn, 3000)}
+	for i := range n.Turns {
+		n.Turns[i] = Turn{Prompt: strings.Repeat("x", maxPrompt), Answer: strings.Repeat("y", maxAnswer)}
+	}
+	n.Turns[2999] = Turn{Prompt: "newest prompt", Answer: "newest answer"}
+	s := n.Text()
+	if len(s) > MaxNote || !strings.Contains(s, "original") || !strings.Contains(s, "newest prompt") || !strings.Contains(s, "newest answer") || !strings.Contains(s, "Turn 3000") {
+		t.Fatalf("lost continuity in %d bytes", len(s))
+	}
+}

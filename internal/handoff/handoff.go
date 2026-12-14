@@ -29,6 +29,7 @@ type Note struct {
 	From, To string
 	// Dir is the folder the conversation ran in.
 	Dir   string
+	Goal  string // initial request, preserved across automatic rollovers
 	Turns []Turn
 	// Files are the files changed since the conversation began; FilesKnown
 	// is false outside a repository or when git couldn't say.
@@ -65,28 +66,32 @@ const (
 // leftOut stands in for an answer or prompt left out to fit.
 const leftOut = "(left out to keep the note short enough to send; AFK's run records have the run)"
 
-// Text is the note as the next CLI reads it, at most MaxNote bytes: when
-// it would be longer, the oldest answers are left out first, then the
-// oldest prompts, then the diff is cut.
+// Text reserves space for the goal and newest exchange. Bound the work
+// even for thousands of short turns. Drop older answers, older prompts,
+// then diff lines before truncating the current exchange.
 func (n Note) Text() string {
-	n.Turns = append([]Turn(nil), n.Turns...)
-	t := n.text()
-	for i := 0; len(t) > MaxNote && i < len(n.Turns); i++ {
-		n.Turns[i].Answer = leftOut
-		t = n.text()
+	skipped := max(0, len(n.Turns)-64)
+	n.Turns = append([]Turn(nil), n.Turns[skipped:]...)
+	t := n.text(skipped)
+	for i := 0; len(t) > MaxNote && i < len(n.Turns)-1; i++ {
+		if len(n.Turns[i].Answer) > len(leftOut) {
+			n.Turns[i].Answer = leftOut
+			t = n.text(skipped)
+		}
 	}
-	for i := 0; len(t) > MaxNote && i < len(n.Turns); i++ {
-		n.Turns[i].Prompt = leftOut
-		t = n.text()
+	for len(t) > MaxNote && len(n.Turns) > 1 {
+		skipped++
+		n.Turns = n.Turns[1:]
+		t = n.text(skipped)
 	}
 	if over := len(t) - MaxNote; over > 0 && n.Diff != "" {
 		n.Diff, n.DiffCut = cutLine(n.Diff, len(n.Diff)-over-64), true
-		t = n.text()
+		t = n.text(skipped)
 	}
-	return t
+	return cutLine(t, MaxNote)
 }
 
-func (n Note) text() string {
+func (n Note) text(skipped int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Handoff from %s\n\n", n.From)
 	fmt.Fprintf(&b, "You are taking over a conversation that began with %s. AFK wrote this note from the conversation's prompts, the answers shown, and the changes made in this folder. Read it, then carry on with the task at the end.\n\n", n.From)
@@ -96,29 +101,23 @@ func (n Note) text() string {
 	if s := strings.TrimSpace(n.Summary); s != "" {
 		fmt.Fprintf(&b, "## Summary from %s\n\n%s\n\n", firstWord(n.From), clip(s, maxSummary))
 	}
-	if e := strings.TrimSpace(n.Earlier); e != "" {
-		b.WriteString("## The handoff this conversation began with\n\n")
-		b.WriteString("Before the turns below, the conversation moved here from another CLI with this note:\n\n")
-		b.WriteString(fenced("markdown", clip(e, maxEarlier)))
+	if goal := strings.TrimSpace(n.Goal); goal != "" {
+		fmt.Fprintf(&b, "## Original request (later instructions take precedence)\n\n%s\n\n", clip(goal, maxPrompt))
 	}
 	b.WriteString("## Conversation so far\n\n")
 	if len(n.Turns) == 0 {
 		b.WriteString("(no turn was answered)\n\n")
 	}
-	gone := 0
-	for i, t := range n.Turns {
-		if t.Prompt == leftOut && t.Answer == leftOut {
-			gone++
-			continue
-		}
-		if gone > 0 {
-			fmt.Fprintf(&b, "(turns 1 to %d %s)\n\n", gone, strings.TrimSuffix(strings.TrimPrefix(leftOut, "("), ")"))
-			gone = 0
-		}
-		fmt.Fprintf(&b, "### Turn %d\n\n**Prompt:**\n\n%s\n\n**Answer:**\n\n%s\n\n", i+1, clip(t.Prompt, maxPrompt), clip(t.Answer, maxAnswer))
+	if skipped > 0 {
+		fmt.Fprintf(&b, "Turns 1 to %d %s\n\n", skipped, leftOut)
 	}
-	if gone > 0 {
-		fmt.Fprintf(&b, "(all %d turns %s)\n\n", gone, strings.TrimSuffix(strings.TrimPrefix(leftOut, "("), ")"))
+	for i, t := range n.Turns {
+		fmt.Fprintf(&b, "### Turn %d\n\n**Prompt:**\n\n%s\n\n**Answer:**\n\n%s\n\n", skipped+i+1, clip(t.Prompt, maxPrompt), clip(t.Answer, maxAnswer))
+	}
+	if e := strings.TrimSpace(n.Earlier); e != "" {
+		b.WriteString("## The handoff this conversation began with\n\n")
+		b.WriteString("This note predates the turns above.\n\n")
+		b.WriteString(fenced("markdown", clip(e, maxEarlier)))
 	}
 	b.WriteString("## Files changed since the conversation began\n\n")
 	switch {
@@ -150,10 +149,16 @@ func (n Note) text() string {
 
 // fenced is text in a code fence longer than any run of backticks in it.
 func fenced(lang, text string) string {
-	fence := "```"
-	for strings.Contains(text, fence) {
-		fence += "`"
+	width, run := 3, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			width = max(width, run+1)
+		} else {
+			run = 0
+		}
 	}
+	fence := strings.Repeat("`", width)
 	return fence + lang + "\n" + strings.TrimRight(text, "\n") + "\n" + fence + "\n\n"
 }
 
