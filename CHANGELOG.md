@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.19.0...v0.20.0) (2026-12-14)
+
+
+### Features
+
+* **race:** offer an adaptive challenger after repeatable patch failures ([#404](https://github.com/homelab-0/agent-flow-kit/issues/404)) ([1146cda](https://github.com/homelab-0/agent-flow-kit/commit/1146cda143239de8abc3329530c06d5d76850a71))
+
 ## [0.19.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.18.0...v0.19.0) (2026-12-14)
 
 
