@@ -52,7 +52,10 @@ Use `afk runs prove` on a finished background run, race side or served edit with
 afk runs diff r-1c04
 afk runs prove r-1c04 --check "go test ./parser -run TestEscapes" --show-output
 afk runs prove r-1c04 --check "go test ./parser -run TestEscapes" --apply
+afk runs prove r-1c04 --check "go test ./parser -run TestEscapes" --learn
 ```
+
+Use [verification-driven routing](routing.md#learn-from-a-verified-fix) to count a repeatable improvement or regression in this checkout. Learning is opt-in. With both flags, verification evidence is saved before attempting to apply the patch. A dirty checkout can still prevent application.
 
 The Runs panel prompts for a command with `v` or `V`. Each invocation freezes the run’s current binary patch, including nonignored new files. AFK exports fresh copies of the base commit and of that commit plus the patch. It runs the same shell command in the corresponding project subdirectory. The default is two pairs with the second order reversed. Use `--repeat 1` through `--repeat 5` and a per-command `--timeout` up to one hour (default ten minutes).
 

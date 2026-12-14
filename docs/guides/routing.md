@@ -87,6 +87,14 @@ When a session ends, the receipt asks how it went: solved, partly, or wrong pick
 
 Ratings are the strongest of the signals below. `--explain` shows what they all did together in `outcome_runs` (the runs that gave a signal) and `outcome_adjustment`, each signal in `score_parts`, and the reason line (`your runs: 4 solved, 1 partly (your ratings) +3.3; ...`). Set `route.learn = false` (or `AFK_ROUTER_LEARN=0`) to route on benchmarks only: then none of the signals moves a score. A project can't change it.
 
+### Learn from a verified fix
+
+Run `afk runs prove <run> --check "your focused test" --learn` on a retained background or race patch. Choose a trusted check that reproduces the bug. AFK compares fresh copies of the original commit and patch at least twice. A consistent failure that becomes a pass counts as an improvement. The reverse counts as a regression, even though the command exits with a failure status. No model calls are made.
+
+Learning requires a successful single-agent run with a recorded task class, base and patch digest. Older records, mixed-author recoveries and manually edited patches stay eligible for ordinary proof only. Already-passing, still-failing, unstable, interrupted and file-writing checks leave the saved vote unchanged. An eligible new result replaces the run's previous vote. AFK stores hashes and the verdict locally without the command or its output.
+
+The verified signal is specific to the checkout, CLI, model and task class. AFK counts distinct patches once and waits for three before adjusting a score. Other signals retain their usual scope. The existing eligibility rules, plan limits and combined score caps still apply. Use `afk bench mine --json` for the counts, contributing `verification_runs` and points, `afk runs prove <run> --forget` to remove one vote, or `afk config set route.learn false` to disable all score adjustments from run history.
+
 ### Your runs
 
 Your ratings aren't the only thing your run records say. AFK also reads the signals that need no keypress, each about the CLI and model the run was on, for its task class:
@@ -94,6 +102,7 @@ Your ratings aren't the only thing your run records say. AFK also reads the sign
 | Signal | Counted | Weight | Neutral at | Needs | Moves the score |
 |---|---|---|---|---|---|
 | your ratings | solved 1, partly ½, wrong pick 0 | 1 | 60% | 2 runs | up or down |
+| verified | repeatable improvement versus regression in this checkout | 0.9 | 50% | 3 distinct patches | up or down |
 | races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 | up or down |
 | checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 | up or down |
 | exit status | the CLI exited with 0 or with an error. A run you stopped (130) is neither, and so is a session AFK handed the terminal to, which ends however you quit it | ¼ | 90% | 5 | down only |

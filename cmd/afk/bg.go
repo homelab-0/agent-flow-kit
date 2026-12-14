@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -399,6 +400,13 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 			rec.Task = j.ID
 			if p := j.Recovery; p != nil {
 				rec.Task, rec.Previous, rec.RecoveryDigest = p.Task, p.From, p.Digest
+			} else if j.Status == bg.Done && j.Branch != "" {
+				h := sha256.New()
+				pctx, stop := context.WithTimeout(context.Background(), time.Minute)
+				if err := worktree.Patch(pctx, t, h); err == nil {
+					rec.Patch, rec.Base = fmt.Sprintf("%x", h.Sum(nil)), t.Base
+				}
+				stop()
 			}
 			n := len(j.Files)
 			rec.FilesChanged = &n

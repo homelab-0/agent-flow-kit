@@ -12,8 +12,70 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
+
+func TestLearnFromExactPatch(t *testing.T) {
+	r, parent, _ := recoveryFixture(t)
+	prove := func(want int, flags ...string) {
+		t.Helper()
+		var out, errb bytes.Buffer
+		if code := runsCmd(append([]string{"prove", parent.ID}, flags...), &out, &errb); code != want {
+			t.Fatal(code, out.String(), errb.String())
+		}
+	}
+	read := func() *runrec.Proof {
+		rec, err := runrec.Get(r.rc.runs, parent.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.Proof
+	}
+	prove(0, "--check", "test -f notes")
+	if read() != nil {
+		t.Fatal("learned without consent")
+	}
+	prove(2, "--learn", "--check", "true", "--repeat", "1")
+	prove(0, "--learn", "--check", "true")
+	if read() != nil {
+		t.Fatal("already passing")
+	}
+	prove(0, "--learn", "--check", "test -f notes", "--json")
+	if p := read(); p == nil || p.Verdict != "improved" {
+		t.Fatal(p)
+	}
+	var out bytes.Buffer
+	if benchMineCmd([]string{"--json"}, &out, io.Discard) != 0 || !strings.Contains(out.String(), parent.ID) || !strings.Contains(out.String(), `"improved": 1`) {
+		t.Fatal(out.String())
+	}
+	prove(1, "--learn", "--check", "test ! -f notes")
+	if p := read(); p == nil || p.Verdict != "regressed" {
+		t.Fatal(p)
+	}
+	writeIn(t, parent.Dir, "notes", "manual edit")
+	prove(1, "--learn", "--check", "test -f notes", "--apply")
+	if _, err := os.Stat(filepath.Join(r.repo, "notes")); !os.IsNotExist(err) {
+		t.Fatal("applied unbound edits")
+	}
+	prove(0, "--forget")
+	if read() != nil {
+		t.Fatal("forgotten proof remained")
+	}
+}
+
+func TestCheckWritesDoNotEarnRoutingCredit(t *testing.T) {
+	r := newRaceRig(t)
+	r.edit = func(name, dir string) { writeIn(t, dir, "fix", name) }
+	code, out, errs := r.race(t, raceOpts{Prompt: "fix report", Check: "echo changed > fix"}, "")
+	if code != 0 {
+		t.Fatal(out, errs)
+	}
+	rec, err := runrec.Get(r.rc.runs, raceID(t, out))
+	if err != nil || rec.Race.Check != nil || rec.Patch != "" {
+		t.Fatal(rec, err)
+	}
+}
 
 func proofFixture(t *testing.T) worktree.Tree {
 	t.Helper()

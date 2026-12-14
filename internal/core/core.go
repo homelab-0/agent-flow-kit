@@ -374,7 +374,11 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 		r.LoadTimes = loadtime.All(loadtime.Read(filepath.Join(statedir.Dir(c.Home, c.getenv), "local-engines")))
 	}
 	if s.Learn {
-		r.Outcomes = Outcomes(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)))
+		scope := repo
+		if c.TrustDir != "" || scope == "" {
+			scope = c.trustDir()
+		}
+		r.Outcomes, _ = OutcomeReport(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)), scope)
 	}
 	// The CLI starts in the working directory whatever --repo says, so
 	// the rules for that folder hold as well: its path rules, and its own
@@ -491,6 +495,20 @@ const AskedAgainWithin = 24 * time.Hour
 // count. A "wrong pick" on a route you pinned yourself says nothing about
 // the router, so it is left out, and so is a pinned route's card pick.
 func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
+	out, _ := OutcomeReport(recs, "")
+	return out
+}
+
+// OutcomeReport adds local, repeated verification to the ordinary
+// cross-project signals and returns the run IDs behind those votes.
+func OutcomeReport(recs []runrec.Record, repo string) (map[router.OutcomeKey]router.OutcomeStats, map[router.OutcomeKey][]string) {
+	scope := CheckoutID(repo)
+	refs := map[router.OutcomeKey][]string{}
+	type vote struct {
+		key   router.OutcomeKey
+		patch string
+	}
+	used := map[vote]bool{}
 	out := map[router.OutcomeKey]router.OutcomeStats{}
 	again := askedAgain(recs)
 	room := func(a, b int) bool { return a+b < OutcomesPerRoute }
@@ -501,6 +519,17 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 		k := recKey(rec)
 		st := out[k]
 		seen := false
+		verified := false
+		v := vote{k, rec.Patch}
+		if rec.Proof != nil && rec.Proof.Checkout == scope && scope != "" && ValidProof(rec) && !used[v] && room(st.Improved, st.Regressed) {
+			if rec.Proof.Verdict == "improved" {
+				st.Improved++
+			} else {
+				st.Regressed++
+			}
+			refs[k] = append(refs[k], rec.ID)
+			used[v], seen, verified = true, true, true
+		}
 		if rec.Outcome != nil && !(*rec.Outcome == runrec.WrongPick && rec.Route.Pinned) && st.Runs() < OutcomesPerRoute {
 			switch *rec.Outcome {
 			case runrec.Solved:
@@ -520,7 +549,7 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 				}
 				seen = true
 			}
-			if rc.Check != nil && room(st.CheckPass, st.CheckFail) {
+			if !verified && rc.Check != nil && room(st.CheckPass, st.CheckFail) {
 				if *rc.Check == 0 {
 					st.CheckPass++
 				} else {
@@ -567,7 +596,7 @@ func Outcomes(recs []runrec.Record) map[router.OutcomeKey]router.OutcomeStats {
 			}
 		}
 	}
-	return out
+	return out, refs
 }
 
 func recKey(rec runrec.Record) router.OutcomeKey {

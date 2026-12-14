@@ -59,7 +59,8 @@ afk host [start|stop|restart|status|install|uninstall]   the AFK that runs in th
 afk web open [--print]             sign this computer's browser in to the web UI and open it
 afk web status [--json] | signout  is the web UI on, and where; sign every browser out
 afk worktrees [--json]             runs whose changes wait in a worktree
-afk runs prove <run> --check cmd   compare before and after a patch
+afk runs prove <run> --check cmd   compare before and after a patch, optionally --learn
+afk runs prove <run> --forget      remove the saved verification vote
 afk runs recover <run>             continue a retained background patch
 afk runs task <run> [--json]       trace saved turns up to this run
 afk runs follow|events <run>       what a run does, live or after

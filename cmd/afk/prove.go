@@ -18,13 +18,18 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/term"
+	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
 
-const proveUsage = `afk runs prove <run> --check "command" [--timeout 10m] [--repeat 2] [--apply] [--json | --show-output]
+const proveUsage = `afk runs prove <run> --check "command" [--timeout 10m] [--repeat 2] [--apply] [--learn] [--json | --show-output]
+afk runs prove <run> --forget
 Compare the same check on fresh copies of the starting commit and the patch.
 Only check trusted code. Both copies can run programs with your user privileges.
 --apply brings in a repeatable fail-to-pass change on a clean original checkout.
+--learn saves an improvement or regression for routing in this checkout.
+--forget removes that evidence without running a check.
 `
 
 type checkSample struct {
@@ -35,15 +40,16 @@ type checkSample struct {
 	Changed  bool   `json:"changed"`
 }
 type comparison struct {
-	Run     string        `json:"run"`
-	Base    string        `json:"base"`
-	Patch   string        `json:"patch_sha256"`
-	Check   string        `json:"check_sha256"`
-	Before  []checkSample `json:"before"`
-	After   []checkSample `json:"after"`
-	Verdict string        `json:"verdict"`
-	Applied bool          `json:"applied"`
-	Problem string        `json:"error,omitempty"`
+	Run      string        `json:"run"`
+	Base     string        `json:"base"`
+	Patch    string        `json:"patch_sha256"`
+	Check    string        `json:"check_sha256"`
+	Before   []checkSample `json:"before"`
+	After    []checkSample `json:"after"`
+	Verdict  string        `json:"verdict"`
+	Applied  bool          `json:"applied"`
+	Problem  string        `json:"error,omitempty"`
+	Learning string        `json:"learning,omitempty"`
 }
 
 // Give each check a disposable home, no inherited API keys, no stdin
@@ -135,6 +141,10 @@ func (r comparison) verdict() string {
 }
 
 func compareRun(ctx context.Context, t worktree.Tree, command string, timeout time.Duration, repeat int, apply, showOutput bool, progress io.Writer) (r comparison) {
+	return proveRun(ctx, t, command, timeout, repeat, apply, showOutput, progress, nil)
+}
+
+func proveRun(ctx context.Context, t worktree.Tree, command string, timeout time.Duration, repeat int, apply, showOutput bool, progress io.Writer, learn func(*comparison) error) (r comparison) {
 	r = comparison{Run: t.Run, Base: t.Base, Check: fmt.Sprintf("%x", sha256.Sum256([]byte(command))), Verdict: "inconclusive"}
 	c, err := worktree.Capture(ctx, t)
 	if err != nil {
@@ -180,6 +190,12 @@ func compareRun(ctx context.Context, t worktree.Tree, command string, timeout ti
 		return
 	}
 	r.Verdict = r.verdict()
+	if learn != nil {
+		if err = learn(&r); err != nil {
+			r.Problem = err.Error()
+			return
+		}
+	}
 	if apply && r.Verdict == "improved" && repeat >= 2 {
 		if err = c.Apply(ctx); err != nil {
 			r.Problem = err.Error()
@@ -206,6 +222,8 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 	timeout := f.Duration("timeout", 10*time.Minute, "per-check timeout")
 	repeat := f.Int("repeat", 2, "pairs of fresh copies")
 	apply := f.Bool("apply", false, "apply only a repeatable improvement")
+	learn := f.Bool("learn", false, "save routing evidence")
+	forget := f.Bool("forget", false, "remove routing evidence")
 	showOutput := f.Bool("show-output", false, "print the last line of each check")
 	asJSON := f.Bool("json", false, "print a JSON receipt")
 	if err := f.Parse(args[1:]); err != nil {
@@ -214,12 +232,24 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if *forget {
+		if f.NArg() != 0 || f.NFlag() != 1 {
+			f.Usage()
+			return 2
+		}
+		if err := updateProof(id, nil); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "Removed verification evidence for", id)
+		return 0
+	}
 	if *showOutput && *asJSON {
 		f.Usage()
 		return 2
 	}
-	if f.NArg() != 0 || *repeat < 1 || *repeat > 5 || *apply && *repeat < 2 || *timeout <= 0 || *timeout > time.Hour {
-		fmt.Fprintln(stderr, "Use 1 to 5 pairs (at least 2 with --apply) and a positive timeout up to 1h.")
+	if f.NArg() != 0 || *repeat < 1 || *repeat > 5 || (*apply || *learn) && *repeat < 2 || *timeout <= 0 || *timeout > time.Hour {
+		fmt.Fprintln(stderr, "Use 1 to 5 pairs (at least 2 with --apply or --learn) and a positive timeout up to 1h.")
 		return 2
 	}
 	t, err := worktree.Load(worktreeRoot(), id)
@@ -255,13 +285,32 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 	// so its process group is killed and the scratch copies removed.
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
-	r := compareRun(ctx, t, *command, *timeout, *repeat, *apply, *showOutput, progress)
+	var save func(*comparison) error
+	if *learn {
+		save = func(r *comparison) error {
+			if r.Verdict != "improved" && r.Verdict != "regressed" {
+				return nil
+			}
+			if err := updateProof(id, r.proof(t.Repo)); err != nil {
+				return err
+			}
+			r.Learning = "saved"
+			return nil
+		}
+	}
+	r := proveRun(ctx, t, *command, *timeout, *repeat, *apply, *showOutput, progress, save)
+	if *learn && r.Learning == "" {
+		r.Learning = "unchanged"
+	}
 	if *asJSON {
 		if err := json.NewEncoder(stdout).Encode(r); err != nil {
 			return 1
 		}
 	} else {
 		fmt.Fprintf(stdout, "%s  %s  base %.12s  patch %.12s\n", r.Run, r.Verdict, r.Base, r.Patch)
+		if *learn {
+			fmt.Fprintln(stdout, "Routing evidence", r.Learning)
+		}
 		if r.Problem != "" {
 			fmt.Fprintln(stderr, r.Problem)
 		} else {
@@ -290,4 +339,25 @@ func runsProveCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func (r comparison) proof(repo string) *runrec.Proof {
+	return &runrec.Proof{Checkout: core.CheckoutID(repo), Patch: r.Patch, Base: r.Base, Check: r.Check, Pairs: len(r.Before), Verdict: r.Verdict}
+}
+
+func updateProof(id string, p *runrec.Proof) error {
+	dir, err := runrec.Dir()
+	if err != nil {
+		return err
+	}
+	rec, err := runrec.Get(dir, id)
+	if err != nil {
+		return err
+	}
+	rec.Proof = p
+	if p != nil && !core.ValidProof(rec) {
+		return errors.New("learning requires an unchanged, recorded patch from a successful single-agent background or race run with a task class")
+	}
+	_, err = runrec.Write(dir, rec)
+	return err
 }

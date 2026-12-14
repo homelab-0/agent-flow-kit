@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -537,7 +538,14 @@ func (rc *racer) runSide(ctx context.Context, o raceOpts, s *raceSide) {
 	}
 	if s.tree != nil {
 		s.rec.Dir = s.tree.Dir()
+		if s.OK && s.Patch != "" && (s.Check == nil || s.Check.reliable()) {
+			s.rec.Patch, s.rec.Base = fmt.Sprintf("%x", sha256.Sum256([]byte(s.Patch))), s.tree.Base
+		}
 	}
+}
+
+func (ch *raceCheck) reliable() bool {
+	return ch.Error == "" && ch.Exit >= 0 && ch.Exit < 126 && len(ch.Wrote) == 0
 }
 
 // check runs the check command in the side's worktree, and says which
@@ -565,7 +573,11 @@ func (rc *racer) check(ctx context.Context, t *worktree.Tree, o raceOpts) *raceC
 		ch.Passed = exit == 0
 	}
 	if berr == nil {
-		ch.Wrote, _ = worktree.ChangesSince(ctx, *t, before)
+		ch.Wrote, berr = worktree.ChangesSince(ctx, *t, before)
+	}
+	if berr != nil && ch.Error == "" {
+		ch.Passed = false
+		ch.Error = "could not establish which files the check changed"
 	}
 	return ch
 }
@@ -624,7 +636,7 @@ func (rc *racer) save(rs *race, s *raceSide) {
 		}
 	}
 	s.rec.Race = &runrec.Race{ID: rs.ID, Side: s.Side, Other: other}
-	if s.Check != nil && s.Check.Error == "" {
+	if s.Check != nil && s.Check.reliable() {
 		e := s.Check.Exit
 		s.rec.Race.Check = &e
 	}

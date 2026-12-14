@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,6 +12,38 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
+
+func TestVerificationScopedAndDistinct(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := router.OutcomeKeyFor("codex", "", "sol", "coding_standard")
+	var recs []runrec.Record
+	for i := 0; i < 8; i++ {
+		r := rated("codex", "sol", "coding_standard", "", false)
+		r.ID, r.Where = fmt.Sprintf("r-%d", i), "bg"
+		r.Patch, r.Base = fmt.Sprintf("%064x", i), fmt.Sprintf("%040x", 10)
+		r.Proof = &runrec.Proof{Checkout: CheckoutID(repo), Patch: r.Patch, Base: r.Base, Check: fmt.Sprintf("%064x", 20), Pairs: 2, Verdict: "improved"}
+		recs = append(recs, r)
+	}
+	recs[3].Proof.Verdict = "already-passing"
+	recs[4].Proof.Pairs = 1
+	recs[5].RecoveryDigest = "other-agent"
+	recs[6].Proof.Patch = recs[0].Patch
+	recs[7].Proof.Verdict = "regressed"
+	dup := recs[0]
+	dup.ID = "r-duplicate"
+	recs = append(recs, dup)
+	stats, refs := OutcomeReport(recs, filepath.Join(repo, "sub"))
+	if s := stats[key]; s.Improved != 3 || s.Regressed != 1 || len(refs[key]) != 4 || s.Adjustment() <= 0 {
+		t.Fatal(s, refs)
+	}
+	stats, _ = OutcomeReport(recs, t.TempDir())
+	if stats[key].Moves() {
+		t.Fatal("leaked to another checkout")
+	}
+}
 
 func rated(h, model, tc, outcome string, pinned bool) runrec.Record {
 	r := runrec.Record{Schema: runrec.Schema, Route: engine.Route{Harness: h, Model: model, TaskClass: tc, Pinned: pinned}}
