@@ -172,7 +172,7 @@ func (h trialHistory) choose(rows []engine.Route, failure string) (engine.Route,
 func consensusLine(d runrec.Consensus) string {
 	switch d.Basis {
 	case "skip":
-		return fmt.Sprintf("Skip second start. No rescues in %d paired checks across %d eligible challengers.", d.Trials, d.Excluded)
+		return fmt.Sprintf("Skip next start. No rescues in %d paired checks · %d excluded.", d.Trials, d.Excluded)
 	case "no-challenger":
 		return "No eligible challenger."
 	}

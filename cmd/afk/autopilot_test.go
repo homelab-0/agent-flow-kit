@@ -14,6 +14,7 @@ import (
 
 	"github.com/homelab-0/agent-flow-kit/internal/bg"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
@@ -237,5 +238,77 @@ func TestPilotStarterCapacityAndOneRetry(t *testing.T) {
 	a = r.pilot(t, t.Context(), o, 1)
 	if a.Starts != 2 || a.Reason != "retry-exhausted" || a.Attempts[1].Action != "retry" {
 		t.Fatal(a)
+	}
+}
+
+func TestPilotSaveFailure(t *testing.T) {
+	r := newRaceRig(t)
+	r.edit = func(_ string, dir string) {
+		writeIn(t, dir, "fixed", "yes")
+		// Block the atomic rename even when the tests run as root.
+		path := filepath.Join(r.rc.runs, filepath.Base(dir)+".json")
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := r.pilot(t, t.Context(), pilotOpts(t, "test -f fixed", "--learn", "--max-starts", "3"), 1)
+	if a.Reason != "save-failed" || a.Verified != "" || a.Starts != 1 || len(a.Attempts) != 1 ||
+		a.Attempts[0].Verdict != "improved" || a.Attempts[0].Evidence {
+		t.Fatal(a)
+	}
+}
+
+func TestPilotThirdStartExcluded(t *testing.T) {
+	r := newRaceRig(t)
+	if err := os.MkdirAll(filepath.Join(r.rc.c.Home, ".grok"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, r.rc.c.Home, ".grok/auth.json", `{"fixture":true}`)
+	r.rc.c.Installed = func(h string) bool { return h == "claude" || h == "codex" || h == "grok" }
+	o := consensusOpts(t, "false", "--allow-second", "--learn")
+	r.edit = func(name, dir string) { writeIn(t, dir, name, o.Prompt) }
+	for i := 0; i < 3; i++ {
+		o.Prompt = fmt.Sprintf("fix the parser for example %d", i)
+		if code, out, errs := r.race(t, o, ""); code != 1 {
+			t.Fatal(out, errs)
+		}
+	}
+	o = pilotOpts(t, "false", "--max-starts", "3")
+	o.Prompt = "fix the parser for example 27"
+	a := r.pilot(t, t.Context(), o, 1)
+	if a.Starts != 2 || a.Reason != "consensus-skip" || a.Attempts[1].CLI != "grok" {
+		t.Fatal(a)
+	}
+	var out bytes.Buffer
+	a.show(&out)
+	if !strings.Contains(out.String(), "Skip next start") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestPilotCapacityLostAtAdmission(t *testing.T) {
+	r := blindRig(t)
+	c := r.rc.c
+	setConfig(t, c.Home, "[limits.plan]\nshared = true\nconcurrent = 1\nper_hour = 0\n")
+	o := pilotOpts(t, "false")
+	pick, _, _ := r.rc.pilotNext(t.Context(), o, engine.RouteFlags{Repo: r.repo, Perm: o.Mode, NotYourPin: true}, nil)
+	if pick.action == "" {
+		t.Fatal("no starter")
+	}
+	s, err := r.rc.prepareAdaptive(t.Context(), pick.route)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finish, err := bg.ReservePlan(statedir.Dir(c.Home, c.Getenv), router.RunPlan(pick.route), bg.Limits{Concurrent: 1}, c.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish(false)
+	r.rc.runSide(t.Context(), o, s)
+	if s.launched || len(r.dirs) > 0 || s.OK {
+		t.Fatal("launched with no room")
 	}
 }

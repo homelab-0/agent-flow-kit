@@ -352,22 +352,24 @@ func (rc *racer) autopilot(ctx context.Context, o raceOpts, out, errs io.Writer)
 			s.rec.Previous = prior[len(prior)-1].Run
 		}
 		a.Verdict = pilotVerdict(ctx, s, o, baseline, changed, prior)
-		a.Evidence = s.rec.Proof != nil
 		reason = a.Verdict
 		next = pilotRoute{}
 		if ctx.Err() != nil {
 			reason = "interrupted"
 		} else if a.Verdict == "still-failing" {
 			next, a.Consensus, reason = rc.pilotNext(ctx, o, f, used)
-			if !o.JSON && next.action != "" {
-				fmt.Fprintf(errs, "Both checks failed. Next action · %s\n", next.action)
-			}
 		}
 		a.Reason = reason
 		s.rec.Adaptive = &runrec.Adaptive{Verdict: a.Verdict, Reason: reason, Consensus: a.Consensus, Autopilot: &runrec.PilotStep{Action: a.Action, MaxStarts: o.MaxStarts, Launched: s.launched}}
-		receipt.Attempts = append(receipt.Attempts, a)
 		if _, err := runrec.Write(rc.runs, s.rec); err != nil {
+			a.Reason = "save-failed"
+			receipt.Attempts = append(receipt.Attempts, a)
 			return finish("save-failed", 1)
+		}
+		a.Evidence = s.rec.Proof != nil
+		receipt.Attempts = append(receipt.Attempts, a)
+		if !o.JSON && next.action != "" {
+			fmt.Fprintf(errs, "Both checks failed. Next action · %s\n", next.action)
 		}
 		if a.Verdict == "improved" {
 			receipt.Verified = s.Run
