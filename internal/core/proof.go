@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
@@ -16,6 +17,13 @@ func CheckoutID(dir string) string {
 	}
 	root := config.GitRoot(dir)
 	if root == "" {
+		return ""
+	}
+	// The requested subdirectory may not exist. In that case GitRoot
+	// can find .git but cannot resolve aliases in the original path
+	// (for example /var and /private/var on macOS).
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
 		return ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(root)))

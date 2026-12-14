@@ -45,6 +45,20 @@ func TestVerificationScopedAndDistinct(t *testing.T) {
 	}
 }
 
+func TestCheckoutIDResolvesRootAliases(t *testing.T) {
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(repo, alias); err != nil {
+		t.Skip(err)
+	}
+	if got := CheckoutID(filepath.Join(alias, "missing")); got == "" || got != CheckoutID(repo) {
+		t.Fatal("different checkout through alias", got)
+	}
+}
+
 func rated(h, model, tc, outcome string, pinned bool) runrec.Record {
 	r := runrec.Record{Schema: runrec.Schema, Route: engine.Route{Harness: h, Model: model, TaskClass: tc, Pinned: pinned}}
 	if outcome != "" {
