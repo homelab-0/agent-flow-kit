@@ -35,7 +35,9 @@ const runsUsage = `afk runs — follow a run, and what to do with its changes
 
   afk runs prove <run> --check "command" [--apply] [--json]
                                     compare the starting commit and patch
-  afk runs task <run> [--json]      saved composer history up to this run
+  afk runs recover <run> [--harness CLI]
+                                    continue a background patch in a fresh worktree
+  afk runs task <run> [--json]      composer or recovery history up to this run
   afk runs follow <run>             what the run does, as it does it: each
                                     tool call and file change its CLI
                                     reports, until it ends
@@ -131,6 +133,9 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	sub := argv[0]
+	if sub == "recover" {
+		return runsRecoverCmd(argv[1:], stdout, stderr)
+	}
 	if sub == "prove" {
 		return runsProveCmd(argv[1:], stdout, stderr)
 	}
@@ -156,7 +161,7 @@ func runsCmd(argv []string, stdout, stderr io.Writer) int {
 	switch sub {
 	case "diff", "apply", "discard":
 	default:
-		fmt.Fprintf(stderr, "afk runs: unknown command %q (prove, task, follow, events, diff, apply or discard)\n", sub)
+		fmt.Fprintf(stderr, "afk runs: unknown command %q (recover, prove, task, follow, events, diff, apply or discard)\n", sub)
 		return 2
 	}
 	if len(ids) != 1 {

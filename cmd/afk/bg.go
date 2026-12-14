@@ -203,6 +203,13 @@ func parseBG(argv []string, when bool) (bg.Job, error) {
 // The worktree is made here, so a folder that can't have one is said at
 // once rather than found later.
 func queueBG(repo string, j bg.Job) (bg.Job, error) {
+	return queueWithPatch(repo, j, nil)
+}
+
+func queueWithPatch(repo string, j bg.Job, patch *worktree.Candidate) (bg.Job, error) {
+	if (patch == nil) != (j.Recovery == nil) || patch != nil && patch.Digest() != j.Recovery.Digest {
+		return j, errors.New("missing or mismatched recovery patch")
+	}
 	runs, err := runrec.Dir()
 	if err != nil {
 		return j, err
@@ -214,7 +221,12 @@ func queueBG(repo string, j bg.Job) (bg.Job, error) {
 	unreserve := func() { _ = os.Remove(filepath.Join(runs, id+".json")) }
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	t, err := worktree.Create(ctx, worktreeRoot(), repo, id, "bg")
+	var t worktree.Tree
+	if patch != nil {
+		t, err = patch.Fork(ctx, id)
+	} else {
+		t, err = worktree.Create(ctx, worktreeRoot(), repo, id, "bg")
+	}
 	if err != nil {
 		unreserve()
 		switch {
@@ -231,7 +243,8 @@ func queueBG(repo string, j bg.Job) (bg.Job, error) {
 	j.Status, j.Created = bg.Queued, bg.Stamp(time.Now())
 	if err := bg.Save(bgDir(), j); err != nil {
 		sctx, scancel := context.WithTimeout(context.Background(), time.Minute)
-		_, _, _ = worktree.Settle(sctx, worktreeRoot(), &t)
+		t.Running = false
+		err = errors.Join(err, worktree.Discard(sctx, worktreeRoot(), t))
 		scancel()
 		unreserve()
 		return j, fmt.Errorf("the run can't be queued: %v", err)
@@ -329,7 +342,11 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		defer cancel()
 		started := time.Now()
 		evs := openRunEvents(j.ID, "bg")
-		req := core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt, Started: eventsStarted(evs, nil), Events: eventsOf(evs, nil)}
+		var attempted engine.Route
+		req := core.PrintRequest{Where: "bg", Flags: f, Prompt: j.Prompt, Started: eventsStarted(evs, func(r engine.Route) { attempted = r }), Events: eventsOf(evs, nil)}
+		if j.Recovery != nil {
+			req.BeforeAttempt = recoveryCheck(j, t)
+		}
 		res, err := c.Print(rctx, req, func(line string) { logf("%s: %s", j.ID, line) })
 		ended := time.Now()
 		settle()
@@ -347,6 +364,11 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 		}
 		if err == nil {
 			j.Route = res.Route
+			// A stopped or failed attempt has no answering route. Keep
+			// the attempted CLI in its history if the launch took place.
+			if j.Route.Harness == "" && res.Launched {
+				j.Route = attempted.Redacted()
+			}
 			j.Answer = tui.CleanOutput(res.Output)
 		}
 		switch {
@@ -370,6 +392,10 @@ func runBGJob(newCore func() *core.Core, logf func(string, ...any)) bg.Runner {
 			}
 			if err == nil {
 				rec.Session = res.Session
+			}
+			rec.Task = j.ID
+			if p := j.Recovery; p != nil {
+				rec.Task, rec.Previous, rec.RecoveryDigest = p.Task, p.From, p.Digest
 			}
 			n := len(j.Files)
 			rec.FilesChanged = &n
@@ -484,6 +510,9 @@ func bgShowCmd(argv []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, map[string]any{"schema": "afk-bg-run/1", "run": j})
 	}
 	fmt.Fprintf(stdout, "%s  %s  %s\n", j.ID, j.Status, bgWhat(j))
+	if p := j.Recovery; p != nil {
+		fmt.Fprintf(stdout, "Recovered from %s (patch %s)\n", p.From, p.Digest)
+	}
 	fmt.Fprintf(stdout, "Asked: %s\n", oneLine(j.Prompt, 200))
 	if j.Status == bg.Queued && j.When == "reset" {
 		fmt.Fprintln(stdout, "Starts when a plan's window is about to reset with quota unused.")

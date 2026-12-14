@@ -12,6 +12,7 @@ Every machine-readable output carries a `schema` field with a name and a version
 | `afk-adopt/1` | `afk harness adopt --json` ([below](#adopt-afk-adopt1)) |
 | `afk-router-pools/5` | pool usage (used by the receipt) |
 | `afk-run/1` | run records |
+| `afk-recovery/1` | `afk runs recover <run> --harness CLI --json` returns `source`, `base`, `patch_sha256`, file count `files`, `harness`, permission ceiling `mode` and `status` (`preview` or `queued`). A queued receipt adds the new `run`. Its saved run record includes `task_id`, `previous_run` and `recovery_patch_sha256`. |
 | `afk-event/1` | each line of a run's events file, and `afk runs events --json` ([below](#run-events-afk-event1)) |
 | `afk-benchmark-catalog/3` | the [benchmark catalog](benchmark-catalog.md) |
 | `afk-benchmark-sync/3` | `afk bench sync --json` |

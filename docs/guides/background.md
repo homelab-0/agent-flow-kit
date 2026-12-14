@@ -35,6 +35,31 @@ The run starts from your checkout's last commit, in a worktree on `afk/<run>`, a
 
 Its changes wait on its branch. `afk runs diff <run>` shows them, `afk runs apply <run>` brings them into your checkout as uncommitted changes, and `afk runs discard <run>` removes them. Removing a run from `afk bg` leaves its branch as it is.
 
+## Recover a patch
+
+If a job runs out of quota halfway through a fix, review its work with `afk runs diff r-1c04`. Press **R** on that background run in the Runs panel, or use `afk runs recover r-1c04` in a terminal. Choose a CLI, enter a new instruction and confirm. AFK keeps both worktrees so you can compare the results. Apply only the final patch you want. It includes the original changes.
+
+For scripts, preview first. This step uses Git and makes no model calls.
+
+```sh
+afk runs recover r-1c04 --harness codex --auto --json
+```
+
+After reviewing the patch, use the full `patch_sha256` from that preview.
+
+```sh
+afk runs recover r-1c04 --harness codex --auto --start "$PATCH_SHA256" \
+  --prompt "Finish the parser fix and run the escaping tests"
+```
+
+- The original job must have started and ended, with its background entry, run history and worktree still present. AFK accepts done, failed and stopped jobs. A lost supervisor alone cannot confirm a stop.
+- AFK copies the Git patch from the original base commit, including committed edits, deletions and non-ignored new files. It leaves behind ignored files, staging state and session history. The checkout must still be at that base. Empty patches, nested repository changes and patches over 64 MiB are refused.
+- The destination CLI can read the repository and patch, including any secrets or instructions in those files. Check them before confirming. A worktree provides no sandbox. AFK supplies the fresh prompt without forwarding the old conversation, answer or login.
+- The default ceiling is `edits`, or the source's stricter requested mode. Codex needs `--auto` to write. That option explicitly allows automatic execution for this copy when the original job requested at least `edits`. Project settings can tighten permissions. Recovery never requests `yolo`.
+- AFK queues one CLI under normal plan limits and verifies the copied patch again before launch. It requires a route classified as that CLI's own subscription. API keys, extra usage, gateway routes and local models are excluded. If AFK reports an older supervisor, let its work finish and restart any persistent AFK host on the updated version.
+
+Use `afk bg show <new-run>` to check progress, then `afk runs task <new-run>` for the chain and `afk runs prove <new-run> --check "your trusted check"` for the combined patch.
+
 ## Plan limits
 
 Every background run, from `afk bg` or `afk queue`, keeps to one set of limits for each plan. They are in `config.toml` under `[limits.plan]`, and on the Config tab under Background runs:

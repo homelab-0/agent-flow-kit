@@ -21,12 +21,15 @@ func bgCore(newCore func() *core.Core, j bg.Job) *core.Core {
 	c := newCore().In(j.Dir)
 	c.NoTerminal = true
 	c.TrustDir = j.Repo
-	c.OwnWorktree = true
+	// A recovery only gets auto with explicit consent, even on CLIs
+	// where a normal background run steps up from edits to auto.
+	c.OwnWorktree = j.Recovery == nil
 	return c
 }
 
 func bgFlags(j bg.Job) engine.RouteFlags {
-	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, PermIsDefault: bgModeIsDefault(j), Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort}
+	recovering := j.Recovery != nil
+	return engine.RouteFlags{Repo: j.Dir, Perm: j.Mode, PermIsDefault: recovering || bgModeIsDefault(j), Task: j.Task, Harness: j.Harness, Model: j.Model, Effort: j.Effort, OwnSignIn: recovering, NotYourPin: recovering}
 }
 
 // admitBG checks a queued job against limits.plan before it starts. The

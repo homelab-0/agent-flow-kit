@@ -38,6 +38,10 @@ func traceTask(dir, id string) (taskHistory, error) {
 		if err != nil {
 			return taskHistory{}, err
 		}
+		if r.Task == "" && r.Where == "bg" && r.Previous == "" {
+			// Background runs saved before recovery are roots too.
+			r.Task = r.ID
+		}
 		if r.Task == "" {
 			return taskHistory{}, fmt.Errorf("run %q has no recorded task history", id)
 		}
@@ -51,6 +55,8 @@ func traceTask(dir, id string) (taskHistory, error) {
 		switch {
 		case r.ID == r.Task:
 			via = "start"
+		case r.RecoveryDigest != "":
+			via = "recover"
 		case r.RolledFrom != "":
 			via = "rollover"
 		case r.Handoff != "":
