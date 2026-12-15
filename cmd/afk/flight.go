@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
@@ -29,6 +30,7 @@ type flightReport struct {
 
 type flightStep struct {
 	taskTurn
+	Evidence   *evidence.Report  `json:"evidence,omitempty"`
 	Checkpoint bool              `json:"checkpoint_available,omitempty"`
 	Started    string            `json:"started_at,omitempty"`
 	Seconds    int64             `json:"duration_s"`
@@ -115,7 +117,7 @@ func buildFlight(ctx context.Context, root string, records []runrec.Record) (fli
 		if r.Race != nil {
 			return flightReport{}, errors.New("use afk race review for race pairs")
 		}
-		s := flightStep{taskTurn: savedTurn(r), Checkpoint: checkpointAvailable(r), Started: r.StartedAt, Seconds: r.DurationS, Files: r.FilesChanged, Context: r.Context}
+		s := flightStep{taskTurn: savedTurn(r), Evidence: r.Evidence, Checkpoint: checkpointAvailable(r), Started: r.StartedAt, Seconds: r.DurationS, Files: r.FilesChanged, Context: r.Context}
 		d := s.Decision
 		if i == 0 && d != nil {
 			f.Budget = &flightBudget{Max: d.Autopilot.MaxStarts}
@@ -189,6 +191,9 @@ func (f flightReport) show(w io.Writer) error {
 			fmt.Fprintf(&out, " · files changed %d", *s.Files)
 		}
 		fmt.Fprintln(&out)
+		if s.Evidence != nil {
+			fmt.Fprintln(&out, "│    Reported activity ·", s.Evidence.Summary(s.Files))
+		}
 		if s.Checkpoint {
 			fmt.Fprintln(&out, "│    Resume from here · afk resume", s.Run)
 		}

@@ -1,0 +1,146 @@
+package evidence
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/session"
+)
+
+func feed(t *Tracker, format string, lines ...string) {
+	d := session.NewDecoder(format)
+	for _, ln := range lines {
+		for _, e := range d.Line([]byte(ln)) {
+			t.Add(e)
+		}
+	}
+}
+
+func shell(command string, exit int) string {
+	b, _ := json.Marshal(command)
+	return fmt.Sprintf(`{"type":"item.completed","item":{"type":"command_execution","id":"c","command":%s,"exit_code":%d}}`, b, exit)
+}
+
+const change = `{"type":"item.completed","item":{"type":"file_change","changes":[{"kind":"update","path":"parser.go"}]}}`
+
+func TestReadRequestAndWrongFile(t *testing.T) {
+	const request = "Read internal/tui/actions.go. What is the shortcut?"
+	const answer = "The shortcut is /lowcost."
+	for _, tc := range []struct {
+		command string
+		exit    int
+		missing bool
+	}{
+		{"cat internal/tui/actions.go", 0, false},
+		{"/bin/zsh -lc 'cat /repo/internal/tui/actions.go'", 0, false},
+		{"cat internal/tui/actions.go", 1, true},
+		{"cat other/actions.go", 0, true},
+		{"echo cat internal/tui/actions.go", 0, true},
+		{"cat README.md", 0, true},
+		{"echo ok", 0, true},
+	} {
+		var tr Tracker
+		feed(&tr, "codex-items", shell(tc.command, tc.exit))
+		r := tr.Finish(request, answer, true)
+		if !r.RequestedRead || r.MissingRead != tc.missing {
+			t.Errorf("%s %+v", tc.command, r)
+		}
+	}
+	var tr Tracker
+	if r := tr.Finish(request, answer, true); !r.MissingRead || r.ReadClaim {
+		t.Fatal(r)
+	}
+	if r := tr.Finish(request, "I couldn't access that file.", true); r.MissingRead {
+		t.Fatal(r)
+	}
+}
+
+func TestClaudeToolResult(t *testing.T) {
+	const start = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Read","input":{"file_path":"/repo/parser.go"}}]}}`
+	const result = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","is_error":false}]}}`
+	for _, end := range []string{result, "", strings.ReplaceAll(result, "false", "true")} {
+		var tr Tracker
+		feed(&tr, "claude-events", start, end)
+		r := tr.Finish("", "I've inspected parser.go.", true)
+		if !r.ReadClaim || r.MissingRead != (end != result) {
+			t.Errorf("%s %+v", end, r)
+		}
+	}
+	for _, background := range []bool{false, true} {
+		var tr Tracker
+		feed(&tr, "claude-events", fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"pytest","run_in_background":%t}}]}}`, background), result)
+		if (tr.report.Checks > 0) == background {
+			t.Fatal(tr)
+		}
+	}
+}
+
+func TestChecksInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		events []string
+		gap    string
+	}{
+		{nil, "no completed"},
+		{[]string{shell("go test ./...", 1)}, "failed"},
+		{[]string{shell("go test ./...", 1), shell("npm test", 0)}, "mixed"},
+		{[]string{shell("go test ./...", 0), change}, "after the last"},
+		{[]string{change, shell("go test ./...", 0)}, ""},
+		{[]string{shell("pytest", 0), change, shell("/bin/bash -lc 'cargo test'", 0)}, ""},
+	} {
+		var tr Tracker
+		feed(&tr, "codex-items", tc.events...)
+		r := tr.Finish("", "I ran the suite and all tests passed.", true)
+		gaps := r.Gaps(nil)
+		if !r.PassClaim || (tc.gap == "") != (len(gaps) == 0) || !strings.Contains(strings.Join(gaps, " "), tc.gap) {
+			t.Errorf("%+v %v", r, gaps)
+		}
+	}
+}
+
+func TestNoFalseTestEvidence(t *testing.T) {
+	for _, cmd := range []string{"echo go test", "go test ./... || true", "pytest | head", "go test -list .", "cargo test --no-run", "pytest --collect-only", "npm test --if-present", "pytest\ntrue", "pytest " + strings.Repeat("a", 230) + " || true", "go test -c", "/bin/bash -lc 'pytest; echo ok'", "node --version"} {
+		var tr Tracker
+		feed(&tr, "codex-items", shell(cmd, 0))
+		if tr.report.Checks != 0 {
+			t.Error(cmd)
+		}
+	}
+}
+
+func TestClaimLanguage(t *testing.T) {
+	var tr Tracker
+	for _, a := range []string{"I updated parser.go.", "I've fixed the bug.", "Edited `parser.go`."} {
+		r := tr.Finish("", a, true)
+		if !r.EditClaim || !r.MissingEdit {
+			t.Error(a)
+		}
+	}
+	for _, a := range []string{"All 12 tests passed.", "Tests are green.", "I ran go test ./... and all tests passed.", "Tests passed. I fixed parser.go.", "go test ./... passed."} {
+		if !tr.Finish("", a, true).PassClaim {
+			t.Error(a)
+		}
+	}
+	for _, a := range []string{"Hi, how can I help?", "I will edit parser.go.", "I didn't read parser.go.", "I cannot say that tests passed.", "If all tests pass, merge.", "All tests should pass.", "Tests passed earlier.", "12 passed, 2 failed.", "```text\nTests passed.\n```", "> Tests passed.", "Tests passed?", "You said tests passed.", "Read parser.go to find out.", "Updated pricing is now available.", "I wrote a short poem."} {
+		if r := tr.Finish("", a, true); len(r.Gaps(nil)) != 0 {
+			t.Errorf("%q %+v", a, r)
+		}
+	}
+}
+
+func TestGitAndStepCoverage(t *testing.T) {
+	var tr Tracker
+	feed(&tr, "codex-items", change)
+	none, some := 0, 1
+	r := tr.Finish("", "I edited parser.go.", true)
+	if len(r.Gaps(&none)) == 0 || len(r.Gaps(&some)) != 0 || r.Edits != 1 {
+		t.Fatal(r)
+	}
+	if !tr.Finish("", "I edited other.go.", true).MissingEdit {
+		t.Fatal("unrelated edit")
+	}
+	if !strings.Contains((Report{}).Summary(nil), "unavailable") {
+		t.Fatal("silent unknown")
+	}
+}

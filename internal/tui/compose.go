@@ -265,6 +265,17 @@ func (m *Model) submit(here bool) tea.Cmd {
 		m.cin.SetValue("")
 		return m.runUpdate(strings.TrimSpace(arg))
 	}
+	if text == "/recheck" {
+		m.cin.SetValue("")
+		if !m.canRecheck() {
+			m.notice = "Recheck needs a previous answer in this conversation."
+			return nil
+		}
+		m.cin.SetValue(m.opt.RecheckDraft)
+		m.cin.CursorEnd()
+		m.notice = "Draft only · edit it, Enter to send or Esc to clear. Current permissions still apply."
+		return nil
+	}
 	if text == "/help" {
 		m.cin.SetValue("")
 		m.help, m.example = true, 0
@@ -368,6 +379,11 @@ func (m *Model) switchCmd(arg string) string {
 	return ""
 }
 
+func (m *Model) canRecheck() bool {
+	cv := m.conversation()
+	return cv != nil && !cv.Reroute && !m.fresh && m.opt.RecheckDraft != ""
+}
+
 // command applies a slash command and returns a notice for an unknown one.
 func (m *Model) command(text string) string {
 	name, arg, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
@@ -451,6 +467,14 @@ func (m *Model) command(text string) string {
 			return "start a conversation before saving a checkpoint"
 		}
 		return m.opt.Checkpoint()
+	case "evidence":
+		if !m.opt.RunHere || m.opt.LastEvidence == "" {
+			return "No answer to inspect yet. Send a task here first."
+		}
+		if m.canRecheck() {
+			return m.opt.LastEvidence + " · /recheck drafts a follow-up"
+		}
+		return m.opt.LastEvidence
 	case "context":
 		return m.contextCmd()
 	case "rollover":

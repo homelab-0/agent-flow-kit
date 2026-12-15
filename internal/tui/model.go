@@ -63,6 +63,9 @@ type Options struct {
 	// RunHere makes enter in the composer run the task inside AFK (the
 	// decision says RunHere); ctrl+o opens the route card instead.
 	RunHere bool
+	// These are fixed local text and an editable prompt. Neither
+	// includes a tool command or a previous answer.
+	LastEvidence, RecheckDraft string
 	// Rate, when set, rates the last run for /rate and returns a notice.
 	Rate func(outcome string) string
 	// CanOpen says whether the last run here left a session its CLI can

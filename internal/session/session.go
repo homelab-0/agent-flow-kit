@@ -78,6 +78,23 @@ type Step struct {
 	// changes of one call apart: Detail is cut and cleaned for showing,
 	// and two paths can read the same there.
 	path string
+	// Only foreground shell events with an intact, single-line command
+	// can support a check. Never infer a command from a tool's label,
+	// a truncated display string, or a model's reply.
+	shell bool
+	read  bool
+}
+
+// FileRead distinguishes native reads from similarly named MCP calls.
+func (s Step) FileRead() bool { return s.read }
+
+// Command returns a recognized command when its result can be attributed
+// to the foreground process. The returned text is for local analysis only.
+func (s Step) Command() string {
+	if s.shell {
+		return s.Detail
+	}
+	return ""
 }
 
 // Usage is the token count a CLI reported for a run: the CLI's own figure,
@@ -400,6 +417,13 @@ func (d *Decoder) claude(b []byte) []Event {
 					continue
 				}
 				st := Step{ID: bl.ID, Name: oneLine(bl.Name), Detail: claudeDetail(bl.Input), Status: StepStarted}
+				if file, ok := bl.Input["file_path"].(string); ok && bl.Name == "Read" && file == st.Detail && file != "" {
+					st.read = true
+				}
+				if cmd, ok := bl.Input["command"].(string); ok && bl.Name == "Bash" && cmd == st.Detail {
+					bg, has := bl.Input["run_in_background"]
+					st.shell = !has || bg == false
+				}
 				if op, ok := claudeFileTools[bl.Name]; ok {
 					st.Op = op
 				}
@@ -537,7 +561,9 @@ func (d *Decoder) codex(b []byte) []Event {
 			d.gap = true
 			return d.text(it.Text)
 		case "command_execution":
-			return d.step(Step{ID: it.ID, Name: "shell", Detail: oneLine(it.Command), Status: status})
+			detail := oneLine(it.Command)
+			known := started || it.Exit != nil || it.Status == "completed" || status == StepFailed
+			return d.step(Step{ID: it.ID, Name: "shell", Detail: detail, Status: status, shell: known && it.Command == detail})
 		case "mcp_tool_call":
 			name := it.Tool
 			if it.Server != "" {
@@ -581,6 +607,7 @@ func (d *Decoder) step(st Step) []Event {
 	} else if st.ID != "" {
 		if was, ok := d.open[st.ID]; ok && st.Detail == "" {
 			st.Detail = was.Detail
+			st.shell = st.shell && was.shell
 		}
 		delete(d.open, st.ID)
 	}

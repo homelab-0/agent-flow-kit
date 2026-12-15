@@ -163,7 +163,7 @@ func TestAStepKeepsNoControlOrDirectionCharacters(t *testing.T) {
 			for _, ev := range d.Line([]byte(ln)) {
 				n++
 				if ev.Step == nil || strings.ContainsAny(ev.Step.Name+ev.Step.Detail, bad) {
-					t.Errorf("%s: %+q", format, ev.Step)
+					t.Errorf("%s: %+v", format, ev.Step)
 				}
 			}
 		}
