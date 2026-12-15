@@ -58,7 +58,7 @@ func (m *Model) contextCmd() string {
 	}
 	cv := m.conversation()
 	if cv == nil {
-		return "no conversation open · Send a task here to start. Context is how much of the conversation the model can hold at once." + policy
+		return "no conversation open · Context is how much of the conversation the model can hold at once." + policy
 	}
 	var b strings.Builder
 	if cv.Context == nil {

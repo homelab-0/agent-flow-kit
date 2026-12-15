@@ -54,9 +54,11 @@ type Overlay struct {
 	lost       bool // the inline frame moved in a way the overlay can't follow
 	holding    bool // waiting for the cursor position before the first frame
 	gen        int
-	pending    bool   // one paint timer, even under continuous input
-	alt        bool   // last rendered screen
-	drawn      string // signature of the frame last drawn on
+	pending    bool      // one paint timer, even under continuous input
+	alt        bool      // last rendered screen
+	visible    string    // logo rows in the last requested view
+	changed    time.Time // when those rows changed
+	drawn      string    // signature of the frame last drawn on
 
 	// Finding an inline frame again (after a resize, or when the
 	// terminal didn't say where the program started): the frame is shown
@@ -267,6 +269,12 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		// The renderer flushes raw bytes before its text. Wait at least
+		// one frame at 10 FPS after the logo rows change, or a clear
+		// and redraw can immediately erase the images we just sent.
+		if time.Since(o.changed) < 110*time.Millisecond {
+			return m, m.schedule()
+		}
 		if seq := o.frame(v); seq != "" {
 			return m, tea.Raw(seq)
 		}
@@ -316,6 +324,9 @@ func (m *overlayModel) View() tea.View {
 	// A tall menu can scroll the frame and disappear before a paint
 	// tick. Keep track of the origin on each rendered frame.
 	o.scroll(v)
+	if sig := o.logoRows(v); sig != o.visible {
+		o.visible, o.changed, o.drawn = sig, time.Now(), ""
+	}
 	if m.o.anchoring && v.Cursor == nil && !v.AltScreen {
 		// Bubble Tea leaves the cursor where the frame says, so the
 		// terminal's answer is the frame's top row.
@@ -391,6 +402,22 @@ func (o *Overlay) scroll(v tea.View) {
 	}
 }
 
+func (o *Overlay) logoRows(v tea.View) string {
+	sum := fnv.New64a()
+	fmt.Fprintf(sum, "%v|%d|%d|", v.AltScreen, o.rows, o.cols)
+	// A blink or a moving mascot elsewhere on screen must not resend
+	// every PNG. Include the entire logo row so selection changes repaint.
+	for i, row := range strings.Split(v.Content, "\n") {
+		for needle := range o.needles {
+			if strings.Contains(row, needle) {
+				fmt.Fprintf(sum, "%d|%s\n", i, row)
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("%x", sum.Sum64())
+}
+
 // frame is the escape sequence drawing the logos on v, or "" when there
 // is nothing new to draw.
 func (o *Overlay) frame(v tea.View) string {
@@ -407,19 +434,7 @@ func (o *Overlay) frame(v tea.View) string {
 		o.scroll(v)
 		top = o.top
 	}
-	sum := fnv.New64a()
-	fmt.Fprintf(sum, "%v|%d|%d|%d|", v.AltScreen, top, o.rows, o.cols)
-	// A blink or a moving mascot elsewhere on screen must not resend
-	// every PNG. Include the entire logo row so selection changes repaint.
-	for i, row := range strings.Split(v.Content, "\n") {
-		for needle := range o.needles {
-			if strings.Contains(row, needle) {
-				fmt.Fprintf(sum, "%d|%s\n", i, row)
-				break
-			}
-		}
-	}
-	sig := fmt.Sprintf("%x", sum.Sum64())
+	sig := fmt.Sprintf("%d|%s", top, o.logoRows(v))
 	if sig == o.drawn {
 		return ""
 	}

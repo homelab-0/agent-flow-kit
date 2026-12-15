@@ -1,6 +1,8 @@
 # The route card
 
-Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two seconds; any key skips it, and what you type is kept). Then the composer opens: the tabs (`1 Route  2 Harnesses … 7 Config`) under the header, an input bar for the task, a status line with the prefer mode, the task kind and every route's headroom, and a hint line. In the composer:
+Run `afk` in your project. You can type immediately, even while Esc, AFK’s mascot, climbs into the hammock. Describe the result you want and press Enter. AFK chooses an agent and runs the task here. Press Ctrl+O instead if you want to review the choice and open the agent’s own screen.
+
+For a first task, press `?` on an empty prompt. Choose an example with ↑ or ↓, press Enter to put it in the input bar and change it to fit your project. Press Enter again to send it. Esc cancels. After an answer, the guide offers follow-up examples and the command menu puts conversation controls first.
 
 | Key | Does |
 |---|---|
@@ -21,9 +23,9 @@ Run `afk` on its own and Esc shuffles in and climbs into its hammock (about two 
 | `/sessions` | every session AFK started, numbered for `/open #` ([sessions](sessions.md)) |
 | `/checkpoint` | save this turn locally for [Resume from here](resume.md) |
 | `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
-| `/context` | how full the conversation's context window is, by the CLI's own figures, and where they came from |
-| `?` | shortcuts (on an empty input) |
-| `2`–`7`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab (the digits on an empty input) |
+| `/context` | show usage reported by the CLI, what happens as the window fills and the current rollover settings |
+| `?` or `/help` | open editable examples and a short guide (`?` on an empty input) |
+| `2`–`9`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab (the digits on an empty input) |
 | `esc` | clear the input |
 | `ctrl+c` | clear the input; on an empty input press it twice to exit AFK |
 | `ctrl+d` | exit AFK (on an empty input) |
@@ -41,7 +43,7 @@ It scores every candidate route for a task and …
   ✓ codex exited 0 · 41s · pool 62% → 60% · 0 files changed
 ```
 
-- While it runs, a line says which route is working and for how long. With Claude Code and Codex you also see the last few steps as they happen (`Read cmd/afk/report.go`, `edit cmd/afk/report.go`, a command it runs, with `…` while a step is running and `(failed)` after one that failed) and the end of the answer as it is written. Up to twelve steps stay above the answer when the turn is done. Other CLIs print their answer in one piece. `esc` or `ctrl+c` stops the turn. AFK stays open.
+- While it runs, a line says which route is working and for how long. On a terminal at least 70 columns wide with enough vertical room and motion enabled, Esc animates while you wait. Fast tasks can finish before you see a full cycle. With Claude Code and Codex you also see the last few steps as they happen (`Read cmd/afk/report.go`, `edit cmd/afk/report.go`, a command it runs, with `…` while a step is running and `(failed)` after one that failed) and the end of the answer as it is written. Up to twelve steps stay above the answer when the turn is done. Other CLIs print their answer in one piece. `esc` or `ctrl+c` stops the turn. AFK stays open.
 - It runs as [`afk -p`](print-mode.md) does: if the CLI can't start or hits a sign-in, quota or rate limit, the next best route answers, and a line says so. `route.failover` limits where a failed turn may go.
 - Every turn is saved as a [run](runs.md). `/rate` rates the last one.
 - A turn runs the CLI headless: it answers and exits, and nothing is left running or watched in the background. To see what it did, or to carry on in the CLI itself, type `/open`. AFK kept the session id the CLI reported (Codex's `thread_id`, Claude Code's `session_id`) and hands the terminal to `codex resume <id>`, `claude --resume <id>`, `grok --resume <id>` or `agy --resume <id>`. The CLI opens with its own defaults for permissions. When you exit it you are back in AFK. If the CLI reported no session id, `/open` says so; a gateway or local run can't be reopened yet.
@@ -261,7 +263,7 @@ Logos are drawn the best way the terminal allows:
 
 Bubble Tea's renderer can't carry iTerm2 or Sixel images, so AFK writes each logo into the frame as its tag in the logo's own colour and draws the image over it a moment after each frame. Every logo gets an image this way, thin line art such as grok's and kimi's included. AFK finds each logo by its tag, so it keeps every tag distinct, nudging a colour by one step where two would otherwise match. A logo the images can't safely reach, such as one on the bottom row, stays its tag. An iTerm2 image is laid on the terminal's background colour, so the tag stays under it and still reads if the terminal draws nothing, as in VS Code with images off. A Sixel image is drawn only once the terminal has said it draws Sixel, so AFK clears the tag's two cells first and fills the image's own background with the terminal's exact colour; when the terminal didn't say what that colour is, the pixels around the logo are left as the terminal has them.
 
-The route view isn't on the alternate screen, so AFK has to know where on the screen it is. It asks the terminal where the cursor is when it starts, and again after you resize the window (the cursor shows at the top left of the view for a moment while it asks). A terminal that never answers keeps tags in the route view; the tabs, which fill the screen, still get images.
+AFK asks for the cursor position at each new prompt and again after a resize or a return from a full-screen tab. This lets it put logos on the right row even after a long reply. If the terminal never answers, the prompt keeps its two-letter tags. On iTerm2, the launch line also gets an image in scrollback.
 
 Run `afk logos` to see what AFK detected in your terminal, what the terminal answers when asked, and every logo (CLIs, local engines, model families) drawn the way the TUI draws it there.
 
