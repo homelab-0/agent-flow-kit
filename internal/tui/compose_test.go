@@ -315,7 +315,7 @@ func TestComposerRunsHere(t *testing.T) {
 		return m
 	}
 	m := mk()
-	if !strings.Contains(ansi.Strip(m.Render()), "↵ run · ctrl+o route card") {
+	if !strings.Contains(ansi.Strip(m.Render()), "↵ run · ctrl+o pick agent") {
 		t.Errorf("the hint line:\n%s", ansi.Strip(m.Render()))
 	}
 	m.Update(key("tab")) // coding

@@ -982,7 +982,10 @@ func (m *Model) openPanel(tab Tab) tea.Cmd {
 // Render is the view as a string (for tests and the final frame).
 func (m *Model) Render() string {
 	body := m.render()
-	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) || (m.help && m.opt.RunHere) {
+	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) {
+		return body
+	}
+	if m.opt.RunHere && (m.st == sCompose || m.st == sIntro) && (m.help || (m.height > 0 && m.height < 15) || len(m.menuItems()) > 0) {
 		return body
 	}
 	if m.st == sDone && (body == "" || m.dec.RunHere) {

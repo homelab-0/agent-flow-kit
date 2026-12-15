@@ -68,8 +68,9 @@ func slashCmds() []slashCmd {
 
 // menuItem is one row of the open menu: a command, or a value for one.
 type menuItem struct {
-	cmd   slashCmd
-	value string // set when the row is a value
+	cmd        slashCmd
+	value      string // set when the row is a value
+	suggestion bool   // editable command found by description
 }
 
 // menuItems is what the menu lists for the input as it stands; nil when
@@ -95,7 +96,17 @@ func (m *Model) menuItems() []menuItem {
 				return a != 0 && (b == 0 || a < b)
 			})
 		}
+		if m.opt.RunHere && name != "" && (len(items) == 0 || !strings.HasPrefix(items[0].cmd.name, strings.ToLower(name))) {
+			if matches := m.actionMatches(name); len(matches) > 0 {
+				return matches
+			}
+		}
 		return items
+	}
+	if m.opt.RunHere && strings.TrimSpace(arg) != "" {
+		if items := m.actionMatches(strings.TrimPrefix(v, "/")); len(items) > 0 {
+			return items
+		}
 	}
 	for _, c := range slashCmds() {
 		if c.name != name || c.values == nil {
@@ -140,6 +151,17 @@ func (m *Model) menuKey(key string) bool {
 	}
 	m.menuSel = min(m.menuSel, len(items)-1)
 	it := items[m.menuSel]
+	if it.suggestion {
+		switch key {
+		case "enter", "tab", "ctrl+o":
+			m.complete(it)
+			return true
+		case "esc":
+			m.cin.SetValue("")
+			m.menuSel = 0
+			return true
+		}
+	}
 	switch key {
 	case "up", "ctrl+p":
 		m.menuSel = (m.menuSel - 1 + len(items)) % len(items)
@@ -170,6 +192,8 @@ func (m *Model) menuKey(key string) bool {
 // a value, "/name value" for a value.
 func (m *Model) complete(it menuItem) {
 	switch {
+	case it.suggestion:
+		m.cin.SetValue(itemLabel(it))
 	case it.value != "":
 		m.cin.SetValue("/" + it.cmd.name + " " + it.value)
 	case it.cmd.args != "":
@@ -190,20 +214,21 @@ func (m *Model) menuLines(w int) []line {
 	}
 	t := m.theme
 	sel := min(m.menuSel, len(items)-1)
-	start := 0
-	if sel >= menuRows {
-		start = sel - menuRows + 1
+	rows := menuRows
+	if m.opt.RunHere && m.height > 0 {
+		rows = max(1, min(rows, m.height-4))
 	}
+	start := max(0, sel-rows+1)
 	nameW := 0
 	for _, it := range items {
 		nameW = max(nameW, lenCells(itemLabel(it)))
 	}
 	nameW = min(nameW+2, 26)
 	var out []line
-	for i := start; i < len(items) && i < start+menuRows; i++ {
+	for i := start; i < len(items) && i < start+rows; i++ {
 		it := items[i]
 		desc := it.cmd.desc
-		if it.value != "" {
+		if it.value != "" && !it.suggestion {
 			desc = ""
 		}
 		row := line{sg(t.Accent, " "+col(itemLabel(it), nameW)), sg(t.Dim, desc)}
@@ -214,7 +239,7 @@ func (m *Model) menuLines(w int) []line {
 		}
 		out = append(out, fitLine(row, w))
 	}
-	if more := len(items) - (start + menuRows); more > 0 {
+	if more := len(items) - (start + rows); more > 0 {
 		out = append(out, line{sg(t.Dim, "   …"+plural(more, "more", "more"))})
 	}
 	return out
@@ -223,6 +248,9 @@ func (m *Model) menuLines(w int) []line {
 const menuRows = 8
 
 func itemLabel(it menuItem) string {
+	if it.suggestion {
+		return strings.TrimSpace("/" + it.cmd.name + " " + it.value)
+	}
 	if it.value != "" {
 		return it.value
 	}

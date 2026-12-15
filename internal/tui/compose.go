@@ -229,7 +229,8 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	case "2", "3", "4", "5", "6", "7", "8", "9":
-		if m.cin.Value() == "" && m.opt.Panel != nil {
+		if m.opt.Panel != nil && ((!m.opt.RunHere && m.cin.Value() == "") || (m.opt.RunHere && m.cin.Value() == "/" && !m.menuOff)) {
+			m.cin.SetValue("")
 			return m.openPanel(Tab(key[0] - '1'))
 		}
 	}
@@ -506,15 +507,15 @@ func (m *Model) enterHelp() line {
 func (m *Model) composeLines() []line {
 	t, w := m.theme, boxW(m.width)
 	out := []line{nil}
-	if m.opt.Panel != nil && m.width >= compactBelow {
-		// Every place AFK has, in sight from the start.
+	if !m.opt.RunHere && m.opt.Panel != nil && m.width >= compactBelow {
+		// Keep the tab strip on the route picker.
 		out = append(t.navLines(TabRoute, w, ""), nil)
 	}
 	out = append(out, m.inputBar(w))
 	if menu := m.menuLines(w); menu != nil {
 		// The menu takes the place of the status and hint lines.
 		out = append(out, menu...)
-		return append(out, line{sg(t.Dim, "  "), sg(t.Key, "↑↓"), sg(t.Dim, " pick · "), sg(t.Key, "tab"), sg(t.Dim, " complete · "), sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "esc"), sg(t.Dim, " close")})
+		return append(out, m.commandHint(w))
 	}
 	if m.help && m.opt.RunHere && m.height > 0 && m.height < 16 {
 		return append([]line{m.inputBar(w)}, m.guide(w, 1)...)
@@ -541,7 +542,7 @@ func (m *Model) composeLines() []line {
 		return out
 	}
 	if m.opt.RunHere {
-		keys := line{sg(t.Key, "  ↵"), sg(t.Dim, " run · "), sg(t.Key, "ctrl+o"), sg(t.Dim, " route card · ")}
+		keys := line{sg(t.Key, "  ↵"), sg(t.Dim, " run · "), sg(t.Key, "ctrl+o"), sg(t.Dim, " pick agent · ")}
 		if w < 65 {
 			keys = line{sg(t.Key, "  ↵"), sg(t.Dim, " run · ")}
 		}
@@ -551,7 +552,7 @@ func (m *Model) composeLines() []line {
 		case m.conversation() != nil:
 			keys = append(keys, sg(t.Key, "/context"), sg(t.Dim, " · "), sg(t.Key, "/new"), sg(t.Dim, " · "), sg(t.Key, "?"), sg(t.Dim, " help"))
 		default:
-			keys = append(keys, sg(t.Key, "?"), sg(t.Dim, " examples & help · "), sg(t.Key, "/"), sg(t.Dim, " commands"))
+			keys = append(keys, sg(t.Key, "?"), sg(t.Dim, " examples & help · "), sg(t.Key, "/"), sg(t.Dim, " search"))
 		}
 		out = append(out, fitLine(keys, w))
 	} else {
@@ -678,6 +679,12 @@ func (m *Model) statusLine(w int) line {
 		prefer = "balanced"
 	}
 	l := line{sg(t.Dim, "  "+prefer+" · "), sg(t.Plain, taskKinds[m.taskIdx])}
+	if m.opt.RunHere && taskKinds[m.taskIdx] == "auto" && prefer == "balanced" {
+		l = line{sg(t.Dim, "  Agents")}
+	}
+	if m.opt.RunHere && f.Perm != "" {
+		l = append(l, sg(t.Key, " · "+f.Perm))
+	}
 	for _, p := range [][2]string{{"harness", f.Harness}, {"model", f.Model}, {"effort", f.Effort}} {
 		if p[1] != "" {
 			l = append(l, sg(t.Dim, " · "+p[0]+" "), sg(t.Accent, p[1]))
@@ -685,7 +692,7 @@ func (m *Model) statusLine(w int) line {
 	}
 	l = append(l, sg(t.Plain, " "))
 	if m.previewFailed {
-		hint := " No preview · press 2 to check agents"
+		hint := " No preview · press /2 to check agents"
 		if f.Model != "" || f.Harness != "" {
 			hint = " Can't preview this choice · /clear to unpin"
 		}

@@ -88,10 +88,10 @@ func (m *Model) guide(w, used int) []line {
 		}
 	}
 	add("/context", "Check context usage and rollover settings.")
-	add("/", "Search commands by what they do.")
+	add("/", "Search by action. Try /start over or /read only.")
 	if w >= 60 {
 		add("Tab", "Insert the selected example for editing.")
-		add("2–9", "Open a tab while the prompt is empty.")
+		add("/2–9", "Open a tab. /2 shows installed agents.")
 	}
 	add("Esc", "Close help. Ctrl+D exits on an empty prompt.")
 	return out

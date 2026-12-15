@@ -2,7 +2,7 @@
 
 The control panel is AFK's full-screen management view. The tabs run across the top with their number keys (`1 Route  2 Harnesses  3 Benchmarks  4 Skills  5 MCP  6 Usage  7 Config  8 API  9 Local`; on a terminal too narrow for all of them the gaps close and Benchmarks is shortened to Bench, and narrower still only the numbers show, with the open tab named), the open one underlined; under them a line says what the tab is for, and the bottom row shows the tab's keys and the panel's own.
 
-Open it from the composer (plain `afk`): on an empty input press `2` to `9`, or type `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config`, `/api` or `/local`. `1` or `esc` takes you back to the composer. `afk status` opens it on its own, on the Usage tab (`afk status --tab bench` picks another), and there `1`, `esc` or `q` quits (`tab` and `shift+tab` step over Route, so cycling through the tabs never closes it).
+Open it from the composer (plain `afk`): type `/2` through `/9` at an empty prompt, or type `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config`, `/api` or `/local`. `1` or `esc` takes you back to the composer. `afk status` opens it on its own, on the Usage tab (`afk status --tab bench` picks another), and there `1`, `esc` or `q` quits (`tab` and `shift+tab` step over Route, so cycling through the tabs never closes it).
 
 | Key | Does |
 |---|---|
