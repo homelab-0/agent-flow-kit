@@ -29,6 +29,8 @@ type Report struct {
 // Tracker is reset on failover. Count results as they arrive so a long
 // turn cannot lose an earlier failure or an edit when the UI trims steps.
 type Tracker struct {
+	// Dir is the CLI launch directory, never saved with the report.
+	Dir          string
 	report       Report
 	reads, edits []string
 }
@@ -66,9 +68,9 @@ func (t *Tracker) Add(e session.Event) {
 			return
 		}
 		if isTest(cmd) {
+			t.report.AfterCheck = false
 			if ok {
 				t.report.Checks++
-				t.report.AfterCheck = false
 			} else {
 				t.report.Failures++
 			}
@@ -166,7 +168,7 @@ func isTest(f []string) bool {
 func (t *Tracker) Finish(prompt, answer string, complete bool) Report {
 	r := t.report
 	r.Complete = complete
-	inspectClaims(&r, prompt, answer, t.reads, t.edits)
+	t.inspectClaims(&r, prompt, answer)
 	return r
 }
 

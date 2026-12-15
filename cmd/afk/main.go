@@ -851,7 +851,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			Started: eventsStarted(evs, func(r engine.Route) {
 				at = r
 				log.Reset()
-				observed = evidence.Tracker{}
+				observed = evidence.Tracker{Dir: c.Cwd}
+				if observed.Dir == "" {
+					observed.Dir = cwd
+				}
 				ev(tui.RunEvent{Label: tui.RouteLabel(r), Reset: true})
 			}),
 			Events: eventsOf(evs, func(_ engine.Route, e session.Event) {

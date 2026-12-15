@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -23,10 +24,20 @@ var (
 	refusal       = regexp.MustCompile(`(?i)\b(?:cannot|can't|couldn't|unable to|didn't|did not|haven't|have not|no access|unverified)\b`)
 )
 
-func matchesFile(name string, seen []string) bool {
-	name = path.Clean(name)
+// Resolve both sides against the launch directory without reading
+// the filesystem. A shared suffix never establishes a match.
+func (t *Tracker) resolve(name string) string {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if path.IsAbs(name) || filepath.IsAbs(name) || t.Dir == "" {
+		return path.Clean(name)
+	}
+	return path.Join(strings.ReplaceAll(t.Dir, `\`, "/"), name)
+}
+
+func (t *Tracker) matchesFile(name string, seen []string) bool {
+	name = t.resolve(name)
 	for _, s := range seen {
-		if s == name || (!path.IsAbs(name) && strings.HasSuffix(s, "/"+name)) {
+		if t.resolve(s) == name {
 			return true
 		}
 	}
@@ -49,7 +60,7 @@ func plain(s string) string {
 	return strings.TrimSpace(strings.TrimLeft(s, "-+• "))
 }
 
-func inspectClaims(r *Report, prompt, answer string, reads, edits []string) {
+func (t *Tracker) inspectClaims(r *Report, prompt, answer string) {
 	// Bound analysis independently of the model's output length.
 	answer = answer[:min(len(answer), 64<<10)]
 	prompt = plain(prompt[:min(len(prompt), 512)])
@@ -81,7 +92,7 @@ func inspectClaims(r *Report, prompt, answer string, reads, edits []string) {
 				// An inability to run tests says nothing about a requested read.
 				if readRefusal.MatchString(s) {
 					named := fileName.FindStringSubmatch(s)
-					if requested == "" || named == nil || matchesFile(requested, []string{named[1]}) {
+					if requested == "" || named == nil || t.matchesFile(requested, []string{named[1]}) {
 						declined = true
 					}
 				}
@@ -97,7 +108,7 @@ func inspectClaims(r *Report, prompt, answer string, reads, edits []string) {
 			if read.MatchString(s) {
 				if m := fileName.FindStringSubmatch(s); m != nil {
 					r.ReadClaim = true
-					r.MissingRead = r.MissingRead || !matchesFile(m[1], reads)
+					r.MissingRead = r.MissingRead || !t.matchesFile(m[1], t.reads)
 				} else if strings.Contains(strings.ToLower(s), "the file") {
 					r.ReadClaim = true
 					r.MissingRead = r.MissingRead || r.Reads == 0
@@ -107,12 +118,12 @@ func inspectClaims(r *Report, prompt, answer string, reads, edits []string) {
 				r.EditClaim = true
 				r.MissingEdit = r.MissingEdit || r.Edits == 0
 				if m := fileName.FindStringSubmatch(s); m != nil {
-					r.MissingEdit = r.MissingEdit || !matchesFile(m[1], edits)
+					r.MissingEdit = r.MissingEdit || !t.matchesFile(m[1], t.edits)
 				}
 			}
 		}
 	}
-	if r.RequestedRead && !declined && (r.Reads == 0 || requested != "" && !matchesFile(requested, reads)) {
+	if r.RequestedRead && !declined && (r.Reads == 0 || requested != "" && !t.matchesFile(requested, t.reads)) {
 		r.MissingRead = true
 	}
 }

@@ -41,14 +41,14 @@ func TestReadRequestAndWrongFile(t *testing.T) {
 		{"cat README.md", 0, true},
 		{"echo ok", 0, true},
 	} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		feed(&tr, "codex-items", shell(tc.command, tc.exit))
 		r := tr.Finish(request, answer, true)
 		if !r.RequestedRead || r.MissingRead != tc.missing {
 			t.Errorf("%s %+v", tc.command, r)
 		}
 	}
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	if r := tr.Finish(request, answer, true); !r.MissingRead || r.ReadClaim {
 		t.Fatal(r)
 	}
@@ -61,7 +61,7 @@ func TestClaudeToolResult(t *testing.T) {
 	const start = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Read","input":{"file_path":"/repo/parser.go"}}]}}`
 	const result = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"x","is_error":false}]}}`
 	for _, end := range []string{result, "", strings.ReplaceAll(result, "false", "true")} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		feed(&tr, "claude-events", start, end)
 		r := tr.Finish("", "I've inspected parser.go.", true)
 		if !r.ReadClaim || r.MissingRead != (end != result) {
@@ -69,7 +69,7 @@ func TestClaudeToolResult(t *testing.T) {
 		}
 	}
 	for _, background := range []bool{false, true} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		feed(&tr, "claude-events", fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Bash","input":{"command":"pytest","run_in_background":%t}}]}}`, background), result)
 		if (tr.report.Checks > 0) == background {
 			t.Fatal(tr)
@@ -89,7 +89,7 @@ func TestChecksInOrder(t *testing.T) {
 		{[]string{change, shell("go test ./...", 0)}, ""},
 		{[]string{shell("pytest", 0), change, shell("/bin/bash -lc 'cargo test'", 0)}, ""},
 	} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		feed(&tr, "codex-items", tc.events...)
 		r := tr.Finish("", "I ran the suite and all tests passed.", true)
 		gaps := r.Gaps(nil)
@@ -101,7 +101,7 @@ func TestChecksInOrder(t *testing.T) {
 
 func TestNoFalseTestEvidence(t *testing.T) {
 	for _, cmd := range []string{"echo go test", "go test ./... || true", "pytest | head", "go test -list .", "cargo test --no-run", "pytest --collect-only", "npm test --if-present", "pytest\ntrue", "pytest " + strings.Repeat("a", 230) + " || true", "go test -c", "/bin/bash -lc 'pytest; echo ok'", "node --version"} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		feed(&tr, "codex-items", shell(cmd, 0))
 		if tr.report.Checks != 0 {
 			t.Error(cmd)
@@ -110,7 +110,7 @@ func TestNoFalseTestEvidence(t *testing.T) {
 }
 
 func TestClaimLanguage(t *testing.T) {
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	for _, a := range []string{"I fixed it.", "I edited parser.go but didn’t test it.", "I updated parser.go.", "I've fixed the bug.", "Edited `parser.go`."} {
 		r := tr.Finish("", a, true)
 		if !r.EditClaim || !r.MissingEdit {
@@ -130,7 +130,7 @@ func TestClaimLanguage(t *testing.T) {
 }
 
 func TestGitAndStepCoverage(t *testing.T) {
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	feed(&tr, "codex-items", change)
 	none, some := 0, 1
 	r := tr.Finish("", "I edited parser.go.", true)
@@ -147,7 +147,7 @@ func TestGitAndStepCoverage(t *testing.T) {
 
 func TestOnlyIntactForegroundResultsCount(t *testing.T) {
 	for _, cmd := range []string{"go test ./...", "go test ./...\nfalse", "go test ./... " + strings.Repeat("z", 205) + " && echo ok"} {
-		var tr Tracker
+		tr := Tracker{Dir: "/repo"}
 		b, _ := json.Marshal(cmd)
 		feed(&tr, "codex-items", fmt.Sprintf(`{"type":"item.started","item":{"type":"command_execution","id":"x","command":%s}}`, b),
 			`{"type":"item.completed","item":{"type":"command_execution","id":"x","exit_code":0}}`)
@@ -155,7 +155,7 @@ func TestOnlyIntactForegroundResultsCount(t *testing.T) {
 			t.Errorf("%s %+v", cmd, tr.report)
 		}
 	}
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	feed(&tr, "codex-items",
 		`{"type":"item.started","item":{"type":"command_execution","id":"x","command":"pytest"}}`,
 		`{"type":"item.completed","item":{"type":"command_execution","id":"y","command":"pytest"}}`,
@@ -166,7 +166,7 @@ func TestOnlyIntactForegroundResultsCount(t *testing.T) {
 }
 
 func TestReadOperandsAndRefusals(t *testing.T) {
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	feed(&tr, "codex-items", shell("cat a.go b.go", 0), shell("cat --help parser.go", 0), shell("head --version parser.go", 0), shell("rg -n parser.go", 0))
 	for _, name := range []string{"a.go", "b.go"} {
 		if r := tr.Finish("Read "+name, "Found it.", true); r.MissingRead || r.Reads != 2 {
@@ -183,13 +183,33 @@ func TestReadOperandsAndRefusals(t *testing.T) {
 	}
 }
 func TestEditClaimShowsStaleTestCommand(t *testing.T) {
-	var tr Tracker
+	tr := Tracker{Dir: "/repo"}
 	feed(&tr, "codex-items", shell("go test ./...", 0), change)
 	r := tr.Finish("", "I've fixed the bug.", true)
 	if !strings.Contains(r.Summary(nil), "after the last test command") || r.PassClaim {
 		t.Fatal(r)
 	}
 	if r := tr.Finish("", "Here are some ideas.", true); len(r.Gaps(nil)) != 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestPathsRelativeToLaunchDirectory(t *testing.T) {
+	for _, file := range []string{"parser.go", "./parser.go", "/repo/parser.go", "vendor/parser.go", "/repo/vendor/parser.go", "/other/parser.go"} {
+		tr := Tracker{Dir: "/repo"}
+		feed(&tr, "codex-items", shell("cat "+file, 0), strings.Replace(change, "parser.go", file, 1))
+		r := tr.Finish("Read parser.go", "I edited parser.go.", true)
+		missing := strings.Contains(file, "vendor") || strings.Contains(file, "other")
+		if r.MissingRead != missing || r.MissingEdit != missing {
+			t.Errorf("%s: %+v", file, r)
+		}
+	}
+}
+func TestFailureAfterEditHasCurrentOrdering(t *testing.T) {
+	var tr Tracker
+	feed(&tr, "codex-items", shell("pytest", 0), change, shell("pytest", 1))
+	r := tr.Finish("", "Tests passed.", true)
+	if r.AfterCheck || !strings.Contains(r.Summary(nil), "mixed") {
 		t.Fatal(r)
 	}
 }
