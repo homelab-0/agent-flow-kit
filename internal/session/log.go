@@ -8,6 +8,9 @@ import "strings"
 type Log struct {
 	// Session is the id the CLI named, "" when it named none.
 	Session string
+	// Done means the CLI's structured stream reported turn completion.
+	// A plain answer or process exit does not establish this.
+	Done bool
 	// Steps are the tool calls and file changes, each with its latest
 	// status. A tool call that writes a file is one step, with Op set.
 	// A long turn keeps its first logHead steps and its latest ones.
@@ -56,6 +59,8 @@ func (l *Log) place(n int) (int, bool) {
 // Add takes one event.
 func (l *Log) Add(ev Event) {
 	switch ev.Kind {
+	case Done:
+		l.Done = true
 	case Started:
 		if ValidID(ev.Session) {
 			l.Session = ev.Session
