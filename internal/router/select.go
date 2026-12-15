@@ -259,7 +259,11 @@ func (r *Router) servedBy(cands []Candidate, model string, installed []string, a
 			// its extra usage.
 			continue
 		}
-		if (c.Model == model || c.CanonicalModel == model) && contains(installed, c.Harness) {
+		// A catalog entry can have its own canonical ID while the
+		// gateway also advertises this model as gateway/<model>.
+		gatewayAlias := c.RequiresGateway && "gateway/"+c.Model == model &&
+			r.Probe != nil && contains(r.Probe.gateway().Models, c.Model)
+		if (c.Model == model || c.CanonicalModel == model || gatewayAlias) && contains(installed, c.Harness) {
 			if _, seen := out[c.Harness]; !seen {
 				out[c.Harness] = c.Model
 			}

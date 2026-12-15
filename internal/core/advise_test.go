@@ -259,6 +259,39 @@ func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
 	if !ex.Choice.IsLocal() || ex.Choice.Model != local.Model {
 		t.Errorf("pinned %s / %s ran as %s (%s, pool %s)", local.Harness, local.Model, ex.Choice.Model, ex.Choice.LaunchClass, ex.Choice.EntitlementPool)
 	}
+	// A policy rejection must not turn a discovered engine model
+	// into an arbitrary model name on the CLI's own login.
+	for name, flags := range map[string]engine.RouteFlags{
+		"review":        {Task: "review", Model: local.Model, Harness: local.Harness},
+		"model alone":   {Task: "review", Model: local.Model},
+		"qualified":     {Task: "review", Model: "ollama/" + local.Model, Harness: local.Harness},
+		"pool excluded": {Task: "quick", Model: local.Model, Harness: local.Harness, Pools: &engine.PoolLimits{Avoid: []string{"local"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := c.Explain(context.Background(), flags, "check this change")
+			var blocked *NoRouteError
+			if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "local") {
+				t.Fatalf("expected a refusal for the local pin, got %v", err)
+			}
+		})
+	}
+	t.Run("reviews enabled", func(t *testing.T) {
+		c.Getenv = func(key string) string {
+			if key == "AFK_ROUTER_ALLOW_FREE_REVIEWERS" {
+				return "1"
+			}
+			return ""
+		}
+		defer func() { c.Getenv = func(string) string { return "" } }()
+		ex, err := c.Explain(context.Background(), engine.RouteFlags{Task: "review", Model: local.Model, Harness: local.Harness}, "check this change")
+		if err != nil || !ex.Choice.IsLocal() || ex.Choice.EngineURL != srv.URL {
+			t.Fatalf("local reviewer: %+v %v", ex, err)
+		}
+	})
+	ex, err = c.Explain(context.Background(), engine.RouteFlags{Task: "quick", Harness: "claude", Model: "ollama/" + local.Model}, "hi")
+	if err != nil || !ex.Choice.IsLocal() || ex.Choice.Model != local.Model {
+		t.Errorf("qualified pin: %+v %v", ex, err)
+	}
 	// A model the plan serves stays a plain pin.
 	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "sonnet"}, "rename a variable")
 	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() || ex.Choice.Model != "sonnet" {
@@ -269,6 +302,30 @@ func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
 	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() {
 		t.Errorf("own sign-in: %+v %v", ex.Choice, err)
 	}
+	t.Run("same ID on two providers", func(t *testing.T) {
+		gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, `{"object":"list","data":[{"id":"qwen3.6:27b"}]}`)
+		}))
+		defer gw.Close()
+		c.Getenv = func(k string) string {
+			if k == "GWK" {
+				return "k"
+			}
+			return ""
+		}
+		writeConfig(t, c, "\n[local]\nengines = \"off\"\nurls = [\""+srv.URL+"\"]\n[gateway.gw]\nurl = \""+gw.URL+"\"\nkey = \"env:GWK\"\n")
+		ex, err := c.Explain(context.Background(), engine.RouteFlags{Task: "quick", Harness: "claude", Model: "gateway/" + local.Model}, "hi")
+		if err != nil || !ex.Choice.IsGateway() || ex.Choice.Model != local.Model {
+			t.Fatalf("gateway pin: %+v %v", ex, err)
+		}
+		for _, h := range []string{"", "claude"} {
+			_, err = c.Explain(context.Background(), engine.RouteFlags{Task: "quick", Harness: h, Model: "ollama/" + local.Model, Pools: &engine.PoolLimits{Avoid: []string{"local"}}}, "hi")
+			var blocked *NoRouteError
+			if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "local") {
+				t.Errorf("excluded local pin with harness %q: %v", h, err)
+			}
+		}
+	})
 }
 
 // A gateway model pinned while the gateway is set aside after a failed run
@@ -318,8 +375,46 @@ func TestAPinnedMeteredGatewayModel(t *testing.T) {
 	if err != nil || !ex.Choice.IsGateway() || ex.Choice.CostClass != "api-metered" {
 		t.Fatalf("pinned by hand: %+v %v", ex, err)
 	}
+	for _, name := range []string{"paid-model", "gateway/paid-model"} {
+		_, err = c.Explain(context.Background(), engine.RouteFlags{Task: "review", Harness: "claude", Model: name}, "check this change")
+		var blocked *NoRouteError
+		if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "gateway") {
+			t.Errorf("expected a refusal for the gateway pin, got %v", err)
+		}
+	}
 	_, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "paid-model", NotYourPin: true}, "hi")
 	if err == nil || !strings.Contains(err.Error(), "billed per token") || !strings.Contains(err.Error(), "route.allow_metered") {
 		t.Errorf("served: %v", err)
+	}
+}
+
+func TestGatewayAliasPin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"object":"list","data":[{"id":"qwen36-27b"}]}`)
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	c.Getenv = func(k string) string {
+		if k == "GWK" {
+			return "k"
+		}
+		return ""
+	}
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\ncost = \"free\"\n")
+	for _, id := range []string{"local/qwen3.6-27b", "gateway/qwen36-27b"} {
+		for _, h := range []string{"claude", ""} {
+			f := engine.RouteFlags{Task: "quick", Harness: h, Model: id}
+			ex, err := c.Explain(context.Background(), f, "hi")
+			if err != nil || !ex.Choice.IsGateway() || ex.Choice.Model != "qwen36-27b" {
+				t.Errorf("expected gateway for %s (%q), err=%v", id, h, err)
+			}
+			f.Task = "review"
+			_, err = c.Explain(context.Background(), f, "check")
+			var blocked *NoRouteError
+			if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "gateway") {
+				t.Errorf("expected refusal for %s (%q), err=%v", id, h, err)
+			}
+		}
 	}
 }

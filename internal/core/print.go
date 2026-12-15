@@ -96,11 +96,13 @@ func followFlags(f engine.RouteFlags, cv *Conversation) (engine.RouteFlags, *eng
 	case f.Model == "":
 		f.Harness, f.Model = cv.Route.Harness, cv.Route.Model
 		return f, &cv.Route
-	case f.Model == cv.Route.Model && (f.Harness == "" || f.Harness == cv.Route.Harness) && (cv.Route.IsGateway() || cv.Route.IsLocal()):
+	case (cv.Route.IsGateway() || cv.Route.IsLocal()) && (f.Model == cv.Route.Model ||
+		f.Model == cv.Route.CanonicalModel || (cv.Route.IsGateway() && f.Model == "gateway/"+cv.Route.Model) ||
+		(cv.Route.IsLocal() && cv.Route.Engine != "" && f.Model == cv.Route.Engine+"/"+cv.Route.Model)):
 		// A pin that holds (the composer's /model) naming the model a
 		// gateway or local conversation is already on: the turn keeps
 		// that route, checked as a follow-up, not as a new pin.
-		f.Harness = cv.Route.Harness
+		f.Harness, f.Model = cv.Route.Harness, cv.Route.Model
 		return f, &cv.Route
 	case f.Harness == "":
 		// A model is pinned and no CLI. The conversation's CLI takes

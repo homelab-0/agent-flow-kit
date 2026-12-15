@@ -39,6 +39,8 @@ The run stops when:
 
 ### Choosing where a failed run may go
 
+If you pin a model AFK discovered on a local engine or gateway and routing policy blocks it, AFK stops before launching the CLI. This can happen on a review with the default reviewer policy. Choose another model or clear the pin. AFK keeps the CLI’s own login separate from that route.
+
 Failover can send your prompt, and what the CLI reads from the project, to a different vendor than the first route's. That is the point of it, and each move is announced on stderr, but in a script nobody may be reading. `route.failover` in your `config.toml` (or `AFK_ROUTER_FAILOVER`) sets the limit:
 
 | Value | A failed run |

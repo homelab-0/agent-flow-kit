@@ -96,7 +96,9 @@ func TestATypedMeteredGatewayConversation(t *testing.T) {
 		// sticky: the follow-up names the model again, as the composer's
 		// /model pin does on every turn.
 		sticky bool
+		alias  bool
 	}{
+		"qualified pin held, now paid":         {sticky: true, alias: true},
 		"typed while metered":                  {pricedFirst: true, runs: true},
 		"typed while free, now paid":           {pricedFirst: false, runs: false},
 		"typed while metered, pin held":        {pricedFirst: true, runs: true, sticky: true},
@@ -125,7 +127,11 @@ func TestATypedMeteredGatewayConversation(t *testing.T) {
 			c.Getenv = func(k string) string { return env[k] }
 			c.Environ = func() []string { return []string{"PATH=/usr/bin", "GWK=k"} }
 			writeConfig(t, c, "\n[local]\nengines = \"off\"\n\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\nkind = \"litellm\"\ncost = \"free\"\n")
-			first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Harness: "claude", Model: "m"}}, nil)
+			model := "m"
+			if tc.alias {
+				model = "gateway/m"
+			}
+			first, err := c.Print(context.Background(), PrintRequest{Prompt: "fix it", Flags: engine.RouteFlags{Harness: "claude", Model: model}}, nil)
 			if err != nil || !first.OK || !first.Route.IsGateway() || first.Route.MeteredByYou != tc.pricedFirst {
 				t.Fatalf("the first turn: %+v %v", first.Route, err)
 			}
@@ -142,7 +148,7 @@ func TestATypedMeteredGatewayConversation(t *testing.T) {
 			n := len(*ran)
 			var flags engine.RouteFlags
 			if tc.sticky {
-				flags = engine.RouteFlags{Harness: "claude", Model: "m"}
+				flags = engine.RouteFlags{Harness: "claude", Model: model}
 			}
 			res, err := c.Print(context.Background(), PrintRequest{Prompt: "next", Flags: flags, Continue: &Conversation{Route: held, Session: claudeSession}}, nil)
 			if tc.runs {
