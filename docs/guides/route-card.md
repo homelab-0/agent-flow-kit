@@ -40,9 +40,10 @@ For a first task, press `?` on an empty prompt. Choose an example with ↑ or �
 
 It scores every candidate route for a task and …
 
-  ✓ codex exited 0 · 41s · pool 62% → 60% · 0 files changed
+  ✓ codex exited 0 · 41s · no tools reported · pool 62% → 60% · 0 files changed
 ```
 
+- **no tools reported** appears when Claude Code or Codex reports a completed turn and AFK saw no tool calls or file steps in that attempt. The answer may use earlier context. If you expected a file inspection, ask for the file to be read and the relevant line quoted. The exit code alone cannot establish accuracy. For plain output or an interrupted stream, AFK leaves this indicator off.
 - While it runs, a line says which route is working and for how long. On a terminal at least 70 columns wide with enough vertical room and motion enabled, Esc animates while you wait. Fast tasks can finish before you see a full cycle. With Claude Code and Codex you also see the last few steps as they happen (`Read cmd/afk/report.go`, `edit cmd/afk/report.go`, a command it runs, with `…` while a step is running and `(failed)` after one that failed) and the end of the answer as it is written. Up to twelve steps stay above the answer when the turn is done. Other CLIs print their answer in one piece. `esc` or `ctrl+c` stops the turn. AFK stays open.
 - It runs as [`afk -p`](print-mode.md) does: if the CLI can't start or hits a sign-in, quota or rate limit, the next best route answers, and a line says so. `route.failover` limits where a failed turn may go.
 - Every turn is saved as a [run](runs.md). `/rate` rates the last one.

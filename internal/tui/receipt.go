@@ -19,6 +19,9 @@ type Receipt struct {
 	InRepo     bool
 	Files      *int
 	Commits    *int
+	// Only set when a structured turn completed without any
+	// observed tool or file steps.
+	NoToolsReported bool
 }
 
 func plural(n int, one, many string) string {
@@ -39,6 +42,9 @@ func (t Theme) ReceiptLine(r Receipt) line {
 		what = fmt.Sprintf("%s ended by %s", routeName(r.Route), r.Signal)
 	}
 	detail := " · " + duration(r.Duration)
+	if r.NoToolsReported {
+		detail += " · no tools reported"
+	}
 	// A change in the pool is shown only between two reported readings.
 	if r.PoolBefore != nil && r.PoolAfter != nil && !r.Route.IsLocal() {
 		detail += " · pool " + pctText(r.PoolBefore) + " → " + pctText(r.PoolAfter)

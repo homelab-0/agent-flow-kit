@@ -1130,6 +1130,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	cancel()
 	ch := snap.Since()
 	rc.Files, rc.Commits = ch.Files, ch.Commits
+	rc.NoToolsReported = res.OK && !stopped && log.Done && !log.Errored && len(log.Steps) == 0
 	lipgloss.Println(theme.ReceiptText(rc))
 	out := &ranHere{dir: dir, reservation: reservation, route: ranOn, rec: runrec.Record{
 		ID: id, Where: "here", Route: ranOn.Redacted(), Exit: exit, Session: sess,
