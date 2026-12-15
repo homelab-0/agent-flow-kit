@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func envOf(kv ...string) func(string) string {
@@ -412,5 +413,48 @@ func TestITermImage(t *testing.T) {
 	s := itermImage([]byte("png"))
 	if s != "\x1b]1337;File=inline=1;size=3;width=2;height=1;preserveAspectRatio=1;doNotMoveCursor=1:cG5n\a" {
 		t.Errorf("%q", s)
+	}
+}
+
+func TestOverlayDuringTypingAndScrollback(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 10, 30, 90
+	mark := markSeg(tagMarks()["claude"]).s
+	m := &overlayModel{inner: inlineModel{"heading\n" + mark + " Claude\nfooter"}, o: o}
+	_, cmd := m.Update(tea.KeyPressMsg{Text: "a"})
+	if cmd == nil {
+		t.Fatal("no initial timer")
+	}
+	gen := o.gen
+	for range 50 {
+		m.Update(tea.KeyPressMsg{Text: "b"})
+	}
+	if o.gen != gen {
+		t.Fatal("continuous input starved image timer")
+	}
+	_, paint := m.Update(overlayTick{gen})
+	if paint == nil {
+		t.Fatal("no image after typing")
+	}
+	if seq := o.frame(tea.NewView("different Esc pose\n" + mark + " Claude\nfooter")); seq != "" {
+		t.Fatal("retransmitted PNG for unrelated animation")
+	}
+	if seq := o.frame(tea.NewView("heading\n" + mark + " selected\nfooter")); seq == "" {
+		t.Fatal("did not redraw changed logo row")
+	}
+	m.inner = inlineModel{strings.Repeat("menu\n", 26)}
+	m.View()
+	if o.top != 4 {
+		t.Fatalf("lost scroll before next tick: %d", o.top)
+	}
+	theme := NewTheme(true).WithLogos(PixelLogos()).WithTranscript(o)
+	route := engine.Route{Harness: "claude", Model: "sonnet"}
+	for _, s := range []string{theme.LaunchText(route, "here", "r-one", false, 80), theme.SessionRuleText(route)} {
+		if strings.Count(s, "]1337;File=") != 1 || !strings.Contains(s, "\x1b7\x1b[2D") || !strings.Contains(s, "\a\x1b8") {
+			t.Fatal("scrollback printed plain initials or lost cursor")
+		}
+	}
+	if s := NewTheme(true).LaunchText(route, "here", "r-one", false, 80); strings.Contains(s, "]1337;") {
+		t.Fatal("forced images on text terminal")
 	}
 }
