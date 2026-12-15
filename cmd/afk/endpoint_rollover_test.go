@@ -101,17 +101,35 @@ func TestLocalEndpointRollover(t *testing.T) {
 }
 
 func TestGatewayEndpointRollover(t *testing.T) {
-	var paid atomic.Bool
+	for _, model := range []string{"gw-test", "qwen36-27b"} {
+		t.Run(model, func(t *testing.T) { testGatewayEndpointRollover(t, model) })
+	}
+}
+func testGatewayEndpointRollover(t *testing.T, model string) {
+	var state atomic.Value
+	state.Store("free")
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/models":
-			io.WriteString(w, `{"object":"list","data":[{"id":"gw-test"}]}`)
+			io.WriteString(w, `{"object":"list","data":[{"id":"`+model+`"}]}`)
 		case "/model/info":
-			price := ""
-			if paid.Load() {
+			price := `,"input_cost_per_token":0`
+			upstream := "local/a"
+			switch state.Load().(string) {
+			case "paid":
 				price = `,"input_cost_per_token":0.0001`
+			case "down":
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			case "missing":
+				io.WriteString(w, `{"data":[]}`)
+				return
+			case "unpriced":
+				price = ""
+			case "changed":
+				upstream = "other/b"
 			}
-			io.WriteString(w, `{"data":[{"model_name":"gw-test","model_info":{"mode":"chat"`+price+`}}]}`)
+			io.WriteString(w, `{"data":[{"model_name":"`+model+`","litellm_params":{"model":"`+upstream+`"},"model_info":{"mode":"chat"`+price+`}}]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -131,7 +149,7 @@ func TestGatewayEndpointRollover(t *testing.T) {
 	}
 	h.c.Environ = func() []string { return []string{"PATH=/usr/bin", "GWK=test-key"} }
 	stubs.answer = func(string, []string) (string, int) { return saidWithContext("first answer", 780000, false), 0 }
-	flags := engine.RouteFlags{Harness: "claude", Model: "gw-test", Task: "coding"}
+	flags := engine.RouteFlags{Harness: "claude", Model: model, Task: "coding"}
 	_, conv, _, output := h.send(t, "first request", flags, nil)
 	if conv == nil || !conv.route.IsGateway() || !conv.route.CanRestartEndpoint() {
 		t.Fatalf("first turn %s", output)
@@ -149,9 +167,11 @@ func TestGatewayEndpointRollover(t *testing.T) {
 			t.Fatalf("unexpected launch or dropped state: %s", out)
 		}
 	}
-	paid.Store(true)
-	blocked() // no manual cache invalidation
-	paid.Store(false)
+	for _, stage := range []string{"paid", "down", "missing", "unpriced", "changed"} {
+		state.Store(stage)
+		blocked() // no manual cache invalidation
+	}
+	state.Store("free")
 	setConfig(t, home, cfg("different"))
 	blocked()
 	setConfig(t, home, cfg("original"))

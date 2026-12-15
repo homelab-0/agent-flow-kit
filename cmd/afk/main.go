@@ -710,7 +710,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if conv == nil || !ho.Rollover || ho.To != old.Harness || ho.Model != old.Model ||
 			!old.SameLaunch(conv.route) || old.Model != conv.route.Model || ho.FromRun != conv.last ||
 			dec.Reroute || (dec.Flags.Harness != "" && dec.Flags.Harness != ho.To) ||
-			(dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel) {
+			(dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel && dec.Flags.Model != ho.Model) {
 			unreserve()
 			lipgloss.Println(theme.WarnText("Nothing sent. The pending note belongs to the original endpoint. Restore the original selection or use /new to drop the note."))
 			return nil, conv, dec.Prompt
@@ -723,7 +723,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	// Check a new model pin as the composer previews it, before reading
 	// the note. A different CLI, gateway or engine starts with no history.
-	if ho := h.handoff; ho != nil && ho.Automatic && dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel {
+	if ho := h.handoff; ho != nil && ho.Endpoint == nil && ho.Automatic && dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel {
 		pin := dec.Flags
 		if pin.Harness == "" {
 			pin.Stay = ho.To
@@ -801,7 +801,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			// an API key is not started for them while
 			// route.allow_metered is off.
 			flags.Harness = ho.To
-			if flags.Model == "" || flags.Model == ho.PinModel {
+			if ho.Endpoint != nil || flags.Model == "" || flags.Model == ho.PinModel {
 				flags.Model = ho.Model
 			} else {
 				lipgloss.Println(theme.NoteText("the fresh session runs " + flags.Model + ", as pinned, not " + ho.Model))

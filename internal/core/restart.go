@@ -26,14 +26,8 @@ func (d *decision) restartDecision(old engine.Route) (*decision, error) {
 		if d.st.settings.GatewayURL != old.GatewayURL {
 			return deny("the active gateway changed")
 		}
-		confirmed := false
-		for _, g := range d.st.r.GatewayModels() {
-			if g.Name == old.Model && g.CostClass() == old.CostClass {
-				confirmed = true
-				break
-			}
-		}
-		if !confirmed {
+		g, ok := d.st.r.ListedGatewayModel(old.Model)
+		if !ok || !g.CanCarryHistory(old.GatewayKind) || g.CostClass() != old.CostClass || old.GatewayIdentity == "" || old.GatewayIdentity != g.Identity() {
 			return deny("AFK could not confirm the original gateway model and cost")
 		}
 	} else {

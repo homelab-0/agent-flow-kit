@@ -364,6 +364,11 @@ func (m *Model) command(text string) string {
 	name, arg, _ := strings.Cut(strings.TrimPrefix(text, "/"), " ")
 	arg = strings.TrimSpace(arg)
 	f := &m.opt.Flags
+	if h := m.opt.Handoff; h != nil && h.Endpoint != nil {
+		if name == "route" || (name == "harness" && arg != "" && arg != h.To) || (name == "model" && arg != "" && arg != h.PinModel && arg != h.Model) {
+			return "Your next message stays with " + h.To + " / " + h.Model + ". Use /new to drop the note before changing agents or models."
+		}
+	}
 	var dst *string
 	switch name {
 	case "harness":
@@ -606,6 +611,9 @@ func (m *Model) convLine() line {
 	t := m.theme
 	if h := m.opt.Handoff; h != nil && h.Resume && m.opt.RunHere {
 		return line{sg(t.Plain, "  ↳ Resume "+h.FromRun+" · "+h.To+" / "+h.Model), sg(t.Dim, " · type the next step · /new to cancel")}
+	}
+	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Endpoint != nil && h.Automatic {
+		return line{sg(t.Plain, "  ↳ Continuing with "+h.To+" / "+h.Model), sg(t.Dim, " · /context for details · /new to start over")}
 	}
 	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover && !h.Automatic {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "fresh "+h.To+" session"), sg(t.Dim, " · the next task starts it after the note (edit it at "+h.Path+"; /new drops it)")}

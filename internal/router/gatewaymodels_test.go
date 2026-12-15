@@ -433,3 +433,37 @@ func TestExactAndDatedTaskCoverage(t *testing.T) {
 		t.Fatal("borrowed another date")
 	}
 }
+
+func TestPriceWarningSurvivesIncompleteRefresh(t *testing.T) {
+	var down atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(503)
+			return
+		}
+		fmt.Fprint(w, `{"data":[{"model_name":"m","model_info":{"input_cost_per_token":1e-12}}]}`)
+	}))
+	defer srv.Close()
+	e := gatewayEnv(srv, t.TempDir())
+	e.Now = time.Now()
+	list := []listedModel{{ID: "m"}}
+	for turn := range 4 {
+		switch turn {
+		case 1:
+			down.Store(true)
+			e.RefreshGatewayInfo = true
+		case 2:
+			e.RefreshGatewayInfo = false
+		case 3:
+			e.Now = e.Now.Add(2 * time.Hour)
+			list = append(list, listedModel{ID: "other"})
+		}
+		info := describeGateway(context.Background(), e, srv.Client(), "key", list)["m"]
+		if cost, _ := gatewayCost(GatewayModelSetting{}, &info, "free"); cost != GatewayCostMetered {
+			t.Fatalf("turn %d lost warning: %+v", turn, info)
+		}
+	}
+	if price := perMTok(json.RawMessage("1e-12")); price == nil || *price <= 0 {
+		t.Fatal("rounded to free")
+	}
+}

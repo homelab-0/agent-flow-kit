@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -60,6 +62,8 @@ type ModelInfo struct {
 	AnyPaid bool `json:"any_paid,omitempty"`
 	// Source is where the answer came from ("LiteLLM /model/info").
 	Source string `json:"source,omitempty"`
+	// An incomplete refresh preserved a previous price warning.
+	stale bool
 }
 
 // GatewaySettings are your settings for the gateway in use
@@ -135,6 +139,51 @@ type GatewayModel struct {
 
 	scores map[string]Benchmark
 	family string
+}
+
+// ListedGatewayModel resolves a single live alias, including models
+// whose scores already come from the catalog. A catalog pool is not
+// evidence of what the gateway currently charges.
+func (r *Router) ListedGatewayModel(name string) (GatewayModel, bool) {
+	if r == nil || r.Probe == nil || !okModelName(name) {
+		return GatewayModel{}, false
+	}
+	gw := r.Probe.gateway()
+	if !gw.Online || !slices.Contains(gw.Models, name) {
+		return GatewayModel{}, false
+	}
+	g := GatewayModel{Name: name, Is: r.Gateway.Models[name].Is}
+	if i, ok := gw.ModelInfo[name]; ok {
+		g.Info = &i
+	}
+	g.Cost, g.CostFrom = gatewayCost(r.Gateway.Models[name], g.Info, r.Gateway.Cost)
+	return g, true
+}
+
+// Identity binds a handoff to the gateway's reported upstream and
+// provider and any user mapping without persisting untrusted labels.
+func (g GatewayModel) Identity() string {
+	var i ModelInfo
+	if g.Info != nil {
+		i = *g.Info
+	}
+	b, _ := json.Marshal([]any{g.Is, i.Source, i.Upstream, i.Provider, i.InPerMTok != nil, i.OutPerMTok != nil})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// CanCarryHistory requires a fresh, consistent listing. If LiteLLM
+// no longer describes this alias, a gateway default is insufficient.
+func (g GatewayModel) CanCarryHistory(kind string) bool {
+	i := g.Info
+	if strings.EqualFold(kind, "litellm") && (i == nil || i.Source != sourceLiteLLM) {
+		return false
+	}
+	if i == nil {
+		return true
+	}
+	cost, _ := gatewayCost(GatewayModelSetting{}, i, "")
+	return !i.stale && !i.Split && cost != GatewayCostMetered && (i.Mode == "" || i.Mode == "chat" || i.Mode == "responses")
 }
 
 // GatewayModels are the gateway's models, as routing sees them: what
@@ -391,7 +440,16 @@ func perMTok(raw json.RawMessage) *float64 {
 	if err != nil || f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 		return nil
 	}
-	return f64(math.Round(f*1e6*1e4) / 1e4)
+	return pricePerMillion(f)
+}
+
+// Rounding for display must never turn a positive price into free.
+func pricePerMillion(f float64) *float64 {
+	price := math.Round(f*1e6*1e4) / 1e4
+	if f > 0 && price == 0 {
+		price = f * 1e6
+	}
+	return f64(price)
 }
 
 // selfHostedProviders are LiteLLM providers that run a model on an
@@ -483,10 +541,10 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 		}
 		i := ModelInfo{Upstream: up, Provider: prov, Mode: mi.Mode, Context: mi.MaxInputTokens, Tools: mi.FunctionCalling, Source: sourceLiteLLM}
 		if mi.InputCost != nil && *mi.InputCost >= 0 {
-			i.InPerMTok = f64(math.Round(*mi.InputCost*1e6*1e4) / 1e4)
+			i.InPerMTok = pricePerMillion(*mi.InputCost)
 		}
 		if mi.OutputCost != nil && *mi.OutputCost >= 0 {
-			i.OutPerMTok = f64(math.Round(*mi.OutputCost*1e6*1e4) / 1e4)
+			i.OutPerMTok = pricePerMillion(*mi.OutputCost)
 		}
 		i.SelfHosted = slices.Contains(selfHostedProviders, prov)
 		if (i.InPerMTok != nil && *i.InPerMTok > 0) || (i.OutPerMTok != nil && *i.OutPerMTok > 0) {
@@ -573,9 +631,42 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		})
 		defer stop()
 		var answered bool
+		previous := info
+		if !ok {
+			// Even after expiry or a change to the model list, a still
+			// listed alias needs positive evidence to clear a paid warning.
+			previous = map[string]ModelInfo{}
+			for n, old := range cache.read()[gatewayCacheKey(e.GatewayURL)].Info {
+				if cost, _ := gatewayCost(GatewayModelSetting{}, &old, ""); cost == GatewayCostMetered && slices.Contains(names, n) {
+					previous[n] = old
+				}
+			}
+		}
 		info, answered = liteLLMInfo(lctx, c, e.GatewayURL, key)
+		// A failed or partial refresh must not erase the price of a
+		// deployment or downgrade it to a gateway-wide free default.
+		incomplete := false
+		for n, old := range previous {
+			fresh, ok := info[n]
+			lostInput := old.InPerMTok != nil && fresh.InPerMTok == nil
+			lostOutput := old.OutPerMTok != nil && fresh.OutPerMTok == nil
+			lostSplit := old.AnyPaid && (fresh.InPerMTok == nil || fresh.OutPerMTok == nil)
+			if ok && !lostInput && !lostOutput && !lostSplit {
+				continue
+			}
+			if info == nil {
+				info = map[string]ModelInfo{}
+			}
+			if cost, _ := gatewayCost(GatewayModelSetting{}, &fresh, ""); cost != GatewayCostMetered {
+				old.stale = true
+				info[n] = old
+			}
+			incomplete = true
+		}
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
+		case incomplete:
+			cache.put(e.GatewayURL, names, info, now, gatewayInfoRetry)
 		case info != nil:
 			cache.put(e.GatewayURL, names, info, now, gatewayInfoTTL)
 		case answered:

@@ -60,11 +60,12 @@ type Route struct {
 	// GatewayURL is the gateway a gateway route goes through. Older
 	// routes (run records, an older afk's output) name it
 	// litellm_base_url, which is read too.
-	GatewayURL  string `json:"gateway_url"`
-	GatewayName string `json:"gateway_name"`
-	GatewayKind string `json:"gateway_kind"`
-	Engine      string `json:"engine"`
-	EngineHost  string `json:"engine_host"`
+	GatewayURL      string `json:"gateway_url"`
+	GatewayName     string `json:"gateway_name"`
+	GatewayKind     string `json:"gateway_kind"`
+	GatewayIdentity string `json:"gateway_identity,omitempty"`
+	Engine          string `json:"engine"`
+	EngineHost      string `json:"engine_host"`
 	// A local model's engine address, this machine's GPU, and whether the
 	// engine has a model loaded ("idle", "loaded"; "" unknown).
 	EngineURL   string `json:"engine_url"`
