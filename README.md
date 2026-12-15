@@ -85,7 +85,7 @@ Agent CLIs · 12 of 13 supported CLIs installed
 
 Open `afk` in a project and type a request like “Explain this project and show me where to start.” Press **Enter** to let AFK pick an agent and run the task. For ideas, press **?** at an empty prompt. Pick an example with ↑ or ↓ and press Enter to edit it. Only the next Enter sends it.
 
-With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to check reported usage and see whether AFK can carry the conversation into a fresh session. Use `/new` to change the subject. Type `/` to browse commands.
+With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to check reported usage and see whether AFK can carry the conversation into a fresh session. Use `/new` to change the subject. Type `/` to browse commands. You can search by action, too. Type `/read only` and press Enter to see `/mode read-only` in the prompt. Press Enter again to apply it.
 
 Here's a coding task in the [interactive prompt](docs/guides/route-card.md).
 
@@ -152,7 +152,7 @@ After a session you can rate the pick (`1` solved, `2` partly, `3` wrong pick). 
 
 ### The control panel
 
-AFK is also where you manage your agent CLIs. In AFK, press `2` to `8` on an empty input, or run `afk status` (`tab` cycles through the tabs; `esc` or `q` closes it): Harnesses, Benchmarks, Skills, MCP, Usage, Config and API. Settings are changed on the Config tab, so you don't have to edit a file by hand. The pictures below are from the design. What each tab does today is in [the control panel](docs/guides/control-panel.md).
+AFK is also where you manage your agent CLIs. In AFK, use `/2` through `/9` from the prompt, or run `afk status` (`tab` cycles through the tabs; `esc` or `q` closes it): Harnesses, Benchmarks, Skills, MCP, Usage, Config and API. Settings are changed on the Config tab, so you don't have to edit a file by hand. The pictures below are from the design. What each tab does today is in [the control panel](docs/guides/control-panel.md).
 
 <table>
   <tr>

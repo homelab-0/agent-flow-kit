@@ -889,6 +889,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText("the handoff note is kept and the task is back in the input: /switch picks another CLI, or /new drops the note"))
 			return nil, conv, dec.Prompt
 		}
+		if conv == nil {
+			lipgloss.Println(theme.NoteText("Nothing ran. Your request is back in the prompt. Edit it or press Ctrl+G to check installed agents."))
+			return nil, conv, dec.Prompt
+		}
 		return nil, conv, ""
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)

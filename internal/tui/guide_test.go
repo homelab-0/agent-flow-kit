@@ -49,7 +49,7 @@ func TestFollowUpGuideAndUnavailablePreview(t *testing.T) {
 	m.opt.RunHere = true
 	m.opt.Panel = &fakePanel{}
 	m.Update(previewMsg{nil, m.previewFlags(), m.previewGen})
-	if s := ansi.Strip(m.Render()); !strings.Contains(s, "press 2") || strings.Contains(s, "checking routes") {
+	if s := ansi.Strip(m.Render()); !strings.Contains(s, "ctrl+g") || strings.Contains(s, "checking routes") {
 		t.Fatal(s)
 	}
 	m.opt.Conversation = &Conversation{Harness: "claude", Label: "claude / example", Turn: 2}

@@ -4,6 +4,8 @@ Run `afk` in your project. You can type immediately, even while Esc, AFK’s mas
 
 For a first task, press `?` on an empty prompt. Choose an example with ↑ or ↓, press Enter to put it in the input bar and change it to fit your project. Press Enter again to send it. Esc cancels. After an answer, the guide offers follow-up examples and the command menu puts conversation controls first.
 
+You can start a request with a number. To open the dashboard, type `/2` through `/9` and press Enter. Press Ctrl+G to check installed agents while keeping your draft. Esc returns to your request. The tab strip appears inside the dashboard. If you forget a command, press `/` and search by action. Try `/start over`, `/save my progress` (native CLI conversations only), `/read only` or `/compare models`. Enter puts a matching command in the prompt so you can check or edit it before pressing Enter again. Esc clears a suggestion. These shortcuts run locally and only apply inside the command menu. Normal chat stays a task.
+
 | Key | Does |
 |---|---|
 | `↵` | route the task and run it here, inside AFK (an empty one opens the route card for a CLI without a prompt) |
@@ -25,7 +27,7 @@ For a first task, press `?` on an empty prompt. Choose an example with ↑ or �
 | `/rollover` | carry the conversation on in a fresh session of the same CLI and model, from a note you see first ([starting afresh](#starting-afresh-when-the-session-fills)) |
 | `/context` | show usage reported by the CLI, what happens as the window fills and the current rollover settings |
 | `?` or `/help` | open editable examples and a short guide (`?` on an empty input) |
-| `2`–`9`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab (the digits on an empty input) |
+| `/2`–`/9`, `/harnesses`, `/bench`, `/skills`, `/mcp`, `/usage`, `/config` | open the [control panel](control-panel.md) on that tab |
 | `esc` | clear the input |
 | `ctrl+c` | clear the input; on an empty input press it twice to exit AFK |
 | `ctrl+d` | exit AFK (on an empty input) |
