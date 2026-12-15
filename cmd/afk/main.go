@@ -293,7 +293,8 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if last := runner.last; last != nil && last.rec.Evidence != nil {
 			report := last.rec.Evidence
 			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
-			if opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) {
+			if opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
+				(opt.Flags.Harness == "" || opt.Flags.Harness == opt.Conversation.Harness) {
 				opt.RecheckDraft = report.FollowUp()
 			}
 		}

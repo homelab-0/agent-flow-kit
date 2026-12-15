@@ -73,19 +73,44 @@ func (t *Tracker) Add(e session.Event) {
 				t.report.Failures++
 			}
 		} else if ok {
-			switch cmd[0] {
-			case "cat", "head", "tail", "less", "sed", "rg", "grep":
-				if (cmd[0] == "grep" || cmd[0] == "rg" || cmd[0] == "sed") && len(cmd) < 3 {
-					return
-				}
-				file := cmd[len(cmd)-1]
-				if len(cmd) > 1 && !strings.HasPrefix(file, "-") && fileName.MatchString(file) {
+			for _, file := range readOperands(cmd) {
+				if !strings.HasPrefix(file, "-") && fileName.MatchString(file) {
 					t.report.Reads++
 					remember(&t.reads, file)
 				}
 			}
 		}
 	}
+}
+
+// A search pattern is not an operand. Only consider search commands
+// with an explicit pattern and a path. For cat, head and tail, multiple
+// paths can be read by the same command.
+func readOperands(f []string) []string {
+	if len(f) < 2 {
+		return nil
+	}
+	for _, arg := range f[1:] {
+		switch arg {
+		case "--help", "--version", "-V", "--usage", "--files", "--files-without-match", "--version-info":
+			return nil
+		}
+	}
+	switch f[0] {
+	case "cat", "head", "tail", "less":
+		return f[1:]
+	case "rg", "grep", "sed":
+		// Skip leading switches. If an option consumes an argument
+		// this is intentionally conservative and keeps the last path.
+		args := f[1:]
+		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+			args = args[1:]
+		}
+		if len(args) > 1 {
+			return args[len(args)-1:]
+		}
+	}
+	return nil
 }
 
 // Recognize common foreground invocations, including the single shell
@@ -168,9 +193,10 @@ func (r Report) Gaps(files *int) []string {
 			out = append(out, "test command failed")
 		case r.Checks == 0:
 			out = append(out, "no completed test command observed")
-		case r.AfterCheck:
-			out = append(out, "edit reported after the last test command")
 		}
+	}
+	if r.AfterCheck && (r.PassClaim || r.EditClaim) {
+		out = append(out, "edit reported after the last test command")
 	}
 	return out
 }

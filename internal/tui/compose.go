@@ -268,7 +268,7 @@ func (m *Model) submit(here bool) tea.Cmd {
 	if text == "/recheck" {
 		m.cin.SetValue("")
 		if !m.canRecheck() {
-			m.notice = "Recheck needs a previous answer in this conversation."
+			m.notice = "Recheck needs a previous answer on this route. /clear removes pins."
 			return nil
 		}
 		m.cin.SetValue(m.opt.RecheckDraft)
@@ -381,7 +381,19 @@ func (m *Model) switchCmd(arg string) string {
 
 func (m *Model) canRecheck() bool {
 	cv := m.conversation()
-	return cv != nil && !cv.Reroute && !m.fresh && m.opt.RecheckDraft != ""
+	f := m.opt.Flags
+	if cv == nil || cv.Reroute || m.fresh || m.opt.RecheckDraft == "" || (f.Harness != "" && f.Harness != cv.Harness) {
+		return false
+	}
+	if f.Model == "" {
+		return true
+	}
+	if m.pinned != nil && m.previewFor == m.previewFlags() && m.pinned.Choice.Harness != "" {
+		on := cv.Route
+		on.Harness = cv.Harness
+		return m.pinned.Choice.SameLaunch(on)
+	}
+	return f.Model == cv.Route.Model
 }
 
 // command applies a slash command and returns a notice for an unknown one.
@@ -604,7 +616,23 @@ func (m *Model) composeLines() []line {
 	rows, _ := m.alertLines(composeAlertIndent)
 	out = append(out, rows...)
 	if m.notice != "" {
-		out = append(out, m.cardNotice()...)
+		notice := m.cardNotice()
+		// Long inspection results can push the input right off a
+		// short terminal. Trade the usual hints for the prompt and
+		// result, keeping permissions visible while editing a draft.
+		if m.opt.RunHere && m.height > 0 && len(out)+len(notice) > m.height && len(rows) == 0 {
+			out = []line{m.inputBar(w)}
+			if m.cin.Value() != "" && m.height >= 3 {
+				out = append(out, m.statusLine(w))
+			}
+			if room := m.height - len(out); room < len(notice) && room > 0 {
+				notice = notice[:room]
+				notice[room-1] = fitLine(append(notice[room-1], sg(t.Dim, "…")), w)
+			} else if room <= 0 {
+				return out
+			}
+		}
+		out = append(out, notice...)
 	}
 	return out
 }

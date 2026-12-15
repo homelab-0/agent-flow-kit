@@ -9,6 +9,10 @@ import (
 // independent: other processes can edit the same working tree.
 func (r Report) Summary(files *int) string {
 	parts := []string{}
+	gaps := r.Gaps(files)
+	if len(gaps) > 0 {
+		parts = append(parts, "Check again · "+strings.Join(gaps, ", "))
+	}
 	if !r.Complete {
 		parts = append(parts, "Incomplete or unavailable tool stream")
 	}
@@ -18,9 +22,7 @@ func (r Report) Summary(files *int) string {
 	} else {
 		parts = append(parts, "Git changes unknown")
 	}
-	if gaps := r.Gaps(files); len(gaps) > 0 {
-		parts = append(parts, "Check again · "+strings.Join(gaps, ", "))
-	} else if r.Checks > 0 {
+	if len(gaps) == 0 && r.Checks > 0 {
 		parts = append(parts, "A command exit alone cannot confirm test coverage")
 	}
 	return strings.Join(parts, " · ")

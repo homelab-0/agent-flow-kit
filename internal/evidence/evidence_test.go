@@ -111,13 +111,13 @@ func TestNoFalseTestEvidence(t *testing.T) {
 
 func TestClaimLanguage(t *testing.T) {
 	var tr Tracker
-	for _, a := range []string{"I updated parser.go.", "I've fixed the bug.", "Edited `parser.go`."} {
+	for _, a := range []string{"I fixed it.", "I edited parser.go but didn’t test it.", "I updated parser.go.", "I've fixed the bug.", "Edited `parser.go`."} {
 		r := tr.Finish("", a, true)
 		if !r.EditClaim || !r.MissingEdit {
 			t.Error(a)
 		}
 	}
-	for _, a := range []string{"All 12 tests passed.", "Tests are green.", "I ran go test ./... and all tests passed.", "Tests passed. I fixed parser.go.", "go test ./... passed."} {
+	for _, a := range []string{"All 12 tests passed.", "Tests passed, but I didn’t edit anything.", "Tests are green.", "I ran go test ./... and all tests passed.", "Tests passed. I fixed parser.go.", "go test ./... passed."} {
 		if !tr.Finish("", a, true).PassClaim {
 			t.Error(a)
 		}
@@ -142,5 +142,54 @@ func TestGitAndStepCoverage(t *testing.T) {
 	}
 	if !strings.Contains((Report{}).Summary(nil), "unavailable") {
 		t.Fatal("silent unknown")
+	}
+}
+
+func TestOnlyIntactForegroundResultsCount(t *testing.T) {
+	for _, cmd := range []string{"go test ./...", "go test ./...\nfalse", "go test ./... " + strings.Repeat("z", 205) + " && echo ok"} {
+		var tr Tracker
+		b, _ := json.Marshal(cmd)
+		feed(&tr, "codex-items", fmt.Sprintf(`{"type":"item.started","item":{"type":"command_execution","id":"x","command":%s}}`, b),
+			`{"type":"item.completed","item":{"type":"command_execution","id":"x","exit_code":0}}`)
+		if (tr.report.Checks == 1) != (cmd == "go test ./...") {
+			t.Errorf("%s %+v", cmd, tr.report)
+		}
+	}
+	var tr Tracker
+	feed(&tr, "codex-items",
+		`{"type":"item.started","item":{"type":"command_execution","id":"x","command":"pytest"}}`,
+		`{"type":"item.completed","item":{"type":"command_execution","id":"y","command":"pytest"}}`,
+		`{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"Read"}}`)
+	if tr.report.Checks != 0 || tr.report.Reads != 0 {
+		t.Fatal(tr.report)
+	}
+}
+
+func TestReadOperandsAndRefusals(t *testing.T) {
+	var tr Tracker
+	feed(&tr, "codex-items", shell("cat a.go b.go", 0), shell("cat --help parser.go", 0), shell("head --version parser.go", 0), shell("rg -n parser.go", 0))
+	for _, name := range []string{"a.go", "b.go"} {
+		if r := tr.Finish("Read "+name, "Found it.", true); r.MissingRead || r.Reads != 2 {
+			t.Fatal(r)
+		}
+	}
+	for _, answer := range []string{"I couldn't run tests.", "I couldn't open unrelated.go.", "The bug is an off-by-one error. I couldn't run tests."} {
+		if r := tr.Finish("Read parser.go. Explain the bug and run tests.", answer, true); !r.MissingRead {
+			t.Fatalf("%s %+v", answer, r)
+		}
+	}
+	if r := tr.Finish("Read parser.go.", "I couldn't access that file.", true); r.MissingRead {
+		t.Fatal(r)
+	}
+}
+func TestEditClaimShowsStaleTestCommand(t *testing.T) {
+	var tr Tracker
+	feed(&tr, "codex-items", shell("go test ./...", 0), change)
+	r := tr.Finish("", "I've fixed the bug.", true)
+	if !strings.Contains(r.Summary(nil), "after the last test command") || r.PassClaim {
+		t.Fatal(r)
+	}
+	if r := tr.Finish("", "Here are some ideas.", true); len(r.Gaps(nil)) != 0 {
+		t.Fatal(r)
 	}
 }
