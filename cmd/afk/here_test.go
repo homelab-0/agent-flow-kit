@@ -351,7 +351,7 @@ func TestAFollowUpThatCannotBeRoutedGivesThePromptBack(t *testing.T) {
 		}
 	}
 	_, _, draft, out = h.send(t, "x", engine.RouteFlags{}, nil)
-	if draft != "" || strings.Contains(out, "conversation") {
+	if draft != "x" || !strings.Contains(out, "back in the prompt") || strings.Contains(out, "conversation") {
 		t.Errorf("draft %q\n%s", draft, out)
 	}
 }

@@ -101,6 +101,11 @@ func (m *Model) menuItems() []menuItem {
 				return matches
 			}
 		}
+		if m.opt.RunHere && name != "" {
+			for i := range items {
+				items[i].suggestion = !strings.HasPrefix(items[i].cmd.name, strings.ToLower(name))
+			}
+		}
 		return items
 	}
 	if m.opt.RunHere && strings.TrimSpace(arg) != "" {
@@ -192,7 +197,7 @@ func (m *Model) menuKey(key string) bool {
 // a value, "/name value" for a value.
 func (m *Model) complete(it menuItem) {
 	switch {
-	case it.suggestion:
+	case it.suggestion && (it.value != "" || !it.cmd.needsArg):
 		m.cin.SetValue(itemLabel(it))
 	case it.value != "":
 		m.cin.SetValue("/" + it.cmd.name + " " + it.value)

@@ -248,6 +248,12 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 // here is whether a task runs inside AFK; otherwise it goes to the card.
 func (m *Model) submit(here bool) tea.Cmd {
 	text := strings.TrimSpace(m.cin.Value())
+	// Esc can hide the menu before a digit is typed. Pasting /2
+	// also bypasses the single-key shortcut.
+	if m.opt.RunHere && m.opt.Panel != nil && len(text) == 2 && text[0] == '/' && text[1] >= '2' && text[1] <= '9' {
+		m.cin.SetValue("")
+		return m.openPanel(Tab(text[1] - '1'))
+	}
 	// /harness (one) pins a CLI; /harnesses opens its tab.
 	if tab, ok := TabFor(text); ok && tab != TabRoute && strings.HasPrefix(text, "/") && text != "/harness" && m.opt.Panel != nil {
 		m.cin.SetValue("")

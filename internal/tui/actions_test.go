@@ -78,3 +78,24 @@ func TestSmallActionMenuAndCancel(t *testing.T) {
 		t.Fatal(m.Render())
 	}
 }
+
+func TestTabAfterDismissingMenu(t *testing.T) {
+	m, _ := composeModel(t, 80, false)
+	m.opt.Panel, m.opt.RunHere = &fakePanel{}, true
+	typeText(m, "/")
+	m.Update(key("esc"))
+	typeText(m, "2")
+	m.Update(key("enter"))
+	if m.panel == nil || m.panel.tab != TabHarnesses || m.cin.Value() != "" {
+		t.Fatal("lost /2 after Esc")
+	}
+}
+func TestDescriptionMatchesAreEditable(t *testing.T) {
+	m, _ := composeModel(t, 80, false)
+	m.opt.Panel, m.opt.RunHere = &fakePanel{}, true
+	typeText(m, "/balanced")
+	m.Update(key("enter"))
+	if m.cin.Value() != "/prefer " || m.Decision().RunHere {
+		t.Fatal(m.cin.Value())
+	}
+}

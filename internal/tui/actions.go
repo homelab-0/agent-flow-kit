@@ -33,7 +33,7 @@ func (m *Model) actionMatches(query string) []menuItem {
 	var items []menuItem
 	commands := slashCmds()
 	for _, a := range actions {
-		if a.name == "checkpoint" && m.conversation().warnOnly() {
+		if cv := m.conversation(); a.name == "checkpoint" && cv != nil && (cv.Route.IsLocal() || cv.Route.IsGateway()) {
 			continue
 		}
 		for _, term := range a.terms {
