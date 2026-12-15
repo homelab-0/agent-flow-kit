@@ -259,6 +259,34 @@ func TestAPinnedModelRunsWhereTheCLIReachesIt(t *testing.T) {
 	if !ex.Choice.IsLocal() || ex.Choice.Model != local.Model {
 		t.Errorf("pinned %s / %s ran as %s (%s, pool %s)", local.Harness, local.Model, ex.Choice.Model, ex.Choice.LaunchClass, ex.Choice.EntitlementPool)
 	}
+	// A policy rejection must not turn a discovered engine model
+	// into an arbitrary model name on the CLI's own login.
+	for name, flags := range map[string]engine.RouteFlags{
+		"review":        {Task: "review", Model: local.Model, Harness: local.Harness},
+		"model alone":   {Task: "review", Model: local.Model},
+		"pool excluded": {Task: "quick", Model: local.Model, Harness: local.Harness, Pools: &engine.PoolLimits{Avoid: []string{"local"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := c.Explain(context.Background(), flags, "check this change")
+			var blocked *NoRouteError
+			if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "local") {
+				t.Fatalf("expected a refusal for the local pin, got %v", err)
+			}
+		})
+	}
+	t.Run("reviews enabled", func(t *testing.T) {
+		c.Getenv = func(key string) string {
+			if key == "AFK_ROUTER_ALLOW_FREE_REVIEWERS" {
+				return "1"
+			}
+			return ""
+		}
+		defer func() { c.Getenv = func(string) string { return "" } }()
+		ex, err := c.Explain(context.Background(), engine.RouteFlags{Task: "review", Model: local.Model, Harness: local.Harness}, "check this change")
+		if err != nil || !ex.Choice.IsLocal() || ex.Choice.EngineURL != srv.URL {
+			t.Fatalf("local reviewer: %+v %v", ex, err)
+		}
+	})
 	// A model the plan serves stays a plain pin.
 	ex, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "sonnet"}, "rename a variable")
 	if err != nil || ex.Choice.IsLocal() || ex.Choice.IsGateway() || ex.Choice.Model != "sonnet" {
@@ -317,6 +345,11 @@ func TestAPinnedMeteredGatewayModel(t *testing.T) {
 	ex, err := c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "paid-model"}, "hi")
 	if err != nil || !ex.Choice.IsGateway() || ex.Choice.CostClass != "api-metered" {
 		t.Fatalf("pinned by hand: %+v %v", ex, err)
+	}
+	_, err = c.Explain(context.Background(), engine.RouteFlags{Task: "review", Harness: "claude", Model: "paid-model"}, "check this change")
+	var blocked *NoRouteError
+	if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "gateway") {
+		t.Errorf("expected a refusal for the gateway pin, got %v", err)
 	}
 	_, err = c.Explain(context.Background(), engine.RouteFlags{Harness: "claude", Model: "paid-model", NotYourPin: true}, "hi")
 	if err == nil || !strings.Contains(err.Error(), "billed per token") || !strings.Contains(err.Error(), "route.allow_metered") {

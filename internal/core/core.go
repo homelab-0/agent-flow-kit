@@ -1144,6 +1144,15 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			d.choice = r
 			return d, nil
 		}
+		// A discovered local or gateway model rejected by routing
+		// policy must not fall through to the CLI's own login.
+		blocked := func(source string) error {
+			why := "check the active route rules and pool limits"
+			if task == "review" && !st.settings.AllowFreeReviewers {
+				why = "review policy excludes local and gateway models (route.allow_free_reviewers)"
+			}
+			return &NoRouteError{fmt.Sprintf("no eligible %s route for %s / %s on %s: %s. Choose another model or clear the pin", source, pinH, pinM, task, why)}
+		}
 		// The gateway lists the model but its pool is set aside after a
 		// failed run: say so, rather than send the model to the CLI's own
 		// sign-in, which doesn't have it.
@@ -1161,6 +1170,14 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			for _, g := range st.r.GatewayModels() {
 				if g.Name == pinM && g.Cost == router.GatewayCostMetered && !st.settings.AllowMetered && (f.NotYourPin || held != nil) {
 					return nil, &NoRouteError{fmt.Sprintf("%s is billed per token (%s), and pay-per-token routes are off, so a route you didn't type yourself doesn't go there (turn on route.allow_metered, or set its cost with afk gateway set %s cost ...)", pinM, costSaidBy(g.CostFrom), pinM)}
+				}
+			}
+			return nil, blocked("gateway")
+		}
+		if pr := st.r.Probe; pr != nil && pinH == "claude" {
+			for _, engine := range pr.Local {
+				if contains(engine.Models, pinM) {
+					return nil, blocked("local")
 				}
 			}
 		}
