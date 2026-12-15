@@ -70,25 +70,38 @@ const leftOut = "(left out to keep the note short enough to send; AFK's run reco
 // even for thousands of short turns. Drop older answers, older prompts,
 // then diff lines before truncating the current exchange.
 func (n Note) Text() string {
+	return n.bounded(MaxNote)
+}
+
+// EndpointText carries recent exchanges without making another model
+// request or copying a repository diff to a local engine or gateway.
+// Limit bytes, not estimated tokens. Engines can have very small windows.
+func (n Note) EndpointText() string {
+	n.Diff, n.Summary = "", ""
+	n.Earlier = clip(n.Earlier, 4<<10)
+	return n.bounded(20 << 10)
+}
+
+func (n Note) bounded(limit int) string {
 	skipped := max(0, len(n.Turns)-64)
 	n.Turns = append([]Turn(nil), n.Turns[skipped:]...)
 	t := n.text(skipped)
-	for i := 0; len(t) > MaxNote && i < len(n.Turns)-1; i++ {
+	for i := 0; len(t) > limit && i < len(n.Turns)-1; i++ {
 		if len(n.Turns[i].Answer) > len(leftOut) {
 			n.Turns[i].Answer = leftOut
 			t = n.text(skipped)
 		}
 	}
-	for len(t) > MaxNote && len(n.Turns) > 1 {
+	for len(t) > limit && len(n.Turns) > 1 {
 		skipped++
 		n.Turns = n.Turns[1:]
 		t = n.text(skipped)
 	}
-	if over := len(t) - MaxNote; over > 0 && n.Diff != "" {
+	if over := len(t) - limit; over > 0 && n.Diff != "" {
 		n.Diff, n.DiffCut = cutLine(n.Diff, len(n.Diff)-over-64), true
 		t = n.text(skipped)
 	}
-	return cutLine(t, MaxNote)
+	return cutLine(t, limit)
 }
 
 func (n Note) text(skipped int) string {

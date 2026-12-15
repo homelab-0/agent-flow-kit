@@ -60,11 +60,12 @@ type Route struct {
 	// GatewayURL is the gateway a gateway route goes through. Older
 	// routes (run records, an older afk's output) name it
 	// litellm_base_url, which is read too.
-	GatewayURL  string `json:"gateway_url"`
-	GatewayName string `json:"gateway_name"`
-	GatewayKind string `json:"gateway_kind"`
-	Engine      string `json:"engine"`
-	EngineHost  string `json:"engine_host"`
+	GatewayURL      string `json:"gateway_url"`
+	GatewayName     string `json:"gateway_name"`
+	GatewayKind     string `json:"gateway_kind"`
+	GatewayIdentity string `json:"gateway_identity,omitempty"`
+	Engine          string `json:"engine"`
+	EngineHost      string `json:"engine_host"`
 	// A local model's engine address, this machine's GPU, and whether the
 	// engine has a model loaded ("idle", "loaded"; "" unknown).
 	EngineURL   string `json:"engine_url"`
@@ -290,6 +291,16 @@ func (r Route) IsGateway() bool { return strings.HasSuffix(r.LaunchClass, "-gate
 
 // IsLocal reports a route to a model running on this machine.
 func (r Route) IsLocal() bool { return r.LaunchClass == "claude-local" }
+
+// CanRestartEndpoint identifies local and non-metered gateway routes
+// eligible for a fresh session. The router checks again before launch.
+func (r Route) CanRestartEndpoint() bool {
+	if r.Harness != "claude" || r.Model == "" || r.ExtraUsage || r.MeteredByYou {
+		return false
+	}
+	return (r.IsLocal() && r.EngineURL != "" && r.CostClass == "local") ||
+		(r.IsGateway() && r.GatewayURL != "" && r.GatewayIdentity != "" && (r.CostClass == "free" || r.CostClass == "gateway-subscription"))
+}
 
 // SameLaunch reports whether two routes run the same CLI the same way: on
 // its own sign-in, through the same gateway, or against the same local

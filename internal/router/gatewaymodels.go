@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -135,6 +137,51 @@ type GatewayModel struct {
 
 	scores map[string]Benchmark
 	family string
+}
+
+// ListedGatewayModel resolves a single live alias, including models
+// whose scores already come from the catalog. A catalog pool is not
+// evidence of what the gateway currently charges.
+func (r *Router) ListedGatewayModel(name string) (GatewayModel, bool) {
+	if r == nil || r.Probe == nil || !okModelName(name) {
+		return GatewayModel{}, false
+	}
+	gw := r.Probe.gateway()
+	if !gw.Online || !slices.Contains(gw.Models, name) {
+		return GatewayModel{}, false
+	}
+	g := GatewayModel{Name: name, Is: r.Gateway.Models[name].Is}
+	if i, ok := gw.ModelInfo[name]; ok {
+		g.Info = &i
+	}
+	g.Cost, g.CostFrom = gatewayCost(r.Gateway.Models[name], g.Info, r.Gateway.Cost)
+	return g, true
+}
+
+// Identity binds a handoff to the gateway's reported upstream and
+// provider and any user mapping without persisting untrusted labels.
+func (g GatewayModel) Identity() string {
+	var i ModelInfo
+	if g.Info != nil {
+		i = *g.Info
+	}
+	b, _ := json.Marshal([]any{g.Is, i.Source, i.Upstream, i.Provider, i.InPerMTok != nil, i.OutPerMTok != nil})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// CanCarryHistory requires a fresh, consistent listing. If LiteLLM
+// no longer describes this alias, a gateway default is insufficient.
+func (g GatewayModel) CanCarryHistory(kind string) bool {
+	i := g.Info
+	if strings.EqualFold(kind, "litellm") && (i == nil || i.Source != sourceLiteLLM) {
+		return false
+	}
+	if i == nil {
+		return true
+	}
+	cost, _ := gatewayCost(GatewayModelSetting{}, i, "")
+	return !i.Split && cost != GatewayCostMetered && (i.Mode == "" || i.Mode == "chat" || i.Mode == "responses")
 }
 
 // GatewayModels are the gateway's models, as routing sees them: what
@@ -391,7 +438,16 @@ func perMTok(raw json.RawMessage) *float64 {
 	if err != nil || f < 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 		return nil
 	}
-	return f64(math.Round(f*1e6*1e4) / 1e4)
+	return pricePerMillion(f)
+}
+
+// Rounding for display must never turn a positive price into free.
+func pricePerMillion(f float64) *float64 {
+	price := math.Round(f*1e6*1e4) / 1e4
+	if f > 0 && price == 0 {
+		price = f * 1e6
+	}
+	return f64(price)
 }
 
 // selfHostedProviders are LiteLLM providers that run a model on an
@@ -483,10 +539,10 @@ func liteLLMInfo(ctx context.Context, c *http.Client, base, key string) (info ma
 		}
 		i := ModelInfo{Upstream: up, Provider: prov, Mode: mi.Mode, Context: mi.MaxInputTokens, Tools: mi.FunctionCalling, Source: sourceLiteLLM}
 		if mi.InputCost != nil && *mi.InputCost >= 0 {
-			i.InPerMTok = f64(math.Round(*mi.InputCost*1e6*1e4) / 1e4)
+			i.InPerMTok = pricePerMillion(*mi.InputCost)
 		}
 		if mi.OutputCost != nil && *mi.OutputCost >= 0 {
-			i.OutPerMTok = f64(math.Round(*mi.OutputCost*1e6*1e4) / 1e4)
+			i.OutPerMTok = pricePerMillion(*mi.OutputCost)
 		}
 		i.SelfHosted = slices.Contains(selfHostedProviders, prov)
 		if (i.InPerMTok != nil && *i.InPerMTok > 0) || (i.OutPerMTok != nil && *i.OutPerMTok > 0) {
@@ -536,6 +592,20 @@ func samePrice(a, b *float64) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
+// Preserve a known paid warning until new evidence covers the
+// previously priced fields. Never replace a new split deployment
+// warning with an old zero price.
+func keepPaidWarning(old, fresh ModelInfo) bool {
+	prev, _ := gatewayCost(GatewayModelSetting{}, &old, "")
+	now, _ := gatewayCost(GatewayModelSetting{}, &fresh, "")
+	if prev != GatewayCostMetered || now == GatewayCostMetered {
+		return false
+	}
+	return (old.InPerMTok != nil && fresh.InPerMTok == nil) ||
+		(old.OutPerMTok != nil && fresh.OutPerMTok == nil) ||
+		(old.AnyPaid && (fresh.InPerMTok == nil || fresh.OutPerMTok == nil))
+}
+
 // describeGateway fills in what the gateway reports about its models:
 // from its model list, and from LiteLLM's /model/info for a LiteLLM
 // gateway (or one of unknown kind). LiteLLM's answer is kept for an hour
@@ -560,7 +630,7 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		now = time.Now()
 	}
 	info, ok := cache.get(e.GatewayURL, names, now)
-	if !ok {
+	if !ok || e.RefreshGatewayInfo {
 		// Its own time limit: the model list may have used up most of
 		// the probe's, and the answer is kept for an hour.
 		// A Ctrl-C still stops it.
@@ -573,9 +643,28 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		})
 		defer stop()
 		var answered bool
+		previous := info
+		if !ok {
+			// A change to the listing or cache expiry must not clear
+			// a paid warning on a model the gateway still serves.
+			previous = cache.read()[gatewayCacheKey(e.GatewayURL)].Info
+		}
 		info, answered = liteLLMInfo(lctx, c, e.GatewayURL, key)
+		incomplete := false
+		for n, old := range previous {
+			if !slices.Contains(names, n) || !keepPaidWarning(old, info[n]) {
+				continue
+			}
+			if info == nil {
+				info = map[string]ModelInfo{}
+			}
+			info[n] = old
+			incomplete = true
+		}
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled):
+		case incomplete:
+			cache.put(e.GatewayURL, names, info, now, gatewayInfoRetry)
 		case info != nil:
 			cache.put(e.GatewayURL, names, info, now, gatewayInfoTTL)
 		case answered:

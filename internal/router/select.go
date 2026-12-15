@@ -155,10 +155,11 @@ type Route struct {
 	LegacyGatewayURL *string `json:"litellm_base_url"`
 	// The gateway a gateway route goes through, as config names it, and
 	// the engine and host behind it (labels from config).
-	GatewayName string `json:"gateway_name,omitempty"`
-	GatewayKind string `json:"gateway_kind,omitempty"`
-	Engine      string `json:"engine,omitempty"`
-	EngineHost  string `json:"engine_host,omitempty"`
+	GatewayName     string `json:"gateway_name,omitempty"`
+	GatewayKind     string `json:"gateway_kind,omitempty"`
+	GatewayIdentity string `json:"gateway_identity,omitempty"`
+	Engine          string `json:"engine,omitempty"`
+	EngineHost      string `json:"engine_host,omitempty"`
 	// MeteredByYou: you typed this pay-per-token gateway model yourself,
 	// so a conversation it starts may carry on there with
 	// route.allow_metered off.
@@ -791,6 +792,18 @@ func (r *Router) Select(in Input) Route {
 		keyed, ownPool := keyedNative(c, probe), c.EntitlementPool
 		if keyed {
 			c.EntitlementPool, c.CostClass = MeteredPool, MeteredPool
+		}
+		// A bundled gateway benchmark must not override a live price.
+		if c.RequiresGateway && c.CostClass == "" {
+			if g, ok := r.ListedGatewayModel(c.Model); ok {
+				c.pinOnly = c.pinOnly || g.Cost == CostUnknown
+				c.CostClass = g.CostClass()
+				// Keep the catalog's existing score bonus. IsFree
+				// grants a separate bonus for promotional models.
+				if g.Cost != GatewayCostFree {
+					c.IsFree = nil
+				}
+			}
 		}
 		pool, ok := probe.Pools[c.EntitlementPool]
 		if !ok {

@@ -335,6 +335,10 @@ func TestAKeyLeavesGatewayAndLocalRoutesAlone(t *testing.T) {
 	p.Pools["litellm-local"] = gw
 	r := &Router{Catalog: cat, Probe: p}
 	in := Input{Stage: "build", Risk: "medium", Round: 1, Surfaces: []string{"code"}, GatewayURL: "http://gw:4000"}
+	if got := r.Select(in); !got.IsFallback() && got.LaunchClass == "claude-gateway" {
+		t.Fatal("auto-routed a gateway with unknown cost")
+	}
+	r.Gateway.Cost = GatewayCostFree
 	got := r.Select(in)
 	if got.IsFallback() || got.Harness != "claude" || got.LaunchClass != "claude-gateway" || got.EntitlementPool != "litellm-local" || got.CostClass == MeteredPool || got.PoolQuotaSource == SourceAPIKey {
 		t.Fatalf("the gateway route with claude on a key: %+v", got)

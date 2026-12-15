@@ -68,7 +68,9 @@ func TestGoldenMatchesBashRouter(t *testing.T) {
 			if !ok {
 				t.Fatalf("no golden decision for this scenario in testdata/golden.json")
 			}
-			r := &Router{Catalog: cat, Probe: probes[s.Probe], Discovered: disc.Models}
+			// The Bash fixtures assume the homelab gateway is free.
+			// Live routes now require that setting or pricing evidence.
+			r := &Router{Catalog: cat, Probe: probes[s.Probe], Discovered: disc.Models, Gateway: GatewaySettings{Cost: GatewayCostFree}}
 			if s.NoDiscovered {
 				r.Discovered = nil
 			}

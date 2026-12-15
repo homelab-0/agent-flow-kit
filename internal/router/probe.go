@@ -33,6 +33,8 @@ type ProbeEnv struct {
 	// unknown. A LiteLLM gateway, or one of unknown kind, is asked what
 	// its model names are (GET /model/info).
 	GatewayKind string
+	// RefreshGatewayInfo bypasses cached prices before a session handoff.
+	RefreshGatewayInfo bool
 	// GatewayKeyRefused is told when the gateway refused the key, so a
 	// kept copy is read again next time (nil: nothing to tell).
 	GatewayKeyRefused func()

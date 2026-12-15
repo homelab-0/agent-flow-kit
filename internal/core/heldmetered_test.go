@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -142,9 +140,6 @@ func TestATypedMeteredGatewayConversation(t *testing.T) {
 				t.Fatal(err)
 			}
 			priced = true
-			if err := os.Remove(filepath.Join(c.Home, ".local", "state", "afk", "gateway-models.json")); err != nil && !os.IsNotExist(err) {
-				t.Fatal(err)
-			}
 			n := len(*ran)
 			var flags engine.RouteFlags
 			if tc.sticky {

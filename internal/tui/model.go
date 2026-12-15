@@ -126,6 +126,9 @@ type Handoff struct {
 	// CLI (session.rollover, /rollover): the task goes to Model at Effort,
 	// as the conversation did, and the conversation that begins is link
 	// Link of the chain, rolled from the run FromRun.
+	// Endpoint is present only on a same-endpoint session rollover.
+	// This restriction travels with the note even if the pins change.
+	Endpoint      *engine.Route
 	Resume        bool // a verified checkpoint waiting for a fresh task
 	Rollover      bool
 	Automatic     bool   // quiet continuation, visible on /context

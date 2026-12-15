@@ -376,6 +376,10 @@ func (st *state) ruleInfo(task string, effects []router.RuleEffect) []engine.Rul
 }
 
 func (c *Core) load(ctx context.Context, repo string) (*state, error) {
+	return c.loadForTurn(ctx, repo, false)
+}
+
+func (c *Core) loadForTurn(ctx context.Context, repo string, refreshGatewayInfo bool) (*state, error) {
 	cat, err := router.LoadCatalog(c.Home, c.getenv)
 	if err != nil {
 		return nil, err
@@ -388,7 +392,9 @@ func (c *Core) load(ctx context.Context, repo string) (*state, error) {
 	if installed == nil {
 		installed = router.VerifyBinaries(ctx, c.Harness, c.getenv)
 	}
-	probe := router.ProbePools(ctx, cat, c.probeEnv(s, installed))
+	env := c.probeEnv(s, installed)
+	env.RefreshGatewayInfo = refreshGatewayInfo
+	probe := router.ProbePools(ctx, cat, env)
 	prices := modelprice.Snapshot{}
 	if s.BenchSourceOn("modelsdev") {
 		prices = modelprice.Load(c.Home, c.getenv)
@@ -760,6 +766,11 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 		return r, false, nil
 	}
 	st.labelGateway(&r)
+	if r.GatewayURL != nil {
+		if g, ok := st.r.ListedGatewayModel(r.Model); ok && g.CostClass() == r.CostClass && g.CanCarryHistory(r.GatewayKind) {
+			r.GatewayIdentity = g.Identity()
+		}
+	}
 	return r, true, nil
 }
 
@@ -901,7 +912,7 @@ type decision struct {
 // decide routes a prompt: checks the flags, finds the installed CLIs and
 // asks the router.
 func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (*decision, error) {
-	return c.decideHeld(ctx, f, prompt, nil)
+	return c.decideHeld(ctx, f, prompt, nil, nil)
 }
 
 // enginePin identifies a discovered off-plan model. Literal model IDs
@@ -945,7 +956,7 @@ func enginePin(r *router.Router, requested string) (model, source string) {
 // route. held is that route, and f pins its CLI and model. A route through
 // a gateway or to a local model is checked against the rules as what it
 // is: the pin alone would be read as the CLI on its own sign-in.
-func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt string, held *engine.Route) (*decision, error) {
+func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt string, held, restart *engine.Route) (*decision, error) {
 	repo := f.Repo
 	if repo == "" {
 		repo = c.Cwd
@@ -1029,7 +1040,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		cands = []string{pinH}
 	}
 	engine.ReportProgress(ctx, engine.Progress{Kind: "start", Task: task, Guessed: guessed, Prefer: prefer, Harnesses: cands})
-	st, err := c.load(ctx, repo)
+	st, err := c.loadForTurn(ctx, repo, restart != nil && restart.IsGateway() || held != nil && held.IsGateway())
 	if err != nil {
 		return nil, err
 	}
@@ -1116,6 +1127,9 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			sort.Strings(sharedBusy)
 		}
 	}
+	if restart != nil {
+		return d.restartDecision(*restart)
+	}
 	if held != nil && pinH == held.Harness && pinM == held.Model && (held.IsGateway() || held.IsLocal()) {
 		if f.NoPlan && contains(d.exclude, held.EntitlementPool) {
 			return nil, &PlanRunsError{Harness: pinH}
@@ -1127,14 +1141,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			// may be billed per token now.
 			// The models listed are the gateway in use's: a conversation
 			// on another gateway can't be checked against them.
-			var models []router.GatewayModel
-			if sameGateway(held.GatewayURL, st.settings.GatewayURL) {
-				models = st.r.GatewayModels()
-			}
-			for _, g := range models {
-				if g.Name != held.Model {
-					continue
-				}
+			if g, ok := st.r.ListedGatewayModel(held.Model); ok && sameGateway(held.GatewayURL, st.settings.GatewayURL) {
 				cls := g.CostClass()
 				// A conversation you began by typing a pay-per-token model
 				// yourself carries on there; any other doesn't while
@@ -1151,7 +1158,6 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 					now.CostClass = cls
 					now = now.WithPay()
 				}
-				break
 			}
 		}
 		if name := st.r.HeldRuledOut(now.Harness, now.LaunchClass, now.EntitlementPool, now.CostClass, st.rulesFor(task)); name != "" {
