@@ -83,10 +83,11 @@ The two continue commands are taken from each CLI's own help and documentation. 
 
 ### Context and compaction
 
-AFK shows how full each conversation's context window is, and only from figures the CLI reported. It never estimates one.
+AFK uses reported figures from the CLI and, for local Ollama runs, the engine. It never estimates the context window.
 
 - **What it counts**: what the session's latest model request sent and what it wrote back, which is what the window holds after the turn.
 - **Claude Code** reports both in a headless turn: the usage of each message in its stream, and the model's window (`contextWindow`) when the turn ends. A turn you stop has no end, so it keeps the window the same model reported before.
+- **Local Ollama** can load a smaller window than Claude Code reports. AFK uses the token count from the CLI and checks the loaded model’s window through Ollama’s local `/api/ps` after each turn. If the model or window is missing, the percentage stays unknown. An explicit `session.rollover_tokens` threshold still works.
 - **Codex** reports neither in `codex exec --json` (its usage there is the thread's running total), so AFK reads the usage lines of Codex's own session file for that thread (`~/.codex/sessions/…/rollout-…-<thread>.jsonl`, or under `CODEX_HOME`): `last_token_usage` and `model_context_window`. It reads nothing else in the file.
 - After `/open`, what you did in the CLI's own screen isn't in what AFK last read. For Codex, AFK reads its session file again when you come back. For Claude Code the line says `context unknown` until the next turn, and a compaction made in its screen isn't counted.
 - `/context` says the figures and where they came from. Each turn's [run record](runs.md) keeps them under `context`.
