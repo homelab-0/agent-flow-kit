@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.29.0...v0.30.0) (2026-12-15)
+
+
+### Features
+
+* **tui:** flag unsupported file and test claims with evidence and editable rechecks ([#445](https://github.com/homelab-0/agent-flow-kit/issues/445)) ([b35c705](https://github.com/homelab-0/agent-flow-kit/commit/b35c7054b128a863e250aa67a83c7397d1d3dc9f))
+
 ## [0.29.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.28.0...v0.29.0) (2026-12-15)
 
 
