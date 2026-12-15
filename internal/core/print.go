@@ -61,6 +61,9 @@ type PrintRequest struct {
 	// conversation's CLI doesn't serve, is no follow-up: it starts a
 	// session of its own where it was pinned.
 	Continue *Conversation
+	// RestartOn starts a fresh session for a local or gateway handoff.
+	// The model and endpoint are revalidated. No old session ID is used.
+	RestartOn *engine.Route
 	// Where is the kind of run, for hooks: here, print, serve, race,
 	// second or switch.
 	Where string
@@ -189,7 +192,14 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		// installed are checked as for any run.
 		req.Flags, held = followFlags(req.Flags, cv)
 	}
-	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held)
+	if old := req.RestartOn; old != nil {
+		if req.Continue != nil || req.Flags.OwnSignIn || !old.CanRestartEndpoint() ||
+			req.Flags.Harness != old.Harness || req.Flags.Model != old.Model {
+			return oneshot.Result{}, &UsageError{"a fresh endpoint session needs the original agent, model and endpoint"}
+		}
+		req.Flags.NotYourPin = true
+	}
+	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, req.RestartOn)
 	if err != nil {
 		var usage *UsageError
 		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {

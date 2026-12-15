@@ -65,8 +65,8 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 		return nil, "no conversation to roll over"
 	}
 	cli := conv.route.Harness
-	if conv.route.IsGateway() || conv.route.IsLocal() {
-		return nil, "AFK can't roll a gateway or local conversation over to a fresh session yet: /new starts one"
+	if (conv.route.IsGateway() || conv.route.IsLocal()) && !conv.route.CanRestartEndpoint() {
+		return nil, "No verified non-metered gateway or local route for handoff. Ask for a summary before /new."
 	}
 	automatic := !show && !h.overflow
 	if !automatic && why != "" {
@@ -75,12 +75,13 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 	sum := ""
 	// Avoid adding another model turn to an almost full session.
 	percent, known := conv.ctx.Percent()
-	if summary && (!known || percent < 85) {
+	endpoint := conv.route.CanRestartEndpoint()
+	if !endpoint && summary && (!known || percent < 85) {
 		h.status.Report(progstat.Working, "asking "+cli+" for a summary")
 		sum = h.summary(dec, conv, rolloverPrompt, automatic)
 		h.status.Report(progstat.Done, "note written")
 	}
-	text, path, err := h.writeNote(conv, cli, sum)
+	text, path, err := h.writeNote(conv, cli, sum, endpoint)
 	if err != nil {
 		lipgloss.Println(theme.WarnText("the note was not written: " + err.Error() + "; the conversation stays in its session"))
 		return nil, "the conversation stays in its session"
@@ -106,6 +107,10 @@ func (h *here) rollover(dec tui.Decision, conv *conversation, why string, summar
 		effort = ""
 	}
 	ho := &tui.Handoff{Automatic: automatic, Reason: why, Original: text, To: cli, Path: path, Rollover: true, Model: conv.route.Model, Effort: effort, Link: link, FromRun: conv.last, Task: conv.task}
+	if endpoint {
+		origin := conv.route
+		ho.Endpoint = &origin
+	}
 	if automatic {
 		return ho, ""
 	}
@@ -138,11 +143,10 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 	if conv == nil || pend != nil || s.Rollover == "off" {
 		return nil, "", nil, next, back, false
 	}
-	if conv.route.IsGateway() || conv.route.IsLocal() {
-		// A fresh session must start on the same gateway or engine, and
-		// a pinned model may be served elsewhere too: not yet.
+	if (conv.route.IsGateway() || conv.route.IsLocal()) && !conv.route.CanRestartEndpoint() {
+		// Unknown or metered gateway costs never admit automatic handoff.
 		if h.overflow || rolloverDue(s, conv) != "" {
-			return nil, "AFK can't roll a gateway or local conversation over to a fresh session yet: /new starts one", nil, next, back, false
+			return nil, "No verified non-metered gateway or local route for handoff. Ask for a summary before /new.", nil, next, back, false
 		}
 		return nil, "", nil, next, back, false
 	}
@@ -179,7 +183,7 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 		// A fresh session already past the threshold on its first turn
 		// would roll over again and again: the threshold is below what a
 		// session starts with (its CLI's own instructions and tools).
-		return nil, why + ", and it was past it on its first turn: session.rollover_at is below what a fresh session starts with, so AFK keeps this one (raise it on the Config tab)", nil, next, back, false
+		return nil, "The handoff threshold is below what a fresh session starts with. AFK will wait for more progress. Adjust it in /config.", nil, next, back, false
 	}
 	if s.Rollover == "ask" {
 		return nil, why + ": /rollover carries the conversation on in a fresh session, from a note", nil, next, back, false
@@ -206,7 +210,7 @@ func contextPolicy(s config.Settings, warnOnly bool) string {
 		limits = append(limits, tui.TokenText(s.RolloverTokens)+" tokens")
 	}
 	if warnOnly {
-		note := "This route has no automatic handoff. Ask for a summary before /new."
+		note := "No verified non-metered route for handoff. Ask for a summary before /new."
 		if s.Rollover == "off" || len(limits) == 0 {
 			return "No proactive warning is set. " + note
 		}

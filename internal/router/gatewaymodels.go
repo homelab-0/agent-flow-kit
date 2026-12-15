@@ -560,7 +560,7 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		now = time.Now()
 	}
 	info, ok := cache.get(e.GatewayURL, names, now)
-	if !ok {
+	if !ok || e.RefreshGatewayInfo {
 		// Its own time limit: the model list may have used up most of
 		// the probe's, and the answer is kept for an hour.
 		// A Ctrl-C still stops it.

@@ -98,3 +98,15 @@ func TestKeepGoalAndLastExchange(t *testing.T) {
 		t.Fatalf("lost continuity in %d bytes", len(s))
 	}
 }
+
+func TestEndpointNoteBounds(t *testing.T) {
+	n := Note{From: "ollama", Goal: "initial request", Earlier: strings.Repeat("猫", 50000), Diff: "private diff", Summary: "private summary"}
+	for range 100 {
+		n.Turns = append(n.Turns, Turn{Prompt: strings.Repeat("word ", 200), Answer: strings.Repeat("x", 2000)})
+	}
+	n.Turns = append(n.Turns, Turn{Prompt: "last question", Answer: "latest decision"})
+	got := n.EndpointText()
+	if len(got) > 20<<10 || !utf8.ValidString(got) || !strings.Contains(got, "initial request") || !strings.Contains(got, "latest decision") || strings.Contains(got, "private") {
+		t.Fatal("endpoint note lost the goal or latest decision, leaked the diff/summary or exceeded its byte budget")
+	}
+}

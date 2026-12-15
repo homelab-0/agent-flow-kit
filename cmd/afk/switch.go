@@ -45,7 +45,7 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 	if dec.SwitchSummary {
 		sum = h.summary(dec, conv, summaryPrompt, false)
 	}
-	text, path, err := h.writeNote(conv, to, sum)
+	text, path, err := h.writeNote(conv, to, sum, false)
 	if err != nil {
 		lipgloss.Println(theme.WarnText("the handoff note was not written: " + err.Error()))
 		return nil, "the conversation stays with " + conv.route.Harness
@@ -66,14 +66,18 @@ func (h *here) switchTo(dec tui.Decision, conv *conversation) (*tui.Handoff, str
 // writeNote writes the handoff note that carries conv on to the CLI to,
 // with the outgoing CLI's summary when there is one, and returns its text
 // and where it was written.
-func (h *here) writeNote(conv *conversation, to, summary string) (text, path string, err error) {
+func (h *here) writeNote(conv *conversation, to, summary string, endpoint bool) (text, path string, err error) {
 	note := handoff.Note{Goal: conv.goal, From: tui.RouteLabel(conv.route), To: to, Turns: conv.log, Earlier: conv.earlier, Summary: summary}
 	note.Dir, _ = os.Getwd()
 	note.Files, note.FilesKnown = conv.base.ChangedFiles()
-	if note.FilesKnown {
+	if note.FilesKnown && !endpoint {
 		note.Diff, note.DiffCut = conv.base.Diff(note.Files, handoff.MaxDiff)
 	}
-	text = note.Text()
+	if endpoint {
+		text = note.EndpointText()
+	} else {
+		text = note.Text()
+	}
 	home, herr := os.UserHomeDir()
 	dir := handoff.Dir(home, os.Getenv)
 	if !filepath.IsAbs(dir) {

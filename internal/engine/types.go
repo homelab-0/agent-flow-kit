@@ -291,6 +291,16 @@ func (r Route) IsGateway() bool { return strings.HasSuffix(r.LaunchClass, "-gate
 // IsLocal reports a route to a model running on this machine.
 func (r Route) IsLocal() bool { return r.LaunchClass == "claude-local" }
 
+// CanRestartEndpoint identifies local and non-metered gateway routes
+// eligible for a fresh session. The router checks again before launch.
+func (r Route) CanRestartEndpoint() bool {
+	if r.Harness != "claude" || r.Model == "" || r.ExtraUsage || r.MeteredByYou {
+		return false
+	}
+	return (r.IsLocal() && r.EngineURL != "" && r.CostClass == "local") ||
+		(r.IsGateway() && r.GatewayURL != "" && (r.CostClass == "free" || r.CostClass == "gateway-subscription"))
+}
+
 // SameLaunch reports whether two routes run the same CLI the same way: on
 // its own sign-in, through the same gateway, or against the same local
 // engine. A CLI keeps its sessions where it was started (a gateway or

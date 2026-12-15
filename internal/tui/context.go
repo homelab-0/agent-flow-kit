@@ -49,10 +49,13 @@ func TokenText(n int) string {
 	return strconv.Itoa(n)
 }
 
-// Local and gateway conversations cannot yet carry a handoff to
-// a fresh session on the same endpoint.
-func (c *Conversation) warnOnly() bool {
+// Local and gateway conversations are distinct from native plan sessions.
+func (c *Conversation) endpoint() bool {
 	return c != nil && (c.Route.IsLocal() || c.Route.IsGateway())
+}
+
+func (c *Conversation) warnOnly() bool {
+	return c.endpoint() && !c.Route.CanRestartEndpoint()
 }
 
 // contextCmd is /context: how full the open conversation's context window
@@ -89,6 +92,9 @@ func (m *Model) contextCmd() string {
 		fmt.Fprintf(&b, " · %s · next turn continues in session %d · note %s", h.Reason, h.Link, h.Path)
 	}
 	b.WriteString(policy)
+	if cv.Route.CanRestartEndpoint() {
+		b.WriteString(" · Handoffs use recent turns on the same endpoint. AFK checks the route again before sending.")
+	}
 	b.WriteString(" · Type a follow-up to keep going. /new starts over.")
 	return b.String()
 }

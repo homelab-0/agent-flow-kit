@@ -703,6 +703,19 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	started := time.Now()
 
 	h.overflow, h.answered = false, false
+	// A note for a local engine or gateway cannot be redirected by
+	// a sticky pin, a new agent, a changed model or a lost conversation.
+	if ho := h.handoff; ho != nil && ho.Endpoint != nil {
+		old := ho.Endpoint
+		if conv == nil || !ho.Rollover || ho.To != old.Harness || ho.Model != old.Model ||
+			!old.SameLaunch(conv.route) || old.Model != conv.route.Model || ho.FromRun != conv.last ||
+			dec.Reroute || (dec.Flags.Harness != "" && dec.Flags.Harness != ho.To) ||
+			(dec.Flags.Model != "" && dec.Flags.Model != ho.PinModel) {
+			unreserve()
+			lipgloss.Println(theme.WarnText("Nothing sent. The pending note belongs to the original endpoint. Restore the original selection or use /new to drop the note."))
+			return nil, conv, dec.Prompt
+		}
+	}
 	// Explicit routing or leaving the conversation overrides a pending
 	// automatic note. Never send it to a newly pinned CLI.
 	if ho := h.handoff; ho != nil && ho.Automatic && (conv == nil || dec.Reroute || (dec.Flags.Harness != "" && dec.Flags.Harness != ho.To)) {
@@ -797,7 +810,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 				flags.Effort = ho.Effort
 			}
 			flags.NotYourPin = true
-			flags.OwnSignIn = true // a handoff must stay on the native login
+			flags.OwnSignIn = ho.Endpoint == nil // native notes stay on the native login
 		}
 		// Permissions can depend on the task. Never let historical
 		// instructions or filenames classify the new request.
@@ -833,6 +846,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 				log.Add(e)
 				ev(tui.RunEvent{Event: &e})
 			})}
+		if ho != nil && ho.Endpoint != nil {
+			req.RestartOn = ho.Endpoint
+		}
 		if ho != nil && ho.Resume {
 			req.BeforeAttempt = h.resume.admit
 		}

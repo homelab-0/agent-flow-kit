@@ -87,6 +87,8 @@ Open `afk` in a project and type a request like “Explain this project and show
 
 With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to check reported usage and see whether AFK can carry the conversation into a fresh session. Use `/new` to change the subject. Type `/` to browse commands.
 
+Long local conversations can continue in a fresh session on the same engine and model. Free and subscription gateway routes also support [session handoff](docs/guides/route-card.md#starting-afresh-when-the-session-fills). AFK checks the original endpoint again before sending any history. If the route is unavailable, the draft stays with you.
+
 Here's a coding task in the [interactive prompt](docs/guides/route-card.md).
 
 ```text
