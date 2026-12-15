@@ -464,7 +464,7 @@ func TestOverlayWaitsForTextRedraw(t *testing.T) {
 	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
 	o.holding, o.top, o.rows, o.cols = false, 1, 30, 90
 	mark := markSeg(tagMarks()["claude"]).s
-	m := &overlayModel{inner: inlineModel{mark}, o: o}
+	m := &overlayModel{inner: inlineModel{mark + "\nfirst animation frame"}, o: o}
 	m.View()
 	_, next := m.Update(overlayTick{gen: o.gen})
 	if next == nil || !o.pending || o.drawn != "" {
@@ -483,5 +483,16 @@ func TestOverlayWaitsForTextRedraw(t *testing.T) {
 	m.View()
 	if o.drawn != "" {
 		t.Fatal("rapid changes left a stale image signature")
+	}
+}
+
+func TestOverlayHeightChangeRedraw(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 1, 40, 60
+	mark := markSeg(tagMarks()["claude"]).s
+	for _, s := range []string{mark, mark + "\nhelp", mark} {
+		if o.frame(tea.NewView(s)) == "" {
+			t.Fatal("inline height change erased image")
+		}
 	}
 }

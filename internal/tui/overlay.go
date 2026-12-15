@@ -404,7 +404,9 @@ func (o *Overlay) scroll(v tea.View) {
 
 func (o *Overlay) logoRows(v tea.View) string {
 	sum := fnv.New64a()
-	fmt.Fprintf(sum, "%v|%d|%d|", v.AltScreen, o.rows, o.cols)
+	// The inline renderer clears and rebuilds the whole frame when
+	// it grows or shrinks, even for a change below every logo.
+	fmt.Fprintf(sum, "%v|%d|%d|%d|", v.AltScreen, o.rows, o.cols, frameHeight(v))
 	// A blink or a moving mascot elsewhere on screen must not resend
 	// every PNG. Include the entire logo row so selection changes repaint.
 	for i, row := range strings.Split(v.Content, "\n") {

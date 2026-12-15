@@ -249,13 +249,14 @@ func (m *RunModel) Render() string {
 		what = "Stopping"
 	}
 	l := line{sg(t.Accent, " "+glyph+" "), sg(t.Bold, what)}
-	if detail != "" {
-		l = append(l, sg(t.Dim, "  "+detail))
-	}
-	l = append(l, sg(t.Dim, " · "+duration(m.now().Sub(m.started))))
+	tail := line{sg(t.Dim, " · "+duration(m.now().Sub(m.started)))}
 	if !m.Stopped {
-		l = append(l, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
+		tail = append(tail, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
 	}
+	if room := w - 1 - l.width() - tail.width() - 2; detail != "" && room > 0 {
+		l = append(l, sg(t.Dim, "  "+truncate(detail, room)))
+	}
+	l = append(l, tail...)
 	// The live turn owns the animation. Keep the answer and the stop
 	// key visible even on short terminals and when output grows.
 	if m.motion && w >= compactBelow && m.height >= max(14, len(out)+8) {

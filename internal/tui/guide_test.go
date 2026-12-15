@@ -67,3 +67,30 @@ func TestFollowUpGuideAndUnavailablePreview(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestGuideInShortWindow(t *testing.T) {
+	for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 12}, {Width: 80, Height: 12}, {Width: 40, Height: 6}} {
+		m, _ := composeModel(t, size.Width, false)
+		m.opt.RunHere = true
+		m.opt.Panel = &fakePanel{}
+		m.Update(size)
+		m.Update(key("?"))
+		for _, example := range m.examples() {
+			s := ansi.Strip(m.Render())
+			if strings.Count(s, "\n")+1 > size.Height || !strings.Contains(s, "› "+strings.Fields(example)[0]) || !strings.Contains(s, "Describe a task") {
+				t.Fatalf("%+v: %s", size, s)
+			}
+			m.Update(key("down"))
+		}
+	}
+	m, _ := composeModel(t, 80, false)
+	m.opt.RunHere = true
+	m.Update(key("?"))
+	if !strings.Contains(ansi.Strip(m.Render()), "Insert the selected example") {
+		t.Fatal(m.Render())
+	}
+	m.Update(key("tab"))
+	if m.cin.Value() != m.examples()[0] || m.Decision().RunHere {
+		t.Fatal("tab did not load the example")
+	}
+}

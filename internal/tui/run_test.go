@@ -212,3 +212,16 @@ func TestLiveEscFollowsWorkWithoutDelayingIt(t *testing.T) {
 		t.Fatal("animation kept finished work on screen")
 	}
 }
+
+func TestRunStatusFitsLongRoute(t *testing.T) {
+	m := NewRun(true, true, nil)
+	defer m.Cancel()
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	m.label = "codex / gpt-6.1-sol · medium"
+	m.started = time.Unix(1000, 0)
+	m.now = func() time.Time { return m.started.Add(2 * time.Second) }
+	s := ansi.Strip(m.Render())
+	if !strings.Contains(s, "esc stop") || !strings.Contains(s, "2s") || ansi.StringWidth(s) > 39 {
+		t.Fatal(s)
+	}
+}

@@ -1,5 +1,7 @@
 package tui
 
+import "math"
+
 // Examples are editable drafts. Opening the guide and selecting an
 // example must never authorize an agent start.
 func (m *Model) examples() []string {
@@ -17,11 +19,19 @@ func (m *Model) examples() []string {
 	}
 }
 
-func (m *Model) guide(w int) []line {
+func (m *Model) guide(w, used int) []line {
 	t := m.theme
 	var out []line
+	room := math.MaxInt
+	if m.height > 0 {
+		room = max(1, m.height-used)
+	}
 	add := func(key, desc string) {
-		for i, s := range wrapAll(desc, max(12, w-lenCells(key)-4)) {
+		lines := wrapAll(desc, max(12, w-lenCells(key)-4))
+		if len(lines)+len(out) > room {
+			return
+		}
+		for i, s := range lines {
 			lead := "  " + key
 			if i > 0 {
 				lead = col("", lenCells(key)+2)
@@ -29,7 +39,15 @@ func (m *Model) guide(w int) []line {
 			out = append(out, line{sg(t.Key, lead), sg(t.Dim, "  "+s)})
 		}
 	}
-	out = append(out, nil, line{sg(t.Bold, "  Try a prompt"), sg(t.Dim, "   ↑↓ choose · ↵ edit")})
+	if room < 6 || w < 30 {
+		head := line{sg(t.Key, "  ↑↓ choose · ↵ edit · Esc close")}
+		selected := line{sg(t.Accent, "  › "), sg(t.Bold, m.examples()[m.example])}
+		if room == 1 {
+			return []line{fitLine(selected, w)}
+		}
+		return []line{fitLine(head, w), fitLine(selected, w)}
+	}
+	out = append(out, fitLine(line{sg(t.Bold, "  Try a prompt"), sg(t.Dim, "   ↑↓ choose · ↵ edit")}, w))
 	for i, s := range m.examples() {
 		label := line{sg(t.Plain, "    "+s)}
 		if m.example == i {
@@ -47,7 +65,15 @@ func (m *Model) guide(w int) []line {
 			out = append(out, fitLine(label, w))
 		}
 	}
+	if len(out) >= room {
+		return out[:room]
+	}
 	out = append(out, nil)
+	if room < 13 {
+		add("Esc", "Close help.")
+		add("/", "Browse commands.")
+		return out
+	}
 	if m.conversation() == nil {
 		add("Start", "Describe a task. AFK picks an agent.")
 		add("Ctrl+O", "Review the choice and open the agent’s own CLI.")
@@ -60,7 +86,7 @@ func (m *Model) guide(w int) []line {
 	add("/context", "Check context usage and rollover settings.")
 	add("/", "Search commands by what they do.")
 	if w >= 60 {
-		add("Tab", "Change the task type. Use /model to pin a choice.")
+		add("Tab", "Insert the selected example for editing.")
 		add("2–9", "Open a tab while the prompt is empty.")
 	}
 	add("Esc", "Close help. Ctrl+D exits on an empty prompt.")

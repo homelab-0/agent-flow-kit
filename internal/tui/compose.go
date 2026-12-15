@@ -516,12 +516,15 @@ func (m *Model) composeLines() []line {
 		out = append(out, menu...)
 		return append(out, line{sg(t.Dim, "  "), sg(t.Key, "↑↓"), sg(t.Dim, " pick · "), sg(t.Key, "tab"), sg(t.Dim, " complete · "), sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "esc"), sg(t.Dim, " close")})
 	}
+	if m.help && m.opt.RunHere && m.height > 0 && m.height < 16 {
+		return append([]line{m.inputBar(w)}, m.guide(w, 1)...)
+	}
 	out = append(out, m.statusLine(w))
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))
 	}
 	if m.help && m.opt.RunHere {
-		return append(out, m.guide(w)...)
+		return append(out, m.guide(w, len(out))...)
 	}
 	if m.help {
 		for _, l := range []line{
