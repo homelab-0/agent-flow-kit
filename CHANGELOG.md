@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.27.0...v0.28.0) (2026-12-15)
+
+
+### Features
+
+* **tui:** guide the first conversation and keep iTerm2 logos and Esc visible ([#433](https://github.com/homelab-0/agent-flow-kit/issues/433)) ([2049361](https://github.com/homelab-0/agent-flow-kit/commit/2049361f1662707a535c2b2e3c5737d0ad37e73d))
+
+
+### Fixes
+
+* **context:** use the loaded Ollama model’s actual window for context warnings ([#435](https://github.com/homelab-0/agent-flow-kit/issues/435)) ([ba28ac6](https://github.com/homelab-0/agent-flow-kit/commit/ba28ac6f3b41d7246d792716f8fb8588977adbc2))
+* **router:** stop blocked local and gateway pins from falling through to a CLI login ([#434](https://github.com/homelab-0/agent-flow-kit/issues/434)) ([d8b79b2](https://github.com/homelab-0/agent-flow-kit/commit/d8b79b252ad293c153481b5a0e6bac950c939142))
+
 ## [0.27.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.26.0...v0.27.0) (2026-12-14)
 
 
