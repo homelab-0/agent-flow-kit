@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.29.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.28.0...v0.29.0) (2026-12-15)
+
+
+### Features
+
+* **session:** continue local and gateway conversations on their original endpoint ([#440](https://github.com/homelab-0/agent-flow-kit/issues/440)) ([0c79736](https://github.com/homelab-0/agent-flow-kit/commit/0c7973693d08d9b4dfe52b2a62337f0a3161348d))
+* **tui:** focus on the conversation and find commands by everyday actions ([#439](https://github.com/homelab-0/agent-flow-kit/issues/439)) ([0d509dd](https://github.com/homelab-0/agent-flow-kit/commit/0d509dde11efe758e8f264c29a5b59d182cf80f4))
+
+
+### Fixes
+
+* **tui:** show when a completed turn reports no tool activity ([#442](https://github.com/homelab-0/agent-flow-kit/issues/442)) ([37a1085](https://github.com/homelab-0/agent-flow-kit/commit/37a108556b196d9048d5c82b034f883180504da3))
+
 ## [0.28.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.27.0...v0.28.0) (2026-12-15)
 
 
