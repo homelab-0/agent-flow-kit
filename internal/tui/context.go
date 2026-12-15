@@ -62,7 +62,11 @@ func (m *Model) contextCmd() string {
 	} else {
 		b.WriteString(ContextText(cv.Context) + ", from the " + cv.Context.Source)
 		if _, ok := cv.Context.Percent(); !ok {
-			b.WriteString("; " + cv.Harness + " reports no window size")
+			if cv.Route.IsLocal() && cv.Route.Engine == "ollama" {
+				b.WriteString(" · Ollama did not confirm the loaded window")
+			} else {
+				b.WriteString("; " + cv.Harness + " reports no window size")
+			}
 		}
 	}
 	switch {

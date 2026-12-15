@@ -912,11 +912,8 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	if same {
 		prev, prevCtx = conv.compactions, conv.ctx
 	}
-	// A turn that ended before the CLI named its window (one stopped
-	// before its result) keeps the window the same CLI and model
-	// reported before. Ollama can reload with a different window between turns.
-	if !(route.IsLocal() && route.Engine == "ollama") && cx != nil && cx.Window == 0 && prevCtx != nil && prevCtx.Window > 0 && prevCtx.Source == cx.Source && route.Model != "" && route.Model == conv.ctxModel {
-		cx.Window = prevCtx.Window
+	if same {
+		retainTurnWindow(route, cx, prevCtx, conv.ctxModel)
 	}
 	// compactions is the session's count so far; fresh the ones this
 	// turn made.

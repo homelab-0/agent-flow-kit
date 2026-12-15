@@ -21,7 +21,7 @@ func TestOllamaTurnWindow(t *testing.T) {
 			t.Errorf("unexpected request %s %s", req.Method, req.URL)
 			return
 		}
-		io.WriteString(w, `{"models":[{"name":"other","context_length":128000},{"model":"qwen3:8b","context_length":32768},{"name":"empty"}]}`)
+		io.WriteString(w, `{"models":[{"name":"other","context_length":128000},{"model":"qwen3:8b","context_length":32768},{"name":"empty"},{"name":"small:latest","context_length":8192}]}`)
 	}))
 	defer srv.Close()
 	route := engine.Route{Harness: "claude", Engine: "ollama", EngineURL: srv.URL, Model: "qwen3:8b", LaunchClass: "claude-local"}
@@ -36,9 +36,14 @@ func TestOllamaTurnWindow(t *testing.T) {
 	if rec := recordContext(cx, 0); rec.Window == nil || *rec.Window != 32768 {
 		t.Fatal("stored the wrong window")
 	}
+	route.Model = "SMALL"
+	if n := ollamaWindow(route); n != 8192 {
+		t.Fatalf("default tag: %d", n)
+	}
 	for _, model := range []string{"empty", "qwen3:4b"} {
 		route.Model = model
 		got, _, _ := turnContext("", nil, route, "", &log)
+		retainTurnWindow(route, got, log.Context, model)
 		if got.Window != 0 || got.Used != 24000 || recordContext(got, 0).Window != nil {
 			t.Fatalf("unknown window for %s: %+v", model, got)
 		}
@@ -46,7 +51,7 @@ func TestOllamaTurnWindow(t *testing.T) {
 	turnContext("", nil, route, "", &session.Log{})
 	route.LaunchClass = ""
 	native, _, _ := turnContext("", nil, route, "", &log)
-	if native.Window != 1000000 || requests.Load() != 3 {
+	if native.Window != 1000000 || requests.Load() != 4 {
 		t.Fatalf("native route or missing usage queried Ollama: %+v, %d requests", native, requests.Load())
 	}
 }

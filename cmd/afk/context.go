@@ -40,7 +40,7 @@ func turnContext(home string, getenv func(string) string, r engine.Route, sess s
 		// model it is running in Ollama has only 32K loaded.
 		if r.IsLocal() && r.Engine == "ollama" {
 			c.Window = ollamaWindow(r)
-			c.Source = session.SourceClaudeStream + " (Ollama window unknown)"
+			c.Source = session.SourceClaudeStream
 			if c.Window > 0 {
 				c.Source = session.SourceClaudeStream + " and ollama /api/ps"
 			}
@@ -62,16 +62,22 @@ func ollamaWindow(r engine.Route) int {
 		Timeout:       400 * time.Millisecond,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	loaded, err := (localstore.Ollama{Base: r.EngineURL, Client: client}).PS(context.Background())
-	if err != nil {
+	m, loaded, err := ollamaLoaded(context.Background(), localstore.Ollama{Base: r.EngineURL, Client: client}, r.Model)
+	if err != nil || !loaded || m.Context <= 0 {
 		return 0
 	}
-	for _, m := range loaded {
-		if (m.Name == r.Model || m.Model == r.Model) && m.Context > 0 {
-			return m.Context
-		}
+	return m.Context
+}
+
+// A stopped CLI may have no result and therefore no window. An Ollama
+// model can reload with different settings even between adjacent turns.
+func retainTurnWindow(r engine.Route, current, previous *session.Context, previousModel string) {
+	if current == nil || current.Window > 0 || previous == nil || previous.Window <= 0 || (r.IsLocal() && r.Engine == "ollama") {
+		return
 	}
-	return 0
+	if previous.Source == current.Source && r.Model != "" && r.Model == previousModel {
+		current.Window = previous.Window
+	}
 }
 
 // recordContext is the run record's context: nil when the CLI reported
