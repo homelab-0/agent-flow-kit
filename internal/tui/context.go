@@ -52,9 +52,13 @@ func TokenText(n int) string {
 // contextCmd is /context: how full the open conversation's context window
 // is, and where the figures came from.
 func (m *Model) contextCmd() string {
+	policy := ""
+	if m.opt.ContextPolicy != nil {
+		policy = " · " + m.opt.ContextPolicy()
+	}
 	cv := m.conversation()
 	if cv == nil {
-		return "no conversation open: a session's context is shown once a task has run here"
+		return "no conversation open · Send a task here to start. Context is how much of the conversation the model can hold at once." + policy
 	}
 	var b strings.Builder
 	if cv.Context == nil {
@@ -74,5 +78,7 @@ func (m *Model) contextCmd() string {
 	if h := m.opt.Handoff; h != nil && h.Automatic {
 		fmt.Fprintf(&b, " · %s · next turn continues in session %d · note %s", h.Reason, h.Link, h.Path)
 	}
+	b.WriteString(policy)
+	b.WriteString(" · Type a follow-up to keep going. /new starts over.")
 	return b.String()
 }

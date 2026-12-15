@@ -191,3 +191,29 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 	ho.PinHarness, ho.PinModel = dec.Flags.Harness, dec.Flags.Model
 	return ho, note, nil, next, back, true
 }
+
+// contextPolicy describes configured triggers, never a promise that a
+// provider will report usage in time.
+func contextPolicy(s config.Settings) string {
+	if !s.SessionFollow {
+		return "Follow-ups are off. Each prompt starts a new conversation."
+	}
+	if s.Rollover == "off" {
+		return "Automatic rollover is off. Use /rollover to continue from a note in a fresh session."
+	}
+	var limits []string
+	if s.RolloverAt > 0 {
+		limits = append(limits, fmt.Sprintf("%d%% of the window", s.RolloverAt))
+	}
+	if s.RolloverTokens > 0 {
+		limits = append(limits, tui.TokenText(s.RolloverTokens)+" tokens")
+	}
+	action := "AFK prepares a note for a fresh session automatically"
+	if s.Rollover == "ask" {
+		action = "AFK suggests /rollover to continue in a fresh session"
+	}
+	if len(limits) == 0 {
+		return "No proactive rollover threshold is set. /rollover continues from a note."
+	}
+	return action + " when reported usage reaches " + strings.Join(limits, " or ") + "."
+}

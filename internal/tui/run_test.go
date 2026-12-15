@@ -167,3 +167,48 @@ func TestAbandonedWorkNeverStarts(t *testing.T) {
 		t.Error("work that had started was reported as never started")
 	}
 }
+
+func TestLiveEscFollowsWorkWithoutDelayingIt(t *testing.T) {
+	m := NewRun(true, true, nil)
+	defer m.Cancel()
+	m.started = time.Unix(1000, 0)
+	elapsed := time.Duration(0)
+	m.now = func() time.Time { return m.started.Add(elapsed) }
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	frame := func() string { return ansi.Strip(m.Render()) }
+	if s := frame(); !strings.Contains(s, "Esc is waking") || !strings.Contains(s, "esc stop") {
+		t.Fatal(s)
+	}
+	elapsed = 600 * time.Millisecond
+	if s := frame(); !strings.Contains(s, "stretch") {
+		t.Fatal(s)
+	}
+	elapsed = time.Second
+	m.label = "claude / sonnet"
+	first, _ := m.workingPose()
+	elapsed += escStep
+	second, _ := m.workingPose()
+	if first.X == second.X || first.Legs == second.Legs || !strings.Contains(frame(), m.label) {
+		t.Fatal(first, second, frame())
+	}
+	for _, size := range []tea.WindowSizeMsg{{Width: 60, Height: 24}, {Width: 80, Height: 10}} {
+		m.Update(size)
+		if strings.Contains(frame(), "\n") || !strings.Contains(frame(), "esc stop") {
+			t.Fatal(frame())
+		}
+	}
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.motion = false
+	if strings.Contains(frame(), "\n") {
+		t.Fatal("motion disabled")
+	}
+	m.motion = true
+	m.Update(key("esc"))
+	if strings.Contains(frame(), "esc stop") || !strings.Contains(frame(), "Stopping") {
+		t.Fatal(frame())
+	}
+	m.Update(runDoneMsg{})
+	if frame() != "" {
+		t.Fatal("animation kept finished work on screen")
+	}
+}

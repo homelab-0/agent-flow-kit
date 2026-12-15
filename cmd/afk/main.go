@@ -222,6 +222,17 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 	opt.RunHere = isCore
 	if isCore {
 		opt.Alerts = func(p *engine.Pools) ([]string, func([]string)) { return tuiAlerts(context.Background(), c, p) }
+		opt.ContextPolicy = func() string {
+			repo := opt.Flags.Repo
+			if repo == "" {
+				repo = c.Cwd
+			}
+			s, err := c.LoadSettings(repo)
+			if err != nil {
+				return "Unable to read conversation settings"
+			}
+			return contextPolicy(s)
+		}
 		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere

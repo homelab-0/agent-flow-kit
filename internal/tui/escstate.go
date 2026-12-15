@@ -64,3 +64,38 @@ func (m *Model) escState() (Pose, line) {
 	pick := m.card.Rows[min(max(m.pick, 0), len(m.card.Rows)-1)]
 	return stand, line{sg(t.Dim, "Esc suggests "), sg(t.Plain, routeName(pick)), sg(t.Dim, ". Can I sit down now?")}
 }
+
+// workingPose follows the turn clock, without delaying a fast answer.
+// The walk loops between the hammock posts, reversing at each end.
+func (m *RunModel) workingPose() (Pose, string) {
+	elapsed := max(time.Duration(0), m.now().Sub(m.started))
+	switch {
+	case m.Stopped:
+		return Pose{Eyes: "lidded"}, "Waiting for the agent to stop"
+	case elapsed < escYawnUntil:
+		return Pose{Eyes: "lidded"}, "Esc is waking up…"
+	case elapsed < escStretchUntil:
+		return Pose{Stand: true, X: escStandX, Eyes: "closed", Mouth: "o"}, "*stretch*"
+	}
+	step := int((elapsed - escStretchUntil) / escStep)
+	p := Pose{Stand: true, X: 2 + step%16, Eyes: "right", Legs: "a"}
+	if step%16 >= 8 {
+		p.Eyes = "left"
+		p.X = 18 - p.X
+	}
+	if step%2 == 1 {
+		p.Legs = "b"
+		p.Bob = true
+	}
+	caption := "Checking available routes"
+	if m.label != "" {
+		caption = "Waiting for a response"
+	}
+	if len(m.log.Steps) > 0 {
+		caption = "Following the agent’s progress"
+	}
+	if len(m.log.Text()) > 0 {
+		caption = "Receiving the answer"
+	}
+	return p, caption
+}

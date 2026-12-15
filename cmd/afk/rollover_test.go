@@ -402,3 +402,20 @@ func TestAutomaticNoteStaysOffOtherModelRoutes(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestContextPolicyReflectsSettings(t *testing.T) {
+	for _, tc := range []struct {
+		s    config.Settings
+		want string
+	}{
+		{config.Settings{}, "Follow-ups are off"},
+		{config.Settings{SessionFollow: true, Rollover: "off"}, "Automatic rollover is off"},
+		{config.Settings{SessionFollow: true, Rollover: "auto"}, "No proactive"},
+		{config.Settings{SessionFollow: true, Rollover: "ask", RolloverAt: 65}, "suggests /rollover"},
+		{config.Settings{SessionFollow: true, Rollover: "auto", RolloverAt: 70, RolloverTokens: 40000}, "70% of the window or 40k tokens"},
+	} {
+		if got := contextPolicy(tc.s); !strings.Contains(got, tc.want) {
+			t.Fatal(got)
+		}
+	}
+}
