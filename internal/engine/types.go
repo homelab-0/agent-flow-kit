@@ -299,7 +299,7 @@ func (r Route) CanRestartEndpoint() bool {
 		return false
 	}
 	return (r.IsLocal() && r.EngineURL != "" && r.CostClass == "local") ||
-		(r.IsGateway() && r.GatewayURL != "" && (r.CostClass == "free" || r.CostClass == "gateway-subscription"))
+		(r.IsGateway() && r.GatewayURL != "" && r.GatewayIdentity != "" && (r.CostClass == "free" || r.CostClass == "gateway-subscription"))
 }
 
 // SameLaunch reports whether two routes run the same CLI the same way: on

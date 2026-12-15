@@ -767,7 +767,7 @@ func (st *state) routeIn(task, prefer string, lim router.Input) (router.Route, b
 	}
 	st.labelGateway(&r)
 	if r.GatewayURL != nil {
-		if g, ok := st.r.ListedGatewayModel(r.Model); ok {
+		if g, ok := st.r.ListedGatewayModel(r.Model); ok && g.CostClass() == r.CostClass && g.CanCarryHistory(r.GatewayKind) {
 			r.GatewayIdentity = g.Identity()
 		}
 	}

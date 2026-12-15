@@ -62,8 +62,6 @@ type ModelInfo struct {
 	AnyPaid bool `json:"any_paid,omitempty"`
 	// Source is where the answer came from ("LiteLLM /model/info").
 	Source string `json:"source,omitempty"`
-	// An incomplete refresh preserved a previous price warning.
-	stale bool
 }
 
 // GatewaySettings are your settings for the gateway in use
@@ -183,7 +181,7 @@ func (g GatewayModel) CanCarryHistory(kind string) bool {
 		return true
 	}
 	cost, _ := gatewayCost(GatewayModelSetting{}, i, "")
-	return !i.stale && !i.Split && cost != GatewayCostMetered && (i.Mode == "" || i.Mode == "chat" || i.Mode == "responses")
+	return !i.Split && cost != GatewayCostMetered && (i.Mode == "" || i.Mode == "chat" || i.Mode == "responses")
 }
 
 // GatewayModels are the gateway's models, as routing sees them: what
@@ -594,6 +592,20 @@ func samePrice(a, b *float64) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
+// Preserve a known paid warning until new evidence covers the
+// previously priced fields. Never replace a new split deployment
+// warning with an old zero price.
+func keepPaidWarning(old, fresh ModelInfo) bool {
+	prev, _ := gatewayCost(GatewayModelSetting{}, &old, "")
+	now, _ := gatewayCost(GatewayModelSetting{}, &fresh, "")
+	if prev != GatewayCostMetered || now == GatewayCostMetered {
+		return false
+	}
+	return (old.InPerMTok != nil && fresh.InPerMTok == nil) ||
+		(old.OutPerMTok != nil && fresh.OutPerMTok == nil) ||
+		(old.AnyPaid && (fresh.InPerMTok == nil || fresh.OutPerMTok == nil))
+}
+
 // describeGateway fills in what the gateway reports about its models:
 // from its model list, and from LiteLLM's /model/info for a LiteLLM
 // gateway (or one of unknown kind). LiteLLM's answer is kept for an hour
@@ -633,34 +645,20 @@ func describeGateway(ctx context.Context, e ProbeEnv, c *http.Client, key string
 		var answered bool
 		previous := info
 		if !ok {
-			// Even after expiry or a change to the model list, a still
-			// listed alias needs positive evidence to clear a paid warning.
-			previous = map[string]ModelInfo{}
-			for n, old := range cache.read()[gatewayCacheKey(e.GatewayURL)].Info {
-				if cost, _ := gatewayCost(GatewayModelSetting{}, &old, ""); cost == GatewayCostMetered && slices.Contains(names, n) {
-					previous[n] = old
-				}
-			}
+			// A change to the listing or cache expiry must not clear
+			// a paid warning on a model the gateway still serves.
+			previous = cache.read()[gatewayCacheKey(e.GatewayURL)].Info
 		}
 		info, answered = liteLLMInfo(lctx, c, e.GatewayURL, key)
-		// A failed or partial refresh must not erase the price of a
-		// deployment or downgrade it to a gateway-wide free default.
 		incomplete := false
 		for n, old := range previous {
-			fresh, ok := info[n]
-			lostInput := old.InPerMTok != nil && fresh.InPerMTok == nil
-			lostOutput := old.OutPerMTok != nil && fresh.OutPerMTok == nil
-			lostSplit := old.AnyPaid && (fresh.InPerMTok == nil || fresh.OutPerMTok == nil)
-			if ok && !lostInput && !lostOutput && !lostSplit {
+			if !slices.Contains(names, n) || !keepPaidWarning(old, info[n]) {
 				continue
 			}
 			if info == nil {
 				info = map[string]ModelInfo{}
 			}
-			if cost, _ := gatewayCost(GatewayModelSetting{}, &fresh, ""); cost != GatewayCostMetered {
-				old.stale = true
-				info[n] = old
-			}
+			info[n] = old
 			incomplete = true
 		}
 		switch {

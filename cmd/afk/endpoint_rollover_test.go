@@ -179,11 +179,31 @@ func testGatewayEndpointRollover(t *testing.T, model string) {
 	if r == nil || fresh == nil || fresh == conv || !fresh.route.SameLaunch(conv.route) || len(stubs.ran) != 2 || slices.Contains(stubs.last(), "--resume") {
 		t.Fatalf("restart: %s", out)
 	}
+	// A bundled score is not evidence that the model is free.
+	setConfig(t, home, strings.Replace(cfg("original"), "cost=\"free\"", "", 1))
+	_, unverified, _, out := h.send(t, "new", flags, nil)
+	if unverified == nil || unverified.route.CostClass != "unknown" || unverified.route.CanRestartEndpoint() {
+		t.Fatalf("unknown catalog cost: %s %+v", out, unverified)
+	}
+	// A gateway subscription override conflicting with reported billing
+	// must not reserve a note the same endpoint would then refuse.
+	state.Store("paid")
+	blockedPrice := cfg("original") + "\n[gateway.original.models." + model + "]\ncost=\"subscription\"\n"
+	setConfig(t, home, blockedPrice)
+	_, _, _, _ = h.send(t, "continue", flags, fresh) // force a fresh price probe
+	_, conflict, _, out := h.send(t, "new", flags, nil)
+	if conflict == nil || conflict.route.CanRestartEndpoint() || conflict.route.CostClass != "gateway-subscription" {
+		t.Fatalf("conflicting price: %s %+v", out, conflict)
+	}
 }
 
 func TestGatewayHandoffCostEligibility(t *testing.T) {
 	for _, cost := range []string{"", "unknown", "api-metered", "subscription", "free", "gateway-subscription"} {
 		r := engine.Route{LaunchClass: "claude-gateway", Harness: "claude", Model: "m", GatewayURL: "https://gateway.invalid", CostClass: cost}
+		if r.CanRestartEndpoint() {
+			t.Fatal("no verified listing")
+		}
+		r.GatewayIdentity = "checked"
 		if r.CanRestartEndpoint() != (cost == "free" || cost == "gateway-subscription") {
 			t.Errorf("unexpected eligibility for %s", cost)
 		}

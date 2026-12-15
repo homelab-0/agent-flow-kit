@@ -613,7 +613,11 @@ func (m *Model) convLine() line {
 		return line{sg(t.Plain, "  ↳ Resume "+h.FromRun+" · "+h.To+" / "+h.Model), sg(t.Dim, " · type the next step · /new to cancel")}
 	}
 	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Endpoint != nil && h.Automatic {
-		return line{sg(t.Plain, "  ↳ Continuing with "+h.To+" / "+h.Model), sg(t.Dim, " · /context for details · /new to start over")}
+		label := h.To + " / " + h.Model
+		if cv := m.conversation(); cv != nil && cv.Label != "" {
+			label = cv.Label
+		}
+		return line{sg(t.Plain, "  ↳ Continuing with "+label), sg(t.Dim, " · /context for details")}
 	}
 	if h := m.opt.Handoff; h != nil && m.opt.RunHere && h.Rollover && !h.Automatic {
 		return line{sg(t.Dim, "  ↳ "), sg(t.Plain, "fresh "+h.To+" session"), sg(t.Dim, " · the next task starts it after the note (edit it at "+h.Path+"; /new drops it)")}

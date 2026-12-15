@@ -795,10 +795,14 @@ func (r *Router) Select(in Input) Route {
 		}
 		// A bundled gateway benchmark must not override a live price.
 		if c.RequiresGateway && c.CostClass == "" {
-			if g, ok := r.ListedGatewayModel(c.Model); ok && g.Cost != CostUnknown {
+			if g, ok := r.ListedGatewayModel(c.Model); ok {
+				c.pinOnly = c.pinOnly || g.Cost == CostUnknown
 				c.CostClass = g.CostClass()
-				free := g.Cost == GatewayCostFree
-				c.IsFree = &free
+				// Keep the catalog's existing score bonus. IsFree
+				// grants a separate bonus for promotional models.
+				if g.Cost != GatewayCostFree {
+					c.IsFree = nil
+				}
 			}
 		}
 		pool, ok := probe.Pools[c.EntitlementPool]
