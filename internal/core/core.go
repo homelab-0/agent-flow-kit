@@ -904,6 +904,35 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 	return c.decideHeld(ctx, f, prompt, nil)
 }
 
+// enginePin identifies a discovered off-plan model. Literal model IDs
+// (including IDs with a slash) take precedence over qualified aliases.
+func enginePin(pr *router.Probe, requested string) (model, source string) {
+	if pr == nil || requested == "" {
+		return requested, ""
+	}
+	gateway := pr.Harnesses[router.GatewayKey].Models
+	if contains(gateway, requested) {
+		return requested, "gateway"
+	}
+	for _, le := range pr.Local {
+		if contains(le.Models, requested) {
+			return requested, "local"
+		}
+	}
+	prefix, id, ok := strings.Cut(requested, "/")
+	if ok && prefix != "" {
+		if prefix == "gateway" && contains(gateway, id) {
+			return id, "gateway"
+		}
+		for _, le := range pr.Local {
+			if prefix == le.Engine && contains(le.Models, id) {
+				return id, "local"
+			}
+		}
+	}
+	return requested, ""
+}
+
 // decideHeld is decide for a follow-up that keeps its conversation's
 // route. held is that route, and f pins its CLI and model. A route through
 // a gateway or to a local model is checked against the rules as what it
@@ -1123,12 +1152,20 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		d.choice = now
 		return d, nil
 	}
-	if pinH != "" && pinM != "" && !f.OwnSignIn && router.PlanCLI(st.r.PoolFor(pinH, pinM)) != pinH {
+	source, qualified := "", false
+	if pinH == "claude" && pinM != "" && !f.OwnSignIn && router.PlanCLI(st.r.PoolFor(pinH, f.Model)) != pinH {
+		if raw, via := enginePin(st.r.Probe, f.Model); via != "" {
+			pinM, source, qualified = raw, via, raw != f.Model
+		}
+	}
+	if pinH != "" && pinM != "" && !f.OwnSignIn && (qualified || router.PlanCLI(st.r.PoolFor(pinH, pinM)) != pinH) {
 		// A model the CLI's own plan doesn't serve, which it reaches
 		// through a gateway or a local engine: the pin runs it there,
 		// with that route's config and key. On the CLI's own sign-in it
 		// would only be refused as a model the plan doesn't have.
-		keep := func(m, _ string) bool { return m == pinM }
+		// Keep an engine-qualified choice on that engine even when
+		// the same raw ID is offered by another provider.
+		keep := func(m, canonical string) bool { return m == pinM && (!qualified || canonical == f.Model) }
 		// A pin you type is yours to make on a pay-per-token gateway
 		// model too, as on a CLI that bills a key; a served call or a
 		// follow-up didn't name one, so it keeps route.allow_metered.
@@ -1156,7 +1193,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// The gateway lists the model but its pool is set aside after a
 		// failed run: say so, rather than send the model to the CLI's own
 		// sign-in, which doesn't have it.
-		if pr := st.r.Probe; pr != nil && pinH == "claude" && contains(pr.Harnesses[router.GatewayKey].Models, pinM) {
+		if pr := st.r.Probe; source == "gateway" {
 			if p, ok := pr.Pools[gatewayPool]; ok && p.State != "available" {
 				why := p.State
 				if p.DegradedReason != nil && *p.DegradedReason != "" {
@@ -1174,12 +1211,8 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 			}
 			return nil, blocked("gateway")
 		}
-		if pr := st.r.Probe; pr != nil && pinH == "claude" {
-			for _, engine := range pr.Local {
-				if contains(engine.Models, pinM) {
-					return nil, blocked("local")
-				}
-			}
+		if source == "local" {
+			return nil, blocked("local")
 		}
 	}
 	if pinH != "" && pinM != "" {
