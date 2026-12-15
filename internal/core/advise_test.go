@@ -387,3 +387,34 @@ func TestAPinnedMeteredGatewayModel(t *testing.T) {
 		t.Errorf("served: %v", err)
 	}
 }
+
+func TestGatewayAliasPin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"object":"list","data":[{"id":"qwen36-27b"}]}`)
+	}))
+	defer srv.Close()
+	c, _ := testCore(t)
+	c.Live = true
+	c.Getenv = func(k string) string {
+		if k == "GWK" {
+			return "k"
+		}
+		return ""
+	}
+	writeConfig(t, c, "\n[local]\nengines = \"off\"\n[gateway.gw]\nurl = \""+srv.URL+"\"\nkey = \"env:GWK\"\ncost = \"free\"\n")
+	for _, id := range []string{"local/qwen3.6-27b", "gateway/qwen36-27b"} {
+		for _, h := range []string{"claude", ""} {
+			f := engine.RouteFlags{Task: "quick", Harness: h, Model: id}
+			ex, err := c.Explain(context.Background(), f, "hi")
+			if err != nil || !ex.Choice.IsGateway() || ex.Choice.Model != "qwen36-27b" {
+				t.Errorf("expected gateway for %s (%q), err=%v", id, h, err)
+			}
+			f.Task = "review"
+			_, err = c.Explain(context.Background(), f, "check")
+			var blocked *NoRouteError
+			if !errors.As(err, &blocked) || !strings.Contains(err.Error(), "gateway") {
+				t.Errorf("expected refusal for %s (%q), err=%v", id, h, err)
+			}
+		}
+	}
+}

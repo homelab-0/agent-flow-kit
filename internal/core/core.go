@@ -906,7 +906,8 @@ func (c *Core) decide(ctx context.Context, f engine.RouteFlags, prompt string) (
 
 // enginePin identifies a discovered off-plan model. Literal model IDs
 // (including IDs with a slash) take precedence over qualified aliases.
-func enginePin(pr *router.Probe, requested string) (model, source string) {
+func enginePin(r *router.Router, requested string) (model, source string) {
+	pr := r.Probe
 	if pr == nil || requested == "" {
 		return requested, ""
 	}
@@ -927,6 +928,13 @@ func enginePin(pr *router.Probe, requested string) (model, source string) {
 		for _, le := range pr.Local {
 			if prefix == le.Engine && contains(le.Models, id) {
 				return id, "local"
+			}
+		}
+	}
+	if r.Catalog != nil {
+		for _, c := range r.Catalog.Candidates {
+			if c.RequiresGateway && c.Harness == "claude" && c.CanonicalModel == requested && contains(gateway, c.Model) {
+				return c.Model, "gateway"
 			}
 		}
 	}
@@ -1154,7 +1162,7 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 	}
 	source, qualified := "", false
 	if pinH == "claude" && pinM != "" && !f.OwnSignIn && router.PlanCLI(st.r.PoolFor(pinH, f.Model)) != pinH {
-		if raw, via := enginePin(st.r.Probe, f.Model); via != "" {
+		if raw, via := enginePin(st.r, f.Model); via != "" {
 			pinM, source, qualified = raw, via, raw != f.Model
 		}
 	}
@@ -1165,11 +1173,20 @@ func (c *Core) decideHeld(ctx context.Context, f engine.RouteFlags, prompt strin
 		// would only be refused as a model the plan doesn't have.
 		// Keep an engine-qualified choice on that engine even when
 		// the same raw ID is offered by another provider.
-		keep := func(m, canonical string) bool { return m == pinM && (!qualified || canonical == f.Model) }
+		onlyPool := ""
+		if qualified {
+			onlyPool = router.LocalPool
+			if source == "gateway" {
+				onlyPool = gatewayPool
+			}
+		}
+		keep := func(m, canonical string) bool {
+			return m == pinM && (!qualified || source == "gateway" || canonical == f.Model)
+		}
 		// A pin you type is yours to make on a pay-per-token gateway
 		// model too, as on a CLI that bills a key; a served call or a
 		// follow-up didn't name one, so it keeps route.allow_metered.
-		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep, Pinned: true,
+		r, ok, err := st.routeIn(task, prefer, router.Input{OnlyHarnesses: []string{pinH}, OnlyPool: onlyPool, ExcludePools: d.exclude, OnlyPools: d.only, KeepModel: keep, Pinned: true,
 			AllowMetered: !f.NotYourPin && held == nil})
 		if err == nil && ok && r.Model == pinM && (strings.HasSuffix(r.LaunchClass, "-gateway") || r.LaunchClass == router.LocalLaunch) {
 			if f.Effort != "" {
