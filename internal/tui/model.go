@@ -83,7 +83,7 @@ type Options struct {
 	// session.follow can be switched there.
 	Follows func() bool
 	// ContextPolicy describes the current follow and rollover settings on demand.
-	ContextPolicy func() string
+	ContextPolicy func(warnOnly bool) string
 	// Alerts, when set, is asked for the limit alerts to show each time
 	// pool usage is read: the ones not shown here before. shown, when
 	// not nil, is called with the lines that were on a screen that draws

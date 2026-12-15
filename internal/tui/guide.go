@@ -81,7 +81,11 @@ func (m *Model) guide(w, used int) []line {
 	} else {
 		add("Continue", "Type a follow-up to stay in this conversation.")
 		add("/new", "Start over without the previous messages.")
-		add("/checkpoint", "Save a note to resume later.")
+		if m.conversation().warnOnly() {
+			add("Tip", "Ask for a summary before starting over.")
+		} else {
+			add("/checkpoint", "Save a native plan turn to resume later.")
+		}
 	}
 	add("/context", "Check context usage and rollover settings.")
 	add("/", "Search commands by what they do.")

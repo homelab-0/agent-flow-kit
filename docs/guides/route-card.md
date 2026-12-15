@@ -104,11 +104,13 @@ When a CLI compacts anyway, AFK says so under the answer (`claude compacted this
 
 `session.no_compact = false` (the Config tab's Context group) lets each CLI compact as its own settings say.
 
-With compaction off, a session that fills its window ends in an error from the CLI, so AFK starts a fresh session before that (below).
+With compaction off, a full session can end in an error from the CLI. AFK checks the reported usage between turns. A single long turn can still fill the window.
 
 ### Starting afresh when the session fills
 
-Keep typing in the same composer. AFK keeps the turn number counting up across native sessions. Use `/context` to inspect a pending automatic handoff, see what triggered it and find the editable note. Use `/rollover` for an explicit handoff with a preview.
+**On local and gateway routes**, AFK can warn when the threshold is reached. These routes have no automatic handoff, `/rollover` or `/checkpoint`. Ask for a summary, copy it, use `/new`, and paste the summary with the next task.
+
+**On supported native routes**, keep typing in the same composer. AFK keeps the turn number counting up across native sessions. Use `/context` to inspect a pending automatic handoff, see what triggered it and find the editable note. Use `/rollover` for an explicit handoff with a preview.
 
 - **When.** After a successful turn, AFK checks `session.rollover_at` (default 70% of a reported window) and `session.rollover_tokens` (default off). With the percentage check enabled it can also act early if repeating the last measured growth would fill the window. This forecast needs two comparable readings. A CLI reporting no figures cannot trigger a threshold. AFK cannot intervene during a long turn or in a vendor's own interactive screen.
 - **The note.** By default the outgoing session gets one more read-only turn for a summary, charged like the conversation. Set `session.rollover_summary = false` to use only local information. AFK skips that extra turn at 85% of a known window or higher. The bounded note prioritizes the original request and latest exchange, with space for earlier turns, the previous handoff, file names and a diff. Older details can be omitted. Editing the note resets the carried request to the next prompt.

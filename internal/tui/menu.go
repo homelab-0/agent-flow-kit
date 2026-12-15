@@ -55,8 +55,8 @@ func slashCmds() []slashCmd {
 			values: func(m *Model) []string { return m.harnessNames() }},
 		slashCmd{name: "second", args: "[cli]", desc: "have a CLI from another vendor review the last answer and its changes, read-only", tab: noTab,
 			values: func(m *Model) []string { return m.harnessNames() }},
-		slashCmd{name: "checkpoint", desc: "save a private local note to resume this turn later", tab: noTab},
-		slashCmd{name: "rollover", desc: "carry the conversation on in a fresh session of the same CLI, from a note", tab: noTab},
+		slashCmd{name: "checkpoint", desc: "save a completed native plan turn to resume later", tab: noTab},
+		slashCmd{name: "rollover", desc: "continue in a fresh session (unavailable on local and gateway routes)", tab: noTab},
 		slashCmd{name: "context", desc: "see session usage and how AFK keeps work going", tab: noTab},
 		slashCmd{name: "open", args: "[#]", desc: "reopen the last run's session in its CLI, or the one numbered # in /sessions", tab: noTab},
 		slashCmd{name: "sessions", desc: "the sessions AFK started, to open again with /open #", tab: noTab},
@@ -86,6 +86,9 @@ func (m *Model) menuItems() []menuItem {
 			order := map[string]int{"help": 1, "harnesses": 2, "bench": 3, "mode": 4, "model": 5}
 			if m.conversation() != nil {
 				order = map[string]int{"context": 1, "new": 2, "checkpoint": 3, "switch": 4, "second": 5, "open": 6, "help": 7}
+			}
+			if m.conversation().warnOnly() {
+				delete(order, "checkpoint")
 			}
 			sort.SliceStable(items, func(i, j int) bool {
 				a, b := order[items[i].cmd.name], order[items[j].cmd.name]

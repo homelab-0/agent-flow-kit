@@ -194,12 +194,9 @@ func (h *here) afterTurn(dec tui.Decision, conv *conversation, draft string, pen
 
 // contextPolicy describes configured triggers, never a promise that a
 // provider will report usage in time.
-func contextPolicy(s config.Settings) string {
+func contextPolicy(s config.Settings, warnOnly bool) string {
 	if !s.SessionFollow {
 		return "Follow-ups are off. Each prompt starts a new conversation."
-	}
-	if s.Rollover == "off" {
-		return "Automatic rollover is off. Use /rollover to continue from a note in a fresh session."
 	}
 	var limits []string
 	if s.RolloverAt > 0 {
@@ -207,6 +204,16 @@ func contextPolicy(s config.Settings) string {
 	}
 	if s.RolloverTokens > 0 {
 		limits = append(limits, tui.TokenText(s.RolloverTokens)+" tokens")
+	}
+	if warnOnly {
+		note := "This route has no automatic handoff. Ask for a summary before /new."
+		if s.Rollover == "off" || len(limits) == 0 {
+			return "No proactive warning is set. " + note
+		}
+		return "AFK warns at " + strings.Join(limits, " or ") + ". " + note
+	}
+	if s.Rollover == "off" {
+		return "Automatic rollover is off. Use /rollover to continue from a note in a fresh session."
 	}
 	action := "AFK prepares a note for a fresh session automatically"
 	if s.Rollover == "ask" {

@@ -85,7 +85,7 @@ Agent CLIs · 12 of 13 supported CLIs installed
 
 Open `afk` in a project and type a request like “Explain this project and show me where to start.” Press **Enter** to let AFK pick an agent and run the task. For ideas, press **?** at an empty prompt. Pick an example with ↑ or ↓ and press Enter to edit it. Only the next Enter sends it.
 
-With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to see how much the agent can remember and when AFK will offer or start a fresh session. Use `/new` to change the subject. Type `/` to browse commands.
+With Claude Code or Codex, just type a follow-up like “Which test should I read first?” Use `/context` to check reported usage and see whether AFK can carry the conversation into a fresh session. Use `/new` to change the subject. Type `/` to browse commands.
 
 Here's a coding task in the [interactive prompt](docs/guides/route-card.md).
 

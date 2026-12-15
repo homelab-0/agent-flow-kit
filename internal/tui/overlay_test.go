@@ -496,3 +496,14 @@ func TestOverlayHeightChangeRedraw(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlayClippedRows(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 4, 12, 80
+	mark := markSeg(tagMarks()["claude"]).s
+	v := tea.NewView(mark + strings.Repeat("\n", 12) + "   " + mark + "\nfooter")
+	seq := o.frame(v)
+	if strings.Count(seq, "]1337;File=") != 1 || !strings.Contains(seq, ansi.CursorPosition(4, 11)) {
+		t.Fatal("expected only the visible logo at row 11")
+	}
+}

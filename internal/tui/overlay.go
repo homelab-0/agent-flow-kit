@@ -434,7 +434,9 @@ func (o *Overlay) frame(v tea.View) string {
 		// A frame taller than the room below it scrolls the screen up;
 		// it never comes back down.
 		o.scroll(v)
-		top = o.top
+		// The inline renderer discards leading rows of an oversized
+		// frame. The first visible row then lands on screen row 1.
+		top = o.top - max(0, frameHeight(v)-o.rows)
 	}
 	sig := fmt.Sprintf("%d|%s", top, o.logoRows(v))
 	if sig == o.drawn {
@@ -445,7 +447,7 @@ func (o *Overlay) frame(v tea.View) string {
 	for _, p := range o.locate(v.Content) {
 		row := top + p.row
 		// Never on the last row: an image there could scroll the screen.
-		if row >= o.rows || p.col+2 > o.cols {
+		if row < 1 || row >= o.rows || p.col+2 > o.cols {
 			continue
 		}
 		img := o.image(p.name)

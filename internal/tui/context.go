@@ -49,12 +49,18 @@ func TokenText(n int) string {
 	return strconv.Itoa(n)
 }
 
+// Local and gateway conversations cannot yet carry a handoff to
+// a fresh session on the same endpoint.
+func (c *Conversation) warnOnly() bool {
+	return c != nil && (c.Route.IsLocal() || c.Route.IsGateway())
+}
+
 // contextCmd is /context: how full the open conversation's context window
 // is, and where the figures came from.
 func (m *Model) contextCmd() string {
 	policy := ""
 	if m.opt.ContextPolicy != nil {
-		policy = " · " + m.opt.ContextPolicy()
+		policy = " · " + m.opt.ContextPolicy(m.conversation().warnOnly())
 	}
 	cv := m.conversation()
 	if cv == nil {
