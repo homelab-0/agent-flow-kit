@@ -108,11 +108,6 @@ func (m *Model) menuItems() []menuItem {
 		}
 		return items
 	}
-	if m.opt.RunHere && strings.TrimSpace(arg) != "" {
-		if items := m.actionMatches(strings.TrimPrefix(v, "/")); len(items) > 0 {
-			return items
-		}
-	}
 	for _, c := range slashCmds() {
 		if c.name != name || c.values == nil {
 			continue
@@ -120,11 +115,20 @@ func (m *Model) menuItems() []menuItem {
 		arg = strings.TrimSpace(arg)
 		var out []menuItem
 		for _, val := range c.values(m) {
-			if strings.HasPrefix(val, arg) && val != arg {
+			if val == arg {
+				return nil
+			}
+			if strings.HasPrefix(val, arg) {
 				out = append(out, menuItem{cmd: c, value: val})
 			}
 		}
-		return out
+		if len(out) > 0 {
+			return out
+		}
+		break
+	}
+	if m.opt.RunHere && strings.TrimSpace(arg) != "" {
+		return m.actionMatches(strings.TrimPrefix(v, "/"))
 	}
 	return nil
 }

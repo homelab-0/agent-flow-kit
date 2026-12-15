@@ -890,7 +890,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			return nil, conv, dec.Prompt
 		}
 		if conv == nil {
-			lipgloss.Println(theme.NoteText("Nothing ran. Your request is back in the prompt. Edit it or check installed agents with /2."))
+			lipgloss.Println(theme.NoteText("Nothing ran. Your request is back in the prompt. Edit it or press Ctrl+G to check installed agents."))
 			return nil, conv, dec.Prompt
 		}
 		return nil, conv, ""

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func TestEverydayPromptKeepsNumbers(t *testing.T) {
@@ -24,6 +25,7 @@ func TestEverydayPromptKeepsNumbers(t *testing.T) {
 	m, _ := composeModel(t, 80, false)
 	m.opt.Panel, m.opt.RunHere = &fakePanel{}, true
 	typeText(m, "/3")
+	m.Update(key("enter"))
 	if m.panel == nil || m.panel.tab != TabBench || m.cin.Value() != "" {
 		t.Fatal("missing /3 shortcut")
 	}
@@ -97,5 +99,53 @@ func TestDescriptionMatchesAreEditable(t *testing.T) {
 	m.Update(key("enter"))
 	if m.cin.Value() != "/prefer " || m.Decision().RunHere {
 		t.Fatal(m.cin.Value())
+	}
+}
+
+func TestActionDoesNotOverrideCommandArguments(t *testing.T) {
+	for query, want := range map[string]string{"/model s": "sonnet", "/second op": "opencode", "/model scores": "bench", "/second opinion": "second", "/model sonnet": ""} {
+		m, _ := composeModel(t, 80, false)
+		m.opt.Panel, m.opt.RunHere = &fakePanel{}, true
+		m.preview = &engine.Explain{Choice: engine.Route{Harness: "opencode", Model: "sonnet"}}
+		typeText(m, query)
+		items := m.menuItems()
+		if want == "" && len(items) == 0 {
+			continue
+		}
+		if len(items) == 0 || (items[0].value != want && !(items[0].suggestion && items[0].cmd.name == want)) {
+			t.Fatalf("%s: %+v", query, items)
+		}
+	}
+}
+func TestOpenConfigRequiresEnter(t *testing.T) {
+	for _, paste := range []bool{true, false} {
+		m, _ := composeModel(t, 80, false)
+		panel := &fakePanel{}
+		m.opt.Panel, m.opt.RunHere = panel, true
+		if paste {
+			m.cin.SetValue("/7")
+		} else {
+			typeText(m, "/7")
+		}
+		if m.panel != nil {
+			t.Fatal("opened before Enter")
+		}
+		m.Update(key("enter"))
+		if m.panel == nil || m.panel.tab != TabConfig || len(panel.ran) > 0 {
+			t.Fatal("expected only Config to open")
+		}
+	}
+}
+func TestCheckAgentsKeepsDraft(t *testing.T) {
+	m, _ := composeModel(t, 80, false)
+	m.opt.Panel, m.opt.RunHere = &fakePanel{}, true
+	typeText(m, "draft")
+	m.Update(tea.KeyPressMsg{Code: 'g', Mod: tea.ModCtrl})
+	if m.panel == nil || m.panel.tab != TabHarnesses {
+		t.Fatal("no installed agents tab")
+	}
+	m.Update(key("esc"))
+	if m.panel != nil || m.cin.Value() != "draft" {
+		t.Fatal("lost draft")
 	}
 }

@@ -190,6 +190,8 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case "enter":
 		return m.submit(m.opt.RunHere)
+	case "ctrl+g":
+		return m.openPanel(TabHarnesses)
 	case "ctrl+o":
 		// The route card: pick the CLI, model and effort, and open the
 		// CLI's own screen.
@@ -229,7 +231,7 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 	case "2", "3", "4", "5", "6", "7", "8", "9":
-		if m.opt.Panel != nil && ((!m.opt.RunHere && m.cin.Value() == "") || (m.opt.RunHere && m.cin.Value() == "/" && !m.menuOff)) {
+		if m.opt.Panel != nil && !m.opt.RunHere && m.cin.Value() == "" {
 			m.cin.SetValue("")
 			return m.openPanel(Tab(key[0] - '1'))
 		}
@@ -248,8 +250,8 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 // here is whether a task runs inside AFK; otherwise it goes to the card.
 func (m *Model) submit(here bool) tea.Cmd {
 	text := strings.TrimSpace(m.cin.Value())
-	// Esc can hide the menu before a digit is typed. Pasting /2
-	// also bypasses the single-key shortcut.
+	// Wait for Enter, just like a pasted command. Otherwise the
+	// Enter following /7 could change the first setting in Config.
 	if m.opt.RunHere && m.opt.Panel != nil && len(text) == 2 && text[0] == '/' && text[1] >= '2' && text[1] <= '9' {
 		m.cin.SetValue("")
 		return m.openPanel(Tab(text[1] - '1'))
@@ -698,7 +700,7 @@ func (m *Model) statusLine(w int) line {
 	}
 	l = append(l, sg(t.Plain, " "))
 	if m.previewFailed {
-		hint := " No preview · press /2 to check agents"
+		hint := " No preview · ctrl+g to check agents"
 		if f.Model != "" || f.Harness != "" {
 			hint = " Can't preview this choice · /clear to unpin"
 		}

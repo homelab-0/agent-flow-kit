@@ -4,7 +4,7 @@ Run `afk` in your project. You can type immediately, even while Esc, AFK’s mas
 
 For a first task, press `?` on an empty prompt. Choose an example with ↑ or ↓, press Enter to put it in the input bar and change it to fit your project. Press Enter again to send it. Esc cancels. After an answer, the guide offers follow-up examples and the command menu puts conversation controls first.
 
-You can start a request with a number. To open the dashboard, type `/2` through `/9`. The tab strip appears inside the dashboard. If you forget a command, press `/` and search by action. Try `/start over`, `/save my progress` (native CLI conversations only), `/read only` or `/compare models`. Enter puts a matching command in the prompt so you can check or edit it before pressing Enter again. Esc clears a suggestion. These shortcuts run locally and only apply inside the command menu. Normal chat stays a task.
+You can start a request with a number. To open the dashboard, type `/2` through `/9` and press Enter. Press Ctrl+G to check installed agents while keeping your draft. Esc returns to your request. The tab strip appears inside the dashboard. If you forget a command, press `/` and search by action. Try `/start over`, `/save my progress` (native CLI conversations only), `/read only` or `/compare models`. Enter puts a matching command in the prompt so you can check or edit it before pressing Enter again. Esc clears a suggestion. These shortcuts run locally and only apply inside the command menu. Normal chat stays a task.
 
 | Key | Does |
 |---|---|
