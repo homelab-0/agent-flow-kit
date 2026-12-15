@@ -52,6 +52,18 @@ It scores every candidate route for a task and …
 - A turn runs the CLI headless: it answers and exits, and nothing is left running or watched in the background. To see what it did, or to carry on in the CLI itself, type `/open`. AFK kept the session id the CLI reported (Codex's `thread_id`, Claude Code's `session_id`) and hands the terminal to `codex resume <id>`, `claude --resume <id>`, `grok --resume <id>` or `agy --resume <id>`. The CLI opens with its own defaults for permissions. When you exit it you are back in AFK. If the CLI reported no session id, `/open` says so; a gateway or local run can't be reopened yet.
 - A CLI running this way can't stop to ask you to approve an edit. It runs in your permission mode, and a CLI that can't honour that mode without asking runs in a stricter one and says so. Codex in `ask` keeps its read-only sandbox and sends MCP tool calls to its own reviewer instead of you ([MCP tool calls in Codex](permissions.md#mcp-tool-calls-in-codex)). A long step, such as a shell command, is shown in full in the transcript, wrapped over up to six lines. Use `/mode edits` to let turns edit files, or `ctrl+o` to work in the CLI's own screen when you want to approve steps one by one.
 
+## Checking an answer
+
+Ask “Read internal/tui/actions.go and tell me how to prefer cheaper models.” If the CLI answers without a matching read, AFK adds **Check again · no matching read observed · /evidence**.
+
+- Type `/evidence` or search for `/show proof` to see the last answer’s run ID, reads, file edits, test commands and Git change count. Missing telemetry is marked. The counts cover only steps AFK could recognize.
+- In that conversation, `/recheck` drafts a follow-up asking for source lines, a diff or test results. Inspect or edit the draft. Esc clears it. Enter sends a normal turn with your current permissions and cost settings. “No edits” in the draft is a request to the agent. Use `/mode read-only` first for read-only permissions.
+- Review a saved conversation later with `afk runs flight <run>` or `afk runs flight <run> --json`. The optional `evidence` object stores only counts and flags. Existing run records still work. Inspecting evidence adds no model requests, launches or automatic test runs.
+
+AFK compares common English claims with activity from the attempt that answered. It can also notice a direct request to read a named file. It looks for completed file steps and simple foreground commands such as `cat parser.go`, `go test ./...`, `pytest` and `npm test`. It flags missing, failed or mixed test results and a file edit reported after the last completed test command. The Git count covers the entire turn and may include changes by another process.
+
+These are review cues. An earlier turn, an unsupported CLI, a custom tool or a compound shell command may leave no matching event. A successful command can skip tests, and a model can still misinterpret a file it read. AFK uses the first 64 KiB of an answer and tracks up to 256 paths per operation for matching. These cues never mark a run verified, change ratings or affect routing.
+
 ## Conversations
 
 After an answer from Claude Code or Codex, the next prompt you type is a follow-up: it goes to the same CLI, model and effort and carries on the CLI's own session, so it remembers what came before.

@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/statedir"
 	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
@@ -63,6 +64,9 @@ type Record struct {
 	Checkpoint     string `json:"checkpoint_sha256,omitempty"`
 	ResumedFrom    string `json:"resumed_from,omitempty"`
 	RecoveryDigest string `json:"recovery_patch_sha256,omitempty"`
+	// Evidence is a passive report for an interactive answer. It
+	// never enters the verifier, routing scores or ratings.
+	Evidence *evidence.Report `json:"evidence,omitempty"`
 	// Patch and Base bind verification to the work the run left behind.
 	Patch string `json:"patch_sha256,omitempty"`
 	Base  string `json:"base_commit,omitempty"`

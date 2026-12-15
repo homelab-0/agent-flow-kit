@@ -57,6 +57,8 @@ func slashCmds() []slashCmd {
 			values: func(m *Model) []string { return m.harnessNames() }},
 		slashCmd{name: "checkpoint", desc: "save a completed native plan turn to resume later", tab: noTab},
 		slashCmd{name: "rollover", desc: "continue from a note in a fresh session on the same route", tab: noTab},
+		slashCmd{name: "evidence", desc: "show reported reads, edits and test results for the last answer", tab: noTab},
+		slashCmd{name: "recheck", desc: "draft a request to double-check the last answer", tab: noTab},
 		slashCmd{name: "context", desc: "see session usage and how AFK keeps work going", tab: noTab},
 		slashCmd{name: "open", args: "[#]", desc: "reopen the last run's session in its CLI, or the one numbered # in /sessions", tab: noTab},
 		slashCmd{name: "sessions", desc: "the sessions AFK started, to open again with /open #", tab: noTab},

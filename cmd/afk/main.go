@@ -24,6 +24,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/failsig"
 	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
 	"github.com/homelab-0/agent-flow-kit/internal/handoff"
@@ -287,6 +288,15 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		// a session listing may have scrolled the old prompt anywhere.
 		if opt.Resumed && overlay != nil {
 			overlay = tui.NewOverlay(os.Getenv)
+		}
+		opt.LastEvidence, opt.RecheckDraft = "", ""
+		if last := runner.last; last != nil && last.rec.Evidence != nil {
+			report := last.rec.Evidence
+			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
+			if opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
+				(opt.Flags.Harness == "" || opt.Flags.Harness == opt.Conversation.Harness) {
+				opt.RecheckDraft = report.FollowUp()
+			}
 		}
 		typed := opt.Draft // what the composer opens with: a failed task, say
 		model := tui.New(eng, opt)
@@ -832,6 +842,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// What the attempt now running has done, and its route: a turn that is
 	// stopped has no result to read them from.
 	var log session.Log
+	var observed evidence.Tracker
 	var at engine.Route
 	done := make(chan struct{})
 	rm := tui.NewRun(h.dark, h.motion, func(ctx context.Context, ev func(tui.RunEvent)) {
@@ -840,10 +851,15 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			Started: eventsStarted(evs, func(r engine.Route) {
 				at = r
 				log.Reset()
+				observed = evidence.Tracker{Dir: c.Cwd}
+				if observed.Dir == "" {
+					observed.Dir = cwd
+				}
 				ev(tui.RunEvent{Label: tui.RouteLabel(r), Reset: true})
 			}),
 			Events: eventsOf(evs, func(_ engine.Route, e session.Event) {
 				log.Add(e)
+				observed.Add(e)
 				ev(tui.RunEvent{Event: &e})
 			})}
 		if ho != nil && ho.Endpoint != nil {
@@ -1162,6 +1178,13 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}, prompt: dec.Prompt, snap: snap, tried: res.Tried}
 	if res.OK {
 		out.answer = tui.CleanOutput(res.Output)
+		if !stopped {
+			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
+			out.rec.Evidence = &report
+			if gaps := report.Gaps(ch.Files); len(gaps) > 0 {
+				lipgloss.Println(theme.WarnText("Check again · " + strings.Join(gaps, ", ") + " · /evidence"))
+			}
+		}
 	}
 	if ho != nil && ho.Resume && (res.OK || (next != nil && next != conv)) {
 		out.rec.ResumedFrom = ho.FromRun

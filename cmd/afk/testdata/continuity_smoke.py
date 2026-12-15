@@ -92,6 +92,14 @@ def smoke(home, binary):
             os.write(master, b"\r")
             text = until(master, f"same conversation · turn {i+2}".encode())
             assert f"answer-{i+1}".encode() in text and b"fresh session" not in text, text
+            if i == 0:
+                os.write(master, b"/evidence\r")
+                until(master, b"Reads 0")
+                os.write(master, b"/recheck\r")
+                until(master, b"Draft only")
+                assert len((home / "calls").read_text().splitlines()) == 1
+                os.write(master, b"\x03")
+                until(master, b"Follow up")
         os.write(master, b"\x04")
         proc.wait(timeout=10)
     finally:

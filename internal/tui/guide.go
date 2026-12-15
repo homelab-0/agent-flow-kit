@@ -79,6 +79,7 @@ func (m *Model) guide(w, used int) []line {
 		add("Ctrl+O", "Review the choice and open the agent’s own CLI.")
 		add("/mode", "Choose permissions before sending a task.")
 	} else {
+		add("/evidence", "See reads, edits and test commands for the last answer.")
 		add("Continue", "Type a follow-up to stay in this conversation.")
 		add("/new", "Start over without the previous messages.")
 		if m.conversation().endpoint() {
