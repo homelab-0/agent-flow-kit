@@ -54,7 +54,11 @@ type Overlay struct {
 	lost       bool // the inline frame moved in a way the overlay can't follow
 	holding    bool // waiting for the cursor position before the first frame
 	gen        int
-	drawn      string // signature of the frame last drawn on
+	pending    bool      // one paint timer, even under continuous input
+	alt        bool      // last rendered screen
+	visible    string    // logo rows in the last requested view
+	changed    time.Time // when those rows changed
+	drawn      string    // signature of the frame last drawn on
 
 	// Finding an inline frame again (after a resize, or when the
 	// terminal didn't say where the program started): the frame is shown
@@ -238,8 +242,9 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case overlayTick:
 		if msg.gen != o.gen {
-			return m, nil // a newer frame is coming
+			return m, nil
 		}
+		o.pending = false
 		v := m.inner.View()
 		if o.needsAnchor(v) {
 			if !o.anchoring {
@@ -264,6 +269,12 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		// The renderer flushes raw bytes before its text. Wait at least
+		// one frame at 10 FPS after the logo rows change, or a clear
+		// and redraw can immediately erase the images we just sent.
+		if time.Since(o.changed) < 110*time.Millisecond {
+			return m, m.schedule()
+		}
 		if seq := o.frame(v); seq != "" {
 			return m, tea.Raw(seq)
 		}
@@ -286,6 +297,12 @@ func (m *overlayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // Tea writes raw output before each frame, so the images go out on a
 // later tick than the frame they belong to.
 func (m *overlayModel) schedule() tea.Cmd {
+	// Restarting the timer for every event starved it whenever the
+	// renderer received input faster than one event every 60ms.
+	if m.o.pending {
+		return nil
+	}
+	m.o.pending = true
 	m.o.gen++
 	gen := m.o.gen
 	return tea.Tick(60*time.Millisecond, func(time.Time) tea.Msg { return overlayTick{gen} })
@@ -296,6 +313,20 @@ func (m *overlayModel) View() tea.View {
 		return tea.NewView("") // the cursor still marks where the frame starts
 	}
 	v := m.inner.View()
+	o := m.o
+	if v.AltScreen != o.alt {
+		o.alt, o.drawn = v.AltScreen, ""
+		o.anchoring, o.asked = false, false
+		if !v.AltScreen {
+			o.lost, o.anchorN = true, 0
+		}
+	}
+	// A tall menu can scroll the frame and disappear before a paint
+	// tick. Keep track of the origin on each rendered frame.
+	o.scroll(v)
+	if sig := o.logoRows(v); sig != o.visible {
+		o.visible, o.changed, o.drawn = sig, time.Now(), ""
+	}
 	if m.o.anchoring && v.Cursor == nil && !v.AltScreen {
 		// Bubble Tea leaves the cursor where the frame says, so the
 		// terminal's answer is the frame's top row.
@@ -365,6 +396,30 @@ func (o *Overlay) locate(content string) []place {
 	return out
 }
 
+func (o *Overlay) scroll(v tea.View) {
+	if !v.AltScreen && !o.lost && o.top > 0 && o.rows > 0 {
+		o.top = min(o.top, max(1, o.rows-frameHeight(v)+1))
+	}
+}
+
+func (o *Overlay) logoRows(v tea.View) string {
+	sum := fnv.New64a()
+	// The inline renderer clears and rebuilds the whole frame when
+	// it grows or shrinks, even for a change below every logo.
+	fmt.Fprintf(sum, "%v|%d|%d|%d|", v.AltScreen, o.rows, o.cols, frameHeight(v))
+	// A blink or a moving mascot elsewhere on screen must not resend
+	// every PNG. Include the entire logo row so selection changes repaint.
+	for i, row := range strings.Split(v.Content, "\n") {
+		for needle := range o.needles {
+			if strings.Contains(row, needle) {
+				fmt.Fprintf(sum, "%d|%s\n", i, row)
+				break
+			}
+		}
+	}
+	return fmt.Sprintf("%x", sum.Sum64())
+}
+
 // frame is the escape sequence drawing the logos on v, or "" when there
 // is nothing new to draw.
 func (o *Overlay) frame(v tea.View) string {
@@ -378,16 +433,12 @@ func (o *Overlay) frame(v tea.View) string {
 		}
 		// A frame taller than the room below it scrolls the screen up;
 		// it never comes back down.
-		h := frameHeight(v)
-		if o.top+h-1 > o.rows {
-			o.top = max(o.rows-h+1, 1)
-		}
-		top = o.top
+		o.scroll(v)
+		// The inline renderer discards leading rows of an oversized
+		// frame. The first visible row then lands on screen row 1.
+		top = o.top - max(0, frameHeight(v)-o.rows)
 	}
-	sum := fnv.New64a()
-	fmt.Fprintf(sum, "%v|%d|%d|%d|", v.AltScreen, top, o.rows, o.cols)
-	sum.Write([]byte(v.Content))
-	sig := fmt.Sprintf("%x", sum.Sum64())
+	sig := fmt.Sprintf("%d|%s", top, o.logoRows(v))
 	if sig == o.drawn {
 		return ""
 	}
@@ -396,7 +447,7 @@ func (o *Overlay) frame(v tea.View) string {
 	for _, p := range o.locate(v.Content) {
 		row := top + p.row
 		// Never on the last row: an image there could scroll the screen.
-		if row >= o.rows || p.col+2 > o.cols {
+		if row < 1 || row >= o.rows || p.col+2 > o.cols {
 			continue
 		}
 		img := o.image(p.name)
@@ -420,6 +471,28 @@ func (o *Overlay) frame(v tea.View) string {
 		b.WriteString("\x1b8")
 	}
 	return b.String()
+}
+
+// stamp is for lines printed directly between Bubble Tea programs.
+// The overlay cannot revisit scrollback. Advance two cells first, then
+// paint over them and restore the cursor. Spaces after an image erase it.
+func (o *Overlay) stamp(s string) string {
+	if o == nil || o.proto != ProtoITerm {
+		return s
+	}
+	for token, name := range o.needles {
+		if !strings.Contains(s, token) {
+			continue
+		}
+		if img := o.image(name); img != "" {
+			under := token
+			if o.bg == nil {
+				under = "  "
+			}
+			return strings.Replace(s, token, under+"\x1b7\x1b[2D"+img+"\x1b8", 1)
+		}
+	}
+	return s
 }
 
 // image is a logo's escape sequence, made once.

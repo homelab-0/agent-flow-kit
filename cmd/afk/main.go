@@ -222,6 +222,17 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 	opt.RunHere = isCore
 	if isCore {
 		opt.Alerts = func(p *engine.Pools) ([]string, func([]string)) { return tuiAlerts(context.Background(), c, p) }
+		opt.ContextPolicy = func(warnOnly bool) string {
+			repo := opt.Flags.Repo
+			if repo == "" {
+				repo = c.Cwd
+			}
+			s, err := c.LoadSettings(repo)
+			if err != nil {
+				return "Unable to read conversation settings"
+			}
+			return contextPolicy(s, warnOnly)
+		}
 		opt.Follows = func() bool { return follows(c, opt.Flags.Repo) }
 	}
 	var ran *ranHere
@@ -272,6 +283,11 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		} else {
 			conv, reroute = nil, false
 		}
+		// Each turn owns a new Bubble Tea program. An answer, a CLI or
+		// a session listing may have scrolled the old prompt anywhere.
+		if opt.Resumed && overlay != nil {
+			overlay = tui.NewOverlay(os.Getenv)
+		}
 		typed := opt.Draft // what the composer opens with: a failed task, say
 		model := tui.New(eng, opt)
 		p := tea.NewProgram(tui.WithKittyLogos(tui.WithOverlay(model, overlay), logos), tea.WithFPS(opt.FPS))
@@ -283,6 +299,8 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		}
 		// terminal.status may have been changed on the Config tab.
 		status.SetOn(statusOn())
+		transcript := tui.NewTheme(dark).WithLogos(logos).WithTranscript(overlay)
+		runner.theme = transcript
 		dec := model.Decision()
 		draft := ""
 		next, done, code := afterCard(dec, opt.Compose, sessions, last)
@@ -299,7 +317,6 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 			pend = nil // the composer put the pins back
 		}
 		if dec.Switch != "" && isCore {
-			runner.theme = tui.NewTheme(dark).WithLogos(logos)
 			// The conversation is kept until the next task takes the
 			// note: if that fails, /switch can pick another CLI, or the
 			// conversation can go on where it was.
@@ -323,7 +340,6 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 			opt.Header = nil
 		}
 		if dec.Rollover && isCore && conv != nil && pend == nil {
-			runner.theme = tui.NewTheme(dark).WithLogos(logos)
 			status.Report(progstat.Working, "writing a note for a fresh session")
 			s := sessionSettings(c, dec.Flags.Repo)
 			if h, note := runner.rollover(dec, conv, "", s.RolloverSummary, true); h != nil {
@@ -336,7 +352,6 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 			opt.Header = nil
 		}
 		if dec.Second && isCore {
-			runner.theme = tui.NewTheme(dark).WithLogos(logos)
 			status.Report(progstat.Working, "second opinion")
 			next = runner.second(dec, runner.last)
 			status.Report(progstat.Done, "second opinion")
@@ -344,7 +359,6 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		}
 		reroute = conv != nil && dec.Reroute
 		if dec.RunHere && isCore {
-			runner.theme = tui.NewTheme(dark).WithLogos(logos)
 			runner.handoff = pend
 			r, cv, again := runner.run(dec, conv)
 			if runner.handoff == nil {
@@ -376,7 +390,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 			opt.Header = nil
 		}
 		if dec.Open && dec.OpenWhich != "" {
-			theme := tui.NewTheme(dark).WithLogos(logos)
+			theme := transcript
 			s, why := sessionToOpen(dec.OpenWhich, shownSessions)
 			if why != "" {
 				next = why
@@ -394,7 +408,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		}
 		if dec.Open && dec.OpenWhich == "" && ran != nil {
 			status.Report(progstat.Clear, "")
-			code := openSession(eng, c.Harness, ran, tui.NewTheme(dark).WithLogos(logos))
+			code := openSession(eng, c.Harness, ran, transcript)
 			status.Report(progstat.Idle, "")
 			if conv != nil && ran.rec.Session != "" && ran.rec.Session == conv.session {
 				conv.reopened(c.Home, c.Getenv)
@@ -406,7 +420,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if dec.Launch {
 			opt.Header = hdr
 			status.Report(progstat.Clear, "")
-			last = openCLI(eng, dec, opt, dark, motion, width, logos)
+			last = openCLI(eng, dec, opt, dark, motion, width, transcript)
 			status.Report(progstat.Idle, "")
 			sessions++
 			if args.Yes {
@@ -1221,8 +1235,7 @@ func nextConversation(conv *conversation, res oneshot.Result, stopped bool, rout
 
 // openCLI gives the terminal to the chosen CLI, then prints the receipt
 // and asks for a rating. It returns the CLI's exit code.
-func openCLI(eng tui.Backend, dec tui.Decision, opt tui.Options, dark, motion bool, width int, logos tui.Logos) int {
-	theme := tui.NewTheme(dark).WithLogos(logos)
+func openCLI(eng tui.Backend, dec tui.Decision, opt tui.Options, dark, motion bool, width int, theme tui.Theme) int {
 	art := opt.Header != nil && opt.Header.Art
 	s := sessionInfo{eng: eng, route: dec.Route, plan: dec.Plan, before: dec.Pools.Headroom(dec.Route.EntitlementPool), prompt: dec.Prompt, pick: dec.Pick}
 	if p := dec.PassedOver; p != nil {

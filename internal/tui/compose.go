@@ -14,9 +14,8 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
-// The composer is what plain `afk` opens with: Esc's startup animation,
-// then an input bar under the header, a status line with every route's
-// headroom, and a hint line. ↵ routes the task and the card takes over.
+// Plain afk shows the prompt as Esc walks in. Enter runs here, while
+// Ctrl+O opens the route card for a native CLI session.
 
 // Startup animation timings (mascot spec).
 const (
@@ -37,7 +36,7 @@ var taskKinds = []string{"auto", "coding", "quick", "complex", "review", "archit
 // exitHint is shown after one ctrl+c on an empty input.
 const exitHint = "press ctrl+c again to exit"
 
-const composePlaceholder = "Describe a task. AFK routes it to the right CLI."
+const composePlaceholder = "Describe a task. AFK will choose an agent."
 
 // followPlaceholder is the input's hint while a conversation is open.
 const followPlaceholder = "Follow up, or /new for a fresh conversation."
@@ -85,6 +84,7 @@ func (m *Model) compact() bool { return m.width > 0 && m.width < compactBelow }
 // previewCmd routes an empty task in the background, for the status
 // line's routes and headroom. A failure just leaves the line without them.
 func (m *Model) previewCmd() tea.Cmd {
+	m.previewFailed = false
 	m.previewGen++
 	be, f, parent, gen := m.be, m.previewFlags(), m.ctx, m.previewGen
 	return func() tea.Msg {
@@ -146,6 +146,27 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
 	armed := m.exitArmed
 	m.exitArmed = false
+	if m.help && m.opt.RunHere && m.cin.Value() == "" {
+		examples := m.examples()
+		switch key {
+		case "up", "down":
+			step := 1
+			if key == "up" {
+				step = -1
+			}
+			m.example = (m.example + len(examples) + step) % len(examples)
+			return nil
+		case "enter", "tab":
+			m.cin.SetValue(examples[m.example])
+			m.cin.CursorEnd()
+			m.help = false
+			return nil
+		case "esc", "?":
+			m.help = false
+			return nil
+		}
+		m.help = false
+	}
 	if m.menuKey(key) {
 		return nil
 	}
@@ -195,6 +216,7 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "?":
 		if m.cin.Value() == "" {
+			m.example = 0
 			m.help = !m.help
 			return nil
 		}
@@ -233,6 +255,11 @@ func (m *Model) submit(here bool) tea.Cmd {
 	if name, arg, _ := strings.Cut(text, " "); name == "/update" && m.opt.Panel != nil {
 		m.cin.SetValue("")
 		return m.runUpdate(strings.TrimSpace(arg))
+	}
+	if text == "/help" {
+		m.cin.SetValue("")
+		m.help, m.example = true, 0
+		return nil
 	}
 	if text == "/exit" || text == "/quit" {
 		return m.finish(Decision{Cancelled: true, Exit: true})
@@ -489,9 +516,15 @@ func (m *Model) composeLines() []line {
 		out = append(out, menu...)
 		return append(out, line{sg(t.Dim, "  "), sg(t.Key, "↑↓"), sg(t.Dim, " pick · "), sg(t.Key, "tab"), sg(t.Dim, " complete · "), sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "esc"), sg(t.Dim, " close")})
 	}
+	if m.help && m.opt.RunHere && m.height > 0 && m.height < 16 {
+		return append([]line{m.inputBar(w)}, m.guide(w, 1)...)
+	}
 	out = append(out, m.statusLine(w))
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))
+	}
+	if m.help && m.opt.RunHere {
+		return append(out, m.guide(w, len(out))...)
 	}
 	if m.help {
 		for _, l := range []line{
@@ -507,16 +540,29 @@ func (m *Model) composeLines() []line {
 		}
 		return out
 	}
-	hint := line{sg(t.Dim, "  ")}
 	if m.opt.RunHere {
-		hint = append(hint, sg(t.Key, "↵"), sg(t.Dim, " run · "), sg(t.Key, "ctrl+o"), sg(t.Dim, " route card · "))
+		keys := line{sg(t.Key, "  ↵"), sg(t.Dim, " run · "), sg(t.Key, "ctrl+o"), sg(t.Dim, " route card · ")}
+		if w < 65 {
+			keys = line{sg(t.Key, "  ↵"), sg(t.Dim, " run · ")}
+		}
+		switch {
+		case m.cin.Value() != "":
+			keys = append(keys, sg(t.Key, "tab"), sg(t.Dim, " task · "), sg(t.Key, "esc"), sg(t.Dim, " clear"))
+		case m.conversation() != nil:
+			keys = append(keys, sg(t.Key, "/context"), sg(t.Dim, " · "), sg(t.Key, "/new"), sg(t.Dim, " · "), sg(t.Key, "?"), sg(t.Dim, " help"))
+		default:
+			keys = append(keys, sg(t.Key, "?"), sg(t.Dim, " examples & help · "), sg(t.Key, "/"), sg(t.Dim, " commands"))
+		}
+		out = append(out, fitLine(keys, w))
+	} else {
+		hint := line{sg(t.Dim, "  ")}
+		hint = append(hint, sg(t.Key, "tab"), sg(t.Dim, " task · "), sg(t.Key, "/"), sg(t.Dim, " commands · "))
+		if m.opt.Panel != nil {
+			hint = append(hint, sg(t.Key, "2-9"), sg(t.Dim, " tabs · "))
+		}
+		hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
+		out = append(out, fitLine(hint, w))
 	}
-	hint = append(hint, sg(t.Key, "tab"), sg(t.Dim, " task · "), sg(t.Key, "/"), sg(t.Dim, " commands · "))
-	if m.opt.Panel != nil {
-		hint = append(hint, sg(t.Key, "2-9"), sg(t.Dim, " tabs · "))
-	}
-	hint = append(hint, sg(t.Key, "?"), sg(t.Dim, " shortcuts"))
-	out = append(out, fitLine(hint, w))
 	rows, _ := m.alertLines(composeAlertIndent)
 	out = append(out, rows...)
 	if m.notice != "" {
@@ -638,6 +684,13 @@ func (m *Model) statusLine(w int) line {
 		}
 	}
 	l = append(l, sg(t.Plain, " "))
+	if m.previewFailed {
+		hint := " No preview · press 2 to check agents"
+		if f.Model != "" || f.Harness != "" {
+			hint = " Can't preview this choice · /clear to unpin"
+		}
+		return fitLine(line{sg(t.Warn, hint)}, w)
+	}
 	if m.preview == nil {
 		return fitLine(append(l, sg(t.Dim, " checking routes…")), w)
 	}
@@ -647,7 +700,9 @@ func (m *Model) statusLine(w int) line {
 		switch {
 		case r.PoolHeadroomPct != nil:
 			l = append(l, sg(t.style(t.headroom(r.PoolHeadroomPct)), " "+poolLeft(r)))
-		case r.CostClass == "free" || r.CostClass == "local":
+		case r.CostClass == "local":
+			l = append(l, sg(t.OK, " local"))
+		case r.CostClass == "free":
 			l = append(l, sg(t.OK, " free"))
 		default:
 			l = append(l, sg(t.Dim, " "+poolLeft(r)))

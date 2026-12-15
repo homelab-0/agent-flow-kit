@@ -40,9 +40,10 @@ type RunModel struct {
 	// to run it, or a caller whose program ended without running it.
 	begun atomic.Bool
 	// log is what the CLI has done in this attempt.
-	log   session.Log
-	width int
-	done  bool
+	log    session.Log
+	width  int
+	height int
+	done   bool
 	// Stopped: the person stopped the turn.
 	Stopped bool
 	// Status, when set, is what to write to the terminal when the turn
@@ -166,7 +167,7 @@ func (m *RunModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.theme = NewTheme(msg.IsDark())
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
+		m.width, m.height = msg.Width, msg.Height
 	case spinMsg:
 		m.spin++
 		if !m.done {
@@ -224,7 +225,9 @@ func (m *RunModel) Render() string {
 		w = 80
 	}
 	for _, n := range m.notes {
-		out = append(out, line{sg(t.Dim, "  "+n)})
+		for _, s := range wrapAll(n, max(12, w-3)) {
+			out = append(out, line{sg(t.Dim, "  "+s)})
+		}
 	}
 	out = append(out, t.stepLines(m.log, liveSteps, w)...)
 	if tail := answerTail(m.log.Text(), liveLines, w-2); len(tail) > 0 {
@@ -246,14 +249,42 @@ func (m *RunModel) Render() string {
 		what = "Stopping"
 	}
 	l := line{sg(t.Accent, " "+glyph+" "), sg(t.Bold, what)}
-	if detail != "" {
-		l = append(l, sg(t.Dim, "  "+detail))
-	}
-	l = append(l, sg(t.Dim, " · "+duration(m.now().Sub(m.started))))
+	tail := line{sg(t.Dim, " · "+duration(m.now().Sub(m.started)))}
 	if !m.Stopped {
-		l = append(l, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
+		tail = append(tail, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
 	}
-	return join(append(out, l))
+	// On narrow screens the spinner and route can stand alone.
+	if !m.Stopped && detail != "" && l.width()+2+lenCells(detail)+tail.width() >= w {
+		l = line{sg(t.Accent, " "+glyph)}
+	}
+	if room := w - 1 - l.width() - tail.width() - 2; detail != "" && room > 0 {
+		l = append(l, sg(t.Dim, "  "+truncate(detail, room)))
+	}
+	l = append(l, tail...)
+	// The live turn owns the animation. Keep the answer and the stop
+	// key visible even on short terminals and when output grows.
+	if m.motion && w >= compactBelow && m.height >= max(14, len(out)+8) {
+		pose, caption := m.workingPose()
+		scene := t.escLines(Sprite(pose))
+		status := line{sg(t.Accent, glyph+" "), sg(t.Bold, what), sg(t.Dim, " · "+duration(m.now().Sub(m.started)))}
+		if !m.Stopped {
+			status = append(status, sg(t.Key, "   esc"), sg(t.Dim, " stop"))
+		}
+		for i, row := range scene {
+			row = append(row, sg(t.Dim, "   "))
+			switch i {
+			case 1:
+				row = append(row, status...)
+			case 2:
+				row = append(row, sg(t.Plain, detail))
+			case 4:
+				row = append(row, sg(t.Dim, caption))
+			}
+			out = append(out, fitLine(row, w-1))
+		}
+		return join(out)
+	}
+	return join(append(out, fitLine(l, w-1)))
 }
 
 // stepLines are the last n steps of a turn, one a line, with a count of

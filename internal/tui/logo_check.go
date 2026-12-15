@@ -199,7 +199,7 @@ func (c LogoCheck) sample(t Theme, name, tag, label string, slot int) string {
 			img = markSeg(m).s
 		}
 	case c.Mode == LogosImage && c.Proto == ProtoITerm:
-		img = "\x1b7" + itermImage(pngData) + "\x1b8  "
+		img = "  \x1b7\x1b[2D" + itermImage(pngData) + "\x1b8"
 	case c.Mode == LogosImage && (c.Replies.Sixel || c.Forced):
 		w, h := c.sixelSize()
 		if im, err := png.Decode(bytes.NewReader(pngData)); err == nil && w > 0 {

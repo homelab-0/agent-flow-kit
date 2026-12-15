@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func envOf(kv ...string) func(string) string {
@@ -163,6 +164,7 @@ func TestOverlayInline(t *testing.T) {
 	}
 	// ...and the answer places the frame, hides the cursor and draws.
 	m.Update(tea.CursorPositionMsg{X: 0, Y: 9})
+	o.changed = time.Time{} // the resized text has flushed
 	if o.lost || o.top != 10 || m.View().Cursor != nil {
 		t.Fatalf("lost %v top %d cursor %v", o.lost, o.top, m.View().Cursor)
 	}
@@ -412,5 +414,96 @@ func TestITermImage(t *testing.T) {
 	s := itermImage([]byte("png"))
 	if s != "\x1b]1337;File=inline=1;size=3;width=2;height=1;preserveAspectRatio=1;doNotMoveCursor=1:cG5n\a" {
 		t.Errorf("%q", s)
+	}
+}
+
+func TestOverlayDuringTypingAndScrollback(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 10, 30, 90
+	mark := markSeg(tagMarks()["claude"]).s
+	m := &overlayModel{inner: inlineModel{"heading\n" + mark + " Claude\nfooter"}, o: o}
+	_, cmd := m.Update(tea.KeyPressMsg{Text: "a"})
+	if cmd == nil {
+		t.Fatal("no initial timer")
+	}
+	gen := o.gen
+	for range 50 {
+		m.Update(tea.KeyPressMsg{Text: "b"})
+	}
+	if o.gen != gen {
+		t.Fatal("continuous input starved image timer")
+	}
+	_, paint := m.Update(overlayTick{gen})
+	if paint == nil {
+		t.Fatal("no image after typing")
+	}
+	if seq := o.frame(tea.NewView("different Esc pose\n" + mark + " Claude\nfooter")); seq != "" {
+		t.Fatal("retransmitted PNG for unrelated animation")
+	}
+	if seq := o.frame(tea.NewView("heading\n" + mark + " selected\nfooter")); seq == "" {
+		t.Fatal("did not redraw changed logo row")
+	}
+	m.inner = inlineModel{strings.Repeat("menu\n", 26)}
+	m.View()
+	if o.top != 4 {
+		t.Fatalf("lost scroll before next tick: %d", o.top)
+	}
+	theme := NewTheme(true).WithLogos(PixelLogos()).WithTranscript(o)
+	route := engine.Route{Harness: "claude", Model: "sonnet"}
+	for _, s := range []string{theme.LaunchText(route, "here", "r-one", false, 80), theme.SessionRuleText(route)} {
+		if strings.Count(s, "]1337;File=") != 1 || !strings.Contains(s, "\x1b7\x1b[2D") || !strings.Contains(s, "\a\x1b8") {
+			t.Fatal("scrollback printed plain initials or lost cursor")
+		}
+	}
+	if s := NewTheme(true).LaunchText(route, "here", "r-one", false, 80); strings.Contains(s, "]1337;") {
+		t.Fatal("forced images on text terminal")
+	}
+}
+
+func TestOverlayWaitsForTextRedraw(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 1, 30, 90
+	mark := markSeg(tagMarks()["claude"]).s
+	m := &overlayModel{inner: inlineModel{mark + "\nfirst animation frame"}, o: o}
+	m.View()
+	_, next := m.Update(overlayTick{gen: o.gen})
+	if next == nil || !o.pending || o.drawn != "" {
+		t.Fatal("raw image raced the upcoming text frame")
+	}
+	o.changed = time.Time{}
+	m.inner = inlineModel{mark + "\nanother animation frame"}
+	m.View()
+	m.Update(overlayTick{gen: o.gen})
+	if o.drawn == "" {
+		t.Fatal("animation starved the paint")
+	}
+	m.inner = inlineModel{"menu"}
+	m.View()
+	m.inner = inlineModel{mark}
+	m.View()
+	if o.drawn != "" {
+		t.Fatal("rapid changes left a stale image signature")
+	}
+}
+
+func TestOverlayHeightChangeRedraw(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 1, 40, 60
+	mark := markSeg(tagMarks()["claude"]).s
+	for _, s := range []string{mark, mark + "\nhelp", mark} {
+		if o.frame(tea.NewView(s)) == "" {
+			t.Fatal("inline height change erased image")
+		}
+	}
+}
+
+func TestOverlayClippedRows(t *testing.T) {
+	o := NewOverlay(envOf("TERM_PROGRAM", "iTerm.app"))
+	o.holding, o.top, o.rows, o.cols = false, 4, 12, 80
+	mark := markSeg(tagMarks()["claude"]).s
+	v := tea.NewView(mark + strings.Repeat("\n", 12) + "   " + mark + "\nfooter")
+	seq := o.frame(v)
+	if strings.Count(seq, "]1337;File=") != 1 || !strings.Contains(seq, ansi.CursorPosition(4, 11)) {
+		t.Fatal("expected only the visible logo at row 11")
 	}
 }

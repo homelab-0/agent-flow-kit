@@ -82,6 +82,8 @@ type Options struct {
 	// tabs whether a task run here still carries a conversation on:
 	// session.follow can be switched there.
 	Follows func() bool
+	// ContextPolicy describes the current follow and rollover settings on demand.
+	ContextPolicy func(warnOnly bool) string
 	// Alerts, when set, is asked for the limit alerts to show each time
 	// pool usage is read: the ones not shown here before. shown, when
 	// not nil, is called with the lines that were on a screen that draws
@@ -293,13 +295,15 @@ type Model struct {
 	planFailed bool
 
 	// The composer.
-	cin        textinput.Model
-	introStart time.Time
-	taskIdx    int
-	help       bool
-	menuSel    int  // the selected row of the command menu
-	menuOff    bool // esc closed the menu until the input changes
-	exitArmed  bool // ctrl+c was pressed once on an empty input
+	cin           textinput.Model
+	introStart    time.Time
+	taskIdx       int
+	help          bool
+	example       int
+	previewFailed bool
+	menuSel       int  // the selected row of the command menu
+	menuOff       bool // esc closed the menu until the input changes
+	exitArmed     bool // ctrl+c was pressed once on an empty input
 	// preview is an empty task routed for the status line and the
 	// menus: every CLI's route and what is left of its plan. It is the
 	// last one routed with no CLI or model pinned, since a pinned one
@@ -680,6 +684,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.gen != m.previewGen {
 			return m, nil
 		}
+		m.previewFailed = msg.ex == nil
 		m.pinned, m.previewFor = msg.ex, msg.f
 		// The status line and the menus keep the routes of every CLI:
 		// a preview that failed (a mistyped model) or has the pinned
@@ -688,6 +693,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.preview = msg.ex
 		}
 		return m, nil
+	case tea.PasteMsg:
+		if m.st == sIntro || m.st == sCompose {
+			m.help = false
+			m.st = sCompose
+			m.menuOff, m.menuSel = false, 0
+		}
 	case updateDoneMsg:
 		m.notice = "back from the update"
 		if msg.err != nil {
@@ -971,11 +982,11 @@ func (m *Model) openPanel(tab Tab) tea.Cmd {
 // Render is the view as a string (for tests and the final frame).
 func (m *Model) Render() string {
 	body := m.render()
-	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) {
+	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) || (m.help && m.opt.RunHere) {
 		return body
 	}
-	if m.st == sDone && body == "" {
-		return ""
+	if m.st == sDone && (body == "" || m.dec.RunHere) {
+		return body
 	}
 	pose, status := m.escState()
 	head := join(m.theme.HeaderLines(*m.opt.Header, pose, status, m.width))
@@ -991,6 +1002,9 @@ func (m *Model) render() string {
 	compact := w > 0 && w < compactBelow
 	switch m.st {
 	case sIntro:
+		if m.opt.RunHere {
+			return join(m.composeLines())
+		}
 		return ""
 	case sCompose:
 		return join(m.composeLines())

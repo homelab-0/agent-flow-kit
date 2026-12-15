@@ -46,6 +46,7 @@ jobs:
           go build -o "$RUNNER_TEMP/afk" ./cmd/afk
           python3 cmd/afk/testdata/consensus_smoke.py "$RUNNER_TEMP/afk"
           python3 cmd/afk/testdata/continuity_smoke.py "$RUNNER_TEMP/afk"
+          python3 cmd/afk/testdata/iterm_smoke.py "$RUNNER_TEMP/afk"
       # Most tests stand in for the vendor CLIs with shell scripts and
       # check unix file modes, so on Windows only the packages that don't
       # rely on either run. The list grows as tests are made portable.

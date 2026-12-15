@@ -78,6 +78,7 @@ type Theme struct {
 	selbg, inbar                       color.Color
 	badges                             map[string]color.Color
 	logos                              Logos
+	transcript                         *Overlay
 }
 
 // NewTheme resolves the palette for a dark or light background.

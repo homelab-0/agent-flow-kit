@@ -1,0 +1,98 @@
+package tui
+
+import "math"
+
+// Examples are editable drafts. Opening the guide and selecting an
+// example must never authorize an agent start.
+func (m *Model) examples() []string {
+	if m.conversation() != nil {
+		return []string{
+			"Summarize what we decided and what remains.",
+			"What could go wrong with this approach?",
+			"How can I verify the result?",
+		}
+	}
+	return []string{
+		"Explain this project and show me where to start.",
+		"Review my changes and flag likely bugs.",
+		"Find the test command and explain what it checks.",
+	}
+}
+
+func (m *Model) guide(w, used int) []line {
+	t := m.theme
+	var out []line
+	room := math.MaxInt
+	if m.height > 0 {
+		room = max(1, m.height-used)
+	}
+	add := func(key, desc string) {
+		lines := wrapAll(desc, max(12, w-lenCells(key)-4))
+		if len(lines)+len(out) > room {
+			return
+		}
+		for i, s := range lines {
+			lead := "  " + key
+			if i > 0 {
+				lead = col("", lenCells(key)+2)
+			}
+			out = append(out, line{sg(t.Key, lead), sg(t.Dim, "  "+s)})
+		}
+	}
+	if room < 6 || w < 30 {
+		head := line{sg(t.Key, "  ↑↓ choose · ↵ edit · Esc close")}
+		selected := line{sg(t.Accent, "  › "), sg(t.Bold, m.examples()[m.example])}
+		if room == 1 {
+			return []line{fitLine(selected, w)}
+		}
+		return []line{fitLine(head, w), fitLine(selected, w)}
+	}
+	out = append(out, fitLine(line{sg(t.Bold, "  Try a prompt"), sg(t.Dim, "   ↑↓ choose · ↵ edit")}, w))
+	for i, s := range m.examples() {
+		label := line{sg(t.Plain, "    "+s)}
+		if m.example == i {
+			label = line{sg(t.Accent, "  › "), sg(t.Bold, s)}
+		}
+		if i == m.example && label.width() > w {
+			for j, part := range wrapAll(s, w-4) {
+				prefix := "  › "
+				if j > 0 {
+					prefix = "    "
+				}
+				out = append(out, line{sg(t.Accent, prefix), sg(t.Bold, part)})
+			}
+		} else {
+			out = append(out, fitLine(label, w))
+		}
+	}
+	if len(out) >= room {
+		return out[:room]
+	}
+	out = append(out, nil)
+	if room < 13 {
+		add("Esc", "Close help.")
+		add("/", "Browse commands.")
+		return out
+	}
+	if m.conversation() == nil {
+		add("Start", "Describe a task. AFK picks an agent.")
+		add("Ctrl+O", "Review the choice and open the agent’s own CLI.")
+		add("/mode", "Choose permissions before sending a task.")
+	} else {
+		add("Continue", "Type a follow-up to stay in this conversation.")
+		add("/new", "Start over without the previous messages.")
+		if m.conversation().warnOnly() {
+			add("Tip", "Ask for a summary before starting over.")
+		} else {
+			add("/checkpoint", "Save a native plan turn to resume later.")
+		}
+	}
+	add("/context", "Check context usage and rollover settings.")
+	add("/", "Search commands by what they do.")
+	if w >= 60 {
+		add("Tab", "Insert the selected example for editing.")
+		add("2–9", "Open a tab while the prompt is empty.")
+	}
+	add("Esc", "Close help. Ctrl+D exits on an empty prompt.")
+	return out
+}
