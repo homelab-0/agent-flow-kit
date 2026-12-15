@@ -114,3 +114,12 @@ func TestAutomaticContinuationIsQuietUntilRequested(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestContextMissingOllamaWindow(t *testing.T) {
+	cv := &Conversation{Harness: "claude", Turn: 2, Route: engine.Route{LaunchClass: "claude-local", Engine: "ollama"},
+		Context: &session.Context{Used: 12000, Source: session.SourceClaudeStream}}
+	m, _ := pinnedCompose(t, cv, nil)
+	if s := m.contextCmd(); !strings.Contains(s, "Ollama did not confirm") || strings.Contains(s, "claude reports no") {
+		t.Fatal(s)
+	}
+}

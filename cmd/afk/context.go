@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
+	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/localstore"
+	"github.com/homelab-0/agent-flow-kit/internal/router"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
@@ -31,9 +36,48 @@ func turnContext(home string, getenv func(string) string, r engine.Route, sess s
 	}
 	if log.Context != nil {
 		c := *log.Context
+		// Claude Code can report its own 1M default even when the
+		// model it is running in Ollama has only 32K loaded.
+		if r.IsLocal() && r.Engine == "ollama" {
+			c.Window = ollamaWindow(r)
+			c.Source = session.SourceClaudeStream
+			if c.Window > 0 {
+				c.Source = session.SourceClaudeStream + " and ollama /api/ps"
+			}
+		}
 		cx = &c
 	}
 	return cx, log.Compactions, false
+}
+
+// ollamaWindow reads the running model after the turn so cold starts
+// and changes in load settings are reflected in the rollover decision.
+// No credentials, proxies, redirects or model-loading requests.
+func ollamaWindow(r engine.Route) int {
+	if r.Model == "" || !router.IsLoopbackURL(r.EngineURL) {
+		return 0
+	}
+	client := &http.Client{
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		Timeout:       400 * time.Millisecond,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	m, loaded, err := ollamaLoaded(context.Background(), localstore.Ollama{Base: r.EngineURL, Client: client}, r.Model)
+	if err != nil || !loaded || m.Context <= 0 {
+		return 0
+	}
+	return m.Context
+}
+
+// A stopped CLI may have no result and therefore no window. An Ollama
+// model can reload with different settings even between adjacent turns.
+func retainTurnWindow(r engine.Route, current, previous *session.Context, previousModel string) {
+	if current == nil || current.Window > 0 || previous == nil || previous.Window <= 0 || (r.IsLocal() && r.Engine == "ollama") {
+		return
+	}
+	if previous.Source == current.Source && r.Model != "" && r.Model == previousModel {
+		current.Window = previous.Window
+	}
 }
 
 // recordContext is the run record's context: nil when the CLI reported
