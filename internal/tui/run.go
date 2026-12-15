@@ -253,6 +253,10 @@ func (m *RunModel) Render() string {
 	if !m.Stopped {
 		tail = append(tail, sg(t.Dim, "   "), sg(t.Key, "esc"), sg(t.Dim, " stop"))
 	}
+	// On narrow screens the spinner and route can stand alone.
+	if !m.Stopped && detail != "" && l.width()+2+lenCells(detail)+tail.width() >= w {
+		l = line{sg(t.Accent, " "+glyph)}
+	}
 	if room := w - 1 - l.width() - tail.width() - 2; detail != "" && room > 0 {
 		l = append(l, sg(t.Dim, "  "+truncate(detail, room)))
 	}
