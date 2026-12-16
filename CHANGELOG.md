@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.31.0...v0.32.0) (2026-12-16)
+
+
+### Features
+
+* **tui:** discover project tests and run a local check without losing the draft ([#451](https://github.com/homelab-0/agent-flow-kit/issues/451)) ([d3f4c67](https://github.com/homelab-0/agent-flow-kit/commit/d3f4c676fe5726835c76e4312c74e1b1633eff27))
+
 ## [0.31.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.30.0...v0.31.0) (2026-12-16)
 
 
