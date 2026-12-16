@@ -1,0 +1,102 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/project"
+)
+
+func TestProjectLocalCheck(t *testing.T) {
+	h, stubs, _, home := verifyFixture(t, `echo PRIVATE_LOG
+test -e marker && test ! -e .git && test -z "$TEST_PRIVATE_KEY" && exit 0
+exit 9`)
+	for _, f := range []string{"go.mod", "marker"} {
+		if err := os.WriteFile(f, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := inspectProject(true)
+	if len(p.Suites) != 1 {
+		t.Fatal(p)
+	}
+	s := p.Suites[0]
+	if msg := h.checkProject(t.Context(), s); !strings.Contains(msg, "passed") || strings.Contains(msg, "PRIVATE_LOG") {
+		t.Fatal(msg)
+	}
+	if err := os.Remove("marker"); err != nil {
+		t.Fatal(err)
+	}
+	if msg := h.checkProject(t.Context(), s); !strings.Contains(msg, "exit 9") || strings.Contains(msg, "PRIVATE_LOG") {
+		t.Fatal(msg)
+	}
+	if msg := h.checkProject(t.Context(), project.Suite{Preset: "go; echo unexpected"}); !strings.Contains(msg, "Project changed") {
+		t.Fatal(msg)
+	}
+	if err := os.Remove("go.mod"); err != nil {
+		t.Fatal(err)
+	}
+	if msg := h.checkProject(t.Context(), s); !strings.Contains(msg, "Project changed") {
+		t.Fatal(msg)
+	}
+	setConfig(t, home, "[trust]\nrepos=[]\n")
+	if msg := h.checkProject(t.Context(), s); !strings.Contains(msg, "Trusted folders") {
+		t.Fatal(msg)
+	}
+	if len(stubs.ran) != 0 || h.last != nil {
+		t.Fatal("started a turn")
+	}
+}
+
+func TestProjectRequiresManifestInCopy(t *testing.T) {
+	h, _, _, home := verifyFixture(t, "exit 0")
+	for name, data := range map[string]string{".gitignore": "go.mod\n", "go.mod": "module example.org/test\n"} {
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir("sub", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("sub/test.go", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir("sub")
+	h.c.Cwd = filepath.Join(home, "repo", "sub")
+	p := inspectProject(true)
+	if !p.Above || len(p.Suites) != 1 {
+		t.Fatal(p)
+	}
+	if msg := h.checkProject(t.Context(), p.Suites[0]); !strings.Contains(msg, "changed") {
+		t.Fatal(msg)
+	}
+	if err := os.Remove("../.gitignore"); err != nil {
+		t.Fatal(err)
+	}
+	if msg := h.checkProject(t.Context(), p.Suites[0]); !strings.Contains(msg, "passed") {
+		t.Fatal(msg)
+	}
+}
+
+func TestProjectAttachedCheckSkipsSubstitutedManifest(t *testing.T) {
+	h, stubs, d, _ := verifyFixture(t, "exit 0")
+	if err := os.WriteFile("go.mod", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := inspectProject(true)
+	d.Discovered = &p.Suites[0]
+	d.Verify.Fix = false
+	stubs.answer = func(name string, _ []string) (string, int) {
+		if err := os.Remove("go.mod"); err != nil {
+			t.Error(err)
+		}
+		return said(name, "Done"), 0
+	}
+	var r *ranHere
+	_, out := printed(t, func() { r, _, _ = h.run(d, nil) })
+	if len(stubs.ran) != 1 || r == nil || r.rec.Evidence.Verdict != "drift" {
+		t.Fatal(out)
+	}
+}

@@ -70,6 +70,9 @@ func (m *Model) composeInit() tea.Cmd {
 		m.cin.CursorEnd()
 	}
 	m.notice = m.opt.Notice
+	if m.opt.RunHere && m.opt.Project != nil && m.conversation() == nil && m.opt.Handoff == nil {
+		m.project.info = m.opt.Project(false)
+	}
 	cmds := []tea.Cmd{m.previewCmd(), m.poolsCmd(), tea.RequestBackgroundColor, m.cin.Focus()}
 	if m.opt.Motion && !m.opt.Resumed && m.opt.Header != nil && m.opt.Header.Art && !m.compact() {
 		m.st = sIntro
@@ -147,6 +150,13 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
 	armed := m.exitArmed
 	m.exitArmed = false
+	if m.project.open {
+		return m.projectKey(key)
+	}
+	if key == "ctrl+t" && m.opt.RunHere && m.opt.Project != nil {
+		m.openProject()
+		return nil
+	}
 	if m.help && m.opt.RunHere && m.cin.Value() == "" {
 		examples := m.examples()
 		switch key {
@@ -268,7 +278,7 @@ func (m *Model) submit(here bool) tea.Cmd {
 	}
 	if name, arg, _ := strings.Cut(text, " "); name == "/verify" {
 		m.cin.SetValue("")
-		m.verify = evidence.Verification{}
+		m.verify, m.discovered = evidence.Verification{}, nil
 		preset, fix := strings.CutPrefix(arg, "fix ")
 		v := evidence.Verification{Preset: preset, Fix: fix}
 		switch {
@@ -286,6 +296,15 @@ func (m *Model) submit(here bool) tea.Cmd {
 			if fix {
 				m.notice = "One extra agent turn allowed on repeated failure in edits mode. Tests run as you. /verify off cancels."
 			}
+		}
+		return nil
+	}
+	if text == "/project" {
+		m.cin.SetValue("")
+		if m.opt.RunHere && m.opt.Project != nil {
+			m.openProject()
+		} else {
+			m.notice = "Open /project in chat (plain afk)."
 		}
 		return nil
 	}
@@ -356,7 +375,7 @@ func (m *Model) submit(here bool) tea.Cmd {
 	m.cin.Blur()
 	m.card.Prompt = text
 	if here && text != "" {
-		return m.finish(Decision{RunHere: true, Verify: m.verify})
+		return m.finish(Decision{RunHere: true, Verify: m.verify, Discovered: m.discovered})
 	}
 	return m.reroute()
 }
@@ -540,7 +559,10 @@ func (m *Model) command(text string) string {
 		m.second, m.secondTo = true, strings.TrimSpace(arg)
 		return ""
 	case "new":
-		m.verify = evidence.Verification{}
+		if m.opt.RunHere && m.opt.Project != nil {
+			m.project.info = m.opt.Project(false)
+		}
+		m.verify, m.discovered = evidence.Verification{}, nil
 		if m.opt.Handoff != nil {
 			to := m.opt.Handoff.To
 			m.dropNote()
@@ -562,7 +584,7 @@ func (m *Model) command(text string) string {
 		m.opt.Conversation = &next
 		return "the next task is routed again (it stays here only if " + cv.Harness + " is picked)"
 	case "clear":
-		m.verify = evidence.Verification{}
+		m.verify, m.discovered = evidence.Verification{}, nil
 		f.Harness, f.Model, f.Effort, f.Prefer = "", "", "", ""
 		return ""
 	default:
@@ -585,6 +607,9 @@ func (m *Model) enterHelp() line {
 // status line and the hint line (or the shortcuts).
 func (m *Model) composeLines() []line {
 	t, w := m.theme, boxW(m.width)
+	if m.project.open {
+		return m.projectLines(w)
+	}
 	out := []line{nil}
 	if !m.opt.RunHere && m.opt.Panel != nil && m.width >= compactBelow {
 		// Keep the tab strip on the route picker.
@@ -606,6 +631,9 @@ func (m *Model) composeLines() []line {
 			label = "Check + 1 repair"
 		}
 		out = append(out, fitLine(line{sg(t.Key, "  "+label), sg(t.Dim, " · "+command+" · /verify off")}, w))
+	}
+	if m.opt.RunHere && !m.help && m.verify.Preset == "" && m.notice == "" && m.conversation() == nil && m.opt.Handoff == nil && len(m.project.info.Suites) > 0 && (m.height == 0 || m.height >= 6) {
+		out = append(out, m.projectHint(w))
 	}
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))

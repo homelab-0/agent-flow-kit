@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/homelab-0/agent-flow-kit/internal/config"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
+)
+
+func inspectProject(tools bool) project.Info {
+	dir, err := os.Getwd()
+	if err != nil {
+		return project.Info{}
+	}
+	p := project.Inspect(dir, config.GitRoot(dir))
+	if tools {
+		p.CheckTools()
+	}
+	return p
+}
+
+// A stand-alone project check never calls the router, touches the
+// conversation, writes run history or consumes a queued check.
+func (h *here) checkProject(ctx context.Context, s project.Suite) string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "Cannot read the current folder."
+	}
+	root := h.trustedRoot(dir)
+	if root == "" || h.c.Cwd != "" && !config.SameFile(dir, h.c.Cwd) {
+		return "Check stopped. Review Trusted folders in /config."
+	}
+	plan := evidence.Verification{Preset: s.Preset}
+	if plan.Command() == "" || s.Blocked != "" || !slices.Contains(inspectProject(true).Suites, s) {
+		return "Project changed. Reopen Ctrl+T."
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	v := chatCheck{root: root, dir: dir, plan: plan, discovered: &s}
+	report := evidence.Report{Preset: s.Preset}
+	report.Verdict = v.check(ctx, h.trustedRoot, false, &report)
+	if ctx.Err() == context.Canceled {
+		return "Check cancelled."
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return "Check timed out."
+	}
+	return report.CheckSummary()
+}
+
+// Recheck the convention in the copy. Ignored manifests can be visible
+// in the checkout but absent from an export, changing what a runner does.
+func (v *chatCheck) matchesCopy(dir string) bool {
+	actual, err := filepath.EvalSymlinks(v.dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(v.root, actual)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	for rel != "." {
+		root, rel = filepath.Dir(root), filepath.Dir(rel)
+	}
+	return slices.Contains(project.Inspect(dir, root).Suites, *v.discovered)
+}
