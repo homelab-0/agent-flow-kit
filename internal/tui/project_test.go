@@ -193,3 +193,25 @@ func TestProjectKeepsHiddenAlertsNew(t *testing.T) {
 		t.Fatal("lost visible alert")
 	}
 }
+
+func TestProjectNarrowResultKeepsControls(t *testing.T) {
+	m := projectComposer(t)
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 7})
+	m.opt.ProjectCheck = func(context.Context, project.Suite) string { return "failed (exit 12)" }
+	typeText(m, "keep this draft")
+	m.Update(ctrlT)
+	press(m, "down", "enter")
+	m.Update(ctrlT)
+	press(m, "down", "r")
+	_, run := m.Update(key("y"))
+	m.Update(run())
+	text := ansi.Strip(m.Render())
+	for _, want := range []string{"keep this draft", "pytest", "no:cacheprovider", "failed (exit 12)", "Enter check", "r test now", "x remove", "Esc back"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Count(text, "\n") >= 7 {
+		t.Fatal(text)
+	}
+}

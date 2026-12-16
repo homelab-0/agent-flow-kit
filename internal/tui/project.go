@@ -154,7 +154,8 @@ func (m *Model) projectLines(w int) []line {
 			add(line{sg(t.Plain, "  "+part)})
 		}
 	}
-	key := func(s string) { add(line{sg(t.Key, "  "+s)}) }
+	var footer []line
+	key := func(s string) { footer = append(footer, fitLine(line{sg(t.Key, "  "+s)}, w)) }
 	suite := p.choice()
 	title := "Project"
 	if suite.Name != "" {
@@ -203,22 +204,26 @@ func (m *Model) projectLines(w int) []line {
 		default:
 			if p.message != "" {
 				plain(p.message)
+			} else if p.info.Above {
+				plain("Starts here in a copy. Runs as you.")
 			} else {
-				if p.info.Above {
-					plain("Starts here in a copy. Runs as you.")
-				} else {
-					plain("Runs as you in a copy. No repair.")
-				}
+				plain("Runs as you in a copy. No repair.")
 			}
 			key("Enter check after next answer")
 			key("r test now · Esc back")
 		}
 	}
 	if !p.confirm && p.cancel == nil && m.verify.Preset != "" {
-		key("x remove next check")
+		if len(footer) == 2 && m.height > 0 && len(out)+len(footer) >= m.height {
+			footer = footer[:1]
+			key("r test now · x remove · Esc back")
+		} else {
+			key("x remove next check")
+		}
 	}
-	if m.height > 0 && len(out) > m.height {
-		out = out[:m.height]
+	if m.height > 0 {
+		footer = footer[:min(len(footer), m.height-1)]
+		out = out[:min(len(out), m.height-len(footer))]
 	}
-	return out
+	return append(out, footer...)
 }

@@ -49,7 +49,7 @@ func (h *here) checkProject(ctx context.Context, s project.Suite) string {
 	if ctx.Err() == context.DeadlineExceeded {
 		return "Check timed out."
 	}
-	return report.CheckSummary()
+	return report.CheckResult()
 }
 
 // Recheck the convention in the copy. Ignored manifests can be visible
