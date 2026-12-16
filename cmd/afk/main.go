@@ -268,7 +268,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 	runner := &here{c: c, resume: resume, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	if isCore {
 		opt.Project = inspectProject
-		opt.Memory = runner.memory()
+		opt.Memory = runner.memory
 		opt.ProjectCheck = runner.checkProject
 		opt.CanVerify = func() bool { cwd, err := os.Getwd(); return err == nil && runner.trustedRoot(cwd) != "" }
 	}

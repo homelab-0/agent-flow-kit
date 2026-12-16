@@ -9,6 +9,7 @@ import (
 )
 
 type memoryPanel struct {
+	store                          project.Memory
 	open, confirm, loading, failed bool
 	generation                     uint64
 	hint, edit, message            string
@@ -18,9 +19,29 @@ type memoryPanel struct {
 }
 
 func (m *Model) refreshMemoryHint() {
-	if m.opt.Memory != nil {
-		m.memory.hint = m.opt.Memory.Hint()
+	m.memory.hint = ""
+	if store := m.memoryStore(); store != nil {
+		m.memory.hint = store.Hint()
 	}
+}
+
+func (m *Model) memoryStore() *project.Memory {
+	if !m.opt.RunHere || m.opt.Memory == nil {
+		return nil
+	}
+	return m.opt.Memory()
+}
+
+// A git init in a subfolder can change the checkout without changing cwd.
+func (m *Model) sameMemory() bool {
+	now := m.memoryStore()
+	old := m.memory.store
+	if now != nil && now.Dir == old.Dir && now.Root == old.Root && now.State == old.State {
+		return true
+	}
+	m.memory = memoryPanel{generation: m.memory.generation}
+	m.notice = "Project changed. Reopen /memory."
+	return false
 }
 
 type memoryResult struct {
@@ -32,14 +53,15 @@ type memoryResult struct {
 
 func (m *Model) openMemory() tea.Cmd {
 	m.help = false
-	if !m.opt.RunHere || m.opt.Memory == nil {
+	current := m.memoryStore()
+	if current == nil {
 		m.notice = "Use /memory in chat inside a Git project."
 		return nil
 	}
-	store := *m.opt.Memory
+	store := *current
 	store.Trusted = m.opt.CanVerify != nil && m.opt.CanVerify()
 	generation := m.memory.generation + 1
-	m.memory = memoryPanel{open: true, loading: true, generation: generation, hint: m.memory.hint}
+	m.memory = memoryPanel{store: store, open: true, loading: true, generation: generation, hint: m.memory.hint}
 	return func() tea.Msg {
 		view, err := store.Recall()
 		return memoryResult{generation: generation, view: view, err: err, hint: store.Hint()}
@@ -54,7 +76,10 @@ func (p memoryPanel) note() string {
 }
 
 func (m *Model) changeMemory(field, old, value string) tea.Cmd {
-	if err := m.opt.Memory.Edit(field, old, value); err != nil {
+	if !m.sameMemory() {
+		return nil
+	}
+	if err := m.memory.store.Edit(field, old, value); err != nil {
 		m.memory.message = "Could not save. Check the note or reopen /memory."
 		return nil
 	}
@@ -115,6 +140,9 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 			p.input.CursorEnd()
 			p.input.Focus()
 		case "c":
+			if !m.sameMemory() {
+				return nil
+			}
 			if m.cin.Value() != "" || m.opt.Handoff != nil {
 				p.message = "Finish your draft or handoff first."
 				return nil

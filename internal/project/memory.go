@@ -189,15 +189,31 @@ func journalLock(path string) (*os.File, error) {
 }
 
 func conflictCopy(base, name string) bool {
-	if name == base+".old" {
-		return true
-	}
-	suffix, ok := strings.CutPrefix(name, base+".old-")
-	if !ok {
+	suffix, ok := strings.CutPrefix(name, base)
+	if !ok || suffix == "" {
 		return false
 	}
-	_, err := strconv.ParseUint(suffix, 10, 32)
-	return err == nil
+	// Repeated state moves can generate .old-2.old and similar names.
+	for suffix != "" {
+		suffix, ok = strings.CutPrefix(suffix, ".old")
+		if !ok {
+			return false
+		}
+		if n, numbered := strings.CutPrefix(suffix, "-"); numbered {
+			digits, _, _ := strings.Cut(n, ".")
+			if _, err := strconv.ParseUint(digits, 10, 32); err != nil {
+				return false
+			}
+			suffix = n[len(digits):]
+		}
+	}
+	return true
+}
+
+func movingCopy(base, name string) bool {
+	target, _, ok := strings.Cut(name, ".afk-moving-")
+	target, dot := strings.CutPrefix(target, ".")
+	return ok && dot && (target == base || conflictCopy(base, target))
 }
 
 // Only remove this journal's abandoned atomic writes and, on confirmed
@@ -210,7 +226,7 @@ func cleanCopies(path string, erase bool) error {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if strings.HasPrefix(name, base+".tmp.") || erase && (conflictCopy(base, name) || strings.HasPrefix(name, "."+base+".afk-moving-")) {
+		if strings.HasPrefix(name, base+".tmp.") || erase && (conflictCopy(base, name) || movingCopy(base, name)) {
 			if !e.Type().IsRegular() {
 				return errors.New("unexpected journal copy")
 			}

@@ -21,7 +21,8 @@ func memoryPress(t *testing.T, m *Model, k string) {
 func TestMemoryDraft(t *testing.T) {
 	m := projectComposer(t)
 	dir := t.TempDir()
-	m.opt.Memory = &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	store := &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	m.opt.Memory = func() *project.Memory { return store }
 	typeText(m, "/memory")
 	memoryPress(t, m, "enter")
 	if !m.memory.open {
@@ -60,7 +61,8 @@ func TestMemoryDraft(t *testing.T) {
 func TestMemorySmallScreenAndErase(t *testing.T) {
 	m := projectComposer(t)
 	dir := t.TempDir()
-	m.opt.Memory = &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	store := &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	m.opt.Memory = func() *project.Memory { return store }
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 7})
 	m.Update(m.openMemory()())
 	typeText(m, "n"+strings.Repeat("wide words ", 20))
@@ -92,7 +94,8 @@ func TestMemorySmallScreenAndErase(t *testing.T) {
 func TestMemoryLateResultAndRecovery(t *testing.T) {
 	m := projectComposer(t)
 	dir := t.TempDir()
-	m.opt.Memory = &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	store := &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	m.opt.Memory = func() *project.Memory { return store }
 	first := m.openMemory()
 	if !m.memory.loading {
 		t.Fatal("opened synchronously")
@@ -111,6 +114,37 @@ func TestMemoryLateResultAndRecovery(t *testing.T) {
 	typeText(m, "x")
 	memoryPress(t, m, "y")
 	if !m.memory.view.Off {
+		t.Fatal(m.Render())
+	}
+}
+
+func TestMemoryPanelCheckoutChange(t *testing.T) {
+	m := projectComposer(t)
+	dir := t.TempDir()
+	parent := &project.Memory{State: t.TempDir(), Dir: dir, Root: dir}
+	nested := &project.Memory{State: parent.State, Dir: dir, Root: t.TempDir()}
+	if err := parent.Edit("next", "", "private"); err != nil {
+		t.Fatal(err)
+	}
+	current := parent
+	m.opt.Memory = func() *project.Memory { return current }
+	load := m.openMemory()
+	current = nested
+	m.Update(load())
+	if m.memory.open || strings.Contains(m.Render(), "private") {
+		t.Fatal("loaded obsolete notes")
+	}
+	for _, key := range []string{"c", "xy"} {
+		current = parent
+		m.Update(m.openMemory()())
+		current = nested
+		typeText(m, key)
+		if m.memory.open || m.cin.Value() != "" || parent.Hint() == "" {
+			t.Fatal("used stale checkout")
+		}
+	}
+	m.Update(m.openMemory()())
+	if !m.memory.open || m.memory.view.Next != "" {
 		t.Fatal(m.Render())
 	}
 }

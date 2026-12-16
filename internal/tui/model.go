@@ -31,7 +31,7 @@ type Options struct {
 	// Project inspects local markers. Only look up executables on request.
 	Project      func(checkTools bool) project.Info
 	ProjectCheck func(context.Context, project.Suite) string
-	Memory       *project.Memory
+	Memory       func() *project.Memory
 	Flags        engine.RouteFlags
 	Prompt       string
 	Pass         []string
@@ -714,7 +714,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case memoryResult:
 		p := &m.memory
-		if p.open && p.loading && p.generation == msg.generation {
+		if p.open && p.loading && p.generation == msg.generation && m.sameMemory() {
 			p.loading = false
 			p.failed = msg.err != nil
 			p.view, p.hint = msg.view, msg.hint

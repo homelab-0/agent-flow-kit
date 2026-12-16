@@ -218,7 +218,7 @@ func TestMemoryRecoverAndErase(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := m.path()
-	copies := []string{path + ".tmp.1234", path + ".old", path + ".old-2", filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".afk-moving-1234")}
+	copies := []string{path + ".tmp.1234", path + ".old", path + ".old-2", path + ".old-2.old", path + ".old.old-3", filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".old.afk-moving-1234"), filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".afk-moving-1234")}
 	for _, p := range copies {
 		if err := os.WriteFile(p, []byte("private"), 0600); err != nil {
 			t.Fatal(err)
