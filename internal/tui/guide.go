@@ -103,6 +103,9 @@ func (m *Model) guide(w, used int) []line {
 	if m.opt.Project != nil {
 		add("Ctrl+T", "Find tests without losing your draft.")
 	}
+	if m.opt.Memory != nil {
+		add("/memory", "Review checks, decisions and what to do next.")
+	}
 	add("/context", "Check context usage and rollover settings.")
 	add("/", "Search by action. Try /start over or /read only.")
 	if w >= 60 {

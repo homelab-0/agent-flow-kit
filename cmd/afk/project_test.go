@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/project"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
 func TestProjectLocalCheck(t *testing.T) {
@@ -98,5 +99,64 @@ func TestProjectAttachedCheckSkipsSubstitutedManifest(t *testing.T) {
 	_, out := printed(t, func() { r, _, _ = h.run(d, nil) })
 	if len(stubs.ran) != 1 || r == nil || r.rec.Evidence.Verdict != "drift" {
 		t.Fatal(out)
+	}
+}
+
+func TestProjectMemoryChatAndDrift(t *testing.T) {
+	h, _, dec, _ := verifyFixture(t, "exit 0")
+	_, _ = printed(t, func() {
+		r, _, _ := h.run(dec, nil)
+		if r == nil || r.rate("solved") != nil {
+			t.Error("failed to rate chat")
+		}
+	})
+	m := h.memory()
+	if m == nil {
+		t.Fatal("missing memory")
+	}
+	m.Trusted = true
+	expect := func(want ...string) {
+		t.Helper()
+		v, err := m.Recall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := strings.Join(v.Lines, " ")
+		for _, w := range want {
+			if !strings.Contains(s, w) {
+				t.Fatalf("missing %q in %q", w, s)
+			}
+		}
+	}
+	expect("go passed", "1/1 rated solved", "No Git changes detected", "afk runs flight")
+	if err := os.WriteFile("report.go", []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect("working files")
+	m.Trusted = false
+	expect("comparison unavailable")
+}
+
+func TestMemoryBindsInitialCheckout(t *testing.T) {
+	h, _, _, _ := verifyFixture(t, "exit 0")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "nested")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	h.c.Cwd = sub
+	pending := h.beginMemory()
+	if pending == nil {
+		t.Fatal("missing memory")
+	}
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.remember(pending, runrec.Record{}); err == nil || h.memory().Hint() != "" {
+		t.Fatal("recorded in new checkout")
 	}
 }

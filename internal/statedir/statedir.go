@@ -191,7 +191,8 @@ var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 // servers and skills AFK manages, and account answers). Only short
 // commands write them, so they never wait for a busy folder.
 var records = map[string]bool{
-	"mcp.json": true, "mcp-projects": true, "skills.json": true, "skills-projects": true, "accounts.json": true,
+	"project-memory": true, // includes the decision to stop recording
+	"mcp.json":       true, "mcp-projects": true, "skills.json": true, "skills-projects": true, "accounts.json": true,
 }
 
 // Migrate moves every old state folder into the state folder. A file is

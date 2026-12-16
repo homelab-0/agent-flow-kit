@@ -70,6 +70,12 @@ func (m *Model) projectKey(key string) tea.Cmd {
 				p.message = ""
 			}
 			return nil
+		case "m":
+			if m.opt.Memory != nil {
+				p.open = false
+				return m.openMemory()
+			}
+			return nil
 		case "c":
 			if !p.trusted && p.info.Git && m.opt.Panel != nil {
 				p.open = false
@@ -212,6 +218,9 @@ func (m *Model) projectLines(w int) []line {
 			key("Enter check after next answer")
 			key("r test now · Esc back")
 		}
+	}
+	if !p.confirm && p.cancel == nil && m.opt.Memory != nil && (m.height == 0 || len(out)+len(footer)+2 <= m.height) {
+		key("m project memory")
 	}
 	if !p.confirm && p.cancel == nil && m.verify.Preset != "" {
 		if len(footer) == 2 && m.height > 0 && len(out)+len(footer) >= m.height {

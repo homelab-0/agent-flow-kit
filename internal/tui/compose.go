@@ -72,6 +72,7 @@ func (m *Model) composeInit() tea.Cmd {
 	m.notice = m.opt.Notice
 	if m.opt.RunHere && m.opt.Project != nil && m.conversation() == nil && m.opt.Handoff == nil {
 		m.project.info = m.opt.Project(false)
+		m.refreshMemoryHint()
 	}
 	cmds := []tea.Cmd{m.previewCmd(), m.poolsCmd(), tea.RequestBackgroundColor, m.cin.Focus()}
 	if m.opt.Motion && !m.opt.Resumed && m.opt.Header != nil && m.opt.Header.Art && !m.compact() {
@@ -150,6 +151,9 @@ func (m *Model) composeKey(k tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
 	armed := m.exitArmed
 	m.exitArmed = false
+	if m.memory.open {
+		return m.memoryKey(k)
+	}
 	if m.project.open {
 		return m.projectKey(key)
 	}
@@ -298,6 +302,10 @@ func (m *Model) submit(here bool) tea.Cmd {
 			}
 		}
 		return nil
+	}
+	if text == "/memory" {
+		m.cin.SetValue("")
+		return m.openMemory()
 	}
 	if text == "/project" {
 		m.cin.SetValue("")
@@ -561,6 +569,7 @@ func (m *Model) command(text string) string {
 	case "new":
 		if m.opt.RunHere && m.opt.Project != nil {
 			m.project.info = m.opt.Project(false)
+			m.refreshMemoryHint()
 		}
 		m.verify, m.discovered = evidence.Verification{}, nil
 		if m.opt.Handoff != nil {
@@ -607,6 +616,9 @@ func (m *Model) enterHelp() line {
 // status line and the hint line (or the shortcuts).
 func (m *Model) composeLines() []line {
 	t, w := m.theme, boxW(m.width)
+	if m.memory.open {
+		return m.memoryLines(w)
+	}
 	if m.project.open {
 		return m.projectLines(w)
 	}
@@ -634,6 +646,9 @@ func (m *Model) composeLines() []line {
 	}
 	if m.opt.RunHere && !m.help && m.verify.Preset == "" && m.notice == "" && m.conversation() == nil && m.opt.Handoff == nil && len(m.project.info.Suites) > 0 && (m.height == 0 || m.height >= 6) {
 		out = append(out, m.projectHint(w))
+	}
+	if m.memory.hint != "" && !m.help && m.verify.Preset == "" && m.notice == "" && m.conversation() == nil && m.opt.Handoff == nil && m.cin.Value() == "" && (m.height == 0 || m.height >= 8) {
+		out = append(out, fitLine(line{sg(t.Key, "  /memory"), sg(t.Dim, " · "+m.memory.hint)}, w))
 	}
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))
@@ -703,18 +718,22 @@ func (m *Model) composeLines() []line {
 }
 
 func (m *Model) inputBar(w int) line {
+	ph := composePlaceholder
+	if m.conversation() != nil && m.opt.RunHere {
+		ph = followPlaceholder
+	}
+	return m.editBar(w, m.cin, ph)
+}
+
+func (m *Model) editBar(w int, input textinput.Model, ph string) line {
 	t := m.theme
 	bar := lipgloss.NewStyle().Background(t.inbar)
-	val := m.cin.Value()
+	val := input.Value()
 	l := line{sg(t.Accent, " › ")}
 	if val == "" {
-		ph := composePlaceholder
-		if m.conversation() != nil && m.opt.RunHere {
-			ph = followPlaceholder
-		}
 		l = append(l, sg(t.Accent, "▏"), sg(t.Dim, ph))
 	} else {
-		pos := min(m.cin.Position(), len([]rune(val)))
+		pos := min(input.Position(), len([]rune(val)))
 		r := []rune(val)
 		before, after := string(r[:pos]), string(r[pos:])
 		// Keep the cursor in view: show the end of a long line.
