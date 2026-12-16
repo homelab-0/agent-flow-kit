@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.32.0...v0.33.0) (2026-12-16)
+
+
+### Features
+
+* **tui:** remember project checks, decisions and next steps across sessions ([#454](https://github.com/homelab-0/agent-flow-kit/issues/454)) ([a954ff7](https://github.com/homelab-0/agent-flow-kit/commit/a954ff7e337073b5d0b1672c1ed05a1c26ff120b))
+
 ## [0.32.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.31.0...v0.32.0) (2026-12-16)
 
 
