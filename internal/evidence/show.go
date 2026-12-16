@@ -9,6 +9,12 @@ import (
 // independent: other processes can edit the same working tree.
 func (r Report) Summary(files *int) string {
 	parts := []string{}
+	if check := r.CheckSummary(); check != "" {
+		if r.Verdict == "incomplete" {
+			return check
+		}
+		parts = append(parts, check)
+	}
 	gaps := r.Gaps(files)
 	if len(gaps) > 0 {
 		parts = append(parts, "Check again · "+strings.Join(gaps, ", "))

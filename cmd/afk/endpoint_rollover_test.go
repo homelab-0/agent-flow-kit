@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/homelab-0/agent-flow-kit/internal/core"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
@@ -160,8 +161,15 @@ func testGatewayEndpointRollover(t *testing.T, model string) {
 	}
 	pend.PinHarness, pend.PinModel = flags.Harness, flags.Model
 	h.handoff = pend
+	repair := func() bool {
+		res, err := h.c.Print(t.Context(), core.PrintRequest{Flags: engine.RouteFlags{Harness: "claude", Task: "coding", Perm: "edits", NotYourPin: true}, Prompt: "repair", RequireContinuationMode: "edits", Continue: &core.Conversation{Route: conv.route, Session: conv.session}}, nil)
+		return err == nil && res.Continued && res.OK
+	}
 	blocked := func() {
 		t.Helper()
+		if repair() || len(stubs.ran) != 1 {
+			t.Fatal("automatic repair used stale gateway metadata")
+		}
 		r, kept, draft, out := h.send(t, "continue", flags, conv)
 		if r != nil || kept != conv || h.handoff != pend || draft != "continue" || len(stubs.ran) != 1 {
 			t.Fatalf("unexpected launch or dropped state: %s", out)
@@ -178,6 +186,9 @@ func testGatewayEndpointRollover(t *testing.T, model string) {
 	r, fresh, _, out := h.send(t, "continue", flags, conv)
 	if r == nil || fresh == nil || fresh == conv || !fresh.route.SameLaunch(conv.route) || len(stubs.ran) != 2 || slices.Contains(stubs.last(), "--resume") {
 		t.Fatalf("restart: %s", out)
+	}
+	if !repair() || len(stubs.ran) != 3 || !slices.Contains(stubs.last(), "--resume") {
+		t.Fatal("verified gateway did not resume")
 	}
 	// A bundled score is not evidence that the model is free.
 	setConfig(t, home, strings.Replace(cfg("original"), "cost=\"free\"", "", 1))

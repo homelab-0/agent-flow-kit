@@ -332,3 +332,35 @@ func TestContinuePlan(t *testing.T) {
 		t.Error("a CLI with no continue command was planned")
 	}
 }
+
+func TestRequiredContinuationRejectsNewSessionAndModeChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, _ := printCore(t, talks)
+	cv := first(t, c, "claude")
+	for _, req := range []PrintRequest{
+		{Prompt: "fix", Flags: engine.RouteFlags{Harness: "claude", Perm: "edits"}},
+		{Prompt: "fix", Continue: cv, Flags: engine.RouteFlags{Perm: "read-only"}},
+		{Prompt: "fix", Continue: cv, Flags: engine.RouteFlags{Harness: "codex", Perm: "edits"}},
+	} {
+		req.RequireContinuationMode = "edits"
+		res, err := c.Print(t.Context(), req, nil)
+		if err != nil || !res.AdmissionDenied || res.Launched || len(*ran) != 1 {
+			t.Fatalf("unexpected repair: %+v %v", res, err)
+		}
+	}
+}
+
+func TestContinuationLastGuard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, _ := printCore(t, talks)
+	cv := first(t, c, "claude")
+	req := PrintRequest{Prompt: "fix", Continue: cv, Flags: engine.RouteFlags{Perm: "edits"}, RequireContinuationMode: "edits", BeforeStart: func(context.Context) error { return os.ErrInvalid }}
+	res, err := c.Print(t.Context(), req, nil)
+	if err != nil || !res.AdmissionDenied || res.Launched || len(*ran) != 1 || !strings.Contains(res.Error, os.ErrInvalid.Error()) {
+		t.Fatalf("unexpected launch: %+v %v", res, err)
+	}
+}

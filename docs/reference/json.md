@@ -423,6 +423,8 @@ The catalog it writes also carries the same figures under `sync_receipt`, plus `
 
 See [run records](../guides/runs.md#whats-in-a-record).
 
+Interactive answers can have an `evidence` object. A [chat check](../guides/route-card.md#run-an-independent-check) adds `check_preset`, `check_verdict`, optional nonzero `check_exit` and `repair_attempt` on a repair. A launched repair that fails or stops before answering has verdict `incomplete`. Flight Recorder includes these fields on the corresponding step. Use matching AFK versions for clients and web hosts sharing a run store. Older writers can discard unfamiliar fields when saving a rating.
+
 ## Run events (`afk-event/1`)
 
 One object a line, in `events/<run>.ndjson` in the state folder and from `afk runs events --json`. See [following a run](../guides/runs.md#following-a-run).

@@ -266,6 +266,9 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		return "Saved a private local checkpoint · afk resume " + ran.rec.ID
 	}
 	runner := &here{c: c, resume: resume, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
+	if isCore {
+		opt.CanVerify = func() bool { cwd, err := os.Getwd(); return err == nil && runner.trustedRoot(cwd) != "" }
+	}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
 			return "nothing to rate yet"
@@ -293,7 +296,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		if last := runner.last; last != nil && last.rec.Evidence != nil {
 			report := last.rec.Evidence
 			opt.LastEvidence = "Last answer " + last.rec.ID + " · " + report.Summary(last.rec.FilesChanged)
-			if opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
+			if report.Verdict != "incomplete" && opt.Conversation != nil && conv.last == last.rec.ID && !reroute && (pend == nil || pend.Automatic) &&
 				(opt.Flags.Harness == "" || opt.Flags.Harness == opt.Conversation.Harness) {
 				opt.RecheckDraft = report.FollowUp()
 			}
@@ -671,7 +674,7 @@ func (h *here) once(key, note string) {
 	lipgloss.Println(h.theme.NoteText(note))
 }
 
-// run runs one prompt inside AFK: the router picks, the CLI runs headless
+// turn runs one prompt inside AFK: the router picks, the CLI runs headless
 // (as afk -p runs it, with failover), and what it did, its answer and a
 // receipt are printed under the prompt. With a conversation, the prompt is
 // a follow-up in it: it goes to the conversation's CLI on its session, and
@@ -679,7 +682,7 @@ func (h *here) once(key, note string) {
 // nothing ran), the conversation the next prompt carries on (nil for
 // none), and the prompt when it should go back in the input: a follow-up
 // that got no answer.
-func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *conversation, draft string) {
+func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran *ranHere, next *conversation, draft string) {
 	c, theme, width := h.c, h.theme, h.width
 	// session.follow as it is now: it can be switched off on the Config
 	// tab of the composer this prompt was typed in.
@@ -871,6 +874,20 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if follow != nil {
 			req.Continue = &core.Conversation{Route: follow.route, Session: follow.session, Reroute: dec.Reroute}
 		}
+		if check != nil && check.repair {
+			if follow == nil || ho != nil || h.trustedRoot(cwd) != check.root {
+				runErr = errors.New("repair session or trust changed")
+				return
+			}
+			req.BeforeAttempt = check.admit
+			req.RequireContinuationMode = "edits"
+			req.BeforeStart = func(ctx context.Context) error {
+				if h.trustedRoot(cwd) != check.root || !follows(c, dec.Flags.Repo) {
+					return errors.New("repair session or trust changed")
+				}
+				return check.unchanged(ctx)
+			}
+		}
 		res, runErr = c.Print(ctx, req, func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
 	})
 	rm.Status = func(label string) string { return h.status.Seq(progstat.Working, label) }
@@ -929,6 +946,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	}
 	stopped := res.Interrupted || (rm.Stopped && !res.OK)
 	h.answered = res.OK && !stopped
+	incompleteRepair := check != nil && check.repair && res.Launched && !h.answered
 	switch {
 	case stopped:
 		endState, endMsg = progstat.Idle, ""
@@ -1081,8 +1099,10 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 			lipgloss.Println(theme.NoteText(e))
 		}
 		lipgloss.Println(theme.NoteText(conv.route.Harness + " did not take the follow-up. How AFK carries on a " + conv.route.Harness + " conversation has not been checked against an install yet, so this one is closed: send the task again and it is routed as a new one"))
-		unreserve()
-		return nil, nil, dec.Prompt
+		if !incompleteRepair {
+			unreserve()
+			return nil, nil, dec.Prompt
+		}
 	case res.OK:
 		where := "ran here"
 		switch {
@@ -1131,6 +1151,9 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 	// stopped turn was on. A stopped turn is part of its conversation, so
 	// it has a record like any other turn of it.
 	ranOn := res.Route
+	if incompleteRepair {
+		ranOn = check.route
+	}
 	if stopped && next != nil && next != conv {
 		ranOn = route
 	}
@@ -1181,10 +1204,25 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if !stopped {
 			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
 			out.rec.Evidence = &report
+			if check != nil && rm.Stopped {
+				report.Preset, report.Repair, report.Verdict = check.plan.Preset, check.repair, "cancelled"
+				lipgloss.Println(theme.WarnText(report.CheckSummary()))
+			} else if check != nil {
+				h.verifyTurn(check, &report, res.Mode)
+			}
 			if gaps := report.Gaps(ch.Files); len(gaps) > 0 {
-				lipgloss.Println(theme.WarnText("Check again · " + strings.Join(gaps, ", ") + " · /evidence"))
+				label := "Check again"
+				if check != nil {
+					label = "Agent activity"
+				}
+				lipgloss.Println(theme.WarnText(label + " · " + strings.Join(gaps, ", ") + " · /evidence"))
 			}
 		}
+	}
+	if incompleteRepair {
+		out.rec.Evidence = &evidence.Report{Preset: check.plan.Preset, Repair: true, Verdict: "incomplete"}
+		out.rec.Task, out.rec.Previous = conv.task, conv.last
+		lipgloss.Println(theme.WarnText("Repair stopped before verification · afk runs flight " + id))
 	}
 	if ho != nil && ho.Resume && (res.OK || (next != nil && next != conv)) {
 		out.rec.ResumedFrom = ho.FromRun

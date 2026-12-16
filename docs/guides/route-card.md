@@ -58,11 +58,39 @@ Ask “Read internal/tui/actions.go and tell me how to prefer cheaper models.”
 
 - Type `/evidence` or search for `/show proof` to see the last answer’s run ID, reads, file edits, test commands and Git change count. Missing telemetry is marked. The counts cover only steps AFK could recognize.
 - In that conversation, `/recheck` drafts a follow-up asking for source lines, a diff or test results. Inspect or edit the draft. Esc clears it. Enter sends a normal turn with your current permissions and cost settings. “No edits” in the draft is a request to the agent. Use `/mode read-only` first for read-only permissions.
-- Review a saved conversation later with `afk runs flight <run>` or `afk runs flight <run> --json`. The optional `evidence` object stores only counts and flags. Existing run records still work. Inspecting evidence adds no model requests, launches or automatic test runs.
+- Review a saved conversation later with `afk runs flight <run>` or `afk runs flight <run> --json`. The optional `evidence` object stores counts, flags and, for a requested check, the preset, verdict and any nonzero exit code. Existing run records still work. Inspecting evidence adds no model requests, launches or automatic test runs.
 
 AFK compares common English claims with activity from the attempt that answered. It can also notice a direct request to read a named file. It looks for completed file steps and simple foreground commands such as `cat parser.go`, `go test ./...`, `pytest` and `npm test`. It flags missing, failed or mixed test results and a file edit reported after the last completed test command. The Git count covers the entire turn and may include changes by another process.
 
 These are review cues. An earlier turn, an unsupported CLI, a custom tool or a compound shell command may leave no matching event. A successful command can skip tests, and a model can still misinterpret a file it read. AFK uses the first 64 KiB of an answer and tracks up to 256 paths per operation for matching. These cues never mark a run verified, change ratings or affect routing.
+
+### Run an independent check
+
+In plain `afk`, type `/verify go`, press Enter, then type your task. AFK checks the working files after the next successful answer, even if the agent says nothing about tests. The check adds no agent turn. Use `/verify off` to cancel before submitting. The selection also clears on `/new`, `/clear` or leaving the composer.
+
+| Choice | Command in the copy |
+| --- | --- |
+| `/verify go` | `go test ./...` |
+| `/verify python` | `python -B -m pytest -p no:cacheprovider` |
+| `/verify npm` | `npm test` |
+| `/verify rust` | `cargo test --locked` |
+
+**Only use this on code you trust.** AFK requires a Git project listed under Trusted folders in `/config`. Review [what trust allows](permissions.md) first. Tests run as your user, independently of the agent's permission mode. They can run code the agent just wrote, access files outside the copy, use the network and incur costs. A temporary folder provides no security boundary. AFK accepts only the built-in choices.
+
+**For one repair**, enter these lines separately in a trusted Go project.
+
+```text
+/mode edits
+/verify fix go
+Fix the parser so it accepts escaped delimiters. Preserve the existing tests.
+```
+
+AFK repeats a failing check on a fresh copy. Two matching exits from 1 to 125 on the same files allow one extra turn in the original session. The agent gets the suite command and exit code. AFK leaves the check log out of the prompt and run record. After a successful repair turn AFK checks once more, even if the agent makes no claims. The agent works in your real checkout. Avoid concurrent edits. AFK checks for changes just before launch but cannot lock out other writers. Review the diff, including the tests. One turn can use many model requests. The ordinary task's failover and context settings still apply. The repair has no failover or automatic retry. The verification choice lasts one task. The separate `/mode edits` setting persists until changed.
+
+- Repair needs edits mode, a saved conversation with follow-ups on, room before the configured rollover threshold, and the same CLI, model and eligible payment route. Native plans and supported non-metered local or gateway sessions qualify. Extra usage, metered routes and CLI pass-through flags block repair.
+- AFK uses a fresh temporary home and a copy of Git working files, including uncommitted changes and nonignored new files. It runs from the corresponding subfolder. Ignored dependencies such as `node_modules`, Git history and local caches may be missing. Missing dependencies or an unrelated existing failure can also produce two failures. Use [Autopilot](autopilot.md) for a comparison with the starting commit.
+- Ctrl+C stops the check. Each invocation has two minutes. Cancellation, timeout, unavailable commands, inconsistent exits, detected changes during the check and unsupported snapshots such as symlinks or submodules stop automatic repair.
+- Use `/evidence` or `afk runs flight <run>` to compare AFK's result with the agent's reported activity. A pass means the command exited zero on that copy. It establishes neither coverage nor what the agent actually ran. Chat checks never change routing scores.
 
 ## Conversations
 

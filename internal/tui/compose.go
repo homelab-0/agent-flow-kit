@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 )
 
 // Plain afk shows the prompt as Esc walks in. Enter runs here, while
@@ -265,6 +266,29 @@ func (m *Model) submit(here bool) tea.Cmd {
 		m.cin.SetValue("")
 		return m.runUpdate(strings.TrimSpace(arg))
 	}
+	if name, arg, _ := strings.Cut(text, " "); name == "/verify" {
+		m.cin.SetValue("")
+		m.verify = evidence.Verification{}
+		preset, fix := strings.CutPrefix(arg, "fix ")
+		v := evidence.Verification{Preset: preset, Fix: fix}
+		switch {
+		case !m.opt.RunHere:
+			m.notice = "Use /verify in chat (plain afk)."
+		case arg == "off":
+			m.notice = "Verification off."
+		case v.Command() == "":
+			m.notice = "Choose /verify go, python, rust or npm. Add fix before the suite for one repair turn."
+		case m.opt.CanVerify != nil && !m.opt.CanVerify():
+			m.notice = "Verification needs a trusted Git project. Review Trusted folders in /config before using /verify."
+		default:
+			m.verify = v
+			m.notice = "Only run trusted code. Tests run as you in a copy. Type the task or /verify off."
+			if fix {
+				m.notice = "One extra agent turn allowed on repeated failure in edits mode. Tests run as you. /verify off cancels."
+			}
+		}
+		return nil
+	}
 	if text == "/recheck" {
 		m.cin.SetValue("")
 		if !m.canRecheck() {
@@ -322,13 +346,17 @@ func (m *Model) submit(here bool) tea.Cmd {
 		}
 		return nil
 	}
+	if m.verify.Preset != "" && (!here || text == "") {
+		m.notice = "Type the task and press Enter, or /verify off to cancel."
+		return nil
+	}
 	if k := taskKinds[m.taskIdx]; k != "auto" {
 		m.opt.Flags.Task = k
 	}
 	m.cin.Blur()
 	m.card.Prompt = text
 	if here && text != "" {
-		return m.finish(Decision{RunHere: true})
+		return m.finish(Decision{RunHere: true, Verify: m.verify})
 	}
 	return m.reroute()
 }
@@ -512,6 +540,7 @@ func (m *Model) command(text string) string {
 		m.second, m.secondTo = true, strings.TrimSpace(arg)
 		return ""
 	case "new":
+		m.verify = evidence.Verification{}
 		if m.opt.Handoff != nil {
 			to := m.opt.Handoff.To
 			m.dropNote()
@@ -533,6 +562,7 @@ func (m *Model) command(text string) string {
 		m.opt.Conversation = &next
 		return "the next task is routed again (it stays here only if " + cv.Harness + " is picked)"
 	case "clear":
+		m.verify = evidence.Verification{}
 		f.Harness, f.Model, f.Effort, f.Prefer = "", "", "", ""
 		return ""
 	default:
@@ -570,6 +600,13 @@ func (m *Model) composeLines() []line {
 		return append([]line{m.inputBar(w)}, m.guide(w, 1)...)
 	}
 	out = append(out, m.statusLine(w))
+	if command := m.verify.Command(); command != "" {
+		label := "Check only"
+		if m.verify.Fix {
+			label = "Check + 1 repair"
+		}
+		out = append(out, fitLine(line{sg(t.Key, "  "+label), sg(t.Dim, " · "+command+" · /verify off")}, w))
+	}
 	if cl := m.convLine(); cl != nil {
 		out = append(out, fitLine(cl, w))
 	}

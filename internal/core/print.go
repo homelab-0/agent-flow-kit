@@ -61,6 +61,12 @@ type PrintRequest struct {
 	// conversation's CLI doesn't serve, is no follow-up: it starts a
 	// session of its own where it was pinned.
 	Continue *Conversation
+	// RequireContinuationMode blocks automatic repairs if the launch
+	// would start fresh or the effective permission mode changed.
+	RequireContinuationMode string
+	// BeforeStart runs after launch preparation, local model leases and
+	// start hooks. Revalidate mutable inputs just before spawning the CLI.
+	BeforeStart func(context.Context) error
 	// RestartOn starts a fresh session for a local or gateway handoff.
 	// The model and endpoint are revalidated. No old session ID is used.
 	RestartOn *engine.Route
@@ -199,7 +205,13 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		}
 		req.Flags.NotYourPin = true
 	}
-	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, req.RestartOn)
+	// An automatic repair needs the same fresh endpoint, identity and
+	// price checks as a handoff. Keep Continue so the CLI still resumes.
+	strictEndpoint := req.RestartOn
+	if req.RequireContinuationMode != "" && held != nil && (held.IsGateway() || held.IsLocal()) {
+		strictEndpoint = held
+	}
+	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, strictEndpoint)
 	if err != nil {
 		var usage *UsageError
 		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {
@@ -488,6 +500,9 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 			_ = os.Remove(answerFile)
 		}
 	}()
+	if wanted := req.RequireContinuationMode; wanted != "" && (sess == "" || plan.Mode != wanted) {
+		return oneshot.Output{AdmissionDenied: true, Exit: 127, LaunchError: "continuation or permission mode changed"}, false
+	}
 	// A headless CLI's hooks must not report into the terminal tab AFK
 	// runs in as if the tab were that CLI's (progstat.ScrubPane).
 	// Nor may it take an agent session AFK was started from for its own.
@@ -580,6 +595,11 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		e.Text = routeText(r) + " started"
 		e.Mode = plan.Mode
 		req.hooks(e)
+	}
+	if req.BeforeStart != nil {
+		if err := req.BeforeStart(ctx); err != nil {
+			return oneshot.Output{AdmissionDenied: true, Exit: 127, LaunchError: err.Error()}, false
+		}
 	}
 	var stdout, stderr []byte
 	var exit int

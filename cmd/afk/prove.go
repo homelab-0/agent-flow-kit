@@ -55,6 +55,10 @@ type comparison struct {
 // Give each check a disposable home, no inherited API keys, no stdin
 // and no Git environment from the caller. This is not a security sandbox.
 func sampleCheck(ctx context.Context, dir, command string, timeout time.Duration) (checkSample, error) {
+	return sampleCheckIn(ctx, dir, command, timeout, false)
+}
+
+func sampleCheckIn(ctx context.Context, dir, command string, timeout time.Duration, cargoTarget bool) (checkSample, error) {
 	s := checkSample{Exit: -1, Status: "error"}
 	home, err := os.MkdirTemp("", "afk-check-home-")
 	if err != nil {
@@ -79,6 +83,9 @@ func sampleCheck(ctx context.Context, dir, command string, timeout time.Duration
 		if v, ok := os.LookupEnv(key); ok {
 			cmd.Env = append(cmd.Env, key+"="+v)
 		}
+	}
+	if cargoTarget {
+		cmd.Env = append(cmd.Env, "CARGO_TARGET_DIR="+filepath.Join(home, "target"))
 	}
 	var output tailBuf
 	cmd.Stdout, cmd.Stderr = &output, &output
