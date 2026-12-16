@@ -50,3 +50,33 @@ func TestChatSnapshot(t *testing.T) {
 		t.Fatal("missed drift", err)
 	}
 }
+
+func TestChatUsesRawBytesWithoutFilters(t *testing.T) {
+	root, err := filepath.EvalSymlinks(repo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, root, "config", "filter.example.clean", "exit 1")
+	run(t, root, "config", "filter.example.required", "true")
+	write(t, filepath.Join(root, ".gitattributes"), "a.txt text eol=lf filter=example\n")
+	file := filepath.Join(root, "a.txt")
+	write(t, file, "a\r\n")
+	key, err := ChatSnapshot(t.Context(), root, root, func(d string) error {
+		if read(t, filepath.Join(d, "a.txt")) != "a\r\n" {
+			t.Error("CRLF was normalized")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, file, "a\n")
+	if now, err := ChatSnapshot(t.Context(), root, root, nil); err != nil || now == key {
+		t.Fatal("missed line ending change", err)
+	}
+	if err = os.Symlink(file, filepath.Join(root, "link")); err == nil {
+		if _, err = ChatSnapshot(t.Context(), root, root, nil); err == nil {
+			t.Fatal("accepted symlink")
+		}
+	}
+}

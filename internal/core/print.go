@@ -64,6 +64,9 @@ type PrintRequest struct {
 	// RequireContinuationMode blocks automatic repairs if the launch
 	// would start fresh or the effective permission mode changed.
 	RequireContinuationMode string
+	// BeforeStart runs after launch preparation, local model leases and
+	// start hooks. Revalidate mutable inputs just before spawning the CLI.
+	BeforeStart func(context.Context) error
 	// RestartOn starts a fresh session for a local or gateway handoff.
 	// The model and endpoint are revalidated. No old session ID is used.
 	RestartOn *engine.Route
@@ -586,6 +589,11 @@ func (c *Core) runHeadless(ctx context.Context, r engine.Route, mode string, req
 		e.Text = routeText(r) + " started"
 		e.Mode = plan.Mode
 		req.hooks(e)
+	}
+	if req.BeforeStart != nil {
+		if err := req.BeforeStart(ctx); err != nil {
+			return oneshot.Output{AdmissionDenied: true, Exit: 127, LaunchError: err.Error()}, false
+		}
 	}
 	var stdout, stderr []byte
 	var exit int

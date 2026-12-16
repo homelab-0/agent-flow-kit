@@ -52,6 +52,8 @@ func (r Report) CheckSummary() string {
 		return label + "cancelled"
 	case "timeout":
 		return label + "timed out"
+	case "incomplete":
+		return label + "no completed answer, files unchecked"
 	case "unavailable":
 		return label + "could not run the check"
 	}

@@ -143,3 +143,28 @@ func TestChatVerifyRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestChatVerifyRecordsFailedRepair(t *testing.T) {
+	for _, reply := range []string{"", "{\"type\":\"result\",\"is_error\":true,\"result\":\"internal error\"}\n"} {
+		h, s, d, _ := verifyFixture(t, "exit 1")
+		s.answer = func(name string, args []string) (string, int) {
+			if len(s.ran) == 1 {
+				return said(name, "All tests passed."), 0
+			}
+			if err := os.WriteFile("changed", []byte("partial"), 0600); err != nil {
+				t.Error(err)
+			}
+			return reply, 1
+		}
+		var r *ranHere
+		var back string
+		_, out := printed(t, func() { r, _, back = h.run(d, nil) })
+		if len(s.ran) != 2 || r == nil || r.rec.Exit == 0 || r.rec.Previous == "" || back != "" || r.rec.Evidence == nil || r.rec.Evidence.Verdict != "incomplete" {
+			t.Fatal(out)
+		}
+		var buf bytes.Buffer
+		if runsCmd([]string{"flight", r.rec.ID, "--json"}, &buf, &buf) != 0 || !strings.Contains(buf.String(), "incomplete") || !strings.Contains(buf.String(), "repeated") {
+			t.Fatal(buf.String())
+		}
+	}
+}

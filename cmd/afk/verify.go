@@ -68,7 +68,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (*ranHere, *conversatio
 	lipgloss.Println(h.theme.NoteText("Trying one repair in this session · AFK will check again"))
 	fixed, cv, _ := h.turn(dec, next, v)
 	h.overflow = false
-	if fixed == nil || fixed.rec.Evidence == nil {
+	if fixed == nil || !h.answered {
 		lipgloss.Println(h.theme.WarnText("Repair incomplete. No further attempts. Review the working files."))
 		if fixed == nil {
 			return ran, cv, ""
@@ -81,10 +81,14 @@ func repairRoute(r engine.Route) bool {
 	return r.Model != "" && !r.MeteredByYou && (nativePlan(r) || r.CanRestartEndpoint())
 }
 
-func (v *chatCheck) admit(ctx context.Context, r engine.Route) error {
+func (v *chatCheck) admit(_ context.Context, r engine.Route) error {
 	if !repairRoute(r) || !v.route.SameLaunch(r) || v.route.Model != r.Model || v.route.GatewayIdentity != r.GatewayIdentity || v.route.CostClass != r.CostClass {
 		return errors.New("repair route or payment changed")
 	}
+	return nil
+}
+
+func (v *chatCheck) unchanged(ctx context.Context) error {
 	key, err := worktree.ChatSnapshot(ctx, v.root, v.dir, nil)
 	if err != nil || key != v.key {
 		return errors.New("checkout changed before repair")

@@ -351,3 +351,16 @@ func TestRequiredContinuationRejectsNewSessionAndModeChange(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuationLastGuard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, ran, _ := printCore(t, talks)
+	cv := first(t, c, "claude")
+	req := PrintRequest{Prompt: "fix", Continue: cv, Flags: engine.RouteFlags{Perm: "edits"}, RequireContinuationMode: "edits", BeforeStart: func(context.Context) error { return os.ErrInvalid }}
+	res, err := c.Print(t.Context(), req, nil)
+	if err != nil || !res.AdmissionDenied || res.Launched || len(*ran) != 1 || !strings.Contains(res.Error, os.ErrInvalid.Error()) {
+		t.Fatalf("unexpected launch: %+v %v", res, err)
+	}
+}

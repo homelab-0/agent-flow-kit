@@ -2,16 +2,46 @@ package worktree
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
-// ChatSnapshot checks working files, including edits and nonignored new
-// files. Never stage files in the user's index or write uncommitted blobs
-// into their object database. The identity is transient and stays local.
+var ErrChatChanged = errors.New("check changed snapshot files")
+
+// ChatSnapshot asks Git only for names. Read raw bytes so filters never
+// run, CRLF changes count and no uncommitted blobs enter the Git store.
+// The identity stays local. Rebuild it again before admitting a repair.
 func ChatSnapshot(ctx context.Context, root, dir string, check func(string) error) (string, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	sub, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(sub) {
+		return "", errors.New("outside checkout")
+	}
+	paths, err := git(ctx, root, nil, "rev-parse", "--absolute-git-dir", "--show-toplevel", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	lines := strings.Split(strings.TrimSuffix(paths, "\n"), "\n")
+	if len(lines) != 3 || lines[1] != filepath.ToSlash(root) || !validSHA.MatchString(lines[2]) {
+		return "", errors.New("cannot identify checkout")
+	}
+	t := Tree{Path: root, GitDir: lines[0], Base: lines[2]}
+	conflicts, err := inTree(ctx, t, nil, nil, "ls-files", "--unmerged", "-z")
+	if err != nil || conflicts != "" {
+		return "", errors.New("cannot verify an unresolved index")
+	}
+	if check == nil {
+		return chatFiles(ctx, t, "")
+	}
 	tmp, err := os.MkdirTemp("", "afk-chat-")
 	if err != nil {
 		return "", err
@@ -24,76 +54,102 @@ func ChatSnapshot(ctx context.Context, root, dir string, check func(string) erro
 	if rel, err := filepath.Rel(root, realTemp); err == nil && filepath.IsLocal(rel) {
 		return "", errors.New("temporary directory is inside checkout")
 	}
-	dir, err = filepath.EvalSymlinks(dir)
+	key, err := chatFiles(ctx, t, tmp)
 	if err != nil {
 		return "", err
 	}
-	sub, err := filepath.Rel(root, dir)
-	if err != nil || sub != "." && !filepath.IsLocal(sub) {
-		return "", errors.New("outside checkout")
+	if err = check(filepath.Join(tmp, sub)); err != nil {
+		return "", err
 	}
-	if sub == "." {
-		sub = ""
-	}
-	paths, err := git(ctx, root, nil, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-path", "objects", "--show-toplevel", "--verify", "HEAD")
+	t.Path = tmp
+	after, err := chatFiles(ctx, t, "")
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Split(strings.TrimSuffix(paths, "\n"), "\n")
-	if len(lines) != 4 || lines[2] != filepath.ToSlash(root) || !validSHA.MatchString(lines[3]) || strings.ContainsRune(lines[1], os.PathListSeparator) {
-		return "", errors.New("cannot identify checkout")
-	}
-	objects := filepath.Join(tmp, "objects")
-	if err = os.Mkdir(objects, 0700); err != nil {
-		return "", err
-	}
-	env := []string{"GIT_OBJECT_DIRECTORY=" + objects, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + lines[1]}
-	t := Tree{Path: root, GitDir: lines[0], Sub: sub}
-	// Rebuild the index from entries, dropping assume-unchanged bits.
-	// Start with the real index so force-added ignored files are included.
-	entries, err := inTree(ctx, t, nil, nil, "ls-files", "--stage", "-z")
-	if err != nil {
-		return "", err
-	}
-	for entry := range strings.SplitSeq(entries, "\x00") {
-		meta, _, ok := strings.Cut(entry, "\t")
-		if ok && (!strings.HasSuffix(meta, " 0") || strings.HasPrefix(meta, "160000 ")) {
-			return "", errors.New("conflict or submodule")
-		}
-	}
-	idx := append(env, "GIT_INDEX_FILE="+filepath.Join(tmp, "working"))
-	if _, err = inTreeIn(ctx, t, idx, strings.NewReader(entries), "update-index", "-z", "--index-info"); err != nil {
-		return "", err
-	}
-	if _, err = inTree(ctx, t, idx, nil, "add", "-A", "--", "."); err != nil {
-		return "", err
-	}
-	tree, err := inTree(ctx, t, idx, nil, "write-tree")
-	if err != nil {
-		return "", err
-	}
-	t.Base = strings.TrimSpace(tree)
-	files, err := inTree(ctx, t, idx, nil, "ls-tree", "-r", "-z", t.Base)
-	if err != nil {
-		return "", err
-	}
-	for file := range strings.SplitSeq(files, "\x00") {
-		if strings.HasPrefix(file, "160000 ") {
-			return "", errors.New("nested repository")
-		}
-	}
-	key := lines[3] + ":" + t.Base
-	if check != nil {
-		c := Candidate{tree: t, dir: tmp}
-		changed, err := c.snapshot(ctx, false, env, check)
-		if err != nil {
-			return "", err
-		}
-		if changed {
-			return "", ErrChatChanged
-		}
+	if key != after {
+		return "", ErrChatChanged
 	}
 	return key, nil
 }
 
-var ErrChatChanged = errors.New("check changed snapshot files")
+// Use the original index to identify tracked files even when inspecting
+// the throwaway folder. Missing tracked files represent unstaged deletions.
+func chatFiles(ctx context.Context, t Tree, dest string) (string, error) {
+	names, err := inTree(ctx, t, nil, nil, "ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z")
+	if err != nil {
+		return "", err
+	}
+	paths := strings.Split(names, "\x00")
+	slices.Sort(paths)
+	src, err := os.OpenRoot(t.Path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	sum := sha256.New()
+	for _, name := range slices.Compact(paths) {
+		if name == "" {
+			continue
+		}
+		if err = ctx.Err(); err != nil {
+			return "", err
+		}
+		file, err := filepath.Localize(name)
+		if err != nil {
+			return "", err
+		}
+		info, err := src.Lstat(file)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return "", errors.New("snapshot needs regular files")
+		}
+		fmt.Fprintf(sum, "%s%c%d:%d:", name, 0, info.Mode().Perm()&0111, info.Size())
+		if err = chatFile(ctx, src, file, info, dest, sum); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%s:%x", t.Base, sum.Sum(nil)), nil
+}
+
+func chatFile(ctx context.Context, src *os.Root, file string, info os.FileInfo, dest string, sum io.Writer) error {
+	in, err := src.Open(file)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if actual, err := in.Stat(); err != nil || !os.SameFile(actual, info) {
+		return errors.New("file changed during snapshot")
+	}
+	var out *os.File
+	if dest != "" {
+		p := filepath.Join(dest, file)
+		if err = os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			return err
+		}
+		out, err = os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		if err = out.Chmod(0600 | info.Mode().Perm()&0111); err != nil {
+			return err
+		}
+		sum = io.MultiWriter(sum, out)
+	}
+	for remaining := info.Size(); remaining > 0; {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		n, err := io.CopyN(sum, in, min(remaining, 1<<20))
+		if err != nil {
+			return err
+		}
+		remaining -= n
+	}
+	if actual, err := in.Stat(); err != nil || actual.Size() != info.Size() || !actual.ModTime().Equal(info.ModTime()) {
+		return errors.New("file changed during snapshot")
+	}
+	return nil
+}
