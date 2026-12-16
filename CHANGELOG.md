@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.30.0...v0.31.0) (2026-12-16)
+
+
+### Features
+
+* **tui:** verify chat changes in disposable copies with one optional repair ([#448](https://github.com/homelab-0/agent-flow-kit/issues/448)) ([9f663bf](https://github.com/homelab-0/agent-flow-kit/commit/9f663bf02941c49fc65b2f2b28097f9357c8c873))
+
 ## [0.30.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.29.0...v0.30.0) (2026-12-15)
 
 
