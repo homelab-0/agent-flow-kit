@@ -1,0 +1,163 @@
+package project
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+)
+
+func newMemory(t *testing.T) Memory {
+	t.Helper()
+	root := t.TempDir()
+	return Memory{State: t.TempDir(), Root: root, Dir: root}
+}
+
+func TestMemoryScopeAndForget(t *testing.T) {
+	m := newMemory(t)
+	if m.Hint() != "" {
+		t.Fatal("phantom welcome")
+	}
+	if err := m.Edit("decision", "", "Keep parser pure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit("decision", "", "stale edit"); err == nil {
+		t.Fatal("lost concurrent edit")
+	}
+	if err := m.Edit("next", "", "first\nsecond"); err == nil {
+		t.Fatal("multi-line input accepted")
+	}
+	if err := m.Edit("next", "", strings.Repeat("x", 301)); err == nil {
+		t.Fatal("accepted long note")
+	}
+	st, err := os.Stat(m.path())
+	if err != nil || runtime.GOOS != "windows" && st.Mode().Perm() != 0600 {
+		t.Fatal(st, err)
+	}
+	other := m
+	other.Dir = filepath.Join(m.Root, "nested")
+	v, err := other.Recall()
+	if err != nil || v.Decision != "Keep parser pure" || strings.Contains(m.Hint(), "parser") {
+		t.Fatal(v, err)
+	}
+	other.Root = other.Dir
+	if other.Hint() != "" {
+		t.Fatal("crossed checkouts")
+	}
+	if err = m.Edit("forget", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.Record(runrec.Record{Evidence: &evidence.Report{Preset: "go", Verdict: "pass"}}); err != nil {
+		t.Fatal(err)
+	}
+	j, err := m.load()
+	if err != nil || !j.Off || j.Decision != "" || len(j.Recent) != 0 {
+		t.Fatal(j, err)
+	}
+	if err = m.Edit("enable", "", ""); err != nil || m.Hint() != "" {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryFeedbackAndPrivacy(t *testing.T) {
+	m := newMemory(t)
+	dir := filepath.Join(m.State, "runs")
+	solved, wrong := runrec.Solved, runrec.WrongPick
+	r := runrec.Record{ID: "r-1234", Where: "here", StartedAt: "2026-01-01T10:00:00Z", Dir: m.Dir, Route: engine.Route{Harness: "claude", Model: "alpha"}, Session: "PRIVATE_SESSION", Title: "PRIVATE_TITLE", Outcome: &wrong}
+	save := func() {
+		t.Helper()
+		if _, err := runrec.Write(dir, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Record(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	r.ID, r.Route.Model, r.Outcome = "r-2345", "zulu", &solved
+	r.Evidence = &evidence.Report{Preset: "go", Verdict: "fail", Exit: 3}
+	save()
+	b, err := os.ReadFile(m.path())
+	if err != nil || strings.Contains(string(b), "PRIVATE") || strings.Contains(string(b), m.Root) || strings.Contains(string(b), "zulu") {
+		t.Fatal(string(b), err)
+	}
+	view := func() string {
+		v, err := m.Recall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(v.Lines, "\n")
+	}
+	if v, err := m.Recall(); err != nil || !strings.Contains(v.Suggestion, "go check failed") {
+		t.Fatal(v, err)
+	}
+	s := view()
+	if strings.Contains(s, "PRIVATE") || !strings.Contains(s, "go failed (exit 3)") || !strings.Contains(s, "zulu · 1/1") || !strings.Contains(s, "alpha · 0/1") || strings.Index(s, "zulu") > strings.Index(s, "alpha") {
+		t.Fatal(s)
+	}
+	if _, err = runrec.Rate(dir, r.ID, wrong); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(view(), "zulu · 0/1") {
+		t.Fatal(view())
+	}
+	r.Dir = t.TempDir()
+	if _, err = runrec.Write(dir, r); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(view(), "zulu") {
+		t.Fatal("reused run ID")
+	}
+	m.Dir = filepath.Join(m.Root, "sub")
+	if !strings.Contains(view(), "other folder") || strings.Contains(m.Hint(), "failed") {
+		t.Fatal(view())
+	}
+}
+
+func TestMemoryBoundedAndCorrupt(t *testing.T) {
+	m := newMemory(t)
+	for range historyLimit + 2 {
+		if err := m.Record(runrec.Record{Evidence: &evidence.Report{Preset: "npm", Verdict: "pass"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j, err := m.load()
+	if err != nil || len(j.Recent) != historyLimit || !strings.Contains(m.Hint(), "npm passed") {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"{", `{"Version":1,"Next":"\u001b[0m"}`, strings.Repeat(" ", 1<<17)} {
+		if err := os.WriteFile(m.path(), []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.Recall(); err == nil || m.Hint() != "" || m.Edit("next", "", "test") == nil {
+			t.Fatal("invalid memory accepted or overwritten")
+		}
+	}
+	if err := os.Remove(m.path()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(m.State, "other"), m.path()); err == nil {
+		if m.Edit("next", "", "test") == nil {
+			t.Fatal("wrote linked state")
+		}
+	}
+}
+
+func TestMemoryOutsideWorktree(t *testing.T) {
+	m := newMemory(t)
+	m.State = filepath.Join(m.Root, "state")
+	if err := m.Edit("decision", "", "private"); err == nil {
+		t.Fatal("saved in worktree")
+	}
+	m.State = t.TempDir()
+	if err := os.Symlink(m.Root, filepath.Dir(m.path())); err == nil {
+		if err := m.Edit("decision", "", "private"); err == nil {
+			t.Fatal("saved via linked folder")
+		}
+	}
+}

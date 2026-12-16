@@ -58,6 +58,7 @@ func slashCmds() []slashCmd {
 		slashCmd{name: "checkpoint", desc: "save a completed native plan turn to resume later", tab: noTab},
 		slashCmd{name: "rollover", desc: "continue from a note in a fresh session on the same route", tab: noTab},
 		slashCmd{name: "evidence", desc: "show reported reads, edits and test results for the last answer", tab: noTab},
+		slashCmd{name: "memory", desc: "review checks, decisions and next steps for this project", tab: noTab},
 		slashCmd{name: "project", desc: "discover tests · run now or check the next answer", tab: noTab},
 		slashCmd{name: "verify", args: "[fix] <suite>", desc: "test the next answer in a copy · fix allows one extra turn", tab: noTab, needsArg: true,
 			values: func(*Model) []string {

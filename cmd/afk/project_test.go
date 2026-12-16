@@ -100,3 +100,38 @@ func TestProjectAttachedCheckSkipsSubstitutedManifest(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestProjectMemoryChatAndDrift(t *testing.T) {
+	h, _, dec, _ := verifyFixture(t, "exit 0")
+	_, _ = printed(t, func() {
+		r, _, _ := h.run(dec, nil)
+		if r == nil || r.rate("solved") != nil {
+			t.Error("failed to rate chat")
+		}
+	})
+	m := h.memory()
+	if m == nil {
+		t.Fatal("missing memory")
+	}
+	m.Trusted = true
+	expect := func(want ...string) {
+		t.Helper()
+		v, err := m.Recall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := strings.Join(v.Lines, " ")
+		for _, w := range want {
+			if !strings.Contains(s, w) {
+				t.Fatalf("missing %q in %q", w, s)
+			}
+		}
+	}
+	expect("go passed", "1/1 rated solved", "No Git changes detected", "afk runs flight")
+	if err := os.WriteFile("report.go", []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect("working files")
+	m.Trusted = false
+	expect("comparison unavailable")
+}

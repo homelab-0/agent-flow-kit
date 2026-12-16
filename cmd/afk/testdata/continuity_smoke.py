@@ -227,6 +227,14 @@ if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
         assert b"PRIVATE_TEST_LOG" not in output
         os.write(master, b"/evidence\r")
         until(master, b"Last answer")
+        os.write(master, b"/memory\r")
+        until(master, b"Project memory")
+        os.write(master, b"n")
+        until(master, b"Edit next")
+        os.write(master, b"Add parser edge cases\r")
+        until(master, b"c draft")
+        os.write(master, b"\x1b")
+        until(master, b"Follow up")
         os.write(master, b"\x04")
         proc.wait(timeout=10)
     finally:
@@ -242,6 +250,35 @@ if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
     trace = json.loads(command(binary, "runs", "flight", repair["id"], "--json"))
     assert [s["evidence"]["check_verdict"] for s in trace["steps"]] == ["repeated", "pass"], trace
     print("PASS verify · real npm test, two failures, one repair, clean recheck")
+
+    (repo / "answer").write_text("changed overnight")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 120, 0, 0))
+    proc = subprocess.Popen([binary], cwd=repo, env=env, stdin=slave, stdout=slave,
+                            stderr=slave, start_new_session=True)
+    os.close(slave)
+    try:
+        welcome = until(master, b"Next step saved")
+        assert b"Add parser edge cases" not in welcome
+        os.write(master, b"/memory\r")
+        details = until(master, b"c draft")
+        for marker in (b"working files", b"npm failed twice", b"npm passed",
+                       b"npm failed (exit 1)", b"Add parser edge cases"):
+            assert marker in details, (marker, details)
+        assert b"PRIVATE_TEST_LOG" not in details
+        os.write(master, b"c")
+        until(master, b"Draft only")
+        os.write(master, b"\x1b")
+        until(master, b"Next step saved")
+        os.write(master, b"\x04")
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        os.close(master)
+    assert len((home / "calls").read_text().splitlines()) == 11
+    print("PASS memory · restart, detect drift, review checks, draft and discard offline")
 
 
 if __name__ == "__main__":

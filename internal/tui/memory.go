@@ -1,0 +1,191 @@
+package tui
+
+import (
+	"fmt"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
+)
+
+type memoryPanel struct {
+	open, confirm       bool
+	hint, edit, message string
+	scroll, limit       int
+	view                project.Recall
+	input               textinput.Model
+}
+
+func (m *Model) refreshMemoryHint() {
+	if m.opt.Memory != nil {
+		m.memory.hint = m.opt.Memory.Hint()
+	}
+}
+
+func (m *Model) openMemory() {
+	m.help = false
+	if !m.opt.RunHere || m.opt.Memory == nil {
+		m.notice = "Use /memory in chat inside a Git project."
+		return
+	}
+	store := *m.opt.Memory
+	store.Trusted = m.opt.CanVerify != nil && m.opt.CanVerify()
+	v, err := store.Recall()
+	if err != nil {
+		m.memory = memoryPanel{}
+		m.notice = "Cannot read project memory."
+		return
+	}
+	m.memory = memoryPanel{open: true, view: v, hint: store.Hint()}
+}
+
+func (p memoryPanel) note() string {
+	if p.edit == "decision" {
+		return p.view.Decision
+	}
+	return p.view.Next
+}
+
+func (m *Model) changeMemory(field, old, value string) {
+	if err := m.opt.Memory.Edit(field, old, value); err != nil {
+		m.memory.message = "Could not save. Check the note or reopen /memory."
+		return
+	}
+	m.openMemory()
+}
+
+func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
+	p := &m.memory
+	key := k.String()
+	p.message = ""
+	switch {
+	case p.confirm:
+		p.confirm = false
+		if key == "y" && m.projectRoom() {
+			m.changeMemory("forget", "", "")
+		}
+	case p.edit != "":
+		switch key {
+		case "esc", "ctrl+c":
+			p.edit = ""
+		case "enter":
+			if m.projectRoom() {
+				m.changeMemory(p.edit, p.note(), p.input.Value())
+			}
+		default:
+			// Only direct edits and bracketed pastes enter this private input.
+			// A delayed clipboard command could outlive the editor.
+			p.input, _ = p.input.Update(k)
+		}
+	case key == "esc" || key == "ctrl+c":
+		p.open = false
+	case !m.projectRoom():
+		return nil
+	case p.view.Off:
+		if key == "e" {
+			m.changeMemory("enable", "", "")
+		}
+	default:
+		switch key {
+		case "down":
+			p.scroll = min(p.limit, p.scroll+1)
+		case "up":
+			p.scroll = max(0, p.scroll-1)
+		case "x":
+			p.confirm = true
+		case "n", "d":
+			p.edit = "next"
+			if key == "d" {
+				p.edit = "decision"
+			}
+			p.input = textinput.New()
+			p.input.CharLimit = project.NoteLimit
+			p.input.SetValue(p.note())
+			p.input.CursorEnd()
+			p.input.Focus()
+		case "c":
+			if m.cin.Value() != "" || m.opt.Handoff != nil {
+				p.message = "Finish your draft or handoff first."
+				return nil
+			}
+			draft := "Review the current project before continuing."
+			if p.view.Decision != "" {
+				draft += " Project decision — " + p.view.Decision
+			}
+			if p.view.Next != "" {
+				draft += " Next step — " + p.view.Next
+			} else if p.view.Suggestion != "" {
+				draft += " " + p.view.Suggestion
+			} else {
+				draft += " Review the working changes and suggest a next step. No edits."
+			}
+			m.cin.SetValue(draft)
+			m.cin.CursorEnd()
+			p.open = false
+			m.notice = "Draft only · edit before sending. Enter sends · Esc clears."
+		}
+	}
+	return nil
+}
+
+func (m *Model) memoryLines(w int) []line {
+	p, t := &m.memory, m.theme
+	out := []line{fitLine(line{sg(t.Bold, "  Project memory"), sg(t.Dim, " · local")}, w)}
+	var body, keys []line
+	add := func(s string) {
+		for _, part := range wrapAll(s, max(1, w-2)) {
+			body = append(body, fitLine(line{sg(t.Plain, "  "+part)}, w))
+		}
+	}
+	key := func(s string) { keys = append(keys, fitLine(line{sg(t.Key, "  "+s)}, w)) }
+	switch {
+	case !m.projectRoom():
+		key("Enlarge terminal · Esc back")
+	case p.confirm:
+		add("Erase notes and history here and turn memory off? Runs and checkpoints stay.")
+		key("y erase and disable · Esc cancel")
+	case p.edit != "":
+		add(fmt.Sprintf("Edit %s · %d/%d", p.edit, len([]rune(p.input.Value())), project.NoteLimit))
+		body = append(body, m.editBar(w, p.input, "Blank clears this note"))
+		add("Avoid secrets. Saved locally.")
+		key("Enter save · Esc cancel")
+	case p.view.Off:
+		add("Memory is off for this checkout.")
+		key("e enable · Esc back")
+	default:
+		if p.view.Next != "" {
+			add("Next · " + p.view.Next)
+		}
+		if p.view.Decision != "" {
+			add("Decision · " + p.view.Decision)
+		}
+		if p.view.Suggestion != "" {
+			add("Suggested · " + p.view.Suggestion)
+		}
+		for _, s := range p.view.Lines {
+			add(s)
+		}
+		if len(p.view.Lines) == 0 {
+			add("Save a decision or next step. AFK remembers recent chat turns and checks here.")
+		}
+		key("n next step · d decision · c draft")
+		key("x forget & disable · Esc back")
+	}
+	if p.message != "" {
+		keys = append([]line{fitLine(line{sg(t.Warn, "  "+p.message)}, w)}, keys...)
+	}
+	rows := len(body)
+	if m.height > 0 {
+		rows = min(rows, max(0, m.height-1-len(keys)))
+	}
+	start := 0
+	if p.edit == "" && !p.confirm {
+		p.limit = len(body) - rows
+		start = min(p.scroll, p.limit)
+		if p.limit > 0 {
+			out[0] = fitLine(append(out[0], sg(t.Key, fmt.Sprintf(" · ↑↓ %d/%d", start+1, p.limit+1))), w)
+		}
+	}
+	out = append(out, body[start:start+rows]...)
+	return append(out, keys...)
+}

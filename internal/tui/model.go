@@ -31,6 +31,7 @@ type Options struct {
 	// Project inspects local markers. Only look up executables on request.
 	Project      func(checkTools bool) project.Info
 	ProjectCheck func(context.Context, project.Suite) string
+	Memory       *project.Memory
 	Flags        engine.RouteFlags
 	Prompt       string
 	Pass         []string
@@ -255,6 +256,7 @@ type (
 type Model struct {
 	discovered *project.Suite
 	project    projectPanel
+	memory     memoryPanel
 	verify     evidence.Verification
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
@@ -529,7 +531,7 @@ func (m *Model) alertsOnScreen() []string {
 	if m.st == sCompose {
 		// The composer leaves the alert lines out while its shortcuts
 		// or the command menu are open.
-		if m.help || m.project.open || len(m.menuItems()) > 0 {
+		if m.help || m.memory.open || m.project.open || len(m.menuItems()) > 0 {
 			return nil
 		}
 		indent = composeAlertIndent
@@ -714,9 +716,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.project.cancel != nil {
 			m.project.cancel = nil
 			m.project.message = string(msg)
+			m.refreshMemoryHint()
 		}
 		return m, nil
 	case tea.PasteMsg:
+		if m.memory.open {
+			m.memory.confirm = false
+			if m.memory.edit != "" {
+				m.memory.input, _ = m.memory.input.Update(msg)
+			}
+			return m, nil
+		}
 		if m.project.open {
 			m.project.confirm = false
 			return m, nil
@@ -1012,7 +1022,7 @@ func (m *Model) Render() string {
 	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) {
 		return body
 	}
-	if m.opt.RunHere && (m.st == sCompose || m.st == sIntro) && (m.help || m.project.open || (m.height > 0 && m.height < 15) || len(m.menuItems()) > 0) {
+	if m.opt.RunHere && (m.st == sCompose || m.st == sIntro) && (m.help || m.memory.open || m.project.open || (m.height > 0 && m.height < 15) || len(m.menuItems()) > 0) {
 		return body
 	}
 	if m.st == sDone && (body == "" || m.dec.RunHere) {

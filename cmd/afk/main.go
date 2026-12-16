@@ -268,6 +268,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 	runner := &here{c: c, resume: resume, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
 	if isCore {
 		opt.Project = inspectProject
+		opt.Memory = runner.memory()
 		opt.ProjectCheck = runner.checkProject
 		opt.CanVerify = func() bool { cwd, err := os.Getwd(); return err == nil && runner.trustedRoot(cwd) != "" }
 	}
@@ -1230,12 +1231,21 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 		out.rec.ResumedFrom = ho.FromRun
 	}
 	h.last = out
+	save := func() error {
+		if err := out.save(); err != nil {
+			return err
+		}
+		if err := h.remember(out.rec); err != nil {
+			lipgloss.Println(theme.NoteText("Project memory not saved."))
+		}
+		return nil
+	}
 	if next == nil {
 		// A destination can answer without returning a resumable session.
 		if ho != nil && ho.Task != "" {
 			out.rec.Task, out.rec.Previous = ho.Task, ho.FromRun
 		}
-		if err := out.save(); err != nil && dir != "" {
+		if err := save(); err != nil && dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}
 		return out, nil, draft
@@ -1256,7 +1266,7 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 			out.rec.RolledFrom = n.rolledFrom
 		}
 	}
-	if err := out.save(); err != nil {
+	if err := save(); err != nil {
 		if dir != "" {
 			lipgloss.Println(theme.NoteText("run not saved: " + err.Error()))
 		}

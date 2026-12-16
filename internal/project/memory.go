@@ -1,0 +1,381 @@
+package project
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
+	"github.com/homelab-0/agent-flow-kit/internal/gitstat"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
+)
+
+const (
+	historyLimit = 40
+	NoteLimit    = 300
+)
+
+// Memory lives beside runs. The checkout key and folder comparisons are
+// digests of canonical paths. Never store prompts, logs or branch names here.
+type Memory struct {
+	State, Root, Dir string
+	Trusted          bool
+}
+
+type entry struct {
+	At                   time.Time
+	Run, Started, Folder string
+	Preset, Verdict      string
+	Exit                 int
+}
+
+type snapshot struct{ Branch, Commit, Staged, Work string }
+
+type journal struct {
+	Version        int
+	Off            bool
+	Decision, Next string
+	Recent         []entry
+	Last           snapshot
+}
+
+type Recall struct {
+	Off                        bool
+	Decision, Next, Suggestion string
+	Lines                      []string
+}
+
+func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+func (m Memory) path() string {
+	return filepath.Join(m.State, "project-memory", digest(m.Root)+".json")
+}
+
+// Never open a FIFO, follow a link or decode unbounded state on startup.
+func readState(path string, limit int64, target any) error {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	info, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+		return errors.New("invalid state file")
+	}
+	f, err := statefile.OpenRegular(root, name, info)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(data)) != info.Size() {
+		return errors.New("state changed")
+	}
+	return json.Unmarshal(data, target)
+}
+
+func cleanNote(s string) bool {
+	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= NoteLimit && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
+// Keep the journal out of working files, including when a custom
+// AFK_STATE_DIR points into the checkout or through a directory link.
+func (m Memory) validate() error {
+	if !filepath.IsAbs(m.Root) || !filepath.IsAbs(m.State) || !filepath.IsAbs(m.Dir) {
+		return errors.New("open a Git project first")
+	}
+	dir := filepath.Dir(m.path())
+	for {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) && filepath.Dir(dir) != dir {
+			dir = filepath.Dir(dir)
+			continue
+		}
+		if err != nil || dir == filepath.Dir(m.path()) && !info.IsDir() {
+			return errors.New("invalid memory folder")
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return err
+		}
+		if rel, err := filepath.Rel(m.Root, real); err == nil && filepath.IsLocal(rel) {
+			return errors.New("keep AFK state outside the project")
+		}
+		return nil
+	}
+}
+
+func (m Memory) load() (journal, error) {
+	if err := m.validate(); err != nil {
+		return journal{}, err
+	}
+	var j journal
+	err := readState(m.path(), 64<<10, &j)
+	if errors.Is(err, os.ErrNotExist) {
+		return journal{Version: 1}, nil
+	}
+	if err != nil || j.Version != 1 || len(j.Recent) > historyLimit || !cleanNote(j.Decision) || !cleanNote(j.Next) {
+		return journal{}, errors.New("cannot read project memory")
+	}
+	return j, nil
+}
+
+func (m Memory) change(edit func(*journal) error) error {
+	path := m.path()
+	if err := m.validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock, err := statefile.Acquire(path+".lock", time.Second, 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+	j, err := m.load()
+	if err != nil {
+		return err
+	}
+	if err = edit(&j); err != nil {
+		return err
+	}
+	data, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	return statefile.WriteJSON(path, data)
+}
+
+// Edit compares the field the user saw, so a second terminal can't
+// silently overwrite a newer note. Forget retains only the off switch.
+func (m Memory) Edit(field, old, value string) error {
+	value = strings.TrimSpace(value)
+	if !cleanNote(value) {
+		return errors.New("use a short, single-line note")
+	}
+	return m.change(func(j *journal) error {
+		switch field {
+		case "forget":
+			*j = journal{Version: 1, Off: true}
+			return nil
+		case "enable":
+			j.Off = false
+			return nil
+		case "decision", "next":
+			p := &j.Decision
+			if field == "next" {
+				p = &j.Next
+			}
+			if j.Off || *p != old {
+				return errors.New("memory changed; reopen it first")
+			}
+			*p = value
+			return nil
+		}
+		return errors.New("unknown memory action")
+	})
+}
+
+func (m Memory) inspect() snapshot {
+	if m.Trusted {
+		if s, err := gitstat.Inspect(m.Dir); err == nil && s.Root == m.Root {
+			return snapshot{digest(s.Ref), digest(s.Head), s.Index, s.Work}
+		}
+	}
+	return snapshot{}
+}
+
+// Record after a persisted chat turn or a standalone check. Compare
+// checkout state only on demand, never during composer initialization.
+func (m Memory) Record(r runrec.Record) error {
+	j, err := m.load()
+	if err != nil || j.Off {
+		return err
+	}
+	e := entry{At: time.Now().UTC(), Run: r.ID, Started: r.StartedAt, Folder: digest(m.Dir)}
+	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
+		actual, err := filepath.EvalSymlinks(r.Dir)
+		if err != nil || actual != m.Dir {
+			return errors.New("run directory changed")
+		}
+	}
+	if report := r.Evidence; report != nil && (evidence.Verification{Preset: report.Preset}).Command() != "" {
+		e.Preset, e.Verdict, e.Exit = report.Preset, report.Verdict, report.Exit
+	}
+	now := m.inspect()
+	return m.change(func(j *journal) error {
+		if j.Off {
+			return nil
+		}
+		if len(j.Recent) == 0 || e.At.After(j.Recent[0].At) {
+			j.Last = now
+		}
+		j.Recent = append(j.Recent, e)
+		slices.SortStableFunc(j.Recent, func(a, b entry) int { return b.At.Compare(a.At) })
+		j.Recent = j.Recent[:min(historyLimit, len(j.Recent))]
+		return nil
+	})
+}
+
+func (m Memory) Hint() string {
+	j, err := m.load()
+	if err != nil || j.Off {
+		return ""
+	}
+	switch {
+	case j.Next != "":
+		return "Next step saved"
+	case len(j.Recent) > 0:
+		if e := j.Recent[0]; e.Folder == digest(m.Dir) && e.check() != "" {
+			return "Last check · " + e.check()
+		}
+		return "Welcome back"
+	case j.Decision != "":
+		return "Decision saved"
+	}
+	return ""
+}
+
+func (e entry) check() string {
+	if (evidence.Verification{Preset: e.Preset}).Command() == "" {
+		return ""
+	}
+	return e.Preset + " " + (evidence.Report{Verdict: e.Verdict, Exit: e.Exit}).CheckResult()
+}
+
+func (m Memory) changes(old snapshot) string {
+	if old.Commit == "" || !m.Trusted {
+		return "Checkout comparison unavailable."
+	}
+	now := m.inspect()
+	if now.Commit == "" {
+		return "Checkout comparison unavailable."
+	}
+	var diff []string
+	if old.Branch != now.Branch {
+		diff = append(diff, "branch")
+	}
+	if old.Commit != now.Commit {
+		diff = append(diff, "commit")
+	}
+	if old.Staged != now.Staged {
+		diff = append(diff, "index")
+	}
+	if old.Work != now.Work {
+		diff = append(diff, "working files")
+	}
+	if len(diff) == 0 {
+		return "No Git changes detected since last activity."
+	}
+	return "Changed since last activity · " + strings.Join(diff, ", ") + ". Review before continuing."
+}
+
+func (m Memory) run(e entry) (runrec.Record, bool) {
+	var r runrec.Record
+	if !strings.HasPrefix(e.Run, "r-") || !filepath.IsLocal(e.Run) || filepath.Base(e.Run) != e.Run || !cleanNote(e.Run) {
+		return r, false
+	}
+	err := readState(filepath.Join(m.State, "runs", e.Run+".json"), 1<<20, &r)
+	if err != nil || r.Schema != runrec.Schema || r.Where != "here" || r.ID != e.Run || r.StartedAt != e.Started || !filepath.IsAbs(r.Dir) {
+		return runrec.Record{}, false
+	}
+	if digest(filepath.Clean(r.Dir)) == e.Folder {
+		return r, true
+	}
+	dir, err := filepath.EvalSymlinks(r.Dir)
+	return r, err == nil && digest(dir) == e.Folder
+}
+
+func (m Memory) Recall() (Recall, error) {
+	j, err := m.load()
+	if err != nil {
+		return Recall{}, err
+	}
+	if j.Off {
+		return Recall{Off: true}, nil
+	}
+	v := Recall{Decision: j.Decision, Next: j.Next}
+	if len(j.Recent) == 0 {
+		return v, nil
+	}
+	latest := j.Recent[0]
+	if v.Next == "" && latest.Folder == digest(m.Dir) && latest.check() != "" && (latest.Verdict == "fail" || latest.Verdict == "repeated") {
+		v.Suggestion = "Investigate why the last " + latest.Preset + " check failed. Identify the likely cause and suggest a fix. No edits."
+	}
+	v.Lines = append(v.Lines, "Last activity · "+j.Recent[0].At.Local().Format("02 Jan 2006 15:04"), m.changes(j.Last))
+	type score struct{ solved, rated int }
+	ratings := map[string]score{}
+	checks := 0
+	lastRun := false
+	for _, e := range j.Recent {
+		if c := e.check(); c != "" && checks < 5 {
+			if e.Folder != digest(m.Dir) {
+				c += " (other folder)"
+			}
+			v.Lines = append(v.Lines, e.At.Local().Format("02 Jan 15:04")+" · "+c)
+			checks++
+		}
+		if e.Run == "" {
+			continue
+		}
+		r, ok := m.run(e)
+		if !ok {
+			continue
+		}
+		if !lastRun {
+			v.Lines = append(v.Lines, "Latest available flight · afk runs flight "+r.ID)
+			lastRun = true
+		}
+		if r.Outcome == nil || r.Route.Model == "" || !cleanNote(r.Route.Model) || !cleanNote(r.Route.Harness) {
+			continue
+		}
+		name := r.Route.Harness + " / " + r.Route.Model
+		s := ratings[name]
+		switch *r.Outcome {
+		case runrec.Solved:
+			s.solved++
+		case runrec.Partly, runrec.WrongPick:
+		default:
+			continue
+		}
+		s.rated++
+		ratings[name] = s
+	}
+	if checks == 0 {
+		v.Lines = append(v.Lines, "No recent AFK checks. Try Ctrl+T.")
+	}
+	if len(ratings) == 0 {
+		v.Lines = append(v.Lines, "Use /rate after a turn to compare models here.")
+	} else {
+		names := slices.SortedFunc(maps.Keys(ratings), func(a, b string) int {
+			x, y := ratings[a], ratings[b]
+			return cmp.Or(cmp.Compare(y.solved*x.rated, x.solved*y.rated), cmp.Compare(y.rated, x.rated), cmp.Compare(a, b))
+		})
+		for _, name := range names {
+			s := ratings[name]
+			v.Lines = append(v.Lines, fmt.Sprintf("%s · %d/%d rated solved", name, s.solved, s.rated))
+		}
+	}
+	return v, nil
+}

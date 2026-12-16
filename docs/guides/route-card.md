@@ -75,6 +75,20 @@ For example, test a failing project with **r** then **y**. After seeing the fail
 - Discovery reads local markers and up to 128 KiB per supported manifest. It never evaluates scripts or includes manifest contents in the prompt. Opening the panel checks PATH. A runner on PATH does not guarantee dependencies or a runnable suite in the copy. Detected checks require the same convention at the same level in the copy.
 - Press **?** in an empty composer for editable examples. If no recognized suite appears, use the [manual presets](#run-an-independent-check) or ask an agent to find the test instructions.
 
+## Project memory
+
+Start `afk` inside a Git checkout. Type `/memory` or press **Ctrl+T** then **m**. After the first recorded activity, a short reminder appears by the empty prompt. The reminder keeps your notes hidden.
+
+1. Press **d** to record a project decision, such as “Keep the parser independent of the database”. Press **n** to save the next step, such as “Add a missing-field test”. Each is one editable line of up to 300 characters. Enter saves and Esc cancels. Save a blank line to clear a note.
+2. Come back later and open `/memory`. Use **↑↓** to scroll. In a trusted checkout with a comparable Git snapshot, AFK flags changes to the branch, commit, index or working files since the last recorded activity. Ignored files are outside that comparison. A past pass doesn't guarantee the current files pass. Use Ctrl+T to check again.
+3. With the composer empty, press **c** to draft a continuation. If there's no next step and the latest activity here was a failed check, AFK suggests investigating it. Otherwise it can suggest reviewing your changes. Review the draft and the current conversation, permissions and queued checks. **Esc** clears the draft. **Enter** sends it as an ordinary task. Use `/new` first for a fresh conversation. A pending handoff or unsent draft blocks replacement.
+
+Memory keeps the last 40 saved chat turns and standalone check events for this checkout, starting when you use this version. It shows up to five recent AFK checks, including Ctrl+T results, plus the latest available flight command. Standalone checks create no agent run. Model comparisons show the fraction of explicitly rated turns marked solved for each harness and model, highest fraction first. Use `/rate` after a turn. Missing runs and unrated turns don't count. This view makes no routing changes. A model's claim that tests passed never supplies a check result.
+
+AFK stores the two notes in plain text, run references, timestamps, check results and Git fingerprints under `project-memory` in its state folder. Keep that folder outside the checkout and avoid secrets in notes. The key uses the resolved checkout path. Subfolders and branches share memory. Separate worktrees have separate memory. Moving a checkout changes its key, and reusing its path can show earlier notes. AFK saves no prompts, replies or test output in this file. Opening memory and preparing a draft start no model calls. Sent drafts follow ordinary chat history and checkpoint settings.
+
+Press **x** then **y** to erase this checkout’s memory and disable further recording. Press **e** in `/memory` to start again. Runs, checkpoints, existing drafts and previously sent messages are separate.
+
 ## Checking an answer
 
 Ask “Read internal/tui/actions.go and tell me how to prefer cheaper models.” If the CLI answers without a matching read, AFK adds **Check again · no matching read observed · /evidence**.
