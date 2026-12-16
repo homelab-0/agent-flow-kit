@@ -52,6 +52,29 @@ It scores every candidate route for a task and …
 - A turn runs the CLI headless: it answers and exits, and nothing is left running or watched in the background. To see what it did, or to carry on in the CLI itself, type `/open`. AFK kept the session id the CLI reported (Codex's `thread_id`, Claude Code's `session_id`) and hands the terminal to `codex resume <id>`, `claude --resume <id>`, `grok --resume <id>` or `agy --resume <id>`. The CLI opens with its own defaults for permissions. When you exit it you are back in AFK. If the CLI reported no session id, `/open` says so; a gateway or local run can't be reopened yet.
 - A CLI running this way can't stop to ask you to approve an edit. It runs in your permission mode, and a CLI that can't honour that mode without asking runs in a stricter one and says so. Codex in `ask` keeps its read-only sandbox and sends MCP tool calls to its own reviewer instead of you ([MCP tool calls in Codex](permissions.md#mcp-tool-calls-in-codex)). A long step, such as a shell command, is shown in full in the transcript, wrapped over up to six lines. Use `/mode edits` to let turns edit files, or `ctrl+o` to work in the CLI's own screen when you want to approve steps one by one.
 
+## Explore a project
+
+Open `afk` in a Git project. Start typing your task. **Ctrl+T** opens the project panel without clearing the input. You can also use `/project`. AFK shows the project marker, the proposed command and any setup it knows is missing. Use **↑** and **↓** to look through multiple matches. **Esc** returns to your draft.
+
+| Goal | In the project panel |
+| --- | --- |
+| Check the current files before asking an agent | Press **r**, review the command, then **y**. Esc stops the check. AFK shows the result here and starts no agent. |
+| Test after the next answer | Press **Enter**. Review your draft, then press Enter again to send it. This selects one check with zero repair attempts. It replaces any previous verification choice. |
+| Remove a queued check or repair | Press **x**. Your draft stays in the input. |
+| Review trust settings | In an untrusted project with a detected check, press **c** for Trusted folders. Opening settings grants no trust. Esc clears the filter, then Esc goes back to chat. Reopen Ctrl+T to refresh. |
+
+For example, test a failing project with **r** then **y**. After seeing the failure, press **Enter** to check again after the next answer. Ask the agent to fix the bug. The first result stays in the panel until you leave it or change suites. The check after an answer appears in `/evidence` and Flight Recorder. AFK never forwards the panel result to the agent. Include any failure details you want it to see in your task.
+
+**Run only trusted code.** Tests execute with your user privileges in a disposable copy. They can reach the network and files outside it. [Trust](permissions.md) also makes the folder eligible for yolo. AFK never grants trust, changes permission mode or starts a check from detection alone.
+
+### What AFK detects
+
+- AFK looks at the launch folder and its parents, up to 16 folders within the Git checkout. The nearest match wins. A marker in a parent folder does not change where AFK starts the command. For instance, `go test ./...` in a subfolder covers that subtree. Open AFK at the module root for the whole module.
+- Go uses `go.mod`. For a standalone `go.work`, open a module. Node needs a nonempty `scripts.test` in `package.json`. AFK skips the common “no test specified” placeholder. Rust needs `Cargo.toml` and a neighboring `Cargo.lock` for the locked preset.
+- Python uses `pytest.ini`, `conftest.py`, pytest settings in `pyproject.toml`, or pytest-style file names in the folder or its `tests` directory. File names are hints. AFK inspects up to 128 entries per directory and reads no test bodies.
+- Discovery reads local markers and up to 128 KiB per supported manifest. It never evaluates scripts or includes manifest contents in the prompt. Opening the panel checks PATH. A runner on PATH does not guarantee dependencies or a runnable suite in the copy. Detected checks require the same convention at the same level in the copy.
+- Press **?** in an empty composer for editable examples. If no recognized suite appears, use the [manual presets](#run-an-independent-check) or ask an agent to find the test instructions.
+
 ## Checking an answer
 
 Ask “Read internal/tui/actions.go and tell me how to prefer cheaper models.” If the CLI answers without a matching read, AFK adds **Check again · no matching read observed · /evidence**.

@@ -12,6 +12,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/config"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
 	"github.com/homelab-0/agent-flow-kit/internal/evidence"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
 	"github.com/homelab-0/agent-flow-kit/internal/tui"
 	"github.com/homelab-0/agent-flow-kit/internal/worktree"
 )
@@ -19,6 +20,7 @@ import (
 // One submission, at most two turns. Never recurse through run or hand a
 // failed repair to the normal rollover/draft retry path.
 type chatCheck struct {
+	discovered     *project.Suite
 	plan           evidence.Verification
 	root, dir, key string
 	repair         bool
@@ -41,7 +43,7 @@ func (h *here) run(dec tui.Decision, conv *conversation) (*ranHere, *conversatio
 	}
 	h.overflow, h.answered = false, false
 	cwd, err := os.Getwd()
-	v := &chatCheck{plan: dec.Verify, dir: cwd, root: h.trustedRoot(cwd)}
+	v := &chatCheck{discovered: dec.Discovered, plan: dec.Verify, dir: cwd, root: h.trustedRoot(cwd)}
 	if err != nil || v.root == "" || v.plan.Command() == "" || h.c.Cwd != "" && !config.SameFile(cwd, h.c.Cwd) {
 		lipgloss.Println(h.theme.WarnText("Nothing ran. Verification needs a trusted Git project. Review trust.repos in /config, then select /verify again."))
 		return nil, conv, dec.Prompt
@@ -130,7 +132,7 @@ func (v *chatCheck) check(ctx context.Context, trusted func(string) string, repe
 		var s checkSample
 		drift := errors.New("checkout changed before repeating check")
 		key, err := worktree.ChatSnapshot(ctx, v.root, v.dir, func(dir, snapshot string) error {
-			if i > 0 && snapshot != v.key {
+			if i > 0 && snapshot != v.key || v.discovered != nil && !v.matchesCopy(dir) {
 				return drift
 			}
 			var e error

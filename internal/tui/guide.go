@@ -12,6 +12,14 @@ func (m *Model) examples() []string {
 			"How can I verify the result?",
 		}
 	}
+	if suites := m.project.info.Suites; len(suites) == 1 {
+		s := suites[0]
+		return []string{
+			"Explain this " + s.Name + " project and show where to start. Cite files.",
+			"Review my changes and flag likely bugs.",
+			"Inspect the " + s.Name + " tests and suggest one missing case. No edits.",
+		}
+	}
 	return []string{
 		"Explain this project and show me where to start.",
 		"Review my changes and flag likely bugs.",
@@ -91,6 +99,9 @@ func (m *Model) guide(w, used int) []line {
 		} else {
 			add("/checkpoint", "Save a native plan turn to resume later.")
 		}
+	}
+	if m.opt.Project != nil {
+		add("Ctrl+T", "Find tests without losing your draft.")
 	}
 	add("/context", "Check context usage and rollover settings.")
 	add("/", "Search by action. Try /start over or /read only.")

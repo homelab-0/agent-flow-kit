@@ -197,7 +197,27 @@ if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
                             stderr=slave, start_new_session=True)
     os.close(slave)
     try:
+        display = until(master, b"project & tests")
+        assert b"Node" in display and b"ctrl+t" in display
+        os.write(master, b"Fix the answer")
+        until(master, b"Fix the answer")
+        os.write(master, b"\x14")  # Ctrl+T
+        until(master, b"scripts.test")
+        os.write(master, b"r")
+        until(master, b"y run now")
+        os.write(master, b"y")
+        result = until(master, b"failed (exit 1)")
+        assert b"PRIVATE_TEST_LOG" not in result
+        assert len((home / "calls").read_text().splitlines()) == 9
+        os.write(master, b"\r")
+        until(master, b"Check only")
+        os.write(master, b"\x14")
+        until(master, b"remove next check")
+        os.write(master, b"x")
+        until(master, b"Verification off")
+        os.write(master, b"\x03")
         until(master, b"Describe a task")
+        print("PASS project · discover npm, test now without an agent, arm and cancel")
         os.write(master, b"/verify fix npm\r")
         until(master, b"1 repair")
         os.write(master, b"Fix the answer\r")

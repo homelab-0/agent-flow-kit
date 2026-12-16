@@ -34,28 +34,32 @@ func (r Report) CheckSummary() string {
 	if r.Repair {
 		prefix = "After repair attempt · "
 	}
-	label := prefix + command + " · "
+	return prefix + command + " · " + r.CheckResult()
+}
+
+// CheckResult is the outcome for views that already show the command.
+func (r Report) CheckResult() string {
 	switch r.Verdict {
 	case "pass":
-		return label + "passed"
+		return "passed"
 	case "fail":
-		return label + fmt.Sprintf("failed (exit %d)", r.Exit)
+		return fmt.Sprintf("failed (exit %d)", r.Exit)
 	case "repeated":
-		return label + fmt.Sprintf("failed twice (exit %d)", r.Exit)
+		return fmt.Sprintf("failed twice (exit %d)", r.Exit)
 	case "unstable":
-		return label + "inconsistent results"
+		return "inconsistent results"
 	case "changed":
-		return label + "check changed files, result unknown"
+		return "check changed files, result unknown"
 	case "drift":
-		return label + "checkout changed, result unknown"
+		return "checkout changed, result unknown"
 	case "cancelled":
-		return label + "cancelled"
+		return "cancelled"
 	case "timeout":
-		return label + "timed out"
+		return "timed out"
 	case "incomplete":
-		return label + "no completed answer, files unchecked"
+		return "no completed answer, files unchecked"
 	case "unavailable":
-		return label + "could not run the check"
+		return "could not run the check"
 	}
-	return label + "could not verify the Git snapshot"
+	return "could not verify the Git snapshot"
 }

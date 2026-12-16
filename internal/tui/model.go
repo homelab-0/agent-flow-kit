@@ -15,6 +15,7 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
@@ -27,10 +28,13 @@ type Backend interface {
 
 // Options configure the card.
 type Options struct {
-	Flags  engine.RouteFlags
-	Prompt string
-	Pass   []string
-	Yolo   bool // --yolo was given
+	// Project inspects local markers. Only look up executables on request.
+	Project      func(checkTools bool) project.Info
+	ProjectCheck func(context.Context, project.Suite) string
+	Flags        engine.RouteFlags
+	Prompt       string
+	Pass         []string
+	Yolo         bool // --yolo was given
 	// YoloBlock, when set, is why yolo can't be turned on here (this
 	// directory isn't trusted); y shows it instead.
 	YoloBlock string
@@ -149,14 +153,15 @@ type Handoff struct {
 
 // Decision is how the card ended.
 type Decision struct {
-	Verify    evidence.Verification
-	Launch    bool
-	Route     engine.Route
-	Plan      *engine.LaunchPlan
-	Yolo      bool
-	Prompt    string
-	Pools     *engine.Pools // pool usage when the card opened (nil if unknown)
-	Cancelled bool
+	Discovered *project.Suite
+	Verify     evidence.Verification
+	Launch     bool
+	Route      engine.Route
+	Plan       *engine.LaunchPlan
+	Yolo       bool
+	Prompt     string
+	Pools      *engine.Pools // pool usage when the card opened (nil if unknown)
+	Cancelled  bool
 	// RunHere: run Prompt inside AFK, with Flags, and come back.
 	RunHere bool
 	// Open: reopen the last run's session in its CLI's own screen, and
@@ -248,7 +253,9 @@ type (
 
 // Model is the route card program.
 type Model struct {
-	verify evidence.Verification
+	discovered *project.Suite
+	project    projectPanel
+	verify     evidence.Verification
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
 	// second is set by /second, with the CLI named, if any.
@@ -522,7 +529,7 @@ func (m *Model) alertsOnScreen() []string {
 	if m.st == sCompose {
 		// The composer leaves the alert lines out while its shortcuts
 		// or the command menu are open.
-		if m.help || len(m.menuItems()) > 0 {
+		if m.help || m.project.open || len(m.menuItems()) > 0 {
 			return nil
 		}
 		indent = composeAlertIndent
@@ -703,7 +710,17 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.preview = msg.ex
 		}
 		return m, nil
+	case projectResult:
+		if m.project.cancel != nil {
+			m.project.cancel = nil
+			m.project.message = string(msg)
+		}
+		return m, nil
 	case tea.PasteMsg:
+		if m.project.open {
+			m.project.confirm = false
+			return m, nil
+		}
 		if m.st == sIntro || m.st == sCompose {
 			m.help = false
 			m.st = sCompose
@@ -995,7 +1012,7 @@ func (m *Model) Render() string {
 	if m.opt.Header == nil || (m.width > 0 && m.width < compactBelow) {
 		return body
 	}
-	if m.opt.RunHere && (m.st == sCompose || m.st == sIntro) && (m.help || (m.height > 0 && m.height < 15) || len(m.menuItems()) > 0) {
+	if m.opt.RunHere && (m.st == sCompose || m.st == sIntro) && (m.help || m.project.open || (m.height > 0 && m.height < 15) || len(m.menuItems()) > 0) {
 		return body
 	}
 	if m.st == sDone && (body == "" || m.dec.RunHere) {
