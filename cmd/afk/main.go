@@ -266,6 +266,9 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 		return "Saved a private local checkpoint · afk resume " + ran.rec.ID
 	}
 	runner := &here{c: c, resume: resume, pass: args.Pass, dark: dark, motion: motion, width: width, status: status}
+	if isCore {
+		opt.CanVerify = func() bool { cwd, err := os.Getwd(); return err == nil && runner.trustedRoot(cwd) != "" }
+	}
 	opt.Rate = func(outcome string) string {
 		if ran == nil {
 			return "nothing to rate yet"
@@ -671,7 +674,7 @@ func (h *here) once(key, note string) {
 	lipgloss.Println(h.theme.NoteText(note))
 }
 
-// run runs one prompt inside AFK: the router picks, the CLI runs headless
+// turn runs one prompt inside AFK: the router picks, the CLI runs headless
 // (as afk -p runs it, with failover), and what it did, its answer and a
 // receipt are printed under the prompt. With a conversation, the prompt is
 // a follow-up in it: it goes to the conversation's CLI on its session, and
@@ -679,7 +682,7 @@ func (h *here) once(key, note string) {
 // nothing ran), the conversation the next prompt carries on (nil for
 // none), and the prompt when it should go back in the input: a follow-up
 // that got no answer.
-func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *conversation, draft string) {
+func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran *ranHere, next *conversation, draft string) {
 	c, theme, width := h.c, h.theme, h.width
 	// session.follow as it is now: it can be switched off on the Config
 	// tab of the composer this prompt was typed in.
@@ -870,6 +873,14 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		}
 		if follow != nil {
 			req.Continue = &core.Conversation{Route: follow.route, Session: follow.session, Reroute: dec.Reroute}
+		}
+		if check != nil && check.repair {
+			if follow == nil || ho != nil || h.trustedRoot(cwd) != check.root {
+				runErr = errors.New("repair session or trust changed")
+				return
+			}
+			req.BeforeAttempt = check.admit
+			req.RequireContinuationMode = "edits"
 		}
 		res, runErr = c.Print(ctx, req, func(line string) { ev(tui.RunEvent{Note: strings.TrimPrefix(line, "afk: ")}) })
 	})
@@ -1181,8 +1192,15 @@ func (h *here) run(dec tui.Decision, conv *conversation) (ran *ranHere, next *co
 		if !stopped {
 			report := observed.Finish(dec.Prompt, out.answer, log.Done && !log.Errored)
 			out.rec.Evidence = &report
+			if check != nil {
+				h.verifyTurn(check, &report, res.Mode)
+			}
 			if gaps := report.Gaps(ch.Files); len(gaps) > 0 {
-				lipgloss.Println(theme.WarnText("Check again · " + strings.Join(gaps, ", ") + " · /evidence"))
+				label := "Check again"
+				if check != nil {
+					label = "Agent activity"
+				}
+				lipgloss.Println(theme.WarnText(label + " · " + strings.Join(gaps, ", ") + " · /evidence"))
 			}
 		}
 	}

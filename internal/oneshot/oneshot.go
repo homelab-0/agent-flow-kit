@@ -304,6 +304,7 @@ type Deps struct {
 
 // Result is how the run ended.
 type Result struct {
+	Mode     string // Effective permission mode of the successful launch.
 	OK       bool
 	Route    engine.Route // the route that answered
 	Attempts int
@@ -386,7 +387,7 @@ func Do(ctx context.Context, req Request, d Deps) Result {
 		} else {
 			text, ok = Answer(out.Stdout, out.Answer)
 			if rc == 0 && ok {
-				return Result{OK: true, Route: route, Attempts: attempt, Output: strings.TrimRight(text, "\n"), Tried: tried, Session: SessionID(out.Stdout)}
+				return Result{OK: true, Mode: out.Mode, Route: route, Attempts: attempt, Output: strings.TrimRight(text, "\n"), Tried: tried, Session: SessionID(out.Stdout)}
 			}
 		}
 		if rc == 0 {

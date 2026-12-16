@@ -64,7 +64,7 @@ type Record struct {
 	Checkpoint     string `json:"checkpoint_sha256,omitempty"`
 	ResumedFrom    string `json:"resumed_from,omitempty"`
 	RecoveryDigest string `json:"recovery_patch_sha256,omitempty"`
-	// Evidence is a passive report for an interactive answer. It
+	// Evidence records agent activity and optional chat checks. It
 	// never enters the verifier, routing scores or ratings.
 	Evidence *evidence.Report `json:"evidence,omitempty"`
 	// Patch and Base bind verification to the work the run left behind.

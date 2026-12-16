@@ -11,6 +11,7 @@ var actions = []struct {
 	{"help", "", "Try an example", []string{"getting started", "first task", "show examples"}},
 	{"new", "", "Start over without the previous messages", []string{"start over", "new conversation", "clear conversation", "fresh start"}},
 	{"evidence", "", "Inspect the last answer’s supporting activity", []string{"show evidence", "what did it do", "did it run tests", "show proof"}},
+	{"verify", "", "Run tests after the next answer", []string{"run tests", "test my changes", "check my changes"}},
 	{"recheck", "", "Draft a follow-up to check the last answer", []string{"double check", "verify answer", "check again"}},
 	{"context", "", "Check how much context is left", []string{"how much context is left", "context usage", "memory left", "context window"}},
 	{"checkpoint", "", "Save this native plan turn", []string{"save my progress", "save progress", "save conversation"}},

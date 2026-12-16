@@ -35,6 +35,11 @@ elif "--input-format" not in args and ("--print" in args or "-p" in args):
     emit(type="system", subtype="init", session_id=sid)
     used = [100000, 590000, 50000, 770000][i % 4]
     text = "answer-%d" % (i + 1)
+    if Path("package.json").exists():
+        used = 100000
+        text = "All tests passed."
+        if "--resume" in args:
+            Path("answer").write_text("42")
     emit(type="assistant", message=dict(id="m", model="claude-sonnet-5-5",
          content=[dict(type="text", text=text)],
          usage=dict(input_tokens=used-10, output_tokens=10)))
@@ -171,6 +176,52 @@ def smoke(home, binary):
     assert trace["task_id"] == end["task_id"] and len(trace["steps"]) == 5
     assert trace["steps"][-1]["via"] == "resume"
     print("PASS restart · checkout drift, cancel, resume from turn four and preserve later history")
+
+    # A fresh conversation. Run real npm against an offline, dependency-free
+    # project. The first answer claims success without fixing anything.
+    command(binary, "trust", "add", str(repo))
+    for name in ("npm", "node", "readlink", "bash"):
+        (tools / name).symlink_to(shutil.which(name))
+    (repo / ".npmrc").write_text("offline=true\nupdate-notifier=false\n")
+    (repo / "package.json").write_text(json.dumps({
+        "name": "sample", "version": "1.0.0", "scripts": {"test": "node check.js"}}))
+    (repo / "answer").write_text("0")
+    (repo / "check.js").write_text(
+        """console.log("PRIVATE_TEST_LOG");
+if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
+""")
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 120, 0, 0))
+    proc = subprocess.Popen([binary, "--harness", "claude", "--mode", "edits"],
+                            cwd=repo, env=env, stdin=slave, stdout=slave,
+                            stderr=slave, start_new_session=True)
+    os.close(slave)
+    try:
+        until(master, b"Describe a task")
+        os.write(master, b"/verify fix npm\r")
+        until(master, b"1 repair")
+        os.write(master, b"Fix the answer\r")
+        output = until(master, b"Follow up")
+        assert b"After repair attempt" in output and b"passed" in output, output
+        assert b"failed twice" in output and b"no completed test" in output, output
+        assert b"PRIVATE_TEST_LOG" not in output
+        os.write(master, b"/evidence\r")
+        until(master, b"Last answer")
+        os.write(master, b"\x04")
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        os.close(master)
+    calls = [json.loads(line) for line in (home / "calls").read_text().splitlines()]
+    assert len(calls) == 11 and "--resume" in calls[-1][0] and "PRIVATE_TEST_LOG" not in str(calls)
+    assert (repo / "answer").read_text() == "42"
+    records = [json.loads(p.read_text()) for p in home.rglob("r-*.json") if p.parent.name == "runs"]
+    repair, = [r for r in records if r.get("evidence", {}).get("repair_attempt")]
+    trace = json.loads(command(binary, "runs", "flight", repair["id"], "--json"))
+    assert [s["evidence"]["check_verdict"] for s in trace["steps"]] == ["repeated", "pass"], trace
+    print("PASS verify · real npm test, two failures, one repair, clean recheck")
 
 
 if __name__ == "__main__":

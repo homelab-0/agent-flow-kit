@@ -9,21 +9,26 @@ import (
 	"github.com/homelab-0/agent-flow-kit/internal/session"
 )
 
-// Report is an allowlist for run records and Flight Recorder. No free
-// text, paths, tool arguments or answer excerpts cross this boundary.
+// Report is an allowlist for run records and Flight Recorder. Preset and
+// Verdict are fixed identifiers. Keep free text, paths, tool arguments
+// and answer excerpts out of this structure.
 type Report struct {
-	Complete      bool `json:"stream_complete"`
-	Reads         int  `json:"reads"`
-	Edits         int  `json:"file_steps"`
-	Checks        int  `json:"test_commands_completed"`
-	Failures      int  `json:"test_commands_failed"`
-	AfterCheck    bool `json:"edit_after_check,omitempty"`
-	RequestedRead bool `json:"read_requested,omitempty"`
-	ReadClaim     bool `json:"read_claim,omitempty"`
-	EditClaim     bool `json:"edit_claim,omitempty"`
-	PassClaim     bool `json:"tests_passed_claim,omitempty"`
-	MissingRead   bool `json:"missing_read,omitempty"`
-	MissingEdit   bool `json:"missing_edit,omitempty"`
+	Preset        string `json:"check_preset,omitempty"`
+	Verdict       string `json:"check_verdict,omitempty"`
+	Exit          int    `json:"check_exit,omitempty"`
+	Repair        bool   `json:"repair_attempt,omitempty"`
+	Complete      bool   `json:"stream_complete"`
+	Reads         int    `json:"reads"`
+	Edits         int    `json:"file_steps"`
+	Checks        int    `json:"test_commands_completed"`
+	Failures      int    `json:"test_commands_failed"`
+	AfterCheck    bool   `json:"edit_after_check,omitempty"`
+	RequestedRead bool   `json:"read_requested,omitempty"`
+	ReadClaim     bool   `json:"read_claim,omitempty"`
+	EditClaim     bool   `json:"edit_claim,omitempty"`
+	PassClaim     bool   `json:"tests_passed_claim,omitempty"`
+	MissingRead   bool   `json:"missing_read,omitempty"`
+	MissingEdit   bool   `json:"missing_edit,omitempty"`
 }
 
 // Tracker is reset on failover. Count results as they arrive so a long

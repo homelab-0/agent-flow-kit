@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/harmonica"
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/evidence"
 	"github.com/homelab-0/agent-flow-kit/internal/harness"
 	"github.com/homelab-0/agent-flow-kit/internal/launch"
 	"github.com/homelab-0/agent-flow-kit/internal/session"
@@ -62,9 +63,10 @@ type Options struct {
 	Notice string
 	// RunHere makes enter in the composer run the task inside AFK (the
 	// decision says RunHere); ctrl+o opens the route card instead.
-	RunHere bool
-	// These are fixed local text and an editable prompt. Neither
-	// includes a tool command or a previous answer.
+	RunHere   bool
+	CanVerify func() bool
+	// Local activity counts, optional check result, and an editable prompt.
+	// Never include tool arguments or a previous answer.
 	LastEvidence, RecheckDraft string
 	// Rate, when set, rates the last run for /rate and returns a notice.
 	Rate func(outcome string) string
@@ -147,6 +149,7 @@ type Handoff struct {
 
 // Decision is how the card ended.
 type Decision struct {
+	Verify    evidence.Verification
 	Launch    bool
 	Route     engine.Route
 	Plan      *engine.LaunchPlan
@@ -245,6 +248,7 @@ type (
 
 // Model is the route card program.
 type Model struct {
+	verify evidence.Verification
 	// openLast is set by /open: the composer ends with Decision.Open.
 	openLast bool
 	// second is set by /second, with the CLI named, if any.

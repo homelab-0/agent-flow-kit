@@ -131,6 +131,10 @@ func CheckStart(ctx context.Context, t Tree) error {
 // patch. The scratch index is outside the export and never the run's own.
 // Return true if the check changed tracked files or added nonignored files.
 func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(string) error) (bool, error) {
+	return c.snapshot(ctx, patched, nil, check)
+}
+
+func (c *Candidate) snapshot(ctx context.Context, patched bool, objects []string, check func(string) error) (bool, error) {
 	temp, err := os.MkdirTemp(c.dir, "sample-")
 	if err != nil {
 		return false, err
@@ -142,7 +146,7 @@ func (c *Candidate) Snapshot(ctx context.Context, patched bool, check func(strin
 	}
 	t := c.tree
 	t.Path = top
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(temp, "index")}
+	env := append(objects, "GIT_INDEX_FILE="+filepath.Join(temp, "index"))
 	// core.ignoreStat lets checkout-index -u mark tracked files as
 	// assume-unchanged. A check that rewrites them must never look clean.
 	snapshotGit := func(input io.Reader, args ...string) (string, error) {
