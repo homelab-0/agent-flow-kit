@@ -168,3 +168,28 @@ func TestReviewTrustKeepsDraft(t *testing.T) {
 		t.Fatal(m.Render())
 	}
 }
+
+func TestProjectKeepsHiddenAlertsNew(t *testing.T) {
+	m := projectComposer(t)
+	shown := 0
+	update := poolsMsg{alerts: []string{narrowAlert}, shown: func([]string) { shown++ }}
+	m.Update(update)
+	if m.ackWait == nil {
+		t.Fatal("no acknowledgement scheduled")
+	}
+	stale := alertsDrawnMsg{m.ackGen}
+	m.Update(ctrlT)
+	if m.ackWait != nil {
+		t.Fatal("still waiting to mark a hidden alert")
+	}
+	m.Update(stale)
+	settle(m)
+	if shown != 0 {
+		t.Fatal("acknowledged while hidden")
+	}
+	press(m, "esc")
+	settle(m)
+	if shown != 1 {
+		t.Fatal("lost visible alert")
+	}
+}

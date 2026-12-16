@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/config"
@@ -36,7 +35,7 @@ func (h *here) checkProject(ctx context.Context, s project.Suite) string {
 		return "Check stopped. Review Trusted folders in /config."
 	}
 	plan := evidence.Verification{Preset: s.Preset}
-	if plan.Command() == "" || s.Blocked != "" || !slices.Contains(inspectProject(true).Suites, s) {
+	if plan.Command() == "" || s.Blocked != "" || !s.Matches(dir, root) {
 		return "Project changed. Reopen Ctrl+T."
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
@@ -71,5 +70,5 @@ func (v *chatCheck) matchesCopy(dir string) bool {
 	for rel != "." {
 		root, rel = filepath.Dir(root), filepath.Dir(rel)
 	}
-	return slices.Contains(project.Inspect(dir, root).Suites, *v.discovered)
+	return v.discovered.Matches(dir, root)
 }

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 )
 
 var ErrChatChanged = errors.New("check changed snapshot files")
@@ -114,14 +116,11 @@ func chatFiles(ctx context.Context, t Tree, dest string) (string, error) {
 }
 
 func chatFile(ctx context.Context, src *os.Root, file string, info os.FileInfo, dest string, sum io.Writer) error {
-	in, err := src.Open(file)
+	in, err := statefile.OpenRegular(src, file, info)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	if actual, err := in.Stat(); err != nil || !os.SameFile(actual, info) {
-		return errors.New("file changed during snapshot")
-	}
 	var out *os.File
 	if dest != "" {
 		p := filepath.Join(dest, file)

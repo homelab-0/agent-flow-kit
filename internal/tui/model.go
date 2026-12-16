@@ -529,7 +529,7 @@ func (m *Model) alertsOnScreen() []string {
 	if m.st == sCompose {
 		// The composer leaves the alert lines out while its shortcuts
 		// or the command menu are open.
-		if m.help || len(m.menuItems()) > 0 {
+		if m.help || m.project.open || len(m.menuItems()) > 0 {
 			return nil
 		}
 		indent = composeAlertIndent

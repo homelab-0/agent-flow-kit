@@ -1,5 +1,5 @@
 // Package project recognizes local test conventions without running
-// tools. Only fixed labels and preset IDs leave discovery.
+// tools. Only fixed labels and preset IDs are displayed.
 package project
 
 import (
@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/homelab-0/agent-flow-kit/internal/statefile"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -22,11 +24,24 @@ type Info struct {
 type Suite struct {
 	Name, Marker, Preset, Blocked string
 	LevelsUp                      int
+	// An exact relative name for validating filename-based discovery.
+	// Private to this process. Never display it or include it in a prompt.
+	testFile string
+}
+
+func (s Suite) String() string { return s.Name + " · " + s.Marker }
+
+// Matches checks the original evidence directly. A fresh export may have
+// a different directory order from the one sampled during discovery.
+func (s Suite) Matches(dir, root string) bool {
+	return slices.Contains(inspect(dir, root, s).Suites, s)
 }
 
 // Inspect starts at the launch directory. Never combine a nested
 // package with the parent project's tests. Empty root means no Git repo.
-func Inspect(dir, root string) Info {
+func Inspect(dir, root string) Info { return inspect(dir, root, Suite{}) }
+
+func inspect(dir, root string, want Suite) Info {
 	var p Info
 	if root == "" {
 		return p
@@ -42,7 +57,11 @@ func Inspect(dir, root string) Info {
 	p.Git = true
 	for depth := 0; depth < 16; depth++ {
 		p.Above = depth > 0
-		p.Suites = at(dir)
+		name := ""
+		if depth == want.LevelsUp {
+			name = want.testFile
+		}
+		p.Suites = at(dir, name)
 		for i := range p.Suites {
 			p.Suites[i].LevelsUp = depth
 		}
@@ -63,19 +82,20 @@ func regular(dir, name string) bool {
 // through a substituted file. Cap the read even if it grows.
 func manifest(dir, name string) []byte {
 	const limit = 128 << 10
-	path := filepath.Join(dir, name)
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(dir + string(filepath.Separator) + ".")
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
 		return nil
 	}
-	f, err := os.Open(path)
+	f, err := statefile.OpenRegular(root, name, info)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !os.SameFile(info, fi) {
-		return nil
-	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || len(b) > limit {
 		return nil
@@ -83,7 +103,7 @@ func manifest(dir, name string) []byte {
 	return b
 }
 
-func at(dir string) []Suite {
+func at(dir, expected string) []Suite {
 	var out []Suite
 	add := func(name, marker, preset, block string) {
 		out = append(out, Suite{Name: name, Marker: marker, Preset: preset, Blocked: block})
@@ -115,6 +135,15 @@ func at(dir string) []Suite {
 		}
 		add("Rust", "Cargo.toml", "rust", block)
 	}
+	byName := func() bool {
+		name := pytestName(dir, expected)
+		if name == "" {
+			return false
+		}
+		add("Python", "pytest-style file names", "python", "")
+		out[len(out)-1].testFile = name
+		return true
+	}
 	switch {
 	case regular(dir, "pytest.ini"):
 		add("Python", "pytest.ini", "python", "")
@@ -128,27 +157,37 @@ func at(dir string) []Suite {
 		}
 		if toml.Unmarshal(manifest(dir, "pyproject.toml"), &data) == nil && data.Tool.Pytest != nil {
 			add("Python", "pyproject.toml · tool.pytest", "python", "")
-		} else if pytestNames(dir) {
-			add("Python", "pytest-style file names", "python", "")
-		} else {
+		} else if !byName() {
 			add("Python", "pyproject.toml", "", "No pytest convention found.")
 		}
-	case pytestNames(dir):
-		add("Python", "pytest-style file names", "python", "")
+	default:
+		byName()
 	}
 	return out
 }
 
 // Look only at the first few entries of the folder and tests/. Never
 // walk the tree, read test bodies or print names supplied by a project.
-func pytestNames(dir string) bool {
+func pytestName(dir, expected string) string {
+	if expected != "" {
+		parent := filepath.Dir(expected)
+		if fi, err := os.Lstat(filepath.Join(dir, parent)); err == nil && fi.IsDir() && regular(dir, expected) {
+			return expected
+		}
+		return ""
+	}
 	for _, folder := range []string{dir, filepath.Join(dir, "tests")} {
 		fi, err := os.Lstat(folder)
 		if err != nil || !fi.IsDir() {
 			continue
 		}
-		f, err := os.Open(folder)
+		// A trailing /. requires a directory even if the name was swapped.
+		f, err := os.Open(folder + string(filepath.Separator) + ".")
 		if err != nil {
+			continue
+		}
+		if actual, err := f.Stat(); err != nil || !os.SameFile(actual, fi) {
+			f.Close()
 			continue
 		}
 		entries, _ := f.ReadDir(128)
@@ -156,11 +195,14 @@ func pytestNames(dir string) bool {
 		for _, e := range entries {
 			n := e.Name()
 			if (strings.HasPrefix(n, "test_") && strings.HasSuffix(n, ".py") || strings.HasSuffix(n, "_test.py")) && regular(folder, n) {
-				return true
+				if folder == dir {
+					return n
+				}
+				return filepath.Join("tests", n)
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // CheckTools checks PATH only when the user opens the panel. It cannot

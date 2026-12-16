@@ -108,3 +108,33 @@ func TestNoLinkedMarkers(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestValidateOriginalPythonFileBeyondSample(t *testing.T) {
+	root := fixture(t, nil)
+	for i := range 150 {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("test_%03d.py", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, err := os.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := dir.Readdirnames(-1)
+	dir.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a copy where the original marker is beyond the sample.
+	selected := Inspect(root, root).Suites[0]
+	selected.testFile = names[len(names)-1]
+	if !selected.Matches(root, root) {
+		t.Fatal("lost a marker outside the first 128 entries")
+	}
+	if err = os.Remove(filepath.Join(root, selected.testFile)); err != nil {
+		t.Fatal(err)
+	}
+	if selected.Matches(root, root) {
+		t.Fatal("substituted a different test file")
+	}
+}
