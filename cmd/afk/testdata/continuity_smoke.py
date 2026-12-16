@@ -228,7 +228,7 @@ if (require("fs").readFileSync("answer", "utf8") !== "42") process.exit(1);
         os.write(master, b"/evidence\r")
         until(master, b"Last answer")
         os.write(master, b"/memory\r")
-        until(master, b"Project memory")
+        until(master, b"c draft")
         os.write(master, b"n")
         until(master, b"Edit next")
         os.write(master, b"Add parser edge cases\r")

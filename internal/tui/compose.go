@@ -305,8 +305,7 @@ func (m *Model) submit(here bool) tea.Cmd {
 	}
 	if text == "/memory" {
 		m.cin.SetValue("")
-		m.openMemory()
-		return nil
+		return m.openMemory()
 	}
 	if text == "/project" {
 		m.cin.SetValue("")

@@ -73,7 +73,7 @@ func (m *Model) projectKey(key string) tea.Cmd {
 		case "m":
 			if m.opt.Memory != nil {
 				p.open = false
-				m.openMemory()
+				return m.openMemory()
 			}
 			return nil
 		case "c":

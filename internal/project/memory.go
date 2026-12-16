@@ -2,6 +2,7 @@ package project
 
 import (
 	"cmp"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -45,6 +47,7 @@ type entry struct {
 type snapshot struct{ Branch, Commit, Staged, Work string }
 
 type journal struct {
+	Generation     string
 	Version        int
 	Off            bool
 	Decision, Next string
@@ -118,10 +121,25 @@ func (m Memory) validate() error {
 		if err != nil {
 			return err
 		}
-		if rel, err := filepath.Rel(m.Root, real); err == nil && filepath.IsLocal(rel) {
-			return errors.New("keep AFK state outside the project")
+		// Comparing path strings misses case aliases and macOS /var links.
+		root, err := os.Stat(m.Root)
+		if err != nil {
+			return err
 		}
-		return nil
+		for {
+			ancestor, err := os.Stat(real)
+			if err != nil {
+				return err
+			}
+			if os.SameFile(root, ancestor) {
+				return errors.New("keep AFK state outside the project")
+			}
+			parent := filepath.Dir(real)
+			if parent == real {
+				return nil
+			}
+			real = parent
+		}
 	}
 }
 
@@ -129,8 +147,21 @@ func (m Memory) load() (journal, error) {
 	if err := m.validate(); err != nil {
 		return journal{}, err
 	}
+	// The state mover keeps different versions as .old, .old-2, etc.
+	// Never guess which recording decision wins. Keep recording suspended
+	// until a confirmed reset removes every conflicting journal.
+	path := m.path()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return journal{}, err
+	}
+	for _, e := range entries {
+		if conflictCopy(filepath.Base(path), e.Name()) {
+			return journal{}, errors.New("conflicting project memory")
+		}
+	}
 	var j journal
-	err := readState(m.path(), 64<<10, &j)
+	err = readState(m.path(), 64<<10, &j)
 	if errors.Is(err, os.ErrNotExist) {
 		return journal{Version: 1}, nil
 	}
@@ -140,7 +171,58 @@ func (m Memory) load() (journal, error) {
 	return j, nil
 }
 
-func (m Memory) change(edit func(*journal) error) error {
+// A live writer can be suspended for longer than any stale-lock
+// timeout. Use a kernel lock, released on close or process death.
+func journalLock(path string) (*os.File, error) {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, errors.New("invalid journal lock")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockJournal(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func conflictCopy(base, name string) bool {
+	if name == base+".old" {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(name, base+".old-")
+	if !ok {
+		return false
+	}
+	_, err := strconv.ParseUint(suffix, 10, 32)
+	return err == nil
+}
+
+// Only remove this journal's abandoned atomic writes and, on confirmed
+// erase, state-move conflict copies. Never follow links or remove folders.
+func cleanCopies(path string, erase bool) error {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, base+".tmp.") || erase && (conflictCopy(base, name) || strings.HasPrefix(name, "."+base+".afk-moving-")) {
+			if !e.Type().IsRegular() {
+				return errors.New("unexpected journal copy")
+			}
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (m Memory) change(erase bool, edit func(*journal) error) error {
 	path := m.path()
 	if err := m.validate(); err != nil {
 		return err
@@ -148,23 +230,38 @@ func (m Memory) change(edit func(*journal) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	lock, err := statefile.Acquire(path+".lock", time.Second, 5*time.Minute)
+	lock, err := journalLock(path + ".lock")
 	if err != nil {
 		return err
 	}
-	defer lock.Release()
-	j, err := m.load()
-	if err != nil {
-		return err
-	}
-	if err = edit(&j); err != nil {
-		return err
+	defer lock.Close()
+	var j journal
+	if erase {
+		if info, err := os.Lstat(path); err == nil {
+			if !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+				return errors.New("invalid journal file")
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		j = journal{Version: 1, Off: true, Generation: rand.Text()}
+	} else {
+		j, err = m.load()
+		if err != nil {
+			return err
+		}
+		if err = edit(&j); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}
-	return statefile.WriteJSON(path, data)
+	if err = statefile.WriteJSON(path, data); err != nil {
+		return err
+	}
+	return cleanCopies(path, erase)
 }
 
 // Edit compares the field the user saw, so a second terminal can't
@@ -174,11 +271,8 @@ func (m Memory) Edit(field, old, value string) error {
 	if !cleanNote(value) {
 		return errors.New("use a short, single-line note")
 	}
-	return m.change(func(j *journal) error {
+	return m.change(field == "forget", func(j *journal) error {
 		switch field {
-		case "forget":
-			*j = journal{Version: 1, Off: true}
-			return nil
 		case "enable":
 			j.Off = false
 			return nil
@@ -199,19 +293,30 @@ func (m Memory) Edit(field, old, value string) error {
 
 func (m Memory) inspect() snapshot {
 	if m.Trusted {
-		if s, err := gitstat.Inspect(m.Dir); err == nil && s.Root == m.Root {
+		if s, err := gitstat.InspectVisible(m.Dir); err == nil && s.Root == m.Root {
 			return snapshot{digest(s.Ref), digest(s.Head), s.Index, s.Work}
 		}
 	}
 	return snapshot{}
 }
 
-// Record after a persisted chat turn or a standalone check. Compare
-// checkout state only on demand, never during composer initialization.
-func (m Memory) Record(r runrec.Record) error {
+// Begin binds a pending action to the opt-out generation before
+// starting any agent or check. An erase also invalidates in-flight work.
+type Recording struct {
+	Memory
+	generation string
+	disabled   bool
+	err        error
+}
+
+func (m Memory) Begin() Recording {
 	j, err := m.load()
-	if err != nil || j.Off {
-		return err
+	return Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
+}
+
+func (m Recording) Record(r runrec.Record) error {
+	if m.err != nil || m.disabled {
+		return m.err
 	}
 	e := entry{At: time.Now().UTC(), Run: r.ID, Started: r.StartedAt, Folder: digest(m.Dir)}
 	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
@@ -224,8 +329,8 @@ func (m Memory) Record(r runrec.Record) error {
 		e.Preset, e.Verdict, e.Exit = report.Preset, report.Verdict, report.Exit
 	}
 	now := m.inspect()
-	return m.change(func(j *journal) error {
-		if j.Off {
+	return m.change(false, func(j *journal) error {
+		if j.Off || m.generation != j.Generation {
 			return nil
 		}
 		if len(j.Recent) == 0 || e.At.After(j.Recent[0].At) {

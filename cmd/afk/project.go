@@ -30,12 +30,24 @@ func (h *here) memory() *project.Memory {
 	return &project.Memory{State: state, Root: root, Dir: dir}
 }
 
-func (h *here) remember(r runrec.Record) error {
+func (h *here) beginMemory() *project.Recording {
 	if mem := h.memory(); mem != nil {
-		mem.Trusted = h.trustedRoot(mem.Dir) == mem.Root
-		return mem.Record(r)
+		recording := mem.Begin()
+		return &recording
 	}
 	return nil
+}
+
+func (h *here) remember(pending *project.Recording, r runrec.Record) error {
+	if pending == nil {
+		return nil
+	}
+	current := h.memory()
+	if current == nil || current.Dir != pending.Dir || current.Root != pending.Root || current.State != pending.State {
+		return os.ErrInvalid
+	}
+	pending.Trusted = h.trustedRoot(current.Dir) == current.Root
+	return pending.Record(r)
 }
 
 func inspectProject(tools bool) project.Info {
@@ -65,18 +77,22 @@ func (h *here) checkProject(ctx context.Context, s project.Suite) string {
 	if plan.Command() == "" || s.Blocked != "" || !s.Matches(dir, root) {
 		return "Project changed. Reopen Ctrl+T."
 	}
+	pending := h.beginMemory()
+	if pending != nil && pending.Root != root {
+		return "Project changed. Reopen Ctrl+T."
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	v := chatCheck{root: root, dir: dir, plan: plan, discovered: &s}
 	report := evidence.Report{Preset: s.Preset}
 	report.Verdict = v.check(ctx, h.trustedRoot, false, &report)
 	if ctx.Err() == context.Canceled {
-		report.Verdict = "cancelled"
+		return "Check cancelled."
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		report.Verdict = "timeout"
+		return "Check timed out."
 	}
-	if err := h.remember(runrec.Record{Evidence: &report}); err != nil {
+	if err := h.remember(pending, runrec.Record{Evidence: &report}); err != nil {
 		return report.CheckResult() + " · memory not saved"
 	}
 	return report.CheckResult()

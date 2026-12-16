@@ -144,3 +144,21 @@ func TestConflictStageFingerprint(t *testing.T) {
 		t.Fatal("conflict stage change lost")
 	}
 }
+
+func TestInspectVisible(t *testing.T) {
+	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
+		d := reviewRepo(t, true, "tracked")
+		sub := filepath.Join(d, "nested")
+		if err := os.Mkdir(sub, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InspectVisible(sub); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, d, "update-index", flag, "tracked")
+		write(t, d, "tracked", "invisible")
+		if _, err := InspectVisible(sub); err == nil {
+			t.Fatalf("missed %s outside subdir", flag)
+		}
+	}
+}

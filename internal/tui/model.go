@@ -712,6 +712,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.preview = msg.ex
 		}
 		return m, nil
+	case memoryResult:
+		p := &m.memory
+		if p.open && p.loading && p.generation == msg.generation {
+			p.loading = false
+			p.failed = msg.err != nil
+			p.view, p.hint = msg.view, msg.hint
+		}
+		return m, nil
 	case projectResult:
 		if m.project.cancel != nil {
 			m.project.cancel = nil

@@ -81,3 +81,22 @@ func Inspect(dir string) (Checkout, error) {
 	s.Work = fmt.Sprintf("%x", h.Sum(nil))
 	return s, nil
 }
+
+// InspectVisible declines to compare working files when Git may omit
+// tracked edits from status (assume-unchanged or skip-worktree).
+func InspectVisible(dir string) (Checkout, error) {
+	c, cancel := ctx()
+	defer cancel()
+	files, over, err := gitUpTo(c, dir, 8<<20, "ls-files", "-v", "-z", ":(top)")
+	if err != nil || over {
+		return Checkout{}, errors.New("cannot inspect index flags")
+	}
+	for len(files) > 0 {
+		entry, rest, ok := strings.Cut(files, "\x00")
+		if !ok || len(entry) < 3 || entry[0] == 'S' || entry[0] >= 'a' && entry[0] <= 'z' {
+			return Checkout{}, errors.New("Git can hide tracked edits")
+		}
+		files = rest
+	}
+	return Inspect(dir)
+}

@@ -715,6 +715,7 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 		dropRunEvents(evs, id)
 	}
 	cwd, _ := os.Getwd()
+	pendingMemory := h.beginMemory()
 	snap := gitstat.Take(cwd)
 	started := time.Now()
 
@@ -1235,7 +1236,7 @@ func (h *here) turn(dec tui.Decision, conv *conversation, check *chatCheck) (ran
 		if err := out.save(); err != nil {
 			return err
 		}
-		if err := h.remember(out.rec); err != nil {
+		if err := h.remember(pendingMemory, out.rec); err != nil {
 			lipgloss.Println(theme.NoteText("Project memory not saved."))
 		}
 		return nil

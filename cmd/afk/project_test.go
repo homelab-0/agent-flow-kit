@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/homelab-0/agent-flow-kit/internal/project"
+	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
 func TestProjectLocalCheck(t *testing.T) {
@@ -134,4 +135,28 @@ func TestProjectMemoryChatAndDrift(t *testing.T) {
 	expect("working files")
 	m.Trusted = false
 	expect("comparison unavailable")
+}
+
+func TestMemoryBindsInitialCheckout(t *testing.T) {
+	h, _, _, _ := verifyFixture(t, "exit 0")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "nested")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	h.c.Cwd = sub
+	pending := h.beginMemory()
+	if pending == nil {
+		t.Fatal("missing memory")
+	}
+	if err := os.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.remember(pending, runrec.Record{}); err == nil || h.memory().Hint() != "" {
+		t.Fatal("recorded in new checkout")
+	}
 }

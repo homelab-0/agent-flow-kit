@@ -9,11 +9,12 @@ import (
 )
 
 type memoryPanel struct {
-	open, confirm       bool
-	hint, edit, message string
-	scroll, limit       int
-	view                project.Recall
-	input               textinput.Model
+	open, confirm, loading, failed bool
+	generation                     uint64
+	hint, edit, message            string
+	scroll, limit                  int
+	view                           project.Recall
+	input                          textinput.Model
 }
 
 func (m *Model) refreshMemoryHint() {
@@ -22,21 +23,27 @@ func (m *Model) refreshMemoryHint() {
 	}
 }
 
-func (m *Model) openMemory() {
+type memoryResult struct {
+	generation uint64
+	view       project.Recall
+	hint       string
+	err        error
+}
+
+func (m *Model) openMemory() tea.Cmd {
 	m.help = false
 	if !m.opt.RunHere || m.opt.Memory == nil {
 		m.notice = "Use /memory in chat inside a Git project."
-		return
+		return nil
 	}
 	store := *m.opt.Memory
 	store.Trusted = m.opt.CanVerify != nil && m.opt.CanVerify()
-	v, err := store.Recall()
-	if err != nil {
-		m.memory = memoryPanel{}
-		m.notice = "Cannot read project memory."
-		return
+	generation := m.memory.generation + 1
+	m.memory = memoryPanel{open: true, loading: true, generation: generation, hint: m.memory.hint}
+	return func() tea.Msg {
+		view, err := store.Recall()
+		return memoryResult{generation: generation, view: view, err: err, hint: store.Hint()}
 	}
-	m.memory = memoryPanel{open: true, view: v, hint: store.Hint()}
 }
 
 func (p memoryPanel) note() string {
@@ -46,12 +53,12 @@ func (p memoryPanel) note() string {
 	return p.view.Next
 }
 
-func (m *Model) changeMemory(field, old, value string) {
+func (m *Model) changeMemory(field, old, value string) tea.Cmd {
 	if err := m.opt.Memory.Edit(field, old, value); err != nil {
 		m.memory.message = "Could not save. Check the note or reopen /memory."
-		return
+		return nil
 	}
-	m.openMemory()
+	return m.openMemory()
 }
 
 func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
@@ -62,7 +69,7 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 	case p.confirm:
 		p.confirm = false
 		if key == "y" && m.projectRoom() {
-			m.changeMemory("forget", "", "")
+			return m.changeMemory("forget", "", "")
 		}
 	case p.edit != "":
 		switch key {
@@ -70,7 +77,7 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 			p.edit = ""
 		case "enter":
 			if m.projectRoom() {
-				m.changeMemory(p.edit, p.note(), p.input.Value())
+				return m.changeMemory(p.edit, p.note(), p.input.Value())
 			}
 		default:
 			// Only direct edits and bracketed pastes enter this private input.
@@ -79,11 +86,15 @@ func (m *Model) memoryKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	case key == "esc" || key == "ctrl+c":
 		p.open = false
-	case !m.projectRoom():
+	case !m.projectRoom() || p.loading:
 		return nil
+	case p.failed:
+		if key == "x" {
+			p.confirm = true
+		}
 	case p.view.Off:
 		if key == "e" {
-			m.changeMemory("enable", "", "")
+			return m.changeMemory("enable", "", "")
 		}
 	default:
 		switch key {
@@ -149,6 +160,12 @@ func (m *Model) memoryLines(w int) []line {
 		body = append(body, m.editBar(w, p.input, "Blank clears this note"))
 		add("Avoid secrets. Saved locally.")
 		key("Enter save · Esc cancel")
+	case p.loading:
+		add("Loading project history…")
+		key("Esc back")
+	case p.failed:
+		add("Memory unreadable or conflicting. Recording paused.")
+		key("x erase & disable · Esc back")
 	case p.view.Off:
 		add("Memory is off for this checkout.")
 		key("e enable · Esc back")

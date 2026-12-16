@@ -52,7 +52,7 @@ func TestMemoryScopeAndForget(t *testing.T) {
 	if err = m.Edit("forget", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err = m.Record(runrec.Record{Evidence: &evidence.Report{Preset: "go", Verdict: "pass"}}); err != nil {
+	if err = m.Begin().Record(runrec.Record{Evidence: &evidence.Report{Preset: "go", Verdict: "pass"}}); err != nil {
 		t.Fatal(err)
 	}
 	j, err := m.load()
@@ -74,7 +74,7 @@ func TestMemoryFeedbackAndPrivacy(t *testing.T) {
 		if _, err := runrec.Write(dir, r); err != nil {
 			t.Fatal(err)
 		}
-		if err := m.Record(r); err != nil {
+		if err := m.Begin().Record(r); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,7 +122,7 @@ func TestMemoryFeedbackAndPrivacy(t *testing.T) {
 func TestMemoryBoundedAndCorrupt(t *testing.T) {
 	m := newMemory(t)
 	for range historyLimit + 2 {
-		if err := m.Record(runrec.Record{Evidence: &evidence.Report{Preset: "npm", Verdict: "pass"}}); err != nil {
+		if err := m.Begin().Record(runrec.Record{Evidence: &evidence.Report{Preset: "npm", Verdict: "pass"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,6 +158,88 @@ func TestMemoryOutsideWorktree(t *testing.T) {
 	if err := os.Symlink(m.Root, filepath.Dir(m.path())); err == nil {
 		if err := m.Edit("decision", "", "private"); err == nil {
 			t.Fatal("saved via linked folder")
+		}
+	}
+}
+
+func TestMemoryCheckoutAlias(t *testing.T) {
+	m := newMemory(t)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(m.Root, alias); err != nil {
+		t.Skip(err)
+	}
+	m.Root, m.Dir = alias, alias
+	m.State = filepath.Join(alias, "state")
+	if err := m.Edit("next", "", "private"); err == nil {
+		t.Fatal("saved in checkout alias")
+	}
+	if _, err := os.Stat(m.State); !os.IsNotExist(err) {
+		t.Fatal("created a directory before validation")
+	}
+}
+
+func TestMemoryEraseInvalidatesPendingWrites(t *testing.T) {
+	m := newMemory(t)
+	before := m.Begin()
+	if err := m.Edit("decision", "", "private"); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := journalLock(m.path() + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit("forget", "", ""); err == nil {
+		t.Fatal("stole a live lock")
+	}
+	lock.Close()
+	if err := m.Edit("forget", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	disabled := m.Begin()
+	if err := m.Edit("enable", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, pending := range []Recording{before, disabled} {
+		if err := pending.Record(runrec.Record{}); err != nil {
+			t.Fatal(err)
+		}
+		if m.Hint() != "" {
+			t.Fatal("revived old activity")
+		}
+	}
+	if err := m.Begin().Record(runrec.Record{}); err != nil || m.Hint() == "" {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryRecoverAndErase(t *testing.T) {
+	m := newMemory(t)
+	if err := m.Edit("decision", "", "private"); err != nil {
+		t.Fatal(err)
+	}
+	path := m.path()
+	copies := []string{path + ".tmp.1234", path + ".old", path + ".old-2", filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".afk-moving-1234")}
+	for _, p := range copies {
+		if err := os.WriteFile(p, []byte("private"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Recall(); err == nil || m.Begin().Record(runrec.Record{}) == nil {
+		t.Fatal("accepted conflicting state")
+	}
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Edit("forget", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	j, err := m.load()
+	if err != nil || !j.Off || j.Decision != "" {
+		t.Fatal(j, err)
+	}
+	for _, p := range copies {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatal("retained stale copy", p)
 		}
 	}
 }
