@@ -112,7 +112,7 @@ func TestChatVerifyDrift(t *testing.T) {
 	h, s, d, home := verifyFixture(t, "")
 	for _, test := range []struct{ script, verdict string }{
 		{fmt.Sprintf("if test -f %q; then exit 0; fi; touch %q; exit 1", home+"/flag", home+"/flag"), "unstable"},
-		{fmt.Sprintf("touch %q; exit 1", home+"/repo/other"), "drift"},
+		{fmt.Sprintf("echo run >> %q; touch %q; exit 1", home+"/invocations", home+"/repo/other"), "drift"},
 	} {
 		if err := os.WriteFile(filepath.Join(home, "bin", "go"), []byte("#!/bin/sh\n"+test.script+"\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -120,6 +120,11 @@ func TestChatVerifyDrift(t *testing.T) {
 		s.ran = nil
 		var r *ranHere
 		_, out := printed(t, func() { r, _, _ = h.run(d, nil) })
+		if test.verdict == "drift" {
+			if b, err := os.ReadFile(home + "/invocations"); err != nil || string(b) != "run\n" {
+				t.Fatal("executed changed files", string(b), err)
+			}
+		}
 		if r == nil || r.rec.Evidence.Verdict != test.verdict || len(s.ran) != 1 {
 			t.Fatal(out)
 		}
@@ -165,6 +170,25 @@ func TestChatVerifyRecordsFailedRepair(t *testing.T) {
 		var buf bytes.Buffer
 		if runsCmd([]string{"flight", r.rec.ID, "--json"}, &buf, &buf) != 0 || !strings.Contains(buf.String(), "incomplete") || !strings.Contains(buf.String(), "repeated") {
 			t.Fatal(buf.String())
+		}
+	}
+}
+
+func TestChatCheckBuildArtifacts(t *testing.T) {
+	h, s, d, home := verifyFixture(t, "exit 9")
+	for _, tc := range []struct{ suite, tool, script string }{
+		{"python", "python", `test "$*" = "-B -m pytest -p no:cacheprovider"`},
+		{"rust", "cargo", `test "$*" = "test --locked" && test "$CARGO_TARGET_DIR" = "$HOME/target" && mkdir "$CARGO_TARGET_DIR" && touch "$CARGO_TARGET_DIR/built"`},
+	} {
+		if err := os.WriteFile(filepath.Join(home, "bin", tc.tool), []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		d.Verify.Preset = tc.suite
+		s.ran = nil
+		var r *ranHere
+		_, out := printed(t, func() { r, _, _ = h.run(d, nil) })
+		if r == nil || r.rec.Evidence.Verdict != "pass" || len(s.ran) != 1 {
+			t.Fatal(out)
 		}
 	}
 }

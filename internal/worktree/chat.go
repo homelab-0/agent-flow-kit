@@ -17,7 +17,7 @@ var ErrChatChanged = errors.New("check changed snapshot files")
 // ChatSnapshot asks Git only for names. Read raw bytes so filters never
 // run, CRLF changes count and no uncommitted blobs enter the Git store.
 // The identity stays local. Rebuild it again before admitting a repair.
-func ChatSnapshot(ctx context.Context, root, dir string, check func(string) error) (string, error) {
+func ChatSnapshot(ctx context.Context, root, dir string, check func(dir, key string) error) (string, error) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", err
@@ -58,7 +58,7 @@ func ChatSnapshot(ctx context.Context, root, dir string, check func(string) erro
 	if err != nil {
 		return "", err
 	}
-	if err = check(filepath.Join(tmp, sub)); err != nil {
+	if err = check(filepath.Join(tmp, sub), key); err != nil {
 		return "", err
 	}
 	t.Path = tmp

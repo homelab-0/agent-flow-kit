@@ -71,7 +71,7 @@ In plain `afk`, type `/verify go`, press Enter, then type your task. AFK checks 
 | Choice | Command in the copy |
 | --- | --- |
 | `/verify go` | `go test ./...` |
-| `/verify python` | `python -m pytest` |
+| `/verify python` | `python -B -m pytest -p no:cacheprovider` |
 | `/verify npm` | `npm test` |
 | `/verify rust` | `cargo test --locked` |
 

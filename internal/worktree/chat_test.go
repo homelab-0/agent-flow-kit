@@ -22,7 +22,7 @@ func TestChatSnapshot(t *testing.T) {
 	write(t, filepath.Join(dir, "private"), "secret untracked bytes")
 	write(t, filepath.Join(dir, "other.log"), "ignored")
 	before := read(t, filepath.Join(root, ".git", "index"))
-	key, err := ChatSnapshot(t.Context(), root, dir, func(d string) error {
+	key, err := ChatSnapshot(t.Context(), root, dir, func(d, _ string) error {
 		if d == dir || read(t, filepath.Join(d, "..", "a.txt")) != "working bytes" || read(t, filepath.Join(d, "force.log")) != "forced" || read(t, filepath.Join(d, "private")) != "secret untracked bytes" {
 			t.Error("wrong export")
 		}
@@ -41,7 +41,7 @@ func TestChatSnapshot(t *testing.T) {
 	if exec.Command("git", "-C", root, "cat-file", "-e", blob).Run() == nil {
 		t.Error("untracked bytes in Git database")
 	}
-	_, err = ChatSnapshot(t.Context(), root, dir, func(d string) error { write(t, filepath.Join(d, "b.txt"), "modified"); return nil })
+	_, err = ChatSnapshot(t.Context(), root, dir, func(d, _ string) error { write(t, filepath.Join(d, "b.txt"), "modified"); return nil })
 	if !errors.Is(err, ErrChatChanged) {
 		t.Fatal("missed changes", err)
 	}
@@ -61,7 +61,7 @@ func TestChatUsesRawBytesWithoutFilters(t *testing.T) {
 	write(t, filepath.Join(root, ".gitattributes"), "a.txt text eol=lf filter=example\n")
 	file := filepath.Join(root, "a.txt")
 	write(t, file, "a\r\n")
-	key, err := ChatSnapshot(t.Context(), root, root, func(d string) error {
+	key, err := ChatSnapshot(t.Context(), root, root, func(d, _ string) error {
 		if read(t, filepath.Join(d, "a.txt")) != "a\r\n" {
 			t.Error("CRLF was normalized")
 		}

@@ -128,9 +128,13 @@ func (v *chatCheck) check(ctx context.Context, trusted func(string) string, repe
 			return "drift"
 		}
 		var s checkSample
-		key, err := worktree.ChatSnapshot(ctx, v.root, v.dir, func(dir string) error {
+		drift := errors.New("checkout changed before repeating check")
+		key, err := worktree.ChatSnapshot(ctx, v.root, v.dir, func(dir, snapshot string) error {
+			if i > 0 && snapshot != v.key {
+				return drift
+			}
 			var e error
-			s, e = sampleCheck(ctx, dir, v.plan.Command(), 2*time.Minute)
+			s, e = sampleCheckIn(ctx, dir, v.plan.Command(), 2*time.Minute, v.plan.Preset == "rust")
 			return e
 		})
 		switch {
@@ -142,10 +146,10 @@ func (v *chatCheck) check(ctx context.Context, trusted func(string) string, repe
 			return "cancelled"
 		case s.Status == "error":
 			return "unavailable"
+		case errors.Is(err, drift):
+			return "drift"
 		case err != nil:
 			return "unknown"
-		case i > 0 && key != v.key:
-			return "drift"
 		}
 		v.key = key
 		if i > 0 && r.Exit != s.Exit {

@@ -14,7 +14,7 @@ func (v Verification) Command() string {
 	case "go":
 		return "go test ./..."
 	case "python":
-		return "python -m pytest"
+		return "python -B -m pytest -p no:cacheprovider"
 	case "rust":
 		return "cargo test --locked"
 	case "npm":

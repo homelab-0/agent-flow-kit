@@ -205,7 +205,13 @@ func (c *Core) Print(ctx context.Context, req PrintRequest, note func(string)) (
 		}
 		req.Flags.NotYourPin = true
 	}
-	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, req.RestartOn)
+	// An automatic repair needs the same fresh endpoint, identity and
+	// price checks as a handoff. Keep Continue so the CLI still resumes.
+	strictEndpoint := req.RestartOn
+	if req.RequireContinuationMode != "" && held != nil && (held.IsGateway() || held.IsLocal()) {
+		strictEndpoint = held
+	}
+	d, err := c.decideHeld(ctx, req.Flags, req.Prompt, held, strictEndpoint)
 	if err != nil {
 		var usage *UsageError
 		if s, serr := c.LoadSettings(c.cwd()); serr == nil && attended(req.Where) && ctx.Err() == nil && !errors.As(err, &usage) {
