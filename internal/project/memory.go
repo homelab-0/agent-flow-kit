@@ -40,6 +40,7 @@ type Memory struct {
 type entry struct {
 	At                   time.Time
 	Run, Started, Folder string
+	Checkout             string `json:",omitempty"`
 	Preset, Verdict      string
 	Exit                 int
 }
@@ -324,13 +325,18 @@ func (m Memory) inspect() snapshot {
 type Recording struct {
 	Memory
 	generation string
+	checkout   string
 	disabled   bool
 	err        error
 }
 
 func (m Memory) Begin() Recording {
 	j, err := m.load()
-	return Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
+	rec := Recording{Memory: m, generation: j.Generation, disabled: j.Off, err: err}
+	if err == nil && !j.Off {
+		rec.checkout = gitIdentity(filepath.Join(m.Root, ".git"))
+	}
+	return rec
 }
 
 func (m Recording) Record(r runrec.Record) error {
@@ -338,6 +344,11 @@ func (m Recording) Record(r runrec.Record) error {
 		return m.err
 	}
 	e := entry{At: time.Now().UTC(), Run: r.ID, Started: r.StartedAt, Folder: digest(m.Dir)}
+	// Bind each turn separately. A new turn in a replacement checkout
+	// must never make older turns at that path eligible again.
+	if r.ID != "" && m.checkout != "" && m.checkout == gitIdentity(filepath.Join(m.Root, ".git")) {
+		e.Checkout = m.checkout
+	}
 	if r.ID != "" && filepath.Clean(r.Dir) != m.Dir {
 		actual, err := filepath.EvalSymlinks(r.Dir)
 		if err != nil || actual != m.Dir {
@@ -450,9 +461,13 @@ func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
 	if err != nil || j.Off || len(j.Recent) == 0 {
 		return nil
 	}
+	checkout := gitIdentity(filepath.Join(m.Root, ".git"))
+	if checkout == "" {
+		return nil
+	}
 	byID := make(map[string]*runrec.Record, len(j.Recent))
 	for _, e := range j.Recent {
-		if validRunID(e.Run) {
+		if e.Checkout == checkout && validRunID(e.Run) {
 			byID[e.Run] = nil
 		}
 	}
@@ -469,7 +484,7 @@ func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
 	}
 	var out []runrec.Record
 	for _, e := range j.Recent {
-		if r := byID[e.Run]; r != nil && e.Started != "" && matchesEntry(e, *r) {
+		if r := byID[e.Run]; r != nil && e.Checkout == checkout && e.Started != "" && matchesEntry(e, *r) {
 			out = append(out, *r)
 			delete(byID, e.Run)
 		}

@@ -91,6 +91,7 @@ Ratings are the strongest of the signals below. `--explain` shows what they all 
 
 Use `/rate` after a chat turn. AFK compares the results here with your overall ratings for the same CLI, canonical model and task class. For example, an agent with six solved and four wrong picks overall has a 60% rating. If you marked two tasks solved and one partly solved in this checkout, its local rate is 2½ out of 3. That adds 2 points. An identical local and overall rate adds zero.
 
+- This signal starts with turns saved by AFK 0.35 or later. AFK matches a fingerprint of the checkout’s `.git` directory or worktree file. Replacing it resets this signal. If the filesystem cannot report its identity and creation time, AFK skips the adjustment. Older ratings still count toward the overall rate.
 - AFK looks for rated chat turns among the last 40 events in [project memory](route-card.md#project-memory). Only the latest eligible rating per task and route counts here. Linked follow-ups share a task. The overall rating still counts individual turns.
 - With at least three distinct tasks, the adjustment is 20 × (local rate − overall rate) × n / (n + 4), limited to ±3 points. The usual combined learning limits and eligibility rules still apply. A route with no sample can win if another loses points.
 - When the winner changes, the route explanation and Ctrl+R preview name the route that would lead with the checkout adjustment removed. The comparison keeps overall ratings, verified fixes, plan headroom, costs and rules in place. It requires no agent calls.
