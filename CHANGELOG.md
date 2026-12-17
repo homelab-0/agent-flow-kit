@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.34.0...v0.35.0) (2026-12-17)
+
+
+### Features
+
+* **router:** use checkout ratings to refine close picks and explain changes ([#460](https://github.com/homelab-0/agent-flow-kit/issues/460)) ([467dbf0](https://github.com/homelab-0/agent-flow-kit/commit/467dbf05055e39bcb44c7559b061c4341d5e9cea))
+
 ## [0.34.0](https://github.com/homelab-0/agent-flow-kit/compare/v0.33.0...v0.34.0) (2026-12-17)
 
 
