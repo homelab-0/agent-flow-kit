@@ -406,11 +406,7 @@ func (c *Core) loadForTurn(ctx context.Context, repo string, refreshGatewayInfo 
 		r.LoadTimes = loadtime.All(loadtime.Read(filepath.Join(statedir.Dir(c.Home, c.getenv), "local-engines")))
 	}
 	if s.Learn {
-		scope := repo
-		if c.TrustDir != "" || scope == "" {
-			scope = c.trustDir()
-		}
-		r.Outcomes, _ = OutcomeReport(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)), scope)
+		r.Outcomes, _, _ = c.LearningReport(runrec.Load(runrec.DirFor(c.Home, c.getenv), c.now().Add(-OutcomeMaxAge)), repo)
 	}
 	// The CLI starts in the working directory whatever --repo says, so
 	// the rules for that folder hold as well: its path rules, and its own

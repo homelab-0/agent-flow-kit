@@ -2,7 +2,10 @@ package router
 
 import (
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/homelab-0/agent-flow-kit/internal/engine"
 )
 
 func TestOutcomeAdjustment(t *testing.T) {
@@ -161,5 +164,54 @@ func TestSignalsAreScoreParts(t *testing.T) {
 	}
 	if after.OutcomeAdjustment == nil || math.Abs(sum-*after.OutcomeAdjustment) > 0.011 || *after.OutcomeRuns != 12 {
 		t.Errorf("parts add to %v, adjustment %v, runs %v", sum, after.OutcomeAdjustment, after.OutcomeRuns)
+	}
+}
+
+func TestCheckoutRatingContrast(t *testing.T) {
+	for _, tc := range []struct {
+		solved, partly, wrong int
+		want                  float64
+	}{
+		{2, 0, 0, 0}, {3, 0, 2, 0}, {2, 1, 0, 2}, {4, 0, 0, 3}, {0, 0, 4, -3},
+	} {
+		s := OutcomeStats{Solved: 6, Wrong: 4, ProjectSolved: tc.solved, ProjectPartly: tc.partly, ProjectWrong: tc.wrong}
+		if p := s.ProjectSignal(); p.Points != tc.want || s.Adjustment() != tc.want {
+			t.Errorf("%+v gave %+v, want %g", s, p, tc.want)
+		}
+	}
+}
+
+func TestCheckoutRatingSelection(t *testing.T) {
+	r := &Router{Catalog: DefaultCatalog(), Probe: &Probe{Harnesses: map[string]HarnessState{"claude": {Installed: true}, "codex": {Installed: true}}, Pools: map[string]Pool{}}}
+	in := Input{Stage: "build", Risk: "medium"}
+	first := r.Select(in)
+	key := OutcomeKeyFor(first.Harness, first.CanonicalModel, first.Model, first.TaskClass)
+	r.Outcomes = map[OutcomeKey]OutcomeStats{key: {Seen: 10, Solved: 6, Wrong: 4, ProjectWrong: 4}}
+	next := r.Select(in)
+	if next.IsFallback() || next.CandidateID == first.CandidateID || !strings.Contains(next.ProjectPick, first.Model) || !strings.Contains(next.Reason, "0/4 solved here") {
+		t.Fatal(first.Reason, next.Reason)
+	}
+	r.Outcomes[key] = OutcomeStats{Seen: 10, Solved: 6, Wrong: 4, ProjectSolved: 4}
+	if got := r.Select(in); got.ProjectPick != "" || got.ProjectRating == nil || got.ProjectRating.Points != 3 || got.EffectiveScore != math.Round((first.EffectiveScore+3)*100)/100 {
+		t.Fatal(got)
+	}
+	r.Outcomes[key] = OutcomeStats{Seen: 30, Solved: 25, Wrong: 5, ProjectSolved: 5, Improved: 20}
+	if got := r.Select(in); got.ProjectPick != "" || got.ProjectRating == nil || got.ProjectRating.Points != 0 || *got.OutcomeAdjustment != 6 {
+		t.Fatal(got)
+	}
+	in.ExcludePools = []string{first.EntitlementPool}
+	if got := r.Select(in); got.CandidateID == first.CandidateID || got.ProjectPick != "" {
+		t.Fatal(got)
+	}
+}
+
+func TestCheckoutComparisonPreservesTieOrderAndUnratedGate(t *testing.T) {
+	a := Route{seq: 0, Model: "first", EffectiveScore: 88.1}
+	b := Route{seq: 1, Model: "second", EffectiveScore: 89.3, ProjectRating: &engine.ProjectRating{Points: 1.2}}
+	c := Route{seq: 2, Model: "unrated", EffectiveScore: 99, BenchmarkBasis: BasisUnrated}
+	routes := []Route{a, b, c}
+	sortWithProjectRatings(routes)
+	if routes[0].Model != "second" || !strings.Contains(routes[0].ProjectPick, "first") {
+		t.Fatal(routes)
 	}
 }

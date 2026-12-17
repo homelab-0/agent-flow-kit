@@ -421,18 +421,60 @@ func (m Memory) changes(old snapshot) string {
 
 func (m Memory) run(e entry) (runrec.Record, bool) {
 	var r runrec.Record
-	if !strings.HasPrefix(e.Run, "r-") || !filepath.IsLocal(e.Run) || filepath.Base(e.Run) != e.Run || !cleanNote(e.Run) {
+	if !validRunID(e.Run) {
 		return r, false
 	}
 	err := readState(filepath.Join(m.State, "runs", e.Run+".json"), 1<<20, &r)
-	if err != nil || r.Schema != runrec.Schema || r.Where != "here" || r.ID != e.Run || r.StartedAt != e.Started || !filepath.IsAbs(r.Dir) {
-		return runrec.Record{}, false
+	return r, err == nil && matchesEntry(e, r)
+}
+
+func validRunID(id string) bool {
+	return strings.HasPrefix(id, "r-") && filepath.IsLocal(id) && filepath.Base(id) == id && cleanNote(id)
+}
+
+func matchesEntry(e entry, r runrec.Record) bool {
+	if r.Schema != runrec.Schema || r.Where != "here" || r.ID != e.Run || r.StartedAt != e.Started || !filepath.IsAbs(r.Dir) {
+		return false
 	}
 	if digest(filepath.Clean(r.Dir)) == e.Folder {
-		return r, true
+		return true
 	}
 	dir, err := filepath.EvalSymlinks(r.Dir)
-	return r, err == nil && digest(dir) == e.Folder
+	return err == nil && digest(dir) == e.Folder
+}
+
+// RatedTurns intersects the enabled journal with the caller's history
+// window. Use journal order even if several turns ended in the same second.
+func (m Memory) RatedTurns(records []runrec.Record) []runrec.Record {
+	j, err := m.load()
+	if err != nil || j.Off || len(j.Recent) == 0 {
+		return nil
+	}
+	byID := make(map[string]*runrec.Record, len(j.Recent))
+	for _, e := range j.Recent {
+		if validRunID(e.Run) {
+			byID[e.Run] = nil
+		}
+	}
+	for i := range records {
+		r := &records[i]
+		if prev, ok := byID[r.ID]; ok {
+			if prev != nil || r.Outcome == nil {
+				// A reused or ambiguous run ID cannot supply a vote.
+				delete(byID, r.ID)
+			} else {
+				byID[r.ID] = r
+			}
+		}
+	}
+	var out []runrec.Record
+	for _, e := range j.Recent {
+		if r := byID[e.Run]; r != nil && e.Started != "" && matchesEntry(e, *r) {
+			out = append(out, *r)
+			delete(byID, e.Run)
+		}
+	}
+	return out
 }
 
 func (m Memory) Recall() (Recall, error) {

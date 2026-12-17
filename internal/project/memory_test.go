@@ -243,3 +243,27 @@ func TestMemoryRecoverAndErase(t *testing.T) {
 		}
 	}
 }
+
+func TestRatedTurnsRequiresMatchingEntry(t *testing.T) {
+	m := newMemory(t)
+	rating := runrec.Solved
+	r := runrec.Record{ID: "r-1234", Schema: runrec.Schema, Where: "here", Dir: m.Dir, StartedAt: "start", Outcome: &rating}
+	if err := m.Begin().Record(r); err != nil {
+		t.Fatal(err)
+	}
+	other := r
+	other.Dir = t.TempDir()
+	reused := r
+	reused.StartedAt = "later"
+	for _, recs := range [][]runrec.Record{{other}, {reused}, {r, r}, nil} {
+		if got := m.RatedTurns(recs); len(got) > 0 {
+			t.Fatal(got)
+		}
+	}
+	if err := os.WriteFile(m.path()+".old", []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.RatedTurns([]runrec.Record{r}); len(got) > 0 {
+		t.Fatal("conflicting journal", got)
+	}
+}

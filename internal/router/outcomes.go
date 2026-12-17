@@ -21,6 +21,8 @@ type OutcomeStats struct {
 	Seen int
 	// Your ratings after runs.
 	Solved, Partly, Wrong int
+	// Distinct rated tasks remembered in this checkout.
+	ProjectSolved, ProjectPartly, ProjectWrong int
 	// Races: the side you kept, and a side you didn't.
 	Kept, NotKept int
 	// A race's check command in this route's worktree.
@@ -79,12 +81,14 @@ func (s Signal) Rate() float64 {
 // expected, so the exit status counts only a little and its neutral point
 // is high.
 const (
-	MinRatedRuns   = 2
-	outcomeShrink  = 4.0
-	outcomeNeutral = 0.6
-	outcomeSlope   = 20.0
-	outcomeMaxUp   = 6.0
-	outcomeMaxDown = 8.0
+	MinRatedRuns    = 2
+	MinProjectTasks = 3
+	projectLimit    = 3.0
+	outcomeShrink   = 4.0
+	outcomeNeutral  = 0.6
+	outcomeSlope    = 20.0
+	outcomeMaxUp    = 6.0
+	outcomeMaxDown  = 8.0
 )
 
 type signalRule struct {
@@ -133,6 +137,9 @@ func (s OutcomeStats) Signals() []Signal {
 		}
 	}
 	add(ruleRatings.signal(ratingsLabel(s), float64(s.Solved)+0.5*float64(s.Partly), s.Runs()))
+	if s.ProjectSolved+s.ProjectPartly+s.ProjectWrong > 0 {
+		add(s.ProjectSignal())
+	}
 	add(ruleProofs.signal(fmt.Sprintf("%d improved, %d regressed in this checkout", s.Improved, s.Regressed), float64(s.Improved), s.Improved+s.Regressed))
 	add(ruleRaces.signal(fmt.Sprintf("%d of %d races kept", s.Kept, s.Kept+s.NotKept), float64(s.Kept), s.Kept+s.NotKept))
 	add(ruleChecks.signal(fmt.Sprintf("%d of %d race checks passed", s.CheckPass, s.CheckPass+s.CheckFail), float64(s.CheckPass), s.CheckPass+s.CheckFail))
@@ -185,4 +192,20 @@ func OutcomeKeyFor(harness, canonical, model, taskClass string) OutcomeKey {
 		m = model
 	}
 	return OutcomeKey{Harness: harness, Model: m, TaskClass: taskClass}
+}
+
+// ProjectSignal shifts the rating rate toward this checkout's rate.
+// Only the difference counts, so matching the general rate never earns
+// a second bonus. A partly solved task earns half credit in both samples.
+func (s OutcomeStats) ProjectSignal() Signal {
+	n := s.ProjectSolved + s.ProjectPartly + s.ProjectWrong
+	good := float64(s.ProjectSolved) + 0.5*float64(s.ProjectPartly)
+	sig := Signal{Name: "project", Label: fmt.Sprintf("this checkout · %d/%d solved, %d partly", s.ProjectSolved, n, s.ProjectPartly), Good: good, Of: n, Weight: 1, Min: MinProjectTasks}
+	if !sig.Counted() || s.Runs() < MinRatedRuns {
+		return sig
+	}
+	overall := (float64(s.Solved) + 0.5*float64(s.Partly)) / float64(s.Runs())
+	points := outcomeSlope * (good - overall*float64(n)) / (float64(n) + outcomeShrink)
+	sig.Points = math.Round(max(-projectLimit, min(projectLimit, points))*100)/100 + 0
+	return sig
 }

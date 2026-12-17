@@ -86,6 +86,9 @@ func continuationRoute(ex *engine.Explain, info engine.ModeInfo) string {
 		parts = append(parts, ex.Task)
 	}
 	parts = append(parts, mode)
+	if note := projectText(r); note != "" {
+		parts = append(parts, note)
+	}
 	if info.Note != "" {
 		parts = append(parts, info.Note)
 	}

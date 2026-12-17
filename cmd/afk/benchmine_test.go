@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/homelab-0/agent-flow-kit/internal/engine"
+	"github.com/homelab-0/agent-flow-kit/internal/project"
 	"github.com/homelab-0/agent-flow-kit/internal/runrec"
 )
 
@@ -113,5 +116,51 @@ func TestBenchMineRefusesBadOptions(t *testing.T) {
 		if rc := benchMineCmd(args, &out, &errb); rc != 2 {
 			t.Errorf("%v: rc %d", args, rc)
 		}
+	}
+}
+
+func TestBenchMineProjectEvidence(t *testing.T) {
+	mineRecords(t)
+	dir, err := runrec.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	if err := os.Mkdir(".git", 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := project.Memory{Root: root, Dir: root, State: filepath.Dir(dir)}
+	saved := 0
+	for _, r := range runrec.Load(dir, time.Time{}) {
+		if r.Outcome == nil || *r.Outcome != runrec.Solved || saved >= 3 {
+			continue
+		}
+		r.Dir = root
+		if _, err := runrec.Write(dir, r); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Begin().Record(r); err != nil {
+			t.Fatal(err)
+		}
+		saved++
+	}
+	var out, errb bytes.Buffer
+	if rc := benchMineCmd([]string{"--json"}, &out, &errb); rc != 0 {
+		t.Fatal(errb.String())
+	}
+	var v struct{ Rows []mineRow }
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Rows) == 0 || len(v.Rows[0].ProjectRuns) != 3 || v.Rows[0].Counts.ProjectSolved != 3 || v.Rows[0].Signals[1].Name != "project" || v.Rows[0].Signals[1].Points != 1.43 {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if rc := benchMineCmd(nil, &out, &errb); rc != 0 || !strings.Contains(out.String(), "rated here") || !strings.Contains(out.String(), "3 tasks") {
+		t.Fatal(out.String(), errb.String())
 	}
 }

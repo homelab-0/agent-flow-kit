@@ -87,6 +87,15 @@ When a session ends, the receipt asks how it went: solved, partly, or wrong pick
 
 Ratings are the strongest of the signals below. `--explain` shows what they all did together in `outcome_runs` (the runs that gave a signal) and `outcome_adjustment`, each signal in `score_parts`, and the reason line (`your runs: 4 solved, 1 partly (your ratings) +3.3; ...`). Set `route.learn = false` (or `AFK_ROUTER_LEARN=0`) to route on benchmarks only: then none of the signals moves a score. A project can't change it.
 
+### Checkout ratings
+
+Use `/rate` after a chat turn. AFK compares the results here with your overall ratings for the same CLI, canonical model and task class. For example, an agent with six solved and four wrong picks overall has a 60% rating. If you marked two tasks solved and one partly solved in this checkout, its local rate is 2½ out of 3. That adds 2 points. An identical local and overall rate adds zero.
+
+- AFK looks for rated chat turns among the last 40 events in [project memory](route-card.md#project-memory). Only the latest eligible rating per task and route counts here. Linked follow-ups share a task. The overall rating still counts individual turns.
+- With at least three distinct tasks, the adjustment is 20 × (local rate − overall rate) × n / (n + 4), limited to ±3 points. The usual combined learning limits and eligibility rules still apply. A route with no sample can win if another loses points.
+- When the winner changes, the route explanation and Ctrl+R preview name the route that would lead with the checkout adjustment removed. The comparison keeps overall ratings, verified fixes, plan headroom, costs and rules in place. It requires no agent calls.
+- `afk bench mine --json` lists contributing run IDs under `project_runs`. Forgetting the checkout in `/memory` removes this adjustment. The ordinary run records, global ratings and verified patch history remain. Turn off `route.learn` to disable all run-based adjustments.
+
 ### Learn from a verified fix
 
 Run `afk runs prove <run> --check "your focused test" --learn` on a retained background or race patch. Choose a trusted check that reproduces the bug. AFK compares fresh copies of the original commit and patch at least twice. A consistent failure that becomes a pass counts as an improvement. The reverse counts as a regression, even though the command exits with a failure status. No model calls are made.
@@ -102,6 +111,7 @@ Your ratings aren't the only thing your run records say. AFK also reads the sign
 | Signal | Counted | Weight | Neutral at | Needs | Moves the score |
 |---|---|---|---|---|---|
 | your ratings | solved 1, partly ½, wrong pick 0 | 1 | 60% | 2 runs | up or down |
+| rated here | [checkout ratings](#checkout-ratings) | 1 | overall rating | 3 tasks | up or down, at most 3 points |
 | verified | repeatable improvement versus regression in this checkout | 0.9 | 50% | 3 distinct patches | up or down |
 | races | the side of an [`afk race`](race.md) you kept, against a side you didn't (keeping neither counts against both) | ¾ | 50% | 2 | up or down |
 | checks | the race's `--check` passed or failed in that side's worktree | ½ | 70% | 2 | up or down |
@@ -111,7 +121,7 @@ Your ratings aren't the only thing your run records say. AFK also reads the sign
 
 Each signal moves the score the same way ratings do: its weight, times n / (n + 4), times 20 points per unit of its rate above or below its neutral point. The last three can only take points away. A clean exit, AFK's pick taken and a task not asked again are what an ordinary run looks like, and only AFK's own pick can be taken from the card, so rewarding them would keep raising whatever AFK picks already. All the signals together are capped at +6 and −8, the newest 30 runs of each signal count per route, and none older than 180 days. The Why panel lists each signal that moved the score as its own line. Passing a route over is a signal about it but not a run of it, so a route you only passed over shows 0 runs (`outcome_runs` 0) and can still lose points.
 
-`afk bench mine` prints them per task class, and the Benchmarks tab's Your runs view shows them for the task you pick. A share needs 5 runs; fewer show `too few runs`, never a percentage, though a signal can move the score sooner. The last column is what the signals add to the score now, or `off` with `route.learn` off. Routing reads 180 days, so with another `--days` the column is what those runs would add instead.
+`afk bench mine` prints them per task class, and the Benchmarks tab's Your runs view shows them for the task you pick. A share needs 5 runs. Smaller samples show `too few runs` or, for checkout ratings, a task count. A signal can move the score sooner. The last column is what the signals add to the score now, or `off` with `route.learn` off. Routing reads 180 days, so with another `--days` the column is what those runs would add instead.
 
 ```sh
 afk bench mine

@@ -6,7 +6,8 @@ Every machine-readable output carries a `schema` field with a name and a version
 |---|---|
 | `afk-bench-eval/1` | `afk bench eval --json` includes `suite`, `model` and `cost`. A preview adds `preview: true`, `target`, `questions` and planned `requests`. A completed `--run` adds `at`, total `passed` and `results` with `name`, `passed` and `ms` per question. |
 | `afk-bench-models/1` | `afk bench models --json` returns the task, filtered `coverage` totals, `personal` and a models array. With `--personal`, `personal_score` includes any learned adjustment and `score` retains its original value. Optional `trial` contains the latest complete local report. `evidence_type` distinguishes a single board, blend, inference and other bases. Each row identifies the harness, inventory source, redacted local endpoint when applicable, cost, score (null when unrated), basis, measured task classes and any available price or benchmark evidence. |
-| `afk-route-explain/2` | `afk --explain --json` |
+| `afk-bench-mine/1` | `afk bench mine --json` includes per-route counts, signals and combined adjustment. Optional `project_runs` lists the rated turns used for this checkout, newest first. The `project` signal shows points before the combined cap. |
+| `afk-route-explain/2` | `afk --explain --json` includes optional `project_rating` on a route with enough checkout ratings when a learning signal moves its score. It gives `tasks`, `solved`, `partly` and net `points` after the combined cap. Optional `project_pick` explains a change of winner within the eligible candidates for that selection. |
 | `afk-launch-plan/1` | `afk --launch-plan` |
 | `afk-harnesses/3` | `afk harness --json` |
 | `afk-harness-scan/1` | `afk harness scan --json` |

@@ -545,6 +545,13 @@ func (t Theme) WhyLines(c Card, width int) []line {
 		row("effort", sg(t.Plain, effort), sg(t.Dim, effortNote)),
 		row("effective", sg(t.Plain, eff)),
 	)
+	if orig.ProjectRating != nil || orig.ProjectPick != "" {
+		label := "project"
+		for _, l := range wrapAll(projectText(orig), max(w-21, 8)) {
+			lines = append(lines, row(label, sg(t.Plain, l)))
+			label = ""
+		}
+	}
 	if alerts := alertText(orig.AuthAlerts); alerts != "" {
 		lines = append(lines, row("sign-in", sg(t.Warn, "! "+alerts)))
 	}
@@ -628,6 +635,17 @@ func (t Theme) pacingRows(c Card, r engine.Route, row func(string, ...seg) line,
 		out = append(out, row("", sg(t.Dim, l)))
 	}
 	return out
+}
+
+func projectText(r engine.Route) string {
+	var parts []string
+	if r.ProjectRating != nil {
+		parts = append(parts, r.ProjectRating.Text())
+	}
+	if r.ProjectPick != "" {
+		parts = append(parts, r.ProjectPick)
+	}
+	return strings.Join(strings.Fields(CleanOutput(strings.Join(parts, " · "))), " ")
 }
 
 func alertText(a []any) string {
