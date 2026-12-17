@@ -49,7 +49,7 @@ func TestMemoryDraft(t *testing.T) {
 	memoryPress(t, m, "enter")
 	typeText(m, "c")
 	draft := m.cin.Value()
-	if m.memory.open || !strings.HasPrefix(draft, "Review") || !strings.Contains(draft, "/exit after testing") || !strings.Contains(draft, "Keep parser pure") || m.Decision().RunHere {
+	if m.memory.open || !strings.HasPrefix(draft, "Continue") || !strings.Contains(draft, "/exit after testing") || !strings.Contains(draft, "Keep parser pure") || m.Decision().RunHere {
 		t.Fatal(draft, m.Render())
 	}
 	press(m, "esc")

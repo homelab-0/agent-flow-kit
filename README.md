@@ -110,7 +110,9 @@ If you ask about a file, look for a read or shell step above the answer. A recei
 
 **Press Ctrl+T to find tests without losing your draft.** AFK looks for Go, Node, Python and Rust conventions in your Git project. In a [trusted folder](docs/guides/permissions.md), press **r** then **y** to test the current files in a copy without starting an agent. Or press **Enter** in the project panel to check the next answer. Press **?** at an empty prompt for editable examples. [Explore a project](docs/guides/route-card.md#explore-a-project).
 
-**Returning to a project?** Open [`/memory`](docs/guides/route-card.md#project-memory) to review recent checks and your model ratings. Press **n** to save a next step or **d** to record a decision. Next time, press **c** to turn the notes into an editable draft. AFK waits for you to send it.
+**Returning to a project?** Press **Ctrl+R** at an empty prompt for a [recap and editable next step](docs/guides/route-card.md#continue-work). See what changed, which checks ran, and which agent AFK would use. Press **Enter** to edit or **t** to find tests. No agent starts until you send a task.
+
+Open [`/memory`](docs/guides/route-card.md#project-memory) to review recent checks and your model ratings. Press **n** to save a next step or **d** to record a decision. Next time, press **c** to turn the notes into an editable draft. AFK waits for you to send it.
 
 For a specific suite, use `/verify go`, `/verify python`, `/verify npm` or `/verify rust`. To allow one optional repair, use `/mode edits` and `/verify fix go`. [What runs and when](docs/guides/route-card.md#run-an-independent-check).
 

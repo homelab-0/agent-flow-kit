@@ -28,6 +28,7 @@ type Backend interface {
 
 // Options configure the card.
 type Options struct {
+	ChatMode func(context.Context, string, string, []string) engine.ModeInfo
 	// Project inspects local markers. Only look up executables on request.
 	Project      func(checkTools bool) project.Info
 	ProjectCheck func(context.Context, project.Suite) string
@@ -712,12 +713,25 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.preview = msg.ex
 		}
 		return m, nil
+	case continuationResult:
+		p := &m.memory
+		if p.open && p.continuing && p.generation == msg.generation && m.sameMemory() {
+			p.route = msg.label
+		}
+		return m, nil
 	case memoryResult:
 		p := &m.memory
 		if p.open && p.loading && p.generation == msg.generation && m.sameMemory() {
+			if msg.err == nil && !msg.view.Off && !p.store.Current(msg.view) {
+				p.open = false
+				m.refreshMemoryHint()
+				m.notice = "Memory changed. Reopen /memory."
+				return m, nil
+			}
 			p.loading = false
 			p.failed = msg.err != nil
 			p.view, p.hint = msg.view, msg.hint
+			return m, m.previewContinuation()
 		}
 		return m, nil
 	case projectResult:

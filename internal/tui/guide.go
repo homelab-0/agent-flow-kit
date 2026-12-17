@@ -104,6 +104,7 @@ func (m *Model) guide(w, used int) []line {
 		add("Ctrl+T", "Find tests without losing your draft.")
 	}
 	if m.opt.Memory != nil {
+		add("Ctrl+R", "Recap recent work and preview the next task.")
 		add("/memory", "Review checks, decisions and what to do next.")
 	}
 	add("/context", "Check context usage and rollover settings.")

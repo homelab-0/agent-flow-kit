@@ -635,3 +635,30 @@ func TestMCPTokenFromAFKStore(t *testing.T) {
 		t.Errorf("codex refs %v", got)
 	}
 }
+
+func TestChatModePreview(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stubs")
+	}
+	c, bin := testCore(t)
+	current := c.ChatMode(t.Context(), "codex", "ask", nil)
+	if current.Mode != "ask" || !strings.Contains(current.Note, "reviewer") || !strings.Contains(current.Note, "read-only") {
+		t.Fatal(current)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho 'codex-cli 0.171.0'\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	old := c.ChatMode(t.Context(), "codex", "ask", nil)
+	if old.Mode != "read-only" || strings.Contains(old.Note, "reviewer") {
+		t.Fatal(old)
+	}
+	if unknown := c.ChatMode(t.Context(), "unknown", "ask", nil); unknown.Mode != "" {
+		t.Fatal(unknown)
+	}
+	if unsupported := c.ChatMode(t.Context(), "claude", "bad-mode", nil); unsupported.Mode != "" {
+		t.Fatal(unsupported)
+	}
+	if unsafe := c.ChatMode(t.Context(), "claude", "ask", []string{"--dangerously-skip-permissions"}); unsafe.Mode != "" || !strings.Contains(unsafe.Note, "yolo") {
+		t.Fatal(unsafe)
+	}
+}

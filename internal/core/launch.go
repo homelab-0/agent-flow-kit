@@ -47,6 +47,47 @@ func planError(msg string) (*engine.LaunchPlan, error) {
 	return nil, &engine.PlanError{Reason: msg}
 }
 
+// Both continuation previews and launches must use the installed
+// version's permission tables. The route card uses interactive flags.
+func (c *Core) launchManifest(ctx context.Context, h string) (harness.Manifest, bool) {
+	man, ok := harness.ManifestFor(h)
+	if ok && man.Modes.OlderBefore != "" {
+		if a, found := harness.Lookup(h); found {
+			if bin := harness.Locate(c.Harness, a); bin != "" {
+				man = man.ForVersion(c.versionFor(ctx, h, bin))
+			}
+		}
+	}
+	return man, ok
+}
+
+// ChatMode previews the permissions for a turn in the current checkout.
+// Do not prepare credentials, create output files or authorize a launch.
+func (c *Core) ChatMode(ctx context.Context, h, perm string, pass []string) engine.ModeInfo {
+	man, ok := c.launchManifest(ctx, h)
+	if !ok || ctx.Err() != nil || perm == "" {
+		return engine.ModeInfo{}
+	}
+	if man.YoloIn(pass) {
+		perm = "yolo"
+	}
+	if perm == "yolo" {
+		if man.DirIn(pass) != "" || c.checkYolo() != nil {
+			return engine.ModeInfo{Note: "yolo blocked"}
+		}
+		if man.ModeIn(pass) != "" {
+			return engine.ModeInfo{Note: "yolo with custom flags"}
+		}
+	} else if man.ModeIn(pass) != "" {
+		return engine.ModeInfo{Note: "conflicting permission flag"}
+	}
+	_, ran, note, ok := man.ModeFlags(perm, true)
+	if !ok {
+		return engine.ModeInfo{Note: note}
+	}
+	return engine.ModeInfo{Mode: ran, Note: note}
+}
+
 // LaunchPlan works out how to start a route: the command, the environment
 // it needs and where its answer goes. Every launch passes here, so the
 // gateway rule is checked here too, for pinned routes and routes a front
@@ -100,17 +141,9 @@ func (c *Core) launchPlan(ctx context.Context, r engine.Route, mode string, perm
 	if perm == "" {
 		perm = "ask"
 	}
-	man, ok := harness.ManifestFor(h)
+	man, ok := c.launchManifest(ctx, h)
 	if !ok {
 		return planError("no launch for " + h + " here (is it installed?)")
-	}
-	if man.Modes.OlderBefore != "" {
-		// An older CLI gets the flags it knows (modes.older_before).
-		if a, ok := harness.Lookup(h); ok {
-			if bin := harness.Locate(c.Harness, a); bin != "" {
-				man = man.ForVersion(c.versionFor(ctx, h, bin))
-			}
-		}
 	}
 	var cont []string
 	if session != "" {
