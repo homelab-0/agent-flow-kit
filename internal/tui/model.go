@@ -28,6 +28,7 @@ type Backend interface {
 
 // Options configure the card.
 type Options struct {
+	ChatMode func(context.Context, string, string, []string) engine.ModeInfo
 	// Project inspects local markers. Only look up executables on request.
 	Project      func(checkTools bool) project.Info
 	ProjectCheck func(context.Context, project.Suite) string

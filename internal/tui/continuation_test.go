@@ -124,3 +124,13 @@ func TestContinuationJumpToCheck(t *testing.T) {
 		t.Fatal(m.Render())
 	}
 }
+
+func TestContinuationUsesChatMode(t *testing.T) {
+	ex := &engine.Explain{Choice: engine.Route{Harness: "codex"}, Mode: "ask", ModeByHarness: map[string]engine.ModeInfo{"codex": {Mode: "ask"}}}
+	if label := continuationRoute(ex, engine.ModeInfo{}); !strings.Contains(label, "permissions unknown") || strings.Contains(label, "ask") {
+		t.Fatal(label)
+	}
+	if label := continuationRoute(ex, engine.ModeInfo{Mode: "read-only", Note: "MCP reviewer"}); !strings.Contains(label, "read-only") || !strings.Contains(label, "MCP reviewer") || strings.Contains(label, "ask") {
+		t.Fatal(label)
+	}
+}

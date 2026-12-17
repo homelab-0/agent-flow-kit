@@ -41,6 +41,7 @@ func (m *Model) previewContinuation() tea.Cmd {
 	if k := taskKinds[m.taskIdx]; k != "auto" {
 		flags.Task = k
 	}
+	modeFor, pass := m.opt.ChatMode, m.opt.Pass
 	gen, draft, be, parent := p.generation, p.view.Draft(), m.be, m.ctx
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(parent, explainTimeout)
@@ -48,13 +49,17 @@ func (m *Model) previewContinuation() tea.Cmd {
 		ex, err := be.Explain(ctx, flags, draft)
 		label := "Route unavailable · check agents with Ctrl+G."
 		if err == nil && ex != nil && ex.Choice.Harness != "" {
-			label = continuationRoute(ex)
+			var info engine.ModeInfo
+			if modeFor != nil {
+				info = modeFor(ctx, ex.Choice.Harness, ex.Mode, pass)
+			}
+			label = continuationRoute(ex, info)
 		}
 		return continuationResult{gen, label}
 	}
 }
 
-func continuationRoute(ex *engine.Explain) string {
+func continuationRoute(ex *engine.Explain, info engine.ModeInfo) string {
 	r := ex.Choice
 	cost := costText(r.CostClass)
 	switch {
@@ -65,9 +70,9 @@ func continuationRoute(ex *engine.Explain) string {
 	case r.IsLocal():
 		cost = "local"
 	}
-	mode := ex.ModeByHarness[r.Harness].Mode
+	mode := info.Mode
 	if mode == "" {
-		mode = ex.Mode
+		mode = "permissions unknown"
 	}
 	parts := []string{"Preview", cost, RouteLabel(r)}
 	if r.PoolHeadroomPct != nil && !r.ExtraUsage && !r.MeteredByYou {
@@ -76,8 +81,9 @@ func continuationRoute(ex *engine.Explain) string {
 	if ex.Task != "" {
 		parts = append(parts, ex.Task)
 	}
-	if mode != "" {
-		parts = append(parts, mode)
+	parts = append(parts, mode)
+	if info.Note != "" {
+		parts = append(parts, info.Note)
 	}
 	return strings.Join(strings.Fields(CleanOutput(strings.Join(parts, " · "))), " ")
 }

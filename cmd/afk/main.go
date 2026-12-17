@@ -269,6 +269,7 @@ func interactiveFrom(eng tui.Backend, args cli.Args, width int, resume *resumePl
 	if isCore {
 		opt.Project = inspectProject
 		opt.Memory = runner.memory
+		opt.ChatMode = c.ChatMode
 		opt.ProjectCheck = runner.checkProject
 		opt.CanVerify = func() bool { cwd, err := os.Getwd(); return err == nil && runner.trustedRoot(cwd) != "" }
 	}
